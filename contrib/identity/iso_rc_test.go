@@ -248,7 +248,7 @@ func TestRacingConsumesOfAStoredErrorAnswerItOnce(t *testing.T) {
 	}
 }
 
-// Anomaly ruled out (Logout Go-must 3, SessionAsk.ends_keep_cut): a session ended twice, or a logout that fails because another end raced it. In
+// Anomaly ruled out (laws Logout, SessionAsk.ends_keep_cut): a session ended twice, or a logout that fails because another end raced it. In
 // both orders against an end of the user's sessions (a mark: users_cut_tokens, at SERIALIZABLE), both commit: a logout blocked by the mark
 // reads the row again at its latest version, finds it ended, writes nothing and answers signed out; a mark blocked by the logout runs again
 // (40001) and ends what is left. The token is ended once, by the first to commit.
@@ -371,7 +371,7 @@ func lockedOrDone(t *testing.T, pool *pgxpool.Pool, done <-chan struct{}) {
 	}
 }
 
-// The other order of the test above (SessionAsk.ends_keep_cut, Logout Go-must I5): a login of the same user holds its transaction open, its new
+// The other order of the test above (laws SessionAsk.ends_keep_cut, Logout): a login of the same user holds its transaction open, its new
 // session written and not committed, while the logout of the old session runs. The logout ends the old family only (it waits for the login,
 // if at all, never ends what the login made); the login then commits, and its session is live.
 func TestALoginHeldWhileALogoutOfTheSameUserRunsEndsOnlyTheOld(t *testing.T) {
@@ -438,7 +438,7 @@ func TestALoginHeldWhileALogoutOfTheSameUserRunsEndsOnlyTheOld(t *testing.T) {
 	}
 }
 
-// Anomaly ruled out (Otp.rc_send_survives_change, OTP Go-must I8): a code bound to a user and sent to the address that user has just left. A
+// Anomaly ruled out (law Otp.rc_send_survives_change): a code bound to a user and sent to the address that user has just left. A
 // send of a reset code for the old address runs while a change of the address (the user's open challenges deleted, then the address swapped, at
 // SERIALIZABLE) is open; the change then commits, run again once if it is the one PostgreSQL aborted (40001), as Run would. After both, no open
 // challenge of the user names the old address: the send read the user row the change writes and the change's delete missed the send's insert,
@@ -582,7 +582,7 @@ func TestALogoutThatDeadlocksIsRunAgain(t *testing.T) {
 // authRequestSQL is what a statement may read of auth_request: by its digest, the blind insert's column list, or the prune's expiry.
 var authRequestSQL = regexp.MustCompile(`^(?:INTO auth_request \(digest,|(?:FROM|UPDATE) auth_request (?:SET consumed_at = now\(\) )?WHERE digest = \$1\b|FROM auth_request WHERE expires_at <= now\(\)$)`)
 
-// Fence (I7, OAuth Go-must): storeRequest inserts at READ COMMITTED, so no SERIALIZABLE transaction may read auth_request by a predicate a fresh
+// Fence: storeRequest inserts at READ COMMITTED, so no SERIALIZABLE transaction may read auth_request by a predicate a fresh
 // row can match (PostgreSQL would not see the conflict with a READ COMMITTED writer). Every statement of the module that names the table reads it
 // by its digest (the consume, the peek), inserts it, or is the prune's DELETE … WHERE expires_at <= now(), which a row younger than its life never
 // matches. Core never reads the table but by id (an erase of a deleted row; the prune deletes them for good, so there are none).

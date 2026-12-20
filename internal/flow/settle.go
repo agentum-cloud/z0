@@ -82,7 +82,7 @@ func badClaim(detail string) error {
 	return model.FieldError{Field: "/" + SettledKey, Code: "bad_claim", Detail: detail}
 }
 
-// settledOutputs are the outputs a landed settle of node stores, given the claimed ones: z0's own read, never the claim's (FlowSettle Go-must 6).
+// settledOutputs are the outputs a landed settle of node stores, given the claimed ones: z0's own read, never the claim's (FlowSettle).
 //   - A call on the record its request names, whose answer is that record (a get, an update, a patch, an action): the claim carries each output the
 //     step declares; one that keeps the answer's id must be that record's id; every output is then read from the record as the run's account reads it
 //     now (a record it may not read, or that is gone, refuses the claim).

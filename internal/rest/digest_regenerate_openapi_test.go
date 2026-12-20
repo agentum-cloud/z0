@@ -12,7 +12,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// Go-must (18.6 test 8): a Digest field with a previous digest has the core move regenerate (scope keys:update as the activate's, no member, the answer that
+// A Digest field with a previous digest has the core move regenerate (scope keys:update as the activate's, no member, the answer that
 // may hold the value, If-Match); one without has none. The window end is in the record, read-only; the previous digest is in no schema, as the
 // digest is in none.
 func TestTheCatalogueAndOpenAPIOfAPreviousDigest(t *testing.T) {

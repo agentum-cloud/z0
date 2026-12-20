@@ -11,7 +11,7 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// The tables of the module are Private resources of core (docs/schema.md, "Private resources"; round table 101): core owns their DDL, `migrate
+// The tables of the module are Private resources of core (docs/schema.md, "Private resources"): core owns their DDL, `migrate
 // diff`, the check at start and the erase, and no route, scope, tool or condition reaches them. The module writes them with its own SQL in its
 // own transactions, and the parents' cascade deletes them: the delete of a user, a session record, a grant or a client ends what names it in ONE
 // statement (core's private cascade, SetWrite.const_set_once). The table of each is named as the law names it (token, mfa, ...), in the schema
@@ -72,7 +72,7 @@ func (t Token) Fields() []z0.Field {
 }
 
 // Edges of a token: the user it is for (actor), the session record of a login's family, and for a client's token its grant and its client's
-// row. Each is Cascade: the delete of any ends the token in the parent's transaction (P1b Go-must 4).
+// row. Each is Cascade: the delete of any ends the token in the parent's transaction.
 func (t Token) Edges() []z0.Edge {
 	es := []z0.Edge{z0.To("actor", User{}).Cascade(), z0.To("session", Session{}).Optional().Cascade()}
 	if t.provider {

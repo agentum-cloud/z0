@@ -33,7 +33,7 @@ func genTable(inputs, when string) string {
 
 const evil = `"evil.example"`
 
-// T1 (Go-must 2, review M1): a row that may judge a write and reads a Generated field is refused at save, code kind at /rows/0/when: the
+// T1: a row that may judge a write and reads a Generated field is refused at save, code kind at /rows/0/when: the
 // field bare at the top, $new.g, $record.g or $new.g as the field of an atom of an aggregate's where, through an input and an input of an
 // input, for a create, a patch, an action, any write a NOT or an ne leaves open. $old.g, a get or list row, a delete row, and a bare g inside
 // a where (a field of the rows read) are saved.
@@ -122,7 +122,7 @@ func TestAnInForceTableReadingANewGeneratedFieldClosesTheResource(t *testing.T) 
 	}
 }
 
-// Go-must 3: actionIs is sound for the rows the scan lets through (Lean NoWrite): when it says a row cannot be true at a write, the row
+// actionIs is sound for the rows the scan lets through (Lean NoWrite): when it says a row cannot be true at a write, the row
 // bound at that write is FALSE, never NULL, whatever the record holds, a NULL sibling included (all[action eq get, g gt 1] with g NULL).
 func TestActionIsFalseMeansTheRowIsFalseNeverNull(t *testing.T) {
 	t.Parallel()

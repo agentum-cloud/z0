@@ -40,7 +40,7 @@ func TxGuardFrom(ctx context.Context) TxGuard {
 // of the two and the retry sees the stop; the call takes effect only while its run is in a status that takes that kind of key. The refusal is
 // ErrRunNotRunning, which the write turns into an answer that is never kept under its Idempotency-Key. A run that is not there refuses too.
 //
-// The call is also fenced by its try (FlowSettle Go-must 4b): row is the step row whose call it is (the try its key names), and the write takes
+// The call is also fenced by its try (FlowSettle): row is the step row whose call it is (the try its key names), and the write takes
 // effect only while that row is of this run and node and still active (sent, with no answer). A request of an older try still in flight after a
 // "not landed" and a retry, or after its row was answered or made unknown, is refused by z0's own api whatever the clocks: its row is no longer
 // active, and the new try has a row of its own. An active row is always its node's latest try (a new try's row is made only over a failed one), and

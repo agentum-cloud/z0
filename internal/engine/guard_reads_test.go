@@ -78,7 +78,7 @@ func guardAnswer(err error) string {
 	return fmt.Sprint(err)
 }
 
-// undeclaredReads are the ways g breaks its declaration on r (MaskWrite hcover, hrefl, and Go-must 7): its answer changes with the stored
+// undeclaredReads are the ways g breaks its declaration on r (MaskWrite hcover, hrefl): its answer changes with the stored
 // value of a field it does not declare (the new value held), or with the value of a field a write leaves as it is (old and new alike, the
 // field declared or not), or it refuses a write that changes nothing. The body is the new record, as a PUT names it.
 func undeclaredReads(r model.Resource, g guard) (out []string) {
@@ -108,7 +108,7 @@ func undeclaredReads(r model.Resource, g guard) (out []string) {
 	return out
 }
 
-// MaskWrite Go-must 1 and 7 (hcover, hrefl, narrow_guarded_breaks): each guard reads the stored value of the fields it declares alone, each
+// MaskWrite hcover, hrefl, narrow_guarded_breaks: each guard reads the stored value of the fields it declares alone, each
 // its own field's, and accepts a value a write leaves as it is; guarded is what they declare, the File a claim reads included, and never the
 // plain note. The check catches a guard that reads a field it does not declare: checkImmutable declared for imm alone reads count too.
 func TestEachGuardReadsOnlyWhatItDeclares(t *testing.T) {

@@ -13,7 +13,7 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// SET2 S04: a code is an issue, asked again at /token with the amr and the auth_time the code carries. The row denies a login older than
+// A code is an issue, asked again at /token with the amr and the auth_time the code carries. The row denies a login older than
 // 600 s; the code is made from a fresh browser session, then its login is aged: the redemption refuses, the code stays spent, and nothing is
 // issued. A code of a fresh login is redeemed through the same app.
 func TestCodeRedeemAsked(t *testing.T) {

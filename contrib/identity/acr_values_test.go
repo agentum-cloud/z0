@@ -15,8 +15,8 @@ import (
 )
 
 // W6-AF2 (z0-laws Session: authorize_honours_acr, acr_voluntary_under_openid, second_step_only_with_factor, p_story): acr_values is voluntary
-// under openid (OpenID Core 3.1.2.1, 5.5.1.1 and 15.1; Calvin, round table 77) and necessary without it (RFC 9470 5). openid is the scopes the
-// answer would carry (lead ruling 1). The tests are the Go-must list of tools/briefs/VERDICT-lean-w6-af2.md.
+// under openid (OpenID Core 3.1.2.1, 5.5.1.1 and 15.1) and necessary without it (RFC 9470 5). openid is the scopes the
+// answer would carry. The tests below hold the law's cases.
 
 // advertised is the acr this server says it meets, as a relying party reads it: acr_values_supported of the discovery document, never a constant
 // of the Go (RFC9470-5-2).
@@ -116,7 +116,7 @@ func TestACRValuesWithoutOpenIDAreNecessary_P3_Spec_RFC9470_5(t *testing.T) {
 	}
 }
 
-// G1 (lead ruling 1): openid is what is granted. A client that may not hold openid and asks it has a plain OAuth request, where the acr is
+// Openid is what is granted. A client that may not hold openid and asks it has a plain OAuth request, where the acr is
 // necessary: a user with no factor gets unmet_authentication_requirements with the state.
 func TestACRValuesOfARequestNotGrantedOpenIDAreNecessary_G1(t *testing.T) {
 	t.Parallel()
@@ -157,7 +157,7 @@ func TestUnknownACRValuesWithoutOpenIDAreUnmet_G2_Spec_RFC9470_5(t *testing.T) {
 	}
 }
 
-// Go-must 7: a voluntary acr skips no question of the rows of session. A row refusing a code from a session whose amr lacks mfa still sends a
+// A voluntary acr skips no question of the rows of session. A row refusing a code from a session whose amr lacks mfa still sends a
 // user with no factor to enrol under openid, never to a code.
 func TestAVoluntaryACRStillAsksTheRows(t *testing.T) {
 	t.Parallel()

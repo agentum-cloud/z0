@@ -11,9 +11,9 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-// The Go-musts of z0-laws IdentityPredicates (story 18.8 P2) that need an app: a stored setting, the provider's pages, the invitation.
+// The cases of z0-laws IdentityPredicates that need an app: a stored setting, the provider's pages, the invitation.
 
-// Go-must 3 (review L7): the idle limit of a browser session is the setting identity.browser.idle_ttl as each check reads it, changed by an
+// The idle limit of a browser session is the setting identity.browser.idle_ttl as each check reads it, changed by an
 // administrator at run time: lowered below a session's idle time, the pages refuse the session and the account page lists it no more, with no write of
 // the session in between; raised again, both take it back.
 // Law: IdentityPredicates.idle_witness

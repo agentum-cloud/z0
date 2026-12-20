@@ -478,7 +478,7 @@ func TestParallelRedemptionOfOneCodeLeavesAtMostOneFamily(t *testing.T) {
 	a := newAgent(t, m)
 	v, chal := pkce()
 	code, _ := a.code(c, "ann@example.com", chal)
-	// W6-SA Go-must 1: an issue takes one connection (the question reads through its transaction), so 50 redemptions on a pool of 12 never wait for a
+	// An issue takes one connection (the question reads through its transaction), so 50 redemptions on a pool of 12 never wait for a
 	// connection while holding one: every request is answered (200 or 400, never a 503 at its deadline) and no transaction sits idle for a second.
 	watch, err := pgx.Connect(context.Background(), pool.Config().ConnString())
 	if err != nil {
@@ -816,7 +816,7 @@ func seedFamily(t *testing.T, m *Identity, pool *pgxpool.Pool, uid string, c cfx
 	if err := pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_grants WHERE actor_id = $1 AND client_id = $2 AND revoked_at IS NULL`, uid, c.id).Scan(&gid); err != nil {
 		t.Fatal(err)
 	}
-	var row string // the client's row, which the family names (P1b Go-must 4)
+	var row string // the client's row, which the family names
 	_ = pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_clients WHERE client_id = $1`, c.id).Scan(&row)
 	fam := newUUID()
 	g := grant{family: fam, actor: uid, scopes: []string{"notes:read", "notes:write", "offline_access"}, aud: []string{apiRes}, amr: []string{"pwd"}, kind: "person", via: c.id, client: c.id, grantID: gid, clientRow: row}
@@ -948,8 +948,8 @@ func TestARefreshIsJudgedAgainByTheClientAndTheGrant_Spec_RFC6749_6_RFC9700_4_14
 func s2(v any) string { s, _ := v.(string); return s }
 
 // outOfLoad says a write gave up for want of time, nothing written: z0.ErrContention (the retry budget is spent). The caller asks again. A
-// class 53 error (53200, the SSI bookkeeping full) is no load to retry away: round table 103 made the test server's max_pred_locks_per_transaction
-// the answer, and TestASessionsRequestsHoldFewSIReadLocks keeps what a request holds.
+// class 53 error (53200, the SSI bookkeeping full) is no load to retry away: the test server's max_pred_locks_per_transaction
+// is the answer, and TestASessionsRequestsHoldFewSIReadLocks keeps what a request holds.
 func outOfLoad(err error) bool { return errors.Is(err, z0.ErrContention) }
 
 // askAgain runs f, and again while it gives up out of load ([outOfLoad]: nothing written), as a client of a 503 would, at most 20 times with a short

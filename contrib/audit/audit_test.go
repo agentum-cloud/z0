@@ -98,7 +98,7 @@ func verify(scopes []string) func(context.Context, string) (z0.Principal, error)
 var kekA, kekB = []byte("0123456789abcdef0123456789abcdef"), []byte("fedcba9876543210fedcba9876543210")
 
 // A rewrap after a rotation seals the Secret pin again under the new key and leaves no row in the trail: it moves no version, and the trigger
-// has no change to write (Go-must 9 of Sealed).
+// has no change to write (law Sealed).
 // Law: Sealed.rewrap_same_plain
 func TestRewrapLeavesNoAuditRow(t *testing.T) {
 	t.Parallel()

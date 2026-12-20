@@ -12,7 +12,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// Go-must (18.27a G3): the OpenAPI lists the code generated for a service whose only special field is a Digest or a hint (a body naming
+// The OpenAPI lists the code generated for a service whose only special field is a Digest or a hint (a body naming
 // either answers it), and not for one with neither.
 func TestOpenAPIListsGeneratedForADigestOrHint(t *testing.T) {
 	t.Parallel()
@@ -37,7 +37,7 @@ func TestOpenAPIListsGeneratedForADigestOrHint(t *testing.T) {
 	}
 }
 
-// Go-must (18.27a F7): the OpenAPI lists the code immutable for a service whose only such field is the Input of an action r.Only gives (a
+// The OpenAPI lists the code immutable for a service whose only such field is the Input of an action r.Only gives (a
 // body of another handler naming it answers immutable), and not for one whose action is no Only.
 func TestOpenAPIListsImmutableForAnOnlyInput(t *testing.T) {
 	t.Parallel()
@@ -61,7 +61,7 @@ func TestOpenAPIListsImmutableForAnOnlyInput(t *testing.T) {
 	}
 }
 
-// Go-must: the OpenAPI of a resource with a Digest field names the value in the answers that carry it and in no other schema: the record,
+// The OpenAPI of a resource with a Digest field names the value in the answers that carry it and in no other schema: the record,
 // the create body and the patch body hold no member for it; the 201 of the create and the 200 of the activate answer a schema that adds it,
 // read-only, and say the answer is not cached.
 func TestTheOpenAPIOfADigestResource(t *testing.T) {

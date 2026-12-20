@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// SET2 S01: z0.Allowed tells "no row decided" (ErrUndetermined, which also matches ErrForbidden) from "a row refused" (ErrForbidden only).
+// z0.Allowed tells "no row decided" (ErrUndetermined, which also matches ErrForbidden) from "a row refused" (ErrForbidden only).
 func TestAllowedUndetermined(t *testing.T) {
 	t.Parallel()
 	const (

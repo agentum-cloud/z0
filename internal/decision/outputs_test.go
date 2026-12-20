@@ -21,7 +21,7 @@ func outputDoc(inputs, outputs, deflt string, rows ...string) []byte {
 	return []byte(`{"hit":"FIRST","inputs":[` + inputs + `],"outputs":[` + outputs + `],"default":` + deflt + `,"rows":[` + strings.Join(rows, ",") + `]}`)
 }
 
-// 18.54 Go-must 4 at the save: a row's output is a literal of its type or a term of the table's inputs whose kind fits it; an int takes a whole
+// At the save: a row's output is a literal of its type or a term of the table's inputs whose kind fits it; an int takes a whole
 // term (T10b: no division, no fraction), an output with values a literal of them (T11b, and T11 under PRIORITY), and a term reads the inputs
 // alone (no fact, no date). The default stays literals.
 func TestAnOutputTermIsCheckedAtTheSave(t *testing.T) {
@@ -78,7 +78,7 @@ func TestAnOutputTermIsCheckedAtTheSave(t *testing.T) {
 	}
 }
 
-// 18.54 Go-must 5: each output term of each row counts with the row's when, its computed inputs inlined (a caller input a name), its distinct
+// Each output term of each row counts with the row's when, its computed inputs inlined (a caller input a name), its distinct
 // reads; the rows are summed. T12: a literal when whose output reads a computed input holding 17 reads is refused at /rows, 16 save; T13: 17 rows
 // whose output reads a count are refused; T14: the tax table counts 2 reads.
 // Law: ValueBounds.output_escapes_count
@@ -167,7 +167,7 @@ func valueInForce(t *testing.T, doc []byte) inForceReads {
 	}}
 }
 
-// 18.54 Go-must 4 at run time (ValueOut): FIRST computes the winner's output terms once it is chosen. T9 (per_head_story): 300 over 3 heads gives
+// At run time (ValueOut): FIRST computes the winner's output terms once it is chosen. T9 (per_head_story): 300 over 3 heads gives
 // 100 and 300; over 0 heads it is 422 with row 1's key, never the default and never row 2. T10 (D4, L-b): a computed input that is NULL (a null
 // value: the NULL a caller's input never is) makes the term NULL, and the table undetermined. A term that reads records is computed by the
 // engine's Reader on the anchor of the rows (decision_version), once; it is undetermined when the engine cannot compute it, and its error is

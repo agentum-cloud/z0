@@ -9,8 +9,8 @@ import (
 )
 
 // This file is the scope names of a resource, one per action endpoint, and the automatic check of the scopes of a token against
-// them. The names come from the declaration and nothing else; a scope admits an operation only by its exact name (round table 56
-// #7): no scope implies another, and none reads a Secret (a Secret is cut at every exit, whatever the scope).
+// them. The names come from the declaration and nothing else; a scope admits an operation only by its exact name:
+// no scope implies another, and none reads a Secret (a Secret is cut at every exit, whatever the scope).
 
 // ScopeNames are the scope names of r: the Scope column of its Catalogue (one name for each operation: "<plural>:read", ":list",
 // ":create", ":update", ":patch", ":delete", ":restore", ":erase", the name of each move and Read, the Digest's activate and regenerate, the upload,

@@ -28,7 +28,7 @@ func (c *countAgg) Aggregate(resource string, g model.Agg, field string, filters
 	return c.Tx.Aggregate(resource, g, field, filters)
 }
 
-// 18.54 Go-must 6: the engine's Reader computes the output term of a value table as the where of its anchor reads it, each distinct read of the
+// The engine's Reader computes the output term of a value table as the where of its anchor reads it, each distinct read of the
 // term once (one memo for the call, or the probe's, which every call of the probe shares); an anchor that is no resource, or a term the scope
 // refuses, is an error and no value; the store's error is the read's first one.
 // Law: ValueBounds.work_cost_le

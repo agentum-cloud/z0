@@ -715,7 +715,7 @@ func TestRevokeRoute(t *testing.T) {
 }
 
 // Prune ends (soft-deletes) the expired tokens and deletes the expired keys, and nothing alive; an ended token, revoked or expired, stays in the
-// table until core's retention erases it (P1b Go-must 8): no prune removes a row.
+// table until core's retention erases it: no prune removes a row.
 func TestPruneTokens(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, nil)

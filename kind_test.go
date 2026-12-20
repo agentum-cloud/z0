@@ -485,8 +485,8 @@ func TestAVerifiersSystemKindIsUnknown(t *testing.T) {
 	}
 }
 
-// A handler's write-back without WithAuthority reaches the rule as the handler's own write: no actor, the kind unknown (D234; it was a
-// service before 18.4a, round table 55 B).
+// A handler's write-back without WithAuthority reaches the rule as the handler's own write: no actor, the kind unknown (it was a
+// service before).
 //
 //testhygiene:serial writes dealAsked, package state other tests share
 func TestAHandlersWriteBackIsUnknownWithNoActor(t *testing.T) {
@@ -512,7 +512,7 @@ type Mailing struct{ Schema }
 
 func (Mailing) Fields() []Field { return []Field{String("title").MaxLen(20).Default("")} }
 
-// mailingSeed is a permission table of mailing: anyone creates, and the invoice-mailer row of round table 55 B.
+// mailingSeed is a permission table of mailing: anyone creates, and the invoice-mailer row.
 func mailingSeed(rows ...string) []byte {
 	return []byte(`[{"name":"mailings","resource":"mailing","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},` +
 		`{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}]`)
@@ -523,7 +523,7 @@ const (
 	invoiceMailer = `{"key":"invoice-mailer","when":{"all":[{"field":"$request.handler","eq":"send_invoice"},{"field":"$request.action","eq":"patch"}]},"then":{"effect":"allow"}}`
 )
 
-// No request is z0 itself (round table 55 B): "system" is no kind a row may test, so a table that names it stops the start.
+// No request is z0 itself: "system" is no kind a row may test, so a table that names it stops the start.
 func TestNoSystemKind(t *testing.T) {
 	t.Parallel()
 	if slices.Contains(dec.Kinds, "system") {

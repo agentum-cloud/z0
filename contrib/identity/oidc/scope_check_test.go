@@ -226,7 +226,7 @@ func TestTheDeclaredClaim(t *testing.T) {
 	}
 }
 
-// Go-must: the key reads the claims before the WithClaims mapper. A mapper that writes the declared claim, azp or client_id on a third party's
+// The key reads the claims before the WithClaims mapper. A mapper that writes the declared claim, azp or client_id on a third party's
 // token exempts nothing; the mapper may still set CheckScopes on purpose.
 func TestAMapperThatWritesAClientClaimDoesNotExempt(t *testing.T) {
 	t.Parallel()
@@ -243,7 +243,8 @@ func TestAMapperThatWritesAClientClaimDoesNotExempt(t *testing.T) {
 	}
 }
 
-// Law: OidcScope (the Go list), the review's M-1. New refuses a login client with no id, an empty declared claim, two claims, a declared claim that is
+// Law: OidcScope
+// New refuses a login client with no id, an empty declared claim, two claims, a declared claim that is
 // a registered or protocol claim (aud would exempt any token whose one aud is the login client), the kind claim, and WithIDTokens without a login
 // client. One row per refused name.
 func TestNewRefusesABadLoginClient(t *testing.T) {

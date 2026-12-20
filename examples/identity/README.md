@@ -106,7 +106,7 @@ own tables of `token`, `otp`, `password`, `mfa`, `recovery` and `passkey_credent
 
 **The windows.** 30 days (`2592000000` ms) on every resource that names `user`, leaves first and `user` last, since core refuses (422) a window
 longer than the window of a resource that names it. `resources()` declares the provider's `oauth_grant`, `oauth_client_secret` and `oauth_client`
-too, and they name `user`, so they take a window as well: 15 writes. `$ADMIN` is the token of a person the rows of `setting` let write it.
+too, and they name `user`, so they take a window as well: 14 writes. `$ADMIN` is the token of a person the rows of `setting` let write it.
 
 ```bash
 for r in token otp password mfa recovery passkey_credential login_identity api_key session passkey oauth_grant oauth_client_secret oauth_client user; do

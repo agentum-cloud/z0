@@ -24,7 +24,7 @@ import (
 )
 
 // W6-AF1 (z0-laws CredTx): a write that a credential or a session licenses reads that credential or session in its own transaction. The tests
-// below are the Go-must list of the Lean phase (tools/briefs/VERDICT-lean-w6-af1.md), T1 and the change of a pending step in credtx_z0_test.go.
+// below are the cases of the law, T1 and the change of a pending step in credtx_z0_test.go.
 
 // liveSession makes a browser session of uid (browserOf: a login of the pages) and returns it as a page reads it.
 func liveSession(t *testing.T, m *Identity, uid string) bsession {
@@ -183,7 +183,7 @@ func TestALoginRacingAResetLeavesNoSessionOfTheOldPassword(t *testing.T) {
 	}
 }
 
-// Go-must 2 (CredTx nextH): every set of a password writes a hash never written before, so a hash the guard reads names one set alone.
+// CredTx nextH: every set of a password writes a hash never written before, so a hash the guard reads names one set alone.
 func TestTwoSetsOfOnePasswordStoreTwoHashes(t *testing.T) {
 	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
@@ -200,7 +200,7 @@ func TestTwoSetsOfOnePasswordStoreTwoHashes(t *testing.T) {
 	}
 }
 
-// Go-must 3 (probe P2, CredTx.rehash_keeps_concurrent_login): a rehash keeps the SHA-256 of the hash it replaced, never that hash; a login that checked
+// CredTx.rehash_keeps_concurrent_login: a rehash keeps the SHA-256 of the hash it replaced, never that hash; a login that checked
 // the replaced hash still issues, two logins at once with a rehash due both answer 200, and a cut after the rehash leaves neither hash a login.
 func TestARehashKeepsALoginOfTheHashItReplaced(t *testing.T) {
 	t.Parallel()

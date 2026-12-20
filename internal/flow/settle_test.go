@@ -70,7 +70,7 @@ func retriedRow() map[string]any {
 	return map[string]any{"id": "s2", "flow_run_id": "r", "node": "a", "try": json.Number("2"), "status": StepCompleted, "outcome": map[string]any{"ok": map[string]any{}}}
 }
 
-// TestCompensateRefusedOverAnOpenRow (FlowSettle Go-must 9): compensate is refused (outcome_unknown) while the latest row of a node, a step or an
+// TestCompensateRefusedOverAnOpenRow (FlowSettle): compensate is refused (outcome_unknown) while the latest row of a node, a step or an
 // undo, of any try, was sent and has no stored outcome; first, before the targets are read and before any wait is cancelled.
 // Law: FlowSettle.compensate_unknown_pays_twice
 func TestCompensateRefusedOverAnOpenRow(t *testing.T) {
@@ -111,7 +111,7 @@ func settleCtx(def any, rows []map[string]any, now time.Time) (context.Context, 
 	}}), &queued
 }
 
-// TestSettleRun (FlowSettle, Go-musts 2 and 4): a settle is taken for the latest row of the node, once, when it is open (failed unknown, or active
+// TestSettleRun (FlowSettle): a settle is taken for the latest row of the node, once, when it is open (failed unknown, or active
 // with a send) and from its LAST send + L on, by the database's clock; landed carries every declared output and no other. Each refusal queues
 // nothing.
 // Law: FlowSettle.settle_before_landing_pays_twice
@@ -203,7 +203,7 @@ const outputsDef = `{"steps":[
   {"stepId":"n","operationId":"create_payout","requestBody":{"amount":3},"outputs":{"nid":"$response.body#/id"}},
   {"stepId":"k","operationId":"patch_payout","parameters":{"id":"$steps.n.nid"}}]}]}`
 
-// TestSettledOutputs (FlowSettle Go-musts 6 and 11): a landed settle stores z0's own read, never the claim. On a record the request names, the claim's
+// TestSettledOutputs (FlowSettle): a landed settle stores z0's own read, never the claim. On a record the request names, the claim's
 // id must be that record's and every output is read again from it as the run's account (a record it cannot read refuses); a create, which z0 cannot
 // read back, and an undo land with no outputs, and are refused when any reference of the version reads one, an item's own steps included.
 // Law: FlowSettle.settle_outputs_observed
@@ -245,7 +245,7 @@ func TestSettledOutputs(t *testing.T) {
 	}
 }
 
-// TestNoNextTryOverAnOpenRow (FlowSettle Go-must 10): the step Hook refuses the row of a node's next try while the node's latest row is open (sent, no
+// TestNoNextTryOverAnOpenRow (FlowSettle): the step Hook refuses the row of a node's next try while the node's latest row is open (sent, no
 // stored outcome: active with a send, or failed outcome_unknown), of any try; a refusal, a not_landed, an answer or a row never sent lets it be made,
 // and a row of the same try is another runner's (the unique key's), never this refusal.
 // Law: FlowSettle.move_needs_nothing_landed

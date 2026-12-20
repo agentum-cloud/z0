@@ -23,7 +23,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity/internal/webauthn"
 )
 
-// Passkeys (round table 102, A6; Z0laws/Passkey.lean). A passkey is a credential and a factor: a person registers one with their own fresh
+// Passkeys (Z0laws/Passkey.lean). A passkey is a credential and a factor: a person registers one with their own fresh
 // login (begin_passkey, add_passkey: the WebAuthn Level 3 JSON forms, which SimpleWebAuthn's browser calls take and give unchanged), lists,
 // renames and deletes their own through the resource passkey, signs in with one alone (POST {Prefix}/login/passkey: a login of two factors, the
 // user verified on the authenticator) or answers a password login's second step with one. Every ceremony requires user verification (lead
@@ -432,7 +432,7 @@ var passkeyOptionsBody = z0.Body{
 // that is not live is the 401 invalid_code of the second step. The route is anonymous and each answer writes a row, so it is counted per address
 // first, as /authorize is (the address limit of the password routes, ten times identity.throttle.attempts within identity.throttle.window: 429
 // too_many_attempts): one address keeps at most that many challenges live. The insert stays SERIALIZABLE: Z0laws/Passkey.lean models the options
-// as one SERIALIZABLE event and states no lower level for them (no Go-must as OAuth's for /authorize's blind insert, W6-ISO I7).
+// as one SERIALIZABLE event and states no lower level for them (as it does for /authorize's blind insert).
 func (m *Identity) passkeyOptions(w http.ResponseWriter, r *http.Request) {
 	b, ok := readCapped(passkeyOptionsBody, w, r)
 	if !ok {

@@ -22,7 +22,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity/internal/webauthn/webauthntest"
 )
 
-// The tests of 18.8-PK, the Go-must list of Z0laws/Passkey.lean (PK-1 to PK-14), each named after what it proves. The rig's resource is
+// The tests of the passkeys, the cases of Z0laws/Passkey.lean (PK-1 to PK-14), each named after what it proves. The rig's resource is
 // http://localhost, so the RP ID is localhost and the one origin http://localhost (the defaults of identity.WithPasskeys).
 
 const (

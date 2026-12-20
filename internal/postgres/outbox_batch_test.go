@@ -21,8 +21,8 @@ import (
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
-// Tests of the outbox dispatcher (W6-OB: one claim loop per handler, a batch claim of the free slots, a goroutine per claimed row with a claim id
-// of its own), numbered as the Go-musts of the Lean phase (hub tools/briefs/VERDICT-lean-w6-ob.md, worded as its review corrects them).
+// Tests of the outbox dispatcher (one claim loop per handler, a batch claim of the free slots, a goroutine per claimed row with a claim id
+// of its own), numbered as the cases of its law.
 
 // pend writes n pending rows of handler h, due at base plus i milliseconds, and answers their event ids in due order.
 func (a admin) pend(h string, n int) []string {
@@ -522,7 +522,7 @@ func TestAClaimThatDidNotCommitStartsNoDelivery(t *testing.T) {
 	}
 }
 
-// The load of round table 104: a thousand rows of a handler with 256 slots whose Func waits a second drain in four rounds, about 4 s, and
+// A load: a thousand rows of a handler with 256 slots whose Func waits a second drain in four rounds, about 4 s, and
 // the deliveries hold no connection while their Funcs wait: with every slot taken, the pool (testdb.MaxConns connections) has none acquired.
 func TestAThousandSlowDeliveriesDrainInRoundsOfTheSlots(t *testing.T) {
 	t.Parallel()

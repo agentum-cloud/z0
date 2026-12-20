@@ -23,7 +23,7 @@ func sessionSeedOf(rows ...string) string {
 	return "[" + ShippedEntry("session", Rows(append(append([]string{internalWritesSession}, rows...), ShippedRow("session", "issue"))...)) + "]"
 }
 
-// SET2 S03, the pages of the provider: a row of session that denies a person refuses the login page and the second-step page (a session
+// The pages of the provider: a row of session that denies a person refuses the login page and the second-step page (a session
 // of the browser is the issue there), writes no browser session and leaves the pending row of the second step unspent.
 func TestSessionDenyRowRefusesThePage(t *testing.T) {
 	t.Parallel()

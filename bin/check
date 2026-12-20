@@ -223,8 +223,8 @@ z0vet $tmods examples/oidc-keycloak examples/identity
 # and the tests make a database of their own), each log is printed in order with its seconds and its CPU (user and sys of its go test,
 # from times), and the gate fails when any failed. The longest jobs start first (root, contrib/identity, examples/saas), so none ends the
 # gate alone after the short ones.
-# -timeout 40m: the slowest package under -race, contrib/identity, took 939 s alone (W6-NIGHT3, 2026-12-19) and passed go test's default
-# 20 minutes in the nightlies of 2026-12-18 and 19 (1202 s, 1203 s); 40 minutes is twice the old timeout and 2.5 times that run.
+# -timeout 40m: the slowest package under -race, contrib/identity, took 939 s alone and passed bin/check's old
+# 20-minute -timeout in the nightlies of 2026-12-18 and 19 (1202 s, 1203 s); 40 minutes is twice the old timeout and 2.5 times that run.
 d=$(mktemp -d)
 # shellcheck disable=SC2086
 jobs="root contrib/identity examples/saas $(printf '%s\n' $tmods | grep -vx -e contrib/identity -e examples/saas) examples/identity"

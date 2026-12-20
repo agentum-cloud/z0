@@ -115,7 +115,7 @@ func (f *createFixture) events(at time.Time) (out []string) {
 	}
 }
 
-// Go-must: a person's create that would end active is also judged as the move activate (the table is asked it, as a patch, on the record as it
+// A person's create that would end active is also judged as the move activate (the table is asked it, as a patch, on the record as it
 // would be stored); the table that allows both stores an active key and shows one value, with the create's event and the activate's;
 // the table that allows the create and denies the activate stores a pending key with no digest, shows no value, and has only the create's event.
 func TestAPersonsCreateIsJudgedAsTheActivateToo(t *testing.T) {
@@ -162,7 +162,7 @@ func TestAPersonsCreateIsJudgedAsTheActivateToo(t *testing.T) {
 	}
 }
 
-// Go-must: a Hook that sets the status active and a digest on a create changes nothing: the engine removes the digest, and the status is no
+// A Hook that sets the status active and a digest on a create changes nothing: the engine removes the digest, and the status is no
 // start for a Strict field, so the create is refused, whether or not the table would allow the activate; nothing is stored.
 func TestAHookCannotMakeACreateActive(t *testing.T) {
 	t.Parallel()
@@ -185,7 +185,7 @@ func TestAHookCannotMakeACreateActive(t *testing.T) {
 	}
 }
 
-// Go-must: the Hook of a Digest resource is asked the activate a person's create is (Move activate, Old the pending record without the
+// The Hook of a Digest resource is asked the activate a person's create is (Move activate, Old the pending record without the
 // digest), as OpActivate asks it: a Hook that refuses it leaves the create pending with no value and the create's row alone, as a table
 // that denies the activate does; a Hook that allows it (and completes the record) gives the active key, one value and both rows.
 func TestAHookIsAskedTheActivateOfAPersonsCreate(t *testing.T) {
@@ -234,7 +234,7 @@ func TestAHookIsAskedTheActivateOfAPersonsCreate(t *testing.T) {
 	}
 }
 
-// Go-must: the writes the Hook asked for while it was asked the activate of a create are done only when the activate is made: a Hook
+// The writes the Hook asked for while it was asked the activate of a create are done only when the activate is made: a Hook
 // that refuses it, or a table that denies it after the Hook, leaves none of them.
 func TestTheWritesOfARefusedActivateAreDropped(t *testing.T) {
 	t.Parallel()
@@ -270,7 +270,7 @@ func TestTheWritesOfARefusedActivateAreDropped(t *testing.T) {
 	}
 }
 
-// Go-must: the writes of a refused activate no more count as written: a later write of the same chain (here the Hook of a note the create
+// The writes of a refused activate no more count as written: a later write of the same chain (here the Hook of a note the create
 // asked for) may write the record the dropped write was to write, and it is stored.
 func TestTheRecordOfADroppedWriteMayBeWrittenLater(t *testing.T) {
 	t.Parallel()
@@ -314,7 +314,7 @@ func TestTheRecordOfADroppedWriteMayBeWrittenLater(t *testing.T) {
 	}
 }
 
-// Go-must: a rule whose scope for the activate admits the record as it would be stored but not the pending one (status = active) does not
+// A rule whose scope for the activate admits the record as it would be stored but not the pending one (status = active) does not
 // activate the create: a pending key, no value, the create's row alone.
 func TestAScopeThatLeavesOutThePendingRecordLeavesTheKeyPending(t *testing.T) {
 	t.Parallel()
@@ -347,7 +347,7 @@ func (f *createFixture) pending(at time.Time) string {
 	return id
 }
 
-// Go-must (Lean L5 OnlyEffect; lead's ruling on item 2): the Input of the activate of a Digest resource is core's to write. A create that
+// Lean L5 OnlyEffect: the Input of the activate of a Digest resource is core's to write. A create that
 // sets it and a PATCH that changes it are refused (immutable) as to any handler that is not core; the activate's route writes it, and the
 // key is made.
 func TestTheInputOfTheActivateIsCoresToWrite(t *testing.T) {
@@ -385,7 +385,7 @@ func TestTheInputOfTheActivateIsCoresToWrite(t *testing.T) {
 	}
 }
 
-// Go-must (Lean L5 activate_is_only, hook_write_not_routed, other_record_not_routed; RT81 H3): the activate of a Digest resource is core's
+// Lean L5 activate_is_only, hook_write_not_routed, other_record_not_routed: the activate of a Digest resource is core's
 // Only entry. A person's PATCH, OpAction (Tx.Action) of it, and a Hook's Writer patch of another pending key to active, within OpActivate or
 // within a create judged as the activate, are refused; nothing of them is stored. OpActivate itself commits.
 func TestOnlyCoresRouteMakesTheActivate(t *testing.T) {

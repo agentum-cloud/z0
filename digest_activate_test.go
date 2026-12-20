@@ -31,7 +31,7 @@ func (ActivateWriter) Hook() Hook {
 // anyValue matches the value of any Digest field of these tests (prefix p_ or w_, 43 characters).
 var anyValue = regexp.MustCompile(`[pw]_[A-Za-z0-9_-]{43}`)
 
-// Go-must: the Writer create of a Hook inside an activate has no holder (OpActivate strips it from the context it passes on): a person is
+// The Writer create of a Hook inside an activate has no holder (OpActivate strips it from the context it passes on): a person is
 // refused, the answer holds the value of no key, and the inner key is not made. Without the strip the inner create would succeed and put its
 // value into the answer of the activate.
 func TestAWriterCreateInsideAnActivateNeverFillsItsAnswer(t *testing.T) {
@@ -64,7 +64,7 @@ func (LooseStatusKey) Actions() []Action {
 	return []Action{Act("activate").Sets("status", "active").From("pending")}
 }
 
-// Go-must: a service whose Digest resource declares the activate move on a status that is not Strict does not start: the exit is 1 and the
+// A service whose Digest resource declares the activate move on a status that is not Strict does not start: the exit is 1 and the
 // message names the field and says Strict (a PATCH of such a status would make a key active with no value).
 func TestAStatusThatIsNotStrictDoesNotAssemble(t *testing.T) {
 	t.Parallel()

@@ -11,7 +11,7 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// SET2 S04: a refresh is an issue, asked again with the login's own age and methods; a session made before a row that requires more is
+// A refresh is an issue, asked again with the login's own age and methods; a session made before a row that requires more is
 // cut at its next refresh.
 
 const (

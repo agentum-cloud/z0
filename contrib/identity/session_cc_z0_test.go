@@ -13,7 +13,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-// SET2 S05: client_credentials is an issue too, asked as the client's actor with no user, the client's kind and the methods [].
+// client_credentials is an issue too, asked as the client's actor with no user, the client's kind and the methods [].
 
 // machine makes a service client that acts as a user and returns the form of its token request.
 func (r *regRig) machine(t *testing.T) url.Values {

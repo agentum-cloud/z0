@@ -142,7 +142,7 @@ func liveSacks(t *testing.T, pool *pgxpool.Pool) string {
 	return s
 }
 
-// Go-must 1 (SetWrite.members_are_list, members_noninterference): the members are what the writer's list with the filter returns. A filter on a field
+// SetWrite.members_are_list, members_noninterference: the members are what the writer's list with the filter returns. A filter on a field
 // the writer's mask hides reads it as empty (the shut sack of rank 7 is no member of rank >= 5, whatever its rank), a sack the get rule hides is
 // never written, and the answer counts the members; a patch over a set takes the same members.
 func TestASetWriteTakesTheListOfItsFilter(t *testing.T) {
@@ -188,7 +188,7 @@ func TestAHandlersSetIsEveryMatchOrNothing(t *testing.T) {
 	}
 }
 
-// Go-must 2 (SetWrite.set_is_each): every member is judged as its own delete or patch is, before any write, and one refusal refuses the whole: a
+// SetWrite.set_is_each: every member is judged as its own delete or patch is, before any write, and one refusal refuses the whole: a
 // row (a locked sack), the Hook (a hooked sack), a cascade child whose row refuses (a stuck rib) and the depth bound (a chain of five ribs below
 // the third sack, one level past maxDepth; its ribs name a sack outside the set): nothing is written, no outbox row.
 func TestASetWriteRefusedForOneMemberWritesNothing(t *testing.T) {
@@ -247,7 +247,7 @@ func TestASetWriteRefusedForOneMemberWritesNothing(t *testing.T) {
 	}
 }
 
-// R-1 (SetWrite Go-must 2): the members are judged on the statement's snapshot, before any of them is written: a Hook that keeps the last sack of
+// R-1 (SetWrite.set_is_each): the members are judged on the statement's snapshot, before any of them is written: a Hook that keeps the last sack of
 // its title lets a set of the two go, where the same deletes one by one refuse the second.
 func TestASetIsJudgedOnItsSnapshot(t *testing.T) {
 	t.Parallel()
@@ -273,7 +273,7 @@ func TestASetIsJudgedOnItsSnapshot(t *testing.T) {
 	}
 }
 
-// R-1 with a rule (SetWrite Go-must 2: a count of the rule over the same table, "not the user's last grant" over a set of two): the row keeps the
+// R-1 with a rule (SetWrite.set_is_each: a count of the rule over the same table, "not the user's last grant" over a set of two): the row keeps the
 // last live sack titled "last"; the deletes one by one refuse the second, and the set of the two, each judged on the snapshot where the other is
 // live, goes.
 func TestARuleOverTheSameTableJudgesASetOnItsSnapshot(t *testing.T) {
@@ -328,7 +328,7 @@ func TestASetAndACascadeOfLargeRecordsGoWhole(t *testing.T) {
 	}
 }
 
-// Go-must 3 (SetWrite.set_is_each, two_cycle_set_passes; check B once for the set): two members that name each other go together, where either
+// SetWrite.set_is_each, two_cycle_set_passes, check B once for the set: two members that name each other go together, where either
 // alone is 409 referenced; a member a live record outside the set names refuses the whole set with 409 referenced, nothing deleted.
 func TestCheckBIsJudgedOnceForTheSet(t *testing.T) {
 	t.Parallel()
@@ -363,7 +363,7 @@ func TestCheckBIsJudgedOnceForTheSet(t *testing.T) {
 	}
 }
 
-// Go-must 4 and 5 (SetWrite.dup_child_one_event, the answer): a rib both of whose sacks are members is deleted once with one event, a rib of one
+// SetWrite.dup_child_one_event, and the answer: a rib both of whose sacks are members is deleted once with one event, a rib of one
 // member once too, and the answer counts the two sacks, never their children.
 func TestARecordTwoMembersReachIsWrittenOnce(t *testing.T) {
 	t.Parallel()
@@ -393,7 +393,7 @@ func TestARecordTwoMembersReachIsWrittenOnce(t *testing.T) {
 	}
 }
 
-// Go-must 6 and 7 (no cap of writes; one SERIALIZABLE transaction): 5,000 members, five times the thousand writes of a Do, are deleted by one
+// No cap of writes, one SERIALIZABLE transaction: 5,000 members, five times the thousand writes of a Do, are deleted by one
 // call in one transaction: one event each, all of one request.
 func TestASetOf5000IsOneWrite(t *testing.T) {
 	t.Parallel()

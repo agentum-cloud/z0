@@ -17,7 +17,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// Law: SecretDigest.regenerate_overlap (the tests of these Go-musts: HANDOFF-lean-18.6, numbers 1 to 7).
+// Law: SecretDigest.regenerate_overlap
 
 var (
 	rotOverlap = &Setting[time.Duration]{Key: "test.rot.overlap", Default: time.Hour, Max: 24 * time.Hour, Doc: "How long the old value of a Rot still opens."}
@@ -92,7 +92,7 @@ func rotTime(t *testing.T, v any) time.Time {
 	return at
 }
 
-// Go-must 1 and 5: only a person with no Via regenerates an active record (403 for any other chain, a pending record is refused, a deleted one is
+// Only a person with no Via regenerates an active record (403 for any other chain, a pending record is refused, a deleted one is
 // 404); the new value is shown once and never kept with the Idempotency-Key answer; the digest it replaces becomes the previous one; a second
 // regenerate drops the digest before it at once.
 func TestARegenerateShowsTheNewValueOnceToAPerson(t *testing.T) {
@@ -177,7 +177,7 @@ func TestARegenerateShowsTheNewValueOnceToAPerson(t *testing.T) {
 	}
 }
 
-// Go-must 4: the window ends at the instant of the request plus the setting; a window of no time ends at that instant.
+// The window ends at the instant of the request plus the setting; a window of no time ends at that instant.
 func TestTheWindowOfARegenerateIsTheSettingFromTheRequestClock(t *testing.T) {
 	t.Parallel()
 	u, store := appOver(t, digestActor, RotNow{})
@@ -191,7 +191,7 @@ func TestTheWindowOfARegenerateIsTheSettingFromTheRequestClock(t *testing.T) {
 	}
 }
 
-// Go-must 3: a create, PUT or PATCH that names the previous digest or the window end is 400 generated and changes nothing; a PUT or PATCH that
+// A create, PUT or PATCH that names the previous digest or the window end is 400 generated and changes nothing; a PUT or PATCH that
 // leaves them out keeps both (the Go keeps the window end on a PUT, where the Lean model drops it, and fails closed); a Hook cannot set either.
 //
 //testhygiene:serial writes forge, package state other tests share
@@ -251,7 +251,7 @@ func TestThePreviousDigestAndTheWindowEndAreMadeByTheRegenerateAlone(t *testing.
 	}
 }
 
-// Go-must 2: a draw is redone, with no 409, when a live row holds its digest as the current OR the previous one. The random source is fixed: a
+// A draw is redone, with no 409, when a live row holds its digest as the current OR the previous one. The random source is fixed: a
 // first run learns the draws of a create, an activate and a regenerate, and each later run seeds a row whose previous digest is one of them.
 //
 //testhygiene:serial cryptotest.SetGlobalRandom: the random source is the process's
@@ -296,7 +296,7 @@ func TestADrawHeldByAnotherRowAsItsPreviousDigestIsRedone(t *testing.T) {
 	}
 }
 
-// Go-must 7: concurrent regenerates of one record with the same If-Match: one wins, the others are refused with no value, and the stored
+// Concurrent regenerates of one record with the same If-Match: one wins, the others are refused with no value, and the stored
 // digests are those of the winner's value and the value it replaced.
 func TestConcurrentRegeneratesOfOneRecordShowOneValue(t *testing.T) {
 	t.Parallel()

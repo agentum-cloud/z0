@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// IDR S04, OIDC-Core-11-1 and 11-2, RFC 9700 4.14.2: a client's token comes with a refresh token only when the grant holds offline_access
+// OIDC-Core-11-1 and 11-2, RFC 9700 4.14.2: a client's token comes with a refresh token only when the grant holds offline_access
 // (offlineConsented), and a grant gets it from a consent page that names it or for a client the operator trusts; in both the policy is asked
 // with the scope.
 

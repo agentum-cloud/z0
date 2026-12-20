@@ -209,7 +209,8 @@ func TestAStrictFieldNoActionSetsChangesOnlyByItsAction(t *testing.T) {
 	})
 }
 
-// Law: Actions.strict_any_by_action (review L-3 of 18.62): the Writer of a recount's Hook that patches the count of another meter makes a
+// Law: Actions.strict_any_by_action
+// The Writer of a recount's Hook that patches the count of another meter makes a
 // plain patch (the route's action names its own record alone), refused as an invalid write of the Hook, and the whole Do with it; the
 // /batch operations of recount and of
 // close, whose Inputs hold count, are those actions.
@@ -504,7 +505,7 @@ func rawSet(t *testing.T, a *App, resource, url string, set map[string]any) {
 	}
 }
 
-// MaskWrite Go-must 2 (review M-3 of the law): an Enum field a declared action moves is guarded, so where the caller's mask hides it a plain
+// MaskWrite: an Enum field a declared action moves is guarded, so where the caller's mask hides it a plain
 // write that names it, an edge of pay or ship included, answers unknown_field whatever the stored value: lanyards at new, paid and shipped
 // give one answer to every value, by PATCH and by a /batch patch; only the action's route moves it, and the PUT of the GET keeps it.
 func TestAHiddenMovedEnumIsOutsideAPlainWrite(t *testing.T) {
@@ -537,7 +538,7 @@ func TestAHiddenMovedEnumIsOutsideAPlainWrite(t *testing.T) {
 	})
 }
 
-// MaskWrite Go-must 5 (check_all_breaks, check_outside_breaks, check_by_equality_breaks): Check skips, by provenance, a value that comes from
+// MaskWrite (check_all_breaks, check_outside_breaks, check_by_equality_breaks): Check skips, by provenance, a value that comes from
 // the store where the caller's mask hides its field, never by comparing values. A lanyard's stored memo (write-only) and imm (outside) break
 // limits raised since (written past the engine): a PATCH of note and the PUT of the GET succeed, where a pennant, which shows both, is
 // refused; a PATCH that sends the hidden memo with a value that breaks its limit is refused, whether the stored memo is that value or another.
@@ -592,7 +593,7 @@ func TestCheckSkipsAHiddenStoredValueByProvenance(t *testing.T) {
 	})
 }
 
-// MaskWrite Go-must 6 (review H-2 of 18.62, delta 2): a replace writes each hidden field that is not outside (the body's value, its Default or
+// MaskWrite: a replace writes each hidden field that is not outside (the body's value, its Default or
 // null), so it changes it by provenance. A lanyard whose get row shows note alone and whose edit row lists note: the PUT of what the GET showed
 // would wipe the write-only memo, so the row refuses it (403) and memo keeps its value; a PATCH of note leaves memo out and commits, memo kept;
 // a PATCH that names memo is refused, as before.
@@ -642,7 +643,7 @@ func (Coupon) Fields() []Field {
 		String("code").Digest("c_"), String("hint").HintOf("code", 6)}
 }
 
-// MaskWrite Go-must 6 (review M-4 of 18.62, delta 3): a replace keeps an unsent Secret or z0-made field (keepSecrets), so it does not change
+// MaskWrite: a replace keeps an unsent Secret or z0-made field (keepSecrets), so it does not change
 // one the caller's mask hides. A coupon whose get row shows title and note and whose edit row lists note: the PUT of what the GET showed,
 // with a new note, commits and keeps the stored pin, code and hint.
 func TestAReplaceKeepsAHiddenSecretAndDigest(t *testing.T) {
@@ -704,7 +705,7 @@ type Plaque struct{ Schema }
 func (Plaque) Fields() []Field { return Placard{}.Fields() }
 func (Plaque) Edges() []Edge   { return []Edge{To("customer", Customer{}).Optional()} }
 
-// MaskWrite Go-must 6 (ref_by_value_breaks; RefScope amended): for a Ref the caller's mask hides, the write changes it when the body names it.
+// MaskWrite (ref_by_value_breaks; RefScope): for a Ref the caller's mask hides, the write changes it when the body names it.
 // A PATCH that sends the stored target again asks the token's customers:read as one that names another target does, so a right and a wrong
 // guess get one answer; with customers:read it commits, and a PATCH that leaves it out asks nothing. (A shown Ref sent again asks nothing:
 // TestAnUnchangedReferenceOfAWriteAsksNoReadScope.)

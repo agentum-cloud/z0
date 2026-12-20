@@ -25,7 +25,7 @@ import (
 // The tests of 18.8-P1b (IdentityPredicates, "Revoke ≡ soft delete, and the cascades into token") that need the module's internals; the
 // others are p1b_z0_test.go.
 
-// Go-must 4: every row of a family carries the family's grant and its client's row, and a rotation copies them, so the cascade of either edge
+// Every row of a family carries the family's grant and its client's row, and a rotation copies them, so the cascade of either edge
 // matches whole families: after two rotations every row of the family names the first row's grant and client. The grant's delete then ends
 // every one of them in its commit (cascade_ends_family).
 // Law: IdentityPredicates.cascade_is_revoke
@@ -59,7 +59,7 @@ func TestARotatedFamilyNamesItsGrantAndClient(t *testing.T) {
 	}
 }
 
-// Go-must 6 (H2) on token: a login's insert reads its session record live in its own statement, so it and the record's delete (its cascade into
+// On token: a login's insert reads its session record live in its own statement, so it and the record's delete (its cascade into
 // token) conflict under SERIALIZABLE. Interleaved both ways (the insert's snapshot before the delete's commit, its statement before or after
 // it), the insert's transaction fails 40001 or writes nothing, and its retry writes nothing; no live token names the deleted record.
 // Law: Reference.raw_put_preserves
@@ -167,7 +167,7 @@ func (g *raceGate) after() {
 	}
 }
 
-// Go-must 6 (H2), for every pair of a Private child and the parent it names: the child's insert reads the parent live in its own statement, so it
+// For every pair of a Private child and the parent it names: the child's insert reads the parent live in its own statement, so it
 // and the parent's delete (its cascade into the child) conflict under SERIALIZABLE, in both orders (the delete's commit before the insert's
 // statement, the insert's statement before the delete's commit). The writer's first attempt fails 40001 (it ran again: two attempts), the run again
 // writes nothing (no row, or for an otp a challenge that names no user), and no live row names the deleted parent. A later edit that drops
@@ -340,7 +340,7 @@ func TestAChildInsertRacingItsParentsDeleteLeavesNoOrphan(t *testing.T) {
 	}
 }
 
-// Go-must 6 on the user's children: the raw writes of mfa (enrol), recovery (regenerate) and password (set, change, reset) read can_act of the
+// On the user's children: the raw writes of mfa (enrol), recovery (regenerate) and password (set, change, reset) read can_act of the
 // user in their own statement: after the user's delete none of them writes a row. (An otp that names a user is issued by signupSQL and otpSQL
 // under the same read.)
 // Law: Reference.raw_put_preserves
@@ -462,7 +462,7 @@ func TestTheBoundOfAStoredScopesListFollowsTheDeclaredScopes(t *testing.T) {
 // restoreOfPrivate is a statement that sets deleted_at to NULL on a table of the module's Private resources.
 var restoreOfPrivate = regexp.MustCompile(`update (?:public\.)?(?:token|otp|mfa|recovery|password|attempt|proof_used|auth_request|registration|signing_horizon)\b[^;` + "`" + `]*deleted_at ?= ?null`)
 
-// Go-must 7: no SQL of the module brings a row of its Private tables back, a token above all: no statement sets their deleted_at to NULL (the
+// No SQL of the module brings a row of its Private tables back, a token above all: no statement sets their deleted_at to NULL (the
 // literal, in every file of the module's SQL and Go). A token has no restore operation: it is Private.
 // Law: Reference.deleted_stays_deleted
 func TestNoSQLOfTheModuleRestoresARow(t *testing.T) {

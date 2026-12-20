@@ -23,7 +23,7 @@ import (
 
 // The fetch of a client metadata document and the post of a logout token to a client's backchannel_logout_uri (backchannel.go) are the two
 // requests the provider makes to an address a stranger chose, and both go through the one client of this file (fetcher.client), with its own
-// rules (draft-ietf-oauth-client-id-metadata-document 6, 10.7, 10.11; ASVS V1.3.6; round table 102, H3): https on port 443 only; every
+// rules (draft-ietf-oauth-client-id-metadata-document 6, 10.7, 10.11; ASVS V1.3.6): https on port 443 only; every
 // address the name resolves to is checked, and the connection is made to the checked address, which is checked again by the dialer at the
 // moment of the connect (a name cannot change its answer between the check and the connection); no redirect is followed; no proxy, no cookie, no
 // credential; at most maxDocBytes read; one total time limit; a User-Agent that names no operator.

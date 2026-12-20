@@ -148,8 +148,8 @@ func TestCompensateKeepsTheWait(t *testing.T) {
 	})
 }
 
-// TestCompensateEmptyPlanIsIncident (Lean `empty_plan_is_incident`): a step is sent and has no answer; compensate is refused over it (FlowSettle Go-must
-// 9), so the run is made compensating past the move's Hook; the step is sent again and refused, nothing was sent, the plan is empty, and the run is an
+// TestCompensateEmptyPlanIsIncident (Lean `empty_plan_is_incident`): a step is sent and has no answer; compensate is refused over it (FlowSettle),
+// so the run is made compensating past the move's Hook; the step is sent again and refused, nothing was sent, the plan is empty, and the run is an
 // incident, never `compensated`. A second compensate is refused; terminate ends it.
 func TestCompensateEmptyPlanIsIncident(t *testing.T) {
 	t.Parallel()
@@ -184,7 +184,7 @@ func TestCompensateEmptyPlanIsIncident(t *testing.T) {
 			rows := w.stepRows(run, "a")
 			return len(rows) == 1 && rows[0]["outcome"] == nil && rows[0][fl.SentAtKey] != nil
 		})
-		if code := w.move(run, "compensate"); code != 422 { // a step sent with no answer refuses the move first (FlowSettle Go-must 9)
+		if code := w.move(run, "compensate"); code != 422 { // a step sent with no answer refuses the move first (FlowSettle)
 			t.Fatalf("compensate: %d", code)
 		}
 		w.sqlMove(run, fl.RunCompensating, 2) // the move, past its Hook: the driver's own resolution is the guard behind it

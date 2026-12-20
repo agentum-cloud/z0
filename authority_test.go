@@ -17,7 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// The Go-musts of L6 (story 18.4a) that no older test holds: A1, A4, A6, A7, A8 and the one rule of a caller's marked question.
+// The cases of the law L6 that no older test holds: A1, A4, A6, A7, A8 and the one rule of a caller's marked question.
 
 // apiAs sends a POST of body to /plural through the api of the handler app_mod of a, as auth when auth is set, and answers the status.
 func apiAs(a *App, ctx context.Context, auth *Authority, plural, body string) int {

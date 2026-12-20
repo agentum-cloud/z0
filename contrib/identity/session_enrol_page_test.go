@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-// SET2 S08: a person the rows of session refuse at the password of the login page, who has no factor and whom the rows would let in with one,
+// A person the rows of session refuse at the password of the login page, who has no factor and whom the rows would let in with one,
 // sees the page mfa_enroll (the secret, the otpauth link, a code field) and gets no browser session until the first code is right; the same page
 // is the answer of /authorize to a session made before the rows, for a person with no factor. No QR code (an app replaces the page).
 

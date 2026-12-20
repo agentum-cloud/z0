@@ -52,7 +52,7 @@ func stopForge() {
 
 var mergePatch = []string{"Content-Type", "application/merge-patch+json"}
 
-// Go-must: the engine owns the digest and the hint on EVERY write: what a Hook leaves in them on a patch or a replace is
+// The engine owns the digest and the hint on EVERY write: what a Hook leaves in them on a patch or a replace is
 // put back as stored. A forged digest on a pending key does not authenticate; a cleared one does not make an active key pending again.
 //
 //testhygiene:serial writes forge, package state other tests share
@@ -102,7 +102,7 @@ func TestAHookCannotForgeOrClearTheDigestOnAnUpdate(t *testing.T) {
 	})
 }
 
-// Go-must: on a resource with a Digest field, a body of any write (create, PUT, PATCH, activate)
+// On a resource with a Digest field, a body of any write (create, PUT, PATCH, activate)
 // that names created_at, the digest or the hint is 400 generated, whatever the value (the stored one included): the window cannot be moved
 // and the digest cannot be written by a client. The activate takes no other member either (400 unknown_field), and stores nothing.
 func TestABodyThatNamesTheClockTheDigestOrTheHintIsRefusedOnEveryWrite(t *testing.T) {
@@ -166,7 +166,7 @@ func (SelfNester) Hook() Hook {
 	}
 }
 
-// Go-must 9a: a create nested inside the create of a Digest resource, of the same resource or of another, has no holder: it is refused
+// A create nested inside the create of a Digest resource, of the same resource or of another, has no holder: it is refused
 // 400 generated, nothing is made, and the answer of the outer create holds no value (it never holds the inner key's).
 func TestACreateNestedInADigestCreateNeverFillsTheOuterAnswer(t *testing.T) {
 	t.Parallel()
@@ -194,7 +194,7 @@ func controlsOf(t *testing.T, url string, who []string) map[string]any {
 	return controls
 }
 
-// Go-must (the write and its control agree): the document of a pending key offers the activate control to a person the table allows, and only then: the
+// The write and its control agree: the document of a pending key offers the activate control to a person the table allows, and only then: the
 // control is there exactly when the write would be 200. An agent, a table that denies activate, an active key and an expired one get none.
 func TestTheProbeOffersTheActivateControlWhereTheWriteWouldBeAllowed(t *testing.T) {
 	t.Parallel()
@@ -255,7 +255,7 @@ func (StatusKey) Actions() []Action {
 	return []Action{Act("activate").Sets("status", "active").From("pending")}
 }
 
-// Go-must: the declared activate move is made with the value in one write (status and digest together), and no other write makes
+// The declared activate move is made with the value in one write (status and digest together), and no other write makes
 // that edge: a PATCH of the status by an agent or a person is refused, so no key is active with no value, or stuck.
 func TestTheStatusOfAKeyMovesByActivateAlone(t *testing.T) {
 	t.Parallel()
@@ -288,7 +288,7 @@ func TestTheStatusOfAKeyMovesByActivateAlone(t *testing.T) {
 	})
 }
 
-// Go-must: a person's create of a resource that declares the move activate does both in one write: it is stored active, with its digest;
+// A person's create of a resource that declares the move activate does both in one write: it is stored active, with its digest;
 // the create of an agent is stored pending with none, and cannot name active; the key a person made cannot be activated again.
 func TestAPersonsCreateEndsActiveAndAnAgentsPending(t *testing.T) {
 	t.Parallel()
@@ -330,7 +330,7 @@ type GatedKey struct{ Schema }
 func (GatedKey) Fields() []Field   { return StatusKey{}.Fields() }
 func (GatedKey) Actions() []Action { return StatusKey{}.Actions() }
 
-// Go-must: a person's create is judged as the activate too: a table that allows the create and denies the activate gives the person a
+// A person's create is judged as the activate too: a table that allows the create and denies the activate gives the person a
 // pending key (201, no value, no digest, status pending), and its own activate is a 403.
 func TestAPersonWhoMayNotActivateGetsAPendingKey(t *testing.T) {
 	t.Parallel()
@@ -363,7 +363,7 @@ func (InputKey) Actions() []Action {
 	return []Action{Act("activate").Sets("status", "active").From("pending").Input("note")}
 }
 
-// Go-must: the body of the activate is validated as a patch is: a member that is no input of the declared move
+// The body of the activate is validated as a patch is: a member that is no input of the declared move
 // (name, status, the digest) is refused, an input with an invalid value is refused, and a refused activate writes nothing and shows no value.
 func TestTheBodyOfAnActivateIsValidatedAsAPatchIs(t *testing.T) {
 	t.Parallel()

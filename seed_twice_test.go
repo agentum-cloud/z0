@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// SET2 S02: WithSeed may be given more than once (the app and a module that keeps a resource of its own): the entries are taken in the
+// WithSeed may be given more than once (the app and a module that keeps a resource of its own): the entries are taken in the
 // order given; a resource or a name seeded twice stops the start (exit 2) naming both entries.
 
 var seedSchemas = []Interface{Lobby{}, Mailing{}}

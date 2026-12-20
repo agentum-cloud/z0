@@ -34,7 +34,7 @@ func authSend(f *authFixture, method, path, body, tok string, hdr ...string) (in
 	return w.Code, w.Body.String()
 }
 
-// Go-must 7a, 7b: with real authentication, a person's token gets the value on the REST create; an agent's, a service's, a
+// With real authentication, a person's token gets the value on the REST create; an agent's, a service's, a
 // verifier that says nothing, and every word that is no kind get a pending key; no token is 401 and makes no key; and only a person's token
 // activates a pending key (the agent's own is 403).
 func TestTheValueGoesToAPersonsTokenOnRESTAndToNoOther(t *testing.T) {
@@ -79,7 +79,7 @@ var (
 	idText    = regexp.MustCompile(`"id":"([0-9a-f-]{36})"`)
 )
 
-// Go-must 7a: MCP over HTTP acts at most as an agent (TestMCPKindAtMostAgent), so no token gets the value in the answer of its create
+// MCP over HTTP acts at most as an agent (TestMCPKindAtMostAgent), so no token gets the value in the answer of its create
 // tool, a person's included: the key is pending, a read through MCP shows no value, and the person's own REST token then activates it.
 // A person who wants the value signs in over REST or the app: the token of MCP never gets it.
 func TestNoTokenGetsTheValueThroughMCPAndAPersonActivatesAfterwards(t *testing.T) {
@@ -115,7 +115,7 @@ func TestNoTokenGetsTheValueThroughMCPAndAPersonActivatesAfterwards(t *testing.T
 	}
 }
 
-// Go-must 9b: a create made through a Hook's Writer by an agent has no holder and gets a pending key, and so does the one nested in
+// A create made through a Hook's Writer by an agent has no holder and gets a pending key, and so does the one nested in
 // it; neither shows a value. (A person's nested create is refused: TestACreateNestedInADigestCreateNeverFillsTheOuterAnswer.)
 func TestAHookWriterCreateByAnAgentIsPending(t *testing.T) {
 	t.Parallel()
@@ -133,7 +133,7 @@ func TestAHookWriterCreateByAnAgentIsPending(t *testing.T) {
 	})
 }
 
-// Go-must 5: a replay of a create, and of an activate, under one Idempotency-Key answers the kept record, says it is a replay and
+// A replay of a create, and of an activate, under one Idempotency-Key answers the kept record, says it is a replay and
 // shows no value; the first answer of each is no-store and shows the value once.
 func TestAReplayOfACreateAndOfAnActivateIsMarkedAndHidesTheValue(t *testing.T) {
 	t.Parallel()

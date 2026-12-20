@@ -23,8 +23,8 @@ import (
 	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
-// W6-OV (z0-laws OverridePaths): an override runs through one dispatch on REST, MCP's run and /batch, is offered on its row's scope alone,
-// binds the Approval-Request it cites to its first write, and a bulk requeue is a /batch of retries. The Go-musts 1 to 9 of the law's header.
+// z0-laws OverridePaths: an override runs through one dispatch on REST, MCP's run and /batch, is offered on its row's scope alone,
+// binds the Approval-Request it cites to its first write, and a bulk requeue is a /batch of retries. The tests below are the cases 1 to 9 of the law's header.
 
 // ovModes is the mode of the handler of the dispatch of each carrier, by its id: what its Dos write (ovServe).
 var ovModes sync.Map
@@ -209,7 +209,7 @@ func (f *obFix) voted(tok, op, id string) string {
 	return r
 }
 
-// Go-musts 1 and 2 (mcp_as_rest): a login narrowed to the row's scope gets the dispatch on REST and through MCP (the control is offered on its
+// mcp_as_rest: a login narrowed to the row's scope gets the dispatch on REST and through MCP (the control is offered on its
 // scope alone: the module's Only refuses a client's own question of the row), alike; one without the row's scope is refused on REST, naming
 // it, and MCP offers it no control. A batch item of the module's override is refused 400 for both (H-2: a module's override runs on its route
 // and on MCP, not in /batch), alone or beside a plain item, and nothing of it runs.
@@ -264,7 +264,7 @@ func TestAnOverrideIsAlikeOnEveryPath(t *testing.T) {
 	}
 }
 
-// Go-must 4 (batch_one_isolation) and H-2: a module's override is refused in a batch, a dry run too, and runs nothing; a retry of an outbox row
+// batch_one_isolation: a module's override is refused in a batch, a dry run too, and runs nothing; a retry of an outbox row
 // with any SERIALIZABLE item is refused 400 before anything runs; with an Idempotency-Key a batch of outbox moves is refused, as their route
 // refuses one.
 func TestABatchRefusesAModuleOverride(t *testing.T) {
@@ -293,7 +293,7 @@ func TestABatchRefusesAModuleOverride(t *testing.T) {
 	}
 }
 
-// Go-must 5 (req_batch_*): a bulk requeue is a batch of retries, judged in one snapshot and run in one READ COMMITTED transaction, all or none.
+// req_batch_*: a bulk requeue is a batch of retries, judged in one snapshot and run in one READ COMMITTED transaction, all or none.
 func TestABulkRequeueIsABatchOfRetries(t *testing.T) {
 	t.Parallel()
 	f := obApp(t, apVerify, "["+allowRow+","+denyMail+"]")
@@ -355,7 +355,7 @@ func TestABulkRequeueIsABatchOfRetries(t *testing.T) {
 	}
 }
 
-// Go-musts 6, 7 and 9 for an outbox move: the request on a dead row is stamped from a View with the row's revision and the requester's get;
+// Cases 6, 7 and 9 for an outbox move: the request on a dead row is stamped from a View with the row's revision and the requester's get;
 // a cited retry binds it in a SERIALIZABLE transaction that reads no outbox row, then requeues; a request whose row was requeued and died
 // again, and a batch whose second request is cancelled, are refused and leave every request and row as it was.
 func TestACitedOutboxRetryBindsItsRevision(t *testing.T) {
@@ -447,7 +447,7 @@ func TestACitedOutboxRetryBindsItsRevision(t *testing.T) {
 	code, b = f.do(apAgentAlice, "POST", "/outbox_messages/"+dry+"/retry", "", "Approval-Request", rd)
 	mustHave(t, "the run after the dry run", code, b, 204)
 
-	// Go-must 9: a batch binds its citations in one transaction: the second cancelled refuses both, and changes no request and no row
+	// Case 9: a batch binds its citations in one transaction: the second cancelled refuses both, and changes no request and no row
 	x, y := f.row("ghost", "dead"), f.row("ghost", "dead")
 	rx, ry := f.voted(apAgentAlice, "retry_outbox_message", x), f.voted(apAgentAlice, "retry_outbox_message", y)
 	if code, b := f.do(apAgentAlice, "POST", "/approval_requests/"+ry+"/cancel", "", "If-Match", `"1.z0"`); code != 200 {
@@ -466,7 +466,7 @@ func TestACitedOutboxRetryBindsItsRevision(t *testing.T) {
 	}
 }
 
-// Go-must 7 for a Do-based override (override_used_once, override_four_eyes): Alice's agent asks to dispatch, Alice approves, the agent's
+// Case 7 for a Do-based override (override_used_once, override_four_eyes): Alice's agent asks to dispatch, Alice approves, the agent's
 // dispatch citing the request runs once on each path and uses it; an uncited one, a second one, an aborted Do, a first Do as another principal
 // and a first write that is not the row's own are refused with the request left as it was.
 func TestAnOverrideBindsItsCitation(t *testing.T) {
@@ -573,7 +573,7 @@ func TestRequestsOnAnOutboxRowNeverWaitOnASecondConnection(t *testing.T) {
 	}
 }
 
-// Go-must 8 (binds_row_write_only): the citation binds the row's own write, once: a later Do that dispatches again, and one that patches the
+// Case 8 (binds_row_write_only): the citation binds the row's own write, once: a later Do that dispatches again, and one that patches the
 // carrier under a row that asks for a request, are refused; the first write stays, and the request is used once.
 func TestACitationBindsOneWrite(t *testing.T) {
 	t.Parallel()

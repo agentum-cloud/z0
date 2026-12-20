@@ -23,7 +23,7 @@ import (
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
-// W6-SA (SessionAsk.lean, the Go-must list): the table of session is asked in the issuing transaction, on its one connection, and the issue stays
+// The cases of SessionAsk.lean: the table of session is asked in the issuing transaction, on its one connection, and the issue stays
 // SERIALIZABLE, so that a writer that takes the allowance away and ends the user's families by a predicate never commits next to an issue the table
 // now refuses.
 
@@ -91,7 +91,7 @@ func loginAt(through http.Handler, email string, n int) int {
 	return w.Code
 }
 
-// Go-must 1: a login, a code redemption (and the code's issue before it) and a refresh each succeed on a pool of ONE connection: no issue holds
+// A login, a code redemption (and the code's issue before it) and a refresh each succeed on a pool of ONE connection: no issue holds
 // its transaction's connection while it takes a second one for the question.
 func TestEveryIssueNeedsOneConnection(t *testing.T) {
 	t.Parallel()
@@ -109,7 +109,7 @@ func TestEveryIssueNeedsOneConnection(t *testing.T) {
 	}
 }
 
-// Go-must 2: every read the judge makes is a statement of the issuing transaction: on its backend (the pid of the transaction), with no acquire of
+// Every read the judge makes is a statement of the issuing transaction: on its backend (the pid of the transaction), with no acquire of
 // the pool of its own; for a login (a Do), a code's issue and redemption and a refresh (a z0.Serializable of the module).
 func TestTheQuestionIsReadOnTheIssuingConnection(t *testing.T) {
 	t.Parallel()
@@ -162,7 +162,7 @@ func contains(s []uint32, v uint32) bool {
 	return false
 }
 
-// Go-must 3: the issue runs SERIALIZABLE whatever the database's default says: pinned in its BEGIN, for the module's z0.Serializable (a code's
+// The issue runs SERIALIZABLE whatever the database's default says: pinned in its BEGIN, for the module's z0.Serializable (a code's
 // redemption, a refresh) and for its Do (a login).
 func TestTheIssueIsSerializableWhateverTheDefaultIs(t *testing.T) {
 	t.Parallel()
@@ -337,7 +337,7 @@ var writers = map[string]func(m *Identity, app *z0.App, uid string) func(context
 	},
 }
 
-// Go-must 4 (asked_keeps_cut, red on 150a4857 by put_breaks): a SERIALIZABLE writer that removes what the rows of session require of a user and ends
+// asked_keeps_cut (put_breaks is its control): a SERIALIZABLE writer that removes what the rows of session require of a user and ends
 // that user's live families by a predicate commits after the redemption's ask and before its insert. The two never both commit: the redemption
 // fails with 40001, runs again and is refused. On 150a4857 the ask is read on another connection, the redemption reads nothing the writer writes,
 // and both commit.
@@ -364,7 +364,7 @@ func TestARedemptionIsNeverLiveUnderATableThatNowRefuses(t *testing.T) {
 	}
 }
 
-// Go-must 4 and 5 for a login (the module's Do): the same race with the hand-written sweep and with z0's own sweeping writers, the password reset
+// For a login (the module's Do): the same race with the hand-written sweep and with z0's own sweeping writers, the password reset
 // (identity.end_credentials) and the delete of the user (the cascade into its sessions, read by a predicate over the user). The login that lost
 // runs again, asks again and is refused; no record and no token of the user is left live.
 func TestALoginIsNeverLiveUnderATableThatNowRefuses(t *testing.T) {
@@ -391,7 +391,7 @@ func TestALoginIsNeverLiveUnderATableThatNowRefuses(t *testing.T) {
 	}
 }
 
-// The control of Go-must 3 (skew_needs_ssi, snapshot_isolation_breaks): the same race with the issue at REPEATABLE READ commits both, and leaves a live
+// The control of the SERIALIZABLE issue (skew_needs_ssi, snapshot_isolation_breaks): the same race with the issue at REPEATABLE READ commits both, and leaves a live
 // family the table refuses (write skew, which only SSI sees); at SERIALIZABLE the issue fails with 40001. At SERIALIZABLE it asks through
 // z0.AllowedIn on a transaction of the test's own, as the module does; at REPEATABLE READ the seam refuses to ask (it reads the level from the
 // database: W6-ISO part 2, DL1), so the control reads there what the table's input reads (the user's live links), in the issue's snapshot.

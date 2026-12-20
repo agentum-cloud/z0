@@ -23,7 +23,8 @@ func counter() Resource {
 	}}
 }
 
-// Law: Actions.strict_any_born (the Go-must of review M-1): a create holds each Strict field at its start by the field's type, never by a
+// Law: Actions.strict_any_born
+// A create holds each Strict field at its start by the field's type, never by a
 // string cast that reads every Int and Bool as "".
 func TestStrictFaultHoldsACreateAtTheStartByTheFieldsType(t *testing.T) {
 	t.Parallel()
@@ -101,7 +102,7 @@ func TestAStrictFieldOfAnyTypeIsDeclaredWithAStartAndAnAction(t *testing.T) {
 	}
 }
 
-// MaskWrite.changed (Go-must 6): a field named holds (the caller's mask hides it) is changed when the write names it, never by its values: a
+// MaskWrite.changed: a field named holds (the caller's mask hides it) is changed when the write names it, never by its values: a
 // value sent again is a change, a value the write moves without naming it is none; a field named does not hold is judged by its values.
 func TestEditsCountAHiddenFieldByProvenance(t *testing.T) {
 	t.Parallel()

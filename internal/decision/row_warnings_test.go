@@ -70,7 +70,7 @@ func TestTheRowWarnings(t *testing.T) {
 	}
 }
 
-// reads_hidden (z0-laws MaskWrite, Go-must 11, write_declassify): a row that may judge a patch or an update and reads a field ($old.f,
+// reads_hidden (z0-laws MaskWrite, write_declassify): a row that may judge a patch or an update and reads a field ($old.f,
 // $new.f or f) that a get row of the same table leaves out of its fields warns, and so does a get row that reads a field its own fields leave
 // out; the table saves. A field every get row shows, a create row and a table whose get rows list no fields warn nothing.
 func TestARowThatReadsAFieldTheTableCanHideWarns(t *testing.T) {

@@ -68,7 +68,7 @@ func held(t *testing.T, pool *pgxpool.Pool, body func(context.Context, pgx.Tx) e
 // issuePaths are the statements that issue a credential of a user, each as an issue that races a rival.
 var issuePaths = map[string]func(t *testing.T, m *Identity, pool *pgxpool.Pool, uid string) issueRun{
 	"login pair, refresh, exchange (insertPair)": func(t *testing.T, m *Identity, pool *pgxpool.Pool, uid string) issueRun {
-		// the pair names a live session record (Go-must 6): a login's, made before the race; the race is on the user
+		// the pair names a live session record: a login's, made before the race; the race is on the user
 		first, err := m.loginPair(appCtx(m), uid, storedHash(t, pool, uid), "pwd")
 		if err != nil {
 			t.Fatal(err)

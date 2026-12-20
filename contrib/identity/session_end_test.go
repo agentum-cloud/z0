@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// SET2 S06: ending a session from the account page asks `session` delete (audit I8), not a made-up oauth_grant record.
+// Ending a session from the account page asks `session` delete, not a made-up oauth_grant record.
 
 const (
 	endAllowed = `{"key":"end-any","when":{"field":"$request.action","eq":"delete"},"then":{"effect":"allow"}}`

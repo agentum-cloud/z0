@@ -199,7 +199,7 @@ func TestSealedFieldsAndTheirIndexes(t *testing.T) {
 	}
 }
 
-// Go-must 3: a Digest the Hook sets (HookDigest) is no sealed field: stored as written, a plain index may hold it; it is still cut as a Secret is.
+// A Digest the Hook sets (HookDigest) is no sealed field: stored as written, a plain index may hold it; it is still cut as a Secret is.
 // One with a prefix, Unique, required, or without its Pattern or length is refused.
 // Law: Sealed.dump_opens_nothing
 func TestADigestTheHookSetsIsNotSealed(t *testing.T) {

@@ -11,7 +11,7 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// SET2 S11: the paths that run with no app in their context.
+// The paths that run with no app in their context.
 
 // resetOf does what a password reset does to the user uid in its own Do: the stamp of the credential change, the tokens revoked, the keys, grants
 // and links deleted (the cut, in that transaction).

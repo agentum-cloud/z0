@@ -422,7 +422,7 @@ func (AnyKey) Actions() []Action {
 	return []Action{Act("activate").Sets("status", "active").From("pending"), Act("set").Sets("status")}
 }
 
-// Go-must (Lean L5 wf_activate_same_to, op_claim_kills_activate): the activate of a Digest resource is core's Only entry, so New refuses a
+// Lean L5 wf_activate_same_to, op_claim_kills_activate: the activate of a Digest resource is core's Only entry, so New refuses a
 // handler's claim of the activate or of the patch of that resource, and another action that leads the activate's field to its To or takes
 // any value of it. What is core's is said in resource words: no WithHandler, which the developer could not give the entry to.
 func TestTheActivateIsCoresOnlyEntry(t *testing.T) {

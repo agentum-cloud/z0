@@ -12,7 +12,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity/internal/webauthn/webauthntest"
 )
 
-// SET2 S07: a person the rows of session refuse at the password, who has no factor and whom the rows would let in with one, gets no token but a
+// A person the rows of session refuse at the password, who has no factor and whom the rows would let in with one, gets no token but a
 // challenge of kind enrol; two public routes (beside /login/mfa) enrol the factor and confirm it, and the confirm is the login.
 
 const (

@@ -11,7 +11,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
-// A Private resource has no operation of the API (Go-must 1 of SetWrite's P1a list): no row of the operations, no route (its paths answer
+// A Private resource has no operation of the API (law SetWrite): no row of the operations, no route (its paths answer
 // 404), no record schema or batch name in the OpenAPI document, no item of the entry and no link from the record it names, in the
 // document and in OpenAPI's links. Its parent keeps all of them, and so does a routed child of the same parent.
 // Law: Scopes.one_op_one_scope

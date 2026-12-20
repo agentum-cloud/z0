@@ -251,8 +251,8 @@ func (a areq) unfit(bs bsession, scopes []string) bool {
 }
 
 // weak says acr_values asks what the session does not meet, of a request that is plain OAuth: scopes, the ones the answer would carry (what the
-// client may hold now, and at the code what the code holds), lack openid. Under openid acr_values is voluntary (OpenID Core 3.1.2.1 and 15.1; Calvin,
-// round table 77): the code says the acr reached, so nothing is weak. Without it a requested acr is necessary (RFC 9470 5): weak is a session
+// client may hold now, and at the code what the code holds), lack openid. Under openid acr_values is voluntary (OpenID Core 3.1.2.1 and 15.1):
+// the code says the acr reached, so nothing is weak. Without it a requested acr is necessary (RFC 9470 5): weak is a session
 // that is not multi-factor when acrMFA is asked, and any session when only values this server never meets are asked.
 // Law: Session.authorize_honours_acr
 func (a areq) weak(bs bsession, scopes []string) bool {

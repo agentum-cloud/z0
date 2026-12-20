@@ -232,7 +232,7 @@ func TestAKeyIsOnlyAddedAndRotated(t *testing.T) {
 	}
 }
 
-// Go-must 12: the private key of a signing key is a Secret field, sealed by core. Its column holds core's seal (it opens with the app's key encryption
+// The private key of a signing key is a Secret field, sealed by core. Its column holds core's seal (it opens with the app's key encryption
 // key at its own record, and it is no DER), no person reads it through the API even under rows that allow every read (a get, a list), the module
 // signs with a key it reads back through core alone (its memory dropped), and the same seal moved to another key's record refuses that read.
 // Law: Sealed.dump_opens_nothing

@@ -203,7 +203,7 @@ func newRecovery() (shown, digests []string) {
 	return shown, digests
 }
 
-// replaceRecovery deletes the codes of the user and writes the new set, only while the user can act, read in the insert (P1b Go-must 6): a user
+// replaceRecovery deletes the codes of the user and writes the new set, only while the user can act, read in the insert: a user
 // who cannot act gets none, errCannotAct.
 func replaceRecovery(ctx context.Context, tx pgx.Tx, userID string, digests []string) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM recovery WHERE user_id = $1`, userID); err != nil {
@@ -214,7 +214,7 @@ func replaceRecovery(ctx context.Context, tx pgx.Tx, userID string, digests []st
 
 // pendingFactor writes the unconfirmed authenticator of the user, replacing an older unconfirmed one (or one the user's last mark cut), as the
 // module's handler: the secret sealed by core at the address of the row (a new id at each write, so a seal never opens at another row) and only
-// while the user can act, read in the statement (P1b Go-must 6). challenge is the enrolment's digest ("": NULL, the factor of POST
+// while the user can act, read in the statement. challenge is the enrolment's digest ("": NULL, the factor of POST
 // /users/{id}/enrol_factor). applied is false when the authenticator is on (identity.totp_on), or the user cannot act.
 func pendingFactor(dtx z0.Tx, user string, secret []byte, challenge string, at, until time.Time) (applied bool, err error) {
 	id := newUUID()

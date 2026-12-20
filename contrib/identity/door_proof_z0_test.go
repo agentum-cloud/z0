@@ -186,7 +186,8 @@ func TestVerifyAsksTheClientAgain(t *testing.T) {
 	}
 }
 
-// Law: Accounts.account_through_admitted_door. Review M1 of W6-AF3: the prune keeps the code that holds the client of a sign-up while its user is
+// Law: Accounts.account_through_admitted_door
+// The prune keeps the code that holds the client of a sign-up while its user is
 // unverified, so a code sent again after the sign-up's own one expired and was pruned still copies the client, and a client closed since the sign-up
 // still refuses the verify (401).
 func TestAResendAfterThePruneStillAsksTheClient(t *testing.T) {
@@ -224,7 +225,8 @@ func TestAResendAfterThePruneStillAsksTheClient(t *testing.T) {
 	}
 }
 
-// Law: Accounts.account_through_admitted_door. AF3 D1, the reviewer's probe A: an administrator's end_sessions of an unverified user (collect deletes
+// Law: Accounts.account_through_admitted_door
+// An administrator's end_sessions of an unverified user (collect deletes
 // the open codes under the mark) and the person's own change of password (AllowUnverifiedLogin: deleteOpenCodes) keep the code that holds the client of
 // the sign-up, so a code sent again copies the client, and a client closed since the sign-up still refuses the verify (401; it answered 200 before).
 // The kept code licenses nothing: it is under the mark, or spent by the change.

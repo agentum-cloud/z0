@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// IDR S01: the sign-out reaches the module through the assembled app (round table 62, endpoints row 1: POST /logout was missing from
+// The sign-out reaches the module through the assembled app (POST /logout was missing from
 // PublicPaths, so the app answered 401 and the session stayed). The agent goes through served(m) by default.
 
 // POST /logout with the cookie and a CSRF pair: the session row is revoked, the cookie cleared (Max-Age < 0); with the hint of the

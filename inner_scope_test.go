@@ -19,7 +19,7 @@ import (
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
-// G1 (Replay.first_run_scope_is_outer): the token is checked once, for the scope of the action the client asked, and that scope covers every
+// Replay.first_run_scope_is_outer: the token is checked once, for the scope of the action the client asked, and that scope covers every
 // write the action makes inside (a Hook's Writer, a step of the engine); the rows judge each inner write.
 
 // Lodger is submitted by a move whose hook writes a line when its note is "line"; a create with the note "mint" writes one too. The hook

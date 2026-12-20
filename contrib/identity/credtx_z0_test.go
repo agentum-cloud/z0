@@ -15,7 +15,7 @@ import (
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
-// W6-AF1 (z0-laws CredTx) through the app: the rest of the Go-must list is credtx_test.go.
+// The law CredTx through the app: the rest of its cases are in credtx_test.go.
 
 // loginCode posts a password login to the rig's server and returns its status (0 when the request failed): no t, for a goroutine.
 func loginCode(base, email, password string) int {
@@ -89,7 +89,7 @@ func TestAPasswordLoginHeldAcrossAChangeIssuesNothing(t *testing.T) {
 	}
 }
 
-// Go-must 4 (CredTx: a pending step is a licensed row, ended by the cut): a password change between a login's pending step and its completion
+// CredTx, a pending step is a licensed row, ended by the cut: a password change between a login's pending step and its completion
 // ends the step, so the completion with a right code answers 401 and issues nothing.
 func TestAChangeBetweenAPendingStepAndItsCompletionIssuesNothing(t *testing.T) {
 	t.Parallel()

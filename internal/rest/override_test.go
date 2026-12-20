@@ -91,7 +91,7 @@ func TestAnOverride(t *testing.T) {
 			if w.Code != c.want || called != c.called {
 				t.Fatalf("%d %s (h called %d times), want %d (%d times)", w.Code, w.Body, called, c.want, c.called)
 			}
-			// W6-OV (Go-must 7): the citation reaches the first Do as the row's own, for its record
+			// The citation reaches the first Do as the row's own, for its record
 			if cited := c.hdr["Approval-Request"]; c.called > 0 && (cited != "") != (pending != nil) ||
 				pending != nil && (pending.ID != cited || pending.Op.ID != row.ID || pending.Record != "00000000-0000-4000-8000-000000000001" || pending.Resource != "job") {
 				t.Errorf("h got the citation %+v for the header %q", pending, cited)
@@ -127,7 +127,7 @@ func TestAnOverride(t *testing.T) {
 		}
 	})
 
-	// W6-OV (OverridePaths.mcp_as_rest, Go-must 2): the document offers the control of the row on the row's scope for the token alone, never to a
+	// OverridePaths.mcp_as_rest: the document offers the control of the row on the row's scope for the token alone, never to a
 	// visitor; the rows of the table are not asked of it.
 	t.Run("the control is offered on the row's scope alone", func(t *testing.T) {
 		var rec model.Record

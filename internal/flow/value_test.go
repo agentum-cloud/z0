@@ -26,7 +26,7 @@ func valueEnv(at time.Time) condition.Env {
 	}}
 }
 
-// 18.54 Go-must 1 (FlowSteps v5, R2): a value of a step is a literal, {"literal": x}, a reference or a term of the one grammar, by one rule: an
+// FlowSteps v5: a value of a step is a literal, {"literal": x}, a reference or a term of the one grammar, by one rule: an
 // object is a term unless it is {"literal": x} alone. A term computes on what the step reads, its now the step's instant; one that cannot be
 // computed (a division by zero: T3; a text where a number is declared, met at run time: T5; a step that did not complete: D1) is not ok, never a
 // default, and a term over an empty field of a step that completed is NULL, sent as null (T4, D1).
@@ -89,7 +89,7 @@ func TestValuesGoAsTheirFieldTakesThem(t *testing.T) {
 	}
 }
 
-// 18.54 Go-must 2 and R2, at the save: a term of a value is checked as "the field is equal to it" is (it reads what the step can read, its kind
+// At the save: a term of a value is checked as "the field is equal to it" is (it reads what the step can read, its kind
 // fits the field) and reads no record: an aggregate (T6), exists, values, path and a field of a record are refused at its pointer. {"literal": x}
 // is x: an object or a list is a value of a JSON field alone, and an object with an operator key in a JSON field is a term unless it is
 // written {"literal": ...}.

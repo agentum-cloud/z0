@@ -73,7 +73,7 @@ func openBox(t *testing.T, a *App, auth Authority, id string) (string, error) {
 	return plain, err
 }
 
-// Go-must of ruling 1: the plugin that declares a Private resource seals and opens its Secret through core, in a Do as its handler, with the app's
+// The plugin that declares a Private resource seals and opens its Secret through core, in a Do as its handler, with the app's
 // key and the store's format (its address the AAD): the value round-trips; another plugin's handler, a Do as a principal, a field that is no
 // Secret and a resource that is not Private are refused; a seal moved to another row does not open (Sealed.moved_row_refused); the column holds no
 // clear value (Sealed.dump_opens_nothing); App.Rewrap seals it again under a new key, and the new key alone opens it.

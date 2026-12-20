@@ -12,7 +12,7 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// The credential-write check (round table 102, A3; adversary H1). A write of a person's own credential (a passkey's create or delete,
+// The credential-write check. A write of a person's own credential (a passkey's create or delete,
 // enrol_factor, confirm_factor, remove_factor, regenerate_recovery, change_password) is held by ONE function, credCheck, whatever the rows of the
 // app say, inside the write's own transaction and at its commit: a client's token, an agent's, a key or another module never writes a person's
 // credential, and a login from before a factor does not add or remove one. Its conditions:

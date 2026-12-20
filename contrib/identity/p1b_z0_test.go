@@ -18,7 +18,7 @@ import (
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
-// The Go-musts of 18.8-P1b (z0-laws IdentityPredicates, "Revoke ≡ soft delete, and the cascades into token"): the module's tables are Private
+// The cases of the law (z0-laws IdentityPredicates, "Revoke ≡ soft delete, and the cascades into token"): the module's tables are Private
 // resources of core, a token's end is its soft delete, and its parents' cascades end it. The tests that need the module's internals are p1b_test.go.
 
 // endedAt says the token row of the digest of tok is ended (deleted_at set).
@@ -27,7 +27,7 @@ func (r *tokRig) endedAt(t *testing.T, tok string) bool {
 	return r.count(t, `SELECT count(*) FROM token WHERE digest = '`+z0.DigestOf(tok)+`' AND deleted_at IS NOT NULL`) == 1
 }
 
-// Go-must 1: the table token has no revoked_at; a rotation's use (used_at kept as the reason), a revoke, the cut of a mark and the hourly prune of
+// The table token has no revoked_at; a rotation's use (used_at kept as the reason), a revoke, the cut of a mark and the hourly prune of
 // an expired row each end the row by its soft delete.
 // Law: IdentityPredicates.cascade_is_revoke
 func TestEveryEndOfATokenIsItsSoftDelete(t *testing.T) {
@@ -66,7 +66,7 @@ func TestEveryEndOfATokenIsItsSoftDelete(t *testing.T) {
 	}
 }
 
-// Go-must 2: a row ended by its soft delete is refused at every site that reads a token: an access token at the verifier, a refresh token at
+// A row ended by its soft delete is refused at every site that reads a token: an access token at the verifier, a refresh token at
 // the rotation, the challenge of the second step and the one of an enrolment.
 func TestAnEndedTokenIsRefusedAtEverySite(t *testing.T) {
 	t.Parallel()
@@ -93,7 +93,7 @@ func TestAnEndedTokenIsRefusedAtEverySite(t *testing.T) {
 	f.call(t, "POST", "/auth/login/mfa/enrol", "", `{"challenge":"`+enrol+`"}`, 401, "invalid_code")
 }
 
-// Go-must 5: session_settle follows every write of deleted_at of a login's token, whoever writes it: the end of the family's last live row by a
+// session_settle follows every write of deleted_at of a login's token, whoever writes it: the end of the family's last live row by a
 // statement of its own ends the session record in that commit, and the list of the person's sessions no longer shows it.
 // Law: IdentityPredicates.cascade_is_revoke
 func TestTheEndOfAFamilysLastRowEndsItsRecord(t *testing.T) {
@@ -111,7 +111,7 @@ func TestTheEndOfAFamilysLastRowEndsItsRecord(t *testing.T) {
 	}
 }
 
-// Go-must 8 (review L9, the hypothesis hex of Tokens.erase_window_keeps_reuse: the row has an expiry): a refresh token ends at its idle limit, or at the latest its
+// The hypothesis hex of Tokens.erase_window_keeps_reuse, the row has an expiry: a refresh token ends at its idle limit, or at the latest its
 // family's absolute lifetime after the login, whichever comes first, at the login and at every rotation. The erase window needs no check against
 // these settings: core's retention keeps a Private row until its expires_at (TestAPrivateRowIsKeptUntilItsExpiresAt in the root).
 // Law: Tokens.erase_window_keeps_reuse
@@ -133,7 +133,7 @@ func TestARefreshTokenEndsByItsFamilysAbsoluteLifetime(t *testing.T) {
 	}
 }
 
-// Go-must 8, the module's half (Tokens.erase_window_keeps_reuse): a refresh token that was used (a rotation ended it) and whose erase window
+// The module's half of Tokens.erase_window_keeps_reuse: a refresh token that was used (a rotation ended it) and whose erase window
 // (erase_after@token, counted from its use) has passed, but whose expires_at is still ahead, is still read by its digest, and its replay revokes
 // the whole family. The other half, that core's retention pass keeps such a row until its expires_at, is TestAPrivateRowIsKeptUntilItsExpiresAt in
 // the root: the pass is run there (a module's test cannot call it: its interval is a seam of the root's tests), so the window is passed here by
@@ -174,7 +174,7 @@ type TokenPointer struct{ z0.Schema }
 func (TokenPointer) Fields() []z0.Field { return []z0.Field{z0.String("label").MaxLen(40).Optional()} }
 func (TokenPointer) Edges() []z0.Edge   { return []z0.Edge{z0.To("token", identity.Token{}).Optional()} }
 
-// Go-must 9: token is a leaf: an app's edge to it is refused at start, so no record can make a module's revoke, use, cut or prune refusable.
+// Token is a leaf: an app's edge to it is refused at start, so no record can make a module's revoke, use, cut or prune refusable.
 // (A key whose minting token is ended is refused at its mint: TestMintReadsTheMinterInItsTransaction.)
 // Law: Reference.leaf_delete_preserves
 func TestAnEdgeToATokenIsRefused(t *testing.T) {
@@ -194,7 +194,7 @@ func TestAnEdgeToATokenIsRefused(t *testing.T) {
 // the test allows RaceScale times it: the merge gate, without it, holds the delete to the budget itself.
 const requestBudget = 2 * time.Second
 
-// Go-must 10: the cascade of a user's delete into its tokens is one judgement and one statement: a user with 36,000 live tokens (the law's number) is
+// The cascade of a user's delete into its tokens is one judgement and one statement: a user with 36,000 live tokens (the law's number) is
 // deleted in one request within the request budget, every token ended in its commit with no outbox row of a token; a version of the table of token
 // that refuses the delete makes the user's delete 409 with nothing written.
 // Law: SetWrite.const_set_once
@@ -230,7 +230,7 @@ func TestAUsersDeleteEndsItsTokensInOneStatement(t *testing.T) {
 	}
 }
 
-// Go-must 11: the keys of the moved tables hold in the database: a second factor of a user is a 23505, a digest that is not the lowercase hex of
+// The keys of the moved tables hold in the database: a second factor of a user is a 23505, a digest that is not the lowercase hex of
 // z0.DigestOf (the bytes of a digest, an upper case one) is refused by its CHECK, a kind outside the enum too, and a list column is NOT NULL.
 func TestTheKeysOfTheModulesTablesHold(t *testing.T) {
 	t.Parallel()
@@ -269,7 +269,7 @@ func TestTheKeysOfTheModulesTablesHold(t *testing.T) {
 	}
 }
 
-// Go-must 12 (ruling 3, c): the start compares the database with the module's SQL file: a dropped trigger of identity.sql, a disabled one, one
+// The start compares the database with the module's SQL file: a dropped trigger of identity.sql, a disabled one, one
 // that fires for replicas only, one made again with other events, and an edited function (its body, its attributes) each refuse the start of the
 // app, naming it. The re-made api_keys_minter_check is the only ceiling on a key's scopes and audience (18.8-P1b M1).
 func TestADroppedOrEditedRuleOfTheModuleRefusesTheStart(t *testing.T) {

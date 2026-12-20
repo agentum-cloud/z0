@@ -148,7 +148,7 @@ func modxDB(t *testing.T) *sql.DB {
 	return db
 }
 
-// 18.8-P1b Go-must 11 (apply twice): a plugin's file is idempotent (CREATE OR REPLACE): applied again it changes no function and no trigger, and the
+// Apply twice: a plugin's file is idempotent (CREATE OR REPLACE): applied again it changes no function and no trigger, and the
 // database still matches it.
 func TestAPluginsFileAppliesTwiceWithNoChange(t *testing.T) {
 	t.Parallel()

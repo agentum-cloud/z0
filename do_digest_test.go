@@ -36,7 +36,7 @@ func doKeyRow(t *testing.T, pool *pgxpool.Pool, name string) (token, hint *strin
 	return token, hint
 }
 
-// Go-must (SecretDigest.persons): a Do's create of a Digest resource answers the value, under the digest field's name, to a person with no Via
+// SecretDigest.persons: a Do's create of a Digest resource answers the value, under the digest field's name, to a person with no Via
 // only, as REST's create does; the value hashes to the stored digest. Every other principal gets a pending record (no value, no digest, no
 // hint), and no principal is refused (400 generated) and makes no row.
 //
@@ -98,7 +98,7 @@ func TestADoIsShownTheValueOnlyAsAPersonWithNoVia(t *testing.T) {
 	}
 }
 
-// Go-must: the value is in no log, outbox row or error text; a Do that fails leaves no value in its error.
+// The value is in no log, outbox row or error text; a Do that fails leaves no value in its error.
 //
 //testhygiene:serial slog.SetDefault: it reads the process log; writes doSeen, package state other tests share
 func TestADoNeverLeaksTheValue(t *testing.T) {
@@ -133,7 +133,7 @@ func TestADoNeverLeaksTheValue(t *testing.T) {
 	}
 }
 
-// Go-must: the activate of a Do is core's activate as REST dispatches it (no declared move is needed to name it): by a person with no Via it
+// The activate of a Do is core's activate as REST dispatches it (no declared move is needed to name it): by a person with no Via it
 // answers the value, which hashes to the stored digest; by an agent or a person via a person it is a refusal that stores nothing; a second
 // activate makes no value.
 //
@@ -173,7 +173,7 @@ func TestADoActivateShowsTheValueToAPersonOnly(t *testing.T) {
 	}
 }
 
-// Go-must: CreateIfAbsent of a Digest resource stays refused (its value would be lost on a taken key), with a text that names Digest.
+// CreateIfAbsent of a Digest resource stays refused (its value would be lost on a taken key), with a text that names Digest.
 //
 //testhygiene:serial writes doSeen, package state other tests share
 func TestADoCreateIfAbsentOfADigestResourceIsRefused(t *testing.T) {
@@ -187,7 +187,7 @@ func TestADoCreateIfAbsentOfADigestResourceIsRefused(t *testing.T) {
 	}
 }
 
-// Go-must 2 (SecretDigest.persons, "flow run"): a flow's step that creates a Digest resource acts as the flow's service via the starter, so it
+// SecretDigest.persons, "flow run": a flow's step that creates a Digest resource acts as the flow's service via the starter, so it
 // makes a pending record: no value in the step's row or the run, no digest and no hint stored.
 func TestAFlowStepThatCreatesADigestResourceMakesAPendingRecord(t *testing.T) {
 	t.Parallel()

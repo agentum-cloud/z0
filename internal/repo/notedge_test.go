@@ -21,7 +21,7 @@ import (
 // A string field named like an edge (x_id) is either an edge (z0.To) or says so: `.NotEdge()` with a Comment that names its class (the
 // key of another system, the id of a record of a varying resource, a name made for a flow). This gate reads every non-test Go file of every module
 // (core, contrib, examples), resolves each builder call with go/types and fails on a chain of a string builder of z0 whose name ends in
-// _id (any case) and that has no `.NotEdge()`, so a reference is never left unchecked by accident (round table 97, story G5-C).
+// _id (any case) and that has no `.NotEdge()`, so a reference is never left unchecked by accident.
 //
 // What it resolves: a call whose result type is z0's field builder (*z0.FieldBuilder) and whose one argument is a constant string, named
 // by any means: the import of z0 under any alias, a dot import, the root package's own call, a function value, a parenthesised callee,

@@ -179,7 +179,7 @@ func TestADeleteIsCheckedAfterTheWritesItsHookAsksFor(t *testing.T) {
 	}
 }
 
-// Law: Reference.delete_chain_preserves (Go-must 5, through REST)
+// Law: Reference.delete_chain_preserves
 // The client's DELETE of A (A names B names C) whose Hook deletes B and leaves C is refused by check B, 409 referenced, and writes nothing.
 //
 //testhygiene:serial writes named, package state other tests share

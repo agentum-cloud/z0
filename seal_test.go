@@ -218,7 +218,7 @@ func TestASecretOpensForTheCodeThatOwnsItsResource(t *testing.T) {
 	}
 }
 
-// Go-must 3: a Digest the Hook sets is no sealed Secret: the app runs it with no key encryption key, its column holds the digest as the Hook wrote
+// A Digest the Hook sets is no sealed Secret: the app runs it with no key encryption key, its column holds the digest as the Hook wrote
 // it, indexed, and SQL finds the record by it (= $1); it is cut at every exit as a Secret is (the create's answer, a get, a list), a body that names
 // it is refused, and a Hook value that is no lowercase hex SHA-256 refuses the write. The schema's refusals are TestSealedFieldsAndTheirIndexes.
 // Law: Sealed.dump_opens_nothing
@@ -328,7 +328,7 @@ func mkRec(t *testing.T, url, plural, body string) string {
 	return idOf(t, b)
 }
 
-// Go-must 1, 4, 7: a Secret value is stored sealed, never as its text, in a text column whatever its type; it opens with the key and the
+// A Secret value is stored sealed, never as its text, in a text column whatever its type; it opens with the key and the
 // address of its own row; a NULL stays NULL. A write seals afresh: a patch of another field stores another seal of the same value, never
 // the bytes it read. No setting of the registry is the key, and no row of any table holds it, in any encoding.
 // Law: Sealed.dump_opens_nothing
@@ -405,7 +405,7 @@ func TestSecretIsSealedAtRest(t *testing.T) {
 	}
 }
 
-// Go-must 6: a seal copied by SQL to another record, to another Secret field of the same record, or to the record of the same id of another
+// A seal copied by SQL to another record, to another Secret field of the same record, or to the record of the same id of another
 // resource does not open there: a write's read of it fails, naming the address and never the value; the original still opens. A read that
 // opens no Secret (a GET) still answers.
 // Law: Sealed.sealed_moved_refused
@@ -448,7 +448,7 @@ func TestSealedValueMovedDoesNotOpen(t *testing.T) {
 	}
 }
 
-// Go-must 2: an app needs a key encryption key when a resource it runs declares a Secret field, or it serves the settings resource; it starts
+// An app needs a key encryption key when a resource it runs declares a Secret field, or it serves the settings resource; it starts
 // with none otherwise. A key that is not 32 bytes, or a second WithKeyEncryptionKey, is refused.
 // Law: Sealed.no_kek_fails_closed
 func TestKEKNeededAtStart(t *testing.T) {
@@ -483,7 +483,7 @@ func TestKEKNeededAtStart(t *testing.T) {
 	}
 }
 
-// Go-must 2: an app let start with no key where it needs one (the test seam) refuses a write that must seal, and stores no row; a NULL Secret
+// An app let start with no key where it needs one (the test seam) refuses a write that must seal, and stores no row; a NULL Secret
 // needs no key.
 // Law: Sealed.no_kek_fails_closed
 // Law: Sealed.no_kek_stores_plain
@@ -543,7 +543,7 @@ func TestApprovalWorksWithNoKEK(t *testing.T) {
 	}
 }
 
-// Go-must 2: the approval of a write of a Redacted setting, in an app let start with no key (the test seam), is refused and leaves no row.
+// The approval of a write of a Redacted setting, in an app let start with no key (the test seam), is refused and leaves no row.
 // Law: Sealed.no_kek_fails_closed
 func TestApprovalOfAHiddenSettingWithNoKEKStoresNothing(t *testing.T) {
 	t.Parallel()
@@ -563,7 +563,7 @@ func TestApprovalOfAHiddenSettingWithNoKEKStoresNothing(t *testing.T) {
 	}
 }
 
-// Go-must 8, 9, 11: a rotation. Values sealed under the old key (live, deleted, an approval's secrets) are sealed again by Rewrap under the
+// A rotation. Values sealed under the old key (live, deleted, an approval's secrets) are sealed again by Rewrap under the
 // new one, each at its own address, the same value; a value moved from another address opens under no key and is reported by its address,
 // never sealed again, and never named by its value. After a rewrap that reports nothing, the new key alone opens every value. A rewrap moves
 // no version and no updated_at, and writes no outbox row. The command does the same, and a second run seals nothing.
@@ -638,7 +638,7 @@ func TestRewrapAfterARotation(t *testing.T) {
 	}
 }
 
-// Go-must 8: a rewrap visits every row present at its start, past one batch (a batch is 100 rows): 203 values sealed under the old key are each
+// A rewrap visits every row present at its start, past one batch (a batch is 100 rows): 203 values sealed under the old key are each
 // sealed again, and a second rewrap finds none left.
 // Law: Sealed.rewrap_complete
 // Law: Sealed.rewrap_skips_cell_leaks
@@ -663,7 +663,7 @@ func TestRewrapGoesThroughEveryBatch(t *testing.T) {
 	}
 }
 
-// Go-must 8: a write between the rewrap's read of a value and its conditional write wins: the rewrap's transaction is a serialization failure,
+// A write between the rewrap's read of a value and its conditional write wins: the rewrap's transaction is a serialization failure,
 // run again, and finds the writer's value already under the current key; the writer's value stands.
 // Law: Sealed.rewrap_vs_rotate
 // Law: Sealed.rewrap_unconditional_mixes

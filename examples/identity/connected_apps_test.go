@@ -242,7 +242,7 @@ func TestTheRowsOfZ0ConsentDecideWhoMayListAndEndTheirGrants(t *testing.T) {
 		if !endAPI && r.count(`SELECT count(*) FROM oauth_grants WHERE id = $1::uuid AND revoked_at IS NULL`, id) != 1 {
 			t.Errorf("cut %v: a refused API end changed a grant", cut)
 		}
-		// ending a browser session of the person is a delete of `session` (SET2 S06), not a row of oauth_grant: the cut rows change nothing here
+		// ending a browser session of the person is a delete of `session`, not a row of oauth_grant: the cut rows change nothing here
 		bb := r.browser()
 		r.connect(bb, annMail, r.operatorClient("App C", "person", false))
 		var fams []string

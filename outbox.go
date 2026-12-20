@@ -125,7 +125,7 @@ type Handler struct {
 }
 
 // maxRunners and the bounds of a Handler's Lease and Attempts. A delivery in flight costs a goroutine and what its Func holds (a few KB, about
-// 40 KB for an HTTPS post), never a database connection (Calvin, 2026-12-18; round table 104).
+// 40 KB for an HTTPS post), never a database connection.
 const (
 	maxRunners  = 1024
 	minLease    = time.Second

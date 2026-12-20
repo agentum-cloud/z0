@@ -96,7 +96,7 @@ func (r *regRig) create(t *testing.T, body string, auth []string) (cid, id strin
 	return s(out, "client_id"), s(out, "id")
 }
 
-// Go-musts 1 to 3 of the law (who has a row, the refusals): a public client, registered by a visitor or made by a person, has no secret row, no
+// Who has a row, and the refusals: a public client, registered by a visitor or made by a person, has no secret row, no
 // activate and no regenerate (it holds no digest, so core's purge of a pending row has nothing of it to take); a secret is made for a live
 // confidential client only (422), once (409), and the value is shown to the person once and opens /token; a body naming a member core makes is 400.
 func TestOnlyALiveConfidentialClientHasASecretRow(t *testing.T) {
@@ -159,7 +159,7 @@ func TestOnlyALiveConfidentialClientHasASecretRow(t *testing.T) {
 	}
 }
 
-// Go-must of the security scan: a secret is made for a client the writer may get, judged by the rows (core's check of the edge). A person with a create
+// A secret is made for a client the writer may get, judged by the rows (core's check of the edge). A person with a create
 // row on oauth_client_secret and no get on client X is refused for X (400 unknown_reference, the same refusal as for an unknown client) and nothing is
 // written; the client's creator, who may get it, makes the secret.
 func TestAPersonWhoCannotGetAClientCannotMakeItsSecret(t *testing.T) {
@@ -183,7 +183,7 @@ func TestAPersonWhoCannotGetAClientCannotMakeItsSecret(t *testing.T) {
 	}
 }
 
-// Go-musts 3 to 5 (regenerate, overlap, lookup): a regenerate shows the new value once; the old one opens /token until the window ends and then
+// Regenerate, overlap and lookup: a regenerate shows the new value once; the old one opens /token until the window ends and then
 // answers what an unknown client answers (L4); a second regenerate ends the first value at once; a secret opens its own client only (L3); a
 // deleted secret or client opens nothing. A static client made by the test helper (its digest written by SQL) opens /token with its own secret only.
 func TestRegeneratingAClientSecretKeepsTheOldOneForTheWindow(t *testing.T) {

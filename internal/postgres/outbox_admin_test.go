@@ -70,7 +70,7 @@ func (a admin) age(s *postgres.Store, d time.Duration) {
 	}
 }
 
-// longDead is well past the bound B of liveness (Instances Go-must 9: the tests put their instants far from it).
+// longDead is well past the bound B of liveness (law Instances: the tests put their instants far from it).
 const longDead = model.InstanceLive + time.Hour
 
 // rows writes one event for the handlers (one row each, the same event id), sets each row to status, and answers the event id and the
@@ -646,7 +646,7 @@ func TestNoSerializableTransactionReadsTheOutbox(t *testing.T) {
 	}
 }
 
-// W6-OV (OverridePaths, Go-must 7, DL-1): every UPDATE of an outbox row raises its revision by one, whatever statement makes it (a claim, a lease
+// OverridePaths: every UPDATE of an outbox row raises its revision by one, whatever statement makes it (a claim, a lease
 // extended by hand, a Wait, a Bury, a requeue, a Done), and none sets it: an UPDATE that writes the column itself still gets the revision before it
 // plus one. The view's version is the revision, so the version of a row never repeats (a requeue resets attempts, which the old version was made of).
 func TestEveryUpdateOfAnOutboxRowRaisesItsRevision(t *testing.T) {

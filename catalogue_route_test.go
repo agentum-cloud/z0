@@ -62,7 +62,7 @@ func TestTheCatalogueRouteServesTheOperationsInOrder(t *testing.T) {
 	if len(d.Resources) != 2+2+7+2 || len(d.Problems) == 0 { // with core's two decision resources, seven flow resources and two approval resources
 		t.Errorf("resources %d, problems %d", len(d.Resources), len(d.Problems))
 	}
-	if strings.Contains(body, `"implies"`) { // a scope gives only its exact name (round table 56 #7)
+	if strings.Contains(body, `"implies"`) { // a scope gives only its exact name
 		t.Errorf("the catalogue lists implications: %.300s", body)
 	}
 

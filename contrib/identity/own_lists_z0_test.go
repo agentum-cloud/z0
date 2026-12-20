@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// Story 18.36 (the person's own lists and ends; law Z0laws/OwnLists.lean, round table 91): the list of grants is core's GET /oauth_grants, and the name of
+// Story 18.36 (the person's own lists and ends; law Z0laws/OwnLists.lean): the list of grants is core's GET /oauth_grants, and the name of
 // the client comes through the edge oauth_client (?expand=oauth_client), gated by the client's own get row.
 
 // clientNames is the example row `client-names`: a person reads the name, the id and the source of a client.

@@ -24,7 +24,7 @@ func digestResource() []model.Resource {
 	}}})
 }
 
-// Go-must: created_at of a key is the create's own Request.At, and the 24 h window is measured on the At of the activate, never the wall clock.
+// created_at of a key is the create's own Request.At, and the 24 h window is measured on the At of the activate, never the wall clock.
 func TestTheWindowOfAPendingKeyIsMeasuredOnTheRequestClock(t *testing.T) {
 	t.Parallel()
 	rs := digestResource()
@@ -67,7 +67,7 @@ func TestTheWindowOfAPendingKeyIsMeasuredOnTheRequestClock(t *testing.T) {
 	}
 }
 
-// Go-must: the holder is reset on each attempt: a value left in it by an earlier attempt is gone when the activate starts, and when it
+// The holder is reset on each attempt: a value left in it by an earlier attempt is gone when the activate starts, and when it
 // fails (the second activate of a record) the holder holds nothing.
 func TestTheHolderIsEmptyAfterAnActivateThatFailsOrRetries(t *testing.T) {
 	t.Parallel()
@@ -165,7 +165,7 @@ type failingUpdate struct{ model.Tx }
 
 func (failingUpdate) Update(string, model.Record) error { return errors.New("the store is down") }
 
-// Go-must 10b: an activate with no holder (a batch, a Writer, a flow) is refused, draws no value and stores nothing.
+// An activate with no holder (a batch, a Writer, a flow) is refused, draws no value and stores nothing.
 func TestAnActivateWithNoHolderIsRefusedAndStoresNothing(t *testing.T) {
 	t.Parallel()
 	rs := digestResource()

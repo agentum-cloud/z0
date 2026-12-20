@@ -48,7 +48,8 @@ func erase(t *testing.T, base, plural, id, v string) (int, string) {
 	return c, b
 }
 
-// Law: Reference.erase_preserves. Go-must 1 (an erase works on a deleted record): a live record is 404, a stale version is 412, a deleted one
+// Law: Reference.erase_preserves
+// An erase works on a deleted record: a live record is 404, a stale version is 412, a deleted one
 // is 204 and is then in no list, even one that asks for the deleted; a second erase is 404.
 func TestEraseNeedsADeletedRecord(t *testing.T) {
 	t.Parallel()
@@ -82,7 +83,8 @@ func TestEraseNeedsADeletedRecord(t *testing.T) {
 	}
 }
 
-// Law: Reference.erase_preserves (Go-must 2: the foreign key of every edge, 23503, answers 409 referenced). A record that any record names,
+// Law: Reference.erase_preserves
+// The foreign key of every edge, 23503, answers 409 referenced. A record that any record names,
 // a deleted one too, is not erased, and nothing is written by the refusal; it goes once the namers are gone.
 func TestEraseOfAReferencedRecordIs409(t *testing.T) {
 	t.Parallel()
@@ -119,7 +121,7 @@ func TestEraseOfAReferencedRecordIs409(t *testing.T) {
 	}
 }
 
-// Go-must 3 (in_use): a flow run that is running, paused, incident or compensating and names the record refuses its erase with 409 in_use,
+// In use: a flow run that is running, paused, incident or compensating and names the record refuses its erase with 409 in_use,
 // whatever the rows say, and writes nothing; once the run is done the erase goes.
 func TestEraseUnderALiveRunIs409InUse(t *testing.T) {
 	t.Parallel()
@@ -192,7 +194,7 @@ func TestEraseReleasesItsFiles(t *testing.T) {
 	}
 }
 
-// Go-must (rows): an erase is judged by the rows of its resource (here a deny for the actor ben) and asks the scope `<plural>:erase`, and
+// The rows: an erase is judged by the rows of its resource (here a deny for the actor ben) and asks the scope `<plural>:erase`, and
 // by that scope alone; a refused erase leaves the record there.
 func TestEraseIsJudgedByRowsAndItsScope(t *testing.T) {
 	t.Parallel()

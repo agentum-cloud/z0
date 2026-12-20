@@ -178,7 +178,7 @@ func TestDrives(t *testing.T) {
 	}
 }
 
-// TestRetryRun (FlowSettle Go-must 9): the move retry, a person's or the engine's (the driver after a settle that landed), adds one to the try and ends
+// TestRetryRun (FlowSettle): the move retry, a person's or the engine's (the driver after a settle that landed), adds one to the try and ends
 // the incident; it is refused while the latest row of a node, of any try, a step or an undo, was sent and has no stored outcome (failed unknown, or
 // active with a send), and to a run that began to compensate. The engine's other writes of a run are not a retry.
 // Law: FlowSettle.inflight_move_pays_twice
@@ -242,7 +242,7 @@ func (g guardTx) Get(_, id string) (model.Record, bool, error) {
 }
 func (g guardTx) GetForShare(_, id string) (model.Record, bool, error) { return g.Get("", id) }
 
-// TestTokenGuardFencesTheRow (FlowSettle Go-must 4b): a call takes effect only while its step row is of its run and node and still active: a request
+// TestTokenGuardFencesTheRow (FlowSettle): a call takes effect only while its step row is of its run and node and still active: a request
 // of a try whose row was answered, settled or made unknown, of another node, of another run, or with no row, is refused whatever the clocks; the
 // status of the run is asked first, as before.
 func TestTokenGuardFencesTheRow(t *testing.T) {

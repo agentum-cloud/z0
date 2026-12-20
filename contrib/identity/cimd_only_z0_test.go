@@ -11,7 +11,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-// Law: ModuleWrite.only_write_by_handler (round table 99 (b), W6-IL 2b). The module's handler claims every write of a cache row but the delete
+// Law: ModuleWrite.only_write_by_handler. The module's handler claims every write of a cache row but the delete
 // (z0.Handler.Only): the create, the update, the patch and the erase. So a table that admits every action admits none of them: each is 403 through
 // the API, a restore has no route (NoRestore), the row stays as the record of the last accepted document (its redirect addresses and scopes
 // untouched), and the eviction (the delete) is the rows', which allow it.

@@ -309,7 +309,7 @@ func TestDecideBothOpenOneCommits(t *testing.T) {
 	})
 }
 
-// T3 (Go-must 1; Lean FlowDecide.one_decision_per_try, control no_wait_key_two_waits): two registrations of one (run, node, try) leave one wait,
+// T3 (Lean FlowDecide.one_decision_per_try, control no_wait_key_two_waits): two registrations of one (run, node, try) leave one wait,
 // and the second is answered 409, which the driver reads again.
 func TestDecideOneWaitPerTry(t *testing.T) {
 	t.Parallel()

@@ -61,7 +61,7 @@ func (m *Identity) startLink(w http.ResponseWriter, r *http.Request) {
 		if e := actUser(dtx, c.id, "start_link", nil); e != nil { // the rows judge it first: a refused one has written nothing
 			return nil, e
 		}
-		// the nonce names the user, read live and able to act in the statement (P1b Go-must 6)
+		// the nonce names the user, read live and able to act in the statement
 		return nil, wrote(dtx.SQL().Exec(ctx, `INSERT INTO otp (id_digest, code_digest, user_id, email, purpose, family, expires_at, created_at)
 			SELECT $1, $2, u.id, u.email_key, 'link', $4, now() + $5::float8 * interval '1 second', $6 FROM users u WHERE u.id = $3::uuid AND identity.can_act(u.id)`,
 			ch.id, ch.digest, c.id, t.family, ch.ttl.Seconds(), z0.At(ctx)))

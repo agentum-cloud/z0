@@ -21,7 +21,7 @@ import (
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
-// The Go-musts of z0-laws IdentityPredicates (story 18.8 P2): each test below is one of them, against PostgreSQL.
+// The cases of z0-laws IdentityPredicates: each test below is one of them, against PostgreSQL.
 
 // browserOf makes a browser session of the user as a login of the pages does, and returns its cookie, digest and family.
 func browserOf(t *testing.T, m *Identity, uid string, old ...string) (cookie, digest, family string) {
@@ -114,7 +114,7 @@ func atMark(t *testing.T, pool *pgxpool.Pool, table, actor, column, uid string, 
 	exec(t, pool, `UPDATE `+table+` SET created_at = (SELECT `+column+` FROM users WHERE id = $1) + $2::float8 * interval '1 second' WHERE `+actor+` = $1`, uid, plus.Seconds())
 }
 
-// Go-must 1: one function cut(kind, user), '-infinity' with no mark, read as created_at > cut by every verifier and <= cut by every prune: a row
+// One function cut(kind, user), '-infinity' with no mark, read as created_at > cut by every verifier and <= cut by every prune: a row
 // stamped exactly at the mark is refused and picked, one a microsecond above is live.
 // Law: IdentityPredicates.cut_spellings
 // Law: IdentityPredicates.no_coalesce_kills
@@ -185,7 +185,7 @@ func famOf(t *testing.T, pool *pgxpool.Pool, tok string) (f string) {
 	return f
 }
 
-// Go-must 2: can_act beside the cut K in a key's read: a disabled user's key is refused, and works after an enable (a disable is no mark of a key).
+// can_act beside the cut K in a key's read: a disabled user's key is refused, and works after an enable (a disable is no mark of a key).
 // Law: IdentityPredicates.key_needs_canAct
 func TestAKeyIsRefusedWhileItsUserIsDisabled(t *testing.T) {
 	t.Parallel()
@@ -206,7 +206,7 @@ func TestAKeyIsRefusedWhileItsUserIsDisabled(t *testing.T) {
 	}
 }
 
-// Go-must 3: a browser session unused past the idle limit is refused by browser(), by the consent's re-read and by freshBrowser, and is not on the account
+// A browser session unused past the idle limit is refused by browser(), by the consent's re-read and by freshBrowser, and is not on the account
 // page (its record is still on the resource's list until the prune); one used within the limit is live everywhere.
 // Law: IdentityPredicates.browser_sites_agree
 // Law: IdentityPredicates.browserLive_drops_idle
@@ -235,7 +235,7 @@ func TestTheIdleLimitIsReadAtEverySite(t *testing.T) {
 	}
 }
 
-// Go-must 3: the limit each check is given is the setting as it reads it then, both ways, with no write in between: a limit lowered below a session's
+// The limit each check is given is the setting as it reads it then, both ways, with no write in between: a limit lowered below a session's
 // idle time ends it and its listing at the next read, a limit raised brings it back until the hourly prune removes it, and after the prune nothing does.
 // Law: IdentityPredicates.idle_witness
 // Law: IdentityPredicates.idle_raise_revives
@@ -275,7 +275,7 @@ func TestTheIdleLimitDecidesAtTheCheck(t *testing.T) {
 	}
 }
 
-// Go-must 3: the use's write holds only while the session is live under the limit read in that write's transaction: a use racing its own timeout (the
+// The use's write holds only while the session is live under the limit read in that write's transaction: a use racing its own timeout (the
 // limit lowered between the read and the write) writes nothing; a use within writes the row's and the record's last use together.
 // Law: IdentityPredicates.touch_unchecked_revives
 func TestAUseRacingItsTimeoutWritesNothing(t *testing.T) {
@@ -306,7 +306,7 @@ func TestAUseRacingItsTimeoutWritesNothing(t *testing.T) {
 	}
 }
 
-// Go-must 4: one function login_fresh = session_live and now() <= auth_time + w: fresh at elapsed = w exactly at every site (tokenOf, freshBrowser of the
+// One function login_fresh = session_live and now() <= auth_time + w: fresh at elapsed = w exactly at every site (tokenOf, freshBrowser of the
 // account page, the enrolment's step-up and the consent's max_age), not a microsecond after; a browser session that expired or of a deleted user is not fresh.
 // Law: IdentityPredicates.reauth_boundary
 // Law: IdentityPredicates.freshBrowser_reads_less
@@ -355,7 +355,7 @@ func TestTheLoginIsFreshAtExactlyItsWindow(t *testing.T) {
 	}
 }
 
-// Go-must 5: every issuing INSERT refuses a created_at at or below the user's cut S, read in its transaction; a login racing a mark aborts once (40001),
+// Every issuing INSERT refuses a created_at at or below the user's cut S, read in its transaction; a login racing a mark aborts once (40001),
 // and its run again, which keeps the Do's instant, is refused: no row and no record.
 // Law: IdentityPredicates.login_at_cut_breaks
 func TestAnIssueAtOrBelowTheCutWritesNothing(t *testing.T) {
@@ -369,7 +369,7 @@ func TestAnIssueAtOrBelowTheCutWritesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	errUndo := errors.New("undone")
-	var session string // the live record the rows name (Go-must 6): the cut alone refuses them
+	var session string // the live record the rows name: the cut alone refuses them
 	if err := pool.QueryRow(ctx, `INSERT INTO sessions (id, version, created_at, updated_at, user_id, kind) VALUES (gen_random_uuid(), 1, now(), now(), $1, 'login') RETURNING id::text`, uid).Scan(&session); err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +428,7 @@ func TestAnIssueAtOrBelowTheCutWritesNothing(t *testing.T) {
 	}
 }
 
-// Go-must 6: every path that revokes rows of a login or browser family ends its record in that transaction: off the resource's list (deleted_at) and off
+// Every path that revokes rows of a login or browser family ends its record in that transaction: off the resource's list (deleted_at) and off
 // the account page at once; a live family is on both.
 // Law: IdentityPredicates.revoke_ends_family
 // Law: IdentityPredicates.listed_iff_live
@@ -520,7 +520,7 @@ func TestEveryRevokeEndsTheRecordInItsTransaction(t *testing.T) {
 	}
 }
 
-// Go-must 6: a write of a family's rows keeps the record with them: a refresh raises its end to the largest of the unrevoked rows, a browser family has one
+// A write of a family's rows keeps the record with them: a refresh raises its end to the largest of the unrevoked rows, a browser family has one
 // row (a second is refused by the unique index), and a used browser session's record has its row's last use.
 // Law: IdentityPredicates.listed_iff_live
 func TestARecordFollowsItsRows(t *testing.T) {
@@ -548,7 +548,7 @@ func TestARecordFollowsItsRows(t *testing.T) {
 	}
 }
 
-// Go-must 6: a session that timed out with no write stays on the resource's list, refused by every verifier, and one prune deletes every record with no
+// A session that timed out with no write stays on the resource's list, refused by every verifier, and one prune deletes every record with no
 // live row while it leaves every live one (Lean D1: a prune that ended every record fails here).
 // Law: IdentityPredicates.prune_leaves_live
 func TestThePruneEndsTheDeadRecordsAndLeavesTheLive(t *testing.T) {
@@ -577,7 +577,7 @@ func TestThePruneEndsTheDeadRecordsAndLeavesTheLive(t *testing.T) {
 	}
 }
 
-// Go-must 7: a refresh and a revoke of one family racing: one aborts with 40001 and runs again; after both, in both orders, no row of the family verifies
+// A refresh and a revoke of one family racing: one aborts with 40001 and runs again; after both, in both orders, no row of the family verifies
 // and its record is ended.
 // Law: IdentityPredicates.revoke_ends_family
 func TestARefreshRacingARevokeEndsTheFamily(t *testing.T) {
@@ -655,7 +655,7 @@ func TestARefreshRacingARevokeEndsTheFamily(t *testing.T) {
 	}
 }
 
-// Go-must 8: the proof of an address deletes, whatever the user holds, the password, the factor (on or pending) and its recovery codes, clears
+// The proof of an address deletes, whatever the user holds, the password, the factor (on or pending) and its recovery codes, clears
 // mfa_confirmed_at, revokes every row, and the keys and links go: holds_credential is false after it, the pre-hijacker's TOTP and recovery codes are
 // refused, and the owner's new password logs in with no second step. The same for a pre-hijacker with a link and a factor and no password.
 // Law: IdentityPredicates.proofNew_clears_holds
@@ -717,7 +717,7 @@ func TestTheProofOfAnAddressEndsEveryCredential(t *testing.T) {
 	}
 }
 
-// Go-must 8 (review M1, notes c): a reset of an unverified address is the address's first proof: it ends the pre-hijacker's factor and recovery codes
+// A reset of an unverified address is the address's first proof: it ends the pre-hijacker's factor and recovery codes
 // as a verify does, so the owner's reset answers the login itself and the owner's new password logs in with no second step. A verified user keeps the
 // factor and its codes through every proof path: a reset (it answers mfa_required) and a verify (MarkVerified changes nothing).
 // Law: IdentityPredicates.proofNew_clears_holds
@@ -789,7 +789,7 @@ func TestAForcedEnrolmentNeedsAVerifiedAddress(t *testing.T) {
 	}
 }
 
-// Go-must 3 (review L5): a use whose write finds nothing to write (here a trigger of the test drops it, as a session that died between the read and the
+// A use whose write finds nothing to write (here a trigger of the test drops it, as a session that died between the read and the
 // write does) is no use: browser() answers not live, though its read found the session live. A use whose write holds is live and moves the last use.
 // Law: IdentityPredicates.touch_unchecked_revives
 func TestAUseThatWritesNothingIsNotLive(t *testing.T) {
@@ -814,7 +814,7 @@ func TestAUseThatWritesNothingIsNotLive(t *testing.T) {
 // confirmation, which the trigger folds into the one copy of "on", users.mfa_confirmed_at, in the same statement.
 const confirmIn = confirmSQL
 
-// Go-must 8: a pre-hijacker's confirm racing the owner's proof: one aborts with 40001, and after both, in both orders, no factor is on.
+// A pre-hijacker's confirm racing the owner's proof: one aborts with 40001, and after both, in both orders, no factor is on.
 // Law: IdentityPredicates.proofNew_clears_holds
 func TestAConfirmRacingTheProofLeavesTheFactorOff(t *testing.T) {
 	t.Parallel()
@@ -871,7 +871,7 @@ func TestAConfirmRacingTheProofLeavesTheFactorOff(t *testing.T) {
 	}
 }
 
-// Go-must 9: holds_credential, the one read of resolveOwner: each class alone holds (a password, a factor that is on, a live session row, a live key, a
+// holds_credential, the one read of resolveOwner: each class alone holds (a password, a factor that is on, a live session row, a live key, a
 // live link), and an expired key, a key or a link at the cut K, or a revoked row alone does not.
 // Law: IdentityPredicates.owner_old_covers
 // Law: IdentityPredicates.owner_old_stricter
@@ -933,7 +933,7 @@ func TestHoldsACredentialIsEachClassAlone(t *testing.T) {
 	}
 }
 
-// Go-must 10: one copy of "a factor is on", users.mfa_confirmed_at above the cut F. A pending row made after a factor reset and confirmed with a stamp at
+// One copy of "a factor is on", users.mfa_confirmed_at above the cut F. A pending row made after a factor reset and confirmed with a stamp at
 // or below the reset (a replica whose clock lags) is refused; one above is on at every reader: the second step of a login, the recovery codes, the
 // summary of the user and the owner check.
 // Law: IdentityPredicates.lagging_confirm_splits

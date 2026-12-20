@@ -15,7 +15,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity/internal/webauthn/webauthntest"
 )
 
-// The ratchet of round table 103, item 6. PostgreSQL keeps the SIRead locks of a committed SERIALIZABLE transaction while a transaction that
+// A ratchet on the SIRead locks of a request. PostgreSQL keeps the SIRead locks of a committed SERIALIZABLE transaction while a transaction that
 // overlapped it is still open, in a shared table of max_connections * max_pred_locks_per_transaction targets: a request that holds many of them,
 // run by many clients at once, ends in SQLSTATE 53200 ("out of shared memory") and a 503. So what a request holds is a measured bound that may
 // only go down: a change that makes a login, a refresh or a user's delete hold more fails here, whatever the size of the server (18.8-P1b D2).

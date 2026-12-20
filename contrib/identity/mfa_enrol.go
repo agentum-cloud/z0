@@ -18,7 +18,7 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// The forced enrolment (SET2 S07, round table 58 item 2). A person the rows of session refuse at the first factor (the password), who has
+// The forced enrolment. A person the rows of session refuse at the first factor (the password), who has
 // no confirmed factor and whom the rows would let in with one, gets no token: the login answers 401 mfa_enrollment_required with a challenge,
 // a row of the table token of kind enrol, which lives and counts tries as the pending second step does (identity.mfa.pending_ttl and
 // pending_attempts). The challenge opens two public routes and nothing else: {Prefix}/login/mfa/enrol (the secret) and

@@ -51,7 +51,7 @@ func faultOf(err error) (condition.Fault, bool) {
 	return ce.Faults[0], true
 }
 
-// P29 Go-must 2, in the package of valueReads: each row counts its distinct reads with its computed inputs inlined, its caller inputs and
+// In the package of valueReads: each row counts its distinct reads with its computed inputs inlined, its caller inputs and
 // facts kept as names, nested reads too, and the conditions of a row that reads, each copy; the rows are summed with no dedup across them,
 // and a row with no when, or one that reads nothing, counts nothing.
 // Law: ValueBounds.go_counters_undercount
@@ -176,7 +176,7 @@ func storedForm(t *testing.T, doc []byte) any {
 // escaped is a JSON string of about 1,000 bytes of <, & and U+2028, which Go's encoder writes in six bytes each: 3,600 bytes encoded.
 func escaped(i int) string { return fmt.Sprintf(`"%02d%s"`, i, strings.Repeat("<& ", 200)) }
 
-// P29 Go-must 5, N1, in the package of the code: a stored table is not measured again. A value table whose stored form encodes past
+// In the package of the code: a stored table is not measured again. A value table whose stored form encodes past
 // condition.MaxBytes is refused by the save's measure (CheckDecisionTable) and read by checkSavedTable, whose every other check still runs,
 // and evaluate on it answers.
 func TestAStoredValueTableIsNotMeasuredAgain(t *testing.T) {

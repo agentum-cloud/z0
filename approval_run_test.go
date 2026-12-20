@@ -127,7 +127,7 @@ func TestFourEyesActivation(t *testing.T) {
 	}
 }
 
-// Case 2 (Go-must 3): a request allows the run it names and nothing else, for the principal that made it.
+// Case 2: a request allows the run it names and nothing else, for the principal that made it.
 func TestRunRefusals(t *testing.T) {
 	t.Parallel()
 	f := feApp(t, nil)
@@ -424,7 +424,7 @@ func TestUncitedRefusedAndFailedRunLeavesOpen(t *testing.T) {
 	mustHave(t, "the retry", code, b, 200)
 }
 
-// Go-must 10: a run races a withdrawal and a cancel; either the run commits and the other is refused as closed, or the other commits and the
+// A run races a withdrawal and a cancel; either the run commits and the other is refused as closed, or the other commits and the
 // run is refused.
 func TestRunRacePairs(t *testing.T) {
 	t.Parallel()
@@ -513,7 +513,7 @@ func apBoth(ctx context.Context, tok string) (Principal, error) {
 	return p, err
 }
 
-// Go-must 7: an approval never replaces a scope. A token that lacks the scope of the operation is refused, with the request approved, and
+// An approval never replaces a scope. A token that lacks the scope of the operation is refused, with the request approved, and
 // the request stays open; the same principal with the scope runs it.
 func TestApprovalNeverReplacesScope(t *testing.T) {
 	t.Parallel()

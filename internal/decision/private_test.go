@@ -10,7 +10,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// The table of a Private resource reads the principal and the request alone (SetWrite P1a Go-must 3): a get or a list row, a row that reads a
+// The table of a Private resource reads the principal and the request alone (law SetWrite): a get or a list row, a row that reads a
 // field of the record (bare, $record, $old through a ref), $request.writers, an input and a field a row gives are refused at save, and a delete
 // row on the actor, the kind and the action, a literal or a ref to the principal, saves. No table reads a Private resource in an input; an input
 // of a resource the app does not have is refused too.

@@ -20,7 +20,7 @@ import (
 	"testing"
 )
 
-// The D214 fence (round table 102, B3). A function or a trigger of the database is a rule no Hook sees and no engine write passes by, so it
+// The fence of the database's own rules. A function or a trigger of the database is a rule no Hook sees and no engine write passes by, so it
 // lives in one place per module: the module's one SQL file (z0.Plugin.SQL), which the start compares with the database (its functions'
 // bodies, its triggers enabled), and contrib/audit's trail, made of the app's schemas. Core's own revision trigger of the outbox is the third.
 // A CREATE FUNCTION or CREATE TRIGGER in any other source of the repository (a string of Go, a .sql file) fails here: tests and their

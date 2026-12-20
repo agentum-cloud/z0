@@ -24,7 +24,7 @@ func passkeyOf(t *testing.T, m *Identity, uid string, key *webauthntest.Authenti
 	exec(t, m.pool, insertCredential, pk, uid, credentialDigest(key.ID), webauthn.Text(key.ID), webauthn.Text(key.COSEKey()), webauthn.ES256, int64(0), true)
 }
 
-// 18.8-PK review M5 (round table 102, A6): a person whose only factor is a passkey completes an authorization code flow at the provider's pages,
+// A person whose only factor is a passkey completes an authorization code flow at the provider's pages,
 // as the second step of the password and by the passkey alone. The pages carry the ceremony's form and the one script, allowed by its hash; the
 // forms keep the CSRF token; the answer the page's script posts is the API's (the options of POST {Prefix}/login/passkey/options, no user named);
 // a refused passkey shows the page again and makes no session.

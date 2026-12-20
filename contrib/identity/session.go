@@ -50,7 +50,7 @@ type pair struct {
 }
 
 // The issuing statements insert only for a user who can act, at an instant above the user's cut S (see errCannotAct), and only while every parent
-// the row names is live, read in the same statement (P1b Go-must 6, Reference.raw_put_preserves): a login's session record, a client's grant and
+// the row names is live, read in the same statement (Reference.raw_put_preserves): a login's session record, a client's grant and
 // its client's row. Under SERIALIZABLE an issue and a parent's delete (its cascade into token) conflict, and the one that runs again finds the
 // other's commit. The answer with no row is errCannotAct (see wrote). created_at is the instant of the request (z0.At): the one clock of the marks,
 // so a login right after a mark is above it whatever the database's clock says; expiry stays on now(). A refresh token ends at the idle limit, or,
@@ -593,7 +593,7 @@ func (m *Identity) revokeKey(ctx context.Context, token, clientID string) (ended
 // revokeOthers revokes the access and refresh tokens of a user's other sessions and keeps the caller's family (familyID): a password change (which
 // stamps credentials_changed_at and deletes the keys, consents and links of before, [Identity.cutRows]). The tokens of the applications are not touched
 // here (end_other_sessions leaves the applications alone): a password change adds [revokeClientTokens] in its own transaction. The pending rows of the user (a second step, an enrolment) are other
-// families and go too: a password change ends the challenges made with the old password (SET2 S07). It answers how many live sessions it ended:
+// families and go too: a password change ends the challenges made with the old password. It answers how many live sessions it ended:
 // the login families (access, refresh, browser) with a row that was live (identity.session_live, idle the browser's idle limit in seconds), the pending
 // rows not counted.
 func revokeOthers(ctx context.Context, tx pgx.Tx, userID, familyID string, idle float64) (ended int, err error) {
@@ -642,7 +642,7 @@ func (m *Identity) prune(ctx context.Context) (total int64, err error) {
 	})
 	rows := []struct{ name, query string }{
 		// a token that expired is ended (soft-deleted), never removed: it leaves the table only by core's erase after erase_after@token, so a used
-		// refresh row is kept for the reuse check until its own expires_at: core's retention never erases a Private row before it (P1b Go-must 8,
+		// refresh row is kept for the reuse check until its own expires_at: core's retention never erases a Private row before it (law
 		// Tokens.erase_window_keeps_reuse; TestAPrivateRowIsKeptUntilItsExpiresAt)
 		{"tokens", `UPDATE token SET ` + endStamp + ` WHERE expires_at <= now() AND deleted_at IS NULL`},
 		// a proof of a door whose end has passed is refused by its own end: its digest is no more needed
@@ -737,7 +737,7 @@ const linksToPrune = `created_at <= identity.cut('K', login_identities.user_id)`
 const grantsToPrune = `revoked_at IS NULL AND updated_at <= identity.cut('K', oauth_grants.actor_id)`
 
 // sessionsToPrune picks the live session records Prune deletes: every one whose family has no live row (identity.session_live, $1 the browser's idle
-// limit as the prune reads it): a family that lapsed, a browser session idle past its limit (round table 102, A5: then off the list) or whose rows
+// limit as the prune reads it): a family that lapsed, a browser session idle past its limit (then off the list) or whose rows
 // the prune of the tokens ended. A family ended by a write has its record ended in that write's transaction (identity.session_settle); one that timed
 // out or expired with no write stays on the resource's list, refused by every verifier, until this prune. A record a live token names is never
 // deleted here.

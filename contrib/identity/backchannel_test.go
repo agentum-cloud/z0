@@ -33,7 +33,7 @@ import (
 )
 
 // OpenID Connect Back-Channel Logout 1.0 (story 18.8-BCL): the test list of z0-laws Logout.lean, "The world the Go must make true", BCL-1 to
-// BCL-8. Each test names the Go-must it holds and the laws it stands for.
+// BCL-8. Each test names the case it holds and the laws it stands for.
 
 // relyingParty is a client's backchannel_logout_uri: a TLS server of the test that keeps every logout token posted to it, the path it was posted
 // to and its Content-Type, and answers status (500 to the next fails posts); a post to /hold is only counted and never answered (the client's
@@ -1001,7 +1001,7 @@ func formThroughJSON(m *Identity, body string) *httptest.ResponseRecorder {
 	return w
 }
 
-// The BCL review's M1 and M-D5 under core's dispatcher (round table 104): client ids whose address never answers (each post held to the time
+// Under core's dispatcher: client ids whose address never answers (each post held to the time
 // limit of a try, fetchTimeout) delay another client's logout, and the module's notices, only once their rows fill the handler's bclRunners
 // deliveries. Each id has two rows due a second before one row of quiet, whose address answers at once, and a notice (the clean-up after an
 // end_sessions). With 16 ids (32 rows, fewer than bclRunners) both are done within an idle poll; with 200 ids (400 rows) when the first round

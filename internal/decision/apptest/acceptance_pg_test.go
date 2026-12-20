@@ -170,7 +170,7 @@ func (a seededApp) mcp(tok, tool, args string) string {
 	return string(out)
 }
 
-// The refund example of the draft §4 and the four journeys of round table 54: the author, the one who waits, the approver and an AI on /mcp.
+// The refund example and four journeys: the author, the one who waits, the approver and an AI on /mcp.
 //
 //testhygiene:serial t.Setenv: the environment is the process's
 func TestRefundJourneys(t *testing.T) {

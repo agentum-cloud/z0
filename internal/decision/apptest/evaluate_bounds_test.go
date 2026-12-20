@@ -151,7 +151,7 @@ func TestTheSaveMeasuresTheNumbersAsStored(t *testing.T) {
 	}
 }
 
-// P29 Go-must 5: the bytes of a table are measured once, when it is saved. Evaluate does not measure the stored version again, so a table
+// The bytes of a table are measured once, when it is saved. Evaluate does not measure the stored version again, so a table
 // whose stored form Go encodes longer than condition.MaxBytes (it writes <, &, U+2028 and U+2029 in six bytes each; jsonb writes numbers its
 // own way) is answered, never undetermined, while the save's measure of those bytes refuses them.
 func TestEvaluateDoesNotMeasureAStoredTableAgain(t *testing.T) {

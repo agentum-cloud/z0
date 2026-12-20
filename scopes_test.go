@@ -183,7 +183,7 @@ func TestTheScopeCheckIsPerToken(t *testing.T) {
 	})
 }
 
-// TestScopeExactName: a scope admits an operation only by its exact name `<plural>:<op>` (round table 56 #7). Only purchases:read
+// TestScopeExactName: a scope admits an operation only by its exact name `<plural>:<op>`. Only purchases:read
 // reads; a `pay` token reads nothing and cannot create; a `create` token answers 201 with its record and then reads nothing, its own
 // records included; a token with no scope of it (or only an IdP's own names) is asked for purchases:read.
 func TestScopeExactName(t *testing.T) {

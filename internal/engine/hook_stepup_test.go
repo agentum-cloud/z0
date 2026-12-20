@@ -13,7 +13,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
-// TestAHookStepUpComesAfterTheRows (Go-must 3, L7): a Hook's z0.StepUp is held as the Hook's ErrAsRule is held. The rows are asked first:
+// TestAHookStepUpComesAfterTheRows (L7): a Hook's z0.StepUp is held as the Hook's ErrAsRule is held. The rows are asked first:
 // a record the actor cannot get stays absent (the 404), a request a row refuses is a plain refusal (the 403), and only a request the rows
 // allow ends in the step-up (the 401 with max_age). The same order on a create, a patch, an update, a delete and a restore.
 func TestAHookStepUpComesAfterTheRows(t *testing.T) {

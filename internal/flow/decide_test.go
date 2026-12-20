@@ -16,7 +16,7 @@ import (
 
 // The Hooks' half of one decision per (run, node, try) (Lean FlowDecide; the races themselves are the root's flow_decide_test.go).
 
-// TestWaitEndIsTheOneMapping (Go-must 2): the end of each status of a wait, the one the driver writes and the Hook of a step takes.
+// TestWaitEndIsTheOneMapping: the end of each status of a wait, the one the driver writes and the Hook of a step takes.
 func TestWaitEndIsTheOneMapping(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -49,7 +49,7 @@ func decideCtx(w map[string]any, rows []map[string]any, held *int) context.Conte
 	return WithHold(model.WithHooked(context.Background(), &model.Hooked{Reader: rd}), func() { *held++ })
 }
 
-// TestStepOverAWaitIsItsEnd (Go-must 3; Lean FlowDecide.one_decision_per_try, end_accepted, skip_only_keeps_wrong_end): the step Hook takes a row
+// TestStepOverAWaitIsItsEnd (Lean FlowDecide.one_decision_per_try, end_accepted, skip_only_keeps_wrong_end): the step Hook takes a row
 // of a (run, node, try) that has a wait only when it is that wait's end; every other kind of row is refused `decided`, a wait that waits or was
 // cancelled takes none, and a try with no wait takes any row. The seam is called once, after the read.
 func TestStepOverAWaitIsItsEnd(t *testing.T) {
@@ -96,7 +96,7 @@ func TestStepOverAWaitIsItsEnd(t *testing.T) {
 	}
 }
 
-// TestWaitOverAStepIsRefused (Go-must 4; Lean FlowDecide.skip_first_wait_refused): the wait Hook refuses a wait of a (run, node, try) that has a
+// TestWaitOverAStepIsRefused (Lean FlowDecide.skip_first_wait_refused): the wait Hook refuses a wait of a (run, node, try) that has a
 // row of a step, whatever its kind, first, before it reads the record; a try with no row lets it on. The seam is called once, after the read.
 func TestWaitOverAStepIsRefused(t *testing.T) {
 	t.Parallel()

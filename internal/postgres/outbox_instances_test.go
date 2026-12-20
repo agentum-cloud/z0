@@ -18,7 +18,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
-// Tests of the registry of the instances, z0_outbox_instances (W6-OR, the Go-musts of Instances.lean, numbered as there).
+// Tests of the registry of the instances, z0_outbox_instances (the cases of Instances.lean, numbered as there).
 
 // entry is the handlers and the heartbeat of the instance of s; ok is false when it has no entry.
 func (a admin) entry(s *postgres.Store) (handlers []string, beat time.Time, ok bool) {

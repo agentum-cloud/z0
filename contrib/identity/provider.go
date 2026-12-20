@@ -137,7 +137,7 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{"otpauth": otp
 {{define "error"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Error</title></head><body><h1>Error</h1><p id="message">{{.}}</p></body></html>{{end}}
 `))
 
-// passkeyScript is the passkey ceremony of the login and the second-step pages (round table 102, A6): where the browser has WebAuthn it shows the
+// passkeyScript is the passkey ceremony of the login and the second-step pages: where the browser has WebAuthn it shows the
 // form passkey_form, and on its submit posts the form's challenge (the second step's) or nothing to the options of data-options, asks the
 // authenticator (navigator.credentials.get: no account named, user verification required, as the options say), writes the
 // AuthenticationResponseJSON into the field credential and submits the form, whose request and CSRF token are the page's. A failure shows

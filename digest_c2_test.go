@@ -68,7 +68,7 @@ func (ChainRow) Hook() Hook {
 	}
 }
 
-// Go-must: the writes a Hook asked for while it was asked the activate of a person's create, when it refused, are dropped and no more count
+// The writes a Hook asked for while it was asked the activate of a person's create, when it refused, are dropped and no more count
 // as written (a record) or against the bound (the number of writes) for the rest of the chain: the write the create's own Hook queued still
 // runs, and writes the same record, or one more row, without a 422.
 //
@@ -128,7 +128,7 @@ func (TwoStrictKey) Hook() Hook {
 	}
 }
 
-// Go-must: the moves check runs on the record a Hook leaves on the activate call of a person's create, for the Strict fields other than the
+// The moves check runs on the record a Hook leaves on the activate call of a person's create, for the Strict fields other than the
 // activate's own: a Hook that moves another Strict field on that call is a 400 action_refused and nothing is stored; one that leaves it, still works.
 //
 //testhygiene:serial writes hookMode, package state other tests share

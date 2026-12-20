@@ -112,7 +112,7 @@ func larderApp(t *testing.T, counted bool) *larderFix {
 	return &larderFix{&apFix{t, a}, pool}
 }
 
-// larderPut is the module's raw insert of n keys of larder h: it reads, in its own statement, that h is live (Go-must 12).
+// larderPut is the module's raw insert of n keys of larder h: it reads, in its own statement, that h is live.
 const larderPut = `INSERT INTO larder_keys (id, version, created_at, updated_at, larder_id, label)
 SELECT gen_random_uuid(), 1, now(), now(), $1, 'k' || g FROM generate_series(1, $2::int) g
 WHERE EXISTS (SELECT 1 FROM larders WHERE id = $1 AND deleted_at IS NULL)`

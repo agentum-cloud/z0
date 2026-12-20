@@ -120,8 +120,8 @@ func (w *flowWorld) okOf(run, node string) map[string]any {
 	return ok
 }
 
-// TestSettleNotLandedRetriesUnderTheNextKey (FlowSettle settle_not_landed_retries_once, settle_before_landing_pays_twice, two_settles_one_wins;
-// Go-musts 2, 4, 5): a settle before the last send + L is refused (a request may still land); after it "not landed" makes the step a definite no that
+// TestSettleNotLandedRetriesUnderTheNextKey (FlowSettle settle_not_landed_retries_once, settle_before_landing_pays_twice, two_settles_one_wins):
+// a settle before the last send + L is refused (a request may still land); after it "not landed" makes the step a definite no that
 // records who said it, the run stays an incident, a second settle is refused, and retry sends the step under the next try's key: one effect.
 // Law: FlowSettle.settle_not_landed_retries_once
 func TestSettleNotLandedRetriesUnderTheNextKey(t *testing.T) {
@@ -164,7 +164,7 @@ func (w *flowWorld) retry(run string) (int, map[string]any) {
 	return w.call("POST", "/flow_runs/"+run+"/retry", "", "If-Match", w.etag("/flow_runs/"+run))
 }
 
-// TestSettleLandedReadsTheRecordAgain (FlowSettle settle_landed_continues, settle_outputs_observed; Go-musts 5 and 6(a)): the pay of a refund landed
+// TestSettleLandedReadsTheRecordAgain (FlowSettle settle_landed_continues, settle_outputs_observed): the pay of a refund landed
 // and its answer was lost; "landed" carries each output the step declares and no other, and its id must be the refund's. z0 stores what its own read
 // of the refund shows now, never the claim (a status claimed "open" is stored "paid"), and the run goes on by itself: the driver moves it from
 // incident to running by retry, its own write, and drives it from the next step. The step is not sent again.
@@ -199,7 +199,7 @@ func TestSettleLandedReadsTheRecordAgain(t *testing.T) {
 	})
 }
 
-// TestARetryNeverReopensASettledStep (FlowSettle settle_landed_continues; Go-must 5): a driver that stops between the settle and its move leaves the
+// TestARetryNeverReopensASettledStep (FlowSettle settle_landed_continues): a driver that stops between the settle and its move leaves the
 // run an incident and the step completed; a person's retry then goes on from the next step and never sends the settled one again (it would pay
 // twice).
 // Law: FlowSettle.settle_landed_continues
@@ -233,7 +233,7 @@ func TestARetryNeverReopensASettledStep(t *testing.T) {
 	})
 }
 
-// TestSettleLandedIsUndone (FlowSettle settle_committed_iff_effect; Go-musts 5 and 6): a step settled landed is in the plan of a compensation, whose
+// TestSettleLandedIsUndone (FlowSettle settle_committed_iff_effect): a step settled landed is in the plan of a compensation, whose
 // undo reads the outputs z0 read: the effect is undone.
 // Law: FlowSettle.settle_committed_iff_effect
 func TestSettleLandedIsUndone(t *testing.T) {
@@ -260,7 +260,7 @@ func TestSettleLandedIsUndone(t *testing.T) {
 	})
 }
 
-// TestASettleNeverSteersTheFlow (FlowSettle ann_probe, blind_step_no_outputs; Go-musts 6 and 11; rev1832-exp1): the flow makes a refund and pays
+// TestASettleNeverSteersTheFlow (FlowSettle ann_probe, blind_step_no_outputs): the flow makes a refund and pays
 // the one it made. Its answer is lost. A create keeps no key z0 can read back, so z0 cannot tell which refund the call made: Ann's claim that it
 // made the victim's is refused, and so is any landed claim while a later step reads the step's output. The victim is never paid.
 // Law: FlowSettle.ann_probe
@@ -285,7 +285,7 @@ func TestASettleNeverSteersTheFlow(t *testing.T) {
 	})
 }
 
-// TestSettleAnItem (FlowSettle blind_step_no_outputs; Go-musts 1 and 11): the step of an item of an each is settled by its node; its create keeps no
+// TestSettleAnItem (FlowSettle blind_step_no_outputs): the step of an item of an each is settled by its node; its create keeps no
 // output z0 can read back and none is read, so landed is taken with no outputs (and refused with some), the engine's retry goes on from the next
 // item, and the create is not sent again.
 // Law: FlowSettle.blind_step_no_outputs
@@ -353,7 +353,7 @@ func (w *flowWorld) driveNow(run string) error {
 	return (&flowRunner{e: w.app.flow, ctx: w.app.carry(w.t.Context()), api: w.app.flow.tapped(w.app.engineAPI), id: run}).drive()
 }
 
-// TestAnUnknownUndoIsSettledLanded (FlowSettle compensate_unknown_pays_twice, move_needs_nothing_landed; Go-musts 9 and 10; VERDICT-w6-1832 H1): the
+// TestAnUnknownUndoIsSettledLanded (FlowSettle compensate_unknown_pays_twice, move_needs_nothing_landed): the
 // undo landed and its answer was lost; compensate is refused, and with that check bypassed the driver never makes the undo again over it (an incident
 // outcome_unknown, nothing sent under the next key). Settled landed, compensate ends the run compensated with no send: one refund of 1.
 // Law: FlowSettle.compensate_unknown_pays_twice
@@ -388,7 +388,7 @@ func TestAnUnknownUndoIsSettledLanded(t *testing.T) {
 	})
 }
 
-// TestAnUnknownUndoIsSettledNotLanded (FlowSettle settle_not_landed_retries_once; Go-musts 2 and 9): the undo's request was lost; settled not landed,
+// TestAnUnknownUndoIsSettledNotLanded (FlowSettle settle_not_landed_retries_once): the undo's request was lost; settled not landed,
 // compensate makes the undo again under the next try's key, once.
 // Law: FlowSettle.settle_then_move
 func TestAnUnknownUndoIsSettledNotLanded(t *testing.T) {
@@ -411,7 +411,7 @@ func TestAnUnknownUndoIsSettledNotLanded(t *testing.T) {
 	})
 }
 
-// TestAMoveNeverReopensASentTry (FlowSettle move_needs_nothing_landed, inflight_move_pays_twice; Go-musts 9 and 10; VERDICT-lean-w6-1832m H1): step mk
+// TestAMoveNeverReopensASentTry (FlowSettle move_needs_nothing_landed, inflight_move_pays_twice): step mk
 // was sent at try 1, the request landed and its answer was lost, and the run became an incident for another reason (a fault of the driver) while the
 // row is still active. Past the window, retry and compensate are refused. With that check bypassed (the run's try raised past the move's Hook), the
 // row of try 2 is refused where it is made and the driver turns that into an incident outcome_unknown; the driver itself never makes try 2 over the
@@ -485,7 +485,7 @@ func TestAMoveNeverReopensASentTry(t *testing.T) {
 	})
 }
 
-// TestATryFencesItsCall (FlowSettle Go-must 4b): a call takes effect only while its step row is of its run and node and active. A request of a try that
+// TestATryFencesItsCall (FlowSettle): a call takes effect only while its step row is of its run and node and active. A request of a try that
 // was answered, of a try settled "not landed" while the next try runs, with the row of another node or of another run, is refused (422
 // run_not_running) by z0's own api and makes nothing; the call of an active row is applied.
 // Law: FlowSettle.settle_not_landed_retries_once
@@ -551,7 +551,7 @@ func TestATryFencesItsCall(t *testing.T) {
 	})
 }
 
-// TestSettleIsARowOfTheTable (Go-must 1): settle is judged by the table of flow_runs, $request.action settle: no row names it, 403; a row that asks
+// TestSettleIsARowOfTheTable: settle is judged by the table of flow_runs, $request.action settle: no row names it, 403; a row that asks
 // for the kind of an agent refuses a person; one that asks for a person lets her. No kind is z0's own.
 // Law: FlowSettle.settle_is_read_reopen
 func TestSettleIsARowOfTheTable(t *testing.T) {
@@ -582,7 +582,7 @@ func TestSettleIsARowOfTheTable(t *testing.T) {
 	})
 }
 
-// TestARowNeverSentIsSentAtResume (FlowSettle unsent_has_no_effect, settle_landed_on_unsent; Go-must 3): a row made just before a pause is never sent,
+// TestARowNeverSentIsSentAtResume (FlowSettle unsent_has_no_effect, settle_landed_on_unsent): a row made just before a pause is never sent,
 // and a pause longer than the window of its key does not make it unknown: at resume it is sent as a first send, its send stamped before it leaves.
 // Law: FlowSettle.unsent_has_no_effect
 func TestARowNeverSentIsSentAtResume(t *testing.T) {

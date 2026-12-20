@@ -64,7 +64,7 @@ func decode(t *testing.T, body string) map[string]any {
 	return m
 }
 
-// Go-must: the value is answered once to a person with no Via, the column holds its SHA-256, and no read holds the value or the digest.
+// The value is answered once to a person with no Via, the column holds its SHA-256, and no read holds the value or the digest.
 func TestADigestCreateAnswersTheValueOnce(t *testing.T) {
 	t.Parallel()
 	digestApp(t, func(t *testing.T, u string, store model.Store) {
@@ -97,7 +97,7 @@ func TestADigestCreateAnswersTheValueOnce(t *testing.T) {
 	})
 }
 
-// Go-must: no store of the answer, no ETag, no cache.
+// No store of the answer, no ETag, no cache.
 func TestTheValueIsAnsweredNoStore(t *testing.T) {
 	t.Parallel()
 	digestApp(t, func(t *testing.T, u string, _ model.Store) {
@@ -139,7 +139,7 @@ func TestTheValueIsAnsweredNoStore(t *testing.T) {
 	})
 }
 
-// Go-must: a create, PUT or PATCH body that names the field, or its hint, is 400 generated, whatever the value, the stored hex included.
+// A create, PUT or PATCH body that names the field, or its hint, is 400 generated, whatever the value, the stored hex included.
 func TestABodyThatNamesADigestIsRefused(t *testing.T) {
 	t.Parallel()
 	digestApp(t, func(t *testing.T, u string, store model.Store) {
@@ -169,7 +169,7 @@ func TestABodyThatNamesADigestIsRefused(t *testing.T) {
 	})
 }
 
-// Go-must: a PUT that omits the Digest field and its hint keeps both (they are server fields, never cleared by a replace) and shows no value.
+// A PUT that omits the Digest field and its hint keeps both (they are server fields, never cleared by a replace) and shows no value.
 func TestAPutThatOmitsTheDigestKeepsIt(t *testing.T) {
 	t.Parallel()
 	digestApp(t, func(t *testing.T, u string, store model.Store) {
@@ -188,7 +188,7 @@ func TestAPutThatOmitsTheDigestKeepsIt(t *testing.T) {
 	})
 }
 
-// Go-must: a replay answers the kept answer, which shows no value; the idempotency row holds neither value nor digest.
+// A replay answers the kept answer, which shows no value; the idempotency row holds neither value nor digest.
 func TestAReplayOfADigestCreateNeverHoldsTheValue(t *testing.T) {
 	t.Parallel()
 	digestApp(t, func(t *testing.T, u string, store model.Store) {
@@ -213,7 +213,7 @@ func TestAReplayOfADigestCreateNeverHoldsTheValue(t *testing.T) {
 	})
 }
 
-// Go-must: the value is answered to a person with no Via only (model.Actor.Persons); every other chain, a person via a person included, gets
+// The value is answered to a person with no Via only (model.Actor.Persons); every other chain, a person via a person included, gets
 // a pending record (no value, no digest, no hint); no principal is refused and makes no record.
 func TestOnlyAPrincipalWithNoViaIsShownTheValue(t *testing.T) {
 	t.Parallel()
@@ -248,7 +248,7 @@ func TestOnlyAPrincipalWithNoViaIsShownTheValue(t *testing.T) {
 	})
 }
 
-// Go-must: a create by a person with no Via and no holder (/batch, a Writer) is refused 400 generated and makes no row; a person via a person
+// A create by a person with no Via and no holder (/batch, a Writer) is refused 400 generated and makes no row; a person via a person
 // in /batch gets a pending row, never a value (L1).
 func TestADigestCreateWithoutTheRouteIsRefused(t *testing.T) {
 	t.Parallel()
@@ -283,7 +283,7 @@ func pendingKey(t *testing.T, u string) (id, etag string) {
 	return decode(t, body)["id"].(string), `"1"`
 }
 
-// Go-must: activate is 403 for a chain not all persons, shows the value once to a person, and a second activate is refused and shows none.
+// Activate is 403 for a chain not all persons, shows the value once to a person, and a second activate is refused and shows none.
 func TestAPendingKeyIsActivatedOnceByAPerson(t *testing.T) {
 	t.Parallel()
 	digestApp(t, func(t *testing.T, u string, store model.Store) {
@@ -324,7 +324,7 @@ func TestAPendingKeyIsActivatedOnceByAPerson(t *testing.T) {
 	})
 }
 
-// Go-must: a pending key expires 24 h after its create (core's clock): the activate at the window is refused and stores no digest.
+// A pending key expires 24 h after its create (core's clock): the activate at the window is refused and stores no digest.
 func TestAPendingKeyExpiresAfterTwentyFourHours(t *testing.T) {
 	t.Parallel()
 	digestApp(t, func(t *testing.T, u string, store model.Store) {
@@ -388,7 +388,7 @@ func (DigestHooked) Hook() Hook {
 	}
 }
 
-// Go-must: no Hook ever reads a plaintext (it sees the field and the hint absent), and what it sets in them is overwritten by core.
+// No Hook ever reads a plaintext (it sees the field and the hint absent), and what it sets in them is overwritten by core.
 //
 //testhygiene:serial writes vaultForce, package state other tests share; writes vaultSeen, package state other tests share
 func TestNoHookReadsAPlaintext(t *testing.T) {
@@ -411,7 +411,7 @@ func TestNoHookReadsAPlaintext(t *testing.T) {
 	}
 }
 
-// Go-must: the Hook of an activate is told Request.Move activate and holds no plaintext (the resource declares no move of that name).
+// The Hook of an activate is told Request.Move activate and holds no plaintext (the resource declares no move of that name).
 //
 //testhygiene:serial writes vaultForce, package state other tests share; writes vaultSeen, package state other tests share
 func TestTheHookSeesTheActivateMoveAndNoValue(t *testing.T) {
@@ -462,7 +462,7 @@ func digestAppOf(t *testing.T, schemas []Interface, f func(t *testing.T, u strin
 	f(t, u, store)
 }
 
-// Go-must: the rule is asked the move activate whether or not the resource declares it: a table that lets a
+// The rule is asked the move activate whether or not the resource declares it: a table that lets a
 // patch through and refuses the action activate refuses the activate, and no digest is stored.
 func TestTheRuleIsAskedTheActivateMoveWhateverTheResourceDeclares(t *testing.T) {
 	t.Parallel()
@@ -485,7 +485,7 @@ func TestTheRuleIsAskedTheActivateMoveWhateverTheResourceDeclares(t *testing.T) 
 	})
 }
 
-// Go-must: a caller the table denies learns nothing of a key: 404 for an active key, a live pending one, an
+// A caller the table denies learns nothing of a key: 404 for an active key, a live pending one, an
 // expired pending one and an absent id alike, before and after the checks of state.
 func TestACallerTheTableDeniesLearnsNothingOfAKeyState(t *testing.T) {
 	t.Parallel()
@@ -527,7 +527,7 @@ func TestACallerTheTableDeniesLearnsNothingOfAKeyState(t *testing.T) {
 	})
 }
 
-// Go-must: the purge soft-deletes the pending keys whose 24 hours passed, and only them (not a young pending key, not an active one),
+// The purge soft-deletes the pending keys whose 24 hours passed, and only them (not a young pending key, not an active one),
 // and a purged key can no longer be activated.
 func TestThePurgeRetiresExpiredPendingKeysOnly(t *testing.T) {
 	t.Parallel()
@@ -575,7 +575,7 @@ func TestThePurgeRetiresExpiredPendingKeysOnly(t *testing.T) {
 	})
 }
 
-// Go-must: a 23505 on the digest index is retried with a NEW draw, never answered 409. The collision is made, not drawn: a trigger gives the
+// A 23505 on the digest index is retried with a NEW draw, never answered 409. The collision is made, not drawn: a trigger gives the
 // first insert of the create the digest of a held row, so that attempt meets the digest's unique index whatever value it drew, and keeps the
 // first 60 bits of the digest that attempt drew in a sequence (a setval is never rolled back). The Hook runs once per attempt: two runs of it
 // show the retry happened (a vacuous pass is a one-attempt create); the digest of the value shown is not the first attempt's.
@@ -645,7 +645,7 @@ func TestADigestCollisionIsRetriedWithANewDraw(t *testing.T) {
 	}
 }
 
-// Go-must: a forced 40001 resets the holder. The Hook of the first activate (A) runs a whole second activate (B) before A draws its value,
+// A forced 40001 resets the holder. The Hook of the first activate (A) runs a whole second activate (B) before A draws its value,
 // so A's write fails to serialize and runs again; B's value is the one shown and committed, and A's answer holds no value: the value A drew
 // in its first attempt is forgotten with the attempt.
 //
@@ -683,7 +683,7 @@ func TestAForcedRetryOfAnActivateForgetsTheValueOfItsFirstAttempt(t *testing.T) 
 	}
 }
 
-// Go-must: two concurrent activates of one pending record: exactly one answers a value, and the stored digest is the digest of that value.
+// Two concurrent activates of one pending record: exactly one answers a value, and the stored digest is the digest of that value.
 func TestTwoConcurrentActivatesShowOneValue(t *testing.T) {
 	t.Parallel()
 	digestApp(t, func(t *testing.T, u string, store model.Store) {
@@ -730,7 +730,7 @@ func (DigestNester) Hook() Hook {
 	}
 }
 
-// Go-must: a create nested in another write (a hook's Writer) has no holder: a person with no Via is refused 400 generated, the outer answer
+// A create nested in another write (a hook's Writer) has no holder: a person with no Via is refused 400 generated, the outer answer
 // holds no value of the inner, and no key is made.
 func TestANestedDigestCreateIsRefused(t *testing.T) {
 	t.Parallel()
@@ -794,7 +794,7 @@ func (NoteTarget) Hook() Hook {
 	}
 }
 
-// Go-must: the mark of an activate belongs to that write of that record alone: a write the Hook of the
+// The mark of an activate belongs to that write of that record alone: a write the Hook of the
 // activate asks for (another record of the same resource, or another resource) is judged by its own action, never as activate. The table of
 // NoteTarget refuses the action activate, so the activate itself fails if the nested patch of the note were judged as one.
 //
@@ -834,7 +834,7 @@ func TestAWriteNestedInAnActivateIsJudgedByItsOwnAction(t *testing.T) {
 	}
 }
 
-// Go-must (Go test only, not modelled): a handler's Match is given no digest, and the value is in no event: the Event of the row holds ids and
+// A Go test only, not modelled: a handler's Match is given no digest, and the value is in no event: the Event of the row holds ids and
 // metadata only, and the Match's New holds neither the value nor the digest.
 func TestNoMatchOrEventHoldsADigest(t *testing.T) {
 	t.Parallel()

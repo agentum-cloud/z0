@@ -278,7 +278,7 @@ func (w *flowWorld) startedAt(fid string, at time.Time) {
 	}
 }
 
-// TestAScheduleIsTheFlows (Schedule handover_runs_missed_once; Go-must 8): the schedule is the flow's. A to B to A, all with a schedule and the engine
+// TestAScheduleIsTheFlows (Schedule handover_runs_missed_once): the schedule is the flow's. A to B to A, all with a schedule and the engine
 // down since three hours before: the handovers keep the start, and the next fire runs the missed window once, under the version in force. A to B
 // with none to A: B ends the schedule (no start), and A starts a new one at its activation, which fires nothing that fell due before it. No client
 // writes the start.
@@ -334,7 +334,7 @@ func (w *flowWorld) tasksOf(fid string) []map[string]any {
 	return out
 }
 
-// TestAnEndedScheduleLeavesItsTask (Schedule retire_reinstate_names_task, end_writes_one_task, ended_task_names_first_not_fired; Go-must 7): the engine
+// TestAnEndedScheduleLeavesItsTask (Schedule retire_reinstate_names_task, end_writes_one_task, ended_task_names_first_not_fired): the engine
 // down since before a due instant, B (no schedule) activated, then A put back, then the engine back: one task naming the first instant not fired,
 // written by B's activation, and one run, of the first instant after A came back; the late rows and a second runner make nothing more. With a run
 // before the end, the task names the instant after it. A client makes no task and writes none; a person closes one by deleting it.

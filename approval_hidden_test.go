@@ -127,7 +127,7 @@ func TestApprovalInputHoldsNoSecret(t *testing.T) {
 	}
 }
 
-// Go-must 11 and D3 of the review: the secrets of a request are sealed at rest, as every Secret is: the column holds neither the digest
+// The secrets of a request are sealed at rest, as every Secret is: the column holds neither the digest
 // nor JSON, and opens with the key at the request's own address to the digests. D2: a request that hides a member but holds no secrets entry
 // for it (its secrets sealed with no entry for the member, or put to NULL, by SQL) is refused at the run, 409, with the right value too.
 // A wrong value is a 409 as before: TestApprovalInputHoldsNoSecret.

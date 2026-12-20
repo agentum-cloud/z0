@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// The SQLSTATEs of the RAISEs of identity.sql, one each (round table 102, B3 L5): the class Z0 of a plugin's rule, which core answers as a refusal
+// The SQLSTATEs of the RAISEs of identity.sql, one each: the class Z0 of a plugin's rule, which core answers as a refusal
 // of the database (422 database_refused, the message as the rule wrote it, no value of the row) and the module reads by its code, never by its text.
 // They are SQLSTATEs of the module, not problem codes of the API (the client's stable code is database_refused, the one internal/rest lists), so
 // none is named code*: internal/rest's TestTheCodesAreOneList walks the constants of that name.

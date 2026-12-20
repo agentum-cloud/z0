@@ -40,7 +40,7 @@ func newToken(prefix string) (token, digest string) {
 }
 
 // digestOf is the stored digest of a token: the lowercase hex SHA-256 of the whole token, its prefix included, so a body under another prefix is
-// another token (z0.DigestOf, P1b Go-must 11).
+// another token (z0.DigestOf).
 func digestOf(token string) string { return z0.DigestOf(token) }
 
 // list is a list of names as a column holds it: separated by single spaces, never NULL (an empty list is "").

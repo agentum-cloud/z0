@@ -37,7 +37,8 @@ func inputIs(t *testing.T, pool *pgxpool.Pool, table, id, want string) bool {
 	return ok
 }
 
-// Law: Audit.erase_scrubs. D-Q2 (a), H1 of the G4 security review: an erase masks, in its own transaction, the input of the approval requests and
+// Law: Audit.erase_scrubs
+// An erase masks, in its own transaction, the input of the approval requests and
 // the flow runs that name the record, WITHOUT contrib/audit: an approval request of the record (its resource and id), an approval request or a run
 // whose member that the schema declares a reference to the resource (from_id, to_id) holds the id, a run of the record. A record_id of another
 // record, and an id that is only the text of a member that is no reference, are left as they are.
@@ -85,7 +86,8 @@ func TestEraseMasksTheInputsThatNameItWithoutAudit(t *testing.T) {
 	}
 }
 
-// Law: Reference.erase_preserves. L1 (probe A3) of the G4 security review: the in_use check asks the predicate the mask uses. A run that is going
+// Law: Reference.erase_preserves
+// The in_use check asks the predicate the mask uses. A run that is going
 // and whose input names the record (a member that is a reference to it) refuses the erase with 409 in_use, and nothing is masked; when the run has
 // ended the erase goes and masks it.
 func TestEraseIsRefusedWhileARunNamesTheRecordInItsInput(t *testing.T) {
@@ -153,7 +155,8 @@ func agedGroup(t *testing.T, pool *pgxpool.Pool, base, transfers string) (dept s
 	return dept, kids
 }
 
-// Law: Reference.due_closure_erasable. M4 of the G4 security review: z0.data.erase_set_max caps the set one round erases. A due record whose closure
+// Law: Reference.due_closure_erasable
+// z0.data.erase_set_max caps the set one round erases. A due record whose closure
 // alone passes the cap is skipped, with a line at Error that names it, and the pass goes on to the record nobody names; the records that keep it
 // (here three wardens the rows refuse to erase) stay with it.
 //

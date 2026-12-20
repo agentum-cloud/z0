@@ -199,7 +199,7 @@ const (
 )
 
 // askCode puts the question of a code of client c made from the browser session bs, in a transaction of its own: the verdict that
-// routes the user before the consent page. It is the one asker that is not an issue (SessionAsk.lean, Go-must 3): its transaction is
+// routes the user before the consent page. It is the one asker that is not an issue (SessionAsk.lean): its transaction is
 // REPEATABLE READ READ ONLY and writes nothing, so no family is issued on its answer, and the authoritative question is asked again by
 // issueCode, in the SERIALIZABLE transaction that issues. It still asks through its own transaction ([z0.AllowedIn]): one connection. A refusal
 // is lifted by a second step only when the rows refused (never when none decided: StepUp.lean undetermined_never_challenges), the

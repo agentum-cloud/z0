@@ -18,7 +18,7 @@ import (
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
-// SET2 S03: the rows of the resource session decide who gets a login, asked on every path that issues one, in the transaction that issues.
+// The rows of the resource session decide who gets a login, asked on every path that issues one, in the transaction that issues.
 
 // issueRow is the module's seed row that lets a create of a session through (the question of an issue, and the module's own record).
 var issueRow = identity.ShippedRow("session", "issue")

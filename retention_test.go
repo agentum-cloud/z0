@@ -121,7 +121,8 @@ func rowCount(t *testing.T, pool *pgxpool.Pool, table, id string) int {
 	return n
 }
 
-// Law: Reference.due_referrers_due. Go-must (13): a retention setting is read only for a stored resource of the app (the bare key and an unknown
+// Law: Reference.due_referrers_due
+// A retention setting is read only for a stored resource of the app (the bare key and an unknown
 // resource are 422), and keep_for is refused for a resource an edge names (a deleted one could stay named for ever).
 func TestRetentionSettingsNeedAResource(t *testing.T) {
 	t.Parallel()
@@ -147,7 +148,8 @@ func TestRetentionSettingsNeedAResource(t *testing.T) {
 	}
 }
 
-// Law: Reference.due_referrers_due. Go-must (14): along an edge a referrer's window is no longer than its target's, whichever is written, and a
+// Law: Reference.due_referrers_due
+// Along an edge a referrer's window is no longer than its target's, whichever is written, and a
 // reset (a delete of the row) is held to the same rule; two writes that each hold alone and cross are not both kept.
 func TestEraseWindowsFollowTheEdges(t *testing.T) {
 	t.Parallel()
@@ -223,7 +225,8 @@ func TestEraseWindowsOfACycleAreSetEqual(t *testing.T) {
 	}
 }
 
-// Law: Reference.due_closure_erasable. Go-must (15): the pass erases a deleted record past its window and past the floor of 8 days: 9 d with a
+// Law: Reference.due_closure_erasable
+// The pass erases a deleted record past its window and past the floor of 8 days: 9 d with a
 // window of 1 d goes, 7 d stays (the floor), 9 d with a window of 30 d or none stays.
 func TestThePassErasesPastWindowAndFloor(t *testing.T) {
 	t.Parallel()
@@ -253,7 +256,7 @@ func TestThePassErasesPastWindowAndFloor(t *testing.T) {
 	}
 }
 
-// Go-must (16): the pass is judged by the rows as any request is: a table that admits no handler z0_retention erases nothing, and the pass says
+// The pass is judged by the rows as any request is: a table that admits no handler z0_retention erases nothing, and the pass says
 // so in one line.
 func TestThePassIsJudgedByRows(t *testing.T) {
 	t.Parallel()
@@ -270,7 +273,8 @@ func TestThePassIsJudgedByRows(t *testing.T) {
 	}
 }
 
-// Law: Reference.due_closure_erasable. Go-must (5): a cycle across two resources is erased by ONE set (its two deletes in one statement: two
+// Law: Reference.due_closure_erasable
+// A cycle across two resources is erased by ONE set (its two deletes in one statement: two
 // separate deletes would fail on the first foreign key).
 func TestACycleAcrossTwoResourcesIsErasedAsOneSet(t *testing.T) {
 	t.Parallel()
@@ -294,7 +298,8 @@ func TestACycleAcrossTwoResourcesIsErasedAsOneSet(t *testing.T) {
 	}
 }
 
-// Law: Reference.drop_refused_closed. Go-must: a member the rows refuse keeps every member it names, to a fixpoint, and the rest of the pass goes
+// Law: Reference.drop_refused_closed
+// A member the rows refuse keeps every member it names, to a fixpoint, and the rest of the pass goes
 // on: a dept a refused keeper names stays with the keeper, a dept nobody names goes.
 func TestARefusedMemberKeepsWhatItNames(t *testing.T) {
 	t.Parallel()
@@ -401,7 +406,8 @@ func TestTheLoopRunsTheRetentionPass(t *testing.T) {
 	}
 }
 
-// Law: Reference.due_closure_erasable. Go-must (18): keep_for is the only deleter of a trail a plugin owns: a request's delete or erase of its
+// Law: Reference.due_closure_erasable
+// keep_for is the only deleter of a trail a plugin owns: a request's delete or erase of its
 // rows is 403 whatever the rows say, the pass deletes (soft) the rows older than keep_for as the plugin's handler and leaves the younger, and
 // with no erase_after it erases nothing.
 func TestKeepForIsTheOnlyDeleter(t *testing.T) {

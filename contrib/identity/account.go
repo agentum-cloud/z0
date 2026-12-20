@@ -67,7 +67,7 @@ const reauthWindow = 10 * time.Minute
 
 // tokenRow is the caller's access token as tokenOf reads it: its family, whether its login (auth_time, which a refresh copies and never
 // renews) is within reauthWindow, and the methods of that login (amr), read from the same row: the credential-write check takes the login's
-// age and methods from the login row, never from the request (Passkey Go-must PK-12).
+// age and methods from the login row, never from the request (law Passkey).
 type tokenRow struct {
 	family string
 	fresh  bool
@@ -169,7 +169,7 @@ func (m *Identity) reauth(w http.ResponseWriter, r *http.Request, kind string, p
 }
 
 // setPassword is the ONE write of a user's password ($1 the user, $2 the hash): a change and a reset, only while the user can act, read in the
-// statement (P1b Go-must 6); no row written is errCannotAct (wrote). It clears rehashed_from (an insert leaves it NULL): no login that checked a
+// statement; no row written is errCannotAct (wrote). It clears rehashed_from (an insert leaves it NULL): no login that checked a
 // hash of before is licensed by the row after it ([passwordHeld]).
 // Law: CredTx.cut_leaves_no_old_password_session
 const setPassword = `INSERT INTO password AS w (user_id, hash, changed_at) SELECT $1, $2, now() WHERE identity.can_act($1::uuid)
@@ -302,7 +302,7 @@ func (m *Identity) changeEmail(w http.ResponseWriter, r *http.Request) {
 		if e := actUser(dtx, c.id, "change_email", nil); e != nil { // the rows judge it first: a refused one has written nothing
 			return nil, e
 		}
-		// the code names the asker only while the asker can act, read in the statement (P1b Go-must 6)
+		// the code names the asker only while the asker can act, read in the statement
 		return nil, dtx.SQL().QueryRow(ctx, `INSERT INTO otp (id_digest, code_digest, user_id, email, purpose, family, address, expires_at, created_at)
 			SELECT $1, $2, CASE WHEN NOT EXISTS (SELECT 1 FROM users WHERE email_key = $3 AND deleted_at IS NULL) THEN $4::uuid END, $3, 'change', $6, $7::text,
 			  now() + $5::float8 * interval '1 second', $8

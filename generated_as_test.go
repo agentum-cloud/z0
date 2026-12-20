@@ -182,7 +182,7 @@ func TestTheEmailDomainDenyIsNotBypassed(t *testing.T) {
 	}
 }
 
-// Go-must 1 (Seams Fills): the record a write is judged on is the record the store keeps, off the Generated fields: a Hook's value of the
+// Seams Fills: the record a write is judged on is the record the store keeps, off the Generated fields: a Hook's value of the
 // Generated field is undone before the judge, every other field is stored as judged, on a create and on a patch.
 func TestTheJudgedRecordIsTheStoredOneOffTheGeneratedFields(t *testing.T) {
 	t.Parallel()

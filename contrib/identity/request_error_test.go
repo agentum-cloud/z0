@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-// IDR S03, OIDC-Core-3.1.2.6 and RFC9700-4.11.2 (owner decision 1): an error of the request goes back to the client, with error, state and iss,
+// OIDC-Core-3.1.2.6 and RFC9700-4.11.2: an error of the request goes back to the client, with error, state and iss,
 // when the client is static or trusted and the user is signed in, now or after the login page (W6-AF2); every other case is the error page.
 // L-IDR1: request_error_redirect, redirect_registered, prompt_none_alone, invalid_target_redirect_witness, control request_error_or_breaks;
 // W6-AF2: OAuthSpec.request_error_after_login, request_error_page_unless_operator, request_error_no_code, request_error_login_witness.
@@ -136,7 +136,7 @@ func toLogin(t *testing.T, name string, w *httptest.ResponseRecorder) string {
 	return reqID(w)
 }
 
-// W6-AF2 Go-must 8 and 11 (OAuthSpec.request_error_after_login, request_error_no_code; SPEC-3): a request error of a visitor at a static client, or a
+// OAuthSpec.request_error_after_login, request_error_no_code: a request error of a visitor at a static client, or a
 // trusted one with a grant that covers it, is stored with its error and the visitor goes to the login page; after the login the error goes to the
 // registered address with the state and iss, the request is used, and no code is made. The consent button of such a request answers its error too,
 // and the code transaction refuses it.
@@ -198,7 +198,7 @@ func TestRequestErrorOfAVisitorIsAnsweredAfterTheLogin_Spec_RFC9700_4_11_2(t *te
 	}
 }
 
-// AF2 L2, Go-must 8 (every route that resumes a stored request): a visitor with a second factor at a static client goes through the login page,
+// Every route that resumes a stored request: a visitor with a second factor at a static client goes through the login page,
 // the second step and /consent, and gets the stored error at the registered address; the request is used and no code is made.
 func TestRequestErrorOfAVisitorIsAnsweredAfterTheSecondStep(t *testing.T) {
 	t.Parallel()
@@ -231,7 +231,7 @@ func TestRequestErrorOfAVisitorIsAnsweredAfterTheSecondStep(t *testing.T) {
 	}
 }
 
-// W6-AF2 Go-must 8, 9 and 11 (OAuthSpec.request_error_page_unless_operator, prompt_none_no_ui): the same request at a dynamic client is a page with
+// OAuthSpec.request_error_page_unless_operator, prompt_none_no_ui: the same request at a dynamic client is a page with
 // no Location, signed in and signed out; with prompt=none under an asked openid it is a page for a visitor at a static client too; neither stores a row.
 func TestRequestErrorIsAPageForADynamicClientAndForPromptNone(t *testing.T) {
 	t.Parallel()
@@ -250,7 +250,7 @@ func TestRequestErrorIsAPageForADynamicClientAndForPromptNone(t *testing.T) {
 	page("a dynamic client, signed out", newAgent(t, m).do("GET", authz(dynamic, chal, "request", "eyJ"), nil))
 	page("prompt=none, signed out", newAgent(t, m).do("GET", authz(static, chal, "request", "eyJ", "prompt", "none", "scope", "openid"), nil))
 	page("prompt=none with another value, signed out", newAgent(t, m).do("GET", authz(static, chal, "prompt", "login none", "scope", "openid notes:read"), nil))
-	// AF2 L1, Go-must 9 "any copy": prompt=none in a second copy, prompt=none first with another copy after it, and openid in a second copy of scope
+	// Any copy: prompt=none in a second copy, prompt=none first with another copy after it, and openid in a second copy of scope
 	page("prompt=none in a second copy, signed out", newAgent(t, m).do("GET", authz(static, chal, "request", "eyJ", "scope", "openid", "prompt", "login")+"&prompt=none", nil))
 	page("prompt=none, then another copy, signed out", newAgent(t, m).do("GET", authz(static, chal, "request", "eyJ", "scope", "openid", "prompt", "none")+"&prompt=login", nil))
 	page("openid in a second copy of scope, signed out", newAgent(t, m).do("GET", authz(static, chal, "request", "eyJ", "scope", "notes:read", "prompt", "none")+"&scope=openid", nil))
@@ -260,7 +260,7 @@ func TestRequestErrorIsAPageForADynamicClientAndForPromptNone(t *testing.T) {
 	page("a dynamic client, signed in", signedIn(t, m, static, "ann@example.com").do("GET", authz(dynamic, chal, "request", "eyJ"), nil))
 }
 
-// W6-AF2 Go-must 10: a visitor's errored requests pass the throttle of /authorize before their row is written: past the limit the answer is 429
+// A visitor's errored requests pass the throttle of /authorize before their row is written: past the limit the answer is 429
 // and nothing is stored.
 func TestRequestErrorsOfVisitorsAreThrottled(t *testing.T) {
 	t.Parallel()

@@ -9,7 +9,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// Go-must (Lean L5 routed, hook_write_not_routed, other_record_not_routed): the core bit comes from withActivate alone, names that
+// Lean L5 routed, hook_write_not_routed, other_record_not_routed: the core bit comes from withActivate alone, names that
 // record alone, and a question (withoutChain) does not carry it; OpAction's withAction never sets it; Request.Handler stays empty.
 func TestTheCoreBitNamesOneRecordAndIsCleared(t *testing.T) {
 	t.Parallel()

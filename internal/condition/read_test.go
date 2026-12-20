@@ -28,7 +28,7 @@ func rowsDoc(n, width int) []byte {
 	return []byte(`{"rows":[` + strings.Join(rows, ",") + `]}`)
 }
 
-// P29 Go-must 5, N1: ReadSaved reads a stored table without measuring its bytes again, and holds every other bound: Read refuses a document
+// ReadSaved reads a stored table without measuring its bytes again, and holds every other bound: Read refuses a document
 // over MaxBytes, ReadSaved reads it; both read more than MaxArray rows, and both refuse any other list past MaxArray, a long string, a long
 // number and a deep nesting.
 func TestReadSavedSkipsOnlyTheMeasureOfTheBytes(t *testing.T) {

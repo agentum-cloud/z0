@@ -16,7 +16,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-// An agent acting for a person, on issued tokens (z0-laws Delegation.lean, round tables 105 and 106). David keeps the books, Anna is HR. A is one
+// An agent acting for a person, on issued tokens (z0-laws Delegation.lean). David keeps the books, Anna is HR. A is one
 // agent client of ceiling agent: each of them consented to it by a code grant, and each minted an agent key. finbot is a standing agent: a machine
 // client whose actor is the user finbot. The ledger L is read by David and finbot; a payslip by its employee, and Anna reads every one (PA is
 // Anna's, PD David's). The scopes ledgers:read and payslips:read are the law's ledger:read and payslip:read.
@@ -171,7 +171,7 @@ func matches(got, want [3]string) bool {
 	return true
 }
 
-// Go-must 1 (Delegation.david_anna, round table 105 §1): one agent of two persons, on issued tokens. Through A, by a key or by a consent, each
+// Delegation.david_anna: one agent of two persons, on issued tokens. Through A, by a key or by a consent, each
 // person gets exactly their own answers (P's table ∧ A's scopes): the same cells as their own login. With A's scopes {ledger} David keeps the
 // ledger and his slip is cut by the scope, and Anna keeps nothing. The key is the person with Via the key, the consent the person with Via the
 // client for both persons, both of kind agent; the consent's token kind is access, the same as a login's, so a row tells the consent from the
@@ -235,7 +235,7 @@ func TestAnAgentOfTwoPersonsAnswersEachByTheirRowsAndItsScopes(t *testing.T) {
 	}
 }
 
-// Go-must 2 (Delegation.standing_ignores_asker, ex_deputy): the confused deputy of round table 105 §1. A standing agent's client_credentials token
+// Delegation.standing_ignores_asker, ex_deputy: the confused deputy. A standing agent's client_credentials token
 // is finbot's: z0 sees no asker, so the runtime that answers David and the one that answers Anna with it get the same answers, finbot's: L yes, PA
 // and PD no. Anna, who may not read the ledger by her login or through A, reads it through finbot. The Principal is finbot with no Via.
 // Law: Delegation.standing_ignores_asker
@@ -268,7 +268,7 @@ func TestAStandingAgentAnswersEveryAskerAlike(t *testing.T) {
 	}
 }
 
-// Go-must 3: a count row whose where reads $actor.via, on a table of its own (the notes), the agent's budget of one note: an exists cell whose
+// A count row whose where reads $actor.via, on a table of its own (the notes), the agent's budget of one note: an exists cell whose
 // answer depends on the request. Through A it counts the notes that name A (a second note through A is refused; another agent of David, B, has
 // none), and directly ($actor.via is []) it counts none, so David writes as many as he likes. Such a table is not blind (Delegation.
 // count_via_not_blind): the count sits on a deny row, so what David may do through A he may do directly, and not the other way round.
@@ -301,11 +301,13 @@ func TestACountOfTheAgentsNotesCountsNoneDirectly(t *testing.T) {
 	}
 }
 
-// Go-must 4 and 5: a row on the kind is the owner's data. The needs-approval shape (a deny row on $request.kind ne person, Delegation.ex_safe_strict)
-// keeps the bound and narrows it: David reads his slip by his login and not through A. Probe B (Delegation.kind_allow_widens, Calvin's Q1): an
+// A row on the kind is the owner's data. The needs-approval shape (a deny row on $request.kind ne person, Delegation.ex_safe_strict)
+// keeps the bound and narrows it: David reads his slip by his login and not through A. Probe B (Delegation.kind_allow_widens): an
 // allow row on $request.kind eq agent rewards the delegation, and David's agent reads Anna's slip, which David cannot; the table is then not
-// antitone and no law bounds the agent by David. z0 refuses neither table: the save warning delegation_widens is deferred (docs/deferred.md).
+// antitone and no law bounds the agent by David. z0 refuses neither table.
 // Law: Delegation.via_le_direct
+// Law: Delegation.ex_safe_strict
+// Law: Delegation.kind_allow_widens
 func TestARowOnTheKindNarrowsOrWidensTheAgent(t *testing.T) {
 	t.Parallel()
 	d := newDelegation(t)

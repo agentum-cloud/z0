@@ -951,9 +951,9 @@ func (m *Identity) consentSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	case r.PostFormValue("decision") == "deny":
 		// the consume of a refused request: one conditional UPDATE of the row it names, at READ COMMITTED, as answerStored's. Anomaly ruled out: a
-		// request both refused and answered with a code. A racing consume (issueCode, answerStored) waits for the row's lock and PostgreSQL checks
-		// consumed_at IS NULL again on the row's latest version, so one of them consumes; SERIALIZABLE would add retries and predicate locks only
-		// (iso_rc_test.go).
+		// row consumed twice. A racing consume (issueCode, answerStored) waits for the row's lock and PostgreSQL checks consumed_at IS NULL again
+		// on the row's latest version, so one of them consumes; SERIALIZABLE would add retries and predicate locks only (iso_rc_test.go). The
+		// UPDATE's row count is not read: when an issueCode commits first, this one changes no row and the client still gets access_denied.
 		err = m.readCommitted(r.Context(), func(tx pgx.Tx) error {
 			_, e := tx.Exec(r.Context(), `UPDATE auth_request SET consumed_at = now() WHERE digest = $1 AND consumed_at IS NULL AND expires_at > now()`, digestOf(id))
 			return e

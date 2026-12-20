@@ -20,7 +20,7 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// OpenID Connect Back-Channel Logout 1.0, the provider's side (round table 102, A7). A session record lists the clients that got an ID token
+// OpenID Connect Back-Channel Logout 1.0, the provider's side. A session record lists the clients that got an ID token
 // whose sid is the session (its field clients, appended by the redemption of a code: joinSQL). When the record ends, whoever ends it, the trigger
 // identity.session_ended leaves one row in the outbox for each listed client that has a backchannel_logout_uri: the handler identity, the action
 // backchannel_logout, the session as the record and the client and the user as the tags, nothing else. The module's handler delivers each row
@@ -30,7 +30,7 @@ import (
 // try gets the same answer); any other answer, a time limit or a refused address is a failed try, which core's outbox runs again after its
 // back-off (§2.5: a retransmission delayed so as not to overwhelm the RP), and the row is dead after the handler's attempts.
 //
-// The module paces nothing (round table 104): its handler has bclRunners deliveries at once, each a goroutine that holds no database connection
+// The module paces nothing: its handler has bclRunners deliveries at once, each a goroutine that holds no database connection
 // while it posts, so a client that hangs holds one of them for a try's time limit (fetchTimeout) and delays no other client until bclRunners
 // posts hang at once. Past that the rows are taken first in, first out by their due time: N hanging rows ahead delay a row by about
 // N × fetchTimeout / bclRunners (docs/identity.md, "Pacing").

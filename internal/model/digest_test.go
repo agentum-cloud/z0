@@ -12,7 +12,7 @@ func digestField() Field {
 	return Field{Name: "token", Type: String, Digest: true, DigestPrefix: "p_", Secret: true, Unique: true, Optional: true, MaxLength: DigestLen}
 }
 
-// Go-must: the status a Digest resource's activate move changes is Strict, so that no PATCH makes a key active with no value; a status
+// The status a Digest resource's activate move changes is Strict, so that no PATCH makes a key active with no value; a status
 // that is not Strict is refused when the schema is made, with a message that says why. A move of another name on a plain Enum is not asked.
 func TestTheStatusOfAnActivateMoveIsStrict(t *testing.T) {
 	t.Parallel()
@@ -38,7 +38,7 @@ func TestTheStatusOfAnActivateMoveIsStrict(t *testing.T) {
 	}
 }
 
-// Go-must: the activate move of a Digest resource is the one way to its To, and a record starts where it can be activated: a second edge
+// The activate move of a Digest resource is the one way to its To, and a record starts where it can be activated: a second edge
 // into the To, a Default that is the To, a MoveAny of the field and a From without the Default are each refused when the schema is made.
 func TestTheActivateMoveOfADigestResourceIsTheOneWayToItsTo(t *testing.T) {
 	t.Parallel()
@@ -65,7 +65,7 @@ func TestTheActivateMoveOfADigestResourceIsTheOneWayToItsTo(t *testing.T) {
 	}
 }
 
-// Go-must: the stored form is a unique index on the field's own column, and the declarations that would show or change the value are refused.
+// The stored form is a unique index on the field's own column, and the declarations that would show or change the value are refused.
 func TestADigestFieldIsDeclared(t *testing.T) {
 	t.Parallel()
 	ok := Resource{Name: "key", Plural: "keys", Fields: []Field{{Name: "name", Type: String}, digestField(), {Name: "hint", Type: String, Hint: "token", Optional: true, MaxLength: 6}}}

@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// IDR S02, OIDC-Core-3.1.2.1-1: the authorization endpoint takes GET and POST. The POST answers 303 to the GET with the same parameters (the
+// OIDC-Core-3.1.2.1-1: the authorization endpoint takes GET and POST. The POST answers 303 to the GET with the same parameters (the
 // session cookie is SameSite=Lax: it is sent with that GET, not with a POST from the client's site), so every check is the GET's.
 
 func postForm(c cfx) url.Values {

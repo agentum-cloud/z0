@@ -9,7 +9,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// Go-must (Lean ConfirmFact fact_admit_is_holder, rows_judge_the_rest, fact_skips_no_guard's effect check, story 18.48): confirmsFact is true
+// Lean ConfirmFact fact_admit_is_holder, rows_judge_the_rest, fact_skips_no_guard's effect check: confirmsFact is true
 // only for the PATCH of an action its owner declared confirming, with the owner's mark, nobody behind it, no parent and no other action's
 // effect in the record. Each case turns one condition of the base request.
 func TestConfirmsFactAdmitsOnlyTheOwnersOwnFact(t *testing.T) {

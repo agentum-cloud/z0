@@ -217,7 +217,7 @@ func TestTheLeaseOfAHandlerReachesItsRunners(t *testing.T) {
 	}
 }
 
-// W6-OB Go-must 10 (Instances must 4): Close stops the claim loop, waits for every delivery and its end, then leaves the registry. While three
+// Close stops the claim loop, waits for every delivery and its end, then leaves the registry. While three
 // calls are held, Close does not return and the instance's entry is there; once they end, Close returns with no call running, every row
 // delivered (no end commits after it) and the entry gone.
 func TestCloseEndsEveryDeliveryBeforeItLeaves(t *testing.T) {

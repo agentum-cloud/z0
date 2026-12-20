@@ -213,7 +213,7 @@ func TestCompensateResolvesUnknownFirst(t *testing.T) {
 					defer mu.Unlock()
 					return len(rows) == 1 && rows[0]["outcome"] == nil && len(keys) == 1
 				})
-				if code := w.move(run, "compensate"); code != 422 { // a step sent with no answer refuses the move first (FlowSettle Go-must 9)
+				if code := w.move(run, "compensate"); code != 422 { // a step sent with no answer refuses the move first (FlowSettle)
 					t.Fatalf("compensate: %d", code)
 				}
 				w.sqlMove(run, fl.RunCompensating, 2) // the move, past its Hook: the driver's own resolution is the guard behind it
@@ -648,7 +648,7 @@ func TestPlanRefusedWhileAStepIsUnknown(t *testing.T) {
 		w.rows(fid)
 		run := w.start(fid, vid, "bob", "", "k1")
 		eventually(t, "the step is sent and unknown", func() bool { rows := w.stepRows(run, "a"); return len(rows) == 1 && rows[0][fl.SentAtKey] != nil })
-		if code := w.move(run, "compensate"); code != 422 { // a step sent with no answer refuses the move first (FlowSettle Go-must 9)
+		if code := w.move(run, "compensate"); code != 422 { // a step sent with no answer refuses the move first (FlowSettle)
 			t.Fatalf("compensate: %d", code)
 		}
 		if _, err := w.pool.Exec(t.Context(), `UPDATE flow_runs SET status = 'compensating', undoing = true, try = 2 WHERE id = $1`, run); err != nil { // the move, past its Hook
@@ -870,8 +870,8 @@ func (Parked) Hook() Hook {
 
 func init() { rowsOf[reflect.TypeOf(Parked{})] = "[" + allowRow + "]" }
 
-// TestForShareOrdersPlan: a call in flight was stamped sent before it left, so a compensate asked meanwhile is refused (outcome_unknown, FlowSettle Go-must
-// 9), whether it waits for the call's transaction or not; once the call is answered, compensate plans it: the step is completed and its undo is the
+// TestForShareOrdersPlan: a call in flight was stamped sent before it left, so a compensate asked meanwhile is refused (outcome_unknown, FlowSettle),
+// whether it waits for the call's transaction or not; once the call is answered, compensate plans it: the step is completed and its undo is the
 // plan. Nothing the call made is left out of the plan.
 // Law: FlowSettle.compensate_unknown_pays_twice
 //

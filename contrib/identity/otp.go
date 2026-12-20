@@ -72,7 +72,7 @@ func (c challenge) answer(w http.ResponseWriter) {
 // identity proof has none), and the pair of the proof ($9 issuer, $10 subject, NULL for a password) and the client the sign-up went through ($11, NULL
 // without the provider) are kept with the challenge of a new user only: the pair is linked, and the client's mode asked again, when its code is verified.
 // It returns the address of the user $1 (the one a taken key's message is told to); no row when $1 is no user. A row that names the new user reads,
-// in the same statement, that the user can act (P1b Go-must 6); a challenge of a taken key names no user and reads nothing.
+// in the same statement, that the user can act; a challenge of a taken key names no user and reads nothing.
 const signupSQL = `
 WITH p AS (INSERT INTO password (user_id, hash, changed_at) SELECT $1::uuid, $2::text, now() WHERE $3::bool AND $2::text <> '' AND identity.can_act($1::uuid) RETURNING 1)
 , o AS (INSERT INTO otp (id_digest, code_digest, user_id, email, purpose, signup, link_issuer, link_subject, signup_client, expires_at, created_at)

@@ -14,7 +14,7 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// SET2 S05: a code made from a browser session that was made before the rows of session is asked again (RFC 6749 4.1.2.1, ASVS 6.3.4). The
+// A code made from a browser session that was made before the rows of session is asked again (RFC 6749 4.1.2.1, ASVS 6.3.4). The
 // rows here name the second client: the login of the page (no client) is allowed, the reuse of its session for the second client is not.
 
 // reuseApp is a provider in an assembled app whose table of session is rows(second), with two clients and a handler to go through it.
