@@ -20909,7 +20909,7 @@
                 }
               }
             },
-            "description": "the record kept changing; try again"
+            "description": "a Unique field already has this value"
           },
           "412": {
             "content": {
@@ -21077,6 +21077,16 @@
               }
             },
             "description": "not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a Unique field already has this value"
           },
           "412": {
             "content": {
@@ -21371,6 +21381,16 @@
               }
             },
             "description": "not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a Unique field already has this value"
           },
           "412": {
             "content": {
