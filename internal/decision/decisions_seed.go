@@ -428,7 +428,7 @@ func (j *Judge) checkFlow(ctx context.Context, tx model.Tx, peers map[string]mod
 func (j *Judge) patchSeed(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp) {
 	seed, err := j.laterSeed(tx)
 	if err != nil { // the extends of core's tables are not offered; the rest is
-		slog.Warn("policy: the later seed of core's tables an entry extends is not offered", "error", err)
+		slog.Warn("policy: the later seed of core's tables an entry extends is not offered", "error", err) //mutant:equivalent drop-call a log line: the start goes on and offers the rest either way
 	}
 	for _, flows := range []bool{true, false} {
 		for _, t := range seed {
