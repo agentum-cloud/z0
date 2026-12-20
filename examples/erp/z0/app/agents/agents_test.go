@@ -531,8 +531,9 @@ func TestCase19EnvelopeAndApproval(t *testing.T) {
 	}
 	l.sent(big, "1200.00")
 
-	over := l.run("V3", "600.00") // 800 + 1200 released: 600 more is over 2,500
-	if c, out := l.release(l.payer, over, ""); c != 403 || out["row"] != "agents-over-budget" || out["code"] != "forbidden" { // decided, not undetermined
+	// 800 + 1200 released: 600 more is over 2,500, a refusal decided (forbidden), not undetermined
+	over := l.run("V3", "600.00")
+	if c, out := l.release(l.payer, over, ""); c != 403 || out["row"] != "agents-over-budget" || out["code"] != "forbidden" {
 		t.Errorf("the agent releases over its budget: %d %v", c, out)
 	}
 	r = l.ask(over)

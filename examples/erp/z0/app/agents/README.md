@@ -75,7 +75,8 @@ grants it). Measures it cost:
 | tests (`agents_test.go`) | 600 lines, including `assist`, `extend`, `standing`, `admin` and case 19's `ledger` (40 lines that make a payment run as finance's tests do) |
 | rows the tests add | owner admin rows on `agent_profile` (create, get), `oauth_client` (get, patch), `user` (disable), `bank_connection`, `vendor_bill` (get); the actors' ask and vote rows on core's `approval_request` and `approval` (N5) |
 
-Wall time (`go test ./z0/app/agents/`, seven tests in parallel, 2026-12-20): WALL.
+Wall time (`go test ./z0/app/agents/`, seven tests in parallel, 2026-12-20): 20.6 s; TestCase19EnvelopeAndApproval 19.7 s (four payment runs),
+TestCase19BudgetConcurrent 15.3 s.
 
 **Decided by case 19:** D107 (c) holds as data (the agent cites, the run goes on; no flow citation, N2). M9: no row needs `updated_kind`
 or `updated_via`: a person's vote is `created_kind` of the `approval`, the agent's release `updated_by` of the run. D31: the budget is a
