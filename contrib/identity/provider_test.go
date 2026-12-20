@@ -529,7 +529,7 @@ func TestParallelRedemptionOfOneCodeLeavesAtMostOneFamily(t *testing.T) {
 	if d := time.Since(began); d > 15*time.Second*raceScale {
 		t.Errorf("50 redemptions took %v", d)
 	}
-	if ms := idle.Load(); ms > 1000*raceScale {
+	if ms := idle.Load(); ms > min(1000*raceScale, 4000) { // below the store's 5 s idle_in_transaction bound, which would end the transaction first
 		t.Errorf("a transaction sat idle for %d ms", ms)
 	}
 	if ok.Load() > 1 {

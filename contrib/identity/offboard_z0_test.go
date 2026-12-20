@@ -49,7 +49,7 @@ type offboard struct {
 func newOffboard(t *testing.T, extra ...string) *offboard {
 	t.Helper()
 	mails := make(inbox, 32)
-	l := newLeavingOwn(t, mails.send, nil)
+	l := newLeavingOwn(t, nil, mails.send, nil)
 	o := &offboard{l, mails}
 	o.rows(t, append([]string{offboardRow(l.bob)}, extra...)...)
 	return o

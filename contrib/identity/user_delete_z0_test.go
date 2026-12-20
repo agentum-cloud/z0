@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/identity/internal/webauthn/webauthntest"
@@ -87,10 +89,13 @@ type deleteWorld struct {
 	second, clientTok              string
 }
 
-func newDeleteWorld(t *testing.T) *deleteWorld {
+func newDeleteWorld(t *testing.T) *deleteWorld { t.Helper(); return newTracedDeleteWorld(t, nil) }
+
+// newTracedDeleteWorld is newDeleteWorld on a pool whose statements tr sees (nil: none).
+func newTracedDeleteWorld(t *testing.T, tr pgx.QueryTracer) *deleteWorld {
 	t.Helper()
 	heard := identity.WithHandler(z0.Handler{Name: "heard", Func: func(context.Context, http.Handler, z0.Event) error { return nil }})
-	l := newLeavingOwn(t, nil, []z0.Option{heard})
+	l := newLeavingOwn(t, tr, nil, []z0.Option{heard})
 	w := &deleteWorld{l: l}
 	d, lv := linkWorld(l.r)
 	w.lv = lv

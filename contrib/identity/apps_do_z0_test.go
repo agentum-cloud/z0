@@ -45,7 +45,7 @@ func (g *grantEvents) option() z0.Option {
 func TestDeleteAppLeavesTheOutboxRowOfTheDeleteAndEndsTheTokensTogether(t *testing.T) {
 	t.Parallel()
 	ev := &grantEvents{}
-	l := newLeavingOwn(t, nil, []z0.Option{ev.option()})
+	l := newLeavingOwn(t, nil, nil, []z0.Option{ev.option()})
 	gid, access, refresh := l.grant(t, l.ann)
 	if c := l.del(t, l.annTok, "/oauth_grants/"+gid); c != 204 {
 		t.Fatalf("DELETE /oauth_grants: %d", c)

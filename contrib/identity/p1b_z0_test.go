@@ -194,14 +194,30 @@ func TestAnEdgeToATokenIsRefused(t *testing.T) {
 // the test allows RaceScale times it: the merge gate, without it, holds the delete to the budget itself.
 const requestBudget = 2 * time.Second
 
+// tokenEnds counts the statements of the log that are core's cascade into token (Tx.DeleteNaming: the stamps of a delete on every live row
+// that names the parent), the engine's quotes taken off; the module's own ends of a token, which a handler may run meanwhile, have another shape.
+func (l *stmtLog) tokenEnds() (n int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, s := range l.seq {
+		if strings.HasPrefix(strings.TrimSpace(strings.NewReplacer(`"`, "", "public.", "").Replace(s.sql)), "UPDATE token SET version = version + 1, deleted_at = $2, deleted_by = $3 WHERE") {
+			n++
+		}
+	}
+	return n
+}
+
 // The cascade of a user's delete into its tokens is one judgement and one statement: a user with 36,000 live tokens (the law's number) is
-// deleted in one request within the request budget, every token ended in its commit with no outbox row of a token; a version of the table of token
-// that refuses the delete makes the user's delete 409 with nothing written.
+// deleted in one request that ends every token in its commit by one UPDATE of token for each parent the cascade reaches (the user, her two
+// sessions and her grant: 4), whatever the number of tokens, with no outbox row of a token (the time of the delete is held to the request budget
+// as well); a version of the table of token that refuses the delete makes the user's delete 409 with no UPDATE of token and nothing written.
 // Law: SetWrite.const_set_once
+//
+//testhygiene:serial as every test that records the statements
 func TestAUsersDeleteEndsItsTokensInOneStatement(t *testing.T) {
-	t.Parallel()
 	for _, refused := range []bool{true, false} {
-		w := newDeleteWorld(t)
+		log := &stmtLog{}
+		w := newTracedDeleteWorld(t, log)
 		l := w.l
 		l.r.sql(t, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at)
 			SELECT encode(sha256(('bulk' || g)::bytea), 'hex'), 'access', gen_random_uuid()::text, $1::uuid, '', '', now(), 'pwd', now() + interval '1 day'
@@ -213,15 +229,19 @@ func TestAUsersDeleteEndsItsTokensInOneStatement(t *testing.T) {
 		if refused {
 			setTable(t, l.r.srv.URL, "token", rowsTable("", `{"key":"keep","when":{"field":"$request.action","eq":"delete"},"then":{"effect":"deny"}}`))
 		}
+		log.reset()
 		start := time.Now()
 		c := l.del(t, l.bobTok, "/users/"+l.ann)
 		took := time.Since(start)
+		ends := log.tokenEnds()
 		switch {
-		case refused && (c != http.StatusConflict || live() != before):
-			t.Errorf("under a row that refuses the delete of a token: %d, %d live of %d", c, live(), before)
+		case refused && (c != http.StatusConflict || live() != before || ends != 0):
+			t.Errorf("under a row that refuses the delete of a token: %d, %d live of %d, %d UPDATEs of token", c, live(), before, ends)
 		case !refused && (c != http.StatusNoContent || live() != 0):
 			t.Errorf("the delete of a user of %d tokens: %d, %d live", before, c, live())
-		case !refused && took > requestBudget*identity.RaceScale:
+		case !refused && ends != 4:
+			t.Errorf("the delete of a user of %d tokens ended them by %d UPDATEs of token, want 4: one for each parent", before, ends)
+		case !refused && took > requestBudget*identity.RaceScale: // a backstop: the count above is the claim
 			t.Errorf("the delete of a user of %d tokens took %v, the request budget is %v (x%d under -race)", before, took, requestBudget, identity.RaceScale)
 		}
 		if n := l.r.count(t, `SELECT count(*) FROM z0_outbox WHERE resource = 'token'`); n != 0 {

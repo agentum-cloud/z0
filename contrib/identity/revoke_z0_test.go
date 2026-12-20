@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
@@ -43,25 +45,25 @@ type leaving struct {
 
 func newLeaving(t *testing.T) *leaving {
 	t.Helper()
-	return newLeavingOwn(t, nil, nil)
+	return newLeavingOwn(t, nil, nil, nil)
 }
 
 // newLeavingOn is the leaving world on the shipped rows, with the app's own options.
-func newLeavingOn(t *testing.T, opts []z0.Option) *leaving { return newLeavingMail(t, nil, opts) }
+func newLeavingOn(t *testing.T, opts []z0.Option) *leaving { return newLeavingMail(t, nil, nil, opts) }
 
 // newLeavingOwn is newLeavingMail with the table of oauth_grant narrowed to the person's own grants and the module's deletes (the premise of
 // leaving: the admin's rows come with l.rows).
-func newLeavingOwn(t *testing.T, send mail.Transport, opts []z0.Option) *leaving {
+func newLeavingOwn(t *testing.T, tr pgx.QueryTracer, send mail.Transport, opts []z0.Option) *leaving {
 	t.Helper()
-	l := newLeavingMail(t, send, opts)
+	l := newLeavingMail(t, tr, send, opts)
 	narrow(t, l.r.srv.URL, tableOf("oauth_grant", grantInputs, ownGrants, moduleEndsGrants, moduleEndsCutGrants))
 	return l
 }
 
-// newLeavingMail is newLeavingOn with a Transport.
-func newLeavingMail(t *testing.T, send mail.Transport, opts []z0.Option) *leaving {
+// newLeavingMail is newLeavingOn with a Transport, on a pool whose statements tr sees (nil: none).
+func newLeavingMail(t *testing.T, tr pgx.QueryTracer, send mail.Transport, opts []z0.Option) *leaving {
 	t.Helper()
-	r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, send, opts,
+	r := newTracedRig(t, tr, func(c *identity.Config) { c.Issuer = "http://localhost" }, send, opts,
 		identity.WithScopes("notes:read", "notes:list", "notes:write", "notes:create", "users:read", "users:disable", "users:factor_reset", "api_keys:read", "api_keys:list", "api_keys:update", "api_keys:patch", "api_keys:delete"))
 	l := &leaving{r: r}
 	var tk map[string]any
