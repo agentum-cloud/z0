@@ -13,7 +13,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -28,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
@@ -118,6 +118,8 @@ type World struct {
 	tok   map[string]string // person -> access token of their login
 	uid   map[string]string // person -> user id
 	owner string            // the owner's login, made at its first use
+
+	machines sync.Once // the owner's rows on machine clients and their secrets (Standing)
 }
 
 // New starts the app on a database of its own.
@@ -287,7 +289,10 @@ func (w *World) Eventually(what string, f func() bool) {
 func (w *World) Count(q string, args ...any) int {
 	w.T.Helper()
 	var n int
-	if err := w.Pool.QueryRow(context.Background(), q, args...).Scan(&n); err != nil {
+	err := pgx.BeginTxFunc(context.Background(), w.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		return tx.QueryRow(context.Background(), q, args...).Scan(&n)
+	})
+	if err != nil {
 		w.T.Fatal(err)
 	}
 	return n
@@ -470,33 +475,42 @@ func (b *browser) do(method, target string, form url.Values) *httptest.ResponseR
 }
 
 // Standing is an access token of a standing agent: a machine client of ceiling agent whose actor is the user name (signed up as a person
-// first), by client_credentials. The token is that user with no Via, of kind agent, held to scopes (separated by spaces). The client is a
-// fixture written by SQL, as a deploy's operator would: a client that names its actor is no seed record, and the deploy holds no secret.
+// first), by client_credentials. The token is that user with no Via, of kind agent, held to scopes (separated by spaces). The owner makes the
+// client and its secret through the API, as an admin would, under rows the world adds at the first call (the app's seed names no admin).
 func (w *World) Standing(name, scopes string) string {
 	w.T.Helper()
-	actor := w.UserID(name)
-	var raw [24]byte
-	_, _ = rand.Read(raw[:])
-	cid, secret := "standing-"+hex.EncodeToString(raw[:6]), hex.EncodeToString(raw[6:])+hex.EncodeToString(raw[:])
-	ctx := context.Background()
-	var id string
-	if err := w.Pool.QueryRow(ctx, `INSERT INTO oauth_clients (id, version, created_at, updated_at, client_id, name, redirect_uris, post_logout_redirect_uris, allowed_scopes,
-		kind_ceiling, token_endpoint_auth_method, pkce_required, trusted, source, signup, actor_id)
-		VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, '[]', '[]', $2, 'agent', 'client_secret_post', true, false, 'static', 'closed', $3) RETURNING id::text`,
-		cid, scopes, actor).Scan(&id); err != nil {
-		w.T.Fatal(err)
+	actor, o := w.UserID(name), w.Owner()
+	w.machines.Do(func() {
+		w.AddRows("user", ownerRow("owner-names-actors", w.OwnerID(), "get")) // the edge actor_id is read as the writer
+		w.AddRows("oauth_client", ownerRow("owner-makes-machines", w.OwnerID(), "create", "get"))
+		w.Put("oauth_client_secret", `{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[`+
+			ownerRow("owner-makes-secrets", w.OwnerID(), "create", "activate", "get")+`]}`) // a Digest create is judged as its activate too
+	})
+	c, out, _ := w.Do(o, "POST", "/oauth_clients", `{"name":"`+name+`","allowed_scopes":"`+scopes+`","kind_ceiling":"agent","token_endpoint_auth_method":"client_secret_post","signup":"closed","redirect_uris":[],"actor_id":"`+actor+`"}`)
+	if c != http.StatusCreated {
+		w.T.Fatalf("the machine client of %s: %d %v", name, c, out)
 	}
-	if _, err := w.Pool.Exec(ctx, `INSERT INTO oauth_client_secrets (id, version, created_at, updated_at, oauth_client_id, secret) VALUES (gen_random_uuid(), 1, now(), now(), $1, $2)`,
-		id, z0.DigestOf(secret)); err != nil {
-		w.T.Fatal(err)
+	cid, _ := out["client_id"].(string)
+	id, _ := out["id"].(string)
+	if c, out, _ = w.Do(o, "POST", "/oauth_client_secrets", `{"oauth_client_id":"`+id+`"}`); c != http.StatusCreated {
+		w.T.Fatalf("the secret of the machine client of %s: %d %v", name, c, out)
 	}
+	secret, _ := out["secret"].(string)
 	return w.token(url.Values{"grant_type": {"client_credentials"}, "client_id": {cid}, "client_secret": {secret}})
 }
 
-// table is the decision of the resource's permission table, its id and the table in force.
+// ownerRow lets the actor id do the actions on a resource (the world's owner, in a test).
+func ownerRow(key, id string, actions ...string) string {
+	return `{"key":"` + key + `","when":{"all":[{"field":"$actor.id","eq":"` + id + `"},{"field":"$request.action","in":["` + strings.Join(actions, `","`) + `"]}]},"then":{"effect":"allow"}}`
+}
+
+// table is the decision of the resource's permission table, its id and the table in force; "" and nil for a resource with none.
 func (w *World) table(resource string) (id string, table map[string]any) {
 	w.T.Helper()
 	ds := w.Items(w.Owner(), "/decisions?resource="+resource)
+	if len(ds) == 0 {
+		return "", nil
+	}
 	if len(ds) != 1 {
 		w.T.Fatalf("the decision of %s: %v", resource, ds)
 	}
@@ -506,10 +520,14 @@ func (w *World) table(resource string) (id string, table map[string]any) {
 	return id, table
 }
 
-// Put puts the table (a permission table, JSON) in force on the resource, as a new version by the owner.
+// Put puts the table (a permission table, JSON) in force on the resource, as a new version by the owner; a resource with no table gets its
+// decision first.
 func (w *World) Put(resource, table string) {
 	w.T.Helper()
 	d, _ := w.table(resource)
+	if d == "" {
+		d = w.Make(w.Owner(), "/decisions", `{"name":"`+resource+`","resource":"`+resource+`"}`)
+	}
 	v := w.Make(w.Owner(), "/decision_versions", `{"decision_id":"`+d+`","table":`+table+`}`)
 	if code := w.activateOn("decisions", d, v); code != 200 {
 		w.T.Fatalf("activate the table of %s: %d", resource, code)

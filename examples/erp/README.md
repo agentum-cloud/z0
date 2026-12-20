@@ -37,8 +37,9 @@ The tests need the hub's PostgreSQL (127.0.0.1:5464, or `Z0_TEST_PG`): `go test 
 | `w.Standing(name, scopes)` | `client_credentials` of a machine client whose actor is the user `name` | agent | none | access |
 | `w.Owner()` | the owner `Z0_OWNER` made at the first start, who proves the address with a mailed code | person | none | access |
 
-The machine client of `Standing` is written by SQL, as a deploy's operator would: a client that names its actor is no seed record. Everything
-else goes through the app. `TestBaseTokens` holds the table above.
+The owner makes the machine client of `Standing` (`actor_id`, no redirect address) and its secret through the API, as an admin would. The rows
+that let the owner do so are added by the world when `Standing` is first called, because the app's seed names no admin. Every token comes
+through the app, with no SQL. `TestBaseTokens` checks the table above.
 
 ## The probes (base, 2026-12-20)
 
@@ -63,5 +64,5 @@ trigger of the resource it runs on.
 | assembly Go (`main.go`, `app.go`) | 101 |
 | seed JSON | 52: 10 tables, 36 rows, 2 client records, no flow |
 | SQL | 0 |
-| test harness (`erptest.go`) | 639 |
+| test harness (`erptest.go`) | 657 |
 | tests (`base_test.go`) | 298 |
