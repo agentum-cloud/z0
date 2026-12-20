@@ -60,6 +60,11 @@ Wall times are one run of `go test -v ./z0/app/finance/... ./z0/app/payroll/...`
   `votes` input leaves out an approval whose `created_by` is in `$request.writers`), so the level asks a third person. No amount or unit price is negative (`not-negative`), so
   `over-weekly-limit` sums only positive payments. An issued invoice is never updated or patched (`issued-invoice-frozen`); its due date
   moves by the action `redate`, which has its own staff row.
+- **An approved run is never written again (a dependency of agents, case 19).** The agents' budget on `payment_run` (`agents-*` rows, the
+  agents README) sums the runs an agent approved by their `updated_by` and `updated_at`. It holds because a `payment_run` has only `submit`
+  and `approve`, no row grants an update, a patch or a delete, and ap-weekly-run writes payments, not the run. An action or a row that writes
+  an approved run (a `close`, a `reconcile`, an owner's row) resets that budget: agents' TestCase19EnvelopeAndApproval fails when staff are
+  offered a write on an approved run.
 - **The ledger (SQL, `finance.sql`).** A line is one positive debit or credit (Z0F04); each entry balances at the commit (Z0F05, a
   deferred constraint trigger, so a manual entry's lines come in one `/batch`); no line is added to an entry a document posted (Z0F06: the
   line's `created_at` must be the entry's, as every write of one request is stamped at one instant); and a document has one entry (a

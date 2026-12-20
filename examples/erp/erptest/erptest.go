@@ -398,9 +398,16 @@ func (w *World) userOf(email string) string {
 	return id
 }
 
-// UserID is the user id of the person name (hired by Person, or a customer of Customer called first).
+// UserID is the user id of the name: a standing agent's or a customer's when Standing or Customer was called first, else the person's (hired by
+// Person).
 func (w *World) UserID(name string) string {
 	w.T.Helper()
+	w.mu.Lock()
+	id := w.uid[name]
+	w.mu.Unlock()
+	if id != "" {
+		return id
+	}
 	w.Person(name)
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -525,12 +532,14 @@ func (b *browser) do(method, target string, form url.Values) *httptest.ResponseR
 	return res
 }
 
-// Standing is an access token of a standing agent: a machine client of ceiling agent whose actor is the user name (signed up as a person
-// first), by client_credentials. The token is that user with no Via, of kind agent, held to scopes (separated by spaces). The owner makes the
-// client and its secret through the API, as an admin would, under rows the world adds at the first call (the app's seed names no admin).
+// Standing is an access token of a standing agent: a machine client of ceiling agent whose actor is the user name, by client_credentials. That
+// user is an agent, never a person (the lead's ruling, 18.23 G4 M3): the first call makes it with identity's CreateUser, with no password, no
+// login and no staff_member, so no row of a person or of staff admits it; a name Person or Customer made is refused. The token is that user
+// with no Via, of kind agent, held to scopes (separated by spaces). The owner makes the client and its secret through the API, as an admin
+// would, under rows the world adds at the first call (the app's seed names no admin).
 func (w *World) Standing(name, scopes string) string {
 	w.T.Helper()
-	actor, o := w.UserID(name), w.Owner()
+	actor, o := w.agentUser(name), w.Owner()
 	w.admin() // the edge actor_id is read as the writer
 	w.machines.Do(func() {
 		w.AddRows("oauth_client", ownerRow("world-owner-makes-machines", w.OwnerID(), "create", "get"))
@@ -547,6 +556,29 @@ func (w *World) Standing(name, scopes string) string {
 	}
 	secret, _ := out["secret"].(string)
 	return w.token(url.Values{"grant_type": {"client_credentials"}, "client_id": {cid}, "client_secret": {secret}})
+}
+
+// agentUser is the user of the standing agent name, made on the first call as identity makes a user an application knows (verified, no
+// password) and kept with the names of the world.
+func (w *World) agentUser(name string) string {
+	w.T.Helper()
+	w.mu.Lock()
+	id, person := w.uid[name], w.tok[name] != ""
+	w.mu.Unlock()
+	if person {
+		w.T.Fatalf("%s logs in as a person: a standing agent is never one", name)
+	}
+	if id != "" {
+		return id
+	}
+	a, err := w.ID.CreateUser(w.App.Context(context.Background()), Mail(name), true)
+	if err != nil {
+		w.T.Fatalf("the user of the agent %s: %v", name, err)
+	}
+	w.mu.Lock()
+	w.uid[name] = a.ID
+	w.mu.Unlock()
+	return a.ID
 }
 
 // ownerRow lets the actor id do the actions on a resource (the world's owner, in a test).

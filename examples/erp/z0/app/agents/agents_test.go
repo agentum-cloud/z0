@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -74,8 +75,8 @@ func assist(w *erptest.World, scopes string) {
 	}
 }
 
-// standing is the token of the standing agent name and the id of its profile: a machine client of its own user (erptest hires that user, so
-// it is staff: a row of a person never admits it, kind agent), with a profile the owner makes: sponsor, mode and daily cap.
+// standing is the token of the standing agent name and the id of its profile: a machine client of its own user (an agent, never a person:
+// no password, no staff_member, so it reads only what an agent row grants), with a profile the owner makes: sponsor, mode and daily cap.
 func standing(w *erptest.World, name, sponsor, mode string, dailyCap int, scopes string) (tok, profile string) {
 	w.T.Helper()
 	return w.Standing(name, scopes), makeProfile(w, name, sponsor, mode, dailyCap)
@@ -212,24 +213,58 @@ func TestCase18AssistantMode(t *testing.T) {
 	vipHolds(t, w, triage(t, w, agent, kim, vip, "legal"), kim, vip)
 }
 
-// TestCase18StandingMode: a standing agent (its own user, client_credentials, no staff) reads and proposes while its profile is active; one
-// with no profile reads no task and proposes nothing. The VIP row holds through its run as it does through an assistant's.
+// TestCase18StandingMode: a standing agent (its own user, client_credentials; no staff_member and no password: never a person) reads and
+// proposes while its profile is active; suspended, it reads no task and proposes nothing (agent-suspended), and its sponsor resumes it. A
+// machine user with no profile reads no task and proposes nothing. The VIP row holds through its run as it does through an assistant's.
 func TestCase18StandingMode(t *testing.T) {
 	t.Parallel()
 	w := erptest.New(t)
 	sam, kim := w.Person("sam"), w.Person("kim")
-	bot, _ := standing(w, "bot", "sam", "ask", 0, triageScopes)
-	rogue := w.Standing("rogue", triageScopes) // a machine client of a staff user, with no profile: a staff member's own machine
+	bot, profile := standing(w, "bot", "sam", "ask", 0, triageScopes)
+	rogue := w.Standing("rogue", triageScopes) // a machine user with no profile
+	for _, name := range []string{"bot", "rogue"} {
+		if n := w.Count(`SELECT (SELECT count(*) FROM staff_members WHERE user_id = $1) + (SELECT count(*) FROM password WHERE user_id = $1)`, w.UserID(name)); n != 0 {
+			t.Errorf("the standing agent %s is staff or has a password: %d", name, n)
+		}
+	}
 	plain, vip := tickets(w, sam)
 	task := taskOf(w, kim, plain)
-	if c, out := act(w, rogue, kim, "/agent_tasks/"+task, "propose", `{"proposal_category":"other","confidence":1}`); c != 403 {
+	if c, out := lists(w, rogue, "/agent_tasks"); c != 200 || len(out) != 0 {
+		t.Errorf("a machine user with no profile reads the tasks: %d %v", c, out)
+	}
+	if c, out := act(w, rogue, kim, "/agent_tasks/"+task, "propose", `{"proposal_category":"other","confidence":1}`); c != 404 {
 		t.Errorf("a standing agent with no profile proposes: %d %v", c, out)
 	}
 	run := triage(t, w, bot, kim, plain, "technical")
 	if s := w.Ends(run); s != "done" || w.Get(kim, "/tickets/"+plain)["category"] != "technical" {
 		t.Errorf("the standing triage run is %s: %v", s, w.Steps(run))
 	}
+	vipTask := taskOf(w, kim, vip)
+	if c, out := lists(w, bot, "/agent_tasks"); c != 200 || len(out) != 2 {
+		t.Errorf("the active agent reads the tasks: %d %v", c, out)
+	}
+	if c, out := act(w, sam, sam, "/agent_profiles/"+profile, "suspend", ""); c != 200 {
+		t.Fatalf("the sponsor suspends: %d %v", c, out)
+	}
+	if c, out := lists(w, bot, "/agent_tasks"); c != 200 || len(out) != 0 {
+		t.Errorf("a suspended agent reads the tasks: %d %v", c, out)
+	}
+	if c, out := act(w, bot, kim, "/agent_tasks/"+vipTask, "propose", `{"proposal_category":"refund","confidence":70}`); c != 404 {
+		t.Errorf("a suspended agent proposes: %d %v", c, out)
+	}
+	if c, out := act(w, sam, sam, "/agent_profiles/"+profile, "resume", ""); c != 200 {
+		t.Fatalf("the sponsor resumes: %d %v", c, out)
+	}
 	vipHolds(t, w, triage(t, w, bot, kim, vip, "refund"), kim, vip)
+}
+
+// lists is tok's list at path: the status and the items. A row that refuses an actor filters a list (docs/policy.md, "Reads: the rows
+// filter"): what it refuses is an empty list, and the row is named on a write.
+func lists(w *erptest.World, tok, path string) (int, []any) {
+	w.T.Helper()
+	c, out, _ := w.Do(tok, "GET", path, "")
+	items, _ := out["items"].([]any)
+	return c, items
 }
 
 // outreach is a world with a lead, the sponsor sam's standing agent bot in mode with the daily cap, and a draft maker of bot's.
@@ -265,6 +300,14 @@ func TestCase20Modes(t *testing.T) {
 	if c, out, _ := w.Do(bot, "POST", "/outbound_messages", `{"lead_id":"`+lead+`","template":"intro","agent_profile_id":"`+other+`"}`); c == 201 {
 		t.Errorf("a draft names another agent's profile: %d %v", c, out)
 	}
+	// no one but the agent names its profile (profile-is-own): a person's draft, or their assistant's, in bot's name is refused, and sam is
+	// told of nothing
+	assist(w, "outbound_messages:create leads:read")
+	for who, tok := range map[string]string{"kim": kim, "kim's assistant": w.Consent("kim", "outbound_messages:create leads:read")} {
+		if c, out, _ := w.Do(tok, "POST", "/outbound_messages", `{"lead_id":"`+lead+`","template":"intro","agent_profile_id":"`+profile+`"}`); c != 403 || out["row"] != "profile-is-own" {
+			t.Errorf("%s drafts in the agent's name: %d %v", who, c, out)
+		}
+	}
 	d1 := draft()
 	send := func(tok, id string) (int, map[string]any) {
 		return act(w, tok, sam, "/outbound_messages/"+id, "send", "")
@@ -273,11 +316,11 @@ func TestCase20Modes(t *testing.T) {
 		t.Errorf("plan: the agent sends: %d %v", c, out)
 	}
 	for who, tok := range map[string]string{"the agent": bot, "kim, not the sponsor": kim} {
-		if c := w.Patch(tok, "/agent_profiles/"+profile, `{"mode":"auto"}`); c == 200 {
-			t.Errorf("%s sets the mode", who)
+		if c := w.Patch(tok, "/agent_profiles/"+profile, `{"mode":"auto"}`); c != 403 {
+			t.Errorf("%s sets the mode: %d", who, c)
 		}
 	}
-	if c := w.Patch(sam, "/agent_profiles/"+profile, `{"daily_cap":100}`); c == 200 {
+	if c := w.Patch(sam, "/agent_profiles/"+profile, `{"daily_cap":100}`); c != 403 {
 		t.Errorf("the sponsor raises the cap: %d", c)
 	}
 	mode := func(m string) {
@@ -342,23 +385,31 @@ func TestCase20CapConcurrent(t *testing.T) {
 	}
 }
 
-// TestCase19Suspend: a suspended agent drafts, sends and proposes nothing (row agent-suspended); it cannot resume itself, nor can a staff
-// member who is not its sponsor; its sponsor resumes it in person. When the sponsor's user is disabled, the flow agents-sponsor-gone suspends
-// every active agent the sponsor sponsors.
+// TestCase19Suspend: a suspended agent reads, drafts and sends nothing (row agent-suspended: it cannot get its own draft, so its send is
+// 404); it cannot resume itself, nor can a staff member who is not its sponsor; its sponsor resumes it in person. With the owner's version of
+// identity's user table (tables/user.json, gap S2), disabling the sponsor's user makes the flow agents-sponsor-gone suspend every active agent
+// the sponsor sponsors; the shipped app has no such version and the flow cannot run, but agent-unsponsored refuses the agent all the same
+// (TestCase20SponsorDisabled).
 func TestCase19Suspend(t *testing.T) {
 	t.Parallel()
-	w, bot, profile, _, draft := outreach(t, "auto", 5)
+	w, bot, profile, lead, draft := outreach(t, "auto", 5)
 	sam, kim := w.Person("sam"), w.Person("kim")
 	d := draft()
 	path := "/agent_profiles/" + profile
+	if c, out := lists(w, bot, "/leads"); c != 200 || len(out) != 1 {
+		t.Errorf("the active agent lists the leads: %d %v", c, out)
+	}
 	if c, out := act(w, sam, sam, path, "suspend", ""); c != 200 {
 		t.Fatalf("the sponsor suspends: %d %v", c, out)
 	}
-	if c, out := act(w, bot, sam, "/outbound_messages/"+d, "send", ""); c != 403 || out["row"] != "agent-suspended" {
+	if c, out := act(w, bot, sam, "/outbound_messages/"+d, "send", ""); c != 404 {
 		t.Errorf("a suspended agent sends: %d %v", c, out)
 	}
-	if c, out, _ := w.Do(bot, "POST", "/outbound_messages", `{"lead_id":"`+fmt.Sprint(w.Get(sam, "/outbound_messages/"+d)["lead_id"])+`","template":"x","agent_profile_id":"`+profile+`"}`); c != 403 || out["row"] != "agent-suspended" {
+	if c, out, _ := w.Do(bot, "POST", "/outbound_messages", `{"lead_id":"`+lead+`","template":"x","agent_profile_id":"`+profile+`"}`); c != 403 || out["row"] != "agent-suspended" {
 		t.Errorf("a suspended agent drafts: %d %v", c, out)
+	}
+	if c, out := lists(w, bot, "/leads"); c != 200 || len(out) != 0 {
+		t.Errorf("a suspended agent lists the leads: %d %v", c, out)
 	}
 	for who, tok := range map[string]string{"the agent": bot, "kim, not the sponsor": kim} {
 		if c, out := act(w, tok, sam, path, "resume", ""); c == 200 {
@@ -381,8 +432,36 @@ func TestCase19Suspend(t *testing.T) {
 	w.Eventually("the sponsor's agent is suspended", func() bool {
 		return w.Count(`SELECT count(*) FROM agent_profiles WHERE id = $1 AND status = 'suspended'`, profile) == 1
 	})
-	if c, out := act(w, bot, kim, "/outbound_messages/"+d2, "send", ""); c != 403 || out["row"] != "agent-suspended" {
+	if c, out := act(w, bot, kim, "/outbound_messages/"+d2, "send", ""); c != 404 {
 		t.Errorf("the agent of a disabled sponsor sends: %d %v", c, out)
+	}
+}
+
+// TestCase20SponsorDisabled: the sponsor is checked when the agent acts, not only when its profile is written. In the shipped app (no owner's
+// version of the user table, gap S2) disabling the sponsor's user starts no suspend, and the profile stays active; the agent is refused all the
+// same (agent-unsponsored): it drafts, sends and reads nothing.
+func TestCase20SponsorDisabled(t *testing.T) {
+	t.Parallel()
+	w, bot, profile, lead, draft := outreach(t, "auto", 5)
+	kim, d := w.Person("kim"), draft()
+	if c, out := lists(w, bot, "/leads"); c != 200 || len(out) != 1 {
+		t.Errorf("the agent of an enabled sponsor lists the leads: %d %v", c, out)
+	}
+	admin(w, "user", "disable")
+	if c, out := act(w, w.Owner(), w.Owner(), "/users/"+w.UserID("sam"), "disable", ""); c != 200 {
+		t.Fatalf("the owner disables the sponsor: %d %v", c, out)
+	}
+	if c, out, _ := w.Do(bot, "POST", "/outbound_messages", `{"lead_id":"`+lead+`","template":"x","agent_profile_id":"`+profile+`"}`); c != 403 || out["row"] != "agent-unsponsored" {
+		t.Errorf("the agent of a disabled sponsor drafts: %d %v", c, out)
+	}
+	if c, out := act(w, bot, kim, "/outbound_messages/"+d, "send", ""); c != 404 {
+		t.Errorf("the agent of a disabled sponsor sends: %d %v", c, out)
+	}
+	if c, out := lists(w, bot, "/leads"); c != 200 || len(out) != 0 {
+		t.Errorf("the agent of a disabled sponsor lists the leads: %d %v", c, out)
+	}
+	if s := w.Get(w.Owner(), "/agent_profiles/"+profile)["status"]; s != "active" {
+		t.Errorf("the profile without the owner's version: %v", s)
 	}
 }
 
@@ -405,7 +484,13 @@ func newLedger(t *testing.T, envelope, budget string) *ledger {
 	l := &ledger{World: w, sam: w.Person("sam"), kim: w.Person("kim"), bank: banktest.New(t), seen: map[string]bool{}}
 	l.payer = w.Standing("payer", payScopes)
 	ensure(w, "agent_profile", func() { admin(w, "agent_profile", "create", "get") })
-	l.profile = w.Make(w.Owner(), "/agent_profiles", fmt.Sprintf(`{"user_id":%q,"sponsor_id":%q,"pay_envelope":%q,"pay_budget":%q}`, w.UserID("payer"), w.UserID("sam"), envelope, budget))
+	amount := func(v string) string { // "" is none
+		if v == "" {
+			return "null"
+		}
+		return strconv.Quote(v)
+	}
+	l.profile = w.Make(w.Owner(), "/agent_profiles", fmt.Sprintf(`{"user_id":%q,"sponsor_id":%q,"pay_envelope":%s,"pay_budget":%s}`, w.UserID("payer"), w.UserID("sam"), amount(envelope), amount(budget)))
 	admin(w, "bank_connection", "create", "get", "list") // the bank's address is the owner's alone (finance's README)
 	w.Make(w.Owner(), "/bank_connections", `{"name":"test bank","url":"`+l.bank.URL+`"}`)
 	admin(w, "vendor_bill", "get") // the owner starts ap-due by hand
@@ -444,15 +529,24 @@ func (l *ledger) run(code, amount string) string {
 	return ""
 }
 
-// release is tok's release of the payment run, citing the approval request r ("" cites none).
+// release is tok's release of the payment run, citing the approval request r ("" cites none), at the version kim reads (an actor who cannot
+// read the run still sends one).
 func (l *ledger) release(tok, run, r string) (int, map[string]any) {
 	l.T.Helper()
-	hdr := []string{"If-Match", etag(l.World, tok, "/payment_runs/"+run)}
+	hdr := []string{"If-Match", etag(l.World, l.kim, "/payment_runs/"+run)}
 	if r != "" {
 		hdr = append(hdr, "Approval-Request", r)
 	}
 	c, out, _ := l.Do(tok, "POST", "/payment_runs/"+run+"/approve", "{}", hdr...)
 	return c, out
+}
+
+// controls are the controls of the record at path in kim's hypermedia document (staff: the widest person's rows).
+func (l *ledger) controls(path string) map[string]any {
+	l.T.Helper()
+	_, doc, _ := l.Do(l.kim, "GET", path, "", "Accept", "application/vnd.z0+json")
+	ctl, _ := doc["_controls"].(map[string]any)
+	return ctl
 }
 
 // ask is the payer's approval request for the release of the run.
@@ -486,6 +580,7 @@ func (l *ledger) sent(run, amount string) {
 // assistant's (refused by core's approve-person-only) are 403 agents-over-envelope; kim's vote releases it. The budget (2,500.00 in 24
 // hours) is the server's sum of what the agent released: one run over the whole of it is 403 agents-run-over-budget even with a vote, a
 // run past what is left is 403 agents-over-budget, a vote lifts neither, and a person releases it in person. The agent cannot raise its envelope or budget, nor can its sponsor, nor its sponsor's assistant.
+// A sentinel pins the budget's source: an approved run offers staff no write.
 func TestCase19EnvelopeAndApproval(t *testing.T) {
 	t.Parallel()
 	l := newLedger(t, "1000.00", "2500.00")
@@ -506,8 +601,16 @@ func TestCase19EnvelopeAndApproval(t *testing.T) {
 		t.Fatalf("the agent releases within its envelope: %d %v", c, out)
 	}
 	l.sent(small, "800.00")
+	// the budget's source is updated_by and updated_at of an approved run: it holds while nothing writes the run after its approve (finance's
+	// README). A control of a write on an approved run, to staff, breaks it.
+	if ctl := l.controls("/payment_runs/" + small); len(ctl) != 0 {
+		t.Errorf("an approved run can still be written: %v", ctl)
+	}
 
 	big := l.run("V2", "1200.00")
+	if _, ok := l.controls("/payment_runs/" + big)["approve"]; !ok {
+		t.Errorf("kim's controls of a submitted run hold no approve: the sentinel above is blind")
+	}
 	if c, out := l.release(l.payer, big, ""); c != 403 || out["row"] != "agents-over-envelope" {
 		t.Errorf("the agent releases over its envelope alone: %d %v", c, out)
 	}
@@ -547,12 +650,16 @@ func TestCase19EnvelopeAndApproval(t *testing.T) {
 		t.Errorf("kim releases the run in person: %d %v", c, out)
 	}
 
+	// at the version the owner reads: the agent and its sponsor read the profile and the rows refuse the field (403), the assistant reads
+	// no profile (404)
 	path := "/agent_profiles/" + l.profile
-	for who, tok := range map[string]string{"the agent": l.payer, "its sponsor": l.sam, "its sponsor's assistant": helper} {
+	for who, want := range map[string]struct {
+		tok  string
+		code int
+	}{"the agent": {l.payer, 403}, "its sponsor": {l.sam, 403}, "its sponsor's assistant": {helper, 404}} {
 		for _, body := range []string{`{"pay_envelope":"99999.00"}`, `{"pay_budget":"99999.00"}`} {
-			_, _, h := l.Do(tok, "GET", path, "")
-			if c, out, _ := l.Do(tok, "PATCH", path, body, "If-Match", h.Get("ETag")); c == 200 {
-				t.Errorf("%s patches %s: %d %v", who, body, c, out)
+			if c, out, _ := l.Do(want.tok, "PATCH", path, body, "If-Match", etag(l.World, l.Owner(), path)); c != want.code {
+				t.Errorf("%s patches %s: %d %v, want %d", who, body, c, out, want.code)
 			}
 		}
 	}
@@ -597,5 +704,62 @@ func TestCase19BudgetConcurrent(t *testing.T) {
 	}
 	if n := l.Count(`SELECT count(*) FROM payment_runs WHERE status = 'approved'`); released != 2 || n != 2 {
 		t.Errorf("%d releases answered 200 and %d runs are approved, want 2 under a budget of 1,500.00 (codes %v)", released, n, codes)
+	}
+}
+
+// TestCase19NoEnvelope: a profile with no envelope releases nothing, alone or with a person's vote (agents-limits-unset).
+func TestCase19NoEnvelope(t *testing.T) {
+	t.Parallel()
+	l := newLedger(t, "", "2500.00")
+	run := l.run("V1", "800.00")
+	if c, out := l.release(l.payer, run, ""); c != 403 || out["row"] != "agents-limits-unset" {
+		t.Errorf("an agent with no envelope releases alone: %d %v", c, out)
+	}
+	r := l.ask(run)
+	if c, out := l.vote(l.kim, r); c != 201 {
+		t.Fatalf("kim votes: %d %v", c, out)
+	}
+	if c, out := l.release(l.payer, run, r); c != 403 || out["row"] != "agents-limits-unset" {
+		t.Errorf("an agent with no envelope releases with kim's vote: %d %v", c, out)
+	}
+}
+
+// TestCase19SponsorAtUse: the payer's authority is read when it acts. Suspended, it reads no run (agents-suspended) and releases nothing (it
+// cannot get the run: 404); resumed, it reads them again. When its sponsor's staff_member is deleted, it reads and releases nothing
+// (agents-unsponsored), though its profile is active and was valid when written.
+func TestCase19SponsorAtUse(t *testing.T) {
+	t.Parallel()
+	l := newLedger(t, "1000.00", "2500.00")
+	run := l.run("V1", "800.00")
+	path := "/agent_profiles/" + l.profile
+	if c, out := act(l.World, l.sam, l.sam, path, "suspend", ""); c != 200 {
+		t.Fatalf("the sponsor suspends: %d %v", c, out)
+	}
+	if c, out := l.release(l.payer, run, ""); c != 404 {
+		t.Errorf("a suspended agent releases: %d %v", c, out)
+	}
+	if c, out := lists(l.World, l.payer, "/payment_runs"); c != 200 || len(out) != 0 {
+		t.Errorf("a suspended agent lists the runs: %d %v", c, out)
+	}
+	if c, out := act(l.World, l.sam, l.sam, path, "resume", ""); c != 200 {
+		t.Fatalf("the sponsor resumes: %d %v", c, out)
+	}
+	if rs := l.Items(l.payer, "/payment_runs"); len(rs) == 0 {
+		t.Fatalf("the resumed agent reads no run")
+	}
+
+	var staff string
+	if err := l.Pool.QueryRow(context.Background(), `SELECT id::text FROM staff_members WHERE user_id = $1 AND deleted_at IS NULL`, l.UserID("sam")).Scan(&staff); err != nil {
+		t.Fatal(err)
+	}
+	admin(l.World, "staff_member", "delete")
+	if c, out, _ := l.Do(l.Owner(), "DELETE", "/staff_members/"+staff, "", "If-Match", etag(l.World, l.Owner(), "/staff_members/"+staff)); c != 204 {
+		t.Fatalf("the owner deletes the sponsor's staff_member: %d %v", c, out)
+	}
+	if c, out := l.release(l.payer, run, ""); c != 404 {
+		t.Errorf("the agent of a sponsor who is no longer staff releases: %d %v", c, out)
+	}
+	if c, out := lists(l.World, l.payer, "/payment_runs"); c != 200 || len(out) != 0 {
+		t.Errorf("the agent of a sponsor who is no longer staff lists the runs: %d %v", c, out)
 	}
 }

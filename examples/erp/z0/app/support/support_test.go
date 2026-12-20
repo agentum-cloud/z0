@@ -205,5 +205,6 @@ func TestCase15Segment(t *testing.T) {
 
 // TestCase15RoundRobinSkew measures the skew of 20 concurrent sign-ups over 3 sales reps.
 func TestCase15RoundRobinSkew(t *testing.T) {
+	t.Parallel()
 	t.Skip("P3: a step calls no list; a flow cannot take the first of a list sorted by a stored counter (README, case 15)")
 }

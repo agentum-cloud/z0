@@ -41,12 +41,12 @@ func ok(step map[string]any) string {
 func TestBaseTokens(t *testing.T) {
 	t.Parallel()
 	w := erptest.New(t)
-	ann, bot := w.UserID("ann"), w.UserID("erpbot")
 	toks := map[string]string{
 		"person":   w.Person("ann"),
 		"consent":  w.Consent("ann", "customers:create customers:read"),
 		"standing": w.Standing("erpbot", "customers:create customers:read"),
 	}
+	ann, bot := w.UserID("ann"), w.UserID("erpbot")
 	for name, want := range map[string]struct {
 		actor, via, token string
 		kind              z0.Kind
