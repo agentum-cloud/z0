@@ -73,22 +73,28 @@ func (p *pay) approveAs(tok, id, r string) (int, map[string]any) {
 	return c, out
 }
 
-// votes are the owner's rows on core's approval resources for kim and sam: they ask an approval and vote (a test actor's admin rows).
+// votes are the owner's rows on core's approval resources for kim, sam and lee: they ask an approval and vote (a test actor's admin rows).
 func (p *pay) votes() {
 	p.T.Helper()
-	for _, name := range []string{"kim", "sam"} {
+	for _, name := range []string{"kim", "sam", "lee"} {
 		id := p.UserID(name)
 		p.AddRows("approval_request", `{"key":"world-`+name+`-asks","when":{"all":[{"field":"$actor.id","eq":"`+id+`"},{"field":"$request.action","in":["create","get"]}]},"then":{"effect":"allow"}}`)
 		p.AddRows("approval", `{"key":"world-`+name+`-votes","when":{"all":[{"field":"$actor.id","eq":"`+id+`"},{"field":"$request.action","in":["create","get"]}]},"then":{"effect":"allow"}}`)
 	}
 }
 
-// vote has kim ask for the approve of the run and sam vote for it; it answers the request.
+// vote has kim ask for the approve of the run and lee, who opened no run, vote for it; it answers the request.
 func (p *pay) vote(run string) string {
 	p.T.Helper()
-	r := p.Make(p.kim, "/approval_requests", fmt.Sprintf(`{"operation":"approve_payroll_run","record_id":%q,"input":{},"expires_at":%q}`, run, time.Now().Add(time.Hour).UTC().Format(time.RFC3339)))
-	p.Make(p.sam, "/approvals", `{"approval_request_id":"`+r+`","verdict":"approve"}`)
+	r := p.ask(run)
+	p.Make(p.Person("lee"), "/approvals", `{"approval_request_id":"`+r+`","verdict":"approve"}`)
 	return r
+}
+
+// ask has kim ask for the approve of the run, with no vote yet; it answers the request.
+func (p *pay) ask(run string) string {
+	p.T.Helper()
+	return p.Make(p.kim, "/approval_requests", fmt.Sprintf(`{"operation":"approve_payroll_run","record_id":%q,"input":{},"expires_at":%q}`, run, time.Now().Add(time.Hour).UTC().Format(time.RFC3339)))
 }
 
 // TestCase09PayrollEach: 1,000 payees, the ceiling of an each (z0.flow.each_max): the run's flow makes one payslip for each, with the tax an
@@ -135,8 +141,8 @@ func TestCase09EachCeiling(t *testing.T) {
 	}
 }
 
-// TestCase09Variance: a run whose total moves more than a tenth from the month before needs a second person's vote on a cited approval request;
-// one within the tenth is approved alone.
+// TestCase09Variance: a run whose total moves more than a tenth from the month before needs a second person's vote on a cited approval request,
+// and the vote of the person who opened the run does not count; one within the tenth is approved alone.
 func TestCase09Variance(t *testing.T) {
 	t.Parallel()
 	p := newPay(t)
@@ -153,6 +159,11 @@ func TestCase09Variance(t *testing.T) {
 		t.Fatalf("a run a third over approved alone: %d %v", c, out)
 	}
 	p.votes()
+	r := p.ask(dec)
+	p.Make(p.sam, "/approvals", `{"approval_request_id":"`+r+`","verdict":"approve"}`)
+	if c, out := p.approve(dec, r); c != 403 || out["row"] != "variance-needs-second-approval" {
+		t.Fatalf("a run a third over approved with the vote of its opener: %d %v", c, out)
+	}
 	if c, out := p.approve(dec, p.vote(dec)); c != 200 {
 		t.Fatalf("the run approved with a second person's vote: %d %v", c, out)
 	}
@@ -163,9 +174,11 @@ func TestCase09Variance(t *testing.T) {
 	}
 }
 
-// TestCase09RunChain: the month before is the server's, never the client's choice. The approved runs are one chain: after an approved run, a
-// run that names no previous needs a second person's vote; a run is the previous of one run at most (409); a run whose previous is not approved
-// is not approved. The person who opened a run does not approve it (four-eyes). No gross is negative and the tax rate is from 0 to 1.
+// TestCase09RunChain: the month before is the server's, never the client's choice. The approved runs are one chain, whatever the votes: after
+// an approved run, a run that names no previous is not approved, alone or with a second person's vote (the review's probe C2: such a run, once
+// approved, left the last run but one free to be named); a run is the previous of one run at most (409); a run whose previous is not approved
+// is not approved. So the run named is the last approved one, and the chain goes on from it. The person who opened a run does not approve it
+// (four-eyes). No gross is negative and the tax rate is from 0 to 1.
 func TestCase09RunChain(t *testing.T) {
 	t.Parallel()
 	p := newPay(t)
@@ -190,7 +203,7 @@ func TestCase09RunChain(t *testing.T) {
 	p.payees(1, "3000.00") // a third more, which no previous run is there to compare with
 	loose, _ := p.run("2026-12", "")
 	p.computed(loose)
-	if c, out := p.approve(loose, ""); c != 403 || out["row"] != "no-previous-needs-second-approval" {
+	if c, out := p.approve(loose, ""); c != 403 || out["row"] != "no-previous-after-approved" {
 		t.Errorf("a run naming no previous after an approved one, approved alone: %d %v", c, out)
 	}
 	dec, _ := p.run("2027-01", nov)
@@ -204,7 +217,13 @@ func TestCase09RunChain(t *testing.T) {
 		t.Errorf("a run whose previous is not approved, approved: %d %v", c, out)
 	}
 	p.votes()
-	if c, out := p.approve(loose, p.vote(loose)); c != 200 {
-		t.Errorf("a run naming no previous, approved with a second person's vote: %d %v", c, out)
+	if c, out := p.approve(loose, p.vote(loose)); c != 403 || out["row"] != "no-previous-after-approved" {
+		t.Errorf("a run naming no previous after an approved one, approved with a second person's vote: %d %v", c, out)
+	}
+	if c, out := p.approve(dec, p.vote(dec)); c != 200 { // a third over the last approved run, nov
+		t.Fatalf("the run naming the last approved run, with a second person's vote: %d %v", c, out)
+	}
+	if c, out := p.approve(jan, ""); c != 200 {
+		t.Errorf("the run naming the run just approved, equal to it, approved alone: %d %v", c, out)
 	}
 }

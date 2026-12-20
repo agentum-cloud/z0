@@ -31,11 +31,12 @@ CREATE OR REPLACE TRIGGER invoices_number BEFORE UPDATE ON invoices FOR EACH ROW
   WHEN (OLD.status = 'draft' AND NEW.status = 'issued') EXECUTE FUNCTION finance_number_invoice();
 CREATE OR REPLACE TRIGGER credit_notes_number BEFORE INSERT ON credit_notes FOR EACH ROW EXECUTE FUNCTION finance_number_credit_note();
 
--- Z0F02: no journal entry is written, or changed (a line added bumps its entry), into a fiscal period that is locked.
+-- Z0F02: no journal entry is written, or changed (a line added bumps its entry), into a fiscal period that is locked, nor moved out of one.
 CREATE OR REPLACE FUNCTION finance_period_lock() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF EXISTS (SELECT 1 FROM fiscal_periods p WHERE p.status = 'locked' AND p.deleted_at IS NULL
-             AND NEW.posting_date BETWEEN p.starts_on AND p.ends_on) THEN
+             AND (NEW.posting_date BETWEEN p.starts_on AND p.ends_on
+                  OR TG_OP = 'UPDATE' AND OLD.posting_date BETWEEN p.starts_on AND p.ends_on)) THEN
     RAISE EXCEPTION 'the period is locked' USING ERRCODE = 'Z0F02';
   END IF;
   RETURN NEW;
@@ -43,16 +44,22 @@ END $$;
 CREATE OR REPLACE TRIGGER journal_entries_period_lock BEFORE INSERT OR UPDATE ON journal_entries FOR EACH ROW EXECUTE FUNCTION finance_period_lock();
 
 -- Z0F03: a period whose close started keeps its dates and is never deleted, and a locked one stays locked, so the lock of Z0F02 cannot be
--- moved off the entries it covers.
+-- moved off the entries it covers. A hard delete is refused too.
 CREATE OR REPLACE FUNCTION finance_period_kept() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.status <> 'open' THEN
+      RAISE EXCEPTION 'a closing or locked period keeps its dates and its lock' USING ERRCODE = 'Z0F03';
+    END IF;
+    RETURN OLD;
+  END IF;
   IF OLD.status <> 'open' AND (NEW.starts_on IS DISTINCT FROM OLD.starts_on OR NEW.ends_on IS DISTINCT FROM OLD.ends_on
       OR NEW.deleted_at IS DISTINCT FROM OLD.deleted_at OR (OLD.status = 'locked' AND NEW.status <> 'locked')) THEN
     RAISE EXCEPTION 'a closing or locked period keeps its dates and its lock' USING ERRCODE = 'Z0F03';
   END IF;
   RETURN NEW;
 END $$;
-CREATE OR REPLACE TRIGGER fiscal_periods_kept BEFORE UPDATE ON fiscal_periods FOR EACH ROW EXECUTE FUNCTION finance_period_kept();
+CREATE OR REPLACE TRIGGER fiscal_periods_kept BEFORE UPDATE OR DELETE ON fiscal_periods FOR EACH ROW EXECUTE FUNCTION finance_period_kept();
 
 -- Z0F04: a journal line is a positive debit or a positive credit, never both and never neither.
 -- Z0F06: a line is added to an entry that posts a document (an invoice, a credit note) only by the write that made the entry: its created_at
@@ -83,3 +90,17 @@ END $$;
 DROP TRIGGER IF EXISTS journal_lines_balance ON journal_lines;
 CREATE CONSTRAINT TRIGGER journal_lines_balance AFTER INSERT OR UPDATE OR DELETE ON journal_lines DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW EXECUTE FUNCTION finance_entry_balances();
+
+-- Z0F07: at the commit, an entry that names an invoice names an issued one (no longer a draft): the issue's own entry sees its invoice issued
+-- in its transaction, and an entry staff post naming a draft never commits, so nobody holds the one entry of a document (its Unique edge).
+-- A credit note has no draft: its entry is made in its create.
+CREATE OR REPLACE FUNCTION finance_entry_document() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.invoice_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.id = NEW.invoice_id AND i.status <> 'draft') THEN
+    RAISE EXCEPTION 'an entry posts an issued invoice, not a draft' USING ERRCODE = 'Z0F07';
+  END IF;
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS journal_entries_document ON journal_entries;
+CREATE CONSTRAINT TRIGGER journal_entries_document AFTER INSERT OR UPDATE OF invoice_id ON journal_entries DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION finance_entry_document();

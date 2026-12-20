@@ -27,15 +27,15 @@ func (b *books) newBill(v, amount, line string) string {
 }
 
 // bill is an approved vendor bill of amount, marked due: sam writes the vendor and the bill (with its line), kim approves both in person (over
-// the approval level, citing a request sam voted on: staffVote first), and the owner starts the date flow ap-due on the bill by hand (its date
-// path waits for the scan, case 5).
+// the approval level, citing a request lee, who wrote none of the bill, voted on: staffVote first), and the owner starts the date flow ap-due on
+// the bill by hand (its date path waits for the scan, case 5).
 func (b *books) bill(code, amount string, vote bool) string {
 	b.T.Helper()
 	id := b.newBill(b.vendor(code), amount, amount)
 	r := ""
 	if vote {
 		r = ask(b.World, b.kim, "approve_vendor_bill", id, `{}`)
-		b.Make(b.sam, "/approvals", `{"approval_request_id":"`+r+`","verdict":"approve"}`)
+		b.Make(b.Person("lee"), "/approvals", `{"approval_request_id":"`+r+`","verdict":"approve"}`)
 	}
 	if c, out := cited(b.World, b.kim, "/vendor_bills/"+id, "approve", "", r); c != 200 {
 		b.T.Fatalf("approve the bill: %d %v", c, out)
@@ -113,7 +113,7 @@ func TestCase04BillApprovalAndWeeklyRun(t *testing.T) {
 		t.Errorf("a bill not approved was paid")
 	}
 
-	b.staffVote(b.UserID("kim"), b.UserID("sam"))
+	b.staffVote(b.UserID("kim"), b.UserID("sam"), b.UserID("lee"))
 	big := b.bill("V2", "150000.00", true)
 	_, payRun = b.week()
 	if c, out := cited(b.World, b.kim, "/payment_runs/"+payRun, "approve", "", ""); c != 403 || out["row"] != "over-weekly-limit" {
@@ -149,7 +149,8 @@ func TestCase04BankSendOnce(t *testing.T) {
 }
 
 // TestCase04BillRules: what the approver saw is what is paid. An approved bill's amount, vendor and due date cannot be patched; a bill whose
-// amount is not the sum of its lines is not approved; over the approval level the approve needs a second person's vote; no amount or unit price
+// amount is not the sum of its lines is not approved; over the approval level the approve needs a second person's vote, and the vote of the
+// bill's writer does not count; no amount or unit price
 // is negative (a negative bill would bring a run under the weekly limit). Each refusal names its row.
 func TestCase04BillRules(t *testing.T) {
 	t.Parallel()
@@ -175,9 +176,13 @@ func TestCase04BillRules(t *testing.T) {
 	if c, out := cited(b.World, b.kim, "/vendor_bills/"+large, "approve", "", ""); c != 403 || out["row"] != "over-approval-level" {
 		t.Errorf("a bill over the approval level approved alone: %d %v", c, out)
 	}
-	b.staffVote(b.UserID("kim"), b.UserID("sam"))
+	b.staffVote(b.UserID("kim"), b.UserID("sam"), b.UserID("lee"))
 	r := ask(b.World, b.kim, "approve_vendor_bill", large, `{}`)
 	b.Make(b.sam, "/approvals", `{"approval_request_id":"`+r+`","verdict":"approve"}`)
+	if c, out := cited(b.World, b.kim, "/vendor_bills/"+large, "approve", "", r); c != 403 || out["row"] != "over-approval-level" {
+		t.Errorf("a bill over the level approved with the vote of its writer: %d %v", c, out)
+	}
+	b.Make(b.Person("lee"), "/approvals", `{"approval_request_id":"`+r+`","verdict":"approve"}`)
 	if c, out := cited(b.World, b.kim, "/vendor_bills/"+large, "approve", "", r); c != 200 {
 		t.Errorf("a bill over the level approved with a second person's vote: %d %v", c, out)
 	}

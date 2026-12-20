@@ -34,8 +34,9 @@ func (PayrollRun) Fields() []z0.Field {
 	}
 }
 
-// Edges: the run of the month before, when there is one. A run is the previous of one run at most, so the approved runs are one chain and the
-// variance row compares with the last approved run.
+// Edges: the run of the month before, when there is one. A run is the previous of one run at most, a run is approved only when its previous is
+// approved, and after the first approved run none is approved with no previous, whatever the votes: so the approved runs are one chain and
+// the variance row compares with the last approved run.
 func (PayrollRun) Edges() []z0.Edge {
 	return []z0.Edge{z0.To("previous", PayrollRun{}).Optional().Unique().Ref("next_run")}
 }

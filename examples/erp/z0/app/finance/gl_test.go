@@ -4,15 +4,20 @@
 package finance_test
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // TestCase06CloseAndLock: the close of a period (the flow gl-close, on the period's close_from; started here by the owner, as a person may start
 // a date flow by hand, the date path being case 5's) starts it, makes the fixed tasks and one revaluation for each currency the period has a
 // rate of (an each). The period cannot be locked while a task is open (a row counts them); when the last task is done, the flow gl-lock locks it
-// (an each over the open tasks is its count), and the module's SQL refuses every posting into it: 422 database_refused.
+// (an each over the open tasks is its count), and the module's SQL refuses every posting into it: 422 database_refused. A raw write neither
+// moves an entry out of the locked period (Z0F02) nor deletes the period (Z0F03).
 func TestCase06CloseAndLock(t *testing.T) {
 	t.Parallel()
 	b := newBooks(t)
@@ -20,6 +25,7 @@ func TestCase06CloseAndLock(t *testing.T) {
 	for _, c := range []string{"EUR", "USD"} {
 		b.Make(b.sam, "/fx_rates", `{"fiscal_period_id":"`+p+`","currency":"`+c+`","rate":"1.10000000"}`)
 	}
+	held := b.Make(b.sam, "/journal_entries", `{"posting_date":"`+year+`-11-10","memo":"in the period"}`)
 	b.ownerStarts("fiscal_period")
 	run := b.Start(b.FlowID("gl-close"), p)
 	if got := b.Ends(run); got != "done" {
@@ -61,11 +67,22 @@ func TestCase06CloseAndLock(t *testing.T) {
 		t.Errorf("a task on the locked period: %d %v", c, out)
 	}
 	b.Make(b.sam, "/journal_entries", `{"posting_date":"`+year+`-12-01","memo":"next period"}`)
+	// every writer obeys, a raw one too: an entry is not moved out of the locked period (Z0F02), and the period is not deleted (Z0F03)
+	for q, code := range map[string]string{
+		`UPDATE journal_entries SET posting_date = '` + year + `-12-02' WHERE id = '` + held + `'`: "Z0F02",
+		`DELETE FROM fiscal_periods WHERE id = '` + p + `'`:                                        "Z0F03",
+	} {
+		var pe *pgconn.PgError
+		if _, err := b.Pool.Exec(context.Background(), q); !errors.As(err, &pe) || pe.Code != code {
+			t.Errorf("%s: %v, want %s", q, err, code)
+		}
+	}
 }
 
 // TestJournalEntryBalances: the module's SQL holds the ledger for every writer. A line is one positive debit or credit; an entry's debits
 // equal its credits at the commit (a /batch writes a balanced pair, one line alone is refused); no line is added to the entry an invoice's
-// issue posted, balanced or not; and a document has one entry, so staff cannot post a second one for it.
+// issue posted, balanced or not; an entry names no draft invoice (Z0F07), so staff cannot hold the invoice's one entry before its issue; and a
+// document has one entry, so staff cannot post a second one for it.
 func TestJournalEntryBalances(t *testing.T) {
 	t.Parallel()
 	b := newBooks(t)
@@ -97,6 +114,8 @@ func TestJournalEntryBalances(t *testing.T) {
 		refused("a line "+side, c, out, "a journal line is one positive debit or credit")
 	}
 	inv := b.invoice("", "1", "100.00")
+	c, out, _ = b.Do(b.sam, "POST", "/journal_entries", `{"posting_date":"`+year+`-06-15","invoice_id":"`+inv+`"}`)
+	refused("an entry naming a draft invoice (Z0F07)", c, out, "an entry posts an issued invoice, not a draft")
 	if c, out := b.issue(inv, year+"-06-15"); c != 200 {
 		t.Fatalf("the issue: %d %v", c, out)
 	}
