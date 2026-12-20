@@ -15,6 +15,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/condition"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/versionlife"
+	"github.com/agentum-cloud/z0/internal/wirejson"
 )
 
 // rowDefault is the row a refusal names when no row of the table refused.
@@ -147,10 +148,10 @@ func (j *Judge) Rules(resource string) model.JudgeFunc {
 		)
 		current := true // only the table in force names the fields an audit row keeps no value of (Hides): another plan would name its own
 		switch a := ctx.Value(activatingKey{}).(type) {
-		case shipped: // the owner resolve of a declaration: the app's own table judges, never the live one; a resource it does not seed is closed (p nil)
+		case shipped: // the owner resolve of a declaration and its seed records: the app's own table judges, never the live one; a resource it does not seed is closed (p nil)
 			current = false
 			if t, ok := a[resource]; ok {
-				in, p = source{decision: t.Name}, PlanOf(j.cat, resource, t.Table)
+				in, p = source{decision: t.Name}, j.seedPlan(ctx, rd, resource, t.Table)
 				if p.Closed != "" { // said, as compiled does: the start says why the hand-over refused
 					slog.Warn("closed, no table: "+resource, "error", p.Closed)
 				}
@@ -279,6 +280,23 @@ func (j *Judge) compiled(resource string, table any) *Plan {
 func PlanOf(cat App, resource string, raw []byte) *Plan {
 	t, err := CheckDecisionTable(cat, resource, raw)
 	return planOf(cat, resource, t, err)
+}
+
+// seedPlan is the plan of raw, the seed table of resource, with each {"flow": name} in it read as the id of the flow of that name in rd, the
+// form a save of it holds (S2; core's declaration reads the flows it made: own). A name no flow has closes the plan, the fault its reason: no
+// row is dropped and no name is read as "" (a deny row that matches nothing would widen what is allowed).
+func (j *Judge) seedPlan(ctx context.Context, rd model.Reader, resource string, raw []byte) *Plan {
+	var doc any
+	if err := wirejson.Unmarshal(raw, &doc); err != nil {
+		return PlanOf(j.cat, resource, raw) // closed: the check says why
+	}
+	hooked := model.WithHooked(ctx, &model.Hooked{Reader: rd})
+	table, fs, _ := resolveFlowRefs(doc, func(n string) (string, bool) { return j.flowID(hooked, n, true) })
+	if err := fs.err(); err != nil {
+		return &Plan{res: j.cat.Resources[resource], Closed: resource + ": " + err.Error()}
+	}
+	b, _ := json.Marshal(table) // what Unmarshal decoded encodes
+	return PlanOf(j.cat, resource, b)
 }
 
 // planOf is the plan of t, the table of resource as [CheckDecisionTable] gave it with err.

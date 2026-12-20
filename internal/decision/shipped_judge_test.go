@@ -49,9 +49,21 @@ func TestShippedModeJudgesBySeedAndClosesTheRest(t *testing.T) {
 	}
 }
 
-// S2 (19.1): a seed table that names a flow judges under the shipped key once the name is the flow's id, as the table a save keeps: its rows
-// that do not name the flow answer, and the flow's row admits the flow. A name the lookup does not give keeps the whole table closed, an allow
-// row's and a deny row's alike: no row is dropped and no name is read as "".
+// oneFlow is a store that holds one flow, when its id is not "", and nothing else: what a list of the flows by a name finds.
+type oneFlow string
+
+func (oneFlow) Get(string, string) (map[string]any, bool, error) { return nil, false, nil }
+
+func (f oneFlow) List(resource string, _ int, _ ...model.Cond) ([]map[string]any, error) {
+	if resource != resFlow || f == "" {
+		return nil, nil
+	}
+	return []map[string]any{{"id": string(f), "name": "f"}}, nil
+}
+
+// S2 (19.1): under the shipped key a seed table that names a flow judges with the flow's id, read in the store as the save reads it: its rows
+// that do not name the flow answer, and the flow's row admits the flow. A name no flow has keeps the whole table closed, whether it stands in
+// an allow row or a deny row: no row is dropped and no name is read as "".
 func TestShippedTableNamingAFlow(t *testing.T) {
 	t.Parallel()
 	item := model.Resource{Name: "item", Plural: "items", Fields: []model.Field{{Name: "title", Type: model.String, Optional: true}}}
@@ -62,28 +74,24 @@ func TestShippedTableNamingAFlow(t *testing.T) {
 	}
 	allowFlow := `{"key":"flow-gets","when":{"all":[{"field":"$actor.id","in":[{"flow":"f"}]},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}`
 	denyFlow := `{"key":"not-the-flow","when":{"all":[{"field":"$actor.id","eq":{"flow":"f"}},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"deny"}}`
-	known := func(n string) (string, bool) { return "id-" + n, n == "f" }
-	unknown := func(string) (string, bool) { return "", false }
-	ask := func(s shipped, actor string, kind model.Kind, op model.Op) bool {
+	ask := func(flowRow string, store oneFlow, actor string, kind model.Kind, op model.Op) bool {
 		t.Helper()
-		ctx := context.WithValue(context.Background(), activatingKey{}, s)
-		d, err := j.Rules("item")(ctx, nil, model.Request{Resource: "item", Op: op, Actor: actor, Kind: kind, At: time.Now()})
+		ctx := context.WithValue(context.Background(), activatingKey{}, shipped{"item": {Name: "seed-item", Resource: "item", Table: table(flowRow)}})
+		d, err := j.Rules("item")(ctx, store, model.Request{Resource: "item", Op: op, Actor: actor, Kind: kind, At: time.Now()})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return d.Allowed && !d.Undecided
 	}
 	for name, flowRow := range map[string]string{"allow": allowFlow, "deny": denyFlow} {
-		seed := map[string]seedTable{"item": {Name: "seed-item", Resource: "item", Table: table(flowRow)}}
-		if !ask(shippedOf(seed, known), "ana", "person", model.OpList) {
-			t.Errorf("%s: a resolved table refuses the row that names no flow", name)
+		if !ask(flowRow, "id-f", "ana", "person", model.OpList) {
+			t.Errorf("%s: a table naming a flow that is there refuses the row that names none", name)
 		}
-		if ask(shippedOf(seed, unknown), "ana", "person", model.OpList) {
+		if ask(flowRow, "", "ana", "person", model.OpList) {
 			t.Errorf("%s: a table naming a flow that is not there answers: it must stay closed", name)
 		}
 	}
-	seed := map[string]seedTable{"item": {Name: "seed-item", Resource: "item", Table: table(allowFlow)}}
-	if !ask(shippedOf(seed, known), "id-f", "service", model.OpGet) {
+	if !ask(allowFlow, "id-f", "id-f", "service", model.OpGet) {
 		t.Error("the flow's own row does not admit the flow")
 	}
 }

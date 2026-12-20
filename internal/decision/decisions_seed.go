@@ -82,7 +82,7 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 		if err = j.putFlows(ctx, tx, peers, ids, resourcesOf(j.seed), by); err != nil {
 			return false, false, err
 		}
-		return false, false, j.putRecords(ctx, tx, peers, by, makeRecord)
+		return false, false, j.putRecords(ctx, makeRecord)
 	}
 	list, err := json.Marshal(owners)
 	if err != nil {
@@ -114,7 +114,7 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 	}
 	named := list // the actor ids the tables name: the keys as given, else their resolve
 	if resolve != nil {
-		rctx := j.shippedCtx(ctx, tx, peers, by) // the resolve is judged by the app's own tables, never the live ones (18.2e)
+		rctx := context.WithValue(ctx, activatingKey{}, shipped(seeded)) // the resolve is judged by the app's own tables, never the live ones (18.2e)
 		ids := make([]string, 0, len(owners))
 		for _, k := range owners {
 			id, err := resolve(rctx, k)
@@ -142,7 +142,7 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 		if err := j.putFlows(ctx, tx, peers, ids, core, by); err != nil {
 			return false, false, err
 		}
-		if err := j.putRecords(ctx, tx, peers, by, makeRecord); err != nil {
+		if err := j.putRecords(ctx, makeRecord); err != nil {
 			return false, false, err
 		}
 	}
@@ -159,8 +159,8 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 // putRecords makes each record entry of the seed through makeRecord, in the order given, judged by the app's own tables ([z0.WithSeed]) and never
 // by the live ones, as the owner resolve is (18.2e): a resource the app seeds no table for is closed to it. The first refusal ends the install and
 // names the entry. It runs at the first install only.
-func (j *Judge) putRecords(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp, makeRecord func(context.Context, string, map[string]any) error) error {
-	rctx := j.shippedCtx(ctx, tx, peers, by)
+func (j *Judge) putRecords(ctx context.Context, makeRecord func(context.Context, string, map[string]any) error) error {
+	rctx := context.WithValue(ctx, activatingKey{}, shipped(resourcesOf(j.seed)))
 	for _, t := range j.seed {
 		if t.Record == nil {
 			continue
@@ -177,33 +177,6 @@ func (j *Judge) putRecords(ctx context.Context, tx model.Tx, peers map[string]mo
 		}
 	}
 	return nil
-}
-
-// shippedCtx is ctx in which the rules judge by the app's own tables ([z0.WithSeed]) and never by the live ones (18.2e), each flow they name
-// resolved to its id as a save of them resolves it, read in tx (own: core's declaration reads the flows it made). It runs after the flows of
-// the seed are made.
-func (j *Judge) shippedCtx(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp) context.Context {
-	rd := seedCtx(ctx, tx, peers, by)
-	return context.WithValue(ctx, activatingKey{}, shippedOf(resourcesOf(j.seed), func(n string) (string, bool) { return j.flowID(rd, n, true) }))
-}
-
-// shippedOf is tables with each {"flow": name} replaced by the id lookup gives ([resolveFlowRefs]), the form a save of them holds (S2). A
-// table that names a flow lookup does not give is kept as written, and said: the check refuses the object where an id stands, so its
-// resource is closed to the start. No row is dropped and no name is read as "": a deny row that matches nothing would widen what is allowed.
-func shippedOf(tables map[string]seedTable, lookup func(string) (string, bool)) shipped {
-	out := shipped{}
-	for r, t := range tables {
-		var doc any
-		if wirejson.Unmarshal(t.Table, &doc) == nil {
-			if resolved, fs, _ := resolveFlowRefs(doc, lookup); fs.err() != nil {
-				slog.Warn("policy: a seed table names a flow that is not there: its resource is closed to the start", "resource", r, "error", fs.err())
-			} else if b, err := json.Marshal(resolved); err == nil {
-				t.Table = b
-			}
-		}
-		out[r] = t
-	}
-	return out
 }
 
 // cancelRequests cancels each open approval request of core's own resource (a hand-over: the votes were given to the owners that are gone),
