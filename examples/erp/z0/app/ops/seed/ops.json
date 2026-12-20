@@ -10,9 +10,11 @@
  {"key":"discount-over-10","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"discount_pct","gt":10},{"any":[{"field":"$request.approval_request","eq":null},{"field":"$input.votes","lt":1}]}]},"then":{"effect":"deny"}},
  {"key":"auto-reads","when":{"all":[{"field":"$actor.id","eq":{"flow":"ops-quote"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}},
  {"key":"auto-approve","when":{"all":[{"field":"$actor.id","eq":{"flow":"ops-quote"}},{"field":"$request.action","eq":"approve"},{"field":"discount_pct","lte":10}]},"then":{"effect":"allow"}}]}},
-{"name":"quote_line","resource":"quote_line","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},{"name":"draft","value":{"count":{"resource":"quote","where":{"all":[{"field":"id","eq":{"ref":"$record.quote_id"}},{"field":"status","eq":"draft"}]}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
+{"name":"quote_line","resource":"quote_line","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},{"name":"draft","value":{"count":{"resource":"quote","where":{"all":[{"field":"id","eq":{"ref":"$record.quote_id"}},{"field":"status","eq":"draft"}]}}}},
+  {"name":"live","value":{"count":{"resource":"product","where":{"all":[{"field":"id","eq":{"ref":"$record.product_id"}},{"field":"active","eq":true}]}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"sent-quote-lines-kept","when":{"all":[{"field":"$request.action","in":["create","update","patch","delete"]},{"field":"$input.draft","lt":1}]},"then":{"effect":"deny"}},
+ {"key":"product-inactive","when":{"all":[{"field":"$request.action","in":["create","update","patch"]},{"field":"$input.live","lt":1}]},"then":{"effect":"deny"}},
  {"key":"staff-writes-drafts","when":{"all":[{"field":"$request.action","in":["create","update","patch","delete"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}}]}},
 {"name":"shop_account","resource":"shop_account","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
@@ -28,6 +30,7 @@
   {"name":"shipping","value":{"count":{"resource":"shipment","where":{"all":[{"field":"sales_order_id","eq":{"ref":"$record.id"}},{"field":"status","eq":"sent"}]}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"no-lines","when":{"all":[{"field":"$request.action","eq":"place"},{"field":"$input.lines","lt":1}]},"then":{"effect":"deny"}},
+ {"key":"staff-not-shopper","when":{"all":[{"field":"$request.action","in":["create","place"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"deny"}},
  {"key":"shopper-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"created_by","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},
  {"key":"shopper-opens","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"},{"field":"$input.mine","gte":1}]},"then":{"effect":"allow"}},
  {"key":"shopper-places","when":{"all":[{"field":"$request.action","eq":"place"},{"field":"$request.kind","eq":"person"},{"field":"created_by","eq":{"ref":"$actor.id"}},{"field":"$input.mine","gte":1}]},"then":{"effect":"allow"}},
@@ -36,10 +39,12 @@
  {"key":"gateway","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$input.gateway","gte":1},{"field":"$input.paying","gte":1}]},"then":{"effect":"allow"}},
  {"key":"carrier","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$input.carrier","gte":1},{"field":"$input.shipping","gte":1}]},"then":{"effect":"allow"}}]}},
 {"name":"sales_order_line","resource":"sales_order_line","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},
-  {"name":"my_draft","value":{"count":{"resource":"sales_order","where":{"all":[{"field":"id","eq":{"ref":"$record.sales_order_id"}},{"field":"status","eq":"draft"},{"field":"created_by","eq":{"ref":"$actor.id"}}]}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
+  {"name":"my_draft","value":{"count":{"resource":"sales_order","where":{"all":[{"field":"id","eq":{"ref":"$record.sales_order_id"}},{"field":"status","eq":"draft"},{"field":"created_by","eq":{"ref":"$actor.id"}}]}}}},
+  {"name":"live","value":{"count":{"resource":"product","where":{"all":[{"field":"id","eq":{"ref":"$record.product_id"}},{"field":"active","eq":true}]}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"shopper-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"created_by","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},
  {"key":"placed-order-kept","when":{"all":[{"field":"$request.action","in":["create","update","patch","delete"]},{"field":"$input.my_draft","lt":1}]},"then":{"effect":"deny"}},
+ {"key":"product-inactive","when":{"all":[{"field":"$request.action","in":["create","update","patch"]},{"field":"$input.live","lt":1}]},"then":{"effect":"deny"}},
  {"key":"shopper-writes","when":{"all":[{"field":"$request.action","in":["create","update","patch","delete"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}},
  {"key":"order","when":{"all":[{"field":"$actor.id","eq":{"flow":"ops-order"}},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}]}},
 {"name":"reservation","resource":"reservation","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},
@@ -54,6 +59,7 @@
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"order","when":{"all":[{"field":"$actor.id","eq":{"flow":"ops-order"}},{"field":"$request.action","in":["create","get","expire"]}]},"then":{"effect":"allow"}},
  {"key":"send","when":{"all":[{"field":"$request.handler","eq":"ops"},{"field":"$request.action","in":["get","sent"]}]},"then":{"effect":"allow"}},
+ {"key":"link-expired","when":{"all":[{"field":"$request.action","eq":"capture"},{"field":"expires_at","lte":{"now":"0s"}}]},"then":{"effect":"deny"}},
  {"key":"gateway-captures","when":{"all":[{"field":"$request.action","in":["get","capture"]},{"field":"$input.gateway","gte":1}]},"then":{"effect":"allow"}}]}},
 {"name":"shipment","resource":"shipment","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},
   {"name":"carrier","value":{"count":{"resource":"party_connection","where":{"all":[{"field":"party","eq":"carrier"},{"field":"caller","eq":{"ref":"$actor.id"}}]}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
@@ -84,8 +90,14 @@
 {"name":"purchase_order_line","resource":"purchase_order_line","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},
   {"name":"receipts","value":{"count":{"resource":"receipt","where":{"field":"purchase_order_line_id","eq":{"ref":"$record.id"}}}}},
   {"name":"received","value":{"sum":{"resource":"receipt","field":"qty","where":{"field":"purchase_order_line_id","eq":{"ref":"$record.id"}}}}},
-  {"name":"price","value":{"max":{"resource":"purchase_order_line","field":"unit_price","where":{"field":"id","eq":{"ref":"$record.id"}}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
+  {"name":"price","value":{"max":{"resource":"purchase_order_line","field":"unit_price","where":{"field":"id","eq":{"ref":"$record.id"}}}}},
+  {"name":"mine","value":{"count":{"resource":"receipt","where":{"all":[{"field":"purchase_order_line_id","eq":{"ref":"$record.id"}},{"field":"created_by","eq":{"ref":"$actor.id"}}]}}}},
+  {"name":"po_vendor","value":{"values":{"resource":"purchase_order","field":"vendor_id","where":{"field":"id","eq":{"ref":"$record.purchase_order_id"}}}}},
+  {"name":"bill_open","value":{"count":{"resource":"vendor_bill","where":{"all":[{"field":"id","eq":{"ref":"$record.vendor_bill_id"}},{"field":"status","eq":"new"},{"field":"vendor_id","in":{"ref":"$input.po_vendor"}}]}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"receiver-bills","when":{"all":[{"field":"$request.action","eq":"bill"},{"field":"$input.mine","gte":1}]},"then":{"effect":"deny"}},
+ {"key":"bill-names-vendor-bill","when":{"all":[{"field":"$request.action","eq":"bill"},{"field":"$new.vendor_bill_id","eq":null}]},"then":{"effect":"deny"}},
+ {"key":"vendor-bill-differs","when":{"all":[{"field":"$request.action","eq":"bill"},{"field":"vendor_bill_id","ne":null},{"field":"$input.bill_open","lt":1}]},"then":{"effect":"deny"}},
  {"key":"billed-once","when":{"all":[{"field":"$request.action","eq":"bill"},{"field":"$old.billed_qty","ne":null}]},"then":{"effect":"deny"}},
  {"key":"billed-over-received","when":{"all":[{"field":"$request.action","eq":"bill"},{"any":[{"field":"$input.receipts","lt":1},{"field":"$new.billed_qty","gt":{"ref":"$input.received"}}]}]},"then":{"effect":"deny"}},
  {"key":"price-differs","when":{"all":[{"field":"$request.action","eq":"bill"},{"field":"$new.billed_price","ne":{"ref":"$input.price"}}]},"then":{"effect":"deny"}},
@@ -100,9 +112,13 @@
  {"key":"staff-receives","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}}]}},
 {"name":"stock_move","resource":"stock_move","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},
   {"name":"moves","value":{"count":{"resource":"stock_move","where":{"field":"product_id","eq":{"ref":"$record.product_id"}}}}},
-  {"name":"on_hand","value":{"sum":{"resource":"stock_move","field":"qty","where":{"field":"product_id","eq":{"ref":"$record.product_id"}}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
+  {"name":"on_hand","value":{"sum":{"resource":"stock_move","field":"qty","where":{"field":"product_id","eq":{"ref":"$record.product_id"}}}}},
+  {"name":"holds","value":{"count":{"resource":"reservation","where":{"field":"product_id","eq":{"ref":"$record.product_id"}}}}},
+  {"name":"held","value":{"sum":{"resource":"reservation","field":"qty","where":{"field":"product_id","eq":{"ref":"$record.product_id"}}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
- {"key":"below-zero","when":{"all":[{"field":"$request.action","eq":"create"},{"any":[{"all":[{"field":"$input.moves","eq":0},{"field":"qty","lt":0}]},{"all":[{"field":"$input.moves","gte":1},{"field":"qty","lt":{"-":[0,{"ref":"$input.on_hand"}]}}]}]}]},"then":{"effect":"deny"}},
+ {"key":"below-zero-first","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$input.moves","eq":0},{"field":"qty","lt":0}]},"then":{"effect":"deny"}},
+ {"key":"below-zero","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$input.moves","gte":1},{"field":"qty","lt":{"-":[0,{"ref":"$input.on_hand"}]}}]},"then":{"effect":"deny"}},
+ {"key":"reserved-stock","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.token","ne":"run"},{"field":"$input.holds","gte":1},{"field":"qty","lt":{"-":[{"ref":"$input.held"},{"ref":"$input.on_hand"}]}}]},"then":{"effect":"deny"}},
  {"key":"staff-moves","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"order","when":{"all":[{"field":"$actor.id","eq":{"flow":"ops-order"}},{"field":"$request.action","in":["create","get"]}]},"then":{"effect":"allow"}}]}},
 {"name":"stock_level","resource":"stock_level","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
@@ -143,9 +159,12 @@
 {"name":"ops-reorder","definition":{"trigger":{"type":"stock_level.patch","criteria":{"all":[{"field":"$old.on_hand","gt":{"ref":"$input.reorder_at"}},{"field":"$new.on_hand","lte":{"ref":"$input.reorder_at"}}]}},"steps":[
  {"stepId":"reorder","operationId":"create_reorder","requestBody":{"stock_level_id":"$input.id","qty":"$input.reorder_qty"}}]}},
 {"name":"ops-order","definition":{"trigger":{"type":"sales_order.place"},"steps":[
+ {"stepId":"order","operationId":"get_sales_order","parameters":{"id":"$input.id"},"compensate":{"operationId":"cancel_sales_order","parameters":{"id":"$input.id"}}},
  {"stepId":"reserve","each":{"operationId":"list_sales_order_lines","parameters":{"sales_order_id":"$input.id"}},"steps":[
-  {"stepId":"hold","operationId":"create_reservation","requestBody":{"sales_order_id":"$input.id","sales_order_line_id":"$item.id","product_id":"$item.product_id","qty":"$item.qty"}}]},
- {"stepId":"intent","operationId":"create_payment_intent","requestBody":{"sales_order_id":"$input.id"},"outputs":{"id":"$response.body#/id"}},
+  {"stepId":"hold","operationId":"create_reservation","requestBody":{"sales_order_id":"$input.id","sales_order_line_id":"$item.id","product_id":"$item.product_id","qty":"$item.qty"},"outputs":{"id":"$response.body#/id"},
+   "compensate":{"operationId":"delete_reservation","parameters":{"id":"$steps.hold.id"}}}]},
+ {"stepId":"intent","operationId":"create_payment_intent","requestBody":{"sales_order_id":"$input.id"},"outputs":{"id":"$response.body#/id"},
+  "compensate":{"operationId":"expire_payment_intent","parameters":{"id":"$steps.intent.id"}}},
  {"stepId":"sent","wait":{"record":{"resource":"payment_intent","id":"$steps.intent.id"},"until":{"field":"status","ne":"pending"},"timeout":"1h"}},
  {"stepId":"link","operationId":"get_payment_intent","parameters":{"id":"$steps.intent.id"},"outputs":{"expires_at":"$response.body#/expires_at"}},
  {"stepId":"paid","expect":["wait_timeout"],"wait":{"record":{"resource":"payment_intent","id":"$steps.intent.id"},"until":{"field":"status","eq":"captured"},"deadline":"$steps.link.expires_at"}},
@@ -161,6 +180,7 @@
   {"stepId":"done","operationId":"delete_reservation","parameters":{"id":"$item.id"}}]},
  {"stepId":"invoice","operationId":"create_invoice","requestBody":{"customer_id":"$input.customer_id"},"outputs":{"id":"$response.body#/id"}},
  {"stepId":"line","operationId":"create_invoice_line","requestBody":{"invoice_id":"$steps.invoice.id","description":"Shop order","qty":1,"unit_price":"$input.total"}},
+ {"stepId":"bill","operationId":"issue_invoice","parameters":{"id":"$steps.invoice.id"}},
  {"stepId":"complete","operationId":"complete_sales_order","parameters":{"id":"$input.id"}}]}},
 {"name":"ops-contract","definition":{"trigger":{"type":"contract.approve"},"steps":[
  {"stepId":"envelope","operationId":"create_signature_request","requestBody":{"contract_id":"$input.id"},"outputs":{"id":"$response.body#/id"}},

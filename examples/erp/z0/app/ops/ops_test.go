@@ -5,6 +5,7 @@ package ops_test
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +19,12 @@ import (
 // (a shop order paid, shipped and invoiced, order_test.go). Every rule is the app's seed; a test adds only the rows of its test actors on core's
 // resources and on the owner-only party_connection, which no seed can give (README, "Measures").
 
-func TestMain(m *testing.M) { erptest.Main(m) }
+// TestMain pins P (z0.flow.wait_poll) to its floor, 10 s, as a deploy pins a setting (Z0_SETTINGS): a date's scan and a wait's look come
+// within seconds. A wait's deadline is still seen only at the run's next look (core gap C1), so an unpaid order ends up to P after its link.
+func TestMain(m *testing.M) {
+	_ = os.Setenv("Z0_SETTINGS", `{"z0.flow.wait_poll":10000}`)
+	erptest.Main(m)
+}
 
 // world is a world whose staff (sam, kim, lee, max) keep a customer and the catalogue; with parties, the owner points the app at the test's
 // outside parties, each with its machine client.
@@ -176,7 +182,7 @@ func (o *world) drained(record string) {
 	})
 }
 
-// waitFor waits for f up to d (a date flow is seen by the scan at most z0.flow.wait_poll, 5 minutes, late) and answers whether it came.
+// waitFor waits for f up to d (a date flow is seen by the scan at most z0.flow.wait_poll, pinned to 10 s, late) and answers whether it came.
 func waitFor(d time.Duration, f func() bool) bool {
 	for end := time.Now().Add(d); !f(); time.Sleep(250 * time.Millisecond) {
 		if time.Now().After(end) {

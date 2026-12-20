@@ -11,7 +11,8 @@ import (
 	"github.com/agentum-cloud/z0/examples/erp/erptest"
 )
 
-// shop is a world with its parties, a product of 10.00 with 10 in stock, and eve, a shopper tied to the customer by a shop account.
+// shop is a world with its parties, a product of 10.00 with 10 in stock, eve, a shopper tied to the customer by a shop account, and the books
+// the flow issues the invoice in (finance's accounts receivable posts to and the number series of the year).
 type shop struct {
 	*world
 	product, level, eve string
@@ -26,6 +27,9 @@ func newShop(t *testing.T) *shop {
 	}
 	s.eve = s.Customer("eve")
 	s.Make(s.sam, "/shop_accounts", `{"shopper":"`+s.UserID("eve")+`","customer_id":"`+s.customer+`"}`)
+	s.Make(s.sam, "/accounts", `{"code":"1100","name":"Receivables","kind":"asset"}`)
+	s.Make(s.sam, "/accounts", `{"code":"4000","name":"Revenue","kind":"income"}`)
+	s.Make(s.sam, "/number_series", `{"code":"INV","fiscal_year":`+strconv.Itoa(time.Now().UTC().Year())+`}`)
 	return s
 }
 
@@ -46,25 +50,72 @@ func (s *shop) intent(order string) map[string]any {
 	return s.one(s.sam, "/payment_intents?sales_order_id="+order, "the payment is sent", func(r map[string]any) bool { return r["status"] == "sent" })
 }
 
+// pays has the gateway capture the order's payment and the carrier deliver its shipment.
+func (s *shop) pays(order string) {
+	s.T.Helper()
+	if c, out := cited(s.World, s.caller["gateway"], "/payment_intents/"+s.intent(order)["id"].(string), "capture", "", ""); c != 200 {
+		s.T.Fatalf("the gateway captures: %d %v", c, out)
+	}
+	ship := s.one(s.sam, "/shipments?sales_order_id="+order, "the shipment is sent", func(r map[string]any) bool { return r["status"] == "sent" })
+	if c, out := cited(s.World, s.caller["carrier"], "/shipments/"+ship["id"].(string), "deliver", "", ""); c != 200 {
+		s.T.Fatalf("the carrier delivers: %d %v", c, out)
+	}
+}
+
+// remove deletes the record at path as tok and answers the status and the answer.
+func remove(w *erptest.World, tok, path string) (int, map[string]any) {
+	w.T.Helper()
+	_, _, h := w.Do(tok, "GET", path, "")
+	c, out, _ := w.Do(tok, "DELETE", path, "", "If-Match", h.Get("ETag"))
+	return c, out
+}
+
 // TestCase17Paid: eve orders 3 at 10.00 for the customer of their shop account; the line's price and the order's total are the database's. Placed, the flow ops-order
 // reserves the stock, makes the payment intent of the total (the handler ops sends it to the gateway), and waits; the gateway, and only it,
-// captures it. The order is paid, shipped (the carrier, and only it, delivers), the stock taken out, the reservation released, a draft invoice
-// of the total written for the customer (finance's invoice, the cross-module row), and the order completed. A placed order is frozen; a
-// shopper with no shop account orders for nobody; an order past the stock is refused at its reservation (out-of-stock).
+// captures it. The order is paid, shipped (the carrier, and only it, delivers), the stock taken out, the reservation released, an invoice of
+// the total issued for the customer (finance's invoice, the cross-module rows: numbered and posted, so no staff member edits or deletes it),
+// and the order completed. A placed order is frozen; another customer's shopper neither reads it nor adds to it nor orders for its customer;
+// a shopper with no shop account orders for nobody, a staff member named as a shopper orders nothing, and no line names an inactive product;
+// an order past the stock is refused at its reservation (out-of-stock).
 func TestCase17Paid(t *testing.T) {
 	t.Parallel()
 	s := newShop(t)
-	if c, out, _ := s.Do(s.Customer("bob"), "POST", "/sales_orders", `{"customer_id":"`+s.customer+`"}`); c != 403 {
+	bob := s.Customer("bob")
+	if c, out, _ := s.Do(bob, "POST", "/sales_orders", `{"customer_id":"`+s.customer+`"}`); c != 403 {
 		t.Errorf("a shopper with no account orders for the customer: %d %v", c, out)
 	}
+	c2 := s.Make(s.sam, "/customers", `{"code":"C2","name":"Two"}`)
+	s.Make(s.sam, "/shop_accounts", `{"shopper":"`+s.UserID("bob")+`","customer_id":"`+c2+`"}`)
 	o := s.Make(s.eve, "/sales_orders", `{"customer_id":"`+s.customer+`"}`)
 	if c, out, _ := s.Do(s.eve, "POST", "/sales_order_lines", `{"sales_order_id":"`+o+`","product_id":"`+s.product+`","qty":1,"unit_price":"0.01"}`); c != 400 {
 		t.Errorf("a line names its own price: %d %v", c, out)
+	}
+	off := s.world.product("P9", "1.00")
+	if c := s.Patch(s.sam, "/products/"+off, `{"active":false}`); c != 200 {
+		t.Fatalf("deactivate a product: %d", c)
+	}
+	if c, out, _ := s.Do(s.eve, "POST", "/sales_order_lines", `{"sales_order_id":"`+o+`","product_id":"`+off+`","qty":1}`); c != 403 || out["row"] != "product-inactive" {
+		t.Errorf("a line of an inactive product: %d %v", c, out)
 	}
 	if c, out := cited(s.World, s.eve, "/sales_orders/"+o, "place", "", ""); c != 403 || out["row"] != "no-lines" {
 		t.Errorf("an empty order placed: %d %v", c, out)
 	}
 	s.Make(s.eve, "/sales_order_lines", `{"sales_order_id":"`+o+`","product_id":"`+s.product+`","qty":3}`)
+	// L5: another customer's shopper (bob, of C2)
+	if c, out, _ := s.Do(bob, "GET", "/sales_orders/"+o, ""); c != 404 {
+		t.Errorf("another shopper reads the order: %d %v", c, out)
+	}
+	if c, out, _ := s.Do(bob, "POST", "/sales_order_lines", `{"sales_order_id":"`+o+`","product_id":"`+s.product+`","qty":1}`); c != 403 || out["row"] != "placed-order-kept" {
+		t.Errorf("another shopper adds a line to the order: %d %v", c, out)
+	}
+	if c, out, _ := s.Do(bob, "POST", "/sales_orders", `{"customer_id":"`+s.customer+`"}`); c != 403 || out["row"] != "default" {
+		t.Errorf("another shopper orders for the customer: %d %v", c, out)
+	}
+	// L4: a shop account that names a staff member opens no order
+	s.Make(s.sam, "/shop_accounts", `{"shopper":"`+s.UserID("kim")+`","customer_id":"`+c2+`"}`)
+	if c, out, _ := s.Do(s.kim, "POST", "/sales_orders", `{"customer_id":"`+c2+`"}`); c != 403 || out["row"] != "staff-not-shopper" {
+		t.Errorf("a staff member orders as a shopper: %d %v", c, out)
+	}
 	if c := s.Move(s.eve, "/sales_orders/"+o, "place", ""); c != 200 {
 		t.Fatalf("place: %d", c)
 	}
@@ -105,11 +156,23 @@ func TestCase17Paid(t *testing.T) {
 		t.Errorf("%d reservations left", n)
 	}
 	invs := s.Items(s.sam, "/invoices?customer_id="+s.customer)
-	if len(invs) != 1 || invs[0]["status"] != "draft" {
+	if len(invs) != 1 || invs[0]["status"] != "issued" || invs[0]["total"] != "30.00" || invs[0]["number"] == nil {
 		t.Fatalf("the invoices of the customer: %v", invs)
 	}
-	if lines := s.Items(s.sam, "/invoice_lines?invoice_id="+invs[0]["id"].(string)); len(lines) != 1 || lines[0]["amount"] != "30.00" {
-		t.Errorf("the invoice lines: %v", lines)
+	inv := "/invoices/" + invs[0]["id"].(string)
+	lines := s.Items(s.sam, "/invoice_lines?invoice_id="+invs[0]["id"].(string))
+	if len(lines) != 1 || lines[0]["amount"] != "30.00" {
+		t.Fatalf("the invoice lines: %v", lines)
+	}
+	// L2: the paid order's invoice is issued, so staff neither edit nor delete it, nor its line
+	if c, out := patch(s.World, s.sam, inv, `{"due_at":"`+time.Now().Add(time.Hour).UTC().Format(time.RFC3339)+`"}`); c != 403 || out["row"] != "issued-invoice-frozen" {
+		t.Errorf("staff patch the order's invoice: %d %v", c, out)
+	}
+	if c, out := remove(s.World, s.sam, inv); c != 403 || out["row"] != "issued-invoice-kept" {
+		t.Errorf("staff delete the order's invoice: %d %v", c, out)
+	}
+	if c, out := patch(s.World, s.sam, "/invoice_lines/"+lines[0]["id"].(string), `{"unit_price":"0.01"}`); c != 403 || out["row"] != "default" {
+		t.Errorf("staff patch the order's invoice line: %d %v", c, out)
 	}
 
 	// the step keeps the code of the refusal, not its row: out-of-stock is the one row of reservation that refuses the flow a create
@@ -122,19 +185,105 @@ func TestCase17Paid(t *testing.T) {
 	}
 }
 
-// TestCase17UnpaidReleases: the gateway's link expires with no capture. The run's wait on the payment times out at the instant the gateway
-// gave (expect wait_timeout; the engine sees a deadline at its next poll, z0.flow.wait_poll, 5 minutes), and the run expires the intent,
-// releases the reservation and cancels the order; a capture after it is refused.
+// TestCase17ShortOrderCompensated (H1): an order whose second line is short is an incident at its reservation, after the first line's stock
+// is held. Three such orders would hold 9 of the 10 in stock for orders that never go on. The owner compensates each run: the flow's undos
+// release the held stock and cancel the order, so the stock is as it was and can be ordered again whole. (Compensation by a person: a flow
+// cannot branch on a refusal of the rows, core gap C2.)
+func TestCase17ShortOrderCompensated(t *testing.T) {
+	t.Parallel()
+	s := newShop(t)
+	none, _ := s.world.level("PB", 0, 1) // in the catalogue, nothing in stock
+	s.AddRows("flow_run", `{"key":"world-owner-compensates","when":{"all":[{"field":"$actor.id","eq":"`+s.OwnerID()+`"},{"field":"$request.action","in":["compensate","patch"]}]},"then":{"effect":"allow"}}`)
+	short := func() (order, run string) {
+		order = s.Make(s.eve, "/sales_orders", `{"customer_id":"`+s.customer+`"}`)
+		s.Make(s.eve, "/sales_order_lines", `{"sales_order_id":"`+order+`","product_id":"`+s.product+`","qty":3}`)
+		s.Make(s.eve, "/sales_order_lines", `{"sales_order_id":"`+order+`","product_id":"`+none+`","qty":1}`)
+		if c := s.Move(s.eve, "/sales_orders/"+order, "place", ""); c != 200 {
+			t.Fatalf("place: %d", c)
+		}
+		return order, s.RunOn(s.FlowID("ops-order"), order)
+	}
+	var orders, runs []string
+	for range 3 {
+		o, run := short()
+		if got := s.Ends(run); got != "incident" {
+			t.Fatalf("a short order's run: %s", s.why(run))
+		}
+		orders, runs = append(orders, o), append(runs, run)
+	}
+	if held := s.Items(s.sam, "/reservations?product_id="+s.product); len(held) != 3 { // the leak of the review's probe A: 9 of 10 held
+		t.Fatalf("the short orders hold %v", held)
+	}
+	for i, run := range runs {
+		if c := s.Move(s.Owner(), "/flow_runs/"+run, "compensate", ""); c != 200 {
+			t.Fatalf("compensate the run %d: %d", i, c)
+		}
+		s.Eventually("the run is compensated", func() bool { return s.Get(s.Owner(), "/flow_runs/"+run)["status"] == "compensated" })
+		if st := s.Get(s.eve, "/sales_orders/"+orders[i])["status"]; st != "cancelled" {
+			t.Errorf("the compensated order is %v: %s", st, s.why(run))
+		}
+	}
+	if held := s.Items(s.sam, "/reservations?product_id="+s.product); len(held) != 0 {
+		t.Errorf("the compensated orders hold %v", held)
+	}
+	o, _ := s.order(10)
+	s.intent(o)
+	if held := s.Items(s.sam, "/reservations?sales_order_id="+o); len(held) != 1 || held[0]["qty"] != float64(10) {
+		t.Errorf("the whole stock ordered again holds %v", held)
+	}
+}
+
+// TestCase17ReservedStockKept (M2): a staff move takes no stock an order holds (available is on hand less the reservations, the server's
+// sums); what is not held moves. The order then ships out of its reservation and is invoiced.
+func TestCase17ReservedStockKept(t *testing.T) {
+	t.Parallel()
+	s := newShop(t)
+	o, run := s.order(3)
+	s.intent(o)
+	if c, out := s.move(s.sam, s.product, -10); c != 403 || out["row"] != "reserved-stock" {
+		t.Errorf("staff move reserved stock out: %d %v", c, out)
+	}
+	if c, out := s.move(s.sam, s.product, -7); c != 201 {
+		t.Fatalf("staff move the stock not held: %d %v", c, out)
+	}
+	if c, out := s.move(s.sam, s.product, -1); c != 403 || out["row"] != "reserved-stock" {
+		t.Errorf("staff move the last held unit: %d %v", c, out)
+	}
+	s.pays(o)
+	if got := s.Ends(run); got != "done" {
+		t.Fatalf("the order's run: %s", s.why(run))
+	}
+	if stored, summed := s.onHand(s.product, s.level); stored != 0 || summed != 0 {
+		t.Errorf("on hand %d stored, %d summed: want 0", stored, summed)
+	}
+	if invs := s.Items(s.sam, "/invoices?customer_id="+s.customer); len(invs) != 1 || invs[0]["total"] != "30.00" {
+		t.Errorf("the invoices of the customer: %v", invs)
+	}
+}
+
+// TestCase17UnpaidReleases: the gateway's link expires with no capture. A capture after the link's instant is refused (link-expired), so no
+// capture lands between the deadline and the run's expire. The run's wait on the payment times out at the instant the gateway gave (expect
+// wait_timeout; the engine sees the deadline at the run's next look, P after, core gap C1), and the run expires the intent, releases the
+// reservation and cancels the order; a capture after it is refused.
 func TestCase17UnpaidReleases(t *testing.T) {
 	t.Parallel()
 	s := newShop(t)
-	s.parties.LinkLives(3 * time.Second)
+	s.parties.LinkLives(2 * time.Second)
 	o, run := s.order(2)
-	id := s.intent(o)["id"].(string)
+	in := s.intent(o)
+	id := in["id"].(string)
 	if n := len(s.Items(s.sam, "/reservations?sales_order_id="+o)); n != 1 {
 		t.Errorf("the placed order holds %d reservations", n)
 	}
-	if !waitFor(7*time.Minute, func() bool { return s.Get(s.Owner(), "/flow_runs/"+run)["status"] != "running" }) || s.Ends(run) != "done" {
+	expires, err := time.Parse(time.RFC3339, in["expires_at"].(string))
+	if err != nil {
+		t.Fatalf("the intent's expires_at: %v", in)
+	}
+	time.Sleep(time.Until(expires) + 100*time.Millisecond)
+	if c, out := cited(s.World, s.caller["gateway"], "/payment_intents/"+id, "capture", "", ""); c != 403 || out["row"] != "link-expired" {
+		t.Errorf("a capture after the link expired: %d %v", c, out)
+	}
+	if !waitFor(2*time.Minute, func() bool { return s.Get(s.Owner(), "/flow_runs/"+run)["status"] != "running" }) || s.Ends(run) != "done" {
 		t.Fatalf("the unpaid order's run: %s", s.why(run))
 	}
 	if st := s.Get(s.eve, "/sales_orders/"+o)["status"]; st != "cancelled" {

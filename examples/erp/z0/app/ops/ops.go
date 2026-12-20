@@ -15,6 +15,7 @@ import (
 	_ "embed" // ops.sql
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -122,6 +123,14 @@ func send(ctx context.Context, h z0.Handler, e z0.Event) error {
 	})
 }
 
+// maxAnswer bounds what post reads of a party's answer, a reference and an instant.
+const maxAnswer = 64 << 10
+
+// client posts to the parties. It never follows a redirect: a 3xx is the last response, which post refuses, so a moved or compromised party
+// cannot send the server's request, its body and its key, anywhere else. It gives up after 30 s, the body included. It has no private-address
+// dialer: the owner, who alone writes the address, may host a party on a private network.
+var client = &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
 // post sends m to the party at url and answers the party's answer.
 func post(ctx context.Context, url string, m Message) (Answer, error) {
 	var a Answer
@@ -135,7 +144,7 @@ func post(ctx context.Context, url string, m Message) (Answer, error) {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Idempotency-Key", m.Key)
-	res, err := http.DefaultClient.Do(req) // #nosec G107 G704 -- the party's address is the ops record party_connection, which only the owner writes
+	res, err := client.Do(req) // #nosec G107 G704 -- the address is the record party_connection, which only the owner writes; no redirect is followed
 	if err != nil {
 		return a, err
 	}
@@ -143,7 +152,7 @@ func post(ctx context.Context, url string, m Message) (Answer, error) {
 	if res.StatusCode != http.StatusOK {
 		return a, fmt.Errorf("the %s answered %d", m.Party, res.StatusCode)
 	}
-	if err := json.NewDecoder(res.Body).Decode(&a); err != nil {
+	if err := json.NewDecoder(io.LimitReader(res.Body, maxAnswer)).Decode(&a); err != nil {
 		return a, fmt.Errorf("the %s's answer: %w", m.Party, err)
 	}
 	if a.Ref == "" {

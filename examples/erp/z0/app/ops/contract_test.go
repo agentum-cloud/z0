@@ -61,7 +61,7 @@ func TestCase12SignAndRenew(t *testing.T) {
 	if got := o.Ends(run); got != "done" || o.Get(o.sam, path)["status"] != "signed" {
 		t.Fatalf("the contract is not signed: %s", o.why(run))
 	}
-	if !waitFor(7*time.Minute, func() bool { return o.Get(o.sam, path)["renewal"] == "due" }) {
+	if !waitFor(3*time.Minute, func() bool { return o.Get(o.sam, path)["renewal"] == "due" }) {
 		t.Errorf("the contract was not flagged for renewal: %v", o.Runs(o.FlowID("ops-renew")))
 	}
 }

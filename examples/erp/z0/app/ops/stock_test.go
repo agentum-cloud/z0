@@ -69,7 +69,7 @@ func TestCase03CrossesLevelOnce(t *testing.T) {
 		t.Errorf("a move of a product with no level: %d %v", c, out)
 	}
 	fresh, _ := o.level("P3", 0, 1)
-	if c, out := o.move(o.sam, fresh, -1); c != 403 || out["row"] != "below-zero" {
+	if c, out := o.move(o.sam, fresh, -1); c != 403 || out["row"] != "below-zero-first" {
 		t.Errorf("a first move out of nothing: %d %v", c, out)
 	}
 }

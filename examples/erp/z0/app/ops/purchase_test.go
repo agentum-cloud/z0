@@ -3,16 +3,33 @@
 
 package ops_test
 
-import "testing"
+import (
+	"strconv"
+	"testing"
+	"time"
+)
+
+// vendorBill is a new vendor bill of the vendor v that sam writes, of amount, with one line of qty at price (finance's resource).
+func (o *world) vendorBill(v, amount string, qty int, price string) string {
+	o.T.Helper()
+	id := o.Make(o.sam, "/vendor_bills", `{"vendor_id":"`+v+`","reference":"B-`+amount+`","amount":"`+amount+`","due_at":"`+time.Now().Add(72*time.Hour).UTC().Format(time.RFC3339)+`"}`)
+	o.Make(o.sam, "/vendor_bill_lines", `{"vendor_bill_id":"`+id+`","description":"goods","qty":`+strconv.Itoa(qty)+`,"unit_price":"`+price+`"}`)
+	return id
+}
 
 // TestCase02MatchByLine: a requisition sam writes is frozen once submitted and approved in person by kim, who wrote none of it; the flow
 // ops-po makes its purchase order line by line from the stored lines (staff cannot make one). Each line is matched on its own: the goods
 // received never pass the quantity ordered, the vendor's bill of a line is refused over the quantity received and at another price, and is
-// recorded once; the order is matched when every line is billed. No price is negative. Each refusal names its row or its constraint.
+// recorded once, on a new vendor bill of the order's vendor that it names (finance's vendor_bill); the order is matched when every line is
+// billed. Nobody bills a line they received. The vendor bill is approved only for the amount its order lines were billed at, and not by one
+// who received them (the three-way match gates the payment). No price is negative. Each refusal names its row or its constraint.
 func TestCase02MatchByLine(t *testing.T) {
 	t.Parallel()
 	o := newWorld(t, false)
 	v := o.Make(o.sam, "/vendors", `{"code":"V1","name":"Vendor"}`)
+	if c := o.Move(o.kim, "/vendors/"+v, "approve", ""); c != 200 {
+		t.Fatalf("approve the vendor: %d", c)
+	}
 	other := o.Make(o.sam, "/vendors", `{"code":"V2","name":"Other"}`)
 	p1, p2 := o.product("P1", "6.00"), o.product("P2", "25.00")
 	req := o.Make(o.sam, "/requisitions", `{"vendor_id":"`+v+`"}`)
@@ -54,13 +71,21 @@ func TestCase02MatchByLine(t *testing.T) {
 		}
 	}
 	l1, l2 := line[p1], line[p2]
+	vb1 := o.vendorBill(v, "50.00", 10, "5.00")       // the vendor's bill of l1: 10 at 5.00
+	vb2 := o.vendorBill(v, "100.00", 5, "20.00")      // of l2, over what it is billed at: 4 at 20.00 is 80.00
+	wrong := o.vendorBill(other, "50.00", 10, "5.00") // another vendor's
 	receive := func(l string, qty string) (int, map[string]any) {
 		c, out, _ := o.Do(o.lee, "POST", "/receipts", `{"purchase_order_line_id":"`+l+`","qty":`+qty+`}`)
 		return c, out
 	}
-	bill := func(l, qty, price string) (int, map[string]any) {
-		return cited(o.World, o.kim, "/purchase_order_lines/"+l, "bill", `{"billed_qty":`+qty+`,"billed_price":"`+price+`"}`, "")
+	billAs := func(tok, l, qty, price, vb string) (int, map[string]any) {
+		body := `{"billed_qty":` + qty + `,"billed_price":"` + price + `"`
+		if vb != "" {
+			body += `,"vendor_bill_id":"` + vb + `"`
+		}
+		return cited(o.World, tok, "/purchase_order_lines/"+l, "bill", body+"}", "")
 	}
+	bill := func(l, qty, price, vb string) (int, map[string]any) { return billAs(o.kim, l, qty, price, vb) }
 	if c, out := receive(l1, "6"); c != 201 {
 		t.Fatalf("receive 6: %d %v", c, out)
 	}
@@ -70,7 +95,7 @@ func TestCase02MatchByLine(t *testing.T) {
 	if c, out := receive(l2, "5"); c != 403 || out["row"] != "received-over-ordered" {
 		t.Errorf("receive 5 of 4 at once: %d %v", c, out)
 	}
-	if c, out := bill(l2, "4", "20.00"); c != 403 || out["row"] != "billed-over-received" {
+	if c, out := bill(l2, "4", "20.00", vb2); c != 403 || out["row"] != "billed-over-received" {
 		t.Errorf("a line billed with nothing received: %d %v", c, out)
 	}
 	for _, step := range []struct{ l, qty string }{{l1, "4"}, {l2, "3"}} {
@@ -78,16 +103,26 @@ func TestCase02MatchByLine(t *testing.T) {
 			t.Fatalf("receive %s: %d %v", step.qty, c, out)
 		}
 	}
-	if c, out := bill(l1, "10", "5.50"); c != 403 || out["row"] != "price-differs" {
+	// the review's probe D: the one who received bills the same line
+	if c, out := billAs(o.lee, l1, "10", "5.00", vb1); c != 403 || out["row"] != "receiver-bills" {
+		t.Errorf("the receiver bills the line: %d %v", c, out)
+	}
+	if c, out := bill(l1, "10", "5.00", ""); c != 403 || out["row"] != "bill-names-vendor-bill" {
+		t.Errorf("a line billed on no vendor bill: %d %v", c, out)
+	}
+	if c, out := bill(l1, "10", "5.00", wrong); c != 403 || out["row"] != "vendor-bill-differs" {
+		t.Errorf("a line billed on another vendor's bill: %d %v", c, out)
+	}
+	if c, out := bill(l1, "10", "5.50", vb1); c != 403 || out["row"] != "price-differs" {
 		t.Errorf("a line billed at another price: %d %v", c, out)
 	}
-	if c, out := bill(l2, "4", "20.00"); c != 403 || out["row"] != "billed-over-received" {
+	if c, out := bill(l2, "4", "20.00", vb2); c != 403 || out["row"] != "billed-over-received" {
 		t.Errorf("4 billed of 3 received: %d %v", c, out)
 	}
-	if c, out := bill(l1, "10", "5.00"); c != 200 {
+	if c, out := bill(l1, "10", "5.00", vb1); c != 200 {
 		t.Fatalf("the first line billed: %d %v", c, out)
 	}
-	if c, out := bill(l1, "1", "5.00"); c != 403 || out["row"] != "billed-once" {
+	if c, out := bill(l1, "1", "5.00", vb1); c != 403 || out["row"] != "billed-once" {
 		t.Errorf("a line billed twice: %d %v", c, out)
 	}
 	if c, out := cited(o.World, o.kim, "/purchase_orders/"+po, "match", "", ""); c != 403 || out["row"] != "lines-unbilled" {
@@ -96,10 +131,20 @@ func TestCase02MatchByLine(t *testing.T) {
 	if c, out := receive(l2, "1"); c != 201 {
 		t.Fatalf("receive the last: %d %v", c, out)
 	}
-	if c, out := bill(l2, "4", "20.00"); c != 200 {
+	if c, out := bill(l2, "4", "20.00", vb2); c != 200 {
 		t.Fatalf("the second line billed: %d %v", c, out)
 	}
 	if c, out := cited(o.World, o.kim, "/purchase_orders/"+po, "match", "", ""); c != 200 {
 		t.Errorf("the order matched: %d %v", c, out)
+	}
+	// finance's approve of the vendor bills: the amount is what its order lines were billed at, and the receiver does not approve
+	if c, out := cited(o.World, o.lee, "/vendor_bills/"+vb1, "approve", "", ""); c != 403 || out["row"] != "ops-receiver-approves" {
+		t.Errorf("the receiver approves the vendor bill: %d %v", c, out)
+	}
+	if c, out := cited(o.World, o.max, "/vendor_bills/"+vb2, "approve", "", ""); c != 403 || out["row"] != "ops-po-unmatched" {
+		t.Errorf("a vendor bill of 100.00 for order lines billed at 80.00 approved: %d %v", c, out)
+	}
+	if c, out := cited(o.World, o.max, "/vendor_bills/"+vb1, "approve", "", ""); c != 200 {
+		t.Errorf("the matched vendor bill approved: %d %v", c, out)
 	}
 }

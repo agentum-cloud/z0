@@ -5,6 +5,7 @@ package ops
 
 import (
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/examples/erp/z0/app/finance"
 	"github.com/agentum-cloud/z0/examples/erp/z0/app/master"
 )
 
@@ -70,7 +71,9 @@ func (PurchaseOrder) Actions() []z0.Action {
 }
 
 // PurchaseOrderLine is a line of an order, copied by the flow from the requisition's line. bill records the vendor's bill for the line,
-// once: the rows hold it to the quantity received and to the ordered price (the three-way match, line by line).
+// once, on finance's vendor_bill it names: the rows hold it to the quantity received and to the ordered price (the three-way match, line by
+// line), to a new bill of the order's vendor, and to a staff member who received none of the line; finance's rows then approve that vendor
+// bill only for the amount its order lines were billed at, and not by one who received them.
 type PurchaseOrderLine struct{ z0.Schema }
 
 // Fields of an order line.
@@ -80,17 +83,22 @@ func (PurchaseOrderLine) Fields() []z0.Field {
 		z0.Decimal("unit_price", 12, 2).Check(`{"field":"unit_price","gte":0}`),
 		z0.Int("billed_qty").Min(1).Optional().Strict(),
 		z0.Decimal("billed_price", 12, 2).Check(`{"field":"billed_price","gte":0}`).Optional().Strict(),
+		z0.Decimal("billed_amount", 14, 2).GeneratedAs(`{"*":[{"ref":"$record.billed_qty"},{"ref":"$record.billed_price"}]}`).
+			Comment("billed_qty times billed_price, the database's: what the vendor bill's approve sums."),
 	}
 }
 
-// Edges: the order (a part of it) and the product.
+// Edges: the order (a part of it), the product, and the vendor bill the line is billed on (Strict: bill alone sets it).
 func (PurchaseOrderLine) Edges() []z0.Edge {
-	return []z0.Edge{z0.To("purchase_order", PurchaseOrder{}).Part().Immutable(), z0.To("product", master.Product{})}
+	return []z0.Edge{
+		z0.To("purchase_order", PurchaseOrder{}).Part().Immutable(), z0.To("product", master.Product{}),
+		z0.To("vendor_bill", finance.VendorBill{}).Optional().Strict(),
+	}
 }
 
 // Actions of an order line.
 func (PurchaseOrderLine) Actions() []z0.Action {
-	return []z0.Action{z0.Act("bill").Input("billed_qty", "billed_price")}
+	return []z0.Action{z0.Act("bill").Input("billed_qty", "billed_price", "vendor_bill_id")}
 }
 
 // Receipt is goods received against an order line. It never changes: a wrong receipt is answered by the next one.
@@ -106,3 +114,7 @@ func (Receipt) Edges() []z0.Edge {
 
 // Immutable: a receipt is never updated.
 func (Receipt) Immutable() bool { return true }
+
+// Indexes: the vendor bill's approve reads the approver's receipts among the order lines it names (the input po_received); an `in` over
+// those lines narrows no read, the approver does.
+func (Receipt) Indexes() []z0.Index { return []z0.Index{z0.Fields("created_by")} }

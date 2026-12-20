@@ -6,6 +6,8 @@ package ops_test
 import (
 	"strconv"
 	"testing"
+
+	"github.com/agentum-cloud/z0/examples/erp/erptest"
 )
 
 // quote is a draft quote of the customer at the discount, with one line of 2 of the product, as tok writes it.
@@ -115,5 +117,34 @@ func TestCase01QuoteFourEyes(t *testing.T) {
 	}
 	if got := o.Get(o.sam, "/quotes/"+q); got["discount_pct"] != float64(30) || got["status"] != "approved" {
 		t.Errorf("the approved quote is %v", got)
+	}
+	if c := o.Patch(o.sam, "/products/"+p, `{"active":false}`); c != 200 {
+		t.Fatalf("deactivate the product: %d", c)
+	}
+	draft := o.Make(o.sam, "/quotes", `{"customer_id":"`+o.customer+`"}`)
+	if c, out, _ := o.Do(o.sam, "POST", "/quote_lines", `{"quote_id":"`+draft+`","product_id":"`+p+`","qty":1}`); c != 403 || out["row"] != "product-inactive" {
+		t.Errorf("a quote line of an inactive product: %d %v", c, out)
+	}
+}
+
+// TestCase01AutoApproveBound: the flow approves a quote only up to 10% by the rows (auto-approve and discount-over-10 read the stored
+// discount), not only by its step's when. With the when taken out of a version of ops-quote put in force, the run's approve of a 15% quote is
+// refused (an incident, not_allowed: a step keeps the code, not the row) and the quote stays submitted.
+func TestCase01AutoApproveBound(t *testing.T) {
+	t.Parallel()
+	o := newWorld(t, false)
+	p := o.product("P1", "100.00")
+	fid := o.FlowID("ops-quote")
+	o.Activate(o.Make(o.Owner(), "/flow_versions", `{"flow_id":"`+fid+`","definition":{"trigger":{"type":"quote.submit"},"steps":[
+		{"stepId":"approve","operationId":"approve_quote","parameters":{"id":"$input.id"}}]}}`))
+	q := o.quote(o.sam, 15, p)
+	if c := o.Move(o.sam, "/quotes/"+q, "submit", ""); c != 200 {
+		t.Fatalf("submit the 15%% quote: %d", c)
+	}
+	if run := o.RunOn(fid, q); o.Ends(run) != "incident" || erptest.Code(o.Steps(run)["approve"]) != "not_allowed" {
+		t.Errorf("the flow's approve of a 15%% quote: %s", o.why(run))
+	}
+	if s := o.Get(o.sam, "/quotes/"+q)["status"]; s != "submitted" {
+		t.Errorf("the 15%% quote is %v", s)
 	}
 }

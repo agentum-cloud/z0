@@ -54,7 +54,7 @@ func (QuoteLine) Edges() []z0.Edge {
 type ShopAccount struct{ z0.Schema }
 
 // Fields: the shop user's id, one account each. It is a text, not an edge to identity's user: a write checks an edge against the user's
-// table, which gives staff no get of a user.
+// table, which gives staff no get of a user. So it may name any text, a staff user's id too; a staff user opens no order (staff-not-shopper).
 func (ShopAccount) Fields() []z0.Field {
 	return []z0.Field{z0.String("shopper").MaxLen(36).Unique().Filter()}
 }
@@ -113,7 +113,8 @@ func (Reservation) Edges() []z0.Edge {
 }
 
 // PaymentIntent is the payment of an order at the gateway: its amount is the order's total (ops.sql), the handler ops sends it and marks it
-// sent with the gateway's reference and the instant its link expires; the gateway captures it, or the flow lets it expire.
+// sent with the gateway's reference and the instant its link expires; the gateway captures it before that instant, or the flow lets it expire
+// (also one never sent, when an incident's run is compensated).
 type PaymentIntent struct{ z0.Schema }
 
 // Fields of a payment intent.
@@ -134,7 +135,7 @@ func (PaymentIntent) Actions() []z0.Action {
 	return []z0.Action{
 		z0.Act("sent").Sets("status", "sent").From("pending").Input("ref", "expires_at"),
 		z0.Act("capture").Sets("status", "captured").From("sent"),
-		z0.Act("expire").Sets("status", "expired").From("sent"),
+		z0.Act("expire").Sets("status", "expired").From("pending", "sent"),
 	}
 }
 
