@@ -1,29 +1,29 @@
 # finance
 
 The money of the ERP: receivables (`ar.go`), payables and the bank (`ap.go`), the general ledger (`gl.go`), and the module's plugin
-(`finance.go`): the SQL every writer obeys (numbering, period lock) and the handler `finance` that sends a released payment or payroll run to
-the bank. Who may do what, and the five flows, are `seed/finance.json`. `banktest` is the fake bank of the tests.
+(`finance.go`): its one SQL file `finance.sql`, which every writer obeys, and the handler `finance` that sends a released payment or payroll
+run to the bank. Who may do what, and the five flows, are `seed/finance.json`. `banktest` is the fake bank of the tests.
 
-## Measures (18.23 G1, 2026-12-20)
+## Measures (18.23 G1, 2026-12-20; FIX round 1)
 
 Wall times are one run of `go test -v ./z0/app/finance/... ./z0/app/payroll/...`, every test in parallel. Lines are `wc -l`, comments included.
 
 | | lines |
 |---|---|
-| schema Go (`ar.go` less its Hooks, `ap.go`, `gl.go`) | 310 |
+| schema Go (`ar.go` less its Hooks, `ap.go`, `gl.go`) | 314 |
 | logic Go (two Hooks and the journal helper, `ar.go`) | 74 |
-| integration Go (`finance.go` less its SQL: the plugin, the bank handler) | 132 |
-| SQL (`finance.go`, `sqlText`) | 36 |
-| seed JSON (`seed/finance.json`) | 91, and 4 rows in `master/seed/master.json` (below) |
-| tests (`*_test.go`) and the fake bank (`banktest`) | 609 and 79 |
+| integration Go (`finance.go`: the plugin, the bank handler) | 132 |
+| SQL (`finance.sql`) | 85 |
+| seed JSON (`seed/finance.json`) | 102, and 4 rows in `master/seed/master.json` (below) |
+| tests (`*_test.go`) and the fake bank (`banktest`) | 752 and 79 |
 
-`seed/finance.json`: 15 tables, 50 rows (4 deny), 5 flows. No warning was logged at the start.
+`seed/finance.json`: 15 tables, 59 rows (12 deny), 5 flows. No warning was logged at the start.
 
 | Case | Verdict | Flows and rows | Tests, wall time |
 |---|---|---|---|
-| 4 bills, the weekly run, the bank | data plus integration Go (the bank handler) | ap-due, ap-weekly-run; four-eyes, over-weekly-limit | `TestCase04BillApprovalAndWeeklyRun` 13.1 s, `TestCase04BankSendOnce` 13.3 s, `TestBankConnectionOwnerOnly` 7.0 s |
-| 5 dunning by due date | data | ar-dunning (`at` due_at + 168h) | `TestCase05DunningByDueDate` 302.7 s, `TestCase05RedatedInvoice` 302.7 s |
-| 6 close and lock | data plus SQL (the lock) | gl-close (`at` close_from), gl-lock; tasks-open | `TestCase06CloseAndLock` 12.8 s |
+| 4 bills, the weekly run, the bank | data plus integration Go (the bank handler) | ap-due, ap-weekly-run; four-eyes, approved-bill-kept, amount-is-lines, over-approval-level, not-negative, over-weekly-limit | `TestCase04BillApprovalAndWeeklyRun` 13.1 s, `TestCase04BankSendOnce` 13.3 s, `TestCase04BillRules` 7.6 s, `TestBankConnectionOwnerOnly` 7.0 s |
+| 5 dunning by due date | data | ar-dunning (`at` due_at + 168h); issued-invoice-frozen, staff-redates | `TestCase05DunningByDueDate` 302.7 s, `TestCase05RedatedInvoice` 302.7 s |
+| 6 close and lock | data plus SQL (the lock, the kept dates, the ledger) | gl-close (`at` close_from), gl-lock; tasks-open, period-locked | `TestCase06CloseAndLock` 12.8 s, `TestJournalEntryBalances` 8.7 s |
 | G5 numbering | SQL | none | `TestNumberingGapFree` 7.9 s, `TestNumberingRollback` 8.5 s |
 | decision 10 | data plus logic Go (Hook Writer) | issued-invoice-kept | `TestInvoicePostsJournalOrNothing` 7.2 s |
 | D107 | data (owner rows on core's `flow`) | none | `TestFlowActivationFourEyes` 5.1 s |
@@ -49,8 +49,22 @@ Wall times are one run of `go test -v ./z0/app/finance/... ./z0/app/payroll/...`
   flow ap-due a week before `due_at` (the §6 workaround). It costs one flow, one action and one field.
 - **P3 is not hit by case 6.** The close starts on the period's `close_from` (an `at` trigger), not from a list in a step.
 - **The bank.** Its address is the record `bank_connection{url}`, which only the owner writes and staff neither write nor read (403). The
-  seed names nobody; the owner puts in force the row that names them. The transfer's idempotency key is the record's id. When the first
-  answer is lost, the redelivery under the same key makes one transfer from two posts.
+  seed names nobody; the owner puts in force the row that names them. The handler sends only while there is exactly one connection (two
+  is no choice it makes). The transfer's idempotency key is the record's id. When the first answer is lost, the redelivery under the same
+  key makes one transfer from two posts. **Payees are not modelled:** a transfer names no beneficiary account, so the vendor's bank
+  details, where segregation of duties matters most in a real AP, are outside this build.
+- **What the approver saw is what is paid (rows).** An approved bill is never updated or patched (`approved-bill-kept`, on `$old.status`),
+  its lines are frozen with it, and the approve is refused unless `amount` is the sum of its lines (`amount-is-lines`, an input `sum` of
+  the lines; a bill with no line cannot be summed, so the row refuses it too). The approval level of case 1 is a row on the amount: over
+  50,000.00 the approve needs a second person's vote (`over-approval-level`). No amount or unit price is negative (`not-negative`), so
+  `over-weekly-limit` sums only positive payments. An issued invoice is never updated or patched (`issued-invoice-frozen`); its due date
+  moves by the action `redate`, which has its own staff row.
+- **The ledger (SQL, `finance.sql`).** A line is one positive debit or credit (Z0F04); each entry balances at the commit (Z0F05, a
+  deferred constraint trigger, so a manual entry's lines come in one `/batch`); no line is added to an entry a document posted (Z0F06: the
+  line's `created_at` must be the entry's, as every write of one request is stamped at one instant); and a document has one entry (a
+  `Unique` edge, 409). A period whose close started keeps its dates, is never deleted, and stays locked once locked (Z0F03), so the lock
+  cannot be moved off the entries it covers. Residual: a staff member may post an entry naming a draft invoice, which then blocks its issue
+  (409) until the entry is dealt with; it moves no money.
 
 ## Findings (no core change made)
 
@@ -68,5 +82,8 @@ Wall times are one run of `go test -v ./z0/app/finance/... ./z0/app/payroll/...`
 4. **N5, core's tables are not seedable.** A seed cannot extend the tables of `flow`, `approval_request` and `approval`: it cannot name
    the owners, and a seed table replaces core's. Four-eyes on activation and the staff's votes are therefore the owner's rows through the API,
    naming actor ids.
-5. **A start by hand needs the starter to read the record.** The owner's `get` rows on `fiscal_period` and `vendor_bill` are test-only
+5. **A row cannot tell a Hook's write from the actor's own.** The issue's Hook posts the entry and its lines as the person who issues, so no
+   row of `journal_line` can refuse staff's lines on a posted entry and still admit the Hook's (`Request.Outer` is no atom). The rule is SQL
+   instead (Z0F06), keyed on the one instant of the request.
+6. **A start by hand needs the starter to read the record.** The owner's `get` rows on `fiscal_period` and `vendor_bill` are test-only
    (`AddRows`).

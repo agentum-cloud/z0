@@ -55,13 +55,15 @@ func (Invoice) Fields() []z0.Field {
 // Edges: the customer billed.
 func (Invoice) Edges() []z0.Edge { return []z0.Edge{z0.To("customer", master.Customer{})} }
 
-// Actions of an invoice: issue, pay, cancel (the credit note's), and remind (the dunning flow's).
+// Actions of an invoice: issue, pay, cancel (the credit note's), remind (the dunning flow's), and redate, which moves the due date of an
+// issued invoice (an issued invoice is never updated or patched).
 func (Invoice) Actions() []z0.Action {
 	return []z0.Action{
 		z0.Act("issue").Sets("status", "issued").From("draft").Input("issued_on"),
 		z0.Act("pay").Sets("status", "paid").From("issued"),
 		z0.Act("cancel").Sets("status", "cancelled").From("issued"),
 		z0.Act("remind").Input("dunning_level"),
+		z0.Act("redate").Input("due_at"),
 	}
 }
 

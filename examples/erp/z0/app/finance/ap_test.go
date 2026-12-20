@@ -8,18 +8,37 @@ import (
 	"time"
 )
 
-// bill is an approved vendor bill of amount, marked due: sam writes the vendor and the bill (with its line), kim approves both in person, and
-// the owner starts the date flow ap-due on the bill by hand (its date path waits for the scan, case 5).
-func (b *books) bill(code, amount string) string {
+// vendor is a vendor sam writes and kim approves.
+func (b *books) vendor(code string) string {
 	b.T.Helper()
 	v := b.Make(b.sam, "/vendors", `{"code":"`+code+`","name":"Vendor `+code+`"}`)
 	if c := b.Move(b.kim, "/vendors/"+v, "approve", ""); c != 200 {
 		b.T.Fatalf("approve the vendor: %d", c)
 	}
-	id := b.Make(b.sam, "/vendor_bills", `{"vendor_id":"`+v+`","reference":"B-`+code+`","amount":"`+amount+`","due_at":"`+time.Now().Add(72*time.Hour).UTC().Format(time.RFC3339)+`"}`)
-	b.Make(b.sam, "/vendor_bill_lines", `{"vendor_bill_id":"`+id+`","description":"goods","qty":1,"unit_price":"`+amount+`"}`)
-	if c := b.Move(b.kim, "/vendor_bills/"+id, "approve", ""); c != 200 {
-		b.T.Fatalf("approve the bill: %d", c)
+	return v
+}
+
+// newBill is a new bill of the vendor v that sam writes, of amount, with one line of the line amount.
+func (b *books) newBill(v, amount, line string) string {
+	b.T.Helper()
+	id := b.Make(b.sam, "/vendor_bills", `{"vendor_id":"`+v+`","reference":"B-`+amount+`","amount":"`+amount+`","due_at":"`+time.Now().Add(72*time.Hour).UTC().Format(time.RFC3339)+`"}`)
+	b.Make(b.sam, "/vendor_bill_lines", `{"vendor_bill_id":"`+id+`","description":"goods","qty":1,"unit_price":"`+line+`"}`)
+	return id
+}
+
+// bill is an approved vendor bill of amount, marked due: sam writes the vendor and the bill (with its line), kim approves both in person (over
+// the approval level, citing a request sam voted on: staffVote first), and the owner starts the date flow ap-due on the bill by hand (its date
+// path waits for the scan, case 5).
+func (b *books) bill(code, amount string, vote bool) string {
+	b.T.Helper()
+	id := b.newBill(b.vendor(code), amount, amount)
+	r := ""
+	if vote {
+		r = ask(b.World, b.kim, "approve_vendor_bill", id, `{}`)
+		b.Make(b.sam, "/approvals", `{"approval_request_id":"`+r+`","verdict":"approve"}`)
+	}
+	if c, out := cited(b.World, b.kim, "/vendor_bills/"+id, "approve", "", r); c != 200 {
+		b.T.Fatalf("approve the bill: %d %v", c, out)
 	}
 	if run := b.Start(b.FlowID("ap-due"), id); b.Ends(run) != "done" || b.Get(b.sam, "/vendor_bills/"+id)["due"] != "yes" {
 		b.T.Fatalf("the bill falls due: the run %s", b.why(run))
@@ -71,16 +90,17 @@ func TestCase04BillApprovalAndWeeklyRun(t *testing.T) {
 	b.ownerStarts("vendor_bill")
 	v := b.Make(b.sam, "/vendors", `{"code":"V0","name":"New vendor"}`)
 	own := b.Make(b.kim, "/vendor_bills", `{"vendor_id":"`+v+`","reference":"B-0","amount":"10.00","due_at":"`+time.Now().Add(time.Hour).UTC().Format(time.RFC3339)+`"}`)
-	if c := b.Move(b.sam, "/vendor_bills/"+own, "approve", ""); c != 403 {
-		t.Errorf("a bill of a vendor not approved is approved: %d", c)
+	b.Make(b.kim, "/vendor_bill_lines", `{"vendor_bill_id":"`+own+`","description":"goods","qty":1,"unit_price":"10.00"}`)
+	if c, out := cited(b.World, b.sam, "/vendor_bills/"+own, "approve", "", ""); c != 403 || out["code"] != "forbidden" || out["row"] != "default" {
+		t.Errorf("a bill of a vendor not approved is approved: %d %v", c, out)
 	}
 	if c := b.Move(b.kim, "/vendors/"+v, "approve", ""); c != 200 {
 		t.Fatalf("approve the vendor: %d", c)
 	}
-	if c := b.Move(b.kim, "/vendor_bills/"+own, "approve", ""); c != 403 {
-		t.Errorf("its writer approves the bill: %d", c)
+	if c, out := cited(b.World, b.kim, "/vendor_bills/"+own, "approve", "", ""); c != 403 || out["row"] != "four-eyes" {
+		t.Errorf("its writer approves the bill: %d %v", c, out)
 	}
-	bill := b.bill("V1", "1200.00")
+	bill := b.bill("V1", "1200.00", false)
 	_, payRun := b.week()
 	if c := b.Move(b.kim, "/payment_runs/"+payRun, "approve", ""); c != 200 {
 		t.Fatalf("approve the run: %d", c)
@@ -93,12 +113,12 @@ func TestCase04BillApprovalAndWeeklyRun(t *testing.T) {
 		t.Errorf("a bill not approved was paid")
 	}
 
-	big := b.bill("V2", "150000.00")
+	b.staffVote(b.UserID("kim"), b.UserID("sam"))
+	big := b.bill("V2", "150000.00", true)
 	_, payRun = b.week()
 	if c, out := cited(b.World, b.kim, "/payment_runs/"+payRun, "approve", "", ""); c != 403 || out["row"] != "over-weekly-limit" {
 		t.Fatalf("a run over the limit approved alone: %d %v", c, out)
 	}
-	b.staffVote(b.UserID("kim"), b.UserID("sam"))
 	r := ask(b.World, b.kim, "approve_payment_run", payRun, `{}`)
 	b.Make(b.sam, "/approvals", `{"approval_request_id":"`+r+`","verdict":"approve"}`)
 	if c, out := cited(b.World, b.kim, "/payment_runs/"+payRun, "approve", "", r); c != 200 {
@@ -116,7 +136,7 @@ func TestCase04BankSendOnce(t *testing.T) {
 	b := newBooks(t)
 	b.bank.DropFirstAnswers()
 	b.ownerStarts("vendor_bill")
-	bill := b.bill("V1", "300.00")
+	bill := b.bill("V1", "300.00", false)
 	_, payRun := b.week()
 	if c := b.Move(b.kim, "/payment_runs/"+payRun, "approve", ""); c != 200 {
 		t.Fatalf("approve the run: %d", c)
@@ -125,5 +145,47 @@ func TestCase04BankSendOnce(t *testing.T) {
 	id := p["id"].(string)
 	if held := b.bank.Held(); len(held) != 1 || held[id].Amount != "300.00" || b.bank.Calls(id) != 2 || p["bank_ref"] != "BANK-1" {
 		t.Errorf("the bank holds %v after %d posts; the payment is %v", held, b.bank.Calls(id), p)
+	}
+}
+
+// TestCase04BillRules: what the approver saw is what is paid. An approved bill's amount, vendor and due date cannot be patched; a bill whose
+// amount is not the sum of its lines is not approved; over the approval level the approve needs a second person's vote; no amount or unit price
+// is negative (a negative bill would bring a run under the weekly limit). Each refusal names its row.
+func TestCase04BillRules(t *testing.T) {
+	t.Parallel()
+	b := newBooks(t)
+	v, other := b.vendor("V1"), b.vendor("V2")
+	ok := b.newBill(v, "10.00", "10.00")
+	if c, out := cited(b.World, b.kim, "/vendor_bills/"+ok, "approve", "", ""); c != 200 {
+		t.Fatalf("approve the bill: %d %v", c, out)
+	}
+	for _, body := range []string{`{"amount":"99999.00"}`, `{"vendor_id":"` + other + `"}`, `{"due_at":"` + time.Now().Add(time.Hour).UTC().Format(time.RFC3339) + `"}`} {
+		if c, out := patch(b.World, b.sam, "/vendor_bills/"+ok, body); c != 403 || out["row"] != "approved-bill-kept" {
+			t.Errorf("a patch %s of an approved bill: %d %v", body, c, out)
+		}
+	}
+	if got := b.Get(b.sam, "/vendor_bills/"+ok); got["amount"] != "10.00" || got["vendor_id"] != v {
+		t.Errorf("the approved bill changed: %v", got)
+	}
+	padded := b.newBill(v, "50.00", "10.00")
+	if c, out := cited(b.World, b.kim, "/vendor_bills/"+padded, "approve", "", ""); c != 403 || out["row"] != "amount-is-lines" {
+		t.Errorf("a bill of 50.00 with lines of 10.00 approved: %d %v", c, out)
+	}
+	large := b.newBill(v, "60000.00", "60000.00")
+	if c, out := cited(b.World, b.kim, "/vendor_bills/"+large, "approve", "", ""); c != 403 || out["row"] != "over-approval-level" {
+		t.Errorf("a bill over the approval level approved alone: %d %v", c, out)
+	}
+	b.staffVote(b.UserID("kim"), b.UserID("sam"))
+	r := ask(b.World, b.kim, "approve_vendor_bill", large, `{}`)
+	b.Make(b.sam, "/approvals", `{"approval_request_id":"`+r+`","verdict":"approve"}`)
+	if c, out := cited(b.World, b.kim, "/vendor_bills/"+large, "approve", "", r); c != 200 {
+		t.Errorf("a bill over the level approved with a second person's vote: %d %v", c, out)
+	}
+	if c, out, _ := b.Do(b.sam, "POST", "/vendor_bills", `{"vendor_id":"`+v+`","reference":"B-N","amount":"-60000.00","due_at":"`+time.Now().Add(time.Hour).UTC().Format(time.RFC3339)+`"}`); c != 403 || out["row"] != "not-negative" {
+		t.Errorf("a negative bill: %d %v", c, out)
+	}
+	draft := b.newBill(v, "5.00", "5.00")
+	if c, out, _ := b.Do(b.sam, "POST", "/vendor_bill_lines", `{"vendor_bill_id":"`+draft+`","description":"refund","qty":1,"unit_price":"-5.00"}`); c != 403 || out["row"] != "not-negative" {
+		t.Errorf("a negative line: %d %v", c, out)
 	}
 }

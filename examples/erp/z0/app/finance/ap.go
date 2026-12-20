@@ -8,8 +8,9 @@ import (
 	"github.com/agentum-cloud/z0/examples/erp/z0/app/master"
 )
 
-// VendorBill is a vendor's bill. A staff member approves it in person, when its vendor is approved and they wrote none of it (its writers set,
-// lines included). The flow ap-due marks it due a week before its date, and the weekly run (ap-weekly-run) pays the approved bills that are
+// VendorBill is a vendor's bill. A staff member approves it in person, when its vendor is approved, they wrote none of it (its writers set,
+// lines included) and its amount is the sum of its lines; over 50,000.00 the approve needs a second person's vote on a cited request (the
+// approval level). An approved bill is never updated or patched, and no amount is negative. The flow ap-due marks it due a week before its date, and the weekly run (ap-weekly-run) pays the approved bills that are
 // due: a list filters by equality only, so "due by next week" is the mark due, set by a date flow.
 type VendorBill struct{ z0.Schema }
 

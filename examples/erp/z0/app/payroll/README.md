@@ -9,19 +9,27 @@ bank, through finance's handler. Who may do what, and the flow, are `seed/payrol
 
 | | lines |
 |---|---|
-| schema Go (`payroll.go`) | 70 |
+| schema Go (`payroll.go`) | 74 |
 | logic Go, integration Go, SQL | 0 (the bank is finance's handler) |
-| seed JSON (`seed/payroll.json`) | 26 |
-| tests (`payroll_test.go`) | 149 |
+| seed JSON (`seed/payroll.json`) | 33 |
+| tests (`payroll_test.go`) | 210 |
 
-There are 3 tables, 11 rows (1 deny, variance-needs-second-approval) and 1 flow. No warning was logged at the start. The verdict for case 9
-is **data**.
+There are 3 tables, 16 rows (6 deny) and 1 flow. No warning was logged at the start. The verdict for case 9 is **data**.
 
 | Test | Wall time | Measure |
 |---|---|---|
 | `TestCase09PayrollEach` | 20.0 s | 1,000 payees made in 1.7 s (API); the run computed 8.4 s after it opened (1,000 payslips); the bank holds one transfer of 2,400,000.00 for 1,000 lines |
 | `TestCase09EachCeiling` | 10.0 s | 1,001 payees: an incident `each_too_many` at the each, with no payslip made (never a prefix) |
 | `TestCase09Variance` | 10.3 s | a third more is a 403 alone, and a 200 with a second person's vote on a cited request; an equal month needs none |
+| `TestCase09RunChain` | 10.6 s | no previous after an approved run, a previous named twice, a previous not approved, the opener's approve, a negative gross or a rate past 1: each refused by its row (or 409) |
 
 The variance row reads three aggregates as inputs: the sum of this run's nets, the sum of the previous run's nets, and the votes. A delta input
 is computed from the first two. The row checks `previous_id ne null`, because with no run before, the sum over nothing cannot be computed.
+
+The month before is the server's, not the client's choice (`TestCase09RunChain`): the approved runs form one chain, so the previous run is
+always the last approved one.
+- A run is the previous of one run at most (a `Unique` edge, 409).
+- A run whose previous is not approved is not approved (`previous-not-approved`).
+- After an approved run, a run that names no previous needs a second person's vote (`no-previous-needs-second-approval`).
+- The person who opened a run does not approve it (`Writers()` and `four-eyes`).
+- No gross is negative and the tax rate is from 0 to 1 (`gross-not-negative`, `tax-rate-0-to-1`).

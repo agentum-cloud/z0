@@ -148,6 +148,9 @@ func TestInvoicePostsJournalOrNothing(t *testing.T) {
 	if inv := b.Get(b.sam, "/invoices/"+late); inv["status"] != "draft" || inv["total"] != nil {
 		t.Errorf("the refused invoice: %v", inv)
 	}
+	if c, out, _ := b.Do(b.sam, "POST", "/invoice_lines", `{"invoice_id":"`+late+`","description":"refund","qty":1,"unit_price":"-5.00"}`); c != 403 || out["row"] != "not-negative" {
+		t.Errorf("a negative line: %d %v", c, out)
+	}
 }
 
 // dunningAt is a due date whose reminder (the flow ar-dunning, a week after it) falls in after seconds.
@@ -186,7 +189,8 @@ func TestCase05DunningByDueDate(t *testing.T) {
 }
 
 // TestCase05RedatedInvoice: a due date moved later before its reminder ran moves the reminder: the scan that reminds an invoice due at the old
-// instant reminds nothing of the moved one, and starts no run for it.
+// instant reminds nothing of the moved one, and starts no run for it. An issued invoice is never patched (its customer, its due date): the
+// due date moves by the action redate, which has its own staff row.
 func TestCase05RedatedInvoice(t *testing.T) {
 	t.Parallel()
 	b := newBooks(t)
@@ -197,8 +201,14 @@ func TestCase05RedatedInvoice(t *testing.T) {
 			t.Fatalf("the issue: %d %v", c, out)
 		}
 	}
-	if c := b.Patch(b.sam, "/invoices/"+moved, `{"due_at":"`+dunningAt(time.Hour)+`"}`); c != 200 {
-		t.Fatalf("the new due date: %d", c)
+	other := b.Make(b.sam, "/customers", `{"code":"C2","name":"Two","email":"two@example.com"}`)
+	for _, body := range []string{`{"customer_id":"` + other + `"}`, `{"due_at":"` + dunningAt(time.Hour) + `"}`} {
+		if c, out := patch(b.World, b.sam, "/invoices/"+moved, body); c != 403 || out["row"] != "issued-invoice-frozen" {
+			t.Errorf("a patch %s of an issued invoice: %d %v", body, c, out)
+		}
+	}
+	if c, out := cited(b.World, b.sam, "/invoices/"+moved, "redate", `{"due_at":"`+dunningAt(time.Hour)+`"}`, ""); c != 200 {
+		t.Fatalf("the new due date: %d %v", c, out)
 	}
 	if !waitFor(7*time.Minute, func() bool { return b.level(kept) == "1" }) {
 		t.Fatalf("no reminder of %s in 7 minutes; the runs:%s", kept, b.runs("ar-dunning"))

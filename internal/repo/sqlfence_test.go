@@ -26,9 +26,10 @@ import (
 // A CREATE FUNCTION or CREATE TRIGGER in any other source of the repository (a string of Go, a .sql file) fails here: tests and their
 // testdata build fixtures, and a migration directory holds what `migrate diff` copied from the module's file.
 var sqlHomes = []string{
-	"contrib/identity/identity.sql", // the module's one SQL file: identity.SQL()
-	"contrib/audit/sql.go",          // the trail's trigger and function, made of the app's schemas (audit.SQL)
-	"internal/model/outbox.go",      // core's own: the revision of an outbox row
+	"contrib/identity/identity.sql",           // the module's one SQL file: identity.SQL()
+	"examples/erp/z0/app/finance/finance.sql", // the ERP example's finance module: finance.Plugin()
+	"contrib/audit/sql.go",                    // the trail's trigger and function, made of the app's schemas (audit.SQL)
+	"internal/model/outbox.go",                // core's own: the revision of an outbox row
 }
 
 // createRule is a statement that makes a function or a trigger.

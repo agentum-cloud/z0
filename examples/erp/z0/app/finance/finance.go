@@ -3,13 +3,14 @@
 
 // Package finance is the money of the ERP: receivables (the invoices, their lines and credit notes, numbered without a gap), payables (the
 // vendor bills, the weekly payment run and its payments), the general ledger (accounts, journal entries, fiscal periods and their close) and the
-// bank. Who may do what, and the flows, are seed/finance.json; the rules a writer of any kind must obey (the numbering, the period lock) are the
-// SQL of [Plugin]; the one logic in Go is the Hook that posts an invoice or a credit note to the ledger in its own transaction (ar.go).
+// bank. Who may do what, and the flows, are seed/finance.json; the rules a writer of any kind must obey (the numbering, the period lock, the
+// balance of an entry) are finance.sql, the SQL of [Plugin]; the one logic in Go is the Hook that posts an invoice or a credit note to the ledger in its own transaction (ar.go).
 package finance
 
 import (
 	"bytes"
 	"context"
+	_ "embed" // finance.sql
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,48 +38,11 @@ func Plugin() z0.Option {
 	return opt
 }
 
-// sqlText holds the rules of the module that every writer obeys, raw SQL and cascades too:
-//   - the number of an invoice (at issue) and of a credit note (at create), one counter row of number_series for each series and fiscal year,
-//     updated in the transaction of the write: a write that rolls back gives its number back, so the numbers have no gap;
-//   - the period lock: no journal entry is written, or changed (a line added bumps its entry), into a fiscal period that is locked.
+// sqlText is the module's one SQL file: the rules of the books that every writer obeys, raw SQL and cascades too (the numbering, the period
+// lock and its dates, the lines of an entry and its balance).
 //
-// The counter row is a resource of the app, so the update bumps its version, as a write of z0 does.
-const sqlText = `CREATE OR REPLACE FUNCTION finance_next_number(series text, day date) RETURNS text LANGUAGE plpgsql AS $$
-DECLARE
-  y int := extract(year FROM day)::int;
-  n bigint;
-BEGIN
-  UPDATE number_series SET next = next + 1, version = version + 1, updated_at = now()
-   WHERE code = series AND fiscal_year = y AND deleted_at IS NULL
-  RETURNING next - 1 INTO n;
-  IF n IS NULL THEN
-    RAISE EXCEPTION 'no number series is open for the year' USING ERRCODE = 'Z0F01';
-  END IF;
-  RETURN series || '-' || y || '-' || lpad(n::text, 6, '0');
-END $$;
-CREATE OR REPLACE FUNCTION finance_number_invoice() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  NEW.number := finance_next_number('INV', NEW.issued_on);
-  RETURN NEW;
-END $$;
-CREATE OR REPLACE FUNCTION finance_number_credit_note() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  NEW.number := finance_next_number('CRN', NEW.issued_on);
-  RETURN NEW;
-END $$;
-CREATE OR REPLACE FUNCTION finance_period_lock() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  IF EXISTS (SELECT 1 FROM fiscal_periods p WHERE p.status = 'locked' AND p.deleted_at IS NULL
-             AND NEW.posting_date BETWEEN p.starts_on AND p.ends_on) THEN
-    RAISE EXCEPTION 'the period is locked' USING ERRCODE = 'Z0F02';
-  END IF;
-  RETURN NEW;
-END $$;
-CREATE OR REPLACE TRIGGER invoices_number BEFORE UPDATE ON invoices FOR EACH ROW
-  WHEN (OLD.status = 'draft' AND NEW.status = 'issued') EXECUTE FUNCTION finance_number_invoice();
-CREATE OR REPLACE TRIGGER credit_notes_number BEFORE INSERT ON credit_notes FOR EACH ROW EXECUTE FUNCTION finance_number_credit_note();
-CREATE OR REPLACE TRIGGER journal_entries_period_lock BEFORE INSERT OR UPDATE ON journal_entries FOR EACH ROW EXECUTE FUNCTION finance_period_lock();
-`
+//go:embed finance.sql
+var sqlText string
 
 // Transfer is what the bank is sent: Key is the id of the payment or of the payroll run (the bank's idempotency key), Amount its total, Lines
 // how many payees it pays.
@@ -100,12 +64,12 @@ func send(ctx context.Context, h z0.Handler, e z0.Event) error {
 		if err != nil || !ok || rec["status"] != "released" {
 			return err
 		}
-		banks, err := tx.List("bank_connection", 1)
+		banks, err := tx.List("bank_connection", 2)
 		if err != nil {
 			return err
 		}
-		if len(banks) == 0 {
-			return errors.New("no bank connection") // retried: the payment waits for one
+		if len(banks) != 1 {
+			return errors.New("the app has no bank connection, or more than one") // retried: the payment waits for the one
 		}
 		t = Transfer{Key: e.RecordID, Lines: 1}
 		if e.Resource == "payroll_run" { // ponytail: one batch per run, summed by the module's own read; a file of lines when a bank asks for one

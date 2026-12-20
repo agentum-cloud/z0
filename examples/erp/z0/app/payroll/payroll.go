@@ -34,10 +34,14 @@ func (PayrollRun) Fields() []z0.Field {
 	}
 }
 
-// Edges: the run of the month before, when there is one.
+// Edges: the run of the month before, when there is one. A run is the previous of one run at most, so the approved runs are one chain and the
+// variance row compares with the last approved run.
 func (PayrollRun) Edges() []z0.Edge {
-	return []z0.Edge{z0.To("previous", PayrollRun{}).Optional().Ref("next_runs")}
+	return []z0.Edge{z0.To("previous", PayrollRun{}).Optional().Unique().Ref("next_run")}
 }
+
+// Writers: the four-eyes row reads who opened the run.
+func (PayrollRun) Writers() bool { return true }
 
 // Actions of a run.
 func (PayrollRun) Actions() []z0.Action {

@@ -136,6 +136,14 @@ func cited(w *erptest.World, tok, path, action, body, r string) (int, map[string
 	return c, out
 }
 
+// patch patches the record at path as tok with body; it answers the status and the answer.
+func patch(w *erptest.World, tok, path, body string) (int, map[string]any) {
+	w.T.Helper()
+	_, _, h := w.Do(tok, "GET", path, "")
+	c, out, _ := w.Do(tok, "PATCH", path, body, "If-Match", h.Get("ETag"))
+	return c, out
+}
+
 // why tells how a flow run stands: its status, the node and code of an incident, and the steps with their outcomes.
 func (b *books) why(run string) string {
 	b.T.Helper()
@@ -149,7 +157,7 @@ func (b *books) why(run string) string {
 
 // waitFor waits for f up to d (a date flow is seen by the scan at most z0.flow.wait_poll, 5 minutes, late) and answers whether it came.
 func waitFor(d time.Duration, f func() bool) bool {
-	for end := time.Now().Add(d); !f(); time.Sleep(time.Second) {
+	for end := time.Now().Add(d); !f(); time.Sleep(250 * time.Millisecond) {
 		if time.Now().After(end) {
 			return false
 		}
@@ -169,7 +177,7 @@ func (b *books) runs(flow string) string {
 
 // TestFlowActivationFourEyes (D107 a): the activation of a new version of the payment run's flow needs a cited approval request with a vote
 // that is not by its author. Not cited, or with the owner's own vote only, it is the 403 needs-approval; with a second person's vote it is
-// done, and the used request is refused a second time. The row is the owner's, on core's table of flow (a seed cannot name the owners).
+// done; the used request is refused a second time, and an unused one asked for another version is refused too. The row is the owner's, on core's table of flow (a seed cannot name the owners).
 func TestFlowActivationFourEyes(t *testing.T) {
 	t.Parallel()
 	w := erptest.New(t)
@@ -206,7 +214,16 @@ func TestFlowActivationFourEyes(t *testing.T) {
 	if got := w.Get(o, "/flows/"+fid)["active_version_id"]; got != v2 {
 		t.Errorf("the version in force is %v, want %s", got, v2)
 	}
-	if c, out := activate(version(), r); c != 409 {
-		t.Errorf("the used request cited for another version: %d %v", c, out)
+	v3 := version()
+	if c, out := activate(v3, r); c != 409 {
+		t.Errorf("the used request cited again: %d %v", c, out)
+	}
+	other := ask(w, o, "activate_flow", fid, `{"active_version_id":"`+v2+`"}`)
+	w.Make(samTok, "/approvals", `{"approval_request_id":"`+other+`","verdict":"approve"}`)
+	if c, out := activate(v3, other); c != 409 || out["code"] != "approval_refused" {
+		t.Errorf("an unused request asked for v2 cited to activate v3: %d %v", c, out)
+	}
+	if got := w.Get(o, "/flows/"+fid)["active_version_id"]; got != v2 {
+		t.Errorf("the version in force is %v, want %s", got, v2)
 	}
 }

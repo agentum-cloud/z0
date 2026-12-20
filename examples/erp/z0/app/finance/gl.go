@@ -25,12 +25,13 @@ func (JournalEntry) Fields() []z0.Field {
 	return []z0.Field{z0.Date("posting_date").Filter(), z0.String("memo").MaxLen(200).Optional()}
 }
 
-// Edges: the document the entry posts, when one does.
+// Edges: the document the entry posts, when one does; a document has one entry.
 func (JournalEntry) Edges() []z0.Edge {
-	return []z0.Edge{z0.To("invoice", Invoice{}).Optional(), z0.To("credit_note", CreditNote{}).Optional()}
+	return []z0.Edge{z0.To("invoice", Invoice{}).Optional().Unique(), z0.To("credit_note", CreditNote{}).Optional().Unique()}
 }
 
-// JournalLine is a line of an entry, a part of it: a debit or a credit of an account.
+// JournalLine is a line of an entry, a part of it: a debit or a credit of an account. The SQL of the module takes one positive side, balances
+// each entry at the commit, and adds no line to an entry a document posted.
 type JournalLine struct{ z0.Schema }
 
 // Fields of a line.

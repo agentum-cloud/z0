@@ -59,15 +59,36 @@ func (p *pay) computed(id string) {
 }
 
 // approve approves the computed run as kim, citing the approval request r ("" for none); it answers the status and the answer.
-func (p *pay) approve(id, r string) (int, map[string]any) {
+func (p *pay) approve(id, r string) (int, map[string]any) { return p.approveAs(p.kim, id, r) }
+
+// approveAs approves the computed run as tok, citing the approval request r ("" for none).
+func (p *pay) approveAs(tok, id, r string) (int, map[string]any) {
 	p.T.Helper()
-	_, _, h := p.Do(p.kim, "GET", "/payroll_runs/"+id, "")
+	_, _, h := p.Do(tok, "GET", "/payroll_runs/"+id, "")
 	hdr := []string{"If-Match", h.Get("ETag")}
 	if r != "" {
 		hdr = append(hdr, "Approval-Request", r)
 	}
-	c, out, _ := p.Do(p.kim, "POST", "/payroll_runs/"+id+"/approve", `{}`, hdr...)
+	c, out, _ := p.Do(tok, "POST", "/payroll_runs/"+id+"/approve", `{}`, hdr...)
 	return c, out
+}
+
+// votes are the owner's rows on core's approval resources for kim and sam: they ask an approval and vote (a test actor's admin rows).
+func (p *pay) votes() {
+	p.T.Helper()
+	for _, name := range []string{"kim", "sam"} {
+		id := p.UserID(name)
+		p.AddRows("approval_request", `{"key":"world-`+name+`-asks","when":{"all":[{"field":"$actor.id","eq":"`+id+`"},{"field":"$request.action","in":["create","get"]}]},"then":{"effect":"allow"}}`)
+		p.AddRows("approval", `{"key":"world-`+name+`-votes","when":{"all":[{"field":"$actor.id","eq":"`+id+`"},{"field":"$request.action","in":["create","get"]}]},"then":{"effect":"allow"}}`)
+	}
+}
+
+// vote has kim ask for the approve of the run and sam vote for it; it answers the request.
+func (p *pay) vote(run string) string {
+	p.T.Helper()
+	r := p.Make(p.kim, "/approval_requests", fmt.Sprintf(`{"operation":"approve_payroll_run","record_id":%q,"input":{},"expires_at":%q}`, run, time.Now().Add(time.Hour).UTC().Format(time.RFC3339)))
+	p.Make(p.sam, "/approvals", `{"approval_request_id":"`+r+`","verdict":"approve"}`)
+	return r
 }
 
 // TestCase09PayrollEach: 1,000 payees, the ceiling of an each (z0.flow.each_max): the run's flow makes one payslip for each, with the tax an
@@ -131,19 +152,59 @@ func TestCase09Variance(t *testing.T) {
 	if c, out := p.approve(dec, ""); c != 403 || out["row"] != "variance-needs-second-approval" {
 		t.Fatalf("a run a third over approved alone: %d %v", c, out)
 	}
-	for _, name := range []string{"kim", "sam"} {
-		id := p.UserID(name)
-		p.AddRows("approval_request", `{"key":"world-`+name+`-asks","when":{"all":[{"field":"$actor.id","eq":"`+id+`"},{"field":"$request.action","in":["create","get"]}]},"then":{"effect":"allow"}}`)
-		p.AddRows("approval", `{"key":"world-`+name+`-votes","when":{"all":[{"field":"$actor.id","eq":"`+id+`"},{"field":"$request.action","in":["create","get"]}]},"then":{"effect":"allow"}}`)
-	}
-	r := p.Make(p.kim, "/approval_requests", fmt.Sprintf(`{"operation":"approve_payroll_run","record_id":%q,"input":{},"expires_at":%q}`, dec, time.Now().Add(time.Hour).UTC().Format(time.RFC3339)))
-	p.Make(p.sam, "/approvals", `{"approval_request_id":"`+r+`","verdict":"approve"}`)
-	if c, out := p.approve(dec, r); c != 200 {
+	p.votes()
+	if c, out := p.approve(dec, p.vote(dec)); c != 200 {
 		t.Fatalf("the run approved with a second person's vote: %d %v", c, out)
 	}
 	jan, _ := p.run("2027-01", dec)
 	p.computed(jan)
 	if c, out := p.approve(jan, ""); c != 200 {
 		t.Errorf("a run equal to the month before approved alone: %d %v", c, out)
+	}
+}
+
+// TestCase09RunChain: the month before is the server's, never the client's choice. The approved runs are one chain: after an approved run, a
+// run that names no previous needs a second person's vote; a run is the previous of one run at most (409); a run whose previous is not approved
+// is not approved. The person who opened a run does not approve it (four-eyes). No gross is negative and the tax rate is from 0 to 1.
+func TestCase09RunChain(t *testing.T) {
+	t.Parallel()
+	p := newPay(t)
+	for body, row := range map[string]string{
+		`{"name":"x","gross":"-3000.00","tax_rate":"0.2000"}`: "gross-not-negative",
+		`{"name":"x","gross":"3000.00","tax_rate":"5.0000"}`:  "tax-rate-0-to-1",
+		`{"name":"x","gross":"3000.00","tax_rate":"-0.1000"}`: "tax-rate-0-to-1",
+	} {
+		if c, out, _ := p.Do(p.sam, "POST", "/payroll_profiles", body); c != 403 || out["row"] != row {
+			t.Errorf("a profile %s: %d %v, want 403 %s", body, c, out, row)
+		}
+	}
+	p.payees(3, "3000.00")
+	nov, _ := p.run("2026-11", "")
+	p.computed(nov)
+	if c, out := p.approveAs(p.sam, nov, ""); c != 403 || out["row"] != "four-eyes" {
+		t.Errorf("the opener approves their run: %d %v", c, out)
+	}
+	if c, out := p.approve(nov, ""); c != 200 {
+		t.Fatalf("approve the first run: %d %v", c, out)
+	}
+	p.payees(1, "3000.00") // a third more, which no previous run is there to compare with
+	loose, _ := p.run("2026-12", "")
+	p.computed(loose)
+	if c, out := p.approve(loose, ""); c != 403 || out["row"] != "no-previous-needs-second-approval" {
+		t.Errorf("a run naming no previous after an approved one, approved alone: %d %v", c, out)
+	}
+	dec, _ := p.run("2027-01", nov)
+	if c, out, _ := p.Do(p.sam, "POST", "/payroll_runs", `{"period":"2027-02","previous_id":"`+nov+`"}`); c != 409 {
+		t.Errorf("a second run naming the same previous: %d %v", c, out)
+	}
+	p.computed(dec)
+	jan, _ := p.run("2027-03", dec)
+	p.computed(jan)
+	if c, out := p.approve(jan, ""); c != 403 || out["row"] != "previous-not-approved" {
+		t.Errorf("a run whose previous is not approved, approved: %d %v", c, out)
+	}
+	p.votes()
+	if c, out := p.approve(loose, p.vote(loose)); c != 200 {
+		t.Errorf("a run naming no previous, approved with a second person's vote: %d %v", c, out)
 	}
 }

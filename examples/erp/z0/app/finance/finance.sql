@@ -1,0 +1,85 @@
+-- The finance module's one SQL file (z0.Plugin.SQL, finance.Plugin): the rules of the books that every writer obeys, a Hook, a flow and a raw
+-- write too. Each rule raises its own SQLSTATE of the class Z0, which z0 answers 422 database_refused with the message.
+--
+-- Z0F01: the number of an invoice (at issue) and of a credit note (at create), one counter row of number_series for each series and fiscal
+-- year, updated in the transaction of the write: a write that rolls back gives its number back, so the numbers have no gap. The counter row
+-- is a resource of the app, so the update bumps its version, as a write of z0 does.
+CREATE OR REPLACE FUNCTION finance_next_number(series text, day date) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE
+  y int := extract(year FROM day)::int;
+  n bigint;
+BEGIN
+  UPDATE number_series SET next = next + 1, version = version + 1, updated_at = now()
+   WHERE code = series AND fiscal_year = y AND deleted_at IS NULL
+  RETURNING next - 1 INTO n;
+  IF n IS NULL THEN
+    RAISE EXCEPTION 'no number series is open for the year' USING ERRCODE = 'Z0F01';
+  END IF;
+  RETURN series || '-' || y || '-' || lpad(n::text, 6, '0');
+END $$;
+CREATE OR REPLACE FUNCTION finance_number_invoice() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  NEW.number := finance_next_number('INV', NEW.issued_on);
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE FUNCTION finance_number_credit_note() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  NEW.number := finance_next_number('CRN', NEW.issued_on);
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER invoices_number BEFORE UPDATE ON invoices FOR EACH ROW
+  WHEN (OLD.status = 'draft' AND NEW.status = 'issued') EXECUTE FUNCTION finance_number_invoice();
+CREATE OR REPLACE TRIGGER credit_notes_number BEFORE INSERT ON credit_notes FOR EACH ROW EXECUTE FUNCTION finance_number_credit_note();
+
+-- Z0F02: no journal entry is written, or changed (a line added bumps its entry), into a fiscal period that is locked.
+CREATE OR REPLACE FUNCTION finance_period_lock() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM fiscal_periods p WHERE p.status = 'locked' AND p.deleted_at IS NULL
+             AND NEW.posting_date BETWEEN p.starts_on AND p.ends_on) THEN
+    RAISE EXCEPTION 'the period is locked' USING ERRCODE = 'Z0F02';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER journal_entries_period_lock BEFORE INSERT OR UPDATE ON journal_entries FOR EACH ROW EXECUTE FUNCTION finance_period_lock();
+
+-- Z0F03: a period whose close started keeps its dates and is never deleted, and a locked one stays locked, so the lock of Z0F02 cannot be
+-- moved off the entries it covers.
+CREATE OR REPLACE FUNCTION finance_period_kept() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.status <> 'open' AND (NEW.starts_on IS DISTINCT FROM OLD.starts_on OR NEW.ends_on IS DISTINCT FROM OLD.ends_on
+      OR NEW.deleted_at IS DISTINCT FROM OLD.deleted_at OR (OLD.status = 'locked' AND NEW.status <> 'locked')) THEN
+    RAISE EXCEPTION 'a closing or locked period keeps its dates and its lock' USING ERRCODE = 'Z0F03';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER fiscal_periods_kept BEFORE UPDATE ON fiscal_periods FOR EACH ROW EXECUTE FUNCTION finance_period_kept();
+
+-- Z0F04: a journal line is a positive debit or a positive credit, never both and never neither.
+-- Z0F06: a line is added to an entry that posts a document (an invoice, a credit note) only by the write that made the entry: its created_at
+-- is the entry's, as every write of one request is stamped at one instant.
+CREATE OR REPLACE FUNCTION finance_journal_line() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF ((NEW.debit > 0 AND NEW.credit IS NULL) OR (NEW.credit > 0 AND NEW.debit IS NULL)) IS NOT TRUE THEN
+    RAISE EXCEPTION 'a journal line is one positive debit or credit' USING ERRCODE = 'Z0F04';
+  END IF;
+  IF TG_OP = 'INSERT' AND EXISTS (SELECT 1 FROM journal_entries e WHERE e.id = NEW.journal_entry_id
+      AND (e.invoice_id IS NOT NULL OR e.credit_note_id IS NOT NULL) AND e.created_at <> NEW.created_at) THEN
+    RAISE EXCEPTION 'an entry a document posted takes no new line' USING ERRCODE = 'Z0F06';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER journal_lines_line BEFORE INSERT OR UPDATE ON journal_lines FOR EACH ROW EXECUTE FUNCTION finance_journal_line();
+
+-- Z0F05: at the commit, the live lines of each entry a transaction touched have as many debits as credits (a deferred constraint trigger, so
+-- the lines of one entry are written one by one and judged together).
+CREATE OR REPLACE FUNCTION finance_entry_balances() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM journal_lines l WHERE l.journal_entry_id IN (OLD.journal_entry_id, NEW.journal_entry_id) AND l.deleted_at IS NULL
+             GROUP BY l.journal_entry_id HAVING sum(coalesce(l.debit, 0)) <> sum(coalesce(l.credit, 0))) THEN
+    RAISE EXCEPTION 'the debits and credits of an entry differ' USING ERRCODE = 'Z0F05';
+  END IF;
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS journal_lines_balance ON journal_lines;
+CREATE CONSTRAINT TRIGGER journal_lines_balance AFTER INSERT OR UPDATE OR DELETE ON journal_lines DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION finance_entry_balances();
