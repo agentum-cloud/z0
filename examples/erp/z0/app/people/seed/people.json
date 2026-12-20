@@ -83,6 +83,18 @@
  {"key":"welcome-flow-makes","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-welcome"}},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},
  {"key":"nudge-flow-reads","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-trial-nudge"}},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}},
  {"key":"end-flow","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-trial-end"}},{"field":"$request.action","in":["get","list","expire"]}]},"then":{"effect":"allow"}}]}},
+{"name":"people-invitation","resource":"invitation","extend":true,"table":{"inputs":[
+  {"name":"people_hr","value":{"count":{"resource":"group_member","where":{"all":[{"field":"user_id","eq":{"ref":"$actor.id"}},{"field":"team","eq":"hr"}]}}}},
+  {"name":"people_kept","value":{"count":{"resource":"employee","where":{"field":"invitation_id","eq":{"ref":"$record.id"}}}}}],
+ "rows":[
+ {"key":"people-hire-invites","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},
+ {"key":"people-hire-waits","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow","fields":["state"]}},
+ {"key":"people-offboard-uninvites","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-offboard"}},{"field":"$request.action","in":["get","revoke"]}]},"then":{"effect":"allow"}},
+ {"key":"people-hr-edge-check","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$request.kind","eq":"person"},{"field":"$input.people_kept","gte":1},{"field":"$input.people_hr","gte":1}]},"then":{"effect":"allow","fields":["state"]}}]}},
+{"name":"people-session","resource":"session","extend":true,"table":{"inputs":[
+  {"name":"mfa_group","value":{"count":{"resource":"group_member","where":{"all":[{"field":"user_id","eq":{"ref":"$actor.id"}},{"field":"team","eq":"mfa-required"}]}}}}],
+ "rows":[
+ {"key":"mfa-group","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"},{"field":"$input.mfa_group","gte":1},{"field":"$request.amr","lacks":"mfa"}]},"then":{"effect":"deny"}}]}},
 {"name":"people-hire","definition":{"trigger":{"type":"employee.hire"},"steps":[
  {"stepId":"invite","operationId":"create_invitation","requestBody":{"email":"$input.email"},"outputs":{"id":"$response.body#/id"}},
  {"stepId":"keep","operationId":"invited_employee","parameters":{"id":"$input.id"},"requestBody":{"invitation_id":"$steps.invite.id"}},

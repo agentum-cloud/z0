@@ -4,7 +4,8 @@
 // Package people is the HR and identity side of the ERP (cases 7, 8, 13, 14 and 16 of the hub's docs/trial-flow/erp.md): the employees and
 // their hire and leave, the onboarding checklist and the laptop ticket, the access a person asks for and loses after a while, the groups (who is
 // HR, who is IT, who must sign in with a second factor), the trial workspace a sign-up gets, and the notifications the flows leave. Who may do
-// what, and every flow, is seed/people.json; the rows the module needs on the resources of identity's own seed are tables/*.json (README).
+// what, and every flow, is seed/people.json; the rows the module needs on the resources of identity's own seed are entries there marked
+// extend (README).
 package people
 
 import (

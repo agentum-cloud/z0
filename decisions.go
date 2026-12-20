@@ -120,7 +120,9 @@ func plugLoginMethods(names ...string) Option {
 // is first data: one added by a later release is never made (each later start logs the entry), and is made through the API.
 // A table may name a seed flow by {"flow": name}. A table that does not check stops the start. It may be given more than once, by the app and by each module that keeps a resource of its own (identity
 // seeds its `session`): the entries are taken in the order given. A resource or a name given twice is refused (exit 2) with both
-// entries named. A seed is a first table only: a table in force is never replaced by a later seed. A later start whose seed has changed saves
+// entries named, but for a table entry marked "extend": true, whose inputs and rows are appended to the table another entry, or core, seeds for
+// its resource (a module's rows on identity's `invitation`); a row key or an input name given twice, or an extend with no table to extend, is
+// refused (exit 2) naming both sources, and the reason of the merged version names the rows of each extend. A seed is a first table only: a table in force is never replaced by a later seed. A later start whose seed has changed saves
 // the new table or flow definition as a draft of the same decision or flow, once, for the owners to activate or delete (docs/policy-reference.md, "The first policy").
 func WithSeed(data []byte) Option {
 	return func(c *config) {

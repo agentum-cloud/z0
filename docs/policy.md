@@ -31,8 +31,9 @@ So write a condition that must hold as a deny row: any other allow row passes a 
 the record is a filter: a list shows the records an allow row takes, and a get of another is 404, as an absent id. A 403 names the
 table and the row's key, so name a deny row for what the caller must do (`needs-two-approvals`).
 
-The app gives its first tables to `z0.WithSeed`. After that a table changes through the API: a new `decision_version`, put in force by
-the `activate` action of its `decision`. A version is never edited; a rollback activates an older one.
+The app gives its first tables to `z0.WithSeed`; an entry marked `"extend": true` adds its inputs and rows to the table a plugin or core
+seeds for the same resource, a key given twice stopping the start ([reference](policy-reference.md#the-table)). After that a table changes
+through the API: a new `decision_version`, put in force by the `activate` action of its `decision`. A version is never edited; a rollback activates an older one.
 
 ## Closed by default
 

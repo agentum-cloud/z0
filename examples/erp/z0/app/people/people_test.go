@@ -8,10 +8,8 @@ import (
 	"crypto/sha1" // #nosec G505 -- RFC 6238 TOTP, what an authenticator app computes for the person of a test
 	"encoding/base32"
 	"encoding/binary"
-	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -20,8 +18,9 @@ import (
 )
 
 // The cases of people (the hub's docs/epics/18.23-plan.md, G3): 7 hire, 8 leave, 13 access that expires, 14 the trial of a sign-up, 16 the
-// group that signs in with a second factor. Every rule is seed/people.json, the app's seed/identity.json for user, or tables/*.json for the
-// resources the identity plugin seeds (README).
+// group that signs in with a second factor. Every rule is seed/people.json (its rows on identity's invitation and session are entries marked
+// extend) or the app's seed/identity.json for user (README): the cases run as the shipped app does, with no row a test puts in force but the
+// owner's admin row.
 
 // TestMain pins P (z0.flow.wait_poll) to its floor, 10 s, as a deploy pins a setting (Z0_SETTINGS): the scan of a date and the poll of a wait
 // then come within seconds, so a date a test sets a few seconds ahead runs its flow inside the test.
@@ -55,33 +54,6 @@ func staffIn(w *erptest.World, name string, teams ...string) string {
 	return tok
 }
 
-// extend puts in force the rows of tables/<resource>.json (and its inputs) beside the table in force for the resource, as a version the owner
-// activates: the module's rows on the resources of identity that its seed cannot hold (README, "Rows on identity's tables"). It is the
-// workaround of core gap S1: a seed cannot add rows to a table another plugin seeds (identity's invitation and session). The cases that call
-// it run with the owner's version, not the seed alone.
-func extend(w *erptest.World, resource string) {
-	w.T.Helper()
-	b, err := os.ReadFile(filepath.Join("tables", resource+".json")) // #nosec G304 -- the module's own file
-	if err != nil {
-		w.T.Fatal(err)
-	}
-	var add struct{ Inputs, Rows []any }
-	if err := json.Unmarshal(b, &add); err != nil {
-		w.T.Fatal(err)
-	}
-	ds := w.Items(w.Owner(), "/decisions?resource="+resource)
-	if len(ds) != 1 {
-		w.T.Fatalf("the table of %s: %v", resource, ds)
-	}
-	vid, _ := ds[0]["active_version_id"].(string)
-	table, _ := w.Get(w.Owner(), "/decision_versions/"+vid)["table"].(map[string]any)
-	inputs, _ := table["inputs"].([]any)
-	rows, _ := table["rows"].([]any)
-	table["inputs"], table["rows"] = append(append([]any{}, inputs...), add.Inputs...), append(rows, add.Rows...)
-	out, _ := json.Marshal(table)
-	w.Put(resource, string(out))
-}
-
 // in is an instant d from now, as a body writes it.
 func in(d time.Duration) string { return time.Now().Add(d).UTC().Format(time.RFC3339Nano) }
 
@@ -98,7 +70,6 @@ func code(out map[string]any) string { c, _ := out["code"].(string); return c }
 func TestCase07HireInvitesAndLinks(t *testing.T) {
 	t.Parallel()
 	w := world(t)
-	extend(w, "invitation")
 	hr, it, sam, eve := staffIn(w, "hana", "hr"), staffIn(w, "ivan", "it"), w.Person("sam"), w.Customer("eve")
 	const email = "nora@example.com"
 	emp := w.Make(hr, "/employees", `{"name":"Nora","email":"`+email+`"}`)
@@ -208,7 +179,6 @@ func accept(w *erptest.World, token string) (int, map[string]any) {
 func TestCase07AddressInAnotherCase(t *testing.T) {
 	t.Parallel()
 	w := world(t)
-	extend(w, "invitation")
 	hr := staffIn(w, "hana", "hr")
 	w.Customer("leo")
 	emp, run, token := hireWaiting(w, hr, "Leo", "Leo@example.com")
@@ -239,7 +209,6 @@ func TestCase07AddressInAnotherCase(t *testing.T) {
 func TestCase08TerminateBeforeAccept(t *testing.T) {
 	t.Parallel()
 	w := world(t)
-	extend(w, "invitation")
 	hr := staffIn(w, "hana", "hr")
 	nora, noraRun, noraToken := hireWaiting(w, hr, "Nora", erptest.Mail("nora"))
 	olga, olgaRun, olgaToken := hireWaiting(w, hr, "Olga", erptest.Mail("olga"))
@@ -299,7 +268,6 @@ func TestCase08TerminateBeforeAccept(t *testing.T) {
 func TestCase08TerminateOnLastDay(t *testing.T) {
 	t.Parallel()
 	w := world(t)
-	extend(w, "invitation")
 	hr, it, sam := staffIn(w, "hana", "hr"), staffIn(w, "ivan", "it"), w.Person("sam")
 	// Leo is hired for real: the accept of the hire's invitation makes his user, the one the run links and makes staff and the one the offboard
 	// may disable (row people-offboard of user). Person then gives him a password (his accept of the owner's invitation leaves his user as it is).
@@ -377,7 +345,6 @@ func TestCase08TerminateOnLastDay(t *testing.T) {
 func TestCase08OwnerInvitedIsNotOffboarded(t *testing.T) {
 	t.Parallel()
 	w := world(t)
-	extend(w, "invitation")
 	hr := staffIn(w, "hana", "hr")
 	emp, run, token := hireWaiting(w, hr, "Owner", erptest.OwnerMail)
 	if c, out := accept(w, token); c != 204 {
@@ -590,7 +557,6 @@ func TestCase14OnboardingAfterVerify(t *testing.T) {
 func TestCase16MfaGroup(t *testing.T) {
 	t.Parallel()
 	w := world(t)
-	extend(w, "session")
 	it, ann, bob := staffIn(w, "ivan", "it"), w.Person("ann"), w.Person("bob")
 	w.Person("cid")
 	enrol(w, ann, w.UserID("ann"))

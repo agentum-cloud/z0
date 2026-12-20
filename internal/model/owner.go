@@ -44,4 +44,6 @@ type OwnerTx interface {
 	DeclareOwners(OwnerRow) (inserted, last bool, err error)
 	// ResolveOwners writes ids, the JSON array text of the actor ids, on the row id that this transaction declared.
 	ResolveOwners(id, ids string) error
+	// OwnerIDs is the ids of the newest declaration, the set in force (the JSON array text core's tables name); "" when none was ever made.
+	OwnerIDs() (string, error)
 }
