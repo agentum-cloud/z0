@@ -179,7 +179,7 @@ if [ "$preflight" = 1 ]; then
 fi
 # the nested modules whose tests run (each is a module of its own: ./... of the root does not reach them, and z0 must not depend on a JOSE
 # library); examples/oidc-keycloak is built and vetted, never run (e2e.sh needs docker); examples/identity has its own steps below
-tmods="internal/z0vet contrib/identity contrib/settings contrib/audit contrib/mail contrib/storage-s3 contrib/ui examples/orders examples/outbox examples/pos-mcp examples/refund examples/settings-approval examples/memberships examples/relations examples/saas"
+tmods="internal/z0vet contrib/identity contrib/settings contrib/audit contrib/mail contrib/storage-s3 contrib/ui examples/orders examples/outbox examples/pos-mcp examples/refund examples/settings-approval examples/memberships examples/relations examples/saas examples/erp"
 
 # compile: everything builds, vets and compiles its tests, in every module, and nothing runs (the tests of the story do that)
 if [ "$compile" = 1 ]; then

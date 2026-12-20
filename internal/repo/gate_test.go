@@ -39,7 +39,7 @@ exit 0
 const preflightCall = "go . test -count=1 -v -run ^(TestLayers|TestStabilityIsComplete|TestTheGoAPIGolden|TestOpenAPIGolden|TestDDLGolden|TestEntryDDLGolden|TestTheJoinDDLGolden|TestTheExampleMigrationsHoldTheModulesSQL)$ . ./internal/repo ./internal/rest"
 
 // gateModules are the nested modules of the tree that bin/check vets, lints or tests.
-const gateModules = "internal/z0vet contrib/identity contrib/settings contrib/audit contrib/mail contrib/storage-s3 contrib/ui examples/identity examples/oidc-keycloak examples/orders examples/outbox examples/pos-mcp examples/refund examples/memberships examples/relations examples/saas examples/settings-approval"
+const gateModules = "internal/z0vet contrib/identity contrib/settings contrib/audit contrib/mail contrib/storage-s3 contrib/ui examples/identity examples/oidc-keycloak examples/orders examples/outbox examples/pos-mcp examples/refund examples/memberships examples/relations examples/saas examples/settings-approval examples/erp"
 
 // TestEveryModuleOfTheTreeIsInTheGate: a directory with a go.mod (the root and testdata aside) is in gateModules, which TestFullGateRunsEveryStep
 // ties to the steps of bin/check (vet, lint, tests and z0vet): a new contrib or example module is checked, or this fails.
