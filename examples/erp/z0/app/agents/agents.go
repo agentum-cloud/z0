@@ -3,7 +3,7 @@
 
 // Package agents is the AI side of the ERP (cases 18 and 20 of the hub's docs/trial-flow/erp.md, round tables 105 and 106): an agent acts in
 // one of two modes. In the assistant mode it is a person's consent (the client erp-assistant, $actor.via) and holds no more than that person;
-// in the standing mode it is a user of its own (a machine client, client_credentials; never a person: no password, no staff_member) whose
+// in the standing mode it is a user of its own (a machine client, client_credentials; never a person: no staff_member, and no password until a reset to its address, a login with a customer's reach) whose
 // agent_profile names a sponsor, a mode and caps, which the owner sets and the agent never changes. Who may do what, and every flow, is seed/agents.json, plus tables/user.json (README).
 package agents
 

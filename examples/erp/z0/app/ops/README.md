@@ -48,7 +48,8 @@ Rows on other modules' tables, appended to the owner's entry (N3):
 Rows a test adds, which no seed can give:
 - the owner's `world-owner-connects` on party_connection;
 - `staffVote` on core's approval_request and approval (N5);
-- the owner's `world-owner-compensates` on core's flow_run (S1).
+- the owner's `world-owner-compensates` on core's flow_run (S1);
+- the owner's `world-owner-widens` on identity's oauth_client (case 1: erp-assistant's scopes).
 
 ## What G2 decides
 
@@ -62,7 +63,7 @@ Rows a test adds, which no seed can give:
   (case 17) is the stored form with no Hook, because nothing triggers on it. A Generated value written by SQL emits no event, so a threshold
   on it needs the touch. **Recommendation:** no declared roll-up in core; the touch costs one Hook.
 - **M9.** No row needs `updated_kind` or `updated_via`:
-  - core's approval is bound to the record's version. When a staff agent revised and resubmitted the quote after the request, the citation
+  - core's approval is bound to the record's version. When a staff person's assistant revised and resubmitted the quote after the request, the citation
     was a 409 `approval_refused`;
   - `$request.writers` keeps the writers out of the votes;
   - core refuses an agent's vote (`approve-person-only`).
@@ -100,8 +101,11 @@ Rows a test adds, which no seed can give:
    pin P (`z0.flow.wait_poll`, a Live setting) to its floor, 10 s, through `Z0_SETTINGS`, so the unpaid order ends within seconds.
 5. **S4 again.** A party's machine client that captures a payment must `get` its order, and the e-sign service must `get` its contract. The
    rows `gateway`, `carrier` and `esign` allow that only while the party's record is `sent`.
-6. **The consent client's scopes cover only the master data** (`erp-assistant`). So the agent of case 1 is a standing agent: a staff user's
-   machine client of kind agent.
+6. **The consent client's scopes cover only the master data** (`erp-assistant`). So case 1's test widens them by the quote scopes, as the
+   owner's patch of the client (agents' `assist`), and its agent is a staff person's assistant (bob's, outside the vote set): kind agent, Via
+   the client, admitted by `staff-drafts` as bob. It is not a standing agent: a standing agent is never a person and never staff, and no ops
+   row is written for one. The outside parties' clients are erptest's `Standing` (a user of their own, no staff_member), which the rows
+   `gateway`, `carrier` and `esign` match by `caller`.
 7. **A shop account names its shopper by a text id**, not an edge to identity's user, because the user's table gives staff no `get`. An edge
    would need the user row `people-staff-edge-check`. The text may be any id, a staff user's too, and a row cannot count staff_member by it
    (`user_id` is a reference, `shopper` a String: kind_mismatch). So the order refuses instead: a staff user opens or places no order

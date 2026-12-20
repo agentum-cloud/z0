@@ -4,6 +4,7 @@
 package ops_test
 
 import (
+	"context"
 	"strconv"
 	"testing"
 
@@ -18,10 +19,25 @@ func (o *world) quote(tok string, discount int, product string) string {
 	return q
 }
 
+// assist widens erp-assistant's allowed scopes by scopes, as the owner through the API under a row the world adds (agents' assist: a static
+// client is first-install data, so a module added after it reaches the client as an admin's patch).
+func (o *world) assist(scopes string) {
+	o.T.Helper()
+	var id, had string
+	if err := o.Pool.QueryRow(context.Background(), `SELECT id::text, allowed_scopes FROM oauth_clients WHERE client_id = $1`, erptest.AssistantClient).Scan(&id, &had); err != nil {
+		o.T.Fatal(err)
+	}
+	o.AddRows("oauth_client", `{"key":"world-owner-widens","when":{"all":[{"field":"$actor.id","eq":"`+o.OwnerID()+`"},{"field":"$request.action","in":["get","patch"]}]},"then":{"effect":"allow"}}`)
+	if c := o.Patch(o.Owner(), "/oauth_clients/"+id, `{"allowed_scopes":"`+had+" "+scopes+`"}`); c != 200 {
+		o.T.Fatalf("the owner widens erp-assistant: %d", c)
+	}
+}
+
 // TestCase01QuoteFourEyes: a quote's discount decides its approval. Up to 10% the flow ops-quote approves it on submit; over 10% a staff
 // member who wrote none of it approves it in person, citing an approval request with a vote of a person who wrote none of it; over 20% with
-// two such votes. The writer's approve is refused (four-eyes), a writer's vote does not count, and an agent casts none (core). An agent's
-// revision after the request moves the quote's version, so the request no longer stands for it (M9: core's approval is bound to the version).
+// two such votes. The writer's approve is refused (four-eyes), a writer's vote does not count, and an agent (a staff person's assistant)
+// casts none (core). The agent's revision after the request moves the quote's version, so the request no longer stands for it (M9: core's
+// approval is bound to the version).
 // The price of a line is the catalogue's, and a quote past its draft is frozen, its lines too. Each refusal names its row.
 func TestCase01QuoteFourEyes(t *testing.T) {
 	t.Parallel()
@@ -42,7 +58,7 @@ func TestCase01QuoteFourEyes(t *testing.T) {
 		t.Errorf("the line's price is not the catalogue's: %v", l)
 	}
 
-	o.staffVote("sam", "kim", "lee", "max", "ann", "bot")
+	o.staffVote("sam", "kim", "lee", "max", "ann")
 	mid := o.quote(o.sam, 15, p)
 	if c := o.Move(o.sam, "/quotes/"+mid, "submit", ""); c != 200 {
 		t.Fatalf("submit the 15%% quote: %d", c)
@@ -60,8 +76,10 @@ func TestCase01QuoteFourEyes(t *testing.T) {
 	}
 
 	ann := o.Person("ann")
-	// bot is a standing agent of the staff (an AI employee: a staff user's machine client, of kind agent)
-	agent := o.Standing("bot", "quotes:read quotes:patch quotes:revise quotes:submit quotes:approve approvals:create")
+	// the agent is bob's assistant (erp-assistant, kind agent, Via the client), bob being staff outside the vote set
+	const agentScopes = "quotes:read quotes:patch quotes:revise quotes:submit quotes:approve approvals:create"
+	o.assist(agentScopes)
+	agent := o.Consent("bob", agentScopes)
 	q := o.quote(ann, 25, p)
 	if c := o.Move(ann, "/quotes/"+q, "submit", ""); c != 200 {
 		t.Fatalf("submit the 25%% quote: %d", c)

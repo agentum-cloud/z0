@@ -27,7 +27,7 @@ func TestMain(m *testing.M) {
 }
 
 // world is a world whose staff (sam, kim, lee, max) keep a customer and the catalogue; with parties, the owner points the app at the test's
-// outside parties, each with its machine client.
+// outside parties, each a machine client of the app (erptest's Standing).
 type world struct {
 	*erptest.World
 	sam, kim, lee, max, customer string
@@ -60,8 +60,7 @@ func (o *world) connect() {
 	o.parties = opstest.New(o.T)
 	o.AddRows("party_connection", `{"key":"world-owner-connects","when":{"all":[{"field":"$actor.id","eq":"`+o.OwnerID()+`"},{"field":"$request.action","in":["create","get","list","patch"]}]},"then":{"effect":"allow"}}`)
 	for _, party := range []string{"gateway", "carrier", "esign"} {
-		o.Customer(party) // the party's user: signed up, no staff_member
-		o.caller[party] = o.Standing(party, scopes[party])
+		o.caller[party] = o.Standing(party, scopes[party]) // a client of the app, never a person: its user is Standing's, no staff_member
 		o.Make(o.Owner(), "/party_connections", `{"party":"`+party+`","url":"`+o.parties.URL+`/`+party+`","caller":"`+o.UserID(party)+`"}`)
 	}
 }

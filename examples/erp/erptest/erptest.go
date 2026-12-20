@@ -341,10 +341,13 @@ func (w *World) Customer(name string) string {
 func (w *World) join(name string, enrol func(email string) string) string {
 	w.T.Helper()
 	w.mu.Lock()
-	tok := w.tok[name]
+	tok, agent := w.tok[name], w.tok[name] == "" && w.uid[name] != "" // an id with no login is a standing agent's (agentUser)
 	w.mu.Unlock()
 	if tok != "" {
 		return tok
+	}
+	if agent {
+		w.T.Fatalf("%s is a standing agent: never a person", name)
 	}
 	email := Mail(name)
 	tok = enrol(email)
@@ -533,9 +536,10 @@ func (b *browser) do(method, target string, form url.Values) *httptest.ResponseR
 }
 
 // Standing is an access token of a standing agent: a machine client of ceiling agent whose actor is the user name, by client_credentials. That
-// user is an agent, never a person (the lead's ruling, 18.23 G4 M3): the first call makes it with identity's CreateUser, with no password, no
-// login and no staff_member, so no row of a person or of staff admits it; a name Person or Customer made is refused. The token is that user
-// with no Via, of kind agent, held to scopes (separated by spaces). The owner makes the client and its secret through the API, as an admin
+// user is an agent, never a person (the lead's ruling, 18.23 G4 M3): the first call makes it with identity's CreateUser, with no staff_member
+// and no password until a reset to its address (that login holds a customer's reach: identity has no user that never logs in), so no row of
+// staff admits it; a name Person or Customer made is refused, and Person or Customer of a name Standing made is refused too. The token is that
+// user with no Via, of kind agent, held to scopes (separated by spaces). The owner makes the client and its secret through the API, as an admin
 // would, under rows the world adds at the first call (the app's seed names no admin).
 func (w *World) Standing(name, scopes string) string {
 	w.T.Helper()
