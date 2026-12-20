@@ -989,3 +989,11 @@ func TestWakeSettleKeepsPollDeadline(t *testing.T) {
 		t.Fatal("no wake was judged before the deadline of its wait, even of 20 s")
 	})
 }
+
+// TestReadAsRunOutsideAHook: a masked read asked outside a hook (no getter on the context) is an error, and finds nothing.
+func TestReadAsRunOutsideAHook(t *testing.T) {
+	t.Parallel()
+	if _, found, err := readAsRun(t.Context(), "refund", "r", nil); err == nil || found {
+		t.Errorf("found %v, err %v", found, err)
+	}
+}

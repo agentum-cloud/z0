@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -449,5 +450,32 @@ func TestTrustedOriginsAcceptsWhatABrowserSends(t *testing.T) {
 	got, err := trustedOrigins(list)
 	if err != nil || len(got) != 5 {
 		t.Fatalf("%v: %v", got, err)
+	}
+}
+
+// TestTheTuningDefaults: with no seam set (a nil tuning, as a config or an App built by hand), each duration is its documented default; a seam
+// set changes its own.
+func TestTheTuningDefaults(t *testing.T) {
+	t.Parallel()
+	var none *tuning
+	for _, c := range []struct {
+		name      string
+		got, want time.Duration
+	}{
+		{"grace", none.grace(), 30 * time.Second},
+		{"purge", none.purge(), time.Hour},
+		{"settings", none.settings(), time.Second},
+		{"beat", none.beat(), model.InstanceBeat},
+		{"poll", none.poll(), 10 * time.Second},
+		{"waitPoll", none.waitPoll(), 0},
+	} {
+		if c.got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, c.got, c.want)
+		}
+	}
+	tu := new(tuning)
+	tu.handlerGrace.Set(time.Second)
+	if got := tu.grace(); got != time.Second {
+		t.Errorf("the seam set: grace %v", got)
 	}
 }

@@ -531,3 +531,18 @@ func TestAStepsCallCarriesTheRunsTokenKind(t *testing.T) {
 		}
 	})
 }
+
+// TestARunCallOfAChainThatIsNoTextHasNoAuthority: the authority of a run's call is the run's account as As would build it, so a chain that is no
+// text (a starter that is not UTF-8) makes no context, and a run of a valid chain does.
+func TestARunCallOfAChainThatIsNoTextHasNoAuthority(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		by string
+		ok bool
+	}{{"bob", true}, {"\xff", false}} {
+		_, auth := runCall(map[string]any{"id": "r", "flow_id": "f", "started_by": c.by}, fl.KeyForward, "mk", "")
+		if _, ok := auth.ctx(t.Context()); ok != c.ok {
+			t.Errorf("started by %q: the authority answers %v, want %v", c.by, ok, c.ok)
+		}
+	}
+}
