@@ -280,10 +280,10 @@ func (SigningHorizon) Fields() []z0.Field {
 }
 
 // scopeLen is the length of the declared scopes joined by spaces: what a login stores, and what a client that asks no scope holds.
-func (m *Module) scopeLen() int { return len(strings.Join(m.declaredScopes(), " ")) }
+func (m *Identity) scopeLen() int { return len(strings.Join(m.declaredScopes(), " ")) }
 
 // privateSchemas are the Private resources of the module: the provider's three only with it.
-func (m *Module) privateSchemas() []z0.Interface {
+func (m *Identity) privateSchemas() []z0.Interface {
 	n := m.scopeLen()
 	out := []z0.Interface{Token{provider: m.provider(), scopeLen: n}, OTP{}, MFA{}, Recovery{}, Password{}, Attempt{}, ProofUsed{}, PasskeyCredential{}, PasskeyChallenge{}}
 	if m.provider() {
@@ -316,7 +316,7 @@ var identitySQL string
 // providerMark starts the provider's part of identitySQL.
 const providerMark = "-- The provider's rules"
 
-// SQL is the module's one SQL file for an app of schemas (z0.Plugin.SQL; [Module.Plugin] brings it): the predicates every statement of the
+// SQL is the module's one SQL file for an app of schemas (z0.Plugin.SQL; [Identity.Plugin] brings it): the predicates every statement of the
 // module calls and the triggers that hold its state rules for every writer; the provider's rules only when the schemas hold the provider's
 // table signing_horizon (the module of an Issuer declares it). `<app> migrate diff` writes it into the app's migrations after the tables, and
 // the start refuses a database that lacks a function or trigger of it or holds another body.

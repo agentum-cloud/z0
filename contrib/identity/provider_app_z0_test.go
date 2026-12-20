@@ -14,7 +14,7 @@ import (
 )
 
 // providerApp starts a z0 app with the provider on, and returns a getter that goes through the app's real server.
-func providerApp(t *testing.T, issuer string) (m *identity.Module, get func(path string) (int, string, http.Header)) {
+func providerApp(t *testing.T, issuer string) (m *identity.Identity, get func(path string) (int, string, http.Header)) {
 	t.Helper()
 	r := buildRig(t, rigSpec{bare: true, edit: func(c *identity.Config) { c.Issuer = issuer }})
 	return r.m, func(path string) (int, string, http.Header) {

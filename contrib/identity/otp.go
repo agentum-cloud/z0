@@ -49,7 +49,7 @@ func newChallenge(digits int) (c challenge) {
 }
 
 // challenge makes a challenge of the digits and the life the settings give now.
-func (m *Module) challenge(ctx context.Context) challenge {
+func (m *Identity) challenge(ctx context.Context) challenge {
 	c := newChallenge(m.acct.otpDigits.Get(ctx))
 	c.ttl = m.acct.otpTTL.Get(ctx)
 	return c
@@ -97,7 +97,7 @@ RETURNING user_id::text, (SELECT email FROM u)`
 
 // sendGate throttles a send of a code to the address with this key, counted before anything is made: it answers 429 or 503 itself and
 // returns false then. The keys do not depend on whether the address has a user.
-func (m *Module) sendGate(w http.ResponseWriter, r *http.Request, key string) bool {
+func (m *Identity) sendGate(w http.ResponseWriter, r *http.Request, key string) bool {
 	addr, pair := m.addr(r), m.acct.otpSendRate.Get(r.Context())
 	_, addrLimit, _ := m.limits(r.Context())
 	ok, retry, err := m.thr.pass(r.Context(),
@@ -149,7 +149,7 @@ func mailRecord(msg Message) map[string]any {
 // handler of tx: it is queued at the commit and never before it, so it is never lost for a busy slot or a crash, and a change that rolls back
 // tells nothing. The plugin's handler delivers it with retries. No mail plugin (no setting mail.send.enabled in the app) sends nothing. A refusal
 // of the rows (no row lets the module create a mail) fails the change, as the Do says, and is logged by it.
-func (m *Module) notice(tx z0.Tx, msg Message) error {
+func (m *Identity) notice(tx z0.Tx, msg Message) error {
 	if m.enqueue != nil {
 		m.enqueue(tx.Context(), msg)
 		return nil
@@ -162,11 +162,11 @@ func (m *Module) notice(tx z0.Tx, msg Message) error {
 }
 
 // tellDo runs fn in one [z0.Do] as auth, for a security write that a notice reports and that must never roll back for it (a wrong code's count
-// and its lock, the cleanup of a factor reset: W5-M DH1, DL1, DL2). fn queues the notice by tell, which writes it as [Module.notice] does, in
+// and its lock, the cleanup of a factor reset: W5-M DH1, DL1, DL2). fn queues the notice by tell, which writes it as [Identity.notice] does, in
 // the same transaction: a write that commits has its notice row and a failure before the COMMIT leaves neither (D2L1), with one commit. When
 // the notice fails (a refusal of the rows, an error of its write) the Do fails with it, and fn runs once more in a Do of its own with tell
 // writing nothing, so the write commits without its notice; the failure is an error in the log.
-func (m *Module) tellDo(ctx context.Context, auth z0.Authority, fn func(dtx z0.Tx, tell func(Message) error) error) error {
+func (m *Identity) tellDo(ctx context.Context, auth z0.Authority, fn func(dtx z0.Tx, tell func(Message) error) error) error {
 	var failed error
 	var purpose string
 	err := z0.Do(ctx, auth, func(dtx z0.Tx) error {
@@ -179,16 +179,16 @@ func (m *Module) tellDo(ctx context.Context, auth z0.Authority, fn func(dtx z0.T
 	if failed == nil { // a notice that failed failed the Do (a refused or failed write ends it, whatever fn returns)
 		return err
 	}
-	slog.Error("identity: the notice was not queued, the write it reports is kept (does a row let the module create a mail: $request.handler = identity, create, on mail?)", "purpose", purpose, "error", failed)
+	slog.Error("identity: the notice was not queued, the write it reports is kept (does a row let the handler create a mail: $request.handler = identity, create, on mail?)", "purpose", purpose, "error", failed)
 	return z0.Do(ctx, auth, func(dtx z0.Tx) error { return fn(dtx, func(Message) error { return nil }) })
 }
 
-// mail writes msg, a code to an address that is not proven yet (a sign-in, a sign-up), as a record of the resource mail, as the module itself,
+// mail writes msg, a code to an address that is not proven yet (a sign-in, a sign-up), as a record of the resource mail, as the handler itself,
 // in a goroutine after the commit that made the challenge: the answer to the client never waits for it and never changes with its result (so
 // its time does not tell a known address from an unknown one), and the plugin's handler delivers it with retries. A notice of a change of the
-// account is not sent here: [Module.notice] queues it in the transaction of the change. No mail plugin (no setting mail.send.enabled in the
+// account is not sent here: [Identity.notice] queues it in the transaction of the change. No mail plugin (no setting mail.send.enabled in the
 // app) sends nothing. An error is logged without the code.
-func (m *Module) mail(ctx context.Context, msg Message) {
+func (m *Identity) mail(ctx context.Context, msg Message) {
 	if m.enqueue != nil {
 		m.enqueue(ctx, msg)
 		return
@@ -224,7 +224,7 @@ func (m *Module) mail(ctx context.Context, msg Message) {
 
 // otp is POST {Prefix}/otp: a code for a verify or a reset. It answers 202 {challenge, expires_in} for every address, known or not (a
 // challenge with no user for an unknown one, and for a verify of a verified one): the same statement, the same body.
-func (m *Module) otp(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) otp(w http.ResponseWriter, r *http.Request) {
 	b, ok := otpBody.Read(w, r)
 	if !ok {
 		return

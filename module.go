@@ -225,8 +225,8 @@ func logRefused(ctx context.Context, resource, op string, err error) {
 	switch {
 	case h == "":
 	case errors.Is(err, ErrForbidden):
-		slog.ErrorContext(ctx, "z0: a module's write was refused by the rules (is its row there?)", "module", h, "resource", resource, "op", op)
+		slog.ErrorContext(ctx, "z0: a handler's write was refused by the rules (is its row there?)", "module", h, "resource", resource, "op", op)
 	case errors.Is(err, ErrNotFound):
-		slog.WarnContext(ctx, "z0: a module's write found no record (absent, or its rows do not let the module read it: is its row there?)", "module", h, "resource", resource, "op", op)
+		slog.WarnContext(ctx, "z0: a handler's write found no record (absent, or its rows do not let the handler read it: is its row there?)", "module", h, "resource", resource, "op", op)
 	}
 }

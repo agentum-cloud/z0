@@ -23,13 +23,13 @@ import (
 const maxBody = 16 << 10
 
 // gate runs the throttle and answers 429 or 503 itself; it returns false then. A throttle that cannot decide refuses.
-func (m *Module) gate(w http.ResponseWriter, r *http.Request, kind, key string, account bool) bool {
+func (m *Identity) gate(w http.ResponseWriter, r *http.Request, kind, key string, account bool) bool {
 	_, ok := m.gateIDs(w, r, kind, key, account)
 	return ok
 }
 
 // gateIDs is gate that also returns the ids of the attempt rows, for a login to take back with [throttle.forgive] when it succeeds.
-func (m *Module) gateIDs(w http.ResponseWriter, r *http.Request, kind, key string, account bool) ([]string, bool) {
+func (m *Identity) gateIDs(w http.ResponseWriter, r *http.Request, kind, key string, account bool) ([]string, bool) {
 	ok, retry, ids, err := m.thr.attempt(r.Context(), kind, key, m.addr(r), account)
 	if err == nil && !ok {
 		m.event(r, "throttle", "refused", "kind", kind)
@@ -70,7 +70,7 @@ func hashFailed(w http.ResponseWriter, err error) {
 // the user a link names (identity-reads-users) can never verify such a sign-up: the verify answers 403, and the rows must not depend on the user record.
 //
 // Law: Accounts.account_through_admitted_door, Accounts.door_names_new_account
-func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) signup(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if !m.provider() && !m.acct.signupOpen.Get(ctx) {
 		problem(w, http.StatusNotFound, "no_such_path", "no such route", 0)
@@ -186,7 +186,7 @@ func (m *Module) signup(w http.ResponseWriter, r *http.Request) {
 	ch.answer(w)
 }
 
-// loginStatus is what [Module.checkLogin] decided.
+// loginStatus is what [Identity.checkLogin] decided.
 type loginStatus int
 
 const (
@@ -200,9 +200,9 @@ const (
 
 // checkLogin is the check of a login and nothing of HTTP but the request's address and language: the throttle (counted before the hash,
 // and taken back for a success), the account, the hash, the rehash. It returns the user's id, the stored hash it compared (the issue reads it
-// again in its own transaction: [Module.issueLogin]) and loginOK, or why not. wait is the Retry-After of loginThrottled. The hash runs for every
+// again in its own transaction: [Identity.issueLogin]) and loginOK, or why not. wait is the Retry-After of loginThrottled. The hash runs for every
 // failure (an unknown email against a dummy).
-func (m *Module) checkLogin(r *http.Request, email, password string) (userID, hash string, st loginStatus, wait time.Duration) {
+func (m *Identity) checkLogin(r *http.Request, email, password string) (userID, hash string, st loginStatus, wait time.Duration) {
 	ctx := r.Context()
 	var acct Account
 	defer func() { // one record for each attempt that was decided; the user is named when the address has one, never the typed text
@@ -257,7 +257,7 @@ func (m *Module) checkLogin(r *http.Request, email, password string) (userID, ha
 }
 
 // login is POST {Prefix}/login: a password checked by checkLogin, answered with the tokens of a login. Every failure is the same 401.
-func (m *Module) login(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) login(w http.ResponseWriter, r *http.Request) {
 	c, ok := readCredentials(w, r)
 	if !ok {
 		return
@@ -276,9 +276,9 @@ func (m *Module) login(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// session answers a login of the user made with the first factor amr ("pwd", "email"), as its issue ended (p and err: [Module.loginPair], or
+// session answers a login of the user made with the first factor amr ("pwd", "email"), as its issue ended (p and err: [Identity.loginPair], or
 // the issue of a code of a mail in the Do that spent it): 200 with the tokens, or 401 mfa_required for a user with a second one.
-func (m *Module) session(w http.ResponseWriter, r *http.Request, userID, amr string, p pair, err error) {
+func (m *Identity) session(w http.ResponseWriter, r *http.Request, userID, amr string, p pair, err error) {
 	var step pendingLogin
 	var enrol enrolRequired
 	switch {
@@ -320,7 +320,7 @@ const rehashSQL = `UPDATE password SET hash = $1, rehashed_from = encode(sha256(
 
 // rehash replaces a hash made with other parameters, compare-and-swap: a password changed in between is left alone. The hash is made
 // before the transaction; a failure is logged and the login goes on, the next one tries again.
-func (m *Module) rehash(ctx context.Context, id, old, password string) {
+func (m *Identity) rehash(ctx context.Context, id, old, password string) {
 	fresh, err := m.hash.make(ctx, password)
 	if err == nil {
 		err = m.serializable(ctx, false, func(tx pgx.Tx) error {

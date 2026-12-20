@@ -53,7 +53,7 @@ func webOrigin(uri string) string {
 
 // readable lets the script of the request's Origin read the answer when the client id registered a redirect address at exactly that origin,
 // and says whether it did. An error is the database's.
-func (m *Module) readable(w http.ResponseWriter, r *http.Request, id string) (bool, error) {
+func (m *Identity) readable(w http.ResponseWriter, r *http.Request, id string) (bool, error) {
 	origin := r.Header.Get("Origin")
 	if origin == "" {
 		return false, nil
@@ -92,7 +92,7 @@ func (m *Module) readable(w http.ResponseWriter, r *http.Request, id string) (bo
 // registeredOrigin stands where CrossOriginProtection stood on /token and /revoke: a request of the same origin, and one of a program, go on
 // as before; a script of another origin goes on only when the client_id of its form registered a redirect address at that origin, and is
 // otherwise refused before anything is fetched, written or counted for it.
-func (m *Module) registeredOrigin(cop *http.CrossOriginProtection, h http.HandlerFunc) http.HandlerFunc {
+func (m *Identity) registeredOrigin(cop *http.CrossOriginProtection, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if cop.Check(r) != nil {
 			f, ok := form(w, r)

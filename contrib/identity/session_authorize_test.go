@@ -18,7 +18,7 @@ import (
 // rows here name the second client: the login of the page (no client) is allowed, the reuse of its session for the second client is not.
 
 // reuseApp is a provider in an assembled app whose table of session is rows(second), with two clients and a handler to go through it.
-func reuseApp(t *testing.T, rows func(second cfx) string) (m *Module, pool *pgxpool.Pool, through http.Handler, first, second cfx) {
+func reuseApp(t *testing.T, rows func(second cfx) string) (m *Identity, pool *pgxpool.Pool, through http.Handler, first, second cfx) {
 	t.Helper()
 	m, pool, _ = pm(t)
 	m.allowed = z0.Allowed // the real question, put through an assembled app
@@ -43,7 +43,7 @@ func needMFAFor(c cfx) string {
 }
 
 // loggedIn signs a user in at the first client (a code is issued) and returns the browser that holds the session.
-func loggedIn(t *testing.T, m *Module, through http.Handler, c cfx, email string) *agent {
+func loggedIn(t *testing.T, m *Identity, through http.Handler, c cfx, email string) *agent {
 	t.Helper()
 	a := newAgent(t, m)
 	a.through = through

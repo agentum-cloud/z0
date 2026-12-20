@@ -85,7 +85,7 @@ func idClaims(issuer string, in idInput, ttl time.Duration) ([]byte, error) {
 }
 
 // issueID signs the ID token of a code redemption or a refresh with the algorithm of the client (RS256 when it registered none).
-func (m *Module) issueID(ctx context.Context, in idInput) (string, error) {
+func (m *Identity) issueID(ctx context.Context, in idInput) (string, error) {
 	claims, err := idClaims(m.cfg.Issuer, in, m.prov.idToken.Get(ctx))
 	if err != nil {
 		return "", err
@@ -158,7 +158,7 @@ type openidReq struct {
 // scope openid, prompt, response_mode and id_token_hint too. desc is the reason the request is invalid (invalid_request), empty when it is fine.
 // login_hint, ui_locales, claims_locales, display and claims are read by nobody: Core 3.1.2.1 and 15.1 let a server ignore them, and
 // claims_parameter_supported is false.
-func (m *Module) readOpenID(ctx context.Context, q url.Values, client string, openid bool) (o openidReq, desc string) {
+func (m *Identity) readOpenID(ctx context.Context, q url.Values, client string, openid bool) (o openidReq, desc string) {
 	for _, k := range []string{"prompt", "max_age", "id_token_hint", "response_mode", "acr_values"} {
 		if len(q[k]) > 1 {
 			return o, k + " is sent twice"
@@ -230,7 +230,7 @@ func (m *Module) readOpenID(ctx context.Context, q url.Values, client string, op
 // request that ignores prompt and id_token_hint: the scope rules decide what is granted, these decide how the user is asked). It answers itself
 // and returns false for a request error and for prompt=none with nobody signed in (never a login page for it). acr_values is judged once the user
 // is known (proceed): voluntary under openid, unmet_authentication_requirements without it when it cannot be met (RFC 9470 5).
-func (m *Module) openIDParams(w http.ResponseWriter, r *http.Request, q url.Values, c client, live bool) (o openidReq, ok bool) {
+func (m *Identity) openIDParams(w http.ResponseWriter, r *http.Request, q url.Values, c client, live bool) (o openidReq, ok bool) {
 	o, desc := m.readOpenID(r.Context(), q, c.id, slices.Contains(strings.Fields(q.Get("scope")), "openid"))
 	if desc != "" {
 		m.requestError(w, r, c, live, q, "invalid_request", desc)
@@ -263,7 +263,7 @@ func (a areq) weak(bs bsession, scopes []string) bool {
 // a user who is signed in or a client the operator made (a static one) or trusts (RFC 9700 4.11.2: the issuer redirects automatically only to an
 // address it trusts, and authenticates the user first). Any other case is a page: the address of an api, dynamic or document client never
 // receives a redirect from a visitor who is nobody.
-func (m *Module) promptError(w http.ResponseWriter, r *http.Request, a areq, c client, code string, signedIn bool) {
+func (m *Identity) promptError(w http.ResponseWriter, r *http.Request, a areq, c client, code string, signedIn bool) {
 	if !signedIn && !c.trusted && c.source != sourceStatic {
 		errorPage(w, http.StatusBadRequest, "the application asked that no sign-in page be shown, and you are not signed in ("+code+")")
 		return
@@ -276,7 +276,7 @@ func (m *Module) promptError(w http.ResponseWriter, r *http.Request, a areq, c c
 }
 
 // signWith makes the compact JWS of claims with the active key of alg.
-func (m *Module) signWith(ctx context.Context, alg string, claims []byte, typ string) (string, error) {
+func (m *Identity) signWith(ctx context.Context, alg string, claims []byte, typ string) (string, error) {
 	if !m.provider() {
 		return "", errNoProvider
 	}
@@ -313,7 +313,7 @@ func (m *Module) signWith(ctx context.Context, alg string, claims []byte, typ st
 // (userinfo, userinfo_post) are behind the token and their scope, which Verify gives a token that holds openid, so it takes a token that z0 verified:
 // the token must be a client's (a login's token is not an OpenID access token) and carry the scope openid. sub is always there and is the sub of
 // the ID token; email and email_verified come with the scope email. The module keeps no profile claim, so it grants no scope profile.
-func (m *Module) userinfo(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) userinfo(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	p, ok := z0.PrincipalFrom(r.Context())
 	if ok && fromClient(p) {

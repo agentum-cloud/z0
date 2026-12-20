@@ -67,7 +67,7 @@ func (Passkey) Edges() []z0.Edge {
 // (ends-with-user), as a session's Hook does.
 func (Passkey) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, _ map[string]any) error {
-		if req.Op != z0.OpDelete || req.Handler == moduleName {
+		if req.Op != z0.OpDelete || req.Handler == handlerName {
 			return nil
 		}
 		switch gone, err := userGone(ctx, asString(req.Old["user_id"])); {
@@ -217,7 +217,7 @@ const (
 // the user and to the caller's session record is kept (its digest) for passkeyTTL. The answer is PublicKeyCredentialCreationOptionsJSON (§5.4,
 // §5.1.8): the RP, the user (its handle the id's 16 bytes, no personal data), the challenge, ES256, EdDSA and RS256, a discoverable credential
 // with user verification required, attestation none, and the user's passkeys excluded.
-func (m *Module) beginPasskey(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) beginPasskey(w http.ResponseWriter, r *http.Request) {
 	p, tokenID, ok := ownPerson(w, r)
 	if !ok {
 		return
@@ -329,7 +329,7 @@ type registrationIn struct {
 // passkey_registered, a stale login the 401 step-up, a login of one factor while a factor is on 403 mfa_login_required.
 //
 // Law: Passkey.stored_by_owner, Passkey.challenge_bound, Passkey.cid_unique
-func (m *Module) addPasskey(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) addPasskey(w http.ResponseWriter, r *http.Request) {
 	p, tokenID, ok := ownPerson(w, r)
 	if !ok {
 		return
@@ -433,7 +433,7 @@ var passkeyOptionsBody = z0.Body{
 // first, as /authorize is (the address limit of the password routes, ten times identity.throttle.attempts within identity.throttle.window: 429
 // too_many_attempts): one address keeps at most that many challenges live. The insert stays SERIALIZABLE: Z0laws/Passkey.lean models the options
 // as one SERIALIZABLE event and states no lower level for them (no Go-must as OAuth's for /authorize's blind insert, W6-ISO I7).
-func (m *Module) passkeyOptions(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) passkeyOptions(w http.ResponseWriter, r *http.Request) {
 	b, ok := readCapped(passkeyOptionsBody, w, r)
 	if !ok {
 		return
@@ -517,7 +517,7 @@ func decodeAssertion(in assertionIn) (a assertion, ok bool) {
 // who is the credential's user: the user a login is ever made for. A refusal is ok false with nothing but the spent challenge written.
 //
 // Law: Passkey.asserts_own_user, Passkey.sign_count_floor, Passkey.be_immutable, Passkey.mfa_needs_uv
-func (m *Module) passkeyFactor(ctx context.Context, dtx z0.Tx, a assertion, bound, user string) (who string, ok bool, err error) {
+func (m *Identity) passkeyFactor(ctx context.Context, dtx z0.Tx, a assertion, bound, user string) (who string, ok bool, err error) {
 	tx := dtx.SQL()
 	var rp string
 	var live bool
@@ -576,7 +576,7 @@ func passkeyAMR(first []string) []string {
 // passkeyFirst is a login by a passkey alone: the throttle of the address, then ONE Do as the module that judges the assertion (passkeyFactor)
 // and calls issue with the methods hwk and mfa for the credential's user; issue asks the rows of session first. A refusal of the assertion
 // commits the spent challenge and nothing else.
-func (m *Module) passkeyFirst(r *http.Request, a assertion, issue func(dtx z0.Tx, userID string, amr []string) error) (userID string, st loginStatus, wait time.Duration, err error) {
+func (m *Identity) passkeyFirst(r *http.Request, a assertion, issue func(dtx z0.Tx, userID string, amr []string) error) (userID string, st loginStatus, wait time.Duration, err error) {
 	ctx := r.Context()
 	defer func() {
 		if o := outcomes[st]; o != "" {
@@ -612,9 +612,9 @@ func (m *Module) passkeyFirst(r *http.Request, a assertion, issue func(dtx z0.Tx
 }
 
 // passkeyAuth judges the assertion a and calls issue for its user, the one path of a passkey's sign-in (the API's and the provider's pages): with
-// pending "" a login by the passkey alone ([Module.passkeyFirst]), else the second step of that pending login ([Module.secondStep]: the passkey must be
+// pending "" a login by the passkey alone ([Identity.passkeyFirst]), else the second step of that pending login ([Module.secondStep]: the passkey must be
 // the password user's own, and the methods are the first factor's with hwk and mfa).
-func (m *Module) passkeyAuth(r *http.Request, a assertion, pending string, issue func(dtx z0.Tx, userID string, amr []string) error) (userID string, st loginStatus, wait time.Duration, err error) {
+func (m *Identity) passkeyAuth(r *http.Request, a assertion, pending string, issue func(dtx z0.Tx, userID string, amr []string) error) (userID string, st loginStatus, wait time.Duration, err error) {
 	if pending == "" {
 		return m.passkeyFirst(r, a, issue)
 	}
@@ -629,7 +629,7 @@ func (m *Module) passkeyAuth(r *http.Request, a assertion, pending string, issue
 // of a login (hwk and mfa). With challenge, the pending login of a password's first step, it is that login's second step: the passkey must be the
 // password user's own, and the login's methods are the first factor's with hwk and mfa. Every refusal of the passkey is the same 401
 // invalid_passkey; a second step that is not live is 401 invalid_code.
-func (m *Module) passkeyLogin(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) passkeyLogin(w http.ResponseWriter, r *http.Request) {
 	var in assertionIn
 	if !readCeremony(w, r, &in) {
 		return
@@ -658,10 +658,10 @@ func (m *Module) passkeyLogin(w http.ResponseWriter, r *http.Request) {
 
 // passkeySubmit is POST /login/passkey (second false) and POST /mfa/passkey (second true) of the provider: the passkey ceremony of the login page,
 // as the first factor (no user is named before it, M6) or as the second step of a password login (the form's challenge), through the same
-// judge, throttle and session question as the API's POST {Prefix}/login/passkey ([Module.passkeyAuth]). The form is the page's own (the CSRF
+// judge, throttle and session question as the API's POST {Prefix}/login/passkey ([Identity.passkeyAuth]). The form is the page's own (the CSRF
 // token, the request) and carries credential, the AuthenticationResponseJSON the page's script ([passkeyScript]) made from the options of
 // POST {Prefix}/login/passkey/options. A success makes the browser session and goes on as a password's does; a refusal shows the page again (401).
-func (m *Module) passkeySubmit(second bool) http.HandlerFunc {
+func (m *Identity) passkeySubmit(second bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, areqd, ok := m.postedRequest(w, r)
 		if !ok {
@@ -698,7 +698,7 @@ func (m *Module) passkeySubmit(second bool) http.HandlerFunc {
 
 // passkeyRemoved tells the person a passkey of theirs was deleted, after the commit of the delete (condition 6 of the credential-write check):
 // the Func of the module's handler for a person's delete of a passkey (matchOffboard). A cut's delete is told by the cut's own notice.
-func (m *Module) passkeyRemoved(ctx context.Context, e z0.Event) error {
+func (m *Identity) passkeyRemoved(ctx context.Context, e z0.Event) error {
 	return z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error {
 		var email string
 		switch err := dtx.SQL().QueryRow(ctx, `SELECT u.email FROM passkeys p JOIN users u ON u.id = p.user_id WHERE p.id = $1 AND p.deleted_at IS NOT NULL AND u.deleted_at IS NULL`,
@@ -714,7 +714,7 @@ func (m *Module) passkeyRemoved(ctx context.Context, e z0.Event) error {
 
 // passkeyEndpoints is the Passkey Endpoints document (W3C Editor's Draft, /.well-known/passkey-endpoints) of a provider: a credential manager
 // links its user to the account page, where a passkey is made and managed.
-func (m *Module) passkeyEndpoints(w http.ResponseWriter, _ *http.Request) {
+func (m *Identity) passkeyEndpoints(w http.ResponseWriter, _ *http.Request) {
 	origin, _ := m.origin()
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "public, max-age=300")

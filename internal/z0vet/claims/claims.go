@@ -13,7 +13,7 @@
 //     admission and of claimSetters (the engine's own: a strip, the principal read back from its token, a run's call);
 //   - every Principal given to a function of tokenMakers is a variable that the call of a function of admission assigned, in the same
 //     function, and nothing else (a field other than Claims set after it, p.Kind = ..., keeps it admitted), or a parameter of a function of
-//     engineMade (the principals the engine makes: As, a run's call, a module's Do), which no verifier answer reaches.
+//     engineMade (the principals the engine makes: As, a run's call, a handler's Do), which no verifier answer reaches.
 //
 // A line of a table that matches nothing is reported at the package clause. Test files are not read. What it does not see: a function
 // passed as a value (a method value of the admission or of a token maker), and what the admission does with the claims (its strip is held by
@@ -40,7 +40,7 @@ var root = tables{
 		"auth.go: authConfig.stdio": "Z0_TOKEN through admit, the agent's kind narrowed",
 	},
 	tokenMakers: map[string]string{"auth.go: authConfig.into": "the one place a principal becomes the actor and its token"},
-	engineMade:  map[string]string{"allowed.go: asPrincipal": "the principals of As, Allowed, a run's call and a module's Do: the engine's or a module's, never a verifier's"},
+	engineMade:  map[string]string{"allowed.go: asPrincipal": "the principals of As, Allowed, a run's call and a handler's Do: the engine's or a handler's, never a verifier's"},
 	claimSetters: map[string]string{
 		"allowed.go: withoutLogin": "a module's principal without the claims only a verifier may set: it only removes",
 		"auth.go: principal":       "the Principal of an actor read back from its token, which into built from an admitted one",

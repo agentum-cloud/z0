@@ -15,9 +15,9 @@ import (
 )
 
 var (
-	// ErrEmailTaken is what [Module.CreateUser] returns for an email that a live user already has.
+	// ErrEmailTaken is what [Identity.CreateUser] returns for an email that a live user already has.
 	ErrEmailTaken = errors.New("identity: the email is taken")
-	// ErrInvalidEmail is what [Module.CreateUser] returns for an address the module refuses; see [EmailKey].
+	// ErrInvalidEmail is what [Identity.CreateUser] returns for an address the module refuses; see [EmailKey].
 	ErrInvalidEmail = errors.New("identity: the email is not accepted")
 	// errBusy is a hash that found no free slot in a second.
 	errBusy = errors.New("identity: too many hashes at once")

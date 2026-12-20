@@ -24,7 +24,7 @@ import (
 // The Go-musts of z0-laws IdentityPredicates (story 18.8 P2): each test below is one of them, against PostgreSQL.
 
 // browserOf makes a browser session of the user as a login of the pages does, and returns its cookie, digest and family.
-func browserOf(t *testing.T, m *Module, uid string, old ...string) (cookie, digest, family string) {
+func browserOf(t *testing.T, m *Identity, uid string, old ...string) (cookie, digest, family string) {
 	t.Helper()
 	req := httptest.NewRequest("GET", "/", nil)
 	for _, c := range old {
@@ -56,7 +56,7 @@ func withCookie(cookie string) *http.Request {
 }
 
 // onPage says the session family is on the account page of uid (sessionViews, the page's one filter, with the idle limit read now).
-func onPage(t *testing.T, m *Module, uid, family string) bool {
+func onPage(t *testing.T, m *Identity, uid, family string) bool {
 	t.Helper()
 	var views []sessionView
 	if err := z0.Do(appCtx(m), z0.AsHandler(m.self), func(tx z0.Tx) (e error) {
@@ -75,7 +75,7 @@ func recordEnded(t *testing.T, pool *pgxpool.Pool, family string) bool {
 }
 
 // browserLiveNow is the consent's re-read of a browser session (browserLive) in a transaction of its own, with the idle limit read now.
-func browserLiveNow(t *testing.T, m *Module, digest string) bool {
+func browserLiveNow(t *testing.T, m *Identity, digest string) bool {
 	t.Helper()
 	var live bool
 	if err := m.serializable(context.Background(), true, func(tx pgx.Tx) (e error) {
@@ -88,7 +88,7 @@ func browserLiveNow(t *testing.T, m *Module, digest string) bool {
 }
 
 // fresh is the read of freshBrowser (the account page's end, the enrolment's step-up, the consent's max_age) at the age w.
-func fresh(t *testing.T, m *Module, q interface {
+func fresh(t *testing.T, m *Identity, q interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }, digest string, w time.Duration) bool {
 	t.Helper()

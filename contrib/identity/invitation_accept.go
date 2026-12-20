@@ -39,7 +39,7 @@ const inviteSQL = `SELECT id::text, email FROM invitations WHERE token_hash = $1
 // the accept links nothing and answers the same 204. A pair that is linked already is a 409 with nothing written.
 //
 // Law: Invite.invite_once, Invite.accept_no_role, Invite.accept_refusal_uniform, Accounts.account_through_admitted_door, Accounts.link_needs_both
-func (m *Module) inviteAccept(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) inviteAccept(w http.ResponseWriter, r *http.Request) {
 	b, ok := readCapped(inviteBody, w, r)
 	if !ok {
 		return

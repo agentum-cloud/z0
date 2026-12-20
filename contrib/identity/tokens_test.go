@@ -29,7 +29,7 @@ import (
 const tokResource = "http://localhost"
 
 // tokModule is a module that issues its own tokens.
-func tokModule(t *testing.T, pool *pgxpool.Pool, opts ...Option) *Module {
+func tokModule(t *testing.T, pool *pgxpool.Pool, opts ...Option) *Identity {
 	t.Helper()
 	m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: tokResource, SignupOpen: true}, append([]Option{WithScopes("notes:read", "notes:write")}, opts...)...)
 	if err != nil {
@@ -43,7 +43,7 @@ func tokModule(t *testing.T, pool *pgxpool.Pool, opts ...Option) *Module {
 var remotes atomic.Int32
 
 // formPost posts a form to the public handler and decodes the JSON answer.
-func formPost(m *Module, path string, kv ...string) (int, map[string]any, http.Header) {
+func formPost(m *Identity, path string, kv ...string) (int, map[string]any, http.Header) {
 	v := url.Values{}
 	for i := 0; i+1 < len(kv); i += 2 {
 		v.Add(kv[i], kv[i+1])
@@ -58,13 +58,13 @@ func formPost(m *Module, path string, kv ...string) (int, map[string]any, http.H
 }
 
 // loginAs makes a verified user and logs in; it returns the id and the answer of /login.
-func loginAs(t *testing.T, m *Module, email string) (string, map[string]any) {
+func loginAs(t *testing.T, m *Identity, email string) (string, map[string]any) {
 	t.Helper()
 	id := signed(t, m, email, goodPassword, true)
 	return id, login(t, m, email)
 }
 
-func login(t *testing.T, m *Module, email string) map[string]any {
+func login(t *testing.T, m *Identity, email string) map[string]any {
 	t.Helper()
 	code, body, _ := post(m, "/auth/login", "192.0.2."+string(rune('1'+remotes.Add(1)%200))+":1", cr(email, goodPassword))
 	if code != 200 {
@@ -205,7 +205,7 @@ func TestKindSeparation(t *testing.T) {
 }
 
 // mintDirect makes a key for the owner of the access token acc, as the route does after WithAuth.
-func mintDirect(t *testing.T, m *Module, acc string) string {
+func mintDirect(t *testing.T, m *Identity, acc string) string {
 	t.Helper()
 	p, err := m.Verify(context.Background(), acc)
 	if err != nil {
@@ -226,7 +226,7 @@ type mintBody struct {
 
 // mintKey makes a key as core's create does but with no app to judge it: an active row holding the digest, which the trigger api_keys_minter_check
 // holds to the live token tokenID and within its scopes and audience (the family is the token's).
-func (m *Module) mintKey(ctx context.Context, tokenID, caller string, b mintBody) (k struct{ id, key string }, err error) {
+func (m *Identity) mintKey(ctx context.Context, tokenID, caller string, b mintBody) (k struct{ id, key string }, err error) {
 	key, digest := newToken(prefixKey)
 	k.key = key
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {

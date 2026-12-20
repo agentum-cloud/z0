@@ -29,7 +29,7 @@ func rs(t *testing.T, pool *pgxpool.Pool, resource string) cfx {
 }
 
 // askAt is POST /introspect through the served application; it answers the status and the body.
-func askAt(t *testing.T, m *Module, form url.Values, authorization ...string) (int, map[string]any) {
+func askAt(t *testing.T, m *Identity, form url.Values, authorization ...string) (int, map[string]any) {
 	t.Helper()
 	w := formThrough(m, "/introspect", form, authorization...)
 	var out map[string]any
@@ -42,7 +42,7 @@ func askAt(t *testing.T, m *Module, form url.Values, authorization ...string) (i
 	return w.Code, out
 }
 
-func about(t *testing.T, m *Module, c cfx, token string) map[string]any {
+func about(t *testing.T, m *Identity, c cfx, token string) map[string]any {
 	t.Helper()
 	st, out := askAt(t, m, url.Values{"token": {token}}, basic(c.id, c.secret)[1])
 	if st != 200 {

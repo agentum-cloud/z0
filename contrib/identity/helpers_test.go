@@ -147,7 +147,7 @@ func newDBWith(t *testing.T, tr pgx.QueryTracer, edit func(*pgxpool.Config), ext
 	return pool
 }
 
-func newModule(t *testing.T, pool *pgxpool.Pool, edit func(*Config)) *Module {
+func newModule(t *testing.T, pool *pgxpool.Pool, edit func(*Config)) *Identity {
 	t.Helper()
 	cfg := Config{Prefix: "/auth", Resource: "https://api.example.com", SignupOpen: true}
 	if edit != nil {
@@ -169,7 +169,7 @@ func newModule(t *testing.T, pool *pgxpool.Pool, edit func(*Config)) *Module {
 
 // warm makes the app of m and runs one sign-up through it, so that what the first write of an app reads once (the policy in force, the flows
 // that match) is read before a test counts statements; the user it made is removed, with its code and password.
-func warm(t *testing.T, m *Module) {
+func warm(t *testing.T, m *Identity) {
 	t.Helper()
 	const warmed = "warm-up@example.net"
 	if m.cfg.SignupOpen {
@@ -183,7 +183,7 @@ func warm(t *testing.T, m *Module) {
 }
 
 // post sends a JSON body to the public handler of m, as if from remote.
-func post(m *Module, path, remote string, body any, hdr ...string) (int, string, http.Header) {
+func post(m *Identity, path, remote string, body any, hdr ...string) (int, string, http.Header) {
 	b, _ := json.Marshal(body)
 	if raw, ok := body.(rawJSON); ok {
 		b = []byte(raw)
@@ -220,7 +220,7 @@ var hashed struct {
 	by map[string]string
 }
 
-func hashedOnce(t *testing.T, m *Module, password string) string {
+func hashedOnce(t *testing.T, m *Identity, password string) string {
 	t.Helper()
 	hashed.Lock()
 	defer hashed.Unlock()
@@ -239,7 +239,7 @@ func hashedOnce(t *testing.T, m *Module, password string) string {
 }
 
 // signed makes a user with a password, verified or not, and returns its id.
-func signed(t *testing.T, m *Module, email, password string, verified bool) string {
+func signed(t *testing.T, m *Identity, email, password string, verified bool) string {
 	t.Helper()
 	key, err := EmailKey(email)
 	if err != nil {
@@ -264,7 +264,7 @@ WITH u AS (
 SELECT id FROM u`
 
 // insertSigned runs insertSignedSQL in a SERIALIZABLE transaction: made is false for a taken key.
-func insertSigned(ctx context.Context, m *Module, email, key, hash string, verified bool) (id string, made bool, err error) {
+func insertSigned(ctx context.Context, m *Identity, email, key, hash string, verified bool) (id string, made bool, err error) {
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
 		id, made = "", false
 		e := tx.QueryRow(ctx, insertSignedSQL, email, key, hash, verified).Scan(&id)

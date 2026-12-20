@@ -22,7 +22,7 @@ import (
 
 // token is POST /token (and POST {Prefix}/token): ONE endpoint for the code, refresh and client credentials grants, with one form reader and one OAuth
 // error writer. A client authenticates as its row says; a request that names no client is a login's refresh (a family with no client).
-func (m *Module) token(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) token(w http.ResponseWriter, r *http.Request) {
 	f, ok := form(w, r)
 	if !ok || !checkForm(w, f, tokenForm) {
 		return
@@ -63,7 +63,7 @@ func (m *Module) token(w http.ResponseWriter, r *http.Request) {
 
 // authenticate is the client authentication of /token and /revoke, the same code: it answers the refusal itself and returns false, else the
 // authenticated client (nil when the request names none). realm is the one of the Basic challenge.
-func (m *Module) authenticate(w http.ResponseWriter, r *http.Request, f url.Values, realm string) (*client, bool) {
+func (m *Identity) authenticate(w http.ResponseWriter, r *http.Request, f url.Values, realm string) (*client, bool) {
 	var failure error // the cause of clientErr: to the log, never into the answer
 	c, st, wait := m.authClient(r, f, &failure)
 	switch st {
@@ -103,7 +103,7 @@ const (
 // client_secret_post by the form, none by the id alone (and then PKCE is needed by the grant). The secret is compared by constant-time
 // comparison of digests, and an unknown id costs the same comparison. A failure writes only its throttle row (see clientFailed). With clientErr,
 // failure holds the error.
-func (m *Module) authClient(r *http.Request, f url.Values, failure *error) (*client, clientStatus, time.Duration) {
+func (m *Identity) authClient(r *http.Request, f url.Values, failure *error) (*client, clientStatus, time.Duration) {
 	if len(f["client_id"]) > 1 || len(f["client_secret"]) > 1 {
 		return nil, clientMalformed, 0
 	}
@@ -175,7 +175,7 @@ func (m *Module) authClient(r *http.Request, f url.Values, failure *error) (*cli
 // clientFailed counts one failed authentication (RFC 6749 2.3.1) by the pair (client_id, address) and by the address, NEVER by the client
 // alone (a counter of the client would let a stranger lock it out), and answers clientThrottled when either is over its limit. It writes
 // only the throttle row. With clientErr, failure holds the error.
-func (m *Module) clientFailed(r *http.Request, id string, failure *error) (*client, clientStatus, time.Duration) {
+func (m *Identity) clientFailed(r *http.Request, id string, failure *error) (*client, clientStatus, time.Duration) {
 	ok, retry, _, err := m.thr.attempt(r.Context(), "client", id, m.addr(r), false)
 	switch {
 	case err != nil:
@@ -205,14 +205,14 @@ var (
 )
 
 // hasRow runs the point read q (one of the rows above) for digest.
-func (m *Module) hasRow(ctx context.Context, q rowRead, digest string) (found bool, err error) {
+func (m *Identity) hasRow(ctx context.Context, q rowRead, digest string) (found bool, err error) {
 	err = m.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM `+q.table+` WHERE digest = $1`+q.cond+`)`, digest).Scan(&found) // #nosec G202 -- the constants above only
 	return found, err
 }
 
 // filterMiss is the filter of /token: true when the row q names exists, so the request goes on into its transaction. A miss is answered here, 400
-// invalid_grant, as the transaction answered it, and counted ([Module.countMiss]); false is returned after the answer.
-func (m *Module) filterMiss(w http.ResponseWriter, r *http.Request, c *client, q rowRead, digest string) bool {
+// invalid_grant, as the transaction answered it, and counted ([Identity.countMiss]); false is returned after the answer.
+func (m *Identity) filterMiss(w http.ResponseWriter, r *http.Request, c *client, q rowRead, digest string) bool {
 	switch ok, err := m.hasRow(r.Context(), q, digest); {
 	case err != nil:
 		unavailable(w, err)
@@ -227,19 +227,19 @@ func (m *Module) filterMiss(w http.ResponseWriter, r *http.Request, c *client, q
 }
 
 // countMiss counts a token or a code that is no row at all, when the presenter holds no secret of its own: a login's family (no client) and a public
-// client's (its id is public, so any stranger may name it) by the address alone, in the bucket of identity.token.address_rate ([Module.countNothing]).
+// client's (its id is public, so any stranger may name it) by the address alone, in the bucket of identity.token.address_rate ([Identity.countNothing]).
 // A miss is no failed authentication of the client: counted by the pair (client, address), five a window as a password's, a stranger behind the
 // same address could turn a real user's miss (a refresh token that was erased) into a 429 that a client library backs off on, where invalid_grant
 // starts a new login. A confidential client proved a secret and is not counted, as before. It answers 429 over the limit and 503 when it cannot
 // count, and returns false then. A hit is never counted: a real redemption or rotation is never refused for throttling.
-func (m *Module) countMiss(w http.ResponseWriter, r *http.Request, c *client) bool {
+func (m *Identity) countMiss(w http.ResponseWriter, r *http.Request, c *client) bool {
 	if c != nil && c.method != authNone {
 		return true
 	}
 	return m.countNothing(w, r, "")
 }
 
-func (m *Module) refreshGrant(w http.ResponseWriter, r *http.Request, c *client, f url.Values) {
+func (m *Identity) refreshGrant(w http.ResponseWriter, r *http.Request, c *client, f url.Values) {
 	if len(f["refresh_token"]) != 1 || len(f["resource"]) > 1 || len(f["scope"]) > 1 {
 		oauthError(w, http.StatusBadRequest, "invalid_request")
 		return
@@ -312,7 +312,7 @@ const joinSQL = `WITH s AS (SELECT r.id, coalesce(r.clients, '') AS clients FROM
 const usedCodeSQL = `SELECT family FROM token
 	WHERE digest = $1 AND kind = 'code' AND used_at IS NOT NULL AND client_id = $2 AND redirect_uri = $3 AND code_challenge IS NOT DISTINCT FROM NULLIF($4::text, '')`
 
-func (m *Module) codeGrant(w http.ResponseWriter, r *http.Request, c client, f url.Values) {
+func (m *Identity) codeGrant(w http.ResponseWriter, r *http.Request, c client, f url.Values) {
 	for _, k := range []string{"code", "redirect_uri", "code_verifier"} {
 		if len(f[k]) > 1 {
 			oauthError(w, http.StatusBadRequest, "invalid_request")
@@ -435,7 +435,7 @@ var errRefused = errors.New("identity: the grant is refused")
 
 // heldAudience is what of aud a new token may have, at a redemption and at a refresh alike: in the grant (granted, separated by spaces) and
 // still issuable, so a resource server that is gone gets none.
-func (m *Module) heldAudience(ctx context.Context, q queryer, aud []string, granted string) (held []string, err error) {
+func (m *Identity) heldAudience(ctx context.Context, q queryer, aud []string, granted string) (held []string, err error) {
 	for _, a := range aud {
 		if !slices.Contains(strings.Fields(granted), a) {
 			continue
@@ -454,7 +454,7 @@ func (m *Module) heldAudience(ctx context.Context, q queryer, aud []string, gran
 // reconsider re-reads, inside tx, the client and the grant a refresh token hangs on and lowers g to what they allow now: the kind is the
 // lower of the client's ceiling now and the stored kind, the scopes are the stored ones the client allows and the grant holds (never the
 // keys scope), the audience the stored ones heldAudience keeps. live is false when the client or the grant is gone or revoked, or nothing is left.
-func (m *Module) reconsider(ctx context.Context, tx pgx.Tx, g *grant) (c client, live bool, err error) {
+func (m *Identity) reconsider(ctx context.Context, tx pgx.Tx, g *grant) (c client, live bool, err error) {
 	c, found, err := m.client(ctx, tx, g.client)
 	if err != nil || !found {
 		return c, false, err

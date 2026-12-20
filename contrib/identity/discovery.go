@@ -41,28 +41,28 @@ func checkIssuer(s string) error {
 }
 
 // origin is the scheme and host of the issuer, and path what follows (empty or starting with a slash).
-func (m *Module) origin() (origin, path string) {
+func (m *Identity) origin() (origin, path string) {
 	u, _ := url.Parse(m.cfg.Issuer)
 	return u.Scheme + "://" + u.Host, u.Path
 }
 
 // Issuer is the address of the authorization server: Config.Issuer when the provider is on, otherwise Resource + Prefix. Give it to
 // z0.WithAuth: the RFC 9728 document names it in authorization_servers, and a client reads the RFC 8414 document from it.
-func (m *Module) Issuer() string {
+func (m *Identity) Issuer() string {
 	if m.provider() {
 		return m.cfg.Issuer
 	}
 	return m.cfg.Resource + m.cfg.Prefix
 }
 
-func (m *Module) provider() bool { return m.cfg.Issuer != "" }
+func (m *Identity) provider() bool { return m.cfg.Issuer != "" }
 
 // metadata is the RFC 8414 document, made for each request. It says only what a client can use now: the endpoints of the authorization
 // code grant (at the root of the host), the response, grant and PKCE methods, the client authentication methods, the keys and the scopes an
 // application declared (and the OIDC ones); the registration endpoint only while dynamic registration is on, and the support of client metadata documents only
 // while those are on (both settings change at run time); introspection, for confidential clients only. It is also the OpenID Connect Discovery document (the same members, served at both
 // well-known names).
-func (m *Module) metadata(ctx context.Context) []byte {
+func (m *Identity) metadata(ctx context.Context) []byte {
 	origin, _ := m.origin()
 	methods := []string{"none", "client_secret_basic", "client_secret_post"}
 	doc := map[string]any{
@@ -100,7 +100,7 @@ func (m *Module) metadata(ctx context.Context) []byte {
 // providerPaths are the exact paths of the provider's public documents: the JWKS at the root of the host, and the RFC 8414 document where
 // RFC 8414 section 3 puts it for this issuer (the well-known name inserted between the host and the path of the issuer; for an issuer
 // without a path, the one path) and, for an issuer with a path, where older clients look (the well-known name appended to the issuer).
-func (m *Module) providerPaths() []string {
+func (m *Identity) providerPaths() []string {
 	if !m.provider() {
 		return nil
 	}
@@ -115,7 +115,7 @@ func (m *Module) providerPaths() []string {
 	return paths
 }
 
-func (m *Module) serveMetadata(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) serveMetadata(w http.ResponseWriter, r *http.Request) {
 	doc := m.metadata(r.Context())
 	{
 		w.Header().Set("Content-Type", "application/json")

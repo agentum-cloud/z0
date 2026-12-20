@@ -24,7 +24,7 @@ import (
 
 // firstKeys gives m the first key of each algorithm without an app, as the start of an app does: the rig of the tests that sign with no app (a raw
 // insert of an active key, its private key sealed as core seals it under AppKEK). A key that exists is left alone.
-func firstKeys(t *testing.T, m *Module) {
+func firstKeys(t *testing.T, m *Identity) {
 	t.Helper()
 	if !m.provider() {
 		return
@@ -53,7 +53,7 @@ func firstKeys(t *testing.T, m *Module) {
 }
 
 // startApp is m in an app over its pool that is not stored: the start of the app, as a replica makes it.
-func startApp(m *Module, opts ...z0.Option) (*z0.App, error) {
+func startApp(m *Identity, opts ...z0.Option) (*z0.App, error) {
 	return NewApp(m.Resources(), append([]z0.Option{m.Plugin()}, append(opts, z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, noTokens, "https://idp.example"))...)...)
 }
 

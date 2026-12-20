@@ -53,7 +53,7 @@ func claimsOf(t *testing.T, jws string) (header, claims map[string]any) {
 }
 
 // verifiedBy checks the signature of jws against the keys of the JWKS the module serves (what an RP does with jwks_uri).
-func verifiedBy(t *testing.T, m *Module, jws string, algs ...string) bool {
+func verifiedBy(t *testing.T, m *Identity, jws string, algs ...string) bool {
 	t.Helper()
 	w := get(m, "/.well-known/jwks.json")
 	set, err := jose.ParseJWKS(w.Body.Bytes())
@@ -65,7 +65,7 @@ func verifiedBy(t *testing.T, m *Module, jws string, algs ...string) bool {
 }
 
 // oidcFlow runs the code flow with scope "openid email" and returns the token answer and the browser (which holds the session).
-func oidcFlow(t *testing.T, m *Module, c cfx, email string, extra ...string) (map[string]any, *agent) {
+func oidcFlow(t *testing.T, m *Identity, c cfx, email string, extra ...string) (map[string]any, *agent) {
 	t.Helper()
 	a := newAgent(t, m)
 	v, chal := pkce()
@@ -128,7 +128,7 @@ func TestTheIDTokenOfTheCodeFlow_Spec_OIDC_Core_2_3_1_3(t *testing.T) {
 	}
 }
 
-func mustID(t *testing.T, m *Module, c cfx, email string, extra ...string) string {
+func mustID(t *testing.T, m *Identity, c cfx, email string, extra ...string) string {
 	t.Helper()
 	out, _ := oidcFlow(t, m, c, email, extra...)
 	return out["id_token"].(string)
@@ -417,7 +417,7 @@ func TestAnAccessTokenOfALoginIsNotForUserinfo_Spec_OIDC_Core_5_3_5(t *testing.T
 }
 
 // signedInFor signs ann in through the flow of client c (so the client's grant exists when it is trusted) and returns the browser.
-func signedInFor(t *testing.T, m *Module, c cfx, email string) *agent {
+func signedInFor(t *testing.T, m *Identity, c cfx, email string) *agent {
 	t.Helper()
 	a := newAgent(t, m)
 	_, chal := pkce()
@@ -550,7 +550,7 @@ func TestTheIDTokenHint_Spec_OIDC_Core_3_1_2_1_RFC8725(t *testing.T) {
 }
 
 // signingKeyForTest returns the active private key of the module, for a test that forges what it signs.
-func (m *Module) signingKeyForTest(t *testing.T) (*jose.Private, string) {
+func (m *Identity) signingKeyForTest(t *testing.T) (*jose.Private, string) {
 	t.Helper()
 	var id, kid, sealed, alg string
 	if err := m.pool.QueryRow(context.Background(), `SELECT id::text, kid, alg, private_enc FROM signing_keys WHERE status = 'active' AND alg = 'RS256'`).Scan(&id, &kid, &alg, &sealed); err != nil {
@@ -572,7 +572,7 @@ func (m *Module) signingKeyForTest(t *testing.T) (*jose.Private, string) {
 }
 
 // userinfoApp is a z0 app with the module's options and verifier: /userinfo goes through the real pipeline (token, audience).
-func userinfoApp(t *testing.T, m *Module, pool *pgxpool.Pool) http.Handler {
+func userinfoApp(t *testing.T, m *Identity, pool *pgxpool.Pool) http.Handler {
 	t.Helper()
 	app, err := NewApp(m.Resources(), m.Plugin(), z0.WithPool(pool), z0.WithAuth("https://api.example.com", m.Verify, m.Issuer()), shippedFor(m, nil))
 	if err != nil {
@@ -756,13 +756,13 @@ func toCode(a *agent, w *httptest.ResponseRecorder) string {
 }
 
 // hintFor is an ID-token-shaped JWT of the module's own key, with the typ the test chooses.
-func hintFor(t *testing.T, m *Module, sub, client, typ string) string {
+func hintFor(t *testing.T, m *Identity, sub, client, typ string) string {
 	t.Helper()
 	return hintWith(t, m, map[string]any{"iss": "https://id.example.com", "sub": sub, "aud": client, "at_hash": "h", "auth_time": 1}, typ)
 }
 
 // hintWith signs claims with the module's key and the typ, as only the module itself can (Sign refuses the typ JWT).
-func hintWith(t *testing.T, m *Module, claims map[string]any, typ string) string {
+func hintWith(t *testing.T, m *Identity, claims map[string]any, typ string) string {
 	t.Helper()
 	b, _ := json.Marshal(claims)
 	tok, err := m.signWith(context.Background(), rs256, b, typ)

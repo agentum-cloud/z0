@@ -44,7 +44,7 @@ func bogus(prefix string) string {
 
 // flood sends n of each kind of request a stranger can make with a guess, from one address: a refresh token (a login's family, a public client's), a
 // code of a public client, and a revoke of a refresh token, an access token and a key (no client, and a public client). It returns the statuses.
-func flood(t *testing.T, m *Module, c cfx, n int) (statuses map[int]int) {
+func flood(t *testing.T, m *Identity, c cfx, n int) (statuses map[int]int) {
 	t.Helper()
 	statuses = map[int]int{}
 	v, _ := pkce()
@@ -99,32 +99,32 @@ func TestAMissIsCountedAndAHitIsNeverRefused(t *testing.T) {
 	t.Parallel()
 	v, chal := pkce()
 	for name, c := range map[string]struct {
-		miss func(t *testing.T, m *Module, c cfx) (int, map[string]any)
-		hit  func(t *testing.T, m *Module, pool *pgxpool.Pool, c cfx, uid string) (int, map[string]any)
+		miss func(t *testing.T, m *Identity, c cfx) (int, map[string]any)
+		hit  func(t *testing.T, m *Identity, pool *pgxpool.Pool, c cfx, uid string) (int, map[string]any)
 	}{
 		"a login's refresh token": {
-			miss: func(t *testing.T, m *Module, _ cfx) (int, map[string]any) {
+			miss: func(t *testing.T, m *Identity, _ cfx) (int, map[string]any) {
 				return refreshAs(t, m, nil, bogus(prefixRefresh))
 			},
-			hit: func(t *testing.T, m *Module, _ *pgxpool.Pool, _ cfx, _ string) (int, map[string]any) {
+			hit: func(t *testing.T, m *Identity, _ *pgxpool.Pool, _ cfx, _ string) (int, map[string]any) {
 				return refreshAs(t, m, nil, str(login(t, m, "ann@example.com"), "refresh_token"))
 			},
 		},
 		"a public client's refresh token": {
-			miss: func(t *testing.T, m *Module, c cfx) (int, map[string]any) {
+			miss: func(t *testing.T, m *Identity, c cfx) (int, map[string]any) {
 				return refreshAs(t, m, &c, bogus(prefixRefresh))
 			},
-			hit: func(t *testing.T, m *Module, pool *pgxpool.Pool, c cfx, uid string) (int, map[string]any) {
+			hit: func(t *testing.T, m *Identity, pool *pgxpool.Pool, c cfx, uid string) (int, map[string]any) {
 				r1, _ := seedFamily(t, m, pool, uid, c)
 				return refreshAs(t, m, &c, r1)
 			},
 		},
 		"a public client's code": {
-			miss: func(t *testing.T, m *Module, c cfx) (int, map[string]any) {
+			miss: func(t *testing.T, m *Identity, c cfx) (int, map[string]any) {
 				st, out, _ := newAgent(t, m).token(exchange(bogus(prefixCode), v, c))
 				return st, out
 			},
-			hit: func(t *testing.T, m *Module, _ *pgxpool.Pool, c cfx, _ string) (int, map[string]any) {
+			hit: func(t *testing.T, m *Identity, _ *pgxpool.Pool, c cfx, _ string) (int, map[string]any) {
 				code, w := newAgent(t, m).code(c, "ann@example.com", chal)
 				if code == "" {
 					t.Fatalf("no code: %d %v", w.Code, w.Header())

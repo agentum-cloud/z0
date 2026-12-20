@@ -235,7 +235,7 @@ func WithPageHandler(h http.Handler) Option { return func(o *options) { o.pages 
 
 // page writes a page: the application's handler when it gave one, the module's template otherwise. The login and the second-step pages carry the
 // address of a passkey's options (Options) and the policy that lets passkeyScript run (pageCSP).
-func (m *Module) page(w http.ResponseWriter, r *http.Request, p Page) {
+func (m *Identity) page(w http.ResponseWriter, r *http.Request, p Page) {
 	if p.Name == "login" || p.Name == "mfa" {
 		p.Options = m.cfg.Prefix + "/login/passkey/options"
 		w.Header().Set("Content-Security-Policy", pageCSP)

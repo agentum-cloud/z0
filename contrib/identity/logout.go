@@ -50,7 +50,7 @@ func (l logoutReq) dest(bs bsession, live bool) string {
 
 // readLogout checks a logout request. On ok false it has answered: an error of the request is a page, never a redirect, and nothing was ended
 // (RP-Initiated Logout 4). post_logout_redirect_uri without an id_token_hint is not an error and is not followed (section 3).
-func (m *Module) readLogout(w http.ResponseWriter, r *http.Request, q url.Values) (l logoutReq, ok bool) {
+func (m *Identity) readLogout(w http.ResponseWriter, r *http.Request, q url.Values) (l logoutReq, ok bool) {
 	fail := func(what string) (logoutReq, bool) {
 		errorPage(w, http.StatusBadRequest, "the application's logout request is not valid: "+what)
 		return logoutReq{}, false
@@ -117,7 +117,7 @@ func (m *Module) readLogout(w http.ResponseWriter, r *http.Request, q url.Values
 }
 
 // endSessionGet is GET /end_session. A live session is ended at once only when the hint names it; otherwise the user is asked first.
-func (m *Module) endSessionGet(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) endSessionGet(w http.ResponseWriter, r *http.Request) {
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil || len(r.URL.RawQuery) > maxAuthorizeQuery {
 		errorPage(w, http.StatusBadRequest, "the application's logout request is not valid")
@@ -151,7 +151,7 @@ func (m *Module) endSessionGet(w http.ResponseWriter, r *http.Request) {
 
 // endSessionPost is POST /end_session: the same request as a form. A relying party posts it from its own site, and the browser then holds the
 // SameSite=Lax session cookie back, so it is sent on as the GET, which carries the cookie. It changes nothing itself.
-func (m *Module) endSessionPost(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) endSessionPost(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	if err := r.ParseForm(); err != nil || len(r.PostForm.Encode()) > maxAuthorizeQuery {
 		errorPage(w, http.StatusBadRequest, "the application's logout request is not valid")
@@ -163,7 +163,7 @@ func (m *Module) endSessionPost(w http.ResponseWriter, r *http.Request) {
 
 // logout is POST /logout: the sign-out button of the consent page, and the answer to the question of /end_session (its form carries the
 // logout request again, which is checked again).
-func (m *Module) logout(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) logout(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	if err := r.ParseForm(); err != nil || !csrfOK(r) {
 		errorPage(w, http.StatusBadRequest, "the form is not valid: go back and try again")
@@ -188,7 +188,7 @@ func (m *Module) logout(w http.ResponseWriter, r *http.Request) {
 // again at its latest version, finds it ended and writes nothing, or ends it first and the other one runs again; identity.session_settle's
 // record UPDATE keeps deleted_at IS NULL too, so no record is ended twice. A deadlock with a writer that locks the record first is run again.
 // Law: SessionAsk.ends_keep_cut
-func (m *Module) signOut(w http.ResponseWriter, r *http.Request, l logoutReq) {
+func (m *Identity) signOut(w http.ResponseWriter, r *http.Request, l logoutReq) {
 	bs, live, err := m.browser(r)
 	if err != nil {
 		busyPage(w, err)

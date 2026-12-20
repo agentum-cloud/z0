@@ -131,7 +131,7 @@ func orNull(s string) any {
 func offlineConsented(g grant) bool { return slices.Contains(g.scopes, "offline_access") }
 
 // insertPair writes the two rows in tx. aud is what the access token names.
-func (m *Module) insertPair(ctx context.Context, tx pgx.Tx, g grant, aud []string) (pair, error) {
+func (m *Identity) insertPair(ctx context.Context, tx pgx.Tx, g grant, aud []string) (pair, error) {
 	ttl := m.capped(ctx, m.accessTTL(ctx), g.public, m.life.publicAccess) // read once: the row and expires_in agree
 	acc, accD := newToken(prefixAccess)
 	accScopes := g.scopes
@@ -167,14 +167,14 @@ func (m *Module) insertPair(ctx context.Context, tx pgx.Tx, g grant, aud []strin
 	return pair{access: acc, refresh: ref, expiresIn: ttl, scopes: accScopes}, nil
 }
 
-func (m *Module) audiences() []string { return []string{m.cfg.Resource, m.cfg.Resource + "/mcp"} }
+func (m *Identity) audiences() []string { return []string{m.cfg.Resource, m.cfg.Resource + "/mcp"} }
 
 // loginPair issues the first pair of a family: every scope the module has, both audiences, amr ("pwd" or "email") as the way in. amr is a
 // first factor: for a user with a second one it issues nothing and returns [pendingLogin]; for a user with none whom the rows of session
 // refuse and would let in with one, it issues nothing and returns [enrolRequired] (the password), [errPasswordLogin] (any other first
-// factor) or [errUnverified] (an address not verified). hash is the stored hash a password login checked ([Module.issueLogin] reads it again),
+// factor) or [errUnverified] (an address not verified). hash is the stored hash a password login checked ([Identity.issueLogin] reads it again),
 // "" for none.
-func (m *Module) loginPair(ctx context.Context, actor, hash, amr string) (p pair, err error) {
+func (m *Identity) loginPair(ctx context.Context, actor, hash, amr string) (p pair, err error) {
 	write := m.pairWriter(newUUID(), &p)
 	var challenge, enrol string
 	ttl := m.acct.pendingTTL.Get(ctx) // once: the row and the answer say the same
@@ -215,7 +215,7 @@ const passwordHeld = `SELECT EXISTS (SELECT 1 FROM password WHERE user_id = $1 A
 // first factor passes "" (its caller read its credential in this transaction already: a code of a mail is spent in it). Then the second step is
 // asked (a challenge, and nothing else is written), then write makes the session or the tokens (it asks the rows of session first), and a refusal
 // of the rows that a factor would lift is answered with the enrolment's challenge (enrolStep, whose other errors it returns).
-func (m *Module) issueLogin(dtx z0.Tx, user, hash string, amr []string, ttl time.Duration, write func(z0.Tx, string, []string) error) (challenge, enrol string, err error) {
+func (m *Identity) issueLogin(dtx z0.Tx, user, hash string, amr []string, ttl time.Duration, write func(z0.Tx, string, []string) error) (challenge, enrol string, err error) {
 	if hash == "" && slices.Contains(amr, amrPassword) {
 		return "", "", errCannotAct
 	}
@@ -238,7 +238,7 @@ func (m *Module) issueLogin(dtx z0.Tx, user, hash string, amr []string, ttl time
 // the session is made (id = fam), then insertPair stores the pair in *p, naming the record, with every scope the module has and both audiences.
 //
 // Law: SessionRecord.record_only_by_issue
-func (m *Module) pairWriter(fam string, p *pair) func(dtx z0.Tx, actor string, amr []string) error {
+func (m *Identity) pairWriter(fam string, p *pair) func(dtx z0.Tx, actor string, amr []string) error {
 	return func(dtx z0.Tx, actor string, amr []string) (e error) {
 		ctx, tx := dtx.Context(), dtx.SQL()
 		if e = m.askSession(ctx, tx, personAsk(actor, amr)); e != nil {
@@ -281,7 +281,7 @@ var (
 // whether the presenter authenticated as a confidential client: only then the reuse grace applies; for a public client and a login's family
 // (nobody was authenticated) a used token presented again ends its family at once, a race of two refreshes included (the one that loses
 // runs again after the 40001, finds the token used and revokes).
-func (m *Module) rotate(ctx context.Context, refresh, resource, clientID string, narrow []string, graced bool) (p pair, refused string, err error) {
+func (m *Identity) rotate(ctx context.Context, refresh, resource, clientID string, narrow []string, graced bool) (p pair, refused string, err error) {
 	d := digestOf(refresh)
 	var grace *float64 // seconds; nil: none
 	if s := m.reuseGrace(ctx).Seconds(); graced && s > 0 {
@@ -388,7 +388,7 @@ const refreshSidSQL = `SELECT now(), EXISTS (SELECT 1 FROM sessions s JOIN token
 
 // refreshID is what the ID token of a refresh of the client's family g says (OpenID Core 12.2): the subject, the client, the instant and the
 // methods of the login (never rewritten), no nonce, and the sid of the code only while refreshSidSQL says so. It is signed after the commit.
-func (m *Module) refreshID(ctx context.Context, tx pgx.Tx, g grant, alg string) (in idInput, err error) {
+func (m *Identity) refreshID(ctx context.Context, tx pgx.Tx, g grant, alg string) (in idInput, err error) {
 	var listed bool
 	if err = tx.QueryRow(ctx, refreshSidSQL, g.sid, g.actor, g.client, m.idle(ctx)).Scan(&in.iat, &listed); err != nil {
 		return idInput{}, err
@@ -443,7 +443,7 @@ func (p pair) json() map[string]any {
 // at /token whatever the counters say, so junk in the name of a public client cannot stop its real revoke); the failures of client authentication
 // are counted by the throttle of /token. A request that names no client and ends nothing is counted by the address alone, in the bucket it
 // shares with /token (identity.token.address_rate); a logout ends something, so a stranger's requests never stop it.
-func (m *Module) revoke(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) revoke(w http.ResponseWriter, r *http.Request) {
 	f, ok := form(w, r)
 	if !ok || !checkForm(w, f, revokeForm) {
 		return
@@ -483,7 +483,7 @@ func (m *Module) revoke(w http.ResponseWriter, r *http.Request) {
 // countNothing counts a request that ended and issued nothing: of a client by (client, address) in identity.revoke.rate (POST /revoke only;
 // a client's failures at /token are counted where it authenticates), of no client by the address in identity.token.address_rate, one bucket
 // for /revoke and /token. It answers 429 over the limit, 503 when it cannot count, and returns false then.
-func (m *Module) countNothing(w http.ResponseWriter, r *http.Request, clientID string) bool {
+func (m *Identity) countNothing(w http.ResponseWriter, r *http.Request, clientID string) bool {
 	ctx := r.Context()
 	window := m.thrSet.window.Get(ctx)
 	k := keyed{keyOf("noclient", m.addr(r)), rule{int(m.thrSet.addressRate.Get(ctx)), window}}
@@ -512,7 +512,7 @@ var errNotTheirs = errors.New("identity: the token was issued to another client"
 // and is answered as any other. A token or a key that exists and is not the asker's (another client's, a login's asked by a client, a
 // client's asked by a login, a key asked by a client) changes nothing and is errNotTheirs: the token is 256 bits and only an
 // authenticated client or the holder of a login can ask, so the answer tells a guesser nothing it can use.
-func (m *Module) revokeToken(ctx context.Context, token, clientID string) (ended bool, err error) {
+func (m *Identity) revokeToken(ctx context.Context, token, clientID string) (ended bool, err error) {
 	digest := digestOf(token)
 	var find string // find reads (owner, what to end); revokeFamily ends it
 	switch {
@@ -557,10 +557,10 @@ func (m *Module) revokeToken(ctx context.Context, token, clientID string) (ended
 	return ended, err
 }
 
-// revokeKey deletes the key a holder presents (RFC 7009), as the module (z0.Do: the Hook, the app's row for $request.handler = identity, the
+// revokeKey deletes the key a holder presents (RFC 7009), as the handler (z0.Do: the Hook, the app's row for $request.handler = identity, the
 // outbox row), and says whether it was live. A key that is deleted already changes nothing; a client's request for a key is errNotTheirs. A row of
 // the app that refuses the delete is an error, and the key stays live.
-func (m *Module) revokeKey(ctx context.Context, token, clientID string) (ended bool, err error) {
+func (m *Identity) revokeKey(ctx context.Context, token, clientID string) (ended bool, err error) {
 	if found, err := m.hasRow(ctx, keyRead, z0.DigestOf(token)); err != nil || !found { // no such key: no transaction, as for a token
 		return false, err
 	}
@@ -591,7 +591,7 @@ func (m *Module) revokeKey(ctx context.Context, token, clientID string) (ended b
 }
 
 // revokeOthers revokes the access and refresh tokens of a user's other sessions and keeps the caller's family (familyID): a password change (which
-// stamps credentials_changed_at and deletes the keys, consents and links of before, [Module.cutRows]). The tokens of the applications are not touched
+// stamps credentials_changed_at and deletes the keys, consents and links of before, [Identity.cutRows]). The tokens of the applications are not touched
 // here (end_other_sessions leaves the applications alone): a password change adds [revokeClientTokens] in its own transaction. The pending rows of the user (a second step, an enrolment) are other
 // families and go too: a password change ends the challenges made with the old password (SET2 S07). It answers how many live sessions it ended:
 // the login families (access, refresh, browser) with a row that was live (identity.session_live, idle the browser's idle limit in seconds), the pending
@@ -605,7 +605,7 @@ func revokeOthers(ctx context.Context, tx pgx.Tx, userID, familyID string, idle 
 }
 
 // revokeClientTokens revokes, in tx, every live token an application holds for a user (client_id set): a password change ends the consents, and with
-// them every token an application holds, a code too (the grant delete of [Module.cutRows] and its cascade into token only tidy what this already ended).
+// them every token an application holds, a code too (the grant delete of [Identity.cutRows] and its cascade into token only tidy what this already ended).
 func revokeClientTokens(ctx context.Context, tx pgx.Tx, userID string) error {
 	_, err := tx.Exec(ctx, `UPDATE token SET `+endStamp+` WHERE actor_id = $1 AND client_id IS NOT NULL AND deleted_at IS NULL`, userID)
 	return err
@@ -627,7 +627,7 @@ const pruneBudget = startupBudget
 // error with the clients left, and the next hour tries again. The steps are independent: each runs whatever an earlier one returned (a row of the app
 // that refuses the delete of one expired key must not stop the scheduled rotation, hour after hour), and the error is the join of the steps' own, each
 // naming its step.
-func (m *Module) prune(ctx context.Context) (total int64, err error) {
+func (m *Identity) prune(ctx context.Context) (total int64, err error) {
 	step := func(name string, f func() (int64, error)) {
 		n, e := f()
 		total += n
@@ -675,7 +675,7 @@ func (m *Module) prune(ctx context.Context) (total int64, err error) {
 }
 
 // pruneRows runs the delete q in a transaction of its own and returns how many rows went.
-func (m *Module) pruneRows(ctx context.Context, q string) (n int64, err error) {
+func (m *Identity) pruneRows(ctx context.Context, q string) (n int64, err error) {
 	err = m.serializableWithin(ctx, pruneBudget, false, func(tx pgx.Tx) error {
 		tag, e := tx.Exec(ctx, q)
 		n = tag.RowsAffected()
@@ -708,7 +708,7 @@ const keepsSignupClient = `NOT (o.signup_client IS NOT NULL
 // resend that commits after it copies the same client from the kept row or a newer one, and the prune deletes an older one only when a newer one
 // is in its snapshot. What SERIALIZABLE cost here was a relation-wide SIRead lock on otp (a scan), so every send, sign-up, judge and change of a
 // code could be aborted with 40001 by the hourly prune, for nothing (review L1 of W6-AF3); the throttle's prune of attempt runs the same way.
-func (m *Module) pruneCodes(ctx context.Context) (n int64, err error) {
+func (m *Identity) pruneCodes(ctx context.Context) (n int64, err error) {
 	err = m.readCommitted(ctx, func(tx pgx.Tx) error {
 		tag, e := tx.Exec(ctx, codesToPrune)
 		n = tag.RowsAffected()
@@ -724,7 +724,7 @@ const keysToPrune = `(expires_at < now() OR created_at <= identity.cut('K', api_
 // pruneKeys deletes, as the module (see pruneLive), the keys that have expired and the keys at or below their owner's cut, and returns how many. The
 // delete is a soft delete, as any delete of the engine. A row that refuses it is an error and the keys stay. It needs a ctx that is one of an app
 // ([z0.App.Context]) only when such a key exists.
-func (m *Module) pruneKeys(ctx context.Context) (int64, error) {
+func (m *Identity) pruneKeys(ctx context.Context) (int64, error) {
 	return m.pruneLive(ctx, "api_keys", "api_key", keysToPrune)
 }
 
@@ -745,7 +745,7 @@ const grantsToPrune = `revoked_at IS NULL AND updated_at <= identity.cut('K', oa
 const sessionsToPrune = `NOT EXISTS (SELECT 1 FROM token t WHERE t.session_id = sessions.id AND identity.session_live(t, $1))`
 
 // pruneLinks is pruneKeys for the links a credential change left.
-func (m *Module) pruneLinks(ctx context.Context) (int64, error) {
+func (m *Identity) pruneLinks(ctx context.Context) (int64, error) {
 	return m.pruneLive(ctx, "login_identities", "login_identity", linksToPrune)
 }
 
@@ -753,7 +753,7 @@ func (m *Module) pruneLinks(ctx context.Context) (int64, error) {
 // each, no cap of writes), the live rows of table (of the resource) that cond picks (args its parameters), and returns how many. A row that refuses one
 // refuses them all.
 // Law: Offboard.prune_idle
-func (m *Module) pruneLive(ctx context.Context, table, resource, cond string, args ...any) (n int64, err error) {
+func (m *Identity) pruneLive(ctx context.Context, table, resource, cond string, args ...any) (n int64, err error) {
 	var live bool
 	if err := m.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM `+table+` WHERE deleted_at IS NULL AND `+cond+`)`, args...).Scan(&live); err != nil || !live {
 		return 0, err
@@ -797,7 +797,7 @@ func deletePicked(tx z0.Tx, resource, pick string, args ...any) (n int64, err er
 // soft delete, as any delete of the engine (the row stays as the record of who the client was) and the trigger revokes what tokens are left. A refusal
 // of the rows is an error, logged by z0, and the clients stay. A provider's prune needs a ctx that is one of an app ([App.Context]); a module that is no
 // provider has no clients to delete.
-func (m *Module) pruneClients(ctx context.Context) (n int64, err error) {
+func (m *Identity) pruneClients(ctx context.Context) (n int64, err error) {
 	if !m.provider() {
 		return 0, nil // the clients are the provider's: a module without an issuer has none, and its prune needs no app's context
 	}

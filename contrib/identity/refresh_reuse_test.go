@@ -17,7 +17,7 @@ import (
 // public client and for a login's family; only an authenticated confidential client has the grace (identity.token.reuse_grace, 10 s).
 
 // refreshAs presents rt at the token endpoint as c (nil: no client, a login's family).
-func refreshAs(t *testing.T, m *Module, c *cfx, rt string) (int, map[string]any) {
+func refreshAs(t *testing.T, m *Identity, c *cfx, rt string) (int, map[string]any) {
 	t.Helper()
 	f := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {rt}}
 	if c != nil {

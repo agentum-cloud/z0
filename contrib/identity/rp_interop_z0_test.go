@@ -12,7 +12,7 @@ import (
 )
 
 // toModule answers the requests of a client with the public handler of the provider, whose issuer is an https address nothing serves.
-type toModule struct{ m *Module }
+type toModule struct{ m *Identity }
 
 func (h toModule) RoundTrip(r *http.Request) (*http.Response, error) {
 	return get(h.m, r.URL.Path).Result(), nil

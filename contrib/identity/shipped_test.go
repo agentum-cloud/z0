@@ -281,7 +281,7 @@ func own(texts []string) []Row {
 // (an app that ships none of them), their rows changed by the edits in edit (the key is the resource: the start of an app given a table that lacks
 // a row the module needs), then the entries extra of the test's own resources (a note). A nil m is a provider's app, which declares every resource
 // testdata/tables.json has a table for. The tables the rig starts on are ShippedSeed(m, nil, nil, noteTable).
-func ShippedSeed(m *Module, omit []string, edit map[string][]func([]Row) []Row, extra ...string) string {
+func ShippedSeed(m *Identity, omit []string, edit map[string][]func([]Row) []Row, extra ...string) string {
 	declared := map[string]bool{}
 	if m != nil {
 		for _, r := range m.Resources() {

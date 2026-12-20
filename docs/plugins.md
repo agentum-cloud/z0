@@ -27,7 +27,7 @@ and are no longer exported, so an app cannot wire half of a module. The options 
   that actor: keeping the writes to the row's own operation is the module's duty, core never checks it. A Hook's `z0.Allowed(ctx, ...,
   PrincipalFrom(ctx))` inside such a `Do` stays checked against the token's scopes and so fails closed (403 `insufficient_scope`); a Hook that
   asks a question of its own principal inside an override's `Do` must not rely on the cover. **An owner judges its caller by asking `z0.Allowed` inside its own `Do`.** A
-  module's row for `$request.handler` admits its write for whoever it acts for, so an override that acts for its caller (an administrator's act on
+  handler's row for `$request.handler` admits its write for whoever it acts for, so an override that acts for its caller (an administrator's act on
   another's record) first asks the action itself: `z0.Allowed(dtx.Context(), req, PrincipalFrom(r.Context()))` inside the `Do` of
   `z0.AsHandlerFor(h, that principal)`. That one question passes the claim of `Only` and the rows judge it unmarked, as the caller's own request,
   with the login's claims (`$request.auth_age`, `$request.amr`, the token). The login is the one the request's verifier gave, which the `Do`
@@ -69,15 +69,15 @@ A plugin has one method, `Plugin() z0.Option`. Inside, it calls `z0.WithPlugin`,
 A plugin that writes as itself keeps the handle and builds the option once:
 
 ```go
-func New(...) (*Module, error) {
-	m := &Module{}
+func New(...) (*Identity, error) {
+	m := &Identity{}
 	m.self, m.plug = z0.WithPlugin(z0.Plugin{Name: "identity", Handler: z0.Handler{Needs: needs}, Settings: settings, Routes: m.routes()})
 	return m, nil
 }
 
-func (m *Module) Plugin() z0.Option { return m.plug }
+func (m *Identity) Plugin() z0.Option { return m.plug }
 
-func (m *Module) do(ctx context.Context, fn func(z0.Tx) error) error {
+func (m *Identity) do(ctx context.Context, fn func(z0.Tx) error) error {
 	return z0.Do(ctx, z0.AsHandler(m.self), fn)
 }
 ```

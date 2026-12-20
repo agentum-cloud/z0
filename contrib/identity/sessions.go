@@ -19,7 +19,7 @@ const maxSessions = 100
 // The rows of the app judge the action ($request.handler = identity, the caller's own record): they stop it, never a brake. It asks no row of
 // `session`, as no brake does (G3 Go-must 7). An id that is not the caller's is 404, a key or a token issued to an application 403
 // (bearer), a login older than reauthWindow the 401 step-up (ASVS V7.5.2), checked in the Do's transaction, after the rows.
-func (m *Module) endOtherSessions(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) endOtherSessions(w http.ResponseWriter, r *http.Request) {
 	p, tokenID, ok := ownBearer(w, r)
 	if !ok {
 		return

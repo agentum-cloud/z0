@@ -22,7 +22,7 @@ type Config struct {
 	// Prefix is where the routes are mounted, such as "/auth": it starts with "/", does not end with one and is clean.
 	Prefix string
 	// Resource is the public address of the service, as given to z0.WithAuth (such as https://api.example.com, no trailing slash). The
-	// tokens the module issues name it, and Resource + "/mcp", in their audience; [Module.Issuer] is Resource + Prefix. Required.
+	// tokens the module issues name it, and Resource + "/mcp", in their audience; [Identity.Issuer] is Resource + Prefix. Required.
 	Resource string
 	// SignupOpen lets anyone sign up. Off (the default), POST /signup answers 404. It is the default of the setting identity.signup.open. Only for
 	// a module without the provider: with Issuer the mode of each client decides (the signup of its record), and [New] refuses SignupOpen together
@@ -39,7 +39,7 @@ type Config struct {
 	// Issuer turns the provider on: the address of this authorization server (RFC 8414), an https URL with no query, fragment or trailing
 	// slash, a path allowed (https://id.example.com, https://example.com/auth; http only for localhost). With it the module keeps signing keys,
 	// serves /.well-known/jwks.json and the RFC 8414 document; their private keys are a Secret field sealed by core, so the app needs its key
-	// encryption key (z0.WithKeyEncryptionKey) and refuses to start without one. Empty (the default): none of that, and [Module.Issuer] is
+	// encryption key (z0.WithKeyEncryptionKey) and refuses to start without one. Empty (the default): none of that, and [Identity.Issuer] is
 	// Resource + Prefix.
 	Issuer string
 }
@@ -64,7 +64,7 @@ const (
 	PurposeLinked           = "login_linked"
 )
 
-// Message is what the module writes as a record of the resource mail (contrib/mail) after the commit of what it is about, when the app lists
+// Message is what identity's handler writes as a record of the resource mail (contrib/mail) after the commit of what it is about, when the app lists
 // that plugin and it is on: for To, a Purpose and, for a verify or a reset, a Code of identity.otp.digits digits (8) valid for ExpiresIn,
 // in the Locale the request asked for (the Accept-Language it carried, cut to 100 bytes, "" when none). The write is asynchronous and
 // its result changes no answer (it must not tell whether the address exists). With no mail plugin nothing is sent. The rows of the app
@@ -160,7 +160,7 @@ func WithScopes(scopes ...string) Option {
 }
 
 // The four lifetimes below are the DEFAULTS of settings (identity.token.access_ttl, idle_ttl, absolute_ttl and reuse_grace) that
-// [Module.Options] declares: an app that wires contrib/settings lets an administrator change them live, and a stored value wins over
+// [Identity.Plugin] declares: an app that wires contrib/settings lets an administrator change them live, and a stored value wins over
 // the option. Without it they are what the options say. A lifetime is whole milliseconds.
 
 // WithAccessTTL is the life of an access token (default 1 hour).

@@ -21,7 +21,7 @@ const versionOwner = "00000000-0000-4000-8000-00000000000a"
 
 // ownedGrantApp is the app of served(m) with the shipped table of oauth_grant, whose decision tables an owner (the bearer "the-owner") manages
 // through the API: a version can be put in force while a request runs.
-func ownedGrantApp(t *testing.T, m *Module) http.Handler {
+func ownedGrantApp(t *testing.T, m *Identity) http.Handler {
 	t.Helper()
 	verify := func(_ context.Context, tok string) (z0.Principal, error) {
 		if tok == "the-owner" {

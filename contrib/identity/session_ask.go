@@ -20,7 +20,7 @@ import (
 // browser's cookie), the table sessions. Every path that issues a token or a browser session first asks the table of session, in the
 // transaction that issues, with a create whose New is {user_id, client}; a refusal issues nothing. Then, in the same transaction, the module
 // makes the record (id = the family). The record is immutable: made by a login, listed and read by its user, and deleted, which revokes the
-// family in the same transaction (the trigger identity.session_deleted); [Module.Verify] never reads it. The table in force says who may get a
+// family in the same transaction (the trigger identity.session_deleted); [Identity.Verify] never reads it. The table in force says who may get a
 // login: the shipped seed allows every create (a login of a user is the module's own business), lets a person read and delete their own, and
 // an app adds the rows that tighten it ("every person needs MFA": deny kind person and amr lacks mfa). With no table in force the resource is
 // closed, so nobody logs in. A client's tokens (a code grant, client_credentials) make no record.
@@ -69,9 +69,9 @@ func (Session) Edges() []z0.Edge {
 func (Session) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, _ map[string]any) error {
 		switch {
-		case req.Op == z0.OpCreate && req.Handler != moduleName:
+		case req.Op == z0.OpCreate && req.Handler != handlerName:
 			return errors.New("a session is made by a login of the module, not here")
-		case req.Op == z0.OpDelete && req.Handler != moduleName && !endsFresh(ctx, req):
+		case req.Op == z0.OpDelete && req.Handler != handlerName && !endsFresh(ctx, req):
 			uid, ok := req.Old["user_id"].(string)
 			if !ok || uid == "" {
 				return z0.StepUp(int(reauthWindow.Seconds())) // a record that names no user is no record of a deleted one: fail closed
@@ -146,7 +146,7 @@ type sessionAsk struct {
 }
 
 // askSession puts the question of an issue to the table of session, inside tx, the transaction that issues: it must be called from the
-// callback of [Module.serializable], so every run asks again and the table is read after the BEGIN. The reads of the question (the active
+// callback of [Identity.serializable], so every run asks again and the table is read after the BEGIN. The reads of the question (the active
 // version, its rows, the record, each Exists and $input count) are statements of tx itself ([z0.AllowedIn]): on its one connection, in its
 // SERIALIZABLE snapshot with its SIRead locks, so a writer that takes the allowance away and ends the user's families (a sweep) conflicts
 // with this issue, and no second connection is taken while tx is open. The instant of the question is the transaction's now(): the token
@@ -154,7 +154,7 @@ type sessionAsk struct {
 // z0.At, the request's clock (IdentityPredicates models that one). It answers nil (the rows allow), an error that matches errSessionRefused (they refuse or decide nothing),
 // or the error of the question (never a yes).
 // Law: SessionAsk.asked_keeps_cut
-func (m *Module) askSession(ctx context.Context, tx pgx.Tx, a sessionAsk) error {
+func (m *Identity) askSession(ctx context.Context, tx pgx.Tx, a sessionAsk) error {
 	var now time.Time
 	if err := tx.QueryRow(ctx, `SELECT now()`).Scan(&now); err != nil {
 		return err
@@ -204,7 +204,7 @@ const (
 // issueCode, in the SERIALIZABLE transaction that issues. It still asks through its own transaction ([z0.AllowedIn]): one connection. A refusal
 // is lifted by a second step only when the rows refused (never when none decided: StepUp.lean undetermined_never_challenges), the
 // session was a password login (a mail code never makes mfa) and the same question with the methods `pwd otp mfa` at age 0 is allowed.
-func (m *Module) askCode(ctx context.Context, c client, bs bsession) (v issueVerdict, err error) {
+func (m *Identity) askCode(ctx context.Context, c client, bs bsession) (v issueVerdict, err error) {
 	a := browserAsk(c, bs, consentKind(c, bs.kind))
 	err = m.serializable(ctx, true, func(tx pgx.Tx) error {
 		v = issueAllowed

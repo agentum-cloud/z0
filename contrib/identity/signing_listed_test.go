@@ -28,11 +28,11 @@ func TestAHandListedSigningKeyServesOnlyTheModulesOwnDo(t *testing.T) {
 	}
 
 	// The module's own Do: a key listed by hand serves the module the context carries.
-	if got := (SigningKey{}).module(own, req(z0.OpPatch, "rotate", moduleName)); got != m {
+	if got := (SigningKey{}).module(own, req(z0.OpPatch, "rotate", handlerName)); got != m {
 		t.Fatalf("the module's own write through a hand-listed key serves %v", got)
 	}
 	// an empty patch is refused, even the module's own: a key changes by its life alone
-	if err := hook(own, req(z0.OpPatch, "", moduleName), maps.Clone(old)); err == nil {
+	if err := hook(own, req(z0.OpPatch, "", handlerName), maps.Clone(old)); err == nil {
 		t.Error("an empty patch of the module was taken")
 	}
 
@@ -40,7 +40,7 @@ func TestAHandListedSigningKeyServesOnlyTheModulesOwnDo(t *testing.T) {
 		handler string
 		keyed   bool
 	}{
-		"no key in the context":    {handler: moduleName},
+		"no key in the context":    {handler: handlerName},
 		"the key, another handler": {handler: "another_module", keyed: true},
 	} {
 		t.Run(name, func(t *testing.T) {

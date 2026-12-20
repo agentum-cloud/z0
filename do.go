@@ -329,7 +329,7 @@ func (t Tx) List(resource string, limit int, conds ...Filter) ([]map[string]any,
 	return recs, err
 }
 
-// answer ends a write of op on resource: its error fails the Do (and is the public one), its record is the answer. A module's write that
+// answer ends a write of op on resource: its error fails the Do (and is the public one), its record is the answer. A handler's write that
 // the rules refuse is logged.
 func (t Tx) answer(resource, op string, rec model.Record, err error) (map[string]any, error) {
 	if err != nil {

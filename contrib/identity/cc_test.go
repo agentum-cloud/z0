@@ -16,7 +16,7 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-func ccUser(t *testing.T, m *Module, email string) string {
+func ccUser(t *testing.T, m *Identity, email string) string {
 	t.Helper()
 	served(m) // the rows of the operator are in force before AddUser
 	a, err := AddUser(context.Background(), m.pool, email, goodPassword)
@@ -27,7 +27,7 @@ func ccUser(t *testing.T, m *Module, email string) string {
 }
 
 // machine is a client the operator made for a machine.
-func machine(t *testing.T, m *Module, edit func(*ClientSpec)) (cfx, string) {
+func machine(t *testing.T, m *Identity, edit func(*ClientSpec)) (cfx, string) {
 	t.Helper()
 	s := ClientSpec{Name: "robot", Method: authBasic, Scopes: []string{"notes:read", "notes:write"}, Actor: ccUser(t, m, "robot-"+newID(t)+"@example.com")}
 	if edit != nil {
@@ -46,7 +46,7 @@ func newID(t *testing.T) string {
 }
 
 // ccAsk is the grant with the secret in the Basic header.
-func ccAsk(t *testing.T, m *Module, c cfx, extra url.Values) (int, map[string]any, *httptest.ResponseRecorder) {
+func ccAsk(t *testing.T, m *Identity, c cfx, extra url.Values) (int, map[string]any, *httptest.ResponseRecorder) {
 	t.Helper()
 	f := url.Values{"grant_type": {"client_credentials"}}
 	for k, v := range extra {
@@ -55,7 +55,7 @@ func ccAsk(t *testing.T, m *Module, c cfx, extra url.Values) (int, map[string]an
 	return newAgent(t, m).token(f, basic(c.id, c.secret)...)
 }
 
-func accessRows(t *testing.T, m *Module, c cfx) int {
+func accessRows(t *testing.T, m *Identity, c cfx) int {
 	return countWhere(t, m.pool, "token", "client_id = $1", c.id)
 }
 

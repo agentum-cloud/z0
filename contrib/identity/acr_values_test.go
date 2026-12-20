@@ -20,7 +20,7 @@ import (
 
 // advertised is the acr this server says it meets, as a relying party reads it: acr_values_supported of the discovery document, never a constant
 // of the Go (RFC9470-5-2).
-func advertised(t *testing.T, m *Module) string {
+func advertised(t *testing.T, m *Identity) string {
 	t.Helper()
 	var d struct {
 		ACR []string `json:"acr_values_supported"`

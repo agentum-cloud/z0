@@ -84,10 +84,10 @@ func OpenAsCore(resource, field, id, stored string) (any, error) {
 }
 
 // ForgetKeys drops the private keys the module holds in memory, as a replica that has not signed yet: its next signature reads its key through core.
-func (m *Module) ForgetKeys() { m.opened.Clear() }
+func (m *Identity) ForgetKeys() { m.opened.Clear() }
 
 // OpenKeys is the read of the active and next keys the start makes, through core; ctx is the app's.
-func (m *Module) OpenKeys(ctx context.Context) error { return m.openKeys(ctx) }
+func (m *Identity) OpenKeys(ctx context.Context) error { return m.openKeys(ctx) }
 
 // WithHandler and Heard are the doubles of a handler, for the external tests: one set.
 var WithHandler, Heard = withHandler, heard
@@ -96,7 +96,7 @@ var WithHandler, Heard = withHandler, heard
 var CaptureLogs = logs
 
 // BrowserFor makes a browser session of the user as a login of the pages does, in a Do on ctx (the app's), and returns its cookie and its family.
-func (m *Module) BrowserFor(ctx context.Context, uid string) (cookie, family string, err error) {
+func (m *Identity) BrowserFor(ctx context.Context, uid string) (cookie, family string, err error) {
 	write, set := m.newBrowser(httptest.NewRequest("GET", "/", nil).WithContext(ctx))
 	if err = z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error { return write(dtx, uid, []string{amrPassword}) }); err != nil {
 		return "", "", err
@@ -114,24 +114,24 @@ func (m *Module) BrowserFor(ctx context.Context, uid string) (cookie, family str
 
 // Spy tells f of each question the module puts to the rows itself: a mint's create of api_key (before the write), a registration's
 // create of oauth_client and a consent's create or widen of oauth_grant, with who asks. A test double that counts or watches; the rows alone answer.
-func (m *Module) Spy(f func(z0.Request, z0.Principal)) { m.spy.Store(&f) }
+func (m *Identity) Spy(f func(z0.Request, z0.Principal)) { m.spy.Store(&f) }
 
 // MailSlots is the channel of the mails being queued: a test fills it to see the bound.
-func MailSlots(m *Module) chan struct{} { return m.mailSlots }
+func MailSlots(m *Identity) chan struct{} { return m.mailSlots }
 
 // Self is the handle of the module's handler, for a test that acts as it (z0.AsHandlerFor).
-func (m *Module) Self() z0.Handler { return m.self }
+func (m *Identity) Self() z0.Handler { return m.self }
 
 // OptionsWithoutSeed is Plugin with no first table of session: an app built on it has none in force, so it is closed.
-func (m *Module) OptionsWithoutSeed() []z0.Option { return m.optionsWithStart() }
+func (m *Identity) OptionsWithoutSeed() []z0.Option { return m.optionsWithStart() }
 
 // optionsWithStart is the plugin with the start and no seed of session; options has neither (a test that runs an app with no table of
 // session, or with no first key). Each keeps the tables of the Private resources (a parent's cascade is judged by them: with none, every delete
 // of a parent that has a child is refused) and registers the handler again, so the handle the module keeps is the one this option registers.
-func (m *Module) optionsWithStart() []z0.Option { return m.variant(false, true) }
-func (m *Module) options() []z0.Option          { return m.variant(false, false) }
+func (m *Identity) optionsWithStart() []z0.Option { return m.variant(false, true) }
+func (m *Identity) options() []z0.Option          { return m.variant(false, false) }
 
-func (m *Module) variant(seed, start bool) []z0.Option {
+func (m *Identity) variant(seed, start bool) []z0.Option {
 	p := m.plugin()
 	if !seed {
 		p.Seed = []byte("[" + privateSeed() + "]")
@@ -145,15 +145,15 @@ func (m *Module) variant(seed, start bool) []z0.Option {
 }
 
 // askTheRows puts the questions of the module back to the rows of the app (z0.Allowed), after a test double took them (grantsBy).
-func askTheRows(m *Module) { m.allowed, m.askIn = z0.Allowed, z0.AllowedIn }
+func askTheRows(m *Identity) { m.allowed, m.askIn = z0.Allowed, z0.AllowedIn }
 
 // FailIssues makes the question of an issue to the table of session fail with err (the rows cannot be read), before the app serves a request.
-func (m *Module) FailIssues(err error) {
+func (m *Identity) FailIssues(err error) {
 	m.askIn = func(context.Context, pgx.Tx, z0.Request, z0.Principal) error { return err }
 }
 
 // SpyConsent tells f of who asks each question about the grants (the connected applications), then asks the rows as the module does.
-func (m *Module) SpyConsent(f func(z0.Principal)) {
+func (m *Identity) SpyConsent(f func(z0.Principal)) {
 	next := m.allowed
 	m.allowed = func(ctx context.Context, req z0.Request, who z0.Principal) error {
 		if req.Resource == "oauth_grant" {
@@ -166,7 +166,7 @@ func (m *Module) SpyConsent(f func(z0.Principal)) {
 
 // alsoIn makes the question put through a transaction (askIn, the account page's: it asks inside its read-only transaction) meet the double that
 // replaced m.allowed for the resources of the page (oauth_grant, oauth_client); any other question (an issue's, the session's) goes where it went.
-func (m *Module) alsoIn() {
+func (m *Identity) alsoIn() {
 	next, double := m.askIn, m.allowed
 	m.askIn = func(ctx context.Context, tx pgx.Tx, req z0.Request, who z0.Principal) error {
 		if req.Resource == "oauth_grant" || req.Resource == "oauth_client" {
@@ -182,7 +182,7 @@ type grantAsker interface {
 }
 
 // grantsBy answers the questions about oauth_grant with c (an error is the error, a no is z0.ErrForbidden); the rest goes where it went.
-func (m *Module) grantsBy(c grantAsker) {
+func (m *Identity) grantsBy(c grantAsker) {
 	next := m.allowed
 	m.allowed = func(ctx context.Context, req z0.Request, who z0.Principal) error {
 		if req.Resource != "oauth_grant" {
@@ -201,7 +201,7 @@ func (m *Module) grantsBy(c grantAsker) {
 }
 
 // SignIDToken signs claims as the module signs an ID token: the active key of the first algorithm, typ JWT.
-func (m *Module) SignIDToken(ctx context.Context, claims []byte) (string, error) {
+func (m *Identity) SignIDToken(ctx context.Context, claims []byte) (string, error) {
 	return m.signWith(ctx, m.algs()[0], claims, "JWT")
 }
 
@@ -224,7 +224,7 @@ const adminActor = "00000000-0000-4000-8000-0000000000ad"
 var ErrInvalidPassword = errors.New("identity: " + passwordRule)
 
 func asModule(ctx context.Context, pool *pgxpool.Pool, fn func(tx z0.Tx) error) error {
-	h, opt := z0.WithPlugin(z0.Plugin{Name: moduleName})
+	h, opt := z0.WithPlugin(z0.Plugin{Name: handlerName})
 	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthClientSecret{}, OAuthGrant{}}, z0.WithPool(pool), opt)
 	if err != nil {
 		return err
@@ -409,7 +409,7 @@ func AddUser(ctx context.Context, pool *pgxpool.Pool, email, password string) (A
 
 var HoldPasswordRow, WaitForLocks = holdPasswordRow, waitForLocks
 
-func (m *Module) ExportedAccount(ctx context.Context, key string) (Account, string, bool, error) {
+func (m *Identity) ExportedAccount(ctx context.Context, key string) (Account, string, bool, error) {
 	return m.account(ctx, key)
 }
 
@@ -432,7 +432,7 @@ func CountKeyDraws(t interface{ Cleanup(func()) }) *atomic.Int64 {
 
 // MarkVerified is the proof of the address of the user id as the code of a verify makes it (win), in a transaction of its own (the cut's deletes
 // included): it reports whether the address was proved (a verified or an unknown user: no).
-func (m *Module) MarkVerified(ctx context.Context, id string, signup bool) (changed bool, err error) {
+func (m *Identity) MarkVerified(ctx context.Context, id string, signup bool) (changed bool, err error) {
 	err = z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
 		changed = false
 		var key string
@@ -447,31 +447,31 @@ func (m *Module) MarkVerified(ctx context.Context, id string, signup bool) (chan
 }
 
 // ActUser makes the action of the user id as the module's own code does: in one Do of the module itself (a confirmed fact needs no row).
-func (m *Module) ActUser(ctx context.Context, id, action string, set map[string]any) error {
+func (m *Identity) ActUser(ctx context.Context, id, action string, set map[string]any) error {
 	return z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error { return actUser(tx, id, action, set) })
 }
 
 // Collect runs the module's collection of the garbage of an action of an administrator on the user id, as the outbox delivers it (a test runs it twice, or late).
-func (m *Module) Collect(ctx context.Context, id, action string) error {
+func (m *Identity) Collect(ctx context.Context, id, action string) error {
 	return m.collect(ctx, nil, z0.Event{RecordID: id, Action: action})
 }
 
 // CallerTx runs callerTx as a route does, for the user and the access token given, as the module itself; fn is the route's own work.
-func (m *Module) CallerTx(w http.ResponseWriter, r *http.Request, user, tokenID string, fn func(z0.Tx) error) {
+func (m *Identity) CallerTx(w http.ResponseWriter, r *http.Request, user, tokenID string, fn func(z0.Tx) error) {
 	m.callerTx(w, r, caller{id: user, tokenID: tokenID}, false, "the test's write", z0.AsHandler(m.self), func(tx z0.Tx, _ tokenRow) (*factorNo, error) { return nil, fn(tx) })
 }
 
 // SetRegistration turns dynamic registration on or off and sets its throttle and its cap, before an app is built on the module.
-func (m *Module) SetRegistration(on bool, rate, maxClients int) {
+func (m *Identity) SetRegistration(on bool, rate, maxClients int) {
 	m.reg.dcr.Default, m.reg.dcrRate.Default, m.reg.dcrMax.Default = on, rate, maxClients
 }
 
 // SetRegistrationPerAddress sets how many registered clients one address may have.
-func (m *Module) SetRegistrationPerAddress(n int) { m.reg.dcrPerAddr.Default = n }
+func (m *Identity) SetRegistrationPerAddress(n int) { m.reg.dcrPerAddr.Default = n }
 
 // Judge runs the judge of a second factor in a Do of the module's handler (the secret opens for it alone: ctx is the app's, appCtx) and,
 // after the commit, tells a spent recovery code through the bounded mail, as the callers of secondFactor tell it in their own (NIST SP 800-63B-4 4.2).
-func (m *Module) Judge(ctx context.Context, userID, code, recovery string) (ok bool, err error) {
+func (m *Identity) Judge(ctx context.Context, userID, code, recovery string) (ok bool, err error) {
 	var used string
 	err = z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) (e error) {
 		j, e := m.secondFactor(ctx, dtx, userID, code, recovery)
@@ -486,7 +486,7 @@ func (m *Module) Judge(ctx context.Context, userID, code, recovery string) (ok b
 
 // ResetFactor is the whole factor reset of the user as the module makes it in the override's transaction (after the rows judged the
 // administrator), and says whether the user had a factor, which the person is told of.
-func (m *Module) ResetFactor(ctx context.Context, user string) (had bool, err error) {
+func (m *Identity) ResetFactor(ctx context.Context, user string) (had bool, err error) {
 	err = z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) (e error) { had, e = m.resetFactor(dtx, user); return e })
 	return had, err
 }
@@ -497,14 +497,14 @@ func TOTPCode(secret []byte, step int64) string { return hotp(secret, uint64(ste
 const TOTPStepSQL = totpStepSQL
 
 // Prune is the module's job of the hourly loop, run by a test on its own (the loop calls it as the plugin's Prune).
-func (m *Module) Prune(ctx context.Context) (int64, error) { return m.prune(ctx) }
+func (m *Identity) Prune(ctx context.Context) (int64, error) { return m.prune(ctx) }
 
 // AddNextKey is the module's own create of the next key, which the scheduled rotation makes.
-func (m *Module) AddNextKey(ctx context.Context, alg string) (string, error) {
+func (m *Identity) AddNextKey(ctx context.Context, alg string) (string, error) {
 	return m.addNextKey(ctx, alg)
 }
 
 // Rotate is the module's own rotation, which the schedule makes.
-func (m *Module) Rotate(ctx context.Context, alg string) (string, error) {
+func (m *Identity) Rotate(ctx context.Context, alg string) (string, error) {
 	return m.rotateKey(ctx, alg)
 }

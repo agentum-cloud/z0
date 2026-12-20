@@ -18,7 +18,7 @@ import (
 )
 
 // counting counts the logins that got through: one access token row per verified password (a closed pool wrote none).
-type counting struct{ m *Module }
+type counting struct{ m *Identity }
 
 func (c counting) Load() (n int) {
 	_ = c.m.pool.QueryRow(context.Background(), `SELECT count(*) FROM token WHERE kind = 'access'`).Scan(&n)
@@ -30,14 +30,14 @@ func throttleSQL(l string) bool {
 	return strings.Contains(l, "from attempt ") || strings.Contains(l, "into attempt ")
 }
 
-func newCounting(t *testing.T) (*Module, counting) {
+func newCounting(t *testing.T) (*Identity, counting) {
 	t.Helper()
 	m := newModule(t, newDB(t, nil), nil)
 	return m, counting{m}
 }
 
 // attempts counts the rows of a key.
-func attempts(t *testing.T, m *Module, key string) (n int) {
+func attempts(t *testing.T, m *Identity, key string) (n int) {
 	t.Helper()
 	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM attempt WHERE key = $1`, key).Scan(&n); err != nil {
 		t.Fatal(err)
@@ -46,7 +46,7 @@ func attempts(t *testing.T, m *Module, key string) (n int) {
 }
 
 // seed writes n attempts of a key, each age old.
-func seed(t *testing.T, m *Module, key string, n int, age time.Duration) {
+func seed(t *testing.T, m *Identity, key string, n int, age time.Duration) {
 	t.Helper()
 	if _, err := m.pool.Exec(context.Background(), `INSERT INTO attempt (id, key, at) SELECT gen_random_uuid(), $1, now() - make_interval(secs => $3) FROM generate_series(1, $2)`, key, n, age.Seconds()); err != nil {
 		t.Fatal(err)
@@ -489,11 +489,11 @@ func TestPruneRunsAtReadCommitted(t *testing.T) {
 func TestAddrKey(t *testing.T) {
 	t.Parallel()
 	proxy := netip.MustParsePrefix("10.0.0.0/8")
-	m := &Module{cfg: Config{TrustedProxies: []netip.Prefix{proxy}}}
-	plain := &Module{}
+	m := &Identity{cfg: Config{TrustedProxies: []netip.Prefix{proxy}}}
+	plain := &Identity{}
 	for _, tc := range []struct {
 		name   string
-		m      *Module
+		m      *Identity
 		remote string
 		xff    []string
 		want   string

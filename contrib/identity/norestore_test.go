@@ -17,7 +17,7 @@ import (
 // Law: Reference.deleted_stays_deleted
 func TestNoResourceOfTheModuleIsRestored(t *testing.T) {
 	t.Parallel()
-	m := &Module{cfg: Config{Issuer: "https://idp.example.com"}}
+	m := &Identity{cfg: Config{Issuer: "https://idp.example.com"}}
 	if !m.provider() {
 		t.Fatal("the module is not a provider: the test would miss the provider's resources")
 	}

@@ -46,7 +46,7 @@ func normalResource(s string) string {
 }
 
 // issuable says a token may be issued for aud: an audience of this server, or the resource of a live confidential client (a resource server).
-func (m *Module) issuable(ctx context.Context, q queryer, aud string) (ok bool, err error) {
+func (m *Identity) issuable(ctx context.Context, q queryer, aud string) (ok bool, err error) {
 	if slices.Contains(m.audiences(), aud) {
 		return true, nil
 	}
@@ -58,9 +58,9 @@ func (m *Module) issuable(ctx context.Context, q queryer, aud string) (ok bool, 
 }
 
 // introspect is POST /introspect (RFC 7662). The caller is a confidential client, authenticated as at /token. The answer is active only for a
-// token that [Module.Verify] accepts and whose audience holds the resource of the caller's row; every other token, and every token for a
+// token that [Identity.Verify] accepts and whose audience holds the resource of the caller's row; every other token, and every token for a
 // caller with no resource, is {"active":false} and nothing else. token_type_hint is not read: the prefix of a token says what it is.
-func (m *Module) introspect(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) introspect(w http.ResponseWriter, r *http.Request) {
 	f, ok := form(w, r)
 	if !ok || !checkForm(w, f, introspectForm) {
 		return

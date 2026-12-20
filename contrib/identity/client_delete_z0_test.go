@@ -23,7 +23,7 @@ import (
 // (the rows of oauth_grant judge it, the outbox row of each is left, the trigger revokes its tokens), all in the one transaction of the delete.
 
 // deleteClientAsModule deletes the client with this client_id through the engine, as the module (the row of the app for $request.handler = identity).
-func deleteClientAsModule(t *testing.T, m *Module, clientID string) error {
+func deleteClientAsModule(t *testing.T, m *Identity, clientID string) error {
 	t.Helper()
 	var id string
 	if err := m.pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_clients WHERE client_id = $1 AND deleted_at IS NULL`, clientID).Scan(&id); err != nil {
@@ -47,7 +47,7 @@ const personReadsClients = `{"key":"person-reads-clients","when":{"all":[{"field
 const personEndsAnyGrant = `{"key":"person-ends-any-grant","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
 
 // deleteClientAsPerson deletes the client through the engine as the person (a call of the API takes the same path).
-func deleteClientAsPerson(t *testing.T, m *Module, uid, clientID string) error {
+func deleteClientAsPerson(t *testing.T, m *Identity, uid, clientID string) error {
 	t.Helper()
 	var id string
 	if err := m.pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_clients WHERE client_id = $1 AND deleted_at IS NULL`, clientID).Scan(&id); err != nil {
@@ -61,7 +61,7 @@ func deleteClientAsPerson(t *testing.T, m *Module, uid, clientID string) error {
 
 // deleteRig is a provider with ann and bob, each with a consent to one client (and tokens of it), and an app whose rows of oauth_grant are rows (ahead of
 // the persons' consents, the persons' own deletes and the module's) and that hears every write of a grant.
-func deleteRig(t *testing.T, rows ...string) (m *Module, pool *pgxpool.Pool, c cfx, ann string) {
+func deleteRig(t *testing.T, rows ...string) (m *Identity, pool *pgxpool.Pool, c cfx, ann string) {
 	t.Helper()
 	m, pool, _ = pm(t)
 	ann = signed(t, m, "ann@example.com", goodPassword, true)

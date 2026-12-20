@@ -18,7 +18,7 @@ import (
 )
 
 // browse is an agent that goes through the assembled app.
-func browse(t *testing.T, m *Module) *agent {
+func browse(t *testing.T, m *Identity) *agent {
 	a := newAgent(t, m)
 	a.through = served(m)
 	return a
@@ -198,7 +198,7 @@ func TestConsentAskedWithTheMergedRecord(t *testing.T) {
 }
 
 // servedWithRows is served(m) on the shipped tables, the table of resource res made of rows.
-func servedWithRows(t *testing.T, m *Module, res string, rows ...string) http.Handler {
+func servedWithRows(t *testing.T, m *Identity, res string, rows ...string) http.Handler {
 	t.Helper()
 	verify := noTokens
 	app, err := NewApp(m.Resources(), m.Plugin(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"), shippedFor(m, map[string][]func([]Row) []Row{res: {Rows(rows...)}}))
@@ -311,7 +311,7 @@ func TestUnconsentOfAnOlderGrantIdRevokesTheKeysRow(t *testing.T) {
 	}
 }
 
-func appsOfActor(t *testing.T, m *Module, actor string) (out []app) {
+func appsOfActor(t *testing.T, m *Identity, actor string) (out []app) {
 	t.Helper()
 	if err := z0.Do(appCtx(m), z0.AsHandler(m.self), func(tx z0.Tx) (e error) {
 		out, e = m.grantsOf(tx.Context(), tx.SQL(), z0.Principal{Actor: actor, Kind: z0.KindPerson})

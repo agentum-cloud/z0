@@ -108,7 +108,7 @@ type caller struct {
 
 // reauth throttles and checks the caller of a sensitive change: the current password (it must match when given), or a fresh login. It
 // answers itself and returns false when it refuses. The throttle is counted before a hash; a stale caller with no password costs none.
-func (m *Module) reauth(w http.ResponseWriter, r *http.Request, kind string, p z0.Principal, tokenID, current string) (c caller, ok bool) {
+func (m *Identity) reauth(w http.ResponseWriter, r *http.Request, kind string, p z0.Principal, tokenID, current string) (c caller, ok bool) {
 	if len(current) > maxPassword {
 		problem(w, http.StatusBadRequest, "invalid_record", passwordSizeRule, 0)
 		return c, false
@@ -176,8 +176,8 @@ const setPassword = `INSERT INTO password AS w (user_id, hash, changed_at) SELEC
 	ON CONFLICT (user_id) DO UPDATE SET hash = EXCLUDED.hash, rehashed_from = NULL, changed_at = now(), version = w.version + 1, updated_at = now()`
 
 // passwordBody is the body of POST /users/{id}/change_password: the route's document and the handler's read are this one declaration. The
-// floor of the Body is the least the setting identity.password.min_length can be (the running minimum is [Module.passwordOK]'s) and the
-// ceiling is in characters, below the 1024 bytes [maxPassword] that [Module.reauth] and the hash keep.
+// floor of the Body is the least the setting identity.password.min_length can be (the running minimum is [Identity.passwordOK]'s) and the
+// ceiling is in characters, below the 1024 bytes [maxPassword] that [Identity.reauth] and the hash keep.
 var passwordBody = z0.Body{
 	z0.String("current").MaxLen(maxPassword).Optional().Secret(),
 	z0.String("new").MinLen(minPassword).MaxLen(maxPassword).Secret(),
@@ -187,10 +187,10 @@ var passwordBody = z0.Body{
 // own login): the current password or a fresh login, a new password of 8 to 1024 bytes. One transaction reads the token again, makes the action
 // (the rows of the app judge it) with the instant of the credential change (credentials_changed_at, as a reset: Accounts.credReset), sets the hash and
 // revokes the user's other sessions (the caller's family stays). The keys, the consents and the links to other providers' sign-ins made before the
-// instant are deleted in the same transaction ([Module.cutRows]; a refused delete fails the change whole): a password changed because another held
+// instant are deleted in the same transaction ([Identity.cutRows]; a refused delete fails the change whole): a password changed because another held
 // it must not leave that one's key or sign-in. The same transaction revokes every live token of an application of the person ([revokeClientTokens]), so they
 // end at the commit and the person consents again; the deleted grants only tidy (their cascade into token). The address is told through the mail plugin: the notice is a row of `mail` in the same transaction. 204. The password is in no record, event, outbox row or error.
-func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) changePassword(w http.ResponseWriter, r *http.Request) {
 	p, tokenID, ok := ownBearer(w, r)
 	if !ok {
 		return
@@ -275,7 +275,7 @@ var emailBody = z0.Body{
 // login): the current password or a fresh login, and the new address. It makes the action (the rows of the app judge it), sends a
 // verify code to the NEW address (the challenge keeps the family of the caller's session: it is judged only while that session lives) and answers 202 {challenge, expires_in} whether that address is free or taken (for a taken one the
 // challenge belongs to no user). The address changes when the code is verified at POST {Prefix}/otp/verify.
-func (m *Module) changeEmail(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) changeEmail(w http.ResponseWriter, r *http.Request) {
 	p, tokenID, ok := ownBearer(w, r)
 	if !ok {
 		return

@@ -59,12 +59,12 @@ var callerStale = &factorNo{}
 // principal, so the write carries them. what is the 503 text. It answers every refusal itself and returns done when fn did its work, and refused
 // when fn's refusal (its factorNo) was COMMITTED (what it wrote, a wrong code's count, is kept): a transaction that failed, a token that is gone
 // or stale and a refusal of the rows are neither, so a record that says "refused" is true.
-func (m *Module) callerTx(w http.ResponseWriter, r *http.Request, c caller, needFresh bool, what string, auth z0.Authority, fn func(z0.Tx, tokenRow) (*factorNo, error)) (done, refused bool) {
+func (m *Identity) callerTx(w http.ResponseWriter, r *http.Request, c caller, needFresh bool, what string, auth z0.Authority, fn func(z0.Tx, tokenRow) (*factorNo, error)) (done, refused bool) {
 	return m.callerTell(w, r, c, needFresh, what, auth, func(dtx z0.Tx, t tokenRow, _ func(Message) error) (*factorNo, error) { return fn(dtx, t) })
 }
 
-// callerTell is callerTx whose fn may queue, by tell, the notice of a write that must commit whatever its notice does ([Module.tellDo]).
-func (m *Module) callerTell(w http.ResponseWriter, r *http.Request, c caller, needFresh bool, what string, auth z0.Authority, fn func(z0.Tx, tokenRow, func(Message) error) (*factorNo, error)) (done, refused bool) {
+// callerTell is callerTx whose fn may queue, by tell, the notice of a write that must commit whatever its notice does ([Identity.tellDo]).
+func (m *Identity) callerTell(w http.ResponseWriter, r *http.Request, c caller, needFresh bool, what string, auth z0.Authority, fn func(z0.Tx, tokenRow, func(Message) error) (*factorNo, error)) (done, refused bool) {
 	var gone, stale bool
 	var no *factorNo
 	err := m.tellDo(r.Context(), auth, func(dtx z0.Tx, tell func(Message) error) error {
@@ -130,7 +130,7 @@ func lockUser(ctx context.Context, tx pgx.Tx, id string) error {
 }
 
 // totpIssuer is the name an authenticator app shows: the host of the issuer, or of the resource.
-func (m *Module) totpIssuer() string {
+func (m *Identity) totpIssuer() string {
 	from := m.cfg.Issuer
 	if from == "" {
 		from = m.cfg.Resource
@@ -145,7 +145,7 @@ func (m *Module) totpIssuer() string {
 // written): it writes an unconfirmed factor (it replaces an older unconfirmed one) and answers its secret, once. The rows of the app judge the action;
 // the secret is sealed by core at the row's address (Tx.Seal) and is in no record, event or outbox row, and each call draws a new one. A user whose
 // address is not verified enrols nothing (403 verified_email_required).
-func (m *Module) mfaEnroll(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) mfaEnroll(w http.ResponseWriter, r *http.Request) {
 	p, tokenID, ok := ownPerson(w, r)
 	if !ok {
 		return
@@ -246,7 +246,7 @@ const confirmSQL = `UPDATE mfa f SET last_step = $2, confirmed_at = $3 WHERE use
 // unconfirmed authenticator of the user is left.
 // Law: IdentityPredicates.factor_column_exact
 // The control, a confirm stamped below the cut: IdentityPredicates.lagging_confirm_splits.
-func (m *Module) confirmFactor(ctx context.Context, dtx z0.Tx, user string, step int64, digests []string) (email string, found bool, err error) {
+func (m *Identity) confirmFactor(ctx context.Context, dtx z0.Tx, user string, step int64, digests []string) (email string, found bool, err error) {
 	tx := dtx.SQL()
 	err = tx.QueryRow(ctx, confirmSQL, user, step, z0.At(dtx.Context())).Scan(&email)
 	switch {
@@ -261,9 +261,9 @@ func (m *Module) confirmFactor(ctx context.Context, dtx z0.Tx, user string, step
 	return email, true, markFactor(dtx, user, true)
 }
 
-// judged is what [Module.secondFactor] decided: ok when the code was accepted and spent; locked when a TOTP code was not judged because
+// judged is what [Identity.secondFactor] decided: ok when the code was accepted and spent; locked when a TOTP code was not judged because
 // the factor has too many failures; tell, the user's address, when this refusal is the one that reached the cap (told in the same transaction by
-// [lockedNotice]); used, the user's address, when the code accepted was a recovery code (told in the same transaction by [Module.usedNotice]).
+// [lockedNotice]); used, the user's address, when the code accepted was a recovery code (told in the same transaction by [Identity.usedNotice]).
 type judged struct {
 	ok, locked bool
 	tell, used string
@@ -273,9 +273,9 @@ type judged struct {
 // recovery is not empty, else a TOTP code of the confirmed factor. What it accepts it spends by ONE conditional UPDATE, and a success of either
 // kind ends the count of failures. A TOTP code that was compared and refused (a right code of a spent step too) adds one failure, up to
 // identity.mfa.max_failures, from where no TOTP code is judged (RFC 4226 7.2); the caller must commit the Do for a refusal too, whatever the notice
-// of the lock does ([lockedNotice] in a [Module.tellDo]). A factor whose seal does not open counts nothing, or a deployment with a wrong key would lock every
+// of the lock does ([lockedNotice] in a [Identity.tellDo]). A factor whose seal does not open counts nothing, or a deployment with a wrong key would lock every
 // person. The caller has passed the throttle (kind "mfa", keyed by the user) and commits what the factor was for in the same transaction.
-func (m *Module) secondFactor(ctx context.Context, dtx z0.Tx, userID, code, recovery string) (judged, error) {
+func (m *Identity) secondFactor(ctx context.Context, dtx z0.Tx, userID, code, recovery string) (judged, error) {
 	tx := dtx.SQL()
 	if recovery != "" {
 		s := strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(recovery))
@@ -329,14 +329,14 @@ func (m *Module) secondFactor(ctx context.Context, dtx z0.Tx, userID, code, reco
 
 // usedNotice queues, in the transaction dtx that judged j, the notice that a recovery code was spent: a row of the resource mail that stands or
 // falls with the judgment (a login the rows refuse fails closed, the code unspent).
-func (m *Module) usedNotice(dtx z0.Tx, j judged, loc string) error {
+func (m *Identity) usedNotice(dtx z0.Tx, j judged, loc string) error {
 	if j.used == "" {
 		return nil
 	}
 	return m.notice(dtx, Message{To: j.used, Purpose: PurposeRecoveryCodeUsed, Locale: loc})
 }
 
-// lockedNotice tells the owner, by tell in the transaction of the count that judged j ([Module.tellDo]), that this refusal reached the cap of
+// lockedNotice tells the owner, by tell in the transaction of the count that judged j ([Identity.tellDo]), that this refusal reached the cap of
 // the factor. The count and the lock commit whatever the notice does: a notice that fails (the rows, the address) never rolls back the lock it
 // reports, as it could not if a client could make it fail.
 func lockedNotice(tell func(Message) error, j judged, loc string) error {
@@ -357,7 +357,7 @@ func logLocked(userID string, j judged) {
 // secret at the database's step and the one before. The secret is opened by core at the address of the row (Tx.Open), in dtx, a Do as the module's
 // handler. opened says the code was compared: without a factor, or when the sealed secret does not open (another key, a value moved from another row),
 // no code is.
-func (m *Module) matchFactor(ctx context.Context, dtx z0.Tx, userID, code, where string, args ...any) (step int64, ok, opened bool, err error) {
+func (m *Identity) matchFactor(ctx context.Context, dtx z0.Tx, userID, code, where string, args ...any) (step int64, ok, opened bool, err error) {
 	var id, sealed string
 	var now int64
 	err = dtx.SQL().QueryRow(ctx, `SELECT id::text, secret, `+totpStepSQL+` FROM mfa WHERE user_id = $1 AND `+where, append([]any{userID}, args...)...).Scan(&id, &sealed, &now) // #nosec G202 -- constants only
@@ -389,7 +389,7 @@ func openSecret(dtx z0.Tx, id, sealed string) ([]byte, error) {
 
 // mfaConfirm is the override of the action confirm_factor of the user, POST /users/{id}/confirm_factor (a person's own login, no Via): it proves the
 // unconfirmed factor with one of its codes, turns it on and answers the first recovery codes, once. The module's own confirmed fact: no row judges it.
-func (m *Module) mfaConfirm(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) mfaConfirm(w http.ResponseWriter, r *http.Request) {
 	p, tokenID, ok := ownPerson(w, r)
 	if !ok {
 		return
@@ -441,7 +441,7 @@ func (m *Module) mfaConfirm(w http.ResponseWriter, r *http.Request) {
 
 // mfaRegenerate is the override of the action regenerate_recovery of the user, POST /users/{id}/regenerate_recovery (a person's own login, no Via): it
 // replaces the recovery codes, only from a login that used the second factor, and answers the new codes, once. The rows of the app judge the action.
-func (m *Module) mfaRegenerate(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) mfaRegenerate(w http.ResponseWriter, r *http.Request) {
 	p, tokenID, ok := ownPerson(w, r)
 	if !ok {
 		return
@@ -479,7 +479,7 @@ func (m *Module) mfaRegenerate(w http.ResponseWriter, r *http.Request) {
 
 // mfaRemove is the override of the action remove_factor of the user, POST /users/{id}/remove_factor (a person's own login, no Via): it deletes the
 // factor and its codes, against a second factor judged as at a login. The module's own confirmed fact: no row judges it.
-func (m *Module) mfaRemove(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) mfaRemove(w http.ResponseWriter, r *http.Request) {
 	p, tokenID, ok := ownPerson(w, r)
 	if !ok {
 		return

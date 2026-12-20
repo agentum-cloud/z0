@@ -12,7 +12,7 @@ import (
 )
 
 // publicPathsOf are the distinct paths of the public routes of m but its documents (discovery, the JWKS and the passkey endpoints), sorted.
-func publicPathsOf(m *Module) []string {
+func publicPathsOf(m *Identity) []string {
 	var out []string
 	for _, d := range publicRoutes(m) {
 		if !strings.HasPrefix(d.ID, "discovery_") && d.ID != "jwks" && d.ID != "passkey_endpoints" && !slices.Contains(out, d.Path) {
@@ -35,7 +35,7 @@ func TestTheDeclaredRoutesAreTheOldPublicPathsOfEachMode(t *testing.T) {
 	wantOn := []string{"/authorize", "/login", "/login/passkey", "/mfa", "/mfa/enrol", "/mfa/passkey", "/consent", "/logout", "/token", "/revoke", "/register", "/introspect", "/end_session", "/account", "/account/revoke", "/account/end"}
 	for _, c := range []struct {
 		name string
-		m    *Module
+		m    *Identity
 		want []string
 	}{{"provider off", off, wantOff}, {"provider on", m, wantOn}} {
 		want := slices.Clone(c.want)

@@ -182,13 +182,13 @@ func TestAChildInsertRacingItsParentsDeleteLeavesNoOrphan(t *testing.T) {
 		noRow   bool // the run again writes no row and says errCannotAct; else nil
 	}
 	const deletesUsers = `{"key":"test-deletes-users","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
-	userDel := func(m *Module, uid string) func() error {
+	userDel := func(m *Identity, uid string) func() error {
 		servedWith(m, shippedFor(m, map[string][]func([]Row) []Row{"user": {After(deletesUsers)}})) // the module's delete of a user is a row of the test
 		return func() error {
 			return z0.Do(appCtx(m), z0.AsHandler(m.self), func(tx z0.Tx) error { _, e := tx.Delete("user", uid); return e })
 		}
 	}
-	ser := func(m *Module, w func(context.Context, pgx.Tx) error) func(context.Context, *raceGate) error {
+	ser := func(m *Identity, w func(context.Context, pgx.Tx) error) func(context.Context, *raceGate) error {
 		return func(ctx context.Context, g *raceGate) error {
 			return m.serializable(ctx, false, func(tx pgx.Tx) error {
 				if e := g.before(ctx, tx); e != nil {
@@ -211,16 +211,16 @@ func TestAChildInsertRacingItsParentsDeleteLeavesNoOrphan(t *testing.T) {
 	liveOf := func(t *testing.T, pool *pgxpool.Pool, table, col, id string) func() int {
 		return func() int { return countWhere(t, pool, table, col+" = $1 AND deleted_at IS NULL", id) }
 	}
-	cases := map[string]func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) rig{
-		"recovery under user": func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) rig {
+	cases := map[string]func(t *testing.T, m *Identity, pool *pgxpool.Pool, uid string) rig{
+		"recovery under user": func(t *testing.T, m *Identity, pool *pgxpool.Pool, uid string) rig {
 			_, codes := newRecovery()
 			return rig{write: ser(m, func(ctx context.Context, tx pgx.Tx) error { return replaceRecovery(ctx, tx, uid, codes) }), del: userDel(m, uid), orphans: liveOf(t, pool, "recovery", "user_id", uid), noRow: true}
 		},
-		"password under user": func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) rig {
+		"password under user": func(t *testing.T, m *Identity, pool *pgxpool.Pool, uid string) rig {
 			exec(t, pool, `DELETE FROM password WHERE user_id = $1`, uid) // the statement then inserts: an upsert of a live row would wait for the delete's lock
 			return rig{write: ser(m, func(ctx context.Context, tx pgx.Tx) error { return wrote(tx.Exec(ctx, setPassword, uid, "hash")) }), del: userDel(m, uid), orphans: liveOf(t, pool, "password", "user_id", uid), noRow: true}
 		},
-		"otp under user": func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) rig {
+		"otp under user": func(t *testing.T, m *Identity, pool *pgxpool.Pool, uid string) rig {
 			key, err := EmailKey("ann@example.com")
 			if err != nil {
 				t.Fatal(err)
@@ -230,7 +230,7 @@ func TestAChildInsertRacingItsParentsDeleteLeavesNoOrphan(t *testing.T) {
 				return e
 			}), del: userDel(m, uid), orphans: liveOf(t, pool, "otp", "user_id", uid)}
 		},
-		"mfa under user": func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) rig {
+		"mfa under user": func(t *testing.T, m *Identity, pool *pgxpool.Pool, uid string) rig {
 			return rig{write: func(ctx context.Context, g *raceGate) error {
 				return z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error {
 					if e := g.before(ctx, dtx.SQL()); e != nil {
@@ -248,12 +248,12 @@ func TestAChildInsertRacingItsParentsDeleteLeavesNoOrphan(t *testing.T) {
 				})
 			}, del: userDel(m, uid), orphans: liveOf(t, pool, "mfa", "user_id", uid), noRow: true}
 		},
-		"token under grant": func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) rig {
+		"token under grant": func(t *testing.T, m *Identity, pool *pgxpool.Pool, uid string) rig {
 			c := confidential(t, pool)
 			_, gid := seedFamily(t, m, pool, uid, c)
 			return rig{write: ser(m, clientToken(c, uid, gid, "")), del: func() error { _, e := m.revokeAs(appCtx(m), uid, c.id); return e }, orphans: liveOf(t, pool, "token", "grant_id", gid), noRow: true}
 		},
-		"token under oauth_client": func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) rig {
+		"token under oauth_client": func(t *testing.T, m *Identity, pool *pgxpool.Pool, uid string) rig {
 			c := confidential(t, pool)
 			seedFamily(t, m, pool, uid, c)
 			var row string

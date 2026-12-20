@@ -21,7 +21,7 @@ import (
 // regRig is an app with the provider whose dynamic registration is on (or not) and whose policy row for creating a client is the test's.
 type regRig struct {
 	pool *pgxpool.Pool
-	m    *identity.Module
+	m    *identity.Identity
 	srv  *httptest.Server
 	mode value // "": no row (refuses), "open": the allow-all row, "person": a person only
 	// signupClient is the open client the rig made: its sign-up helper sends it as client_id (the global switch is gone with the provider).
@@ -56,7 +56,7 @@ func newRegistrationRig(t *testing.T, on bool, rate, maxClients int) *regRig {
 		edit: func(c *identity.Config) {
 			c.Issuer, c.TrustedProxies = "http://localhost", []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}
 		},
-		module: func(m *identity.Module) { m.SetRegistration(on, rate, maxClients) },
+		module: func(m *identity.Identity) { m.SetRegistration(on, rate, maxClients) },
 	})
 	return &regRig{pool: r.pool, m: r.m, srv: r.srv, signupClient: r.signupClient}
 }

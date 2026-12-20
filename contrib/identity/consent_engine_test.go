@@ -28,7 +28,7 @@ const (
 
 // consentRig is a provider with ann signed in, an app whose consent rows of oauth_grant are rows (in place of the shipped consent), and a
 // handler that hears every write of a grant.
-func consentRig(t *testing.T, rows ...string) (m *Module, pool *pgxpool.Pool, uid string, c cfx) {
+func consentRig(t *testing.T, rows ...string) (m *Identity, pool *pgxpool.Pool, uid string, c cfx) {
 	t.Helper()
 	m, pool, _ = pm(t)
 	uid = signed(t, m, "ann@example.com", goodPassword, true)

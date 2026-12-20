@@ -575,7 +575,7 @@ func reading(n int) z0.Option {
 func TestCreateUserEvent(t *testing.T) {
 	t.Parallel()
 	ev := &userEvents{}
-	var mod atomic.Pointer[identity.Module]
+	var mod atomic.Pointer[identity.Identity]
 	r := newAppRig(t, nil, nil, []z0.Option{ev.option(), makeRoute(&mod)}) // POST /mk makes the user from the request's context
 	mod.Store(r.m)
 	ann, tk := r.user(t, "ann@example.com")

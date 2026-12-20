@@ -21,7 +21,7 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-var servedApps sync.Map // *Module to its servedApp
+var servedApps sync.Map // *Identity to its servedApp
 
 // noTokens is the verifier of an app whose requests carry no token of its own: the one double of it.
 func noTokens(context.Context, string) (z0.Principal, error) {
@@ -29,13 +29,13 @@ func noTokens(context.Context, string) (z0.Principal, error) {
 }
 
 // poolModules is the module a helper made over a pool, so that operatorReady can find the app whose first start puts the rows in force.
-var poolModules sync.Map // *pgxpool.Pool to *Module
+var poolModules sync.Map // *pgxpool.Pool to *Identity
 
 // operatorReady starts the app of the module made over pool, when a helper made one: the writes of the operator (AddUser, AddClient, SetClient,
 // RotateClientSecret, ResetSecondFactor) are judged by the rows in force in the database, and a seed is taken at the first start of a database only.
 func operatorReady(pool *pgxpool.Pool) {
 	if m, ok := poolModules.Load(pool); ok {
-		served(m.(*Module))
+		served(m.(*Identity))
 	}
 }
 
@@ -43,7 +43,7 @@ func operatorReady(pool *pgxpool.Pool) {
 // test serves.
 func operatorOnly(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
-	_, self := z0.WithPlugin(z0.Plugin{Name: moduleName}) // the seed's rows name the handler, and a row naming none registered is refused
+	_, self := z0.WithPlugin(z0.Plugin{Name: handlerName}) // the seed's rows name the handler, and a row naming none registered is refused
 	app, err := NewApp([]z0.Interface{User{}, OAuthClient{}, OAuthClientSecret{}, OAuthGrant{}}, z0.WithPool(pool), self,
 		z0.WithSeed([]byte(`[`+ShippedEntry("user")+`,`+ShippedEntry("oauth_client")+`]`)))
 	if err != nil {
@@ -59,7 +59,7 @@ type servedApp struct {
 
 // closeServed ends the app served made for m, if it made one: its outbox runner (every app with decision tables has the flow engine's) must
 // not poll the pool of the test after the test has closed it. The helpers that make a module register it, after the pool's own cleanup.
-func closeServed(m *Module) {
+func closeServed(m *Identity) {
 	if s, ok := servedApps.LoadAndDelete(m); ok {
 		s.(servedApp).app.Close()
 	}
@@ -67,11 +67,11 @@ func closeServed(m *Module) {
 
 // served is m in an assembled app, as a deployment has it: the routes that authenticate a client are tested through it, since what the
 // app does to a request before the module (the Authorization header of a public path) is part of the answer. The app lives until closeServed.
-func served(m *Module) http.Handler { return servedWith(m) }
+func served(m *Identity) http.Handler { return servedWith(m) }
 
 // servedWith is served with the options opts given to the app, when it is the first to make it (a seed is taken at the first start of a
 // database only: the app that carries a table is the first one made over it).
-func servedWith(m *Module, opts ...z0.Option) http.Handler {
+func servedWith(m *Identity, opts ...z0.Option) http.Handler {
 	if s, ok := servedApps.Load(m); ok {
 		return s.(servedApp).h
 	}
@@ -122,7 +122,7 @@ const moduleKeysActions = `"create","rotate","retire"`
 const openRegistrationRow = `{"key":"visitors-register","anonymous":true,"when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
 
 // shippedFor is the seed of an app of m on the shipped tables of its resources, the tables in edit changed (the key is the resource).
-func shippedFor(m *Module, edit map[string][]func([]Row) []Row, extra ...string) z0.Option {
+func shippedFor(m *Identity, edit map[string][]func([]Row) []Row, extra ...string) z0.Option {
 	return z0.WithSeed([]byte(ShippedSeed(m, nil, edit, extra...)))
 }
 
@@ -134,13 +134,13 @@ const consentsAtAnyKind = `{"key":"identity-writes-grant","when":{"all":[{"field
 var anyKind = map[string][]func([]Row) []Row{"oauth_grant": {Replace("identity-writes-grant", consentsAtAnyKind)}}
 
 // anyKindConsents serves m on the shipped tables with consentsAtAnyKind, with opts: the first app over the database.
-func anyKindConsents(m *Module, opts ...z0.Option) {
+func anyKindConsents(m *Identity, opts ...z0.Option) {
 	servedWith(m, append([]z0.Option{shippedFor(m, anyKind)}, opts...)...)
 }
 
 // registrationOpen serves m as anyKindConsents does (a registered client's ceiling is agent), with the operator's row that opens dynamic
 // registration: a test whose subject is a registered client.
-func registrationOpen(m *Module, opts ...z0.Option) {
+func registrationOpen(m *Identity, opts ...z0.Option) {
 	servedWith(m, append([]z0.Option{shippedFor(m, map[string][]func([]Row) []Row{"oauth_grant": anyKind["oauth_grant"], "oauth_client": {After(openRegistrationRow)}})}, opts...)...)
 }
 
@@ -167,14 +167,14 @@ func clientEntry(rows ...string) string { return ShippedEntry("oauth_client", Ro
 var grantSeed = ShippedSeed(nil, nil, nil)
 
 // appCtx is the context of the app served(m) makes: what a module's code outside a request gives to z0.Do (App.Context).
-func appCtx(m *Module) context.Context {
+func appCtx(m *Identity) context.Context {
 	served(m)
 	s, _ := servedApps.Load(m)
 	return s.(servedApp).app.Context(context.Background())
 }
 
 // publicRoutes are the routes of the module that need no token.
-func publicRoutes(m *Module) (out []z0.Route) {
+func publicRoutes(m *Identity) (out []z0.Route) {
 	for _, d := range m.routes() {
 		if d.Public {
 			out = append(out, d)
@@ -186,7 +186,7 @@ func publicRoutes(m *Module) (out []z0.Route) {
 // publicApp is the public routes of the module as the app calls them: each request carries the app, as App.ServeHTTP gives it, so the module's
 // writes by z0.Do (a login, a second step, a revoke) have the context they need. The routes themselves are the module's alone, with nothing of
 // the app before them. A test that posts concurrently warms the app first, with served(m): goroutines that race to make it time out at the start.
-func publicApp(m *Module) http.Handler {
+func publicApp(m *Identity) http.Handler {
 	h := http.NewServeMux()
 	for _, d := range publicRoutes(m) {
 		h.Handle(d.Method+" "+d.Path, d.Handler)
@@ -199,7 +199,7 @@ func publicApp(m *Module) http.Handler {
 }
 
 // formThrough posts a form to path of the assembled app with each of authorization as an Authorization header.
-func formThrough(m *Module, path string, form url.Values, authorization ...string) *httptest.ResponseRecorder {
+func formThrough(m *Identity, path string, form url.Values, authorization ...string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest("POST", path, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header["Authorization"] = authorization
@@ -210,7 +210,7 @@ func formThrough(m *Module, path string, form url.Values, authorization ...strin
 
 // documentRoute says p is a public cross-origin GET route of the module: the discovery documents and the JWKS are Routes, answered by core's
 // preflight, not PublicPaths.
-func documentRoute(m *Module, p string) bool {
+func documentRoute(m *Identity, p string) bool {
 	return slices.ContainsFunc(m.routes(), func(r z0.Route) bool {
 		return r.Path == p && r.Method == http.MethodGet && r.Public && r.CrossOrigin
 	})

@@ -24,7 +24,7 @@ import (
 const offlineScope = "notes:read offline_access"
 
 // issuedTo runs the flow for the client c and the user and returns the pair the client got (access and refresh).
-func issuedTo(t *testing.T, m *Module, c cfx, email string) (access, refresh string) {
+func issuedTo(t *testing.T, m *Identity, c cfx, email string) (access, refresh string) {
 	t.Helper()
 	a := newAgent(t, m)
 	v, chal := pkce()
@@ -50,17 +50,17 @@ func basic(id, secret string) []string {
 }
 
 // personWithdraw is the person's own ending of a grant (/account/revoke): the person actor.
-func personWithdraw(ctx context.Context, m *Module, actor, grantID string) (bool, error) {
+func personWithdraw(ctx context.Context, m *Identity, actor, grantID string) (bool, error) {
 	return m.withdrawGrant(ctx, z0.Principal{Actor: actor, Kind: z0.KindPerson}, grantID)
 }
 
 // revokeAt is POST /revoke with the form and headers; it answers the recorder.
-func revokeAt(m *Module, form url.Values, hdr ...string) *httptest.ResponseRecorder {
+func revokeAt(m *Identity, form url.Values, hdr ...string) *httptest.ResponseRecorder {
 	return revokeFrom(m, "192.0.2.1:1234", form, hdr...)
 }
 
 // revokeFrom is revokeAt from the address remote.
-func revokeFrom(m *Module, remote string, form url.Values, hdr ...string) *httptest.ResponseRecorder {
+func revokeFrom(m *Identity, remote string, form url.Values, hdr ...string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest("POST", "/revoke", strings.NewReader(form.Encode()))
 	req.RemoteAddr = remote
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -72,14 +72,14 @@ func revokeFrom(m *Module, remote string, form url.Values, hdr ...string) *httpt
 	return w
 }
 
-func live(t *testing.T, m *Module, access string) bool {
+func live(t *testing.T, m *Identity, access string) bool {
 	t.Helper()
 	_, err := m.Verify(context.Background(), access)
 	return err == nil
 }
 
 // canRefresh says the refresh token is not revoked and not expired (the row: asking the endpoint would spend the token).
-func canRefresh(t *testing.T, m *Module, _ cfx, refresh string) bool {
+func canRefresh(t *testing.T, m *Identity, _ cfx, refresh string) bool {
 	t.Helper()
 	var n int
 	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM token WHERE digest = $1 AND deleted_at IS NULL AND expires_at > now()`, digestOf(refresh)).Scan(&n); err != nil {
@@ -89,7 +89,7 @@ func canRefresh(t *testing.T, m *Module, _ cfx, refresh string) bool {
 }
 
 // refreshStatus asks the token endpoint for a refresh (it spends the token when it works).
-func refreshStatus(t *testing.T, m *Module, c cfx, refresh string) int {
+func refreshStatus(t *testing.T, m *Identity, c cfx, refresh string) int {
 	t.Helper()
 	f := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}}
 	hdr := []string{}
@@ -102,7 +102,7 @@ func refreshStatus(t *testing.T, m *Module, c cfx, refresh string) int {
 	return st
 }
 
-func twoClients(t *testing.T) (*Module, *pgxpool.Pool, cfx, cfx, cfx) {
+func twoClients(t *testing.T) (*Identity, *pgxpool.Pool, cfx, cfx, cfx) {
 	t.Helper()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)

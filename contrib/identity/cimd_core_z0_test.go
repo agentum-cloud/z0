@@ -217,7 +217,7 @@ func TestAClientThatAsksNoScopeIsStoredUnderALongDeclaredList(t *testing.T) {
 	if n := len(strings.Join(declared, " ")); n <= 4000 {
 		t.Fatalf("the declared list is %d bytes, want more than 4000", n)
 	}
-	consented := func(t *testing.T, m *Module, pool *pgxpool.Pool, c cfx) {
+	consented := func(t *testing.T, m *Identity, pool *pgxpool.Pool, c cfx) {
 		t.Helper()
 		signed(t, m, "ann@example.com", goodPassword, true)
 		issued(t, m, c, "ann@example.com", "scope", "") // no scope asked: every one the client holds

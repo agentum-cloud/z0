@@ -26,7 +26,7 @@ import (
 // Law: Invite.invite_once, Invite.final_stays, Invite.final_no_hash, Invite.token_ni
 type Invitation struct {
 	z0.Schema
-	ttl *z0.Setting[time.Duration] // identity.invite.ttl (Module.Resources gives it the module's setting)
+	ttl *z0.Setting[time.Duration] // identity.invite.ttl (Identity.Resources gives it the module's setting)
 }
 
 // The states of an invitation, and the action names. The flow's seed reads them as text.

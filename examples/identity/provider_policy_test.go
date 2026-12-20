@@ -125,7 +125,7 @@ type rig struct {
 	t    *testing.T
 	pool *pgxpool.Pool
 	h    http.Handler
-	m    *identity.Module
+	m    *identity.Identity
 }
 
 // newRig starts the app. The tables in force are those of testdata/seed.json after edit changed the list (nil: as it is).

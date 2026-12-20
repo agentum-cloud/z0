@@ -69,7 +69,7 @@ func (rp *relyingParty) got() []rpPost {
 // bclWorld is a provider whose client c registered a backchannel_logout_uri at rp (reached through the module's one client of the addresses a
 // stranger chose, its address rules lifted for the loopback the server is on) and whose client quiet registered none, with ann signed up.
 type bclWorld struct {
-	m        *Module
+	m        *Identity
 	pool     *pgxpool.Pool
 	ann      string
 	c, quiet cfx
@@ -993,7 +993,7 @@ func TestALogoutAddressIsHTTPSOn443WithNoFragment_Spec_OIDC_BCL_2_2(t *testing.T
 }
 
 // formThroughJSON posts a registration to the assembled app.
-func formThroughJSON(m *Module, body string) *httptest.ResponseRecorder {
+func formThroughJSON(m *Identity, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest("POST", registerPath, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()

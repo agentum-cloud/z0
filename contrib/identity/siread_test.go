@@ -110,8 +110,8 @@ func siReadOf(t *testing.T, pool *pgxpool.Pool, request func()) (total int, by m
 func TestASessionsRequestsHoldFewSIReadLocks(t *testing.T) {
 	t.Parallel()
 	const deletesUsers = `{"key":"test-deletes-users","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
-	cases := map[string]func(t *testing.T, m *Module, pool *pgxpool.Pool) (request func()){
-		"login": func(t *testing.T, m *Module, _ *pgxpool.Pool) func() {
+	cases := map[string]func(t *testing.T, m *Identity, pool *pgxpool.Pool) (request func()){
+		"login": func(t *testing.T, m *Identity, _ *pgxpool.Pool) func() {
 			signed(t, m, "ann@example.com", goodPassword, true)
 			return func() {
 				if c, body, _ := post(m, "/auth/login", "192.0.2.1:1", cr("ann@example.com", goodPassword)); c != 200 {
@@ -119,7 +119,7 @@ func TestASessionsRequestsHoldFewSIReadLocks(t *testing.T) {
 				}
 			}
 		},
-		"refresh": func(t *testing.T, m *Module, pool *pgxpool.Pool) func() {
+		"refresh": func(t *testing.T, m *Identity, pool *pgxpool.Pool) func() {
 			uid := signed(t, m, "ann@example.com", goodPassword, true)
 			c := confidential(t, pool)
 			rt, _ := seedFamily(t, m, pool, uid, c)
@@ -129,7 +129,7 @@ func TestASessionsRequestsHoldFewSIReadLocks(t *testing.T) {
 				}
 			}
 		},
-		"user delete": func(t *testing.T, m *Module, pool *pgxpool.Pool) func() {
+		"user delete": func(t *testing.T, m *Identity, pool *pgxpool.Pool) func() {
 			uid := signed(t, m, "ann@example.com", goodPassword, true)
 			for i := range 2 { // two sessions, each with its record and its tokens
 				if c, body, _ := post(m, "/auth/login", fmt.Sprintf("192.0.2.%d:1", i+1), cr("ann@example.com", goodPassword)); c != 200 {

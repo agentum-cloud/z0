@@ -45,7 +45,7 @@ type rigSpec struct {
 	stored map[string]string
 	bare   bool // the module declares no scope (no WithScopes)
 	// module is called on the module before the app is built on it (a switch only the module has: SetRegistration).
-	module func(*identity.Module)
+	module func(*identity.Identity)
 	// resources changes the resources of the app from the module's own (an app that declares one of them itself).
 	resources func([]z0.Interface) []z0.Interface
 	schemas   []z0.Interface // resources of the test besides Note

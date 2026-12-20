@@ -34,7 +34,7 @@ import (
 // valid document at every other path. The fetcher reaches the server as meta.example.com:<port> with the address rules lifted (the server is
 // on the loopback); the rules themselves are tested in cimdfetch_test.go.
 type docRig struct {
-	m      *Module
+	m      *Identity
 	pool   *pgxpool.Pool
 	id     string
 	hits   atomic.Int32
@@ -66,7 +66,7 @@ func newDocRig(t *testing.T, enabled bool, app ...func(clientID string) z0.Optio
 }
 
 // docRigOf is newDocRig over the module m of pool.
-func docRigOf(t *testing.T, m *Module, pool *pgxpool.Pool, enabled bool, app ...func(clientID string) z0.Option) *docRig {
+func docRigOf(t *testing.T, m *Identity, pool *pgxpool.Pool, enabled bool, app ...func(clientID string) z0.Option) *docRig {
 	t.Helper()
 	m.reg.cimd.Default = enabled
 	r := &docRig{m: m, pool: pool, status: 200}
@@ -458,7 +458,7 @@ func TestAClientOfADocumentThatSendsASecretIsRefused_Spec_CIMD5(t *testing.T) {
 	}
 }
 
-func getFrom(m *Module, path, addr string) *httptest.ResponseRecorder {
+func getFrom(m *Identity, path, addr string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest("GET", path, nil)
 	req.RemoteAddr = addr + ":1"
 	w := httptest.NewRecorder()
@@ -508,7 +508,7 @@ func TestADocumentThatWentBadAndReturnsChangedEndsTheConsents_Spec_CIMD27(t *tes
 
 // getWithin is a request to the provider that must answer without waiting for a fetch slot: when it does not answer in a few seconds the test fails at once
 // (a limit that blocks instead of refusing would hold the run until the timeout of the whole test binary). addr "" is the address of get.
-func getWithin(t *testing.T, m *Module, path, addr string) *httptest.ResponseRecorder {
+func getWithin(t *testing.T, m *Identity, path, addr string) *httptest.ResponseRecorder {
 	t.Helper()
 	done := make(chan *httptest.ResponseRecorder, 1)
 	go func() {

@@ -59,7 +59,7 @@ FROM users u WHERE u.deleted_at IS NULL AND `
 // disabled user is refused, and so is one whose address is unverified while it holds a credential (a stranger who signed up with the
 // address first keeps it once the person verifies: a pre-hijack). An id no user has, and a key that is neither, are kept as given, with a
 // warning: an actor of another verifier, or a typo. No user can later take such an id (every create mints its own).
-func (m *Module) resolveOwner(tx z0.Tx, key string) (string, error) {
+func (m *Identity) resolveOwner(tx z0.Tx, key string) (string, error) {
 	address := strings.Contains(key, "@")
 	cond := "u.email_key = $1"
 	switch {

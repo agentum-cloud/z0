@@ -207,7 +207,7 @@ The `eq null` atom makes an uncited run a 403 `needs-approval`, not a 403 `undet
 
 ## Modules and overrides
 
-A module writes as itself with `z0.Do(ctx, z0.AsHandler(m), ...)`: no actor, and `$request.handler` names it. A row that admits it
+A module's handler writes as itself with `z0.Do(ctx, z0.AsHandler(m), ...)`: no actor, and `$request.handler` names it. A row that admits it
 names the handler and the actions, never the handler alone:
 
 ```json

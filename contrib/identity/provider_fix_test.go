@@ -34,7 +34,7 @@ func (a *agent) bs() bsession {
 
 // tokenFrom sends a token request with a grant type nobody offers from an address, authenticated by the Basic header of the client: a 400
 // unsupported_grant_type means the client was authenticated, 401 that it was not, 429 that its address is throttled.
-func tokenFrom(m *Module, remote string, id, secret string) (int, string) {
+func tokenFrom(m *Identity, remote string, id, secret string) (int, string) {
 	req := httptest.NewRequest("POST", "/token", strings.NewReader(url.Values{"grant_type": {"bogus"}}.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.SetBasicAuth(url.QueryEscape(id), url.QueryEscape(secret))

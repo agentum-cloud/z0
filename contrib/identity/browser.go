@@ -55,7 +55,7 @@ const endBrowserSQL = `UPDATE token SET ` + endStamp + ` WHERE digest = $1 AND k
 // says now, of a user who can act, above the user's cut S). The last use is written at most once a minute, by a write that holds only while the session is
 // live (touchSQL): a use that finds it dead at its write is no use, and the session is not live. ok is false for no cookie or one that is not live.
 // Law: IdentityPredicates.browser_sites_agree
-func (m *Module) browser(r *http.Request) (bs bsession, ok bool, err error) {
+func (m *Identity) browser(r *http.Request) (bs bsession, ok bool, err error) {
 	ck, e := r.Cookie(cookieSession)
 	if e != nil || !shaped(ck.Value, prefixBrowser) {
 		return bs, false, nil
@@ -95,12 +95,12 @@ func (m *Module) browser(r *http.Request) (bs bsession, ok bool, err error) {
 // limit ends an unused session at once, a raised one applies to the sessions the hourly prune has not yet removed).
 // Law: IdentityPredicates.idle_witness
 // Law: IdentityPredicates.idle_raise_revives
-func (m *Module) idle(ctx context.Context) float64 { return m.prov.browserIdle.Get(ctx).Seconds() }
+func (m *Identity) idle(ctx context.Context) float64 { return m.prov.browserIdle.Get(ctx).Seconds() }
 
 // newBrowser makes the id of the session of a login. write inserts its row in tx and ends the old session of the request, if any, in the
 // same transaction (a new id at every login: a session id planted before the login is no use after it); set gives the browser the cookie,
 // after the commit.
-func (m *Module) newBrowser(r *http.Request) (write func(dtx z0.Tx, actor string, amr []string) error, set func(http.ResponseWriter)) {
+func (m *Identity) newBrowser(r *http.Request) (write func(dtx z0.Tx, actor string, amr []string) error, set func(http.ResponseWriter)) {
 	ctx := r.Context()
 	tok, d := newToken(prefixBrowser)
 	fam := newUUID()
@@ -139,8 +139,8 @@ func sessionCookie(value string, maxAge int) *http.Cookie {
 
 // startBrowser makes the session of a login from a first factor and sets its cookie. For a user with a second factor it makes none and
 // returns [pendingLogin]; for a user with none whom the rows of session refuse and would let in with one, none and [enrolRequired] (the other
-// errors of enrolStep as loginPair has them). hash is the stored hash a password login checked, read again in the Do ([Module.issueLogin]).
-func (m *Module) startBrowser(w http.ResponseWriter, r *http.Request, actor, hash, amr string) error {
+// errors of enrolStep as loginPair has them). hash is the stored hash a password login checked, read again in the Do ([Identity.issueLogin]).
+func (m *Identity) startBrowser(w http.ResponseWriter, r *http.Request, actor, hash, amr string) error {
 	write, set := m.newBrowser(r)
 	var challenge, enrol string
 	ttl := m.acct.pendingTTL.Get(r.Context())

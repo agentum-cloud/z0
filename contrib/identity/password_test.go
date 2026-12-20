@@ -240,10 +240,10 @@ func TestPasswordBounds(t *testing.T) {
 // when there is one (no port, no path), else Config.Resource's. The routes are TestANewPasswordIsNoWordOfItsContext_Spec_ASVS_6_1_2_and_6_2_11.
 func TestTheContextWordsOfAPassword_Spec_ASVS_6_1_2(t *testing.T) {
 	t.Parallel()
-	provider := &Module{cfg: Config{Resource: "https://api.example.com", Issuer: "https://ID.example.com:8443/tenant"}}
-	plain := &Module{cfg: Config{Resource: "https://api.example.com"}}
+	provider := &Identity{cfg: Config{Resource: "https://api.example.com", Issuer: "https://ID.example.com:8443/tenant"}}
+	plain := &Identity{cfg: Config{Resource: "https://api.example.com"}}
 	for _, tc := range []struct {
-		m     *Module
+		m     *Identity
 		email string
 		want  []string
 	}{

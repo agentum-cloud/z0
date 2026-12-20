@@ -16,7 +16,7 @@ import (
 )
 
 // LoginIdentity is the resource of one link: the pair (issuer, subject) of a sign-in at another provider, bound to one account. One account is one
-// ID: an identity provider's sign-in acts as the account its link names, never as a string of its own ([Module.Linked]). The link is made by the
+// ID: an identity provider's sign-in acts as the account its link names, never as a string of its own ([Identity.Linked]). The link is made by the
 // person's own action link (POST /users/{id}/link, after start_link), with an account proof (a fresh login of the account, and the nonce start_link drew)
 // and an identity proof (the provider's token holding that nonce and this API's audience); no path makes one from an address. It is Immutable and
 // no create is public: the module's own create is the only one (z0.Handler.Only). A link is judged as a grant of its user: it ends at a password
@@ -59,7 +59,7 @@ const linkSeed = `{"name":"login_identity","resource":"login_identity","table":{
 	`{"key":"own-links","when":{"all":[{"field":"$request.action","in":["get","list","delete"]},{"field":"user_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},` +
 	endsWithUserRow + `]}}`
 
-// selLinked is the ONE statement of [Module.Linked] ($1 issuer, $2 subject, $3 the iat): the live link of exactly the pair, whose user is neither
+// selLinked is the ONE statement of [Identity.Linked] ($1 issuer, $2 subject, $3 the iat): the live link of exactly the pair, whose user is neither
 // disabled nor gone, made after the user's last credential change or factor reset (the link is a grant of its user), for a token issued after the
 // user's last mark (the token is a login). One autocommit read, no transaction, as the verifier of a token (selAccess).
 const selLinked = `SELECT l.user_id::text FROM login_identities l
@@ -76,7 +76,7 @@ const selLinked = `SELECT l.user_id::text FROM login_identities l
 // one of them verifies it). Each call adds a verifier, so a call made again (for each request) keeps one more; the action answers 404 until the first call.
 //
 // Law: Accounts.actor_of_account, Accounts.unlinked_never_acts
-func (m *Module) Linked(v z0.Verifier) z0.Verifier {
+func (m *Identity) Linked(v z0.Verifier) z0.Verifier {
 	m.proofMu.Lock()
 	m.proofVs = append(m.proofVs, v)
 	m.proofMu.Unlock()

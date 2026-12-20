@@ -25,7 +25,7 @@ import (
 // the page keeps the words. The state is echoed when the request sent exactly one. The caller passed the throttle of /authorize before: a
 // stored request is a row.
 // Law: OAuthSpec.request_error_after_login, OAuthSpec.request_error_page_unless_operator
-func (m *Module) requestError(w http.ResponseWriter, r *http.Request, c client, live bool, q url.Values, code, desc string) {
+func (m *Identity) requestError(w http.ResponseWriter, r *http.Request, c client, live bool, q url.Values, code, desc string) {
 	state := ""
 	if len(q["state"]) == 1 {
 		state = q.Get("state")
@@ -69,7 +69,7 @@ func askedNone(q url.Values) bool {
 // the anomaly it rules out is a request answered twice (two consumes racing), and the row lock with PostgreSQL's check of the WHERE again on the
 // row's latest version lets one of them match (TestRacingConsumesOfAStoredErrorAnswerItOnce); SERIALIZABLE would add retries and predicate locks
 // only (iso_rc_test.go, request_error_test.go).
-func (m *Module) answerStored(w http.ResponseWriter, r *http.Request, id string, a areq, c client) {
+func (m *Identity) answerStored(w http.ResponseWriter, r *http.Request, id string, a areq, c client) {
 	var used bool
 	err := m.readCommitted(r.Context(), func(tx pgx.Tx) error {
 		tag, e := tx.Exec(r.Context(), `UPDATE auth_request SET consumed_at = now() WHERE digest = $1 AND consumed_at IS NULL AND expires_at > now()`, digestOf(id))

@@ -38,7 +38,7 @@ func registerError(w http.ResponseWriter, status int, code, desc string) {
 // of oauth_client): the caller is a visitor (the zero z0.Principal: no actor, $request.anonymous true), which the shipped rows do not allow (a row marked "anonymous": true does), and the rows see the record that
 // would be written, so an operator's row can judge its redirect addresses and name. An initial access token (RFC 7591 1.2) is not supported: z0
 // removes the Authorization header from a public route, so no registration carries a person; to restrict who registers, keep it off or write the row.
-func (m *Module) register(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) register(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if !m.reg.dcr.Get(ctx) {
 		http.NotFound(w, r)
@@ -135,10 +135,10 @@ var (
 
 // evictUnused deletes the oldest registered client that nobody holds a consent for (of the requester when one is named, else of all): a flood of
 // registrations nobody uses is pruned after unused_ttl, but must not keep a new registration out until then. A client with a live grant is never deleted.
-// The module deletes it (z0.AsHandler: the Hook, the row of the app for $request.handler = identity, the outbox row; a soft delete, as any delete of
+// The handler deletes it (z0.AsHandler: the Hook, the row of the app for $request.handler = identity, the outbox row; a soft delete, as any delete of
 // the engine, so the counts of the limits, which look at the rows not deleted, see it gone); the trigger revokes the tokens that are left. It reports
 // whether a client went. SERIALIZABLE: a consent that races the delete aborts one of them.
-func (m *Module) evictUnused(ctx context.Context, requester string) (gone bool, err error) {
+func (m *Identity) evictUnused(ctx context.Context, requester string) (gone bool, err error) {
 	err = z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
 		gone = false
 		var id string
@@ -173,7 +173,7 @@ func (noRoom) Error() string { return "identity: no room for the registration" }
 // client of the requester (the limit of one address: it never makes room by deleting another address's) or of all (evictUnused, another Do, as the
 // module), then tries again; one that finds nothing to delete is errRegistrationAddress or errRegistrationFull. A refusal of the rows is the error
 // z0.ErrForbidden, before anything is deleted.
-func (m *Module) insertDynamic(ctx context.Context, who z0.Principal, requester string, rec map[string]any, rm regMeta) (issued int64, err error) {
+func (m *Identity) insertDynamic(ctx context.Context, who z0.Principal, requester string, rec map[string]any, rm regMeta) (issued int64, err error) {
 	body := maps.Clone(rec)
 	if rm.idAlg == "" {
 		delete(body, "id_token_alg") // none: the module signs with RS256

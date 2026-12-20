@@ -26,7 +26,7 @@ import (
 )
 
 // factorOf writes a factor of the user, confirmed or not, with the recovery codes given.
-func factorOf(t *testing.T, m *Module, pool *pgxpool.Pool, uid string, confirmed bool, recovery ...string) (secret []byte) {
+func factorOf(t *testing.T, m *Identity, pool *pgxpool.Pool, uid string, confirmed bool, recovery ...string) (secret []byte) {
 	t.Helper()
 	secret = make([]byte, totpBytes)
 	_, _ = rand.Read(secret)
@@ -108,8 +108,8 @@ func TestMFALoginPageAsksTheSecondStep(t *testing.T) {
 }
 
 // consentSees posts the consent through served(m), which carries the table of oauth_grant. T17's last part: the question it puts to the rules meets the amr and the instant of
-// the browser session, with the types [Module.Verify] gives them (contrib/policy reads no other).
-func consentSees(t *testing.T, m *Module, a *agent, form url.Values) *httptest.ResponseRecorder {
+// the browser session, with the types [Identity.Verify] gives them (contrib/policy reads no other).
+func consentSees(t *testing.T, m *Identity, a *agent, form url.Values) *httptest.ResponseRecorder {
 	t.Helper()
 	var seen map[string]any
 	double, spied := m.allowed, m.spy.Load()
@@ -228,7 +228,7 @@ func TestACRValuesAndMaxAgeWithoutOpenID_Spec_RFC9470_4(t *testing.T) {
 }
 
 // pendingFor makes n pending rows of the user, as n right passwords would.
-func pendingFor(t *testing.T, m *Module, uid string, n int) (chs []string) {
+func pendingFor(t *testing.T, m *Identity, uid string, n int) (chs []string) {
 	t.Helper()
 	for range n {
 		var ch string

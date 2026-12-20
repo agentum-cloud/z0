@@ -66,7 +66,7 @@ var verifiedRequired = &factorNo{http.StatusForbidden, "verified_email_required"
 // (refused is that refusal). It returns the challenge it wrote, or an error: refused itself when nothing a factor adds would lift it (the rows
 // decided nothing, or deny the login with a factor too), errPasswordLogin, errUnverified or the database's. The lifted question is the same with the
 // methods `pwd otp mfa` at age 0, as askCode asks it. ttl is the life of the row, as pendingStep's.
-func (m *Module) enrolStep(ctx context.Context, tx pgx.Tx, userID string, amr []string, refused error, ttl time.Duration) (challenge string, err error) {
+func (m *Identity) enrolStep(ctx context.Context, tx pgx.Tx, userID string, amr []string, refused error, ttl time.Duration) (challenge string, err error) {
 	if errors.Is(refused, z0.ErrUndetermined) { // never a challenge for a question no row decided (StepUp.lean undetermined_never_challenges)
 		return "", refused
 	}
@@ -90,7 +90,7 @@ func (m *Module) enrolStep(ctx context.Context, tx pgx.Tx, userID string, amr []
 }
 
 // enrolUser reads the live enrol row of challenge: the user it is for (enabled) and their address. ok is false for every refusal.
-func (m *Module) enrolUser(ctx context.Context, challenge string) (userID, email string, ok bool, err error) {
+func (m *Identity) enrolUser(ctx context.Context, challenge string) (userID, email string, ok bool, err error) {
 	if !shaped(challenge, prefixEnrol) {
 		return "", "", false, nil
 	}
@@ -118,7 +118,7 @@ const factorOnSQL = `SELECT identity.factor_on($1)`
 // what the person scanned after a wrong code). It is a Do as the module's handler: core seals and opens the secret for it alone (Tx.Seal, Tx.Open).
 // The errors: errEnrolGone (no live challenge), errFactorOn (a factor of the set is on: the authenticator, or a passkey registered since the
 // challenge), or the database's.
-func (m *Module) enrolSecret(ctx context.Context, challenge string, reuse bool) (userID, text, uri string, err error) {
+func (m *Identity) enrolSecret(ctx context.Context, challenge string, reuse bool) (userID, text, uri string, err error) {
 	userID, email, ok, err := m.enrolUser(ctx, challenge)
 	switch {
 	case err != nil:
@@ -174,7 +174,7 @@ func (m *Module) enrolSecret(ctx context.Context, challenge string, reuse bool) 
 // loginEnrol is POST {Prefix}/login/mfa/enrol: {challenge}, answered with the secret of a new authenticator and its otpauth link, as
 // POST /mfa/totp does (it replaces an unconfirmed one).
 // ponytail: no cap on how often one challenge asks for a secret; the challenge lives pending_ttl and needs the password.
-func (m *Module) loginEnrol(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) loginEnrol(w http.ResponseWriter, r *http.Request) {
 	b, ok := enrolChallengeBody.Read(w, r)
 	if !ok {
 		return
@@ -203,7 +203,7 @@ type enrolled struct {
 // issue asks the rows of session first. Nothing of it is kept when issue refuses (loginForbidden: the transaction rolls back). A wrong code
 // counts a try on the challenge (loginRefused), and the throttle of the account counts it too (loginThrottled). A user who has a factor of the
 // set on by now (a passkey registered since the challenge) enrols nothing: loginRefused, nothing written.
-func (m *Module) confirmEnrol(r *http.Request, challenge, code string, issue func(dtx z0.Tx, userID string, amr []string) error) (out enrolled, st loginStatus, wait time.Duration, err error) {
+func (m *Identity) confirmEnrol(r *http.Request, challenge, code string, issue func(dtx z0.Tx, userID string, amr []string) error) (out enrolled, st loginStatus, wait time.Duration, err error) {
 	ctx := r.Context()
 	userID, _, ok, err := m.enrolUser(ctx, challenge)
 	switch {
@@ -278,7 +278,7 @@ func (m *Module) confirmEnrol(r *http.Request, challenge, code string, issue fun
 
 // loginEnrolConfirm is POST {Prefix}/login/mfa/enrol/confirm: {challenge, code}. The first code of the new authenticator confirms the factor
 // and issues the login (confirmEnrol): the answer is the pair of tokens and the recovery codes.
-func (m *Module) loginEnrolConfirm(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) loginEnrolConfirm(w http.ResponseWriter, r *http.Request) {
 	b, ok := enrolConfirmBody.Read(w, r)
 	if !ok {
 		return
@@ -305,7 +305,7 @@ func (m *Module) loginEnrolConfirm(w http.ResponseWriter, r *http.Request) {
 // enrolSubmit is POST /mfa/enrol of the provider: the first code of the new authenticator, from the page mfa_enroll. A right code confirms
 // the factor, makes the browser session (the methods pwd otp mfa; the session of the request, if any, ends) and answers the page recovery_codes,
 // the one time the codes are shown, whose form goes on with the request. A wrong code shows the page again with the same secret.
-func (m *Module) enrolSubmit(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) enrolSubmit(w http.ResponseWriter, r *http.Request) {
 	id, _, ok := m.postedRequest(w, r)
 	if !ok {
 		return
@@ -331,7 +331,7 @@ func (m *Module) enrolSubmit(w http.ResponseWriter, r *http.Request) {
 
 // enrolPage shows the page mfa_enroll for a live challenge: the secret (the one already made, when there is one), the otpauth link and the field
 // of the code. A challenge that is gone (too many wrong codes, expired) is a page that says to sign in again.
-func (m *Module) enrolPage(w http.ResponseWriter, r *http.Request, id, challenge string, status int, failed bool) {
+func (m *Identity) enrolPage(w http.ResponseWriter, r *http.Request, id, challenge string, status int, failed bool) {
 	_, text, uri, err := m.enrolSecret(r.Context(), challenge, true)
 	switch {
 	case errors.Is(err, errEnrolGone), errors.Is(err, errFactorOn):

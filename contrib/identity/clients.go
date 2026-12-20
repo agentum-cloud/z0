@@ -96,7 +96,7 @@ func (o OAuthClient) Fields() []z0.Field {
 		z0.Bool("pkce_required").Default(true).Comment("Off only for a conformance client; the rows admit it."),
 		z0.Bool("trusted").Default(false).Comment("Skips the consent PAGE, never the consent question: a first-party client only, and the rows admit it."),
 		z0.Enum("source").Values(sourceStatic, sourceAPI, sourceDynamic).Default(sourceAPI).Immutable().Comment("How the client was made: static by the operator, api through the API (written by the module, never by the request), dynamic by the client itself. A registration writes no trust mark: it makes the client untrusted, PKCE-bound and below a person ceiling, and only a write the rows admit widens it later, of any source."),
-		z0.String("resource").MaxLen(maxResource).Unique().Optional().Comment("The https address of the resource server this confidential client is (RFC 8707): tokens may be issued for it, and the client may ask at /introspect about those tokens only. Set by the module's own write; a registrant's rows leave it out."),
+		z0.String("resource").MaxLen(maxResource).Unique().Optional().Comment("The https address of the resource server this confidential client is (RFC 8707): tokens may be issued for it, and the client may ask at /introspect about those tokens only. Set by the handler's own write; a registrant's rows leave it out."),
 		z0.Enum("signup").Values(modeClosed, modeInvitation, modeOpen).Optional().Filter().Comment("What a sign-in through this client may do for a person with no account: closed admits nothing, invitation admits the accept of an invitation, open admits that and a sign-up. Required at a create, with no default: the admin (or the deploy) picks it; a registrant's rows admit closed only. A registered client has none, which admits nothing; clearing it fails closed."),
 		z0.String("backchannel_logout_uri").MaxLen(maxLogoutURI).Optional().Comment("Where the provider posts a logout token when a browser session the client got an ID token of ends (OpenID Connect Back-Channel Logout 1.0): an absolute https address on port 443, with no fragment and no user."),
 		z0.Bool("backchannel_logout_session_required").Optional().Comment("The client asks that its logout tokens carry sid (Back-Channel Logout 2.2): every logout token of this provider does."),
@@ -104,7 +104,7 @@ func (o OAuthClient) Fields() []z0.Field {
 }
 
 // Edges: actor is the user a machine acts as (the column actor_id): a client with one signs in as itself (client_credentials) and has no redirect
-// address. Set by the module's own write (a seed record) or an admin's create; a registrant's rows leave it out. It is a restrict, not a cascade: a
+// address. Set by the handler's own write (a seed record) or an admin's create; a registrant's rows leave it out. It is a restrict, not a cascade: a
 // delete of the user is refused 409 referenced while a live machine client acts as them (a machine does not go with a person; the client is deleted
 // first).
 func (OAuthClient) Edges() []z0.Edge {
@@ -114,8 +114,8 @@ func (OAuthClient) Edges() []z0.Edge {
 // NoRestore: a client that was deleted is not restored (no restore route, scope or row can bring it back).
 func (OAuthClient) NoRestore() bool { return true }
 
-// Hook completes a client and refuses a bad one. It runs for the writes of the API, and for the two writes the module makes through the engine
-// (a registration, which the context key registeringKey marks, and a delete of an unused registered client, as the module).
+// Hook completes a client and refuses a bad one. It runs for the writes of the API, and for the two writes the handler makes through the engine
+// (a registration, which the context key registeringKey marks, and a delete of an unused registered client, as the handler).
 func (o OAuthClient) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
 		switch req.Op {
@@ -128,7 +128,7 @@ func (o OAuthClient) Hook() z0.Hook {
 			return errors.New("a registration makes the one dynamic client it was given")
 		}
 		create := req.Op == z0.OpCreate
-		operated := req.Handler == moduleName // the module's own write (a static client, a seed record of the first install): the values only it gives are its word
+		operated := req.Handler == handlerName // the handler's own write (a static client, a seed record of the first install): the values only it gives are its word
 		if operated && (registering || create && (rec["client_id"] == nil || !same(rec["source"], sourceStatic))) {
 			return errors.New("the module makes a static client with the id it gives")
 		}

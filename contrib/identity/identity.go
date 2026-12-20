@@ -24,12 +24,12 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// moduleName is the name the module is registered with (z0.WithHandler): $request.handler of the writes it makes as itself, which the rows of the
+// handlerName is the name the handler is registered with (z0.WithPlugin): $request.handler of the writes it makes as itself, which the rows of the
 // application admit one by one (docs/identity.md "The rows of the module").
-const moduleName = "identity"
+const handlerName = "identity"
 
-// Module is the identity module of one application. It is safe for concurrent use. Close stops its pruning goroutine.
-type Module struct {
+// Identity is the identity plugin of one application. It is safe for concurrent use. Close stops its pruning goroutine.
+type Identity struct {
 	pool      *pgxpool.Pool
 	cfg       Config
 	opt       options
@@ -52,17 +52,17 @@ type Module struct {
 	opened    sync.Map                                       // kid -> *jose.Private: the private keys opened with the key encryption key
 	live      atomic.Bool
 	proofMu   sync.Mutex
-	proofVs   []z0.Verifier                                                 // every verifier of another provider [Module.Linked] was given (under proofMu): the action link verifies the identity proof with each in turn; none until the first
+	proofVs   []z0.Verifier                                                 // every verifier of another provider [Identity.Linked] was given (under proofMu): the action link verifies the identity proof with each in turn; none until the first
 	allowed   func(context.Context, z0.Request, z0.Principal) error         // z0.Allowed: the questions the module puts to the rows as the person outside a transaction of its own (an end of session, their own grants, the get of a client); a unit test with no app sets a double
 	askIn     func(context.Context, pgx.Tx, z0.Request, z0.Principal) error // z0.AllowedIn: the question of an issue, read through the issuing transaction (askSession); a test sets a double
 	enqueue   func(context.Context, Message)                                // a unit test's double of the mail plugin (the app has none); nil in an app
-	self      z0.Handler                                                    // the handle of z0.WithPlugin: the module's writes as itself (z0.AsHandler(m.self)); plug registers it
+	self      z0.Handler                                                    // the handle of z0.WithPlugin: the handler's writes as itself (z0.AsHandler(m.self)); plug registers it
 	plug      z0.Option
 }
 
 // New starts the module over the database of pool: the app checks at its start that the tables of the module (its resources) and its SQL file
 // ([SQL]) are there. pool must be the primary: the throttle counts its own commits.
-func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*Module, error) {
+func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*Identity, error) {
 	if err := cfg.check(); err != nil {
 		return nil, err
 	}
@@ -77,7 +77,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	if cfg.SignupOpen && cfg.Issuer != "" {
 		return nil, errors.New("identity: Config.SignupOpen is the global switch of a module without the provider: with Config.Issuer the mode of each client (the field signup of oauth_clients, which a static client's seed record gives) decides who may sign up")
 	}
-	m := &Module{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), mailSlots: make(chan struct{}, 64), allowed: z0.Allowed, askIn: z0.AllowedIn, hash: newHasher()}
+	m := &Identity{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), mailSlots: make(chan struct{}, 64), allowed: z0.Allowed, askIn: z0.AllowedIn, hash: newHasher()}
 	m.thr = &throttle{m: m}
 	m.self, m.plug = z0.WithPlugin(m.plugin())
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
@@ -94,16 +94,16 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 
 // Close stops the pruning goroutine and ends the throttle. It leaves the
 // pool open.
-func (m *Module) Close() {
+func (m *Identity) Close() {
 	if m.live.Swap(false) {
 		m.stop()
 		<-m.done
 	}
 }
 
-// Resources are the schema types the module declares. [Module.Plugin] brings them to the app (z0.Plugin.Schemas), so the app need not list them; one
+// Resources are the schema types the module declares. [Identity.Plugin] brings them to the app (z0.Plugin.Schemas), so the app need not list them; one
 // it lists, or declares as its own User that embeds [User], is the app's and replaces the module's.
-func (m *Module) Resources() []z0.Interface {
+func (m *Identity) Resources() []z0.Interface {
 	own := []z0.Interface{User{}, APIKey{ttl: m.acct.maxKeyTTL}, Session{}, Invitation{ttl: m.acct.inviteTTL}, LoginIdentity{}, Passkey{}}
 	if m.provider() {
 		n := m.scopeLen()
@@ -112,10 +112,10 @@ func (m *Module) Resources() []z0.Interface {
 	return append(own, m.privateSchemas()...)
 }
 
-// needs are the writes the module makes as itself, each of which the app must have a row for $request.handler = identity (the start of the
+// needs are the writes the handler makes as itself, each of which the app must have a row for $request.handler = identity (the start of the
 // app refuses naming the missing one; docs/identity.md "The rows the module needs"). A write of the module that goes through the
-// engine as the module itself adds its Need here.
-func (m *Module) needs() []z0.Need {
+// engine as the handler itself adds its Need here.
+func (m *Identity) needs() []z0.Need {
 	own := []z0.Need{{Resource: "api_key", Op: z0.OpDelete}, {Resource: "user", Op: z0.OpCreate}, {Resource: "session", Op: z0.OpCreate}, // a revoked key, the keys a password reset ends after its commit, the hourly prune of the keys that expired; the create of a user (its proof, change and factor are Confirms: no row); the record of each login
 		{Resource: "session", Op: z0.OpDelete},                                                       // the hourly prune of the records whose family lapsed
 		{Resource: "user", Op: z0.OpGet},                                                             // check A of every write of the module that names a user (a session, a link, a consent, a machine client) reads the target as the module: the edge's target is read as itself
@@ -135,7 +135,7 @@ func (m *Module) needs() []z0.Need {
 		{Resource: "signing_key", Op: z0.OpCreate},  // the scheduled rotation's next key
 		{Resource: "signing_key", Op: "rotate"},     // the scheduled rotation
 		{Resource: "signing_key", Op: "retire"},     // the retire of the active key that the Hook of a rotate queues
-	}) // the read of the private keys (readKeys) is a raw read of the module's Do: core opens private_enc for the plugin that declares signing_key, and asks no row
+	}) // the read of the private keys (readKeys) is a raw read of the handler's Do: core opens private_enc for the plugin that declares signing_key, and asks no row
 }
 
 // Plugin is what the application passes to z0.New or z0.Run next to its schemas, z0.Run(schema.All, m.Plugin()): the module's handler named
@@ -145,19 +145,19 @@ func (m *Module) needs() []z0.Need {
 // enrol_factor, confirm_factor, remove_factor, regenerate_recovery and end_other_sessions); the administrator's are core's POST /users/{id}/{action}, but
 // factor_reset, an override too. The paths of a person's sessions (GET /sessions, GET and DELETE
 // /sessions/{id}) are not listed here: they are the resource session's. The module's own routes, public or behind the token, are declared in
-// [Module.routes]: each its operationId, its OpenAPI entry and its way of authenticating.
-func (m *Module) Plugin() z0.Option { return m.plug }
+// [Identity.routes]: each its operationId, its OpenAPI entry and its way of authenticating.
+func (m *Identity) Plugin() z0.Option { return m.plug }
 
 // plugin is the [z0.Plugin] of the module: with the seed of session (session_ask.go; an app's own seed may not name that resource) and, for a
 // provider, with the start (the first key of each algorithm and the rewrap, after the app checked the rows of the module, before it serves) and with
 // the Prune of the hourly loop (the expired rows, the scheduled rotation of the keys). A test that runs an app with no table of session, or with no first key, clears them (export_test.go).
-func (m *Module) plugin() z0.Plugin {
+func (m *Identity) plugin() z0.Plugin {
 	only := slices.Concat(userOnly, inviteOnly, linkOnly, passkeyOnly)
 	if m.provider() {
 		only = slices.Concat(only, grantOnly, metadataOnly)
 	}
 	p := z0.Plugin{
-		Name:    moduleName,
+		Name:    handlerName,
 		Schemas: m.Resources(), // the plugin declares its resources: the maker of a seed record is the plugin that declares the resource (an app that lists a type of them, or embeds it, replaces it)
 		// Func deletes the open codes an administrator's disable, end_sessions or factor_reset ended, after its commit (useractions.go), and tells the
 		// person a passkey they deleted (passkey.go); Match gives it those. It also delivers the back-channel logouts (backchannel.go), whose rows the
@@ -189,7 +189,7 @@ func (m *Module) plugin() z0.Plugin {
 // z0's: ErrContention when the budget or the request's deadline is spent (PostgreSQL's error inside), ErrOutcomeUnknown for a COMMIT whose
 // answer was lost. The writes of a request that was authenticated carry its actor as z0.actor; the public routes have none (nobody is signed
 // in yet).
-func (m *Module) serializable(ctx context.Context, readOnly bool, fn func(pgx.Tx) error) error {
+func (m *Identity) serializable(ctx context.Context, readOnly bool, fn func(pgx.Tx) error) error {
 	return m.serializableWithin(ctx, 0, readOnly, fn)
 }
 
@@ -198,7 +198,7 @@ func (m *Module) serializable(ctx context.Context, readOnly bool, fn func(pgx.Tx
 // token's end or use also runs the deferred trigger identity.session_settle at COMMIT, which locks the session's record after the token row,
 // so a writer that locks the record first and the token after (core's DELETE /sessions/{id}, the prune) can deadlock with it. Each caller
 // names the anomaly its choice rules out and has a test (iso_rc_test.go).
-func (m *Module) readCommitted(ctx context.Context, fn func(pgx.Tx) error) error {
+func (m *Identity) readCommitted(ctx context.Context, fn func(pgx.Tx) error) error {
 	return z0.Serializable(ctx, m.pool, fn, z0.ReadCommittedTx())
 }
 
@@ -210,7 +210,7 @@ func (m *Module) readCommitted(ctx context.Context, fn func(pgx.Tx) error) error
 const startupBudget = time.Minute
 
 // serializableWithin is serializable with the time budget of its retries given (0 is core's).
-func (m *Module) serializableWithin(ctx context.Context, budget time.Duration, readOnly bool, fn func(pgx.Tx) error) error {
+func (m *Identity) serializableWithin(ctx context.Context, budget time.Duration, readOnly bool, fn func(pgx.Tx) error) error {
 	opts := []z0.TxOption{z0.RetryFor(budget)}
 	if readOnly {
 		opts = append(opts, z0.ReadOnlyTx())
@@ -218,7 +218,7 @@ func (m *Module) serializableWithin(ctx context.Context, budget time.Duration, r
 	return z0.Serializable(ctx, m.pool, fn, opts...)
 }
 
-// The methods of a login the module writes into the amr of its tokens (RFC 8176): the ONE list. The writers use these names and options() declares
+// The methods of a login the handler writes into the amr of its tokens (RFC 8176): the ONE list. The writers use these names and options() declares
 // them to core (z0.WithLoginMethods), so a row of a permission table that names another method is refused at save.
 const (
 	amrPassword = "pwd"   // the password
@@ -238,4 +238,4 @@ var oidcScopes = []string{"openid", "email", "offline_access"}
 // z0.Scopes(schemas)) and the OIDC ones, which no operation asks for: a client token that holds only those is refused every operation,
 // and /userinfo, which is no resource operation, still answers it. A client's scopes are cut to them at the Hook of its row and again
 // at every issue.
-func (m *Module) declaredScopes() []string { return slices.Concat(m.opt.scopes, oidcScopes) }
+func (m *Identity) declaredScopes() []string { return slices.Concat(m.opt.scopes, oidcScopes) }

@@ -85,7 +85,7 @@ func endedAt(t *testing.T, pool *pgxpool.Pool, digest string) (at time.Time) {
 }
 
 // signOutOf runs the logout of the browser that holds cookie: its status and whether the page says signed out.
-func signOutOf(m *Module, cookie string) (int, bool) {
+func signOutOf(m *Identity, cookie string) (int, bool) {
 	w := httptest.NewRecorder()
 	m.signOut(w, withCookie(cookie), logoutReq{})
 	return w.Code, strings.Contains(w.Body.String(), "You are signed out")

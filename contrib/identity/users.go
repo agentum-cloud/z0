@@ -48,13 +48,13 @@ func (User) Fields() []z0.Field {
 	}
 }
 
-// Actions are the module's writes of a user: proof (a code proved: the address verified, and the instant of a credential change), change (the
+// Actions are the handler's writes of a user: proof (a code proved: the address verified, and the instant of a credential change), change (the
 // address swapped for the one a code proved), confirm_factor and remove_factor (a second factor confirmed or removed, the two Confirms); the
 // person's own change_password, change_email, enrol_factor, regenerate_recovery, start_link, link, begin_passkey and add_passkey, with end_other_sessions (overrides, judged by the rows); and the four an administrator does:
 // end_sessions, disable and enable through core's route POST /users/{id}/{action}, no Only of the module, and factor_reset, the module's override
-// ([Module.factorReset]), which deletes the factor, the codes, the keys, the grants and the links in its own transaction. The rows of the application
+// ([Identity.factorReset]), which deletes the factor, the codes, the keys, the grants and the links in its own transaction. The rows of the application
 // judge the administrator of each (the age and the methods of the login, the kind, the scopes), an app with no row for one has it closed, and the Hook writes
-// the marks at the commit ([marksOf]). The module's handler only deletes the open codes after it ([Module.collect]).
+// the marks at the commit ([marksOf]). The module's handler only deletes the open codes after it ([Identity.collect]).
 func (User) Actions() []z0.Action {
 	return []z0.Action{
 		z0.Act("proof").Input("email_verified_at", "credentials_changed_at"),
@@ -102,8 +102,8 @@ var marksOf = map[string][]string{"disable": {"sessions_valid_after"}, "end_sess
 
 // asPerson runs fn in one [z0.Do] of the module's handler for the person id (the user the write is for): the module's Only writes pass, and the
 // rows of the application judge the rest as that person's own. The module's confirmed facts (proof, change, factor) are not made so: they are
-// the module's own write, [z0.AsHandler], which needs no row.
-func (m *Module) asPerson(ctx context.Context, id string, fn func(tx z0.Tx) error) error {
+// the handler's own write, [z0.AsHandler], which needs no row.
+func (m *Identity) asPerson(ctx context.Context, id string, fn func(tx z0.Tx) error) error {
 	return z0.Do(ctx, z0.AsHandlerFor(m.self, z0.Principal{Actor: id, Kind: z0.KindPerson}), fn)
 }
 
@@ -126,7 +126,7 @@ func instant(tx z0.Tx) string { return stamp(z0.At(tx.Context())) }
 // the Do's own transaction: a mint or a consent that commits in between makes a cycle of SERIALIZABLE and one of the two aborts and runs again. A module
 // that is no provider has no grants table. The stamp only rises (Offboard: no path lowers credentials_changed_at): it is also above the stamp it
 // replaces, read in the same statement, so a stamp that a replica whose clock led set ahead of this instant is never lowered (review P1 of W6-AF3).
-func (m *Module) credentialsStamp(ctx context.Context, db queryer, userID string) (string, error) {
+func (m *Identity) credentialsStamp(ctx context.Context, db queryer, userID string) (string, error) {
 	var at time.Time
 	err := db.QueryRow(ctx, `SELECT greatest($2::timestamptz, identity.issued_max($1::uuid), (SELECT credentials_changed_at FROM users WHERE id = $1::uuid))
 		+ interval '1 microsecond'`, userID, z0.At(ctx)).Scan(&at)
@@ -136,8 +136,8 @@ func (m *Module) credentialsStamp(ctx context.Context, db queryer, userID string
 // endCredentialsOf is the ONE end of a user's credentials, in the Do of a password reset and of the proof of an address: it stamps the user
 // (credentials_changed_at, with set), makes the action of the user ONCE (a record is written once in a Do), revokes every token of the user and deletes
 // the open codes (identity.end_credentials; for the proof of an address, proof, also the password, the second factor and its codes), and deletes the
-// user's keys, grants and links ([Module.cutRows]), all in that one transaction.
-func (m *Module) endCredentialsOf(dtx z0.Tx, userID, action string, set map[string]any, proof bool) error {
+// user's keys, grants and links ([Identity.cutRows]), all in that one transaction.
+func (m *Identity) endCredentialsOf(dtx z0.Tx, userID, action string, set map[string]any, proof bool) error {
 	stamp, err := m.credentialsStamp(dtx.Context(), dtx.SQL(), userID)
 	if err != nil {
 		return err
@@ -163,7 +163,7 @@ func (m *Module) endCredentialsOf(dtx z0.Tx, userID, action string, set map[stri
 // a record that names one) fails the cut whole, its stamp included: a setup fault, which z0 logs as an error. passkeys is how many live passkeys
 // it deleted, for the notice of a change that removed them.
 // Law: Offboard.cut_is_set_delete, Offboard.cut_all_or_nothing, Offboard.cut_ends_all
-func (m *Module) cutRows(dtx z0.Tx, userID string) (passkeys int, err error) {
+func (m *Identity) cutRows(dtx z0.Tx, userID string) (passkeys int, err error) {
 	if _, err = dtx.DeleteWhere("api_key", z0.Eq("actor_id", userID)); err != nil {
 		return 0, err
 	}
@@ -349,7 +349,7 @@ func EmailKey(email string) (string, error) {
 // context of the app). A script with no app makes users with [AddUser], which writes as the operator
 // through the engine; the owner the deploy declares is made by the declaration of the start ([z0.WithOwnerLookup]), through the engine too.
 // ErrInvalidEmail is returned for an address [EmailKey] refuses, ErrEmailTaken for one a live user has.
-func (m *Module) CreateUser(ctx context.Context, email string, verified bool) (Account, error) {
+func (m *Identity) CreateUser(ctx context.Context, email string, verified bool) (Account, error) {
 	key, err := EmailKey(email)
 	if err != nil {
 		return Account{}, err
@@ -370,7 +370,7 @@ func (m *Module) CreateUser(ctx context.Context, email string, verified bool) (A
 }
 
 // engineUser makes the user through the engine, as the principal of ctx (the new user itself when ctx has none).
-func (m *Module) engineUser(ctx context.Context, email, key string, verified bool) (id string, made bool, err error) {
+func (m *Identity) engineUser(ctx context.Context, email, key string, verified bool) (id string, made bool, err error) {
 	newID := newUUID()
 	p, ok := z0.PrincipalFrom(ctx)
 	if !ok || p.Actor == "" {
@@ -394,7 +394,7 @@ func createUser(tx z0.Tx, id, email, key string, verified bool) (gotID string, m
 }
 
 // account reads the user of a key and the stored hash ("" when there is none). ok is false for no user.
-func (m *Module) account(ctx context.Context, key string) (a Account, hash string, ok bool, err error) {
+func (m *Identity) account(ctx context.Context, key string) (a Account, hash string, ok bool, err error) {
 	err = m.serializable(ctx, true, func(tx pgx.Tx) error {
 		a, hash, ok = Account{}, "", false
 		e := tx.QueryRow(ctx, `SELECT u.id, u.email, u.email_key, u.email_verified_at, u.disabled_at, identity.can_act(u.id), coalesce(p.hash, '')
@@ -416,16 +416,16 @@ func conflict(err error) bool {
 	return errors.As(err, &pg) && (pg.Code == "23505" || pg.Code == "23P01")
 }
 
-// markVerified, in the module's Do for the person userID (the action proof), sets email_verified_at of a user whose address is not verified yet (the
+// markVerified, in the handler's Do for the person userID (the action proof), sets email_verified_at of a user whose address is not verified yet (the
 // caller read it so). Whatever credentials the user holds may be a stranger's (an account pre-hijack: signing up with another person's address), so,
 // whatever they are, the password, the second factor (pending or on) and its recovery codes are deleted, every token of the user revoked and the open
 // challenges deleted in the same transaction, the user is patched ONCE with the address verified and the instant of the credential change
 // (credentials_changed_at; the Hook clears mfa_confirmed_at in that patch), and the keys, grants and links of the user are deleted
-// ([Module.endCredentialsOf]); a reset of an unverified address does the same before it sets the new password: the owner who proved the address
+// ([Identity.endCredentialsOf]); a reset of an unverified address does the same before it sets the new password: the owner who proved the address
 // sets a password of their own and logs in with no second step. The one exception is signup: the proof made through the challenge the sign-up answered
 // comes from the one who holds that challenge, who set the password, so only the address is verified.
 // Law: IdentityPredicates.proofNew_clears_holds
-func (m *Module) markVerified(dtx z0.Tx, userID string, signup bool) error {
+func (m *Identity) markVerified(dtx z0.Tx, userID string, signup bool) error {
 	at := instant(dtx)
 	if signup {
 		return actUser(dtx, userID, "proof", map[string]any{"email_verified_at": at})

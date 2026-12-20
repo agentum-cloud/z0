@@ -28,7 +28,7 @@ const (
 
 // Owns says token has the prefix of a token of this module (access, refresh or key), so an application that also accepts the tokens
 // of an identity provider can send each to its own verifier: if identity.Owns(t) { return m.Verify(ctx, t) }; return idp(ctx, t).
-// It looks at the prefix only: a refresh token is owned and [Module.Verify] refuses it.
+// It looks at the prefix only: a refresh token is owned and [Identity.Verify] refuses it.
 func Owns(token string) bool {
 	return strings.HasPrefix(token, prefixAccess) || strings.HasPrefix(token, prefixRefresh) || strings.HasPrefix(token, prefixKey)
 }
@@ -88,7 +88,7 @@ const touchKey = `UPDATE api_keys SET last_used_at = now() WHERE id = (SELECT id
 // [z0.KindUnknown] until it is minted again. A client's token that holds the scope openid also holds the scopes of the two routes of /userinfo
 // (OpenID Connect Core 5.3: the rule is OpenID's, so it is derived here, in one place, and stored nowhere: the token response, the
 // introspection and the consent page list the consented scopes only).
-func (m *Module) Verify(ctx context.Context, token string) (z0.Principal, error) {
+func (m *Identity) Verify(ctx context.Context, token string) (z0.Principal, error) {
 	p, err := m.principal(ctx, token)
 	if err == nil && fromClient(p) && slices.Contains(p.Scopes, "openid") {
 		p.Scopes = slices.Concat(p.Scopes, userinfoScopes)
@@ -97,7 +97,7 @@ func (m *Module) Verify(ctx context.Context, token string) (z0.Principal, error)
 }
 
 // principal is the Principal of the live row of a token, with the scopes of the row.
-func (m *Module) principal(ctx context.Context, token string) (z0.Principal, error) {
+func (m *Identity) principal(ctx context.Context, token string) (z0.Principal, error) {
 	switch {
 	case shaped(token, prefixAccess):
 		var id, actor, stored, via, clientID, family, scopeList, audList, amrList string

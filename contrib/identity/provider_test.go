@@ -51,13 +51,13 @@ func (a *asker) MayManage(_ context.Context, who z0.Principal, _ z0.Op, _ map[st
 }
 
 // pm starts a provider module over a fresh database with a double that lets persons consent.
-func pm(t *testing.T) (*Module, *pgxpool.Pool, *asker) {
+func pm(t *testing.T) (*Identity, *pgxpool.Pool, *asker) {
 	t.Helper()
 	return pmWith(t, "notes:read", "notes:write")
 }
 
 // pmWith is pm with the scopes the module declares.
-func pmWith(t *testing.T, scopes ...string) (*Module, *pgxpool.Pool, *asker) {
+func pmWith(t *testing.T, scopes ...string) (*Identity, *pgxpool.Pool, *asker) {
 	t.Helper()
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com", WithScopes(scopes...))
@@ -101,7 +101,7 @@ func newClient(t *testing.T, pool *pgxpool.Pool, edit func(*cOpts)) cfx {
 // agent is a browser: it keeps cookies.
 type agent struct {
 	t       *testing.T
-	m       *Module
+	m       *Identity
 	cookies map[string]string
 	through http.Handler // another assembled app that the browser goes through instead of served(m) (nil: served(m))
 	kind    string       // the field kind of the last consent page the browser was shown
@@ -112,7 +112,7 @@ func (a *agent) consentForm(id, decision string) url.Values {
 	return url.Values{"request": {id}, "csrf": {a.cookies[cookieCSRF]}, "decision": {decision}, "kind": {a.kind}}
 }
 
-func newAgent(t *testing.T, m *Module) *agent {
+func newAgent(t *testing.T, m *Identity) *agent {
 	return &agent{t: t, m: m, cookies: map[string]string{}}
 }
 
@@ -246,7 +246,7 @@ func exec(t *testing.T, pool *pgxpool.Pool, q string, args ...any) {
 }
 
 // issued runs the flow and redeems the code: the pair the client got.
-func issued(t *testing.T, m *Module, c cfx, email string, extra ...string) map[string]any {
+func issued(t *testing.T, m *Identity, c cfx, email string, extra ...string) map[string]any {
 	t.Helper()
 	a := newAgent(t, m)
 	v, chal := pkce()
@@ -325,7 +325,7 @@ func TestRedirectUriIsAnExactMatch_Spec_RFC9700_2_1(t *testing.T) {
 }
 
 // signedIn is an agent with a live browser session of the user (it did one whole round trip for a client).
-func signedIn(t *testing.T, m *Module, c cfx, email string) *agent {
+func signedIn(t *testing.T, m *Identity, c cfx, email string) *agent {
 	t.Helper()
 	a := newAgent(t, m)
 	_, chal := pkce()
@@ -803,7 +803,7 @@ func TestAllowsAreRead_TheHookFillsTheClient(t *testing.T) {
 }
 
 // seedFamily makes a grant and a live family of a client for a user, as a code redemption would.
-func seedFamily(t *testing.T, m *Module, pool *pgxpool.Pool, uid string, c cfx) (refresh, gid string) {
+func seedFamily(t *testing.T, m *Identity, pool *pgxpool.Pool, uid string, c cfx) (refresh, gid string) {
 	t.Helper()
 	again := askAgain
 	bs := liveSession(t, m, uid) // the consent reads its browser session in its Do; ended after it, so the seed leaves no live login of its own

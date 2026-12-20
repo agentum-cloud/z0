@@ -17,7 +17,7 @@ import (
 )
 
 // passkeyOf registers key as a passkey of the user uid, its record and credential as add_passkey writes them.
-func passkeyOf(t *testing.T, m *Module, uid string, key *webauthntest.Authenticator) {
+func passkeyOf(t *testing.T, m *Identity, uid string, key *webauthntest.Authenticator) {
 	t.Helper()
 	pk := newUUID()
 	exec(t, m.pool, `INSERT INTO passkeys (id, version, created_at, updated_at, name, user_id) VALUES ($1, 1, now(), now(), 'p', $2)`, pk, uid)

@@ -71,7 +71,7 @@ var (
 // of a new one, or a rule added later would lock its owner out.
 func passwordSized(p string) bool { return len(p) >= minPassword && len(p) <= maxPassword }
 
-// passwordOK is the floor of [Module.passwordOK] (ASVS V6.2.1, V6.2.4) with no setting and no word of a context: only tests use it (AddUser of
+// passwordOK is the floor of [Identity.passwordOK] (ASVS V6.2.1, V6.2.4) with no setting and no word of a context: only tests use it (AddUser of
 // export_test.go, the list's own test); the doors (sign-up, change, reset) call the method.
 // ponytail: one linear scan of 30 KB, far under the argon2 hash that follows it.
 func passwordOK(p string) bool { return passwordAtLeast(p, minPassword) }
@@ -208,15 +208,15 @@ func (h *hasher) check(ctx context.Context, password, stored string) (ok, rehash
 }
 
 // passwordOK says p may become the password of the user of the address email under identity.password.min_length: long enough, not a common
-// one, and none of [Module.contextWords]. An email of "" (not known yet) leaves out the address's word only.
-func (m *Module) passwordOK(ctx context.Context, p, email string) bool {
+// one, and none of [Identity.contextWords]. An email of "" (not known yet) leaves out the address's word only.
+func (m *Identity) passwordOK(ctx context.Context, p, email string) bool {
 	return passwordAtLeast(p, m.acct.passwordMin.Get(ctx)) && !slices.ContainsFunc(m.contextWords(email), func(w string) bool { return strings.EqualFold(p, w) })
 }
 
 // contextWords are the words of its context a new password may not be, compared after case folding (ASVS V6.1.2 and V6.2.11): the local part of
 // the user's address and the host of the module's address (the issuer; without the provider, Config.Resource, as for the passkey party). The list is
 // these two, fixed and written in docs/identity.md ("Security notes"); it is not a setting.
-func (m *Module) contextWords(email string) []string {
+func (m *Identity) contextWords(email string) []string {
 	var words []string
 	if at := strings.LastIndexByte(email, '@'); at > 0 {
 		words = append(words, email[:at])
@@ -228,6 +228,6 @@ func (m *Module) contextWords(email string) []string {
 }
 
 // passwordRule is the refusal text of passwordOK.
-func (m *Module) passwordRule(ctx context.Context) string {
+func (m *Identity) passwordRule(ctx context.Context) string {
 	return fmt.Sprintf(passwordRuleFmt, m.acct.passwordMin.Get(ctx), maxPassword)
 }

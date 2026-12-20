@@ -27,7 +27,7 @@ import (
 // below are the Go-must list of the Lean phase (tools/briefs/VERDICT-lean-w6-af1.md), T1 and the change of a pending step in credtx_z0_test.go.
 
 // liveSession makes a browser session of uid (browserOf: a login of the pages) and returns it as a page reads it.
-func liveSession(t *testing.T, m *Module, uid string) bsession {
+func liveSession(t *testing.T, m *Identity, uid string) bsession {
 	t.Helper()
 	cookie, _, _ := browserOf(t, m, uid)
 	bs, ok, err := m.browser(withCookie(cookie))
@@ -48,7 +48,7 @@ func storedHash(t *testing.T, pool *pgxpool.Pool, uid string) (h string) {
 
 // resetTo does what a reset of the password of uid writes, in one Do (CredTx credReset): the stamp, every token ended, the open codes deleted, the
 // keys, grants and links deleted, and the new password set. It returns the error of the Do, not t: a test runs it beside a login.
-func resetTo(m *Module, uid, password string) error {
+func resetTo(m *Identity, uid, password string) error {
 	hash, err := m.hash.make(context.Background(), password)
 	if err != nil {
 		return err
@@ -471,7 +471,7 @@ func TestAPasswordIssueWithNoHashIssuesNothing(t *testing.T) {
 }
 
 // Review L3: an error of the issue of a code's login (here a coded error of core, as a create of the session record that names a user the module
-// cannot get answers) is the login's: 503 as [Module.session] answers it, never the 403 of a sign-up's link. The whole Do rolled back, so the code
+// cannot get answers) is the login's: 503 as [Identity.session] answers it, never the 403 of a sign-up's link. The whole Do rolled back, so the code
 // is still good, and the reset it carries was not written.
 func TestAFailedIssueOfACodesLoginIsAnsweredAsTheLogin(t *testing.T) {
 	t.Parallel()

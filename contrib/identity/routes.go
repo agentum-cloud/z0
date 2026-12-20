@@ -23,7 +23,7 @@ var userinfoScopes = []string{"routes:" + idUserinfo, "routes:" + idUserinfoPost
 // routes are the routes the module serves itself, each declared with its operationId (z0.Route): the override of an action the module owns
 // through z0.Handler.Only, the sign-in routes under Prefix (S), the token pair, and, for a provider, the pages (G) and the protocol routes
 // (P) at the root of the host, with the public documents. The start checks each against its row.
-func (m *Module) routes() []z0.Route {
+func (m *Identity) routes() []z0.Route {
 	rs := slices.Concat([]z0.Route{{
 		Method:  http.MethodPost,
 		Path:    "/users/{id}/end_other_sessions",
@@ -76,7 +76,7 @@ func (m *Module) routes() []z0.Route {
 // factorRoutes are the overrides of the second factor of a user, each on the caller's own record (a person's login, no Via): the answer of
 // enrol_factor holds the secret and the otpauth link, shown once; confirm_factor and regenerate_recovery answer the recovery codes, a list of
 // strings (z0.Strings: for an Answer only), once.
-func (m *Module) factorRoutes() []z0.Route {
+func (m *Identity) factorRoutes() []z0.Route {
 	post := http.MethodPost
 	return []z0.Route{{
 		Method: post, Path: "/users/{id}/enrol_factor", ID: "enrol_factor_user", Status: http.StatusCreated,
@@ -104,7 +104,7 @@ const passkeyEndpointsPath = "/.well-known/passkey-endpoints" // #nosec G101 -- 
 // answers PublicKeyCredentialCreationOptionsJSON, add_passkey takes the RegistrationResponseJSON (WebAuthn Level 3 §5.1; the bodies of
 // SimpleWebAuthn's browser calls, unchanged) and makes the passkey. The two JSON forms are nested objects, which a z0.Body does not declare: the
 // handlers read and answer them themselves.
-func (m *Module) passkeyRoutes() []z0.Route {
+func (m *Identity) passkeyRoutes() []z0.Route {
 	post := http.MethodPost
 	return []z0.Route{{
 		Method: post, Path: "/users/{id}/begin_passkey", ID: "begin_passkey_user",
@@ -119,8 +119,8 @@ func (m *Module) passkeyRoutes() []z0.Route {
 
 // linkRoutes are the overrides of the link of a user to another provider's sign-in, each on the caller's own record (a person's login, no Via):
 // start_link answers the nonce the identity proof must carry, once; link verifies the proof and makes the login_identity. Both answer 404 until
-// [Module.Linked] was called.
-func (m *Module) linkRoutes() []z0.Route {
+// [Identity.Linked] was called.
+func (m *Identity) linkRoutes() []z0.Route {
 	post := http.MethodPost
 	return []z0.Route{{
 		Method: post, Path: "/users/{id}/start_link", ID: "start_link_user", Status: http.StatusAccepted,
@@ -147,7 +147,7 @@ func guards() (read, write func(http.HandlerFunc) http.HandlerFunc) {
 }
 
 // signInRoutes are the S routes: the sign-in of a person by the API, which the handlers answer with a token pair.
-func (m *Module) signInRoutes() []z0.Route {
+func (m *Identity) signInRoutes() []z0.Route {
 	p, post := m.cfg.Prefix, http.MethodPost
 	return []z0.Route{
 		withBody(signupBody, public(post, p+"/signup", "signup", "Sign up (when the application, or the client the body names, allows it) with a password or another provider's proof; the answer is the same for a new and a known address", http.StatusAccepted, m.signup, "create_user")),
@@ -165,7 +165,7 @@ func (m *Module) signInRoutes() []z0.Route {
 
 // tokenRoutes are the token and the revocation (RFC 6749 6, RFC 7009), which authenticate a client themselves (Authorization). With the
 // provider only the pair at the root of the host is mounted, and a script of a registered origin may call it; without it, the pair under Prefix.
-func (m *Module) tokenRoutes() []z0.Route {
+func (m *Identity) tokenRoutes() []z0.Route {
 	token, revoke := m.logged("token", true, m.token), m.logged("revoke", false, m.revoke)
 	if !m.provider() {
 		p := m.cfg.Prefix
@@ -188,7 +188,7 @@ func (m *Module) tokenRoutes() []z0.Route {
 }
 
 // pageRoutes are the G routes: the pages of the provider and their forms, each behind the CSRF token and the headers of secure.
-func (m *Module) pageRoutes() []z0.Route {
+func (m *Identity) pageRoutes() []z0.Route {
 	read, write := guards()
 	get, post := http.MethodGet, http.MethodPost
 	return []z0.Route{
@@ -208,7 +208,7 @@ func (m *Module) pageRoutes() []z0.Route {
 }
 
 // protocolRoutes are the P routes of the provider, but the token pair: authorize, end_session, introspection, registration and userinfo.
-func (m *Module) protocolRoutes() []z0.Route {
+func (m *Identity) protocolRoutes() []z0.Route {
 	read, write := guards()
 	get, post := http.MethodGet, http.MethodPost
 	introspect := public(post, introspectPath, "introspect", "Ask whether a token is valid for this resource server (RFC 7662); a confidential client authenticates as at /token", 0, write(m.logged("introspect", false, m.introspect)))

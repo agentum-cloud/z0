@@ -20,7 +20,7 @@ import (
 const out = "https://app.example.com/out"
 
 // logoutRig is a client with the address out registered, a user signed in at the agent, and the ID token of that login.
-func logoutRig(t *testing.T, edit func(*cOpts)) (*Module, *pgxpool.Pool, cfx, *agent, string) {
+func logoutRig(t *testing.T, edit func(*cOpts)) (*Identity, *pgxpool.Pool, cfx, *agent, string) {
 	t.Helper()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)

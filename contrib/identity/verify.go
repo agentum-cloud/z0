@@ -83,7 +83,7 @@ const (
 // another. verify makes the address verified and answers a login; reset sets the password, verifies the address, revokes every token and key
 // and answers a login (the reset of an unverified address is its first proof: it ends the second factor and its codes too, as verify does); change swaps the address of the user who asked for it, answers 204, starts no session and clears nothing (the one who asked is logged in and proves the new address; only the other open codes end). Every refusal of a code
 // is the same 401 invalid_code.
-func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) otpVerify(w http.ResponseWriter, r *http.Request) {
 	body, ok := verifyBody.Read(w, r)
 	if !ok {
 		return
@@ -230,7 +230,7 @@ const purposeChange = "change"
 // none, so whoever signed up with another person's address and his own proof is not linked to the account its owner verifies.
 //
 // Law: Accounts.account_through_admitted_door, Accounts.link_needs_both, Accounts.door_names_new_account
-func (m *Module) win(ctx context.Context, dtx z0.Tx, purpose, key, userID string, signup bool, hash string, typed *string, k kept) (out outcome, old string, err error) {
+func (m *Identity) win(ctx context.Context, dtx z0.Tx, purpose, key, userID string, signup bool, hash string, typed *string, k kept) (out outcome, old string, err error) {
 	tx := dtx.SQL()
 	var emailKey string
 	var v *time.Time

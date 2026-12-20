@@ -65,7 +65,7 @@ type requesterKey struct{}
 // is the module's handler's alone (metadataOnly), whatever the rows say.
 func (ClientMetadata) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
-		if who, ok := ctx.Value(requesterKey{}).(string); ok && req.Handler == moduleName && req.Op == z0.OpCreate {
+		if who, ok := ctx.Value(requesterKey{}).(string); ok && req.Handler == handlerName && req.Op == z0.OpCreate {
 			rec["requester"] = who
 		}
 		return nil
@@ -81,7 +81,7 @@ var metadataOnly = []z0.Need{
 	{Resource: "client_metadata", Op: z0.OpErase},
 }
 
-// metadataNeeds are the module's own writes of the cache through core, each of which the app's rows must admit for $request.handler = identity (the
+// metadataNeeds are the handler's own writes of the cache through core, each of which the app's rows must admit for $request.handler = identity (the
 // start of a provider's app refuses naming the missing one): the claimed writes above but the erase (core's retention makes it, when a row lets it;
 // the cache's garbage is the module's own DELETE, which no row judges).
 var metadataNeeds = []z0.Need{

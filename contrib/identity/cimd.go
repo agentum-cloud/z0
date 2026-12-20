@@ -52,21 +52,21 @@ func (s registrationSettings) all() []z0.AnySetting {
 	return []z0.AnySetting{s.dcr, s.cimd, s.dcrRate, s.dcrMax, s.cimdRate, s.cimdMaxDocs, s.cimdPerAddr, s.cimdReserved, s.dcrPerAddr, s.dcrUnused, s.cimdMin, s.cimdMax, s.cimdStaleLimit}
 }
 
-func (m *Module) cimdOn(ctx context.Context) bool { return m.reg.cimd.Get(ctx) }
+func (m *Identity) cimdOn(ctx context.Context) bool { return m.reg.cimd.Get(ctx) }
 
 // isClientURL says id is read as a Client Identifier URL (CIMD 3). A generated client id never starts this way (CIMD 9.1), and no other
 // spelling (HTTPS://, a space first) is one: it is looked up as an id and is unknown.
 func isClientURL(id string) bool { return strings.HasPrefix(id, "https://") }
 
 // ownIdentifier says id is an identifier of this server (CIMD 10.1): its issuer, its resource, or an audience, with or without a final slash.
-func (m *Module) ownIdentifier(id string) bool {
+func (m *Identity) ownIdentifier(id string) bool {
 	own := append([]string{m.cfg.Issuer}, m.audiences()...) // the audiences are the resource and its /mcp
 	return slices.ContainsFunc(own, func(o string) bool { return o != "" && strings.TrimSuffix(o, "/") == strings.TrimSuffix(id, "/") })
 }
 
 // client reads the client with this id: a row of oauth_clients, or, for a Client Identifier URL, the cached document (never the network: the
 // fetch is refreshClient, which the two entries /authorize and /token call BEFORE, outside any transaction).
-func (m *Module) client(ctx context.Context, q queryer, id string) (client, bool, error) {
+func (m *Identity) client(ctx context.Context, q queryer, id string) (client, bool, error) {
 	if !isClientURL(id) {
 		return readClient(ctx, q, id)
 	}
@@ -101,7 +101,7 @@ func transientErr(why string) error { return &fetchError{transient: true, why: w
 // fetches. Not in a transaction. It returns nil when a document usable now is cached (fresh, or stale inside max_ttl when the server of the
 // document cannot be reached, or our own limits forbid a fetch: CIMD 6.1 asks that a transient failure does not discard the cache, and serving what
 // was valid grants nothing new and is bounded by stale_until, whereas an error for every client of a document would be a cheap attack).
-func (m *Module) refreshClient(ctx context.Context, r *http.Request, id string) error {
+func (m *Identity) refreshClient(ctx context.Context, r *http.Request, id string) error {
 	if !isClientURL(id) {
 		return nil
 	}
@@ -227,7 +227,7 @@ func (m *Module) refreshClient(ctx context.Context, r *http.Request, id string) 
 	})
 }
 
-// docOf reads, in tx, the live row of the document id ("" for none) and the database's clock, which every instant the module writes into the row is
+// docOf reads, in tx, the live row of the document id ("" for none) and the database's clock, which every instant the handler writes into the row is
 // counted from: expires_at, stale_until and failed_at are compared with now(), and one clock orders them.
 func docOf(tx z0.Tx, id string) (row string, now time.Time, err error) {
 	err = tx.SQL().QueryRow(tx.Context(), `SELECT now(), coalesce((SELECT id::text FROM client_metadata WHERE url = $1 AND deleted_at IS NULL), '')`, id).Scan(&now, &row)
@@ -268,7 +268,7 @@ func anyList(l []string) []any {
 // cycles fetches grow the table without bound.
 // ponytail: a requester is its /64 or IPv4 address, so an owner of a /48 holds 65536 of them: the drop of the oldest row, not the per-address limit, is what
 // keeps the table open to others.
-func (m *Module) makeRoom(ctx context.Context, who string) error {
+func (m *Identity) makeRoom(ctx context.Context, who string) error {
 	limit, perAddr := int(m.reg.cimdMaxDocs.Get(ctx)), int(m.reg.cimdPerAddr.Get(ctx))
 	var live, all, mine int
 	if err := m.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE stale_until > now()), count(*), count(*) FILTER (WHERE stale_until > now() AND requester = $1)
@@ -307,7 +307,7 @@ func (m *Module) makeRoom(ctx context.Context, who string) error {
 
 // staleForOurLimit is nil when the cached document may be served although a limit of ours forbids the fetch (usable and inside stale_limit), and logs
 // the serve: a flood of them is how an operator sees an attack on the limits.
-func (m *Module) staleForOurLimit(id string, ok bool, limit string, err error) error {
+func (m *Identity) staleForOurLimit(id string, ok bool, limit string, err error) error {
 	if !ok {
 		return err
 	}
@@ -318,7 +318,7 @@ func (m *Module) staleForOurLimit(id string, ok bool, limit string, err error) e
 // staleOr is nil when a cached document is still usable, else err: only a real failure of the document server (the network, a time limit, a 5xx) is
 // answered with the stale document. The failure is written (failed_at): until min_ttl has passed the document is not fetched again, and it no longer
 // uses the reserved slots and the refresh budget.
-func (m *Module) staleOr(ctx context.Context, id string, usable bool, err error) error {
+func (m *Identity) staleOr(ctx context.Context, id string, usable bool, err error) error {
 	if !usable {
 		return err
 	}
@@ -332,7 +332,7 @@ func (m *Module) staleOr(ctx context.Context, id string, usable bool, err error)
 // The row stays, no longer served, as the record of the last accepted redirect addresses and scopes: the grants stand on them, and the document
 // that returns is compared with them like any refetch (a client whose document went bad and came back changed does not keep its consents). The
 // prune erases such a row only when the client holds no live grant or token.
-func (m *Module) dropDocument(ctx context.Context, id string, failure error, revoke bool) error {
+func (m *Identity) dropDocument(ctx context.Context, id string, failure error, revoke bool) error {
 	if err := m.storeDocument(ctx, id, func(pgx.Tx) (bool, error) { return revoke, nil }, func(tx z0.Tx) error {
 		return patchLive(tx, id, func(now time.Time) map[string]any {
 			return map[string]any{"expires_at": rfc3339(now), "stale_until": rfc3339(now)}
@@ -357,12 +357,12 @@ const oldestDocument = `DELETE FROM client_metadata WHERE id = (SELECT c.id FROM
 	AND NOT EXISTS (SELECT 1 FROM token t WHERE t.client_id = c.url AND t.deleted_at IS NULL AND t.expires_at > now())
 	ORDER BY c.fetched_at LIMIT 1 FOR UPDATE SKIP LOCKED)`
 
-// storeDocument runs, as the module itself (z0.AsHandler), the change of a client's cache row in ONE transaction: changed says whether the consents
+// storeDocument runs, as the handler itself (z0.AsHandler), the change of a client's cache row in ONE transaction: changed says whether the consents
 // given to the client end, and then every grant of it ends ([endGrants]: the engine's set delete, whatever their number), every token that carries
 // its client_id is revoked, and store writes the row through core. A refusal of the rows (of the cache row's write, or of a grant's delete) or a grant
 // or cache row they hide is an ERROR (it matches z0.ErrForbidden or z0.ErrNotFound) and is logged: nothing is written, the grants and their tokens are still live,
 // and the document is not stored.
-func (m *Module) storeDocument(ctx context.Context, id string, changed func(pgx.Tx) (bool, error), store func(z0.Tx) error) error {
+func (m *Identity) storeDocument(ctx context.Context, id string, changed func(pgx.Tx) (bool, error), store func(z0.Tx) error) error {
 	err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
 		revoke, err := changed(tx.SQL())
 		if err != nil {
@@ -381,7 +381,7 @@ func (m *Module) storeDocument(ctx context.Context, id string, changed func(pgx.
 	}, z0.RetryFor(startupBudget)) // the deletes of many grants take seconds on a loaded machine, and core's 2 s lets one clash end them: a bound, not a wait
 	switch {
 	case errors.Is(err, z0.ErrNotFound): // z0 logs a refusal; a row that hides a record the transaction writes from the module is told here
-		slog.Error("identity: the rows hide from the module a grant of the client (oauth_grant) or its cache row (client_metadata), so nothing was written", "module", moduleName, "client_id", id, "error", err)
+		slog.Error("identity: the rows hide from the module a grant of the client (oauth_grant) or its cache row (client_metadata), so nothing was written", "module", handlerName, "client_id", id, "error", err)
 		fallthrough
 	case errors.Is(err, z0.ErrForbidden):
 		return fmt.Errorf("identity: the client's document was NOT stored, and its grants, if it changed, were NOT ended: they and their tokens are still live: %w", err)

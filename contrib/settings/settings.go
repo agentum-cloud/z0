@@ -36,7 +36,7 @@ func (Setting) Fields() []z0.Field {
 }
 
 // Plugin is what an app gives z0.Run, z0.Run(schema.All, settings.Plugin()): the resource [Setting], which core reads as the store of the
-// overrides. It keeps no handle: the module writes nothing as itself.
+// overrides. It keeps no handle: its handler writes nothing as itself.
 func Plugin() z0.Option {
 	_, o := z0.WithPlugin(z0.Plugin{Name: "settings", Schemas: []z0.Interface{Setting{}}, SettingsResource: "settings"})
 	return o

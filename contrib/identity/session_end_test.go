@@ -26,7 +26,7 @@ func endOf(a *agent, fam string) int {
 	return a.do("POST", "/account/end", url.Values{"id": {fam}, "csrf": {a.cookies[cookieCSRF]}}).Code
 }
 
-func browserFamilies(t *testing.T, m *Module, user string) []string {
+func browserFamilies(t *testing.T, m *Identity, user string) []string {
 	t.Helper()
 	rows, err := m.pool.Query(context.Background(), `SELECT family FROM token WHERE kind = 'browser' AND actor_id = $1 ORDER BY created_at`, user)
 	if err != nil {

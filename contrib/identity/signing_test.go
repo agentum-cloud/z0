@@ -54,7 +54,7 @@ func kek(t *testing.T) []byte {
 }
 
 // provider starts the module with the provider on, over pool, with a key encryption key of its own (the second factors') unless opts bring one.
-func provider(t *testing.T, pool *pgxpool.Pool, issuer string, opts ...Option) *Module {
+func provider(t *testing.T, pool *pgxpool.Pool, issuer string, opts ...Option) *Identity {
 	t.Helper()
 	m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: issuer}, opts...)
 	if err != nil {
@@ -67,7 +67,7 @@ func provider(t *testing.T, pool *pgxpool.Pool, issuer string, opts ...Option) *
 	return m
 }
 
-func get(m *Module, path string, hdr ...string) *httptest.ResponseRecorder {
+func get(m *Identity, path string, hdr ...string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest("GET", path, nil)
 	for i := 0; i+1 < len(hdr); i += 2 {
 		req.Header.Set(hdr[i], hdr[i+1])

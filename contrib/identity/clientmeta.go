@@ -67,7 +67,7 @@ func strList(doc map[string]any, k string) (list []string, present bool, err *me
 // a value this server does not support: a registration that asks for one is refused (RFC 7591 2.1), a document is intersected with what the
 // server supports and refused only when nothing is left (CIMD 6). Both give a PUBLIC client: a shared secret is refused outright (RFC 6749
 // 10.1, CIMD 4.1) and no member of the document can ask for trust, a ceiling or the end of PKCE: those are not read at all.
-func (m *Module) checkMeta(doc map[string]any, cimd bool) (rm regMeta, _ *metaError) {
+func (m *Identity) checkMeta(doc map[string]any, cimd bool) (rm regMeta, _ *metaError) {
 	for _, k := range []string{"client_secret", "client_secret_expires_at"} { // CIMD 4.1: refused in a document; a registrant never chooses one either
 		if _, ok := doc[k]; ok {
 			return rm, bad("invalid_client_metadata", "a client secret is never part of the metadata: the client is public")
@@ -196,7 +196,7 @@ func (m *Module) checkMeta(doc map[string]any, cimd bool) (rm regMeta, _ *metaEr
 // as redirect_uris are, https only for a web client), backchannel_logout_uri (Back-Channel Logout 2.2: an absolute https address with no fragment
 // on the one port the delivery's dialer connects to; BCL-8: refused here rather than accepted and never delivered) and
 // backchannel_logout_session_required, a boolean (a true one changes nothing: every logout token has sid).
-func (m *Module) logoutMeta(doc map[string]any, rm *regMeta) *metaError {
+func (m *Identity) logoutMeta(doc map[string]any, rm *regMeta) *metaError {
 	if v := doc["post_logout_redirect_uris"]; v != nil {
 		if err := checkPostLogout(v, true); err != nil {
 			return bad("invalid_client_metadata", "post_logout_redirect_uris: %s", err.Error())

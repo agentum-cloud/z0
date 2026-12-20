@@ -20,7 +20,7 @@ import (
 // Offboard L-c (z0-laws Offboard.lean): an issue that races a disable aborts, is refused, or its row is revoked. The issue runs in a transaction whose
 // snapshot is older than the disable's commit, so it sees the user active: only the read of the user inside the issuing statement (canActSQL) makes
 // the two a cycle of SERIALIZABLE, and one of them aborts. Without the read the issue commits a live token of a disabled user.
-func racingDisable(t *testing.T, m *Module, pool *pgxpool.Pool, uid string, issue issueRun) {
+func racingDisable(t *testing.T, m *Identity, pool *pgxpool.Pool, uid string, issue issueRun) {
 	t.Helper()
 	err := issue(context.Background(), func(ctx context.Context) { // the disable commits: the user, then every token of the user
 		if err := m.serializable(ctx, false, func(d pgx.Tx) error {
@@ -66,8 +66,8 @@ func held(t *testing.T, pool *pgxpool.Pool, body func(context.Context, pgx.Tx) e
 }
 
 // issuePaths are the statements that issue a credential of a user, each as an issue that races a rival.
-var issuePaths = map[string]func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) issueRun{
-	"login pair, refresh, exchange (insertPair)": func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) issueRun {
+var issuePaths = map[string]func(t *testing.T, m *Identity, pool *pgxpool.Pool, uid string) issueRun{
+	"login pair, refresh, exchange (insertPair)": func(t *testing.T, m *Identity, pool *pgxpool.Pool, uid string) issueRun {
 		// the pair names a live session record (Go-must 6): a login's, made before the race; the race is on the user
 		first, err := m.loginPair(appCtx(m), uid, storedHash(t, pool, uid), "pwd")
 		if err != nil {
@@ -83,7 +83,7 @@ var issuePaths = map[string]func(t *testing.T, m *Module, pool *pgxpool.Pool, ui
 			return e
 		})
 	},
-	"browser session": func(t *testing.T, m *Module, _ *pgxpool.Pool, uid string) issueRun { // a Do: its run again after the abort is the abort seen
+	"browser session": func(t *testing.T, m *Identity, _ *pgxpool.Pool, uid string) issueRun { // a Do: its run again after the abort is the abort seen
 		write, _ := m.newBrowser(httptest.NewRequest("GET", "/", nil))
 		return func(_ context.Context, between func(context.Context)) error {
 			ctx, runs := appCtx(m), 0
@@ -99,7 +99,7 @@ var issuePaths = map[string]func(t *testing.T, m *Module, pool *pgxpool.Pool, ui
 			})
 		}
 	},
-	"pending second step": func(t *testing.T, m *Module, pool *pgxpool.Pool, uid string) issueRun {
+	"pending second step": func(t *testing.T, m *Identity, pool *pgxpool.Pool, uid string) issueRun {
 		factorOf(t, m, pool, uid, true)
 		return held(t, pool, func(ctx context.Context, tx pgx.Tx) error {
 			_, e := m.pendingStep(ctx, tx, uid, []string{"pwd"}, time.Minute)
@@ -280,7 +280,7 @@ func TestAReConsentAfterAResetMakesANewGrant(t *testing.T) {
 // cut wrote); another user's grant outlives the cut. The cut is a password reset's and an administrator's factor reset's.
 func TestAConsentRacingTheCutAbortsOneOfTheTwo(t *testing.T) {
 	t.Parallel()
-	for name, cut := range map[string]func(*testing.T, *Module, string){"a reset": resetOf, "a factor reset": factorResetOf} {
+	for name, cut := range map[string]func(*testing.T, *Identity, string){"a reset": resetOf, "a factor reset": factorResetOf} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			m, pool, _ := pm(t)

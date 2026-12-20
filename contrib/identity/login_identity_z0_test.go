@@ -16,7 +16,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-// G5 P1, the link of an account to a sign-in at another provider (LoginIdentity, Module.Linked, the actions start_link and link): "one account, one
+// G5 P1, the link of an account to a sign-in at another provider (LoginIdentity, Identity.Linked, the actions start_link and link): "one account, one
 // ID" (Accounts.lean link_needs_both, link_functional, link_is_grant_aux, actor_of_account, unlinked_never_acts, credReset).
 
 // idp is the double of another provider: a z0.Verifier that knows the tokens it issued, with the claims of a verified ID token (iss, sub, nonce, iat)

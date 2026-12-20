@@ -17,7 +17,7 @@ import (
 
 // clientGrant is the client credentials grant (RFC 6749 4.4): c authenticated with its secret and the operator gave it an actor. It writes
 // ONE access token, for that user, of the client's ceiling (agent or service, never a person); no refresh token, no grant, no ID token.
-func (m *Module) clientGrant(w http.ResponseWriter, r *http.Request, c client, f url.Values) {
+func (m *Identity) clientGrant(w http.ResponseWriter, r *http.Request, c client, f url.Values) {
 	switch {
 	case len(f["scope"]) > 1:
 		oauthError(w, http.StatusBadRequest, "invalid_request")

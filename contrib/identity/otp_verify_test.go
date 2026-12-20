@@ -18,7 +18,7 @@ import (
 )
 
 // askOTP makes a challenge for an address and returns it with its code, read from the mail.
-func askOTP(t *testing.T, m *Module, b *box, remote, email, purpose string) (challenge, code string) {
+func askOTP(t *testing.T, m *Identity, b *box, remote, email, purpose string) (challenge, code string) {
 	t.Helper()
 	c, body, _ := post(m, "/auth/otp", remote, otpBodyOf(email, purpose))
 	if c != 202 {
@@ -27,7 +27,7 @@ func askOTP(t *testing.T, m *Module, b *box, remote, email, purpose string) (cha
 	return challengeOf(t, body), b.next(t).Code
 }
 
-func prove(m *Module, remote, ch, email, purpose, code string, pw ...string) (int, string) {
+func prove(m *Identity, remote, ch, email, purpose, code string, pw ...string) (int, string) {
 	body := creds{"challenge": ch, "email": email, "purpose": purpose, "code": code}
 	if len(pw) > 0 {
 		body["password"] = pw[0]
@@ -45,13 +45,13 @@ func wrongCode(code string) string {
 
 const invalidCodeBody = `"code":"invalid_code"`
 
-func mailedModule(t *testing.T, edit func(*Config)) (*Module, *box) {
+func mailedModule(t *testing.T, edit func(*Config)) (*Identity, *box) {
 	return mailedOn(t, newDB(t, nil), edit)
 }
 
 // mailedOn is newModule on pool whose mail goes to a box: the ONE place an internal test wires one, as the double of the mail plugin (the
 // real path, the plugin's resource and Transport, is tested by the app rigs of the *_z0_test.go files).
-func mailedOn(t *testing.T, pool *pgxpool.Pool, edit func(*Config)) (*Module, *box) {
+func mailedOn(t *testing.T, pool *pgxpool.Pool, edit func(*Config)) (*Identity, *box) {
 	b := newBox()
 	m := newModule(t, pool, edit)
 	m.enqueue = func(ctx context.Context, msg Message) { _ = b.send(ctx, msg) }

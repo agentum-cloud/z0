@@ -50,10 +50,12 @@ func (l lifetimes) all() []z0.AnySetting {
 
 // The lifetimes read at the moment of an issue: the stored setting, or the default (the option) when the context is not the app's or
 // no settings module stores any.
-func (m *Module) accessTTL(ctx context.Context) time.Duration       { return m.life.access.Get(ctx) }
-func (m *Module) refreshIdle(ctx context.Context) time.Duration     { return m.life.idle.Get(ctx) }
-func (m *Module) refreshAbsolute(ctx context.Context) time.Duration { return m.life.absolute.Get(ctx) }
-func (m *Module) reuseGrace(ctx context.Context) time.Duration      { return m.life.grace.Get(ctx) }
+func (m *Identity) accessTTL(ctx context.Context) time.Duration   { return m.life.access.Get(ctx) }
+func (m *Identity) refreshIdle(ctx context.Context) time.Duration { return m.life.idle.Get(ctx) }
+func (m *Identity) refreshAbsolute(ctx context.Context) time.Duration {
+	return m.life.absolute.Get(ctx)
+}
+func (m *Identity) reuseGrace(ctx context.Context) time.Duration { return m.life.grace.Get(ctx) }
 
 // throttleSettings are the numbers of the throttle of the password routes and of the second factor: a larger number or a shorter window
 // lets a stranger try more passwords or codes.
@@ -81,7 +83,7 @@ func (t throttleSettings) all() []z0.AnySetting {
 }
 
 // capped is d, or the setting limit when the tokens are a public client's and it is the shorter.
-func (m *Module) capped(ctx context.Context, d time.Duration, public bool, limit *z0.Setting[time.Duration]) time.Duration {
+func (m *Identity) capped(ctx context.Context, d time.Duration, public bool, limit *z0.Setting[time.Duration]) time.Duration {
 	if public {
 		return min(d, limit.Get(ctx))
 	}

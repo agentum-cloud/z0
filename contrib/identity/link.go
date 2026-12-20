@@ -34,8 +34,8 @@ var linkBad = &factorNo{http.StatusUnauthorized, "invalid_proof", "the proof is 
 
 // startLink is the override of the action start_link of the user, POST /users/{id}/start_link (a person's own login, no Via): it draws the nonce
 // the identity proof must carry, keeps its digest in a challenge of purpose link bound to the caller's login family, and answers it once as
-// {challenge, expires_in}. The current password or a fresh login; the rows judge the action. 404 until [Module.Linked] was called.
-func (m *Module) startLink(w http.ResponseWriter, r *http.Request) {
+// {challenge, expires_in}. The current password or a fresh login; the rows judge the action. 404 until [Identity.Linked] was called.
+func (m *Identity) startLink(w http.ResponseWriter, r *http.Request) {
 	if len(m.linkVerifiers()) == 0 {
 		problem(w, http.StatusNotFound, "no_such_path", "no such route", 0)
 		return
@@ -81,8 +81,8 @@ const spendLink = `UPDATE otp SET used_at = now() WHERE id_digest = $1 AND purpo
 // below the cut K, so that it could never act (selLinked refuses it): such a link is refused, not made.
 const linkDead = `SELECT $1::timestamptz <= identity.cut('K', $2::uuid)`
 
-// linkVerifiers is a copy of the verifiers [Module.Linked] kept: one for each provider whose sign-in may be linked.
-func (m *Module) linkVerifiers() []z0.Verifier {
+// linkVerifiers is a copy of the verifiers [Identity.Linked] kept: one for each provider whose sign-in may be linked.
+func (m *Identity) linkVerifiers() []z0.Verifier {
 	m.proofMu.Lock()
 	defer m.proofMu.Unlock()
 	return slices.Clone(m.proofVs)
@@ -116,13 +116,13 @@ func proofDigest(pr proofOf) string {
 // proofMaxAgeMax is the upper bound of identity.proof.max_age: the longest a proof's iat may lie from now.
 const proofMaxAgeMax = time.Hour
 
-// proof verifies token with the verifiers [Module.Linked] kept, in turn: the first that accepts it gives the pair (the others are asked only when one
+// proof verifies token with the verifiers [Identity.Linked] kept, in turn: the first that accepts it gives the pair (the others are asked only when one
 // refuses). When none accepts, the answer is the verifier's outage if one had it, else a refusal. It reads what a link needs of the Principal: the pair
 // from the claims (not Actor: a mapper may rewrite it), the nonce, and this API's audience among the token's (Config.Resource, which a claim mapper
 // sets for an ID token). needNonce asks for the nonce of start_link (the action link); a door of the provider (signup, accept) passes false: it has no
 // account to draw a nonce for, the aud binds the proof to this API and the mailed code proves the address. A refusal wraps [z0.ErrInvalidToken]; any
 // other error is a verifier's outage.
-func (m *Module) proof(ctx context.Context, verifiers []z0.Verifier, token string, needNonce bool) (pr proofOf, err error) {
+func (m *Identity) proof(ctx context.Context, verifiers []z0.Verifier, token string, needNonce bool) (pr proofOf, err error) {
 	var p z0.Principal
 	err = invalidToken()
 	for _, verify := range verifiers {
@@ -155,7 +155,7 @@ func (m *Module) proof(ctx context.Context, verifiers []z0.Verifier, token strin
 // a module without the provider refuses every proof. The proof is verified before anything is read or written, and it must be fresh: its iat lies
 // within identity.proof.max_age of now (either side), else it is refused as every refusal is. It carries no nonce, so a live token a thief has would
 // work again and again: [spendProof] makes it work once (ASVS 5.0 V10.5.1).
-func (m *Module) doorProof(ctx context.Context, token string) (proofOf, error) {
+func (m *Identity) doorProof(ctx context.Context, token string) (proofOf, error) {
 	if !m.provider() {
 		return proofOf{}, invalidToken()
 	}
@@ -191,10 +191,10 @@ func spendProof(tx z0.Tx, pr proofOf) error {
 // link is the override of the action link of the user, POST /users/{id}/link (a person's own login, no Via): the identity proof is verified first,
 // outside the transaction (it may call the provider); then, in ONE Do as the person, the nonce is spent (it is the caller's, of their login family,
 // unused), the rows judge the action, and the module creates the link. 201 {link_id}. A refused proof is 401 invalid_proof, a pair that is linked
-// already is 409 conflict (the unique index, a race included), a stale login is the 401 step-up. 404 until [Module.Linked] was called.
+// already is 409 conflict (the unique index, a race included), a stale login is the 401 step-up. 404 until [Identity.Linked] was called.
 //
 // Law: Accounts.link_needs_both
-func (m *Module) link(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) link(w http.ResponseWriter, r *http.Request) {
 	verifiers := m.linkVerifiers()
 	if len(verifiers) == 0 {
 		problem(w, http.StatusNotFound, "no_such_path", "no such route", 0)

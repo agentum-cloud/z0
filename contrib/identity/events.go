@@ -10,7 +10,7 @@ import (
 
 // event writes the record of a security event (ASVS V16.3): the event, the outcome and the client's address, then attrs (who and how). A
 // record never holds a password, a code or a token. An outcome that is not ok is a warning.
-func (m *Module) event(r *http.Request, name, outcome string, attrs ...any) {
+func (m *Identity) event(r *http.Request, name, outcome string, attrs ...any) {
 	level := slog.LevelWarn
 	if outcome == "ok" {
 		level = slog.LevelInfo
@@ -41,7 +41,7 @@ func (s *statusOf) WriteHeader(code int) {
 
 // logged runs h of /token, /revoke or /introspect and records a refusal (4xx: client authentication, a grant, PKCE, the throttle) and, at
 // /token, an issue. The client is the one the request names, cut short: it is the stranger's text.
-func (m *Module) logged(name string, issues bool, h http.HandlerFunc) http.HandlerFunc {
+func (m *Identity) logged(name string, issues bool, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		s := &statusOf{ResponseWriter: w, status: http.StatusOK}
 		h(s, r)

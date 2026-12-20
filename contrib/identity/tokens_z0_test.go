@@ -56,7 +56,7 @@ var seen sync.Map
 // makeRoute is POST /mk?email=<address>, a route of the application that makes that user with CreateUser in the context of the request (a handler's
 // context, with the principal of its token), as the application's own code does; mod is the module of the rig, given once the rig is built. It answers
 // 201, or 409 for an address a user has, 403 for a refusal of the rows.
-func makeRoute(mod *atomic.Pointer[identity.Module]) z0.Option {
+func makeRoute(mod *atomic.Pointer[identity.Identity]) z0.Option {
 	return z0.WithMiddleware(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			if req.URL.Path != "/mk" {
@@ -79,7 +79,7 @@ func makeRoute(mod *atomic.Pointer[identity.Module]) z0.Option {
 
 type tokRig struct {
 	pool *pgxpool.Pool
-	m    *identity.Module
+	m    *identity.Identity
 	app  *z0.App // the app of srv: app.Context is what a module's code outside a request gives to z0.Do
 	srv  *httptest.Server
 	hook atomic.Value // func(): runs after the Verifier accepted a token

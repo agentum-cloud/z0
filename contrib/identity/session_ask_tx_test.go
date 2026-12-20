@@ -59,7 +59,7 @@ func (q *questionTrace) prepareConn(ctx context.Context, _ *pgx.Conn) (bool, err
 
 // tagged puts the question of every issue of m in a tagged context, and records for each one the backend of its transaction (an ask is put in
 // the transaction that issues, so the judge's statements must run on it).
-func (q *questionTrace) tagged(m *Module, pids *[]uint32, mu *sync.Mutex) {
+func (q *questionTrace) tagged(m *Identity, pids *[]uint32, mu *sync.Mutex) {
 	next := m.askIn
 	m.askIn = func(ctx context.Context, tx pgx.Tx, req z0.Request, who z0.Principal) error {
 		var pid uint32
@@ -72,7 +72,7 @@ func (q *questionTrace) tagged(m *Module, pids *[]uint32, mu *sync.Mutex) {
 }
 
 // pmOn is pm over a pool the test made.
-func pmOn(t *testing.T, pool *pgxpool.Pool) (*Module, *asker) {
+func pmOn(t *testing.T, pool *pgxpool.Pool) (*Identity, *asker) {
 	t.Helper()
 	m := provider(t, pool, "https://id.example.com", WithScopes("notes:read", "notes:write"))
 	a := &asker{kinds: map[z0.Kind]bool{z0.KindPerson: true}}
@@ -234,7 +234,7 @@ const raceTable = `[{"name":"session","resource":"session","table":{"hit":"PRIOR
 	`{"key":"issue","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$input.member","eq":1},{"field":"$input.user_live","eq":1}]},"then":{"effect":"allow"}},` + endsWithUserRow + `]}}]`
 
 // member makes the user email, with a password, a member: the row the issue row of raceTable counts.
-func member(t *testing.T, m *Module, pool *pgxpool.Pool, email string) string {
+func member(t *testing.T, m *Identity, pool *pgxpool.Pool, email string) string {
 	t.Helper()
 	uid := signed(t, m, email, goodPassword, true)
 	exec(t, pool, `INSERT INTO login_identities (id, version, created_at, updated_at, issuer, subject, user_id) VALUES (gen_random_uuid(), 1, now(), now(), 'members', $1::text, $1::uuid)`, uid)
@@ -242,7 +242,7 @@ func member(t *testing.T, m *Module, pool *pgxpool.Pool, email string) string {
 }
 
 // raceApp is a provider in an assembled app on raceTable, with a row that lets the module delete a user (the user's own sweep).
-func raceApp(t *testing.T, m *Module) (*z0.App, http.Handler) {
+func raceApp(t *testing.T, m *Identity) (*z0.App, http.Handler) {
 	t.Helper()
 	const moduleDeletesUser = `{"key":"t-module-deletes-users","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
 	seed := ShippedSeed(nil, nil, map[string][]func([]Row) []Row{"user": {After(moduleDeletesUser)}})
@@ -282,7 +282,7 @@ type seam struct {
 	failed       atomic.Value // error of the writer
 }
 
-func (s *seam) install(m *Module, writer func(context.Context) error) {
+func (s *seam) install(m *Identity, writer func(context.Context) error) {
 	next := m.askIn
 	m.askIn = func(ctx context.Context, tx pgx.Tx, req z0.Request, who z0.Principal) error {
 		err := next(ctx, tx, req, who)
@@ -321,16 +321,16 @@ func liveFamilies(t *testing.T, pool *pgxpool.Pool, uid string) (tokens, records
 // writers are the sweeping writers of the race, each a SERIALIZABLE transaction that takes the allowance of the user away and ends the user's families
 // by a predicate over the user: one written by hand, and z0's own (a password reset, identity.end_credentials; the delete of the user, whose
 // cascade ends its sessions).
-var writers = map[string]func(m *Module, app *z0.App, uid string) func(context.Context) error{
-	"a sweep by hand": func(m *Module, _ *z0.App, uid string) func(context.Context) error {
+var writers = map[string]func(m *Identity, app *z0.App, uid string) func(context.Context) error{
+	"a sweep by hand": func(m *Identity, _ *z0.App, uid string) func(context.Context) error {
 		return func(ctx context.Context) error { return sweepOf(ctx, m.pool, uid) }
 	},
-	"end_credentials": func(m *Module, app *z0.App, uid string) func(context.Context) error {
+	"end_credentials": func(m *Identity, app *z0.App, uid string) func(context.Context) error {
 		return func(ctx context.Context) error {
 			return z0.Do(app.Context(ctx), z0.AsHandler(m.self), func(tx z0.Tx) error { return m.endCredentialsOf(tx, uid, "proof", nil, false) })
 		}
 	},
-	"the user's delete": func(m *Module, app *z0.App, uid string) func(context.Context) error {
+	"the user's delete": func(m *Identity, app *z0.App, uid string) func(context.Context) error {
 		return func(ctx context.Context) error {
 			return z0.Do(app.Context(ctx), z0.AsHandler(m.self), func(tx z0.Tx) error { _, err := tx.Delete("user", uid); return err })
 		}

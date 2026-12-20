@@ -21,7 +21,7 @@ import (
 )
 
 // prunedOnce runs the prune loop until the key has no rows (the seeded old ones go; a younger one would stay) and stops it.
-func prunedOnce(t *testing.T, m *Module, key string) {
+func prunedOnce(t *testing.T, m *Identity, key string) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})

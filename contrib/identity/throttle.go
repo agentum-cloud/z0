@@ -18,7 +18,7 @@ import (
 
 // The limits of a password route: a pair (email, address) identity.throttle.attempts within identity.throttle.window (5 in 15 minutes), an
 // address ten times that, an account twenty times that within an hour. A successful login is not counted: it takes its own rows back.
-func (m *Module) limits(ctx context.Context) (pair, addr, acct rule) {
+func (m *Identity) limits(ctx context.Context) (pair, addr, acct rule) {
 	n, w := int(m.thrSet.attempts.Get(ctx)), m.thrSet.window.Get(ctx)
 	return rule{n, w}, rule{10 * n, w}, rule{20 * n, time.Hour}
 }
@@ -42,7 +42,7 @@ type keyed struct {
 // success takes back only the rows its own attempt inserted, by their ids, after its verification ([throttle.forgive]); a failure never
 // takes a row back, so at most the limit of attempts that no forgive took back are admitted.
 // Law: Throttle.unforgiven_at_most_L
-type throttle struct{ m *Module }
+type throttle struct{ m *Identity }
 
 // countAttempts reads the newest limit+1 rows of a key inside the window, newest first, with the seconds each has left. The window is
 // closed: a row exactly one window old still counts.
@@ -205,7 +205,7 @@ func (t *throttle) prune(ctx context.Context, every time.Duration) {
 // addr is the address key of a request: the client address, an IPv4 as is, an IPv6 cut to its /64 (a host owns a whole /64, so
 // one address per request would be no limit). It is RemoteAddr, or, when that is one of the trusted proxies, the first address of
 // X-Forwarded-For from the right that is not a proxy. A header that cannot be read is ignored: RemoteAddr stays.
-func (m *Module) addr(r *http.Request) string {
+func (m *Identity) addr(r *http.Request) string {
 	ip, err := netip.ParseAddrPort(r.RemoteAddr)
 	a := ip.Addr().Unmap()
 	if err != nil {

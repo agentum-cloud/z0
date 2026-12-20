@@ -16,7 +16,7 @@ import (
 )
 
 // dynamicClient registers a client as POST /register does after the policy said yes (the policy is the app's: these tests have none).
-func dynamicClient(t *testing.T, m *Module, name string, redirects ...string) cfx {
+func dynamicClient(t *testing.T, m *Identity, name string, redirects ...string) cfx {
 	t.Helper()
 	list := make([]any, len(redirects))
 	for i, r := range redirects {
@@ -33,7 +33,7 @@ func dynamicClient(t *testing.T, m *Module, name string, redirects ...string) cf
 	return cfx{id: id}
 }
 
-func consentPage(t *testing.T, m *Module, c cfx, extra ...string) string {
+func consentPage(t *testing.T, m *Identity, c cfx, extra ...string) string {
 	t.Helper()
 	a := newAgent(t, m)
 	_, chal := pkce()
