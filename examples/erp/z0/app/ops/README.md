@@ -17,7 +17,7 @@ Wall times come from one run of `go test -v ./z0/app/ops/`, with every test in p
 | logic Go (the Hook of a stock move, `stock.go`) | 21 |
 | integration Go (`ops.go`: the plugin and the handler of the parties) | 148 |
 | SQL (`ops.sql`) | 44 |
-| seed JSON (`seed/ops.json`) | 191, plus 8 rows and 1 input in `master/seed/master.json` and 7 rows and 4 inputs in `finance/seed/finance.json` (below) |
+| seed JSON (`seed/ops.json`) | 191, plus 8 rows and 1 input in `master/seed/master.json` and 11 rows and 7 inputs in `finance/seed/finance.json` (below) |
 | tests (`*_test.go`) and the fake parties (`opstest`) | 1046 and 72 |
 
 `seed/ops.json` has 19 tables, 98 rows (30 of them deny) and 6 flows. The start logged no save warning.
@@ -25,10 +25,10 @@ Wall times come from one run of `go test -v ./z0/app/ops/`, with every test in p
 | Case | Verdict | Flows and rows | Tests, wall time |
 |---|---|---|---|
 | 1 quote discount approval | data | ops-quote (approves up to 10% on submit); four-eyes, discount-over-10, discount-over-20 (votes exclude the writers), quote-frozen, sent-quote-lines-kept, product-inactive; a line's price comes from the SQL | `TestCase01QuoteFourEyes` 16.2 s, `TestCase01AutoApproveBound` 12.9 s |
-| 2 match by line | data | ops-po (an `each` over the requisition lines); four-eyes, requisition-frozen, sent-requisition-lines-kept, received-over-ordered, billed-over-received, price-differs, billed-once, lines-unbilled, receiver-bills, bill-names-vendor-bill, vendor-bill-differs; on finance's vendor_bill ops-po-unmatched and ops-receiver-approves; CHECK `unit_price >= 0` | `TestCase02MatchByLine` 12.0 s |
+| 2 match by line | data | ops-po (an `each` over the requisition lines); four-eyes, requisition-frozen, sent-requisition-lines-kept, received-over-ordered, billed-over-received, price-differs, billed-once, lines-unbilled, receiver-bills, bill-names-vendor-bill, vendor-bill-differs; on finance's vendor_bill ops-po-unmatched, ops-receiver-approves and ops-po-bill-unlinked; CHECK `unit_price >= 0` | `TestCase02MatchByLine` 12.0 s |
 | 3 reorder point, crossed once | data plus logic Go (the Hook touches the level) plus SQL (on hand) | ops-reorder (`stock_level.patch`, `$old.on_hand > reorder_at >= $new.on_hand`); below-zero, below-zero-first, reserved-stock | `TestCase03CrossesLevelOnce` 14.2 s, `TestRollupConcurrentMoves` 12.6 s |
 | 12 sign and renew | data plus integration Go (the e-sign handler) | ops-contract (wait for the signature), ops-renew (`at` ends_at − 1440h); four-eyes, legal-review, contract-frozen, esign-signs; CHECK `value >= 0` | `TestCase12SignAndRenew` 116.6 s (the date is 90 s ahead) |
-| 17 shop order | data plus integration Go (gateway, carrier) plus SQL (total, amount) | ops-order (reserve, pay, wait with `expect: ["wait_timeout"]`, ship, issue the stock, invoice and issue it, complete; when unpaid: expire, release, cancel; `compensate` on the order, each hold and the intent); shopper-opens, shopper-places, staff-not-shopper, no-lines, placed-order-kept, product-inactive, out-of-stock, reserved-stock, link-expired, gateway-captures, carrier-delivers; finance's ops-order rows (invoice, invoice_line, account, journal_entry, journal_line) | `TestCase17Paid` 21.7 s, `TestCase17ShortOrderCompensated` 24.2 s, `TestCase17ReservedStockKept` 19.5 s, `TestCase17UnpaidReleases` 27.7 s, `TestCase17Guest` 3.3 s (N1) |
+| 17 shop order | data plus integration Go (gateway, carrier) plus SQL (total, amount) | ops-order (reserve, pay, wait with `expect: ["wait_timeout"]`, ship, issue the stock, invoice and issue it, complete; when unpaid: expire, release, cancel; `compensate` on the order, each hold and the intent); shopper-opens, shopper-places, staff-not-shopper, no-lines, placed-order-kept, product-inactive, out-of-stock, reserved-stock, link-expired, gateway-captures, carrier-delivers; finance's ops-order rows (invoice, invoice_line, account, journal_entry, journal_line), run-invoice-kept and run-invoice-lines-kept | `TestCase17Paid` 21.7 s, `TestCase17ShortOrderCompensated` 24.2 s, `TestCase17ReservedStockKept` 19.5 s, `TestCase17UnpaidReleases` 27.7 s, `TestCase17Guest` 3.3 s (N1), `TestCase17RunInvoiceKept`, `TestPartyPersonLoginCapturesNothing` |
 | SSRF | data (the owner's row) plus the handler's client | party_connection: the handler's read only; no redirect followed | `TestPartyConnectionOwnerOnly` 15.2 s, `TestPostRefusesRedirect` 0.0 s |
 
 Rows on other modules' tables, appended to the owner's entry (N3):
@@ -40,15 +40,23 @@ Rows on other modules' tables, appended to the owner's entry (N3):
   `ops-order-reads`; account: `ops-order` (get, list); journal_entry: `ops-order` (create, get); journal_line: `ops-order` (create). They hand
   off order-to-cash: the paid order becomes an invoice of its total for its customer, which the run issues (the issue's Hook reads the lines
   and the accounts and posts the entry as the run), so no staff member edits or deletes it. The books need the accounts 1100 and 4000 and the
-  year's INV series, or the run is an incident at `bill` until staff open them (then `retry`).
-- vendor_bill: the inputs `po_lines`, `po_billed`, `po_amount`, `po_received` and the deny rows `ops-po-unmatched` (a bill that order lines
-  name is approved only at the sum of their `billed_amount`) and `ops-receiver-approves` (nobody who received one of those lines approves it).
-  A vendor bill no order line names is finance's alone (a bill with no purchase order, as case 4's).
+  year's INV series, or the run is an incident at `bill` until staff open them (then `retry`). Meanwhile the run's draft is kept too:
+  `run-invoice-kept` (invoice: no update, patch or delete of a record whose `created_kind` is `service`, but by a run) and
+  `run-invoice-lines-kept` (invoice_line, the input `run_made`: no create, update, patch or delete on such an invoice, but by a run), so
+  the retry issues what the order was paid (`TestCase17RunInvoiceKept`). A row cannot name the flow as a writer (finding 9), so it reads
+  the kind: in this app only a run makes an invoice as a service.
+- vendor_bill: the inputs `po_lines`, `po_billed`, `po_amount`, `po_received`, `vendor_pos`, `vendor_po_lines` and the deny rows
+  `ops-po-unmatched` (a bill that order lines name is approved only at the sum of their `billed_amount`), `ops-receiver-approves` (nobody
+  who received one of those lines approves it) and `ops-po-bill-unlinked` (a bill of a vendor that has order lines is approved only when a
+  line names it, so neither a second bill for goods billed nor an unlinked bill the receiver approves pays). A vendor with no purchase
+  order keeps finance's rows alone (case 4's bills). The cost: a vendor with purchase orders gets no bill approved that no order line
+  names (a service bill of that vendor), a product choice the lead took for the match.
 
 Rows a test adds, which no seed can give:
 - the owner's `world-owner-connects` on party_connection;
 - `staffVote` on core's approval_request and approval (N5);
-- the owner's `world-owner-compensates` on core's flow_run (S1);
+- the owner's `world-owner-compensates` and `world-owner-retries` on core's flow_run (S1), each for a run that is an `incident`
+  (`$old.status`);
 - the owner's `world-owner-widens` on identity's oauth_client (case 1: erp-assistant's scopes).
 
 ## What G2 decides
@@ -59,7 +67,9 @@ Rows a test adds, which no seed can give:
     that carries `$old` and `$new` to the threshold trigger.
   - The read-time form: the `sum` input of stock_move's table, read by `below-zero`.
 
-  After 20 parallel moves the two give the same quantity, and none is lost. 8 parallel moves of 2 out of 10 keep exactly 5. The order total
+  After 20 parallel moves the two give the same quantity, and none is lost. 8 parallel moves of 2 out of 10 keep exactly 5. A move the
+  server answers 409 (contention) or 503 (its retry budget spent, under load) is sent again, as a client does, and the sums are checked
+  on the moves that landed. The order total
   (case 17) is the stored form with no Hook, because nothing triggers on it. A Generated value written by SQL emits no event, so a threshold
   on it needs the touch. **Recommendation:** no declared roll-up in core; the touch costs one Hook.
 - **M9.** No row needs `updated_kind` or `updated_via`:
@@ -73,14 +83,18 @@ Rows a test adds, which no seed can give:
   Equality filters were enough, so no workaround and no flag was needed. A body reads `$steps.<step>.id` of a step before its `each`.
 - **The outside parties (SSRF).** Each party's address and caller live in party_connection. The seed lets only the handler read it; the owner
   puts in force the row that names them, and staff get a 403. Only a party's own machine client moves its records (capture, deliver, sign), by
-  an input that matches `caller` with `$actor.id`. The flow picks every record by an id the server stored (`$steps.intent.id`,
+  an input that matches `caller` with `$actor.id`; each of the six party rows also asks `$request.kind eq agent` and no Via, so the person
+  login a reset to the party's address gives (D3) captures, delivers, signs and reads nothing (`TestPartyPersonLoginCapturesNothing`). The flow picks every record by an id the server stored (`$steps.intent.id`,
   `$steps.envelope.id`). The handler's client never follows a redirect (a 3xx is an error), gives up after 30 s and reads at most 64 KiB of
   an answer; it has no private-address dialer, since the owner may host a party on a private network.
 - **An order's incident gives its stock back by compensation.** A run that stops after its reservations (a line short of stock, a gateway
   that never answers, a link past the wait's cap) is an incident holding stock. `ops-order` declares the undos: each hold deletes its
   reservation, the intent expires (pending or sent), and the first step's undo cancels the order. A person compensates the run (a row on
-  `flow_run`); the flow cannot do it itself, because `expect` cannot take a refusal of the rows (core gap C2). A paid order is not
-  compensated: its intent is captured, so the expire is refused and the run stays an incident (a refund is not built).
+  `flow_run`); the flow cannot do it itself, because `expect` cannot take a refusal of the rows (core gap C2). The owner's compensate row
+  names `$old.status eq incident` and is for an unpaid order (an intent not captured). Compensating a paid order strands it: the undo
+  stops at the captured intent (403), the run stays an incident that is `undoing` and never goes forward, the delivered order is never
+  invoiced or completed, and its reservation stays held (only the flow deletes one; `terminate` ends the run and releases nothing). A
+  refund is not built.
 - **Available stock.** A staff move takes no reserved stock: `reserved-stock` refuses a move that is not a run's when it takes on hand below
   the sum of the product's reservations. The flow's own issue keeps `below-zero` alone. A capture after the link's `expires_at` is refused
   (`link-expired`), so no capture lands between the wait's deadline and the run's expire.

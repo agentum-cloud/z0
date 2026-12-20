@@ -65,8 +65,9 @@ Rows on other modules' resources, appended to the owner's entry (N3): `seed/iden
 
 ## Gaps and findings
 
-- **Known gap, payroll (G1):** payroll is G1's module and is not on develop. The hire's `create_payroll_profile` step and its row on
-  `payroll_profile` come after G1 merges, so subtest `payroll` of case 7 is skipped.
+- **Known gap, payroll:** payroll (G1) is merged, but the hire's `create_payroll_profile` step is not built: a payroll profile needs a
+  monthly `gross` and a `tax_rate`, and an employee holds neither, so where the hire takes them from is open (18.23 F). Subtest `payroll`
+  of case 7 is skipped until then.
 - **Identity's String addresses (P5):** `employee.email` is a String, not `z0.Email` (a `ponytail:` comment in `people.go`). With a
   String the hire flow joins the accepted user by address, and case 7 runs whole. The join is exact: an address HR types in another case
   than the user's (`Leo@example.com` for `leo@example.com`) is accepted by identity, which matches by lower case, but links nobody. The join

@@ -12,12 +12,15 @@ Wall times are one run of `go test -v ./z0/app/finance/... ./z0/app/payroll/...`
 |---|---|
 | schema Go (`ar.go` less its Hooks, `ap.go`, `gl.go`) | 314 |
 | logic Go (two Hooks and the journal helper, `ar.go`) | 74 |
-| integration Go (`finance.go`: the plugin, the bank handler) | 132 |
-| SQL (`finance.sql`) | 106 |
-| seed JSON (`seed/finance.json`) | 102, and 4 rows in `master/seed/master.json` (below) |
-| tests (`*_test.go`) and the fake bank (`banktest`) | 776 and 79 |
+| integration Go (`finance.go`: the plugin, the bank handler) | 141 |
+| SQL (`finance.sql`) | 125 |
+| seed JSON (`seed/finance.json`) | 139, and 4 rows in `master/seed/master.json` (below) |
+| tests (`*_test.go`) and the fake bank (`banktest`) | 838 and 79 |
 
-`seed/finance.json`: 15 tables, 59 rows (12 deny), 5 flows. No warning was logged at the start.
+`seed/finance.json`: 15 tables, 78 rows (23 deny), 5 flows. Finance's own are 59 rows (12 deny). The rest are other modules' rows appended to
+finance's entries (N3): 11 for ops's order-to-cash and match (5 deny: `ops-po-unmatched`, `ops-receiver-approves`, `ops-po-bill-unlinked`,
+`run-invoice-kept`, `run-invoice-lines-kept`; ops README), and 8 of agents on `payment_run` (6 deny, `agents-*`; agents README). No
+warning was logged at the start.
 
 | Case | Verdict | Flows and rows | Tests, wall time |
 |---|---|---|---|
@@ -51,7 +54,8 @@ Wall times are one run of `go test -v ./z0/app/finance/... ./z0/app/payroll/...`
 - **The bank.** Its address is the record `bank_connection{url}`, which only the owner writes and staff neither write nor read (403). The
   seed names nobody; the owner puts in force the row that names them. The handler sends only while there is exactly one connection (two
   is no choice it makes). The transfer's idempotency key is the record's id. When the first answer is lost, the redelivery under the same
-  key makes one transfer from two posts. **Payees are not modelled:** a transfer names no beneficiary account, so the vendor's bank
+  key makes one transfer from two posts. The handler's client never follows a redirect (a 3xx is an error, the target never called),
+  gives up after 30 s and reads at most 64 KiB of an answer (`TestPostRefusesRedirect`). **Payees are not modelled:** a transfer names no beneficiary account, so the vendor's bank
   details, where segregation of duties matters most in a real AP, are outside this build.
 - **What the approver saw is what is paid (rows).** An approved bill is never updated or patched (`approved-bill-kept`, on `$old.status`),
   its lines are frozen with it, and the approve is refused unless `amount` is the sum of its lines (`amount-is-lines`, an input `sum` of
@@ -70,8 +74,10 @@ Wall times are one run of `go test -v ./z0/app/finance/... ./z0/app/payroll/...`
   line's `created_at` must be the entry's, as every write of one request is stamped at one instant); and a document has one entry (a
   `Unique` edge, 409). An entry that names an invoice names an issued one at the commit (Z0F07, a deferred constraint trigger: the issue's
   own entry sees the invoice issued), so staff cannot post an entry naming a draft and hold its one slot. A period whose close started keeps
-  its dates, is never deleted, soft or hard, and stays locked once locked (Z0F03), and no entry is moved into or out of a locked period
-  (Z0F02 reads the old date too), so the lock cannot be moved off the entries it covers, by a raw write either.
+  its dates, is never deleted, soft or hard, and stays locked once locked (Z0F03). No entry is moved into or out of a locked period or
+  deleted from one, and no line of such an entry is added, changed or deleted (Z0F02 on both tables, before an insert, an update or a
+  delete, reading the old row too; a row soft-deleted before the lock is not judged by its old date, so a retention purge passes). So the
+  lock cannot be moved off the entries it covers, by a raw write either.
 
 ## Findings (no core change made)
 
@@ -84,8 +90,8 @@ Wall times are one run of `go test -v ./z0/app/finance/... ./z0/app/payroll/...`
    judged as a patch, so the table refuses (403 and an incident) before the `From` check. A step can expect it only if the flow may also
    patch. gl-lock therefore reads the period and locks only while it is `closing`. If the last two tasks are completed at the same instant,
    one run can still end in an incident (a residual race). The test completes the tasks one after another.
-3. **No app clock.** A date flow is seen up to `z0.flow.wait_poll` (5 minutes) late, and with no settings module the setting cannot be
-   lowered. So each case 5 test waits about 5 minutes (4 min 56 s measured).
+3. **No app clock.** A date flow is seen up to `z0.flow.wait_poll` (5 minutes by default) late. The tests pin it to its floor, 10 s,
+   through `Z0_SETTINGS` (as ops and people do), so a case 5 test waits seconds, not about 5 minutes.
 4. **N5, core's tables are not seedable.** A seed cannot extend the tables of `flow`, `approval_request` and `approval`: it cannot name
    the owners, and a seed table replaces core's. Four-eyes on activation and the staff's votes are therefore the owner's rows through the API,
    naming actor ids.

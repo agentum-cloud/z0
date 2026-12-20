@@ -8,8 +8,7 @@ them when it makes the flow (`refundFlow` in `refund_test.go`).
 `TestRefund50`, `TestRefund150Approved` and `TestRefund150Expires` run it on PostgreSQL. `TestRefundCompensateAfterWait` is the undo across the wait: a request of 150
 is held and approved, the payment is refused because no row names the flow for `payout`, so the run is an incident; a person with a row for the
 action `compensate` (and for `patch`, which the action's own write needs) on `flow_runs` undoes the step before the wait, and the hold is released
-once because the flow's account has a row for `release`. The other tests (`scenarios_*_test.go`) are the trial
-scenarios 1, 2, 3, 10, 11, 13, 16, 18, 19 and 20 of a small ERP, each with the resources, rows and flow it needs, and what it shows.
+once because the flow's account has a row for `release`.
 
 This example is a module of its own and runs on PostgreSQL. Its tests use the PostgreSQL of `Z0_TEST_PG`
 (default `127.0.0.1:5464`) and are skipped when none answers.

@@ -164,8 +164,8 @@ func (b *books) level(id string) string {
 }
 
 // TestCase05DunningByDueDate: an issued invoice is reminded a week after its due date, by the date flow ar-dunning: no person and no daily
-// scan of the app. The scan of z0 sees a due date at most z0.flow.wait_poll late (5 minutes, the default: an app with no settings module has
-// no other), so the test waits that long; a draft due at the same instant is not reminded (the criteria).
+// scan of the app. The scan of z0 sees a due date at most z0.flow.wait_poll late (pinned to 10 s by TestMain; 5 minutes by default); a draft
+// due at the same instant is not reminded (the criteria).
 func TestCase05DunningByDueDate(t *testing.T) {
 	t.Parallel()
 	b := newBooks(t)

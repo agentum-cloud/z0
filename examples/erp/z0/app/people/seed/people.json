@@ -106,7 +106,7 @@
  {"stepId":"unmember","when":{"field":"$input.user_id","ne":null},"each":{"operationId":"list_memberships","parameters":{"user_id":"$input.user_id","status":"active"}},
   "steps":[{"stepId":"cut","operationId":"revoke_membership","parameters":{"id":"$item.id"},"expect":["action_refused"]}]},
  {"stepId":"invitation","when":{"field":"$input.invitation_id","ne":null},"operationId":"get_invitation","parameters":{"id":"$input.invitation_id"},"outputs":{"state":"$response.body#/state"}},
- {"stepId":"uninvite","when":{"all":[{"field":"$input.invitation_id","ne":null},{"field":"$steps.invitation.state","eq":"pending"}]},"operationId":"revoke_invitation","parameters":{"id":"$input.invitation_id"},"expect":["action_refused"]},
+ {"stepId":"uninvite","when":{"all":[{"field":"$input.invitation_id","ne":null},{"field":"$steps.invitation.state","eq":"pending"}]},"operationId":"revoke_invitation","parameters":{"id":"$input.invitation_id"}},
  {"stepId":"stray","when":{"all":[{"field":"$input.user_id","eq":null},{"field":"$input.invitation_id","ne":null},{"field":"$steps.invitation.state","eq":"accepted"}]},"each":{"operationId":"list_users","parameters":{"email":"$input.email"}},
   "steps":[{"stepId":"shut","operationId":"disable_user","parameters":{"id":"$item.id"},"expect":["action_refused"]}]},
  {"stepId":"left","operationId":"leave_employee","parameters":{"id":"$input.id"}}]}},

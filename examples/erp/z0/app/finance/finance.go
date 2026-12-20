@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -99,6 +100,14 @@ func send(ctx context.Context, h z0.Handler, e z0.Event) error {
 	})
 }
 
+// maxAnswer bounds what post reads of the bank's answer, a reference.
+const maxAnswer = 64 << 10
+
+// client posts to the bank. It never follows a redirect: a 3xx is the last response, which post refuses, so a moved or compromised bank cannot
+// send the server's transfer, its body and its key, anywhere else. It gives up after 30 s, the body included. It has no private-address
+// dialer: the owner, who alone writes the address, may host the bank's gateway on a private network.
+var client = &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
 // post sends t to the bank at url and answers the bank's reference.
 func post(ctx context.Context, url string, t Transfer) (string, error) {
 	body, err := json.Marshal(t)
@@ -111,7 +120,7 @@ func post(ctx context.Context, url string, t Transfer) (string, error) {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Idempotency-Key", t.Key)
-	res, err := http.DefaultClient.Do(req) // #nosec G107 G704 -- the bank's address is the finance record bank_connection, which only the owner writes
+	res, err := client.Do(req) // #nosec G107 G704 -- the bank's address is the finance record bank_connection, which only the owner writes; no redirect is followed
 	if err != nil {
 		return "", err
 	}
@@ -122,7 +131,7 @@ func post(ctx context.Context, url string, t Transfer) (string, error) {
 	if res.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("the bank answered %d", res.StatusCode)
 	}
-	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+	if err := json.NewDecoder(io.LimitReader(res.Body, maxAnswer)).Decode(&out); err != nil {
 		return "", fmt.Errorf("the bank's answer: %w", err)
 	}
 	if out.Ref == "" {

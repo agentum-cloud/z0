@@ -66,9 +66,10 @@ func (Payslip) Fields() []z0.Field {
 	}
 }
 
-// Edges: the run and the payee.
+// Edges: the run and the payee. A payslip goes with its run (Cascade): the cancel of a run not approved deletes its payslips, each judged by
+// its own rows, which allow a payslip's delete only once its run is gone.
 func (Payslip) Edges() []z0.Edge {
-	return []z0.Edge{z0.To("payroll_run", PayrollRun{}), z0.To("payroll_profile", PayrollProfile{})}
+	return []z0.Edge{z0.To("payroll_run", PayrollRun{}).Cascade(), z0.To("payroll_profile", PayrollProfile{})}
 }
 
 // Indexes: one payslip of a payee in a run.

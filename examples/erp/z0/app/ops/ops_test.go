@@ -65,6 +65,25 @@ func (o *world) connect() {
 	}
 }
 
+// resetLogin is the person login that a reset to the address of name gives (the mailed code, a new password): what a standing agent's user
+// gets when anyone asks a reset of its address (identity has no user that never logs in, D3).
+func (o *world) resetLogin(name string) string {
+	o.T.Helper()
+	email := erptest.Mail(name)
+	seen := o.Mail.Seen(email, "reset")
+	c, out, _ := o.Do("", "POST", "/auth/otp", fmt.Sprintf(`{"email":%q,"purpose":"reset"}`, email))
+	if c != 202 {
+		o.T.Fatalf("a reset of %s: %d %v", email, c, out)
+	}
+	body := fmt.Sprintf(`{"challenge":%q,"email":%q,"purpose":"reset","code":%q,"password":%q}`, out["challenge"], email, o.Mail.Code(o.T, email, "reset", seen), erptest.Password)
+	c, out, _ = o.Do("", "POST", "/auth/otp/verify", body)
+	tok, _ := out["access_token"].(string)
+	if c != 200 || tok == "" {
+		o.T.Fatalf("the reset code of %s: %d %v", email, c, out)
+	}
+	return tok
+}
+
 // TestPartyConnectionOwnerOnly: staff neither write nor read a party's address or caller, in person or not; the owner does.
 func TestPartyConnectionOwnerOnly(t *testing.T) {
 	t.Parallel()

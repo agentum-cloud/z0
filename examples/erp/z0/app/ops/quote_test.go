@@ -78,7 +78,7 @@ func TestCase01QuoteFourEyes(t *testing.T) {
 	ann := o.Person("ann")
 	// the agent is bob's assistant (erp-assistant, kind agent, Via the client), bob being staff outside the vote set
 	const agentScopes = "quotes:read quotes:patch quotes:revise quotes:submit quotes:approve approvals:create"
-	o.assist(agentScopes)
+	o.assist(agentScopes + " approval_requests:create")
 	agent := o.Consent("bob", agentScopes)
 	q := o.quote(ann, 25, p)
 	if c := o.Move(ann, "/quotes/"+q, "submit", ""); c != 200 {
@@ -110,7 +110,7 @@ func TestCase01QuoteFourEyes(t *testing.T) {
 	if c, out := cited(o.World, o.kim, "/quotes/"+q, "approve", "", r); c != 409 || out["code"] != "approval_refused" {
 		t.Errorf("a request asked before the agent's edit cited after it: %d %v", c, out)
 	}
-	if c, out := cited(o.World, agent, "/quotes/"+q, "approve", "", ""); c != 403 {
+	if c, out := cited(o.World, agent, "/quotes/"+q, "approve", "", ""); c != 403 || out["row"] != "four-eyes" {
 		t.Errorf("the agent approves: %d %v", c, out)
 	}
 	r = o.ask(o.kim, "approve_quote", q)
@@ -135,6 +135,19 @@ func TestCase01QuoteFourEyes(t *testing.T) {
 	}
 	if got := o.Get(o.sam, "/quotes/"+q); got["discount_pct"] != float64(30) || got["status"] != "approved" {
 		t.Errorf("the approved quote is %v", got)
+	}
+	// E1: an assistant of a staff person who wrote none of the quote and cast no vote (kim's) approves nothing, even citing its own request
+	// with two persons' votes: staff-approves asks a person with no Via, so no row allows it (default)
+	kimsAgent := o.Consent("kim", "quotes:read quotes:approve approval_requests:create")
+	q2 := o.quote(ann, 25, p)
+	if c := o.Move(ann, "/quotes/"+q2, "submit", ""); c != 200 {
+		t.Fatalf("submit the second 25%% quote: %d", c)
+	}
+	r = o.ask(kimsAgent, "approve_quote", q2)
+	o.vote(o.lee, r)
+	o.vote(o.max, r)
+	if c, out := cited(o.World, kimsAgent, "/quotes/"+q2, "approve", "", r); c != 403 || out["row"] != "default" {
+		t.Errorf("kim's assistant approves a quote with two votes: %d %v", c, out)
 	}
 	if c := o.Patch(o.sam, "/products/"+p, `{"active":false}`); c != 200 {
 		t.Fatalf("deactivate the product: %d", c)

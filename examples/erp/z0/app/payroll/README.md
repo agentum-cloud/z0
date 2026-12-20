@@ -9,12 +9,12 @@ flow then releases the run to the bank, through finance's handler. Who may do wh
 
 | | lines |
 |---|---|
-| schema Go (`payroll.go`) | 75 |
+| schema Go (`payroll.go`) | 76 |
 | logic Go, integration Go, SQL | 0 (the bank is finance's handler) |
-| seed JSON (`seed/payroll.json`) | 33 |
-| tests (`payroll_test.go`) | 229 |
+| seed JSON (`seed/payroll.json`) | 36 |
+| tests (`payroll_test.go`) | 281 |
 
-There are 3 tables, 16 rows (6 deny) and 1 flow. No warning was logged at the start. The verdict for case 9 is **data**.
+There are 3 tables, 18 rows (6 deny) and 1 flow. No warning was logged at the start. The verdict for case 9 is **data**.
 
 | Test | Wall time | Measure |
 |---|---|---|
@@ -38,8 +38,16 @@ the previous run is always the last approved one.
   `votes` input leaves out the votes of the run's writers).
 - No gross is negative and the tax rate is from 0 to 1 (`gross-not-negative`, `tax-rate-0-to-1`).
 
-Residuals:
-- A run that names the last approved run and is never approved (an each past its ceiling leaves it a draft) holds the chain's one free slot:
-  no run is deleted, so the next month waits for the owner to remove it.
+A run that names the last approved run and is never approved (an each past its ceiling leaves it a draft, or any staff member opens one)
+holds the chain's one free slot. A staff member cancels it (`TestCase09CancelUnapproved`):
+- `staff-cancels` deletes a run in person while it is `draft` or `computed`, so an approved, released or sent run is never deleted and the
+  chain's approved runs stay fixed; a delete and an approve write the same row, so they serialize.
+- Its payslips go with it: the edge `payroll_run` of a payslip is `Cascade()`, and each payslip's delete is judged by its own rows,
+  `ends-with-run` allowing it only once its run is gone (an input counts the live run), so nobody deletes a payslip of a live run.
+- A run a later run names is a 409 `referenced` (the restrict edge `previous`): the next run is cancelled first.
+- The delete frees the `period` and the `previous` slots, both Unique among live runs, so the next run naming the last approved one is
+  accepted. The flow's run on the cancelled one waits for its approve until its 168 h timeout, then is an incident.
+
+Residual:
 - Payee master data has no segregation of duties: the staff member who approves a run may also have written the payees it pays (a payee
   within the tenth passes unseen). Four-eyes covers who opened the run, not who wrote its payees, as for AP's vendors in `finance/README.md`.

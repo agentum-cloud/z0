@@ -20,6 +20,14 @@ type shop struct {
 
 func newShop(t *testing.T) *shop {
 	t.Helper()
+	s := newBareShop(t)
+	s.Make(s.sam, "/number_series", `{"code":"INV","fiscal_year":`+strconv.Itoa(time.Now().UTC().Year())+`}`)
+	return s
+}
+
+// newBareShop is newShop with no number series open: the run of a paid order is an incident at its invoice's issue until staff open one.
+func newBareShop(t *testing.T) *shop {
+	t.Helper()
 	s := &shop{world: newWorld(t, true)}
 	s.product, s.level = s.world.level("P1", 0, 1)
 	if c, out := s.move(s.sam, s.product, 10); c != 201 {
@@ -29,7 +37,6 @@ func newShop(t *testing.T) *shop {
 	s.Make(s.sam, "/shop_accounts", `{"shopper":"`+s.UserID("eve")+`","customer_id":"`+s.customer+`"}`)
 	s.Make(s.sam, "/accounts", `{"code":"1100","name":"Receivables","kind":"asset"}`)
 	s.Make(s.sam, "/accounts", `{"code":"4000","name":"Revenue","kind":"income"}`)
-	s.Make(s.sam, "/number_series", `{"code":"INV","fiscal_year":`+strconv.Itoa(time.Now().UTC().Year())+`}`)
 	return s
 }
 
@@ -171,7 +178,7 @@ func TestCase17Paid(t *testing.T) {
 	if c, out := remove(s.World, s.sam, inv); c != 403 || out["row"] != "issued-invoice-kept" {
 		t.Errorf("staff delete the order's invoice: %d %v", c, out)
 	}
-	if c, out := patch(s.World, s.sam, "/invoice_lines/"+lines[0]["id"].(string), `{"unit_price":"0.01"}`); c != 403 || out["row"] != "default" {
+	if c, out := patch(s.World, s.sam, "/invoice_lines/"+lines[0]["id"].(string), `{"unit_price":"0.01"}`); c != 403 || out["row"] != "run-invoice-lines-kept" {
 		t.Errorf("staff patch the order's invoice line: %d %v", c, out)
 	}
 
@@ -193,7 +200,8 @@ func TestCase17ShortOrderCompensated(t *testing.T) {
 	t.Parallel()
 	s := newShop(t)
 	none, _ := s.world.level("PB", 0, 1) // in the catalogue, nothing in stock
-	s.AddRows("flow_run", `{"key":"world-owner-compensates","when":{"all":[{"field":"$actor.id","eq":"`+s.OwnerID()+`"},{"field":"$request.action","in":["compensate","patch"]}]},"then":{"effect":"allow"}}`)
+	// the owner compensates a run that is an incident, an unpaid order's (a paid one's undo stops at the captured intent: README, DL2)
+	s.AddRows("flow_run", `{"key":"world-owner-compensates","when":{"all":[{"field":"$actor.id","eq":"`+s.OwnerID()+`"},{"field":"$request.action","in":["compensate","patch"]},{"field":"$old.status","eq":"incident"}]},"then":{"effect":"allow"}}`)
 	short := func() (order, run string) {
 		order = s.Make(s.eve, "/sales_orders", `{"customer_id":"`+s.customer+`"}`)
 		s.Make(s.eve, "/sales_order_lines", `{"sales_order_id":"`+order+`","product_id":"`+s.product+`","qty":3}`)
@@ -230,6 +238,69 @@ func TestCase17ShortOrderCompensated(t *testing.T) {
 	s.intent(o)
 	if held := s.Items(s.sam, "/reservations?sales_order_id="+o); len(held) != 1 || held[0]["qty"] != float64(10) {
 		t.Errorf("the whole stock ordered again holds %v", held)
+	}
+}
+
+// TestCase17RunInvoiceKept (DL1): with no INV series open, the paid and delivered order's run is an incident at its invoice's issue. Staff
+// then neither change, add to nor delete the draft invoice and line the run made (created_kind service: rows run-invoice-kept and
+// run-invoice-lines-kept); once they open the series, the owner's retry issues the invoice at the order's total.
+func TestCase17RunInvoiceKept(t *testing.T) {
+	t.Parallel()
+	s := newBareShop(t)
+	s.AddRows("flow_run", `{"key":"world-owner-retries","when":{"all":[{"field":"$actor.id","eq":"`+s.OwnerID()+`"},{"field":"$request.action","in":["retry","patch"]},{"field":"$old.status","eq":"incident"}]},"then":{"effect":"allow"}}`)
+	o, run := s.order(3)
+	s.pays(o)
+	if got := s.Ends(run); got != "incident" || s.Get(s.Owner(), "/flow_runs/"+run)["node"] != "bill" {
+		t.Fatalf("a paid order with no INV series: %s", s.why(run))
+	}
+	invs := s.Items(s.sam, "/invoices?customer_id="+s.customer)
+	if len(invs) != 1 || invs[0]["status"] != "draft" {
+		t.Fatalf("the invoices of the customer: %v", invs)
+	}
+	id := invs[0]["id"].(string)
+	line := "/invoice_lines/" + s.Items(s.sam, "/invoice_lines?invoice_id="+id)[0]["id"].(string)
+	if c, out := patch(s.World, s.sam, line, `{"unit_price":"0.01"}`); c != 403 || out["row"] != "run-invoice-lines-kept" {
+		t.Errorf("staff patch the run's invoice line: %d %v", c, out)
+	}
+	if c, out, _ := s.Do(s.sam, "POST", "/invoice_lines", `{"invoice_id":"`+id+`","description":"extra","qty":1,"unit_price":"1.00"}`); c != 403 || out["row"] != "run-invoice-lines-kept" {
+		t.Errorf("staff add a line to the run's invoice: %d %v", c, out)
+	}
+	if c, out := remove(s.World, s.sam, line); c != 403 || out["row"] != "run-invoice-lines-kept" {
+		t.Errorf("staff delete the run's invoice line: %d %v", c, out)
+	}
+	if c, out := patch(s.World, s.sam, "/invoices/"+id, `{"due_at":"`+time.Now().Add(time.Hour).UTC().Format(time.RFC3339)+`"}`); c != 403 || out["row"] != "run-invoice-kept" {
+		t.Errorf("staff patch the run's invoice: %d %v", c, out)
+	}
+	if c, out := remove(s.World, s.sam, "/invoices/"+id); c != 403 || out["row"] != "run-invoice-kept" {
+		t.Errorf("staff delete the run's invoice: %d %v", c, out)
+	}
+	s.Make(s.sam, "/number_series", `{"code":"INV","fiscal_year":`+strconv.Itoa(time.Now().UTC().Year())+`}`)
+	if c := s.Move(s.Owner(), "/flow_runs/"+run, "retry", ""); c != 200 {
+		t.Fatalf("the owner retries: %d", c)
+	}
+	s.Eventually("the run is done", func() bool { return s.Get(s.Owner(), "/flow_runs/"+run)["status"] == "done" })
+	if got := s.Get(s.sam, "/invoices/"+id); got["status"] != "issued" || got["total"] != "30.00" {
+		t.Errorf("the run's invoice after the retry: %v", got)
+	}
+}
+
+// TestPartyPersonLoginCapturesNothing (E2): a party's user is a standing agent's; a reset to its address still gives it a person login
+// (identity has no user that never logs in, D3), and that login matches none of the party rows, which each ask kind agent and no Via: it
+// neither captures the payment nor reads the order.
+func TestPartyPersonLoginCapturesNothing(t *testing.T) {
+	t.Parallel()
+	s := newShop(t)
+	o, _ := s.order(1)
+	id := s.intent(o)["id"].(string)
+	person := s.resetLogin("gateway")
+	if c, out := attempt(s.World, s.sam, person, "/payment_intents/"+id, "capture"); c != 403 && c != 404 {
+		t.Errorf("the gateway's person login captures: %d %v", c, out)
+	}
+	if c, out, _ := s.Do(person, "GET", "/sales_orders/"+o, ""); c != 403 && c != 404 {
+		t.Errorf("the gateway's person login reads the order: %d %v", c, out)
+	}
+	if st := s.Get(s.sam, "/payment_intents/"+id)["status"]; st != "sent" {
+		t.Errorf("the intent is %v", st)
 	}
 }
 

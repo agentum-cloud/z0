@@ -22,7 +22,7 @@ func (o *world) vendorBill(v, amount string, qty int, price string) string {
 // received never pass the quantity ordered, the vendor's bill of a line is refused over the quantity received and at another price, and is
 // recorded once, on a new vendor bill of the order's vendor that it names (finance's vendor_bill); the order is matched when every line is
 // billed. Nobody bills a line they received. The vendor bill is approved only for the amount its order lines were billed at, and not by one
-// who received them (the three-way match gates the payment). No price is negative. Each refusal names its row or its constraint.
+// who received them; a bill of a vendor that has order lines is approved only when a line names it (the three-way match gates the payment). No price is negative. Each refusal names its row or its constraint.
 func TestCase02MatchByLine(t *testing.T) {
 	t.Parallel()
 	o := newWorld(t, false)
@@ -146,5 +146,14 @@ func TestCase02MatchByLine(t *testing.T) {
 	}
 	if c, out := cited(o.World, o.max, "/vendor_bills/"+vb1, "approve", "", ""); c != 200 {
 		t.Errorf("the matched vendor bill approved: %d %v", c, out)
+	}
+	// DM1: a bill of the order's vendor that no order line names is not approved: neither a second bill for goods already billed (vb3), nor
+	// an unlinked bill the receiver approves (vb4)
+	vb3, vb4 := o.vendorBill(v, "50.00", 10, "5.00"), o.vendorBill(v, "500.00", 100, "5.00")
+	if c, out := cited(o.World, o.max, "/vendor_bills/"+vb3, "approve", "", ""); c != 403 || out["row"] != "ops-po-bill-unlinked" {
+		t.Errorf("a second bill for goods billed and approved, named by no order line: %d %v", c, out)
+	}
+	if c, out := cited(o.World, o.lee, "/vendor_bills/"+vb4, "approve", "", ""); c != 403 || out["row"] != "ops-po-bill-unlinked" {
+		t.Errorf("the receiver approves a bill no order line names: %d %v", c, out)
 	}
 }

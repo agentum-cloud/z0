@@ -227,3 +227,55 @@ func TestCase09RunChain(t *testing.T) {
 		t.Errorf("the run naming the run just approved, equal to it, approved alone: %d %v", c, out)
 	}
 }
+
+// cancel deletes the run as tok and answers the status and the answer.
+func (p *pay) cancel(tok, id string) (int, map[string]any) {
+	p.T.Helper()
+	_, _, h := p.Do(tok, "GET", "/payroll_runs/"+id, "")
+	c, out, _ := p.Do(tok, "DELETE", "/payroll_runs/"+id, "", "If-Match", h.Get("ETag"))
+	return c, out
+}
+
+// TestCase09CancelUnapproved (L12): a run that names the last approved run and is never approved holds the chain's one free slot; a staff
+// member cancels it (staff-cancels, a draft or computed run), its payslips going with it (Cascade, each allowed only once its run is gone,
+// ends-with-run), and the next run naming the last approved one is then accepted. An approved run is never cancelled, a run a later run names
+// is not either (409 referenced), and nobody deletes a payslip of a live run.
+func TestCase09CancelUnapproved(t *testing.T) {
+	t.Parallel()
+	p := newPay(t)
+	p.payees(3, "3000.00")
+	nov, _ := p.run("2026-11", "")
+	p.computed(nov)
+	if c, out := p.approve(nov, ""); c != 200 {
+		t.Fatalf("approve the first run: %d %v", c, out)
+	}
+	junk, _ := p.run("2026-12", nov)
+	p.computed(junk)
+	if c, out, _ := p.Do(p.sam, "POST", "/payroll_runs", `{"period":"2027-01","previous_id":"`+nov+`"}`); c != 409 {
+		t.Fatalf("a run naming the slot the junk run holds: %d %v", c, out)
+	}
+	slip := p.Items(p.sam, "/payslips?payroll_run_id="+junk)[0]["id"].(string)
+	_, _, h := p.Do(p.sam, "GET", "/payslips/"+slip, "")
+	if c, out, _ := p.Do(p.sam, "DELETE", "/payslips/"+slip, "", "If-Match", h.Get("ETag")); c != 403 {
+		t.Errorf("a payslip of a live run deleted: %d %v", c, out)
+	}
+	if c, out := p.cancel(p.sam, nov); c != 403 {
+		t.Errorf("the approved run cancelled: %d %v", c, out)
+	}
+	if c, out := p.cancel(p.sam, junk); c != 204 && c != 200 {
+		t.Fatalf("staff cancel the computed run: %d %v", c, out)
+	}
+	if n := p.Count(`SELECT count(*) FROM payslips WHERE payroll_run_id = $1 AND deleted_at IS NULL`, junk); n != 0 {
+		t.Errorf("the cancelled run keeps %d payslips", n)
+	}
+	dec, _ := p.run("2026-12", nov) // the period and the previous are free again: both Unique among the live runs
+	p.computed(dec)
+	jan, _ := p.run("2027-01", dec)
+	p.computed(jan)
+	if c, out := p.cancel(p.sam, dec); c != 409 || out["code"] != "referenced" {
+		t.Errorf("a run the next run names cancelled: %d %v", c, out)
+	}
+	if c, out := p.approve(dec, ""); c != 200 {
+		t.Errorf("the run after the cancel, equal to the last approved, approved alone: %d %v", c, out)
+	}
+}

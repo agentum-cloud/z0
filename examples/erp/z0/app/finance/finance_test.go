@@ -6,6 +6,7 @@ package finance_test
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -19,7 +20,12 @@ import (
 // (decision 10, ar_test.go), and the four eyes on a flow's activation (D107, here). Every rule is the app's seed; a test adds only the rows of
 // its test actors on core's resources, which no seed can give (README, "Measures").
 
-func TestMain(m *testing.M) { erptest.Main(m) }
+// TestMain pins P (z0.flow.wait_poll) to its floor, 10 s, as a deploy pins a setting (Z0_SETTINGS): the scan of a date (case 5's dunning)
+// then comes within seconds, not the 5 minutes of the default.
+func TestMain(m *testing.M) {
+	_ = os.Setenv("Z0_SETTINGS", `{"z0.flow.wait_poll":10000}`)
+	erptest.Main(m)
+}
 
 // year is the fiscal year of the tests: the number series are opened for it, and the documents are dated in it.
 const year = "2026"
@@ -155,7 +161,7 @@ func (b *books) why(run string) string {
 	return s
 }
 
-// waitFor waits for f up to d (a date flow is seen by the scan at most z0.flow.wait_poll, 5 minutes, late) and answers whether it came.
+// waitFor waits for f up to d (a date flow is seen by the scan at most z0.flow.wait_poll, pinned to 10 s, late) and answers whether it came.
 func waitFor(d time.Duration, f func() bool) bool {
 	for end := time.Now().Add(d); !f(); time.Sleep(250 * time.Millisecond) {
 		if time.Now().After(end) {

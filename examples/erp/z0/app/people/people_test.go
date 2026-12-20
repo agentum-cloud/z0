@@ -178,7 +178,7 @@ func TestCase07HireInvitesAndLinks(t *testing.T) {
 	}
 
 	t.Run("payroll", func(t *testing.T) {
-		t.Skip("G1: payroll is G1's module and is not on develop; the hire's create_payroll_profile step and its row on payroll_profile come after G1 merges")
+		t.Skip("the hire's create_payroll_profile step is not built: an employee holds no gross and no tax rate for the profile (README, Known gap, payroll)")
 	})
 }
 

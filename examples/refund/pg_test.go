@@ -24,36 +24,17 @@ import (
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
-// TestMain lets the test binary print the DDL of the app (the example's resources and the ones the scenarios add): the database of a test is made
-// from it, as a team makes theirs.
+// TestMain lets the test binary print the DDL of the app: the database of a test is made from it, as a team makes theirs.
 func TestMain(m *testing.M) {
 	if os.Getenv("REFUND_DDL") != "" {
-		opts, err := options()
+		opts, err := refund.Options()
 		if err != nil {
 			panic(err)
 		}
-		z0.Run(allSchemas(), opts...) // exits
+		z0.Run(refund.Schemas(), opts...) // exits
 	}
 	os.Exit(m.Run())
 }
-
-func allSchemas() []z0.Interface { return append(refund.Schemas(), scenarioSchemas()...) }
-
-// options are the example's (the owner, policy/seed.json) with the first tables of the scenarios' resources beside its own.
-func options() ([]z0.Option, error) {
-	opts, err := refund.Options()
-	if err != nil {
-		return nil, err
-	}
-	var tables []json.RawMessage // refund.Options seeds policy/seed.json already: WithSeed is a list, and a resource has one first table
-	for _, r := range scenarioResources() {
-		tables = append(tables, json.RawMessage(fmt.Sprintf(`{"name":"%s-access","resource":%q,"table":%s}`, strings.ReplaceAll(r, "_", "-"), r, tableJSON(peopleRow))))
-	}
-	merged, _ := json.Marshal(tables)
-	return append(opts, z0.WithSeed(merged)), nil
-}
-
-const peopleRow = `{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}}`
 
 // tableJSON is a permission table of the rows (a JSON list of rows) and the inputs the rows read ("" for none).
 func tableJSON(rows string, inputs ...string) string {
@@ -126,25 +107,13 @@ func database(t *testing.T) {
 
 const aud = "https://refund.test"
 
-// verify is the sign-in of the tests: the token is the actor. Persons: admin (the owner of the tables and the flows), ann, bob, carol, clerk and
-// manager; agents: bot and bot2; viabot is ann acting through the agent bot; ann-pwd and ann-mfa are ann after a login by password, and by password
-// and a second factor.
+// verify is the sign-in of the tests: the token is the actor, a person: admin (the owner of the tables and the flows), clerk or manager.
 func verify(_ context.Context, tok string) (z0.Principal, error) {
-	p := z0.Principal{Actor: tok, Kind: z0.KindPerson, Audience: []string{aud, aud + "/mcp"}}
 	switch tok {
-	case "admin", "ann", "bob", "carol", "clerk", "manager":
-	case "bot", "bot2":
-		p.Kind = z0.KindAgent
-	case "viabot":
-		p.Actor, p.Via = "ann", "bot"
-	case "ann-pwd":
-		p.Actor, p.Claims = "ann", map[string]any{"amr": []string{"pwd"}}
-	case "ann-mfa":
-		p.Actor, p.Claims = "ann", map[string]any{"amr": []string{"pwd", "mfa"}}
-	default:
-		return z0.Principal{}, z0.ErrInvalidToken
+	case "admin", "clerk", "manager":
+		return z0.Principal{Actor: tok, Kind: z0.KindPerson, Audience: []string{aud, aud + "/mcp"}}, nil
 	}
-	return p, nil
+	return z0.Principal{}, z0.ErrInvalidToken
 }
 
 // world is the example's app on a database of its own, served over HTTP.
@@ -156,11 +125,11 @@ type world struct {
 func newWorld(t *testing.T) *world {
 	t.Helper()
 	database(t)
-	opts, err := options()
+	opts, err := refund.Options()
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := z0.New(allSchemas(), append(opts, z0.WithAuth(aud, verify, "https://idp.test"))...)
+	app, err := z0.New(refund.Schemas(), append(opts, z0.WithAuth(aud, verify, "https://idp.test"))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,14 +201,6 @@ func (w *world) activateOn(plural, pid, vid string) int {
 	w.t.Helper()
 	_, _, h := w.do("admin", "GET", "/"+plural+"/"+pid, "")
 	code, _, _ := w.do("admin", "POST", "/"+plural+"/"+pid+"/activate", `{"active_version_id":"`+vid+`"}`, "If-Match", h.Get("ETag"))
-	return code
-}
-
-// patch merges body into the record as tok and answers the status.
-func (w *world) patch(tok, path, body string) int {
-	w.t.Helper()
-	_, _, h := w.do(tok, "GET", path, "")
-	code, _, _ := w.do(tok, "PATCH", path, body, "If-Match", h.Get("ETag"))
 	return code
 }
 

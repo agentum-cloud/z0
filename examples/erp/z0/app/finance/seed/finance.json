@@ -22,12 +22,15 @@
  {"key":"staff-deletes-drafts","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"status","eq":"draft"},{"field":"$request.kind","eq":"person"},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"issued-invoice-kept","when":{"all":[{"field":"$request.action","in":["delete","erase"]},{"field":"status","ne":"draft"}]},"then":{"effect":"deny"}},
  {"key":"issued-invoice-frozen","when":{"all":[{"field":"$request.action","in":["update","patch"]},{"field":"$old.status","ne":"draft"}]},"then":{"effect":"deny"}},
+ {"key":"run-invoice-kept","when":{"all":[{"field":"$request.action","in":["delete","update","patch"]},{"field":"$request.token","ne":"run"},{"field":"created_kind","eq":"service"}]},"then":{"effect":"deny"}},
  {"key":"staff-redates","when":{"all":[{"field":"$request.action","eq":"redate"},{"field":"$old.status","eq":"issued"},{"field":"$request.kind","eq":"person"},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"dunning","when":{"all":[{"field":"$actor.id","eq":{"flow":"ar-dunning"}},{"field":"$request.action","in":["get","list","remind"]}]},"then":{"effect":"allow"}},
  {"key":"ops-order","when":{"all":[{"field":"$actor.id","eq":{"flow":"ops-order"}},{"field":"$request.action","in":["create","get","issue"]}]},"then":{"effect":"allow"}}]}},
-{"name":"invoice_line","resource":"invoice_line","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},{"name":"draft","value":{"count":{"resource":"invoice","where":{"all":[{"field":"id","eq":{"ref":"$record.invoice_id"}},{"field":"status","eq":"draft"}]}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
+{"name":"invoice_line","resource":"invoice_line","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},{"name":"draft","value":{"count":{"resource":"invoice","where":{"all":[{"field":"id","eq":{"ref":"$record.invoice_id"}},{"field":"status","eq":"draft"}]}}}},
+  {"name":"run_made","value":{"count":{"resource":"invoice","where":{"all":[{"field":"id","eq":{"ref":"$record.invoice_id"}},{"field":"created_kind","eq":"service"}]}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"staff-writes-drafts","when":{"all":[{"field":"$request.action","in":["create","update","patch","delete"]},{"field":"$request.kind","eq":"person"},{"field":"$input.staff","gte":1},{"field":"$input.draft","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"run-invoice-lines-kept","when":{"all":[{"field":"$request.action","in":["create","update","patch","delete"]},{"field":"$request.token","ne":"run"},{"field":"$input.run_made","gte":1}]},"then":{"effect":"deny"}},
  {"key":"not-negative","when":{"all":[{"field":"$request.action","in":["create","update","patch"]},{"field":"unit_price","lt":0}]},"then":{"effect":"deny"}},
  {"key":"ops-order","when":{"all":[{"field":"$actor.id","eq":{"flow":"ops-order"}},{"field":"$request.action","eq":"create"},{"field":"$input.draft","gte":1}]},"then":{"effect":"allow"}},
  {"key":"ops-order-reads","when":{"all":[{"field":"$actor.id","eq":{"flow":"ops-order"}},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}]}},
@@ -40,7 +43,9 @@
   {"name":"po_lines","value":{"values":{"resource":"purchase_order_line","field":"id","where":{"field":"vendor_bill_id","eq":{"ref":"$record.id"}}}}},
   {"name":"po_billed","value":{"count":{"resource":"purchase_order_line","where":{"field":"vendor_bill_id","eq":{"ref":"$record.id"}}}}},
   {"name":"po_amount","value":{"sum":{"resource":"purchase_order_line","field":"billed_amount","where":{"field":"vendor_bill_id","eq":{"ref":"$record.id"}}}}},
-  {"name":"po_received","value":{"count":{"resource":"receipt","where":{"all":[{"field":"created_by","eq":{"ref":"$actor.id"}},{"field":"purchase_order_line_id","in":{"ref":"$input.po_lines"}}]}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
+  {"name":"po_received","value":{"count":{"resource":"receipt","where":{"all":[{"field":"created_by","eq":{"ref":"$actor.id"}},{"field":"purchase_order_line_id","in":{"ref":"$input.po_lines"}}]}}}},
+  {"name":"vendor_pos","value":{"values":{"resource":"purchase_order","field":"id","where":{"field":"vendor_id","eq":{"ref":"$record.vendor_id"}}}}},
+  {"name":"vendor_po_lines","value":{"count":{"resource":"purchase_order_line","where":{"field":"purchase_order_id","in":{"ref":"$input.vendor_pos"}}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"staff-writes","when":{"all":[{"field":"$request.action","in":["create","update","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"approved-bill-kept","when":{"all":[{"field":"$request.action","in":["update","patch"]},{"field":"$old.status","ne":"new"}]},"then":{"effect":"deny"}},
@@ -53,7 +58,8 @@
  {"key":"weekly-run","when":{"all":[{"field":"$actor.id","eq":{"flow":"ap-weekly-run"}},{"field":"$request.action","in":["get","list","schedule"]}]},"then":{"effect":"allow"}},
  {"key":"bank","when":{"all":[{"field":"$request.handler","eq":"finance"},{"field":"$request.action","in":["get","pay"]}]},"then":{"effect":"allow"}},
  {"key":"ops-po-unmatched","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$input.po_billed","gte":1},{"field":"amount","ne":{"ref":"$input.po_amount"}}]},"then":{"effect":"deny"}},
- {"key":"ops-receiver-approves","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$input.po_received","gte":1}]},"then":{"effect":"deny"}}]}},
+ {"key":"ops-receiver-approves","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$input.po_received","gte":1}]},"then":{"effect":"deny"}},
+ {"key":"ops-po-bill-unlinked","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$input.po_billed","eq":0},{"field":"$input.vendor_po_lines","gte":1}]},"then":{"effect":"deny"}}]}},
 {"name":"vendor_bill_line","resource":"vendor_bill_line","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},{"name":"open","value":{"count":{"resource":"vendor_bill","where":{"all":[{"field":"id","eq":{"ref":"$record.vendor_bill_id"}},{"field":"status","eq":"new"}]}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"staff-writes-new","when":{"all":[{"field":"$request.action","in":["create","update","patch","delete"]},{"field":"$request.kind","eq":"person"},{"field":"$input.staff","gte":1},{"field":"$input.open","gte":1}]},"then":{"effect":"allow"}},

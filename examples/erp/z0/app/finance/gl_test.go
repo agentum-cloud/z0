@@ -17,7 +17,7 @@ import (
 // a date flow by hand, the date path being case 5's) starts it, makes the fixed tasks and one revaluation for each currency the period has a
 // rate of (an each). The period cannot be locked while a task is open (a row counts them); when the last task is done, the flow gl-lock locks it
 // (an each over the open tasks is its count), and the module's SQL refuses every posting into it: 422 database_refused. A raw write neither
-// moves an entry out of the locked period (Z0F02) nor deletes the period (Z0F03).
+// moves an entry out of the locked period, deletes it, changes or deletes its lines (Z0F02), nor deletes the period (Z0F03).
 func TestCase06CloseAndLock(t *testing.T) {
 	t.Parallel()
 	b := newBooks(t)
@@ -26,6 +26,15 @@ func TestCase06CloseAndLock(t *testing.T) {
 		b.Make(b.sam, "/fx_rates", `{"fiscal_period_id":"`+p+`","currency":"`+c+`","rate":"1.10000000"}`)
 	}
 	held := b.Make(b.sam, "/journal_entries", `{"posting_date":"`+year+`-11-10","memo":"in the period"}`)
+	accounts := map[string]string{}
+	for _, a := range b.Items(b.sam, "/accounts") {
+		accounts[a["code"].(string)] = a["id"].(string)
+	}
+	pair := `{"operations":[{"resource":"journal_lines","op":"create","body":{"journal_entry_id":"` + held + `","account_id":"` + accounts["1100"] + `","debit":"100.00"}},` +
+		`{"resource":"journal_lines","op":"create","body":{"journal_entry_id":"` + held + `","account_id":"` + accounts["4000"] + `","credit":"100.00"}}]}`
+	if c, out, _ := b.Do(b.sam, "POST", "/batch", pair); c != 200 {
+		t.Fatalf("the entry's balanced pair: %d %v", c, out)
+	}
 	b.ownerStarts("fiscal_period")
 	run := b.Start(b.FlowID("gl-close"), p)
 	if got := b.Ends(run); got != "done" {
@@ -67,10 +76,14 @@ func TestCase06CloseAndLock(t *testing.T) {
 		t.Errorf("a task on the locked period: %d %v", c, out)
 	}
 	b.Make(b.sam, "/journal_entries", `{"posting_date":"`+year+`-12-01","memo":"next period"}`)
-	// every writer obeys, a raw one too: an entry is not moved out of the locked period (Z0F02), and the period is not deleted (Z0F03)
+	// every writer obeys, a raw one too: an entry is neither moved out of the locked period nor deleted, its lines are neither changed nor
+	// deleted (Z0F02), and the period is not deleted (Z0F03)
 	for q, code := range map[string]string{
-		`UPDATE journal_entries SET posting_date = '` + year + `-12-02' WHERE id = '` + held + `'`: "Z0F02",
-		`DELETE FROM fiscal_periods WHERE id = '` + p + `'`:                                        "Z0F03",
+		`UPDATE journal_entries SET posting_date = '` + year + `-12-02' WHERE id = '` + held + `'`:                    "Z0F02",
+		`UPDATE journal_lines SET debit = debit * 100, credit = credit * 100 WHERE journal_entry_id = '` + held + `'`: "Z0F02",
+		`DELETE FROM journal_lines WHERE journal_entry_id = '` + held + `'`:                                           "Z0F02",
+		`DELETE FROM journal_entries WHERE id = '` + held + `'`:                                                       "Z0F02",
+		`DELETE FROM fiscal_periods WHERE id = '` + p + `'`:                                                           "Z0F03",
 	} {
 		var pe *pgconn.PgError
 		if _, err := b.Pool.Exec(context.Background(), q); !errors.As(err, &pe) || pe.Code != code {

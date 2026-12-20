@@ -57,15 +57,17 @@ definition is made again at the activation (`past_deadline` is a 422 at `/active
 ```
 
 A request of 50 is paid at once; one of 150 waits for its approval and is paid once; after 72 hours it is an incident.
-`examples/refund` runs this on PostgreSQL, with its rows and the trial scenarios of its tests.
+`examples/refund` runs this on PostgreSQL, with its rows; `examples/erp` runs the twenty cases of an ERP as flows and rows.
 
 - **trigger**: `type` is `<resource>.<operation or action>`; `criteria` reads the record as `$input`, which is also `$new`
   (the row the write left; not on a `delete`), and the row the write replaced as `$old` (not on a `create`); `fields` (for `update` and `patch`)
   starts only when one of them changed. A `delete` trigger's run starts from the deleted record, which the flow's account reads as a client's get of a deleted record does (the table asked as for a live record, then with `IncludeDeleted`): a table that refuses it makes no run, as for an update whose record the flow cannot read. A start by hand and a date follow no write, so `$old` is undetermined there (and a date trigger refuses `$old` at save, `unknown_path`): a flow whose criteria need it
-  is refused 422 `criteria_not_met`. A flow that starts when an amount crosses a level reads both rows ("A threshold" below). With no trigger only a person starts it. A trigger has exactly one of `type`, `schedule` and `at`: the
+  is refused 422 `criteria_not_met`. A flow that starts when an amount crosses a level reads both rows ("A threshold" below). With no trigger only a person starts it, and its run has no `$input`: the save types `$input` by the trigger's resource, so a flow with no trigger names no `$input` (its steps read what they need by their own calls). A trigger has exactly one of `type`, `schedule` and `at`: the
   last two are "Schedules" and "Dates" below.
 - **a call**: `operationId`, `parameters`, `requestBody` (values, below), `outputs` (the only thing a step
   keeps and a later step reads: `$response.body#/<field>`), `expect`, and `compensate`, the call that undoes the step ("Compensate" below).
+  A step calls no list, upload or download (the save refuses it, `not_supported`): a list is an `each`'s (below), and a lookup of one
+  record by a filter is an `each` over that list with the dependent calls in its body.
 - **Values** (of `parameters`, `requestBody`, a table's `inputs`, an each's `parameters`, `compensate`) are written by one rule, so a term and a
   literal object are never mistaken for each other:
   - a string, a number or a boolean is itself, but a string that starts with `$` is a reference (`$input.<field>`, `$steps.<step>.<output>`,
@@ -131,7 +133,7 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
 A write that matches the trigger of a version in force makes one run of it (the key is the event and the version, so a second delivery makes
 none). `POST /flow_runs` with `{"flow_id" or "flow_version_id", "record_id"}` starts one by hand: exactly one of the first two (neither or both is a
 422 `one_of`), `flow_id` meaning the version in force of that flow, and the run made has both. A `flow_version_id` that is not the version in force of its flow is 422 `not_active`. The starter
-must be able to read the record, and the run's input holds only the fields that both the starter's get and the get of the flow's own account show
+must be able to read the record, and the run's input (of a flow with a trigger: one with none has no `$input`, above) holds only the fields that both the starter's get and the get of the flow's own account show
 (a field hidden from either is absent from the input, from the answer and from every later read, and a criterion on it is undetermined, so its
 value tells nothing); a record the starter cannot read answers as one that is not there, and one the flow's own account may not read is 422
 `flow_not_allowed` (an answer of its own: the starter may read it, the flow may not).
@@ -181,7 +183,7 @@ effect is made once. A refused call is an incident, with the steps already done 
   another with no end stop there; the save check sees only a flow that triggers itself.
 - **Authority after waking.** The run is still the flow's account for its starter (`$actor.via`), judged by the tables of today. The person
   whose write woke it, the approver, is in no request of the run. "Approved before it is paid" is a row of the operation that pays, reading
-  the record; a row on `$actor.via` that stops an agent also stops a flow that agent started (`examples/refund`, scenarios 18 and 19).
+  the record; a row on `$actor.via` that stops an agent also stops a flow that agent started (`examples/erp`, case 18: `TestCase18AssistantMode`).
   An operation removed from the app while a run waits makes the run an incident when it would send.
 - **A policy names a flow.** A table writes `{"flow": "<name>"}` in place of the flow's id on `$actor.id` and `$actor.via`; the save of the
   version stores the id of the live flow of that name, when the saver may read it ([policy-reference.md](policy-reference.md), `$actor.id`). The name is

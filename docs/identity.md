@@ -237,13 +237,13 @@ A token's Principal from `idp` alone has the bare `sub`; wrap it with `Linked`. 
 
 ## Events of the user: a flow or a handler after a sign-up
 
-Each write of `users` the module makes is a write of the engine (one `z0.Do` as the person it is for; for a proof, a change and a factor, as the module's own confirmed fact, see below), so a handler (`z0.WithPlugin`) that selects the resource `user` hears it like a write of core, and a rolled-back write leaves no row. The writes, by `Op` of the event (its `Type` is `user.<op>`):
+Each write of `users` the module makes is a write of the engine (one `z0.Do` as the person it is for; for a proof, a change and a factor, as the module's own confirmed fact, see below), so a handler (`z0.WithPlugin`) that selects the resource `user` hears it like a write of core, and a rolled-back write leaves no row. The writes, by `Op` of the event (its `Type` is `user.<op>`, or `user.<action>` for a write of an action: a flow triggered by the proof of an address names `user.proof`, not `user.patch`):
 
 | When | `Op` | What `Match` sees (`Old` / `New`) |
 |---|---|---|
 | a sign-up of a new address (a taken address leaves none) and `CreateUser` | `create` | no `Old`; the new record, unverified |
-| the address is verified (`/otp/verify`, `verify`; a `reset` verifies too) | `patch` | `email_verified_at` empty, then set |
-| the address is changed (`/otp/verify`, `change`) | `patch` | `email` and `email_key` differ |
+| the address is verified (`/otp/verify`, `verify`; a `reset` verifies too) | `patch` (the action `proof`) | `email_verified_at` empty, then set |
+| the address is changed (`/otp/verify`, `change`) | `patch` (the action `change`) | `email` and `email_key` differ |
 | a second factor is confirmed (`POST /users/{id}/confirm_factor`, and the confirm of a forced enrolment) | `patch` (the action `confirm_factor`) | `mfa_confirmed_at` empty, then set |
 | a second factor is removed (`POST /users/{id}/remove_factor`) | `patch` (the action `remove_factor`) | `mfa_confirmed_at` set, then empty |
 | an enrolment or a new set of recovery codes (`enrol_factor`, `regenerate_recovery`) | `patch` (the action) | the record as it was: the secret and the codes are in no row |
