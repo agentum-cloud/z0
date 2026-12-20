@@ -155,8 +155,14 @@ func post(ctx context.Context, url string, t Transfer) (string, error) {
 	var out struct {
 		Ref string `json:"ref"`
 	}
-	if err := json.NewDecoder(res.Body).Decode(&out); err != nil || res.StatusCode != http.StatusOK || out.Ref == "" {
-		return "", fmt.Errorf("the bank answered %d: %v", res.StatusCode, err)
+	if res.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("the bank answered %d", res.StatusCode)
+	}
+	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+		return "", fmt.Errorf("the bank's answer: %w", err)
+	}
+	if out.Ref == "" {
+		return "", errors.New("the bank answered no reference")
 	}
 	return out.Ref, nil
 }
