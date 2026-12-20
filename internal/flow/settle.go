@@ -240,6 +240,10 @@ func orNil(s string) any {
 	return s
 }
 
+// BadSend is the code of a write that records a send other than the next one of an active step with no answer: for the driver, another drive
+// recorded a send since its read, and it reads the rows again.
+const BadSend = "bad_send"
+
 // sent records one send of a step row before its request leaves, in a write the engine commits first, by the database's clock: sends goes up by
 // one, sent_at is the first send of the try and last_sent_at this one. A row sent before is sent again under its key only while now + L < sent_at +
 // W: past that the app it calls may have forgotten the key, so the same write makes the step failed outcome_unknown and nothing is sent (a person
@@ -247,7 +251,7 @@ func orNil(s string) any {
 // Law: FlowSettle.unsent_has_no_effect
 func sent(ctx context.Context, req model.Request, rec map[string]any, s Sending) error {
 	if intOf(rec[SendsKey]) != intOf(req.Old[SendsKey])+1 || req.Old["status"] != StepActive || rec["status"] != StepActive || rec["outcome"] != nil {
-		return model.FieldError{Field: "/" + SendsKey, Code: "bad_send", Detail: "a send is recorded one at a time, of an active step with no answer"}
+		return model.FieldError{Field: "/" + SendsKey, Code: BadSend, Detail: "a send is recorded one at a time, of an active step with no answer"}
 	}
 	now, err := model.NowFrom(ctx)
 	if err != nil {

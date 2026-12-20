@@ -706,10 +706,17 @@ func (r *flowRunner) makeRow(b map[string]any) (bool, error) {
 		r.wrote = m
 	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.OutcomeUnknown):
 		return false, r.stuck(fl.OutcomeUnknown, flowStr(b, "node"))
-	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.Decided): // a wait of the try decides it: read the rows again
+	case overtaken(code, m): // a wait of the try decides it: read the rows again
 		return true, nil
 	}
 	return r.makeRowWrite(code, m, tag)
+}
+
+// overtaken says a write of a row was refused because another drive wrote first: a wait or a row of the try decided it (decided), or a send was
+// recorded since this drive read the row (bad_send). The Hook refuses before the version check would answer 412; the rows changed, which is no
+// fault: the driver reads them again.
+func overtaken(code int, m map[string]any) bool {
+	return code == http.StatusUnprocessableEntity && slices.ContainsFunc(faultCodes(m), func(c string) bool { return c == fl.Decided || c == fl.BadSend })
 }
 
 // bookkeeping says what an answer of the api to a write of a row means for the delivery: the rows changed (201, or 409 and 412 where another
@@ -856,6 +863,8 @@ func (r *flowRunner) sent(row map[string]any) (map[string]any, bool, error) {
 	case code == http.StatusOK:
 		r.wrote = m
 		return m, false, nil
+	case overtaken(code, m): // another drive recorded a send after the read above: read the rows again, and send from the fresh row
+		return nil, true, nil
 	case code == http.StatusUnprocessableEntity: // another runner answered after the read above: the rule of the step (answered) speaks before the version does
 		if now, _, ok := r.get("/flow_steps/" + flowStr(row, "id")); ok && now["outcome"] != nil {
 			return nil, true, nil

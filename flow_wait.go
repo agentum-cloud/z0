@@ -183,10 +183,10 @@ func (r *flowRunner) register(tag string, def any, steps []fl.Step, s fl.Step, r
 	case http.StatusConflict:
 		return true, nil
 	case http.StatusUnprocessableEntity:
-		codes := faultCodes(m)
-		if slices.Contains(codes, fl.Decided) { // another drive decided the try (a step row of it is there): the rows changed
+		if overtaken(code, m) { // another drive decided the try (a step row of it is there): the rows changed
 			return true, nil
 		}
+		codes := faultCodes(m)
 		for _, c := range fl.WaitIncidents {
 			if slices.Contains(codes, c) {
 				return r.endStep(s, try, fl.StepFailed, noCode(c), at)
