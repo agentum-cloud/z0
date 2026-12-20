@@ -22,7 +22,7 @@ func (o *world) vendorBill(v, amount string, qty int, price string) string {
 // received never pass the quantity ordered, the vendor's bill of a line is refused over the quantity received and at another price, and is
 // recorded once, on a new vendor bill of the order's vendor that it names (finance's vendor_bill); the order is matched when every line is
 // billed. Nobody bills a line they received. The vendor bill is approved only for the amount its order lines were billed at, and not by one
-// who received them; a bill of a vendor that has order lines is approved only when a line names it (the three-way match gates the payment). No price is negative. Each refusal names its row or its constraint.
+// who received them; a bill of a vendor that has purchase orders is approved only when an order line names it (the three-way match gates the payment). No price is negative. Each refusal names its row or its constraint.
 func TestCase02MatchByLine(t *testing.T) {
 	t.Parallel()
 	o := newWorld(t, false)

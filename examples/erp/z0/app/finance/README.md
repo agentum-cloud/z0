@@ -14,7 +14,7 @@ Wall times are one run of `go test -v ./z0/app/finance/... ./z0/app/payroll/...`
 | logic Go (two Hooks and the journal helper, `ar.go`) | 74 |
 | integration Go (`finance.go`: the plugin, the bank handler) | 141 |
 | SQL (`finance.sql`) | 125 |
-| seed JSON (`seed/finance.json`) | 139, and 4 rows in `master/seed/master.json` (below) |
+| seed JSON (`seed/finance.json`) | 138, and 4 rows in `master/seed/master.json` (below) |
 | tests (`*_test.go`) and the fake bank (`banktest`) | 838 and 79 |
 
 `seed/finance.json`: 15 tables, 78 rows (23 deny), 5 flows. Finance's own are 59 rows (12 deny). The rest are other modules' rows appended to

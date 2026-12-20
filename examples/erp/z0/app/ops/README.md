@@ -17,7 +17,7 @@ Wall times come from one run of `go test -v ./z0/app/ops/`, with every test in p
 | logic Go (the Hook of a stock move, `stock.go`) | 21 |
 | integration Go (`ops.go`: the plugin and the handler of the parties) | 148 |
 | SQL (`ops.sql`) | 44 |
-| seed JSON (`seed/ops.json`) | 191, plus 8 rows and 1 input in `master/seed/master.json` and 11 rows and 7 inputs in `finance/seed/finance.json` (below) |
+| seed JSON (`seed/ops.json`) | 191, plus 8 rows and 1 input in `master/seed/master.json` and 11 rows and 6 inputs in `finance/seed/finance.json` (below) |
 | tests (`*_test.go`) and the fake parties (`opstest`) | 1046 and 72 |
 
 `seed/ops.json` has 19 tables, 98 rows (30 of them deny) and 6 flows. The start logged no save warning.
@@ -45,10 +45,11 @@ Rows on other modules' tables, appended to the owner's entry (N3):
   `run-invoice-lines-kept` (invoice_line, the input `run_made`: no create, update, patch or delete on such an invoice, but by a run), so
   the retry issues what the order was paid (`TestCase17RunInvoiceKept`). A row cannot name the flow as a writer (finding 9), so it reads
   the kind: in this app only a run makes an invoice as a service.
-- vendor_bill: the inputs `po_lines`, `po_billed`, `po_amount`, `po_received`, `vendor_pos`, `vendor_po_lines` and the deny rows
-  `ops-po-unmatched` (a bill that order lines name is approved only at the sum of their `billed_amount`), `ops-receiver-approves` (nobody
-  who received one of those lines approves it) and `ops-po-bill-unlinked` (a bill of a vendor that has order lines is approved only when a
-  line names it, so neither a second bill for goods billed nor an unlinked bill the receiver approves pays). A vendor with no purchase
+- vendor_bill: the inputs `po_lines`, `po_billed`, `po_amount`, `po_received`, `vendor_pos` and the deny rows `ops-po-unmatched` (a bill
+  that order lines name is approved only at the sum of their `billed_amount`), `ops-receiver-approves` (nobody who received one of those
+  lines approves it) and `ops-po-bill-unlinked` (a bill of a vendor that has purchase orders is approved only when an order line names it,
+  so neither a second bill for goods billed nor an unlinked bill the receiver approves pays; `vendor_pos` counts the vendor's orders, as a
+  count of their lines would read the lines by no index). A vendor with no purchase
   order keeps finance's rows alone (case 4's bills). The cost: a vendor with purchase orders gets no bill approved that no order line
   names (a service bill of that vendor), a product choice the lead took for the match.
 
