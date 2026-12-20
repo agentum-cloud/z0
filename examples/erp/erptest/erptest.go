@@ -114,7 +114,7 @@ type World struct {
 	T    *testing.T
 	App  *z0.App
 	Pool *pgxpool.Pool
-	ID   *identity.Module
+	ID   *identity.Identity
 	Mail *Mailbox
 
 	mu    sync.Mutex

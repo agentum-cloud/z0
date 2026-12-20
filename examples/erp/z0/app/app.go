@@ -22,7 +22,7 @@ import (
 // Identity is the identity module of the app on pool, the authorization server on at resource (Issuer): persons sign up through the static
 // client erp-web, an agent acts for a person by a consent (a code grant of erp-assistant), and a standing agent signs in as its own user
 // (client_credentials). Every operation of the app is a scope it may give.
-func Identity(ctx context.Context, pool *pgxpool.Pool, resource string) (*identity.Module, error) {
+func Identity(ctx context.Context, pool *pgxpool.Pool, resource string) (*identity.Identity, error) {
 	scopes, err := z0.Scopes(slices.Concat(All, []z0.Interface{identity.User{}, identity.APIKey{}, identity.Invitation{}, identity.OAuthClient{}, identity.OAuthGrant{}, identity.Session{}}))
 	if err != nil {
 		return nil, err
@@ -31,11 +31,11 @@ func Identity(ctx context.Context, pool *pgxpool.Pool, resource string) (*identi
 }
 
 // Schemas are the resources of the app: the modules' and identity's.
-func Schemas(id *identity.Module) []z0.Interface { return slices.Concat(All, id.Resources()) }
+func Schemas(id *identity.Identity) []z0.Interface { return slices.Concat(All, id.Resources()) }
 
 // Plugins are the plugins of the app: identity, the audit trail and the mail, handed to send. An app runs z0.Run(Schemas(id), Seed...,
 // Plugins(id, send)...): Seed first, so a refusal at start counts its WithSeed from there.
-func Plugins(id *identity.Module, send mail.Transport) []z0.Option {
+func Plugins(id *identity.Identity, send mail.Transport) []z0.Option {
 	_, mailPlugin := mail.New(send)
 	return []z0.Option{id.Plugin(), audit.Plugin(), mailPlugin}
 }
