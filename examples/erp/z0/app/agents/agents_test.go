@@ -12,8 +12,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0/examples/erp/erptest"
+	"github.com/agentum-cloud/z0/examples/erp/z0/app/finance/banktest"
 )
 
 // The cases of agents (the hub's docs/epics/18.23-plan.md, G4; round tables 105 and 106): 18 an agent triages a ticket in its two modes, 20
@@ -384,12 +386,215 @@ func TestCase19Suspend(t *testing.T) {
 	}
 }
 
-// TestCase19EnvelopeAndApproval: an agent pays within its envelope, and over it cites an approval_request a person voted on.
-func TestCase19EnvelopeAndApproval(t *testing.T) {
-	t.Skip("stopped: the finance shape of case 19 is the lead's (README, case 19): G1's journal_entry has no post and an agent's payment needs a payment_run")
+// payScopes are the standing payer's: read and release a payment run, ask an approval and vote (a vote it is refused), and the patch of
+// its profile it is refused.
+const payScopes = "payment_runs:read payment_runs:list payment_runs:approve approval_requests:create approval_requests:read approvals:create agent_profiles:read agent_profiles:patch"
+
+// ledger is a world of case 19: staff sam and kim, the test's bank, and the standing agent payer, sponsored by sam, whose profile the owner
+// makes with its envelope (one release alone) and its budget (24 hours). A release is finance's approve of a payment_run (README, case 19).
+type ledger struct {
+	*erptest.World
+	sam, kim, payer, profile string
+	bank                     *banktest.Bank
+	seen                     map[string]bool // the payment runs handed out
 }
 
-// TestCase19BudgetConcurrent: concurrent payments of an agent stay within its 24-hour budget.
+func newLedger(t *testing.T, envelope, budget string) *ledger {
+	t.Helper()
+	w := erptest.New(t)
+	l := &ledger{World: w, sam: w.Person("sam"), kim: w.Person("kim"), bank: banktest.New(t), seen: map[string]bool{}}
+	l.payer = w.Standing("payer", payScopes)
+	ensure(w, "agent_profile", func() { admin(w, "agent_profile", "create", "get") })
+	l.profile = w.Make(w.Owner(), "/agent_profiles", fmt.Sprintf(`{"user_id":%q,"sponsor_id":%q,"pay_envelope":%q,"pay_budget":%q}`, w.UserID("payer"), w.UserID("sam"), envelope, budget))
+	admin(w, "bank_connection", "create", "get", "list") // the bank's address is the owner's alone (finance's README)
+	w.Make(w.Owner(), "/bank_connections", `{"name":"test bank","url":"`+l.bank.URL+`"}`)
+	admin(w, "vendor_bill", "get") // the owner starts ap-due by hand
+	// Core's approval tables take no seed (finance's README, N5): the owner's rows let the test's actors ask and vote. The vote rows admit
+	// the payer and sam's assistant too, so what refuses their votes is core's approve-person-only, not a missing row.
+	ids := `"` + strings.Join([]string{w.UserID("sam"), w.UserID("kim"), w.UserID("payer")}, `","`) + `"`
+	w.AddRows("approval_request", `{"key":"world-ask","when":{"all":[{"field":"$actor.id","in":[`+ids+`]},{"field":"$request.action","in":["create","get","list"]}]},"then":{"effect":"allow"}}`)
+	w.AddRows("approval", `{"key":"world-vote","when":{"all":[{"field":"$actor.id","in":[`+ids+`]},{"field":"$request.action","in":["create","get","list"]}]},"then":{"effect":"allow"}}`)
+	return l
+}
+
+// run is a payment run of one bill of amount, waiting for its release: sam writes the vendor and the bill, kim approves both, the owner
+// starts ap-due and the weekly run by hand (finance's tests do the same).
+func (l *ledger) run(code, amount string) string {
+	l.T.Helper()
+	v := l.Make(l.sam, "/vendors", `{"code":"`+code+`","name":"Vendor `+code+`"}`)
+	bill := l.Make(l.sam, "/vendor_bills", `{"vendor_id":"`+v+`","reference":"B-`+code+`","amount":"`+amount+`","due_at":"`+time.Now().Add(72*time.Hour).UTC().Format(time.RFC3339)+`"}`)
+	l.Make(l.sam, "/vendor_bill_lines", `{"vendor_bill_id":"`+bill+`","description":"goods","qty":1,"unit_price":"`+amount+`"}`)
+	for _, p := range []string{"/vendors/" + v, "/vendor_bills/" + bill} {
+		if c := l.Move(l.kim, p, "approve", ""); c != 200 {
+			l.T.Fatalf("kim approves %s: %d", p, c)
+		}
+	}
+	if r := l.Start(l.FlowID("ap-due"), bill); l.Ends(r) != "done" {
+		l.T.Fatalf("the bill %s does not fall due: %v", code, l.Steps(r))
+	}
+	week := l.Make(l.Owner(), "/flow_runs", `{"flow_id":"`+l.FlowID("ap-weekly-run")+`"}`)
+	l.Eventually("the payment run waits for its release", func() bool { return l.WaitStatus(week) == "waiting" })
+	for _, r := range l.Items(l.sam, "/payment_runs?status=submitted") {
+		if id, _ := r["id"].(string); !l.seen[id] {
+			l.seen[id] = true
+			return id
+		}
+	}
+	l.T.Fatalf("no new payment run for %s", code)
+	return ""
+}
+
+// release is tok's release of the payment run, citing the approval request r ("" cites none).
+func (l *ledger) release(tok, run, r string) (int, map[string]any) {
+	l.T.Helper()
+	hdr := []string{"If-Match", etag(l.World, tok, "/payment_runs/"+run)}
+	if r != "" {
+		hdr = append(hdr, "Approval-Request", r)
+	}
+	c, out, _ := l.Do(tok, "POST", "/payment_runs/"+run+"/approve", "{}", hdr...)
+	return c, out
+}
+
+// ask is the payer's approval request for the release of the run.
+func (l *ledger) ask(run string) string {
+	l.T.Helper()
+	return l.Make(l.payer, "/approval_requests", fmt.Sprintf(`{"operation":"approve_payment_run","record_id":%q,"input":{},"expires_at":%q}`, run, time.Now().Add(time.Hour).UTC().Format(time.RFC3339)))
+}
+
+// vote is tok's approving vote on the request r: the status and the answer.
+func (l *ledger) vote(tok, r string) (int, map[string]any) {
+	l.T.Helper()
+	c, out, _ := l.Do(tok, "POST", "/approvals", `{"approval_request_id":"`+r+`","verdict":"approve"}`)
+	return c, out
+}
+
+// sent waits until the bank holds the payment of the run, of amount.
+func (l *ledger) sent(run, amount string) {
+	l.T.Helper()
+	l.Eventually("the bank holds the payment of "+run, func() bool {
+		ps := l.Items(l.sam, "/payments?payment_run_id="+run)
+		if len(ps) != 1 || ps[0]["status"] != "sent" {
+			return false
+		}
+		id, _ := ps[0]["id"].(string)
+		return l.bank.Held()[id].Amount == amount
+	})
+}
+
+// TestCase19EnvelopeAndApproval: a standing agent releases a payment run alone within its envelope (1,000.00). Over it, the release needs
+// a person's vote on an approval_request the agent asked and cites: uncited, cited with no vote, and its own vote or its sponsor's
+// assistant's (refused by core's approve-person-only) are 403 agents-over-envelope; kim's vote releases it. The budget (2,500.00 in 24
+// hours) is the server's sum of what the agent released: one run over the whole of it is 403 agents-run-over-budget even with a vote, a
+// run past what is left is 403 agents-over-budget, a vote lifts neither, and a person releases it in person. The agent cannot raise its envelope or budget, nor can its sponsor, nor its sponsor's assistant.
+func TestCase19EnvelopeAndApproval(t *testing.T) {
+	t.Parallel()
+	l := newLedger(t, "1000.00", "2500.00")
+	assist(l.World, "approvals:create agent_profiles:read agent_profiles:patch")
+	helper := l.Consent("sam", "approvals:create agent_profiles:read agent_profiles:patch") // sam's assistant, Via erp-assistant
+
+	huge := l.run("V0", "3000.00") // over the whole budget: a person's vote lifts the envelope, never the budget
+	r := l.ask(huge)
+	if c, out := l.vote(l.kim, r); c != 201 {
+		t.Fatalf("kim votes: %d %v", c, out)
+	}
+	if c, out := l.release(l.payer, huge, r); c != 403 || out["row"] != "agents-run-over-budget" {
+		t.Errorf("the agent releases one run over its budget, with a vote: %d %v", c, out)
+	}
+
+	small := l.run("V1", "800.00")
+	if c, out := l.release(l.payer, small, ""); c != 200 {
+		t.Fatalf("the agent releases within its envelope: %d %v", c, out)
+	}
+	l.sent(small, "800.00")
+
+	big := l.run("V2", "1200.00")
+	if c, out := l.release(l.payer, big, ""); c != 403 || out["row"] != "agents-over-envelope" {
+		t.Errorf("the agent releases over its envelope alone: %d %v", c, out)
+	}
+	r = l.ask(big)
+	if c, out := l.release(l.payer, big, r); c != 403 || out["row"] != "agents-over-envelope" {
+		t.Errorf("the agent cites a request nobody voted on: %d %v", c, out)
+	}
+	for who, tok := range map[string]string{"the agent": l.payer, "its sponsor's assistant": helper} {
+		if c, out := l.vote(tok, r); c != 403 || out["row"] != "approve-person-only" {
+			t.Errorf("%s votes: %d %v", who, c, out)
+		}
+	}
+	if c, out := l.release(l.payer, big, r); c != 403 || out["row"] != "agents-over-envelope" {
+		t.Errorf("the agent cites after the refused votes: %d %v", c, out)
+	}
+	if c, out := l.vote(l.kim, r); c != 201 {
+		t.Fatalf("kim votes: %d %v", c, out)
+	}
+	if c, out := l.release(l.payer, big, r); c != 200 {
+		t.Fatalf("the agent cites kim's vote: %d %v", c, out)
+	}
+	l.sent(big, "1200.00")
+
+	over := l.run("V3", "600.00") // 800 + 1200 released: 600 more is over 2,500
+	if c, out := l.release(l.payer, over, ""); c != 403 || out["row"] != "agents-over-budget" || out["code"] != "forbidden" { // decided, not undetermined
+		t.Errorf("the agent releases over its budget: %d %v", c, out)
+	}
+	r = l.ask(over)
+	if c, out := l.vote(l.kim, r); c != 201 {
+		t.Fatalf("kim votes: %d %v", c, out)
+	}
+	if c, out := l.release(l.payer, over, r); c != 403 || out["row"] != "agents-over-budget" {
+		t.Errorf("a vote lifts the agent's budget: %d %v", c, out)
+	}
+	if c, out := l.release(l.kim, over, ""); c != 200 {
+		t.Errorf("kim releases the run in person: %d %v", c, out)
+	}
+
+	path := "/agent_profiles/" + l.profile
+	for who, tok := range map[string]string{"the agent": l.payer, "its sponsor": l.sam, "its sponsor's assistant": helper} {
+		for _, body := range []string{`{"pay_envelope":"99999.00"}`, `{"pay_budget":"99999.00"}`} {
+			_, _, h := l.Do(tok, "GET", path, "")
+			if c, out, _ := l.Do(tok, "PATCH", path, body, "If-Match", h.Get("ETag")); c == 200 {
+				t.Errorf("%s patches %s: %d %v", who, body, c, out)
+			}
+		}
+	}
+	if p := l.Get(l.Owner(), path); p["pay_envelope"] != "1000.00" || p["pay_budget"] != "2500.00" {
+		t.Errorf("the profile after the patches: %v", p)
+	}
+}
+
+// TestCase19BudgetConcurrent: three runs of 600.00 released at once by an agent whose budget is 1,500.00 (envelope 1,000.00) make exactly
+// two releases. The anomaly ruled out is write skew: each release reads the agent's released runs of the window and sums their payments
+// with its own (agents_after), then writes a run into that set; the judge reads it in the write's SERIALIZABLE transaction, so of two releases that read
+// the same sum one is aborted (40001), run again and refused (agents-over-budget).
 func TestCase19BudgetConcurrent(t *testing.T) {
-	t.Skip("stopped: the finance shape of case 19 is the lead's (README, case 19); the 24-hour count row under concurrency is TestCase20CapConcurrent")
+	t.Parallel()
+	l := newLedger(t, "1000.00", "1500.00")
+	runs := []string{l.run("V1", "600.00"), l.run("V2", "600.00"), l.run("V3", "600.00")}
+	tags := make([]string, len(runs))
+	for i, r := range runs {
+		tags[i] = etag(l.World, l.payer, "/payment_runs/"+r)
+	}
+	codes := make([]int, len(runs))
+	rows := make([]any, len(runs))
+	var wg sync.WaitGroup
+	for i := range runs {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			var out map[string]any
+			codes[i], out, _ = l.Do(l.payer, "POST", "/payment_runs/"+runs[i]+"/approve", "{}", "If-Match", tags[i])
+			rows[i] = out["row"]
+		}(i)
+	}
+	wg.Wait()
+	released := 0
+	for i, c := range codes {
+		switch {
+		case c == 200:
+			released++
+		case c != 403 || rows[i] != "agents-over-budget":
+			t.Errorf("a concurrent release answered %d %v (codes %v)", c, rows[i], codes)
+		}
+	}
+	if n := l.Count(`SELECT count(*) FROM payment_runs WHERE status = 'approved'`); released != 2 || n != 2 {
+		t.Errorf("%d releases answered 200 and %d runs are approved, want 2 under a budget of 1,500.00 (codes %v)", released, n, codes)
+	}
 }

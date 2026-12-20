@@ -13,8 +13,9 @@ import (
 	"github.com/agentum-cloud/z0/examples/erp/z0/app/support"
 )
 
-// AgentProfile is a standing agent: its user, the person who sponsors it, its mode and its daily cap. The owner makes it; the sponsor sets
-// the mode, suspends and resumes it, in person; the flow agents-sponsor-gone suspends it when the sponsor's user is disabled.
+// AgentProfile is a standing agent: its user, the person who sponsors it, its mode, its daily cap and what it may pay (case 19: the rows
+// agents-* on finance's payment_run). The owner makes it; the sponsor sets the mode, suspends and resumes it, in person; the flow
+// agents-sponsor-gone suspends it when the sponsor's user is disabled.
 type AgentProfile struct{ z0.Schema }
 
 // Fields of a profile.
@@ -23,6 +24,8 @@ func (AgentProfile) Fields() []z0.Field {
 		z0.Enum("mode").Values("plan", "ask", "auto").Default("ask").Filter().Comment("plan: drafts only; ask: a person sends; auto: the agent sends up to its cap."),
 		z0.Enum("status").Values("active", "suspended").Default("active").Strict().Filter(),
 		z0.Int("daily_cap").Min(0).Default(0).Comment("Messages the agent may send itself in 24 hours."),
+		z0.Decimal("pay_envelope", 14, 2).Optional().Comment("The largest payment run the agent releases alone; over it a person's vote. None: it releases nothing."),
+		z0.Decimal("pay_budget", 14, 2).Optional().Comment("What the agent may release in 24 hours, summed by the server. None: it releases nothing."),
 	}
 }
 
