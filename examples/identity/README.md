@@ -96,8 +96,9 @@ example wires no `contrib/settings`, so it writes no window. A deploy that keeps
 
 **The rows.** Core's hourly pass erases as the handler `z0_retention`, judged by the rows of each table. The erase of a user takes every record
 that names it, each judged by its own table, so the row below goes in the table of `user` (`users` in `seed.json`) and of `session` (the module's
-first table: write it as a new version, since a seed may not name `session` again). A user who had a key, a link or a passkey also needs it in the
-tables of `api_key` (`api-keys` in `seed.json`), `login_identity` and `passkey` (the module's, as new versions), or that user stays. The module's
+first table: write it as a new version, since a seed may not name `session` again). A user who had a key, a link, a passkey, a client or a consent
+also needs it in the tables of `api_key` (`api-keys` in `seed.json`), `login_identity`, `passkey`, `oauth_grant`, `oauth_client` and
+`oauth_client_secret` (the module's, as new versions), or that user stays. The module's
 own tables of `token`, `otp`, `password`, `mfa`, `recovery` and `passkey_credential` already admit it (`with-parent`).
 
 ```json
