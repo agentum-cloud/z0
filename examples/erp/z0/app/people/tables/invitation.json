@@ -3,6 +3,6 @@
   {"name":"people_kept","value":{"count":{"resource":"employee","where":{"field":"invitation_id","eq":{"ref":"$record.id"}}}}}],
  "rows":[
  {"key":"people-hire-invites","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},
- {"key":"people-hire-waits","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow","fields":["state","created_at"]}},
+ {"key":"people-hire-waits","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow","fields":["state"]}},
  {"key":"people-offboard-uninvites","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-offboard"}},{"field":"$request.action","in":["get","revoke"]}]},"then":{"effect":"allow"}},
  {"key":"people-hr-edge-check","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$request.kind","eq":"person"},{"field":"$input.people_kept","gte":1},{"field":"$input.people_hr","gte":1}]},"then":{"effect":"allow","fields":["state"]}}]}
