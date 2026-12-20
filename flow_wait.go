@@ -4,7 +4,6 @@
 package z0
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -21,49 +20,24 @@ import (
 // flow_waits is its state, made and settled by the Hook of flow_waits (internal/flow/wait.go), which reads the record and the database's clock.
 // The row of the step is made once, when the wait has ended: completed as matched, or failed with the code of the incident.
 
-// principalOf is the account the run (its record, or what a start knows of it) acts as: its Via is the whole chain, the accounts its starter acted
-// through and the starter.
-func principalOf(run map[string]any) Principal {
+// chainOf is the chain of the run (its record, or what a start knows of it), the Via of its account (principalOf): the accounts its starter acted
+// through, then the starter.
+func chainOf(run map[string]any) string {
 	var chain []string
 	ids, _ := run["started_via"].([]any)
 	for _, x := range ids {
 		id, _ := x.(string)
 		chain = append(chain, id)
 	}
-	return runPrincipal(flowStr(run, "flow_id"), flowStr(run, "id"), model.Chain(append(chain, flowStr(run, "started_by"))...))
+	return model.Chain(append(chain, flowStr(run, "started_by"))...)
 }
 
-// readAsRun reads a record as a client's get shows it to the caller of the hook it is called in (run is nil), or to the account the run acts as:
-// masked by the `fields` of the rows, and not found when the rows refuse it. The context is the one z0.Allowed asks in.
-// Law: FlowMask.hidden_never_steers_start
-func readAsRun(ctx context.Context, resource, id string, run map[string]any) (map[string]any, bool, error) {
-	get := model.GetterFrom(ctx)
-	if get == nil {
-		return nil, false, errors.New("flow: a masked read is asked outside a hook")
-	}
-	var p Principal
-	switch a := model.ActorFrom(ctx); {
-	case run != nil:
-		p = principalOf(run)
-	case a.Anonymous: // a visitor keeps its mark (the zero Principal)
-	case a.ID == "": // an actor that is none and no visitor reads nothing
-		return nil, false, nil
-	default:
-		p = principal(a)
-	}
-	qctx, ok := questionAs(ctx, p) // as z0.Allowed asks, so a question inside a question reads nothing
-	if !ok {
-		return nil, false, nil
-	}
-	return get(qctx, resource, id)
-}
-
-// pollEvery is P: the setting's, or a test's (tuning.flowWaitPollTest).
+// pollEvery is P: the setting's, or a test's (flowTuning.FlowWaitPoll).
 func (r *flowRunner) pollEvery() time.Duration {
 	if d := r.e.tune.waitPoll(); d > 0 {
 		return d
 	}
-	return flowWaitPoll.Get(r.ctx)
+	return r.e.host.WaitPoll(r.ctx)
 }
 
 // nextLook is when the run's own row looks at a wait again: min(deadline, now + P), never now (the database's clock may be behind this one).
@@ -138,7 +112,7 @@ func (r *flowRunner) wait(tag string, def any, steps []fl.Step, s fl.Step, rd fl
 		case res == settled || res == reread:
 			return true, nil
 		case res == notYet:
-			return false, RetryAt(r.nextLook(w))
+			return false, &outbox.WaitError{At: r.nextLook(w)}
 		}
 		return false, nil // the run is not running: a move of a person wakes it again
 	}
@@ -177,7 +151,7 @@ func (r *flowRunner) register(tag string, def any, steps []fl.Step, s fl.Step, r
 	switch code {
 	case http.StatusCreated:
 		if flowStr(m, "status") == fl.WaitWaiting {
-			return false, RetryAt(r.nextLook(m))
+			return false, &outbox.WaitError{At: r.nextLook(m)}
 		}
 		return true, nil
 	case http.StatusConflict:
@@ -234,7 +208,7 @@ func (r *flowRunner) trySettle(w map[string]any, tag, by string) (settleResult, 
 // wake is the delivery of a write of a record some run waits for: it asks the Hook to settle each wait on the record, and drives the run whose
 // wait ended. It never asks to be delivered again: a wait it does not end is the poll's (the run's own row), and a settle it did not see through
 // is finished by the poll within P. The runs are driven here only to be quick.
-func (r *flowRunner) wake(ev Event) error {
+func (r *flowRunner) wake(ev model.Event) error {
 	page, _, ok := r.get("/flow_waits?limit=200&status=" + fl.WaitWaiting + "&target_id=" + url.QueryEscape(ev.RecordID)) // an id is of one resource
 	if !ok {
 		return errors.New("flow: the waits for a record could not be read")

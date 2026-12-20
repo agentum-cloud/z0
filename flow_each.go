@@ -15,6 +15,7 @@ import (
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/outbox"
 )
 
 // The each step of the driver (docs/flow.md, "The definition"): a list read once, its items run one at a time, in order, each through the steps of the
@@ -46,7 +47,7 @@ func (r *flowRunner) each(run map[string]any, tag string, def any, steps []fl.St
 	failed := 0
 	for i, x := range items {
 		if r.ctx.Err() != nil { // the lease of the delivery is short: go on in the next one, which costs no attempt
-			return false, RetryAt(wall())
+			return false, &outbox.WaitError{At: wall()}
 		}
 		item, _ := x.(map[string]any)
 		ird := fl.Reading{Input: rd.Input, Done: maps.Clone(rd.Done), Item: item, Each: s.ID}
@@ -84,9 +85,8 @@ func (r *flowRunner) snapshot(run map[string]any, tag string, def any, s fl.Step
 	if !ok {
 		return false, r.incident(tag, fl.WhyValue, s.ID) //mutant:equivalent negate-bool the run is an incident: a drive again reads it and stops
 	}
-	_, auth := runCall(run, fl.KeyForward, node.ID, "") // a list: no write, so no row to fence
-	as := WithAuthority(context.WithoutCancel(r.ctx), auth)
-	most := flowEachMax.Get(r.ctx)
+	as := r.e.host.AsCall(context.WithoutCancel(r.ctx), run, fl.KeyForward, node.ID, "") // a list: no write, so no row to fence
+	most := r.e.host.EachMax(r.ctx)
 	recs, code := r.listAll(as, "/"+res.Plural, q, most+1)
 	switch {
 	case code == http.StatusOK:

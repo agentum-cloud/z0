@@ -15,7 +15,7 @@ import (
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
-	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/internal/outbox"
 )
 
 // The date trigger `at` (docs/flow.md, "Dates") has two paths to a run, both for a due d with activated_at < d (the activation instant itself is not
@@ -30,7 +30,7 @@ import (
 
 // asFlow is the flow's account as a date's read is made, as a trigger's pre-read is: no run exists yet, so no run token, and the trigger key it will have.
 func (r *flowRunner) asFlow(fid string) context.Context {
-	return WithAuthority(context.WithoutCancel(r.ctx), As(Principal{Actor: fid, Kind: KindService, Claims: map[string]any{"trigger_key": fl.KeyAt + fid}}))
+	return r.e.host.AsFlow(context.WithoutCancel(r.ctx), fid, "", fl.KeyAt+fid)
 }
 
 // readRefused is a status of a read that no waiting mends: the flow may not read, or the record is gone. A 409 is the contention of a page
@@ -41,7 +41,7 @@ func readRefused(code int) bool {
 
 // scan is the delivery of the row of the `at` version ver of the event.
 // Law: FlowAt.cursor_covered
-func (r *flowRunner) scan(ev Event, ver map[string]any, a fl.At) error {
+func (r *flowRunner) scan(ev model.Event, ver map[string]any, a fl.At) error {
 	vid, fid := ev.RecordID, flowStr(ver, "flow_id")
 	res, found := r.e.ops.Resource(a.Resource)
 	field, hasField := res.Field(a.Field)
@@ -74,7 +74,7 @@ func (r *flowRunner) scan(ev Event, ver map[string]any, a fl.At) error {
 		// Every page at SERIALIZABLE READ ONLY: a write that began before the activation (its Match saw no flow) and commits after a page that missed
 		// it is aborted by PostgreSQL, and its rerun sees the activation and has its row; a page that is aborted answers 409 and the pass runs later.
 		query := url.Values{a.Field + "_gt": {bound(from.Add(-a.Offset))}, a.Field + "_lte": {bound(now.Add(-a.Offset))}}
-		recs, code := r.listAll(postgres.WithSerialRead(r.asFlow(fid)), "/"+res.Plural, query, 0)
+		recs, code := r.listAll(r.e.host.SerialRead(r.asFlow(fid)), "/"+res.Plural, query, 0)
 		switch {
 		case code == http.StatusOK:
 		case readRefused(code): // the flow may not read the resource: no run, as a trigger that may not read the record
@@ -103,14 +103,14 @@ func (r *flowRunner) scan(ev Event, ver map[string]any, a fl.At) error {
 			return r.later()
 		}
 	}
-	return RetryAt(wall().Add(r.pollEvery()))
+	return &outbox.WaitError{At: wall().Add(r.pollEvery())}
 }
 
 // due is the delivery of the row a write of a record of the `at` version vid left (tag due:<vid>): the run of the record's due d, read now as the flow's
 // account, when activated_at < d <= the reach of the version's scan row. A d past the reach is left to the pass that reaches it, which lists after this read
 // and so after the write's commit; no clock is read. A version no longer in force, a record gone or one the flow may not read makes no run.
 // Law: FlowAt.due_attempted
-func (r *flowRunner) due(ev Event, vid string) error {
+func (r *flowRunner) due(ev model.Event, vid string) error {
 	code, ver, _ := r.do(r.ctx, "GET", "/flow_versions/"+vid, nil)
 	if code != http.StatusOK {
 		return r.ended(code)

@@ -10,6 +10,8 @@ import (
 	"time"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/outbox"
 )
 
 // The schedule of a flow (docs/flow.md, "Schedules"): the activation of a version whose trigger has `schedule` leaves one row of the outbox for the
@@ -25,7 +27,7 @@ import (
 const flowScheduleTag = "schedule"
 
 // fire is the delivery of the row of the schedule of the version vid (the tag), made by an activation of the flow of the event (ev.RecordID).
-func (r *flowRunner) fire(ev Event, vid string) error {
+func (r *flowRunner) fire(ev model.Event, vid string) error {
 	code, flow, _ := r.do(r.ctx, "GET", "/flows/"+ev.RecordID, nil)
 	switch code {
 	case http.StatusOK:
@@ -87,13 +89,13 @@ func (r *flowRunner) fire(ev Event, vid string) error {
 			return nil
 		case code >= 400 && code < 500 && code != 408 && code != 429: // a refusal the next instant meets again: never an error while the version is in force
 			slog.Warn("flow: a schedule's run was refused", "flow", fid, "version", ev.RecordID, "status", code)
-			return RetryAt(r.next(sched, cursor, now))
+			return &outbox.WaitError{At: r.next(sched, cursor, now)}
 		default:
 			return r.later()
 		}
 		cursor = due
 	}
-	return RetryAt(r.next(sched, cursor, now))
+	return &outbox.WaitError{At: r.next(sched, cursor, now)}
 }
 
 // next is the first due instant after the cursor and after now: a delivery that comes early (a clock a little behind) waits for the next one.

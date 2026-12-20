@@ -1,0 +1,100 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"context"
+	"errors"
+	"maps"
+
+	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/postgres"
+)
+
+// The app's side of the flow driver (flow_driver.go): every principal and authority a run acts with is built here and handed to the driver
+// as the functions of its host, so the driver builds none.
+
+// newFlowEngine is the driver of the runs of an app whose test seams are t; its catalogue is set at assembly.
+func newFlowEngine(t *tuning) *flowEngine {
+	return &flowEngine{tune: &t.of().flowTuning, host: flowHost{
+		AsFlow: func(ctx context.Context, flowID, via, triggerKey string) context.Context {
+			return WithAuthority(ctx, As(Principal{Actor: flowID, Via: via, Kind: KindService, Claims: map[string]any{"trigger_key": triggerKey}}))
+		},
+		AsCall: func(ctx context.Context, run map[string]any, key, node, row string) context.Context {
+			_, auth := runCall(run, key, node, row)
+			return WithAuthority(ctx, auth)
+		},
+		MayCall: func(ctx context.Context, req Request, run map[string]any, key, node string) error {
+			p, _ := runCall(run, key, node, "")
+			return Allowed(ctx, req, p)
+		},
+		SerialRead: postgres.WithSerialRead,
+		EachMax:    flowEachMax.Get,
+		WaitPoll:   flowWaitPoll.Get,
+	}}
+}
+
+// flowHandler is the one outbox handler of the engine e: a run is driven from the event of its creation.
+func flowHandler(e *flowEngine) Handler {
+	return Handler{Name: fl.HandlerName, Match: e.match, Func: e.deliver}
+}
+
+// runPrincipal is the account of a flow as one of its runs acts: the actor is the flow's id (a rename keeps its grants, a flow made again under
+// the name has none), a service and never a person, the run's token kind in its claims, no scopes. Its Via is the chain of the run (principalOf):
+// the accounts its starter acted through, then the starter, so a row that reads $actor.via sees every one of them, an agent behind a person
+// and the flow behind a flow included; the publisher plays no part.
+func runPrincipal(flowID, runID, chain string) Principal {
+	return Principal{Actor: flowID, Via: chain, Kind: KindService, Claims: map[string]any{"token_kind": "run", "run_id": runID}}
+}
+
+// principalOf is the account the run (its record, or what a start knows of it) acts as: its Via is the whole chain (chainOf), the accounts its
+// starter acted through and the starter.
+func principalOf(run map[string]any) Principal {
+	return runPrincipal(flowStr(run, "flow_id"), flowStr(run, "id"), chainOf(run))
+}
+
+// runCall is the account of run as it makes one call under a key of kind key for the step node (principalOf, whose claims also say the kind of
+// key and the step), and the authority of that call: the account, and the guard that makes the write that takes effect ask its run and the step
+// row (row, "" before the row is made: no write then) in its own transaction (fl.TokenGuard), put on the context the api of the handler applies.
+// [As] keeps no token_kind, and the run's is real (the engine's own), so the authority is built without the strip.
+func runCall(run map[string]any, key, node, row string) (Principal, Authority) {
+	p := principalOf(run)
+	claims := maps.Clone(p.Claims)
+	claims["key"], claims["node"] = key, node
+	p.Claims = claims
+	guard := fl.TokenGuard(flowStr(run, "id"), key, node, row)
+	return p, Authority{func(ctx context.Context) (context.Context, bool) {
+		ctx, ok := asPrincipal(model.Unmarked(ctx), p)
+		if !ok {
+			return nil, false
+		}
+		return fl.WithTxGuard(ctx, guard), true
+	}}
+}
+
+// readAsRun reads a record as a client's get shows it to the caller of the hook it is called in (run is nil), or to the account the run acts as:
+// masked by the `fields` of the rows, and not found when the rows refuse it. The context is the one z0.Allowed asks in.
+// Law: FlowMask.hidden_never_steers_start
+func readAsRun(ctx context.Context, resource, id string, run map[string]any) (map[string]any, bool, error) {
+	get := model.GetterFrom(ctx)
+	if get == nil {
+		return nil, false, errors.New("flow: a masked read is asked outside a hook")
+	}
+	var p Principal
+	switch a := model.ActorFrom(ctx); {
+	case run != nil:
+		p = principalOf(run)
+	case a.Anonymous: // a visitor keeps its mark (the zero Principal)
+	case a.ID == "": // an actor that is none and no visitor reads nothing
+		return nil, false, nil
+	default:
+		p = principal(a)
+	}
+	qctx, ok := questionAs(ctx, p) // as z0.Allowed asks, so a question inside a question reads nothing
+	if !ok {
+		return nil, false, nil
+	}
+	return get(qctx, resource, id)
+}

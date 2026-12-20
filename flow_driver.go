@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -82,6 +81,26 @@ type flowEngine struct {
 	// clock, when a test sets it on its app's engine, is the clock the schedules are due by (atomic: the runner of the app reads it).
 	clock atomic.Pointer[func() time.Time]
 	tune  *flowTuning // the test seams of the app
+	host  flowHost    // what the app does for the driver (flow_host.go)
+}
+
+// flowHost is what the driver asks of the app: every principal and authority it acts with is the app's to build, and so are the reads of the
+// app's settings and of the store's isolation. The driver builds none.
+type flowHost struct {
+	// AsFlow is ctx with the authority of the flow's account as a trigger's or a date's read is made: no run exists yet, so no run token; via is
+	// the chain the run will have, triggerKey the key it will have.
+	AsFlow func(ctx context.Context, flowID, via, triggerKey string) context.Context
+	// AsCall is ctx with the authority of run as it makes one call under a key of kind key for the step node, fenced by the step row row ("" before
+	// the row is made).
+	AsCall func(ctx context.Context, run map[string]any, key, node, row string) context.Context
+	// MayCall asks the rules whether run, as it makes a call under a key of kind key for the step node, may make req.
+	MayCall func(ctx context.Context, req model.Request, run map[string]any, key, node string) error
+	// SerialRead is ctx whose reads run at SERIALIZABLE READ ONLY.
+	SerialRead func(context.Context) context.Context
+	// EachMax is the most items of an each (z0.flow.each_max).
+	EachMax func(context.Context) int
+	// WaitPoll is P of a wait (z0.flow.wait_poll).
+	WaitPoll func(context.Context) time.Duration
 }
 
 // now is the instant a schedule is due by: the real clock, or the test's. The waits and the steps of a run read the real clock, and the
@@ -93,76 +112,73 @@ func (e *flowEngine) now() time.Time {
 	return time.Now()
 }
 
-// handler is the one outbox handler of the engine: a run is driven from the event of its creation.
-func (e *flowEngine) handler() Handler {
-	return Handler{
-		Name: fl.HandlerName,
-		Match: func(ctx context.Context, r Request) []string {
-			switch {
-			case r.Resource == fl.ResRun && (r.Op == OpCreate || fl.Drives(r.Action, r.New)): // a run is driven when it is made, and again when an operator retries, resumes or compensates it, or settles a step as landed
-				return []string{"run"}
-			case r.Resource == fl.ResFlow && r.Action == "activate": // the row of a schedule: the version put in force, as this transaction reads it
-				vid, _ := r.New["active_version_id"].(string)
-				v, found, err := ReaderFrom(ctx).Get(fl.ResVersion, vid)
-				if err != nil {
-					slog.Error("flow: the version of an activation could not be read", "version", vid, "error", err.Error())
-					panic(err) // the database's error: the write is run again
-				}
-				if found && fl.Scheduled(v["definition"]) {
-					return []string{flowScheduleTag + ":" + vid}
-				}
-				return nil
-			case fl.OwnResource(r.Resource):
-				return nil // the engine's own resources start nothing and wake nothing
-			}
-			tags := e.matchTriggers(ctx, r)
-			if len(tags) > 0 && r.Via != "" { // the run it starts acts through whoever the writer acted through: the event carries the chain in a tag
-				tags = append(tags, flowViaTag+r.Via)
-			}
-			if e.waitedFor(ctx, r) {
-				tags = append(tags, flowWakeTag)
-			}
-			return tags
-		},
-		Func: func(ctx context.Context, api http.Handler, ev Event) error {
-			if e.tune.FlowStopped.Load() {
-				return nil
-			}
-			run := &flowRunner{e: e, ctx: ctx, api: e.tapped(api), id: ev.RecordID}
-			if ev.Resource == fl.ResRun {
-				switch {
-				case ev.Action == fl.ActionSettle: // a settle has a row only when its step landed (Match)
-					return run.settled(ev)
-				case ev.Op != OpCreate && !fl.Drives(ev.Action, nil):
-					return nil
-				}
-				return run.driveSafe()
-			}
-			var first error
-			via := ""
-			for _, tag := range ev.Tags {
-				if v, ok := strings.CutPrefix(tag, flowViaTag); ok {
-					via = v
-				}
-			}
-			for _, tag := range ev.Tags {
-				var err error
-				if vid, ok := strings.CutPrefix(tag, flowStartTag); ok {
-					err = run.trigger(ev, vid, via)
-				} else if vid, ok := strings.CutPrefix(tag, flowDueTag); ok {
-					err = run.due(ev, vid)
-				} else if tag == flowWakeTag {
-					err = run.wake(ev)
-				} else if vid, ok := strings.CutPrefix(tag, flowScheduleTag+":"); ok && ev.Resource == fl.ResFlow {
-					err = run.fire(ev, vid)
-				}
-				if first == nil {
-					first = err
-				}
-			}
-			return first
-		},
+// match is the Match of the engine's handler (flowHandler): the tags of the write r.
+func (e *flowEngine) match(ctx context.Context, r model.Request) []string {
+	switch {
+	case r.Resource == fl.ResRun && (r.Op == model.OpCreate || fl.Drives(r.Action, r.New)): // a run is driven when it is made, and again when an operator retries, resumes or compensates it, or settles a step as landed
+		return []string{"run"}
+	case r.Resource == fl.ResFlow && r.Action == "activate": // the row of a schedule: the version put in force, as this transaction reads it
+		vid, _ := r.New["active_version_id"].(string)
+		v, found, err := model.ReaderFrom(ctx).Get(fl.ResVersion, vid)
+		if err != nil {
+			slog.Error("flow: the version of an activation could not be read", "version", vid, "error", err.Error())
+			panic(err) // the database's error: the write is run again
+		}
+		if found && fl.Scheduled(v["definition"]) {
+			return []string{flowScheduleTag + ":" + vid}
+		}
+		return nil
+	case fl.OwnResource(r.Resource):
+		return nil // the engine's own resources start nothing and wake nothing
 	}
+	tags := e.matchTriggers(ctx, r)
+	if len(tags) > 0 && r.Via != "" { // the run it starts acts through whoever the writer acted through: the event carries the chain in a tag
+		tags = append(tags, flowViaTag+r.Via)
+	}
+	if e.waitedFor(ctx, r) {
+		tags = append(tags, flowWakeTag)
+	}
+	return tags
+}
+
+// deliver is the Func of the engine's handler (flowHandler): the delivery of the event ev through api.
+func (e *flowEngine) deliver(ctx context.Context, api http.Handler, ev model.Event) error {
+	if e.tune.FlowStopped.Load() {
+		return nil
+	}
+	run := &flowRunner{e: e, ctx: ctx, api: e.tapped(api), id: ev.RecordID}
+	if ev.Resource == fl.ResRun {
+		switch {
+		case ev.Action == fl.ActionSettle: // a settle has a row only when its step landed (Match)
+			return run.settled(ev)
+		case ev.Op != model.OpCreate && !fl.Drives(ev.Action, nil):
+			return nil
+		}
+		return run.driveSafe()
+	}
+	var first error
+	via := ""
+	for _, tag := range ev.Tags {
+		if v, ok := strings.CutPrefix(tag, flowViaTag); ok {
+			via = v
+		}
+	}
+	for _, tag := range ev.Tags {
+		var err error
+		if vid, ok := strings.CutPrefix(tag, flowStartTag); ok {
+			err = run.trigger(ev, vid, via)
+		} else if vid, ok := strings.CutPrefix(tag, flowDueTag); ok {
+			err = run.due(ev, vid)
+		} else if tag == flowWakeTag {
+			err = run.wake(ev)
+		} else if vid, ok := strings.CutPrefix(tag, flowScheduleTag+":"); ok && ev.Resource == fl.ResFlow {
+			err = run.fire(ev, vid)
+		}
+		if first == nil {
+			first = err
+		}
+	}
+	return first
 }
 
 // flowStartTag marks the tag of a write that starts a version: flowStartTag + the id of the version.
@@ -180,8 +196,8 @@ const flowWakeTag = "wake"
 // waitedFor says a run waits for the record the write touched: one indexed read of flow_waits through the write's own transaction, so a
 // registration that commits alongside the write makes the database abort one of them and the retry sees the other (the wake cannot be lost, and
 // the write that lands before the registration is seen by the registration).
-func (e *flowEngine) waitedFor(ctx context.Context, r Request) bool {
-	if r.Op == OpGet || r.Op == OpList {
+func (e *flowEngine) waitedFor(ctx context.Context, r model.Request) bool {
+	if r.Op == model.OpGet || r.Op == model.OpList {
 		return false
 	}
 	rec := r.New
@@ -192,7 +208,7 @@ func (e *flowEngine) waitedFor(ctx context.Context, r Request) bool {
 	if id == "" {
 		return false
 	}
-	ws, err := ReaderFrom(ctx).List(fl.ResWait, 1, Eq("resource", r.Resource), Eq("target_id", id), Eq("status", fl.WaitWaiting))
+	ws, err := model.ReaderFrom(ctx).List(fl.ResWait, 1, model.CondEq("resource", r.Resource), model.CondEq("target_id", id), model.CondEq("status", fl.WaitWaiting))
 	if err != nil {
 		slog.Error("flow: the waits for a write could not be read", "resource", r.Resource, "error", err.Error())
 		panic(err) // the database's error: the write is run again
@@ -206,8 +222,8 @@ func (e *flowEngine) waitedFor(ctx context.Context, r Request) bool {
 // at:<resource>) tags it flowDueTag + its id when the record the write left has a due after the flow's activation, with no judgement of the
 // criteria: they are judged at the due, by the delivery of the row (due, which names FlowAt.due_attempted), which commits with the write or not at all.
 // Law: FlowTrigger.judged_at_write
-func (e *flowEngine) matchTriggers(ctx context.Context, r Request) []string {
-	if r.Op == OpGet || r.Op == OpList || r.New == nil && r.Op != OpDelete {
+func (e *flowEngine) matchTriggers(ctx context.Context, r model.Request) []string {
+	if r.Op == model.OpGet || r.Op == model.OpList || r.New == nil && r.Op != model.OpDelete {
 		return nil
 	}
 	typ := r.Resource + "." + string(r.Op)
@@ -221,7 +237,7 @@ func (e *flowEngine) matchTriggers(ctx context.Context, r Request) []string {
 	}
 	// every flow of the type or with a date on the resource (the flows whose version in force has it, copied to the flow by its activation), a page
 	// at a time, oldest first
-	err := model.EachPage(ReaderFrom(ctx), fl.ResFlow, []Filter{model.CondIn("trigger_type", typ, fl.KeyAt+r.Resource)}, func(fs []map[string]any) (bool, error) {
+	err := model.EachPage(model.ReaderFrom(ctx), fl.ResFlow, []model.Cond{model.CondIn("trigger_type", typ, fl.KeyAt+r.Resource)}, func(fs []map[string]any) (bool, error) {
 		pointers := make([]any, 0, len(fs))
 		activated := map[string]string{} // the activation of the flow of each version in force
 		for _, f := range fs {
@@ -233,7 +249,7 @@ func (e *flowEngine) matchTriggers(ctx context.Context, r Request) []string {
 		if len(pointers) == 0 {
 			return false, nil
 		}
-		vs, err := ReaderFrom(ctx).List(fl.ResVersion, model.MaxLimit, model.CondIn("id", pointers...))
+		vs, err := model.ReaderFrom(ctx).List(fl.ResVersion, model.MaxLimit, model.CondIn("id", pointers...))
 		if err != nil {
 			failed(err)
 		}
@@ -264,8 +280,8 @@ func (e *flowEngine) matchTriggers(ctx context.Context, r Request) []string {
 // dueAfter says the write r leaves a record of the `at` trigger a whose due is after act, the activation of its flow: no delete, no empty due, and no
 // due at or before the activation, which no path runs.
 // Law: FlowAt.no_run_before_activation
-func dueAfter(a fl.At, r Request, act string) bool {
-	if r.Op == OpDelete || r.New == nil || a.Resource != r.Resource {
+func dueAfter(a fl.At, r model.Request, act string) bool {
+	if r.Op == model.OpDelete || r.New == nil || a.Resource != r.Resource {
 		return false
 	}
 	at, err := time.Parse(time.RFC3339Nano, act)
@@ -277,7 +293,7 @@ func dueAfter(a fl.At, r Request, act string) bool {
 // with trigger_key event:version. A second delivery meets the unique key and is done. A run of the flow that is live for the record is no run:
 // one line in the log, and the delivery is done. via is the chain the writer acted through (the tag of the event): the run's starter is the writer,
 // and the accounts behind the writer stay in the run's chain.
-func (r *flowRunner) trigger(ev Event, vid, via string) error {
+func (r *flowRunner) trigger(ev model.Event, vid, via string) error {
 	ver, _, ok := r.get("/flow_versions/" + vid)
 	if !ok {
 		return r.later()
@@ -295,12 +311,11 @@ func (r *flowRunner) trigger(ev Event, vid, via string) error {
 	// id yet, so it has no run_id and no token_kind=run (a run's token is one of a run that exists, and the fence of S13 asks for that run): it names
 	// the trigger_key the run will have instead.
 	key := ev.ID + ":" + vid
-	as := WithAuthority(context.WithoutCancel(r.ctx), As(Principal{Actor: fid, Via: model.Chain(via, ev.Actor), Kind: KindService,
-		Claims: map[string]any{"trigger_key": key}}))
+	as := r.e.host.AsFlow(context.WithoutCancel(r.ctx), fid, model.Chain(via, ev.Actor), key)
 	// A delete trigger's record is a deleted one: the get a client makes of it is the z0 Hypermedia one (the table asked as for a live record, then
 	// with IncludeDeleted; policy-reference.md), whose document is the record and its _links, _controls and _fields, which the input does not take.
 	var hdr []string
-	if ev.Op == OpDelete {
+	if ev.Op == model.OpDelete {
 		hdr = []string{"Accept", "application/vnd.z0+json"}
 	}
 	code, rec, _ := r.do(as, "GET", "/"+res.Plural+"/"+url.PathEscape(ev.RecordID), nil, hdr...)
@@ -338,33 +353,6 @@ func (r *flowRunner) trigger(ev Event, vid, via string) error {
 	return r.later()
 }
 
-// runPrincipal is the account of a flow as one of its runs acts: the actor is the flow's id (a rename keeps its grants, a flow made again under
-// the name has none), a service and never a person, the run's token kind in its claims, no scopes. Its Via is the chain of the run (principalOf):
-// the accounts its starter acted through, then the starter, so a row that reads $actor.via sees every one of them, an agent behind a person
-// and the flow behind a flow included; the publisher plays no part.
-func runPrincipal(flowID, runID, chain string) Principal {
-	return Principal{Actor: flowID, Via: chain, Kind: KindService, Claims: map[string]any{"token_kind": "run", "run_id": runID}}
-}
-
-// runCall is the account of run as it makes one call under a key of kind key for the step node (principalOf, whose claims also say the kind of
-// key and the step), and the authority of that call: the account, and the guard that makes the write that takes effect ask its run and the step
-// row (row, "" before the row is made: no write then) in its own transaction (fl.TokenGuard), put on the context the api of the handler applies.
-// [As] keeps no token_kind, and the run's is real (the engine's own), so the authority is built without the strip.
-func runCall(run map[string]any, key, node, row string) (Principal, Authority) {
-	p := principalOf(run)
-	claims := maps.Clone(p.Claims)
-	claims["key"], claims["node"] = key, node
-	p.Claims = claims
-	guard := fl.TokenGuard(flowStr(run, "id"), key, node, row)
-	return p, Authority{func(ctx context.Context) (context.Context, bool) {
-		ctx, ok := asPrincipal(model.Unmarked(ctx), p)
-		if !ok {
-			return nil, false
-		}
-		return fl.WithTxGuard(ctx, guard), true
-	}}
-}
-
 type flowRunner struct {
 	e   *flowEngine
 	ctx context.Context
@@ -385,7 +373,7 @@ func wall() time.Time { return time.Now() }
 func stepInstant() time.Time { return wall().Truncate(time.Microsecond) }
 
 // later is the retry of what could not be answered now: one poll of the app away.
-func (r *flowRunner) later() error { return RetryAt(time.Now().Add(r.e.tune.poll())) }
+func (r *flowRunner) later() error { return &outbox.WaitError{At: time.Now().Add(r.e.tune.poll())} }
 
 // contended says the answer of a create of a run is the contention of its write budget (a 409 coded contention: the create could not be serialized and
 // made nothing), which is made again, where every other 409 says the run is there (its trigger_key, or a live run of the flow for the record).
@@ -480,7 +468,7 @@ func (r *flowRunner) driveSafe() (err error) {
 // compensated or terminated it) is that move's; a retry refused (another step of the run is still unknown) or not let through by the rows leaves the
 // run an incident, for a person's retry. A driver that stops before its move leaves the same: the step completed, the run an incident.
 // Law: FlowSettle.settle_landed_continues
-func (r *flowRunner) settled(ev Event) error {
+func (r *flowRunner) settled(ev model.Event) error {
 	run, tag, ok := r.get("/flow_runs/" + r.id)
 	if !ok {
 		return r.later()
@@ -517,7 +505,7 @@ func (r *flowRunner) stuck(why, node string) error {
 func (r *flowRunner) drive() error {
 	for range 1000 {
 		if r.ctx.Err() != nil {
-			return RetryAt(wall())
+			return &outbox.WaitError{At: wall()}
 		}
 		run, tag, ok := r.get("/flow_runs/" + r.id)
 		if !ok {
@@ -527,7 +515,7 @@ func (r *flowRunner) drive() error {
 		if status != fl.RunRunning && status != fl.RunCompensating {
 			return nil // ended, paused or an incident: a move of a person wakes it again
 		}
-		if len(model.ViaIDs(principalOf(run).Via)) > fl.MaxChain { // flows that start one another with no end stop here
+		if len(model.ViaIDs(chainOf(run))) > fl.MaxChain { // flows that start one another with no end stop here
 			return r.incident(tag, fl.WhyChain, "")
 		}
 		ver, _, ok := r.get("/flow_versions/" + flowStr(run, "flow_version_id"))
@@ -551,7 +539,7 @@ func (r *flowRunner) drive() error {
 			return err
 		}
 	}
-	return RetryAt(wall())
+	return &outbox.WaitError{At: wall()}
 }
 
 // whyText is why as the run keeps it: the first 40 bytes, cut at a rune and never in the middle of one.
@@ -573,7 +561,7 @@ func (r *flowRunner) settle(tag, status, node, why string) error {
 	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "ended"): // a run that is over does not change: another runner or a stop was first
 		return nil
 	case code == 412:
-		return RetryAt(wall())
+		return &outbox.WaitError{At: wall()}
 	case code >= 400 && code < 500 && code != 429 && code != 408:
 		return fmt.Errorf("flow: the run %s cannot be moved to %s: %d", r.id, status, code)
 	}
@@ -720,7 +708,7 @@ func (r *flowRunner) delay(s fl.Step, row map[string]any, try int, at time.Time)
 	}
 	made, _ := time.Parse(time.RFC3339Nano, flowStr(row, "created_at"))
 	if due := made.Add(s.Delay); wall().Before(due) {
-		return false, RetryAt(due)
+		return false, &outbox.WaitError{At: due}
 	}
 	return r.answer(row, "completed", map[string]any{"ok": map[string]any{}}, made.Add(s.Delay))
 }
@@ -744,7 +732,7 @@ func (r *flowRunner) answer(row map[string]any, status string, outcome map[strin
 		}
 	}
 	if code == 422 && !due.IsZero() { // the database's clock says the delay is not over yet
-		return false, RetryAt(due.Add(time.Second))
+		return false, &outbox.WaitError{At: due.Add(time.Second)}
 	}
 	return r.bookkeeping(code)
 }
@@ -775,8 +763,7 @@ func (r *flowRunner) call(run map[string]any, tag string, def any, steps []fl.St
 		*v = bound
 	}
 	kind, node := keyOf(s)
-	pr, auth := runCall(run, kind, node, flowStr(row, "id"))
-	as := WithAuthority(context.WithoutCancel(r.ctx), auth)
+	as := r.e.host.AsCall(context.WithoutCancel(r.ctx), run, kind, node, flowStr(row, "id"))
 	id, _ := s.Parameters["id"].(string)
 	record := "/" + res.Plural + "/" + url.PathEscape(id)
 	ifMatch, try := flowStr(row, "if_match"), tryOf(run)
@@ -796,9 +783,9 @@ func (r *flowRunner) call(run map[string]any, tag string, def any, steps []fl.St
 				return false, r.later()
 			}
 		}
-		switch err := Allowed(r.ctx, callRequest(op, res, id, s.Body, old), pr); {
+		switch err := r.e.host.MayCall(r.ctx, callRequest(op, res, id, s.Body, old), run, kind, node); {
 		case err == nil:
-		case errors.Is(err, ErrForbidden):
+		case errors.Is(err, model.ErrForbidden):
 			return r.refused(s, try, http.StatusForbidden, fl.CallNotAllowed, at)
 		default:
 			return false, r.later()
@@ -961,8 +948,8 @@ func refusal(status int, m map[string]any) map[string]any {
 }
 
 // callRequest is the call as the rules judge it: the shape a real request of that operation has.
-func callRequest(op model.Operation, res model.Resource, id string, body, old map[string]any) Request {
-	r := Request{Resource: res.Name, Op: op.Op, ID: id}
+func callRequest(op model.Operation, res model.Resource, id string, body, old map[string]any) model.Request {
+	r := model.Request{Resource: res.Name, Op: op.Op, ID: id}
 	merged := func() map[string]any {
 		m := map[string]any{}
 		for k, v := range old {
@@ -975,15 +962,15 @@ func callRequest(op model.Operation, res model.Resource, id string, body, old ma
 	}
 	switch {
 	case op.ID == fl.EvaluateID: // asked as the move evaluate on the decision, which changes nothing
-		r.Op, r.Action, r.Old, r.New = OpPatch, "evaluate", old, old
+		r.Op, r.Action, r.Old, r.New = model.OpPatch, "evaluate", old, old
 	case op.Action != nil:
 		r.Action, r.Old, r.New = op.Action.Name, old, merged()
 		if op.To != "" {
 			r.New[op.Action.Field] = op.To
 		}
-	case op.Op == OpCreate:
+	case op.Op == model.OpCreate:
 		r.New = body
-	case op.Op == OpUpdate || op.Op == OpPatch:
+	case op.Op == model.OpUpdate || op.Op == model.OpPatch:
 		r.Old, r.New = old, merged()
 	default:
 		r.Old = old
