@@ -22,11 +22,11 @@ import (
 //
 //	go test ./internal/postgres -run xxx -bench Probe -benchtime 300x
 func BenchmarkProbe(b *testing.B) {
-	open := func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }
-	byParent := func(_ context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+	open := func(context.Context, model.Reader, model.Request) (model.Verdict, error) { return model.Allow(), nil }
+	byParent := func(_ context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
 		if pid, ok := req.Old["parent_id"].(string); ok && req.Op != model.OpGet && req.Op != model.OpList {
 			if _, _, err := rd.Get("parent", pid); err != nil {
-				return model.Decision{}, err
+				return model.Verdict{}, err
 			}
 		}
 		return model.Allow(), nil
@@ -39,10 +39,10 @@ func BenchmarkProbe(b *testing.B) {
 	}
 	for _, c := range []struct {
 		name string
-		rule model.Rule
+		rule model.JudgeFunc
 	}{{"RuleReadsTheParent", byParent}, {"RuleReadsNothing", open}} {
-		parent := model.Resource{Name: "parent", Plural: "parents", Fields: []model.Field{{Name: "name", Type: model.String, MaxLength: 20, Optional: true}}, Policy: open}
-		child := model.Resource{Name: "child", Plural: "children", Fields: []model.Field{{Name: "parent_id", Type: model.Ref, Target: "parent"}}, Policy: c.rule}
+		parent := model.Resource{Name: "parent", Plural: "parents", Fields: []model.Field{{Name: "name", Type: model.String, MaxLength: 20, Optional: true}}, Judge: open}
+		child := model.Resource{Name: "child", Plural: "children", Fields: []model.Field{{Name: "parent_id", Type: model.Ref, Target: "parent"}}, Judge: c.rule}
 		rs := model.Link([]model.Resource{parent, child})
 		child = rs[1]
 		store, err := postgres.New(context.Background(), newDB(b, rs), rs, model.OutboxTable)

@@ -38,9 +38,9 @@ type Resource struct {
 	Contains []string
 	// Inbound is the other end of the edges that name this resource, filled by Link; nothing else sets it.
 	Inbound []Inbound
-	// Policy is the rule of the resource, nil when it has none: a resource with no rule is closed. Peers is every resource of the app by name, for a rule that reads
+	// Judge is the rule of the resource, nil when it has none: a resource with no rule is closed. Peers is every resource of the app by name, for a rule that reads
 	// another and for the check of a reference (filled by Link; a peer carries its own Inbound and this same map: a cycle, never print a linked resource).
-	Policy Rule
+	Judge JudgeFunc
 	// Hides, when not nil, says the fields that some allow get row of the table in force leaves out of its `fields`, sorted, whatever the row's other
 	// conditions and whatever the writer sees: the names an audit trigger keeps no value of (Tx.Announce). It reads through rd, in the transaction of
 	// the write, and judges nothing; filled by the assembly with the rule (the judge's), nil for a resource with no table.

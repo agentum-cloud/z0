@@ -18,20 +18,20 @@ import (
 )
 
 // note has a rule that allows everything but a delete; tag has none, so a policy anywhere closes it.
-func policyApp(rule model.Rule) []model.Resource {
-	note := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 50, Optional: true}}, Policy: rule}
-	tag := model.Resource{Name: "tag", Plural: "tags", Fields: []model.Field{{Name: "label", Type: model.String, MaxLength: 50, Optional: true}}, Policy: model.Closed} // as the assembly closes a resource nothing rules
+func policyApp(rule model.JudgeFunc) []model.Resource {
+	note := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 50, Optional: true}}, Judge: rule}
+	tag := model.Resource{Name: "tag", Plural: "tags", Fields: []model.Field{{Name: "label", Type: model.String, MaxLength: 50, Optional: true}}, Judge: model.Closed} // as the assembly closes a resource nothing rules
 	return []model.Resource{note, tag}
 }
 
-func noDelete(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+func noDelete(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 	if req.Op == model.OpDelete {
 		return model.Deny(), nil
 	}
 	return model.Allow(), nil
 }
 
-func policyServer(t *testing.T, rule model.Rule) http.Handler {
+func policyServer(t *testing.T, rule model.JudgeFunc) http.Handler {
 	t.Helper()
 	rs := policyApp(rule)
 	h, err := Handler(rs, testdb.NewStore(t, rs...))
@@ -99,8 +99,8 @@ func TestPolicyRuleErrorIsLoggedNotShown(t *testing.T) {
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 	defer slog.SetDefault(old)
-	h := policyServer(t, func(context.Context, model.Reader, model.Request) (model.Decision, error) {
-		return model.Decision{}, errors.New("secret reason")
+	h := policyServer(t, func(context.Context, model.Reader, model.Request) (model.Verdict, error) {
+		return model.Verdict{}, errors.New("secret reason")
 	})
 	for _, p := range []string{"/notes", "/notes/" + someID} {
 		w := do(h, "GET", p, "")
@@ -124,8 +124,8 @@ func TestPolicyRuleErrorInABatchNamesItsResource(t *testing.T) {
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 	defer slog.SetDefault(old)
-	h := policyServer(t, func(context.Context, model.Reader, model.Request) (model.Decision, error) {
-		return model.Decision{}, errors.New("secret reason")
+	h := policyServer(t, func(context.Context, model.Reader, model.Request) (model.Verdict, error) {
+		return model.Verdict{}, errors.New("secret reason")
 	})
 	if code, _, body := batch(h, "notes", `{"op":"create","body":{"title":"t"}}`); code != 403 {
 		t.Fatalf("batch create: %d %s", code, body)

@@ -37,12 +37,12 @@ func expandApp(withBio bool) []model.Resource {
 		customerFields = append(customerFields, model.Field{Name: "bio", Type: model.Text, Optional: true})
 	}
 	customer := model.Resource{Name: "customer", Plural: "customers", Fields: customerFields,
-		Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+		Judge: func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 			switch {
 			case req.Actor == "admin" || req.Op == model.OpList:
 				return model.Allow(), nil
 			case req.Actor == "carol":
-				return model.Decision{}, errors.New("the rule of customer is broken")
+				return model.Verdict{}, errors.New("the rule of customer is broken")
 			case teamOf(req.Actor) == "":
 				return model.Deny(), nil
 			}
@@ -53,7 +53,7 @@ func expandApp(withBio bool) []model.Resource {
 		{Name: "team", Type: model.String, Enum: []string{"a", "b"}, Filter: true},
 		{Name: "customer_id", Type: model.Ref, Target: "customer"},
 		{Name: "billing_id", Type: model.Ref, Target: "customer", Optional: true, Inverse: "billed"},
-	}, Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+	}, Judge: func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 		if req.Actor == "admin" {
 			return model.Allow(), nil
 		}
@@ -65,7 +65,7 @@ func expandApp(withBio bool) []model.Resource {
 	employee := model.Resource{Name: "employee", Plural: "employees", Fields: []model.Field{
 		{Name: "name", Type: model.String, MaxLength: 50, Optional: true},
 		{Name: "manager_id", Type: model.Ref, Target: "employee", Optional: true},
-	}, Policy: func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }}
+	}, Judge: func(context.Context, model.Reader, model.Request) (model.Verdict, error) { return model.Allow(), nil }}
 	return model.Link([]model.Resource{customer, order, employee})
 }
 

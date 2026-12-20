@@ -45,12 +45,12 @@ func newApp(t *testing.T, withPolicy bool) *app {
 	cmt := model.Resource{Name: "cmt", Plural: "cmts", Fields: []model.Field{{Name: "doc_id", Type: model.Ref, Target: "doc", Filter: true}}}
 	tag := model.Resource{Name: "tag", Plural: "tags", Fields: []model.Field{{Name: "name", Type: model.String}}}
 	if withPolicy {
-		tag.Policy = model.Closed // the assembly gives this to a resource nothing rules
-		doc.Policy = a.docRule
-		member.Policy = func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+		tag.Judge = model.Closed // the assembly gives this to a resource nothing rules
+		doc.Judge = a.docRule
+		member.Judge = func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 			return model.Allow(model.CondEq("user", req.Actor)), nil // a user reads and writes only their own rows
 		}
-		cmt.Policy = func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }
+		cmt.Judge = func(context.Context, model.Reader, model.Request) (model.Verdict, error) { return model.Allow(), nil }
 	}
 	a.rs = model.Link([]model.Resource{doc, member, cmt, tag})
 	a.doc, a.member, a.cmt, a.tag = a.rs[0], a.rs[1], a.rs[2], a.rs[3]
@@ -80,17 +80,17 @@ func newApp(t *testing.T, withPolicy bool) *app {
 }
 
 // docRule lets a user act on the docs of the teams a member row puts them in, read through the Reader.
-func (a *app) docRule(_ context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+func (a *app) docRule(_ context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
 	a.seen = append(a.seen, req)
 	switch {
 	case a.failWith != nil:
-		return model.Decision{}, a.failWith
+		return model.Verdict{}, a.failWith
 	case a.deny[req.Op], a.hideDeleted && req.IncludeDeleted:
 		return model.Deny(), nil
 	}
 	rows, err := rd.List("member", min(model.MaxLimit, model.MaxIn), model.CondEq("user", req.Actor))
 	if err != nil {
-		return model.Decision{}, err
+		return model.Verdict{}, err
 	}
 	var vs []any
 	for _, m := range rows {
@@ -210,17 +210,17 @@ func TestDenyByDefault(t *testing.T) {
 	}
 	ops(a.tag, "11111111-2222-4333-8444-555555555555", model.Record{"name": "x"}) // no rule, a policy elsewhere: closed
 	for _, mode := range []string{"denies", "errs", "zero"} {
-		rule := func(context.Context, model.Reader, model.Request) (model.Decision, error) {
+		rule := func(context.Context, model.Reader, model.Request) (model.Verdict, error) {
 			switch mode {
 			case "errs":
 				return model.Allow(), errors.New("boom") // an error beats the decision it comes with
 			case "zero":
-				return model.Decision{}, nil
+				return model.Verdict{}, nil
 			}
 			return model.Deny(), nil
 		}
 		r := a.doc
-		r.Policy = rule
+		r.Judge = rule
 		ops(r, a.id["da"], model.Record{"title": "x", "team": "a"})
 	}
 	if after := a.docs(); len(after) != len(before) {
@@ -549,7 +549,7 @@ func TestReaderErrorIsNotARefusal(t *testing.T) {
 		t.Errorf("got %v, want the error of the database as it is", err)
 	}
 	r := a.doc
-	r.Policy = func(_ context.Context, rd model.Reader, _ model.Request) (model.Decision, error) {
+	r.Judge = func(_ context.Context, rd model.Reader, _ model.Request) (model.Verdict, error) {
 		_, _ = rd.List("member", 5) // the rule ignores the error
 		return model.Allow(), nil
 	}
@@ -573,30 +573,30 @@ func TestBadRuleAnswersRefuse(t *testing.T) {
 	t.Parallel()
 	a := newApp(t, true)
 	ctx := as(t, "alice")
-	for name, rule := range map[string]model.Rule{
-		"unknown resource": func(_ context.Context, rd model.Reader, _ model.Request) (model.Decision, error) {
+	for name, rule := range map[string]model.JudgeFunc{
+		"unknown resource": func(_ context.Context, rd model.Reader, _ model.Request) (model.Verdict, error) {
 			_, err := rd.List("nobody", 1)
 			return model.Allow(), err
 		},
-		"limit": func(_ context.Context, rd model.Reader, _ model.Request) (model.Decision, error) {
+		"limit": func(_ context.Context, rd model.Reader, _ model.Request) (model.Verdict, error) {
 			_, err := rd.List("member", model.MaxLimit+1)
 			return model.Allow(), err
 		},
-		"unknown field": func(context.Context, model.Reader, model.Request) (model.Decision, error) {
+		"unknown field": func(context.Context, model.Reader, model.Request) (model.Verdict, error) {
 			return model.Allow(model.CondEq("nope", "a")), nil
 		},
-		"wrong type": func(context.Context, model.Reader, model.Request) (model.Decision, error) {
+		"wrong type": func(context.Context, model.Reader, model.Request) (model.Verdict, error) {
 			return model.Allow(model.CondEq("team", 5)), nil
 		},
-		"too many values": func(context.Context, model.Reader, model.Request) (model.Decision, error) {
+		"too many values": func(context.Context, model.Reader, model.Request) (model.Verdict, error) {
 			return model.Allow(model.CondIn("team", make([]any, model.MaxIn+1)...)), nil
 		},
-		"a cond nobody made": func(context.Context, model.Reader, model.Request) (model.Decision, error) {
+		"a cond nobody made": func(context.Context, model.Reader, model.Request) (model.Verdict, error) {
 			return model.Allow(model.Cond{}), nil
 		},
 	} {
 		r := a.doc
-		r.Policy = rule
+		r.Judge = rule
 		_, _, err := engine.Get(ctx, a.store, r, a.id["da"], false)
 		if ref, ok := errors.AsType[*model.Refusal](err); !ok || ref.Cause == nil {
 			t.Errorf("%s: %v, want a refusal with a cause", name, err)
@@ -630,7 +630,7 @@ func TestCursorIsBoundToThePolicy(t *testing.T) {
 func TestScopeIsTestedBeforeTargets(t *testing.T) {
 	t.Parallel()
 	a := newApp(t, true)
-	a.cmt.Policy = func(context.Context, model.Reader, model.Request) (model.Decision, error) {
+	a.cmt.Judge = func(context.Context, model.Reader, model.Request) (model.Verdict, error) {
 		return model.Allow(model.CondEq("doc_id", a.id["da"])), nil // alice acts on comments of one doc
 	}
 	ctx := as(t, "alice")

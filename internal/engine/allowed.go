@@ -43,7 +43,7 @@ func judge(ctx context.Context, rd *reader, peers map[string]model.Resource, req
 	r, ok := peers[req.Resource]
 	// a Private resource has no request to ask about, and a NoRestore one no restore: the answer is no whatever a row allows
 	// Law: Reference.deleted_stays_deleted
-	if !ok || r.Policy == nil || r.Private || req.Op == model.OpRestore && !r.Changes(model.OpRestore) || !shaped(req) {
+	if !ok || r.Judge == nil || r.Private || req.Op == model.OpRestore && !r.Changes(model.OpRestore) || !shaped(req) {
 		return &model.Refusal{Resource: req.Resource}
 	}
 	asked := request(ctx, r, req.Op)

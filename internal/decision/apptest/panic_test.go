@@ -26,8 +26,8 @@ func TestAPanicOfTheJudgeIsA500Problem(t *testing.T) {
 	was := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
 	defer slog.SetDefault(was)
-	boom := func(string, model.Rule) model.Rule {
-		return func(context.Context, model.Reader, model.Request) (model.Decision, error) {
+	boom := func(string, model.JudgeFunc) model.JudgeFunc {
+		return func(context.Context, model.Reader, model.Request) (model.Verdict, error) {
 			panic("a secret of the app")
 		}
 	}
@@ -58,8 +58,8 @@ func TestAPanicOfTheJudgeInAHookLogsItsTypeOnly(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
 	defer slog.SetDefault(was)
 	var hookAsks atomic.Int32
-	around := func(resource string, rule model.Rule) model.Rule {
-		return func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+	around := func(resource string, rule model.JudgeFunc) model.JudgeFunc {
+		return func(ctx context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
 			if resource == "decision_version" && req.Op == model.OpCreate && strings.Contains(string(debug.Stack()), "engine.callHook") { // the ask of the hook, not the request's
 				hookAsks.Add(1)
 				panic("a secret of the app")

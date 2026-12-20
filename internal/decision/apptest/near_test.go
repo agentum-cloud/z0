@@ -78,8 +78,8 @@ func newNearOf(t *testing.T, inputs, rows string) nearWorld {
 		t.Fatal(err)
 	}
 	open, ask, spy := &atomic.Bool{}, &atomic.Pointer[func(context.Context)]{}, &whySpy{reads: map[string]int{}}
-	around := func(resource string, rule model.Rule) model.Rule {
-		return func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+	around := func(resource string, rule model.JudgeFunc) model.JudgeFunc {
+		return func(ctx context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
 			if open.Load() {
 				return model.Allow(), nil
 			}
@@ -94,7 +94,7 @@ func newNearOf(t *testing.T, inputs, rows string) nearWorld {
 				spy.mu.Unlock()
 			}
 			if told := d.Told; told != nil {
-				d.Told = func(holds func(model.Cond) (bool, error)) (model.Decision, error) {
+				d.Told = func(holds func(model.Cond) (bool, error)) (model.Verdict, error) {
 					counted := func(c model.Cond) (bool, error) {
 						spy.mu.Lock()
 						spy.reads[who]++

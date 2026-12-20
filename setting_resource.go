@@ -143,7 +143,7 @@ func stampSettings(ctx context.Context, c config, st model.Store, rs []model.Res
 // this release's declaration can only hide more.
 func (c config) hideStale(rs []model.Resource) []model.Resource {
 	r, ok := c.settingsResource(rs)
-	if f, has := r.Field("redacted"); !ok || !has || f.Type != model.Bool || r.Policy == nil {
+	if f, has := r.Field("redacted"); !ok || !has || f.Type != model.Bool || r.Judge == nil {
 		return rs
 	}
 	out := slices.Clone(rs)
@@ -179,8 +179,8 @@ func (c config) hideStale(rs []model.Resource) []model.Resource {
 	if _, has := r.Field("value"); has {
 		fields = append(fields, "value")
 	}
-	rule := r.Policy
-	out[i].Policy = func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+	rule := r.Judge
+	out[i].Judge = func(ctx context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
 		d, err := rule(ctx, rd, req)
 		if err != nil || !d.Allowed {
 			return d, err

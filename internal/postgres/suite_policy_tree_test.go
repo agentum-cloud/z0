@@ -22,7 +22,7 @@ func treeHandler(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 		{Name: "title", Type: model.String, MaxLength: 50, Optional: true},
 		{Name: "owner", Type: model.String, MaxLength: 20, Filter: true},
 		{Name: "public", Type: model.Bool, Optional: true, Filter: true},
-	}, Policy: func(_ context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+	}, Judge: func(_ context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
 		me := req.Actor
 		if me == "" {
 			return model.Deny(), nil
@@ -55,7 +55,7 @@ func treeHandler(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 		{Name: "doc_id", Type: model.Ref, Target: "doc", Filter: true},
 		{Name: "grantee", Type: model.String, MaxLength: 20, Filter: true},
 		{Name: "write", Type: model.Bool, Optional: true, Filter: true},
-	}, Policy: treeGrantRule}
+	}, Judge: treeGrantRule}
 	rs := model.Link([]model.Resource{doc, grant})
 	h, err := rest.Handler(rs, mk(t, rs))
 	if err != nil {
@@ -65,7 +65,7 @@ func treeHandler(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 }
 
 // the grants are written but never read: their rule denies a get and a list, and an aggregate reads them raw all the same
-func treeGrantRule(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+func treeGrantRule(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 	if req.Actor == "" || req.Op == model.OpGet || req.Op == model.OpList {
 		return model.Deny(), nil
 	}

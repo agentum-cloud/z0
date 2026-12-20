@@ -332,8 +332,8 @@ func TestWritableWithNoVerdict(t *testing.T) {
 		// failing rule is no longer stored. Around wraps the step's allow too, so the flag keeps the rule whole until the app is up.
 		var broken atomic.Bool
 		decide.Assembled = func(j *decide.Judge) {
-			j.Around = func(_ string, rule model.Rule) model.Rule {
-				return func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+			j.Around = func(_ string, rule model.JudgeFunc) model.JudgeFunc {
+				return func(ctx context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
 					if broken.Load() && req.Op == model.OpPatch {
 						return model.Deny(), errors.New("the rule failed")
 					}
@@ -535,8 +535,8 @@ func TestWritableNoExtraWork(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		run := func(patchFields string) (asks int) {
 			decide.Assembled = func(j *decide.Judge) {
-				j.Around = func(_ string, rule model.Rule) model.Rule {
-					return func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+				j.Around = func(_ string, rule model.JudgeFunc) model.JudgeFunc {
+					return func(ctx context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
 						if req.Op == model.OpPatch {
 							asks++
 						}

@@ -42,7 +42,7 @@ func policyPages(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 	page := model.Resource{Name: "page", Plural: "pages", Fields: []model.Field{
 		{Name: "title", Type: model.String, MaxLength: 50, Optional: true},
 		{Name: "owner", Type: model.String, MaxLength: 20, Filter: true},
-	}, Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+	}, Judge: func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 		if req.Actor == "" {
 			return model.Deny(), nil
 		}

@@ -27,7 +27,7 @@ func runGrantConditionAPI(t *testing.T, mk func(t *testing.T, rs []model.Resourc
 	grant := model.Resource{Name: "gorder", Plural: "gorders", Fields: []model.Field{
 		{Name: "region", Type: model.String, MaxLength: 10, Filter: true},
 		{Name: "number", Type: model.Int, Optional: true},
-	}, Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+	}, Judge: func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 		region, ok := regions[req.Actor]
 		switch {
 		case req.Actor == "admin":

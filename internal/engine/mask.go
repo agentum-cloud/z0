@@ -130,7 +130,7 @@ func hiddenOf(ctx context.Context, rd *reader, r model.Resource, recs ...model.R
 // asks before the merge.
 // Law: MaskWrite.noninterference_any_order
 func hiddenOn(ctx context.Context, tx model.Tx, r model.Resource, old model.Record) (map[string]bool, error) {
-	if r.Policy == nil || named(ctx, r, old) != "" || outerFrom(ctx) != nil || model.InternalFrom(ctx) != "" {
+	if r.Judge == nil || named(ctx, r, old) != "" || outerFrom(ctx) != nil || model.InternalFrom(ctx) != "" {
 		return nil, nil
 	}
 	rd := &reader{tx: tx, peers: r.Peers}

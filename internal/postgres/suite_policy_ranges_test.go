@@ -16,7 +16,7 @@ import (
 func policyRanges(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	order := model.Resource{Name: "order", Plural: "orders", Fields: []model.Field{
 		{Name: "amount", Type: model.Int, Filter: true},
-	}, Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+	}, Judge: func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 		switch req.Actor {
 		case "alice": // up to 100
 			return model.Allow(model.CondCmp("amount", model.Lte, 100)), nil
@@ -76,7 +76,7 @@ func policyRanges(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 func policyOwnerIn(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	order := model.Resource{Name: "order", Plural: "orders", Fields: []model.Field{
 		{Name: "amount", Type: model.Int},
-	}, Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+	}, Judge: func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 		switch req.Actor {
 		case "mgr":
 			return model.Allow(model.CondIn("created_by", "alice", "bob")), nil

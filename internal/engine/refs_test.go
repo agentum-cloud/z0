@@ -116,7 +116,7 @@ func TestReferencesAreChecked(t *testing.T) {
 // the delete of a team, and never when its name is "keep".
 func cascadeApp(t *testing.T) ([]model.Resource, model.Store) {
 	t.Helper()
-	viaTeam := func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+	viaTeam := func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 		if req.Op != model.OpDelete {
 			return model.Allow(), nil
 		}
@@ -127,7 +127,7 @@ func cascadeApp(t *testing.T) ([]model.Resource, model.Store) {
 	}
 	rs := model.Link([]model.Resource{
 		{Name: "team", Plural: "teams", Fields: []model.Field{{Name: "name", Type: model.String, Optional: true}}},
-		{Name: "member", Plural: "members", Policy: viaTeam, Fields: []model.Field{
+		{Name: "member", Plural: "members", Judge: viaTeam, Fields: []model.Field{
 			{Name: "name", Type: model.String, Optional: true},
 			{Name: "team_id", Type: model.Ref, Target: "team", Filter: true, Cascade: true}}},
 		{Name: "badge", Plural: "badges", Fields: []model.Field{{Name: "team_id", Type: model.Ref, Target: "team", Filter: true, Cascade: true}}},
@@ -394,7 +394,7 @@ func TestACascadeEndsWithItsRequestsContextAndWritesNothing(t *testing.T) {
 	rs := model.Link([]model.Resource{
 		{Name: "team", Plural: "teams", Fields: []model.Field{{Name: "name", Type: model.String, Optional: true}}},
 		{Name: "badge", Plural: "badges", // the request's context ends while its badges are judged: a deadline that passes in the cascade
-			Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+			Judge: func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 				if req.Op == model.OpDelete {
 					if judged.Add(1) == 10 {
 						cancel()
@@ -491,7 +491,7 @@ func TestAHiddenChildIsReferencedNotNotFoundAndTheParentStays(t *testing.T) {
 	rs := model.Link([]model.Resource{
 		{Name: "team", Plural: "teams", Fields: []model.Field{{Name: "name", Type: model.String, Optional: true}}},
 		{Name: "vault", Plural: "vaults", // the actor can create one and never get, change or delete it
-			Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+			Judge: func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 				if req.Op == model.OpCreate {
 					return model.Allow(), nil
 				}

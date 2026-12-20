@@ -53,10 +53,10 @@ type expandApp struct {
 	admin     http.Handler
 }
 
-func newExpandApp(t *testing.T, customerRule func(req model.Request) (model.Decision, error)) *expandApp {
+func newExpandApp(t *testing.T, customerRule func(req model.Request) (model.Verdict, error)) *expandApp {
 	t.Helper()
 	a := &expandApp{}
-	rule := func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+	rule := func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 		switch req.Op {
 		case model.OpGet:
 			a.getAsked.Add(1)
@@ -71,7 +71,7 @@ func newExpandApp(t *testing.T, customerRule func(req model.Request) (model.Deci
 		}
 		return model.Allow(model.CondEq("team", "a")), nil
 	}
-	customerR := model.Resource{Name: "customer", Plural: "customers", Policy: rule, Fields: []model.Field{
+	customerR := model.Resource{Name: "customer", Plural: "customers", Judge: rule, Fields: []model.Field{
 		{Name: "name", Type: model.String, MaxLength: 50, Optional: true},
 		{Name: "team", Type: model.String, MaxLength: 10, Filter: true},
 	}}
@@ -79,7 +79,7 @@ func newExpandApp(t *testing.T, customerRule func(req model.Request) (model.Deci
 		{Name: "number", Type: model.String, MaxLength: 20, Optional: true},
 		{Name: "customer_id", Type: model.Ref, Target: "customer"},
 		{Name: "billing_id", Type: model.Ref, Target: "customer", Optional: true, Inverse: "billed"},
-	}, Policy: func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }}
+	}, Judge: func(context.Context, model.Reader, model.Request) (model.Verdict, error) { return model.Allow(), nil }}
 	rs := []model.Resource{customerR, orderR}
 	a.store = &listCounter{Store: testdb.NewStore(t, rs...), lists: map[string]*atomic.Int64{"customer": {}, "order": {}}}
 	h, err := Handler(rs, a.store)
@@ -214,8 +214,8 @@ func TestExpandIsRefusedBeforeAnyRead(t *testing.T) {
 func TestExpandOfASourceTheActorCannotGet(t *testing.T) {
 	t.Parallel()
 	rs := []model.Resource{
-		{Name: "customer", Plural: "customers", Fields: []model.Field{{Name: "name", Type: model.String, MaxLength: 20, Optional: true}}, Policy: func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }},
-		{Name: "order", Plural: "orders", Fields: []model.Field{{Name: "customer_id", Type: model.Ref, Target: "customer"}}, Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+		{Name: "customer", Plural: "customers", Fields: []model.Field{{Name: "name", Type: model.String, MaxLength: 20, Optional: true}}, Judge: func(context.Context, model.Reader, model.Request) (model.Verdict, error) { return model.Allow(), nil }},
+		{Name: "order", Plural: "orders", Fields: []model.Field{{Name: "customer_id", Type: model.Ref, Target: "customer"}}, Judge: func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 			if req.Actor == "admin" {
 				return model.Allow(), nil
 			}
@@ -244,9 +244,9 @@ func TestExpandOfASourceTheActorCannotGet(t *testing.T) {
 //
 //testhygiene:serial slog.SetDefault: it reads the process log
 func TestExpandARuleThatFailsLeavesTheTargetOut(t *testing.T) {
-	for name, rule := range map[string]func(model.Request) (model.Decision, error){
-		"error": func(model.Request) (model.Decision, error) { return model.Decision{}, errors.New("secret reason") },
-		"deny":  func(model.Request) (model.Decision, error) { return model.Deny(), nil },
+	for name, rule := range map[string]func(model.Request) (model.Verdict, error){
+		"error": func(model.Request) (model.Verdict, error) { return model.Verdict{}, errors.New("secret reason") },
+		"deny":  func(model.Request) (model.Verdict, error) { return model.Deny(), nil },
 	} {
 		t.Run(name, func(t *testing.T) {
 			var buf bytes.Buffer
@@ -271,13 +271,13 @@ func TestExpandARuleThatFailsLeavesTheTargetOut(t *testing.T) {
 // A target resource with no rule while a policy exists is closed; with no policy anywhere a live target is embedded.
 func TestExpandAClosedTargetAndNoPolicy(t *testing.T) {
 	t.Parallel()
-	allow := func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }
+	allow := func(context.Context, model.Reader, model.Request) (model.Verdict, error) { return model.Allow(), nil }
 	for _, policy := range []bool{true, false} {
 		customerR := model.Resource{Name: "customer", Plural: "customers", Fields: []model.Field{{Name: "name", Type: model.String, MaxLength: 20, Optional: true}}}
 		orderR := model.Resource{Name: "order", Plural: "orders", Fields: []model.Field{{Name: "customer_id", Type: model.Ref, Target: "customer"}}}
 		store := testdb.NewStore(t, customerR, orderR)
 		seed := []model.Resource{customerR, orderR}
-		seed[0].Policy, seed[1].Policy = allow, allow // the records are made with a rule that allows, then read by the app being tested
+		seed[0].Judge, seed[1].Judge = allow, allow // the records are made with a rule that allows, then read by the app being tested
 		hs, err := Handler(seed, store)
 		if err != nil {
 			t.Fatal(err)
@@ -289,7 +289,7 @@ func TestExpandAClosedTargetAndNoPolicy(t *testing.T) {
 		}
 		app := []model.Resource{customerR, orderR}
 		if policy {
-			app[1].Policy, app[0].Policy = allow, model.Closed // the orders have a rule, the customers none: closed
+			app[1].Judge, app[0].Judge = allow, model.Closed // the orders have a rule, the customers none: closed
 		}
 		h, err := Handler(app, store)
 		if err != nil {

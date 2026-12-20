@@ -36,10 +36,10 @@ func problemObserved(r *httptest.ResponseRecorder) (code string, status int) {
 // of the probes has no flow_run, so the check is skipped there.
 func inUse(t *testing.T) *httptest.ResponseRecorder {
 	t.Helper()
-	allow := func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }
+	allow := func(context.Context, model.Reader, model.Request) (model.Verdict, error) { return model.Allow(), nil }
 	rs := []model.Resource{
-		{Name: "note", Plural: "notes", Policy: allow, Fields: []model.Field{{Name: "text", Type: model.String, MaxLength: 20}}},
-		{Name: "flow_run", Plural: "flow_runs", Policy: allow, Fields: []model.Field{{Name: "record_id", Type: model.String, MaxLength: 40}, {Name: "status", Type: model.String, MaxLength: 20}}},
+		{Name: "note", Plural: "notes", Judge: allow, Fields: []model.Field{{Name: "text", Type: model.String, MaxLength: 20}}},
+		{Name: "flow_run", Plural: "flow_runs", Judge: allow, Fields: []model.Field{{Name: "record_id", Type: model.String, MaxLength: 40}, {Name: "status", Type: model.String, MaxLength: 20}}},
 	}
 	h, err := Handler(rs, testdb.NewStore(t, rs...))
 	if err != nil {

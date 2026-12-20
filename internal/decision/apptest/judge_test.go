@@ -56,8 +56,8 @@ func newJudgedOn(t *testing.T, store func(testing.TB, []z0.Interface, ...z0.Opti
 			next.ServeHTTP(w, r)
 		})
 	}
-	around := func(_ string, rule model.Rule) model.Rule {
-		return func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+	around := func(_ string, rule model.JudgeFunc) model.JudgeFunc {
+		return func(ctx context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
 			if open.Load() {
 				return model.Allow(), nil
 			}
@@ -356,7 +356,7 @@ func TestStaleReferenceCloses(t *testing.T) {
 	// a dropped field never reads as NULL, which would lift the deny: the resource is closed
 	a.want(403, "GET", "/refunds", "")
 	a.want(403, "POST", "/refunds", `{"amount":500}`)
-	if n := strings.Count(logs.String(), "closed, no rule: refund"); n != 1 {
+	if n := strings.Count(logs.String(), "closed, no table: refund"); n != 1 {
 		t.Fatalf("%d lines, want one: %s", n, logs)
 	}
 	a.activate(422, waiting, "amount")
@@ -393,7 +393,7 @@ func TestStaleReferenceClosesAtStart(t *testing.T) {
 	}
 	t.Cleanup(app.Close)
 	said := func(when string) {
-		if n := strings.Count(logs.String(), "closed, no rule: decision_version"); n != 1 {
+		if n := strings.Count(logs.String(), "closed, no table: decision_version"); n != 1 {
 			t.Fatalf("%s: %d lines, want one: %s", when, n, logs)
 		}
 	}

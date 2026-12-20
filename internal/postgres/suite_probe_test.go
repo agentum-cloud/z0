@@ -45,7 +45,7 @@ func runProbeAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 		{Name: "title", Type: model.String, MaxLength: 50, Optional: true},
 		{Name: "status", Type: model.String, MaxLength: 20, Optional: true},
 		{Name: "owner", Type: model.String, MaxLength: 20, Optional: true, Filter: true},
-	}, Policy: func(_ context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+	}, Judge: func(_ context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
 		if req.Op == model.OpGet || req.Op == model.OpList {
 			return model.Allow(), nil
 		}
@@ -59,7 +59,7 @@ func runProbeAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 				return model.Deny(), nil
 			}
 		case "ledger": // a step-up on every write
-			return model.Decision{}, &model.ScopeError{Scopes: []string{"doc:write"}}
+			return model.Verdict{}, &model.ScopeError{Scopes: []string{"doc:write"}}
 		case "start": // a create must be draft: its New is nil in the probe, so it is hidden
 			if req.Op == model.OpCreate && req.New["status"] != "draft" {
 				return model.Deny(), nil
@@ -67,7 +67,7 @@ func runProbeAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 		case "viewer":
 			return model.Deny(), nil
 		case "boom":
-			return model.Decision{}, errors.New("the rule is broken")
+			return model.Verdict{}, errors.New("the rule is broken")
 		case "scoped": // the scope leaves out a record of another owner
 			return model.Allow(model.CondEq("owner", "own")), nil
 		case "stamp":
@@ -79,11 +79,11 @@ func runProbeAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 		}
 		return model.Allow(), nil
 	}}
-	open := func(_ context.Context, _ model.Reader, _ model.Request) (model.Decision, error) {
+	open := func(_ context.Context, _ model.Reader, _ model.Request) (model.Verdict, error) {
 		return model.Allow(), nil
 	}
-	lock := model.Resource{Name: "lock", Plural: "locks", Fields: []model.Field{{Name: "held", Type: model.Bool, Optional: true}}, Policy: open}
-	item := model.Resource{Name: "item", Plural: "items", Fields: []model.Field{{Name: "doc_id", Type: model.Ref, Target: "doc", Optional: true}}, Policy: open}
+	lock := model.Resource{Name: "lock", Plural: "locks", Fields: []model.Field{{Name: "held", Type: model.Bool, Optional: true}}, Judge: open}
+	item := model.Resource{Name: "item", Plural: "items", Fields: []model.Field{{Name: "doc_id", Type: model.Ref, Target: "doc", Optional: true}}, Judge: open}
 	rs := model.Link([]model.Resource{doc, lock, item})
 	h, err := rest.Handler(rs, mk(t, rs))
 	if err != nil {
@@ -349,19 +349,19 @@ func (c countingTx) Aggregate(resource string, g model.Agg, field string, filter
 // runProbeMemo: the reads of the rules that the probe makes are shared inside one read's View, so a list of five records whose
 // rule reads a peer reads it once; a write, and each item of a batch, reads it for itself.
 func runProbeMemo(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
-	open := func(_ context.Context, _ model.Reader, _ model.Request) (model.Decision, error) {
+	open := func(_ context.Context, _ model.Reader, _ model.Request) (model.Verdict, error) {
 		return model.Allow(), nil
 	}
-	peer := model.Resource{Name: "peer", Plural: "peers", Fields: []model.Field{{Name: "n", Type: model.String, MaxLength: 5, Optional: true}}, Policy: open}
+	peer := model.Resource{Name: "peer", Plural: "peers", Fields: []model.Field{{Name: "n", Type: model.String, MaxLength: 5, Optional: true}}, Judge: open}
 	var peerID string // the record that the rule reads by id
 	row := model.Resource{Name: "row", Plural: "rows", Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 20, Optional: true}},
-		Policy: func(_ context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+		Judge: func(_ context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
 			if req.Op == model.OpGet || req.Op == model.OpList {
 				return model.Allow(), nil
 			}
 			ps, err := rd.List("peer", 1)
 			if err != nil {
-				return model.Decision{}, err
+				return model.Verdict{}, err
 			}
 			if len(ps) != 1 || ps[0]["n"] != "orig" { // an earlier ask of the call changed what it got: the memo hands out its own copy
 				return model.Deny(), nil
@@ -369,7 +369,7 @@ func runProbeMemo(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 			ps[0]["n"] = "mutated"
 			g, ok, err := rd.Get("peer", peerID)
 			if err != nil || !ok || g["n"] != "orig" {
-				return model.Decision{}, err
+				return model.Verdict{}, err
 			}
 			g["n"] = "mutated"
 			if req.Op == model.OpDelete { // two limits are two reads: the memo keys on the limit
@@ -441,7 +441,7 @@ func runProbeExists(t *testing.T, mk func(t *testing.T, rs []model.Resource) mod
 	}, Actions: []model.Action{
 		{Name: "mab", Field: "status", To: "b", From: []string{"a"}},
 		{Name: "mac", Field: "status", To: "c", From: []string{"a"}},
-	}, Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+	}, Judge: func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 		if req.Op == model.OpGet || req.Op == model.OpList || req.Actor == "admin" {
 			return model.Allow(), nil
 		}
@@ -450,7 +450,7 @@ func runProbeExists(t *testing.T, mk func(t *testing.T, rs []model.Resource) mod
 	peer := model.Resource{Name: "peer", Plural: "peers", Fields: []model.Field{
 		{Name: "item_id", Type: model.Ref, Target: "item", Filter: true},
 		{Name: "label", Type: model.String, MaxLength: 5, Filter: true},
-	}, Policy: func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }}
+	}, Judge: func(context.Context, model.Reader, model.Request) (model.Verdict, error) { return model.Allow(), nil }}
 	rs := model.Link([]model.Resource{item, peer})
 	var reads atomic.Int64
 	var fail atomic.Bool
@@ -499,14 +499,14 @@ func versionOfRow(t *testing.T, h http.Handler, id string) string {
 // runProbeCut: a page whose targets the store cut at 8 MiB reads the target of its first record alone; that target is probed too.
 func runProbeCut(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	customer := model.Resource{Name: "customer", Plural: "customers", Fields: []model.Field{{Name: "bio", Type: model.Text, Optional: true}},
-		Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+		Judge: func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 			if req.Actor == "viewer" && req.Op != model.OpGet && req.Op != model.OpList {
 				return model.Deny(), nil
 			}
 			return model.Allow(), nil
 		}}
 	order := model.Resource{Name: "order", Plural: "orders", Fields: []model.Field{{Name: "customer_id", Type: model.Ref, Target: "customer"}},
-		Policy: func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }}
+		Judge: func(context.Context, model.Reader, model.Request) (model.Verdict, error) { return model.Allow(), nil }}
 	rs := model.Link([]model.Resource{customer, order})
 	h, err := rest.Handler(rs, mk(t, rs))
 	if err != nil {
@@ -538,7 +538,7 @@ func runProbeCut(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 // Law: Sealed.moved_row_refused
 func runProbeSecret(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	vault := model.Resource{Name: "vault", Plural: "vaults", Fields: []model.Field{{Name: "pin", Type: model.String, MaxLength: 20, Optional: true, Secret: true}},
-		Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+		Judge: func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 			if req.Op == model.OpDelete && req.Old["pin"] == "locked" || (req.Op == model.OpRestore || req.Op == model.OpErase) && req.Old["pin"] == "nore" {
 				return model.Deny(), nil
 			}

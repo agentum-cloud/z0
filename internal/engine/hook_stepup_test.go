@@ -20,7 +20,7 @@ func TestAHookStepUpComesAfterTheRows(t *testing.T) {
 	t.Parallel()
 	var allow map[model.Op]bool
 	note := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "title", Type: model.String, Optional: true}}}
-	note.Policy = func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+	note.Judge = func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 		if allow[req.Op] {
 			return model.Allow(), nil
 		}

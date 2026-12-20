@@ -82,7 +82,7 @@ func TestStepUpReask(t *testing.T) {
 		t.Errorf("undetermined: want no challenge, got %+v", w)
 	}
 	// reask_pure: the challenge replaces the 403 only: the row and the code are the plain answer's
-	if w := why(needMFA, get, pwd); w == nil || w.Row != "mfa" || w.Decision != "items" || w.Version != "v1" {
+	if w := why(needMFA, get, pwd); w == nil || w.Row != "mfa" || w.Table != "items" || w.Version != "v1" {
 		t.Errorf("the challenge changed the refusal: %+v", w)
 	}
 }

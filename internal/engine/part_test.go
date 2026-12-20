@@ -24,7 +24,7 @@ func TestTheBumpOfAWholeIsNotAWriteOfIt(t *testing.T) {
 	var hookWriters [][]model.Author
 	var leaked []string
 	whole := model.Resource{Name: "whole", Plural: "wholes", Writers: true, Fields: []model.Field{{Name: "text", Type: model.String, MaxLength: 20, Optional: true}},
-		Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+		Judge: func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 			if req.Op != model.OpGet { // the part's create reads the whole through its get scope: that is no write of it
 				asked++
 			}
@@ -41,7 +41,7 @@ func TestTheBumpOfAWholeIsNotAWriteOfIt(t *testing.T) {
 			return nil
 		}}
 	part := model.Resource{Name: "part", Plural: "parts", Fields: []model.Field{{Name: "whole_id", Type: model.Ref, Target: "whole", Part: true, Optional: true}},
-		Policy: func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }}
+		Judge: func(context.Context, model.Reader, model.Request) (model.Verdict, error) { return model.Allow(), nil }}
 	rs, err := model.EnableOutbox([]model.Resource{whole, part}, []model.OutboxHandler{{Name: "h"}})
 	if err != nil {
 		t.Fatal(err)
@@ -170,17 +170,17 @@ func actors(ws []model.Author) []string {
 // are parts of each other end the walk at the record that was written, and two edges that name one record bump it once.
 func TestAChainOfPartsIsBumpedOnceAndACycleEnds(t *testing.T) {
 	t.Parallel()
-	allow := func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }
+	allow := func(context.Context, model.Reader, model.Request) (model.Verdict, error) { return model.Allow(), nil }
 	ref := func(name, target string) model.Field {
 		return model.Field{Name: name, Type: model.Ref, Target: target, Part: true, Optional: true}
 	}
 	rs := model.Link([]model.Resource{
-		{Name: "order", Plural: "orders", Writers: true, Policy: allow, Fields: []model.Field{{Name: "n", Type: model.Int, Optional: true}}},
-		{Name: "line", Plural: "lines", Writers: true, Policy: allow, Fields: []model.Field{ref("order_id", "order"), {Name: "order2_id", Type: model.Ref, Target: "order", Part: true, Optional: true, Inverse: "lines2"}}},
-		{Name: "opt", Plural: "opts", Policy: allow, Fields: []model.Field{ref("line_id", "line")}},
+		{Name: "order", Plural: "orders", Writers: true, Judge: allow, Fields: []model.Field{{Name: "n", Type: model.Int, Optional: true}}},
+		{Name: "line", Plural: "lines", Writers: true, Judge: allow, Fields: []model.Field{ref("order_id", "order"), {Name: "order2_id", Type: model.Ref, Target: "order", Part: true, Optional: true, Inverse: "lines2"}}},
+		{Name: "opt", Plural: "opts", Judge: allow, Fields: []model.Field{ref("line_id", "line")}},
 		// a and b are parts of each other
-		{Name: "ca", Plural: "cas", Writers: true, Policy: allow, Fields: []model.Field{ref("cb_id", "cb")}},
-		{Name: "cb", Plural: "cbs", Writers: true, Policy: allow, Fields: []model.Field{ref("ca_id", "ca")}},
+		{Name: "ca", Plural: "cas", Writers: true, Judge: allow, Fields: []model.Field{ref("cb_id", "cb")}},
+		{Name: "cb", Plural: "cbs", Writers: true, Judge: allow, Fields: []model.Field{ref("ca_id", "ca")}},
 	})
 	s := testdb.NewStore(t, rs...)
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)

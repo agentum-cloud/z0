@@ -25,9 +25,9 @@ func runNoPartialList(t *testing.T, mk func(t *testing.T, rs []model.Resource) m
 		{Name: "actor", Type: model.String, MaxLength: 20, Filter: true},
 		{Name: "kind", Type: model.String, MaxLength: 10},
 		{Name: "blob", Type: model.Text, Optional: true},
-	}, Policy: func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }}
+	}, Judge: func(context.Context, model.Reader, model.Request) (model.Verdict, error) { return model.Allow(), nil }}
 	post := model.Resource{Name: "post", Plural: "posts", Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 50, Optional: true}},
-		Policy: func(_ context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+		Judge: func(_ context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
 			bs, _ := rd.List("block", int(limit.Load()), model.CondEq("actor", req.Actor)) // the error is dropped: the Reader still fails the request
 			for _, b := range bs {
 				if b["kind"] == "ban" {

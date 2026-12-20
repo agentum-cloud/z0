@@ -44,10 +44,10 @@ func TestAReaderSerializationFailureIsRetriedNotRefused(t *testing.T) {
 	member := model.Resource{Name: "member", Plural: "members", Fields: []model.Field{{Name: "user", Type: model.String, MaxLength: 50, Filter: true}, {Name: "team", Type: model.String, Enum: []string{"a", "b"}}}}
 	var evaluated int
 	var ruleErr error
-	doc.Policy = func(_ context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+	doc.Judge = func(_ context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
 		evaluated++
 		if ruleErr != nil {
-			return model.Decision{}, ruleErr
+			return model.Verdict{}, ruleErr
 		}
 		rows, err := rd.List("member", model.MaxLimit, model.CondEq("user", req.Actor))
 		if err != nil || len(rows) == 0 {
@@ -121,7 +121,7 @@ func TestAReplayRunsAgainOnASerializationFailureOfTheRule(t *testing.T) {
 	t.Parallel()
 	doc := model.Resource{Name: "doc", Plural: "docs", Fields: []model.Field{{Name: "team", Type: model.String, Enum: []string{"a", "b"}, Filter: true}}}
 	member := model.Resource{Name: "member", Plural: "members", Fields: []model.Field{{Name: "user", Type: model.String, MaxLength: 50, Filter: true}, {Name: "team", Type: model.String, Enum: []string{"a", "b"}}}}
-	doc.Policy = func(_ context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+	doc.Judge = func(_ context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
 		rows, err := rd.List("member", model.MaxLimit, model.CondEq("user", req.Actor))
 		if err != nil || len(rows) == 0 {
 			return model.Deny(), err
@@ -188,15 +188,15 @@ func TestExpandADatabaseErrorIsTheRequestsError(t *testing.T) {
 	member := model.Resource{Name: "member", Plural: "members", Fields: []model.Field{{Name: "user", Type: model.String, MaxLength: 50, Filter: true}}}
 	customer := model.Resource{Name: "customer", Plural: "customers", Fields: []model.Field{{Name: "name", Type: model.String, MaxLength: 20, Optional: true}}}
 	order := model.Resource{Name: "order", Plural: "orders", Fields: []model.Field{{Name: "customer_id", Type: model.Ref, Target: "customer"}}}
-	customer.Policy = func(_ context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+	customer.Judge = func(_ context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
 		rows, err := rd.List("member", model.MaxLimit, model.CondEq("user", req.Actor))
 		if err != nil || len(rows) == 0 {
 			return model.Deny(), err
 		}
 		return model.Allow(), nil
 	}
-	order.Policy = func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }
-	member.Policy = order.Policy
+	order.Judge = func(context.Context, model.Reader, model.Request) (model.Verdict, error) { return model.Allow(), nil }
+	member.Judge = order.Judge
 	rs := model.Link([]model.Resource{member, customer, order})
 	store, err := postgres.New(context.Background(), newDB(t, rs), rs)
 	if err != nil {

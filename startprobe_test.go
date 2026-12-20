@@ -353,7 +353,7 @@ func TestStartProbeTurnsAPanicIntoARefusalToStart(t *testing.T) {
 	}
 	defer a.Close()
 	for name, p := range a.peers {
-		p.Policy = func(context.Context, model.Reader, model.Request) (model.Decision, error) {
+		p.Judge = func(context.Context, model.Reader, model.Request) (model.Verdict, error) {
 			panic("a secret of the app")
 		}
 		a.peers[name] = p

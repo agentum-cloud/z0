@@ -20,7 +20,7 @@ func runAnonymousAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) mo
 		{Name: "title", Type: model.String, MaxLength: 50, Optional: true},
 		{Name: "status", Type: model.String, MaxLength: 20, Filter: true, Optional: true},
 		{Name: "author", Type: model.String, MaxLength: 20, Filter: true, Optional: true},
-	}, Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+	}, Judge: func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 		switch {
 		case req.Anonymous:
 			return model.Allow(model.CondEq("status", "published")), nil
@@ -30,7 +30,7 @@ func runAnonymousAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) mo
 		return model.Allow(), nil
 	}}
 	memo := model.Resource{Name: "memo", Plural: "memos", Fields: []model.Field{{Name: "text", Type: model.String, MaxLength: 50, Optional: true}},
-		Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+		Judge: func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 			if req.Anonymous {
 				return model.Deny(), nil
 			}

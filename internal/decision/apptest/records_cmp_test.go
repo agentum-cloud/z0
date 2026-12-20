@@ -71,8 +71,8 @@ func TestRecordsAnOrderedReferenceIsAnApprovalLimit(t *testing.T) {
 			see := RowJSON("see", "allow", `{"field":"$request.action","in":["get","list","publish"]},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},`+limit)
 			d := Checked(t, w.Cat, "note", TableJSON("", see))
 			evals := map[string]bool{}
-			w.Spy("note", func(model.Rule) model.Rule { // the spy answers in place of the table: a patch is allowed after the evaluator is asked
-				return func(_ context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+			w.Spy("note", func(model.JudgeFunc) model.JudgeFunc { // the spy answers in place of the table: a patch is allowed after the evaluator is asked
+				return func(_ context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
 					if req.Op == z0.OpPatch {
 						r := req
 						r.Op = z0.OpGet

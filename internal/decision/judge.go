@@ -75,7 +75,7 @@ type Judge struct {
 	// Around, when not nil, wraps the rule the judge gives each resource. It is a seam of the tests above the root (set from the callback of
 	// [Assembled], before the root asks for the rules): a test asks the reference evaluator inside the transaction of a request, or lets
 	// requests through while it sets a state up. Production leaves it nil.
-	Around func(resource string, rule model.Rule) model.Rule
+	Around func(resource string, rule model.JudgeFunc) model.JudgeFunc
 
 	cat       App
 	core      func(ctx context.Context, req model.Request) error               // whether core's rules allow req as the actor of ctx: only the root knows
@@ -135,8 +135,8 @@ type compiledTable struct {
 }
 
 // Rules is the rule of resource: the table in force judges; with none the resource is closed, always.
-func (j *Judge) Rules(resource string) model.Rule {
-	rule := func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+func (j *Judge) Rules(resource string) model.JudgeFunc {
+	rule := func(ctx context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
 		if model.IsStep(req) { // judged as the move it is a step of, which the table in force before it allowed
 			return model.Allow(), nil
 		}
@@ -152,7 +152,7 @@ func (j *Judge) Rules(resource string) model.Rule {
 			if t, ok := a[resource]; ok {
 				in, p = source{decision: t.Name}, PlanOf(j.cat, resource, t.Table)
 				if p.Closed != "" { // said, as compiled does: the start says why the hand-over refused
-					slog.Warn("closed, no rule: "+resource, "error", p.Closed)
+					slog.Warn("closed, no table: "+resource, "error", p.Closed)
 				}
 			}
 		case activating:
@@ -171,7 +171,7 @@ func (j *Judge) Rules(resource string) model.Rule {
 		case err != nil:
 			return model.Deny(), err
 		case p == nil || p.Closed != "": // no table in force: closed
-			return model.Decision{Undecided: true}, nil
+			return model.Verdict{Undecided: true}, nil
 		}
 		var name nameFn // a question (z0.Allowed, the gate's own asks) and a probe name nothing: the depth of the naming is one
 		if j.core != nil && !model.IsQuestion(ctx) && !model.IsProbe(ctx) {
@@ -212,7 +212,7 @@ func (j *Judge) Hides(resource string) func(ctx context.Context, rd model.Reader
 // source is the decision table that judges a resource: its name and the id of its version in force.
 type source struct{ decision, version string }
 
-func (s source) refuse(row, code string) model.Decision {
+func (s source) refuse(row, code string) model.Verdict {
 	return model.Refuse(s.decision, row, code, s.version)
 }
 
@@ -260,7 +260,7 @@ func (j *Judge) compiled(resource string, table any) *Plan {
 	t, err := checkSavedTable(j.cat, resource, raw)
 	p := planOf(j.cat, resource, t, err)
 	if p.Closed != "" {
-		slog.Warn("closed, no rule: "+resource, "error", p.Closed)
+		slog.Warn("closed, no table: "+resource, "error", p.Closed)
 	}
 	for _, w := range t.Warnings { // a handler that left the code: its rows stay in force, said once, never refused (refused at save)
 		if w.Code == WarnHandlerUnknown {
@@ -293,7 +293,7 @@ func planOf(cat App, resource string, t DecisionTable, err error) *Plan {
 // record, stored or given, and the record a write leaves are core's to test against the scope once (admits), and it asks for the row then
 // (z0.Explain). writes asks for the fields a patch may change beside the verdict: the
 // same Gather of the get that gives the mask gives them, so the rule is judged once.
-func (p *Plan) answer(rd model.Reader, in source, req model.Request, cr Credential, writes bool) (model.Decision, error) {
+func (p *Plan) answer(rd model.Reader, in source, req model.Request, cr Credential, writes bool) (model.Verdict, error) {
 	return p.answerNaming(rd, in, req, cr, writes, nil)
 }
 
@@ -301,7 +301,7 @@ func (p *Plan) answer(rd model.Reader, in source, req model.Request, cr Credenti
 type nameFn func(w *model.Why, holds func(model.Cond) (bool, error)) error
 
 // answerNaming is answer with name asked of each refusal that [Plan.refuse] makes.
-func (p *Plan) answerNaming(rd model.Reader, in source, req model.Request, cr Credential, writes bool, name nameFn) (model.Decision, error) {
+func (p *Plan) answerNaming(rd model.Reader, in source, req model.Request, cr Credential, writes bool, name nameFn) (model.Verdict, error) {
 	as, ds, changed, _, err := p.Gather(req, cr)
 	if err != nil {
 		return model.Deny(), err
@@ -324,7 +324,7 @@ func (p *Plan) answerNaming(rd model.Reader, in source, req model.Request, cr Cr
 	if ok && write {
 		hides = p.hides()
 	}
-	shown := func(d model.Decision) model.Decision {
+	shown := func(d model.Verdict) model.Verdict {
 		d.Mask, d.Writes, d.Hides, d.HidesKnown = mask, w, hides, write
 		return d
 	}
@@ -333,7 +333,7 @@ func (p *Plan) answerNaming(rd model.Reader, in source, req model.Request, cr Cr
 	}
 	if ok { // core tests the record, stored or given, against f once (admits); the judge does not read it again
 		d := shown(model.Allow(f))
-		d.Told = func(holds func(model.Cond) (bool, error)) (model.Decision, error) {
+		d.Told = func(holds func(model.Cond) (bool, error)) (model.Verdict, error) {
 			return p.refuse(in, req, cr, holds, name)
 		}
 		return d, nil
@@ -358,7 +358,7 @@ var stepped = []string{"pwd", "otp", "mfa"}
 // with one fact changed at a time: amr `pwd otp mfa`, then a login of age 0, then both. The first that allows makes the refusal the 401
 // challenge that asks for it; none: the plain 403. The re-ask only reads. A plain 403 by the allow rows is given to name, which says where
 // the request fell short.
-func (p *Plan) refuse(in source, req model.Request, cr Credential, holds func(model.Cond) (bool, error), name nameFn) (model.Decision, error) {
+func (p *Plan) refuse(in source, req model.Request, cr Credential, holds func(model.Cond) (bool, error), name nameFn) (model.Verdict, error) {
 	d, err := p.refused(in, req, cr, holds)
 	if w := d.Why; err == nil && name != nil && w != nil && w.Nearable && !w.StepUp {
 		err = name(w, holds)
@@ -370,7 +370,7 @@ func (p *Plan) refuse(in source, req model.Request, cr Credential, holds func(mo
 }
 
 // refused is the decision of [Plan.refuse] before the row nearest is named.
-func (p *Plan) refused(in source, req model.Request, cr Credential, holds func(model.Cond) (bool, error)) (model.Decision, error) {
+func (p *Plan) refused(in source, req model.Request, cr Credential, holds func(model.Cond) (bool, error)) (model.Verdict, error) {
 	row, code, undecided, nearable, err := p.refusal(req, cr, holds)
 	if err != nil {
 		return model.Deny(), err

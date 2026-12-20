@@ -64,7 +64,7 @@ func TestAWriteJudgedByAPlanNotInForceCarriesNoHides(t *testing.T) {
 	versions := map[string]map[string]any{"v1": {"id": "v1", "decision_id": "d-id", "table": table(`["title","created_by","updated_by"]`)}}
 	rd := inForceReads{d, versions}
 	req := model.Request{Resource: "w", Op: model.OpCreate, Actor: "ana", Kind: "person", At: time.Now()}
-	judge := func(ctx context.Context) model.Decision {
+	judge := func(ctx context.Context) model.Verdict {
 		t.Helper()
 		got, err := j.Rules("w")(ctx, rd, req)
 		if err != nil || !got.Allowed {

@@ -28,7 +28,7 @@ func runHookAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.S
 		{Name: "title", Type: model.String, MaxLength: 50},
 		{Name: "owner", Type: model.String, MaxLength: 20, Filter: true, Optional: true},
 		{Name: "note", Type: model.String, MaxLength: 20, Optional: true},
-	}, Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+	}, Judge: func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 		if req.Actor == "" {
 			return model.Deny(), nil
 		}
@@ -65,7 +65,7 @@ func runHookAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.S
 		}
 		return nil
 	}}
-	closed := model.Resource{Name: "plain", Plural: "plains", Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 50}}, Policy: model.Closed, // the rule the assembly gives a resource nothing rules
+	closed := model.Resource{Name: "plain", Plural: "plains", Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 50}}, Judge: model.Closed, // the rule the assembly gives a resource nothing rules
 		Hook: func(context.Context, model.Request, map[string]any) error { return errors.New("no plain") }}
 	rs := model.Link([]model.Resource{note, closed})
 	h, err := rest.Handler(rs, mk(t, rs))

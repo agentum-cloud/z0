@@ -26,7 +26,7 @@ func policyVocabulary(t *testing.T, mk func(t *testing.T, rs []model.Resource) m
 		model.Field{Name: "v_enum", Type: model.String, Enum: []string{"a", "b"}, Optional: true},
 		model.Field{Name: "v_secret", Type: model.String, Secret: true, Optional: true})
 	var cur []model.Cond
-	res.Policy = func(context.Context, model.Reader, model.Request) (model.Decision, error) {
+	res.Judge = func(context.Context, model.Reader, model.Request) (model.Verdict, error) {
 		return model.Allow(cur...), nil
 	}
 	rs := model.Link([]model.Resource{res})

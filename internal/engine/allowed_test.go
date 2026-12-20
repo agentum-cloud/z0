@@ -17,7 +17,7 @@ import (
 func TestAllowedInAnswersTheRule(t *testing.T) {
 	t.Parallel()
 	rs := model.Link([]model.Resource{{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "text", Type: model.String, Optional: true}},
-		Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+		Judge: func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 			if req.Actor == "mallory" {
 				return model.Deny(), nil
 			}

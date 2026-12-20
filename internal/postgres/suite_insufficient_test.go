@@ -26,7 +26,7 @@ const scopeMeta = "https://api.example.com/.well-known/oauth-protected-resource"
 // the 404 of an absent id, byte for byte.
 func runInsufficientScopeAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	var replayGetScope atomic.Bool // ivy's get asks for a scope
-	asks := func(s ...string) (model.Decision, error) { return model.Decision{}, &model.ScopeError{Scopes: s} }
+	asks := func(s ...string) (model.Verdict, error) { return model.Verdict{}, &model.ScopeError{Scopes: s} }
 	badScopes := map[string][]string{"none": nil, "space": {"a b"}, "quote": {`a"b`}, "slash": {`a\b`}, "ctl": {"a\nb"}, "empty": {""}, "utf8": {"é"}, "many": nil}
 	for i := range model.MaxScopes + 1 {
 		badScopes["many"] = append(badScopes["many"], fmt.Sprintf("s%d", i)) // one over the cap
@@ -40,7 +40,7 @@ func runInsufficientScopeAPI(t *testing.T, mk func(t *testing.T, rs []model.Reso
 			return errors.New("the hook refuses")
 		}
 		return nil
-	}, Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+	}, Judge: func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 		write := req.Op != model.OpGet && req.Op != model.OpList
 		if scopes, bad := badScopes[req.Actor]; bad {
 			if write {
@@ -73,11 +73,11 @@ func runInsufficientScopeAPI(t *testing.T, mk func(t *testing.T, rs []model.Reso
 			return asks("doc:read")
 		case "cat": // a wrapped typed error
 			if write {
-				return model.Decision{}, fmt.Errorf("the rule: %w", &model.ScopeError{Scopes: []string{"doc:write"}})
+				return model.Verdict{}, fmt.Errorf("the rule: %w", &model.ScopeError{Scopes: []string{"doc:write"}})
 			}
 		case "fay": // an error that is not typed
 			if write {
-				return model.Decision{}, errors.New("secret cause")
+				return model.Verdict{}, errors.New("secret cause")
 			}
 		case "hal": // asks for scopes on one title; the hook comes first
 			if write && req.New["title"] == "needs-scope" {
@@ -94,13 +94,13 @@ func runInsufficientScopeAPI(t *testing.T, mk func(t *testing.T, rs []model.Reso
 		return model.Allow(), nil
 	}}
 	cust := model.Resource{Name: "cust", Plural: "custs", Fields: []model.Field{{Name: "name", Type: model.String, MaxLength: 50, Optional: true}},
-		Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+		Judge: func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 			if req.Actor == "stepup" && req.Op == model.OpGet {
 				return asks("cust:read")
 			}
 			return model.Allow(), nil
 		}}
-	plain := model.Resource{Name: "plain", Plural: "plains", Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 50, Optional: true}}, Policy: model.Closed}
+	plain := model.Resource{Name: "plain", Plural: "plains", Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 50, Optional: true}}, Judge: model.Closed}
 	rs := model.Link([]model.Resource{doc, cust, plain})
 	h, err := rest.Handler(rs, mk(t, rs))
 	if err != nil {

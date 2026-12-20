@@ -26,7 +26,7 @@ func runProbeAgrees(t *testing.T, mk func(t *testing.T, rs []model.Resource) mod
 		{Name: "publish", Field: "status", To: "published", From: []string{"draft", "review"}},
 		{Name: "submit", Field: "status", To: "review", From: []string{"draft"}, Input: []string{"note"}},
 		{Name: "revert", Field: "status", To: "draft", From: []string{"review", "published"}},
-	}, Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+	}, Judge: func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 		kind, list, _ := strings.Cut(req.Actor, ":")
 		in := strings.Split(list, ",")
 		isIn := func(rec model.Record) bool {

@@ -18,7 +18,7 @@ import (
 // keeps them; and a where names them as it names created_by, so a record with neither (NULL) is outside.
 func RunCreatedKindVia(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	order := model.Resource{Name: "order", Plural: "orders", Fields: []model.Field{{Name: "amount", Type: model.Int}}}
-	order.Policy = func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+	order.Judge = func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 		if req.Op == model.OpList || req.Op == model.OpGet {
 			switch req.Actor {
 			case "persons":

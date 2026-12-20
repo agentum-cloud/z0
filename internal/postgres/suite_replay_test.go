@@ -24,11 +24,11 @@ func runReplayAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 	note := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{
 		{Name: "title", Type: model.String, MaxLength: 50, Optional: true},
 		{Name: "team", Type: model.String, MaxLength: 20, Filter: true},
-	}, Policy: func(_ context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+	}, Judge: func(_ context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
 		if req.Op == model.OpGet {
 			noteGets.Add(1)
 			if errNoteGet.Load() {
-				return model.Decision{}, errors.New("secret cause")
+				return model.Verdict{}, errors.New("secret cause")
 			}
 			if denyNoteGet.Load() {
 				return model.Deny(), nil
@@ -37,7 +37,7 @@ func runReplayAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 		team := "none" // the team of the actor is a membership that can go
 		ms, err := rd.List("member", 1, model.CondEq("actor", req.Actor))
 		if err != nil {
-			return model.Decision{}, err
+			return model.Verdict{}, err
 		}
 		if len(ms) > 0 {
 			team = ms[0]["team"].(string)
@@ -45,7 +45,7 @@ func runReplayAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 		return model.Allow(model.CondEq("team", team)), nil
 	}}
 	doc := model.Resource{Name: "doc", Plural: "docs", Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 50, Optional: true}},
-		Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+		Judge: func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 			if req.Op == model.OpGet && denyDocGet.Load() {
 				return model.Deny(), nil
 			}
@@ -54,8 +54,8 @@ func runReplayAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 	member := model.Resource{Name: "member", Plural: "members", Fields: []model.Field{
 		{Name: "actor", Type: model.String, MaxLength: 20, Filter: true},
 		{Name: "team", Type: model.String, MaxLength: 20},
-	}, Policy: func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }}
-	plain := model.Resource{Name: "plain", Plural: "plains", Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 50, Optional: true}}, Policy: model.Closed}
+	}, Judge: func(context.Context, model.Reader, model.Request) (model.Verdict, error) { return model.Allow(), nil }}
+	plain := model.Resource{Name: "plain", Plural: "plains", Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 50, Optional: true}}, Judge: model.Closed}
 	rs := model.Link([]model.Resource{note, doc, member, plain})
 	store := mk(t, rs)
 	h, err := rest.Handler(rs, store)
@@ -228,7 +228,7 @@ func runReplayAPI(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 	// a resource with no rule while another has one: an answer kept by an app with no policy is refused, not sent
 	open := make([]model.Resource, len(rs))
 	for i, r := range rs {
-		r.Policy = nil
+		r.Judge = nil
 		open[i] = r
 	}
 	open = model.Link(open)

@@ -195,9 +195,9 @@ func (c Cond) holdsUnless() bool {
 // The deny side holds no Exists and no Unless; Scope refuses one.
 func CondUnless(allow, deny Cond) Cond { return Cond{op: Unless, subs: []Cond{allow, deny}} }
 
-// Decision is a rule's answer: a scope or a denial. The zero Decision is a denial, so a rule that returns it by mistake
+// Verdict is a rule's answer: a scope or a denial. The zero Verdict is a denial, so a rule that returns it by mistake
 // refuses. A rule makes one with Allow, Deny and Refuse; the engine reads and sets the fields (no public type names its fields).
-type Decision struct {
+type Verdict struct {
 	Allowed bool
 	Conds   []Cond // the scope of an allow
 	Why     *Why   // of a Refuse
@@ -299,13 +299,13 @@ func WritesAsked(ctx context.Context) bool {
 // the answer is the 401 challenge of RFC 9470 that asks for AcrValues ("" for none) and MaxAge (negative for none).
 // Law: StepUp.challenge_iff_lift
 type Why struct {
-	Decision, Row, Code, Version string
-	StepUp                       bool
-	AcrValues                    string
-	MaxAge                       int
-	Undecided                    bool // no row decided: the table is silent on the request, or a row could not be computed (not on the wire)
-	Nearable                     bool // the allow rows refused, none a deny row: Near may be asked for (not on the wire)
-	Near                         *Near
+	Table, Row, Code, Version string
+	StepUp                    bool
+	AcrValues                 string
+	MaxAge                    int
+	Undecided                 bool // no row decided: the table is silent on the request, or a row could not be computed (not on the wire)
+	Nearable                  bool // the allow rows refused, none a deny row: Near may be asked for (not on the wire)
+	Near                      *Near
 }
 
 // Near is the allow row a refusal came nearest to: its key, the id of the version of the table, and the top-level conjuncts of its condition
@@ -322,17 +322,17 @@ type Failed struct {
 
 // Explainer is asked when core refuses a record the scope of a decision leaves out: holds says whether that record meets a condition,
 // and the answer is a Refuse.
-type Explainer = func(holds func(Cond) (bool, error)) (Decision, error)
+type Explainer = func(holds func(Cond) (bool, error)) (Verdict, error)
 
 // Allow is the decision to allow what satisfies every cond; none allows every record.
-func Allow(conds ...Cond) Decision { return Decision{Allowed: true, Conds: slices.Clone(conds)} }
+func Allow(conds ...Cond) Verdict { return Verdict{Allowed: true, Conds: slices.Clone(conds)} }
 
 // Deny is the decision to refuse.
-func Deny() Decision { return Decision{} }
+func Deny() Verdict { return Verdict{} }
 
 // Refuse is a Deny that says why.
-func Refuse(decision, row, code, version string) Decision {
-	return Decision{Why: &Why{Decision: decision, Row: row, Code: code, Version: version}}
+func Refuse(decision, row, code, version string) Verdict {
+	return Verdict{Why: &Why{Table: decision, Row: row, Code: code, Version: version}}
 }
 
 // Reader reads the transaction of the request, as it is: no rule applies to it. Get returns a live record; List returns up
@@ -372,12 +372,12 @@ func EachPage(r Reader, resource string, conds []Cond, fn func(fresh []map[strin
 	}
 }
 
-// Closed is the rule of a resource nothing rules: it refuses every request. z0 gives it to every resource that has no Policy and no source.
-func Closed(context.Context, Reader, Request) (Decision, error) { return Deny(), nil }
+// Closed is the rule of a resource nothing rules: it refuses every request. z0 gives it to every resource that has no Judge and no source.
+func Closed(context.Context, Reader, Request) (Verdict, error) { return Deny(), nil }
 
-// A Rule decides what an actor may do with a resource. It must be a pure function of its arguments and its reads:
+// A JudgeFunc decides what an actor may do with a resource. It must be a pure function of its arguments and its reads:
 // the transaction may run again, and so the rule.
-type Rule func(ctx context.Context, r Reader, req Request) (Decision, error)
+type JudgeFunc func(ctx context.Context, r Reader, req Request) (Verdict, error)
 
 // A Hook completes or refuses the record of a create, an update and a patch, before the rule is asked about it: req has the
 // Resource, the Actor, the Op and Old (the stored record; nil for a create), and rec is a copy of the new record, with its system

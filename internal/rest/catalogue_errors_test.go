@@ -67,7 +67,7 @@ func (s pbStore) View(ctx context.Context, f func(model.Tx) error) error {
 func newPbWorld(t *testing.T) *pbWorld {
 	t.Helper()
 	w := &pbWorld{t: t, ids: map[string][]string{}}
-	rule := func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+	rule := func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 		if w.deny.Load() && req.Op == model.OpDelete {
 			return model.Deny(), nil
 		}
@@ -75,7 +75,7 @@ func newPbWorld(t *testing.T) *pbWorld {
 			return model.Refuse("deals-access", "default", "undetermined", ""), nil
 		}
 		if w.scope.Load() && req.Op == model.OpDelete {
-			return model.Decision{}, &model.ScopeError{Scopes: []string{"admin"}}
+			return model.Verdict{}, &model.ScopeError{Scopes: []string{"admin"}}
 		}
 		return model.Allow(), nil
 	}
@@ -86,14 +86,14 @@ func newPbWorld(t *testing.T) *pbWorld {
 		return nil
 	}
 	rs := []model.Resource{
-		{Name: "client", Plural: "clients", Policy: rule, Hook: hook, Fields: []model.Field{{Name: "name", Type: model.String, Unique: true, MaxLength: 50}}},
-		{Name: "deal", Plural: "deals", Policy: rule, Hook: hook, Fields: []model.Field{
+		{Name: "client", Plural: "clients", Judge: rule, Hook: hook, Fields: []model.Field{{Name: "name", Type: model.String, Unique: true, MaxLength: 50}}},
+		{Name: "deal", Plural: "deals", Judge: rule, Hook: hook, Fields: []model.Field{
 			{Name: "client_id", Type: model.Ref, Target: "client"},
 			{Name: "status", Type: model.String, Enum: []string{"new", "paid", "closed"}, Default: "new", Strict: true},
 			{Name: "note", Type: model.String, Optional: true}},
 			Actions: []model.Action{{Name: "pay", Field: "status", To: "paid", From: []string{"new"}, Input: []string{"note"}}, // a move with a body, and one without
 				{Name: "close", Field: "status", To: "closed", From: []string{"new"}}}},
-		{Name: "tag", Plural: "tags", Policy: rule, Fields: []model.Field{{Name: "label", Type: model.String, MaxLength: 50}}}, // no Hook, no edge
+		{Name: "tag", Plural: "tags", Judge: rule, Fields: []model.Field{{Name: "label", Type: model.String, MaxLength: 50}}}, // no Hook, no edge
 	}
 	w.rs = model.Link(rs)
 	h, err := Handler(rs, pbStore{testdb.NewStore(t, rs...), w})

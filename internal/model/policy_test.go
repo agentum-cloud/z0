@@ -121,17 +121,17 @@ func TestMatches(t *testing.T) {
 
 func TestADecisionIsADenialUntilAllowed(t *testing.T) {
 	t.Parallel()
-	if (Decision{}).Allowed || Deny().Allowed || !Allow().Allowed {
+	if (Verdict{}).Allowed || Deny().Allowed || !Allow().Allowed {
 		t.Error("the zero Decision and Deny deny, Allow allows")
 	}
 }
 
 func TestLinkGivesEachResourceItsPeers(t *testing.T) {
 	t.Parallel()
-	rule := func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-	rs := Link([]Resource{{Name: "a", Plural: "as"}, {Name: "b", Plural: "bs", Policy: rule}})
+	rule := func(context.Context, Reader, Request) (Verdict, error) { return Allow(), nil }
+	rs := Link([]Resource{{Name: "a", Plural: "as"}, {Name: "b", Plural: "bs", Judge: rule}})
 	for _, r := range rs {
-		if len(r.Peers) != 2 || r.Peers["b"].Policy == nil || len(r.Peers["a"].Peers) != 2 {
+		if len(r.Peers) != 2 || r.Peers["b"].Judge == nil || len(r.Peers["a"].Peers) != 2 {
 			t.Errorf("%s: %d", r.Name, len(r.Peers))
 		}
 	}

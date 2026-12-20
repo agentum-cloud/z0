@@ -43,11 +43,11 @@ func asVia(h http.Handler, id, via string, scopes []string) http.Handler {
 
 func replayed(r reply) bool { return r.hdr.Get("Idempotent-Replayed") == "true" }
 
-type noteRule = func(context.Context, model.Reader, model.Request) (model.Decision, error)
+type noteRule = func(context.Context, model.Reader, model.Request) (model.Verdict, error)
 
 func noteHandler(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store, rule noteRule) http.Handler {
 	t.Helper()
-	rs := model.Link([]model.Resource{{Name: "note", Plural: "notes", Policy: rule,
+	rs := model.Link([]model.Resource{{Name: "note", Plural: "notes", Judge: rule,
 		Fields: []model.Field{{Name: "title", Type: model.String, MaxLength: 50, Optional: true}, {Name: "memo", Type: model.String, MaxLength: 50, Optional: true},
 			{Name: "state", Type: model.String, MaxLength: 10, Enum: []string{"draft", "sent"}, Default: "draft"}},
 		Actions: []model.Action{{Name: "send", Field: "state", To: "sent", From: []string{"draft"}}}}})
@@ -61,7 +61,7 @@ func noteHandler(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 // replayFalsifiedRule (law 1): a rule that allows a write of a draft only is not asked again by the replay, which would find the record no
 // longer a draft and refuse its own write: the client would retry with a new key and write twice.
 func replayFalsifiedRule(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
-	h := noteHandler(t, mk, func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+	h := noteHandler(t, mk, func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 		if (req.Op == model.OpPatch || req.Op == model.OpDelete) && (req.Old["title"] != "draft" || req.Action == "send" && req.Old["state"] != "draft") {
 			return model.Deny(), nil
 		}
@@ -83,7 +83,7 @@ func replayFalsifiedRule(t *testing.T, mk func(t *testing.T, rs []model.Resource
 // replayHyperDelete (law 3): the hypermedia answer of a delete shows the record it hid, so its replay asks the get of the deleted records,
 // which a rule may hide (a 403); the plain 204 shows none, and asks the names kept alone.
 func replayHyperDelete(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
-	h := noteHandler(t, mk, func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+	h := noteHandler(t, mk, func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 		if req.Op == model.OpGet && req.IncludeDeleted {
 			return model.Deny(), nil
 		}
@@ -235,7 +235,7 @@ func replayUncheckedBatch(t *testing.T, mk func(t *testing.T, rs []model.Resourc
 // body, never a 403 or a 404. A record it may read is shown as that get shows it: masked, and in hypermedia.
 func replayShown(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
 	get, getErr := model.Allow(), error(nil)
-	h := noteHandler(t, mk, func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+	h := noteHandler(t, mk, func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 		if req.Op == model.OpGet {
 			return get, getErr
 		}
@@ -293,7 +293,7 @@ func replayShown(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.
 // replayUncheckedMoveWithEdit (law 2): a move with another edit, written with no token check, keeps both names, and its replay by a checked
 // token asks both.
 func replayUncheckedMoveWithEdit(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Store) {
-	h := noteHandler(t, mk, func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil })
+	h := noteHandler(t, mk, func(context.Context, model.Reader, model.Request) (model.Verdict, error) { return model.Allow(), nil })
 	path := "/notes/" + mustCreate(t, h, "notes", `{"title":"draft"}`).rec["id"].(string)
 	send := func(h http.Handler) reply {
 		return call(h, "PATCH", path, `{"state":"sent","memo":"m"}`, "Idempotency-Key", "me", "If-Match", `"1"`)

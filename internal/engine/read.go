@@ -61,7 +61,7 @@ func get(ctx context.Context, tx model.Tx, r model.Resource, id string, withDele
 // and with no Secret. A record the rule refuses is not found, as for a client. An error of the database is the transaction's, for it to run again.
 func getAs(ctx context.Context, rd *reader, resource, id string) (map[string]any, bool, error) {
 	r, ok := rd.peers[resource]
-	if !ok || r.Policy == nil {
+	if !ok || r.Judge == nil {
 		return nil, false, nil
 	}
 	rec, ok, shown, err := getMask(withoutChain(ctx), rd.tx, r, id, false)
@@ -87,7 +87,7 @@ func getAs(ctx context.Context, rd *reader, resource, id string) (map[string]any
 // and returns the record as stored: its existence for the principal is what it answers, its fields are core's own to read (a version).
 func getDeletedAs(ctx context.Context, rd *reader, resource, id string) (map[string]any, bool, error) {
 	r, ok := rd.peers[resource]
-	if !ok || r.Policy == nil {
+	if !ok || r.Judge == nil {
 		return nil, false, nil
 	}
 	rec, ok, _, err := getMask(withoutChain(ctx), rd.tx, r, id, true)

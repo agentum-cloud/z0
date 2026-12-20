@@ -158,8 +158,8 @@ func TestRuleSeesOldAndNew(t *testing.T) {
 func TestRuleCannotChangeTheWrite(t *testing.T) {
 	t.Parallel()
 	a := newApp(t, true)
-	inner := a.doc.Policy
-	a.doc.Policy = func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+	inner := a.doc.Judge
+	a.doc.Judge = func(ctx context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
 		if req.Old != nil {
 			req.Old["title"] = "tampered"
 			req.New["title"] = "tampered"
@@ -186,14 +186,14 @@ func TestLockedDocumentAndItsComments(t *testing.T) {
 		d, ok, _ := rd.Get("doc", s)
 		return ok && d["title"] == "locked"
 	}
-	inner := a.doc.Policy
-	a.doc.Policy = func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+	inner := a.doc.Judge
+	a.doc.Judge = func(ctx context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
 		if req.Old != nil && req.Old["title"] == "locked" { // once locked, no change, not even an unlock
 			return model.Deny(), nil
 		}
 		return inner(ctx, rd, req)
 	}
-	a.cmt.Policy = func(_ context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+	a.cmt.Judge = func(_ context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
 		for _, rec := range []map[string]any{req.Old, req.New} {
 			if rec != nil && locked(rd, rec["doc_id"]) {
 				return model.Deny(), nil
@@ -288,10 +288,10 @@ func TestRestoreOfADeletedRecordAsAGetAnswersIt(t *testing.T) {
 //testhygiene:serial slog.SetDefault: it reads the process log
 func TestARuleErrorUnderANotFoundIsLogged(t *testing.T) {
 	a := newApp(t, true)
-	inner := a.doc.Policy
-	a.doc.Policy = func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+	inner := a.doc.Judge
+	a.doc.Judge = func(ctx context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
 		if req.Op == model.OpPatch {
-			return model.Decision{}, errors.New("the rule failed on the stored record")
+			return model.Verdict{}, errors.New("the rule failed on the stored record")
 		}
 		return inner(ctx, rd, req)
 	}

@@ -133,8 +133,8 @@ type writeTally struct{ allowed, denied int }
 
 // allowAll lets every request through in place of the table in force: a spy of the world, for the records a trial writes by creators its
 // table may refuse (the table itself is put in force through the API, as everywhere).
-func allowAll(model.Rule) model.Rule {
-	return func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }
+func allowAll(model.JudgeFunc) model.JudgeFunc {
+	return func(context.Context, model.Reader, model.Request) (model.Verdict, error) { return model.Allow(), nil }
 }
 
 // item is a fresh record of the store and the actors that wrote it, as the rule is asked of it.

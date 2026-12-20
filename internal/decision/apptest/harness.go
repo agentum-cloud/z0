@@ -44,13 +44,13 @@ func assemble(schemas []z0.Interface, opts ...z0.Option) (*z0.App, *decision.Jud
 }
 
 // assembleAround is assemble with around (nil for none) wrapped around the rule the judge gives each resource ([decision.Judge.Around]).
-func assembleAround(around func(string, model.Rule) model.Rule, schemas []z0.Interface, opts ...z0.Option) (*z0.App, *decision.Judge, error) {
+func assembleAround(around func(string, model.JudgeFunc) model.JudgeFunc, schemas []z0.Interface, opts ...z0.Option) (*z0.App, *decision.Judge, error) {
 	return assembleOwned("", around, schemas, opts...)
 }
 
 // assembleOwned is assembleAround with Z0_OWNER set to owners (when not empty) while z0.New reads it. Owners come from the process env alone,
 // and a parallel test cannot t.Setenv: the lock that builds one app at a time also gives each its own value, and the value is put back.
-func assembleOwned(owners string, around func(string, model.Rule) model.Rule, schemas []z0.Interface, opts ...z0.Option) (*z0.App, *decision.Judge, error) {
+func assembleOwned(owners string, around func(string, model.JudgeFunc) model.JudgeFunc, schemas []z0.Interface, opts ...z0.Option) (*z0.App, *decision.Judge, error) {
 	assembling.Lock() // decision.Assembled is one hook of the package: worlds of parallel tests are built one at a time
 	defer assembling.Unlock()
 	if owners != "" {
@@ -409,20 +409,20 @@ type World struct {
 
 // Spies wrap the rule the judge gives a resource: a test asks the reference evaluator inside the transaction of each request, beside the
 // compiled table (the judge's own rule, which the spy calls and answers with).
-type Spies struct{ m sync.Map } // resource -> func(next model.Rule) model.Rule
+type Spies struct{ m sync.Map } // resource -> func(next model.JudgeFunc) model.JudgeFunc
 
 // Around is the [decision.Judge.Around] of an app whose resources the spies wrap.
-func (s *Spies) Around(resource string, rule model.Rule) model.Rule {
-	return func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+func (s *Spies) Around(resource string, rule model.JudgeFunc) model.JudgeFunc {
+	return func(ctx context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
 		if w, ok := s.m.Load(resource); ok {
-			return w.(func(model.Rule) model.Rule)(rule)(ctx, rd, req)
+			return w.(func(model.JudgeFunc) model.JudgeFunc)(rule)(ctx, rd, req)
 		}
 		return rule(ctx, rd, req)
 	}
 }
 
 // Spy has wrap asked beside the rule of res from now on (nil: no more); wrap gets the judge's rule and returns the one that answers.
-func (w *World) Spy(res string, wrap func(next model.Rule) model.Rule) {
+func (w *World) Spy(res string, wrap func(next model.JudgeFunc) model.JudgeFunc) {
 	if wrap == nil {
 		w.spies.m.Delete(res)
 		return

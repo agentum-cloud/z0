@@ -192,8 +192,8 @@ func TestListsValuesAndPathAreJudgedOnBothStores(t *testing.T) {
 			}
 			w.Put("paper", paperTable())
 			var evaled []string // what Eval allows, asked inside the transaction of each list
-			w.Spy("paper", func(next model.Rule) model.Rule {
-				return func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+			w.Spy("paper", func(next model.JudgeFunc) model.JudgeFunc {
+				return func(ctx context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
 					if req.Op == "list" {
 						recs, err := rd.List("paper", 100)
 						if err != nil {

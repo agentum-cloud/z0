@@ -83,7 +83,7 @@ type config struct {
 // in force answers every request with a refusal, and the line names these resources (their URL names) and how to give them a table.
 func closedNote(names string, stderr io.Writer) {
 	if names != "" {
-		_, _ = fmt.Fprintf(stderr, "z0: closed, no rule: %s\n  every request to them is refused; to open them write a permission table for each "+
+		_, _ = fmt.Fprintf(stderr, "z0: closed, no table: %s\n  every request to them is refused; to open them write a permission table for each "+
 			"(docs/policy.md, \"Closed by default\"; `<app> init --owner OWNER` puts the first tables in force)\n", names)
 	}
 }

@@ -61,14 +61,14 @@ func RunFiles(t *testing.T, mk func(t *testing.T, rs []model.Resource) model.Sto
 	}, Hook: func(context.Context, model.Request, map[string]any) error {
 		hooked.Add(1) // an upload writes no record: the hook has nothing to judge
 		return errors.New("the hook refuses")
-	}, Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+	}, Judge: func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 		switch req.Actor {
 		case "denied":
 			return model.Deny(), nil
 		case "narrow":
 			return model.Allow(model.CondEq("title", "mine")), nil
 		case "errs":
-			return model.Decision{}, errors.New("the rule errs")
+			return model.Verdict{}, errors.New("the rule errs")
 		case "updates": // may update, not create: any Allow passes
 			if req.Op == model.OpCreate {
 				return model.Deny(), nil

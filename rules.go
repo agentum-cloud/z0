@@ -17,8 +17,8 @@ func (c config) spied(rs []model.Resource) []model.Resource {
 	}
 	out := slices.Clone(rs)
 	for i := range out {
-		base := out[i].Policy
-		out[i].Policy = func(ctx context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+		base := out[i].Judge
+		out[i].Judge = func(ctx context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
 			c.spy(ctx, req)
 			return base(ctx, rd, req)
 		}

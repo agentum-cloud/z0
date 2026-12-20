@@ -42,8 +42,8 @@ func newDecisions(t *testing.T, more ...z0.Interface) decisionsAPI {
 	if err != nil {
 		t.Fatal(err)
 	}
-	all := func(string, model.Rule) model.Rule {
-		return func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }
+	all := func(string, model.JudgeFunc) model.JudgeFunc {
+		return func(context.Context, model.Reader, model.Request) (model.Verdict, error) { return model.Allow(), nil }
 	}
 	auth := z0.WithAuth(aud, verify, "https://idp.test")
 	app, _, err := assembleAround(all, schemas, pgFor(t, schemas, auth), auth)

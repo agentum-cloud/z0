@@ -42,7 +42,7 @@ func newCreateFixture(t *testing.T, status bool, denyActivate bool, hook model.H
 	}
 	f := &createFixture{t: t}
 	r := model.Resource{Name: "key", Plural: "keys", Fields: fs, Actions: moves, Hook: hook, Only: map[string]string{model.ActivateAction: model.CoreOwner}, // as the assembly gives every Digest resource
-		Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+		Judge: func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 			f.asked = append(f.asked, string(req.Op)+"/"+req.Action)
 			if denyActivate && req.Action == model.ActivateAction {
 				return model.Deny(), nil
@@ -59,7 +59,7 @@ func newCreateFixture(t *testing.T, status bool, denyActivate bool, hook model.H
 			}
 			return nil
 		},
-		Policy: func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }}
+		Judge: func(context.Context, model.Reader, model.Request) (model.Verdict, error) { return model.Allow(), nil }}
 	rs, err := model.EnableOutbox(model.Link([]model.Resource{r, note}), []model.OutboxHandler{{Name: "h"}})
 	if err != nil {
 		t.Fatal(err)

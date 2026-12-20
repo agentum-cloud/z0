@@ -74,7 +74,7 @@ func uploadServer(t *testing.T) (*httptest.Server, *rowCount) {
 	t.Helper()
 	avatar := model.Resource{Name: "avatar", Plural: "avatars", Fields: []model.Field{
 		{Name: "photo", Type: model.File, MaxSize: 1000, Accept: []string{"image/png"}, Optional: true},
-	}, Policy: func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }}
+	}, Judge: func(context.Context, model.Reader, model.Request) (model.Verdict, error) { return model.Allow(), nil }}
 	rs := model.Link([]model.Resource{avatar})
 	st := testdb.NewStore(t, rs...)
 	rows := &rowCount{FileStore: st.(model.FileStore), live: map[string]bool{}}

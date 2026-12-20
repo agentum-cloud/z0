@@ -43,7 +43,7 @@ func replayedBy(w *httptest.ResponseRecorder) bool {
 // replay, which would find the record no longer a draft and refuse its own write: the client would retry with a new key and write twice.
 func TestReplayOfAWriteThatFalsifiedItsRule(t *testing.T) {
 	t.Parallel()
-	draftOnly := func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+	draftOnly := func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 		if (req.Op == model.OpPatch || req.Op == model.OpDelete) && req.Old["title"] != "draft" {
 			return model.Deny(), nil
 		}
@@ -75,7 +75,7 @@ func TestReplayOfAWriteThatFalsifiedItsRule(t *testing.T) {
 // shows none, and asks the names kept alone.
 func TestHyperReplayOfDeleteAsksGetWithDeleted(t *testing.T) {
 	t.Parallel()
-	hideTrash := func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+	hideTrash := func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 		if req.Op == model.OpGet && req.IncludeDeleted {
 			return model.Deny(), nil
 		}

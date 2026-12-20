@@ -19,7 +19,7 @@ import (
 func TestOutboxOfAPolicy(t *testing.T) {
 	t.Parallel()
 	note := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "text", Type: model.String, MaxLength: 20}},
-		Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+		Judge: func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 			if req.Actor == "mallory" {
 				return model.Deny(), nil
 			}
@@ -95,7 +95,7 @@ func TestOutboxOfAPolicy(t *testing.T) {
 func TestARefusedWriteLeavesNoMessageEvenWhenTheCallerCommits(t *testing.T) {
 	t.Parallel()
 	note := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "text", Type: model.String, MaxLength: 20}},
-		Policy: func(context.Context, model.Reader, model.Request) (model.Decision, error) {
+		Judge: func(context.Context, model.Reader, model.Request) (model.Verdict, error) {
 			return model.Allow(model.CondEq("text", "ok")), nil
 		}}
 	rs := model.Link([]model.Resource{note})

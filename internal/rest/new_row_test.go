@@ -46,7 +46,7 @@ func TestAMoveIsOneMoreRow(t *testing.T) {
 	t.Cleanup(moreRows.Reset)
 
 	denyPatch := false
-	rule := func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+	rule := func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 		if denyPatch && req.Op == model.OpPatch { // what the row's run does
 			return model.Deny(), nil
 		}
@@ -136,8 +136,8 @@ func TestTheTableIsBuiltOncePerHandler(t *testing.T) {
 	built := 0
 	moreRows.Set(func(model.Resource) []operation { built++; return nil })
 	t.Cleanup(moreRows.Reset)
-	rs := policyApp(func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil })
-	rs[1].Policy = rs[0].Policy
+	rs := policyApp(func(context.Context, model.Reader, model.Request) (model.Verdict, error) { return model.Allow(), nil })
+	rs[1].Judge = rs[0].Judge
 	h, err := Handler(rs, testdb.NewStore(t, rs...))
 	if err != nil {
 		t.Fatal(err)

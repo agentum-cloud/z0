@@ -25,7 +25,7 @@ func RunFileServe(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 	doc := model.Resource{Name: "doc", Plural: "docs", Fields: []model.Field{
 		{Name: "owner", Type: model.String, MaxLength: 20, Filter: true},
 		{Name: "scan", Type: model.File, MaxSize: 1 << 10, Accept: []string{"image/png", "application/pdf", "image/svg+xml"}, Optional: true},
-	}, Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+	}, Judge: func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 		if req.Actor == "" {
 			return model.Deny(), nil
 		}

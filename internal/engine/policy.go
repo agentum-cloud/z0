@@ -267,7 +267,7 @@ func ruleScope(ctx context.Context, rd *reader, r model.Resource, req model.Requ
 	if confirmsFact(ctx, r, req) { // after the guards above, before any row: a fact its handler checked itself
 		return nil, nil
 	}
-	if r.Policy == nil { // z0 gives the engine no resource without a rule (the assembly closes them): this is the engine's own test fixtures
+	if r.Judge == nil { // z0 gives the engine no resource without a rule (the assembly closes them): this is the engine's own test fixtures
 		return nil, nil
 	}
 	req = asked(req)
@@ -323,11 +323,11 @@ func confirmsFact(ctx context.Context, r model.Resource, req model.Request) bool
 }
 
 // ask calls the rule of r: the judge, a function of core.
-func ask(ctx context.Context, r model.Resource, rd *reader, req model.Request) (model.Decision, error) {
+func ask(ctx context.Context, r model.Resource, rd *reader, req model.Request) (model.Verdict, error) {
 	// a question (z0.Allowed) from the rule reads through the transaction the rule is asked in, never a second one: a request that holds a
 	// connection and waits for another would block a pool smaller than its callers
 	ctx = model.WithAsker(ctx, func(c context.Context, q model.Request) error { return allowed(c, rd, rd.peers, q) })
-	return r.Policy(ctx, rd, req)
+	return r.Judge(ctx, rd, req)
 }
 
 // reader is the model.Reader of a rule: it reads the transaction of the request, raw.
@@ -629,7 +629,7 @@ func canDo(ctx context.Context, tx model.Tx, t model.Resource, op model.Op) (fs 
 // whyOut is why rec is outside the rule of r, when the decision that leaves it out says (model.Explain): nil when none does. Each rule
 // of reqs is asked again (it is a pure function of its arguments and reads). The error is the database's, which is not a refusal.
 func whyOut(ctx context.Context, rd *reader, r model.Resource, rec model.Record, reqs ...model.Request) (why *model.Why, err error) {
-	if r.Policy == nil {
+	if r.Judge == nil {
 		return nil, nil
 	}
 	var readErr error
