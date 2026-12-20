@@ -81,10 +81,10 @@ func (w *flowWorld) unknownRun(name, def, node string) (run string, row map[stri
 
 // settleWindows makes the window of a key shorter than L (one try to send again is past it) and L settleLanding.
 func settleWindows(t *testing.T) {
-	tuneOf(t).flowPoll.Set(40 * time.Millisecond)
-	tuneOf(t).flowKeyWindow.Set(300 * time.Millisecond)
-	tuneOf(t).flowSendDeadline.Set(settleLanding / 2)
-	t.Cleanup(func() { tuneOf(t).flowPoll.Set(0); tuneOf(t).flowKeyWindow.Set(0); tuneOf(t).flowSendDeadline.Set(0) })
+	tuneOf(t).FlowPoll.Set(40 * time.Millisecond)
+	tuneOf(t).FlowKeyWindow.Set(300 * time.Millisecond)
+	tuneOf(t).FlowSendDeadline.Set(settleLanding / 2)
+	t.Cleanup(func() { tuneOf(t).FlowPoll.Set(0); tuneOf(t).FlowKeyWindow.Set(0); tuneOf(t).FlowSendDeadline.Set(0) })
 }
 
 // settle asks the settle of the run as ann with the claim.
@@ -213,8 +213,8 @@ func TestARetryNeverReopensASettledStep(t *testing.T) {
 		run, row := w.unknownRun("crash", defOf(payA(rid, ""), `{"stepId":"b","operationId":"create_refund","requestBody":{"amount":41}}`), "a")
 		landedAfter(t, row)
 		allow()
-		tuneOf(t).flowStopped.Store(true) // the driver stops before its move: the delivery of the settle moves nothing
-		t.Cleanup(func() { tuneOf(t).flowStopped.Store(false) })
+		tuneOf(t).FlowStopped.Store(true) // the driver stops before its move: the delivery of the settle moves nothing
+		t.Cleanup(func() { tuneOf(t).FlowStopped.Store(false) })
 		if code, m := w.settle(run, `{"node":"a","landed":true,"outputs":{"rid":"`+rid+`","st":"paid"}}`); code != 200 {
 			t.Fatalf("settle: %d %v", code, m)
 		}
@@ -222,7 +222,7 @@ func TestARetryNeverReopensASettledStep(t *testing.T) {
 		if r, st := w.run(run), w.stepRows(run, "a"); r["status"] != fl.RunIncident || len(st) != 1 || st[0]["status"] != fl.StepCompleted {
 			t.Fatalf("after the settle and no move: the run %v, the step %v", r["status"], st)
 		}
-		tuneOf(t).flowStopped.Store(false)
+		tuneOf(t).FlowStopped.Store(false)
 		if code, m := w.retry(run); code != 200 {
 			t.Fatalf("retry: %d %v", code, m)
 		}
@@ -421,7 +421,7 @@ func TestAMoveNeverReopensASentTry(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		settleWindows(t)
-		t.Cleanup(func() { tuneOf(t).flowStopped.Store(false) })
+		t.Cleanup(func() { tuneOf(t).FlowStopped.Store(false) })
 		var mu sync.Mutex
 		var keys []string
 		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
@@ -435,7 +435,7 @@ func TestAMoveNeverReopensASentTry(t *testing.T) {
 			mu.Unlock()
 			if first { // it lands, its answer is lost, and the driver stops: the row stays active, sent
 				next.ServeHTTP(httptest.NewRecorder(), r)
-				tuneOf(t).flowStopped.Store(true)
+				tuneOf(t).FlowStopped.Store(true)
 			}
 			w.WriteHeader(http.StatusServiceUnavailable)
 		})
@@ -472,7 +472,7 @@ func TestAMoveNeverReopensASentTry(t *testing.T) {
 		if got, rows := w.run(run), w.stepRows(run, "mk"); got["status"] != fl.RunIncident || got["why"] != fl.OutcomeUnknown || len(rows) != 1 || codeOf(rows[0]) != fl.OutcomeUnknown {
 			t.Fatalf("the driver over the unknown row: the run %v, the rows %v", got, rows)
 		}
-		tuneOf(t).flowStopped.Store(false)
+		tuneOf(t).FlowStopped.Store(false)
 		if code, m := w.settle(run, `{"node":"mk","landed":true}`); code != 200 {
 			t.Fatalf("settle: %d %v", code, m)
 		}
@@ -588,9 +588,9 @@ func TestSettleIsARowOfTheTable(t *testing.T) {
 func TestARowNeverSentIsSentAtResume(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		tuneOf(t).flowPoll.Set(40 * time.Millisecond)
-		tuneOf(t).flowKeyWindow.Set(300 * time.Millisecond)
-		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0); tuneOf(t).flowKeyWindow.Set(0) })
+		tuneOf(t).FlowPoll.Set(40 * time.Millisecond)
+		tuneOf(t).FlowKeyWindow.Set(300 * time.Millisecond)
+		t.Cleanup(func() { tuneOf(t).FlowPoll.Set(0); tuneOf(t).FlowKeyWindow.Set(0) })
 		var mu sync.Mutex
 		var w *flowWorld
 		var run string

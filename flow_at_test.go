@@ -236,8 +236,8 @@ func TestAtMissedWindowRunsOnce(t *testing.T) {
 func TestDueIntoThePastRunsAtTheWrite(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		tuneOf(t).flowWaitPollTest.Set(100 * time.Millisecond)
-		t.Cleanup(func() { tuneOf(t).flowWaitPollTest.Set(0) })
+		tuneOf(t).FlowWaitPoll.Set(100 * time.Millisecond)
+		t.Cleanup(func() { tuneOf(t).FlowWaitPoll.Set(0) })
 		w := newAtWorld(t, mk)
 		fid, vid := w.atSetup("past", atTrigger("due_at", ""))
 		a := w.invoice("due_at", time.Now().Add(48*time.Hour), "")

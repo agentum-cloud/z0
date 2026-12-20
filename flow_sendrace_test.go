@@ -94,8 +94,8 @@ func stale(t *testing.T, w *flowWorld, run, node, answer string, err error) {
 func TestSendRaceReadsAgain(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		tuneOf(t).flowStopped.Store(true)
-		t.Cleanup(func() { tuneOf(t).flowStopped.Store(false) })
+		tuneOf(t).FlowStopped.Store(true)
+		t.Cleanup(func() { tuneOf(t).FlowStopped.Store(false) })
 		w := newFlowWorld(t, mk)
 		fid, vid := w.flow("send", defOf(reserve("a", 1)))
 		w.rows(fid)
@@ -116,8 +116,8 @@ func TestSendRaceReadsAgain(t *testing.T) {
 func TestSendRaceUndoReadsAgain(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		tuneOf(t).flowStopped.Store(true)
-		t.Cleanup(func() { tuneOf(t).flowStopped.Store(false) })
+		tuneOf(t).FlowStopped.Store(true)
+		t.Cleanup(func() { tuneOf(t).FlowStopped.Store(false) })
 		w := newFlowWorld(t, mk)
 		paid := w.paidRefund()
 		fid, vid := w.flow("undo", defOf(reserve("a", 1), refused(paid)))

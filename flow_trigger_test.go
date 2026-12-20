@@ -297,8 +297,8 @@ func TestManualStartInputIsASnapshot(t *testing.T) {
 		w.rows(fid)
 		w.activateVersion(vid)
 		rec := w.make("/refunds", `{"amount":7}`)
-		tuneOf(t).flowStopped.Store(true)
-		t.Cleanup(func() { tuneOf(t).flowStopped.Store(false) })
+		tuneOf(t).FlowStopped.Store(true)
+		t.Cleanup(func() { tuneOf(t).FlowStopped.Store(false) })
 		code, m := w.call("POST", "/flow_runs", `{"flow_id":"`+fid+`","record_id":"`+rec+`"}`)
 		if code != 201 {
 			t.Fatalf("start: %d %v", code, m)
@@ -307,7 +307,7 @@ func TestManualStartInputIsASnapshot(t *testing.T) {
 			t.Fatal("edit")
 		}
 		w.quiet() // both rows delivered as nothing, so the runner cannot meet the manual drive below on the key
-		tuneOf(t).flowStopped.Store(false)
+		tuneOf(t).FlowStopped.Store(false)
 		run := m["id"].(string)
 		if err := (&flowRunner{e: w.app.flow, ctx: w.app.carry(t.Context()), api: w.app.engineAPI, id: run}).drive(); err != nil {
 			t.Fatal(err)

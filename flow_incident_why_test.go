@@ -230,8 +230,8 @@ func TestStepHookAdmitsOnlyTheRefusalCodes(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk)
 		fid, vid := w.flow("refund", defOf(mkStep))
-		tuneOf(t).flowStopped.Store(true)
-		t.Cleanup(func() { tuneOf(t).flowStopped.Store(false) })
+		tuneOf(t).FlowStopped.Store(true)
+		t.Cleanup(func() { tuneOf(t).FlowStopped.Store(false) })
 		run := w.start(fid, vid, "bob", "", "k1")
 		ctx := w.app.carry(t.Context())
 		for i, c := range []struct {

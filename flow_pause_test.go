@@ -278,8 +278,8 @@ func TestPauseVsTimer(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		quickOutbox(t)
-		tuneOf(t).flowPoll.Set(100 * time.Millisecond) // a row that asked to be delivered again would be, within the window
-		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0) })
+		tuneOf(t).FlowPoll.Set(100 * time.Millisecond) // a row that asked to be delivered again would be, within the window
+		t.Cleanup(func() { tuneOf(t).FlowPoll.Set(0) })
 		var mu sync.Mutex
 		var run string
 		reads := 0
@@ -358,8 +358,8 @@ func TestResumeKeepsWaiting(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		const p = time.Minute
-		tuneOf(t).flowWaitPollTest.Set(p)
-		t.Cleanup(func() { tuneOf(t).flowWaitPollTest.Set(0) })
+		tuneOf(t).FlowWaitPoll.Set(p)
+		t.Cleanup(func() { tuneOf(t).FlowWaitPoll.Set(0) })
 		w := newFlowWorld(t, mk)
 		_, run := waiting(t, w, "5s") // long enough that the resume below comes before the deadline on a loaded machine
 		d0 := w.waits(run)[0]["deadline"]
@@ -384,8 +384,8 @@ func TestResumeKeepsWaiting(t *testing.T) {
 func TestResumeAfterPollEnded(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		tuneOf(t).flowWaitPollTest.Set(300 * time.Millisecond)
-		t.Cleanup(func() { tuneOf(t).flowWaitPollTest.Set(0) })
+		tuneOf(t).FlowWaitPoll.Set(300 * time.Millisecond)
+		t.Cleanup(func() { tuneOf(t).FlowWaitPoll.Set(0) })
 		quickOutbox(t)
 		hideWakes(t)
 		w := newFlowWorld(t, mk)
@@ -745,9 +745,9 @@ func TestRefusedWriteTellsAStrangerNothing(t *testing.T) {
 func TestARefusedMoveOfARunTellsNothingOfItsSteps(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		tuneOf(t).flowPoll.Set(40 * time.Millisecond)
-		tuneOf(t).flowKeyWindow.Set(2500 * time.Millisecond)
-		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0); tuneOf(t).flowKeyWindow.Set(0) })
+		tuneOf(t).FlowPoll.Set(40 * time.Millisecond)
+		tuneOf(t).FlowKeyWindow.Set(2500 * time.Millisecond)
+		t.Cleanup(func() { tuneOf(t).FlowPoll.Set(0); tuneOf(t).FlowKeyWindow.Set(0) })
 		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
 			if r.Method != "POST" || r.URL.Path != "/refunds" {
 				next.ServeHTTP(w, r)

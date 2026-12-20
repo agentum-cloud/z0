@@ -291,8 +291,8 @@ func TestEachTwoDeliveriesOneEffectPerItemSub(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := eachWorld(t, mk, "10")
 		w.eachRows("b", 10, 20, 30)
-		tuneOf(t).flowStopped.Store(true)
-		t.Cleanup(func() { tuneOf(t).flowStopped.Store(false) })
+		tuneOf(t).FlowStopped.Store(true)
+		t.Cleanup(func() { tuneOf(t).FlowStopped.Store(false) })
 		run := w.eachRun(eachDef("b", itemMk+","+itemPay), "k1")
 		ctx := w.app.carry(t.Context())
 		drive := func() error { return (&flowRunner{e: w.app.flow, ctx: ctx, api: w.app.engineAPI, id: run}).drive() }
@@ -337,8 +337,8 @@ func TestEachCancelledDeliveryThenRestartOneEffectPerItem(t *testing.T) {
 		})
 		w := eachWorld(t, mk, "10")
 		w.eachRows("b", 10, 20, 30)
-		tuneOf(t).flowStopped.Store(true)
-		t.Cleanup(func() { tuneOf(t).flowStopped.Store(false) })
+		tuneOf(t).FlowStopped.Store(true)
+		t.Cleanup(func() { tuneOf(t).FlowStopped.Store(false) })
 		run := w.eachRun(eachDef("b", itemMk+","+itemPay), "k1")
 		lease, cancel := context.WithCancel(w.app.carry(t.Context()))
 		defer cancel()
@@ -572,8 +572,8 @@ func TestNothingToUndoSeesItemRows(t *testing.T) {
 func TestPlanRefusedWhileAnItemIsUnknown(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		tuneOf(t).flowPoll.Set(time.Hour) // the driver sends once on each move and then waits
-		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0) })
+		tuneOf(t).FlowPoll.Set(time.Hour) // the driver sends once on each move and then waits
+		t.Cleanup(func() { tuneOf(t).FlowPoll.Set(0) })
 		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
 			if r.Method == "POST" && r.URL.Path == "/refunds" {
 				w.WriteHeader(http.StatusServiceUnavailable) // never lands, never answers
@@ -605,9 +605,9 @@ func TestPlanRefusedWhileAnItemIsUnknown(t *testing.T) {
 func TestEachRetryRefusedWhileAnItemIsUnknown(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		tuneOf(t).flowPoll.Set(40 * time.Millisecond)
-		tuneOf(t).flowKeyWindow.Set(1500 * time.Millisecond)
-		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0); tuneOf(t).flowKeyWindow.Set(0) })
+		tuneOf(t).FlowPoll.Set(40 * time.Millisecond)
+		tuneOf(t).FlowKeyWindow.Set(1500 * time.Millisecond)
+		t.Cleanup(func() { tuneOf(t).FlowPoll.Set(0); tuneOf(t).FlowKeyWindow.Set(0) })
 		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
 			if r.Method == "POST" && r.URL.Path == "/refunds" && strings.Contains(bodyOf(r), `"amount":20`) {
 				w.WriteHeader(http.StatusServiceUnavailable) // never lands, never answers

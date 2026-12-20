@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	dec "github.com/agentum-cloud/z0/internal/decision"
@@ -56,6 +57,45 @@ type App struct {
 	scopeNames   map[string]bool           // the catalogue of the automatic scope check, nil without WithAuth: what Allowed and As check a Principal against, as a request does
 	tune         *tuning                   // the test seams of the app (the config's)
 }
+
+// tuning is the test seams of one app, the config's: a test gives its apps its own, so it changes no other test's app. Each is atomic (a
+// test sets it while the runners of its app read it), and the zero value of each, as a nil tuning, is the default.
+type tuning struct {
+	flowTuning // the driver's
+	// handlerGrace is how long a stopping App waits for the handler in flight, and for the file sweep: 30 seconds. After it the message stays
+	// claimed, and its lease ends.
+	handlerGrace tunable
+	// purgeEvery is how often the Idempotency-Keys older than rest.KeyTTL are forgotten, retention runs and the files are swept: an hour.
+	purgeEvery tunable
+	// settingsPoll is how often a live setting is reread from the resource: a second.
+	settingsPoll tunable
+	// instanceBeat is P, how often the instance writes its heartbeat: model.InstanceBeat.
+	instanceBeat tunable
+	// tuneOutbox adjusts each runner (its lease and poll) before it starts.
+	tuneOutbox atomic.Pointer[func(*outbox.Runner)]
+	// purgeStore forgets the keys in place of rest.PurgeKeys.
+	purgeStore atomic.Pointer[func(context.Context, model.Store, time.Time) (int, error)]
+	// noKEKCheck lets the app start with no key encryption key where it needs one (kekNeed): a test of what a write does then.
+	noKEKCheck atomic.Bool
+}
+
+// of is t, or the defaults when t is nil (a config or an App built by hand).
+func (t *tuning) of() *tuning {
+	if t == nil {
+		return new(tuning)
+	}
+	return t
+}
+
+func (t *tuning) grace() time.Duration    { return t.of().handlerGrace.get(30 * time.Second) }
+func (t *tuning) purge() time.Duration    { return t.of().purgeEvery.get(time.Hour) }
+func (t *tuning) settings() time.Duration { return t.of().settingsPoll.get(time.Second) }
+func (t *tuning) beat() time.Duration     { return t.of().instanceBeat.get(model.InstanceBeat) }
+
+// The driver's, through of: a promoted method on a nil t would panic.
+func (t *tuning) poll() time.Duration     { return t.of().flowTuning.poll() }
+func (t *tuning) waitPoll() time.Duration { return t.of().flowTuning.waitPoll() }
+func (t *tuning) sending() fl.Sending     { return t.of().flowTuning.sending() }
 
 // carry is ctx with the settings of the app: every path that runs code of the app (the token verifier, the middleware, a public handler,
 // the API and what it calls, the explorer, MCP over HTTP) starts from a context made here, from App.ServeHTTP or the stdio server.

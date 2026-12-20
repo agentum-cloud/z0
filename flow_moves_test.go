@@ -130,9 +130,9 @@ func TestRetryTryPlusOne(t *testing.T) {
 func TestRetryOfAnUnknownStepRefused(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		tuneOf(t).flowPoll.Set(40 * time.Millisecond)
-		tuneOf(t).flowKeyWindow.Set(300 * time.Millisecond)
-		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0); tuneOf(t).flowKeyWindow.Set(0) })
+		tuneOf(t).FlowPoll.Set(40 * time.Millisecond)
+		tuneOf(t).FlowKeyWindow.Set(300 * time.Millisecond)
+		t.Cleanup(func() { tuneOf(t).FlowPoll.Set(0); tuneOf(t).FlowKeyWindow.Set(0) })
 		var mu sync.Mutex
 		first := true
 		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {

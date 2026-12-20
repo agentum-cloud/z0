@@ -300,8 +300,8 @@ func TestARowThatExistsDecides(t *testing.T) {
 		w := newFlowWorld(t, mk)
 		fid, vid := w.flow("refund", defT(stepHold))
 		w.rows(fid)
-		tuneOf(t).flowStopped.Store(true)
-		t.Cleanup(func() { tuneOf(t).flowStopped.Store(false) })
+		tuneOf(t).FlowStopped.Store(true)
+		t.Cleanup(func() { tuneOf(t).FlowStopped.Store(false) })
 		run := w.startIn(map[string]any{"amount": 50}, fid, vid, "bob", "", "k1") // `when` (amount above 100) is FALSE
 		ctx := w.app.carry(t.Context())
 		// 18.54 L2: a row is decided at an instant it keeps, required: one without it is refused at the write, never met later as an incident
@@ -311,7 +311,7 @@ func TestARowThatExistsDecides(t *testing.T) {
 		if code, _, b := apiReq(ctx, w.app.engineAPI, "POST", "/flow_steps", `{"flow_run_id":"`+run+`","node":"hold","try":1,"status":"active",`+decidedNow+`}`); code != 201 {
 			t.Fatalf("the row: %d %s", code, b)
 		}
-		tuneOf(t).flowStopped.Store(false)
+		tuneOf(t).FlowStopped.Store(false)
 		// the run's own delivery may land after the driver is let go and drive it too (a send under one key meets itself and asks to come again): the
 		// drive may then be told to wait, and the state it leaves is the same
 		var wait *outbox.WaitError
@@ -334,8 +334,8 @@ func TestTwoRunnersOneAnswer(t *testing.T) {
 		w := newFlowWorld(t, mk)
 		fid, vid := w.flow("refund", defT(stepHold))
 		w.rows(fid)
-		tuneOf(t).flowStopped.Store(true)
-		t.Cleanup(func() { tuneOf(t).flowStopped.Store(false) })
+		tuneOf(t).FlowStopped.Store(true)
+		t.Cleanup(func() { tuneOf(t).FlowStopped.Store(false) })
 		run := w.startIn(map[string]any{"amount": 50}, fid, vid, "bob", "", "k1")
 		ctx := w.app.carry(t.Context())
 		if code, _, b := apiReq(ctx, w.app.engineAPI, "POST", "/flow_steps", `{"flow_run_id":"`+run+`","node":"hold","try":1,"status":"active",`+decidedNow+`}`); code != 201 {

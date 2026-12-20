@@ -37,8 +37,8 @@ type decideWorld struct {
 
 func newDecideWorld(t *testing.T, mk appMaker) *decideWorld {
 	t.Helper()
-	tuneOf(t).flowStopped.Store(true)
-	t.Cleanup(func() { tuneOf(t).flowStopped.Store(false) })
+	tuneOf(t).FlowStopped.Store(true)
+	t.Cleanup(func() { tuneOf(t).FlowStopped.Store(false) })
 	d := &decideWorld{w: newFlowWorld(t, mk)}
 	d.fid, d.vid = d.w.flow("approve", waitDef(paidUntil, "1h"))
 	d.w.rows(d.fid)
@@ -187,7 +187,7 @@ func TestDecideWaitFirstSkipRefused(t *testing.T) {
 		if s := d.w.run(run)["status"]; s != fl.RunRunning {
 			t.Fatalf("the run is %v", s)
 		}
-		tuneOf(t).flowStopped.Store(false)
+		tuneOf(t).FlowStopped.Store(false)
 		d.w.pay(rec)
 		if got := d.w.ends(run); got != fl.RunDone {
 			t.Fatalf("%s: %v %v", got, d.w.steps(run), d.w.waits(run))
@@ -215,7 +215,7 @@ func TestDecideSkipFirstWaitRefused(t *testing.T) {
 		if ws, st := d.w.waits(run), d.w.steps(run); len(ws) != 0 || len(st) != 1 || st["approval"]["status"] != fl.StepSkipped {
 			t.Fatalf("the waits %v, the steps %v: want the skipped row and no wait", ws, st)
 		}
-		tuneOf(t).flowStopped.Store(false)
+		tuneOf(t).FlowStopped.Store(false)
 		if r, _ := d.runner(run, nil); r.driveSafe() != nil {
 			t.Fatal("the drive after the race failed")
 		}
@@ -245,7 +245,7 @@ func TestDecideWrongEndRefused(t *testing.T) {
 		if ws, st := d.w.waits(run), d.w.steps(run); len(ws) != 1 || ws[0]["status"] != fl.WaitMatched || len(st) != 0 {
 			t.Fatalf("the waits %v, the steps %v: want the matched wait and no row", ws, st)
 		}
-		tuneOf(t).flowStopped.Store(false)
+		tuneOf(t).FlowStopped.Store(false)
 		if r, _ := d.runner(run, nil); r.driveSafe() != nil {
 			t.Fatal("the drive after the race failed")
 		}

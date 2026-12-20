@@ -233,7 +233,7 @@ func newConfig(opts []Option) config {
 		o(&c)
 	}
 	c.settings = append(slices.Clone(c.settings), coreSettings...) // core's, whether or not the app registers its own
-	c.flow = &flowEngine{tune: c.tune}                             // the driver of the runs is a handler of the app, the last one
+	c.flow = &flowEngine{tune: &c.tune.of().flowTuning}            // the driver of the runs is a handler of the app, the last one
 	_, register := registerHandler(c.flow.handler(), true)
 	register(&c)
 	_, retain := registerHandler(Handler{Name: retentionHandler}, true) // the pass of retention.go: an authority only, no outbox

@@ -69,9 +69,9 @@ func newFlowWorld(t *testing.T, mk appMaker, extra ...Option) *flowWorld {
 // retry as busy. Every world is built through it (worldOf, pgBoot).
 func pollOf(t *testing.T) {
 	t.Helper()
-	if tuneOf(t).flowPoll.n.Load() == 0 {
-		tuneOf(t).flowPoll.Set(50 * time.Millisecond)
-		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0) })
+	if tuneOf(t).FlowPoll.n.Load() == 0 {
+		tuneOf(t).FlowPoll.Set(50 * time.Millisecond)
+		t.Cleanup(func() { tuneOf(t).FlowPoll.Set(0) })
 	}
 }
 
@@ -356,12 +356,12 @@ func TestRefusalIsIncidentStepsKept(t *testing.T) {
 // tap wraps the api of the engine's handler for the next delivery: f sees each request and may answer in place of the api.
 func tap(t *testing.T, f func(next http.Handler, w http.ResponseWriter, r *http.Request)) {
 	t.Helper()
-	was := tuneOf(t).flowTap.Load()
+	was := tuneOf(t).FlowTap.Load()
 	wrap := func(h http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { f(h, w, r) })
 	}
-	tuneOf(t).flowTap.Store(&wrap)
-	t.Cleanup(func() { tuneOf(t).flowTap.Store(was) })
+	tuneOf(t).FlowTap.Store(&wrap)
+	t.Cleanup(func() { tuneOf(t).FlowTap.Store(was) })
 }
 
 // TestUnknownOutcomeResendsSameKey: a send whose answer is lost (the effect landed, the caller was told 503) is sent again under the same
@@ -372,8 +372,8 @@ func TestUnknownOutcomeResendsSameKey(t *testing.T) {
 		var mu sync.Mutex
 		var keys []string
 		var lost bool
-		tuneOf(t).flowPoll.Set(50 * time.Millisecond)
-		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0) })
+		tuneOf(t).FlowPoll.Set(50 * time.Millisecond)
+		t.Cleanup(func() { tuneOf(t).FlowPoll.Set(0) })
 		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
 			if r.Method != "POST" || r.URL.Path != "/refunds" {
 				next.ServeHTTP(w, r)
@@ -566,12 +566,12 @@ func TestTheSendClockDefaults(t *testing.T) {
 		t.Errorf("the defaults %+v, L %v", got, got.Landing())
 	}
 	tu := new(tuning)
-	tu.flowKeyWindow.Set(time.Hour)
-	tu.flowSendDeadline.Set(time.Second)
+	tu.FlowKeyWindow.Set(time.Hour)
+	tu.FlowSendDeadline.Set(time.Second)
 	if got := tu.sending(); got != (fl.Sending{Window: time.Hour, Deadline: time.Second}) {
 		t.Errorf("the seams set: %+v", got)
 	}
-	tu.flowSendDeadline.Set(0)
+	tu.FlowSendDeadline.Set(0)
 	if got := tu.sending(); got.Deadline != 30*time.Second {
 		t.Errorf("Set(0): %+v", got)
 	}
@@ -585,10 +585,10 @@ func TestTheKeyWindowEndsInOutcomeUnknown(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var mu sync.Mutex
 		var keys []string
-		tuneOf(t).flowPoll.Set(40 * time.Millisecond)
-		tuneOf(t).flowKeyWindow.Set(2500 * time.Millisecond)
-		tuneOf(t).flowSendDeadline.Set(100 * time.Millisecond) // L = 200 ms
-		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0); tuneOf(t).flowKeyWindow.Set(0); tuneOf(t).flowSendDeadline.Set(0) })
+		tuneOf(t).FlowPoll.Set(40 * time.Millisecond)
+		tuneOf(t).FlowKeyWindow.Set(2500 * time.Millisecond)
+		tuneOf(t).FlowSendDeadline.Set(100 * time.Millisecond) // L = 200 ms
+		t.Cleanup(func() { tuneOf(t).FlowPoll.Set(0); tuneOf(t).FlowKeyWindow.Set(0); tuneOf(t).FlowSendDeadline.Set(0) })
 		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
 			if r.Method != "POST" || r.URL.Path != "/refunds" {
 				next.ServeHTTP(w, r)
@@ -656,8 +656,8 @@ func TestRetiredVersionFinishes(t *testing.T) {
 func TestSettleWritesTheWhyCutAtARune(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		tuneOf(t).flowStopped.Store(true)
-		t.Cleanup(func() { tuneOf(t).flowStopped.Store(false) })
+		tuneOf(t).FlowStopped.Store(true)
+		t.Cleanup(func() { tuneOf(t).FlowStopped.Store(false) })
 		w := newFlowWorld(t, mk)
 		fid, vid := w.flow("why", defOf(`{"stepId":"hold","delay":"1h"}`))
 		w.rows(fid)

@@ -42,63 +42,35 @@ func (t *tunable) get(def time.Duration) time.Duration {
 	return def
 }
 
-// tuning is the test seams of one app, the config's: a test gives its apps its own, so it changes no other test's app. Each is atomic (a
-// test sets it while the runners of its app read it), and the zero value of each, as a nil tuning, is the default.
-type tuning struct {
-	// flowPoll is how long until what could not be answered now is asked again: 10 seconds.
-	flowPoll tunable
-	// flowWaitPollTest, when above zero, is P of a wait (the setting's lowest is ten seconds).
-	flowWaitPollTest tunable
-	// flowKeyWindow is W, how long the receiving app remembers an Idempotency-Key (24 hours) less a margin, 23 hours: a step is sent again only
+// flowTuning is the test seams of the driver, part of the app's (tuning). Each is atomic (a test sets it while the runners of its app read it),
+// and the zero value of each is the default.
+type flowTuning struct {
+	// FlowPoll is how long until what could not be answered now is asked again: 10 seconds.
+	FlowPoll tunable
+	// FlowWaitPoll, when above zero, is P of a wait (the setting's lowest is ten seconds).
+	FlowWaitPoll tunable
+	// FlowKeyWindow is W, how long the receiving app remembers an Idempotency-Key (24 hours) less a margin, 23 hours: a step is sent again only
 	// while now + L < its first send + W, on the database's clock (fl.Sending).
-	flowKeyWindow tunable
-	// flowSendDeadline is how long one send of a call may take, from the committed instant of that send: 30 seconds. L is twice it.
-	flowSendDeadline tunable
-	// handlerGrace is how long a stopping App waits for the handler in flight, and for the file sweep: 30 seconds. After it the message stays
-	// claimed, and its lease ends.
-	handlerGrace tunable
-	// purgeEvery is how often the Idempotency-Keys older than rest.KeyTTL are forgotten, retention runs and the files are swept: an hour.
-	purgeEvery tunable
-	// settingsPoll is how often a live setting is reread from the resource: a second.
-	settingsPoll tunable
-	// instanceBeat is P, how often the instance writes its heartbeat: model.InstanceBeat.
-	instanceBeat tunable
-	// flowTap wraps the api the driver writes through; nil is no wrapper.
-	flowTap atomic.Pointer[func(http.Handler) http.Handler]
-	// flowStopped says the handler of the runs drives nothing: the test writes the rows of a run itself.
-	flowStopped atomic.Bool
-	// tuneOutbox adjusts each runner (its lease and poll) before it starts.
-	tuneOutbox atomic.Pointer[func(*outbox.Runner)]
-	// purgeStore forgets the keys in place of rest.PurgeKeys.
-	purgeStore atomic.Pointer[func(context.Context, model.Store, time.Time) (int, error)]
-	// noKEKCheck lets the app start with no key encryption key where it needs one (kekNeed): a test of what a write does then.
-	noKEKCheck atomic.Bool
+	FlowKeyWindow tunable
+	// FlowSendDeadline is how long one send of a call may take, from the committed instant of that send: 30 seconds. L is twice it.
+	FlowSendDeadline tunable
+	// FlowTap wraps the api the driver writes through; nil is no wrapper.
+	FlowTap atomic.Pointer[func(http.Handler) http.Handler]
+	// FlowStopped says the handler of the runs drives nothing: the test writes the rows of a run itself.
+	FlowStopped atomic.Bool
 }
 
-// of is t, or the defaults when t is nil (a config or an App built by hand).
-func (t *tuning) of() *tuning {
-	if t == nil {
-		return new(tuning)
-	}
-	return t
-}
-
-func (t *tuning) poll() time.Duration      { return t.of().flowPoll.get(10 * time.Second) }
-func (t *tuning) waitPoll() time.Duration  { return t.of().flowWaitPollTest.get(0) }
-func (t *tuning) keyWindow() time.Duration { return t.of().flowKeyWindow.get(23 * time.Hour) }
-func (t *tuning) grace() time.Duration     { return t.of().handlerGrace.get(30 * time.Second) }
-func (t *tuning) purge() time.Duration     { return t.of().purgeEvery.get(time.Hour) }
-func (t *tuning) settings() time.Duration  { return t.of().settingsPoll.get(time.Second) }
-func (t *tuning) beat() time.Duration      { return t.of().instanceBeat.get(model.InstanceBeat) }
+func (t *flowTuning) poll() time.Duration     { return t.FlowPoll.get(10 * time.Second) }
+func (t *flowTuning) waitPoll() time.Duration { return t.FlowWaitPoll.get(0) }
 
 // sending is the clock of a call's send that the Hook of a step reads: W and the deadline of one send.
-func (t *tuning) sending() fl.Sending {
-	return fl.Sending{Window: t.keyWindow(), Deadline: t.of().flowSendDeadline.get(30 * time.Second)}
+func (t *flowTuning) sending() fl.Sending {
+	return fl.Sending{Window: t.FlowKeyWindow.get(23 * time.Hour), Deadline: t.FlowSendDeadline.get(30 * time.Second)}
 }
 
 // tapped is api as the driver writes through it, wrapped by the test's tap when there is one.
 func (e *flowEngine) tapped(api http.Handler) http.Handler {
-	if f := e.tune.of().flowTap.Load(); f != nil {
+	if f := e.tune.FlowTap.Load(); f != nil {
 		return (*f)(api)
 	}
 	return api
@@ -109,7 +81,7 @@ type flowEngine struct {
 	ops fl.Ops
 	// clock, when a test sets it on its app's engine, is the clock the schedules are due by (atomic: the runner of the app reads it).
 	clock atomic.Pointer[func() time.Time]
-	tune  *tuning // the test seams of the app
+	tune  *flowTuning // the test seams of the app
 }
 
 // now is the instant a schedule is due by: the real clock, or the test's. The waits and the steps of a run read the real clock, and the
@@ -153,7 +125,7 @@ func (e *flowEngine) handler() Handler {
 			return tags
 		},
 		Func: func(ctx context.Context, api http.Handler, ev Event) error {
-			if e.tune.of().flowStopped.Load() {
+			if e.tune.FlowStopped.Load() {
 				return nil
 			}
 			run := &flowRunner{e: e, ctx: ctx, api: e.tapped(api), id: ev.RecordID}

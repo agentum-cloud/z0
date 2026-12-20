@@ -154,8 +154,8 @@ func TestCompensateKeepsTheWait(t *testing.T) {
 func TestCompensateEmptyPlanIsIncident(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		tuneOf(t).flowPoll.Set(time.Hour) // the driver sends once on each move and then waits
-		t.Cleanup(func() { tuneOf(t).flowPoll.Set(0) })
+		tuneOf(t).FlowPoll.Set(time.Hour) // the driver sends once on each move and then waits
+		t.Cleanup(func() { tuneOf(t).FlowPoll.Set(0) })
 		var mu sync.Mutex
 		posts := 0
 		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
