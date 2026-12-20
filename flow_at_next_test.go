@@ -80,6 +80,27 @@ func TestAtNextDuePhantomCoveredByClamp(t *testing.T) {
 	})
 }
 
+// TestAtNextDueReadsEveryPage: the read of the next due takes every page of the records due within P (a list is in the order they were made, not
+// by the date): the earliest due, made last on the second page, is the RetryAt.
+func TestAtNextDueReadsEveryPage(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		tuneOf(t).FlowWaitPoll.Set(5 * time.Minute)
+		t.Cleanup(func() { tuneOf(t).FlowWaitPoll.Set(0) })
+		w := newAtWorld(t, mk)
+		_, vid, began := w.atFlow("pages", "due_at", "")
+		at := atDue(began, 0)
+		for range 200 {
+			w.invoice("due_at", at.Add(-time.Minute), "")
+		}
+		w.invoice("due_at", at.Add(-4*time.Minute), "")
+		w.setNow(at.Add(-5 * time.Minute))
+		if d := retryIn(t, w.fire(vid)); !near(d, time.Minute) {
+			t.Errorf("the pass asks again in %v, want the earliest due's 1m", d)
+		}
+	})
+}
+
 // TestAtDateOnTimeWithPFiveMinutes (19.5 acceptance): with P at five minutes, a date 30 s ahead runs within seconds of it: one written before the
 // pass, which reads it as its next due, and one written after it, whose own row comes back at its due and makes a pass.
 func TestAtDateOnTimeWithPFiveMinutes(t *testing.T) {
