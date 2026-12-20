@@ -11,6 +11,34 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
+// TestTheRecordsAnEvaluateJudges: the version in force is judged on the stored record for a get and a delete, and, for an action, on the
+// record the action leaves (its field set to its To) then the stored one, with Old and New set; no record is a 404.
+func TestTheRecordsAnEvaluateJudges(t *testing.T) {
+	t.Parallel()
+	item := model.Resource{Name: "item", Plural: "items", Fields: []model.Field{{Name: "status", Type: model.String}},
+		Actions: []model.Action{{Name: "approve", Field: "status", From: []string{"new"}, To: "approved"}}}
+	j := New([]model.Resource{item}, nil, Options{})
+	rec := map[string]any{"id": "r", "status": "new"}
+	for _, op := range []model.Op{model.OpGet, model.OpDelete} {
+		e := &Evaluator{req: model.Request{Op: op}}
+		if got := j.stored(e, &Evaluation{record: rec}, "item"); len(got) != 1 || got[0]["status"] != "new" {
+			t.Errorf("%s: judged on %v, want the stored record", op, got)
+		}
+	}
+	e := &Evaluator{req: model.Request{Op: model.OpPatch, Action: "approve"}}
+	got := j.stored(e, &Evaluation{record: rec}, "item")
+	if len(got) != 2 || got[0]["status"] != "approved" || got[1]["status"] != "new" || e.req.New["status"] != "approved" || e.req.Old["status"] != "new" {
+		t.Errorf("an action: judged on %v (old %v new %v), want the record it leaves then the stored one", got, e.req.Old, e.req.New)
+	}
+	if rec["status"] != "new" {
+		t.Errorf("the stored record was changed: %v", rec)
+	}
+	ev := &Evaluation{}
+	if got := j.stored(&Evaluator{req: model.Request{Op: model.OpGet}}, ev, "item"); got != nil || ev.status != 404 {
+		t.Errorf("no record: %v, status %d, want none and 404", got, ev.status)
+	}
+}
+
 // The draft contract types a $actor and $request slot as the judge does: from the one list of the facts. (A set is no scalar: no input is one.)
 func TestSlotKindsAreTheFactsOwn(t *testing.T) {
 	t.Parallel()

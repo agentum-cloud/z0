@@ -225,6 +225,24 @@ func TestStepWritesWhatTheRunRefuses(t *testing.T) {
 	}
 }
 
+// TestTriggerFieldsOnlyOnAnUpdateOrAPatch: a trigger's `fields` is accepted on an update and a patch event, and refused at /trigger/fields
+// on a create and on an action event (an action names its own field).
+func TestTriggerFieldsOnlyOnAnUpdateOrAPatch(t *testing.T) {
+	t.Parallel()
+	c := newCatalogue([]model.Resource{{Name: "item", Plural: "items", Fields: []model.Field{{Name: "title", Type: model.String}, {Name: "status", Type: model.String, Optional: true}},
+		Actions: []model.Action{{Name: "approve", Field: "status", From: []string{"new"}, To: "approved"}}}}, nil)
+	for event, refused := range map[string]bool{"update": false, "patch": false, "create": true, "approve": true} {
+		def := `{"trigger":{"type":"item.` + event + `","fields":["title"]},"steps":[{"stepId":"w","delay":"1h"}]}`
+		_, _, errs := validate([]byte(def), c, time.Now(), none)
+		if !refused && len(errs) > 0 {
+			t.Errorf("fields on %s: refused %v", event, errs)
+		}
+		if refused && (len(errs) != 1 || errs[0].Field != base+"/trigger/fields") {
+			t.Errorf("fields on %s: %+v, want one fault at /trigger/fields", event, errs)
+		}
+	}
+}
+
 // TestDuplicateNameAtTheTableReadersPointer (18.50): a member name twice, in an object inside an array inside an object, is a duplicate_key
 // at the pointer of its second appearance, the same pointer the reader of conditions and tables gives (flow's is under /definition).
 func TestDuplicateNameAtTheTableReadersPointer(t *testing.T) {

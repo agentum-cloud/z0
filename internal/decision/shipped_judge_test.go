@@ -4,7 +4,10 @@
 package decision
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,5 +46,26 @@ func TestShippedModeJudgesBySeedAndClosesTheRest(t *testing.T) {
 	}
 	if ask("other") {
 		t.Error("a resource the app seeds no table for: allowed (it must be closed, with no fallback to the live table)")
+	}
+}
+
+// A seed table the check refuses closes its resource under the shipped key, and the start says why on the log, as a table in force
+// that does not compile does.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
+func TestAShippedTableThatDoesNotCompileIsSaid(t *testing.T) {
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	item := model.Resource{Name: "item", Plural: "items", Fields: []model.Field{{Name: "title", Type: model.String, Optional: true}}}
+	j := New([]model.Resource{item}, nil, Options{})
+	ctx := context.WithValue(context.Background(), activatingKey{}, shipped{"item": {Name: "seed-item", Resource: "item", Table: []byte(`{"rows":5}`)}})
+	d, err := j.Rules("item")(ctx, nil, model.Request{Resource: "item", Op: model.OpList, Actor: "ana", Kind: "person", At: time.Now()})
+	if err != nil || d.Allowed && !d.Undecided {
+		t.Fatalf("a seed table that does not compile: %+v %v, want closed", d, err)
+	}
+	if !strings.Contains(logs.String(), "closed, no table: item") {
+		t.Errorf("the log says nothing of the closed resource: %q", logs.String())
 	}
 }

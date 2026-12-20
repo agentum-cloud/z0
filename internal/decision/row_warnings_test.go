@@ -70,6 +70,43 @@ func TestTheRowWarnings(t *testing.T) {
 	}
 }
 
+// person_not_direct on an action: a row that allows kind person an action declared HighImpact warns as on a delete; the same action
+// not declared so warns nothing.
+func TestAHighImpactActionWarnsAsADelete(t *testing.T) {
+	t.Parallel()
+	for _, high := range []bool{true, false} {
+		res := model.Resource{Name: "item", Plural: "items", Fields: []model.Field{{Name: "status", Type: model.String}},
+			Actions: []model.Action{{Name: "approve", Field: "status", From: []string{"new"}, To: "approved", HighImpact: high}}}
+		got, err := CheckDecisionTable(AppOf([]model.Resource{res}), "item",
+			oneRow("allow", `{"all":[{"field":"$request.kind","eq":"person"},{"field":"$request.action","eq":"approve"}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if warned := slices.Contains(codes(got), WarnPersonNotDirect); warned != high {
+			t.Errorf("high impact %v: warns %v", high, codes(got))
+		}
+	}
+}
+
+// $request.scopes names the scopes of the app's resources: one of them saves, a name that is none is refused as unknown.
+func TestARowNamesTheScopesOfTheApp(t *testing.T) {
+	t.Parallel()
+	cat := AppOf([]model.Resource{warnItem})
+	names := cat.ScopeNames()
+	if len(names) == 0 || !slices.IsSorted(names) {
+		t.Fatalf("the scope names of the app: %v", names)
+	}
+	for _, name := range names {
+		if _, err := CheckDecisionTable(cat, "item", oneRow("allow", `{"field":"$request.scopes","has":"`+name+`"}`)); err != nil {
+			t.Errorf("the scope %s: %v", name, err)
+		}
+	}
+	var ce *condition.Error
+	if _, err := CheckDecisionTable(cat, "item", oneRow("allow", `{"field":"$request.scopes","has":"nope:read"}`)); !errors.As(err, &ce) || ce.Faults[0].Code != FaultUnknownName {
+		t.Errorf("a scope that is none: %v", err)
+	}
+}
+
 // reads_hidden (z0-laws MaskWrite, write_declassify): a row that may judge a patch or an update and reads a field ($old.f,
 // $new.f or f) that a get row of the same table leaves out of its fields warns, and so does a get row that reads a field its own fields leave
 // out; the table saves. A field every get row shows, a create row and a table whose get rows list no fields warn nothing.
