@@ -41,20 +41,26 @@ func TestADecimalMinAndMaxBoundAWriteAndTheTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(a.Close)
-	for _, c := range []struct{ body, want string }{
-		{`{"rate":"0","price":"0"}`, "201"},
-		{`{"rate":"1.0000","price":"0.00"}`, "201"},
-		{`{"rate":"-0.0001","price":"1.00"}`, `"field":"/rate","code":"too_small"`},
-		{`{"rate":"1.0001","price":"1.00"}`, `"field":"/rate","code":"too_large"`},
-		{`{"rate":"0.5","price":"-0.01"}`, `"field":"/price","code":"too_small"`},
-		{`{"rate":"0.5","price":"7.00"}`, "rateds_price_check"},
+	for _, c := range []struct {
+		body   string
+		status int
+		want   []string
+	}{
+		{`{"rate":"0","price":"0"}`, 201, nil},
+		{`{"rate":"1.0000","price":"0.00"}`, 201, nil},
+		{`{"rate":"-0.0001","price":"1.00"}`, 400, []string{`"code":"too_small"`, `"field":"/rate"`}},
+		{`{"rate":"1.0001","price":"1.00"}`, 400, []string{`"code":"too_large"`, `"field":"/rate"`}},
+		{`{"rate":"0.5","price":"-0.01"}`, 400, []string{`"code":"too_small"`, `"field":"/price"`}},
+		{`{"rate":"0.5","price":"7.00"}`, 422, []string{"rateds_price_check"}},
 	} {
 		code, b := asUser(a, "ann", "POST", "/rateds", c.body)
-		switch {
-		case c.want == "201" && code != 201:
-			t.Errorf("%s: %d %s, want 201", c.body, code, b)
-		case c.want != "201" && (code < 400 || !strings.Contains(b, c.want)):
-			t.Errorf("%s: %d %s, want a refusal with %s", c.body, code, b, c.want)
+		if code != c.status {
+			t.Errorf("%s: %d %s, want %d", c.body, code, b, c.status)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(b, w) {
+				t.Errorf("%s: %s, want %s in it", c.body, b, w)
+			}
 		}
 	}
 
