@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -95,7 +96,8 @@ type Host struct {
 	// AsCall is ctx with the authority of run as it makes one call under a key of kind key for the step node, fenced by the step row row ("" before
 	// the row is made).
 	AsCall func(ctx context.Context, run map[string]any, key, node, row string) context.Context
-	// MayCall asks the rules whether run, as it makes a call under a key of kind key for the step node, may make req.
+	// MayCall asks the rules whether run, as it makes a call under a key of kind key for the step node, may make req, in one judgement asked with ctx:
+	// its refusal as the engine made it goes to the model.Judged of ctx (model.WithAsked).
 	MayCall func(ctx context.Context, req model.Request, run map[string]any, key, node string) error
 	// SerialRead is ctx whose reads run at SERIALIZABLE READ ONLY.
 	SerialRead func(context.Context) context.Context
@@ -786,7 +788,7 @@ func (r *Runner) call(run map[string]any, tag string, def any, steps []fl.Step, 
 		if row != nil { // made before: it may have been sent, so its row stays as it is
 			return false, r.incident(tag, fl.CallOperationGone, s.ID)
 		}
-		return r.refused(s, tryOf(run), http.StatusNotFound, fl.CallOperationGone, at)
+		return r.refused(s, tryOf(run), http.StatusNotFound, fl.CallOperationGone, at, nil)
 	}
 	env := r.Engine.Ops.Env(def, steps, rd, at)
 	for _, v := range []*map[string]any{&s.Parameters, &s.Body} { // a value that cannot be computed (it reads a step that did not complete) is never sent
@@ -812,15 +814,16 @@ func (r *Runner) call(run map[string]any, tag string, def any, steps []fl.Step, 
 					ifMatch = etag
 				}
 			case code >= 400 && code < 500 && code != 408 && code != 429: // the account may not read it, or it is gone: no row, no send
-				return r.refused(s, try, code, fl.CallReadRefused, at)
+				return r.refused(s, try, code, fl.CallReadRefused, at, nil)
 			default:
 				return false, r.later()
 			}
 		}
-		switch err := r.Engine.Host.MayCall(r.Ctx, callRequest(op, res, id, s.Body, old), run, kind, node); {
+		judged := new(model.Judged) // the refusal of this one judgement as the engine made it, never read off the answer
+		switch err := r.Engine.Host.MayCall(model.WithAsked(r.Ctx, judged), callRequest(op, res, id, s.Body, old), run, kind, node); {
 		case err == nil:
 		case errors.Is(err, model.ErrForbidden):
-			return r.refused(s, try, http.StatusForbidden, fl.CallNotAllowed, at)
+			return r.refused(s, try, http.StatusForbidden, fl.CallNotAllowed, at, rowOf(s, res.Name, judged.Refusal))
 		default:
 			return false, r.later()
 		}
@@ -867,12 +870,36 @@ func (r *Runner) Sent(row map[string]any) (map[string]any, bool, error) {
 	return nil, again, err
 }
 
-// refused makes the row of a step decided at at whose call was refused before it was sent: failed, with the status and the code, in one write.
-func (r *Runner) refused(s fl.Step, try, status int, code string, at time.Time) (bool, error) {
+// refused makes the row of a step decided at at whose call was refused before it was sent: failed, with the status, the code and what rowOf
+// kept of a refusal by the target's rows (nil for none), in one write.
+func (r *Runner) refused(s fl.Step, try, status int, code string, at time.Time, row map[string]any) (bool, error) {
 	slog.Warn("flow: a call was refused before it was sent", "run", r.ID, "step", s.ID, "code", code)
+	no := map[string]any{"status": status, "code": code}
+	maps.Copy(no, row)
 	b := stepBody(r.ID, s, try, "", at)
-	b["status"], b["outcome"] = fl.StepFailed, map[string]any{"no": map[string]any{"status": status, "code": code}}
+	b["status"], b["outcome"] = fl.StepFailed, map[string]any{"no": no}
 	return r.MakeRow(b)
+}
+
+// rowOf is what the step s keeps of ref, the refusal of its own call as the engine made it (model.Judged: the judgement before the send, or the
+// send's), the call's target being the resource target: the row of the target's table that refused, and ExpectedKey when the step lists that row
+// in `expect`, the verdict a later drive reads (fl.Kept) and never makes again. It is nil for every other refusal: a nested one (a Hook's queued
+// write, a question inside the judgement: no Top, whatever its resource and row), another table's, the default (a lost grant), undetermined, a
+// step-up, a scope, a rule's error, and none handed over (a row on the wire is never read).
+// Law: FlowExpect.expect_row_iff
+func rowOf(s fl.Step, target string, ref *model.Refusal) map[string]any {
+	if ref == nil || !ref.Top || ref.Resource != target || ref.Why == nil || len(ref.Scopes) > 0 || ref.Cause != nil {
+		return nil
+	}
+	w := ref.Why
+	if w.Code != model.CodeRefused || w.Undecided || w.StepUp || w.Row == "" || w.Row == model.RowDefault {
+		return nil
+	}
+	out := map[string]any{"row": w.Row}
+	if slices.Contains(s.ExpectRows, w.Row) {
+		out[fl.ExpectedKey] = true
+	}
+	return out
 }
 
 // send makes the effect: the request of the call under the key run:step:try, the same one however often it is sent. Its deadline is the earlier
@@ -904,7 +931,8 @@ func (r *Runner) send(as context.Context, op model.Operation, res model.Resource
 			body = map[string]any{}
 		}
 	}
-	code, m, _ := r.Do(ctx, op.Method, path, body, hdr...)
+	judged := new(model.Judged) // the refusal the api answers with as the engine made it, never read off the answer
+	code, m, _ := r.Do(model.WithAnswered(ctx, judged), op.Method, path, body, hdr...)
 	switch {
 	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "run_not_running"):
 		return false, nil // the run does not run: the send took no effect and nothing was kept; the step stays unknown and is sent again, under the same key, if a move runs the run
@@ -926,6 +954,12 @@ func (r *Runner) send(as context.Context, op model.Operation, res model.Resource
 		if c := expected(s.Expect, code, m); c != "" { // a refusal the step lists is its outcome, under the code it listed
 			no["code"] = c
 		}
+		if by := rowOf(s, res.Name, judged.Refusal); code == http.StatusForbidden && by != nil { // a refusal by a row of the target: kept as not_allowed when listed
+			maps.Copy(no, by)
+			if by[fl.ExpectedKey] == true {
+				no["code"] = fl.CallNotAllowed
+			}
+		}
 		return r.answer(row, fl.StepFailed, map[string]any{"no": no}, time.Time{}) // the next read sees it: a listed code goes on, any other ends the run
 	}
 	return false, r.later() // unknown: the key is still ours, the same request goes again
@@ -943,7 +977,7 @@ func answerAt(m map[string]any, path string) any {
 
 // expected is the code of a refusal that the step lists in its `expect`, or "" when it lists none of its codes: the code of the problem, or the
 // codes of its faults when every one of them is listed (a refused move is a 400 invalid_record whose fault is action_refused). A 401, a 403 and a
-// 404 are never expected, whatever is listed.
+// 404 are never expected by a code, whatever is listed: a 403 is kept only by its row (rowOf).
 func expected(listed []string, status int, m map[string]any) string {
 	if status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusNotFound {
 		return ""

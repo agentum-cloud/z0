@@ -34,12 +34,17 @@ func allowed(ctx context.Context, rd *reader, peers map[string]model.Resource, r
 // are req's (of a patch, the stored record with req's New laid over it), the old record is the stored one (its writers included) and req's
 // Old and Writers only when none is stored, and admits, the
 // test of every write, decides. nil is yes. A refusal carries the scopes a step-up asks for, the code and the login a step-up asks for (StepUp,
-// AcrValues, MaxAge) and nothing else (no rule text, no row); an error of the database is returned as it is, for the transaction to run again. It never executes anything.
+// AcrValues, MaxAge) and nothing else (no rule text, no row: the refusal as the rows made it goes only to core's own asker,
+// model.WithAsked, and to none of the questions asked inside this one); an error of the database is returned as it is, for the transaction to run again. It never executes anything.
 // A resource with no rule, one that is not there and a rule that cannot answer all refuse. given takes req.Old as the stored record of
 // this one question, never read through rd (AllowedOn); a question a rule asks inside it goes through allowed and reads.
 // Law: Policy.deny_by_default
 func judge(ctx context.Context, rd *reader, peers map[string]model.Resource, req model.Request, given bool) error {
 	ctx = model.WithScopeNotes(withoutChain(ctx), nil) // the question is no part of the write it was asked in
+	ctx, sink := model.Asked(ctx)                      // core's own asker (the flow driver's check before a send): this judgement's refusal as made, a question inside it none
+	if sink != nil {
+		sink.Refusal = nil // a run of the transaction again judges again: nothing of an earlier run stays
+	}
 	r, ok := peers[req.Resource]
 	// a Private resource has no request to ask about, and a NoRestore one no restore: the answer is no whatever a row allows
 	// Law: Reference.deleted_stays_deleted
@@ -99,6 +104,9 @@ func judge(ctx context.Context, rd *reader, peers map[string]model.Resource, req
 	}
 	in, err := admits(ctx, rd, r, asked, old, next)
 	if ref, isRef := errors.AsType[*model.Refusal](err); isRef {
+		if sink != nil { // its row and its resource, never in the answer below
+			sink.Refusal = ref
+		}
 		// no rule text and no row; whether no row decided (ErrUndetermined), the code and the step-up a stronger login would lift are told
 		out := &model.Refusal{Resource: r.Name, Scopes: ref.Scopes, Undecided: ref.Undecided || ref.Why != nil && ref.Why.Undecided}
 		if w := ref.Why; w != nil {

@@ -152,7 +152,7 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 		if a.Anonymous && !visitorMay(w, req, reads) {
 			return
 		}
-		ctx := req.Context()
+		ctx := model.Answering(req.Context())                           // the refusal of this request goes to core's caller that asked for it, never to a request made below it
 		if cited := req.Header.Values(headerApproval); len(cited) > 0 { // the approval_request this request cites: a raw citation that binds nothing until approval.Cited (a write) or citing (a read) verifies it
 			id := model.CanonicalID(strings.TrimSpace(cited[0]))
 			if len(cited) > 1 || id == "" {

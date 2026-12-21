@@ -182,26 +182,29 @@ func TestCase17Paid(t *testing.T) {
 		t.Errorf("staff patch the order's invoice line: %d %v", c, out)
 	}
 
-	// the step keeps the code of the refusal, not its row: out-of-stock is the one row of reservation that refuses the flow a create
+	// the hold expects the row out-of-stock: an order past the stock is no incident, its run cancels it (no person)
 	big, run := s.order(8)
-	if got := s.Ends(run); got != "incident" || erptest.Code(s.Steps(run)["reserve:0:hold"]) != "not_allowed" {
+	got := s.Ends(run)
+	hold := s.Steps(run)["reserve:0:hold"]
+	if got != "done" || erptest.Code(hold) != "not_allowed" || erptest.Row(hold) != "out-of-stock" {
 		t.Errorf("an order of 8 with 7 in stock: %s", s.why(run))
 	}
 	if n := len(s.Items(s.sam, "/reservations?sales_order_id="+big)); n != 0 {
 		t.Errorf("an order past the stock holds %d reservations", n)
 	}
+	if st := s.Get(s.eve, "/sales_orders/"+big)["status"]; st != "cancelled" {
+		t.Errorf("the order past the stock is %v", st)
+	}
 }
 
-// TestCase17ShortOrderCompensated (H1): an order whose second line is short is an incident at its reservation, after the first line's stock
-// is held. Three such orders would hold 9 of the 10 in stock for orders that never go on. The owner compensates each run: the flow's undos
-// release the held stock and cancel the order, so the stock is as it was and can be ordered again whole. (Compensation by a person: a flow
-// cannot branch on a refusal of the rows, core gap C2.)
-func TestCase17ShortOrderCompensated(t *testing.T) {
+// TestCase17ShortOrderReleased (H1): an order with a line short of stock is refused that line's hold by the row out-of-stock, which the hold
+// expects, while another line's stock may be held. Three such orders would hold 9 of the 10 in stock for orders that never go on. Each run
+// takes its own exit with no person: it deletes the order's reservations and cancels the order, and ends done, so the stock is as it was and
+// can be ordered again whole.
+func TestCase17ShortOrderReleased(t *testing.T) {
 	t.Parallel()
 	s := newShop(t)
 	none, _ := s.world.level("PB", 0, 1) // in the catalogue, nothing in stock
-	// the owner compensates a run that is an incident, an unpaid order's (a paid one's undo stops at the captured intent: README, DL2)
-	s.AddRows("flow_run", `{"key":"world-owner-compensates","when":{"all":[{"field":"$actor.id","eq":"`+s.OwnerID()+`"},{"field":"$request.action","in":["compensate","patch"]},{"field":"$old.status","eq":"incident"}]},"then":{"effect":"allow"}}`)
 	short := func() (order, run string) {
 		order = s.Make(s.eve, "/sales_orders", `{"customer_id":"`+s.customer+`"}`)
 		s.Make(s.eve, "/sales_order_lines", `{"sales_order_id":"`+order+`","product_id":"`+s.product+`","qty":3}`)
@@ -211,28 +214,20 @@ func TestCase17ShortOrderCompensated(t *testing.T) {
 		}
 		return order, s.RunOn(s.FlowID("ops-order"), order)
 	}
-	var orders, runs []string
-	for range 3 {
+	for range 3 { // the leak of the review's probe A (9 of 10 held) is closed by each run's own exit
 		o, run := short()
-		if got := s.Ends(run); got != "incident" {
+		if got := s.Ends(run); got != "done" {
 			t.Fatalf("a short order's run: %s", s.why(run))
 		}
-		orders, runs = append(orders, o), append(runs, run)
-	}
-	if held := s.Items(s.sam, "/reservations?product_id="+s.product); len(held) != 3 { // the leak of the review's probe A: 9 of 10 held
-		t.Fatalf("the short orders hold %v", held)
-	}
-	for i, run := range runs {
-		if c := s.Move(s.Owner(), "/flow_runs/"+run, "compensate", ""); c != 200 {
-			t.Fatalf("compensate the run %d: %d", i, c)
+		if st := s.Get(s.eve, "/sales_orders/"+o)["status"]; st != "cancelled" {
+			t.Errorf("the short order is %v: %s", st, s.why(run))
 		}
-		s.Eventually("the run is compensated", func() bool { return s.Get(s.Owner(), "/flow_runs/"+run)["status"] == "compensated" })
-		if st := s.Get(s.eve, "/sales_orders/"+orders[i])["status"]; st != "cancelled" {
-			t.Errorf("the compensated order is %v: %s", st, s.why(run))
+		if st := s.Steps(run); st["void"]["status"] != "completed" || st["intent"] != nil {
+			t.Errorf("the short order's run went on: %s", s.why(run))
 		}
 	}
 	if held := s.Items(s.sam, "/reservations?product_id="+s.product); len(held) != 0 {
-		t.Errorf("the compensated orders hold %v", held)
+		t.Errorf("the short orders hold %v", held)
 	}
 	o, _ := s.order(10)
 	s.intent(o)

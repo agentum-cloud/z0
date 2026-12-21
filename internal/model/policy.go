@@ -308,6 +308,13 @@ type Why struct {
 	Near                      *Near
 }
 
+// RowKeyForm is the form of the key of a row of a table, and RowDefault the row a refusal names when no row of the table refused (a row may be
+// keyed so too: the wire cannot tell it from the default).
+const (
+	RowKeyForm = `^[a-z][a-z0-9_-]{0,63}$`
+	RowDefault = "default"
+)
+
 // Near is the allow row a refusal came nearest to: its key, the id of the version of the table, and the top-level conjuncts of its condition
 // that were not true, in the table's order. It names where the request fell short and sends no value.
 type Near struct {
@@ -400,6 +407,61 @@ type Refusal struct {
 	Scopes    []string // the scopes a rule asked for with z0.InsufficientScope (valid ones only): the 403 is a step-up challenge
 	Why       *Why     // of a denial made by z0.Refuse: the 403 shows it
 	Undecided bool     // no row decided and none refused (no table in force): Why holds the same fact for a refusal of a table
+	// Top marks the refusal of a request's own top-level judgement, made by the engine alone: the rows of a request that has no Outer (a client's,
+	// a Do's write, a question). A write a Hook queued, a cascade, a rule's question inside it and a Hook's own refusal never carry it.
+	Top bool
+}
+
+// Judged is where core's own caller of one API request or one question (the flow driver) is handed the refusal that answered it, as the engine
+// made it: its resource, its row and its Top mark, which neither the problem on the wire nor the error of z0.Allowed carries. Only core puts one
+// on a context (the keys are this package's).
+type Judged struct {
+	Refusal *Refusal
+	entered bool
+}
+
+type (
+	answeredKey struct{}
+	askedKey    struct{}
+)
+
+// WithAnswered is ctx whose API request puts in j the refusal it answers 403 with ([Answering], rest's forbidden).
+func WithAnswered(ctx context.Context, j *Judged) context.Context {
+	return context.WithValue(ctx, answeredKey{}, j)
+}
+
+// Answering is ctx as the API serves a request of it: the first request to enter keeps the Judged its caller put, and a request made below it
+// (in process, under its context) finds none.
+func Answering(ctx context.Context) context.Context {
+	j, _ := ctx.Value(answeredKey{}).(*Judged)
+	if j == nil {
+		return ctx
+	}
+	if j.entered {
+		return context.WithValue(ctx, answeredKey{}, (*Judged)(nil))
+	}
+	j.entered = true
+	return ctx
+}
+
+// AnsweredFrom is the Judged of the API request ctx serves, nil when its caller put none.
+func AnsweredFrom(ctx context.Context) *Judged {
+	j, _ := ctx.Value(answeredKey{}).(*Judged)
+	return j
+}
+
+// WithAsked is ctx whose question (the judgement z0.Allowed asks with it) puts in j its refusal ([Asked]).
+func WithAsked(ctx context.Context, j *Judged) context.Context {
+	return context.WithValue(ctx, askedKey{}, j)
+}
+
+// Asked is the Judged of the question asked with ctx, and ctx without it: a question asked inside that one finds none.
+func Asked(ctx context.Context) (context.Context, *Judged) {
+	j, _ := ctx.Value(askedKey{}).(*Judged)
+	if j == nil {
+		return ctx, nil
+	}
+	return context.WithValue(ctx, askedKey{}, (*Judged)(nil)), j
 }
 
 func (e *Refusal) Error() string {

@@ -151,7 +151,11 @@
  {"stepId":"order","operationId":"get_sales_order","parameters":{"id":"$input.id"},"compensate":{"operationId":"cancel_sales_order","parameters":{"id":"$input.id"}}},
  {"stepId":"reserve","each":{"operationId":"list_sales_order_lines","parameters":{"sales_order_id":"$input.id"}},"steps":[
   {"stepId":"hold","operationId":"create_reservation","requestBody":{"sales_order_id":"$input.id","sales_order_line_id":"$item.id","product_id":"$item.product_id","qty":"$item.qty"},"outputs":{"id":"$response.body#/id"},
+   "expect":[{"row":"out-of-stock"}],
    "compensate":{"operationId":"delete_reservation","parameters":{"id":"$steps.hold.id"}}}]},
+ {"stepId":"short","when":{"field":"$steps.reserve.failed","gt":0},"each":{"operationId":"list_reservations","parameters":{"sales_order_id":"$input.id"}},"steps":[
+  {"stepId":"release","operationId":"delete_reservation","parameters":{"id":"$item.id"}}]},
+ {"stepId":"void","when":{"field":"$steps.reserve.failed","gt":0},"operationId":"cancel_sales_order","parameters":{"id":"$input.id"},"end":{"field":"$steps.reserve.failed","gt":0}},
  {"stepId":"intent","operationId":"create_payment_intent","requestBody":{"sales_order_id":"$input.id"},"outputs":{"id":"$response.body#/id"},
   "compensate":{"operationId":"expire_payment_intent","parameters":{"id":"$steps.intent.id"}}},
  {"stepId":"sent","wait":{"record":{"resource":"payment_intent","id":"$steps.intent.id"},"until":{"field":"status","ne":"pending"},"timeout":"1h"}},

@@ -29,7 +29,7 @@ Wall times come from one run of `go test -v ./z0/app/ops/`, with every test in p
 | 2 match by line | data | ops-po (an `each` over the requisition lines); four-eyes, requisition-frozen, sent-requisition-lines-kept, received-over-ordered, billed-over-received, price-differs, billed-once, lines-unbilled, receiver-bills, bill-names-vendor-bill, vendor-bill-differs; on finance's vendor_bill ops-po-unmatched, ops-receiver-approves and ops-po-bill-unlinked; CHECK `unit_price >= 0` | `TestCase02MatchByLine` 12.0 s |
 | 3 reorder point, crossed once | data plus logic Go (the Hook touches the level) plus SQL (on hand) | ops-reorder (`stock_level.patch`, `$old.on_hand > reorder_at >= $new.on_hand`); below-zero, below-zero-first, reserved-stock | `TestCase03CrossesLevelOnce` 14.2 s, `TestRollupConcurrentMoves` 12.6 s |
 | 12 sign and renew | data plus integration Go (the e-sign handler) | ops-contract (wait for the signature), ops-renew (`at` ends_at − 1440h); four-eyes, legal-review, contract-frozen, esign-signs; CHECK `value >= 0` | `TestCase12SignAndRenew` 116.6 s (the date is 90 s ahead) |
-| 17 shop order | data plus integration Go (gateway, carrier) plus SQL (total, amount) | ops-order (reserve, pay, wait with `expect: ["wait_timeout"]`, ship, issue the stock, invoice and issue it, complete; when unpaid: expire, release, cancel; `compensate` on the order, each hold and the intent); shopper-opens, shopper-places, staff-not-shopper, no-lines, placed-order-kept, product-inactive, out-of-stock, reserved-stock, link-expired, gateway-captures, carrier-delivers; finance's ops-order rows (invoice, invoice_line, account, journal_entry, journal_line), run-invoice-kept and run-invoice-lines-kept | `TestCase17Paid` 21.7 s, `TestCase17ShortOrderCompensated` 24.2 s, `TestCase17ReservedStockKept` 19.5 s, `TestCase17UnpaidReleases` 27.7 s, `TestCase17Guest` 3.3 s (N1), `TestCase17RunInvoiceKept`, `TestPartyPersonLoginCapturesNothing` |
+| 17 shop order | data plus integration Go (gateway, carrier) plus SQL (total, amount) | ops-order (reserve with `expect: [{"row": "out-of-stock"}]`, release and cancel when short, pay, wait with `expect: ["wait_timeout"]`, ship, issue the stock, invoice and issue it, complete; when unpaid: expire, release, cancel; `compensate` on the order, each hold and the intent); shopper-opens, shopper-places, staff-not-shopper, no-lines, placed-order-kept, product-inactive, out-of-stock, reserved-stock, link-expired, gateway-captures, carrier-delivers; finance's ops-order rows (invoice, invoice_line, account, journal_entry, journal_line), run-invoice-kept and run-invoice-lines-kept | `TestCase17Paid` 21.7 s, `TestCase17ShortOrderReleased`, `TestCase17ReservedStockKept` 19.5 s, `TestCase17UnpaidReleases` 27.7 s, `TestCase17Guest` 3.3 s (N1), `TestCase17RunInvoiceKept`, `TestPartyPersonLoginCapturesNothing` |
 | SSRF | data (the owner's row) plus the handler's client | party_connection: the handler's read only; no redirect followed | `TestPartyConnectionOwnerOnly` 15.2 s, `TestPostRefusesRedirect` 0.0 s |
 
 Rows on other modules' tables, appended to the owner's entry (N3):
@@ -57,8 +57,7 @@ Rows on other modules' tables, appended to the owner's entry (N3):
 Rows a test adds, the owner's ones because no seed may name the owners:
 - the owner's `world-owner-connects` on party_connection;
 - `staffVote` on core's approval_request and approval (N5): no owner in it, so since 19.4 a seed `extend` entry could give it (a follow-up);
-- the owner's `world-owner-compensates` and `world-owner-retries` on core's flow_run (S1), each for a run that is an `incident`
-  (`$old.status`);
+- the owner's `world-owner-retries` on core's flow_run (S1), for a run that is an `incident` (`$old.status`);
 - the owner's `world-owner-widens` on identity's oauth_client (case 1: erp-assistant's scopes).
 
 ## What G2 decides
@@ -90,11 +89,12 @@ Rows a test adds, the owner's ones because no seed may name the owners:
   kind or the Via. The flow picks every record by an id the server stored (`$steps.intent.id`,
   `$steps.envelope.id`). The handler's client never follows a redirect (a 3xx is an error), gives up after 30 s and reads at most 64 KiB of
   an answer; it has no private-address dialer, since the owner may host a party on a private network.
-- **An order's incident gives its stock back by compensation.** A run that stops after its reservations (a line short of stock, a gateway
-  that never answers, a link past the wait's cap) is an incident holding stock. `ops-order` declares the undos: each hold deletes its
-  reservation, the intent expires (pending or sent), and the first step's undo cancels the order. A person compensates the run (a row on
-  `flow_run`); the flow cannot do it itself, because `expect` cannot take a refusal of the rows (core gap C2). The owner's compensate row
-  names `$old.status eq incident` and is for an unpaid order (an intent not captured). Compensating a paid order strands it: the undo
+- **A short order gives its stock back by itself; an incident by compensation.** The hold expects the row that refuses it
+  (`expect: [{"row": "out-of-stock"}]`, story 19.8), so an order with a line short of stock is no incident: the run deletes the order's
+  reservations (`short`), cancels the order (`void`) and ends `done`, with no person. A run that stops after its reservations for another
+  reason (a gateway that never answers, a link past the wait's cap) is an incident holding stock. `ops-order` declares the undos: each hold
+  deletes its reservation, the intent expires (pending or sent), and the first step's undo cancels the order. A person compensates the run
+  (a row on `flow_run`, for an unpaid order: an intent not captured). Compensating a paid order strands it: the undo
   stops at the captured intent (403), the run stays an incident that is `undoing` and never goes forward, the delivered order is never
   invoiced or completed, and its reservation stays held (only the flow deletes one; `terminate` ends the run and releases nothing). A
   refund is not built.
@@ -111,8 +111,8 @@ Rows a test adds, the owner's ones because no seed may name the owners:
    bill) is undetermined, so it refuses. Such rows read `$new.<field>`.
 2. **A run has no via.** A four-eyes row that compares `$request.writers` with `{$actor.id, $actor.via}` is undetermined for a run, so it
    refused the flow's approve. The row skips runs (`$request.token ne run`).
-3. **A flow step keeps the code, not the row.** An order past the stock is an incident `not_allowed` at `reserve:0:hold`, and its row
-   (`out-of-stock`) is only in the log.
+3. **A flow step kept the code, not the row (closed by story 19.8).** An order past the stock was an incident `not_allowed` at
+   `reserve:0:hold`, its row (`out-of-stock`) only in the log. The step now keeps the row (`no.row`), and expects it.
 4. **A wait's deadline was seen late, a core defect (C1), fixed by 19.5.** The `paid` wait's timeout committed at the look the earlier `sent`
    wait had scheduled (deadline 08:08:33, timeout 08:13:30). Each waiting wait now has its own row, so the unpaid order ends within seconds of
    its link with P at its default, and the tests no longer pin P. The row `link-expired` stays: the timeout comes through an outbox

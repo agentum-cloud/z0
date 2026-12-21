@@ -29,6 +29,7 @@ type Step struct {
 	Outputs    map[string]string // name to the field of the answer it keeps
 	When, End  *condition.Node   // judged three-valued on the input and the steps completed before (End: with the step's own outputs too)
 	Expect     []string          // the codes of a refusal that is a normal outcome of the step
+	ExpectRows []string          // the keys of the rows of the target's table whose refusal is a normal outcome of the call ({"row": "<key>"})
 	Wait       *WaitFor          // set for a wait step
 	Undo       *Undo             // the call that undoes a completed call step, when the step has one
 	Each       *EachOf           // set for an each step
@@ -157,6 +158,10 @@ func stepOf(i int, o map[string]any) (Step, error) {
 		*at = &n
 	}
 	for _, c := range anyList(o["expect"]) {
+		if row, isRow := c.(map[string]any); isRow {
+			s.ExpectRows = append(s.ExpectRows, versionlife.Str(row, "row"))
+			continue
+		}
 		s.Expect = append(s.Expect, fmt.Sprint(c))
 	}
 	if d, ok := o["delay"].(string); ok {
@@ -352,9 +357,19 @@ func endedAtCreate(rec map[string]any) bool {
 		if len(o) != 1 {
 			return false
 		}
-		return len(no) == 1 && (slices.Contains(WaitIncidents, code) || slices.Contains(EachIncidents, code)) || len(no) == 2 && no["status"] != nil && code != NotLanded && slices.Contains(CallRefusals, code)
+		return len(no) == 1 && (slices.Contains(WaitIncidents, code) || slices.Contains(EachIncidents, code)) || refusedBeforeSend(no)
 	}
 	return false
+}
+
+// refusedBeforeSend says no is the outcome of a call refused before it was sent: its status and a code of CallRefusals (never NotLanded, a
+// person's settle), and for not_allowed the row of the target's table that refused, with the match's mark when the step expects it.
+func refusedBeforeSend(no map[string]any) bool {
+	code, _ := no["code"].(string)
+	row, hasRow := no["row"].(string)
+	mark, hasMark := no[ExpectedKey]
+	return len(no) == 2+btoi(hasRow)+btoi(hasMark) && no["status"] != nil && code != NotLanded && slices.Contains(CallRefusals, code) &&
+		(!hasRow || code == CallNotAllowed && row != "") && (!hasMark || mark == true && hasRow)
 }
 
 // delayOver refuses the end of a delay step before its time by the database's clock (the instant the step was made, plus the delay), and while its

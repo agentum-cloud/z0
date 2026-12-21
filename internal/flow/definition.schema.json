@@ -67,7 +67,7 @@
             "parameters": {"type": ["object", "null"], "additionalProperties": false, "properties": {"id": {"type": ["string", "number", "boolean", "object"]}}},
             "requestBody": {"type": ["object", "null"], "additionalProperties": {"type": ["string", "number", "boolean", "object"]}, "description": "field: value, a value being a literal, a reference ($input.f, $steps.id.output), a term of the value grammar ({\"*\": [a, b]}), or {\"literal\": x}, x as written: any other object is a term"},
             "outputs": {"type": "object", "propertyNames": {"pattern": "^[a-z][a-z0-9_]{0,39}$"}, "additionalProperties": {"type": "string", "pattern": "^\\$response\\.body#/[a-z][a-z0-9_]*(/[a-z][a-z0-9_]*)?$"}, "description": "name: $response.body#/field"},
-            "expect": {"type": "array", "minItems": 1, "maxItems": 3, "items": {"enum": ["action_refused", "unique_conflict", "precondition_failed", "wait_timeout"]},"description": "the refusals of a state that are a result, not an incident; a wait lists wait_timeout only"},
+            "expect": {"type": "array", "minItems": 1, "maxItems": 19, "items": {"anyOf": [{"enum": ["action_refused", "unique_conflict", "precondition_failed", "wait_timeout"]}, {"$ref": "#/components/schemas/z0_flow_expect_row"}]},"description": "the refusals that are a result, not an incident: a code of a state, or {\"row\": key}, the refusal of a call by that row of its target's table; a wait lists wait_timeout only"},
             "compensate": {
               "type": "object",
               "required": ["operationId"],
@@ -103,7 +103,7 @@
             }
           },
           "oneOf": [
-            {"required": ["operationId"], "not": {"anyOf": [{"required": ["delay"]}, {"required": ["wait"]}, {"required": ["each"]}, {"required": ["steps"]}]}, "properties": {"expect": {"items": {"enum": ["action_refused", "unique_conflict", "precondition_failed"]}}}},
+            {"required": ["operationId"], "not": {"anyOf": [{"required": ["delay"]}, {"required": ["wait"]}, {"required": ["each"]}, {"required": ["steps"]}]}, "properties": {"expect": {"items": {"anyOf": [{"enum": ["action_refused", "unique_conflict", "precondition_failed"]}, {"$ref": "#/components/schemas/z0_flow_expect_row"}]}}}},
             {"required": ["delay"], "not": {"anyOf": [{"required": ["operationId"]}, {"required": ["wait"]}, {"required": ["each"]}, {"required": ["steps"]}, {"required": ["parameters"]}, {"required": ["requestBody"]}, {"required": ["outputs"]}, {"required": ["compensate"]}, {"required": ["expect"]}]}},
             {"required": ["wait"], "not": {"anyOf": [{"required": ["operationId"]}, {"required": ["delay"]}, {"required": ["each"]}, {"required": ["steps"]}, {"required": ["parameters"]}, {"required": ["requestBody"]}, {"required": ["outputs"]}, {"required": ["compensate"]}]}, "properties": {"expect": {"maxItems": 1, "items": {"enum": ["wait_timeout"]}}}},
             {"required": ["each", "steps"], "not": {"anyOf": [{"required": ["operationId"]}, {"required": ["delay"]}, {"required": ["wait"]}, {"required": ["parameters"]}, {"required": ["requestBody"]}, {"required": ["outputs"]}, {"required": ["compensate"]}, {"required": ["expect"]}]}}
@@ -111,6 +111,13 @@
         }
       }
     }
+  },
+  "z0_flow_expect_row": {
+    "description": "An entry of a call's expect: the refusal of the call by this row of its target's table, in force when the step runs, is a result; another row, the default, a missing grant or a scope stays an incident.",
+    "type": "object",
+    "required": ["row"],
+    "additionalProperties": false,
+    "properties": {"row": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$", "not": {"const": "default"}}}
   },
   "z0_flow_each_step": {
     "description": "A step of the body of an each: a call, with no wait, delay, end or nested each.",
@@ -124,7 +131,7 @@
       "parameters": {"type": ["object", "null"], "additionalProperties": false, "properties": {"id": {"type": ["string", "number", "boolean", "object"]}}},
       "requestBody": {"type": ["object", "null"], "additionalProperties": {"type": ["string", "number", "boolean", "object"]}, "description": "field: value, a value being a literal, a reference ($item.f, $input.f, $steps.id.output), a term of the value grammar, or {\"literal\": x}"},
       "outputs": {"type": "object", "propertyNames": {"pattern": "^[a-z][a-z0-9_]{0,39}$"}, "additionalProperties": {"type": "string", "pattern": "^\\$response\\.body#/[a-z][a-z0-9_]*(/[a-z][a-z0-9_]*)?$"}, "description": "name: $response.body#/field"},
-      "expect": {"type": "array", "minItems": 1, "maxItems": 3, "items": {"enum": ["action_refused", "unique_conflict", "precondition_failed"]}},
+      "expect": {"type": "array", "minItems": 1, "maxItems": 19, "items": {"anyOf": [{"enum": ["action_refused", "unique_conflict", "precondition_failed"]}, {"$ref": "#/components/schemas/z0_flow_expect_row"}]}},
       "compensate": {
         "type": "object",
         "required": ["operationId"],

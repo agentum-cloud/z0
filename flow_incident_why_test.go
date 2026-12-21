@@ -242,6 +242,13 @@ func TestStepHookAdmitsOnlyTheRefusalCodes(t *testing.T) {
 			{`{"status":403,"code":"anything_else"}`, 422},
 			{`{"code":"not_allowed"}`, 422},
 			{`{"status":403,"code":"not_allowed","note":"x"}`, 422},
+			// 19.8: the row of the target's table that refused, and the match's mark with it
+			{`{"status":403,"code":"not_allowed","row":"locked"}`, 201},
+			{`{"status":403,"code":"not_allowed","row":"locked","expected":true}`, 201},
+			{`{"status":403,"code":"read_refused","row":"locked"}`, 422},
+			{`{"status":403,"code":"not_allowed","row":""}`, 422},
+			{`{"status":403,"code":"not_allowed","expected":true}`, 422},
+			{`{"status":403,"code":"not_allowed","row":"locked","expected":false}`, 422},
 		} {
 			body := `{"flow_run_id":"` + run + `","node":"mk","try":` + itoa(i+1) + `,"status":"failed","outcome":{"no":` + c.no + `},` + decidedNow + `}`
 			if code, _, b := apiReq(ctx, w.app.engineAPI, "POST", "/flow_steps", body); code != c.want {

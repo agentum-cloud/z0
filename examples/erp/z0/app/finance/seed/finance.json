@@ -98,6 +98,7 @@
  {"key":"staff-writes","when":{"all":[{"field":"$request.action","in":["create","update","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"staff-closes","when":{"all":[{"field":"$request.action","in":["start_close","lock"]},{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"tasks-open","when":{"all":[{"field":"$request.action","eq":"lock"},{"field":"$input.open_tasks","gt":0}]},"then":{"effect":"deny"}},
+ {"key":"not-closing","when":{"all":[{"field":"$actor.id","eq":{"flow":"gl-lock"}},{"field":"$request.action","in":["patch","lock"]},{"field":"$old.status","ne":"closing"}]},"then":{"effect":"deny"}},
  {"key":"close","when":{"all":[{"field":"$actor.id","eq":{"flow":"gl-close"}},{"field":"$request.action","in":["get","list","start_close"]}]},"then":{"effect":"allow"}},
  {"key":"lock","when":{"all":[{"field":"$actor.id","eq":{"flow":"gl-lock"}},{"field":"$request.action","in":["get","lock"]}]},"then":{"effect":"allow"}}]}},
 {"name":"close_task","resource":"close_task","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},{"name":"period_open","value":{"count":{"resource":"fiscal_period","where":{"all":[{"field":"id","eq":{"ref":"$record.fiscal_period_id"}},{"field":"status","in":["open","closing"]}]}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
@@ -132,6 +133,5 @@
 {"name":"gl-lock","definition":{"trigger":{"type":"close_task.complete"},"steps":[
  {"stepId":"open","each":{"operationId":"list_close_tasks","parameters":{"fiscal_period_id":"$input.fiscal_period_id","status":"open"}},"steps":[
   {"stepId":"look","operationId":"get_close_task","parameters":{"id":"$item.id"}}]},
- {"stepId":"period","operationId":"get_fiscal_period","parameters":{"id":"$input.fiscal_period_id"},"outputs":{"status":"$response.body#/status"}},
- {"stepId":"lock","when":{"all":[{"field":"$steps.open.count","eq":0},{"field":"$steps.period.status","eq":"closing"}]},"operationId":"lock_fiscal_period","parameters":{"id":"$input.fiscal_period_id"}}]}}
+ {"stepId":"lock","when":{"field":"$steps.open.count","eq":0},"operationId":"lock_fiscal_period","parameters":{"id":"$input.fiscal_period_id"},"expect":[{"row":"not-closing"}]}]}}
 ]

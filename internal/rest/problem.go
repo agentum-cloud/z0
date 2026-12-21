@@ -345,6 +345,9 @@ func (h resourceHandler) forbidden(w http.ResponseWriter, req *http.Request, err
 	status, code, detail := http.StatusForbidden, model.CodeRefused, textForbidden
 	var extra map[string]any
 	ref, refused := errors.AsType[*model.Refusal](err)
+	if j := model.AnsweredFrom(req.Context()); j != nil { // core's caller of this request (the flow driver): the refusal as the engine made it
+		j.Refusal = ref
+	}
 	if refused && ref.Why != nil {
 		if ref.Why.Code == model.CodeUndetermined {
 			code = model.CodeUndetermined

@@ -72,7 +72,7 @@ func (r *Runner) snapshot(run map[string]any, tag string, def any, s fl.Step, rd
 	node, try := fl.Step{ID: fl.SnapshotNode(s.ID)}, tryOf(run)
 	_, res, found := r.Engine.Ops.Find(s.Each.Operation)
 	if !found {
-		return r.refused(node, try, http.StatusNotFound, fl.CallOperationGone, at)
+		return r.refused(node, try, http.StatusNotFound, fl.CallOperationGone, at, nil)
 	}
 	bound, ok := r.Engine.Ops.Values(s.Each.Operation, s.Each.Parameters, r.Engine.Ops.Env(def, steps, rd, at))
 	q := url.Values{}
@@ -95,7 +95,7 @@ func (r *Runner) snapshot(run map[string]any, tag string, def any, s fl.Step, rd
 		if code == http.StatusForbidden {
 			why = fl.CallNotAllowed
 		}
-		return r.refused(node, try, code, why, at)
+		return r.refused(node, try, code, why, at, nil)
 	default:
 		return false, r.later()
 	}

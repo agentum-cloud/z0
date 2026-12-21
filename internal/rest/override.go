@@ -29,7 +29,7 @@ func (h resourceHandler) override(op operation) http.HandlerFunc {
 			h.forbidden(w, req, err)
 			return
 		}
-		op.override.ServeHTTP(w, req.WithContext(ctx))
+		op.override.ServeHTTP(w, req.WithContext(model.WithAnswered(ctx, nil))) // the handler's own writes are no judgement of this request: its refusal is handed to no caller
 	}
 }
 

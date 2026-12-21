@@ -727,6 +727,14 @@ func Code(step map[string]any) string {
 	return c
 }
 
+// Row is the key of the row of the target's table that refused a step's call ("" for none).
+func Row(step map[string]any) string {
+	o, _ := step["outcome"].(map[string]any)
+	no, _ := o["no"].(map[string]any)
+	r, _ := no["row"].(string)
+	return r
+}
+
 // WaitStatus is the status of the one wait of the run ("" for none).
 func (w *World) WaitStatus(run string) string {
 	w.T.Helper()

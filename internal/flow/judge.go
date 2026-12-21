@@ -45,8 +45,13 @@ const (
 // under the next try's key, and no compensation undoes it.
 const NotLanded = "not_landed"
 
-// CallRefusals are the codes of a call that made no effect, which no `expect` walks past: the three above and NotLanded.
+// CallRefusals are the codes of a call that made no effect, which no code of `expect` walks past: the three above and NotLanded. A refusal by a row
+// the step lists ({"row": "<key>"}) is kept as not_allowed with that row and ExpectedKey.
 var CallRefusals = []string{CallNotAllowed, CallReadRefused, CallOperationGone, NotLanded}
+
+// ExpectedKey is the member of a step's outcome.no that the driver's match alone writes, true, when the step's own call was refused by a row its
+// `expect` lists ({"row": "<key>"}): the verdict it gave when it judged, which a drive after reads and never makes again.
+const ExpectedKey = "expected"
 
 // MaxChain is the most ids a run's Via holds: the people and agents behind its starter and the flows between them. A run that would hold more is
 // an incident when it is driven, so a cycle of flows ends at the bound instead of running for ever.
@@ -64,8 +69,11 @@ type Reading struct {
 	Each string
 }
 
-// Kept is what the later steps read of a step row that is over: the outputs of a step completed, the code of a refusal its `expect` lists; false
-// for a step that did not complete (skipped, failed with a code it did not list, or with no row).
+// Kept is what the later steps read of a step row that is over: the outputs of a step completed, the code of a refusal its `expect` lists, and
+// not_allowed with the row of a refusal by a row it lists, as the match stored it when it judged (ExpectedKey: never matched again here, so a
+// refusal it did not keep, another table's or a nested one's naming the same key, stays one); false for a step that did not complete (skipped,
+// failed with a code or a row it did not list, or with no row).
+// Law: FlowExpect.stored_read_agrees
 func Kept(s Step, row map[string]any) (map[string]any, bool) {
 	o, _ := row["outcome"].(map[string]any)
 	switch versionlifeStr(row, "status") {
@@ -76,7 +84,11 @@ func Kept(s Step, row map[string]any) (map[string]any, bool) {
 		return map[string]any{}, true
 	case StepFailed:
 		no, _ := o["no"].(map[string]any)
-		if code := versionlifeStr(no, "code"); slices.Contains(s.Expect, code) && !slices.Contains(CallRefusals, code) { // a call the rules refused is never walked past
+		code, key := versionlifeStr(no, "code"), versionlifeStr(no, "row")
+		switch {
+		case no[ExpectedKey] == true && code == CallNotAllowed && slices.Contains(s.ExpectRows, key):
+			return map[string]any{"code": code, "row": key}, true
+		case slices.Contains(s.Expect, code) && !slices.Contains(CallRefusals, code): // a call the rules refused is walked past by its row alone
 			return map[string]any{"code": code}, true
 		}
 	}
@@ -124,10 +136,19 @@ func (o Ops) outputsOf(s Step) []condition.Field {
 			}
 		}
 	}
-	if len(s.Expect) > 0 {
-		out = append(out, condition.Field{Name: "code", Kind: model.Types[model.String].Name})
+	return append(out, expectFields(s.Operation != "", len(s.Expect)+len(s.ExpectRows) > 0)...)
+}
+
+// expectFields are the outputs a step with `expect` keeps of a refusal it lists: its code, and on a call the row that refused (empty for a code).
+func expectFields(call, expect bool) []condition.Field {
+	text := model.Types[model.String].Name
+	switch {
+	case !expect:
+		return nil
+	case call:
+		return []condition.Field{{Name: "code", Kind: text}, {Name: "row", Kind: text}}
 	}
-	return out
+	return []condition.Field{{Name: "code", Kind: text}}
 }
 
 // Slots declares every step and the input of def, and gives the record of each that completed: a condition bound on them reads a step that did

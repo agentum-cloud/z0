@@ -23,7 +23,7 @@ import (
 
 const (
 	allow, deny = "allow", "deny"
-	keyForm     = `^[a-z][a-z0-9_-]{0,63}$`
+	keyForm     = model.RowKeyForm
 )
 
 var keyRe = regexp.MustCompile(keyForm)

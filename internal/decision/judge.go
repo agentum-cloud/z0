@@ -19,7 +19,7 @@ import (
 )
 
 // rowDefault is the row a refusal names when no row of the table refused.
-const rowDefault = "default"
+const rowDefault = model.RowDefault
 
 // Kinds are the kinds of a caller a row may test; "unknown" is never issued to a token but a row may name it. No request is z0 itself.
 var Kinds = []string{"person", "agent", "service", "unknown"}

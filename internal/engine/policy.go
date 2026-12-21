@@ -98,7 +98,7 @@ func scopeWith(ctx context.Context, rd *reader, r model.Resource, reqs ...model.
 	for i, req := range reqs {
 		got, err := ruleScope(ctx, rd, r, req)
 		if err != nil && !lacking(err) {
-			return nil, err
+			return nil, top(err, reqs)
 		}
 		ruled[i] = got
 	}
@@ -107,7 +107,7 @@ func scopeWith(ctx context.Context, rd *reader, r model.Resource, reqs ...model.
 		if !inner {
 			var err error
 			if got, err = checkToken(ctx, r, req, got); err != nil && !lacking(err) {
-				return nil, err
+				return nil, top(err, reqs)
 			}
 		}
 		fs = append(fs, got...)
@@ -121,7 +121,18 @@ func scopeWith(ctx context.Context, rd *reader, r model.Resource, reqs ...model.
 	if want = model.ScopesOf(&model.ScopeError{Scopes: want}); want == nil {
 		cause = nil // no challenge can be sent: a denial, to the probe too
 	}
-	return nil, &model.Refusal{Cause: cause, Resource: r.Name, Scopes: want}
+	return nil, top(&model.Refusal{Cause: cause, Resource: r.Name, Scopes: want}, reqs)
+}
+
+// top is err with the mark of the request's own top-level judgement when it is a refusal of the rows of reqs, the asks of a request with no
+// Outer (a client's, a Do's write, a question): a write a Hook queued, a cascade and every write below another are judged with an Outer, and so
+// never carry it. The flow driver keeps a refusal a step expects only with it.
+// Law: FlowExpect.nested_never_kept
+func top(err error, reqs []model.Request) error {
+	if ref, ok := errors.AsType[*model.Refusal](err); ok && len(reqs) > 0 && reqs[0].Outer == nil {
+		ref.Top = true
+	}
+	return err
 }
 
 // asksOf are the requests of one write the rule is asked: req for old and rec, and, when the write is a move that also makes another edit,
@@ -182,7 +193,7 @@ func admits(ctx context.Context, rd *reader, r model.Resource, req model.Request
 	// a restore, whose record the rule cannot test itself: a refusal when the rule says why, else the record is not found
 	why, err := whyOut(ctx, rd, r, old, asks...)
 	if why != nil {
-		err = &model.Refusal{Resource: r.Name, Why: why}
+		err = top(&model.Refusal{Resource: r.Name, Why: why}, asks)
 	}
 	return false, err
 }
@@ -193,7 +204,7 @@ func leftOut(ctx context.Context, rd *reader, r model.Resource, rec model.Record
 	if err != nil {
 		return err
 	}
-	return &model.Refusal{Resource: r.Name, Why: why}
+	return top(&model.Refusal{Resource: r.Name, Why: why}, reqs)
 }
 
 // checkToken is the automatic check of the scopes of the token, run AFTER the rules and only when none denied (a denial stays a

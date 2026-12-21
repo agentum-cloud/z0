@@ -87,10 +87,11 @@ warning was logged at the start.
    the old record by the target's rows for the writer, so a flow acting on an invoice had to `get` its customer, and one acting on a bill its
    vendor: four rows in master's entries (`finance-dunning`; `finance-due`, `finance-weekly-run`, `finance-bank`) and payment_run's `bank`.
    A write now judges only the references it names, and the rows are gone.
-2. **`expect: ["action_refused"]` is unreachable under a row that grants the action alone.** A route whose record is past its `From` is
-   judged as a patch, so the table refuses (403 and an incident) before the `From` check. A step can expect it only if the flow may also
-   patch. gl-lock therefore reads the period and locks only while it is `closing`. If the last two tasks are completed at the same instant,
-   one run can still end in an incident (a residual race). The test completes the tasks one after another.
+2. **`expect: ["action_refused"]` is unreachable under a row that grants the action alone (closed by story 19.8).** A route whose record is
+   past its `From` is judged as a patch, so the table refuses (403 and an incident) before the `From` check, by `default`. gl-lock read the
+   period and locked only while it was `closing`, and two last tasks completed at one instant still raced into an incident. The deny row
+   `not-closing` now refuses gl-lock's lock of a period that is not `closing`, and the step lists `expect: [{"row": "not-closing"}]`: the
+   late run's lock is refused by that row and ends `done`. The test completes the last two tasks at one instant.
 3. **No app clock.** A date flow was seen up to `z0.flow.wait_poll` (5 minutes by default) late, and the tests pinned it to 10 s. Since
    19.5 a scan's pass comes at the next due date (never later than P), so a case 5 test waits seconds with no pin.
 4. **N5, rows naming the owners are not seedable.** Since 19.4 a seed entry marked `extend` adds rows to core's tables of `flow`,

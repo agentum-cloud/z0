@@ -452,7 +452,7 @@ func (v *checker) step(at string, x any, body bool) {
 		default:
 			v.wait(at+"/wait", o["wait"])
 			if e, has := o["expect"]; has {
-				out = append(out, v.expect(at+"/expect", e, []string{IncidentWaitTimeout}))
+				out = append(out, v.expect(at+"/expect", e, []string{IncidentWaitTimeout}, false)...)
 			}
 		}
 	}
@@ -538,19 +538,50 @@ func (v *checker) call(at string, o map[string]any, own bool) []condition.Field 
 		out = v.outputs(at+"/outputs", x, op)
 	}
 	if e, has := o["expect"]; has {
-		out = append(out, v.expect(at+"/expect", e, Expectable))
+		kept := v.expect(at+"/expect", e, Expectable, true)
+		for _, f := range out { // the step's slot holds one field of a name: what an expected refusal keeps is read under these
+			if slices.ContainsFunc(kept, func(k condition.Field) bool { return k.Name == f.Name }) {
+				v.fail(at+"/outputs/"+f.Name, faultBadName, "a step with expect keeps the code and the row of the refusal under these names")
+			}
+		}
+		out = append(out, kept...)
 	}
 	return out
 }
 
-// expect checks the codes a step lists in expect against the ones it may list, and answers the field `code` the step then keeps.
-func (v *checker) expect(at string, x any, allowed []string) condition.Field {
-	for i, c := range v.list(at, x, len(allowed)) {
+// maxExpectRows is the most rows a step lists in expect.
+const maxExpectRows = 16
+
+// rowKey is the form of the key of a row of a table.
+var rowKey = regexp.MustCompile(model.RowKeyForm)
+
+// expect checks what a step lists in expect: codes it may list (allowed), and, on a call (rows), {"row": "<key>"}, a row of the table of the
+// call's target whose refusal is the step's outcome, never default (a lost grant would branch quietly). It answers the fields the step then keeps.
+// Law: FlowExpect.saved_no_bare
+func (v *checker) expect(at string, x any, allowed []string, rows bool) []condition.Field {
+	limit := len(allowed)
+	if rows {
+		limit += maxExpectRows
+	}
+	for i, c := range v.list(at, x, limit) {
+		p := at + "/" + strconv.Itoa(i)
+		if m, isRow := c.(map[string]any); isRow && rows {
+			if o, ok := v.object(p, m, "row"); ok {
+				if k, _ := o["row"].(string); !rowKey.MatchString(k) || k == model.RowDefault {
+					v.fail(p+"/row", "bad_code", "allowed: the key of a row of the table of the call's target ("+model.RowKeyForm+"), never "+model.RowDefault)
+				}
+			}
+			continue
+		}
 		if s, _ := c.(string); !slices.Contains(allowed, s) {
-			v.fail(at+"/"+strconv.Itoa(i), "bad_code", "allowed: "+strings.Join(allowed, " "))
+			detail := "allowed: " + strings.Join(allowed, " ")
+			if rows {
+				detail += `, or {"row": "<key>"}`
+			}
+			v.fail(p, "bad_code", detail)
 		}
 	}
-	return condition.Field{Name: "code", Kind: model.Types[model.String].Name}
+	return expectFields(rows, true)
 }
 
 // operation is the operation of an id a step may call; listing is for the operation of an each, which is a list and no other.

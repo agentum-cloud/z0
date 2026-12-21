@@ -122,6 +122,19 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
 - **`expect`**: the refusals by state that a step treats as a result: `action_refused`, `unique_conflict`,
   `precondition_failed`. The step is `failed` with that code, a later `when` reads it, and the run goes on. Any other refusal is an incident.
   A `wait` lists `wait_timeout` the same way (see **`wait`** above).
+  A call also lists rows: `{"row": "<key>"}` takes a refusal by that deny row of the table of the call's target, in force when the step runs,
+  as its result, whether the rules refused before the send or in the send's own transaction (the record changed in between: a race). The
+  step is `failed`, keeps `{status: 403, code: "not_allowed", row: "<key>", expected: true}`, made nothing, and the later steps read
+  `$steps.<step>.code` (`not_allowed`) and `$steps.<step>.row` (the key; NULL for a code entry), so two rows are told apart:
+  ```json
+  {"stepId": "lock", "operationId": "lock_fiscal_period", "parameters": {"id": "$input.id"}, "expect": [{"row": "not-closing"}]}
+  ```
+  Only the step's own judgement counts: a refusal by another row, the `default` (a grant that was lost), `undetermined`, a missing scope, a
+  step-up, another table's refusal naming the same key, and a refusal of a write below the step's (a Hook's write, of the same table too) are
+  incidents, and so is the listed row once renamed or removed. A deny row that also matches `get` hides the record from the flow, so the step
+  is `read_refused` before it is judged, never expected. The save refuses `not_allowed`, `undetermined`, `insufficient_scope`,
+  `read_refused`, `operation_gone`, `not_landed` and `{"row": "default"}` (`bad_code`), and a step with `expect` names no output `code` or
+  `row` of its own (`bad_name`). The driver keeps its verdict in the row (`expected`) and never judges the stored row again.
 - A save is checked at once; a fault comes back with the JSON Pointer of the member (`/definition/steps/1/wait/until`). A definition never holds
   a secret.
 - An `operationId` that is none lists the ones a step may call that are close to it.
@@ -312,7 +325,8 @@ refused on `$old` and `$new` as on `$input`.
 - **An incident says why.** The run keeps the step it stopped at (`node`) and the code (`why`, at most 40 characters, the engine alone writes both): the
   code of the step's refused call, or `when`, `value`, `end`, `chain`, `wait_timeout`, `each_too_many`, `each_too_large`, or `driver` (a fault of the driver, with no `node`). A call refused
   before it was sent (`not_allowed`: the rules say no; `read_refused`: the account may not read the record; `operation_gone`) leaves ONE `failed` row of its
-  step, `no` `{status, code}`, no effect, and no `expect` can walk past it. `retry` and `compensate` clear `node` and `why`; `terminate` keeps them, the
+  step, `no` `{status, code}` (and, for `not_allowed` by a deny row of the target's table, its `row`), no effect, and no `expect` can walk past
+it but the row entry of that row (see **`expect`**). `retry` and `compensate` clear `node` and `why`; `terminate` keeps them, the
   record of why the run ended. The rows of the failed tries stay: they are the history of the incidents.
 
 ## Pause and resume

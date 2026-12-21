@@ -12,16 +12,20 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/agentum-cloud/z0/examples/erp/erptest"
 )
 
 // TestCase06CloseAndLock: the close of a period (the flow gl-close, on the period's close_from; started here by the owner, as a person may start
 // a date flow by hand, the date path being case 5's) starts it, makes the fixed tasks and one revaluation for each currency the period has a
 // rate of (an each). The period cannot be locked while a task is open (a row counts them); when the last task is done, the flow gl-lock locks it
-// (an each over the open tasks is its count), and the module's SQL refuses every posting into it: 422 database_refused. A raw write neither
+// (an each over the open tasks is its count; two last tasks done at one instant, both runs end done, the late lock refused by the row the step
+// expects), and the module's SQL refuses every posting into it: 422 database_refused. A raw write neither
 // moves an entry out of the locked period, deletes it, changes or deletes its lines (Z0F02), nor deletes the period (Z0F03).
 func TestCase06CloseAndLock(t *testing.T) {
 	t.Parallel()
@@ -59,7 +63,8 @@ func TestCase06CloseAndLock(t *testing.T) {
 		t.Errorf("a lock with tasks open: %d %v", c, out)
 	}
 	lock := b.FlowID("gl-lock")
-	for i, x := range tasks { // one after another, as people close them: two last tasks done at one instant race (README, "Findings")
+	last := len(tasks) - 2
+	for _, x := range tasks[:last] { // one after another, as people close them
 		id := x["id"].(string)
 		if c := b.Move(b.sam, "/close_tasks/"+id, "complete", ""); c != 200 {
 			t.Fatalf("complete %v: %d", x["name"], c)
@@ -67,9 +72,37 @@ func TestCase06CloseAndLock(t *testing.T) {
 		if run := b.RunOn(lock, id); b.Ends(run) != "done" {
 			t.Fatalf("the run of gl-lock: %s", b.why(run))
 		}
-		if st := b.Get(b.sam, "/fiscal_periods/"+p)["status"]; (i == len(tasks)-1) != (st == "locked") {
-			t.Fatalf("after %d of %d tasks the period is %v", i+1, len(tasks), st)
+		if st := b.Get(b.sam, "/fiscal_periods/"+p)["status"]; st != "closing" {
+			t.Fatalf("with tasks open the period is %v", st)
 		}
+	}
+	// the last two at one instant: both runs may count no open task, and the lock of the second is refused by the row not-closing, which the
+	// step expects, so it ends done too (FlowExpect.gl_lock_race_goes_on)
+	var wg sync.WaitGroup
+	codes := make([]int, 2)
+	for i, x := range tasks[last:] {
+		wg.Go(func() { codes[i] = b.Move(b.sam, "/close_tasks/"+x["id"].(string), "complete", "") })
+	}
+	wg.Wait()
+	for i, x := range tasks[last:] {
+		if codes[i] != 200 {
+			t.Fatalf("complete %v: %d", x["name"], codes[i])
+		}
+		if run := b.RunOn(lock, x["id"].(string)); b.Ends(run) != "done" {
+			t.Fatalf("the run of gl-lock: %s", b.why(run))
+		}
+	}
+	if st := b.Get(b.sam, "/fiscal_periods/"+p)["status"]; st != "locked" {
+		t.Fatalf("after the last tasks the period is %v", st)
+	}
+	// a run on the locked period, as the late one of the race: refused before the send by not-closing, kept, done, and nothing changes
+	b.ownerStarts("close_task")
+	late := b.Start(lock, tasks[0]["id"].(string))
+	if got := b.Ends(late); got != "done" {
+		t.Fatalf("a lock of the locked period: %s", b.why(late))
+	}
+	if st := b.Steps(late)["lock"]; st["status"] != "failed" || erptest.Code(st) != "not_allowed" || erptest.Row(st) != "not-closing" {
+		t.Errorf("the late lock step: %v", st)
 	}
 	if c, out := patch(b.World, b.sam, "/fiscal_periods/"+p, `{"starts_on":"1999-01-01","ends_on":"1999-01-31"}`); c != 422 || out["code"] != "database_refused" || out["detail"] != "a closing or locked period keeps its dates and its lock" {
 		t.Errorf("a locked period's dates moved: %d %v", c, out)
