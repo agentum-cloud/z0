@@ -340,4 +340,15 @@ func TestAStartRefoldsAFoldWhoseMarkDiffers(t *testing.T) {
 	if got, _, _ := start(foldOf("name")); !slices.Equal(got, []string{"ANN", "CY", "NULL"}) || !slices.Equal(marks(), []string{"tags.key name", "tags.other customer"}) {
 		t.Errorf("the fold of name again, over a plain key a user wrote: %v, want ANN CY NULL", got)
 	}
+	// e19-13d F1 (probe Q2): a release with no fold at all, its DROP of the table of the marks not applied, still deletes every mark, so
+	// the rollback to the release that folds name refolds what a user wrote
+	if start(model.Link([]model.Resource{plain})); len(marks()) != 0 {
+		t.Errorf("the marks once no field is a fold: %v, want none", marks())
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE tags SET "key" = 'ADMIN', "other" = 'ADMIN'`); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := start(foldOf("name")); !slices.Equal(got, []string{"ANN", "CY", "NULL"}) || !slices.Equal(marks(), []string{"tags.key name", "tags.other customer"}) {
+		t.Errorf("the folds again after a release with none, over keys a user wrote: %v and marks %v, want ANN CY NULL", got, marks())
+	}
 }

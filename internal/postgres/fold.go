@@ -116,11 +116,18 @@ func (s *Store) foldTables(ctx context.Context, only string, all bool) error {
 			}
 		}
 	}
-	if only != "" || len(tables) == 0 { // an app with no fold has no table of marks (Realm)
+	if only != "" {
 		return nil
 	}
+	// An app with no fold declares no table of marks (Realm), but one left by an earlier release whose DROP was not applied still holds
+	// marks: they go all the same, so a rollback to a release that folds the column refolds it (e19-13d F1).
 	return s.Do(ctx, func(tx model.Tx) error {
-		_, err := tx.(*pgTx).q.Exec(ctx, `DELETE FROM `+foldsName+` WHERE ("table", "column") NOT IN (SELECT * FROM unnest($1::text[], $2::text[]))`, tables, columns)
+		q := tx.(*pgTx).q
+		var there bool
+		if err := q.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, foldsName).Scan(&there); err != nil || !there {
+			return err
+		}
+		_, err := q.Exec(ctx, `DELETE FROM `+foldsName+` WHERE ("table", "column") NOT IN (SELECT * FROM unnest($1::text[], $2::text[]))`, tables, columns)
 		return err
 	})
 }
