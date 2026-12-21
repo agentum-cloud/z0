@@ -45,6 +45,8 @@ func callHandler(ctx context.Context, h Handler, api http.Handler, e Event) (err
 			err = fmt.Errorf("handler %s: %w", h.Name, err)
 		}
 	}()
+	// the handler's code: its plugin's (core's own handlers carry their own name, which no resource lists as its owner)
+	ctx = model.WithCode(ctx, h.Name)
 	if e.RequestID != "" { // the delivery's Do and api writes are of the request that made the event; an event of no request mints one each
 		ctx = model.WithRequestID(ctx, e.RequestID)
 	}

@@ -386,7 +386,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rest.Authentication(w, http.StatusForbidden, "this context was made to ask a question and cannot act")
 		return
 	}
-	ctx, cancel := context.WithTimeout(a.carry(model.Unmarked(r.Context())), a.timeout) // a mark a kept context carries is not the network's
+	ctx, cancel := context.WithTimeout(a.carry(model.WithCode(model.Unmarked(r.Context()), "")), a.timeout) // a mark a kept context carries is not the network's, nor is its code: the app's own code runs from here
 	defer cancel()
 	defer func() { // a public Route's handler and a middleware run outside the recover of the API: net/http would log the value of their panic, which may be a credential
 		if p := recover(); p != nil {

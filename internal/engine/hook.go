@@ -171,6 +171,11 @@ func refuseHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Re
 // z0.InsufficientScope is a *model.Refusal that names the scopes, as a rule's scope refusal is (a 403, or a 404 where the actor may not know the record).
 func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Request, rec model.Record) (err error) {
 	req = asked(req)
+	code := "" // the Hook's code mark: its resource's owner (none for the app's own resource), set again whatever mark the write's context carried
+	if len(r.Owners) > 0 {
+		code = r.Owners[0]
+	}
+	ctx = model.WithCode(ctx, code)
 	for o := req.Outer; o != nil; o = o.Outer { // the writes this one is made for (asked copied them): a Secret of a resource the Hook's code does not own is not its to see
 		or := r.Peers[o.Resource]
 		if !or.OpenedBy(r.Owners) {

@@ -6,6 +6,8 @@ package z0
 import (
 	"context"
 	"io"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // Storage keeps the bytes of the files that a [File] field names. The key is the file id and nothing else. The default is the
@@ -18,6 +20,24 @@ type Storage interface {
 	Open(ctx context.Context, id string) (io.ReadSeekCloser, error)
 	// Delete removes the bytes of id; no bytes is no error.
 	Delete(ctx context.Context, id string) error
+}
+
+// codeStorage is the Storage of a plugin, each of whose calls runs as that plugin's code: its context carries the plugin's code mark.
+type codeStorage struct {
+	Storage
+	plugin string
+}
+
+func (s codeStorage) Put(ctx context.Context, id string, r io.Reader) (int64, string, error) {
+	return s.Storage.Put(model.WithCode(ctx, s.plugin), id, r)
+}
+
+func (s codeStorage) Open(ctx context.Context, id string) (io.ReadSeekCloser, error) {
+	return s.Storage.Open(model.WithCode(ctx, s.plugin), id)
+}
+
+func (s codeStorage) Delete(ctx context.Context, id string) error {
+	return s.Storage.Delete(model.WithCode(ctx, s.plugin), id)
 }
 
 // plugStorage: see Plugin.Storage.

@@ -26,11 +26,34 @@ type Session struct {
 	Login  string
 }
 
+// pagesIn is pages with the handler it makes run as the code of the plugin named plugin: each request it serves carries the plugin's code mark. A
+// nil function, or one that makes no handler, stays as it is (the declaration check says it).
+func pagesIn(plugin string, pages func(api http.Handler) http.Handler) func(api http.Handler) http.Handler {
+	if pages == nil {
+		return nil
+	}
+	return func(api http.Handler) http.Handler {
+		h := pages(api)
+		if h == nil {
+			return nil
+		}
+		return codeHandler(plugin, h)
+	}
+}
+
+// codeHandler is h with every request's context marked as the code of the plugin named plugin (model.WithCode), set again whatever mark it came with.
+func codeHandler(plugin string, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r.WithContext(model.WithCode(r.Context(), plugin)))
+	})
+}
+
 // pagesConfig is what WithPages gave.
 type pagesConfig struct {
 	prefix  string
 	build   func(api http.Handler) http.Handler
 	session Session
+	code    string // the plugin whose code the Session's Verify is: its context carries the plugin's code mark
 }
 
 // plugPages: see Plugin.Pages.
@@ -191,7 +214,7 @@ func (a authConfig) pageSession(w http.ResponseWriter, r *http.Request, next htt
 	s := a.pages.session
 	if token, ok := sessionToken(r.Header, s.Cookie); ok && sameOrigin(r) {
 		sa := a
-		sa.verify = s.Verify
+		sa.verify, sa.code = s.Verify, a.pages.code
 		p, status := sa.admit(r.Context(), token, a.resource)
 		switch status {
 		case 0:

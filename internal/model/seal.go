@@ -5,6 +5,7 @@ package model
 
 import (
 	"bytes"
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -152,14 +153,37 @@ func (k *Keys) OpenValue(resource, field, id, stored string) (any, error) {
 func (f Field) Sealed() bool { return f.Secret && !f.Digest && !f.HookDigest && f.PreviousOf == "" }
 
 // OpenedBy says the code of by reads the plain text of the sealed Secrets of r in a raw read (a Hook's or a Match's Reader, a Do's Tx.Get and
-// Tx.List). by is the plugins that code is of: the Owners of a Hook's resource (a Hook is its resource's), a handler's Name (a Match's, a Do of
-// AsHandler), none for the app's own code (a Do of As). It opens r when it shares a plugin with r.Owners, or when both are none: the app reads
-// its own. Core's resources are CoreOwner's, which a Hook of core's alone is of; core's checks read through the store.
+// Tx.List). by is the plugins that code is of (CodeFrom): the Owners of a Hook's resource (a Hook is its resource's), a handler's Name (a Match's,
+// a Do of AsHandler), the plugin whose code started a Do of As, none for the app's own code. It opens r when it shares a plugin with r.Owners,
+// or when both are none: the app reads its own. Core's resources are CoreOwner's, which a Hook of core's alone is of; core's checks read
+// through the store.
 func (r Resource) OpenedBy(by []string) bool {
 	if len(r.Owners) == 0 {
 		return len(by) == 0
 	}
 	return slices.ContainsFunc(by, func(o string) bool { return slices.Contains(r.Owners, o) })
+}
+
+type codeKey struct{}
+
+// NoOwner is the code mark of core's own code that owns no resource, such as the verifier given to WithAuth: its raw reads open no sealed
+// value, the app's, a plugin's or core's. Core's own handlers (the flow driver, the retention pass) carry their own handler name, which no
+// resource lists as its owner, with the same effect.
+const NoOwner = "z0:none"
+
+// WithCode marks ctx as the context of the code of owner: a plugin's name, CoreOwner, NoOwner, or "" for the app's own code. It is
+// its own key, not the actor's Handler (the request's $request.handler), so an authority that clears the mark of a request ([Unmarked], z0.As)
+// leaves it. Only code of z0 calls it, at each point where it hands a context (or a Tx) to code: it sets the mark again there, whatever
+// mark the context it derives from carried, and no public function takes it off.
+// Law: Sealed.as_code_decides
+func WithCode(ctx context.Context, owner string) context.Context {
+	return context.WithValue(ctx, codeKey{}, owner)
+}
+
+// CodeFrom is the code mark of ctx: the owner whose code runs under it, "" for the app's own code and for a context that was never marked.
+func CodeFrom(ctx context.Context) string {
+	s, _ := ctx.Value(codeKey{}).(string)
+	return s
 }
 
 // Unopened is rec without the sealed Secret fields of r: what the raw read of code that does not own r gets (OpenedBy), as a get leaves them

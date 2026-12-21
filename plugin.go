@@ -7,9 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/agentum-cloud/z0/internal/migrate"
@@ -25,7 +27,9 @@ type Plugin struct {
 	Name string
 	// Schemas are the plugin's resources. They join the app's list, after the app's own and before core's, so the app lists only its own. An
 	// app type of any name that embeds one of them replaces it, and so does the same type in the app's list. The plugin that declares a
-	// resource here is the maker of its seed records (see [WithSeed]): no other plugin is, whatever its Handler's Needs.
+	// resource here is the maker of its seed records (see [WithSeed]) and the owner of its sealed Secrets: no other plugin is, whatever its
+	// Handler's Needs. A plugin lists its own types only: one that depends on another plugin's type does not list it, and a resource that two
+	// different plugins list (one plugin that lists a type twice is one owner) is refused at the start, exit 2, naming the resource and both.
 	Schemas []Interface
 	// Seed is the first permission tables of the plugin, as [WithSeed] takes them, and the first records of the plugin's own Schemas
 	// ({"name", "resource", "record"}: made once at the first install as the plugin's Handler).
@@ -163,7 +167,7 @@ func WithPlugin(p Plugin) (Handler, Option) {
 		}
 		opts := []Option{WithSeed(p.Seed), plugSettings(p.Settings...), plugLoginMethods(p.LoginMethods...), plugRoutes(p.Name, p.Routes)}
 		if p.Pages != nil || p.PagesPrefix != "" {
-			opts = append(opts, plugPages(p.PagesPrefix, p.Pages, p.Session))
+			opts = append(opts, plugPages(p.PagesPrefix, pagesIn(p.Name, p.Pages), p.Session), func(c *config) { c.pages.code = p.Name })
 		} else if p.Session.Verify != nil || p.Session.Cookie != "" || p.Session.Login != "" {
 			c.pluginErrs = errors.Join(c.pluginErrs, fmt.Errorf("WithPlugin %q: Session is given with no Pages and no PagesPrefix: it would be ignored", p.Name))
 		}
@@ -178,10 +182,10 @@ func WithPlugin(p Plugin) (Handler, Option) {
 			}
 		}
 		if p.Storage != nil {
-			opts = append(opts, plugStorage(p.Storage))
+			opts = append(opts, plugStorage(codeStorage{p.Storage, p.Name}))
 		}
 		if p.Start != nil {
-			opts = append(opts, plugStart(p.Start))
+			opts = append(opts, plugStart(func(ctx context.Context) error { return p.Start(model.WithCode(ctx, p.Name)) }))
 		}
 		if p.Prune != nil {
 			opts = append(opts, plugPrune(p.Name, p.Prune))
@@ -194,7 +198,9 @@ func WithPlugin(p Plugin) (Handler, Option) {
 				if c.seedMakers == nil {
 					c.seedMakers = map[string][]Handler{}
 				}
-				c.seedMakers[r.Name] = append(c.seedMakers[r.Name], h)
+				if !slices.ContainsFunc(c.seedMakers[r.Name], func(m Handler) bool { return m.Name == h.Name }) { // plugins compare by name: one that lists a type twice is one owner
+					c.seedMakers[r.Name] = append(c.seedMakers[r.Name], h)
+				}
 			}
 		}
 		for _, o := range opts {
@@ -205,11 +211,32 @@ func WithPlugin(p Plugin) (Handler, Option) {
 
 // resources is [resources] of the app's schemas joined with those of the plugins (schemaList), then core's.
 func (c config) resources(app []Interface) ([]model.Resource, error) {
+	if err := c.ownerFault(); err != nil {
+		return nil, wrongSetup(err)
+	}
 	all := c.schemaList(app)
 	if len(all) > 0 && len(c.handlers) > 0 { // the outbox, and the view of it, exist only with a handler (config.extra); no schema at all is still refused by resources
 		all = append(all, outboxMessage{})
 	}
 	return resources(all)
+}
+
+// ownerFault is the fault of a resource that two different plugins list in their Schemas, whether or not it has a Secret field: a resource has
+// one owner, the code that opens its sealed Secrets and makes its seed records. It names each such resource and its plugins, in the order
+// the plugins were given. Plugins are compared by name (seedMakers keeps one entry for a plugin that lists a type twice).
+// Law: Sealed.one_owner
+func (c config) ownerFault() error {
+	var errs []error
+	for _, name := range slices.Sorted(maps.Keys(c.seedMakers)) {
+		if hs := c.seedMakers[name]; len(hs) > 1 {
+			names := make([]string, len(hs))
+			for i, h := range hs {
+				names[i] = strconv.Quote(h.Name)
+			}
+			errs = append(errs, fmt.Errorf("the resource %q is listed in Schemas by %d plugins, %s: a resource has one owner, the plugin that declares it (a plugin lists its own types only)", name, len(hs), strings.Join(names, " and ")))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // schemaList is the app's schemas joined with those of the plugins: the app's, then the plugins' in the order given. A plugin's schema is left

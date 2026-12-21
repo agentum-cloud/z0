@@ -133,6 +133,7 @@ func principal(a model.Actor) Principal {
 type authConfig struct {
 	resource string
 	verify   Verifier
+	code     string // the code mark the verifier runs under: model.NoOwner for WithAuth's, the plugin's for its Session's (set again whatever the request carried)
 	issuers  []string
 	anon     bool            // WithAnonymous: a request with no Authorization header is a visitor (not on /mcp)
 	scopes   []string        // WithResourceScopes: what every 401 asks for and the metadata lists
@@ -296,7 +297,7 @@ func (a authConfig) call(ctx context.Context, token string) (Principal, error) {
 				done <- result{err: fmt.Errorf("%w (%T)", errPanic, v)} // the type, never the value, which may hold the token
 			}
 		}()
-		p, err := a.verify(ctx, token)
+		p, err := a.verify(model.WithCode(ctx, a.code), token)
 		done <- result{p, err}
 	}()
 	select {

@@ -278,7 +278,8 @@ func newConfig(opts []Option) config {
 // A resource with no permission table in force is closed, whoever holds a token: Run says so on stderr (docs/policy.md).
 func WithAuth(resource string, verify Verifier, issuers ...string) Option {
 	return func(c *config) {
-		c.auth, c.auths = &authConfig{resource: resource, verify: verify, issuers: issuers}, c.auths+1
+		// the verifier is core's own code: it owns no resource, so its context opens no sealed Secret (a verifier that needs its owner's acts as its handler, AsHandler)
+		c.auth, c.auths = &authConfig{resource: resource, verify: verify, code: model.NoOwner, issuers: issuers}, c.auths+1
 	}
 }
 

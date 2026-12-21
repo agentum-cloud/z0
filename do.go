@@ -46,7 +46,10 @@ type Authority struct {
 // As is the authority of p: every write of the Do is judged as the API judges a request of p (its Actor, Via, Kind, Scopes and token, and
 // the check of scopes when p has CheckScopes), with no narrowing: it is p's own act, through the code of a module. The claims token_kind,
 // auth_time and amr of p are dropped: only a verifier of a request says a login happened, so no module's code acts as a login (a row on
-// $request.token does not match, $request.amr and $request.auth_age are NULL). The request has no Handler. The zero Principal acts as a visitor. In the
+// $request.token does not match, $request.amr and $request.auth_age are NULL). The request has no Handler. The zero Principal acts as a visitor. The authority is p's and the
+// code that runs it keeps its own: a Do of As reads the sealed Secrets (raw, [Tx.Get], [Tx.List]) of the resources that code owns, whoever p is. That code is the plugin's
+// whose Hook, Match, handler, route, Start, Prune, page, Session.Verify, Storage or OwnerResolve the context came from, and no other's; the app's own
+// code, with no plugin behind its context, reads the Secrets of the app's own resources. In the
 // handler of an override route, a Do as the request's own actor and Via (PrincipalFrom of its context) is the row's own operation: its writes ask no scope of the
 // token, which the rows judge (the scope names stay in $request.scopes); any other actor or Via stays checked. The mark keys on the actor and the Via
 // alone: a Principal the module builds with that actor and Via runs unchecked too, whatever its Scopes and CheckScopes. That widens nothing: the
@@ -310,7 +313,8 @@ func (t Tx) sealer(resource, field string) (*model.Keys, error) {
 
 // Get reads a live record of any resource, raw, as [ReaderFrom] does in a Hook. An error of the read fails the Do. A Secret field holds its
 // value only when the Do is the code that owns the resource: a Do as the handler ([AsHandler], [AsHandlerFor]) of the plugin that declares it
-// in its Schemas, or a Do as no handler ([As]) for a resource of the app's own. For any other the field is left out, as a get leaves it out.
+// in its Schemas, a Do of [As] started from that plugin's code, or a Do of [As] started from the app's own code for a resource of the app's own.
+// For any other the field is left out, as a get leaves it out.
 func (t Tx) Get(resource, id string) (map[string]any, bool, error) {
 	rec, ok, err := t.d.Reader().Get(resource, id)
 	if err != nil {

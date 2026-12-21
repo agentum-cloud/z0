@@ -41,7 +41,8 @@ func AsHandler(h Handler) Authority {
 		if a == nil || h.mark == nil || a.marks[h.mark.Name] != h.mark {
 			return nil, false
 		}
-		return model.WithActor(ctx, model.Actor{Handler: h.mark.Name}), true
+		// the Do is the handler's code, whatever code the context came from: a sealed Secret opens for the resources the handler's plugin owns
+		return model.WithCode(model.WithActor(ctx, model.Actor{Handler: h.mark.Name}), h.mark.Name), true
 	}}
 }
 
@@ -107,7 +108,7 @@ func plugPrune(name string, f func(ctx context.Context) error) Option {
 func (a *App) prune(ctx context.Context, jobs []pruneJob, stderr io.Writer) {
 	pctx := a.carry(ctx)
 	for _, j := range jobs {
-		if err := j.f(pctx); err != nil && ctx.Err() == nil {
+		if err := j.f(model.WithCode(pctx, j.name)); err != nil && ctx.Err() == nil { // the plugin's own code
 			_, _ = fmt.Fprintf(stderr, "z0: pruning for %s: %v\n", j.name, err)
 		}
 	}

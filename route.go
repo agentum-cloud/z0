@@ -86,6 +86,7 @@ func (d routeDecl) served() http.Handler {
 	if h == nil {
 		return nil
 	}
+	h = codeHandler(d.plugin, h) // the route is its plugin's code: a Do of As in it opens that plugin's Secrets
 	if d.Form {
 		inner := h
 		h = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { inner.ServeHTTP(w, rest.AsForm(req)) })

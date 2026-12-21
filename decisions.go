@@ -73,19 +73,16 @@ func isCoreSchema(name string) bool {
 	return slices.ContainsFunc(append([]Interface{outboxMessage{}}, coreSchemas...), func(s Interface) bool { r, _, _ := resourceOf(s); return r.Name == name })
 }
 
-// seedRecordFault is the fault of a seed record whose resource is no resource of the app, or that no plugin, or more than one, declares (Schemas):
-// a record is made as that one plugin, whatever its Handler needs. The app's own and core's resources have none. A record names no secret: a member
-// that is a Secret or a Digest field of its resource, or the hint of one, is refused, so no secret value sits in the seed (the repository) or in a column.
+// seedRecordFault is the fault of a seed record whose resource is no resource of the app, or that no plugin declares (Schemas; two plugins that
+// declare one resource are refused by config.ownerFault before): a record is made as that one plugin, whatever its Handler needs. The app's own
+// and core's resources have none. A record names no secret: a member that is a Secret or a Digest field of its resource, or the hint of one, is refused, so no secret value sits in the seed (the repository) or in a column.
 func (c config) seedRecordFault(rs []model.Resource) error {
 	var errs []error
 	for _, rec := range dec.Records(c.decisions.Seed) {
 		at := slices.IndexFunc(rs, func(r model.Resource) bool { return r.Name == rec.Resource })
-		switch hs := c.seedMakers[rec.Resource]; {
-		case len(hs) == 0 || at < 0:
+		if len(c.seedMakers[rec.Resource]) == 0 || at < 0 {
 			errs = append(errs, fmt.Errorf("WithSeed: the record %q of the resource %q: no plugin of the app declares it (a seed record is made as the plugin that declares its resource in Schemas)", rec.Name, rec.Resource))
 			continue
-		case len(hs) > 1:
-			errs = append(errs, fmt.Errorf("WithSeed: the record %q of the resource %q: %d plugins declare it, and a record is made as one", rec.Name, rec.Resource, len(hs)))
 		}
 		for _, f := range rs[at].Fields {
 			if (f.Secret || f.Digest || f.Hint != "") && slices.Contains(rec.Members, f.Name) {
