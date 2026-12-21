@@ -51,11 +51,15 @@ type OutsideItem struct {
 	IfMatch        int64
 }
 
-// IfMatch is the version the If-Match header of req names, as a write's route reads it: 0 when there is none (an outbox move takes it when it
-// is sent), -1 for a validator z0 did not issue (weak, or not a version), which matches no version. ok is false when the header cannot be
-// used (several, a list, * or not quoted): the problem is answered.
+// IfMatch is the version the If-Match header of req names, as a write's route reads it: 0 when there is none, or it is * (an outbox move
+// takes the header when it is sent, so * is no condition: RFC 9110 13.1.1 makes it true for a row that exists, and the read answers 404 for
+// one that does not), -1 for a validator z0 did not issue (weak, or not a version), which matches no version. ok is false when the header
+// cannot be used (several, a list, or not quoted): the problem is answered.
 func IfMatch(w http.ResponseWriter, req *http.Request) (version int64, ok bool) {
 	if len(req.Header.Values("If-Match")) == 0 {
+		return 0, true
+	}
+	if len(req.Header.Values("If-Match")) == 1 && strings.TrimSpace(req.Header.Get("If-Match")) == "*" {
 		return 0, true
 	}
 	return ifMatch(w, req)

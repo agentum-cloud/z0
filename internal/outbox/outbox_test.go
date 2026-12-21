@@ -211,13 +211,20 @@ func TestTheRunnerUsesReadCommittedAlone(t *testing.T) {
 		t.Fatalf("step: %v %v", worked, err)
 	}
 	r.Now = func() time.Time { return time.Now().Add(30 * 24 * time.Hour) } // a month on: the delivered row is past what is kept
-	ctx, stop := context.WithTimeout(t.Context(), 20*time.Millisecond)
-	r.Run(ctx) // its first act is the purge
-	stop()
-	var kept bool
-	if err := s.View(t.Context(), func(tx model.Tx) (err error) { _, kept, err = tx.Message(good, "h"); return err }); err != nil {
-		t.Fatal(err)
+	ctx, stop := context.WithTimeout(t.Context(), 30*time.Second)           // a loaded host may take seconds for the DELETE: the run ends when the row is gone
+	done := make(chan struct{})
+	go func() { defer close(done); r.Run(ctx) }() // its first act is the purge
+	kept := true
+	for deadline := time.Now().Add(20 * time.Second); kept && time.Now().Before(deadline); {
+		if err := s.View(t.Context(), func(tx model.Tx) (err error) { _, kept, err = tx.Message(good, "h"); return err }); err != nil {
+			t.Fatal(err)
+		}
+		if kept {
+			time.Sleep(10 * time.Millisecond)
+		}
 	}
+	stop()
+	<-done
 	if kept {
 		t.Error("the purge kept the delivered row")
 	}

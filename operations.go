@@ -122,13 +122,13 @@ func Operations(schemas []Interface, opts ...Option) ([]Operation, error) {
 		return nil, err
 	}
 	rs = new(config).judged(rs) // with core's hooks, as the app serves them
-	out, err := operationsOf(rs)
-	if err != nil {
-		return nil, err
-	}
 	var c config
 	for _, o := range opts {
 		o(&c)
+	}
+	out, err := operationsOf(rs, c.batchOverrides(rs)...)
+	if err != nil {
+		return nil, err
 	}
 	out = append(out, c.routeOperations(rs)...)
 	slices.SortStableFunc(out, byPath)
@@ -138,9 +138,10 @@ func Operations(schemas []Interface, opts ...Option) ([]Operation, error) {
 // byPath orders operations by path and method, as the OpenAPI description lists them.
 func byPath(a, b Operation) int { return strings.Compare(a.Path+" "+a.Method, b.Path+" "+b.Method) }
 
-// operationsOf is Operations of the linked resources rs.
-func operationsOf(rs []model.Resource) ([]Operation, error) {
-	nodes, err := rest.Nodes(rs)
+// operationsOf is Operations of the linked resources rs; opts are the overrides of the document (config.batchOverrides), which decide what
+// the batch node holds.
+func operationsOf(rs []model.Resource, opts ...rest.Option) ([]Operation, error) {
+	nodes, err := rest.Nodes(rs, opts...)
 	if err != nil {
 		return nil, err
 	}

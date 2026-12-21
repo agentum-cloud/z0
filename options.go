@@ -220,12 +220,17 @@ func (c config) specOptions(rs []model.Resource) []rest.Option {
 	if d, ok := c.routeDocs(rs); ok {
 		o = append(o, rest.WithDocs(d))
 	}
-	o = append(o, c.overrideOptions(rs)...)
-	o = append(o, c.outboxOverrides(rs, nil)...) // the document only: the handlers are made with the store (newAPI)
+	o = append(o, c.batchOverrides(rs)...)
 	if d, ok := c.settingsDocs(); ok {
 		o = append(o, rest.WithDocs(d))
 	}
 	return o
+}
+
+// batchOverrides are the overrides the OpenAPI document and the catalogue's batch node are made with: the module's, and core's outbox moves
+// (the document only: their handlers are made with the store, newAPI). One source, so the two say alike what a batch holds.
+func (c config) batchOverrides(rs []model.Resource) []rest.Option {
+	return append(c.overrideOptions(rs), c.outboxOverrides(rs, nil)...)
 }
 
 func newConfig(opts []Option) config {

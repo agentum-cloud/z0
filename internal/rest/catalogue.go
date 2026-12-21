@@ -24,8 +24,13 @@ type Node struct {
 	Output json.RawMessage  // the JSON Schema of the success answer; nil when it answers with nothing
 }
 
-// Nodes makes the Node of every operation of rs, the batch included, by operation id. rs is linked (model.Link).
-func Nodes(rs []model.Resource) (map[string]Node, error) {
+// Nodes makes the Node of every operation of rs, the batch included, by operation id. rs is linked (model.Link). opts are those of the
+// document (WithOverride, WithOutside): the batch node holds what the document's batch body holds.
+func Nodes(rs []model.Resource, opts ...Option) (map[string]Node, error) {
+	cfg, err := newOptions(opts)
+	if err != nil {
+		return nil, err
+	}
 	plurals, comps, grammars := map[string]string{}, map[string]any{}, map[string]any{}
 	for _, r := range rs {
 		plurals[r.Name] = r.Plural
@@ -78,9 +83,8 @@ func Nodes(rs []model.Resource) (map[string]Node, error) {
 		}
 	}
 	b := model.BatchOperation(rs)
-	in := batchRequestBody(rs, options{})["content"].(obj)["application/json"].(obj)["schema"]
+	in := batchRequestBody(rs, cfg)["content"].(obj)["application/json"].(obj)["schema"]
 	var n Node
-	var err error
 	if n.Input, err = marshal(in, comps, grammars); err != nil {
 		return nil, err
 	}

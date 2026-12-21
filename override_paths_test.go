@@ -8,7 +8,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -344,6 +346,73 @@ func TestTheBatchBodyOffersNoModuleOverride(t *testing.T) {
 	}
 }
 
+// 19.13b L-1: the batch node of /catalogue.json is made from the same overrides as the batch body of /openapi.json: the same variants, each
+// with the same required members, so no module override is offered and the outbox moves do not require if_match.
+func TestTheCatalogueBatchNodeIsTheDocumentsBatchBody(t *testing.T) {
+	t.Parallel()
+	f := ovApp(t, nil)
+	type variants struct {
+		OneOf []struct {
+			Properties map[string]struct {
+				Const string `json:"const"`
+			} `json:"properties"`
+			Required []string `json:"required"`
+		} `json:"oneOf"`
+	}
+	type body struct {
+		Properties struct {
+			Operations struct {
+				Items variants `json:"items"`
+			} `json:"operations"`
+		} `json:"properties"`
+	}
+	shape := func(b body) map[string][]string { // "resource.op" to its required members, sorted
+		out := map[string][]string{}
+		for _, v := range b.Properties.Operations.Items.OneOf {
+			out[v.Properties["resource"].Const+"."+v.Properties["op"].Const] = slices.Sorted(slices.Values(v.Required))
+		}
+		return out
+	}
+	code, b := f.do(apAlice, "GET", "/openapi.json", "")
+	var doc struct {
+		Paths map[string]struct {
+			Post struct {
+				RequestBody struct {
+					Content map[string]struct {
+						Schema body `json:"schema"`
+					} `json:"content"`
+				} `json:"requestBody"`
+			} `json:"post"`
+		} `json:"paths"`
+	}
+	if err := json.Unmarshal([]byte(b), &doc); code != 200 || err != nil {
+		t.Fatalf("the document: %d %v", code, err)
+	}
+	want := shape(doc.Paths["/batch"].Post.RequestBody.Content["application/json"].Schema)
+	code, b = f.do(apAlice, "GET", "/catalogue.json", "")
+	var cat struct {
+		Operations []struct {
+			ID          string `json:"id"`
+			InputSchema body   `json:"input_schema"`
+		} `json:"operations"`
+	}
+	if err := json.Unmarshal([]byte(b), &cat); code != 200 || err != nil {
+		t.Fatalf("the catalogue: %d %v", code, err)
+	}
+	var got map[string][]string
+	for _, o := range cat.Operations {
+		if o.ID == "batch" {
+			got = shape(o.InputSchema)
+		}
+	}
+	if len(want) == 0 || !maps.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("the catalogue's batch node holds %v, the document's batch body %v", got, want)
+	}
+	if _, offered := got["carriers.dispatch"]; offered || slices.Contains(got["outbox_messages.retry"], "if_match") {
+		t.Errorf("the catalogue's batch node offers a module override, or requires if_match of a retry: %v", got)
+	}
+}
+
 // req_batch_*: a bulk requeue is a batch of retries, judged in one snapshot and run in one READ COMMITTED transaction, all or none.
 func TestABulkRequeueIsABatchOfRetries(t *testing.T) {
 	t.Parallel()
@@ -497,6 +566,29 @@ func TestACitedOutboxRetryBindsItsRevision(t *testing.T) {
 	}
 	code, b = f.do(apAgentAlice, "POST", "/outbox_messages/"+dry+"/retry", "", "Approval-Request", rd)
 	mustHave(t, "the run after the dry run", code, b, 204)
+
+	// 19.13b M-1: a cited item's If-Match is checked after the action's question, inside the binding's transaction: a request no one approved is
+	// 403 whatever the If-Match; a voted one with another revision is 412 on the route and as a batch item, and the binding rolls back (the
+	// request stays open, the row dead); the row's own revision runs
+	unvoted := f.row("ghost", "dead")
+	ru := f.request(apAgentAlice, "retry_outbox_message", unvoted)
+	code, b = f.do(apAgentAlice, "POST", "/outbox_messages/"+unvoted+"/retry", "", "Approval-Request", ru, "If-Match", `"99"`)
+	mustHave(t, "a cited retry the votes do not allow, with a wrong If-Match", code, b, 403)
+	stale := f.row("ghost", "dead")
+	rs := f.voted(apAgentAlice, "retry_outbox_message", stale)
+	code, b = f.do(apAgentAlice, "POST", "/outbox_messages/"+stale+"/retry", "", "Approval-Request", rs, "If-Match", `"99"`)
+	mustHave(t, "a cited retry with a wrong If-Match", code, b, 412, "precondition_failed")
+	code, b = f.do(apAgentAlice, "POST", "/batch", `{"operations":[{"resource":"outbox_messages","op":"retry","id":"`+stale+`","approval_request":"`+rs+`","if_match":99}]}`)
+	mustHave(t, "a cited batch retry with a wrong if_match", code, b, 412, "precondition_failed", `"index":0`)
+	if s, _, _ := f.stateOf(stale); s != "dead" || f.status(rs) != "open" {
+		t.Errorf("the refused 412 left the row %s and the request %v, want dead and open", s, f.status(rs))
+	}
+	var srev int64
+	if err := f.db.QueryRow(t.Context(), `SELECT revision FROM z0_outbox WHERE message_id = $1::uuid`, stale).Scan(&srev); err != nil {
+		t.Fatal(err)
+	}
+	code, b = f.do(apAgentAlice, "POST", "/outbox_messages/"+stale+"/retry", "", "Approval-Request", rs, "If-Match", fmt.Sprintf(`"%d.z0"`, srev))
+	mustHave(t, "a cited retry with the row's revision", code, b, 204)
 
 	// Case 9: a batch binds its citations in one transaction: the second cancelled refuses both, and changes no request and no row
 	x, y := f.row("ghost", "dead"), f.row("ghost", "dead")

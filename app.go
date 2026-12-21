@@ -584,7 +584,7 @@ func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, err
 		rows, st := filesOf(pg, c)
 		ropts = append(ropts, rest.WithFiles(st, rows))
 	}
-	ops, err := operationsOf(rs)
+	ops, err := operationsOf(rs, c.batchOverrides(rs)...)
 	if err != nil {
 		return nil, err
 	}

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -212,7 +213,8 @@ func TestABatchOfOutsideMovesIsTheRunners(t *testing.T) {
 }
 
 // IfMatch is the optional If-Match of an outbox move (W6-OV L-5): none is 0, a version of z0's either form is that version, one z0 did
-// not issue is -1, and a header that cannot be used is answered (428 for *, 400 for a list) and refused.
+// not issue is -1, * is no condition (19.13b L-2: a read of a row that is not there answers 404), and a header that cannot be used is
+// answered (400 for a list) and refused.
 func TestIfMatchIsOptionalAndReadAsAWritesIs(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -220,7 +222,7 @@ func TestIfMatchIsOptionalAndReadAsAWritesIs(t *testing.T) {
 		want int64
 		ok   bool
 		code int
-	}{{"", 0, true, 200}, {`"3"`, 3, true, 200}, {`"3.z0"`, 3, true, 200}, {`W/"3"`, -1, true, 200}, {`"x"`, -1, true, 200}, {"*", 0, false, 428}, {`"1", "2"`, 0, false, 400}} {
+	}{{"", 0, true, 200}, {`"3"`, 3, true, 200}, {`"3.z0"`, 3, true, 200}, {`W/"3"`, -1, true, 200}, {`"x"`, -1, true, 200}, {"*", 0, true, 200}, {" * ", 0, true, 200}, {`"1", "2"`, 0, false, 400}, {`*, "2"`, 0, false, 400}} {
 		req := httptest.NewRequest("POST", "/outbox_messages/x/retry", nil)
 		if c.h != "" {
 			req.Header.Set("If-Match", c.h)
@@ -233,15 +235,54 @@ func TestIfMatchIsOptionalAndReadAsAWritesIs(t *testing.T) {
 	}
 }
 
-// The batch's node in the catalogue (Nodes) is the batch body of the document, with a variant of every write (W6-OV L-1).
+// The batch's node in the catalogue (Nodes) is the batch body of the document, made from the same overrides (W6-OV L-1; 19.13b L-1): a
+// variant of every write, none for a module's override, and for an outside move one whose if_match is taken and never required.
 func TestTheNodesHoldTheBatchBody(t *testing.T) {
 	t.Parallel()
-	nodes, err := Nodes(model.Link([]model.Resource{overrideJob()}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if in := string(nodes["batch"].Input); !strings.Contains(in, `"go"`) || !strings.Contains(in, `"if_match"`) {
-		t.Errorf("the batch node's input %s has no variant of the move go", in)
+	r := overrideJob()
+	row := goRow(t, r)
+	serve := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+	run := func(context.Context, []OutsideItem, bool) (int, error) { return -1, nil }
+	for name, c := range map[string]struct {
+		opts     []Option
+		variant  bool
+		required bool // if_match is among the required members of the variant
+	}{
+		"no override":         {nil, true, true},
+		"a module's override": {[]Option{WithOverride(row.ID, serve, nil)}, false, false},
+		"an outside move":     {[]Option{WithOverride(row.ID, serve, nil), WithOutside(run, row.ID)}, true, false},
+	} {
+		nodes, err := Nodes(model.Link([]model.Resource{r}), c.opts...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var in struct {
+			Properties struct {
+				Operations struct {
+					Items struct {
+						OneOf []struct {
+							Properties struct {
+								Op struct {
+									Const string `json:"const"`
+								} `json:"op"`
+								IfMatch json.RawMessage `json:"if_match"`
+							} `json:"properties"`
+							Required []string `json:"required"`
+						} `json:"oneOf"`
+					} `json:"items"`
+				} `json:"operations"`
+			} `json:"properties"`
+		}
+		unmarshal(t, nodes["batch"].Input, &in)
+		variant, required, takes := false, false, false
+		for _, v := range in.Properties.Operations.Items.OneOf {
+			if v.Properties.Op.Const == "go" {
+				variant, required, takes = true, slices.Contains(v.Required, "if_match"), v.Properties.IfMatch != nil
+			}
+		}
+		if variant != c.variant || required != c.required || variant && !takes {
+			t.Errorf("%s: the batch node has the variant of go %v, its if_match required %v (taken %v), want %v and %v", name, variant, required, takes, c.variant, c.required)
+		}
 	}
 }
 

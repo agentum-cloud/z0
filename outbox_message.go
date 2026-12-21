@@ -115,50 +115,24 @@ func outboxAct(peers map[string]model.Resource, st *postgres.Store, move string)
 		if p := model.PendingFrom(ctx); p.Take() {
 			item.Cites = p.ID
 		}
-		_, err := outboxRun(ctx, peers, st, []rest.OutsideItem{item}, false)
-		outboxReply(w, r, move, err)
-	})
-}
-
-// outboxReply answers err of the route of move: 204 for none, the problem of a refusal, contention (409) and a timeout (503) as every route
-// answers them, logged at model.FailLevel; any other error is the server's (500).
-func outboxReply(w http.ResponseWriter, r *http.Request, move string, err error) {
-	a, answered := errors.AsType[*model.Answer](err)
-	switch {
-	case err == nil:
-		w.WriteHeader(http.StatusNoContent)
-	case answered:
-		outboxProblem(w, a.Status, a.Code, a.Detail)
-	case WriteInsufficientScope(w, r, err):
-	case errors.Is(err, model.ErrApprovalRefused):
-		outboxProblem(w, http.StatusConflict, model.CodeApprovalRefused, model.TextApprovalRefused)
-	case errors.Is(err, model.ErrForbidden):
-		code := model.CodeRefused
-		if errors.Is(err, model.ErrUndetermined) {
-			code = model.CodeUndetermined
+		if _, err := outboxRun(ctx, peers, st, []rest.OutsideItem{item}, false); err != nil {
+			rest.Refuse(w, r, outboxResource, err) // as the item of a /batch is answered
+			return
 		}
-		outboxProblem(w, http.StatusForbidden, code, "forbidden")
-	case errors.Is(err, model.ErrTimeout): // slow, not contended, even when the budget's error is a contention too
-		slog.Log(r.Context(), model.FailLevel(err), "z0: the outbox action failed", "move", move, "error", err)
-		outboxProblem(w, http.StatusServiceUnavailable, "timeout", "the write took longer than the server allows; send it again later")
-	case errors.Is(err, model.ErrContention):
-		slog.Log(r.Context(), model.FailLevel(err), "z0: the outbox action failed", "move", move, "error", err)
-		outboxProblem(w, http.StatusConflict, "contention", model.TextBusy)
-	default:
-		slog.ErrorContext(r.Context(), "z0: the outbox action failed", "move", move, "error", err)
-		outboxProblem(w, http.StatusInternalServerError, "internal_error", "the request could not be run")
-	}
+		w.WriteHeader(http.StatusNoContent)
+	})
 }
 
 // outboxRun runs the outbox moves items, of one request (a route, or a /batch of them), as the principal of ctx, in three steps that each read
 // only what they may:
 //  1. each item asks AsOperation for its own row's scope (a checked token without it is refused, naming it), then ONE View (REPEATABLE READ)
 //     reads every row and asks its questions as the principal: the get (a row it hides is not found, 404, as one not there), then the action
-//     (a refusal is 403) for an item that cites nothing; an item whose If-Match names another revision is 412; the values judged and the
-//     revision are kept;
+//     (a refusal is 403) for an item that cites nothing, then its If-Match (another revision is 412: after the rule, as engine.finish orders
+//     them); the values judged and the revision are kept;
 //  2. the items that cite an approval_request are bound in ONE SERIALIZABLE transaction (approval.BindOutside), which reads no outbox row: each
 //     request is checked against the row as the View read it (its version, the revision, never repeats), the action's question is asked of that
-//     record with the citation verified, and the request is marked used; one refusal binds none;
+//     record with the citation verified, then its If-Match is checked (412 rolls the binding back), and the request is marked used; one refusal
+//     binds none;
 //  3. the statements run in ONE READ COMMITTED transaction (Store.OutboxSteps), each by its row's key, judged values and revision: the first that
 //     changes nothing rolls back the rest and answers its item's 404 or 409. A request bound in 2 then stays used with nothing done (fail closed).
 //
@@ -203,11 +177,7 @@ func outboxRun(ctx context.Context, peers map[string]model.Resource, st *postgre
 				return nil
 			}
 			recs[i] = rec
-			if it.IfMatch != 0 && it.IfMatch != model.Version(rec) { // the client's validator, from its GET (the revision guards the View to the statement)
-				failed, refusal = i, &model.Answer{Status: http.StatusPreconditionFailed, Code: "precondition_failed", Detail: "the row changed since the If-Match version; read it again"}
-				return nil
-			}
-			if it.Cites != "" { // the action's question counts the votes of the request: it is asked where the request is bound
+			if it.Cites != "" { // the action's question counts the votes of the request: it is asked, and the If-Match checked, where the request is bound
 				continue
 			}
 			switch err := engine.AllowedIn(qctx, tx, peers, outboxAsk(moves[i], rec)); {
@@ -216,6 +186,10 @@ func outboxRun(ctx context.Context, peers map[string]model.Resource, st *postgre
 				return nil
 			case err != nil:
 				return err
+			}
+			if outboxStale(it, rec) { // after the rule, as engine.finish orders them (RFC 9110 13.2.1: a refused request ignores its preconditions); the revision guards the View to the statement
+				failed, refusal = i, errOutboxPrecondition
+				return nil
 			}
 		}
 		return nil
@@ -272,6 +246,10 @@ func outboxBind(ctx, qctx context.Context, peers map[string]model.Resource, st *
 				failed = i
 				return err
 			}
+			if outboxStale(it, recs[i]) { // after the action's question, as for an item that cites nothing: the 412 rolls the binding back
+				failed = i
+				return errOutboxPrecondition
+			}
 		}
 		if dry {
 			return errDryBind
@@ -286,6 +264,14 @@ func outboxBind(ctx, qctx context.Context, peers map[string]model.Resource, st *
 
 // errDryBind rolls back the binding of a dry run: every request checked, none used.
 var errDryBind = errors.New("z0: a dry run binds no approval_request")
+
+// outboxStale says the If-Match of it names another revision than the row rec (the client's validator, from its GET).
+func outboxStale(it rest.OutsideItem, rec model.Record) bool {
+	return it.IfMatch != 0 && it.IfMatch != model.Version(rec)
+}
+
+// errOutboxPrecondition is the 412 of an If-Match that is not the row's revision.
+var errOutboxPrecondition = &model.Answer{Status: http.StatusPreconditionFailed, Code: "precondition_failed", Detail: "the row changed since the If-Match version; read it again"}
 
 // outboxAsk is the question of move on the stored row rec.
 func outboxAsk(move string, rec model.Record) model.Request {
@@ -365,11 +351,4 @@ func judgedOf(id string, rec map[string]any) postgres.OutboxJudged {
 		j.Due = model.TimeText(t)
 	}
 	return j
-}
-
-// outboxProblem answers with a problem document: the status, its title, the code and a sentence.
-func outboxProblem(w http.ResponseWriter, status int, code, detail string) {
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{"status": status, "title": http.StatusText(status), "code": code, "detail": detail})
 }

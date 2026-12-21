@@ -541,6 +541,12 @@ func (h resourceHandler) refuse(w http.ResponseWriter, req *http.Request, err er
 	problemWith(w, status, code, detail, extra)
 }
 
+// Refuse answers err of a write that a module's route runs (core's outbox moves), as the routes of the resources and /batch answer it:
+// resource is the route's resource in the log.
+func Refuse(w http.ResponseWriter, req *http.Request, resource string, err error) {
+	resourceHandler{r: model.Resource{Name: resource}}.refuse(w, req, err)
+}
+
 // oneHeader answers 400 when the request repeats the header name: two Content-Type or two If-Match
 // lines may be read differently by a proxy and by z0, so neither is guessed at.
 func oneHeader(w http.ResponseWriter, req *http.Request, name string) bool {

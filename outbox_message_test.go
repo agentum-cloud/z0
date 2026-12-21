@@ -22,6 +22,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/internal/rest"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -232,48 +233,83 @@ func TestAnOutboxMoveHonoursIfMatch(t *testing.T) {
 	if code, b = f.do(apAlice, "POST", "/batch", `{"operations":[{"resource":"outbox_messages","op":"discard","id":"`+other+`","if_match":1}]}`); code != 200 {
 		t.Errorf("a batch discard with the row's if_match: %d %s", code, b)
 	}
+	// 19.13b L-2 (RFC 9110 13.1.1): * is true for a row that exists, so no condition (not 428: the route needs no If-Match); a row that is not there is 404
 	third := f.row("ghost", "dead")
-	code, b = f.do(apAlice, "POST", "/outbox_messages/"+third+"/discard", "", "If-Match", "*")
-	mustHave(t, "a discard with If-Match *", code, b, 428, "precondition_required")
-	if _, _, ok := f.stateOf(third); !ok {
-		t.Fatal("a discard refused for its If-Match deleted the row")
+	if code, b = f.do(apAlice, "POST", "/outbox_messages/"+third+"/discard", "", "If-Match", "*"); code != 204 {
+		t.Errorf("a discard with If-Match *: %d %s, want 204", code, b)
 	}
-	if code, b = f.do(apAlice, "POST", "/outbox_messages/"+third+"/discard", ""); code != 204 {
+	if _, _, ok := f.stateOf(third); ok {
+		t.Error("a discard with If-Match * left the row")
+	}
+	code, b = f.do(apAlice, "POST", "/outbox_messages/"+third+"/discard", "", "If-Match", "*")
+	mustHave(t, "a discard with If-Match * of a row that is gone", code, b, 404, "not_found")
+	fourth := f.row("ghost", "dead")
+	if code, b = f.do(apAlice, "POST", "/outbox_messages/"+fourth+"/discard", ""); code != 204 {
 		t.Errorf("a discard with no If-Match: %d %s", code, b)
 	}
 }
 
-// 19.9 L2: a move that meets contention answers 409 contention, and one past its time 503 timeout, as every route does, and logs no Error
-// line for a retried failure (the store already said Warn); any other error is still the server's 500 and an Error line.
+// 19.13b M-1 (RFC 9110 13.2.1: a server ignores the preconditions of a request it would refuse): a policy that allows the get and denies
+// retry answers 403 to a retry with a wrong If-Match, on the route and as a /batch item, as it does with none; the row stays dead. An item that
+// cites an approval_request is asked first too (BindOutside), and its 412 rolls the binding back: the request stays unused.
+func TestAnOutboxMoveRefusedByThePolicyIsNever412(t *testing.T) {
+	t.Parallel()
+	noRetry := `{"key":"no-retry","when":{"field":"$request.action","eq":"retry"},"then":{"effect":"deny"}}`
+	f := obApp(t, apVerify, "["+noRetry+","+allowRow+"]")
+	dead := f.row("ghost", "dead")
+	for _, tag := range []string{"", `"2"`, `W/"1"`, `"1.z0"`} {
+		var hdr []string
+		if tag != "" {
+			hdr = []string{"If-Match", tag}
+		}
+		code, b := f.do(apAlice, "POST", "/outbox_messages/"+dead+"/retry", "", hdr...)
+		mustHave(t, "a retry the policy denies, If-Match "+tag, code, b, 403, `"code":"forbidden"`)
+	}
+	code, b := f.do(apAlice, "POST", "/batch", `{"operations":[{"resource":"outbox_messages","op":"retry","id":"`+dead+`","if_match":2}]}`)
+	mustHave(t, "a batch retry the policy denies, if_match 2", code, b, 403, `"index":0`)
+	if s, _, _ := f.stateOf(dead); s != "dead" {
+		t.Fatalf("a refused retry left the row %s", s)
+	}
+	// the policy allows it, and the If-Match is wrong: 412, as before
+	g := obApp(t, apVerify, allowAll())
+	row := g.row("ghost", "dead")
+	code, b = g.do(apAlice, "POST", "/outbox_messages/"+row+"/retry", "", "If-Match", `"2"`)
+	mustHave(t, "a retry the policy allows, If-Match 2", code, b, 412, "precondition_failed")
+}
+
+// 19.9 L2, 19.13b L-3: a move's route answers an error as /batch answers the item (rest.Refuse is the one writer): contention is 409
+// contention, a write past its time 503 timeout with its Retry-After, a commit whose connection was lost 503 outcome_unknown; none of those
+// and no client that went away logs an Error line; any other error is the server's 500 and an Error line.
 //
 //testhygiene:serial slog.SetDefault: it reads the process log
-func TestAnOutboxMoveAnswersContentionAsEveryRoute(t *testing.T) {
+func TestAnOutboxMoveAnswersAnErrorAsEveryRoute(t *testing.T) {
 	logs := &syncBuffer{}
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 	serial := &pgconn.PgError{Code: "40001"}
 	for _, c := range []struct {
-		err   error
-		code  int
-		want  string
-		error bool
+		err        error
+		code       int
+		want       string
+		retryAfter bool
+		error      bool
 	}{
-		{fmt.Errorf("%w: %w", model.ErrContention, serial), 409, `"code":"contention"`, false},
-		{fmt.Errorf("%w: %w", model.ErrTimeout, serial), 503, `"code":"timeout"`, false},
-		{errors.New("boom"), 500, `"code":"internal_error"`, true},
+		{fmt.Errorf("%w: %w", model.ErrContention, serial), 409, `"code":"contention"`, false, false},
+		{fmt.Errorf("%w: %w", model.ErrTimeout, serial), 503, `"code":"timeout"`, true, false},
+		{fmt.Errorf("%w: %w", model.ErrContention, model.ErrTimeout), 503, `"code":"timeout"`, true, false},
+		{fmt.Errorf("commit: %w", model.ErrOutcomeUnknown), 503, `"code":"outcome_unknown"`, false, false},
+		{context.Canceled, 500, `"code":"internal_error"`, false, false},
+		{errors.New("boom"), 500, `"code":"internal_error"`, false, true},
 	} {
-		before, lines := strings.Count(logs.String(), "level=ERROR"), strings.Count(logs.String(), "the outbox action failed")
+		before := strings.Count(logs.String(), "level=ERROR")
 		w := httptest.NewRecorder()
-		outboxReply(w, httptest.NewRequest("POST", "/outbox_messages/x/retry", nil), "retry", c.err)
-		if w.Code != c.code || !strings.Contains(w.Body.String(), c.want) {
-			t.Errorf("%v: %d %s, want %d %s", c.err, w.Code, w.Body.String(), c.code, c.want)
+		rest.Refuse(w, httptest.NewRequest("POST", "/outbox_messages/x/retry", nil), outboxResource, c.err)
+		if w.Code != c.code || !strings.Contains(w.Body.String(), c.want) || (w.Header().Get("Retry-After") != "") != c.retryAfter {
+			t.Errorf("%v: %d %s (Retry-After %q), want %d %s, Retry-After %v", c.err, w.Code, w.Body.String(), w.Header().Get("Retry-After"), c.code, c.want, c.retryAfter)
 		}
 		if errs := strings.Count(logs.String(), "level=ERROR") - before; (errs > 0) != c.error {
 			t.Errorf("%v: %d Error lines, want any: %v", c.err, errs, c.error)
-		}
-		if n := strings.Count(logs.String(), "the outbox action failed") - lines; n != 1 { // at Debug for a retried one, never lost
-			t.Errorf("%v: %d log lines of the failure, want 1", c.err, n)
 		}
 	}
 }
