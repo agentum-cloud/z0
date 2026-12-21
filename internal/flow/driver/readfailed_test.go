@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -46,27 +47,54 @@ func (l *flowLines) Handle(_ context.Context, r slog.Record) error {
 	return nil
 }
 
-// 19.9 S5: a read of the triggers that fails inside a write panics with the database's error, so the store runs the write again; a serialization
-// failure is logged at Debug and never at Error, any other error at Error.
+// aVersionThatIsNoDefinition reads one flow of a write's type, whose version in force has criteria that do not parse, so it cannot be judged.
+type aVersionThatIsNoDefinition struct{ failingReader }
+
+func (aVersionThatIsNoDefinition) List(resource string, _ int, _ ...model.Cond) ([]map[string]any, error) {
+	if resource == fl.ResFlow {
+		return []map[string]any{{"id": "f", "active_version_id": "v", "created_at": "2026-12-21T00:00:00Z"}}, nil
+	}
+	return []map[string]any{{"id": "v", "definition": map[string]any{"trigger": map[string]any{"type": "thing.create", "criteria": map[string]any{"nope": 1}}}}}, nil
+}
+
+// 19.9 S5: a read of a write's own transaction that fails inside the flow engine's match (the version of an activation, the waits of a record,
+// the triggers of a write) panics with the database's error, so the store runs the write again; a serialization failure or a deadlock is logged
+// at Debug and never at Error, any other error at Error. A version in force that cannot be judged panics with its error too, at Error.
 //
 //testhygiene:serial it swaps the default logger
-func TestAFailedReadOfTheTriggersPanicsAndLogsByItsCode(t *testing.T) {
+func TestAFailedReadOfAMatchPanicsAndLogsByItsCode(t *testing.T) {
 	old := slog.Default()
 	t.Cleanup(func() { slog.SetDefault(old) })
-	for _, c := range []struct {
-		err   error
-		level slog.Level
-	}{{pgCode("40001"), slog.LevelDebug}, {pgCode("40P01"), slog.LevelDebug}, {errors.New("the disk is full"), slog.LevelError}} {
-		lines := &flowLines{n: map[slog.Level]int{}}
-		slog.SetDefault(slog.New(lines))
-		ctx := model.WithHooked(context.Background(), &model.Hooked{Reader: failingReader{c.err}})
-		got := func() (p any) {
-			defer func() { p = recover() }()
-			(&Engine{}).matchTriggers(ctx, model.Request{Resource: "thing", Op: model.OpCreate, New: map[string]any{"id": "x"}})
-			return nil
-		}()
-		if got != c.err || lines.n[c.level] != 1 || len(lines.n) != 1 {
-			t.Errorf("%v: panic %v, lines %v; want the panic of the error and one line at %v", c.err, got, lines.n, c.level)
+	var e Engine
+	reads := map[string]func(ctx context.Context){
+		"the version of an activation": func(ctx context.Context) {
+			e.Match(ctx, model.Request{Resource: fl.ResFlow, Action: "activate", New: map[string]any{"active_version_id": "v"}})
+		},
+		"the waits of a record": func(ctx context.Context) {
+			e.waitedFor(ctx, model.Request{Resource: "thing", Op: model.OpUpdate, New: map[string]any{"id": "x"}})
+		},
+		"the triggers of a write": func(ctx context.Context) {
+			e.matchTriggers(ctx, model.Request{Resource: "thing", Op: model.OpCreate, New: map[string]any{"id": "x"}})
+		},
+	}
+	panics := func(read func(context.Context), r model.Reader) (p any, lines map[slog.Level]int) {
+		h := &flowLines{n: map[slog.Level]int{}}
+		slog.SetDefault(slog.New(h))
+		defer func() { p, lines = recover(), h.n }()
+		read(model.WithHooked(context.Background(), &model.Hooked{Reader: r}))
+		return nil, h.n
+	}
+	for name, read := range reads {
+		for _, c := range []struct {
+			err   error
+			level slog.Level
+		}{{pgCode("40001"), slog.LevelDebug}, {pgCode("40P01"), slog.LevelDebug}, {errors.New("the disk is full"), slog.LevelError}} {
+			if got, lines := panics(read, failingReader{c.err}); got != c.err || lines[c.level] != 1 || len(lines) != 1 {
+				t.Errorf("%s, %v: panic %v, lines %v; want the panic of the error and one line at %v", name, c.err, got, lines, c.level)
+			}
 		}
+	}
+	if got, lines := panics(reads["the triggers of a write"], aVersionThatIsNoDefinition{}); got == nil || lines[slog.LevelError] != 1 || len(lines) != 1 {
+		t.Errorf("a version that cannot be judged: panic %v, lines %v; want a panic and one line at Error", got, lines)
 	}
 }

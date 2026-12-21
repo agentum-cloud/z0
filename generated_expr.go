@@ -41,9 +41,9 @@ func exprs(rs []model.Resource, wheres map[string]where) []error {
 					continue
 				}
 			}
-			if f.Type == model.Decimal && (f.Min != nil || f.Max != nil) && !f.Secret && !r.Unstored && !r.ReadOnly { // a Secret's column is sealed: its bound is the engine's alone
-				if err := bounds(r, f); err != nil {
-					fault("Min or Max", err) //mutant:equivalent drop-call a whole-number bound of a declared Decimal column always scopes and compiles; the fault is for a future cause
+			if f.Type == model.Decimal && (f.Min != nil || f.Max != nil) && !f.Secret { // a Secret's column is sealed: its bound is the engine's alone; a resource with no table emits no CHECK
+				if err := bounds(r, f); err != nil { //mutant:equivalent drop-cond bounds never fails today: its field is r's own and its values whole numbers
+					fault("Min or Max", err) //mutant:equivalent drop-call bounds never fails today: its field is r's own and its values whole numbers
 				}
 			}
 		}
@@ -62,11 +62,11 @@ func bounds(r model.Resource, f *model.Field) error {
 		cs = append(cs, model.CondCmp(f.Name, model.Lte, strconv.FormatInt(*f.Max, 10)))
 	}
 	ws, err := r.Scope(cs)
-	if err != nil {
+	if err != nil { //mutant:equivalent drop-cond the field is r's own, so it scopes
 		return err
 	}
 	sql, err := postgres.CheckSQL(r, ws)
-	if err != nil {
+	if err != nil { //mutant:equivalent drop-cond a comparison of a scoped numeric column with a whole number always compiles
 		return err
 	}
 	if f.CheckSQL != "" {
