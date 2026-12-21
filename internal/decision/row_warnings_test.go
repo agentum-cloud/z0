@@ -160,6 +160,71 @@ func TestARowThatReadsAFieldTheTableCanHideWarns(t *testing.T) {
 	}
 }
 
+// write_after_decided (19.11, from 18.23 G1 H1): a vendor bill moves new -> submitted -> approved -> paid, and cancel leaves new and
+// submitted. G1's staff-writes allowed update and patch at every state, so the bill's writer changed the amount after the approver's vote;
+// the save warns that row, at the sinks paid and cancelled, and the table still saves; a delete row is warned as well. A row that names
+// the status ($old.status, or status: a write leaves it as it is), a deny row on a state for the same writes (G1's fix, approved-bill-kept),
+// a create row, a row for a handler and the actions (a move of the status, or of another field) warn nothing.
+func TestAWriteAllowedAfterTheDecidingStateWarns(t *testing.T) {
+	t.Parallel()
+	bill := model.Resource{Name: "vendor_bill", Plural: "vendor_bills", Fields: []model.Field{{Name: "amount", Type: model.Decimal},
+		{Name: "status", Type: model.String, Enum: []string{"new", "submitted", "approved", "paid", "cancelled"}},
+		{Name: "flag", Type: model.String, Enum: []string{"none", "held"}}},
+		Actions: []model.Action{{Name: "submit", Field: "status", From: []string{"new"}, To: "submitted"},
+			{Name: "approve", Field: "status", From: []string{"submitted"}, To: "approved"},
+			{Name: "pay", Field: "status", From: []string{"approved"}, To: "paid"},
+			{Name: "cancel", Field: "status", From: []string{"new", "submitted"}, To: "cancelled"},
+			{Name: "hold", Field: "flag", From: []string{"none"}, To: "held"}, {Name: "release", Field: "flag", From: []string{"held"}, To: "none"}}}
+	cat := AppOf([]model.Resource{bill})
+	cat.Handlers = []string{"finance"}
+	table := func(rows ...string) []byte {
+		for i := range rows {
+			rows[i] = strings.Replace(rows[i], `{`, fmt.Sprintf(`{"key":"r%d",`, i), 1)
+		}
+		return []byte(`{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}`)
+	}
+	act := func(a string) string { return `{"field":"$request.action","in":[` + a + `]}` }
+	staff := `{"field":"$request.kind","eq":"person"}`
+	allowRow := func(when string) string { return `{"when":` + when + `,"then":{"effect":"allow"}}` }
+	denyRow := func(when string) string { return `{"when":` + when + `,"then":{"effect":"deny"}}` }
+	before := `{"field":"$old.status","in":["new","submitted"]}`
+	kept := denyRow(`{"all":[` + act(`"update","patch"`) + `,{"field":"$old.status","in":["approved","paid","cancelled"]}]}`)
+	for name, c := range map[string]struct {
+		rows []string
+		want string // the pointer warned, "" for none
+	}{
+		"G1 H1: staff-writes":               {[]string{allowRow(`{"all":[` + act(`"create","update","patch"`) + `,` + staff + `]}`)}, "/rows/0/when"},
+		"a row with no when":                {[]string{`{"then":{"effect":"allow"}}`}, "/rows/0"},
+		"a delete row":                      {[]string{allowRow(`{"all":[` + act(`"delete"`) + `,` + staff + `]}`)}, "/rows/0/when"},
+		"an action on another field":        {[]string{allowRow(act(`"hold"`))}, ""},
+		"the row names the states before":   {[]string{allowRow(`{"all":[` + act(`"update","patch"`) + `,` + before + `]}`)}, ""},
+		"the row names the status":          {[]string{allowRow(`{"all":[` + act(`"delete"`) + `,{"field":"status","eq":"new"}]}`)}, ""},
+		"G1's fix: a deny row keeps it":     {[]string{allowRow(`{"all":[` + act(`"create","update","patch"`) + `,` + staff + `]}`), kept}, ""},
+		"a deny row on another state keeps": {[]string{allowRow(act(`"patch"`)), denyRow(`{"all":[` + act(`"patch"`) + `,{"field":"$old.flag","eq":"held"}]}`)}, ""},
+		"a create row":                      {[]string{allowRow(act(`"create","get","list"`))}, ""},
+		"a handler's row":                   {[]string{allowRow(`{"all":[` + act(`"patch"`) + `,{"field":"$request.handler","eq":"finance"}]}`)}, ""},
+		"the moves of the status":           {[]string{allowRow(act(`"submit","approve","pay","cancel"`))}, ""},
+		"a deny row on another write keeps": {[]string{allowRow(act(`"patch"`)), denyRow(`{"all":[` + act(`"update"`) + `,{"field":"$old.status","eq":"paid"}]}`)}, "/rows/0/when"},
+	} {
+		got, err := CheckDecisionTable(cat, "vendor_bill", table(c.rows...))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var at []string
+		for _, w := range got.Warnings {
+			if w.Code == WarnAfterDecided {
+				at = append(at, w.Pointer)
+				if !strings.Contains(w.Detail, "a write allowed after the deciding state") || !strings.Contains(w.Detail, "cancelled, paid") {
+					t.Errorf("%s: the detail %q", name, w.Detail)
+				}
+			}
+		}
+		if want := []string{c.want}; c.want == "" && at != nil || c.want != "" && !slices.Equal(at, want) {
+			t.Errorf("%s: write_after_decided at %v, want %q", name, at, c.want)
+		}
+	}
+}
+
 // handler_unknown (RT83 A3): the handler names are the catalogue's. A version that names one no handler registers is refused at save, as an
 // unknown scope is (the same fault, at the same pointer); a registered name saves; a version in force whose handler left the code keeps its
 // resource open and is said at start.

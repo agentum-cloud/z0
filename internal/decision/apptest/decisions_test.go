@@ -206,9 +206,9 @@ func TestAnUnindexedReadIsRefusedOrWarnedAtSave(t *testing.T) {
 	t.Parallel()
 	a := newDecisions(t, IndexedApproval{})
 	refunds := a.decision("refunds-access", "refund")
-	read := func(res, eq string) string {
+	read := func(res, eq string) string { // a row of the reads: one of every action would warn write_after_decided too (refund's approved)
 		return permTable(`[{"name":"n","value":{"count":{"resource":"`+res+`","where":{"field":"refund_version","eq":`+eq+`}}}}]`,
-			`{"key":"k","when":{"field":"$input.n","gte":1},"then":{"effect":"allow"}}`)
+			`{"key":"k","when":{"all":[{"field":"$input.n","gte":1},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}`)
 	}
 	a.want(422, "POST", "/decision_versions", versionOf(refunds, read("refund_approval", `{"ref":"$record.amount"}`)),
 		"unindexed_read", "/inputs/0", "refund_approval", "refund_version", "z0.Fields")

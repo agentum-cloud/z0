@@ -495,6 +495,100 @@ func checkHidden(cat App, res model.Resource, t Table) (warns []Warning) {
 	return warns
 }
 
+// WarnAfterDecided is an allow row that lets a write through at a state no action leads out of ([checkSinks]).
+const WarnAfterDecided = "write_after_decided"
+
+// checkSinks warns write_after_decided for each allow row of t that may judge a patch, an update or a delete with no atom on the state f,
+// where f is a field of res an action moves from its From: the row then holds at a sink of f, a state some action leads to and none leads
+// out of (the deciding state: approved, paid, cancelled), so the write is allowed after the state that decided it. An atom on f reads the
+// stored state on a write whichever way it is named ($old.f, $new.f or f: only an action moves f, so a write leaves it as it is). A write
+// some deny row with an atom on a state may judge (a frozen row: G1's approved-bill-kept) is kept by that row, and a row for a handler
+// ($request.handler) is the module's code, not a principal's grant: neither warns. An action is no write here: its own From guards it, and a
+// free action (prioritize an escalated ticket) is meant to run late. An atom scan, as checkRows is: it never refuses, and a row whose atom
+// on f leaves a sink in still saves quiet.
+func checkSinks(cat App, res model.Resource, t Table) (warns []Warning) {
+	p := Compile(cat, res, t)
+	if p.Closed != "" {
+		return nil
+	}
+	states := stateFields(res)
+	reads := func(r *planRow, fs ...string) (found bool) {
+		r.when.Atoms(func(a *condition.Node) {
+			found = found || slices.Contains(fs, strings.TrimPrefix(strings.TrimPrefix(a.Field, "$old."), "$new."))
+		})
+		return found
+	}
+	handler := func(r *planRow) (found bool) {
+		r.when.Atoms(func(a *condition.Node) {
+			found = found || a.Field == "$request.handler" && (a.Op == model.Eq || a.Op == model.In)
+		})
+		return found
+	}
+	writes := []string{string(model.OpPatch), string(model.OpUpdate), string(model.OpDelete)}
+	frozen := func(w string) bool {
+		return slices.ContainsFunc(p.rows, func(r planRow) bool {
+			may, _ := actionIs(r.when, w)
+			return r.then.Effect == deny && may && r.when != nil && reads(&r, states...)
+		})
+	}
+	for _, f := range states {
+		sinks := sinksOf(res, f)
+		if len(sinks) == 0 {
+			continue
+		}
+		for j := range p.rows {
+			r := &p.rows[j]
+			if r.then.Effect != allow || r.when != nil && (reads(r, f) || handler(r)) {
+				continue
+			}
+			var open []string
+			for _, w := range writes {
+				if may, _ := actionIs(r.when, w); may && !frozen(w) {
+					open = append(open, w)
+				}
+			}
+			if open == nil {
+				continue
+			}
+			ptr := fmt.Sprintf("/rows/%d/when", j)
+			if r.when == nil {
+				ptr = fmt.Sprintf("/rows/%d", j)
+			}
+			warns = append(warns, Warning{WarnAfterDecided, ptr, fmt.Sprintf("a write allowed after the deciding state: the row allows %s at %s "+
+				"%s, which no action leads out of, and reads no $old.%s; name the states it allows in, {\"field\":\"$old.%s\",\"in\":[...]} (a create "+
+				"has no $old: beside it, in an any), or add a deny row on $old.%s", strings.Join(open, ", "), f, strings.Join(sinks, ", "), f, f, f)})
+		}
+	}
+	return warns
+}
+
+// stateFields are the fields of r an action moves from a From, each once, in the order of the actions.
+func stateFields(r model.Resource) (out []string) {
+	for _, m := range r.Actions {
+		if m.Field != "" && len(m.From) > 0 && !slices.Contains(out, m.Field) {
+			out = append(out, m.Field)
+		}
+	}
+	return out
+}
+
+// sinksOf are the states of the field f of r that an action leads to and none leads out of: the To of an action on f that no action on f
+// has in its From, and that no action on f with Any leaves (Any leaves every state but its To), sorted.
+func sinksOf(r model.Resource, f string) (out []string) {
+	leaves := func(s string) bool {
+		return slices.ContainsFunc(r.Actions, func(m model.Action) bool {
+			return m.Field == f && (slices.Contains(m.From, s) || m.Any && m.To != s)
+		})
+	}
+	for _, m := range r.Actions {
+		if m.Field == f && m.To != "" && !leaves(m.To) && !slices.Contains(out, m.To) {
+			out = append(out, m.To)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // highImpact says the action a of r is declared high impact: a move that carries HighImpact, or a delete (and its erase) r lists in HighImpact.
 func highImpact(r model.Resource, a string) bool {
 	if m, ok := r.ActionByName(a); ok {

@@ -161,7 +161,8 @@ func checkTableDoc(cat App, resource string, data []byte, read func([]byte) (con
 	checkTable(&f, cat, res, t.Table, "")
 	if len(f) == 0 {
 		reads, lists := checkReads(&f, cat, t.Inputs, "")
-		t.Warnings = slices.Concat(reads, checkNulls(cat, res, t.Table), checkRows(cat, res, t.Table, lists), checkHidden(cat, res, t.Table))
+		t.Warnings = slices.Concat(reads, checkNulls(cat, res, t.Table), checkRows(cat, res, t.Table, lists), checkHidden(cat, res, t.Table),
+			checkSinks(cat, res, t.Table))
 	}
 	if len(f) > 0 {
 		return t, f.err()
