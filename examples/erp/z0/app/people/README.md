@@ -36,8 +36,8 @@ Controls that hold after the fact. Each test tries every one as staff and gets r
   target's `staff_member`), and never its own (`user_id ne $actor.id`): IT puts no customer account in a group and does not leave
   `mfa-required`; another IT person or the owner changes an IT person's groups. A member cannot leave `mfa-required` by deleting their own row.
 - The invitation the offboard revokes is the one the hire flow kept (`invitation_id`, Strict, set by `invited` under the row
-  `hire-flow-keeps-the-invitation` while it is empty); HR's `invited` is 403. HR gets that invitation's `state` alone (row
-  `people-hr-edge-check` of the entry `people-invitation`), what gap S4's edge re-check needs for HR's terminate and patch.
+  `hire-flow-keeps-the-invitation` while it is empty); HR's `invited` is 403. HR's terminate and patch keep the reference and read nothing
+  of the invitation.
 - The offboard disables only a user the hire invited (row `people-offboard` of user): one an employee links (`people_hired`: `user_id`,
   which the hire flow alone sets, and the employee made before the user), or one made after an invitation of `people-hire` to its
   address that was accepted (`people_invited`, step `stray`). Any other user, the owner's account above all, is refused: an employee HR makes
@@ -47,8 +47,9 @@ Controls that hold after the fact. Each test tries every one as staff and gets r
 ## Rows on identity's tables
 
 Each flow needs rows on resources that identity owns. The hire flow creates an `invitation` and lists and gets users. The offboard flow
-lists and disables users and gets and revokes the invitation the hire kept. Every flow that writes a record naming a user must be able to get that user: a write re-checks each edge
-(`docs/relations.md`, "The frozen record"). Case 16's deny row lives on `session`.
+lists and disables users and gets and revokes the invitation the hire kept. A flow that creates a record naming a user, or names one in a
+write, must be able to get that user; a write that keeps the reference reads nothing of it (`docs/relations.md`, "A target that leaves the
+scope"). Case 16's deny row lives on `session`.
 - **`user`**: the app's seed holds its table (`seed/identity.json`), and the module's rows are there, appended to it (N3): `flows-get-users`
   (the `get` of every flow of the module that reads a user, and agents-sponsor-gone's, one row with `in`), `people-flows-list-users` (the
   hire's and the offboard's `list`) and `people-offboard` (its `disable`, of the user the hire invited: its inputs `people_hired` and
@@ -61,8 +62,9 @@ lists and disables users and gets and revokes the invitation the hire kept. Ever
   add rows to a table another plugin seeds, so these were `tables/*.json` the tests put in force by hand.
 
 The row that has no flow is in `seed/identity.json`: `people-staff-edge-check` lets a staff person `get` a user and see `disabled_at` alone, no
-`list`, no agent and no address. It serves only gap S4: a write re-checks every reference it keeps against the target's rows, so HR's
-terminate, IT's approve and group change, and staff's patch of a workspace each need a `get` of the user their record names.
+`list`, no agent and no address. A create judges every reference it makes against the target's rows, so a staff person's create of an access
+request, a workspace, an IT ticket and IT's create of a group member each need a `get` of the user their record names. A write that keeps a
+reference judges nothing of it (story 19.6, gap S4 closed), so HR's terminate and staff's patch of a workspace need no row.
 
 Rows on other modules' resources, appended to the owner's entry (N3): `seed/identity.json` user, `people-staff-edge-check`;
 `master/seed/master.json` staff_member, `people-hire-makes-staff` and `people-offboard-ends-staff`.
@@ -107,7 +109,7 @@ Rows on other modules' resources, appended to the owner's entry (N3): `seed/iden
 | rows the tests add | 1 owner admin row (`group_member` create, get) |
 | save warnings | none logged |
 
-Rows by resource (`seed/people.json`): department 4, employee 11, onboarding_task 5, it_ticket 3, notification 6, access_request 8, membership 5, group_member 5, workspace 7; extends: invitation 4, session 1; `seed/identity.json`: user 4 (`people-staff-edge-check` and the three flow rows).
+Rows by resource (`seed/people.json`): department 2, employee 10, onboarding_task 5, it_ticket 3, notification 6, access_request 7, membership 5, group_member 5, workspace 7; extends: invitation 3, session 1; `seed/identity.json`: user 4 (`people-staff-edge-check` and the three flow rows).
 
 Wall time (`go test ./z0/app/people/`, seven tests in parallel, 2026-12-20): 23.5 s, with the `at` flows scanning every 10 s (`z0.flow.wait_poll` pinned in `TestMain`). 19.5 removed the pin: a pass comes at the next
 due date, never later than P.

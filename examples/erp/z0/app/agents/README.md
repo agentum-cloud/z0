@@ -80,7 +80,8 @@ run). Measures it cost:
 
 - `erp-assistant` is a static client, a seed record made at the first install; its `allowed_scopes` are master's. A module added later
   reaches it as an admin's act: `assist` in the test patches the client as the owner (an admin row on `oauth_client`).
-- `agents-sponsor-gone` gets the user it triggers on and the users its suspend re-checks (gap S4): it is named in `flows-get-users` of the
+- `agents-sponsor-gone` gets the user it triggers on (its suspend keeps the profile's users and reads nothing of them since story 19.6,
+  gap S4 closed): it is named in `flows-get-users` of the
   app's `seed/identity.json`, beside people's flows (people's README). Until 19.1 a seed row naming a flow closed `user` (gap S2), and the
   row was `tables/user.json`, put in force by hand.
 - **At-use rows kept after S2 (19.1):** `agent-unsponsored` / `agents-unsponsored` on `ticket`, `lead`, `agent_task`, `outbound_message`
@@ -91,7 +92,7 @@ run). Measures it cost:
 
 - **Finding:** under the concurrent sends core logs `ERROR flow: the triggers of a write could not be read ... (SQLSTATE 40001)` once; the
   sends' answers and counts are right, and `outbound_message.send` starts no flow, so nothing was lost here.
-- Gap S4 (above).
+- Gap S4 (above), closed by story 19.6.
 
 ## Measures (§7)
 

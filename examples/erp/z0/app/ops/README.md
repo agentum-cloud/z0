@@ -34,8 +34,8 @@ Wall times come from one run of `go test -v ./z0/app/ops/`, with every test in p
 
 Rows on other modules' tables, appended to the owner's entry (N3):
 - `master/seed/master.json`, customer: the input `shop` and the rows `ops-shopper` (a shopper reads the customer of their shop account, which a
-  create of their order checks), `ops-quote`, `ops-order`, `ops-contract` and `ops-renew`. Each flow's write checks the customer its record
-  names;
+  create of their order checks) and `ops-order` (its create of an invoice names the customer). A write that keeps the customer reads
+  nothing of it (story 19.6), so `ops-quote`, `ops-contract` and `ops-renew` are gone;
 - vendor: `ops-po`; product: `ops-po` and `ops-order`;
 - `finance/seed/finance.json`, invoice: `ops-order` (create, get, issue); invoice_line: `ops-order` (create on a draft invoice) and
   `ops-order-reads`; account: `ops-order` (get, list); journal_entry: `ops-order` (create, get); journal_line: `ops-order` (create). They hand
@@ -117,13 +117,14 @@ Rows a test adds, the owner's ones because no seed may name the owners:
    wait had scheduled (deadline 08:08:33, timeout 08:13:30). Each waiting wait now has its own row, so the unpaid order ends within seconds of
    its link with P at its default, and the tests no longer pin P. The row `link-expired` stays: the timeout comes through an outbox
    delivery, which can lag, and the row refuses a late capture in the capture's own transaction.
-5. **S4 again.** A party's machine client that captures a payment must `get` its order, and the e-sign service must `get` its contract. The
-   rows `gateway`, `carrier` and `esign` allow that only while the party's record is `sent`.
+5. **S4 again, closed by story 19.6.** A party's machine client that captured a payment had to `get` its order, and the e-sign service its
+   contract (rows `gateway`, `carrier`, `esign` and `parties` of `sales_order` and `contract`). Their writes keep those references and read
+   nothing of them now, and the rows are gone.
 6. **The consent client's scopes cover only the master data** (`erp-assistant`). So case 1's test widens them by the quote scopes, as the
    owner's patch of the client (agents' `assist`), and its agent is a staff person's assistant (bob's, outside the vote set): kind agent, Via
    the client, admitted by `staff-drafts` as bob. It is not a standing agent: a standing agent is never a person and never staff, and no ops
    row is written for one. The outside parties' clients are erptest's `Standing` (a user of their own, no staff_member), which the rows
-   `gateway`, `carrier` and `esign` match by `caller`.
+   `gateway-captures`, `carrier-delivers` and `esign-signs` match by `caller`.
 7. **A shop account names its shopper by a text id**, not an edge to identity's user, because the user's table gives staff no `get`. An edge
    would need the user row `people-staff-edge-check`. The text may be any id, a staff user's too, and a row cannot count staff_member by it
    (`user_id` is a reference, `shopper` a String: kind_mismatch). So the order refuses instead: a staff user opens or places no order

@@ -1,8 +1,8 @@
 # support: cases 10, 11 and 15
 
 Tickets and their SLA, leads and their score, segment and nurture mail. Schemas are `support.go`, every rule a row or a flow of
-`seed/support.json`; three rows on master's `customer` (N3: `support-sla`, `support-escalate`, `agents-triage` get, which gap S4's edge
-re-check needs for a flow's write of a ticket). No hand-written route, no Hook, no SQL, no Plugin. A standing agent (agents' README) reads
+`seed/support.json`; no row on master's `customer`: a flow's write of a ticket keeps its customer and reads nothing of it (the three
+`get` rows gap S4 needed went with story 19.6). No hand-written route, no Hook, no SQL, no Plugin. A standing agent (agents' README) reads
 tickets and leads only through `agent-reads`, an active profile; `agent-suspended` and `agent-unsponsored` refuse it while its profile is
 suspended or its sponsor is not staff and enabled.
 

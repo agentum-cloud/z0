@@ -81,11 +81,10 @@ warning was logged at the start.
 
 ## Findings (no core change made)
 
-1. **A flow or a handler must read every record its edges name.** A write judges each `Ref` it keeps from the old record by the target's
-   rows for the writer. So a flow whose step acts on an invoice must `get` its customer, and one acting on a bill must `get` its vendor.
-   Without it the step is a bare incident `forbidden`, and no refusal line names the target. This cost four rows in master's entries (N3):
-   - customer: `finance-dunning`;
-   - vendor: `finance-due`, `finance-weekly-run` and `finance-bank`.
+1. **A flow or a handler had to read every record its edges name (gap S4, closed by story 19.6).** A write judged each `Ref` it kept from
+   the old record by the target's rows for the writer, so a flow acting on an invoice had to `get` its customer, and one acting on a bill its
+   vendor: four rows in master's entries (`finance-dunning`; `finance-due`, `finance-weekly-run`, `finance-bank`) and payment_run's `bank`.
+   A write now judges only the references it names, and the rows are gone.
 2. **`expect: ["action_refused"]` is unreachable under a row that grants the action alone.** A route whose record is past its `From` is
    judged as a patch, so the table refuses (403 and an incident) before the `From` check. A step can expect it only if the flow may also
    patch. gl-lock therefore reads the period and locks only while it is `closing`. If the last two tasks are completed at the same instant,
