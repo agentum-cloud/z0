@@ -4,6 +4,7 @@
 package z0
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -12,11 +13,11 @@ import (
 	"testing"
 )
 
-// Tote has an Optional filtered field, tag, and a required one, rank: the fields of _ne and _null.
+// Tote has an Optional filtered field, tag, and a required one, rank, which also sorts: the fields of _ne and _null.
 type Tote struct{ Schema }
 
 func (Tote) Fields() []Field {
-	return []Field{String("title").MaxLen(20).Filter(), String("tag").MaxLen(20).Optional().Filter(), Int("rank").Filter()}
+	return []Field{String("title").MaxLen(20).Filter(), String("tag").MaxLen(20).Optional().Filter(), Int("rank").Filter().Sort()}
 }
 
 const (
@@ -118,6 +119,82 @@ func TestMaskNeAndNullGiveNoOracle(t *testing.T) {
 		} {
 			if got := sortedIDs(t, base, q, 1); !slices.Equal(got, sortedOf(want...)) {
 				t.Errorf("?%s: %v, want %v", q, got, sortedOf(want...))
+			}
+		}
+	})
+}
+
+// Review 18.34 P1: a filter that keeps the records hiding rank (rank_ne) with a sort by rank places them as NULL, by id alone, whatever
+// their ranks (1, 5, 5, 1: a sort that read them would part the 1s from the 5s); pages of one give the order of one page, and no cursor
+// carries a hidden rank.
+func TestMaskNeSortedByTheHiddenField(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		base, ids := crates(t, mk, []string{personCreates, crateReaders, crateOpen},
+			[3]any{"closed", nil, 1}, [3]any{"closed", nil, 5}, [3]any{"closed", nil, 5}, [3]any{"closed", nil, 1},
+			[3]any{"open", nil, 2}, [3]any{"open", nil, 3})
+		up := sortedOf(ids[:4]...)
+		down := slices.Clone(up)
+		slices.Reverse(down)
+		for sort, want := range map[string][]string{
+			"rank":  append([]string{ids[4], ids[5]}, up...),
+			"-rank": append(down, ids[5], ids[4]),
+		} {
+			q := "rank_ne=4&sort=" + sort
+			if got := idsOf(listPouches(t, base, q)); !slices.Equal(got, want) {
+				t.Errorf("?%s: %v, want %v", q, got, want)
+			}
+			var paged []string
+			page := q + "&limit=1"
+			for range 10 {
+				p := listPouches(t, base, page)
+				paged = append(paged, idsOf(p)...)
+				if p.Next == "" {
+					break
+				}
+				raw, err := base64.RawURLEncoding.DecodeString(p.Next)
+				var c struct{ V any }
+				if err != nil || json.Unmarshal(raw, &c) != nil {
+					t.Fatalf("cursor %q: %v", p.Next, err)
+				}
+				if c.V != nil && c.V != 2.0 && c.V != 3.0 {
+					t.Errorf("?%s: a cursor carries %v, a hidden rank", q, c.V)
+				}
+				page = q + "&limit=1&cursor=" + url.QueryEscape(p.Next)
+			}
+			if !slices.Equal(paged, want) {
+				t.Errorf("?%s by pages of one: %v, want %v", q, paged, want)
+			}
+		}
+	})
+}
+
+// crateTagOpen shows every field where tag is "open": on an empty tag its condition is NULL, not FALSE.
+const crateTagOpen = `{"key":"tag-open","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"tag","eq":"open"}]},"then":{"effect":"allow","fields":["title","tag","rank"]}}`
+
+// Review 18.34 P2: a shown condition that is NULL (tag eq open on an empty tag) hides as FALSE does: the record with no tag and the one
+// tagged shut are twins in every filter and in the body, though their rank is the shown record's.
+func TestMaskNeAndNullOnANullShownCondition(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		base, ids := crates(t, mk, []string{personCreates, crateReaders, crateTagOpen},
+			[3]any{"a", nil, 2}, [3]any{"b", "open", 2}, [3]any{"c", "shut", 2})
+		hidden := []string{ids[0], ids[2]}
+		for q, want := range map[string][]string{
+			"rank=2":         {ids[1]},
+			"rank_ne=2":      hidden,
+			"tag_ne=open":    hidden,
+			"tag_null=true":  hidden,
+			"tag_null=false": {ids[1]},
+		} {
+			if got := sortedIDs(t, base, q, 1); !slices.Equal(got, sortedOf(want...)) {
+				t.Errorf("?%s: %v, want %v", q, got, sortedOf(want...))
+			}
+		}
+		for _, id := range hidden {
+			code, _, body := hdo(t, "GET", base+"/"+id, "", bearerOf("person")...)
+			if code != 200 || strings.Contains(body, `"rank"`) || strings.Contains(body, `"tag"`) {
+				t.Errorf("get %s: %d %s, want the record without rank and tag", id, code, body)
 			}
 		}
 	})

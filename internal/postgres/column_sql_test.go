@@ -164,9 +164,16 @@ func TestAGeneratedColumnStoresWhatTheGrammarComputes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	version := func() (v int) {
+		if err := pool.QueryRow(t.Context(), `SELECT "version" FROM lines WHERE "qty" = 3 AND "parts" = 2`).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
 	exec(`UPDATE lines SET "key" = NULL, "title_fold" = NULL`)
-	if err := store.BackfillFolds(t.Context()); err != nil || folds() != "ABC ABC" {
-		t.Errorf("the backfill: %v, want ABC in both", err)
+	v := version()
+	if err := store.BackfillFolds(t.Context()); err != nil || folds() != "ABC ABC" || version() != v+1 {
+		t.Errorf("the backfill: %v, version %d after %d, want ABC in both and one version more for the key (review 18.61 L7)", err, version(), v)
 	}
 	exec(`UPDATE lines SET "key" = 'stale', "title_fold" = 'stale'`)
 	if err := store.RefoldFolds(t.Context(), "line"); err != nil || folds() != "ABC ABC" {
@@ -175,6 +182,10 @@ func TestAGeneratedColumnStoresWhatTheGrammarComputes(t *testing.T) {
 	exec(`UPDATE lines SET "key" = 'admin', "title_fold" = 'stale'`) // the start refolds a GeneratedAs fold, not a Search's that holds a text
 	if err := store.BackfillFolds(t.Context()); err != nil || folds() != "ABC stale" {
 		t.Errorf("the start: %v %q, want the fold ABC again in key alone", err, folds())
+	}
+	v = version()
+	if err := store.RefoldFolds(t.Context(), "line"); err != nil || folds() != "ABC ABC" || version() != v {
+		t.Errorf("the refold of the Search's text alone: %v, version %d after %d, want ABC and no new version (the text is in no body)", err, version(), v)
 	}
 	exec(`ALTER TABLE lines DROP COLUMN "key"`) // a fold the walk cannot write is the error of the backfill
 	if err := store.BackfillFolds(t.Context()); err == nil {
@@ -212,36 +223,40 @@ func TestTheStartRefoldsAFoldWhoseFieldOrColumnChanged(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	keys := func() (out []string, xmins []string) {
+	keys := func() (out, xmins, versions []string) {
 		for _, id := range ids {
 			var k *string
-			var x string
-			if err := pool.QueryRow(t.Context(), `SELECT "key", xmin::text FROM tags WHERE id = $1`, id).Scan(&k, &x); err != nil {
+			var x, v string
+			if err := pool.QueryRow(t.Context(), `SELECT "key", xmin::text, "version"::text FROM tags WHERE id = $1`, id).Scan(&k, &x, &v); err != nil {
 				t.Fatal(err)
 			}
-			v := "NULL"
+			s := "NULL"
 			if k != nil {
-				v = *k
+				s = *k
 			}
-			out, xmins = append(out, v), append(xmins, x)
+			out, xmins, versions = append(out, s), append(xmins, x), append(versions, v)
 		}
-		return out, xmins
+		return out, xmins, versions
 	}
-	_, before := keys()
+	_, before, _ := keys()
 	if err := open(foldOf("customer")).BackfillFolds(t.Context()); err != nil { // (b)
 		t.Fatal(err)
 	}
-	got, after := keys()
+	got, after, versions := keys()
 	if want := []string{"BO", "NULL", "DI"}; !slices.Equal(got, want) {
 		t.Errorf("a plain key become the fold of customer: %v, want %v", got, want)
 	}
 	if after[2] != before[2] || after[0] == before[0] {
 		t.Errorf("the rows written: xmin %v then %v, want the first two and never the third, whose key was its fold already", before, after)
 	}
+	// review 18.61 L7: the key is in the body, so a row whose key changed is a new version (a cached ETag would serve the old key)
+	if want := []string{"2", "2", "1"}; !slices.Equal(versions, want) {
+		t.Errorf("the versions after the refold: %v, want %v: one more where the key changed, none where it did not", versions, want)
+	}
 	if err := open(foldOf("name")).BackfillFolds(t.Context()); err != nil { // (a)
 		t.Fatal(err)
 	}
-	if got, _ := keys(); !slices.Equal(got, []string{"ANN", "CY", "NULL"}) {
-		t.Errorf("the fold of name in place of customer's: %v, want ANN CY NULL", got)
+	if got, _, versions := keys(); !slices.Equal(got, []string{"ANN", "CY", "NULL"}) || !slices.Equal(versions, []string{"3", "3", "2"}) {
+		t.Errorf("the fold of name in place of customer's: %v at versions %v, want ANN CY NULL at 3 3 2", got, versions)
 	}
 }

@@ -30,25 +30,62 @@ func (r Raw) Digest() string {
 // upper case): the name of the plugin and the digest of the text.
 var sqlMark = regexp.MustCompile(`(?m)^-- Z0:sql ([a-z][a-z0-9_]*) ([0-9a-f]{64})$`)
 
-// staleSQL is the files of raws whose digest the directory does not hold as the last mark of its plugin: each is written again.
-func staleSQL(dir migrate.Dir, raws []Raw) ([]Raw, error) {
+// staleSQL is the changes that write again each file of raws whose digest the directory does not hold as the last mark of its plugin: the
+// drops of what the text written last makes and the file no longer does (dropsOf), then the file.
+func staleSQL(dir migrate.Dir, raws []Raw) ([]*migrate.Change, error) {
 	files, err := dir.Files()
 	if err != nil {
 		return nil, err
 	}
-	last := map[string]string{}
+	last, text := map[string]string{}, map[string]string{}
 	for _, f := range files { // in the order they run: the last mark of a plugin is what the database holds after them
-		for _, m := range sqlMark.FindAllSubmatch(f.Bytes(), -1) {
-			last[string(m[1])] = string(m[2])
+		b := f.Bytes()
+		ms := sqlMark.FindAllSubmatchIndex(b, -1)
+		for i, m := range ms { // a plugin's text runs from its mark to the next mark or the end of the file: Diff writes the files last
+			end := len(b)
+			if i+1 < len(ms) {
+				end = ms[i+1][0]
+			}
+			name := string(b[m[2]:m[3]])
+			last[name], text[name] = string(b[m[4]:m[5]]), string(b[m[1]:end])
 		}
 	}
-	var out []Raw
+	var out []*migrate.Change
 	for _, r := range raws {
 		if last[r.Name] != r.Digest() {
-			out = append(out, r)
+			out = append(append(out, dropsOf(r, text[r.Name])...), sqlChange(r))
 		}
 	}
 	return out, nil
+}
+
+// dropsOf drops each trigger and function the plugin's old text made and r's text does not, the triggers first (a function cannot go
+// before the trigger that calls it): CREATE OR REPLACE leaves them in the database, where an old rule still runs. An old text that does not
+// parse (a rule ParseSQL gained since it was written) drops nothing, as before.
+func dropsOf(r Raw, old string) []*migrate.Change {
+	was, err := ParseSQL(old)
+	if err != nil {
+		return nil
+	}
+	now, err := ParseSQL(r.Text)
+	if err != nil {
+		return nil
+	}
+	keep := map[SQLObject]bool{}
+	for _, o := range now {
+		keep[SQLObject{Trigger: o.Trigger, Name: o.Name, Table: o.Table}] = true
+	}
+	var trigs, funcs []*migrate.Change
+	for _, o := range was {
+		switch {
+		case keep[SQLObject{Trigger: o.Trigger, Name: o.Name, Table: o.Table}]:
+		case o.Trigger: // the names are as ParseSQL read them: letters, digits, _ and one dot, never a quote
+			trigs = append(trigs, &migrate.Change{Cmd: "DROP TRIGGER IF EXISTS " + o.Name + " ON " + o.Table, Comment: "drop the trigger " + o.Name + " on " + o.Table + ": the file of " + r.Name + " no longer makes it"})
+		default:
+			funcs = append(funcs, &migrate.Change{Cmd: "DROP FUNCTION IF EXISTS " + o.Name, Comment: "drop the function " + o.Name + ": the file of " + r.Name + " no longer makes it"})
+		}
+	}
+	return append(trigs, funcs...)
 }
 
 // sqlChange is the change that writes r: its text, after its mark.
@@ -165,7 +202,7 @@ func SQLDrift(ctx context.Context, db *sql.DB, raws []Raw) ([]Difference, error)
 type staleObject struct{ name, text string }
 
 // staleObjects is the triggers that call a function the plugin's file makes and that the file does not make on that table: a trigger of an
-// older file, or one added by hand, runs the plugin's rule where the file says it does not (Diff writes CREATE OR REPLACE, never a DROP). A
+// older file that a database missed the drop of, or one added by hand, runs the plugin's rule where the file says it does not. A
 // trigger that calls a function the file does not make is not looked at: a plugin whose file is cut for an app that lacks its optional part
 // (contrib/identity without the provider) leaves that part's objects in a database made by the whole file, and they are not stale.
 func staleObjects(ctx context.Context, db *sql.DB, plugin string, objs []SQLObject) ([]staleObject, error) {

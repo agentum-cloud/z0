@@ -130,6 +130,53 @@ func TestAPluginsSQLIsWrittenOnceAndItsDriftNamed(t *testing.T) {
 	}
 }
 
+// 18.8-P1b L1: a function and a trigger the plugin's file no longer makes are dropped by the Diff that writes the new file, the trigger first
+// and before the new text, and nothing the file still makes is: the files then make a database with neither, which SQLDrift finds equal.
+func TestDiffDropsWhatAPluginsFileNoLongerMakes(t *testing.T) {
+	t.Parallel()
+	_, devURL := scratch(t)
+	ctx := context.Background()
+	gone := modSQL(modBody)
+	gone.Text += `CREATE OR REPLACE FUNCTION mod_gone() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+CREATE OR REPLACE TRIGGER orders_gone AFTER DELETE ON public.orders FOR EACH ROW EXECUTE FUNCTION mod_gone();
+`
+	cfg := migrate.Config{Dir: filepath.Join(t.TempDir(), "migrations"), DevURL: devURL, SQL: []migrate.Raw{gone}}
+	if _, err := migrate.Diff(ctx, cfg, fixture, "a_orders"); err != nil {
+		t.Fatal(err)
+	}
+	cfg.SQL = []migrate.Raw{modSQL(modBody)}
+	file, err := migrate.Diff(ctx, cfg, fixture, "b_cut")
+	if err != nil || file == "" {
+		t.Fatalf("the Diff of the cut file: %q %v", file, err)
+	}
+	b, _ := os.ReadFile(filepath.Join(cfg.Dir, file))
+	text := string(b)
+	trig, fn, mark := strings.Index(text, "DROP TRIGGER IF EXISTS orders_gone ON public.orders;"), strings.Index(text, "DROP FUNCTION IF EXISTS mod_gone;"), strings.Index(text, "-- Z0:sql mod ")
+	if trig < 0 || fn < trig || mark < fn || strings.Count(text, "DROP ") != 2 {
+		t.Errorf("the file does not drop the trigger, then the function, then write the new text, and drop nothing else:\n%s", text)
+	}
+	if err := migrate.Check(ctx, cfg, fixture); err != nil {
+		t.Errorf("Check after the Diff: %v", err)
+	}
+	if again, err := migrate.Diff(ctx, cfg, fixture, "c_again"); err != nil || again != "" {
+		t.Errorf("a second Diff wrote %q, %v", again, err)
+	}
+	db, _ := scratch(t)
+	for _, f := range sqlFiles(t, cfg.Dir) {
+		b, _ := os.ReadFile(f)
+		if _, err := db.ExecContext(ctx, string(b)); err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+	}
+	var left int
+	if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM pg_proc WHERE proname = 'mod_gone') + (SELECT count(*) FROM pg_trigger WHERE tgname = 'orders_gone')`).Scan(&left); err != nil || left != 0 {
+		t.Errorf("the files leave %d of mod_gone and orders_gone (%v), want none", left, err)
+	}
+	if ds, err := migrate.SQLDrift(ctx, db, cfg.SQL); err != nil || len(ds) != 0 {
+		t.Errorf("the files' database differs from the cut file: %v %v", ds, err)
+	}
+}
+
 // modxSQL is a plugin whose function is in a schema of its own: the schema is the plugin's, so an object of it the file does not make is stale.
 const modxSQL = `CREATE SCHEMA IF NOT EXISTS modx;
 CREATE OR REPLACE FUNCTION modx.stamp() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;

@@ -28,8 +28,9 @@ func foldBatch() int {
 
 // BackfillFolds writes the folded text of every row that holds a value of a Search field and no folded text yet: the rows that were
 // there before the column was, which no write has touched. The prefix search is served after it, so a row is never missing from an answer
-// because its text was never folded. It writes only the folded column (not the version, not updated_at), a batch of rows to a
-// transaction, and is run again by every start, which finds nothing to do once it has run: a value always has a folded text (an empty
+// because its text was never folded. It writes only the folded column (not the version, not updated_at; a GeneratedAs fold, which is in the
+// body, bumps the version of each row it changes, so no ETag names two bodies; no outbox row, as a migration that changes rows writes none),
+// a batch of rows to a transaction, and is run again by every start, which finds nothing to do once it has run: a value always has a folded text (an empty
 // one when the Fold gives nothing), so the rows it leaves are the rows it has not reached. Replicas that start together begin at different
 // ids, and one that writes the same text twice does no harm.
 // A GeneratedAs fold is refolded over every row instead, writing only the rows whose stored value is not the fold of its field (review L3):
@@ -104,9 +105,9 @@ func (s *Store) foldField(ctx context.Context, t *table, f model.Field, all bool
 // column holds a text included (its fold is NULL, as Values writes it), and writes only those whose fold differs.
 func (s *Store) foldRange(ctx context.Context, t *table, f model.Field, all bool, after, upTo [16]byte) error {
 	fold := t.r.FoldOf()
-	col, folded := `"`+f.Name+`"`, `"`+f.Name+model.FoldSuffix+`"`
-	if f.FoldFrom != "" {
-		col, folded = `"`+f.FoldFrom+`"`, `"`+f.Name+`"`
+	col, folded, set := `"`+f.Name+`"`, `"`+f.Name+model.FoldSuffix+`"`, ``
+	if f.FoldFrom != "" { // a field of the record, unlike a Search's folded text: its change is a new version, so a cached ETag is not the new body
+		col, folded, set = `"`+f.FoldFrom+`"`, `"`+f.Name+`"`, `, "version" = t."version" + 1`
 	}
 	todo, changed := ` AND `+col+` IS NOT NULL AND `+folded+` IS NULL`, ``
 	if all {
@@ -145,7 +146,7 @@ func (s *Store) foldRange(ctx context.Context, t *table, f model.Field, all bool
 				return nil
 			}
 			next = ids[len(ids)-1]
-			_, err = q.Exec(ctx, `UPDATE `+t.name+` AS t SET `+folded+` = v.f FROM unnest($1::uuid[], $2::text[]) AS v(id, f) WHERE t."id" = v.id`+changed, ids, texts)
+			_, err = q.Exec(ctx, `UPDATE `+t.name+` AS t SET `+folded+` = v.f`+set+` FROM unnest($1::uuid[], $2::text[]) AS v(id, f) WHERE t."id" = v.id`+changed, ids, texts)
 			return err
 		})
 		if err != nil {

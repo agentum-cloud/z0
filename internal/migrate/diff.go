@@ -134,11 +134,11 @@ func plan(ctx context.Context, cfg Config, rs []model.Resource, name string, ext
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(stale) > 0 && p == nil {
-		p = &migrate.Plan{Name: name}
-	}
-	for _, r := range stale {
-		p.Changes = append(p.Changes, sqlChange(r))
+	if len(stale) > 0 {
+		if p == nil {
+			p = &migrate.Plan{Name: name}
+		}
+		p.Changes = append(p.Changes, stale...)
 	}
 	return p, dir, nil
 }
