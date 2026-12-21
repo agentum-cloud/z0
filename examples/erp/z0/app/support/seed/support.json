@@ -61,7 +61,7 @@
  {"stepId":"fast","when":{"field":"$input.customer_tier","in":["gold","vip"]},"operationId":"prioritize_ticket","parameters":{"id":"$input.id"},"requestBody":{"priority":"p1","respond_by":{"now":"1h"}}},
  {"stepId":"normal","when":{"field":"$input.customer_tier","eq":"standard"},"operationId":"prioritize_ticket","parameters":{"id":"$input.id"},"requestBody":{"priority":"p3","respond_by":{"now":"8h"}}}]}},
 {"name":"support-escalate","definition":{"trigger":{"at":{"resource":"ticket","field":"respond_by"},"criteria":{"field":"$input.status","eq":"new"}},"steps":[
- {"stepId":"escalate","operationId":"escalate_ticket","parameters":{"id":"$input.id"},"expect":["action_refused"]}]}},
+ {"stepId":"escalate","operationId":"escalate_ticket","parameters":{"id":"$input.id"}}]}},
 {"name":"support-lead-intake","definition":{"trigger":{"type":"lead.create"},"steps":[
  {"stepId":"free","each":{"operationId":"list_free_mail_domains","parameters":{"domain":"$input.email_domain"}},"steps":[
   {"stepId":"known","operationId":"get_free_mail_domain","parameters":{"id":"$item.id"}}]},

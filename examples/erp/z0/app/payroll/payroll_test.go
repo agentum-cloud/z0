@@ -156,13 +156,13 @@ func TestCase09Variance(t *testing.T) {
 	p.payees(1, "3000.00") // a fourth payee: the total grows by a third
 	dec, _ := p.run("2026-12", nov)
 	p.computed(dec)
-	if c, out := p.approve(dec, ""); c != 403 || out["row"] != "variance-needs-second-approval" {
+	if c, out := p.approve(dec, ""); !erptest.Refused(c, out, "variance-needs-second-approval") {
 		t.Fatalf("a run a third over approved alone: %d %v", c, out)
 	}
 	p.votes()
 	r := p.ask(dec)
 	p.Make(p.sam, "/approvals", `{"approval_request_id":"`+r+`","verdict":"approve"}`)
-	if c, out := p.approve(dec, r); c != 403 || out["row"] != "variance-needs-second-approval" {
+	if c, out := p.approve(dec, r); !erptest.Refused(c, out, "variance-needs-second-approval") {
 		t.Fatalf("a run a third over approved with the vote of its opener: %d %v", c, out)
 	}
 	if c, out := p.approve(dec, p.vote(dec)); c != 200 {
@@ -195,7 +195,7 @@ func TestCase09RunChain(t *testing.T) {
 	p.payees(3, "3000.00")
 	nov, _ := p.run("2026-11", "")
 	p.computed(nov)
-	if c, out := p.approveAs(p.sam, nov, ""); c != 403 || out["row"] != "four-eyes" {
+	if c, out := p.approveAs(p.sam, nov, ""); !erptest.Refused(c, out, "four-eyes") {
 		t.Errorf("the opener approves their run: %d %v", c, out)
 	}
 	if c, out := p.approve(nov, ""); c != 200 {
@@ -204,7 +204,7 @@ func TestCase09RunChain(t *testing.T) {
 	p.payees(1, "3000.00") // a third more, which no previous run is there to compare with
 	loose, _ := p.run("2026-12", "")
 	p.computed(loose)
-	if c, out := p.approve(loose, ""); c != 403 || out["row"] != "no-previous-after-approved" {
+	if c, out := p.approve(loose, ""); !erptest.Refused(c, out, "no-previous-after-approved") {
 		t.Errorf("a run naming no previous after an approved one, approved alone: %d %v", c, out)
 	}
 	dec, _ := p.run("2027-01", nov)
@@ -214,11 +214,11 @@ func TestCase09RunChain(t *testing.T) {
 	p.computed(dec)
 	jan, _ := p.run("2027-03", dec)
 	p.computed(jan)
-	if c, out := p.approve(jan, ""); c != 403 || out["row"] != "previous-not-approved" {
+	if c, out := p.approve(jan, ""); !erptest.Refused(c, out, "previous-not-approved") {
 		t.Errorf("a run whose previous is not approved, approved: %d %v", c, out)
 	}
 	p.votes()
-	if c, out := p.approve(loose, p.vote(loose)); c != 403 || out["row"] != "no-previous-after-approved" {
+	if c, out := p.approve(loose, p.vote(loose)); !erptest.Refused(c, out, "no-previous-after-approved") {
 		t.Errorf("a run naming no previous after an approved one, approved with a second person's vote: %d %v", c, out)
 	}
 	if c, out := p.approve(dec, p.vote(dec)); c != 200 { // a third over the last approved run, nov
@@ -257,10 +257,10 @@ func TestCase09CancelUnapproved(t *testing.T) {
 	}
 	slip := p.Items(p.sam, "/payslips?payroll_run_id="+junk)[0]["id"].(string)
 	_, _, h := p.Do(p.sam, "GET", "/payslips/"+slip, "")
-	if c, out, _ := p.Do(p.sam, "DELETE", "/payslips/"+slip, "", "If-Match", h.Get("ETag")); c != 403 {
+	if c, out, _ := p.Do(p.sam, "DELETE", "/payslips/"+slip, "", "If-Match", h.Get("ETag")); !erptest.Refused(c, out, "default") {
 		t.Errorf("a payslip of a live run deleted: %d %v", c, out)
 	}
-	if c, out := p.cancel(p.sam, nov); c != 403 {
+	if c, out := p.cancel(p.sam, nov); !erptest.Refused(c, out, "default") {
 		t.Errorf("the approved run cancelled: %d %v", c, out)
 	}
 	if c, out := p.cancel(p.sam, junk); c != 204 && c != 200 {

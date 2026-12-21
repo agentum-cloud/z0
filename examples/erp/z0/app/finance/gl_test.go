@@ -59,7 +59,7 @@ func TestCase06CloseAndLock(t *testing.T) {
 		t.Fatalf("the tasks %v (want %v), the period %v", names, want, b.Get(b.sam, "/fiscal_periods/"+p)["status"])
 	}
 	_, _, h := b.Do(b.sam, "GET", "/fiscal_periods/"+p, "")
-	if c, out, _ := b.Do(b.sam, "POST", "/fiscal_periods/"+p+"/lock", `{}`, "If-Match", h.Get("ETag")); c != 403 || out["row"] != "tasks-open" {
+	if c, out, _ := b.Do(b.sam, "POST", "/fiscal_periods/"+p+"/lock", `{}`, "If-Match", h.Get("ETag")); !erptest.Refused(c, out, "tasks-open") {
 		t.Errorf("a lock with tasks open: %d %v", c, out)
 	}
 	lock := b.FlowID("gl-lock")
@@ -110,7 +110,7 @@ func TestCase06CloseAndLock(t *testing.T) {
 	if c, out, _ := b.Do(b.sam, "POST", "/journal_entries", `{"posting_date":"`+year+`-11-15","memo":"late"}`); c != 422 || out["code"] != "database_refused" || out["detail"] != "the period is locked" {
 		t.Errorf("a posting into the locked period: %d %v", c, out)
 	}
-	if c, out, _ := b.Do(b.sam, "POST", "/close_tasks", `{"fiscal_period_id":"`+p+`","name":"late task"}`); c != 403 || out["row"] != "period-locked" {
+	if c, out, _ := b.Do(b.sam, "POST", "/close_tasks", `{"fiscal_period_id":"`+p+`","name":"late task"}`); !erptest.Refused(c, out, "period-locked") {
 		t.Errorf("a task on the locked period: %d %v", c, out)
 	}
 	b.Make(b.sam, "/journal_entries", `{"posting_date":"`+year+`-12-01","memo":"next period"}`)

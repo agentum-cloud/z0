@@ -6,6 +6,8 @@ package ops_test
 import (
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/examples/erp/erptest"
 )
 
 // TestCase12SignAndRenew: a contract over 50,000 is approved in person by a staff member who wrote none of it, after a legal review (a vote
@@ -25,19 +27,19 @@ func TestCase12SignAndRenew(t *testing.T) {
 	if c := o.Move(ann, path, "submit", ""); c != 200 {
 		t.Fatalf("submit: %d", c)
 	}
-	if c, out := patch(o.World, ann, path, `{"value":"10.00"}`); c != 403 || out["row"] != "contract-frozen" {
+	if c, out := patch(o.World, ann, path, `{"value":"10.00"}`); !erptest.Refused(c, out, "contract-frozen") {
 		t.Errorf("a submitted contract patched: %d %v", c, out)
 	}
-	if c, out := cited(o.World, ann, path, "approve", "", ""); c != 403 || out["row"] != "four-eyes" {
+	if c, out := cited(o.World, ann, path, "approve", "", ""); !erptest.Refused(c, out, "four-eyes") {
 		t.Errorf("its writer approves the contract: %d %v", c, out)
 	}
-	if c, out := cited(o.World, o.kim, path, "approve", "", ""); c != 403 || out["row"] != "legal-review" {
+	if c, out := cited(o.World, o.kim, path, "approve", "", ""); !erptest.Refused(c, out, "legal-review") {
 		t.Errorf("a contract over 50,000 approved with no review: %d %v", c, out)
 	}
 	o.staffVote("kim", "lee", "ann")
 	r := o.ask(o.kim, "approve_contract", k)
 	o.vote(ann, r)
-	if c, out := cited(o.World, o.kim, path, "approve", "", r); c != 403 || out["row"] != "legal-review" {
+	if c, out := cited(o.World, o.kim, path, "approve", "", r); !erptest.Refused(c, out, "legal-review") {
 		t.Errorf("a contract approved with the writer's vote alone: %d %v", c, out)
 	}
 	o.vote(o.lee, r)
@@ -49,10 +51,10 @@ func TestCase12SignAndRenew(t *testing.T) {
 	if m, n := o.parties.Held(env["id"].(string)); m.Party != "esign" || n != 1 || env["ref"] != "ESIGN-1" {
 		t.Errorf("the service holds %v after %d posts; the envelope is %v", m, n, env)
 	}
-	if c, out := cited(o.World, o.sam, "/signature_requests/"+env["id"].(string), "sign", "", ""); c != 403 || out["row"] != "default" {
+	if c, out := cited(o.World, o.sam, "/signature_requests/"+env["id"].(string), "sign", "", ""); !erptest.Refused(c, out, "default") {
 		t.Errorf("staff sign the envelope: %d %v", c, out)
 	}
-	if c, out := attempt(o.World, o.sam, o.caller["gateway"], "/signature_requests/"+env["id"].(string), "sign"); c != 403 && c != 404 {
+	if c, out := attempt(o.World, o.sam, o.caller["gateway"], "/signature_requests/"+env["id"].(string), "sign"); !erptest.RefusedOrHidden(c, out, "default") {
 		t.Errorf("the gateway signs the envelope: %d %v", c, out)
 	}
 	if c, out := cited(o.World, o.caller["esign"], "/signature_requests/"+env["id"].(string), "sign", "", ""); c != 200 {

@@ -59,10 +59,10 @@ func TestBankConnectionOwnerOnly(t *testing.T) {
 	t.Parallel()
 	b := newBooks(t)
 	id := b.Items(b.Owner(), "/bank_connections")[0]["id"].(string)
-	if c, out, _ := b.Do(b.sam, "POST", "/bank_connections", `{"name":"mine","url":"http://127.0.0.1:1/steal"}`); c != 403 {
+	if c, out, _ := b.Do(b.sam, "POST", "/bank_connections", `{"name":"mine","url":"http://127.0.0.1:1/steal"}`); !erptest.Refused(c, out, "default") {
 		t.Errorf("staff write a bank address: %d %v", c, out)
 	}
-	if c, out, _ := b.Do(b.sam, "GET", "/bank_connections/"+id, ""); c != 403 && c != 404 {
+	if c, out, _ := b.Do(b.sam, "GET", "/bank_connections/"+id, ""); !erptest.RefusedOrHidden(c, out, "default") {
 		t.Errorf("staff read the bank address: %d %v", c, out)
 	}
 	if c := b.Patch(b.Owner(), "/bank_connections/"+id, `{"url":"`+b.bank.URL+`/v2"}`); c != 200 {
@@ -199,12 +199,12 @@ func TestFlowActivationFourEyes(t *testing.T) {
 		return cited(w, o, "/flows/"+fid, "activate", `{"active_version_id":"`+v+`"}`, r)
 	}
 	v2 := version()
-	if c, out := activate(v2, ""); c != 403 || out["row"] != "needs-approval" {
+	if c, out := activate(v2, ""); !erptest.Refused(c, out, "needs-approval") {
 		t.Fatalf("an activation that cites nothing: %d %v", c, out)
 	}
 	r := ask(w, o, "activate_flow", fid, `{"active_version_id":"`+v2+`"}`)
 	w.Make(o, "/approvals", `{"approval_request_id":"`+r+`","verdict":"approve"}`)
-	if c, out := activate(v2, r); c != 403 || out["row"] != "needs-approval" {
+	if c, out := activate(v2, r); !erptest.Refused(c, out, "needs-approval") {
 		t.Fatalf("an activation with the author's own vote: %d %v", c, out)
 	}
 	w.Make(samTok, "/approvals", `{"approval_request_id":"`+r+`","verdict":"approve"}`)

@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/examples/erp/erptest"
 )
 
 // vendorBill is a new vendor bill of the vendor v that sam writes, of amount, with one line of qty at price (finance's resource).
@@ -41,16 +43,16 @@ func TestCase02MatchByLine(t *testing.T) {
 	if c := o.Move(o.sam, "/requisitions/"+req, "submit", ""); c != 200 {
 		t.Fatalf("submit: %d", c)
 	}
-	if c, out := patch(o.World, o.sam, "/requisitions/"+req, `{"vendor_id":"`+other+`"}`); c != 403 || out["row"] != "requisition-frozen" {
+	if c, out := patch(o.World, o.sam, "/requisitions/"+req, `{"vendor_id":"`+other+`"}`); !erptest.Refused(c, out, "requisition-frozen") {
 		t.Errorf("a submitted requisition patched: %d %v", c, out)
 	}
-	if c, out, _ := o.Do(o.sam, "POST", "/requisition_lines", `{"requisition_id":"`+req+`","product_id":"`+p1+`","qty":100,"unit_price":"5.00"}`); c != 403 || out["row"] != "sent-requisition-lines-kept" {
+	if c, out, _ := o.Do(o.sam, "POST", "/requisition_lines", `{"requisition_id":"`+req+`","product_id":"`+p1+`","qty":100,"unit_price":"5.00"}`); !erptest.Refused(c, out, "sent-requisition-lines-kept") {
 		t.Errorf("a line added to a submitted requisition: %d %v", c, out)
 	}
-	if c, out := cited(o.World, o.sam, "/requisitions/"+req, "approve", "", ""); c != 403 || out["row"] != "four-eyes" {
+	if c, out := cited(o.World, o.sam, "/requisitions/"+req, "approve", "", ""); !erptest.Refused(c, out, "four-eyes") {
 		t.Errorf("its writer approves the requisition: %d %v", c, out)
 	}
-	if c, out, _ := o.Do(o.sam, "POST", "/purchase_orders", `{"vendor_id":"`+v+`","requisition_id":"`+req+`"}`); c != 403 || out["row"] != "default" {
+	if c, out, _ := o.Do(o.sam, "POST", "/purchase_orders", `{"vendor_id":"`+v+`","requisition_id":"`+req+`"}`); !erptest.Refused(c, out, "default") {
 		t.Errorf("staff make a purchase order: %d %v", c, out)
 	}
 	if c := o.Move(o.kim, "/requisitions/"+req, "approve", ""); c != 200 {
@@ -89,13 +91,13 @@ func TestCase02MatchByLine(t *testing.T) {
 	if c, out := receive(l1, "6"); c != 201 {
 		t.Fatalf("receive 6: %d %v", c, out)
 	}
-	if c, out := receive(l1, "5"); c != 403 || out["row"] != "received-over-ordered" {
+	if c, out := receive(l1, "5"); !erptest.Refused(c, out, "received-over-ordered") {
 		t.Errorf("receive 11 of 10: %d %v", c, out)
 	}
-	if c, out := receive(l2, "5"); c != 403 || out["row"] != "received-over-ordered" {
+	if c, out := receive(l2, "5"); !erptest.Refused(c, out, "received-over-ordered") {
 		t.Errorf("receive 5 of 4 at once: %d %v", c, out)
 	}
-	if c, out := bill(l2, "4", "20.00", vb2); c != 403 || out["row"] != "billed-over-received" {
+	if c, out := bill(l2, "4", "20.00", vb2); !erptest.Refused(c, out, "billed-over-received") {
 		t.Errorf("a line billed with nothing received: %d %v", c, out)
 	}
 	for _, step := range []struct{ l, qty string }{{l1, "4"}, {l2, "3"}} {
@@ -104,28 +106,28 @@ func TestCase02MatchByLine(t *testing.T) {
 		}
 	}
 	// the review's probe D: the one who received bills the same line
-	if c, out := billAs(o.lee, l1, "10", "5.00", vb1); c != 403 || out["row"] != "receiver-bills" {
+	if c, out := billAs(o.lee, l1, "10", "5.00", vb1); !erptest.Refused(c, out, "receiver-bills") {
 		t.Errorf("the receiver bills the line: %d %v", c, out)
 	}
-	if c, out := bill(l1, "10", "5.00", ""); c != 403 || out["row"] != "bill-names-vendor-bill" {
+	if c, out := bill(l1, "10", "5.00", ""); !erptest.Refused(c, out, "bill-names-vendor-bill") {
 		t.Errorf("a line billed on no vendor bill: %d %v", c, out)
 	}
-	if c, out := bill(l1, "10", "5.00", wrong); c != 403 || out["row"] != "vendor-bill-differs" {
+	if c, out := bill(l1, "10", "5.00", wrong); !erptest.Refused(c, out, "vendor-bill-differs") {
 		t.Errorf("a line billed on another vendor's bill: %d %v", c, out)
 	}
-	if c, out := bill(l1, "10", "5.50", vb1); c != 403 || out["row"] != "price-differs" {
+	if c, out := bill(l1, "10", "5.50", vb1); !erptest.Refused(c, out, "price-differs") {
 		t.Errorf("a line billed at another price: %d %v", c, out)
 	}
-	if c, out := bill(l2, "4", "20.00", vb2); c != 403 || out["row"] != "billed-over-received" {
+	if c, out := bill(l2, "4", "20.00", vb2); !erptest.Refused(c, out, "billed-over-received") {
 		t.Errorf("4 billed of 3 received: %d %v", c, out)
 	}
 	if c, out := bill(l1, "10", "5.00", vb1); c != 200 {
 		t.Fatalf("the first line billed: %d %v", c, out)
 	}
-	if c, out := bill(l1, "1", "5.00", vb1); c != 403 || out["row"] != "billed-once" {
+	if c, out := bill(l1, "1", "5.00", vb1); !erptest.Refused(c, out, "billed-once") {
 		t.Errorf("a line billed twice: %d %v", c, out)
 	}
-	if c, out := cited(o.World, o.kim, "/purchase_orders/"+po, "match", "", ""); c != 403 || out["row"] != "lines-unbilled" {
+	if c, out := cited(o.World, o.kim, "/purchase_orders/"+po, "match", "", ""); !erptest.Refused(c, out, "lines-unbilled") {
 		t.Errorf("an order matched with a line not billed: %d %v", c, out)
 	}
 	if c, out := receive(l2, "1"); c != 201 {
@@ -138,10 +140,10 @@ func TestCase02MatchByLine(t *testing.T) {
 		t.Errorf("the order matched: %d %v", c, out)
 	}
 	// finance's approve of the vendor bills: the amount is what its order lines were billed at, and the receiver does not approve
-	if c, out := cited(o.World, o.lee, "/vendor_bills/"+vb1, "approve", "", ""); c != 403 || out["row"] != "ops-receiver-approves" {
+	if c, out := cited(o.World, o.lee, "/vendor_bills/"+vb1, "approve", "", ""); !erptest.Refused(c, out, "ops-receiver-approves") {
 		t.Errorf("the receiver approves the vendor bill: %d %v", c, out)
 	}
-	if c, out := cited(o.World, o.max, "/vendor_bills/"+vb2, "approve", "", ""); c != 403 || out["row"] != "ops-po-unmatched" {
+	if c, out := cited(o.World, o.max, "/vendor_bills/"+vb2, "approve", "", ""); !erptest.Refused(c, out, "ops-po-unmatched") {
 		t.Errorf("a vendor bill of 100.00 for order lines billed at 80.00 approved: %d %v", c, out)
 	}
 	if c, out := cited(o.World, o.max, "/vendor_bills/"+vb1, "approve", "", ""); c != 200 {
@@ -150,10 +152,10 @@ func TestCase02MatchByLine(t *testing.T) {
 	// DM1: a bill of the order's vendor that no order line names is not approved: neither a second bill for goods already billed (vb3), nor
 	// an unlinked bill the receiver approves (vb4)
 	vb3, vb4 := o.vendorBill(v, "50.00", 10, "5.00"), o.vendorBill(v, "500.00", 100, "5.00")
-	if c, out := cited(o.World, o.max, "/vendor_bills/"+vb3, "approve", "", ""); c != 403 || out["row"] != "ops-po-bill-unlinked" {
+	if c, out := cited(o.World, o.max, "/vendor_bills/"+vb3, "approve", "", ""); !erptest.Refused(c, out, "ops-po-bill-unlinked") {
 		t.Errorf("a second bill for goods billed and approved, named by no order line: %d %v", c, out)
 	}
-	if c, out := cited(o.World, o.lee, "/vendor_bills/"+vb4, "approve", "", ""); c != 403 || out["row"] != "ops-po-bill-unlinked" {
+	if c, out := cited(o.World, o.lee, "/vendor_bills/"+vb4, "approve", "", ""); !erptest.Refused(c, out, "ops-po-bill-unlinked") {
 		t.Errorf("the receiver approves a bill no order line names: %d %v", c, out)
 	}
 }

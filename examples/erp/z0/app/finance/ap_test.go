@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/examples/erp/erptest"
 )
 
 // vendor is a vendor sam writes and kim approves.
@@ -93,13 +95,13 @@ func TestCase04BillApprovalAndWeeklyRun(t *testing.T) {
 	v := b.Make(b.sam, "/vendors", `{"code":"V0","name":"New vendor"}`)
 	own := b.Make(b.kim, "/vendor_bills", `{"vendor_id":"`+v+`","reference":"B-0","amount":"10.00","due_at":"`+time.Now().Add(time.Hour).UTC().Format(time.RFC3339)+`"}`)
 	b.Make(b.kim, "/vendor_bill_lines", `{"vendor_bill_id":"`+own+`","description":"goods","qty":1,"unit_price":"10.00"}`)
-	if c, out := cited(b.World, b.sam, "/vendor_bills/"+own, "approve", "", ""); c != 403 || out["code"] != "forbidden" || out["row"] != "default" {
+	if c, out := cited(b.World, b.sam, "/vendor_bills/"+own, "approve", "", ""); !erptest.Refused(c, out, "default") || out["code"] != "forbidden" {
 		t.Errorf("a bill of a vendor not approved is approved: %d %v", c, out)
 	}
 	if c := b.Move(b.kim, "/vendors/"+v, "approve", ""); c != 200 {
 		t.Fatalf("approve the vendor: %d", c)
 	}
-	if c, out := cited(b.World, b.kim, "/vendor_bills/"+own, "approve", "", ""); c != 403 || out["row"] != "four-eyes" {
+	if c, out := cited(b.World, b.kim, "/vendor_bills/"+own, "approve", "", ""); !erptest.Refused(c, out, "four-eyes") {
 		t.Errorf("its writer approves the bill: %d %v", c, out)
 	}
 	bill := b.bill("V1", "1200.00", false)
@@ -118,7 +120,7 @@ func TestCase04BillApprovalAndWeeklyRun(t *testing.T) {
 	b.staffVote(b.UserID("kim"), b.UserID("sam"), b.UserID("lee"))
 	big := b.bill("V2", "150000.00", true)
 	_, payRun = b.week()
-	if c, out := cited(b.World, b.kim, "/payment_runs/"+payRun, "approve", "", ""); c != 403 || out["row"] != "over-weekly-limit" {
+	if c, out := cited(b.World, b.kim, "/payment_runs/"+payRun, "approve", "", ""); !erptest.Refused(c, out, "over-weekly-limit") {
 		t.Fatalf("a run over the limit approved alone: %d %v", c, out)
 	}
 	r := ask(b.World, b.kim, "approve_payment_run", payRun, `{}`)
@@ -163,7 +165,7 @@ func TestCase04BillRules(t *testing.T) {
 		t.Fatalf("approve the bill: %d %v", c, out)
 	}
 	for _, body := range []string{`{"amount":"99999.00"}`, `{"vendor_id":"` + other + `"}`, `{"due_at":"` + time.Now().Add(time.Hour).UTC().Format(time.RFC3339) + `"}`} {
-		if c, out := patch(b.World, b.sam, "/vendor_bills/"+ok, body); c != 403 || out["row"] != "approved-bill-kept" {
+		if c, out := patch(b.World, b.sam, "/vendor_bills/"+ok, body); !erptest.Refused(c, out, "approved-bill-kept") {
 			t.Errorf("a patch %s of an approved bill: %d %v", body, c, out)
 		}
 	}
@@ -171,17 +173,17 @@ func TestCase04BillRules(t *testing.T) {
 		t.Errorf("the approved bill changed: %v", got)
 	}
 	padded := b.newBill(v, "50.00", "10.00")
-	if c, out := cited(b.World, b.kim, "/vendor_bills/"+padded, "approve", "", ""); c != 403 || out["row"] != "amount-is-lines" {
+	if c, out := cited(b.World, b.kim, "/vendor_bills/"+padded, "approve", "", ""); !erptest.Refused(c, out, "amount-is-lines") {
 		t.Errorf("a bill of 50.00 with lines of 10.00 approved: %d %v", c, out)
 	}
 	large := b.newBill(v, "60000.00", "60000.00")
-	if c, out := cited(b.World, b.kim, "/vendor_bills/"+large, "approve", "", ""); c != 403 || out["row"] != "over-approval-level" {
+	if c, out := cited(b.World, b.kim, "/vendor_bills/"+large, "approve", "", ""); !erptest.Refused(c, out, "over-approval-level") {
 		t.Errorf("a bill over the approval level approved alone: %d %v", c, out)
 	}
 	b.staffVote(b.UserID("kim"), b.UserID("sam"), b.UserID("lee"))
 	r := ask(b.World, b.kim, "approve_vendor_bill", large, `{}`)
 	b.Make(b.sam, "/approvals", `{"approval_request_id":"`+r+`","verdict":"approve"}`)
-	if c, out := cited(b.World, b.kim, "/vendor_bills/"+large, "approve", "", r); c != 403 || out["row"] != "over-approval-level" {
+	if c, out := cited(b.World, b.kim, "/vendor_bills/"+large, "approve", "", r); !erptest.Refused(c, out, "over-approval-level") {
 		t.Errorf("a bill over the level approved with the vote of its writer: %d %v", c, out)
 	}
 	b.Make(b.Person("lee"), "/approvals", `{"approval_request_id":"`+r+`","verdict":"approve"}`)

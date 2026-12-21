@@ -118,7 +118,7 @@ func triage(t *testing.T, w *erptest.World, agent, kim, ticket, category string)
 	}
 	run := w.RunOn(w.FlowID("agents-triage"), task)
 	w.Eventually("the triage waits for a person", func() bool { return w.WaitStatus(run) == "waiting" })
-	if c, out := act(w, agent, kim, "/agent_tasks/"+task, "accept", ""); c != 403 {
+	if c, out := act(w, agent, kim, "/agent_tasks/"+task, "accept", ""); !erptest.Refused(c, out, "four-eyes") {
 		t.Errorf("the agent accepts its own proposal: %d %v", c, out)
 	}
 	if c, out := act(w, kim, kim, "/agent_tasks/"+task, "accept", ""); c != 200 {
@@ -158,7 +158,7 @@ func TestCase18AssistantMode(t *testing.T) {
 	if ts := w.Items(agent, "/agent_tasks?status=open"); len(ts) != 2 {
 		t.Errorf("the open tasks the assistant reads: %v", ts)
 	}
-	if c, out := act(w, agent, kim, "/tickets/"+plain, "categorize", `{"category":"billing"}`); c != 403 {
+	if c, out := act(w, agent, kim, "/tickets/"+plain, "categorize", `{"category":"billing"}`); !erptest.Refused(c, out, "default") {
 		t.Errorf("the assistant categorizes a ticket itself: %d %v", c, out)
 	}
 	if c, out := act(w, agent, kim, "/agent_tasks/"+task, "propose", `{"proposal_category":"billing","confidence":70}`); c != 200 {
@@ -167,11 +167,11 @@ func TestCase18AssistantMode(t *testing.T) {
 	run := w.RunOn(w.FlowID("agents-triage"), task)
 	w.Eventually("the triage waits for a person", func() bool { return w.WaitStatus(run) == "waiting" })
 	for who, tok := range map[string]string{"the assistant": agent, "ann, whose agent proposed": ann} {
-		if c, out := act(w, tok, kim, "/agent_tasks/"+task, "accept", ""); c != 403 || out["row"] != "four-eyes" {
+		if c, out := act(w, tok, kim, "/agent_tasks/"+task, "accept", ""); !erptest.Refused(c, out, "four-eyes") {
 			t.Errorf("%s accepts: %d %v", who, c, out)
 		}
 	}
-	if c, out := act(w, sam, kim, "/agent_tasks/"+task, "accept", ""); c != 403 || out["row"] != "four-eyes" {
+	if c, out := act(w, sam, kim, "/agent_tasks/"+task, "accept", ""); !erptest.Refused(c, out, "four-eyes") {
 		t.Fatalf("sam, whose ticket opened the task (the flow wrote it for him), accepts: %d %v", c, out)
 	}
 	if c, out := act(w, kim, kim, "/agent_tasks/"+task, "accept", ""); c != 200 {
@@ -259,25 +259,25 @@ func TestCase20Modes(t *testing.T) {
 	t.Parallel()
 	w, bot, profile, lead, draft := outreach(t, "plan", 2)
 	sam, kim := w.Person("sam"), w.Person("kim")
-	if c, out, _ := w.Do(sam, "POST", "/agent_profiles", `{"user_id":"`+w.UserID("kim")+`","sponsor_id":"`+w.UserID("sam")+`","mode":"auto","daily_cap":99}`); c != 403 {
+	if c, out, _ := w.Do(sam, "POST", "/agent_profiles", `{"user_id":"`+w.UserID("kim")+`","sponsor_id":"`+w.UserID("sam")+`","mode":"auto","daily_cap":99}`); !erptest.Refused(c, out, "default") {
 		t.Errorf("a staff member makes an agent profile: %d %v", c, out)
 	}
 	w.Customer("cat")
-	if c, out, _ := w.Do(w.Owner(), "POST", "/agent_profiles", `{"user_id":"`+w.UserID("kim")+`","sponsor_id":"`+w.UserID("cat")+`"}`); c != 403 || out["row"] != "sponsor-is-staff" {
+	if c, out, _ := w.Do(w.Owner(), "POST", "/agent_profiles", `{"user_id":"`+w.UserID("kim")+`","sponsor_id":"`+w.UserID("cat")+`"}`); !erptest.Refused(c, out, "sponsor-is-staff") {
 		t.Errorf("a customer sponsors an agent: %d %v", c, out)
 	}
-	if c, out, _ := w.Do(bot, "POST", "/outbound_messages", `{"lead_id":"`+lead+`","template":"intro"}`); c != 403 {
+	if c, out, _ := w.Do(bot, "POST", "/outbound_messages", `{"lead_id":"`+lead+`","template":"intro"}`); !erptest.Refused(c, out, "standing-drafts") {
 		t.Errorf("a standing draft names no profile: %d %v", c, out)
 	}
 	_, other := standing(w, "bot2", "sam", "auto", 9, outreachScopes)
-	if c, out, _ := w.Do(bot, "POST", "/outbound_messages", `{"lead_id":"`+lead+`","template":"intro","agent_profile_id":"`+other+`"}`); c == 201 {
+	if c, out, _ := w.Do(bot, "POST", "/outbound_messages", `{"lead_id":"`+lead+`","template":"intro","agent_profile_id":"`+other+`"}`); !erptest.Refused(c, out, "profile-is-own") {
 		t.Errorf("a draft names another agent's profile: %d %v", c, out)
 	}
 	// no one but the agent names its profile (profile-is-own): a person's draft, or their assistant's, in bot's name is refused, and sam is
 	// told of nothing
 	assist(w, "outbound_messages:create leads:read")
 	for who, tok := range map[string]string{"kim": kim, "kim's assistant": w.Consent("kim", "outbound_messages:create leads:read")} {
-		if c, out, _ := w.Do(tok, "POST", "/outbound_messages", `{"lead_id":"`+lead+`","template":"intro","agent_profile_id":"`+profile+`"}`); c != 403 || out["row"] != "profile-is-own" {
+		if c, out, _ := w.Do(tok, "POST", "/outbound_messages", `{"lead_id":"`+lead+`","template":"intro","agent_profile_id":"`+profile+`"}`); !erptest.Refused(c, out, "profile-is-own") {
 			t.Errorf("%s drafts in the agent's name: %d %v", who, c, out)
 		}
 	}
@@ -285,16 +285,16 @@ func TestCase20Modes(t *testing.T) {
 	send := func(tok, id string) (int, map[string]any) {
 		return act(w, tok, sam, "/outbound_messages/"+id, "send", "")
 	}
-	if c, out := send(bot, d1); c != 403 || out["row"] != "not-in-auto" {
+	if c, out := send(bot, d1); !erptest.Refused(c, out, "not-in-auto") {
 		t.Errorf("plan: the agent sends: %d %v", c, out)
 	}
 	for who, tok := range map[string]string{"the agent": bot, "kim, not the sponsor": kim} {
-		if c := w.Patch(tok, "/agent_profiles/"+profile, `{"mode":"auto"}`); c != 403 {
-			t.Errorf("%s sets the mode: %d", who, c)
+		if c, out := w.PatchOut(tok, "/agent_profiles/"+profile, `{"mode":"auto"}`); !erptest.Refused(c, out, "default") {
+			t.Errorf("%s sets the mode: %d %v", who, c, out)
 		}
 	}
-	if c := w.Patch(sam, "/agent_profiles/"+profile, `{"daily_cap":100}`); c != 403 {
-		t.Errorf("the sponsor raises the cap: %d", c)
+	if c, out := w.PatchOut(sam, "/agent_profiles/"+profile, `{"daily_cap":100}`); !erptest.Refused(c, out, "default") {
+		t.Errorf("the sponsor raises the cap: %d %v", c, out)
 	}
 	mode := func(m string) {
 		if c := w.Patch(sam, "/agent_profiles/"+profile, `{"mode":"`+m+`"}`); c != 200 {
@@ -302,16 +302,16 @@ func TestCase20Modes(t *testing.T) {
 		}
 	}
 	mode("ask")
-	if c, out := send(bot, d1); c != 403 || out["row"] != "not-in-auto" {
+	if c, out := send(bot, d1); !erptest.Refused(c, out, "not-in-auto") {
 		t.Errorf("ask: the agent sends: %d %v", c, out)
 	}
 	if c, out := send(kim, d1); c != 200 {
 		t.Errorf("ask: a person sends: %d %v", c, out)
 	}
 	mode("auto")
-	for i, want := range []int{200, 200, 403} {
-		if c, out := send(bot, draft()); c != want || (c == 403 && out["row"] != "over-daily-cap") {
-			t.Errorf("auto: send %d: %d %v, want %d", i+1, c, out, want)
+	for i := range 3 {
+		if c, out := send(bot, draft()); i < 2 && c != 200 || i == 2 && !erptest.Refused(c, out, "over-daily-cap") {
+			t.Errorf("auto: send %d: %d %v, want 200 twice, then over-daily-cap", i+1, c, out)
 		}
 	}
 	w.Make(kim, "/outbound_messages", `{"lead_id":"`+lead+`","template":"intro"}`) // a person's draft tells nobody
@@ -335,22 +335,22 @@ func TestCase20CapConcurrent(t *testing.T) {
 		ids[i] = draft()
 		tags[i] = etag(w, sam, "/outbound_messages/"+ids[i])
 	}
-	codes := make([]int, len(ids))
+	codes, outs := make([]int, len(ids)), make([]map[string]any, len(ids))
 	var wg sync.WaitGroup
 	for i := range ids {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			codes[i], _, _ = w.Do(bot, "POST", "/outbound_messages/"+ids[i]+"/send", "{}", "If-Match", tags[i])
+			codes[i], outs[i], _ = w.Do(bot, "POST", "/outbound_messages/"+ids[i]+"/send", "{}", "If-Match", tags[i])
 		}(i)
 	}
 	wg.Wait()
 	sent := 0
-	for _, c := range codes {
+	for i, c := range codes {
 		if c == 200 {
 			sent++
-		} else if c != 403 {
-			t.Errorf("a concurrent send answered %d (codes %v)", c, codes)
+		} else if !erptest.Refused(c, outs[i], "over-daily-cap") {
+			t.Errorf("a concurrent send answered %d %v (codes %v)", c, outs[i], codes)
 		}
 	}
 	if n := w.Count(`SELECT count(*) FROM outbound_messages WHERE status = 'sent'`); sent != 3 || n != 3 {
@@ -377,14 +377,14 @@ func TestCase19Suspend(t *testing.T) {
 	if c, out := act(w, bot, sam, "/outbound_messages/"+d, "send", ""); c != 404 {
 		t.Errorf("a suspended agent sends: %d %v", c, out)
 	}
-	if c, out, _ := w.Do(bot, "POST", "/outbound_messages", `{"lead_id":"`+lead+`","template":"x","agent_profile_id":"`+profile+`"}`); c != 403 || out["row"] != "agent-suspended" {
+	if c, out, _ := w.Do(bot, "POST", "/outbound_messages", `{"lead_id":"`+lead+`","template":"x","agent_profile_id":"`+profile+`"}`); !erptest.Refused(c, out, "agent-suspended") {
 		t.Errorf("a suspended agent drafts: %d %v", c, out)
 	}
 	if c, out := lists(w, bot, "/leads"); c != 200 || len(out) != 0 {
 		t.Errorf("a suspended agent lists the leads: %d %v", c, out)
 	}
 	for who, tok := range map[string]string{"the agent": bot, "kim, not the sponsor": kim} {
-		if c, out := act(w, tok, sam, path, "resume", ""); c == 200 {
+		if c, out := act(w, tok, sam, path, "resume", ""); !erptest.RefusedOrHidden(c, out, "default") {
 			t.Errorf("%s resumes the agent: %v", who, out)
 		}
 	}
@@ -421,7 +421,7 @@ func TestCase20SponsorDisabled(t *testing.T) {
 	if _, err := w.Pool.Exec(context.Background(), `UPDATE users SET disabled_at = now() WHERE id = $1`, w.UserID("sam")); err != nil {
 		t.Fatal(err)
 	}
-	if c, out, _ := w.Do(bot, "POST", "/outbound_messages", `{"lead_id":"`+lead+`","template":"x","agent_profile_id":"`+profile+`"}`); c != 403 || out["row"] != "agent-unsponsored" {
+	if c, out, _ := w.Do(bot, "POST", "/outbound_messages", `{"lead_id":"`+lead+`","template":"x","agent_profile_id":"`+profile+`"}`); !erptest.Refused(c, out, "agent-unsponsored") {
 		t.Errorf("the agent of a disabled sponsor drafts: %d %v", c, out)
 	}
 	if c, out := act(w, bot, kim, "/outbound_messages/"+d, "send", ""); c != 404 {
@@ -562,7 +562,7 @@ func TestCase19EnvelopeAndApproval(t *testing.T) {
 	if c, out := l.vote(l.kim, r); c != 201 {
 		t.Fatalf("kim votes: %d %v", c, out)
 	}
-	if c, out := l.release(l.payer, huge, r); c != 403 || out["row"] != "agents-run-over-budget" {
+	if c, out := l.release(l.payer, huge, r); !erptest.Refused(c, out, "agents-run-over-budget") {
 		t.Errorf("the agent releases one run over its budget, with a vote: %d %v", c, out)
 	}
 
@@ -581,19 +581,19 @@ func TestCase19EnvelopeAndApproval(t *testing.T) {
 	if _, ok := l.controls("/payment_runs/" + big)["approve"]; !ok {
 		t.Errorf("kim's controls of a submitted run hold no approve: the sentinel above is blind")
 	}
-	if c, out := l.release(l.payer, big, ""); c != 403 || out["row"] != "agents-over-envelope" {
+	if c, out := l.release(l.payer, big, ""); !erptest.Refused(c, out, "agents-over-envelope") {
 		t.Errorf("the agent releases over its envelope alone: %d %v", c, out)
 	}
 	r = l.ask(big)
-	if c, out := l.release(l.payer, big, r); c != 403 || out["row"] != "agents-over-envelope" {
+	if c, out := l.release(l.payer, big, r); !erptest.Refused(c, out, "agents-over-envelope") {
 		t.Errorf("the agent cites a request nobody voted on: %d %v", c, out)
 	}
 	for who, tok := range map[string]string{"the agent": l.payer, "its sponsor's assistant": helper} {
-		if c, out := l.vote(tok, r); c != 403 || out["row"] != "approve-person-only" {
+		if c, out := l.vote(tok, r); !erptest.Refused(c, out, "approve-person-only") {
 			t.Errorf("%s votes: %d %v", who, c, out)
 		}
 	}
-	if c, out := l.release(l.payer, big, r); c != 403 || out["row"] != "agents-over-envelope" {
+	if c, out := l.release(l.payer, big, r); !erptest.Refused(c, out, "agents-over-envelope") {
 		t.Errorf("the agent cites after the refused votes: %d %v", c, out)
 	}
 	if c, out := l.vote(l.kim, r); c != 201 {
@@ -606,14 +606,14 @@ func TestCase19EnvelopeAndApproval(t *testing.T) {
 
 	// 800 + 1200 released: 600 more is over 2,500, a refusal decided (forbidden), not undetermined
 	over := l.run("V3", "600.00")
-	if c, out := l.release(l.payer, over, ""); c != 403 || out["row"] != "agents-over-budget" || out["code"] != "forbidden" {
+	if c, out := l.release(l.payer, over, ""); !erptest.Refused(c, out, "agents-over-budget") || out["code"] != "forbidden" {
 		t.Errorf("the agent releases over its budget: %d %v", c, out)
 	}
 	r = l.ask(over)
 	if c, out := l.vote(l.kim, r); c != 201 {
 		t.Fatalf("kim votes: %d %v", c, out)
 	}
-	if c, out := l.release(l.payer, over, r); c != 403 || out["row"] != "agents-over-budget" {
+	if c, out := l.release(l.payer, over, r); !erptest.Refused(c, out, "agents-over-budget") {
 		t.Errorf("a vote lifts the agent's budget: %d %v", c, out)
 	}
 	if c, out := l.release(l.kim, over, ""); c != 200 {
@@ -624,12 +624,12 @@ func TestCase19EnvelopeAndApproval(t *testing.T) {
 	// no profile (404)
 	path := "/agent_profiles/" + l.profile
 	for who, want := range map[string]struct {
-		tok  string
-		code int
-	}{"the agent": {l.payer, 403}, "its sponsor": {l.sam, 403}, "its sponsor's assistant": {helper, 404}} {
+		tok, row string // the row that refuses, "" for the 404 of a profile the caller does not read
+	}{"the agent": {l.payer, "default"}, "its sponsor": {l.sam, "default"}, "its sponsor's assistant": {helper, ""}} {
 		for _, body := range []string{`{"pay_envelope":"99999.00"}`, `{"pay_budget":"99999.00"}`} {
-			if c, out, _ := l.Do(want.tok, "PATCH", path, body, "If-Match", etag(l.World, l.Owner(), path)); c != want.code {
-				t.Errorf("%s patches %s: %d %v, want %d", who, body, c, out, want.code)
+			c, out, _ := l.Do(want.tok, "PATCH", path, body, "If-Match", etag(l.World, l.Owner(), path))
+			if want.row == "" && c != 404 || want.row != "" && !erptest.Refused(c, out, want.row) {
+				t.Errorf("%s patches %s: %d %v, want %q", who, body, c, out, want.row)
 			}
 		}
 	}
@@ -651,15 +651,13 @@ func TestCase19BudgetConcurrent(t *testing.T) {
 		tags[i] = etag(l.World, l.payer, "/payment_runs/"+r)
 	}
 	codes := make([]int, len(runs))
-	rows := make([]any, len(runs))
+	outs := make([]map[string]any, len(runs))
 	var wg sync.WaitGroup
 	for i := range runs {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			var out map[string]any
-			codes[i], out, _ = l.Do(l.payer, "POST", "/payment_runs/"+runs[i]+"/approve", "{}", "If-Match", tags[i])
-			rows[i] = out["row"]
+			codes[i], outs[i], _ = l.Do(l.payer, "POST", "/payment_runs/"+runs[i]+"/approve", "{}", "If-Match", tags[i])
 		}(i)
 	}
 	wg.Wait()
@@ -668,8 +666,8 @@ func TestCase19BudgetConcurrent(t *testing.T) {
 		switch {
 		case c == 200:
 			released++
-		case c != 403 || rows[i] != "agents-over-budget":
-			t.Errorf("a concurrent release answered %d %v (codes %v)", c, rows[i], codes)
+		case !erptest.Refused(c, outs[i], "agents-over-budget"):
+			t.Errorf("a concurrent release answered %d %v (codes %v)", c, outs[i], codes)
 		}
 	}
 	if n := l.Count(`SELECT count(*) FROM payment_runs WHERE status = 'approved'`); released != 2 || n != 2 {
@@ -682,14 +680,14 @@ func TestCase19NoEnvelope(t *testing.T) {
 	t.Parallel()
 	l := newLedger(t, "", "2500.00")
 	run := l.run("V1", "800.00")
-	if c, out := l.release(l.payer, run, ""); c != 403 || out["row"] != "agents-limits-unset" {
+	if c, out := l.release(l.payer, run, ""); !erptest.Refused(c, out, "agents-limits-unset") {
 		t.Errorf("an agent with no envelope releases alone: %d %v", c, out)
 	}
 	r := l.ask(run)
 	if c, out := l.vote(l.kim, r); c != 201 {
 		t.Fatalf("kim votes: %d %v", c, out)
 	}
-	if c, out := l.release(l.payer, run, r); c != 403 || out["row"] != "agents-limits-unset" {
+	if c, out := l.release(l.payer, run, r); !erptest.Refused(c, out, "agents-limits-unset") {
 		t.Errorf("an agent with no envelope releases with kim's vote: %d %v", c, out)
 	}
 }

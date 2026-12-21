@@ -14,12 +14,18 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -59,9 +65,22 @@ const (
 var kek = bytes.Repeat([]byte{0x5a}, 32)
 
 // Main is the TestMain of a package of the ERP's tests: the binary run as `ddl` prints the app's DDL (a world's database is made from it, as a
-// team makes theirs), else the tests run and pgtest's databases are dropped at the end.
+// team makes theirs), else the ERP's tests are linted (Lint: a finding fails the package before any test runs) and the tests run, and
+// pgtest's databases are dropped at the end.
 func Main(m *testing.M) {
 	_ = os.Setenv("Z0_OWNER", OwnerMail) // the environment of the deploy, set before any test runs
+	if os.Getenv(ddlEnv) == "" {
+		root, err := moduleRoot()
+		var found []string
+		if err == nil {
+			found, err = Lint(root)
+		}
+		if err != nil || len(found) > 0 {
+			fmt.Fprintln(os.Stderr, "erptest.Lint: every 403 an ERP test asserts names the row that refuses it (erptest.Refused):", err)
+			fmt.Fprintln(os.Stderr, strings.Join(found, "\n"))
+			os.Exit(1)
+		}
+	}
 	if os.Getenv(ddlEnv) != "" {
 		lazy, err := pgxpool.New(context.Background(), "") // ddl reads the declarations only: the pool never connects
 		if err != nil {
@@ -74,6 +93,112 @@ func Main(m *testing.M) {
 		z0.Run(app.Schemas(id), append(slices.Clone(app.Seed), app.Plugins(id, func(context.Context, mail.Message) error { return nil })...)...) // exits
 	}
 	os.Exit(pgtest.Run(m))
+}
+
+// Refused says the answer is the 403 of the row: a refusal asserted by its status alone passes for any other refusal (a missing scope, another
+// row, the default), so a row that stopped holding goes unseen (18.23: G1 L3, G2 L5, G4 L2, L6, E1). Every 403 an ERP test asserts goes
+// through it or through RefusedOrHidden: Lint fails the tests that name a 403 anywhere else.
+func Refused(code int, out map[string]any, row string) bool {
+	return code == http.StatusForbidden && out["row"] == row
+}
+
+// RefusedOrHidden is Refused, or the 404 of a record the caller may not read, which names no row.
+func RefusedOrHidden(code int, out map[string]any, row string) bool {
+	return code == http.StatusNotFound || Refused(code, out, row)
+}
+
+// Lint is the test lint of 19.11 over the Go files of the ERP's tests under root (each _test.go, and every file of a helper package whose name
+// ends in "test", this file aside; testdata is skipped): each place that names a 403 (the literal 403, as a number or a string, and
+// http.StatusForbidden), which an assert passes through Refused instead, and each `if` or `case` whose whole condition is a status of 2xx and
+// whose body fails the test, a refusal asserted by "not a success", which names no refusal at all. A finding is "file:line: what".
+func Lint(root string) (found []string, err error) {
+	fset := token.NewFileSet()
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case d.IsDir() && path != root && (d.Name() == "testdata" || d.Name() == "node_modules"):
+			return filepath.SkipDir
+		case d.IsDir() || !strings.HasSuffix(path, ".go"):
+			return nil
+		case !strings.HasSuffix(path, "_test.go") && (!strings.HasSuffix(filepath.Base(filepath.Dir(path)), "test") || d.Name() == "erptest.go"):
+			return nil
+		}
+		f, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			return err
+		}
+		add := func(at token.Pos, what string) {
+			p := fset.Position(at)
+			found = append(found, fmt.Sprintf("%s:%d: %s", p.Filename, p.Line, what))
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.BasicLit:
+				if x.Value == "403" || x.Value == `"403"` {
+					add(x.Pos(), "a bare 403: assert erptest.Refused(code, out, row)")
+				}
+			case *ast.SelectorExpr:
+				if x.Sel.Name == "StatusForbidden" {
+					add(x.Pos(), "a bare http.StatusForbidden: assert erptest.Refused(code, out, row)")
+				}
+			case *ast.IfStmt:
+				if success(x.Cond) && fails(x.Body) {
+					add(x.Pos(), "a refusal asserted as no success: assert the refusal (erptest.Refused for a 403, with its row)")
+				}
+			case *ast.CaseClause:
+				if len(x.List) == 1 && success(x.List[0]) && fails(&ast.BlockStmt{List: x.Body}) {
+					add(x.Pos(), "a refusal asserted as no success: assert the refusal (erptest.Refused for a 403, with its row)")
+				}
+			}
+			return true
+		})
+		return nil
+	})
+	return found, err
+}
+
+// success says e is `x == 2xx`, a status of success, and nothing else.
+func success(e ast.Expr) bool {
+	b, ok := e.(*ast.BinaryExpr)
+	if !ok || b.Op != token.EQL {
+		return false
+	}
+	for _, side := range []ast.Expr{b.X, b.Y} {
+		if l, ok := side.(*ast.BasicLit); ok && l.Kind == token.INT && len(l.Value) == 3 && l.Value[0] == '2' {
+			return true
+		}
+	}
+	return false
+}
+
+// fails says the block calls a method that fails a test: Error, Errorf, Fatal or Fatalf.
+func fails(b *ast.BlockStmt) (found bool) {
+	ast.Inspect(b, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CallExpr); ok {
+			if s, ok := c.Fun.(*ast.SelectorExpr); ok && slices.Contains([]string{"Error", "Errorf", "Fatal", "Fatalf"}, s.Sel.Name) {
+				found = true
+			}
+		}
+		return !found
+	})
+	return found
+}
+
+// moduleRoot is the directory of the go.mod above the working directory of the test: the ERP's module.
+func moduleRoot() (string, error) {
+	dir, err := os.Getwd()
+	for err == nil {
+		if _, e := os.Stat(filepath.Join(dir, "go.mod")); e == nil {
+			return dir, nil
+		}
+		if up := filepath.Dir(dir); up != dir {
+			dir = up
+			continue
+		}
+		err = errors.New("no go.mod above the working directory")
+	}
+	return "", err
 }
 
 var ddl = sync.OnceValues(func() (string, error) {
@@ -270,18 +395,32 @@ func (w *World) etag(tok, path string) string {
 // Move makes the named action of the record at path as tok, with the version of the record now (body "" is {}); it answers the status.
 func (w *World) Move(tok, path, action, body string) int {
 	w.T.Helper()
+	code, _ := w.MoveOut(tok, path, action, body)
+	return code
+}
+
+// MoveOut is Move with the decoded answer: a refusal names its row there.
+func (w *World) MoveOut(tok, path, action, body string) (int, map[string]any) {
+	w.T.Helper()
 	if body == "" {
 		body = "{}"
 	}
-	code, _, _ := w.Do(tok, "POST", path+"/"+action, body, "If-Match", w.etag(tok, path))
-	return code
+	code, out, _ := w.Do(tok, "POST", path+"/"+action, body, "If-Match", w.etag(tok, path))
+	return code, out
 }
 
 // Patch merges body into the record at path as tok, with the version of the record now; it answers the status.
 func (w *World) Patch(tok, path, body string) int {
 	w.T.Helper()
-	code, _, _ := w.Do(tok, "PATCH", path, body, "If-Match", w.etag(tok, path))
+	code, _ := w.PatchOut(tok, path, body)
 	return code
+}
+
+// PatchOut is Patch with the decoded answer: a refusal names its row there.
+func (w *World) PatchOut(tok, path, body string) (int, map[string]any) {
+	w.T.Helper()
+	code, out, _ := w.Do(tok, "PATCH", path, body, "If-Match", w.etag(tok, path))
+	return code, out
 }
 
 // Eventually waits for f, up to pgtest.Patience.

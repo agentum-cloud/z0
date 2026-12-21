@@ -88,7 +88,7 @@ func TestCase17Paid(t *testing.T) {
 	t.Parallel()
 	s := newShop(t)
 	bob := s.Customer("bob")
-	if c, out, _ := s.Do(bob, "POST", "/sales_orders", `{"customer_id":"`+s.customer+`"}`); c != 403 {
+	if c, out, _ := s.Do(bob, "POST", "/sales_orders", `{"customer_id":"`+s.customer+`"}`); !erptest.Refused(c, out, "default") {
 		t.Errorf("a shopper with no account orders for the customer: %d %v", c, out)
 	}
 	c2 := s.Make(s.sam, "/customers", `{"code":"C2","name":"Two"}`)
@@ -101,10 +101,10 @@ func TestCase17Paid(t *testing.T) {
 	if c := s.Patch(s.sam, "/products/"+off, `{"active":false}`); c != 200 {
 		t.Fatalf("deactivate a product: %d", c)
 	}
-	if c, out, _ := s.Do(s.eve, "POST", "/sales_order_lines", `{"sales_order_id":"`+o+`","product_id":"`+off+`","qty":1}`); c != 403 || out["row"] != "product-inactive" {
+	if c, out, _ := s.Do(s.eve, "POST", "/sales_order_lines", `{"sales_order_id":"`+o+`","product_id":"`+off+`","qty":1}`); !erptest.Refused(c, out, "product-inactive") {
 		t.Errorf("a line of an inactive product: %d %v", c, out)
 	}
-	if c, out := cited(s.World, s.eve, "/sales_orders/"+o, "place", "", ""); c != 403 || out["row"] != "no-lines" {
+	if c, out := cited(s.World, s.eve, "/sales_orders/"+o, "place", "", ""); !erptest.Refused(c, out, "no-lines") {
 		t.Errorf("an empty order placed: %d %v", c, out)
 	}
 	s.Make(s.eve, "/sales_order_lines", `{"sales_order_id":"`+o+`","product_id":"`+s.product+`","qty":3}`)
@@ -112,21 +112,21 @@ func TestCase17Paid(t *testing.T) {
 	if c, out, _ := s.Do(bob, "GET", "/sales_orders/"+o, ""); c != 404 {
 		t.Errorf("another shopper reads the order: %d %v", c, out)
 	}
-	if c, out, _ := s.Do(bob, "POST", "/sales_order_lines", `{"sales_order_id":"`+o+`","product_id":"`+s.product+`","qty":1}`); c != 403 || out["row"] != "placed-order-kept" {
+	if c, out, _ := s.Do(bob, "POST", "/sales_order_lines", `{"sales_order_id":"`+o+`","product_id":"`+s.product+`","qty":1}`); !erptest.Refused(c, out, "placed-order-kept") {
 		t.Errorf("another shopper adds a line to the order: %d %v", c, out)
 	}
-	if c, out, _ := s.Do(bob, "POST", "/sales_orders", `{"customer_id":"`+s.customer+`"}`); c != 403 || out["row"] != "default" {
+	if c, out, _ := s.Do(bob, "POST", "/sales_orders", `{"customer_id":"`+s.customer+`"}`); !erptest.Refused(c, out, "default") {
 		t.Errorf("another shopper orders for the customer: %d %v", c, out)
 	}
 	// L4: a shop account that names a staff member opens no order
 	s.Make(s.sam, "/shop_accounts", `{"shopper":"`+s.UserID("kim")+`","customer_id":"`+c2+`"}`)
-	if c, out, _ := s.Do(s.kim, "POST", "/sales_orders", `{"customer_id":"`+c2+`"}`); c != 403 || out["row"] != "staff-not-shopper" {
+	if c, out, _ := s.Do(s.kim, "POST", "/sales_orders", `{"customer_id":"`+c2+`"}`); !erptest.Refused(c, out, "staff-not-shopper") {
 		t.Errorf("a staff member orders as a shopper: %d %v", c, out)
 	}
 	if c := s.Move(s.eve, "/sales_orders/"+o, "place", ""); c != 200 {
 		t.Fatalf("place: %d", c)
 	}
-	if c, out, _ := s.Do(s.eve, "POST", "/sales_order_lines", `{"sales_order_id":"`+o+`","product_id":"`+s.product+`","qty":1}`); c != 403 || out["row"] != "placed-order-kept" {
+	if c, out, _ := s.Do(s.eve, "POST", "/sales_order_lines", `{"sales_order_id":"`+o+`","product_id":"`+s.product+`","qty":1}`); !erptest.Refused(c, out, "placed-order-kept") {
 		t.Errorf("a line added to a placed order: %d %v", c, out)
 	}
 	run := s.RunOn(s.FlowID("ops-order"), o)
@@ -136,7 +136,7 @@ func TestCase17Paid(t *testing.T) {
 		t.Errorf("the gateway holds %v after %d posts; the intent is %v", m, n, in)
 	}
 	for name, tok := range map[string]string{"staff": s.sam, "eve": s.eve, "carrier": s.caller["carrier"]} {
-		if c, out := attempt(s.World, s.sam, tok, "/payment_intents/"+id, "capture"); c != 403 && c != 404 {
+		if c, out := attempt(s.World, s.sam, tok, "/payment_intents/"+id, "capture"); !erptest.RefusedOrHidden(c, out, "default") {
 			t.Errorf("%s captures the payment: %d %v", name, c, out)
 		}
 	}
@@ -144,7 +144,7 @@ func TestCase17Paid(t *testing.T) {
 		t.Fatalf("the gateway captures: %d %v", c, out)
 	}
 	ship := s.one(s.sam, "/shipments?sales_order_id="+o, "the shipment is sent", func(r map[string]any) bool { return r["status"] == "sent" })
-	if c, out := cited(s.World, s.sam, "/shipments/"+ship["id"].(string), "deliver", "", ""); c != 403 || out["row"] != "default" {
+	if c, out := cited(s.World, s.sam, "/shipments/"+ship["id"].(string), "deliver", "", ""); !erptest.Refused(c, out, "default") {
 		t.Errorf("staff deliver the shipment: %d %v", c, out)
 	}
 	if c, out := cited(s.World, s.caller["carrier"], "/shipments/"+ship["id"].(string), "deliver", "", ""); c != 200 {
@@ -172,13 +172,13 @@ func TestCase17Paid(t *testing.T) {
 		t.Fatalf("the invoice lines: %v", lines)
 	}
 	// L2: the paid order's invoice is issued, so staff neither edit nor delete it, nor its line
-	if c, out := patch(s.World, s.sam, inv, `{"due_at":"`+time.Now().Add(time.Hour).UTC().Format(time.RFC3339)+`"}`); c != 403 || out["row"] != "issued-invoice-frozen" {
+	if c, out := patch(s.World, s.sam, inv, `{"due_at":"`+time.Now().Add(time.Hour).UTC().Format(time.RFC3339)+`"}`); !erptest.Refused(c, out, "issued-invoice-frozen") {
 		t.Errorf("staff patch the order's invoice: %d %v", c, out)
 	}
-	if c, out := remove(s.World, s.sam, inv); c != 403 || out["row"] != "issued-invoice-kept" {
+	if c, out := remove(s.World, s.sam, inv); !erptest.Refused(c, out, "issued-invoice-kept") {
 		t.Errorf("staff delete the order's invoice: %d %v", c, out)
 	}
-	if c, out := patch(s.World, s.sam, "/invoice_lines/"+lines[0]["id"].(string), `{"unit_price":"0.01"}`); c != 403 || out["row"] != "run-invoice-lines-kept" {
+	if c, out := patch(s.World, s.sam, "/invoice_lines/"+lines[0]["id"].(string), `{"unit_price":"0.01"}`); !erptest.Refused(c, out, "run-invoice-lines-kept") {
 		t.Errorf("staff patch the order's invoice line: %d %v", c, out)
 	}
 
@@ -254,19 +254,19 @@ func TestCase17RunInvoiceKept(t *testing.T) {
 	}
 	id := invs[0]["id"].(string)
 	line := "/invoice_lines/" + s.Items(s.sam, "/invoice_lines?invoice_id="+id)[0]["id"].(string)
-	if c, out := patch(s.World, s.sam, line, `{"unit_price":"0.01"}`); c != 403 || out["row"] != "run-invoice-lines-kept" {
+	if c, out := patch(s.World, s.sam, line, `{"unit_price":"0.01"}`); !erptest.Refused(c, out, "run-invoice-lines-kept") {
 		t.Errorf("staff patch the run's invoice line: %d %v", c, out)
 	}
-	if c, out, _ := s.Do(s.sam, "POST", "/invoice_lines", `{"invoice_id":"`+id+`","description":"extra","qty":1,"unit_price":"1.00"}`); c != 403 || out["row"] != "run-invoice-lines-kept" {
+	if c, out, _ := s.Do(s.sam, "POST", "/invoice_lines", `{"invoice_id":"`+id+`","description":"extra","qty":1,"unit_price":"1.00"}`); !erptest.Refused(c, out, "run-invoice-lines-kept") {
 		t.Errorf("staff add a line to the run's invoice: %d %v", c, out)
 	}
-	if c, out := remove(s.World, s.sam, line); c != 403 || out["row"] != "run-invoice-lines-kept" {
+	if c, out := remove(s.World, s.sam, line); !erptest.Refused(c, out, "run-invoice-lines-kept") {
 		t.Errorf("staff delete the run's invoice line: %d %v", c, out)
 	}
-	if c, out := patch(s.World, s.sam, "/invoices/"+id, `{"due_at":"`+time.Now().Add(time.Hour).UTC().Format(time.RFC3339)+`"}`); c != 403 || out["row"] != "run-invoice-kept" {
+	if c, out := patch(s.World, s.sam, "/invoices/"+id, `{"due_at":"`+time.Now().Add(time.Hour).UTC().Format(time.RFC3339)+`"}`); !erptest.Refused(c, out, "run-invoice-kept") {
 		t.Errorf("staff patch the run's invoice: %d %v", c, out)
 	}
-	if c, out := remove(s.World, s.sam, "/invoices/"+id); c != 403 || out["row"] != "run-invoice-kept" {
+	if c, out := remove(s.World, s.sam, "/invoices/"+id); !erptest.Refused(c, out, "run-invoice-kept") {
 		t.Errorf("staff delete the run's invoice: %d %v", c, out)
 	}
 	s.Make(s.sam, "/number_series", `{"code":"INV","fiscal_year":`+strconv.Itoa(time.Now().UTC().Year())+`}`)
@@ -286,13 +286,13 @@ func TestCase17ReservedStockKept(t *testing.T) {
 	s := newShop(t)
 	o, run := s.order(3)
 	s.intent(o)
-	if c, out := s.move(s.sam, s.product, -10); c != 403 || out["row"] != "reserved-stock" {
+	if c, out := s.move(s.sam, s.product, -10); !erptest.Refused(c, out, "reserved-stock") {
 		t.Errorf("staff move reserved stock out: %d %v", c, out)
 	}
 	if c, out := s.move(s.sam, s.product, -7); c != 201 {
 		t.Fatalf("staff move the stock not held: %d %v", c, out)
 	}
-	if c, out := s.move(s.sam, s.product, -1); c != 403 || out["row"] != "reserved-stock" {
+	if c, out := s.move(s.sam, s.product, -1); !erptest.Refused(c, out, "reserved-stock") {
 		t.Errorf("staff move the last held unit: %d %v", c, out)
 	}
 	s.pays(o)
@@ -341,7 +341,7 @@ func TestCase17UnpaidReleases(t *testing.T) {
 	if st := s.Get(s.sam, "/payment_intents/"+id)["status"]; st != "expired" {
 		t.Errorf("the unpaid intent is %v", st)
 	}
-	if c, out := cited(s.World, s.caller["gateway"], "/payment_intents/"+id, "capture", "", ""); c == 200 {
+	if c, out := cited(s.World, s.caller["gateway"], "/payment_intents/"+id, "capture", "", ""); !erptest.Refused(c, out, "default") {
 		t.Errorf("a capture after the expiry: %d %v", c, out)
 	}
 	if stored, _ := s.onHand(s.product, s.level); stored != 10 {
@@ -365,7 +365,7 @@ func TestCase17UnpaidReleases(t *testing.T) {
 		t.Fatalf("the run was paused at %v, its link expires at %v", paused, expires)
 	}
 	time.Sleep(time.Until(expires) + 100*time.Millisecond)
-	if c, out := cited(s.World, s.caller["gateway"], "/payment_intents/"+id, "capture", "", ""); c != 403 || out["row"] != "link-expired" {
+	if c, out := cited(s.World, s.caller["gateway"], "/payment_intents/"+id, "capture", "", ""); !erptest.Refused(c, out, "link-expired") {
 		t.Errorf("a capture after the link expired: %d %v", c, out)
 	}
 	if c := s.Move(s.Owner(), "/flow_runs/"+run, "resume", ""); c != 200 {

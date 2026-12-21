@@ -98,10 +98,10 @@ func TestCase07HireInvitesAndLinks(t *testing.T) {
 	}
 
 	// who may write an employee: HR alone, and nobody's write but the action link names the user
-	if c, out, _ := w.Do(sam, "POST", "/employees", `{"name":"X","email":"x@example.com"}`); c != 403 {
+	if c, out, _ := w.Do(sam, "POST", "/employees", `{"name":"X","email":"x@example.com"}`); !erptest.Refused(c, out, "default") {
 		t.Errorf("a staff member not in HR makes an employee: %d %v", c, out)
 	}
-	if c, out, _ := w.Do(eve, "POST", "/employees", `{"name":"X","email":"x@example.com"}`); c != 403 {
+	if c, out, _ := w.Do(eve, "POST", "/employees", `{"name":"X","email":"x@example.com"}`); !erptest.Refused(c, out, "default") {
 		t.Errorf("a customer makes an employee: %d %v", c, out)
 	}
 	if c, out := act(w, sam, hr, "/employees/"+emp, "terminate", `{"leaves_at":"`+in(time.Hour)+`"}`); c != 404 {
@@ -110,22 +110,22 @@ func TestCase07HireInvitesAndLinks(t *testing.T) {
 	if c, out, _ := w.Do(hr, "POST", "/employees", `{"name":"X","email":"x@example.com","user_id":"`+w.UserID("sam")+`"}`); c != 400 {
 		t.Errorf("HR names the user of a new employee: %d %v", c, out)
 	}
-	if c := w.Patch(hr, "/employees/"+emp, `{"user_id":"`+w.UserID("sam")+`"}`); c != 403 {
-		t.Errorf("HR points the employee at another user: %d", c)
+	if c, out := w.PatchOut(hr, "/employees/"+emp, `{"user_id":"`+w.UserID("sam")+`"}`); !erptest.Refused(c, out, "default") {
+		t.Errorf("HR points the employee at another user: %d %v", c, out)
 	}
-	if c := w.Move(hr, "/employees/"+emp, "link", `{"user_id":"`+w.UserID("sam")+`"}`); c != 403 {
-		t.Errorf("HR links the employee: %d", c)
+	if c, out := w.MoveOut(hr, "/employees/"+emp, "link", `{"user_id":"`+w.UserID("sam")+`"}`); !erptest.Refused(c, out, "default") {
+		t.Errorf("HR links the employee: %d %v", c, out)
 	}
 	kept, _ := w.Get(hr, "/employees/"+emp)["invitation_id"].(string)
 	if kept == "" {
 		t.Errorf("the hire flow kept no invitation on the employee (hire-flow-keeps-the-invitation)")
 	}
-	if c := w.Move(hr, "/employees/"+emp, "invited", `{"invitation_id":"`+kept+`"}`); c != 403 {
-		t.Errorf("HR sets the invitation the offboard revokes: %d", c)
+	if c, out := w.MoveOut(hr, "/employees/"+emp, "invited", `{"invitation_id":"`+kept+`"}`); !erptest.Refused(c, out, "default") {
+		t.Errorf("HR sets the invitation the offboard revokes: %d %v", c, out)
 	}
 
 	// staff get a user's disabled_at alone, what the check of a record's edge needs (row people-staff-edge-check), and list no user
-	if c, out, _ := w.Do(sam, "GET", "/users", ""); c != 403 {
+	if c, out, _ := w.Do(sam, "GET", "/users", ""); !erptest.Refused(c, out, "default") {
 		t.Errorf("a staff member lists the users: %d %v", c, out)
 	}
 	if c, out, _ := w.Do(sam, "GET", "/users/"+w.UserID("eve"), ""); c != 200 || out["email"] != nil {
@@ -138,8 +138,8 @@ func TestCase07HireInvitesAndLinks(t *testing.T) {
 		t.Fatalf("HR moves the due: %d", c)
 	}
 	w.Eventually("the late checklist is escalated", func() bool { return status(w, hr, "/onboarding_tasks/"+task) == "late" })
-	if c := w.Patch(hr, "/onboarding_tasks/"+task, `{"due_at":"`+in(240*time.Hour)+`"}`); c != 403 {
-		t.Errorf("HR moves the due of an escalated task: %d", c)
+	if c, out := w.PatchOut(hr, "/onboarding_tasks/"+task, `{"due_at":"`+in(240*time.Hour)+`"}`); !erptest.Refused(c, out, "default") {
+		t.Errorf("HR moves the due of an escalated task: %d %v", c, out)
 	}
 
 	t.Run("payroll", func(t *testing.T) {
@@ -297,8 +297,8 @@ func TestCase08TerminateOnLastDay(t *testing.T) {
 	if c, out := act(w, sam, hr, "/employees/"+emp, "terminate", `{"leaves_at":"`+in(time.Hour)+`"}`); c != 404 {
 		t.Errorf("a staff member not in HR terminates: %d %v", c, out)
 	}
-	if c := w.Patch(hr, "/employees/"+emp, `{"leaves_at":"`+in(time.Second)+`"}`); c != 403 {
-		t.Errorf("HR writes leaves_at by a patch: %d", c)
+	if c, out := w.PatchOut(hr, "/employees/"+emp, `{"leaves_at":"`+in(time.Second)+`"}`); !erptest.Refused(c, out, "default") {
+		t.Errorf("HR writes leaves_at by a patch: %d %v", c, out)
 	}
 	if c, out := act(w, hr, hr, "/employees/"+emp, "terminate", `{"leaves_at":"`+in(3*time.Second)+`"}`); c != 200 {
 		t.Fatalf("HR terminates: %d %v", c, out)
@@ -323,11 +323,11 @@ func TestCase08TerminateOnLastDay(t *testing.T) {
 	if s := status(w, hr, "/employees/"+emp); s != "left" {
 		t.Errorf("the employee is %v, want left", s)
 	}
-	if c := w.Patch(hr, "/employees/"+emp, `{"name":"Someone else"}`); c != 403 {
-		t.Errorf("HR edits a left employee: %d", c)
+	if c, out := w.PatchOut(hr, "/employees/"+emp, `{"name":"Someone else"}`); !erptest.Refused(c, out, "default") {
+		t.Errorf("HR edits a left employee: %d %v", c, out)
 	}
-	if c := w.Move(hr, "/employees/"+emp, "terminate", `{"leaves_at":"`+in(time.Hour)+`"}`); c == 200 {
-		t.Errorf("HR terminates a left employee again: %d", c)
+	if c, out := w.MoveOut(hr, "/employees/"+emp, "terminate", `{"leaves_at":"`+in(time.Hour)+`"}`); !erptest.Refused(c, out, "default") {
+		t.Errorf("HR terminates a left employee again: %d %v", c, out)
 	}
 }
 
@@ -355,10 +355,9 @@ func TestCase08OwnerInvitedIsNotOffboarded(t *testing.T) {
 	}
 	off := w.RunOn(w.FlowID("people-offboard"), emp)
 	got, steps := w.Ends(off), w.Steps(off)
-	o, _ := steps["stray:0:shut"]["outcome"].(map[string]any)
-	no, _ := o["no"].(map[string]any)
-	if got == "done" || steps["stray:0:shut"]["status"] != "failed" || fmt.Sprint(no["status"]) != "403" {
-		t.Errorf("the offboard run is %s: %v, want it stopped at stray:0:shut, 403 by the row people-offboard of user", got, steps)
+	// a step's refusal by a row it does not list keeps no row (the outcome names one only for an expect of it): its code is the rules' no
+	if got == "done" || steps["stray:0:shut"]["status"] != "failed" || erptest.Code(steps["stray:0:shut"]) != "not_allowed" {
+		t.Errorf("the offboard run is %s: %v, want it stopped at stray:0:shut, refused by the rules of user (not_allowed)", got, steps)
 	}
 	if n := w.Count(`SELECT count(*) FROM users WHERE id = $1 AND disabled_at IS NULL`, w.OwnerID()); n != 1 {
 		t.Errorf("the owner is disabled: enabled %d, want 1", n)
@@ -379,18 +378,18 @@ func TestCase13AccessExpires(t *testing.T) {
 	ask := func(name string, until time.Duration) string {
 		return `{"team":"ops","until":"` + in(until) + `","user_id":"` + w.UserID(name) + `"}`
 	}
-	if c, out, _ := w.Do(sam, "POST", "/access_requests", ask("sam", 2200*time.Hour)); c != 403 {
+	if c, out, _ := w.Do(sam, "POST", "/access_requests", ask("sam", 2200*time.Hour)); !erptest.Refused(c, out, "at-most-90-days") {
 		t.Errorf("a request longer than 90 days: %d %v", c, out)
 	}
-	if c, out, _ := w.Do(sam, "POST", "/access_requests", ask("bob", time.Hour)); c != 403 {
+	if c, out, _ := w.Do(sam, "POST", "/access_requests", ask("bob", time.Hour)); !erptest.Refused(c, out, "default") {
 		t.Errorf("a request for another person: %d %v", c, out)
 	}
-	if c, out, _ := w.Do(sam, "POST", "/memberships", `{"team":"ops","user_id":"`+w.UserID("sam")+`"}`); c != 403 {
+	if c, out, _ := w.Do(sam, "POST", "/memberships", `{"team":"ops","user_id":"`+w.UserID("sam")+`"}`); !erptest.Refused(c, out, "default") {
 		t.Errorf("a staff member makes their own membership: %d %v", c, out)
 	}
 	own := w.Make(it, "/access_requests", ask("ivan", time.Hour))
-	if c := w.Move(it, "/access_requests/"+own, "approve", ""); c != 403 {
-		t.Errorf("IT approves its own request: %d", c)
+	if c, out := w.MoveOut(it, "/access_requests/"+own, "approve", ""); !erptest.Refused(c, out, "default") {
+		t.Errorf("IT approves its own request: %d %v", c, out)
 	}
 	one := w.Make(sam, "/access_requests", ask("sam", 4*time.Second))
 	if c, out := act(w, bob, it, "/access_requests/"+one, "approve", ""); c != 404 {
@@ -399,8 +398,8 @@ func TestCase13AccessExpires(t *testing.T) {
 	if c, out := act(w, it, it, "/access_requests/"+one, "approve", ""); c != 200 {
 		t.Fatalf("IT approves: %d %v", c, out)
 	}
-	if c := w.Patch(sam, "/access_requests/"+one, `{"until":"`+in(1000*time.Hour)+`"}`); c != 403 {
-		t.Errorf("the requester moves until after the approval: %d", c)
+	if c, out := w.PatchOut(sam, "/access_requests/"+one, `{"until":"`+in(1000*time.Hour)+`"}`); !erptest.Refused(c, out, "default") {
+		t.Errorf("the requester moves until after the approval: %d %v", c, out)
 	}
 	run1 := w.RunOn(fid, one)
 	if got := w.Ends(run1); got != "done" || w.Steps(run1)["revoke"]["status"] != "completed" {
@@ -509,11 +508,11 @@ func TestCase14OnboardingAfterVerify(t *testing.T) {
 		}
 	}
 
-	if c := w.Patch(cat, "/workspaces/"+ws["cat"], `{"trial_ends_at":"`+in(1000*time.Hour)+`"}`); c != 403 {
-		t.Errorf("Cat moves her own trial end: %d", c)
+	if c, out := w.PatchOut(cat, "/workspaces/"+ws["cat"], `{"trial_ends_at":"`+in(1000*time.Hour)+`"}`); !erptest.Refused(c, out, "default") {
+		t.Errorf("Cat moves her own trial end: %d %v", c, out)
 	}
-	if c := w.Move(cat, "/workspaces/"+ws["cat"], "expire", ""); c != 403 {
-		t.Errorf("Cat expires her trial: %d", c)
+	if c, out := w.MoveOut(cat, "/workspaces/"+ws["cat"], "expire", ""); !erptest.Refused(c, out, "default") {
+		t.Errorf("Cat expires her trial: %d %v", c, out)
 	}
 	if c, _, _ := w.Do(cat, "GET", "/workspaces/"+ws["dan"], ""); c != 404 {
 		t.Errorf("Cat reads Dan's workspace: %d", c)
@@ -539,8 +538,8 @@ func TestCase14OnboardingAfterVerify(t *testing.T) {
 	if n := w.Count(`SELECT count(*) FROM notifications WHERE user_id = $1`, w.UserID("cat")); n != 1 {
 		t.Errorf("Cat's notes: %d, want the welcome alone", n)
 	}
-	if c := w.Patch(staff, "/workspaces/"+ws["cat"], `{"trial_ends_at":"`+in(1000*time.Hour)+`"}`); c != 403 {
-		t.Errorf("staff move the end of an expired trial: %d", c)
+	if c, out := w.PatchOut(staff, "/workspaces/"+ws["cat"], `{"trial_ends_at":"`+in(1000*time.Hour)+`"}`); !erptest.Refused(c, out, "default") {
+		t.Errorf("staff move the end of an expired trial: %d %v", c, out)
 	}
 }
 
@@ -558,7 +557,7 @@ func TestCase16MfaGroup(t *testing.T) {
 		c, out, _ := w.Do("", "POST", "/auth/login", `{"email":"`+erptest.Mail(name)+`","password":"`+erptest.Password+`"}`)
 		return c, code(out)
 	}
-	if c, out, _ := w.Do(bob, "POST", "/group_members", `{"team":"it","user_id":"`+w.UserID("bob")+`"}`); c != 403 {
+	if c, out, _ := w.Do(bob, "POST", "/group_members", `{"team":"it","user_id":"`+w.UserID("bob")+`"}`); !erptest.Refused(c, out, "default") {
 		t.Errorf("a staff member not in IT puts himself in IT: %d %v", c, out)
 	}
 	gm := map[string]string{}
@@ -579,8 +578,8 @@ func TestCase16MfaGroup(t *testing.T) {
 			t.Errorf("%s's notes: %d, want %d", name, n, notes)
 		}
 	}
-	if c, _, _ := w.Do(bob, "DELETE", "/group_members/"+gm["bob"], "", "If-Match", etag(w, bob, "/group_members/"+gm["bob"])); c != 403 {
-		t.Errorf("Bob leaves the group himself: %d", c)
+	if c, out, _ := w.Do(bob, "DELETE", "/group_members/"+gm["bob"], "", "If-Match", etag(w, bob, "/group_members/"+gm["bob"])); !erptest.Refused(c, out, "default") {
+		t.Errorf("Bob leaves the group himself: %d %v", c, out)
 	}
 	if c, _, _ := w.Do(it, "DELETE", "/group_members/"+gm["bob"], "", "If-Match", etag(w, it, "/group_members/"+gm["bob"])); c != 204 {
 		t.Fatalf("IT removes Bob: %d", c)
@@ -590,12 +589,12 @@ func TestCase16MfaGroup(t *testing.T) {
 	}
 
 	// IT changes the groups of others, never its own (row it-adds-and-removes: user_id ne $actor.id)
-	if c, out, _ := w.Do(it, "POST", "/group_members", `{"team":"hr","user_id":"`+w.UserID("ivan")+`"}`); c != 403 {
+	if c, out, _ := w.Do(it, "POST", "/group_members", `{"team":"hr","user_id":"`+w.UserID("ivan")+`"}`); !erptest.Refused(c, out, "default") {
 		t.Errorf("IT puts himself in HR: %d %v", c, out)
 	}
 	own := w.Make(w.Owner(), "/group_members", `{"team":"mfa-required","user_id":"`+w.UserID("ivan")+`"}`)
-	if c, _, _ := w.Do(it, "DELETE", "/group_members/"+own, "", "If-Match", etag(w, it, "/group_members/"+own)); c != 403 {
-		t.Errorf("IT leaves mfa-required himself: %d", c)
+	if c, out, _ := w.Do(it, "DELETE", "/group_members/"+own, "", "If-Match", etag(w, it, "/group_members/"+own)); !erptest.Refused(c, out, "default") {
+		t.Errorf("IT leaves mfa-required himself: %d %v", c, out)
 	}
 
 	// hr and it are the owner's alone, and IT changes the groups of staff only (row it-adds-and-removes: team not_in hr, it, and
@@ -603,7 +602,7 @@ func TestCase16MfaGroup(t *testing.T) {
 	w.Customer("cat")
 	for who, teams := range map[string][]string{"cat": {"hr", "it", "mfa-required"}, "cid": {"hr", "it"}} {
 		for _, team := range teams {
-			if c, out, _ := w.Do(it, "POST", "/group_members", `{"team":"`+team+`","user_id":"`+w.UserID(who)+`"}`); c != 403 {
+			if c, out, _ := w.Do(it, "POST", "/group_members", `{"team":"`+team+`","user_id":"`+w.UserID(who)+`"}`); !erptest.Refused(c, out, "default") {
 				t.Errorf("IT puts %s in %s: %d %v", who, team, c, out)
 			}
 		}

@@ -63,7 +63,7 @@ func TestCase10Escalation(t *testing.T) {
 	ticket := func(customer, tier string) string {
 		return w.Make(sam, "/tickets", `{"subject":"help","customer_id":"`+customer+`","customer_tier":"`+tier+`"}`)
 	}
-	if c, out, _ := w.Do(sam, "POST", "/tickets", `{"subject":"help","customer_id":"`+std+`","customer_tier":"gold"}`); c != 403 || out["row"] != "tier-is-the-customers" {
+	if c, out, _ := w.Do(sam, "POST", "/tickets", `{"subject":"help","customer_id":"`+std+`","customer_tier":"gold"}`); !erptest.Refused(c, out, "tier-is-the-customers") {
 		t.Errorf("a ticket claims a tier its customer has not: %d %v", c, out)
 	}
 	silent, answered, plain := ticket(gold, "gold"), ticket(gold, "gold"), ticket(std, "standard")
@@ -77,10 +77,10 @@ func TestCase10Escalation(t *testing.T) {
 			t.Errorf("the SLA of %s: %v by %v, want %s in %v", id, tk["priority"], tk["respond_by"], want.prio, want.in)
 		}
 	}
-	if c, out := act(w, kim, kim, "/tickets/"+plain, "prioritize", `{"priority":"p3","respond_by":"`+in(24*time.Hour)+`"}`); c != 403 || out["row"] != "sooner-only" {
+	if c, out := act(w, kim, kim, "/tickets/"+plain, "prioritize", `{"priority":"p3","respond_by":"`+in(24*time.Hour)+`"}`); !erptest.Refused(c, out, "sooner-only") {
 		t.Errorf("staff push an answer-by later: %d %v", c, out)
 	}
-	if c, out, _ := w.Do(kim, "PATCH", "/tickets/"+plain, `{"priority":"p3","respond_by":"`+in(24*time.Hour)+`"}`); c == 200 {
+	if c, out := w.PatchOut(kim, "/tickets/"+plain, `{"priority":"p3","respond_by":"`+in(24*time.Hour)+`"}`); !erptest.Refused(c, out, "default") {
 		t.Errorf("staff patch the SLA: %d %v", c, out)
 	}
 	if c, _ := act(w, kim, kim, "/tickets/"+answered, "reply", ""); c != 200 {
@@ -116,10 +116,10 @@ func TestCase11ScoreAndNurture(t *testing.T) {
 	lead := func(email string, size, budget int) string {
 		return w.Make(sam, "/leads", fmt.Sprintf(`{"name":"L","email":%q,"company_size":%d,"budget_k":%d}`, email, size, budget))
 	}
-	if c, out, _ := w.Do(sam, "POST", "/leads", `{"name":"L","email":"a@b.com","company_size":1,"score":100}`); c == 201 {
+	if c, out, _ := w.Do(sam, "POST", "/leads", `{"name":"L","email":"a@b.com","company_size":1,"score":100}`); !invalid(c, out, "generated") {
 		t.Errorf("a client sets the score: %d %v", c, out)
 	}
-	if c, out, _ := w.Do(sam, "POST", "/leads", `{"name":"L","email":"a@b.com","company_size":-1}`); c == 201 {
+	if c, out, _ := w.Do(sam, "POST", "/leads", `{"name":"L","email":"a@b.com","company_size":-1}`); !invalid(c, out, "too_small") {
 		t.Errorf("a negative company size: %d %v", c, out)
 	}
 	hot, cold, taken := lead("cto@bigco.com", 200, 40), lead("ann@smallco.com", 10, 5), lead("bob@smallco.com", 20, 0)
@@ -145,7 +145,7 @@ func TestCase11ScoreAndNurture(t *testing.T) {
 	if c, _ := act(w, sam, sam, "/leads/"+taken, "contact", ""); c != 200 {
 		t.Fatalf("sam takes the lead: %d", c)
 	}
-	if c, out := act(w, sam, sam, "/leads/"+taken, "schedule", `{"follow_up_at":"`+in(time.Second)+`"}`); c != 403 {
+	if c, out := act(w, sam, sam, "/leads/"+taken, "schedule", `{"follow_up_at":"`+in(time.Second)+`"}`); !erptest.Refused(c, out, "default") {
 		t.Errorf("staff move the follow-up of a lead a person took: %d %v", c, out)
 	}
 	done(w, "support-nurture", cold)
@@ -167,13 +167,13 @@ func TestCase15Segment(t *testing.T) {
 	w := erptest.New(t)
 	sam, cat := w.Person("sam"), w.Customer("cat")
 	w.Make(sam, "/free_mail_domains", `{"domain":"example.com"}`) // the world's addresses are at example.com: free mail here
-	if c, out, _ := w.Do(cat, "POST", "/free_mail_domains", `{"domain":"bigco.com"}`); c != 403 {
+	if c, out, _ := w.Do(cat, "POST", "/free_mail_domains", `{"domain":"bigco.com"}`); !erptest.Refused(c, out, "default") {
 		t.Errorf("a customer lists a free mail domain: %d %v", c, out)
 	}
-	if c, out, _ := w.Do(cat, "POST", "/leads", `{"name":"Cat","email":"boss@bigco.com","company_size":500}`); c != 403 || out["row"] != "own-address" {
+	if c, out, _ := w.Do(cat, "POST", "/leads", `{"name":"Cat","email":"boss@bigco.com","company_size":500}`); !erptest.Refused(c, out, "own-address") {
 		t.Errorf("a customer signs up another address: %d %v", c, out)
 	}
-	if c, out, _ := w.Do(cat, "POST", "/leads", `{"name":"Cat","email":"`+erptest.Mail("cat")+`","company_size":500,"segment":"enterprise"}`); c == 201 {
+	if c, out, _ := w.Do(cat, "POST", "/leads", `{"name":"Cat","email":"`+erptest.Mail("cat")+`","company_size":500,"segment":"enterprise"}`); !invalid(c, out, "action_refused") {
 		t.Errorf("a customer sets the segment: %d %v", c, out)
 	}
 	mine := w.Make(cat, "/leads", `{"name":"Cat","email":"`+erptest.Mail("cat")+`","company_size":500}`)
@@ -188,14 +188,14 @@ func TestCase15Segment(t *testing.T) {
 	if l := w.Get(cat, "/leads/"+mine); l["email_domain"] != "example.com" {
 		t.Errorf("the domain the database computes: %v", l["email_domain"])
 	}
-	if c, out := act(w, cat, cat, "/leads/"+mine, "classify", `{"segment":"enterprise"}`); c != 403 {
+	if c, out := act(w, cat, cat, "/leads/"+mine, "classify", `{"segment":"enterprise"}`); !erptest.Refused(c, out, "default") {
 		t.Errorf("a customer classifies their lead: %d %v", c, out)
 	}
-	if c, out := act(w, sam, sam, "/leads/"+smb, "classify", `{"segment":"enterprise"}`); c != 403 {
+	if c, out := act(w, sam, sam, "/leads/"+smb, "classify", `{"segment":"enterprise"}`); !erptest.Refused(c, out, "default") {
 		t.Errorf("staff reclassify a lead: %d %v", c, out)
 	}
-	if c, _, _ := w.Do(cat, "GET", "/leads/"+ent, ""); c == 200 {
-		t.Errorf("a customer reads another lead: %d", c)
+	if c, out, _ := w.Do(cat, "GET", "/leads/"+ent, ""); !erptest.RefusedOrHidden(c, out, "default") {
+		t.Errorf("a customer reads another lead: %d %v", c, out)
 	}
 }
 
@@ -208,11 +208,11 @@ func TestCase15RoundRobinSkew(t *testing.T) {
 	t.Parallel()
 	w := erptest.New(t)
 	sam := w.Person("sam")
-	if c, out, _ := w.Do(sam, "POST", "/sales_reps", `{"name":"Cheat","last_assigned_at":"1960-01-01T00:00:00Z"}`); c == 201 {
+	if c, out, _ := w.Do(sam, "POST", "/sales_reps", `{"name":"Cheat","last_assigned_at":"1960-01-01T00:00:00Z"}`); !invalid(c, out, "action_refused") {
 		t.Errorf("staff put a rep first: %d %v", c, out)
 	}
 	reps := []string{w.Make(sam, "/sales_reps", `{"name":"Ann"}`), w.Make(sam, "/sales_reps", `{"name":"Bo"}`), w.Make(sam, "/sales_reps", `{"name":"Cy"}`)}
-	if c, out := act(w, sam, sam, "/sales_reps/"+reps[0], "assign", `{"last_assigned_at":"1960-01-01T00:00:00Z"}`); c != 403 {
+	if c, out := act(w, sam, sam, "/sales_reps/"+reps[0], "assign", `{"last_assigned_at":"1960-01-01T00:00:00Z"}`); !erptest.Refused(c, out, "default") {
 		t.Errorf("staff stamp a rep: %d %v", c, out)
 	}
 	lead := func(i int) (int, string) {
@@ -259,4 +259,11 @@ func TestCase15RoundRobinSkew(t *testing.T) {
 		t.Errorf("%d leads have no rep, the reps have %v of the 20", n, counts)
 	}
 	t.Logf("20 concurrent sign-ups over 3 reps: %v, skew %d (an even split is 7, 7, 6)", counts, slices.Max(counts)-slices.Min(counts))
+}
+
+// invalid says the answer is the 400 of a record whose first field error has the code: a write the fields refuse before any row is asked.
+func invalid(c int, out map[string]any, code string) bool {
+	es, _ := out["errors"].([]any)
+	e, _ := slices.Concat(es, []any{nil})[0].(map[string]any)
+	return c == 400 && out["code"] == "invalid_record" && e["code"] == code
 }

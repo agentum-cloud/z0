@@ -66,7 +66,7 @@ func TestCase01QuoteFourEyes(t *testing.T) {
 	if run := o.RunOn(o.FlowID("ops-quote"), mid); o.Ends(run) != "done" || o.Get(o.sam, "/quotes/"+mid)["status"] != "submitted" {
 		t.Fatalf("the flow approved a 15%% quote: %s", o.why(run))
 	}
-	if c, out := cited(o.World, o.kim, "/quotes/"+mid, "approve", "", ""); c != 403 || out["row"] != "discount-over-10" {
+	if c, out := cited(o.World, o.kim, "/quotes/"+mid, "approve", "", ""); !erptest.Refused(c, out, "discount-over-10") {
 		t.Errorf("a 15%% quote approved with no vote: %d %v", c, out)
 	}
 	r := o.ask(o.kim, "approve_quote", mid)
@@ -84,16 +84,16 @@ func TestCase01QuoteFourEyes(t *testing.T) {
 	if c := o.Move(ann, "/quotes/"+q, "submit", ""); c != 200 {
 		t.Fatalf("submit the 25%% quote: %d", c)
 	}
-	if c, out := cited(o.World, ann, "/quotes/"+q, "approve", "", ""); c != 403 || out["row"] != "four-eyes" {
+	if c, out := cited(o.World, ann, "/quotes/"+q, "approve", "", ""); !erptest.Refused(c, out, "four-eyes") {
 		t.Errorf("its writer approves the quote: %d %v", c, out)
 	}
-	if c, out := cited(o.World, o.kim, "/quotes/"+q, "approve", "", ""); c != 403 || out["row"] != "discount-over-20" {
+	if c, out := cited(o.World, o.kim, "/quotes/"+q, "approve", "", ""); !erptest.Refused(c, out, "discount-over-20") {
 		t.Errorf("a 25%% quote approved with no vote: %d %v", c, out)
 	}
 	r = o.ask(o.kim, "approve_quote", q)
 	o.vote(ann, r) // the writer's vote does not count
 	o.vote(o.lee, r)
-	if c, out := cited(o.World, o.kim, "/quotes/"+q, "approve", "", r); c != 403 || out["row"] != "discount-over-20" {
+	if c, out := cited(o.World, o.kim, "/quotes/"+q, "approve", "", r); !erptest.Refused(c, out, "discount-over-20") {
 		t.Errorf("a 25%% quote approved with one vote and the writer's: %d %v", c, out)
 	}
 	// M9: the agent takes the quote back and raises the discount after the request was asked
@@ -110,27 +110,27 @@ func TestCase01QuoteFourEyes(t *testing.T) {
 	if c, out := cited(o.World, o.kim, "/quotes/"+q, "approve", "", r); c != 409 || out["code"] != "approval_refused" {
 		t.Errorf("a request asked before the agent's edit cited after it: %d %v", c, out)
 	}
-	if c, out := cited(o.World, agent, "/quotes/"+q, "approve", "", ""); c != 403 || out["row"] != "four-eyes" {
+	if c, out := cited(o.World, agent, "/quotes/"+q, "approve", "", ""); !erptest.Refused(c, out, "four-eyes") {
 		t.Errorf("the agent approves: %d %v", c, out)
 	}
 	r = o.ask(o.kim, "approve_quote", q)
 	// an agent casts no vote at all (core's approvals table: a vote is a person's)
-	if c, out, _ := o.Do(agent, "POST", "/approvals", `{"approval_request_id":"`+r+`","verdict":"approve"}`); c != 403 || out["row"] != "approve-person-only" {
+	if c, out, _ := o.Do(agent, "POST", "/approvals", `{"approval_request_id":"`+r+`","verdict":"approve"}`); !erptest.Refused(c, out, "approve-person-only") {
 		t.Errorf("the agent votes: %d %v", c, out)
 	}
 	o.vote(ann, r) // ann wrote the quote: their vote does not count
 	o.vote(o.lee, r)
-	if c, out := cited(o.World, o.kim, "/quotes/"+q, "approve", "", r); c != 403 || out["row"] != "discount-over-20" {
+	if c, out := cited(o.World, o.kim, "/quotes/"+q, "approve", "", r); !erptest.Refused(c, out, "discount-over-20") {
 		t.Errorf("a 30%% quote approved with one vote and the writer's: %d %v", c, out)
 	}
 	o.vote(o.max, r)
 	if c, out := cited(o.World, o.kim, "/quotes/"+q, "approve", "", r); c != 200 {
 		t.Fatalf("a 30%% quote approved with two votes: %d %v", c, out)
 	}
-	if c, out := patch(o.World, ann, "/quotes/"+q, `{"discount_pct":50}`); c != 403 || out["row"] != "quote-frozen" {
+	if c, out := patch(o.World, ann, "/quotes/"+q, `{"discount_pct":50}`); !erptest.Refused(c, out, "quote-frozen") {
 		t.Errorf("an approved quote patched: %d %v", c, out)
 	}
-	if c, out, _ := o.Do(ann, "POST", "/quote_lines", `{"quote_id":"`+q+`","product_id":"`+p+`","qty":100}`); c != 403 || out["row"] != "sent-quote-lines-kept" {
+	if c, out, _ := o.Do(ann, "POST", "/quote_lines", `{"quote_id":"`+q+`","product_id":"`+p+`","qty":100}`); !erptest.Refused(c, out, "sent-quote-lines-kept") {
 		t.Errorf("a line added to an approved quote: %d %v", c, out)
 	}
 	if got := o.Get(o.sam, "/quotes/"+q); got["discount_pct"] != float64(30) || got["status"] != "approved" {
@@ -146,14 +146,14 @@ func TestCase01QuoteFourEyes(t *testing.T) {
 	r = o.ask(kimsAgent, "approve_quote", q2)
 	o.vote(o.lee, r)
 	o.vote(o.max, r)
-	if c, out := cited(o.World, kimsAgent, "/quotes/"+q2, "approve", "", r); c != 403 || out["row"] != "default" {
+	if c, out := cited(o.World, kimsAgent, "/quotes/"+q2, "approve", "", r); !erptest.Refused(c, out, "default") {
 		t.Errorf("kim's assistant approves a quote with two votes: %d %v", c, out)
 	}
 	if c := o.Patch(o.sam, "/products/"+p, `{"active":false}`); c != 200 {
 		t.Fatalf("deactivate the product: %d", c)
 	}
 	draft := o.Make(o.sam, "/quotes", `{"customer_id":"`+o.customer+`"}`)
-	if c, out, _ := o.Do(o.sam, "POST", "/quote_lines", `{"quote_id":"`+draft+`","product_id":"`+p+`","qty":1}`); c != 403 || out["row"] != "product-inactive" {
+	if c, out, _ := o.Do(o.sam, "POST", "/quote_lines", `{"quote_id":"`+draft+`","product_id":"`+p+`","qty":1}`); !erptest.Refused(c, out, "product-inactive") {
 		t.Errorf("a quote line of an inactive product: %d %v", c, out)
 	}
 }

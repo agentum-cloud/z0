@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/examples/erp/erptest"
 )
 
 // number is the number an invoice holds now ("" for none).
@@ -105,10 +107,10 @@ func TestNumberingRollback(t *testing.T) {
 		t.Errorf("the credited invoice: %v", inv)
 	}
 	_, _, h := b.Do(b.sam, "GET", "/invoices/"+first, "")
-	if c, out, _ := b.Do(b.sam, "DELETE", "/invoices/"+first, "", "If-Match", h.Get("ETag")); c != 403 || out["row"] != "issued-invoice-kept" {
+	if c, out, _ := b.Do(b.sam, "DELETE", "/invoices/"+first, "", "If-Match", h.Get("ETag")); !erptest.Refused(c, out, "issued-invoice-kept") {
 		t.Errorf("the delete of an issued invoice: %d %v", c, out)
 	}
-	if c, out := cited(b.World, b.sam, "/invoices/"+third, "cancel", "", ""); c != 403 {
+	if c, out := cited(b.World, b.sam, "/invoices/"+third, "cancel", "", ""); !erptest.Refused(c, out, "default") {
 		t.Errorf("a cancel with no credit note: %d %v", c, out)
 	}
 }
@@ -204,7 +206,7 @@ func TestCase05RedatedInvoice(t *testing.T) {
 	}
 	other := b.Make(b.sam, "/customers", `{"code":"C2","name":"Two","email":"two@example.com"}`)
 	for _, body := range []string{`{"customer_id":"` + other + `"}`, `{"due_at":"` + dunningAt(time.Hour) + `"}`} {
-		if c, out := patch(b.World, b.sam, "/invoices/"+moved, body); c != 403 || out["row"] != "issued-invoice-frozen" {
+		if c, out := patch(b.World, b.sam, "/invoices/"+moved, body); !erptest.Refused(c, out, "issued-invoice-frozen") {
 			t.Errorf("a patch %s of an issued invoice: %d %v", body, c, out)
 		}
 	}

@@ -71,8 +71,8 @@ func TestBaseTokens(t *testing.T) {
 	for _, tok := range []string{"person", "consent", "standing"} {
 		for _, code := range []string{"person", "consent", "standing"} {
 			got, out, _ := w.Do(toks[tok], "POST", "/customers", `{"code":"by-`+code+`","name":"`+tok+`"}`)
-			if want := map[bool]int{true: 201, false: 403}[tok == code]; got != want {
-				t.Errorf("the %s token creates by-%s: %d %v, want %d", tok, code, got, out, want)
+			if tok == code && got != 201 || tok != code && !erptest.Refused(got, out, "default") {
+				t.Errorf("the %s token creates by-%s: %d %v", tok, code, got, out)
 			}
 		}
 	}
@@ -97,11 +97,11 @@ func TestMasterStaffOnly(t *testing.T) {
 	v := w.Make(staff, "/vendors", `{"code":"V1","name":"A"}`)
 	p := w.Make(staff, "/products", `{"sku":"P1","name":"p","price":"9.00","vendor_id":"`+v+`"}`)
 	tag := func(path string) string { _, _, h := w.Do(staff, "GET", path, ""); return h.Get("ETag") }
-	if c, out, _ := w.Do(eve, "POST", "/vendors", `{"code":"V2","name":"B"}`); c != 403 {
-		t.Errorf("the customer creates a vendor: %d %v, want 403", c, out)
+	if c, out, _ := w.Do(eve, "POST", "/vendors", `{"code":"V2","name":"B"}`); !erptest.Refused(c, out, "default") {
+		t.Errorf("the customer creates a vendor: %d %v", c, out)
 	}
-	if c, out, _ := w.Do(eve, "PATCH", "/products/"+p, `{"price":"0.01"}`, "If-Match", tag("/products/"+p)); c != 403 {
-		t.Errorf("the customer reprices a product: %d %v, want 403", c, out)
+	if c, out, _ := w.Do(eve, "PATCH", "/products/"+p, `{"price":"0.01"}`, "If-Match", tag("/products/"+p)); !erptest.Refused(c, out, "default") {
+		t.Errorf("the customer reprices a product: %d %v", c, out)
 	}
 	if c, out, _ := w.Do(eve, "POST", "/vendors/"+v+"/approve", `{}`, "If-Match", tag("/vendors/"+v)); c != 404 {
 		t.Errorf("the customer approves a vendor: %d %v, want 404", c, out)
@@ -295,6 +295,77 @@ func TestProbeP5InvitationJoinsByAddress(t *testing.T) {
 			t.Errorf("the hire's customer is %v, the other %v: want gold and standard", h, x)
 		}
 	})
+}
+
+// 19.11: every table and every flow the ERP's start saves (its modules' seeds, identity's, core's for the owners) saves with neither warning of
+// the row lint: no row lets a write through after the deciding state (write_after_decided), no step expects an action_refused its target's
+// table cannot answer (expect_unreachable). The older warnings (unindexed_read, null_unguarded) are the apps' to weigh, not this test's.
+func TestTheSeedSavesWithNoWarning(t *testing.T) {
+	t.Parallel()
+	w := erptest.New(t)
+	rows, err := w.Pool.Query(context.Background(), `SELECT name, (SELECT jsonb_agg(x) FROM jsonb_array_elements(CASE jsonb_typeof(warnings::jsonb) WHEN 'array' THEN warnings::jsonb END) x
+			WHERE x->>'code' IN ('write_after_decided', 'expect_unreachable'))::text
+		FROM (SELECT 'table ' || d.name AS name, v.warnings FROM decision_versions v JOIN decisions d ON d.id = v.decision_id
+		UNION ALL SELECT 'flow ' || f.name, v.warnings FROM flow_versions v JOIN flows f ON f.id = v.flow_id) s`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tables, flows int
+	for rows.Next() {
+		var name string
+		var warns *string
+		if err := rows.Scan(&name, &warns); err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasPrefix(name, "flow ") {
+			flows++
+		} else {
+			tables++
+		}
+		if warns != nil && *warns != "null" {
+			t.Errorf("%s saves with %s", name, *warns)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if tables < 40 || flows < 20 { // the seed is there: a start that saved nothing would warn nothing
+		t.Errorf("the start saved %d tables and %d flows", tables, flows)
+	}
+}
+
+// 19.11: the test lint flags each line of testdata/lint marked "flagged" (the five asserts 18.23 found naming no row: G1 L3, G2 L5, G4 L2, L6
+// and E1, rebuilt) and no other line there, and nothing in the ERP's own tests, which Main lints before any test of a package runs.
+func TestTheLintFlagsAnAssertThatNamesNoRow(t *testing.T) {
+	t.Parallel()
+	const fixture = "testdata/lint/unnamed_test.go"
+	src, err := os.ReadFile(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []string
+	for i, l := range strings.Split(string(src), "\n") {
+		if strings.HasSuffix(l, "// flagged") {
+			want = append(want, fmt.Sprintf("%s:%d", fixture, i+1))
+		}
+	}
+	found, err := erptest.Lint("testdata/lint")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, f := range found {
+		at := strings.SplitN(f, ":", 3)
+		if l := at[0] + ":" + at[1]; !slices.Contains(got, l) {
+			got = append(got, l)
+		}
+	}
+	if len(want) < 9 || !slices.Equal(got, want) {
+		t.Errorf("the lint flags %v, want %v", got, want)
+	}
+	if found, err := erptest.Lint(".."); err != nil || len(found) > 0 {
+		t.Errorf("the ERP's tests: %v %v", found, err)
+	}
 }
 
 // seedDocs are the app's seed documents as the generator reads them (z0/app/**/seed/*.json, in path order).

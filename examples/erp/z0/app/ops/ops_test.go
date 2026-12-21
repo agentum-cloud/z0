@@ -64,14 +64,14 @@ func TestPartyConnectionOwnerOnly(t *testing.T) {
 	t.Parallel()
 	o := newWorld(t, true)
 	id := o.Items(o.Owner(), "/party_connections?party=gateway")[0]["id"].(string)
-	if c, out, _ := o.Do(o.sam, "POST", "/party_connections", `{"party":"carrier","url":"http://127.0.0.1:1/steal","caller":"`+o.UserID("sam")+`"}`); c != 403 || out["row"] != "default" {
+	if c, out, _ := o.Do(o.sam, "POST", "/party_connections", `{"party":"carrier","url":"http://127.0.0.1:1/steal","caller":"`+o.UserID("sam")+`"}`); !erptest.Refused(c, out, "default") {
 		t.Errorf("staff write a party address: %d %v", c, out)
 	}
-	if c, out, _ := o.Do(o.sam, "GET", "/party_connections/"+id, ""); c != 403 && c != 404 {
+	if c, out, _ := o.Do(o.sam, "GET", "/party_connections/"+id, ""); !erptest.RefusedOrHidden(c, out, "default") {
 		t.Errorf("staff read a party address: %d %v", c, out)
 	}
 	_, _, h := o.Do(o.Owner(), "GET", "/party_connections/"+id, "")
-	if c, out, _ := o.Do(o.sam, "PATCH", "/party_connections/"+id, `{"caller":"`+o.UserID("sam")+`"}`, "If-Match", h.Get("ETag")); c != 403 && c != 404 {
+	if c, out, _ := o.Do(o.sam, "PATCH", "/party_connections/"+id, `{"caller":"`+o.UserID("sam")+`"}`, "If-Match", h.Get("ETag")); !erptest.RefusedOrHidden(c, out, "default") {
 		t.Errorf("staff make themselves the gateway: %d %v", c, out)
 	}
 	if c := o.Patch(o.Owner(), "/party_connections/"+id, `{"url":"`+o.parties.URL+`/gateway"}`); c != 200 {

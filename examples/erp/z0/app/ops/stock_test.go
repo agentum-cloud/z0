@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+
+	"github.com/agentum-cloud/z0/examples/erp/erptest"
 )
 
 // level is a stock level of a new product with the reorder point and quantity, as sam writes it; it answers the product and the level.
@@ -58,7 +60,7 @@ func TestCase03CrossesLevelOnce(t *testing.T) {
 	if stored, summed := o.onHand(p, l); stored != 5 || summed != 5 {
 		t.Errorf("on hand %d stored, %d summed: want 5", stored, summed)
 	}
-	if c, out := o.move(o.sam, p, -6); c != 403 || out["row"] != "below-zero" {
+	if c, out := o.move(o.sam, p, -6); !erptest.Refused(c, out, "below-zero") {
 		t.Errorf("a move below zero: %d %v", c, out)
 	}
 	if c, out := patch(o.World, o.sam, "/stock_levels/"+l, `{"on_hand":500}`); c != 400 {
@@ -69,7 +71,7 @@ func TestCase03CrossesLevelOnce(t *testing.T) {
 		t.Errorf("a move of a product with no level: %d %v", c, out)
 	}
 	fresh, _ := o.level("P3", 0, 1)
-	if c, out := o.move(o.sam, fresh, -1); c != 403 || out["row"] != "below-zero-first" {
+	if c, out := o.move(o.sam, fresh, -1); !erptest.Refused(c, out, "below-zero-first") {
 		t.Errorf("a first move out of nothing: %d %v", c, out)
 	}
 }
@@ -86,23 +88,24 @@ func TestRollupConcurrentMoves(t *testing.T) {
 	if c, out := o.move(o.sam, p, 100); c != 201 {
 		t.Fatalf("stock in: %d %v", c, out)
 	}
-	send := func(q int) (c int) { // a 409 or a 503 sent again, up to 20 tries
+	send := func(q int) (c int, out map[string]any) { // a 409 or a 503 sent again, up to 20 tries
 		for range 20 {
-			if c, _ = o.move(o.sam, p, q); c != 409 && c != 503 {
-				return c
+			if c, out = o.move(o.sam, p, q); c != 409 && c != 503 {
+				return c, out
 			}
 		}
-		return c
+		return c, out
 	}
-	codes := func(qtys ...int) []int {
-		got := make([]int, len(qtys))
+	answers := func(qtys ...int) ([]int, []map[string]any) {
+		got, outs := make([]int, len(qtys)), make([]map[string]any, len(qtys))
 		var wg sync.WaitGroup
 		for i, q := range qtys {
-			wg.Go(func() { got[i] = send(q) })
+			wg.Go(func() { got[i], outs[i] = send(q) })
 		}
 		wg.Wait()
-		return got
+		return got, outs
 	}
+	codes := func(qtys ...int) []int { got, _ := answers(qtys...); return got }
 	var qtys []int
 	for range 10 {
 		qtys = append(qtys, -5, 3)
@@ -121,17 +124,17 @@ func TestRollupConcurrentMoves(t *testing.T) {
 	if stored, summed := o.onHand(p, l); stored != landed || summed != landed || stored < 0 {
 		t.Fatalf("after 20 parallel moves: %d stored, %d summed, want %d (the moves that landed)", stored, summed, landed)
 	}
-	if c := send(10 - landed); c != 201 {
-		t.Fatalf("down to 10: %d", c)
+	if c, out := send(10 - landed); c != 201 {
+		t.Fatalf("down to 10: %d %v", c, out)
 	}
 	kept := 0
-	for _, c := range codes(-2, -2, -2, -2, -2, -2, -2, -2) {
-		switch c {
-		case 201:
+	got, outs := answers(-2, -2, -2, -2, -2, -2, -2, -2)
+	for i, c := range got {
+		switch {
+		case c == 201:
 			kept++
-		case 403:
-		default:
-			t.Errorf("a parallel move out: %d", c)
+		case !erptest.Refused(c, outs[i], "below-zero"):
+			t.Errorf("a parallel move out: %d %v", c, outs[i])
 		}
 	}
 	if stored, summed := o.onHand(p, l); kept != 5 || stored != 10-2*kept || summed != stored || stored < 0 {
