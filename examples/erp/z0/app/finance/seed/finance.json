@@ -79,7 +79,6 @@
  {"key":"staff-approves","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"over-weekly-limit","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$input.total","gt":100000},{"any":[{"field":"$request.approval_request","eq":null},{"field":"$input.votes","lt":1}]}]},"then":{"effect":"deny"}},
  {"key":"weekly-run","when":{"all":[{"field":"$actor.id","eq":{"flow":"ap-weekly-run"}},{"field":"$request.action","in":["create","get","submit"]}]},"then":{"effect":"allow"}},
- {"key":"bank","when":{"all":[{"field":"$request.handler","eq":"finance"},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}},
  {"key":"agents-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"agent"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$input.agents_active","gte":1}]},"then":{"effect":"allow"}},
  {"key":"agents-release","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$request.kind","eq":"agent"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$input.agents_active","gte":1}]},"then":{"effect":"allow"}},
  {"key":"agents-suspended","when":{"all":[{"field":"$request.kind","eq":"agent"},{"field":"$input.agents_suspended","gte":1}]},"then":{"effect":"deny"}},

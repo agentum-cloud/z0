@@ -75,19 +75,18 @@ func withBody(ctx context.Context, body model.Record) context.Context {
 
 // checkTargets (check A) refuses a record that names a target the actor cannot get: one that is not live, or that the get scope of
 // its own resource hides (it is refused as if absent). A record that names itself is skipped (it counts as live), so one that
-// does so can be restored. A record that is deleted names nothing that matters, but its targets are checked all the same:
-// the only writes that reach here make it live. It reads every target of the record, also one a patch did not change: that
-// catches a row a migration left without a live target.
-// A Ref the client's body names and the write changes (withBody) is asked the token's get scope of its target's resource as well as its
-// rule: the client chose that target. Every other Ref (one the Hook fills, one kept from old, a default) is part of the action's own
-// operation, which the token's one scope covers: only the rule of the target is asked (one action, one scope). A kept target the actor
-// cannot get, hidden by the rule or gone while hidden, is a refusal (403) whatever its state, so the answer never tells a writer whether a
-// target it may not see is deleted; a kept target the rule shows and that is gone (a restore whose target was deleted) is a 400
-// unknown_reference, which the actor could learn by a GET. A Ref the write changes (named in the body or filled by the Hook) to a target
-// the actor cannot get is a 400 unknown_reference, hidden or absent alike.
+// does so can be restored.
+// It judges the Refs the write names: each one the client's body names (withBody), whatever its value, the stored one too; each one whose
+// value the write changes (the Hook's, a replace's Default); and every Ref of a create and of a restore (the record before is not live). A Ref
+// that an update or a patch of a live record keeps, unnamed by the body and unchanged (model.SameValue), is not judged again: its target is
+// live by INV (check B refuses the target's delete while this record names it), and the writer's grant was judged when the edge was made. So
+// the answer reads nothing of a kept target, neither its visibility nor its state. A judged Ref whose target the actor cannot get, hidden,
+// deleted or absent alike, is a 400 unknown_reference at its pointer.
+// A Ref the client's body names and the write changes is asked the token's get scope of its target's resource as well as its rule: the
+// client chose that target. Every other judged Ref (one the Hook fills, one the body sends again unchanged, a default) is part of the action's
+// own operation, which the token's one scope covers: only the rule of the target is asked (one action, one scope).
 // A Ref the caller's mask hides (named holds it: reader.named) changes when, and only when, the body names it, a replace writes it or the Hook
 // changed it, never by comparing values: a guess of the stored target sent again is asked as a change.
-// ponytail: a patch of one field reads every Ref of the record; read only the changed ones when a hot path shows it.
 // Law: Reference.step_preserves
 func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, old, rec model.Record, hidden map[string]bool) error {
 	var errs []FieldError
@@ -100,7 +99,8 @@ func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, old, rec m
 		token  bool
 	}
 	named, _ := ctx.Value(bodyKey{}).(map[string]struct{})
-	views := map[asking]view{} // asked once for each
+	oldLive := old != nil && model.IsLive(old) // an update or a patch of a live record; a create and a restore judge every Ref
+	views := map[asking]view{}                 // asked once for each
 	for _, f := range r.Fields {
 		id, _ := rec[f.Name].(string)
 		if f.Type != model.Ref || id == "" {
@@ -109,14 +109,18 @@ func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, old, rec m
 		if f.Target == r.Name && id == rec["id"] {
 			continue
 		}
-		kept := old[f.Name] == rec[f.Name]
+		changed := !model.SameValue(f, old[f.Name], rec[f.Name])
 		// Law: MaskWrite.declassify_any_order
-		if changed, isHidden := hidden[f.Name]; isHidden {
-			kept = !changed
+		if n, isHidden := hidden[f.Name]; isHidden {
+			changed = n
 		}
 		_, inBody := named[f.Name]
+		// Law: RefScope.rows_judge_named_edges
+		if oldLive && !inBody && !changed { // kept: live by INV, never read again
+			continue
+		}
 		// Law: RefScope.checkA_iff
-		key := asking{f.Target, inBody && !kept}
+		key := asking{f.Target, inBody && changed}
 		v, asked := views[key]
 		if !asked {
 			t, known := r.Peers[f.Target]
@@ -150,9 +154,6 @@ func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, old, rec m
 		}
 		if shown && live {
 			continue
-		}
-		if kept && !shown { // the record already names a target the actor cannot get, hidden or gone: one refusal, so the answer never tells which
-			return &model.Refusal{Resource: f.Target}
 		}
 		errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeUnknownReference, Detail: fmt.Sprintf("field %q must name a record of %s that exists and is not deleted", f.Name, f.Target)})
 	}

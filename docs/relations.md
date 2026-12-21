@@ -2,7 +2,7 @@
 
 z0 has one relation mechanism, the edge `z0.To`, and documents the rest as recipes over it. The Go
 block is `examples/relations/relations.go` and the transcripts are what `examples/relations/example_test.go` prints, against a PostgreSQL (the policy is
-`policy/seed.json`: see its README). Every section runs there but the frozen record, which was run by hand and is not in the example.
+`policy/seed.json`: see its README). Every section runs there but "A target that leaves the scope", which the tests of core run (`TestAKeptReferenceIsNotJudgedAndANamedOneIsUnknownWhateverItsState`).
 
 ```go
 // Package relations declares the relations of docs/relations.md: a one-to-many edge, a join resource, and the tables of policy/seed.json that keep a tenant's records together.
@@ -146,14 +146,14 @@ than 4 levels is 409 `referenced`) and by its time: the request's 30-second dead
 fails whole and deletes nothing. A restore of the parent does not restore the children, and restoring a child whose parent is deleted is 400
 `unknown_reference`. The count of a delete sees records the actor cannot (an accepted disclosure, [policy-reference.md](policy-reference.md#what-a-policy-does-not-do)).
 
-## The frozen record
+## A target that leaves the scope
 
-When the target of a record's edge leaves the actor's scope, every PATCH of that record (of any field, even `{}`), every PUT and every
-action on it is 403, because a write re-checks each edge: the actor must be able to get the target. The answer is a refusal whether
-the target is live or deleted, so a writer of the record never learns whether a target it may not see is gone. A kept edge whose target
-the actor could see and that is deleted (a restore of a record whose target was deleted since) is 400 `unknown_reference`, as is a write
-that names a new target the actor cannot get. GET and DELETE work. To change the record, bring the target back into the scope, or write
-as an actor who has it.
+When the target of a record's edge leaves the actor's scope, a PATCH of another field and an action on the record still commit: a write
+judges only the edges it names ([schema.md](schema.md), "Edges"), and an edge it keeps is live while the record names it, since the target
+cannot be deleted meanwhile. The record keeps the target; the answer reads nothing of it. A write that names the edge (a PUT, which sends
+every field; a PATCH that sends the target again or a new one), a Hook that moves it, and a restore of the record are judged, and a target
+the actor cannot get answers 400 `unknown_reference` at the field, hidden, deleted or absent alike. To name it again, bring the target back
+into the scope, or write as an actor who has it.
 
 ## Tenancy through an edge
 

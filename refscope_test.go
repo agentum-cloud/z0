@@ -159,10 +159,10 @@ func TestABatchItemAndAnMCPCallAreAskedAsADirectWrite(t *testing.T) {
 	})
 }
 
-// A kept edge whose target the actor cannot get is the same 403, the target live or deleted, so a writer of the record never learns whether a
-// target it may not see is gone; a kept target the actor could see that is gone, and a Ref the body changes to an absent target, are the 400
-// unknown_reference (G5e delta L-d1, L-d2: check A's kept branch, in core).
-func TestAKeptReferenceTheActorCannotGetIsRefusedWhateverItsState(t *testing.T) {
+// RefScope.named_cases over REST: a PATCH that keeps an edge to a target the actor cannot get commits, since a kept edge is not judged again;
+// a body that sends that target again, a body that names an absent one, and a restore whose target is hidden or deleted (hidden or shown) are
+// all the one 400 unknown_reference at /customer_id (a restore judges every edge), so no answer tells a hidden target from a gone one.
+func TestAKeptReferenceIsNotJudgedAndANamedOneIsUnknownWhateverItsState(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		customers := `[{"key":"admin","when":{"field":"$actor.id","eq":"admin"},"then":{"effect":"allow"}},{"key":"shown","when":{"field":"name","ne":"hidden"},"then":{"effect":"allow"}}]`
@@ -185,21 +185,35 @@ func TestAKeptReferenceTheActorCannotGetIsRefusedWhateverItsState(t *testing.T) 
 			}
 		}
 		const u = "u|placards:patch placards:restore customers:read"
+		version := 1
 		patch := func(body string) (int, string) {
-			c, _, b := f.call(u, "PATCH", "/placards/"+live, body, "If-Match", `"1"`, "Content-Type", "application/merge-patch+json")
+			c, _, b := f.call(u, "PATCH", "/placards/"+live, body, "If-Match", `"`+strconv.Itoa(version)+`"`, "Content-Type", "application/merge-patch+json")
+			if c == 200 {
+				version++
+			}
 			return c, b
 		}
-		if c, b := patch(`{"name":"n"}`); c != 403 {
-			t.Errorf("a PATCH of a record whose kept target is live and hidden: %d %s, want 403", c, b)
+		if c, b := patch(`{"name":"n"}`); c != 200 || !strings.Contains(b, `"customer_id":"`+hiddenLive+`"`) {
+			t.Errorf("a PATCH of a record whose kept target is live and hidden: %d %s, want 200, the edge kept", c, b)
 		}
-		if c, _, b := f.call(u, "POST", "/placards/"+ofHidden+"/restore", "", "If-Match", `"2"`); c != 403 {
-			t.Errorf("a restore whose kept target is deleted and hidden: %d %s, want the same 403", c, b)
+		// one answer for every miss: the hidden target sent again, an absent one, a restore whose target is hidden or gone
+		miss := func(what string, c int, b string) string {
+			t.Helper()
+			if c != 400 || !strings.Contains(b, `"unknown_reference"`) || !strings.Contains(b, `"/customer_id"`) {
+				t.Errorf("%s: %d %s, want 400 unknown_reference at /customer_id", what, c, b)
+			}
+			return b
 		}
-		if c, _, b := f.call(u, "POST", "/placards/"+ofShown+"/restore", "", "If-Match", `"2"`); c != 400 || !strings.Contains(b, `"unknown_reference"`) {
-			t.Errorf("a restore whose kept target the actor could see is deleted: %d %s, want 400 unknown_reference", c, b)
-		}
-		if c, b := patch(`{"customer_id":"00000000-0000-4000-8000-000000000000"}`); c != 400 || !strings.Contains(b, `"unknown_reference"`) {
-			t.Errorf("a PATCH whose body names an absent target: %d %s, want 400 unknown_reference", c, b)
+		c, b := patch(`{"customer_id":"` + hiddenLive + `"}`)
+		again := miss("a PATCH whose body sends the kept hidden target again", c, b)
+		c, b = patch(`{"customer_id":"00000000-0000-4000-8000-000000000000"}`)
+		absent := miss("a PATCH whose body names an absent target", c, b)
+		c, _, b = f.call(u, "POST", "/placards/"+ofHidden+"/restore", "", "If-Match", `"2"`)
+		gone := miss("a restore whose target is deleted and hidden", c, b)
+		c, _, b = f.call(u, "POST", "/placards/"+ofShown+"/restore", "", "If-Match", `"2"`)
+		shown := miss("a restore whose target the actor could see is deleted", c, b)
+		if again != absent || gone != shown {
+			t.Errorf("the misses differ: sent again %s, absent %s; restore of a hidden gone target %s, of a shown one %s", again, absent, gone, shown)
 		}
 	})
 }

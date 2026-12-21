@@ -277,9 +277,10 @@ func TestAPersonsKeyIsActivatedByItsOwnActorOnly(t *testing.T) {
 	}
 }
 
-// An activator the rows let activate an agent's key, whose rows do not let them get the agent's user, is refused (403, the key stays pending): the answer
-// follows the rows, never a 400 unknown_reference that calls the live account absent. With the row that reads the user the same activate is 200.
-func TestAnActivatorWhoMayNotGetTheKeysUserIsRefusedNotToldItIsAbsent(t *testing.T) {
+// Law: RefScope.named_cases. An activator the rows let activate an agent's key, whose rows do not let them get the agent's user, activates it: the
+// activate names no edge, and the key's edge to its user is kept, so it is not judged again (it was judged at the mint). The answer reads nothing of
+// the user.
+func TestAnActivatorWhoMayNotGetTheKeysUserActivatesItByTheRows(t *testing.T) {
 	t.Parallel()
 	r := newAppRig(t, nil, nil, nil)
 	narrow(t, r.srv.URL, mintTable(agentMints, anyPersonReadsKeys))
@@ -293,21 +294,12 @@ func TestAnActivatorWhoMayNotGetTheKeysUserIsRefusedNotToldItIsAbsent(t *testing
 	})
 	botKey := s(r.mint(t, s(bot, "access_token"), keyBody("agent"), 201), "id")
 	setTable(t, r.srv.URL, "api_key", rowsTable("", ownKeyReads, ownKeyWrites, personMints, agentMints, anyPersonReadsKeys, activatesKeys(bobID), moduleEndsKeys))
-	activate := func() (int, map[string]any) {
-		t.Helper()
-		_, _, h := r.do(t, "GET", "/api_keys/"+botKey, s(bob, "access_token"), "")
-		c, got, _ := r.do(t, "POST", "/api_keys/"+botKey+"/activate", s(bob, "access_token"), "{}", "If-Match", h.Get("ETag"))
-		return c, got
+	_, _, h := r.do(t, "GET", "/api_keys/"+botKey, s(bob, "access_token"), "")
+	if c, got, _ := r.do(t, "POST", "/api_keys/"+botKey+"/activate", s(bob, "access_token"), "{}", "If-Match", h.Get("ETag")); c != 200 || !strings.HasPrefix(s(got, "digest"), "z0k_") {
+		t.Errorf("the activate of a key whose user the activator may not get: %d %v, want the key once", c, got)
 	}
-	if c, got := activate(); c != 403 || s(got, "digest") != "" || s(got, "code") == "unknown_reference" {
-		t.Errorf("the activate of a key whose user the activator may not get: %d %v, want 403 and no key", c, got)
-	}
-	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE id = '`+botKey+`' AND status = 'pending' AND digest IS NULL`); n != 1 {
-		t.Error("a refused activate changed the key")
-	}
-	setTable(t, r.srv.URL, "user", rowsTable("", ownUserRow, personReadsUsers, moduleWritesUser, moduleEndsOthers, moduleReadsUsers)) // the control
-	if c, got := activate(); c != 200 || !strings.HasPrefix(s(got, "digest"), "z0k_") {
-		t.Errorf("the activate with the row that reads the user: %d %v, want the key once", c, got)
+	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE id = '`+botKey+`' AND status = 'active' AND actor_id = '`+botID+`'`); n != 1 {
+		t.Error("the activated key does not name its user")
 	}
 }
 

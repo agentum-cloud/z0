@@ -608,6 +608,13 @@ A row asks for a scope by reading `$request.scopes` (`has` of one scope), and a 
 
 The actor is the user's id. A key's `Principal` has no `auth_time` and `Claims["token_kind"]` is `"key"`: a row that wants a recent login refuses both.
 
+**The references of a write.** A `Ref` the client's body names and the write changes asks the token `<target plural>:read` and the rows of
+the target's `get`. A `Ref` the body names unchanged, or that a Hook sets, asks the rows alone. A `Ref` an update or a patch keeps (left out
+of the body and unchanged) asks nothing: its target stays live while the record names it. A create and a restore ask the rows of every `Ref`.
+So a login narrowed to `notes:read api_keys:create api_keys:activate` mints a key with no `users:read` (the key's `actor_id` is the Hook's,
+judged by the rows of `user`), and the activate of a pending key reads nothing of its user. A judged `Ref` whose target is hidden, deleted or
+absent answers the same 400 `unknown_reference` at the field.
+
 ## Security notes
 
 - **Prove and issue in one transaction** (z0-laws `CredTx`). A write that a credential or a session licenses reads that credential or session in its own transaction, so a change, a reset or a logout that commits in between always wins:

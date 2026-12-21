@@ -2,22 +2,12 @@
 {"name":"customer","resource":"customer","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},{"name":"shop","value":{"count":{"resource":"shop_account","where":{"all":[{"field":"customer_id","eq":{"ref":"$record.id"}},{"field":"shopper","eq":{"ref":"$actor.id"}}]}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"staff-writes","when":{"all":[{"field":"$request.action","in":["create","update","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
- {"key":"finance-dunning","when":{"all":[{"field":"$actor.id","eq":{"flow":"ar-dunning"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}},
  {"key":"ops-shopper","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$input.shop","gte":1}]},"then":{"effect":"allow"}},
- {"key":"ops-quote","when":{"all":[{"field":"$actor.id","eq":{"flow":"ops-quote"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}},
- {"key":"ops-order","when":{"all":[{"field":"$actor.id","eq":{"flow":"ops-order"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}},
- {"key":"ops-contract","when":{"all":[{"field":"$actor.id","eq":{"flow":"ops-contract"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}},
- {"key":"ops-renew","when":{"all":[{"field":"$actor.id","eq":{"flow":"ops-renew"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}},
- {"key":"support-sla","when":{"all":[{"field":"$actor.id","eq":{"flow":"support-sla"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}},
- {"key":"support-escalate","when":{"all":[{"field":"$actor.id","eq":{"flow":"support-escalate"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}},
- {"key":"agents-triage","when":{"all":[{"field":"$actor.id","eq":{"flow":"agents-triage"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}]}},
+ {"key":"ops-order","when":{"all":[{"field":"$actor.id","eq":{"flow":"ops-order"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}]}},
 {"name":"vendor","resource":"vendor","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"staff-writes","when":{"all":[{"field":"$request.action","in":["create","update","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"staff-approves","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
- {"key":"finance-due","when":{"all":[{"field":"$actor.id","eq":{"flow":"ap-due"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}},
- {"key":"finance-weekly-run","when":{"all":[{"field":"$actor.id","eq":{"flow":"ap-weekly-run"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}},
- {"key":"finance-bank","when":{"all":[{"field":"$request.handler","eq":"finance"},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}},
  {"key":"ops-po","when":{"all":[{"field":"$actor.id","eq":{"flow":"ops-po"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}]}},
 {"name":"product","resource":"product","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"catalogue","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]}]},"then":{"effect":"allow"}},

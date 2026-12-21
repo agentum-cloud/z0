@@ -4,9 +4,7 @@
   {"name":"hr","value":{"count":{"resource":"group_member","where":{"all":[{"field":"user_id","eq":{"ref":"$actor.id"}},{"field":"team","eq":"hr"}]}}}}],
  "outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
- {"key":"hr-writes","when":{"all":[{"field":"$request.action","in":["create","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$input.hr","gte":1}]},"then":{"effect":"allow"}},
- {"key":"hire-flow-reads","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}},
- {"key":"offboard-flow-reads","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-offboard"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}]}},
+ {"key":"hr-writes","when":{"all":[{"field":"$request.action","in":["create","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$input.hr","gte":1}]},"then":{"effect":"allow"}}]}},
 {"name":"employee","resource":"employee","table":{"hit":"PRIORITY","inputs":[
   {"name":"hr","value":{"count":{"resource":"group_member","where":{"all":[{"field":"user_id","eq":{"ref":"$actor.id"}},{"field":"team","eq":"hr"}]}}}},{"name":"it","value":{"count":{"resource":"group_member","where":{"all":[{"field":"user_id","eq":{"ref":"$actor.id"}},{"field":"team","eq":"it"}]}}}}],
  "outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
@@ -19,8 +17,7 @@
  {"key":"hire-flow-keeps-the-invitation","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"invited"},{"field":"$old.invitation_id","eq":null}]},"then":{"effect":"allow"}},
  {"key":"hire-flow-links-a-hired","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"link"},{"field":"$old.status","eq":"hired"}]},"then":{"effect":"allow"}},
  {"key":"offboard-flow","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-offboard"}},{"field":"$request.action","in":["get","list","leave"]}]},"then":{"effect":"allow"}},
- {"key":"it-reads-names","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.it","gte":1}]},"then":{"effect":"allow","fields":["name","email","status"]}},
- {"key":"late-flow-reads","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-onboarding-late"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}]}},
+ {"key":"it-reads-names","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.it","gte":1}]},"then":{"effect":"allow","fields":["name","email","status"]}}]}},
 {"name":"onboarding_task","resource":"onboarding_task","table":{"hit":"PRIORITY","inputs":[
   {"name":"hr","value":{"count":{"resource":"group_member","where":{"all":[{"field":"user_id","eq":{"ref":"$actor.id"}},{"field":"team","eq":"hr"}]}}}}],
  "outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
@@ -54,8 +51,7 @@
  {"key":"staff-ask-for-themselves","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"},{"field":"user_id","eq":{"ref":"$actor.id"}},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"own-edits-while-new","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$request.kind","eq":"person"},{"field":"created_by","eq":{"ref":"$actor.id"}},{"field":"$old.status","eq":"new"}]},"then":{"effect":"allow","fields":["team","until","reason"]}},
  {"key":"it-decides-not-own","when":{"all":[{"field":"$request.action","in":["approve","reject"]},{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"created_by","ne":{"ref":"$actor.id"}},{"field":"$input.it","gte":1}]},"then":{"effect":"allow"}},
- {"key":"access-flow-reads","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-access"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}},
- {"key":"offboard-flow-reads","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-offboard"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}]}},
+ {"key":"access-flow-reads","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-access"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}]}},
 {"name":"membership","resource":"membership","table":{"hit":"PRIORITY","inputs":[
   {"name":"it","value":{"count":{"resource":"group_member","where":{"all":[{"field":"user_id","eq":{"ref":"$actor.id"}},{"field":"team","eq":"it"}]}}}}],
  "outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
@@ -83,14 +79,10 @@
  {"key":"welcome-flow-makes","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-welcome"}},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},
  {"key":"nudge-flow-reads","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-trial-nudge"}},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}},
  {"key":"end-flow","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-trial-end"}},{"field":"$request.action","in":["get","list","expire"]}]},"then":{"effect":"allow"}}]}},
-{"name":"people-invitation","resource":"invitation","extend":true,"table":{"inputs":[
-  {"name":"people_hr","value":{"count":{"resource":"group_member","where":{"all":[{"field":"user_id","eq":{"ref":"$actor.id"}},{"field":"team","eq":"hr"}]}}}},
-  {"name":"people_kept","value":{"count":{"resource":"employee","where":{"field":"invitation_id","eq":{"ref":"$record.id"}}}}}],
- "rows":[
+{"name":"people-invitation","resource":"invitation","extend":true,"table":{"rows":[
  {"key":"people-hire-invites","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},
  {"key":"people-hire-waits","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow","fields":["state"]}},
- {"key":"people-offboard-uninvites","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-offboard"}},{"field":"$request.action","in":["get","revoke"]}]},"then":{"effect":"allow"}},
- {"key":"people-hr-edge-check","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$request.kind","eq":"person"},{"field":"$input.people_kept","gte":1},{"field":"$input.people_hr","gte":1}]},"then":{"effect":"allow","fields":["state"]}}]}},
+ {"key":"people-offboard-uninvites","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-offboard"}},{"field":"$request.action","in":["get","revoke"]}]},"then":{"effect":"allow"}}]}},
 {"name":"people-session","resource":"session","extend":true,"table":{"inputs":[
   {"name":"mfa_group","value":{"count":{"resource":"group_member","where":{"all":[{"field":"user_id","eq":{"ref":"$actor.id"}},{"field":"team","eq":"mfa-required"}]}}}}],
  "rows":[
