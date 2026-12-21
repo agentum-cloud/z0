@@ -173,10 +173,13 @@ func TestEvC(t *testing.T) {
 	}
 }
 
-func TestAggMeetsNull(t *testing.T) { // SkipNullBreaks: the sum over a NULL is not the sum of the rest
+func TestAggMeetsNull(t *testing.T) { // SkipNullBreaks: the sum over a NULL is not the sum of the rest; no min, max, mean or median of none
 	t.Parallel()
 	for _, fn := range []string{"sum", "min", "max", "mean", "median"} {
 		for _, ns := range [][]any{{"1", nil}, {}} {
+			if fn == "sum" && len(ns) == 0 {
+				continue // the sum of none is 0: TestCountEmpty
+			}
 			for _, doc := range []string{exprIsNull, `{"field":"$input.x","gte":0}`} {
 				if got := judgeExpr(t, exprAgg(fn), doc, exprRec(nil), ns...); got != model.TriUnknown {
 					t.Errorf("%s of %v, %s: %v, want unknown", fn, ns, doc, got)
@@ -193,6 +196,12 @@ func TestCountEmpty(t *testing.T) {
 	}
 	if got := judgeExpr(t, exprAgg("count"), `{"field":"$input.x","eq":2}`, exprRec(nil), "1", nil); got != model.TriTrue {
 		t.Errorf("count counts a row with a NULL: %v", got)
+	}
+	// Cond3 empty_sum_zero: the sum of none is 0, so a deny row "sum gt 0" is FALSE, not unknown
+	for doc, want := range map[string]model.Tri{`{"field":"$input.x","eq":0}`: model.TriTrue, exprIsNull: model.TriFalse, `{"field":"$input.x","gt":0}`: model.TriFalse} {
+		if got := judgeExpr(t, exprAgg("sum"), doc, exprRec(nil)); got != want {
+			t.Errorf("sum of none, %s: %v, want %v", doc, got, want)
+		}
 	}
 }
 

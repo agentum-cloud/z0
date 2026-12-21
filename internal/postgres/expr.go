@@ -3,7 +3,7 @@
 
 // The SQL of an expression: its value, NULL when it cannot be computed, and the
 // condition that it can be. The CASE are what keeps a list equal to the Go check: an aggregate has no record whose where is NULL
-// (where_unknown_breaks), one other than count meets no NULL value and at least one row (skip_null_breaks), and is_null of what cannot
+// (where_unknown_breaks), one other than count meets no NULL value (skip_null_breaks) and, but for a sum (0, empty_sum_zero), at least one row, and is_null of what cannot
 // be computed is NULL (is_null_breaks, div_zero_breaks).
 // Law: Cond3.compileE_faithful
 
@@ -567,7 +567,14 @@ func (s *Store) subquery(e *model.Expr, root *table, arg func(any) string, n *la
 	default:
 		return "", "", fmt.Errorf("postgres: no aggregate %q", e.Agg)
 	}
-	computes := "count(*) = count(" + col + ") AND count(*) > 0"
+	// a NULL member: never the aggregate of the rest (skip_null_breaks); the guard of records is "no row errs"
+	computes := "count(*) = count(" + col + ")"
+	if e.Agg == model.AggSum { // the sum of no record is 0, as the judge's
+		// Law: Cond3.empty_sum_zero
+		g = "coalesce(" + g + ", 0)"
+	} else { // no min, max, mean or median of no record
+		computes += " AND count(*) > 0"
+	}
 	return guarded("(SELECT CASE WHEN " + computes + " THEN " + g + " END" + from + ")"), both(guard, "(SELECT "+computes+from+")"), nil
 }
 

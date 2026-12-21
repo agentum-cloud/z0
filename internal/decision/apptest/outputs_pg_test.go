@@ -9,8 +9,10 @@ import (
 )
 
 // 18.54 T8 (ValueOut tax_story), on the store: gross is the sum of the refunds between lo and hi, and a row above 10,000 gives
-// (gross - 10000) * 0.2 + 1500. Lines of 8,000 and 12,000 give 3,500; a line of 5,000 gives row low's 0; with no line the sum cannot be computed,
-// and the table is undetermined at row high, never the default.
+// (gross - 10000) * 0.2 + 1500. Lines of 8,000 and 12,000 give 3,500; a line of 5,000 gives row low's 0; with no line in the range the sum
+// is 0 (Cond3 empty_sum_zero, other_lines_story), row low's 0 again; with no lo every line's where is unknown, so the sum cannot be computed
+// and the table is undetermined at row high, never the default. A sum over a resource with no record at all (refund_approval) is 0 too
+// (empty_sum_story), and a min of it cannot be computed.
 // T15 (ValueBounds.work_cost_le): a table at the save's bound, 8 rows whose when and output each read a count, sends at most 32 statements that
 // read the refunds, the winner's output one of them; an output that reads the count twice asks it once.
 // Law: ValueOut.first_out_spec
@@ -38,12 +40,23 @@ func TestAValueTableComputesItsOutputTermsOnTheStore(t *testing.T) {
 	}{
 		{6000, 20000, 200, "high", float64(3500)},
 		{1, 5000, 200, "low", float64(0)},
-		{100000, 200000, 422, "high", nil},
+		{100000, 200000, 200, "low", float64(0)},
 	} {
 		status, m := a.evaluated("ann", d, fmt.Sprintf(`{"inputs":{"lo":%d,"hi":%d}}`, c.lo, c.hi))
 		out, _ := m["outputs"].(map[string]any)
 		if status != c.status || m["row"] != c.row || out["tax"] != c.tax {
 			t.Errorf("lines from %d to %d: %d %v, want %d at %s with %v", c.lo, c.hi, status, m, c.status, c.row, c.tax)
+		}
+	}
+	if status, m := a.evaluated("ann", d, `{"inputs":{"hi":20000}}`); status != 422 || m["row"] != "high" {
+		t.Errorf("lines with no lo: %d %v, want 422 at high", status, m)
+	}
+	for agg, want := range map[string]int{"sum": 200, "min": 422} {
+		a.put(d, "empty", `{"hit":"FIRST","inputs":[{"name":"g","value":{"`+agg+`":{"resource":"refund_approval","field":"refund_version",`+
+			`"where":{"field":"refund_version","gte":0}}}}],"outputs":[{"name":"n","type":"int"}],"rows":[{"key":"g","then":{"n":{"ref":"$input.g"}}}]}`)
+		status, m := a.evaluated("ann", d, `{"inputs":{}}`)
+		if out, _ := m["outputs"].(map[string]any); status != want || want == 200 && out["n"] != float64(0) {
+			t.Errorf("the %s of no refund_approval: %d %v, want %d", agg, status, m, want)
 		}
 	}
 	count := `,{"name":"c","value":{"count":{"resource":"refund","where":{"field":"amount","gt":0}}}}`

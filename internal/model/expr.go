@@ -227,13 +227,14 @@ func Arith(op ExprOp, a, b any) (v any, ok bool) {
 	return s, true
 }
 
-// Aggregate is the value of g over rows matched records whose field holds vals, the NULLs left out (count reads rows alone). A count of
-// none is 0; any other over no record, or over a NULL, cannot be computed (FEEL, not SQL).
+// Aggregate is the value of g over rows matched records whose field holds vals, the NULLs left out (count reads rows alone). A count
+// and a sum of none are 0; any other over no record, and any over a NULL, cannot be computed.
+// Law: Cond3.empty_sum_zero
 func Aggregate(g Agg, rows int, vals []any) (string, bool) {
 	if g == AggCount {
 		return strconv.Itoa(rows), true
 	}
-	if rows == 0 || len(vals) != rows {
+	if rows == 0 && g != AggSum || len(vals) != rows {
 		return "", false
 	}
 	xs := make([]*big.Rat, len(vals))

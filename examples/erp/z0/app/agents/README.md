@@ -56,7 +56,7 @@ Controls, each tried and refused in the tests:
 The plan's "an agent posts a `journal_entry`, `post` HighImpact" does not exist in G1's finance: an entry has no `post` and no status (a
 create is posted). An agent's payment authority is the release of a `payment_run` instead, which is finance's `approve` (the flow
 ap-weekly-run then releases the payments to the bank). Finance's code and SQL are unchanged (`approve` is not `HighImpact()`); G4 adds to
-finance's `payment_run` entry (N3) 11 inputs (`agents_active`, `agents_envelope`, `agents_budget`, `agents_released`,
+finance's `payment_run` entry (N3) 10 inputs (`agents_active`, `agents_envelope`, `agents_budget`,
 `agents_released_ids`, `agents_spent`, `agents_person_votes`, `agents_suspended`, `agents_sponsors`, `agents_sponsor_staff`,
 `agents_sponsor_enabled`) and 8 rows (`agents-reads`, `agents-release`, `agents-suspended`, `agents-unsponsored`, `agents-limits-unset`,
 `agents-over-envelope`, `agents-run-over-budget`, `agents-over-budget`). The deny rows apply to `kind ne person` or `kind eq agent` (RT106
@@ -67,7 +67,6 @@ The budget's source is `updated_by` and `updated_at` of an approved run: it hold
 grants it; finance's README names the dependency, and TestCase19EnvelopeAndApproval fails when staff are offered a write on an approved
 run). Measures it cost:
 - A row nests at most `all` of `any` (depth 4 counted with the table), so "over the whole budget, or past what is left" is two rows.
-- A `sum` of nothing cannot be computed, so "what is left" needs the count guard `agents_released gte 1`.
 - An `any` in an aggregate's `where` that names the record judged is refused at save (`unindexed_read`), so the run's own payments cannot
   be summed with the earlier ones in one input.
 - A list input (`values`) on the right of `in` inside an aggregate's `where` works (`agents_spent`, `agents_sponsor_staff`).

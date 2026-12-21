@@ -103,13 +103,17 @@ func (r rowsTx) Members(e *model.Expr) ([]any, bool, error) {
 	return out, true, nil
 }
 
-// bindExpr is the filter of doc under inputs, an aggregate over the specimen; only the bounds of a tree may make Scope refuse it.
+// bindExpr is the filter of doc under inputs, an aggregate over the specimen or the order; only the bounds of a tree may make Scope
+// refuse it.
 func bindExpr(t *testing.T, inputs, doc string) (model.Where, error) {
 	t.Helper()
-	var decl []condition.Field
-	for _, f := range specimen.Fields {
-		decl = append(decl, condition.Field{Name: f.Name, Kind: model.Types[f.Type].Name, Scale: f.Scale, Target: f.Target})
+	declOf := func(r model.Resource) (decl []condition.Field) {
+		for _, f := range r.Fields {
+			decl = append(decl, condition.Field{Name: f.Name, Kind: model.Types[f.Type].Name, Scale: f.Scale, Target: f.Target})
+		}
+		return decl
 	}
+	decl, orders := declOf(specimen), declOf(order)
 	in, err := condition.ParseInputs([]byte(inputs))
 	if err != nil {
 		t.Fatalf("%s: %v", inputs, err)
@@ -118,8 +122,8 @@ func bindExpr(t *testing.T, inputs, doc string) (model.Where, error) {
 	if err != nil {
 		t.Fatalf("%s: %v", doc, err)
 	}
-	slots := map[string]condition.Slot{condition.Subject: {Fields: decl}, condition.ResourceSlot("specimen"): {Fields: decl}}
-	if err := n.Check(map[string][]condition.Field{condition.Subject: decl, condition.ResourceSlot("specimen"): decl}, in...); err != nil {
+	slots := map[string]condition.Slot{condition.Subject: {Fields: decl}, condition.ResourceSlot("specimen"): {Fields: decl}, condition.ResourceSlot("order"): {Fields: orders}}
+	if err := n.Check(map[string][]condition.Field{condition.Subject: decl, condition.ResourceSlot("specimen"): decl, condition.ResourceSlot("order"): orders}, in...); err != nil {
 		t.Fatalf("%s %s: check: %v", inputs, doc, err)
 	}
 	c, err := n.Bind(condition.Env{At: time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC), Slots: slots, Inputs: in})
@@ -127,7 +131,7 @@ func bindExpr(t *testing.T, inputs, doc string) (model.Where, error) {
 		t.Fatalf("%s %s: bind: %v", inputs, doc, err)
 	}
 	r := specimen
-	r.Peers = map[string]model.Resource{"specimen": specimen}
+	r.Peers = map[string]model.Resource{"specimen": specimen, "order": order}
 	ws, err := r.Scope([]model.Cond{c})
 	if err != nil {
 		return model.Where{}, err
@@ -450,7 +454,7 @@ func skipNullBreaks(t *testing.T, s model.Store) {
 // isNullBreaks is Cond3 is_null_breaks: SQL's IS NULL of a sum that cannot be computed is TRUE, and the compile must say NULL.
 func isNullBreaks(t *testing.T, s model.Store) {
 	var cases []exprCase
-	for _, x := range []string{aggOf("sum", "a"), aggOf("sum", "none"), `{"+":[` + aggOf("max", "none") + `,1]}`} {
+	for _, x := range []string{aggOf("sum", "a"), aggOf("min", "none"), `{"+":[` + aggOf("max", "none") + `,1]}`} {
 		cases = append(cases, exprCase{x, xIsNull, model.TriUnknown}, exprCase{x, xNotNull, model.TriUnknown})
 	}
 	exprCases(t, s, cases)
@@ -473,13 +477,40 @@ func divZeroBreaks(t *testing.T, s model.Store) {
 	exprCases(t, s, cases)
 }
 
-// countEmpty is Cond3 count_empty: a count of no record is 0, not NULL.
+// countEmpty is Cond3 count_empty and empty_sum_zero (empty_sum_story, other_lines_story): a count and a sum of no record are 0, not
+// NULL, over an empty table (order) and over one whose every row is FALSE (the specimens of "none"); min, max, mean and median of no
+// record cannot be computed. The get (the store's Aggregate) of the empty table is asked before any specimen is written.
 func countEmpty(t *testing.T, s model.Store) {
-	x := aggOf("count", "none")
-	exprCases(t, s, []exprCase{
-		{x, `{"field":"$input.x","eq":0}`, model.TriTrue}, {x, xIsNull, model.TriFalse}, {x, `{"field":"$input.x","gt":0}`, model.TriFalse},
-		{aggOf("count", "a"), `{"field":"$input.x","eq":2}`, model.TriTrue}, // a row with a NULL counts
+	err := s.View(ctx, func(tx model.Tx) error {
+		for _, g := range model.Aggs {
+			v, ok, err := tx.Aggregate("specimen", g, "v_int", nil)
+			if want := g == model.AggCount || g == model.AggSum; err != nil || ok != want || want && v != "0" {
+				t.Errorf("%s of an empty table: %q %v %v, want 0: %v", g, v, ok, err, want)
+			}
+		}
+		return nil
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []exprCase
+	for _, g := range model.Aggs {
+		empty := `{"` + string(g) + `":{"resource":"order","field":"total","where":{"field":"number","ne":null}}}`
+		if g == model.AggCount {
+			empty = `{"count":{"resource":"order","where":{"field":"number","ne":null}}}`
+		}
+		for _, x := range []string{empty, aggOf(string(g), "none")} {
+			if g == model.AggCount || g == model.AggSum {
+				cases = append(cases, exprCase{x, `{"field":"$input.x","eq":0}`, model.TriTrue}, exprCase{x, xIsNull, model.TriFalse},
+					exprCase{x, `{"field":"$input.x","gt":0}`, model.TriFalse})
+				continue
+			}
+			cases = append(cases, exprCase{x, `{"field":"$input.x","eq":0}`, model.TriUnknown}, exprCase{x, xIsNull, model.TriUnknown})
+		}
+	}
+	exprCases(t, s, append(cases,
+		exprCase{aggOf("count", "a"), `{"field":"$input.x","eq":2}`, model.TriTrue}, // a row with a NULL counts
+		exprCase{aggOf("sum", "b"), `{"field":"$input.x","eq":1}`, model.TriTrue}))
 }
 
 // countAll is the input of a count of the specimens that satisfy every one of where.

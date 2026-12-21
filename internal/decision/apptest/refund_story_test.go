@@ -14,7 +14,8 @@ import (
 // refund_story: a row reads an input computed from the data (the draft's approvals of a refund: here, the items of the same owner), and a
 // list and a get give the same answer on PostgreSQL (a correlated subquery): a count of 2 or more admits the
 // owner's items, a sum is not computed over a NULL (so the records of that owner are hidden, never let in), and one item with no owner
-// leaves every count of an owner's items unknown (Cond3 null_field_refuses) unless the where says `owner ne null`.
+// leaves every count of an owner's items unknown (Cond3 null_field_refuses) unless the where says `owner ne null`. A sum reads the
+// records the caller cannot read, and a sum of none is 0 (Cond3 empty_sum_zero).
 //
 //testhygiene:serial t.Setenv: the environment is the process's
 func TestRefundStoryACountAndASumReadOtherRecordsOnBothStores(t *testing.T) {
@@ -61,6 +62,25 @@ func TestRefundStoryACountAndASumReadOtherRecordsOnBothStores(t *testing.T) {
 				}
 				if code != want && (want != 404 || code != 403) {
 					t.Errorf("get %s: %d %s, want %d", label, code, out, want)
+				}
+			}
+			// The judge's aggregate reads every live record, whatever the caller may read (assumed by Cond3 empty_sum_zero): ann may read her
+			// own items alone, and a deny row over the sum of bob's amounts (9) still sees them; over no record (dan's) the sum is 0, no deny.
+			for _, c := range []struct {
+				owner string
+				want  []string
+			}{{"bob", nil}, {"dan", []string{"a", "b"}}} {
+				total := `"inputs":[{"name":"t","value":{"sum":{"resource":"item","field":"amount","where":{"all":[{"field":"owner","ne":null},{"field":"owner","eq":"` + c.owner + `"}]}}}}],`
+				if h := w.Install(TableJSON(total, RowJSON("mine", "allow", anyList+`,{"field":"owner","eq":"ann"}`), RowJSON("over", "deny", `{"field":"$input.t","gt":5}`))); len(HealthOf(h)) != 0 {
+					t.Fatal(HealthOf(h))
+				}
+				same(t, "ann's items under a deny over the sum of "+c.owner+"'s", w.visible("ann"), c.want...)
+				for _, rec := range w.Recs {
+					if rec["label"] == "a" {
+						if code, out := w.Call("ann", "GET", "/items/"+fmt.Sprint(rec["id"]), ""); (code == 200) != (c.want != nil) {
+							t.Errorf("get a under a deny over the sum of %s's: %d %s", c.owner, code, out)
+						}
+					}
 				}
 			}
 		})

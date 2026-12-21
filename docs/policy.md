@@ -185,7 +185,8 @@ carol reads it: 404
 ann deletes the grant: 403
 ```
 
-An input reads records as the store holds them, not through their table. One record whose `where` cannot be computed makes the
+An input reads records as the store holds them, not through their table, so a `sum` sees the records the caller cannot read, and a `sum`
+of no record is 0 (a `count` too; `min`, `max`, `mean` and `median` of none cannot be computed). One record whose `where` cannot be computed makes the
 whole input unknown: an allow row that reads it does not match, a deny row fires.
 
 ## Approvals
