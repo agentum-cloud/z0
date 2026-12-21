@@ -5,6 +5,8 @@ package support_test
 
 import (
 	"fmt"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -197,8 +199,61 @@ func TestCase15Segment(t *testing.T) {
 	}
 }
 
-// TestCase15RoundRobinSkew measures the skew of 20 concurrent sign-ups over 3 sales reps.
+// TestCase15RoundRobinSkew: the flow support-lead-assign gives each new lead to the first of the reps sorted by their count of leads (a list step,
+// 19.10), and counts it on the rep. Six sign-ups one after another go two to each of three reps. Twenty at once are all given to a rep, and the
+// skew is measured: two runs that list before either counts give their leads to the same rep, and a count computed from a read made before
+// another run's count lags (it writes the same number, or its If-Match refuses it: precondition_failed, expected). The skew is accepted: there
+// is no argmin, and no lock is taken.
 func TestCase15RoundRobinSkew(t *testing.T) {
 	t.Parallel()
-	t.Skip("P3: a step calls no list; a flow cannot take the first of a list sorted by a stored counter (README, case 15)")
+	w := erptest.New(t)
+	sam := w.Person("sam")
+	if c, out, _ := w.Do(sam, "POST", "/sales_reps", `{"name":"Cheat","leads":-1}`); c == 201 {
+		t.Errorf("staff set the count of a rep: %d %v", c, out)
+	}
+	reps := []string{w.Make(sam, "/sales_reps", `{"name":"Ann"}`), w.Make(sam, "/sales_reps", `{"name":"Bo"}`), w.Make(sam, "/sales_reps", `{"name":"Cy"}`)}
+	lead := func(i int) (int, string) {
+		c, out, _ := w.Do(sam, "POST", "/leads", fmt.Sprintf(`{"name":"L%d","email":"l%d@co%d.com","company_size":10}`, i, i, i))
+		id, _ := out["id"].(string)
+		return c, id
+	}
+	given := func(rep string) int {
+		return w.Count(`SELECT count(*) FROM leads WHERE sales_rep_id = $1`, rep)
+	}
+	for i := range 6 {
+		c, id := lead(i)
+		if c != 201 {
+			t.Fatalf("sign-up %d: %d", i, c)
+		}
+		done(w, "support-lead-assign", id)
+	}
+	for _, r := range reps {
+		if n := given(r); n != 2 {
+			t.Errorf("one after another, rep %s has %d leads, want 2 each", r, n)
+		}
+	}
+	ids := make([]string, 20)
+	var wg sync.WaitGroup
+	for i := range ids {
+		wg.Go(func() {
+			if c, id := lead(100 + i); c == 201 {
+				ids[i] = id
+			}
+		})
+	}
+	wg.Wait()
+	for i, id := range ids {
+		if id == "" {
+			t.Fatalf("concurrent sign-up %d was refused", i)
+		}
+		done(w, "support-lead-assign", id)
+	}
+	counts := make([]int, len(reps))
+	for i, r := range reps {
+		counts[i] = given(r) - 2
+	}
+	if n := w.Count(`SELECT count(*) FROM leads WHERE sales_rep_id IS NULL`); n != 0 || counts[0]+counts[1]+counts[2] != 20 {
+		t.Errorf("%d leads have no rep, the reps have %v of the 20", n, counts)
+	}
+	t.Logf("20 concurrent sign-ups over 3 reps: %v, skew %d (an even split is 7, 7, 6)", counts, slices.Max(counts)-slices.Min(counts))
 }

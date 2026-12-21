@@ -119,7 +119,8 @@ func ItemReading(s Step, steps []Step, rows map[string]map[string]any, rd Readin
 	return rd
 }
 
-// outputsOf declares the outputs of a step as the save check does: the field of the answer each name keeps, and the code of an expected refusal.
+// outputsOf declares the outputs of a step as the save check does: the field of the answer each name keeps, and the code of an expected refusal;
+// of a list step, its ids and the first.
 func (o Ops) outputsOf(s Step) []condition.Field {
 	if s.Each != nil { // the join of an each
 		return eachFields()
@@ -129,6 +130,9 @@ func (o Ops) outputsOf(s Step) []condition.Field {
 	}
 	var out []condition.Field
 	op, found := o.c.ops[s.Operation]
+	if found && listOp(op.Operation) { // a list step: its ids and the first
+		return listFields(op.resource.Name)
+	}
 	for name, from := range s.Outputs {
 		switch fields := o.c.fieldsOf(op.resource.Name); {
 		case !found:

@@ -490,6 +490,9 @@ func TestEndedAtCreate(t *testing.T) {
 	failed := func(no map[string]any) map[string]any {
 		return map[string]any{"status": StepFailed, "outcome": map[string]any{"no": no}}
 	}
+	listed := func(ok map[string]any) map[string]any {
+		return map[string]any{"status": StepCompleted, "outcome": map[string]any{"ok": ok}}
+	}
 	for _, c := range []struct {
 		name string
 		rec  map[string]any
@@ -502,6 +505,13 @@ func TestEndedAtCreate(t *testing.T) {
 		{"a call with no status", failed(map[string]any{"code": CallNotAllowed}), false},
 		{"not landed", failed(map[string]any{"code": NotLanded, "status": 422}), false},
 		{"unknown", failed(map[string]any{"code": OutcomeUnknown, "status": 422}), false},
+		// 19.10: a list step, completed with its ids and its first in one write
+		{"a list", listed(map[string]any{"ids": []any{"a", "b"}, "first": "a"}), true},
+		{"an empty list", listed(map[string]any{"ids": []any{}, "first": nil}), true},
+		{"a list with no first", listed(map[string]any{"ids": []any{}}), false},
+		{"a list with a field", listed(map[string]any{"ids": []any{"a"}, "rank": json.Number("1")}), false},
+		{"a list whose first is no id", listed(map[string]any{"ids": []any{"a"}, "first": json.Number("1")}), false},
+		{"a list whose ids are no list", listed(map[string]any{"ids": "a", "first": "a"}), false},
 	} {
 		if got := endedAtCreate(c.rec); got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)

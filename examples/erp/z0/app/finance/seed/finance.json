@@ -128,7 +128,6 @@
  {"stepId":"fx","each":{"operationId":"list_fx_rates","parameters":{"fiscal_period_id":"$input.id"}},"steps":[
   {"stepId":"revalue","operationId":"create_close_task","requestBody":{"fiscal_period_id":"$input.id","name":{"concat":["fx revaluation ",{"ref":"$item.currency"}]}}}]}]}},
 {"name":"gl-lock","definition":{"trigger":{"type":"close_task.complete"},"steps":[
- {"stepId":"open","each":{"operationId":"list_close_tasks","parameters":{"fiscal_period_id":"$input.fiscal_period_id","status":"open"}},"steps":[
-  {"stepId":"look","operationId":"get_close_task","parameters":{"id":"$item.id"}}]},
- {"stepId":"lock","when":{"field":"$steps.open.count","eq":0},"operationId":"lock_fiscal_period","parameters":{"id":"$input.fiscal_period_id"},"expect":[{"row":"not-closing"}]}]}}
+ {"stepId":"open","operationId":"list_close_tasks","parameters":{"fiscal_period_id":"$input.fiscal_period_id","status":"open"}},
+ {"stepId":"lock","when":{"field":"$steps.open.first","eq":null},"operationId":"lock_fiscal_period","parameters":{"id":"$input.fiscal_period_id"},"expect":[{"row":"not-closing"}]}]}}
 ]

@@ -143,6 +143,28 @@ var saveRefusals = map[string]struct{ def, code, at string }{
 	"a sub step read after the join": {`{"steps":[{"stepId":"e","each":` + listRefunds + `,"steps":[{"stepId":"p","operationId":"create_payout","requestBody":{"amount":"$item.amount"},"outputs":{"x":"$response.body#/amount"}}]},` + pay + `,{"stepId":"q","operationId":"create_payout","requestBody":{"amount":"$steps.p.x"}}]}`, "unknown_path", "/definition/steps/2/requestBody/amount"},
 	"a sub id of an earlier step":    {`{"steps":[{"stepId":"p","delay":"1h"},{"stepId":"e","each":` + listRefunds + `,"steps":[` + eachPay + `]}]}`, "duplicate_name", "/definition/steps/1/steps/0/stepId"},
 	"a sub id of its each":           {`{"steps":[{"stepId":"p","each":` + listRefunds + `,"steps":[` + eachPay + `]}]}`, "duplicate_name", "/definition/steps/0/steps/0/stepId"},
+	// 19.10: the list step
+	"a list, an unknown field":    {listStep(`{"nope":1}`), "unknown_path", "/definition/steps/0/parameters/nope"},
+	"a list, not a Filter field":  {listStep(`{"amount":1}`), "unindexed_read", "/definition/steps/0/parameters/amount"},
+	"a list, a Secret":            {listStep(`{"pin":"1"}`), "unknown_path", "/definition/steps/0/parameters/pin"},
+	"a list, a bad operator":      {listStep(`{"status_gt":"new"}`), "unknown_path", "/definition/steps/0/parameters/status_gt"},
+	"a list, sort not a Sort":     {listStep(`{"sort":"amount"}`), "unindexed_read", "/definition/steps/0/parameters/sort"},
+	"a list, sort a Filter field": {listStep(`{"sort":"-status"}`), "unindexed_read", "/definition/steps/0/parameters/sort"},
+	"a list, sort no field":       {listStep(`{"sort":"nope"}`), "unknown_path", "/definition/steps/0/parameters/sort"},
+	"a list, sort a Secret":       {listStep(`{"sort":"pin"}`), "unknown_path", "/definition/steps/0/parameters/sort"},
+	"a list, sort a reference":    {`{` + onCreate + `"steps":[{"stepId":"l","operationId":"list_refund_requests","parameters":{"sort":"$input.channel"}}]}`, "unknown_path", "/definition/steps/0/parameters/sort"},
+	"a list with expect":          {`{"steps":[{"stepId":"l","operationId":"list_refund_requests","expect":["action_refused"]}]}`, "unknown_member", "/definition/steps/0/expect"},
+	"a list with outputs":         {`{"steps":[{"stepId":"l","operationId":"list_refund_requests","outputs":{"x":"$response.body#/items"}}]}`, "unknown_member", "/definition/steps/0/outputs"},
+	"a list with a body":          {`{"steps":[{"stepId":"l","operationId":"list_refund_requests","requestBody":{"amount":1}}]}`, "unknown_member", "/definition/steps/0/requestBody"},
+	"a list with a compensate":    {`{"steps":[{"stepId":"l","operationId":"list_refund_requests","compensate":{"operationId":"get_refund_request","parameters":{"id":"x"}}}]}`, "unknown_member", "/definition/steps/0/compensate"},
+	"a compensate that lists":     {`{"steps":[{"stepId":"a","operationId":"create_payout","requestBody":{"amount":1},"compensate":{"operationId":"list_refund_requests"}}]}`, "not_supported", "/definition/steps/0/compensate/operationId"},
+	"the ids as one id":           {`{"steps":[{"stepId":"l","operationId":"list_refund_requests"},{"stepId":"g","operationId":"get_refund_request","parameters":{"id":"$steps.l.ids"}}]}`, "kind_mismatch", "/definition/steps/1/parameters/id"},
+	"a list's other field":        {`{"steps":[{"stepId":"l","operationId":"list_refund_requests"},{"stepId":"g","operationId":"get_refund_request","parameters":{"id":"$steps.l.id"}}]}`, "unknown_path", "/definition/steps/1/parameters/id"},
+}
+
+// listStep is a definition of one list step "l" over the refund requests, with the parameters.
+func listStep(params string) string {
+	return `{"steps":[{"stepId":"l","operationId":"list_refund_requests","parameters":` + params + `}]}`
 }
 
 // eachPay is a step of the body of an each that makes a payout of the amount of its item.
@@ -157,8 +179,8 @@ func eachSteps(each, steps string) string {
 }
 
 // TestEachSaveChecks (18.57): an each over a list, with filter parameters of the Filter fields, a body that reads $item and the outputs of the
-// steps before it in the body, and a later step that reads the join, is saved; the refusals are the rows of saveRefusals. The text of a plain step
-// that calls a list is the one it was.
+// steps before it in the body, and a later step that reads the join, is saved; the refusals are the rows of saveRefusals. Since 19.10 a plain step
+// that calls a list is a list step, saved (TestAListStepSaves).
 func TestEachSaveChecks(t *testing.T) {
 	t.Parallel()
 	_, save := definitionApp(t)
@@ -172,12 +194,7 @@ func TestEachSaveChecks(t *testing.T) {
 	if code, body := save(eachSteps(`{"operationId":"list_refund_requests","parameters":{"status":"$input.channel"}}`, eachPay)); code != 422 { // no trigger: $input has no field
 		t.Errorf("a parameter that reads an input no trigger gives: %d %s", code, body)
 	}
-	code, body := save(`{"steps":[{"stepId":"a","operationId":"list_refund_requests"}]}`)
-	refusedAt(t, code, body, "not_supported", "/definition/steps/0/operationId")
-	if !strings.Contains(body, "a step calls no list, upload or download") {
-		t.Errorf("the refusal of a plain step that lists changed: %s", body)
-	}
-	_, body = save(eachSteps(`{"operationId":"nope"}`, eachPay))
+	_, body := save(eachSteps(`{"operationId":"nope"}`, eachPay))
 	if strings.Contains(body, "create_payout") || strings.Contains(body, "get_refund_request") { // the close ones of an each are lists
 		t.Errorf("an unknown operation of an each names an operation that is no list: %.300s", body)
 	}

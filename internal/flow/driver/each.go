@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/agentum-cloud/z0/internal/condition"
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
@@ -70,34 +71,15 @@ func (r *Runner) each(run map[string]any, tag string, def any, steps []fl.Step, 
 // the row keeps.
 func (r *Runner) snapshot(run map[string]any, tag string, def any, s fl.Step, rd fl.Reading, steps []fl.Step, rows map[string]map[string]any, at time.Time) (bool, error) {
 	node, try := fl.Step{ID: fl.SnapshotNode(s.ID)}, tryOf(run)
-	_, res, found := r.Engine.Ops.Find(s.Each.Operation)
-	if !found {
+	if _, _, found := r.Engine.Ops.Find(s.Each.Operation); !found {
 		return r.refused(node, try, http.StatusNotFound, fl.CallOperationGone, at, nil)
 	}
-	bound, ok := r.Engine.Ops.Values(s.Each.Operation, s.Each.Parameters, r.Engine.Ops.Env(def, steps, rd, at))
-	q := url.Values{}
-	for k, v := range bound {
-		if v == nil { // a filter on NULL lists nothing it means
-			ok = false
-		}
-		q.Set(k, fmt.Sprint(v))
-	}
-	if !ok {
-		return false, r.incident(tag, fl.WhyValue, s.ID) //mutant:equivalent negate-bool the run is an incident: a drive again reads it and stops
-	}
-	as := r.Engine.Host.AsCall(context.WithoutCancel(r.Ctx), run, fl.KeyForward, node.ID, "") // a list: no write, so no row to fence
-	most := r.Engine.Host.EachMax(r.Ctx)
-	recs, code := r.listAll(as, "/"+res.Plural, q, most+1)
+	recs, most, code, ok := r.listed(run, s.Each.Operation, s.Each.Parameters, r.Engine.Ops.Env(def, steps, rd, at), node.ID)
 	switch {
-	case code == http.StatusOK:
-	case code >= 400 && code < 500 && code != 408 && code != 429:
-		why := fl.CallReadRefused
-		if code == http.StatusForbidden {
-			why = fl.CallNotAllowed
-		}
-		return r.refused(node, try, code, why, at, nil)
-	default:
-		return false, r.later()
+	case !ok:
+		return false, r.incident(tag, fl.WhyValue, s.ID) //mutant:equivalent negate-bool the run is an incident: a drive again reads it and stops
+	case code != http.StatusOK:
+		return r.unlisted(node, try, code, at)
 	}
 	b := stepBody(r.ID, node, try, "", at)
 	items := make([]any, len(recs))
@@ -118,6 +100,72 @@ func (r *Runner) snapshot(run map[string]any, tag string, def any, s fl.Step, rd
 	default:
 		b["status"], b["outcome"] = fl.StepCompleted, map[string]any{"ok": kept}
 	}
+	return r.MakeRow(b)
+}
+
+// listed is the one list path of a run, of an each's snapshot and of a list step: the records of the list operation, filtered by params bound in
+// env, read through the public list as the run's account under the key of the step node (the read filter of the table in force applies: a record
+// the flow may not list is not there), every page up to the one that brings them past most, z0.flow.each_max. ok is false when a filter cannot be
+// computed or is NULL (a filter on NULL lists nothing it means); code is the status of the list.
+func (r *Runner) listed(run map[string]any, operation string, params map[string]any, env condition.Env, node string) (recs []map[string]any, most, code int, ok bool) {
+	_, res, _ := r.Engine.Ops.Find(operation)
+	bound, ok := r.Engine.Ops.Values(operation, params, env)
+	q := url.Values{}
+	for k, v := range bound {
+		if v == nil {
+			ok = false
+		}
+		q.Set(k, fmt.Sprint(v))
+	}
+	if !ok {
+		return nil, 0, 0, false
+	}
+	as := r.Engine.Host.AsCall(context.WithoutCancel(r.Ctx), run, fl.KeyForward, node, "") // a list: no write, so no row to fence
+	most = r.Engine.Host.EachMax(r.Ctx)
+	recs, code = r.listAll(as, "/"+res.Plural, q, most+1)
+	return recs, most, code, true
+}
+
+// unlisted is what a list that did not answer 200 makes of the step node: a refusal (a 4xx but 408 and 429) is its failed row, not_allowed for a
+// 403 and read_refused for the rest; anything else is asked again later.
+func (r *Runner) unlisted(node fl.Step, try, code int, at time.Time) (bool, error) {
+	if code >= 400 && code < 500 && code != 408 && code != 429 {
+		why := fl.CallReadRefused
+		if code == http.StatusForbidden {
+			why = fl.CallNotAllowed
+		}
+		return r.refused(node, try, code, why, at, nil)
+	}
+	return false, r.later()
+}
+
+// list does a list step decided at at (docs/flow.md, "a list"): the records the run's account may list by the step's filters and sort, read through
+// listed as an each's snapshot is, and the row of the step in one write: completed with the ids in the order of the list and the first (NULL when it
+// is empty), or failed each_too_many past z0.flow.each_max, never a prefix. No other field of a record is kept. Its row is the step's answer: a
+// redelivery, a restart and a retry past it read it and never list again.
+func (r *Runner) list(run map[string]any, tag string, def any, steps []fl.Step, s fl.Step, rd fl.Reading, at time.Time) (bool, error) {
+	try := tryOf(run)
+	recs, most, code, ok := r.listed(run, s.Operation, s.Parameters, r.Engine.Ops.Env(def, steps, rd, at), s.ID)
+	switch {
+	case !ok:
+		return false, r.incident(tag, fl.WhyValue, s.ID)
+	case code != http.StatusOK:
+		return r.unlisted(s, try, code, at)
+	}
+	b := stepBody(r.ID, s, try, "", at)
+	if len(recs) > most {
+		b["status"], b["outcome"] = fl.StepFailed, map[string]any{"no": map[string]any{"code": fl.IncidentEachTooMany}}
+		return r.MakeRow(b)
+	}
+	ids := make([]any, len(recs)) // never nil: an empty list is [], its first NULL
+	for i, rec := range recs {
+		ids[i] = rec["id"]
+	}
+	var first any
+	if len(ids) > 0 {
+		first = ids[0]
+	}
+	b["status"], b["outcome"] = fl.StepCompleted, map[string]any{"ok": map[string]any{"ids": ids, "first": first}}
 	return r.MakeRow(b)
 }
 

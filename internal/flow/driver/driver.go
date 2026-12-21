@@ -794,6 +794,9 @@ func (r *Runner) call(run map[string]any, tag string, def any, steps []fl.Step, 
 		}
 		return r.refused(s, tryOf(run), http.StatusNotFound, fl.CallOperationGone, at, nil)
 	}
+	if r.Engine.Ops.ListOp(s.Operation) { // a list step: its row is made over, in one write, so a row that is there was read back (Kept)
+		return r.list(run, tag, def, steps, s, rd, at)
+	}
 	env := r.Engine.Ops.Env(def, steps, rd, at)
 	for _, v := range []*map[string]any{&s.Parameters, &s.Body} { // a value that cannot be computed (it reads a step that did not complete) is never sent
 		bound, ok := r.Engine.Ops.Values(s.Operation, *v, env)

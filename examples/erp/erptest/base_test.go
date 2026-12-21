@@ -201,23 +201,19 @@ func TestProbeP2FlowDisablesAUser(t *testing.T) {
 	}
 }
 
-// P3 (cases 6, 15): a step keeps $response.body#/items/0/id of a list call, and the next step reads it.
+// P3 (cases 6, 15): a step lists, and the next step reads the first id it kept.
 //
-// GAP, narrower than "no list": the save refuses a call step of a list operation (422 not_supported "a step calls no list, upload or download",
-// at /definition/steps/0/operationId), a deliberate refusal. A lookup by a unique field is still possible: an each over the list filtered by it
-// (at most one item) with the dependent calls in its body (P4). What a flow cannot do: carry a value of an item past the each or across a wait
-// (the outputs of a body stay in the body), and take the first of a sorted list (case 15: an each filters by equality only, with no sort).
-// Also: a flow with no trigger cannot read $input (the save answers unknown_path "id is not an input"), so its trigger names the resource it
-// is started on.
+// Since 19.10 a call step of a list operation is a list step: it keeps $steps.<step>.ids and $steps.<step>.first, ids only, and a later step gets
+// a field by the id (case 15's round robin takes the first of a list sorted by a stored counter). Also: a flow with no trigger cannot read $input
+// (the save answers unknown_path "id is not an input"), so its trigger names the resource it is started on.
 func TestProbeP3OutputOfAList(t *testing.T) {
-	t.Skip("core gap: a flow cannot carry an item's value past an each or across a wait, nor take the first of a sorted list (a call step of a list is 422 not_supported; each filters by equality, with no sort)")
 	t.Parallel()
 	w := erptest.New(t)
 	o := w.Person("sam")
 	w.Make(o, "/customers", `{"code":"C1","name":"One"}`)
 	two := w.Make(o, "/customers", `{"code":"C2","name":"Two"}`)
 	fid, ver := w.Flow("p3-first", `{"trigger":{"type":"customer.patch","fields":["tier"]},"steps":[
-		{"stepId":"find","operationId":"list_customers","parameters":{"code":"$input.code"},"outputs":{"first":"$response.body#/items/0/id"}},
+		{"stepId":"find","operationId":"list_customers","parameters":{"code":"$input.code"}},
 		{"stepId":"read","operationId":"get_customer","parameters":{"id":"$steps.find.first"},"outputs":{"name":"$response.body#/name"}}]}`)
 	w.AddRows("customer", flowRow("p3-reads", "p3-first", "get", "list"), `{"key":"owner-starts","when":{"all":[{"field":"$actor.id","eq":"`+w.OwnerID()+`"},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}`)
 	w.Activate(ver)
@@ -253,8 +249,8 @@ func TestProbeP4EachByAnEdge(t *testing.T) {
 }
 
 // P5 (case 7): an accepted invitation is a record a flow joins to another record by its address. The accept starts a run of a flow on
-// invitation.accept whose input holds the address (measured); the join, an each over the customers of $input.email that marks the one it finds
-// (a call step cannot list, P3), is refused at the save.
+// invitation.accept whose input holds the address (measured); the join, an each over the customers of $input.email that marks the one it finds,
+// is refused at the save.
 //
 // GAP of contrib/identity, not of flow values: identity declares its addresses (invitation.email, user.email) as String fields, while core
 // offers z0.Email, which an app's address is. Core's kind rule holds as documented (a reference has the kind of the field it is compared with,

@@ -483,22 +483,9 @@ func btoi(b bool) int {
 func (v *checker) each(at string, o map[string]any) []condition.Field {
 	var item []condition.Field
 	if e, ok := v.object(at+"/each", o["each"], "operationId", "parameters"); ok {
-		if op, ok := v.operation(at+"/each/operationId", e["operationId"], true); ok {
+		if op, ok := v.operation(at+"/each/operationId", e["operationId"], callEach); ok {
 			item = slices.DeleteFunc(v.c.fieldsOf(op.resource.Name), func(f condition.Field) bool { return f.Secret })
-			p, isObject := e["parameters"].(map[string]any)
-			if e["parameters"] != nil && !isObject {
-				v.fail(at+"/each/parameters", faultSchema, "allowed: an object of field: value")
-			}
-			for _, k := range keys(p) {
-				switch f, known := filtered(op.resource, k); {
-				case !known || f.Secret:
-					v.fail(at+"/each/parameters/"+model.PointerToken(k), "unknown_path", "allowed: a field of "+op.resource.Name+" that is no Secret, or its range (_gt, _gte, _lt, _lte)")
-				case !f.Filter:
-					v.fail(at+"/each/parameters/"+model.PointerToken(k), "unindexed_read", "allowed: a field declared Filter(): the list asks for the records that are equal to the value, or in its range")
-				default:
-					v.value(at+"/each/parameters/"+model.PointerToken(k), p[k], v.c.fieldsOf(op.resource.Name), f.Name)
-				}
-			}
+			v.filters(at+"/each/parameters", e["parameters"], op.resource, false)
 		}
 	}
 	taken := maps.Clone(v.steps)
@@ -513,6 +500,45 @@ func (v *checker) each(at string, o map[string]any) []condition.Field {
 		}
 	}
 	return eachFields()
+}
+
+// filters checks the parameters x of a list of res, an each's or a list step's: each an equality or a range on a Filter field that is no Secret,
+// whose value is read before the list is made. sorts takes `sort` too (sort).
+func (v *checker) filters(at string, x any, res model.Resource, sorts bool) {
+	p, isObject := x.(map[string]any)
+	if x != nil && !isObject {
+		v.fail(at, faultSchema, "allowed: an object of field: value")
+	}
+	for _, k := range keys(p) {
+		pk := at + "/" + model.PointerToken(k)
+		if sorts && k == "sort" {
+			v.sort(pk, p[k], res)
+			continue
+		}
+		switch f, known := filtered(res, k); {
+		case !known || f.Secret:
+			v.fail(pk, "unknown_path", "allowed: a field of "+res.Name+" that is no Secret, or its range (_gt, _gte, _lt, _lte)")
+		case !f.Filter:
+			v.fail(pk, "unindexed_read", "allowed: a field declared Filter(): the list asks for the records that are equal to the value, or in its range")
+		default:
+			v.value(pk, p[k], v.c.fieldsOf(res.Name), f.Name)
+		}
+	}
+}
+
+// sort checks the sort of a list step: a literal, a sort key of the list of res (model.SortKeys: a Sort field that is no Secret, created_at or
+// updated_at), with a - in front to sort downwards. The driver sends it as it is, so the save and the run read the same name.
+func (v *checker) sort(at string, x any, res model.Resource) {
+	s, _ := x.(string)
+	name := strings.TrimPrefix(s, "-")
+	f, known := res.Field(name)
+	keyed := slices.ContainsFunc(model.SortKeys(res), func(k model.SortKey) bool { return k.Name == name })
+	switch {
+	case f.Secret || !known && !keyed:
+		v.fail(at, "unknown_path", "allowed: a literal sort key of "+res.Name+" (a field declared Sort(), created_at or updated_at), with a - in front to sort downwards")
+	case !keyed:
+		v.fail(at, "unindexed_read", "allowed: a field declared Sort(): the list is sorted by an index")
+	}
 }
 
 // filtered is the field the parameter k of an each's list filters: the field named k (equality), else the field of k as a range parameter of the
@@ -536,12 +562,35 @@ func eachFields() []condition.Field {
 	return []condition.Field{{Name: "count", Kind: kind}, {Name: "failed", Kind: kind}}
 }
 
+// listFields are the outputs of a list step over the resource res, as the save and the judge declare them: the ids it listed, in order, and the
+// first of them (NULL for none).
+func listFields(res string) []condition.Field {
+	id := model.Types[model.Ref].Name
+	return []condition.Field{{Name: "ids", Kind: "[]" + id, Target: res}, {Name: "first", Kind: id, Target: res}}
+}
+
+// listOp says op lists the records of a resource a page at a time: the operation of an each, or of a list step.
+func listOp(op model.Operation) bool { return op.Op == model.OpList && op.Result == model.ResultPage }
+
+// ListOp is listOp of the operation of an id, for the driver: a step that calls it is a list step.
+func (o Ops) ListOp(id string) bool {
+	op, _, found := o.Find(id)
+	return found && listOp(op)
+}
+
 // call checks a call: the operation, its parameters and body, and what the step keeps of the answer (outputs, expect). It returns the
-// fields of the slot of the step.
+// fields of the slot of the step. own is the call of a step; a compensate's is not, and lists nothing.
 func (v *checker) call(at string, o map[string]any, own bool) []condition.Field {
-	op, ok := v.operation(at+"/operationId", o["operationId"], false)
+	kind := callStep
+	if !own {
+		kind = callUndo
+	}
+	op, ok := v.operation(at+"/operationId", o["operationId"], kind)
 	if !ok {
 		return nil
+	}
+	if listOp(op.Operation) {
+		return v.listStep(at, o, op)
 	}
 	v.parameters(at, o["parameters"], op)
 	v.body(at+"/requestBody", o["requestBody"], op)
@@ -562,6 +611,18 @@ func (v *checker) call(at string, o map[string]any, own bool) []condition.Field 
 		out = append(out, kept...)
 	}
 	return out
+}
+
+// listStep checks a list step: its filters and sort, and none of the members of a call that sends: no requestBody, outputs, compensate (a read
+// has nothing to undo), or expect (a refused list is an incident; an empty one is no refusal). It keeps the ids it lists and the first.
+func (v *checker) listStep(at string, o map[string]any, op operation) []condition.Field {
+	for _, k := range []string{"requestBody", "outputs", "expect", "compensate"} {
+		if _, has := o[k]; has {
+			v.fail(at+"/"+k, faultUnknownMember, "a list step keeps the ids it lists: allowed: stepId when end operationId parameters")
+		}
+	}
+	v.filters(at+"/parameters", o["parameters"], op.resource, true)
+	return listFields(op.resource.Name)
 }
 
 // maxExpectRows is the most rows a step lists in expect.
@@ -599,33 +660,43 @@ func (v *checker) expect(at string, x any, allowed []string, rows bool) []condit
 	return expectFields(rows, true)
 }
 
-// operation is the operation of an id a step may call; listing is for the operation of an each, which is a list and no other.
-func (v *checker) operation(at string, x any, listing bool) (operation, bool) {
+// calls is what a place of a definition may call (operation): a step's call, one record's operation or a list (ids only); a compensate's, one
+// record's operation; an each's, a list.
+type calls int
+
+const (
+	callStep calls = iota
+	callUndo
+	callEach
+)
+
+// operation is the operation of an id the place kind may call.
+func (v *checker) operation(at string, x any, kind calls) (operation, bool) {
 	id, _ := x.(string)
 	op, ok := v.c.ops[id]
 	if !ok {
-		v.fail(at, "unknown_operation", "allowed: an operationId of the app; close ones: "+strings.Join(v.close(id, listing), ", ")+"; the entry's catalogue link lists all")
+		v.fail(at, "unknown_operation", "allowed: an operationId of the app; close ones: "+strings.Join(v.close(id, kind), ", ")+"; the entry's catalogue link lists all")
 		return operation{}, false
 	}
-	if code, detail := v.refusal(op, listing); code != "" {
+	if code, detail := v.refusal(op, kind); code != "" {
 		v.fail(at, code, detail)
 		return operation{}, false
 	}
 	return op, true
 }
 
-// refusal is why a step may not call op, as a code and a detail; the code is "" when it may.
-func (v *checker) refusal(op operation, listing bool) (code, detail string) {
+// refusal is why the place kind may not call op, as a code and a detail; the code is "" when it may.
+func (v *checker) refusal(op operation, kind calls) (code, detail string) {
 	switch {
 	case OwnResource(op.resource.Name):
 		return "module_resource", "the engine's own resources cannot be called by a flow"
 	case op.Action != nil && ownedByCore(op):
 		return faultNotSupported, "a run is no person: the write " + op.Action.Name + " of " + op.resource.Name + " is made by core's own route alone"
-	case listing && (op.Op != model.OpList || op.Result != model.ResultPage):
+	case kind == callEach && !listOp(op.Operation):
 		return faultNotSupported, "an each lists the records of a resource: its operation is a list"
-	case listing: // a list: the checks of a plain step below do not refuse it
+	case kind != callUndo && listOp(op.Operation): // a list, of an each or a step: the checks of a call below do not refuse it
 	case op.Op == "" || op.Result == model.ResultPage || op.Result == model.ResultFile || op.Result == model.ResultBatch:
-		return faultNotSupported, "a step calls no list, upload or download"
+		return faultNotSupported, "a step calls no upload, download or batch, and a compensate no list"
 	case op.Effect != model.EffectRead && !op.Idempotent:
 		return faultNotSupported, "a step that writes calls an operation that takes an Idempotency-Key: a lost answer is sent again under it"
 	case v.event != "" && v.event == op.Key(op.resource):
@@ -636,11 +707,11 @@ func (v *checker) refusal(op operation, listing bool) (code, detail string) {
 
 // close lists at most 12 of the operationIds a step may call, the ones that share the most words (the parts between underscores) with id
 // first, then by name; with no word in common, the first 12 by name.
-func (v *checker) close(id string, listing bool) []string {
+func (v *checker) close(id string, kind calls) []string {
 	words := strings.Split(id, "_")
 	var ids []string
 	for k, op := range v.c.ops {
-		if code, _ := v.refusal(op, listing); code == "" {
+		if code, _ := v.refusal(op, kind); code == "" {
 			ids = append(ids, k)
 		}
 	}

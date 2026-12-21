@@ -3629,8 +3629,9 @@ export interface components {
                 outputs?: {
                     [key: string]: string;
                 };
+                /** @description the path parameter id; of a list, its filters (field: value, an equality or a range on a Filter field) and sort, a Sort field or one with a - in front */
                 parameters?: {
-                    id?: string | number | boolean | Record<string, never>;
+                    [key: string]: string | number | boolean | Record<string, never>;
                 } | null;
                 /** @description field: value, a value being a literal, a reference ($input.f, $steps.id.output), a term of the value grammar ({"*": [a, b]}), or {"literal": x}, x as written: any other object is a term */
                 requestBody?: {
@@ -3703,8 +3704,9 @@ export interface components {
             outputs?: {
                 [key: string]: string;
             };
+            /** @description the path parameter id; of a list, its filters (field: value, an equality or a range on a Filter field) and sort, a Sort field or one with a - in front */
             parameters?: {
-                id?: string | number | boolean | Record<string, never>;
+                [key: string]: string | number | boolean | Record<string, never>;
             } | null;
             /** @description field: value, a value being a literal, a reference ($item.f, $input.f, $steps.id.output), a term of the value grammar, or {"literal": x} */
             requestBody?: {

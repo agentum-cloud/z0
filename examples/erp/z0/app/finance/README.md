@@ -48,11 +48,13 @@ warning was logged at the start.
     holding a vote that is not by its author. A request is used once, and one cited for another version is a 409.
   - (b) A run over the weekly limit: the person cites the approval and the run waits on the state. No flow citation (N2) is needed.
 - **Count and sum.** Every G1 total is a permission-table aggregate: the sum of a run's payments, the sum of a payroll run's nets and of the
-  run before, and the count of open close tasks. No list count or sum is needed. A flow that needs a count reads `$steps.<each>.count` of an
-  `each` with a `get` body (gl-lock).
+  run before, and the count of open close tasks. No list count or sum is needed. gl-lock asks "is a task open" by a list step (19.10): it
+  locks when `$steps.open.first` is NULL (before, an `each` with a `get` body, whose `count` it read).
 - **`each`.** Payroll is in `payroll/README.md`. A list filters by equality only, so "due by next week" is the flag `due`, set by the date
   flow ap-due a week before `due_at` (the §6 workaround). It costs one flow, one action and one field.
-- **P3 is not hit by case 6.** The close starts on the period's `close_from` (an `at` trigger), not from a list in a step.
+- **P3 and case 6.** The close starts on the period's `close_from` (an `at` trigger), not from a list in a step, and stays so after 19.10: a
+  list step starts no run, so the close by a list would be a schedule plus an `each` over the periods due, with the dates it already ran
+  kept apart; the `at` trigger is one run for each period at its date, kept by the engine. The list step replaces gl-lock's count (above).
 - **The bank.** Its address is the record `bank_connection{url}`, which only the owner writes and staff neither write nor read (403). The
   seed names nobody; the owner puts in force the row that names them. The handler sends only while there is exactly one connection (two
   is no choice it makes). The transfer's idempotency key is the record's id. When the first answer is lost, the redelivery under the same

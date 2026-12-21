@@ -24,7 +24,7 @@ import (
 // TestCase06CloseAndLock: the close of a period (the flow gl-close, on the period's close_from; started here by the owner, as a person may start
 // a date flow by hand, the date path being case 5's) starts it, makes the fixed tasks and one revaluation for each currency the period has a
 // rate of (an each). The period cannot be locked while a task is open (a row counts them); when the last task is done, the flow gl-lock locks it
-// (an each over the open tasks is its count; two last tasks done at one instant, both runs end done, the late lock refused by the row the step
+// (a list step of the open tasks: it locks when the first is NULL; two last tasks done at one instant, both runs end done, the late lock refused by the row the step
 // expects), and the module's SQL refuses every posting into it: 422 database_refused. A raw write neither
 // moves an entry out of the locked period, deletes it, changes or deletes its lines (Z0F02), nor deletes the period (Z0F03).
 func TestCase06CloseAndLock(t *testing.T) {

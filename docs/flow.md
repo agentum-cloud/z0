@@ -66,8 +66,25 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   last two are "Schedules" and "Dates" below.
 - **a call**: `operationId`, `parameters`, `requestBody` (values, below), `outputs` (the only thing a step
   keeps and a later step reads: `$response.body#/<field>`), `expect`, and `compensate`, the call that undoes the step ("Compensate" below).
-  A step calls no list, upload or download (the save refuses it, `not_supported`): a list is an `each`'s (below), and a lookup of one
-  record by a filter is an `each` over that list with the dependent calls in its body.
+  A step calls no upload, download or batch (the save refuses it, `not_supported`); a list is a list step's or an `each`'s (below).
+- **a list**: a call of a list operation keeps the ids of the records it lists, and nothing else of them:
+
+  ```json
+  {"steps": [{"stepId": "pick", "operationId": "list_sales_reps", "parameters": {"active": true, "sort": "leads"}},
+             {"stepId": "assign", "when": {"field": "$steps.pick.first", "ne": null}, "operationId": "assign_lead",
+              "parameters": {"id": "$input.id"}, "requestBody": {"sales_rep_id": "$steps.pick.first"}}]}
+  ```
+
+  Its `parameters` are the filters an `each` takes (below) and `sort`, a literal: a field declared `Sort()`, `created_at` or `updated_at`, with
+  a `-` in front to sort downwards (the list's own `?sort=`; the record id breaks ties; `created_at` when there is none). The save refuses a
+  field that is not `Sort()` (`unindexed_read`) and one the list has not (`unknown_path`), and a list step has no `requestBody`, `outputs`,
+  `expect` or `compensate` (`unknown_member`). Later steps read `$steps.<step>.ids`, the ids in the order of the list (a set: `has` and
+  `lacks` read it), and `$steps.<step>.first`, the first id, NULL when the list is empty: the step after decides with `when`. A step that wants
+  a field of a record gets it by its id, judged as any call. The list is read as an each's is: once, as the flow's account, through the public
+  list, so the read filter of the table in force applies and a record the flow may not list is not in it; the step's row keeps the ids, and a
+  redelivery, a restart and a `retry` past it read the row and never list again. A list of more than `z0.flow.each_max` records is the incident
+  `each_too_many` at the step, never a prefix; a refused list (a 403 `not_allowed`, any other 4xx `read_refused`) is an incident, and an empty
+  one is no refusal.
 - **Values** (of `parameters`, `requestBody`, a table's `inputs`, an each's `parameters`, `compensate`) are written by one rule, so a term and a
   literal object are never mistaken for each other:
   - a string, a number or a boolean is itself, but a string that starts with `$` is a reference (`$input.<field>`, `$steps.<step>.<output>`,

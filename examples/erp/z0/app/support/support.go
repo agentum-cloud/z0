@@ -63,14 +63,35 @@ func (Lead) Fields() []z0.Field {
 	}
 }
 
+// Edges: the sales rep the lead is given to.
+func (Lead) Edges() []z0.Edge { return []z0.Edge{z0.To("sales_rep", SalesRep{}).Optional().Strict()} }
+
 // Actions of a lead.
 func (Lead) Actions() []z0.Action {
 	return []z0.Action{
+		z0.Act("assign").Input("sales_rep_id").Comment("Give the lead to a sales rep: the flow support-lead-assign's alone."),
 		z0.Act("classify").Input("segment").Comment("The segment, once: the intake flow's alone."),
 		z0.Act("schedule").Input("follow_up_at").Comment("When the nurture mail goes: the intake flow, or staff while the lead is new."),
 		z0.Act("contact").Sets("status", "contacted").From("new"),
 		z0.Act("qualify").Sets("status", "qualified").From("new"),
 	}
+}
+
+// SalesRep is a person of sales. The flow support-lead-assign gives each new lead to the rep with the fewest (the first of the list sorted by
+// leads) and counts it on the rep: a round robin.
+type SalesRep struct{ z0.Schema }
+
+// Fields of a rep.
+func (SalesRep) Fields() []z0.Field {
+	return []z0.Field{
+		z0.String("name").MaxLen(200).Title(),
+		z0.Int("leads").Min(0).Default(0).Strict().Sort().Comment("How many leads the rep was given, as the assign flow counts them: it gives the next one to the fewest."),
+	}
+}
+
+// Actions of a rep.
+func (SalesRep) Actions() []z0.Action {
+	return []z0.Action{z0.Act("count").Input("leads").Comment("Count a lead given to the rep: the assign flow's alone.")}
 }
 
 // FreeMailDomain is a domain of free mail (gmail.com): a lead whose address is at one is a consumer (b2c).

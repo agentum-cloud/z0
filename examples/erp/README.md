@@ -72,7 +72,7 @@ so a second code of one purpose to one address (a second invitation, a resend) i
 |---|---|---|
 | P1 a flow on the proof of an address starts one run | 7, 14, 15 | pass, with the trigger `user.proof`. ann's first run ends before her reset, so only the `$old` atom refuses the second run; the control without it counts 2. A flow on `user.patch` hears no proof, though the event's Op is `patch` (`docs/identity.md`, "Events of the user") |
 | P2 a flow step calls `disable` on a user, under a row that names the flow | 8 | pass; the person's token is 401 after it |
-| P3 a step keeps `$response.body#/items/0/id` of a list call | 6, 15 | **gap**, narrower than "no list": a call step of a list is refused at the save (422 `not_supported`), but a lookup by a unique field is an `each` with the dependent calls in its body. What a flow cannot do: carry a value of an item past the `each` or across a `wait`, and take the first of a sorted list (`each` filters by equality, with no sort) |
+| P3 a step lists, and a later step reads the first id | 6, 15 | pass since 19.10: a call step of a list is a list step, which keeps `$steps.<step>.ids` and `.first`, ids only (`docs/flow.md`, "a list"); a later step gets a field by the id. Case 15's round robin takes the first of a list sorted by a stored counter |
 | P4 `each` over a list filtered by an edge (`vendor_id`) | 2, 17 | pass |
 | P5 an accepted invitation is joined to a record by address | 7 | the accept starts a run whose input holds the address: pass. The join is a **gap of contrib/identity**: it declares its addresses (`invitation.email`, `user.email`) as String, not core's `z0.Email`, so core's kind rule refuses the filter (422 `kind_mismatch`). Its story is identity's addresses as `z0.Email`, not a cast in flow values; until then a field joined to identity's address is a String |
 | P6 a seed table of one module names a seed flow of another document | N3 | pass, the flow's document before or after the table's |
@@ -94,4 +94,4 @@ trigger of the resource it runs on.
 | rows the tests add, test-only | 5 owner rows (`Person`: get a user, invite, make a staff member; `Standing`: make a machine client, its secret), beside each probe's own |
 
 Wall time (one run of `go test ./erptest/`, every test in parallel, 2026-12-20): 9.5 s. Each test: TestBaseTokens 8.6 s,
-TestMasterStaffOnly 6.3 s, P1 4.3 s (its control 5.5 s), P2 6.4 s, P4 6.5 s, P5 7.4 s, P6 2.3 s and 2.5 s; P3 and the P5 join are skipped.
+TestMasterStaffOnly 6.3 s, P1 4.3 s (its control 5.5 s), P2 6.4 s, P4 6.5 s, P5 7.4 s, P6 2.3 s and 2.5 s; the P5 join is skipped (P3 was too, until 19.10).

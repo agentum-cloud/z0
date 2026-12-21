@@ -339,7 +339,8 @@ func stepHook(mayCreate hook, send func() Sending) hook {
 // endedAtCreate says rec is the row of a step made already over, in one write: a wait completed as matched, a wait failed with a code of a wait
 // (the wait step has no row while it waits: its flow_waits row is its state, and the row it ends in is made once the wait has ended), or a call
 // refused before anything was sent, failed with a status and a code of CallRefusals; of an each, its snapshot (completed with the items, or failed
-// with a code of EachIncidents) and its join (completed with the count and the failed).
+// with a code of EachIncidents) and its join (completed with the count and the failed); a list step (completed with the ids and the first, an id
+// or NULL, or failed as a snapshot is).
 func endedAtCreate(rec map[string]any) bool {
 	switch rec["status"] {
 	case StepCompleted:
@@ -348,8 +349,11 @@ func endedAtCreate(rec map[string]any) bool {
 		_, items := ok["items"].([]any)
 		_, count := ok["count"].(json.Number)
 		_, failed := ok["failed"].(json.Number)
+		_, ids := ok["ids"].([]any)
+		first, hasFirst := ok["first"]
+		_, firstID := first.(string)
 		return versionlife.SameJSON(rec["outcome"], map[string]any{"ok": map[string]any{"outcome": WaitMatched}}) ||
-			len(o) == 1 && (len(ok) == 1 && items || len(ok) == 2 && count && failed)
+			len(o) == 1 && (len(ok) == 1 && items || len(ok) == 2 && (count && failed || ids && hasFirst && (first == nil || firstID)))
 	case StepFailed:
 		o, _ := rec["outcome"].(map[string]any)
 		no, _ := o["no"].(map[string]any)
