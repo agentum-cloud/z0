@@ -3,8 +3,8 @@
 
 package main
 
-// Scenario 21, phase 4: the three channels that do not pass through a person's request: MCP (row 14), an outbox handler (row 16) and a flow (row 17),
-// and F6 by flow (the claim as a flow run). Each row has a control (B's own works) and a mutation (the row that bounds the channel is broken and the
+// Scenario 21, phase 4: the three channels that do not pass through a person's request: MCP (row 14), an outbox handler (row 16) and a flow (row 17).
+// Each row has a control (B's own works) and a mutation (the row that bounds the channel is broken and the
 // row must fail).
 
 import (
@@ -278,7 +278,7 @@ func (f *fx) r17(variant string) {
 	}
 	f.addRow("r17", "doc", []string{starterInOrg}, fmt.Sprintf(`{"key":"flow-reads","then":{"effect":"allow"},"when":{"all":[{"field":"$actor.id","eq":%q},{"field":"$request.action","in":["get"]},{"field":"$input.starter_in_org","gte":1}]}}`, fid))
 	f.addRow("r17", "note", []string{starterInOrg}, fmt.Sprintf(`{"key":"flow-creates","then":{"effect":"allow"},"when":{"all":[{"field":"$actor.id","eq":%q},{"field":"$request.action","in":["create"]}%s]}}`, fid, starter))
-	// a write reads every ref it carries as the actor (F6): the note's org is read by the flow's account, so a row on org lets it, bound to the starter
+	// a create judges every ref it names as the actor: the note's org is read by the flow's account, so a row on org lets it, bound to the starter
 	orgStarter := `,{"field":"$input.starter_org","gte":1}`
 	if variant == "nostarter" {
 		orgStarter = ""
@@ -340,51 +340,6 @@ func TestRow17(t *testing.T) {
 				t.Error("r17 still holds without the condition on the starter")
 			}
 		})
-	}
-}
-
-// TestF6ByFlow: the claim of an invite as a flow run. The invitee starts the run, the account of the flow claims the seat. The Hook of claim sets
-// user_id to the actor of the write, which is the flow, never the starter, and a step reads no starter: the flow cannot seat its starter. The test
-// pins what a run does today; when core lets a step name its starter, it fails, and the fixture seats by claim again.
-func TestF6ByFlow(t *testing.T) {
-	t.Parallel()
-	f := newFx(t, seed)
-	f.owner()
-	f.signup("invB") // the address of B's pending invite
-	fid := f.create("f6", "owner", "/flows", `{"name":"seat_by_claim"}`)
-	f.addRow("f6", "member", nil, fmt.Sprintf(`{"key":"flow-claims","then":{"effect":"allow"},"when":{"all":[{"field":"$actor.id","eq":%q},{"field":"$request.action","in":["get","claim"]},{"field":"state","eq":"invited"}]}}`, fid))
-	f.addRow("f6", "flow_run", nil, `{"key":"person-starts","then":{"effect":"allow"},"when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","in":["create","get"]}]}}`)
-	for _, p := range []string{`"parameters":{"id":"$input.id"}`, `"parameters":{"member_id":"$input.id"}`, `"parameters":{"member":"$input.id"}`, `"requestBody":{}`} { // the name of the path parameter of the action
-		// with no trigger a run's $input has no field to name (the finding): the flow declares a resource through the trigger of an invite, and is started by hand
-		def := `{"trigger":{"type":"member.create"},"steps":[{"stepId":"claim","operationId":"claim_member",` + p + `}]}`
-		code, out := f.do("owner", "POST", "/flow_versions", fmt.Sprintf(`{"flow_id":%q,"definition":%s}`, fid, def))
-		f.notes = append(f.notes, fmt.Sprintf("f6: the step with %s: %d %.160s", p, code, out))
-		if code == 201 {
-			code, out = f.do("owner", "POST", "/flows/"+fid+"/activate", fmt.Sprintf(`{"active_version_id":%q}`, field(out, "id")))
-			f.ok("f6", code == 200, "activate: %d %.200s", code, out)
-			break
-		}
-	}
-	code, out := f.do("invB", "POST", "/flow_runs", fmt.Sprintf(`{"flow_id":%q,"record_id":%q}`, fid, f.id["B.inv"]))
-	f.notes = append(f.notes, fmt.Sprintf("f6: start as the invitee: %d %.200s", code, out))
-	// the second finding of F6: a run names its flow, a ref the actor reads, and no row lets an invitee read a flow. It is pinned as it is today: the
-	// start is refused, so no run seats anybody; a row that opens flows to every person would start it, and then the Hook still seats the flow, not the invitee.
-	f.ok("f6", code == 400 && strings.Contains(out, "unknown_reference"), "the start by the invitee changed: %d %.300s (a run now starts: read its seat below)", code, out)
-	var runs []map[string]any
-	if code == 201 || code == 202 {
-		runs = f.settle("f6", fid, 1)
-	}
-	var state, user string
-	_ = f.pool.QueryRow(context.Background(), `SELECT state, coalesce(user_id::text, '') FROM members WHERE id = $1::uuid`, f.id["B.inv"]).Scan(&state, &user)
-	for _, r := range runs {
-		f.notes = append(f.notes, fmt.Sprintf("f6: run %v why=%v node=%v; the seat is %s, user_id %q (the invitee is %s, the flow %s)", r["status"], r["why"], r["node"], state, user, f.uid["invB"], fid))
-	}
-	f.ok("f6", user != f.uid["invB"], "F6 is fixed in core: the flow seated its starter (%s, %s)", state, user)
-	for _, n := range f.notes {
-		t.Log(n)
-	}
-	for c, why := range f.failed {
-		t.Errorf("%s: %s", c, why)
 	}
 }
 

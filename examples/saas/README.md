@@ -12,7 +12,7 @@ PostgreSQL of `Z0_TEST_PG`.
 |---|---|
 | `scenario_test.go` | the scenario over HTTP: sign-up, first seat, invite, tree, head and manager reads, keep-one-admin, an agent key; a mutation per row group |
 | `isolation_test.go` | rows 1 to 15 and 18 to 21 of the matrix (two orgs, A and B, and a person P in both): each row is a control (B reads its own) and an assertion (B cannot tell A's record from a ghost id, and B's view is byte-identical after A churns); 30 mutations (rows removed, org conditions widened, rows opened) each want their rows to fail |
-| `channels_test.go` | row 14 (MCP `open` and `run` with a key whose audience is `<resource>/mcp`), row 16 (an outbox handler on the invite; its mutation is a handler that writes into B), row 17 (a flow `doc.create` -> note; its mutations are a flow naming A's org, and the same flow with its rows no longer bound to the starter), F6 by flow |
+| `channels_test.go` | row 14 (MCP `open` and `run` with a key whose audience is `<resource>/mcp`), row 16 (an outbox handler on the invite; its mutation is a handler that writes into B), row 17 (a flow `doc.create` -> note; its mutations are a flow naming A's org, and the same flow with its rows no longer bound to the starter) |
 | `measure_test.go` | B lists its docs beside 10,000 docs of A: the buffers of docs one list reads are the same, within an index descent (the work bound of RT89 Q1) |
 
 ## Measure (2026-12-11, z0 `feat/scenario-saas`)
@@ -37,19 +37,9 @@ planner's statistics and the shared buffers.
 | 1 to 13, 15, 18, 19, 20, 21 | fits: rows and the `org_id` edge alone hold, each with a control and a mutation |
 | 14 MCP | fits, but a key needs the scopes of every ref a write reads (`orgs:read`, `departments:read` beside `docs:create`): a create through a key with `docs:create` alone is 400 `unknown_reference` |
 | 16 outbox handler | fits: the handler acts for the admin who made the invite (`AsHandlerFor`), reads it, mails it, writes nothing |
-| 17 flow | workaround: the flow's account needs a row on `org` (get, bound to the starter) as well as on `doc` and `note`, because a write reads every ref it carries as the actor; the starter is bound by the input `starter_in_org` over `person` (F1) |
+| 17 flow | workaround: the flow's account needs a row on `org` (get, bound to the starter) as well as on `doc` and `note`, because a create judges every ref it names as the actor; the starter is bound by the input `starter_in_org` over `person` (F1) |
 | invite | workaround: an admin's `POST /members` writes no user; the person claims the seat |
-| claim (F6) | **cannot**: see below |
+| claim | fits: the row `invitee-claims` (F6, fixed in core by 19.6: a write judges only the references it names, and a claim names no org) |
 | per-org flow runs and audit | **cannot** with rows: `flow_runs`, `audits` and `decisions` are the owner's, B's admin is 403 (pinned in r17 and r19) |
 | per-org rules, flows, settings | cannot (gap 15): not tested |
 
-## F6, by flow
-
-No row lets the invitee claim without reading the org (a patch reads every ref it carries, `internal/engine/refs.go`); a row that lets
-them read it weakens isolation. Tried as a flow, live (`TestF6ByFlow`):
-1. A flow with no trigger cannot name the record: `$input.id` is `unknown_path`. A trigger of `member.create` declares the resource.
-2. The invitee starts the run (`POST /flow_runs`): 400 `unknown_reference`. A run names its flow, a ref the actor reads, and no row lets an invitee read a flow.
-3. Past that, the Hook of `claim` sets `user_id` to the actor of the write, which is the flow's id, and a step reads no starter, so the flow cannot seat its starter.
-
-The test pins step 2; when core lets a ref be read as the actor's narrower right, or `in` of a string against `values`, it fails and the fixture
-seats by claim again.
