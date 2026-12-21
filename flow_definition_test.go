@@ -144,6 +144,7 @@ var saveRefusals = map[string]struct{ def, code, at string }{
 	"a sub id of an earlier step":    {`{"steps":[{"stepId":"p","delay":"1h"},{"stepId":"e","each":` + listRefunds + `,"steps":[` + eachPay + `]}]}`, "duplicate_name", "/definition/steps/1/steps/0/stepId"},
 	"a sub id of its each":           {`{"steps":[{"stepId":"p","each":` + listRefunds + `,"steps":[` + eachPay + `]}]}`, "duplicate_name", "/definition/steps/0/steps/0/stepId"},
 	// 19.10: the list step
+	"a list, no object":           {`{"steps":[{"stepId":"l","operationId":"list_refund_requests","parameters":"status"}]}`, "schema", "/definition/steps/0/parameters"},
 	"a list, an unknown field":    {listStep(`{"nope":1}`), "unknown_path", "/definition/steps/0/parameters/nope"},
 	"a list, not a Filter field":  {listStep(`{"amount":1}`), "unindexed_read", "/definition/steps/0/parameters/amount"},
 	"a list, a Secret":            {listStep(`{"pin":"1"}`), "unknown_path", "/definition/steps/0/parameters/pin"},

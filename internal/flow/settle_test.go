@@ -505,6 +505,8 @@ func TestEndedAtCreate(t *testing.T) {
 		{"a call with no status", failed(map[string]any{"code": CallNotAllowed}), false},
 		{"not landed", failed(map[string]any{"code": NotLanded, "status": 422}), false},
 		{"unknown", failed(map[string]any{"code": OutcomeUnknown, "status": 422}), false},
+		{"an each's snapshot", listed(map[string]any{"items": []any{}}), true},
+		{"a snapshot with more", listed(map[string]any{"items": []any{}, "first": nil}), false},
 		// 19.10: a list step, completed with its ids and its first in one write
 		{"a list", listed(map[string]any{"ids": []any{"a", "b"}, "first": "a"}), true},
 		{"an empty list", listed(map[string]any{"ids": []any{}, "first": nil}), true},

@@ -130,7 +130,7 @@ func (o Ops) outputsOf(s Step) []condition.Field {
 	}
 	var out []condition.Field
 	op, found := o.c.ops[s.Operation]
-	if found && listOp(op.Operation) { // a list step: its ids and the first
+	if listOp(op.Operation) { // a list step: its ids and the first (an operation not found is the zero one, no list)
 		return listFields(op.resource.Name)
 	}
 	for name, from := range s.Outputs {

@@ -141,6 +141,49 @@ func TestAListStepOverTheBoundIsAnIncidentNeverAPrefix(t *testing.T) {
 	})
 }
 
+// TestARefusedListIsAnIncident: a list step has no expect, so a refused list is an incident at the step, its one failed row keeping the status
+// and the code: a 403 is not_allowed, any other refusal read_refused; nothing after it runs.
+func TestARefusedListIsAnIncident(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		var mu sync.Mutex
+		status := 0
+		tap(t, func(next http.Handler, rw http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			s := status
+			mu.Unlock()
+			if r.Method == "GET" && r.URL.Path == "/list_rows" {
+				problem(rw, s, "refused")
+				return
+			}
+			next.ServeHTTP(rw, r)
+		})
+		w := listWorld(t, mk, "10")
+		w.listRows("b", 1)
+		for i, c := range []struct {
+			status int
+			why    string
+		}{{http.StatusForbidden, fl.CallNotAllowed}, {http.StatusNotFound, fl.CallReadRefused}} {
+			mu.Lock()
+			status = c.status
+			mu.Unlock()
+			run := w.eachRun(defOf(pickTop, gotRank, mkRank), fmt.Sprint("k", i))
+			if got := w.ends(run); got != fl.RunIncident {
+				t.Fatalf("%s: %v", got, w.steps(run))
+			}
+			if r := w.run(run); r["why"] != c.why || r["node"] != "pick" {
+				t.Errorf("a list refused %d: the incident is %v at %v, want %s", c.status, r["why"], r["node"], c.why)
+			}
+			if st := w.steps(run); len(st) != 1 || st["pick"]["status"] != fl.StepFailed || codeOf(st["pick"]) != c.why {
+				t.Errorf("a list refused %d: rows %v", c.status, st)
+			}
+		}
+		if n := len(w.refunds()); n != 0 {
+			t.Errorf("%d refunds after a refused list", n)
+		}
+	})
+}
+
 // TestAnEmptyListHasANullFirst: a list of no record is no refusal: the step is completed with no id and a NULL first, a `when` on the first decides
 // the steps after it (the one that reads an id is skipped, the one for none runs), and the run is done.
 func TestAnEmptyListHasANullFirst(t *testing.T) {

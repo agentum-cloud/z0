@@ -227,7 +227,7 @@ func TestTheGrammarsRefuseWhatTheCodeRefuses(t *testing.T) {
 	for _, name := range []string{"an unknown member", "the option of a flow", "no step", "two actions", "expect, a 404", "expect, the old name",
 		"expect, bare not_allowed", "expect, undetermined", "expect, insufficient_scope", "expect, read_refused", "expect, operation_gone", "expect, not_landed",
 		"expect, the default row", "expect, a row not of a key form", "expect, a row and a member", "expect, a row on a wait",
-		"an each of 17 steps", "a wait in an each", "a delay in an each", "an end in an each", "an each in an each", "steps without an each", "an each without steps", "an each and a call"} {
+		"an each of 17 steps", "a wait in an each", "a delay in an each", "an end in an each", "an each in an each", "steps without an each", "an each without steps", "an each and a call", "a list, no object"} {
 		c, ok := saveRefusals[name]
 		if !ok {
 			t.Fatalf("no refusal %q in saveRefusals", name)
