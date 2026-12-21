@@ -327,3 +327,41 @@ func FuzzValidate(f *testing.F) {
 		}
 	})
 }
+
+// TestAListStepsParametersAndOutputs (19.10): a list step's parameters are an object of filters and a sort, as an each's are filters (anything else
+// is refused at the parameters); its outputs, at the save and at the run, are the ids, a set of ids of the listed resource, and the first, one id.
+func TestAListStepsParametersAndOutputs(t *testing.T) {
+	t.Parallel()
+	rs := []model.Resource{
+		{Name: "refund_request", Plural: "refund_requests", Fields: []model.Field{{Name: "status", Type: model.String}}},
+		{Name: "payout", Plural: "payouts", Fields: []model.Field{{Name: "tag", Type: model.String, Filter: true}}},
+	}
+	c := newCatalogue(rs, nil)
+	for name, x := range map[string]struct{ step, at string }{
+		"a list":                  {`{"stepId":"l","operationId":"list_payouts","parameters":{"tag":"$input.status","sort":"-created_at"}},{"stepId":"g","operationId":"get_payout","parameters":{"id":"$steps.l.first"}}`, ""},
+		"a list, no object":       {`{"stepId":"l","operationId":"list_payouts","parameters":"tag"}`, "/steps/0/parameters"},
+		"an each's, no object":    {`{"stepId":"e","each":{"operationId":"list_payouts","parameters":"tag"},"steps":[{"stepId":"g","operationId":"get_payout","parameters":{"id":"$item.id"}}]}`, "/steps/0/each/parameters"},
+		"the ids as one id":       {`{"stepId":"l","operationId":"list_payouts"},{"stepId":"g","operationId":"get_payout","parameters":{"id":"$steps.l.ids"}}`, "/steps/1/parameters/id"},
+		"the first of another":    {`{"stepId":"l","operationId":"list_payouts"},{"stepId":"w","wait":{"record":{"resource":"refund_request","id":"$steps.l.first"},"until":{"field":"status","eq":"x"},"timeout":"1h"}}`, "/steps/1/wait/record/id"},
+		"a compensate that lists": {`{"stepId":"g","operationId":"get_payout","parameters":{"id":"x"},"compensate":{"operationId":"list_payouts"}}`, "/steps/0/compensate/operationId"},
+	} {
+		def := `{"trigger":{"type":"refund_request.create"},"steps":[` + x.step + `]}`
+		_, _, errs := validate([]byte(def), c, time.Now(), none)
+		if x.at == "" {
+			if len(errs) > 0 {
+				t.Errorf("%s: refused %v", name, errs)
+			}
+			continue
+		}
+		if !slices.ContainsFunc(errs, func(e model.FieldError) bool { return e.Field == base+x.at }) {
+			t.Errorf("%s: %+v, want a fault at %s", name, errs, x.at)
+		}
+	}
+	got := NewOps(rs).outputsOf(Step{Operation: "list_payouts"})
+	if want := listFields("payout"); !reflect.DeepEqual(got, want) || want[0].Kind != "[]"+model.Types[model.Ref].Name || want[1].Target != "payout" {
+		t.Errorf("the outputs of a list step: %+v, want %+v", got, want)
+	}
+	if got := NewOps(rs).outputsOf(Step{Operation: "get_payout"}); len(got) != 0 {
+		t.Errorf("a get with no outputs declares %+v", got)
+	}
+}
