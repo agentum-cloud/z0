@@ -157,7 +157,7 @@ func makeTwins(w *apptest.World, rng *rand.Rand, f, at string) (*twin, *twin) {
 	}
 	make1 := func(b map[string]any) *twin {
 		raw, _ := json.Marshal(b)
-		code, out := w.Call("ann", "POST", "/items", string(raw))
+		code, out := w.Setup("ann", "POST", "/items", string(raw))
 		if code != 201 {
 			w.T.Fatalf("%s: create %s: %d %s", at, raw, code, out)
 		}
@@ -192,7 +192,7 @@ func ann(w *apptest.World, at, method string, t *twin, body string, suffix ...st
 	if method == "PATCH" {
 		hdr = append(hdr, "Content-Type", "application/merge-patch+json")
 	}
-	code, out := w.Call("ann", method, "/items/"+t.id+strings.Join(suffix, ""), body, hdr...)
+	code, out := w.Setup("ann", method, "/items/"+t.id+strings.Join(suffix, ""), body, hdr...)
 	if code/100 != 2 {
 		w.T.Fatalf("%s: ann %s %s: %d %s", at, method, body, code, out)
 	}

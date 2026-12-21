@@ -95,18 +95,23 @@ func TestPublicConcurrentRefreshRevokesFamily(t *testing.T) {
 	m, pool, _ := pm(t)
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
-	for i := range 20 {
+	var resent atomic.Int32 // the rounds in which a refresh needed a second send
+	const rounds = 20
+	for i := range rounds {
 		r1, _ := seedFamily(t, m, pool, uid, c)
 		start := make(chan struct{})
 		var wg sync.WaitGroup
 		var ok atomic.Int32
+		var again atomic.Bool
 		for range 2 {
 			wg.Go(func() {
 				<-start
 				st, out := refreshAs(t, m, &c, r1)
-				// 503 temporarily_unavailable is the answer of a request whose retry budget load spent: it rolled back whole and decided nothing,
-				// so the client sends it again (RFC 6749 5.2), as the second use that it then is; the property is about the answers that decide
+				// 503 temporarily_unavailable (z0's own answer; RFC 6749 5.2 has no such code) is the answer of a request whose retry budget load
+				// spent: it rolled back whole and decided nothing, so the client sends it again, as the second use that it then is; the property
+				// is about the answers that decide
 				for end := time.Now().Add(time.Minute); st == 503 && time.Now().Before(end); {
+					again.Store(true)
 					st, out = refreshAs(t, m, &c, r1)
 				}
 				if st == 200 {
@@ -124,6 +129,14 @@ func TestPublicConcurrentRefreshRevokesFamily(t *testing.T) {
 		if n := liveOf(t, pool, r1); n != 0 {
 			t.Fatalf("round %d: %d tokens of the family are live, the winner's pair included", i, n)
 		}
+		if again.Load() {
+			resent.Add(1)
+		}
+	}
+	// a fault that made the racing second refresh always answer 503 would pass every round through the resend: the concurrent decision must
+	// be proven at least once
+	if resent.Load() == rounds {
+		t.Fatalf("every one of %d rounds needed a resend: the concurrent decision was never proven", rounds)
 	}
 }
 

@@ -552,10 +552,18 @@ func (w *World) Call(tok, method, path, body string, hdr ...string) (int, []byte
 func (w *World) Setup(tok, method, path, body string, hdr ...string) (int, []byte) {
 	w.T.Helper()
 	code, out := w.Call(tok, method, path, body, hdr...)
-	for end := time.Now().Add(time.Minute); (code == 503 || code == 409 && bytes.Contains(out, []byte(`"contention"`))) && time.Now().Before(end); {
+	for end := time.Now().Add(time.Minute); lostRetries(code, out) && time.Now().Before(end); {
 		code, out = w.Call(tok, method, path, body, hdr...)
 	}
 	return code, out
+}
+
+// lostRetries is the answer of a write that rolled back whole: 503 "timeout" or 409 "contention". A 503 "outcome_unknown" (the COMMIT was
+// lost: the write may have happened) or any other answer is not, and is never sent again.
+func lostRetries(status int, out []byte) bool {
+	var p struct{ Code string }
+	_ = json.Unmarshal(out, &p)
+	return status == 503 && p.Code == "timeout" || status == 409 && p.Code == "contention"
 }
 
 // Do is Call with the headers of the answer too.
@@ -585,7 +593,7 @@ func (w *World) Seed(creators []string, bodies []string) {
 	w.T.Helper()
 	w.Put("item", allowAllTable)
 	for i, b := range bodies {
-		if code, out := w.Call(creators[i], "POST", "/items", b); code != 201 {
+		if code, out := w.Setup(creators[i], "POST", "/items", b); code != 201 {
 			w.T.Fatalf("seed %s: %d %s", b, code, out)
 		}
 	}

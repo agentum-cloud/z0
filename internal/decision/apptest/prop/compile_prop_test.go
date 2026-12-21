@@ -165,7 +165,7 @@ func create(w *apptest.World, rng *rand.Rand) *item {
 	_, bodies := apptest.RandomRecords(rng, 1)
 	cr := []string{"ann", "bob", "cat", "bot"}[rng.IntN(4)]
 	w.Spy("item", allowAll)
-	code, out := w.Call(cr, "POST", "/items", bodies[0])
+	code, out := w.Setup(cr, "POST", "/items", bodies[0])
 	w.Spy("item", nil)
 	if code != 201 {
 		w.T.Fatalf("create: %d %s", code, out)

@@ -109,25 +109,37 @@ func newPbWorld(t *testing.T) *pbWorld {
 		w.make("deal", fmt.Sprintf(`{"client_id":%q,"note":"r%d"}`, w.ids["client"][0], i))
 		w.make("tag", fmt.Sprintf(`{"label":"r%d"}`, i))
 	}
+	del := func(path string) {
+		if r := w.setup("DELETE", path, "", map[string]string{"If-Match": `"1"`}); r.Code/100 != 2 {
+			t.Fatalf("setup %s: %d %s", path, r.Code, r.Body)
+		}
+	}
 	for i := 2; i < 4; i++ {
-		w.serve("DELETE", "/deals/"+w.ids["deal"][i], "", map[string]string{"If-Match": `"1"`})
-		w.serve("DELETE", "/tags/"+w.ids["tag"][i], "", map[string]string{"If-Match": `"1"`})
+		del("/deals/" + w.ids["deal"][i])
+		del("/tags/" + w.ids["tag"][i])
 	}
 	for i := 4; i < 6; i++ { // two clients no deal names, deleted, for the restores of a client
-		id := w.make("client", fmt.Sprintf(`{"name":"r%d"}`, i))
-		w.setup("DELETE", "/clients/"+id, "", map[string]string{"If-Match": `"1"`})
+		del("/clients/" + w.make("client", fmt.Sprintf(`{"name":"r%d"}`, i)))
 	}
 	return w
 }
 
 // setup is serve for a write that only prepares a probe (not the answer the probe is about): a write that lost its retries to load (409
-// contention, 503 timeout) rolled back whole, so it is sent again, for a minute.
+// "contention", 503 "timeout") rolled back whole, so it is sent again, for a minute. A 503 "outcome_unknown" (the write may have happened)
+// or any other answer is returned as it is.
 func (w *pbWorld) setup(method, path, body string, hdr map[string]string) *httptest.ResponseRecorder {
 	r := w.serve(method, path, body, hdr)
-	for end := time.Now().Add(time.Minute); (r.Code == 503 || r.Code == 409 && strings.Contains(r.Body.String(), `"contention"`)) && time.Now().Before(end); {
+	for end := time.Now().Add(time.Minute); lostRetries(r) && time.Now().Before(end); {
 		r = w.serve(method, path, body, hdr)
 	}
 	return r
+}
+
+// lostRetries is the answer of a write that rolled back whole by the code of its problem.
+func lostRetries(r *httptest.ResponseRecorder) bool {
+	var p struct{ Code string }
+	_ = json.Unmarshal(r.Body.Bytes(), &p)
+	return r.Code == 503 && p.Code == "timeout" || r.Code == 409 && p.Code == "contention"
 }
 
 func (w *pbWorld) make(res, body string) string {
