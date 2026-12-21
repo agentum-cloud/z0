@@ -110,6 +110,23 @@ var KeysTable = Table{
 	Indexes:    []Index{{Name: "z0_idempotency_created_at_idx", Columns: []string{"created_at"}}},
 }
 
+// FoldsTable is the mark of each GeneratedAs fold (Field.FoldFrom): the table, the column and the field the column holds the fold of. The
+// database holds no other trace of which field a fold reads, so each start refolds every row of a column whose mark is missing or names
+// another field, and then writes the mark (postgres BackfillFolds). It exists only in an app that declares a fold: Realm adds it, so a
+// database without it blocks the start as a table missing.
+var FoldsTable = Table{
+	Name:       "z0_folds",
+	Columns:    []Column{{"table", "text", false}, {"column", "text", false}, {"mark", "text", false}},
+	PrimaryKey: []string{"table", "column"},
+}
+
+// HasFold says some resource of rs declares a GeneratedAs fold, so FoldsTable exists.
+func HasFold(rs []Resource) bool {
+	return slices.ContainsFunc(rs, func(r Resource) bool {
+		return slices.ContainsFunc(r.Fields, func(f Field) bool { return f.FoldFrom != "" })
+	})
+}
+
 // Columns lists the columns of r's table in order: system fields, the writers when r keeps them, then the
 // fields of r. SQL, Values and FromValues agree with it.
 func (r Resource) Columns() []Column {

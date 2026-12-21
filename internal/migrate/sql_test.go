@@ -177,6 +177,40 @@ CREATE OR REPLACE TRIGGER orders_gone AFTER DELETE ON public.orders FOR EACH ROW
 	}
 }
 
+// Review e19-13d M2 (P4): a function that moves from plugin x's file to plugin y's in one release, y listed first, is not dropped by x's
+// drops after y's text made it: the files then make a database that holds it and SQLDrift finds equal.
+func TestDiffKeepsWhatAnotherPluginsFileMakes(t *testing.T) {
+	t.Parallel()
+	_, devURL := scratch(t)
+	ctx := context.Background()
+	fn := func(name string) string {
+		return "CREATE OR REPLACE FUNCTION " + name + "() RETURNS integer LANGUAGE sql AS $$ SELECT 1 $$;\n"
+	}
+	cfg := migrate.Config{Dir: filepath.Join(t.TempDir(), "migrations"), DevURL: devURL,
+		SQL: []migrate.Raw{{Name: "y", Text: fn("y_f")}, {Name: "x", Text: fn("x_f") + fn("shared_f")}}}
+	if _, err := migrate.Diff(ctx, cfg, fixture, "a_orders"); err != nil {
+		t.Fatal(err)
+	}
+	cfg.SQL = []migrate.Raw{{Name: "y", Text: fn("y_f") + fn("shared_f")}, {Name: "x", Text: fn("x_f")}}
+	file, err := migrate.Diff(ctx, cfg, fixture, "b_moved")
+	if err != nil || file == "" {
+		t.Fatalf("the Diff of the move: %q %v", file, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(cfg.Dir, file)); strings.Contains(string(b), "DROP ") {
+		t.Errorf("the move drops a function another plugin's file makes:\n%s", b)
+	}
+	db, _ := scratch(t)
+	for _, f := range sqlFiles(t, cfg.Dir) {
+		b, _ := os.ReadFile(f)
+		if _, err := db.ExecContext(ctx, string(b)); err != nil {
+			t.Fatalf("%s: %v", f, err)
+		}
+	}
+	if ds, err := migrate.SQLDrift(ctx, db, cfg.SQL); err != nil || len(ds) != 0 {
+		t.Errorf("the files' database differs from the files: %v %v", ds, err)
+	}
+}
+
 // modxSQL is a plugin whose function is in a schema of its own: the schema is the plugin's, so an object of it the file does not make is stale.
 const modxSQL = `CREATE SCHEMA IF NOT EXISTS modx;
 CREATE OR REPLACE FUNCTION modx.stamp() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;

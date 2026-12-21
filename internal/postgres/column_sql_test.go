@@ -17,6 +17,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/postgres"
 	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
 // outer is the open term of the field f of the record, as condition.RecordValue binds $record.f.
@@ -182,8 +183,8 @@ func TestAGeneratedColumnStoresWhatTheGrammarComputes(t *testing.T) {
 	if err := store.RefoldFolds(t.Context(), "line"); err != nil || folds() != "ABC ABC" {
 		t.Errorf("the refold: %v, want ABC in both", err)
 	}
-	// the start fills what is NULL and refolds nothing that holds a text: a GeneratedAs fold whose field changed is emptied by the migration
-	// (TestAStartRefoldsAFoldOnlyAfterTheMigrationOfItsField), a change of the app's Fold is RefoldFolds's (review 18.61 L6)
+	// the start fills what is NULL and refolds nothing that holds a text once the mark is written: a GeneratedAs fold whose field changed is
+	// refolded by its mark (TestAStartRefoldsAFoldWhoseMarkDiffers), a change of the app's Fold is RefoldFolds's (review 18.61 L6)
 	exec(`UPDATE lines SET "key" = 'admin', "title_fold" = 'stale'`)
 	v = version()
 	if err := store.BackfillFolds(t.Context()); err != nil || folds() != "admin stale" || version() != v {
@@ -203,21 +204,26 @@ func TestAGeneratedColumnStoresWhatTheGrammarComputes(t *testing.T) {
 	}
 }
 
-// Review 18.61 L6 (and L3, Seams: the stored value of a GeneratedAs fold is the fold of its field): migrate diff keeps under its mark which
-// field a fold column reads and, when that changes, empties the column; the start after it folds every row left NULL, and a start with no
-// change writes no row. (b) A plain key a user wrote ("admin") becomes the fold of customer; (a) the fold then reads name instead; (c) the key
-// is plain again, a user writes it, and it becomes the fold of name again. An empty field folds to NULL.
-func TestAStartRefoldsAFoldOnlyAfterTheMigrationOfItsField(t *testing.T) {
+// Review 18.61 L6 and e19-13d H1 (and L3, Seams: the stored value of a GeneratedAs fold is the fold of its field): the mark of a fold column
+// (model.FoldsTable) names the field it was folded from; a start where it is missing or names another field refolds every row and writes it,
+// and a start where it matches writes no row. key and other are folds; (b) a plain key a user wrote ("admin") becomes the fold of customer;
+// (P1) the fold then reads name, a change no migration holds; (P3) the key is plain again, a user writes it, and the release that folds name
+// comes back (a rollback). An empty field folds to NULL. A database without the table of the marks blocks the start.
+func TestAStartRefoldsAFoldWhoseMarkDiffers(t *testing.T) {
 	t.Parallel()
 	plain := model.Resource{Name: "tag", Plural: "tags", Fold: strings.ToUpper, Fields: []model.Field{
 		{Name: "customer", Type: model.String, Optional: true}, {Name: "name", Type: model.String, Optional: true},
-		{Name: "key", Type: model.String, Optional: true}}}
-	foldOf := func(field string) []model.Resource {
+		{Name: "key", Type: model.String, Optional: true}, {Name: "other", Type: model.String, Optional: true}}}
+	foldOf := func(field string) []model.Resource { // other folds customer; key folds field, "" for none
 		r := plain
 		r.Fields = slices.Clone(plain.Fields)
-		r.Fields[2].Generated, r.Fields[2].GeneratedAs, r.Fields[2].FoldFrom = true, "x", field
+		r.Fields[3].Generated, r.Fields[3].GeneratedAs, r.Fields[3].FoldFrom = true, "x", "customer"
+		if field != "" {
+			r.Fields[2].Generated, r.Fields[2].GeneratedAs, r.Fields[2].FoldFrom = true, "x", field
+		}
 		return model.Link([]model.Resource{r})
 	}
+	pgtest.Own(t) // the migration of the first fold creates a table
 	pool := newDB(t, model.Link([]model.Resource{plain}))
 	open := func(rs []model.Resource) *postgres.Store {
 		s, err := postgres.New(t.Context(), pool, rs)
@@ -275,18 +281,41 @@ func TestAStartRefoldsAFoldOnlyAfterTheMigrationOfItsField(t *testing.T) {
 		}
 		return keys()
 	}
+	marks := func() (out []string) {
+		rows, err := pool.Query(t.Context(), `SELECT "table" || '.' || "column" || ' ' || "mark" FROM z0_folds ORDER BY 1`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var m string
+			if err := rows.Scan(&m); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, m)
+		}
+		return out
+	}
 	migration(model.Link([]model.Resource{plain}), "a_plain", false)
-	text := migration(foldOf("customer"), "b_fold", true) // (b)
-	if !strings.Contains(text, "-- Z0:fold tags.key customer\n"+`UPDATE "tags" SET "key" = NULL, "version" = "version" + 1 WHERE "key" IS NOT NULL;`) {
-		t.Errorf("the migration of a plain column become a fold does not empty it under its mark:\n%s", text)
+	db := stdlib.OpenDBFromPool(pool)
+	defer func() { _ = db.Close() }()
+	ds, err := migrate.Drift(t.Context(), db, foldOf("customer"))
+	if err != nil || !slices.ContainsFunc(ds, func(d migrate.Difference) bool {
+		return d.Kind == migrate.TableMissing && d.Table == model.FoldsTable.Name
+	}) {
+		t.Errorf("a database without the table of the marks: %v %v, want the table missing, which blocks the start", ds, err)
 	}
-	// review 18.61 L7: the key is in the body, so a row whose key changed is a new version (a cached ETag would serve the old key)
+	if text := migration(foldOf("customer"), "b_fold", true); !strings.Contains(text, `CREATE TABLE "z0_folds"`) || strings.Contains(text, "UPDATE") { // (b)
+		t.Errorf("the migration of the first fold does not create the table of the marks, or writes rows:\n%s", text)
+	}
+	// review 18.61 L7: the key is in the body, so a row whose key changed is a new version (a cached ETag would serve the old key); other
+	// changes too where customer has a value
 	got, before, versions := start(foldOf("customer"))
-	if !slices.Equal(got, []string{"BO", "NULL", "DI"}) || !slices.Equal(versions, []string{"3", "2", "3"}) {
-		t.Errorf("a plain key become the fold of customer: %v at versions %v, want BO NULL DI at 3 2 3 (emptied, then folded)", got, versions)
+	if !slices.Equal(got, []string{"BO", "NULL", "DI"}) || !slices.Equal(versions, []string{"3", "2", "2"}) {
+		t.Errorf("a plain key become the fold of customer: %v at versions %v, want BO NULL DI at 3 2 2", got, versions)
 	}
-	if err := migrate.Check(t.Context(), cfg, foldOf("customer")); err != nil {
-		t.Errorf("Check after the migration of the fold: %v", err)
+	if m := marks(); !slices.Equal(m, []string{"tags.key customer", "tags.other customer"}) {
+		t.Errorf("the marks after the refold: %v", m)
 	}
 	if again, err := migrate.Diff(t.Context(), cfg, foldOf("customer"), "b_again"); err != nil || again != "" {
 		t.Errorf("a second diff of the same fold wrote %q, %v", again, err)
@@ -294,21 +323,21 @@ func TestAStartRefoldsAFoldOnlyAfterTheMigrationOfItsField(t *testing.T) {
 	if got, after, again := start(foldOf("customer")); !slices.Equal(after, before) || !slices.Equal(again, versions) || !slices.Equal(got, []string{"BO", "NULL", "DI"}) {
 		t.Errorf("a start with the same fold wrote rows: xmin %v then %v, versions %v then %v (review 18.61 L6)", before, after, versions, again)
 	}
-	if err := migrate.Check(t.Context(), cfg, foldOf("name")); err == nil {
-		t.Error("Check passed a fold of another field with no migration")
+	// P1: the release that folds name starts with no migration applied (none holds the change: the column is the same)
+	if file, err := migrate.Diff(t.Context(), cfg, foldOf("name"), "c_name"); err != nil || file != "" {
+		t.Errorf("the change of a fold's field wrote a migration %q, %v", file, err)
 	}
-	migration(foldOf("name"), "c_name", true) // (a)
-	if got, _, versions := start(foldOf("name")); !slices.Equal(got, []string{"ANN", "CY", "NULL"}) || !slices.Equal(versions, []string{"5", "3", "4"}) {
-		t.Errorf("the fold of name in place of customer's: %v at versions %v, want ANN CY NULL at 5 3 4", got, versions)
+	if got, _, versions := start(foldOf("name")); !slices.Equal(got, []string{"ANN", "CY", "NULL"}) || !slices.Equal(versions, []string{"4", "3", "3"}) {
+		t.Errorf("the fold of name in place of customer's: %v at versions %v, want ANN CY NULL at 4 3 3", got, versions)
 	}
-	if text := migration(model.Link([]model.Resource{plain}), "d_plain", true); !strings.Contains(text, "-- Z0:fold tags.key -\n") { // (c)
-		t.Errorf("the migration of a fold become plain does not release its mark:\n%s", text)
+	// P3: the key is plain (its mark goes), a user writes it, and the release that folds name comes back
+	if start(foldOf("")); !slices.Equal(marks(), []string{"tags.other customer"}) {
+		t.Errorf("the marks once the key is plain: %v, want other's alone", marks())
 	}
-	if _, err := pool.Exec(t.Context(), `UPDATE tags SET "key" = 'admin'`); err != nil { // a user writes the plain key
+	if _, err := pool.Exec(t.Context(), `UPDATE tags SET "key" = 'ADMIN'`); err != nil {
 		t.Fatal(err)
 	}
-	migration(foldOf("name"), "e_name", true)
-	if got, _, _ := start(foldOf("name")); !slices.Equal(got, []string{"ANN", "CY", "NULL"}) {
+	if got, _, _ := start(foldOf("name")); !slices.Equal(got, []string{"ANN", "CY", "NULL"}) || !slices.Equal(marks(), []string{"tags.key name", "tags.other customer"}) {
 		t.Errorf("the fold of name again, over a plain key a user wrote: %v, want ANN CY NULL", got)
 	}
 }

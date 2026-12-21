@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -33,11 +35,31 @@ func foldBatch() int {
 // a batch of rows to a transaction, and is run again by every start, which finds nothing to do once it has run: a value always has a folded text (an empty
 // one when the Fold gives nothing), so the rows it leaves are the rows it has not reached. Replicas that start together begin at different
 // ids, and one that writes the same text twice does no harm.
-// A GeneratedAs fold is filled the same way: rules read it as the fold of its field (a get row, $old, review L3), and the migration that
-// changes the field it reads, or makes a plain column (values a client wrote) the fold, sets the column NULL (migrate's staleFolds), so the
-// start that follows folds every row again and the starts after it fold only the rows still NULL (review 18.61 L6). A change of the app's
-// Fold is RefoldFolds's.
+// A GeneratedAs fold is filled the same way while its mark (model.FoldsTable) names the field it reads. Rules read it as the fold of that
+// field (a get row, $old, review L3), and the database holds no other trace of which field it was folded from: a fold that is new, reads
+// another field, or was a plain column a client wrote (or that a rollback brings back over one), has no such mark, so the start refolds every
+// row of it, writes the mark in the transaction of the walk's last batch, and the starts after it fold only the rows still NULL (review 18.61
+// L6, e19-13d H1). The start deletes the mark of a column that is no fold now, so a later fold of it is refolded again. A change of the app's
+// Fold is RefoldFolds's; a row an older release, or a writer outside z0, writes after the refold keeps what it wrote until RefoldFolds.
 func (s *Store) BackfillFolds(ctx context.Context) error { return s.fold(ctx, "", false) }
+
+// foldsName is the table of the marks of the folds.
+var foldsName = `"` + model.FoldsTable.Name + `"`
+
+// foldStale says the mark of the GeneratedAs fold f of t is missing or names another field than the one f reads.
+func (s *Store) foldStale(ctx context.Context, t *table, f model.Field) (stale bool, err error) {
+	err = s.Do(ctx, func(tx model.Tx) error {
+		var mark string
+		err := tx.(*pgTx).q.QueryRow(ctx, `SELECT "mark" FROM `+foldsName+` WHERE "table" = $1 AND "column" = $2`, t.r.Plural, f.Name).Scan(&mark)
+		if errors.Is(err, pgx.ErrNoRows) {
+			stale = true
+			return nil
+		}
+		stale = mark != f.FoldFrom
+		return err
+	})
+	return stale, err
+}
 
 // RefoldFolds writes again the folded text of every row of the resource named, the rows that hold a folded text already included, and the
 // column of each GeneratedAs fold: for an app that changed its Fold, or the x/text version the default Fold comes from, since the stored
@@ -70,25 +92,43 @@ func (s *Store) fold(ctx context.Context, only string, all bool) (err error) {
 const foldAttempts = 60
 
 func (s *Store) foldTables(ctx context.Context, only string, all bool) error {
+	var tables, columns []string // the GeneratedAs folds of the app, whose marks the start keeps
 	for _, t := range s.tables {
-		if only != "" && t.r.Name != only {
-			continue
-		}
 		for _, f := range t.r.Fields {
-			if f.Search || f.FoldFrom != "" {
-				if err := s.foldField(ctx, t, f, all); err != nil {
+			if f.FoldFrom != "" {
+				tables, columns = append(tables, t.r.Plural), append(columns, f.Name)
+			}
+			if only != "" && t.r.Name != only || !f.Search && f.FoldFrom == "" {
+				continue
+			}
+			every, mark := all, ""
+			if f.FoldFrom != "" {
+				stale, err := s.foldStale(ctx, t, f)
+				if err != nil {
 					return err
 				}
+				if every = all || stale; every {
+					mark = f.FoldFrom
+				}
+			}
+			if err := s.foldField(ctx, t, f, every, mark); err != nil {
+				return err
 			}
 		}
 	}
-	return nil
+	if only != "" || len(tables) == 0 { // an app with no fold has no table of marks (Realm)
+		return nil
+	}
+	return s.Do(ctx, func(tx model.Tx) error {
+		_, err := tx.(*pgTx).q.Exec(ctx, `DELETE FROM `+foldsName+` WHERE ("table", "column") NOT IN (SELECT * FROM unnest($1::text[], $2::text[]))`, tables, columns)
+		return err
+	})
 }
 
 // foldField walks the rows of the table by id, a batch to a transaction: each batch costs its own rows, not the rows done before it. The
 // walk starts at a random id and wraps round, so replicas that start together mostly write different rows (it does not stop their batches
-// from conflicting: fold runs the walk again for that).
-func (s *Store) foldField(ctx context.Context, t *table, f model.Field, all bool) error {
+// from conflicting: fold runs the walk again for that). A mark is written in the transaction of the walk's last batch.
+func (s *Store) foldField(ctx context.Context, t *table, f model.Field, all bool, mark string) error {
 	var start, top [16]byte
 	if _, err := rand.Read(start[:]); err != nil {
 		return err
@@ -96,16 +136,17 @@ func (s *Store) foldField(ctx context.Context, t *table, f model.Field, all bool
 	for i := range top {
 		top[i] = 0xff
 	}
-	if err := s.foldRange(ctx, t, f, all, start, top); err != nil {
+	if err := s.foldRange(ctx, t, f, all, start, top, ""); err != nil {
 		return err
 	}
-	return s.foldRange(ctx, t, f, all, [16]byte{}, start)
+	return s.foldRange(ctx, t, f, all, [16]byte{}, start, mark)
 }
 
 // foldRange folds the rows with an id after after and up to upTo (a uuid of zeros is no record's): the field into its folded text, or, of a
 // GeneratedAs fold, the field it reads into its own column. All, it takes every row whose fold may differ, an empty field whose folded
-// column holds a text included (its fold is NULL, as Values writes it), and writes only those whose fold differs.
-func (s *Store) foldRange(ctx context.Context, t *table, f model.Field, all bool, after, upTo [16]byte) error {
+// column holds a text included (its fold is NULL, as Values writes it), and writes only those whose fold differs. A mark is written, as the
+// mark of f's column, in the transaction of the last batch.
+func (s *Store) foldRange(ctx context.Context, t *table, f model.Field, all bool, after, upTo [16]byte, mark string) error {
 	fold := t.r.FoldOf()
 	col, folded, set := `"`+f.Name+`"`, `"`+f.Name+model.FoldSuffix+`"`, ``
 	if f.FoldFrom != "" { // a field of the record, unlike a Search's folded text: its change is a new version, so a cached ETag is not the new body
@@ -143,12 +184,17 @@ func (s *Store) foldRange(ctx context.Context, t *table, f model.Field, all bool
 			if err := rows.Err(); err != nil {
 				return err
 			}
-			done = len(ids) < n
-			if len(ids) == 0 {
+			if done = len(ids) < n; len(ids) > 0 {
+				next = ids[len(ids)-1]
+				if _, err := q.Exec(ctx, `UPDATE `+t.name+` AS t SET `+folded+` = v.f`+set+` FROM unnest($1::uuid[], $2::text[]) AS v(id, f) WHERE t."id" = v.id`+changed, ids, texts); err != nil {
+					return err
+				}
+			}
+			if !done || mark == "" {
 				return nil
 			}
-			next = ids[len(ids)-1]
-			_, err = q.Exec(ctx, `UPDATE `+t.name+` AS t SET `+folded+` = v.f`+set+` FROM unnest($1::uuid[], $2::text[]) AS v(id, f) WHERE t."id" = v.id`+changed, ids, texts)
+			_, err = q.Exec(ctx, `INSERT INTO `+foldsName+` ("table", "column", "mark") VALUES ($1, $2, $3)
+				ON CONFLICT ("table", "column") DO UPDATE SET "mark" = EXCLUDED."mark"`, t.r.Plural, f.Name, mark)
 			return err
 		})
 		if err != nil {

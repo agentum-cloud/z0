@@ -50,39 +50,44 @@ func staleSQL(dir migrate.Dir, raws []Raw) ([]*migrate.Change, error) {
 			last[name], text[name] = string(b[m[4]:m[5]]), string(b[m[1]:end])
 		}
 	}
+	// what any plugin's current text makes is kept: an object that moves from one plugin's file to another's in one release is made by the
+	// other's text, which may be written before this one's drops (review e19-13d M2). A current text that does not parse keeps everything.
+	keep, parsed := map[SQLObject]bool{}, true
+	for _, r := range raws {
+		now, err := ParseSQL(r.Text)
+		parsed = parsed && err == nil
+		for _, o := range now {
+			keep[SQLObject{Trigger: o.Trigger, Name: o.Name, Table: o.Table}] = true
+		}
+	}
 	var out []*migrate.Change
 	for _, r := range raws {
 		if last[r.Name] != r.Digest() {
-			out = append(append(out, dropsOf(r, text[r.Name])...), sqlChange(r))
+			if parsed {
+				out = append(out, dropsOf(r.Name, text[r.Name], keep)...)
+			}
+			out = append(out, sqlChange(r))
 		}
 	}
 	return out, nil
 }
 
-// dropsOf drops each trigger and function the plugin's old text made and r's text does not, the triggers first (a function cannot go
+// dropsOf drops each trigger and function the plugin's old text made and no current text keeps, the triggers first (a function cannot go
 // before the trigger that calls it): CREATE OR REPLACE leaves them in the database, where an old rule still runs. An old text that does not
 // parse (a rule ParseSQL gained since it was written) drops nothing, as before.
-func dropsOf(r Raw, old string) []*migrate.Change {
+func dropsOf(plugin, old string, keep map[SQLObject]bool) []*migrate.Change {
 	was, err := ParseSQL(old)
 	if err != nil {
 		return nil
-	}
-	now, err := ParseSQL(r.Text)
-	if err != nil {
-		return nil
-	}
-	keep := map[SQLObject]bool{}
-	for _, o := range now {
-		keep[SQLObject{Trigger: o.Trigger, Name: o.Name, Table: o.Table}] = true
 	}
 	var trigs, funcs []*migrate.Change
 	for _, o := range was {
 		switch {
 		case keep[SQLObject{Trigger: o.Trigger, Name: o.Name, Table: o.Table}]:
 		case o.Trigger: // the names are as ParseSQL read them: letters, digits, _ and one dot, never a quote
-			trigs = append(trigs, &migrate.Change{Cmd: "DROP TRIGGER IF EXISTS " + o.Name + " ON " + o.Table, Comment: "drop the trigger " + o.Name + " on " + o.Table + ": the file of " + r.Name + " no longer makes it"})
+			trigs = append(trigs, &migrate.Change{Cmd: "DROP TRIGGER IF EXISTS " + o.Name + " ON " + o.Table, Comment: "drop the trigger " + o.Name + " on " + o.Table + ": the file of " + plugin + " no longer makes it"})
 		default:
-			funcs = append(funcs, &migrate.Change{Cmd: "DROP FUNCTION IF EXISTS " + o.Name, Comment: "drop the function " + o.Name + ": the file of " + r.Name + " no longer makes it"})
+			funcs = append(funcs, &migrate.Change{Cmd: "DROP FUNCTION IF EXISTS " + o.Name, Comment: "drop the function " + o.Name + ": the file of " + plugin + " no longer makes it"})
 		}
 	}
 	return append(trigs, funcs...)

@@ -124,16 +124,28 @@ func TestMaskNeAndNullGiveNoOracle(t *testing.T) {
 	})
 }
 
+// personPatches lets a person patch a tote.
+const personPatches = `{"key":"person-patches","when":{"all":[{"field":"$request.kind","eq":"person"},{"field":"$request.action","eq":"patch"}]},"then":{"effect":"allow"}}`
+
 // Review 18.34 P1: a filter that keeps the records hiding rank (rank_ne) with a sort by rank places them as NULL, by id alone, whatever
-// their ranks (1, 5, 5, 1: a sort that read them would part the 1s from the 5s); pages of one give the order of one page, and no cursor
-// carries a hidden rank.
+// their ranks; pages of one give the order of one page, and no cursor carries a hidden rank. The ranks are set once the ids are known
+// (5, 1, 5, 1 in the order of the ids, review e19-13d L2), so a sort that read them would part the 1s from the 5s in either direction, and
+// the order by id alone never matches it.
 func TestMaskNeSortedByTheHiddenField(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		base, ids := crates(t, mk, []string{personCreates, crateReaders, crateOpen},
-			[3]any{"closed", nil, 1}, [3]any{"closed", nil, 5}, [3]any{"closed", nil, 5}, [3]any{"closed", nil, 1},
+		base, ids := crates(t, mk, []string{personCreates, personPatches, crateReaders, crateOpen},
+			[3]any{"closed", nil, 1}, [3]any{"closed", nil, 1}, [3]any{"closed", nil, 1}, [3]any{"closed", nil, 1},
 			[3]any{"open", nil, 2}, [3]any{"open", nil, 3})
 		up := sortedOf(ids[:4]...)
+		for i, id := range up {
+			_, h, _ := hdo(t, "GET", base+"/"+id, "", bearerOf("person")...)
+			code, _, body := hdo(t, "PATCH", base+"/"+id, fmt.Sprintf(`{"rank":%d}`, 5-4*(i%2)),
+				append(bearerOf("person"), "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json")...)
+			if code != 200 {
+				t.Fatalf("patch the rank of %s: %d %s", id, code, body)
+			}
+		}
 		down := slices.Clone(up)
 		slices.Reverse(down)
 		for sort, want := range map[string][]string{

@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -135,11 +134,6 @@ func plan(ctx context.Context, cfg Config, rs []model.Resource, name string, ext
 	if err != nil {
 		return nil, nil, err
 	}
-	folds, err := staleFolds(dir, rs)
-	if err != nil {
-		return nil, nil, err
-	}
-	stale = append(folds, stale...) // before the plugins' files: a plugin's text runs from its mark to the end of the file (staleSQL)
 	if len(stale) > 0 {
 		if p == nil {
 			p = &migrate.Plan{Name: name}
@@ -147,49 +141,6 @@ func plan(ctx context.Context, cfg Config, rs []model.Resource, name string, ext
 		p.Changes = append(p.Changes, stale...)
 	}
 	return p, dir, nil
-}
-
-// foldMark is the comment Diff writes before the statement that empties the column of a GeneratedAs fold (model.Field.FoldFrom): the table,
-// the column and the field it folds, "-" once the column is no fold. The database does not hold which field a fold reads; the directory does.
-var foldMark = regexp.MustCompile(`(?m)^-- Z0:fold (\S+)\.(\S+) (\S+)$`)
-
-// staleFolds is the changes for each fold whose field is not the last mark the directory holds for its column (a new fold, a fold of
-// another field, a plain column become a fold): one UPDATE that sets the column NULL, with a new version, where it holds a value. The start
-// folds the rows it leaves NULL (postgres BackfillFolds), so a change of what a fold reads is refolded once, after the migration that makes
-// it, and no start reads the whole table for it. A column whose last mark names a field and that is no fold now gets the mark "-" (on a
-// statement that does nothing): a client may write it then, and a later fold of the same field must empty it again. A change of the app's
-// Fold is no declaration a diff sees: App.RefoldSearch writes it.
-func staleFolds(dir migrate.Dir, rs []model.Resource) ([]*migrate.Change, error) {
-	files, err := dir.Files()
-	if err != nil {
-		return nil, err
-	}
-	last := map[string]string{}
-	for _, f := range files { // in the order they run
-		for _, m := range foldMark.FindAllSubmatch(f.Bytes(), -1) {
-			last[string(m[1])+"."+string(m[2])] = string(m[3])
-		}
-	}
-	var out []*migrate.Change
-	folds := map[string]bool{}
-	for _, r := range rs {
-		for _, f := range r.Fields {
-			if f.FoldFrom == "" {
-				continue
-			}
-			col := r.Plural + "." + f.Name
-			if folds[col] = true; last[col] != f.FoldFrom {
-				out = append(out, &migrate.Change{Cmd: fmt.Sprintf(`UPDATE %q SET %q = NULL, "version" = "version" + 1 WHERE %q IS NOT NULL`, r.Plural, f.Name, f.Name),
-					Comment: "Z0:fold " + col + " " + f.FoldFrom})
-			}
-		}
-	}
-	for _, col := range slices.Sorted(maps.Keys(last)) {
-		if !folds[col] && last[col] != "-" {
-			out = append(out, &migrate.Change{Cmd: "SELECT 1", Comment: "Z0:fold " + col + " -"})
-		}
-	}
-	return out, nil
 }
 
 // concurrent makes the index a diff adds to a table that already exists a CREATE INDEX CONCURRENTLY, which

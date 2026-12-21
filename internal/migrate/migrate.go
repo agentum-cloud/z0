@@ -20,7 +20,8 @@ import (
 
 // Realm is the database of rs as Atlas sees it: the schema "public" with one
 // table per resource (model.Resource.Table) and the table of the
-// Idempotency-Keys, then the extra tables (the outbox of an app with a handler). It is what the diff, the check and
+// Idempotency-Keys, then the extra tables (the outbox of an app with a handler) and the marks of the folds of an app that declares one
+// (model.FoldsTable). It is what the diff, the check and
 // the DDL start from.
 func Realm(rs []model.Resource, extra ...model.Table) (*schema.Realm, error) {
 	if err := model.ValidateAll(rs); err != nil {
@@ -29,6 +30,9 @@ func Realm(rs []model.Resource, extra ...model.Table) (*schema.Realm, error) {
 	s := schema.New("public")
 	byName := map[string]*schema.Table{}
 	all := append(append(model.Tables(rs), model.KeysTable), extra...)
+	if model.HasFold(rs) {
+		all = append(all, model.FoldsTable)
+	}
 	for _, mt := range all {
 		t, err := table(mt)
 		if err != nil {
