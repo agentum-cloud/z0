@@ -4,12 +4,130 @@
 package driver
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"sync"
 	"testing"
+	"time"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
 )
+
+// rowsAPI is the api of a test runner: it keeps the rows the driver writes (POST and PATCH of /flow_steps), answers a GET of the step s1 with no
+// outcome, and hands any other request to call.
+type rowsAPI struct {
+	mu    sync.Mutex
+	wrote []map[string]any
+	call  func(w http.ResponseWriter, r *http.Request)
+}
+
+func (a *rowsAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case r.URL.Path == "/flow_steps" || r.URL.Path == "/flow_steps/s1" && r.Method == http.MethodPatch:
+		var b map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		a.mu.Lock()
+		a.wrote = append(a.wrote, b)
+		a.mu.Unlock()
+		w.WriteHeader(map[string]int{http.MethodPost: http.StatusCreated, http.MethodPatch: http.StatusOK}[r.Method])
+		_, _ = w.Write([]byte(`{"id":"s1"}`))
+	case r.URL.Path == "/flow_steps/s1":
+		w.Header().Set("ETag", `"1"`)
+		_, _ = w.Write([]byte(`{"id":"s1"}`))
+	default:
+		a.call(w, r)
+	}
+}
+
+// no is the outcome.no of the last row written.
+func (a *rowsAPI) no(t *testing.T) map[string]any {
+	t.Helper()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.wrote) == 0 {
+		t.Fatal("no row was written")
+	}
+	o, _ := a.wrote[len(a.wrote)-1]["outcome"].(map[string]any)
+	no, _ := o["no"].(map[string]any)
+	return no
+}
+
+// own is a refusal of the step's own call by the row locked of the refunds.
+func own() *model.Refusal {
+	return &model.Refusal{Resource: "refund", Top: true, Why: &model.Why{Table: "refund", Row: "locked", Code: model.CodeRefused}}
+}
+
+// TestTheMatchReadsTheJudgementNotTheWire (FlowExpect rule 1): the driver keeps the row of the refusal the engine hands it for the step's own
+// judgement, before the send (model.WithAsked: the row is made refused, with the row and the mark) and in the send (model.WithAnswered: a 403 is
+// kept as not_allowed with the row and the mark); a problem on the wire that names the row, with nothing handed over, keeps no row; a judgement
+// handed over with an answer that is not a 403 keeps none. An each whose list is gone makes its refused row too.
+func TestTheMatchReadsTheJudgementNotTheWire(t *testing.T) {
+	t.Parallel()
+	pay := fl.Step{ID: "pay", Operation: "pay_refund", ExpectRows: []string{"locked"}}
+	runner := func(api *rowsAPI, host Host) *Runner {
+		return &Runner{Engine: &Engine{Tune: new(Tuning), Host: host, Ops: fl.NewOps([]model.Resource{{Name: "payout", Plural: "payouts", Fields: []model.Field{{Name: "amount", Type: model.Int}}}})},
+			Ctx: t.Context(), API: api, ID: "run"}
+	}
+	// before the send: the question's refusal, as made, through the context
+	asked := &rowsAPI{}
+	host := Host{
+		AsCall: func(ctx context.Context, _ map[string]any, _, _, _ string) context.Context { return ctx },
+		MayCall: func(ctx context.Context, _ model.Request, _ map[string]any, _, _ string) error {
+			if _, j := model.Asked(ctx); j != nil {
+				j.Refusal = &model.Refusal{Resource: "payout", Top: true, Why: &model.Why{Row: "locked", Code: model.CodeRefused}}
+			}
+			return model.ErrForbidden
+		},
+	}
+	mk := fl.Step{ID: "mk", Operation: "create_payout", Body: map[string]any{"amount": 1}, ExpectRows: []string{"locked"}}
+	if _, err := runner(asked, host).call(map[string]any{}, "", nil, []fl.Step{mk}, mk, nil, fl.Reading{}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if no := asked.no(t); no["code"] != fl.CallNotAllowed || no["row"] != "locked" || no[fl.ExpectedKey] != true {
+		t.Errorf("refused before the send: %v", no)
+	}
+	// the send: the answer's refusal, as made, through the context; the wire's row alone is never read
+	for name, c := range map[string]struct {
+		status int
+		hand   *model.Refusal
+		want   map[string]any
+	}{
+		"handed, a 403":      {http.StatusForbidden, own(), map[string]any{"code": fl.CallNotAllowed, "row": "locked", fl.ExpectedKey: true}},
+		"the wire alone":     {http.StatusForbidden, nil, map[string]any{"code": "forbidden"}},
+		"handed, not a 403":  {http.StatusNotFound, own(), map[string]any{"code": "forbidden"}},
+		"handed, not listed": {http.StatusForbidden, &model.Refusal{Resource: "refund", Top: true, Why: &model.Why{Row: "frozen", Code: model.CodeRefused}}, map[string]any{"code": "forbidden", "row": "frozen"}},
+	} {
+		api := &rowsAPI{call: func(w http.ResponseWriter, r *http.Request) {
+			if j := model.AnsweredFrom(r.Context()); j != nil {
+				j.Refusal = c.hand
+			}
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(c.status)
+			_, _ = w.Write([]byte(`{"code":"forbidden","decision":"refund","row":"locked"}`))
+		}}
+		row := map[string]any{"id": "s1", fl.LastSentAtKey: time.Now().UTC().Format(time.RFC3339Nano)}
+		op := model.Operation{Method: http.MethodPost, Path: "/{id}/pay", Body: model.BodyNone}
+		if _, err := runner(api, Host{}).send(t.Context(), op, model.Resource{Name: "refund", Plural: "refunds"}, pay, row, "r1", "", 1); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		no := api.no(t)
+		if no["code"] != c.want["code"] || no["row"] != c.want["row"] || no[fl.ExpectedKey] != c.want[fl.ExpectedKey] {
+			t.Errorf("%s: the step keeps %v, want %v", name, no, c.want)
+		}
+	}
+	// an each whose list operation is gone: its snapshot row is refused
+	gone := &rowsAPI{}
+	e := fl.Step{ID: "e", Each: &fl.EachOf{Operation: "nope"}}
+	if _, err := runner(gone, Host{}).snapshot(map[string]any{}, "", nil, e, fl.Reading{}, []fl.Step{e}, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if no := gone.no(t); no["code"] != fl.CallOperationGone || no["row"] != nil {
+		t.Errorf("an each over no list: %v", no)
+	}
+}
 
 // TestRowOfKeepsOnlyTheStepsOwnRow (FlowExpect rules 1 and 2, R4): the match keeps a refusal of the step's own call's top-level judgement, of the
 // step's target, not_allowed by a row it lists, and stores the row of such a refusal it does not list; it keeps and stores nothing of any other: a

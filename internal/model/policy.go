@@ -455,11 +455,12 @@ func WithAsked(ctx context.Context, j *Judged) context.Context {
 	return context.WithValue(ctx, askedKey{}, j)
 }
 
-// Asked is the Judged of the question asked with ctx, and ctx without it: a question asked inside that one finds none.
+// Asked is the Judged of the question asked with ctx, emptied (a run of the transaction again judges again: nothing of an earlier run stays),
+// and ctx without it: a question asked inside that one finds none.
 func Asked(ctx context.Context) (context.Context, *Judged) {
 	j, _ := ctx.Value(askedKey{}).(*Judged)
-	if j == nil {
-		return ctx, nil
+	if j != nil {
+		j.Refusal = nil
 	}
 	return context.WithValue(ctx, askedKey{}, (*Judged)(nil)), j
 }

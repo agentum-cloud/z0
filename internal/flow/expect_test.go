@@ -3,7 +3,10 @@
 
 package flow
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 // TestKeptReadsTheStoredVerdict (FlowExpect R5, R3): a step that lists {"row": k} is kept from the verdict its match stored when it judged (the mark
 // ExpectedKey, with not_allowed and the row) and from nothing else: a row stored with no mark (a refusal the match did not keep: another table's,
@@ -54,6 +57,26 @@ func TestKeptReadsTheStoredVerdict(t *testing.T) {
 	}
 	if nested := failed(map[string]any{"status": 403, "code": CallNotAllowed, "row": "locked"}); !rematch(s, nested) {
 		t.Errorf("the control keeps nothing: the test shows no hazard")
+	}
+}
+
+// TestTheSaveOfARowEntry (FlowExpect.saved_no_bare, item 6): a call lists {"row": k} beside its codes and a later step reads its row; the save
+// refuses the default, a key not of a row's form, a bare not_allowed, and an output of the step's own named code or row.
+func TestTheSaveOfARowEntry(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ step, at, code string }{
+		"a row and a code":    {`"expect":[{"row":"locked"},"unique_conflict"]`, "", ""},
+		"the default":         {`"expect":[{"row":"default"}]`, "/expect/0/row", "bad_code"},
+		"a key of no form":    {`"expect":[{"row":"Locked"}]`, "/expect/0/row", "bad_code"},
+		"bare not_allowed":    {`"expect":["not_allowed"]`, "/expect/0", "bad_code"},
+		"an output named row": {`"outputs":{"row":"$response.body#/amount"},"expect":["unique_conflict"]`, "/outputs/row", "bad_name"},
+	} {
+		def := `{"steps":[{"stepId":"p","operationId":"create_payout","requestBody":{"amount":1},` + c.step + `},` +
+			`{"stepId":"q","when":{"field":"$steps.p.row","eq":"locked"},"delay":"1h"}]}`
+		_, _, errs := validate([]byte(def), testCatalogue(), time.Now(), none)
+		if c.code == "" && len(errs) > 0 || c.code != "" && (len(errs) == 0 || errs[0].Field != base+"/steps/0"+c.at || errs[0].Code != c.code) {
+			t.Errorf("%s: %+v, want %s at %s", name, errs, c.code, c.at)
+		}
 	}
 }
 
