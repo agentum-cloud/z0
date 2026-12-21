@@ -266,9 +266,47 @@ func (w *world) claim(name, member string) {
 	w.ok("claim", code == 200 && field(out, "state") == "active" && field(out, "user_id") == w.uid[name], "the claim of %s: %d %s", name, code, out)
 }
 
+// bounded wants who's PATCH of a member refused (403, or 404 where who cannot read it). It sends the ETag an admin of Acme reads, so a
+// refusal never comes from a stale version.
+func (w *world) bounded(who, member, body string) {
+	_, _, h := w.send(w.tok["ann"], "GET", "/members/"+member, "", "")
+	code, out, _ := w.send(w.tok[who], "PATCH", "/members/"+member, body, h.Get("ETag"))
+	w.ok("claim-bounds", code == 403 || code == 404, "PATCH %s %s as %s: %d %s", member, body, who, code, out)
+}
+
+// claimBounds tries every widening of a claim, one guard of the row invitee-claims at a time, so dropping any one guard turns claim-bounds
+// red (TestEveryClaimGuardMatters, which says why $new.user_id and $old.state have no mutant). Bob's invite inv is still open.
+func (w *world) claimBounds(acme, inv, annSeat, eng, pos string) {
+	bob, cy := w.uid["bob"], w.uid["cy"]
+	for _, extra := range []string{
+		`"seat":"admin"`,
+		`"leads":true`,
+		fmt.Sprintf(`"department_id":%q`, eng),
+		fmt.Sprintf(`"position_id":%q`, pos),
+		fmt.Sprintf(`"manager_id":%q`, annSeat),
+		`"salary":"100.00"`,
+	} {
+		w.bounded("bob", inv, fmt.Sprintf(`{"state":"active","user_id":%q,%s}`, bob, extra))
+	}
+	// A person on a seat still invited ($new.state); another address ($input.invitee, its email_key).
+	w.bounded("bob", inv, fmt.Sprintf(`{"user_id":%q}`, bob))
+	w.bounded("cy", inv, fmt.Sprintf(`{"state":"active","user_id":%q}`, cy))
+	// A removed invite is not claimed again ($old.state, and before it the get).
+	gone := w.create("setup", "ann", "/members", fmt.Sprintf(`{"org_id":%q,"email":"cy@example.com"}`, acme))
+	code, out := w.do("ann", "POST", "/members/"+gone+"/remove", `{}`)
+	w.ok("setup", code == 200, "ann removes cy's invite: %d %s", code, out)
+	w.bounded("cy", gone, fmt.Sprintf(`{"state":"active","user_id":%q}`, cy))
+	// An address no longer proved (the input invitee's email_verified_at).
+	fay := w.create("setup", "ann", "/members", fmt.Sprintf(`{"org_id":%q,"email":"fay@example.com"}`, acme))
+	if _, err := w.pool.Exec(context.Background(), `UPDATE users SET email_verified_at = NULL WHERE id = $1`, w.uid["fay"]); err != nil {
+		w.t.Fatal(err)
+	}
+	w.refused("claim-bounds", "fay", "POST", "/members/"+fay+"/claim", `{}`, 404, "")
+}
+
 // run is the scenario.
 func (w *world) run() {
-	for _, p := range []string{"ann", "bob", "cy", "dee", "eve"} {
+	for _, p := range []string{"ann", "bob", "cy", "dee", "eve", "fay"} {
 		w.signup(p)
 	}
 
@@ -283,29 +321,31 @@ func (w *world) run() {
 	w.refused("first-seat", "ann", "POST", "/members", fmt.Sprintf(`{"org_id":%q,"user_id":%q,"seat":"admin","state":"active"}`, acme, w.uid["ann"]), 403, "")
 	w.refused("org-wall", "bob", "GET", "/orgs/"+acme, "", 404, "")
 
-	// Invite and claim: an address is invited by an admin of the org; the person who proves that address claims the seat.
+	// A second org, and the person active in both: ann is an admin of Other as well.
+	other := w.create("setup", "cy", "/orgs", `{"name":"Other"}`)
+	x := w.create("setup", "cy", "/departments", fmt.Sprintf(`{"org_id":%q,"name":"X"}`, other))
+	w.join("setup", "setup", "cy", "ann", other, "admin")
+
+	// The department tree, and a position: the claim's probes name them.
+	eng := w.create("dept-write", "ann", "/departments", fmt.Sprintf(`{"org_id":%q,"name":"Eng"}`, acme))
+	plat := w.create("dept-write", "ann", "/departments", fmt.Sprintf(`{"org_id":%q,"name":"Platform","parent_id":%q}`, acme, eng))
+	infra := w.create("dept-write", "ann", "/departments", fmt.Sprintf(`{"org_id":%q,"name":"Infra","parent_id":%q}`, acme, plat))
+	sales := w.create("dept-write", "ann", "/departments", fmt.Sprintf(`{"org_id":%q,"name":"Sales"}`, acme))
+	code, out = w.do("ann", "GET", "/departments?parent_id="+plat, "")
+	w.ok("dept-write", code == 200 && strings.Contains(out, infra), "children of Platform: %d %s", code, out)
+	w.refused("same-org-parent", "ann", "POST", "/departments", fmt.Sprintf(`{"org_id":%q,"name":"Bad","parent_id":%q}`, acme, x), 403, "same-org")
+	pos := w.create("setup", "ann", "/positions", fmt.Sprintf(`{"org_id":%q,"title":"Dev","department_id":%q}`, acme, eng))
+
+	// Invite and claim: an address is invited by an admin of the org; the person who proves that address claims the seat, and nothing more.
 	inv := w.create("admin-invites", "ann", "/members", fmt.Sprintf(`{"org_id":%q,"email":"bob@example.com"}`, acme))
 	w.refused("admin-invites", "cy", "POST", "/members", fmt.Sprintf(`{"org_id":%q,"email":"cy@example.com"}`, acme), 403, "") // cy is no admin of Acme
 	w.refused("claim", "cy", "POST", "/members/"+inv+"/claim", `{}`, 404, "")                                                  // another address
 	bobSeat := inv
 	code, out = w.do("bob", "GET", "/members/"+inv, "") // the invitee reads the invite (row invitee) and claims it (row invitee-claims)
 	w.ok("invitee", code == 200 && field(out, "state") == "invited", "bob reads his invite: %d %s", code, out)
+	w.claimBounds(acme, inv, annSeat, eng, pos)
 	w.claim("bob", inv)
-
-	// A second org, and the person active in both: ann is an admin of Other as well.
-	other := w.create("setup", "cy", "/orgs", `{"name":"Other"}`)
-	x := w.create("setup", "cy", "/departments", fmt.Sprintf(`{"org_id":%q,"name":"X"}`, other))
-	w.join("setup", "setup", "cy", "ann", other, "admin")
-
-	// The department tree.
-	eng := w.create("dept-write", "ann", "/departments", fmt.Sprintf(`{"org_id":%q,"name":"Eng"}`, acme))
-	plat := w.create("dept-write", "ann", "/departments", fmt.Sprintf(`{"org_id":%q,"name":"Platform","parent_id":%q}`, acme, eng))
-	infra := w.create("dept-write", "ann", "/departments", fmt.Sprintf(`{"org_id":%q,"name":"Infra","parent_id":%q}`, acme, plat))
-	sales := w.create("dept-write", "ann", "/departments", fmt.Sprintf(`{"org_id":%q,"name":"Sales"}`, acme))
-	w.refused("dept-write", "bob", "POST", "/departments", fmt.Sprintf(`{"org_id":%q,"name":"Mine"}`, acme), 403, "")
-	code, out = w.do("ann", "GET", "/departments?parent_id="+plat, "")
-	w.ok("dept-write", code == 200 && strings.Contains(out, infra), "children of Platform: %d %s", code, out)
-	w.refused("same-org-parent", "ann", "POST", "/departments", fmt.Sprintf(`{"org_id":%q,"name":"Bad","parent_id":%q}`, acme, x), 403, "same-org")
+	w.refused("dept-write", "bob", "POST", "/departments", fmt.Sprintf(`{"org_id":%q,"name":"Mine"}`, acme), 403, "") // a member, no admin
 
 	// The people of the tree: dee heads Platform, eve is in Sales and reports to bob, bob is in Eng.
 	dee := w.join("setup", "setup", "ann", "dee", acme, "member")
@@ -418,6 +458,78 @@ func TestEveryRowGroupMatters(t *testing.T) {
 				if w.failed[c] == "" {
 					t.Errorf("check %s still passes with %s removed", c, m.row)
 				}
+			}
+		})
+	}
+}
+
+// withoutAtom is the seed with one condition removed: the one on field, in the row or the input named "table/key".
+func withoutAtom(t *testing.T, which, field string) []byte {
+	t.Helper()
+	table, key, _ := strings.Cut(which, "/")
+	var all []map[string]any
+	if err := json.Unmarshal(seed, &all); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	drop := func(where any) {
+		w := where.(map[string]any)
+		w["all"] = slices.DeleteFunc(w["all"].([]any), func(c any) bool {
+			hit := c.(map[string]any)["field"] == field
+			if hit {
+				n++
+			}
+			return hit
+		})
+	}
+	for _, tb := range all {
+		if tb["name"] != table {
+			continue
+		}
+		tab := tb["table"].(map[string]any)
+		for _, r := range tab["rows"].([]any) {
+			if r := r.(map[string]any); r["key"] == key {
+				drop(r["when"])
+			}
+		}
+		for _, in := range tab["inputs"].([]any) {
+			if in := in.(map[string]any); in["name"] == key {
+				drop(in["value"].(map[string]any)["count"].(map[string]any)["where"])
+			}
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%s %s: %d conditions removed", which, field, n)
+	}
+	b, _ := json.Marshal(all)
+	return b
+}
+
+// TestEveryClaimGuardMatters drops one guard of the claim at a time and wants its check to fail: the row invitee-claims is all that bounds
+// what an invitee writes on the claim and on a PATCH to active. Two guards are not dropped, as no request can tell them apart from their
+// absence: $new.user_id = $actor.id, because the Hook writes the actor into user_id on the move invited -> active; and $old.state = invited,
+// because a write first needs a get, and the one record of a person's address that the person can get in any other state is their own
+// active seat, which every other guard holds as it is (claimBounds's removed invite answers 404 with all the row's guards dropped).
+func TestEveryClaimGuardMatters(t *testing.T) {
+	t.Parallel()
+	for _, m := range [][3]string{
+		{"members/invitee-claims", "$new.state", "claim-bounds"},
+		{"members/invitee-claims", "$new.seat", "claim-bounds"},
+		{"members/invitee-claims", "$new.leads", "claim-bounds"},
+		{"members/invitee-claims", "$new.department_id", "claim-bounds"},
+		{"members/invitee-claims", "$new.position_id", "claim-bounds"},
+		{"members/invitee-claims", "$new.manager_id", "claim-bounds"},
+		{"members/invitee-claims", "$new.salary", "claim-bounds"},
+		{"members/invitee-claims", "$input.invitee", "claim-bounds"},
+		{"members/invitee", "email_key", "claim"}, // cy then reads bob's invite and claims it
+		{"members/invitee", "email_verified_at", "claim-bounds"},
+	} {
+		t.Run(m[0]+"/"+m[1], func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, withoutAtom(t, m[0], m[1]))
+			w.run()
+			if w.failed[m[2]] == "" {
+				t.Errorf("check %s still passes with %s of %s dropped", m[2], m[1], m[0])
 			}
 		})
 	}

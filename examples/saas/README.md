@@ -38,8 +38,7 @@ planner's statistics and the shared buffers.
 | 14 MCP | fits, but a key needs the scopes of every ref a write reads (`orgs:read`, `departments:read` beside `docs:create`): a create through a key with `docs:create` alone is 400 `unknown_reference` |
 | 16 outbox handler | fits: the handler acts for the admin who made the invite (`AsHandlerFor`), reads it, mails it, writes nothing |
 | 17 flow | workaround: the flow's account needs a row on `org` (get, bound to the starter) as well as on `doc` and `note`, because a create judges every ref it names as the actor; the starter is bound by the input `starter_in_org` over `person` (F1) |
-| invite | workaround: an admin's `POST /members` writes no user; the person claims the seat |
-| claim | fits: the row `invitee-claims` (F6, fixed in core by 19.6: a write judges only the references it names, and a claim names no org) |
+| invite and claim | fits: an admin's `POST /members` writes no user (row `admin-invites`); the person who proves the address claims the seat by the row `invitee-claims`, which pins every other field (`TestEveryClaimGuardMatters` drops each guard a request can tell apart and wants a probe to fail). F6 was fixed in core by 19.6: a write judges only the references it names, and a claim names no org |
 | per-org flow runs and audit | **cannot** with rows: `flow_runs`, `audits` and `decisions` are the owner's, B's admin is 403 (pinned in r17 and r19) |
 | per-org rules, flows, settings | cannot (gap 15): not tested |
 
