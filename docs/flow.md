@@ -70,7 +70,7 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
 - **a list**: a call of a list operation keeps the ids of the records it lists, and nothing else of them:
 
   ```json
-  {"steps": [{"stepId": "pick", "operationId": "list_sales_reps", "parameters": {"active": true, "sort": "leads"}},
+  {"steps": [{"stepId": "pick", "operationId": "list_sales_reps", "parameters": {"sort": "last_assigned_at"}},
              {"stepId": "assign", "when": {"field": "$steps.pick.first", "ne": null}, "operationId": "assign_lead",
               "parameters": {"id": "$input.id"}, "requestBody": {"sales_rep_id": "$steps.pick.first"}}]}
   ```
@@ -80,7 +80,9 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   field that is not `Sort()` (`unindexed_read`) and one the list has not (`unknown_path`), and a list step has no `requestBody`, `outputs`,
   `expect` or `compensate` (`unknown_member`). Later steps read `$steps.<step>.ids`, the ids in the order of the list (a set: `has` and
   `lacks` read it), and `$steps.<step>.first`, the first id, NULL when the list is empty: the step after decides with `when`. A step that wants
-  a field of a record gets it by its id, judged as any call. The list is read as an each's is: once, as the flow's account, through the public
+  a field of a record gets it by its id, judged as any call. The ids name records of the listed resource: given as the path `id` of another
+  resource's operation, or to an edge whose target is another, the save refuses them (`wrong_target`), as it refuses any reference to an edge
+  of another target there and as a wait's record. The list is read as an each's is: once, as the flow's account, through the public
   list, so the read filter of the table in force applies and a record the flow may not list is not in it; the step's row keeps the ids, and a
   redelivery, a restart and a `retry` past it read the row and never list again. A list of more than `z0.flow.each_max` records is the incident
   `each_too_many` at the step, never a prefix; a refused list (a 403 `not_allowed`, any other 4xx `read_refused`) is an incident, and an empty

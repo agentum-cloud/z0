@@ -53,13 +53,15 @@ func (w *flowWorld) listRows(batch string, ranks ...int) []string {
 	return ids
 }
 
-// TestAListStepSaves: a list step with an equality, a range and a sort is saved; a later step reads its first as an id and its ids as a set, and a
-// list step in the body of an each reads $item. The refusals are the rows of saveRefusals ("a list, ...").
+// TestAListStepSaves: a list step with an equality, a range and a sort is saved; a later step reads its first as an id and its ids as a set, another
+// gives the first to an edge of the listed resource, and a list step in the body of an each reads $item. The refusals are the rows of saveRefusals
+// ("a list, ...", "the first of another, ...").
 func TestAListStepSaves(t *testing.T) {
 	t.Parallel()
 	_, save := definitionApp(t)
 	const ok = `{` + onCreate + `"steps":[{"stepId":"l","operationId":"list_refund_requests","parameters":{"status":"approved","sort":"-created_at"}},` +
 		`{"stepId":"g","when":{"all":[{"field":"$steps.l.first","ne":null},{"field":"$steps.l.ids","has":{"ref":"$input.id"}}]},"operationId":"get_refund_request","parameters":{"id":"$steps.l.first"}},` +
+		`{"stepId":"p","operationId":"create_payout","requestBody":{"refund_request_id":{"ref":"$steps.l.first"},"amount":1}},` +
 		`{"stepId":"e","each":{"operationId":"list_refund_requests"},"steps":[{"stepId":"m","operationId":"list_refund_requests","parameters":{"status":"$item.status","sort":"updated_at"}}]}]}`
 	if code, body := save(ok); code != 201 {
 		t.Fatalf("a list step: %d %s", code, body)

@@ -50,7 +50,7 @@
  "outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"staff-writes","when":{"all":[{"field":"$request.action","in":["create","update","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
- {"key":"assign","when":{"all":[{"field":"$actor.id","eq":{"flow":"support-lead-assign"}},{"field":"$request.action","in":["get","list","count"]}]},"then":{"effect":"allow"}}]}},
+ {"key":"assign","when":{"all":[{"field":"$actor.id","eq":{"flow":"support-lead-assign"}},{"field":"$request.action","in":["get","list","assign"]}]},"then":{"effect":"allow"}}]}},
 {"name":"free_mail_domain","resource":"free_mail_domain","table":{"hit":"PRIORITY","inputs":[
   {"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}}],
  "outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
@@ -71,9 +71,8 @@
  {"stepId":"hot","when":{"field":"$input.score","gte":60},"operationId":"qualify_lead","parameters":{"id":"$input.id"}},
  {"stepId":"cold","when":{"field":"$input.score","lt":60},"operationId":"schedule_lead","parameters":{"id":"$input.id"},"requestBody":{"follow_up_at":{"now":"24h"}}}]}},
 {"name":"support-lead-assign","definition":{"trigger":{"type":"lead.create"},"steps":[
- {"stepId":"pick","operationId":"list_sales_reps","parameters":{"sort":"leads"}},
- {"stepId":"rep","when":{"field":"$steps.pick.first","ne":null},"operationId":"get_sales_rep","parameters":{"id":"$steps.pick.first"},"outputs":{"leads":"$response.body#/leads"}},
- {"stepId":"count","when":{"field":"$steps.pick.first","ne":null},"operationId":"count_sales_rep","parameters":{"id":"$steps.pick.first"},"requestBody":{"leads":{"+":[{"ref":"$steps.rep.leads"},1]}},"expect":["precondition_failed"]},
+ {"stepId":"pick","operationId":"list_sales_reps","parameters":{"sort":"last_assigned_at"}},
+ {"stepId":"stamp","when":{"field":"$steps.pick.first","ne":null},"operationId":"assign_sales_rep","parameters":{"id":"$steps.pick.first"},"requestBody":{"last_assigned_at":{"now":"0s"}},"expect":["precondition_failed"]},
  {"stepId":"assign","when":{"field":"$steps.pick.first","ne":null},"operationId":"assign_lead","parameters":{"id":"$input.id"},"requestBody":{"sales_rep_id":"$steps.pick.first"}}]}},
 {"name":"support-nurture","definition":{"trigger":{"at":{"resource":"lead","field":"follow_up_at"},"criteria":{"field":"$input.status","eq":"new"}},"steps":[
  {"stepId":"draft","operationId":"create_outbound_message","requestBody":{"lead_id":"$input.id","template":"day1"},"outputs":{"id":"$response.body#/id"}},

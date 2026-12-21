@@ -199,19 +199,22 @@ func TestCase15Segment(t *testing.T) {
 	}
 }
 
-// TestCase15RoundRobinSkew: the flow support-lead-assign gives each new lead to the first of the reps sorted by their count of leads (a list step,
-// 19.10), and counts it on the rep. Six sign-ups one after another go two to each of three reps. Twenty at once are all given to a rep, and the
-// skew is measured: two runs that list before either counts give their leads to the same rep, and a count computed from a read made before
-// another run's count lags (it writes the same number, or its If-Match refuses it: precondition_failed, expected). The skew is accepted: there
-// is no argmin, and no lock is taken.
+// TestCase15RoundRobinSkew: the flow support-lead-assign gives each new lead to the first of the reps sorted by last_assigned_at (a list step,
+// 19.10), and stamps that rep with the run's instant: no read-modify-write. Six sign-ups one after another go two to each of three reps. Twenty
+// at once are all given to a rep, and the skew is measured: runs that list before another's stamp give their leads to the same rep (a stamp
+// whose If-Match another stamp overtook is precondition_failed, expected). The skew is one burst's: no stamp is computed from a read, so the
+// next sign-up after the burst sees the true order. There is no argmin, and no lock is taken.
 func TestCase15RoundRobinSkew(t *testing.T) {
 	t.Parallel()
 	w := erptest.New(t)
 	sam := w.Person("sam")
-	if c, out, _ := w.Do(sam, "POST", "/sales_reps", `{"name":"Cheat","leads":-1}`); c == 201 {
-		t.Errorf("staff set the count of a rep: %d %v", c, out)
+	if c, out, _ := w.Do(sam, "POST", "/sales_reps", `{"name":"Cheat","last_assigned_at":"1960-01-01T00:00:00Z"}`); c == 201 {
+		t.Errorf("staff put a rep first: %d %v", c, out)
 	}
 	reps := []string{w.Make(sam, "/sales_reps", `{"name":"Ann"}`), w.Make(sam, "/sales_reps", `{"name":"Bo"}`), w.Make(sam, "/sales_reps", `{"name":"Cy"}`)}
+	if c, out := act(w, sam, sam, "/sales_reps/"+reps[0], "assign", `{"last_assigned_at":"1960-01-01T00:00:00Z"}`); c != 403 {
+		t.Errorf("staff stamp a rep: %d %v", c, out)
+	}
 	lead := func(i int) (int, string) {
 		c, out, _ := w.Do(sam, "POST", "/leads", fmt.Sprintf(`{"name":"L%d","email":"l%d@co%d.com","company_size":10}`, i, i, i))
 		id, _ := out["id"].(string)

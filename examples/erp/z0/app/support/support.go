@@ -77,21 +77,21 @@ func (Lead) Actions() []z0.Action {
 	}
 }
 
-// SalesRep is a person of sales. The flow support-lead-assign gives each new lead to the rep with the fewest (the first of the list sorted by
-// leads) and counts it on the rep: a round robin.
+// SalesRep is a person of sales. The flow support-lead-assign gives each new lead to the rep given one least recently (the first of the list
+// sorted by last_assigned_at) and stamps the rep with the run's instant: a round robin (README).
 type SalesRep struct{ z0.Schema }
 
 // Fields of a rep.
 func (SalesRep) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("name").MaxLen(200).Title(),
-		z0.Int("leads").Min(0).Default(0).Strict().Sort().Comment("How many leads the rep was given, as the assign flow counts them: it gives the next one to the fewest."),
+		z0.Time("last_assigned_at").Default("1970-01-01T00:00:00Z").Strict().Sort().Comment("When the assign flow last gave the rep a lead; a new rep's sorts first."),
 	}
 }
 
 // Actions of a rep.
 func (SalesRep) Actions() []z0.Action {
-	return []z0.Action{z0.Act("count").Input("leads").Comment("Count a lead given to the rep: the assign flow's alone.")}
+	return []z0.Action{z0.Act("assign").Input("last_assigned_at").Comment("Stamp a lead given to the rep: the assign flow's alone.")}
 }
 
 // FreeMailDomain is a domain of free mail (gmail.com): a lead whose address is at one is a consumer (b2c).

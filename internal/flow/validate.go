@@ -755,6 +755,7 @@ func (v *checker) parameters(at string, x any, op operation) {
 		v.decisionID(at+"/parameters/id", p)
 	default:
 		v.value(at+"/parameters/id", val, v.c.fieldsOf(op.resource.Name), "id")
+		v.sameTarget(at+"/parameters/id", val, op.resource.Name)
 	}
 }
 
@@ -907,6 +908,9 @@ func (v *checker) value(at string, val any, fields []condition.Field, field stri
 		err = n.Check(d)
 	}
 	v.condFaults(at, err, true)
+	if i := slices.IndexFunc(fields, func(f condition.Field) bool { return f.Name == field }); i >= 0 && fields[i].Target != "" {
+		v.sameTarget(at, val, fields[i].Target) // an edge takes an id of its target alone
+	}
 }
 
 // outputs checks what a step keeps of the answer: each name takes a field the operation answers, never a Secret.
@@ -1031,9 +1035,17 @@ func (v *checker) deadline(at string, x any) {
 	}
 }
 
-// sameTarget refuses the id of a reference that names a record of another resource than the one waited for.
-func (v *checker) sameTarget(at, ref, resource string) {
-	m := reference.FindStringSubmatch(ref)
+// sameTarget refuses a reference, bare or {"ref": ...}, that names a record of another resource than the one an id is given to: the record waited
+// for, the path id of a call, an edge (the first or the ids of a list step, an output of an edge). Any other value is the checks' of its kind.
+func (v *checker) sameTarget(at string, val any, resource string) {
+	if t, isTerm := val.(map[string]any); isTerm && len(t) == 1 {
+		val = t["ref"]
+	}
+	s, _ := val.(string)
+	m := reference.FindStringSubmatch(s)
+	if m == nil {
+		return
+	}
 	slot := m[1]
 	i := slices.IndexFunc(v.slots[slot], func(f condition.Field) bool { return f.Name == m[3] })
 	if i >= 0 {
