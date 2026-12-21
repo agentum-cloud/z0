@@ -476,7 +476,7 @@ func btoi(b bool) int {
 	return 0
 }
 
-// each checks an each step: a list operation of the app, its parameters (equality on the Filter fields of the listed resource, read before any
+// each checks an each step: a list operation of the app, its parameters (equality or a range on the Filter fields of the listed resource, read before any
 // item is there) and its body, 1 to 16 calls that read $item, a field of a listed record that is no Secret. It answers the slot of the step,
 // which a later step reads: how many items ran and how many ended in an expected refusal. A step of the body is read in the body alone: its
 // slot goes with it, its id stays taken.
@@ -490,13 +490,13 @@ func (v *checker) each(at string, o map[string]any) []condition.Field {
 				v.fail(at+"/each/parameters", faultSchema, "allowed: an object of field: value")
 			}
 			for _, k := range keys(p) {
-				switch f, known := op.resource.Field(k); {
+				switch f, known := filtered(op.resource, k); {
 				case !known || f.Secret:
-					v.fail(at+"/each/parameters/"+model.PointerToken(k), "unknown_path", "allowed: a field of "+op.resource.Name+" that is no Secret")
+					v.fail(at+"/each/parameters/"+model.PointerToken(k), "unknown_path", "allowed: a field of "+op.resource.Name+" that is no Secret, or its range (_gt, _gte, _lt, _lte)")
 				case !f.Filter:
-					v.fail(at+"/each/parameters/"+model.PointerToken(k), "unindexed_read", "allowed: a field declared Filter(): the list asks for the records that are equal to the value")
+					v.fail(at+"/each/parameters/"+model.PointerToken(k), "unindexed_read", "allowed: a field declared Filter(): the list asks for the records that are equal to the value, or in its range")
 				default:
-					v.value(at+"/each/parameters/"+model.PointerToken(k), p[k], v.c.fieldsOf(op.resource.Name), k)
+					v.value(at+"/each/parameters/"+model.PointerToken(k), p[k], v.c.fieldsOf(op.resource.Name), f.Name)
 				}
 			}
 		}
@@ -513,6 +513,21 @@ func (v *checker) each(at string, o map[string]any) []condition.Field {
 		}
 	}
 	return eachFields()
+}
+
+// filtered is the field the parameter k of an each's list filters: the field named k (equality), else the field of k as a range parameter of the
+// list, <field>_gt, _gte, _lt or _lte, which the list itself offers for a Filter field of an ordered type (model.FilterParams). A range is a
+// filter of the list the driver sends as it is, so the save and the run read the same name.
+func filtered(r model.Resource, k string) (model.Field, bool) {
+	if f, ok := r.Field(k); ok {
+		return f, true
+	}
+	for _, p := range model.FilterParams(r) {
+		if p.Name == k && slices.Contains([]model.Cmp{model.Gt, model.Gte, model.Lt, model.Lte}, p.Op) {
+			return r.Field(p.Field)
+		}
+	}
+	return model.Field{}, false
 }
 
 // eachFields are the outputs of the join of an each, as the save and the judge declare them.

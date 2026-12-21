@@ -308,7 +308,7 @@ func (o Ops) Values(operation string, vals map[string]any, env condition.Env) (m
 		if in, isObject := x.(map[string]any); isObject && operation == EvaluateID && k == "inputs" {
 			v, ok = o.Values("", in, env)
 		} else {
-			f, _ := res.Field(k)
+			f, _ := filtered(res, k) // an each's range filter goes as its field takes a value
 			v, ok = Value(x, f.Type == model.Decimal, env)
 		}
 		if !ok {

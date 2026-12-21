@@ -100,8 +100,9 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
               "steps": [{"stepId": "pay", "operationId": "create_payout", "requestBody": {"refund_request_id": "$item.id", "amount": "$item.amount"}}]}]}
   ```
 
-  `operationId` is a list operation of the app, and its `parameters` are equality filters on fields declared `Filter()` (literals, or references to
-  the steps before). The `steps` are 1 to 16 calls or tables with `when`, `expect`, `outputs` and `compensate`, and no `wait`, `delay`, `end` or
+  `operationId` is a list operation of the app, and its `parameters` are filters on fields declared `Filter()` (literals, or references to
+  the steps before): an equality by the field's name, or a range by the list's own range parameters, `<field>_gt`, `_gte`, `_lt` and `_lte`, on
+  an Int, a Time, a Date or a Decimal (`{"due_at_lt": "$input.until", "amount_gte": 100}`). The `steps` are 1 to 16 calls or tables with `when`, `expect`, `outputs` and `compensate`, and no `wait`, `delay`, `end` or
   `each`. The body reads the record as `$item.<field>` (a Secret field never) and its own outputs as `$steps.<step>.<output>`, in the body alone; a
   step id is unique in the whole definition. The list is read once, as the flow's account, and kept as the row `<each>:items` with the `id` and
   the fields the body names: a redelivery, a pause, a restart and a `retry` never read it again, and a record made after is not in the run (the

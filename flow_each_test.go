@@ -28,7 +28,7 @@ import (
 type EachRow struct{ Schema }
 
 func (EachRow) Fields() []Field {
-	return []Field{String("batch").MaxLen(10).Filter(), Int("amount").Min(0), String("note").MaxLen(20)}
+	return []Field{String("batch").MaxLen(10).Filter(), Int("amount").Min(0).Filter(), String("note").MaxLen(20)}
 }
 
 func init() { rowsOf[reflect.TypeOf(EachRow{})] = "[" + allowRow + "]" }
@@ -167,6 +167,27 @@ func TestEachRunsOneItemAtATimeInOrder(t *testing.T) {
 		defer mu.Unlock()
 		if len(want) != 6 || !slices.Equal(log, want) {
 			t.Errorf("requests %v, want %v", log, want)
+		}
+	})
+}
+
+// TestEachOverARangeFilterIsSavedAndRuns (19.9 item 3): an each's list takes the range filters the list offers (amount_gte, amount_lt on a Filter
+// Int) beside an equality: the save accepts it, and the run lists the records in the range alone.
+func TestEachOverARangeFilterIsSavedAndRuns(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := eachWorld(t, mk, "10")
+		w.eachRows("r", 10, 20, 25, 30)
+		w.eachRows("other", 20)
+		def := defOf(`{"stepId":"e","each":{"operationId":"list_each_rows","parameters":{"batch":"r","amount_gte":15,"amount_lt":30}},"steps":[` + itemMk + `]}`)
+		run := w.eachRun(def, "k1")
+		if got := w.ends(run); got != fl.RunDone {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		got := snapAmounts(w, run)
+		slices.Sort(got)
+		if !slices.Equal(got, []int{20, 25}) || len(w.refunds()) != 2 {
+			t.Errorf("items %v, %d refunds; want the amounts in [15, 30) of the batch, 20 and 25", got, len(w.refunds()))
 		}
 	})
 }
