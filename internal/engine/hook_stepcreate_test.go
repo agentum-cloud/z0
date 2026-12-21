@@ -5,6 +5,7 @@ package engine_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -54,6 +55,37 @@ func TestAHooksCreateStepIsMadeAsAStepOfItsWrite(t *testing.T) {
 
 // nowlessTx is a transaction that tells no clock.
 type nowlessTx struct{ model.Tx }
+
+// faultyClockTx is a transaction whose clock read fails, as a SELECT now() does when the deadline expires or the connection drops.
+type faultyClockTx struct{ model.Tx }
+
+var errClockRead = errors.New("timeout: context deadline exceeded")
+
+func (faultyClockTx) Now() (time.Time, error) { return time.Time{}, errClockRead }
+
+// A failed read of the database's clock is the database's error, as a failed Get is: the write fails with it whether the Hook returns it
+// or swallows it, never as the Hook's refusal (422 hook_refused).
+func TestAFailedClockReadOfAHookIsTheDatabasesError(t *testing.T) {
+	t.Parallel()
+	for _, swallow := range []bool{false, true} {
+		thing := model.Resource{Name: "thing", Plural: "things", Fields: []model.Field{{Name: "n", Type: model.String, Optional: true}}}
+		thing.Hook = func(ctx context.Context, _ model.Request, _ map[string]any) error {
+			if _, err := model.NowFrom(ctx); err != nil && !swallow {
+				return err
+			}
+			return nil
+		}
+		rs := model.Link([]model.Resource{thing})
+		var werr error
+		_ = testdb.NewStore(t, rs...).Do(t.Context(), func(tx model.Tx) error {
+			_, werr = engine.OpCreate(t.Context(), faultyClockTx{tx}, rs[0], model.Record{}, model.Stamp{})
+			return werr
+		})
+		if _, refused := errors.AsType[*engine.HookRefusal](werr); !errors.Is(werr, errClockRead) || refused {
+			t.Errorf("swallowed %v: the write %v, want the clock's error and no hook refusal", swallow, werr)
+		}
+	}
+}
 
 // The clock of a Hook's Reader is valid only inside the hook call, and only over a transaction that tells one: a context the hook kept, and a
 // transaction with no clock, answer an error, never a time and never a panic.

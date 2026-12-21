@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/postgres"
@@ -91,14 +92,24 @@ func TestAHookReadsInTheTransactionOfTheWrite(t *testing.T) {
 
 type Spy struct{ Schema }
 
-var spied Reader
+var (
+	spied      Reader
+	spiedCtx   context.Context
+	spiedNow   time.Time
+	spiedClock error
+)
 
 func (Spy) Fields() []Field { return []Field{String("name").MaxLen(20)} }
 func (Spy) Hook() Hook {
-	return func(ctx context.Context, _ Request, _ map[string]any) error { spied = ReaderFrom(ctx); return nil }
+	return func(ctx context.Context, _ Request, _ map[string]any) error {
+		spied, spiedCtx = ReaderFrom(ctx), ctx
+		spiedNow, spiedClock = NowFrom(ctx)
+		return nil
+	}
 }
 
-// A Reader a hook keeps answers an error after the hook has returned, and the Reader of a context that is no hook's answers one.
+// A Reader a hook keeps answers an error after the hook has returned, and the Reader of a context that is no hook's answers one. The
+// database's clock (NowFrom) is the same: the transaction's inside the call, an error after it and outside a hook.
 func TestTheReaderOfAHookIsValidOnlyInsideTheCall(t *testing.T) {
 	t.Parallel()
 	a, err := pgNew(t, []Interface{Spy{}}, allowAllSeed([]Interface{Spy{}})...)
@@ -117,6 +128,15 @@ func TestTheReaderOfAHookIsValidOnlyInsideTheCall(t *testing.T) {
 	}
 	if _, err := ReaderFrom(context.Background()).List("spy", 1); err == nil {
 		t.Error("the Reader of a plain context answered")
+	}
+	if spiedClock != nil || spiedNow.IsZero() || time.Since(spiedNow).Abs() > time.Minute {
+		t.Errorf("NowFrom inside the hook = %v %v, want the transaction's clock", spiedNow, spiedClock)
+	}
+	if _, err := NowFrom(spiedCtx); err == nil {
+		t.Error("NowFrom of a kept context answered after the hook returned")
+	}
+	if _, err := NowFrom(context.Background()); err == nil {
+		t.Error("NowFrom of a plain context answered")
 	}
 }
 

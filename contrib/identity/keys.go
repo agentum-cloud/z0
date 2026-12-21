@@ -143,8 +143,8 @@ func (k APIKey) mint(ctx context.Context, p z0.Principal, rec map[string]any, ki
 		ttl = newMaxKeyTTL(90 * day)
 	}
 	// the verifier compares expires_at with now(): the end and the judging of a body's end are on that clock
-	now, err := dbNow(ctx)
-	if err != nil { //mutant:equivalent drop-cond a failed SELECT now() aborts the write's transaction, so its insert fails anyway; core's Hook reader always has Now
+	now, err := z0.NowFrom(ctx) // outside a Hook an error: a mint never stamps from another clock
+	if err != nil {
 		return err
 	}
 	longest := ttl.Get(ctx)
@@ -167,14 +167,4 @@ func (k APIKey) mint(ctx context.Context, p z0.Principal, rec map[string]any, ki
 		rec["minted_by_family"] = sid
 	}
 	return nil
-}
-
-// dbNow is the database's clock in the transaction of the write whose Hook ctx is: now(), the instant that transaction began (a retry's own).
-// The ends the module stamps in a Hook (a key's expires_at, a retired signing key's retire_at) are compared with now() by its SQL, so they
-// are stamped on that clock too: a skew of the host's clock moves no end. Outside a Hook there is no transaction to read it in.
-func dbNow(ctx context.Context) (time.Time, error) {
-	if c, ok := z0.ReaderFrom(ctx).(interface{ Now() (time.Time, error) }); ok {
-		return c.Now()
-	}
-	return time.Time{}, errors.New("identity: the database's clock is read inside a Hook only")
 }

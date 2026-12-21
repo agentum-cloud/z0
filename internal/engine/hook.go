@@ -117,7 +117,7 @@ func (h *hookReader) Get(resource, id string) (map[string]any, bool, error) {
 	return h.rd.Get(resource, id)
 }
 
-// Now is the database's clock in the transaction of the write (model.NowFrom).
+// Now is the database's clock in the transaction of the write (model.NowFrom). Its error is the database's, as a read's is (callHook).
 func (h *hookReader) Now() (time.Time, error) {
 	c, ok := h.rd.tx.(interface{ Now() (time.Time, error) })
 	if h.done.Load() || !ok {
@@ -125,7 +125,11 @@ func (h *hookReader) Now() (time.Time, error) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return c.Now()
+	now, err := c.Now()
+	if err != nil {
+		h.rd.fail(err)
+	}
+	return now, err
 }
 
 func (h *hookReader) List(resource string, limit int, conds ...model.Cond) ([]map[string]any, error) {

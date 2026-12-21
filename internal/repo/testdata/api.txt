@@ -408,6 +408,8 @@ type Need struct {
 
 func New(schemas []Interface, opts ...Option) (*App, error)
 
+func NowFrom(ctx context.Context) (time.Time, error)
+
 type Op = model.Op
 
 type Op string

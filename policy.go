@@ -6,6 +6,7 @@ package z0
 import (
 	"context"
 	"slices"
+	"time"
 
 	dec "github.com/agentum-cloud/z0/internal/decision"
 	"github.com/agentum-cloud/z0/internal/model"
@@ -97,6 +98,12 @@ type Hook = model.Hook
 // the field is left out, as a get leaves it out. The request a Hook is given holds the Secrets of its own record, and of the writes it is made
 // for ([Request].Outer) only as the same rule allows.
 func ReaderFrom(ctx context.Context) Reader { return model.ReaderFrom(ctx) }
+
+// NowFrom is the database's clock in the transaction of the write whose hook ctx is the context of: now(), the instant that transaction
+// began (a retry's own). An end a hook stamps that the database compares with now() is stamped on this clock, so a skew of the host's
+// clock moves no end. Outside a hook call it answers an error, never the host's clock. An error of the database is the database's:
+// return it as it is, as an error of [ReaderFrom].
+func NowFrom(ctx context.Context) (time.Time, error) { return model.NowFrom(ctx) }
 
 // Writer is what a [Hook] of a create, an update, a patch or a delete writes other records through, as the actor of its own write:
 // [Writer.Create], Update, Patch, Delete and Restore take the resource by name, as the [Reader] does. A call checks what it can at

@@ -221,7 +221,7 @@ func (s SigningKey) rotate(ctx context.Context, req z0.Request, rec map[string]a
 	if err != nil || len(act) == 0 {
 		return err
 	}
-	now, err := dbNow(ctx) // the JWKS compares retire_at with now(): the window is counted on that clock
+	now, err := z0.NowFrom(ctx) // the JWKS compares retire_at with now(): the window is counted on that clock
 	if err != nil {
 		return err
 	}
