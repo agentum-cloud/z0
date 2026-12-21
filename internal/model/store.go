@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 )
@@ -91,6 +92,22 @@ var (
 	// ErrReadOnly is returned by a write in a View.
 	ErrReadOnly = errors.New("z0: write in a read-only transaction")
 )
+
+// Retried says err holds a failure the transaction is run again for: a serialization failure (SQLSTATE 40001) or a deadlock (40P01), seen by
+// the SQLState of the database's error inside it (pgconn.PgError has one), so a layer above the store tells it without the driver. Such an
+// error is expected under contention: it is logged at Debug, never at Error.
+func Retried(err error) bool {
+	var s interface{ SQLState() string }
+	return errors.As(err, &s) && (s.SQLState() == "40001" || s.SQLState() == "40P01")
+}
+
+// FailLevel is the level of the log line of a failure that is run again: Debug for a Retried one, Error for any other.
+func FailLevel(err error) slog.Level {
+	if Retried(err) {
+		return slog.LevelDebug
+	}
+	return slog.LevelError
+}
 
 // DatabaseRefusal is a write the database refused by a rule of the app: a CHECK constraint (SQLSTATE 23514) or a RAISE EXCEPTION of
 // a trigger or function (P0001). Msg is the name of the constraint or the text the author raised, never PostgreSQL's Detail or

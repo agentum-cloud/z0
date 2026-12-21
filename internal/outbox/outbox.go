@@ -91,8 +91,8 @@ func (r *Runner) Run(ctx context.Context) {
 			continue
 		}
 		ms, err := r.claim(ctx, free)
-		if err != nil && ctx.Err() == nil {
-			slog.Error("outbox: claim failed", "err", err)
+		if err != nil && ctx.Err() == nil { // a deadlock the claim's budget could not outlast is contention, asked again at the next turn
+			slog.Log(ctx, model.FailLevel(err), "outbox: claim failed", "err", err)
 		}
 		for _, m := range ms {
 			slots <- struct{}{} // never blocks: the claim took at most free rows
@@ -105,7 +105,7 @@ func (r *Runner) Run(ctx context.Context) {
 					}
 				}()
 				if err := r.run(ctx, m); err != nil && ctx.Err() == nil {
-					slog.Error("outbox: the end of a delivery failed", "id", m.ID, "err", err)
+					slog.Log(ctx, model.FailLevel(err), "outbox: the end of a delivery failed", "id", m.ID, "err", err)
 				}
 			})
 		}
@@ -212,8 +212,8 @@ func (r *Runner) run(ctx context.Context, m model.Message) error {
 		end = func(tx model.OutboxTx) (bool, error) {
 			return tx.Bury(m.ID, r.Handler, m.ClaimedBy, clip(herr.Error()))
 		}
-	default:
-		slog.Error("outbox: delivery failed", "id", m.ID, "attempt", m.Attempts, "err", herr)
+	default: // a contended handler's write is run again with the message: Debug, the store said Warn when its budget was spent
+		slog.Log(hctx, model.FailLevel(herr), "outbox: delivery failed", "id", m.ID, "attempt", m.Attempts, "err", herr)
 		due := r.Now().Add(backoff(m.Attempts))
 		end = func(tx model.OutboxTx) (bool, error) {
 			return tx.Retry(m.ID, r.Handler, m.ClaimedBy, due, clip(herr.Error()))

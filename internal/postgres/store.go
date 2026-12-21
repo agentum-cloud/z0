@@ -20,6 +20,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"math/rand/v2"
 	"slices"
@@ -491,6 +492,7 @@ func Run(ctx context.Context, pool *pgxpool.Pool, o RunOptions, fn func(tx pgx.T
 			serial++
 			pause := time.Duration(rand.IntN(1<<min(serial, 6))+1) * time.Millisecond // #nosec G404 -- retry jitter, not a secret
 			if time.Now().Add(pause).Before(deadline) {
+				slog.DebugContext(ctx, "postgres: the transaction could not be serialized; run again", "code", pe.Code, "try", serial)
 				select {
 				case <-time.After(pause):
 					continue
@@ -498,6 +500,8 @@ func Run(ctx context.Context, pool *pgxpool.Pool, o RunOptions, fn func(tx pgx.T
 					return ctx.Err()
 				}
 			}
+			// the expected outcome of contention is Debug per retry; the budget spent is one Warn, the caller's answer (409 or 503) says the rest
+			slog.WarnContext(ctx, "postgres: the retry budget is spent", "code", pe.Code, "tries", serial)
 			if serial == 1 { // the budget ended inside the first try: it was too slow, not too contended
 				return fmt.Errorf("%w: %w: %w", model.ErrTimeout, model.ErrContention, err)
 			}

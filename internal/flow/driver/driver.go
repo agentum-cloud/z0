@@ -125,8 +125,7 @@ func (e *Engine) Match(ctx context.Context, r model.Request) []string {
 		vid, _ := r.New["active_version_id"].(string)
 		v, found, err := model.ReaderFrom(ctx).Get(fl.ResVersion, vid)
 		if err != nil {
-			slog.Error("flow: the version of an activation could not be read", "version", vid, "error", err.Error())
-			panic(err) // the database's error: the write is run again
+			readFailed("flow: the version of an activation could not be read", err, "version", vid)
 		}
 		if found && fl.Scheduled(v["definition"]) {
 			return []string{ScheduleTag + ":" + vid}
@@ -244,10 +243,17 @@ func (e *Engine) waitedFor(ctx context.Context, r model.Request) bool {
 	}
 	ws, err := model.ReaderFrom(ctx).List(fl.ResWait, 1, model.CondEq("resource", r.Resource), model.CondEq("target_id", id), model.CondEq("status", fl.WaitWaiting))
 	if err != nil {
-		slog.Error("flow: the waits for a write could not be read", "resource", r.Resource, "error", err.Error())
-		panic(err) // the database's error: the write is run again
+		readFailed("flow: the waits for a write could not be read", err, "resource", r.Resource)
 	}
 	return len(ws) > 0
+}
+
+// readFailed logs a read of a write's own transaction that failed, and panics with the database's error, so the write is run again (match hands
+// it to the store, whose retry decides). A serialization failure or a deadlock is the expected outcome of contention and is logged at Debug, the
+// store's own retry line beside it; any other error at Error.
+func readFailed(msg string, err error, args ...any) {
+	slog.Log(context.Background(), model.FailLevel(err), msg, append(args, "error", err.Error())...)
+	panic(err)
 }
 
 // matchTriggers tags a write with each version in force whose trigger it is: the type is <resource>.<move, else op>, the criteria hold on the
@@ -266,8 +272,7 @@ func (e *Engine) matchTriggers(ctx context.Context, r model.Request) []string {
 	}
 	var tags []string
 	failed := func(err error) {
-		slog.Error("flow: the triggers of a write could not be read", "resource", r.Resource, "error", err.Error())
-		panic(err) // the database's error: the write is run again
+		readFailed("flow: the triggers of a write could not be read", err, "resource", r.Resource)
 	}
 	// every flow of the type or with a date on the resource (the flows whose version in force has it, copied to the flow by its activation), a page
 	// at a time, oldest first
@@ -296,9 +301,8 @@ func (e *Engine) matchTriggers(ctx context.Context, r model.Request) []string {
 				continue
 			}
 			switch fires, err := e.Ops.Fires(r.Resource, v["definition"], r.At, r.Old, r.New); {
-			case err != nil: // a version in force that cannot be judged: this write is a logged 500 until it is replaced
-				slog.Error("flow: a trigger in force cannot be judged", "version", id, "error", err.Error())
-				panic(err)
+			case err != nil: // a version in force that cannot be judged: this write is a logged 500 until it is replaced (a read it failed: run again)
+				readFailed("flow: a trigger in force cannot be judged", err, "version", id)
 			case fires:
 				tags = append(tags, flowStartTag+id)
 			}
