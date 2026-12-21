@@ -44,7 +44,7 @@ func expectRows(ids, reads []string, locked string) string {
 		`{"key":"reads","when":{"all":[{"field":"$actor.id","in":` + in(reads) + `},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}},` +
 		`{"key":"` + locked + `","when":{"all":[{"field":"$request.action","eq":"pay"},{"field":"$old.amount","gt":100}]},"then":{"effect":"deny"}},` +
 		`{"key":"frozen","when":{"all":[{"field":"$request.action","eq":"pay"},{"field":"$old.note","eq":"frozen"}]},"then":{"effect":"deny"}},` +
-		`{"key":"hidden","when":{"all":[{"field":"$request.action","in":["get","pay"]},{"field":"$old.note","eq":"hidden"}]},"then":{"effect":"deny"}}]`
+		`{"key":"hidden","when":{"all":[{"field":"$request.action","in":["get","pay"]},{"field":"note","eq":"hidden"}]},"then":{"effect":"deny"}}]`
 }
 
 // noOf is the outcome.no of the row of node.
@@ -180,7 +180,7 @@ func TestARowTheStepExpects(t *testing.T) {
 		}
 
 		// renamed_row_incident: the row is held now; the step that lists locked meets it as another row
-		activate(t, w.app, "", Refund{}, expectRows(granted, nil, "held"))
+		activate(t, w.app, "", Refund{}, expectRows(granted, []string{fids["lost"]}, "held"))
 		run := w.start(fids["before"], vids["before"], "bob", "", "k-renamed")
 		if got := w.ends(run); got != fl.RunIncident || noOf(w, run, "pay")["row"] != "held" || noOf(w, run, "pay")[fl.ExpectedKey] != nil {
 			t.Errorf("a renamed row: %s %v", got, w.steps(run))

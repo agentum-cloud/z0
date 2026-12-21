@@ -4961,10 +4961,17 @@
                   "properties": {
                     "expect": {
                       "items": {
-                        "enum": [
-                          "action_refused",
-                          "unique_conflict",
-                          "precondition_failed"
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "action_refused",
+                              "unique_conflict",
+                              "precondition_failed"
+                            ]
+                          },
+                          {
+                            "$ref": "#/components/schemas/z0_flow_expect_row"
+                          }
                         ]
                       }
                     }
@@ -5217,16 +5224,23 @@
                   "$ref": "#/components/schemas/z0_condition"
                 },
                 "expect": {
-                  "description": "the refusals of a state that are a result, not an incident; a wait lists wait_timeout only",
+                  "description": "the refusals that are a result, not an incident: a code of a state, or {\"row\": key}, the refusal of a call by that row of its target's table; a wait lists wait_timeout only",
                   "items": {
-                    "enum": [
-                      "action_refused",
-                      "unique_conflict",
-                      "precondition_failed",
-                      "wait_timeout"
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "action_refused",
+                          "unique_conflict",
+                          "precondition_failed",
+                          "wait_timeout"
+                        ]
+                      },
+                      {
+                        "$ref": "#/components/schemas/z0_flow_expect_row"
+                      }
                     ]
                   },
-                  "maxItems": 3,
+                  "maxItems": 19,
                   "minItems": 1,
                   "type": "array"
                 },
@@ -5508,13 +5522,20 @@
           },
           "expect": {
             "items": {
-              "enum": [
-                "action_refused",
-                "unique_conflict",
-                "precondition_failed"
+              "anyOf": [
+                {
+                  "enum": [
+                    "action_refused",
+                    "unique_conflict",
+                    "precondition_failed"
+                  ]
+                },
+                {
+                  "$ref": "#/components/schemas/z0_flow_expect_row"
+                }
               ]
             },
-            "maxItems": 3,
+            "maxItems": 19,
             "minItems": 1,
             "type": "array"
           },
@@ -5576,6 +5597,23 @@
         "required": [
           "stepId",
           "operationId"
+        ],
+        "type": "object"
+      },
+      "z0_flow_expect_row": {
+        "additionalProperties": false,
+        "description": "An entry of a call's expect: the refusal of the call by this row of its target's table, in force when the step runs, is a result; another row, the default, a missing grant or a scope stays an incident.",
+        "properties": {
+          "row": {
+            "not": {
+              "const": "default"
+            },
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "row"
         ],
         "type": "object"
       },

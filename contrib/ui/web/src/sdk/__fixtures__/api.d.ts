@@ -3621,8 +3621,8 @@ export interface components {
                     } | null;
                 };
                 end?: components["schemas"]["z0_condition"];
-                /** @description the refusals of a state that are a result, not an incident; a wait lists wait_timeout only */
-                expect?: ("action_refused" | "unique_conflict" | "precondition_failed" | "wait_timeout")[];
+                /** @description the refusals that are a result, not an incident: a code of a state, or {"row": key}, the refusal of a call by that row of its target's table; a wait lists wait_timeout only */
+                expect?: (("action_refused" | "unique_conflict" | "precondition_failed" | "wait_timeout") | components["schemas"]["z0_flow_expect_row"])[];
                 /** @description a call: an operationId of the app (the entry of /catalogue.json) */
                 operationId?: string;
                 /** @description name: $response.body#/field */
@@ -3696,7 +3696,7 @@ export interface components {
                     [key: string]: string | number | boolean | Record<string, never>;
                 } | null;
             };
-            expect?: ("action_refused" | "unique_conflict" | "precondition_failed")[];
+            expect?: (("action_refused" | "unique_conflict" | "precondition_failed") | components["schemas"]["z0_flow_expect_row"])[];
             /** @description a call: an operationId of the app */
             operationId: string;
             /** @description name: $response.body#/field */
@@ -3712,6 +3712,10 @@ export interface components {
             } | null;
             stepId: string;
             when?: components["schemas"]["z0_condition"];
+        };
+        /** @description An entry of a call's expect: the refusal of the call by this row of its target's table, in force when the step runs, is a result; another row, the default, a missing grant or a scope stays an incident. */
+        z0_flow_expect_row: {
+            row: string;
         };
         /** @description The value of an input: null, a value of a condition, an aggregate {"count": {resource, where}} (or sum, min, max, mean, median of a field), a list {"values": {resource, field, where}} or {"path": {resource, edge, key, down, from}}. */
         z0_input_value: null | components["schemas"]["z0_value"] | {
