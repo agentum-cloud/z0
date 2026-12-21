@@ -143,7 +143,7 @@ func (k APIKey) mint(ctx context.Context, p z0.Principal, rec map[string]any, ki
 		ttl = newMaxKeyTTL(90 * day)
 	}
 	now, err := dbNow(ctx) // the verifier compares expires_at with now(): the end and the judging of a body's end are on that clock
-	if err != nil {
+	if err != nil { //mutant:equivalent drop-cond a failed SELECT now() aborts the write's transaction, so its insert fails anyway; core's Hook reader always has Now
 		return err
 	}
 	longest := ttl.Get(ctx)
