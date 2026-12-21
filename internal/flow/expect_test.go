@@ -225,6 +225,48 @@ func (d decisionRows) List(resource string, _ int, conds ...model.Cond) ([]map[s
 	return nil, nil
 }
 
+// TestADecisionTheCallerMayRead: a step names a decision table by its name or by its id, and the save finds the table's id when the caller
+// may get its row; the same table refused to the caller, or a name no table has, answers as none.
+func TestADecisionTheCallerMayRead(t *testing.T) {
+	t.Parallel()
+	const id = "0b6c2f4e-8d1a-4c3b-9e2f-5a7d1c0e9b48"
+	row := map[string]any{"id": id, "name": "refund_limits", "resource": "refund"}
+	refused := false
+	cat := newCatalogue(nil, func(_ context.Context, req model.Request) error {
+		if refused || req.Resource != ResDecision || req.Op != model.OpGet || req.ID != id {
+			return errors.New("refused")
+		}
+		return nil
+	})
+	ctx := model.WithHooked(context.Background(), &model.Hooked{Reader: oneDecision{row}})
+	for _, name := range []string{"refund_limits", id} {
+		if got, ok := cat.decision(ctx, name, false); got != id || !ok {
+			t.Errorf("%s: %q %v, want %s", name, got, ok, id)
+		}
+	}
+	if _, ok := cat.decision(ctx, "other", false); ok {
+		t.Error("a name no table has is found")
+	}
+	refused = true
+	if _, ok := cat.decision(ctx, "refund_limits", false); ok {
+		t.Error("a table the caller may not get is found")
+	}
+}
+
+// oneDecision is a Reader of one decision row, found by its id or by its name.
+type oneDecision struct{ row map[string]any }
+
+func (d oneDecision) Get(resource, id string) (map[string]any, bool, error) {
+	return d.row, resource == ResDecision && id == d.row["id"], nil
+}
+
+func (d oneDecision) List(resource string, _ int, conds ...model.Cond) ([]map[string]any, error) {
+	if resource == ResDecision && len(conds) == 1 && reflect.DeepEqual(conds[0], model.CondEq("name", d.row["name"])) {
+		return []map[string]any{d.row}, nil
+	}
+	return nil, nil
+}
+
 // TestOutputsOfAStepThatExpects (FlowExpect item 6): a call with expect declares the outputs code and row, a wait with expect code alone, a step
 // with none neither.
 func TestOutputsOfAStepThatExpects(t *testing.T) {
