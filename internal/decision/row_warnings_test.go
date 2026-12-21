@@ -225,6 +225,49 @@ func TestAWriteAllowedAfterTheDecidingStateWarns(t *testing.T) {
 	}
 }
 
+// Patchable (19.11, what a flow save's expect_unreachable asks): whether an allow row of the table in force may judge a patch, the request a
+// call of an action past its From is judged as. An action-only table answers no, a patch row (or a row of every action) yes, a deny row on a
+// patch no; with no table in force, a closed one, or a read that fails, nothing is in force and the save says nothing.
+func TestPatchableReadsTheTableInForce(t *testing.T) {
+	t.Parallel()
+	res := model.Resource{Name: "w", Plural: "ws", Fields: []model.Field{{Name: "status", Type: model.String, Enum: []string{"open", "locked"}}},
+		Actions: []model.Action{{Name: "lock", Field: "status", From: []string{"open"}, To: "locked"}}}
+	j := New([]model.Resource{res}, nil, Options{})
+	table := func(rows string) map[string]map[string]any {
+		return map[string]map[string]any{"v1": {"id": "v1", "decision_id": "d-id", "table": json.RawMessage(
+			`{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + rows + `]}`)}}
+	}
+	d := map[string]map[string]any{"d": {"id": "d-id", "name": "d", "active_version_id": "v1"}}
+	for name, c := range map[string]struct {
+		rd             model.Reader
+		patch, inForce bool
+		err            bool
+	}{
+		"no table in force":     {noRecords{}, false, false, false},
+		"a read that fails":     {failedReads{}, false, false, true},
+		"a closed table":        {inForceReads{d, table(`{"key":"r","when":{"field":"dropped","eq":1},"then":{"effect":"allow"}}`)}, false, false, false},
+		"the action alone":      {inForceReads{d, table(`{"key":"r","when":{"field":"$request.action","eq":"lock"},"then":{"effect":"allow"}}`)}, false, true, false},
+		"a deny of a patch":     {inForceReads{d, table(`{"key":"r","when":{"field":"$request.action","eq":"patch"},"then":{"effect":"deny"}}`)}, false, true, false},
+		"a patch row":           {inForceReads{d, table(`{"key":"r","when":{"field":"$request.action","in":["lock","patch"]},"then":{"effect":"allow"}}`)}, true, true, false},
+		"a row of every action": {inForceReads{d, table(`{"key":"r","when":{"field":"status","eq":"open"},"then":{"effect":"allow"}}`)}, true, true, false},
+	} {
+		patch, inForce, err := j.Patchable(c.rd, "w")
+		if patch != c.patch || inForce != c.inForce || (err != nil) != c.err {
+			t.Errorf("%s: patch %v, in force %v, %v; want %v, %v", name, patch, inForce, err, c.patch, c.inForce)
+		}
+	}
+}
+
+// failedReads is a Reader whose every read fails.
+type failedReads struct{}
+
+func (failedReads) Get(string, string) (map[string]any, bool, error) {
+	return nil, false, errors.New("the read failed")
+}
+func (failedReads) List(string, int, ...model.Cond) ([]map[string]any, error) {
+	return nil, errors.New("the read failed")
+}
+
 // handler_unknown (RT83 A3): the handler names are the catalogue's. A version that names one no handler registers is refused at save, as an
 // unknown scope is (the same fault, at the same pointer); a registered name saves; a version in force whose handler left the code keeps its
 // resource open and is said at start.
