@@ -75,7 +75,7 @@ so a second code of one purpose to one address (a second invitation, a resend) i
 | P2 a flow step calls `disable` on a user, under a row that names the flow | 8 | pass; the person's token is 401 after it |
 | P3 a step lists, and a later step reads the first id | 6, 15 | pass since 19.10: a call step of a list is a list step, which keeps `$steps.<step>.ids` and `.first`, ids only (`docs/flow.md`, "a list"); a later step gets a field by the id. Case 15's round robin takes the first of a list sorted by the instant each rep was last given a lead (support's README says why no counter) |
 | P4 `each` over a list filtered by an edge (`vendor_id`) | 2, 17 | pass |
-| P5 an accepted invitation is joined to a record by address | 7 | the accept starts a run whose input holds the address: pass. The join is a **gap of contrib/identity**: it declares its addresses (`invitation.email`, `user.email`) as String, not core's `z0.Email`, so core's kind rule refuses the filter (422 `kind_mismatch`). Its story is identity's addresses as `z0.Email`, not a cast in flow values; until then a field joined to identity's address is a String |
+| P5 an accepted invitation is joined to a record by address | 7 | the accept starts a run whose input holds the address: pass. The join passes since 19.13e: identity declares its addresses (`invitation.email`, `user.email`) as core's `z0.Email`, the kind of an app's address, so core's kind rule (`kind_mismatch`) accepts the filter |
 | P6 a seed table of one module names a seed flow of another document | N3 | pass, the flow's document before or after the table's |
 
 Found on the way: a flow with no trigger cannot read `$input` (the save answers `unknown_path`), so a flow started only by hand names a

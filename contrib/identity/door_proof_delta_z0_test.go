@@ -173,7 +173,7 @@ func TestResendAsksTheClientAgain(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM otp WHERE email = '`+email+`' AND purpose = 'verify' AND (used_at IS NOT NULL OR attempts <> 0)`); n != 0 {
 		t.Error("the refused verify spent or counted the code")
 	}
-	if n := r.count(t, `SELECT count(*) FROM otp WHERE email = '`+email+`' AND link_issuer IS NOT NULL AND signup_client IS NOT NULL AND NOT signup`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM otp WHERE email = '`+email+`' AND link_issuer IS NOT NULL AND NOT signup`); n != 0 {
 		t.Error("the code sent again carries the pair")
 	}
 	if c, out := r.patchClient(t, "m-late", `{"signup":"open"}`); c != 200 {

@@ -431,8 +431,14 @@ var passkeyOptionsBody = z0.Body{
 // challenge is kept (its digest) for passkeyTTL, bound to the pending login the body names (its second step) or to none. A pending challenge
 // that is not live is the 401 invalid_code of the second step. The route is anonymous and each answer writes a row, so it is counted per address
 // first, as /authorize is (the address limit of the password routes, ten times identity.throttle.attempts within identity.throttle.window: 429
-// too_many_attempts): one address keeps at most that many challenges live. The insert stays SERIALIZABLE: Z0laws/Passkey.lean models the options
-// as one SERIALIZABLE event and states no lower level for them (as it does for /authorize's blind insert).
+// too_many_attempts): one address keeps at most that many challenges live. The insert runs at READ COMMITTED, ONE blind statement
+// (insertAuthChallenge, INSERT ... VALUES, reading no table) in a transaction of its own. Anomaly ruled out: a flood of anonymous inserts that makes
+// PostgreSQL cancel other users' SERIALIZABLE writes as false pivots (each committed SERIALIZABLE insert stays tracked by SSI while an older
+// transaction is open, 18.8-P1b); at READ COMMITTED the insert takes no part in SSI. Its one read is the UNIQUE index passkey_challenge_digest_key,
+// which PostgreSQL checks against the latest committed rows at every level: a repeated digest (32 random bytes, never) is a 23505, answered 503, never a
+// second row. The ceremonies spend a challenge by its digest alone, and the digest is sent only in the answer, after the commit, so every interleaving
+// of the inserts with the ceremonies is a serial run with the same answers.
+// Law: Passkey.opts_commutes, Passkey.opts_commutes_run
 func (m *Identity) passkeyOptions(w http.ResponseWriter, r *http.Request) {
 	b, ok := readCapped(passkeyOptionsBody, w, r)
 	if !ok {
@@ -463,7 +469,7 @@ func (m *Identity) passkeyOptions(w http.ResponseWriter, r *http.Request) {
 		bound = digestOf(pending)
 	}
 	ch := randomID(32)
-	if err := m.serializable(ctx, false, func(tx pgx.Tx) error {
+	if err := m.readCommitted(ctx, func(tx pgx.Tx) error {
 		_, e := tx.Exec(ctx, insertAuthChallenge, challengeDigest(ch), bound, m.opt.rpID, passkeyTTL.Seconds())
 		return e
 	}); err != nil {

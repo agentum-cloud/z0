@@ -89,11 +89,11 @@ Rows on other modules' resources, appended to the owner's entry (N3): `seed/iden
 - **Known gap, payroll:** payroll (G1) is merged, but the hire's `create_payroll_profile` step is not built: a payroll profile needs a
   monthly `gross` and a `tax_rate`, and an employee holds neither, so where the hire takes them from is open (18.23 F). Subtest `payroll`
   of case 7 is skipped until then.
-- **Identity's String addresses (P5):** `employee.email` is a String, not `z0.Email` (a `ponytail:` comment in `people.go`). With a
-  String the hire flow joins the accepted user by address, and case 7 runs whole. The join is exact: an address HR types in another case
-  than the user's (`Leo@example.com` for `leo@example.com`) is accepted by identity, which matches by lower case, but links nobody. The join
-  does not fold case; it signals instead: a join that finds nobody leaves HR the note "No user has this address ..." on the employee (step
-  `unmatched`, row `hr-reads-employee-notes`; TestCase07AddressInAnotherCase). `z0.Email`, which normalises, would close it.
+- **Closed by 19.13e (P5, identity's addresses):** `employee.email` is `z0.Email`, as identity's `user.email` and `invitation.email` are, so the
+  hire flow joins the accepted user by address and case 7 runs whole. An Email is kept in lower case: an address HR types in another case
+  than the user's (`Leo@example.com` for `leo@example.com`) is the same address: the join finds the user. A user made before the invitation
+  is still not linked (the guard on `$item.created_at`), and the note "No user has this address ..." (step `unmatched`, row
+  `hr-reads-employee-notes`; TestCase07AddressInAnotherCase) leaves HR told.
 - **A window left after the link guard:** a `link` made while `hired`, then terminate and its offboard both landing between the run's `link`
   and `staff` steps (one run's two calls, milliseconds apart, against a `leaves_at` that must be in the future and an `at` scan), would make
   the `staff_member` after the unstaff. It is recorded, not closed.
@@ -101,7 +101,7 @@ Rows on other modules' resources, appended to the owner's entry (N3): `seed/iden
   makes the revoke a 403 (identity refuses a write of an accepted invitation), so the offboard run is an incident for a person to finish.
   It is recorded, not closed.
 - **The disable of an unlinked accept joins by address:** step `stray` finds the user by `list_users` on the employee's address, as the hire's
-  join does, and only when the kept invitation was accepted; an address typed in another case than the user's finds nobody (P5 below).
+  join does, and only when the kept invitation was accepted; the addresses are core's Email, so the case HR types is no difference.
 - **Closed by 19.1:** a seed table naming a flow closed it at the first start (S2), and the rows on `user` were one per flow. They are
   three rows of the seed now, with `in`.
 - **Closed by 19.12a:** since 19.1 the offboard's `disable` was in force from the first start for any user, so HR could have the owner

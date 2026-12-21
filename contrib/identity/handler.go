@@ -145,18 +145,19 @@ func (m *Identity) signup(w http.ResponseWriter, r *http.Request) {
 		}
 		if !linked {
 			var e error
-			if id, made, e = createUser(tx, newID, s.Email, key, false, true); e != nil {
+			door := "" // the door the user came through is on the user's row: the client's mode is asked again when the address is verified
+			if m.provider() {
+				door = s.ClientID
+			}
+			if id, made, e = createUser(tx, newID, s.Email, key, false, true, door); e != nil {
 				return e
 			}
 		}
-		var issuer, subject, client *string // kept with the challenge of a new user only: the pair is linked, and the client's mode asked again, when its code is verified
+		var issuer, subject *string // kept with the challenge of a new user only: the pair is linked when its code is verified
 		if made && pr.sub != "" {
 			issuer, subject = &pr.iss, &pr.sub
 		}
-		if made && m.provider() {
-			client = &s.ClientID
-		}
-		e := tx.SQL().QueryRow(tx.Context(), signupSQL, id, hash, made, ch.id, ch.digest, key, ch.ttl.Seconds(), z0.At(tx.Context()), issuer, subject, client).Scan(&to)
+		e := tx.SQL().QueryRow(tx.Context(), signupSQL, id, hash, made, ch.id, ch.digest, key, ch.ttl.Seconds(), z0.At(tx.Context()), issuer, subject).Scan(&to)
 		if errors.Is(e, pgx.ErrNoRows) { // a linked pair made no user: the challenge is dead and nothing is mailed
 			return nil
 		}

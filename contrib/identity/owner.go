@@ -75,7 +75,7 @@ func (m *Identity) resolveOwner(tx z0.Tx, key string) (string, error) {
 	err := tx.SQL().QueryRow(tx.Context(), ownerQuery+cond, key, m.idle(tx.Context())).Scan(&id, &disabled, &machine, &unverified, &held)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows) && address:
-		id, made, err := createUser(tx, newUUID(), key, key, false, true)
+		id, made, err := createUser(tx, newUUID(), key, key, false, true, "")
 		if err == nil && !made {
 			err = ErrEmailTaken
 		}

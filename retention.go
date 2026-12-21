@@ -33,14 +33,22 @@ const (
 // retain is one pass of retention (docs/audit.md, docs/schema.md "Erase"), run every purgeEvery: for each stored resource r a live record whose
 // created_at is past keep_for@r is deleted, and a deleted record whose deleted_at is past erase_after@r (and the floor) is erased, with every
 // record that names it, to a fixpoint, in one transaction (Handle.EraseDue). 0 is never, the default. A refusal is one line on stderr for each
-// resource or group and pass; the next pass tries again.
-// Law: Reference.due_closure_erasable
+// resource or group and pass; the next pass tries again. The pass reads the clock ONCE, from the database (dbNow): every window, and the
+// expires_at a Private row is kept until, is judged against the instant the rows were stamped on (their deleted_at and expires_at are now()), so a
+// host whose clock leads PostgreSQL's never erases a row before its end.
+// Law: Reference.due_closure_erasable, Tokens.erase_one_clock
 func (a *App) retain(ctx context.Context, stderr io.Writer) {
 	if a.snap == nil || len(a.peers) == 0 {
 		return
 	}
 	rctx := a.carry(ctx)
-	now := time.Now()
+	now, err := a.dbNow(rctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			_, _ = fmt.Fprintf(stderr, "z0: retention: the database's clock: %v\n", err)
+		}
+		return
+	}
 	names := make([]string, 0, len(a.peers))
 	for n, r := range a.peers {
 		if !r.Unstored {
@@ -69,6 +77,19 @@ func (a *App) retain(ctx context.Context, stderr io.Writer) {
 			_, _ = fmt.Fprintf(stderr, "z0: retention: erase in %v: %v\n", g, err)
 		}
 	}
+}
+
+// dbNow is the database's now(), read in a read transaction of its own: the one instant of a pass of retention.
+func (a *App) dbNow(ctx context.Context) (at time.Time, err error) {
+	err = a.store.View(ctx, func(tx model.Tx) error {
+		c, ok := tx.(interface{ Now() (time.Time, error) }) // the Postgres transaction's, as a Hook's NowFrom reads it
+		if !ok {
+			return errors.New("the store's transaction has no clock of the database")
+		}
+		at, err = c.Now()
+		return err
+	})
+	return at, err
 }
 
 // owner is the handler the pass acts as for op ("delete" or "erase") on resource: the plugin whose Only claims it, else z0_retention.

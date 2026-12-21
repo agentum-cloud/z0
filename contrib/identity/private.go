@@ -98,17 +98,16 @@ func (OTP) Fields() []z0.Field {
 	return []z0.Field{
 		digestField("id_digest").Unique(),
 		digestField("code_digest"),
-		z0.String("email").MaxLen(maxEmail),
+		z0.Email("email").MaxLen(maxEmail),
 		z0.Enum("purpose").Values(PurposeVerify, PurposeReset, purposeChange, "link"),
 		z0.Int("attempts").Default(0),
 		z0.Time("expires_at"),
 		z0.Time("used_at").Optional(),
-		z0.String("address").MaxLen(maxEmail).Optional(),
+		z0.Email("address").MaxLen(maxEmail).Optional(),
 		z0.String("family").MaxLen(36).Optional(),
 		z0.Bool("signup").Default(false),
 		z0.String("link_issuer").MaxLen(2000).Optional(),
 		z0.String("link_subject").MaxLen(255).Optional(),
-		z0.String("signup_client").MaxLen(255).Optional(),
 	}
 }
 func (OTP) Edges() []z0.Edge { return []z0.Edge{z0.To("user", User{}).Optional().Cascade()} }
@@ -327,7 +326,7 @@ const providerMark = "-- The provider's rules"
 // never the target of an edge.
 func SQL(schemas []z0.Interface) (string, error) {
 	for _, s := range schemas {
-		if _, own := s.(Token); own {
+		if z0.ResourceName(s) == "token" { // by the resource's name, as the provider's mark below: an app's own embedding of Token is the same table
 			continue // the family whose live tokens session_settle reads
 		}
 		fs, _ := z0.ConditionFields(s) // a schema New refuses is reported there

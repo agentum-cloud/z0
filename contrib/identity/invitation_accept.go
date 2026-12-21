@@ -96,7 +96,7 @@ func (m *Identity) inviteAccept(w http.ResponseWriter, r *http.Request) {
 		if e != nil {
 			return errInviteRefused
 		}
-		got, made, e := createUser(tx, newUUID(), email, key, true, true)
+		got, made, e := createUser(tx, newUUID(), email, key, true, true, "")
 		if e != nil {
 			return e
 		}

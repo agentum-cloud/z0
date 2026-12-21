@@ -187,9 +187,8 @@ func TestVerifyAsksTheClientAgain(t *testing.T) {
 }
 
 // Law: Accounts.account_through_admitted_door
-// The prune keeps the code that holds the client of a sign-up while its user is
-// unverified, so a code sent again after the sign-up's own one expired and was pruned still copies the client, and a client closed since the sign-up
-// still refuses the verify (401).
+// The door is on the user's row (users.signup_client), not on a code: the prune keeps no code for it, and a code sent again after the sign-up's own
+// one expired and was pruned still asks the client's mode, so a client closed since the sign-up still refuses the verify (401).
 func TestAResendAfterThePruneStillAsksTheClient(t *testing.T) {
 	t.Parallel()
 	r := newProviderInviteRig(t)
@@ -209,8 +208,11 @@ func TestAResendAfterThePruneStillAsksTheClient(t *testing.T) {
 	if _, err := r.m.Prune(r.app.Context(ctx)); err != nil {
 		t.Fatal(err)
 	}
-	if n := r.count(t, `SELECT count(*) FROM otp WHERE email = '`+email+`' AND signup_client = 'm-pruned'`); n != 1 {
-		t.Fatalf("%d codes holding the sign-up's client after the prune, want the one kept", n)
+	if n := r.count(t, `SELECT count(*) FROM otp WHERE email = '`+email+`'`); n != 0 {
+		t.Fatalf("%d codes of the address after the prune, want none kept", n)
+	}
+	if n := r.count(t, `SELECT count(*) FROM users WHERE email_key = '`+email+`' AND signup_client = 'm-pruned'`); n != 1 {
+		t.Fatalf("the user's row does not hold the door the sign-up came through (%d)", n)
 	}
 	c, out, _ := r.do(t, "POST", "/auth/otp", "", jsonOf(map[string]string{"email": email, "purpose": "verify"}))
 	if c != 202 {
@@ -227,10 +229,10 @@ func TestAResendAfterThePruneStillAsksTheClient(t *testing.T) {
 
 // Law: Accounts.account_through_admitted_door
 // An administrator's end_sessions of an unverified user (collect deletes
-// the open codes under the mark) and the person's own change of password (AllowUnverifiedLogin: deleteOpenCodes) keep the code that holds the client of
-// the sign-up, so a code sent again copies the client, and a client closed since the sign-up still refuses the verify (401; it answered 200 before).
-// The kept code licenses nothing: it is under the mark, or spent by the change.
-func TestACutOrAPasswordChangeKeepsTheClientOfTheSignup(t *testing.T) {
+// the open codes under the mark) and the person's own change of password (AllowUnverifiedLogin: deleteOpenCodes) leave no code, and the door is
+// still on the user's row (users.signup_client): a code sent again asks the client's mode, and a client closed since the sign-up still refuses the
+// verify (401).
+func TestACutOrAPasswordChangeStillAsksTheClientOfTheSignup(t *testing.T) {
 	t.Parallel()
 	for _, cut := range []string{"end_sessions", "change_password"} {
 		t.Run(cut, func(t *testing.T) {
@@ -259,14 +261,14 @@ func TestACutOrAPasswordChangeKeepsTheClientOfTheSignup(t *testing.T) {
 				if c, ans, _ := r.do(t, "POST", "/users/"+id+"/change_password", s(tk, "access_token"), `{"new":"a brand new password"}`); c != 204 {
 					t.Fatalf("the change of password: %d %v", c, ans)
 				}
-				if n := r.count(t, `SELECT count(*) FROM otp WHERE email = '`+email+`' AND signup_client = 'm-cut' AND used_at IS NULL`); n != 0 {
-					t.Errorf("%d codes of the sign-up still open after the change, want the kept one spent", n)
-				}
 			}
-			if n := r.count(t, `SELECT count(*) FROM otp WHERE email = '`+email+`' AND signup_client = 'm-cut'`); n != 1 {
-				t.Fatalf("%d codes holding the sign-up's client after the %s, want the one kept", n, cut)
+			if n := r.count(t, `SELECT count(*) FROM otp WHERE email = '`+email+`'`); n != 0 {
+				t.Fatalf("%d codes of the address after the %s, want none", n, cut)
 			}
-			if c, out := r.patchClient(t, "m-cut", `{"signup":"open"}`); c != 200 { // the kept code is no way in, the client open or not
+			if n := r.count(t, `SELECT count(*) FROM users WHERE id = '`+id+`' AND signup_client = 'm-cut'`); n != 1 {
+				t.Fatalf("the user's row does not hold the door after the %s (%d)", cut, n)
+			}
+			if c, out := r.patchClient(t, "m-cut", `{"signup":"open"}`); c != 200 { // the code is gone, the client open or not
 				t.Fatalf("the patch to open: %d %v", c, out)
 			}
 			if c, ans := r.prove(t, s(out, "challenge"), email, "verify", signupCode, ""); c != 401 {

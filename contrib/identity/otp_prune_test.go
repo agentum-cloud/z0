@@ -77,30 +77,17 @@ func TestAnExpiredCodeOfAUserGoesAndTheNextMarkIsStillAboveEveryRowLeft(t *testi
 	}
 }
 
-// clientCode is putCode of a sign-up through the client: the code holds signup_client, which a resend of a verify copies.
-func clientCode(t *testing.T, pool *pgxpool.Pool, user any, email, client, created, expires string) (id string) {
-	t.Helper()
-	id = putCode(t, pool, user, email, created, expires)
-	exec(t, pool, `UPDATE otp SET purpose = 'verify', signup_client = $2 WHERE id = $1`, id, client)
-	return id
-}
-
-// Review M1 of W6-AF3: of the expired codes, the prune keeps the newest one that holds a sign-up's client while its user is live and unverified
-// (a resend copies the client from it), and deletes the rest: the older codes of that client, a code of that user with no client, and every code of a
-// verified or a deleted user, a client's included.
-func TestThePruneKeepsTheNewestClientCodeOfAnUnverifiedUserOnly(t *testing.T) {
+// 961: the door a sign-up came through is on the user's row (users.signup_client), so the prune keeps no code for it: every expired code goes, of an
+// unverified user whose row holds a door as of any other, and the live one stays.
+func TestThePruneKeepsNoCodeForTheDoorOfAnUnverifiedUser(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, nil)
 	m := newModule(t, pool, nil)
 	unverified := signed(t, m, "ann@example.com", goodPassword, false)
-	verified := signed(t, m, "bob@example.com", goodPassword, true)
-	deleted := signed(t, m, "cat@example.com", goodPassword, false)
-	older := clientCode(t, pool, unverified, "ann@example.com", "m-door", "now() - interval '3 hours'", "now() - interval '2 hours'")
-	newest := clientCode(t, pool, unverified, "ann@example.com", "m-door", "now() - interval '2 hours'", "now() - interval '1 hour'")
-	plain := putCode(t, pool, unverified, "ann@example.com", "now() - interval '1 hour'", "now() - interval '1 minute'")
-	ofVerified := clientCode(t, pool, verified, "bob@example.com", "m-door", "now() - interval '2 hours'", "now() - interval '1 hour'")
-	ofDeleted := clientCode(t, pool, deleted, "cat@example.com", "m-door", "now() - interval '2 hours'", "now() - interval '1 hour'")
-	exec(t, pool, `UPDATE users SET deleted_at = now() WHERE id = $1`, deleted)
+	exec(t, pool, `UPDATE users SET signup_client = 'm-door' WHERE id = $1`, unverified)
+	older := putCode(t, pool, unverified, "ann@example.com", "now() - interval '3 hours'", "now() - interval '2 hours'")
+	newest := putCode(t, pool, unverified, "ann@example.com", "now() - interval '2 hours'", "now() - interval '1 hour'")
+	live := putCode(t, pool, unverified, "ann@example.com", "now()", "now() + interval '10 minutes'")
 	if _, err := m.prune(appCtx(m)); err != nil {
 		t.Fatal(err)
 	}
@@ -108,15 +95,16 @@ func TestThePruneKeepsTheNewestClientCodeOfAnUnverifiedUserOnly(t *testing.T) {
 		id   string
 		kept bool
 	}{
-		"the newest client code of an unverified user": {newest, true},
-		"an older client code of that user":            {older, false},
-		"a code of that user with no client":           {plain, false},
-		"a client code of a verified user":             {ofVerified, false},
-		"a client code of a deleted user":              {ofDeleted, false},
+		"the newest expired code of an unverified user with a door": {newest, false},
+		"an older expired code of that user":                        {older, false},
+		"a live code of that user":                                  {live, true},
 	} {
 		if got := countWhere(t, pool, "otp", "id = $1", c.id) == 1; got != c.kept {
 			t.Errorf("%s: kept %v after the prune, want %v", what, got, c.kept)
 		}
+	}
+	if n := countWhere(t, pool, "users", "id = $1 AND signup_client = 'm-door'", unverified); n != 1 {
+		t.Error("the prune of codes touched the door on the user's row")
 	}
 }
 

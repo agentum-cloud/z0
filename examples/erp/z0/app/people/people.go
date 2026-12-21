@@ -30,9 +30,9 @@ type Employee struct{ z0.Schema }
 func (Employee) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("name").MaxLen(200).Title(),
-		// ponytail: a String, not z0.Email, the kind contrib/identity gives its addresses: the hire flow copies it to invitation.email and finds
-		// the user by user.email, and core's kind rule refuses an Email against a String. z0.Email once identity's addresses are.
-		z0.String("email").MaxLen(254).Filter().Immutable().Comment("The address the hire flow invites, and finds the user by."),
+		// z0.Email, the kind contrib/identity gives its addresses: the hire flow copies it to invitation.email and finds the user by user.email,
+		// and core's kind rule refuses an Email against a String.
+		z0.Email("email").MaxLen(254).Filter().Immutable().Comment("The address the hire flow invites, and finds the user by."),
 		z0.Date("start_date").Optional(),
 		z0.Enum("status").Values("offer", "hired", "leaving", "left").Default("offer").Strict().Filter(),
 		z0.Time("leaves_at").Optional().Strict().Filter().Comment("When the person's access ends: set by terminate, read by the offboard flow."),

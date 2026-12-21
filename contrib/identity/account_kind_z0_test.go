@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/identity/internal/webauthn/webauthntest"
@@ -468,6 +470,36 @@ func TestGO2AnAppHookThatSkipsTheModulesKeepsTheLastOwner(t *testing.T) {
 	}
 	if code, out, _ := r.do(t, "DELETE", "/users/"+bob.ID, tok, "", "If-Match", etag(bob.ID)); code != 204 {
 		t.Errorf("the control, the delete of a user who is no owner: %d %s", code, out)
+	}
+}
+
+// 19.3 D2: the trigger users_last_owner also watches the kind. A raw UPDATE of users.person from true to false (no Hook, no engine: the database's
+// rule alone) is refused for the last live owner (Z0O01) and changes nothing, while the same update of a user who is no owner passes.
+func TestD2TheLastOwnerIsNeverMadeANonPerson(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, User{}, `ALTER TABLE users ADD COLUMN display_name text`)
+	ctx := r.app.Context(context.Background())
+	ann, err := r.m.CreateUser(ctx, "ann@example.com", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob, err := r.m.CreateUser(ctx, "bob@example.com", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.pool.Exec(ctx, `INSERT INTO z0_owner (id, owners, owners_key, at, ids) VALUES (gen_random_uuid(), 'ann', 'd2-kind', clock_timestamp(), $1)`, `["`+ann.ID+`"]`); err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.pool.Exec(ctx, `UPDATE users SET person = false WHERE id = $1`, ann.ID)
+	var pe *pgconn.PgError
+	if !errors.As(err, &pe) || pe.Code != "Z0O01" {
+		t.Errorf("the last owner made a non-person: %v, want SQLSTATE Z0O01", err)
+	}
+	if n := r.countWhere(t, `SELECT count(*) FROM users WHERE id = '`+ann.ID+`' AND person`); n != 1 {
+		t.Error("the refused update changed ann")
+	}
+	if _, err := r.pool.Exec(ctx, `UPDATE users SET person = false WHERE id = $1`, bob.ID); err != nil {
+		t.Errorf("the control, the change of kind of a user who is no owner: %v", err)
 	}
 }
 

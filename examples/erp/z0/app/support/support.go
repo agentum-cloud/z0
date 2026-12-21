@@ -51,9 +51,10 @@ type Lead struct{ z0.Schema }
 func (Lead) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("name").MaxLen(200).Title(),
-		// ponytail: a String, as identity's user.email is (a row compares the two); z0.Email once identity's addresses are (B's gap, P5).
-		z0.String("email").MaxLen(254).Filter().Immutable(),
-		z0.String("email_domain").GeneratedAs(`{"split_part":[{"ref":"$record.email"},"@",2]}`).Comment("The part of the address after the @, as written (the case counts)."),
+		// An Email, as identity's user.email is since 19.13e (the seed row own_address compares the two, and core's kind rule refuses a String
+		// against an Email). Its domain cannot be computed by the database any more: split_part takes a String, not an Email (kind_mismatch).
+		z0.Email("email").MaxLen(254).Filter().Immutable(),
+		z0.String("email_domain").Optional().Comment("The part of the address after the @, as written (the case counts)."),
 		z0.Int("company_size").Min(0).Comment("People at the company, as the form declares it."),
 		z0.Int("budget_k").Min(0).Default(0).Comment("The budget the form declares, in thousands."),
 		z0.Int("score").GeneratedAs(`{"+":[{"min":[{"ref":"$record.company_size"},50]},{"min":[{"ref":"$record.budget_k"},50]}]}`).Comment("0 to 100: the sum of the criteria, computed by the database."),

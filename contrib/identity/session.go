@@ -95,10 +95,14 @@ const (
 	// or expired, its user can act, made above the user's cut S): a refresh whose parent is cut is refused, so a family never outlives a mark. Its
 	// use ENDS it, in the same statement (Tokens.markUsed: used_at and deleted_at), and the new pair copies its family, session record, grant and
 	// client.
-	// Law: IdentityPredicates.rotate_ends_presented
+	// It also checks the limits in force at its use, the browser's form: unused within $3 (the idle limit, seconds) and the login within $4 (the
+	// absolute limit), each capped for a public client by rotate, which reads the settings and the client before this statement. Both read the
+	// token row; a refused rotation writes nothing, so it revokes nothing, and expires_at stays the stored upper bound the prune and the reuse read.
+	// Law: IdentityPredicates.rotate_ends_presented, RefreshLimits.family_stays
 	rotateSQL = `UPDATE token t SET used_at = now(), ` + endStamp + `
 		WHERE t.digest = $1 AND t.kind = 'refresh' AND t.used_at IS NULL AND t.client_id IS NOT DISTINCT FROM NULLIF($2::text, '')
 		  AND identity.session_live(t, NULL) AND identity.can_login(t.actor_id)
+		  AND coalesce(t.used_at, t.created_at) > now() - $3::float8 * interval '1 second' AND t.auth_time + $4::float8 * interval '1 second' > now()
 		RETURNING t.id::text, t.family, t.actor_id::text, t.scopes, t.audience, t.auth_time, t.amr,
 		  t.principal_kind, coalesce(t.via, ''), coalesce(t.client_id, ''), coalesce(t.session_id::text, ''), coalesce(t.sid, '')`
 	// rotateParents is what a client's rotated pair copies of its parent ($1 the id): the grant and the client's row (the provider's columns).
@@ -283,7 +287,8 @@ var (
 // one wins, and one after a revoke of its family writes nothing. refused is "" for a rotation, "invalid_grant" or "invalid_target". graced is
 // whether the presenter authenticated as a confidential client: only then the reuse grace applies; for a public client and a login's family
 // (nobody was authenticated) a used token presented again ends its family at once, a race of two refreshes included (the one that loses
-// runs again after the 40001, finds the token used and revokes).
+// runs again after the 40001, finds the token used and revokes). A token past the idle or the absolute limit in force now (rotateSQL, the settings
+// read here) is refused as a spent one is, with nothing written: it is not revoked, and a raised limit lets it rotate again until its expires_at.
 func (m *Identity) rotate(ctx context.Context, refresh, resource, clientID string, narrow []string, graced bool) (p pair, refused string, err error) {
 	d := digestOf(refresh)
 	var grace *float64 // seconds; nil: none
@@ -296,7 +301,19 @@ func (m *Identity) rotate(ctx context.Context, refresh, resource, clientID strin
 		var g grant
 		var at time.Time
 		var parent, scopes, aud, amr string
-		e := tx.QueryRow(ctx, rotateSQL, d, clientID).Scan(&parent, &g.family, &g.actor, &scopes, &aud, &at, &amr, &g.kind, &g.via, &g.client, &g.session, &g.sid)
+		// The limits of the use (RefreshLimits), read in this transaction before the statement: the settings, each capped for a public client by
+		// the client's method now (the one reconsider reads below). A login's family has no client and is not public; a client that is not
+		// found, or whose flag is not known, takes the capped limits (the stricter), never the uncapped ones.
+		public := false
+		if clientID != "" {
+			c, found, e := m.client(ctx, tx, clientID)
+			if e != nil {
+				return e
+			}
+			public = !found || c.method == authNone
+		}
+		idle, abs := m.capped(ctx, m.refreshIdle(ctx), public, m.life.publicIdle), m.capped(ctx, m.refreshAbsolute(ctx), public, m.life.publicAbsolute)
+		e := tx.QueryRow(ctx, rotateSQL, d, clientID, idle.Seconds(), abs.Seconds()).Scan(&parent, &g.family, &g.actor, &scopes, &aud, &at, &amr, &g.kind, &g.via, &g.client, &g.session, &g.sid)
 		if e == nil && g.client != "" { // a client's family: its grant and its client's row, which the pair names as the parent did
 			e = tx.QueryRow(ctx, rotateParents, parent).Scan(&g.grantID, &g.clientRow)
 		}
@@ -620,7 +637,7 @@ func revokeClientTokens(ctx context.Context, tx pgx.Tx, userID string) error {
 const pruneBudget = startupBudget
 
 // prune is the module's job, the Plugin.Prune of the app's hourly loop (core calls it on every instance, with the context of the app): it ends
-// (soft-deletes) the tokens that have expired, found by their expiry (an index), deletes the authorization requests that have expired (consumed or not), the digests of the proofs of a door that have ended, the codes of a mail that have expired (at READ COMMITTED; not the one a resend of an unverified user's sign-up copies its client from, codesToPrune), and deletes the keys that have expired or that a change of their owner's credentials left, the session records whose family has lapsed,
+// (soft-deletes) the tokens that have expired, found by their expiry (an index), deletes the authorization requests that have expired (consumed or not), the digests of the proofs of a door that have ended, the codes of a mail that have expired (at READ COMMITTED, codesToPrune), and deletes the keys that have expired or that a change of their owner's credentials left, the session records whose family has lapsed,
 // and the registered clients nobody uses (as the module, through the engine, see pruneKeys and pruneClients; the rows stay, soft-deleted), erases the
 // client metadata documents nothing stands on (deadDocuments: the cache's garbage, removed at once), one
 // statement for each table of the module and one transaction for each resource, and returns how many; the
@@ -689,28 +706,18 @@ func (m *Identity) pruneRows(ctx context.Context, q string) (n int64, err error)
 
 // codesToPrune deletes the codes of a mail past their end, used or not, of a user or of none (a stranger's /otp, the sign-up or the change to a
 // taken address), whose address would otherwise stay for ever, out of reach of every erase: a hard delete, as the module's other deletes of a code.
-// No guess is judged against such a code (judgeable reads expires_at > now(), the complement), but one of them is still read: the newest code that
-// holds the client of a sign-up (signup_client) is what a resend of a verify copies (otpSQL), so that the verify asks the client's mode again
-// (Accounts.account_through_admitted_door). That one is kept while its user is live and unverified; the user row holds the same address, so the
-// address gains no copy that outlives the user. A verified or deleted user's codes go, and so do the older codes of a client (each resend copies it).
-// Two marks keep their own value (identity.mark_floor reads OLD for sessions_valid_after and factors_reset_at, Offboard.raise), and the stamp of a
-// credential change reads its own (credentialsStamp): a code gone from issued_max lowers none.
-const codesToPrune = `DELETE FROM otp o WHERE o.expires_at <= now() AND ` + keepsSignupClient
-
-// keepsSignupClient is the one keep clause of every delete of codes (the prune, collect, deleteOpenCodes), on the row o: not the newest code that
-// holds the client of a sign-up while its user is live and unverified, the source of the client a resend copies (otpSQL reads it used or not).
-const keepsSignupClient = `NOT (o.signup_client IS NOT NULL
-	  AND EXISTS (SELECT 1 FROM users u WHERE u.id = o.user_id AND u.deleted_at IS NULL AND u.email_verified_at IS NULL)
-	  AND o.created_at = (SELECT max(s.created_at) FROM otp s WHERE s.user_id = o.user_id AND s.signup_client IS NOT NULL))`
+// No guess is judged against such a code (judgeable reads expires_at <= now(), the complement). No code is kept for the client of a sign-up: the
+// door a user came through is on the user's row (users.signup_client), so a verify asks the client's mode again whatever codes are left
+// (Accounts.account_through_admitted_door). Two marks keep their own value (identity.mark_floor reads OLD for sessions_valid_after and
+// factors_reset_at, Offboard.raise), and the stamp of a credential change reads its own (credentialsStamp): a code gone from issued_max lowers none.
+const codesToPrune = `DELETE FROM otp o WHERE o.expires_at <= now()`
 
 // pruneCodes runs codesToPrune at READ COMMITTED, one statement in a transaction of its own, and returns how many codes went. Anomaly ruled out: none
 // that SERIALIZABLE would, since no read in it decides a write against a row another transaction changes unseen. A judge (a code's spend or
 // its count) that updates a row first makes the delete wait, and PostgreSQL then checks expires_at <= now() again on the row's latest version
 // (EvalPlanQual): the row was past its end at the prune's now(), so the judge that committed keeps its spend and the code goes; a judge after the
-// delete finds no row, and that code was past its end, refused anyway. The kept code of a sign-up's client is read at the statement's snapshot: a
-// resend that commits after it copies the same client from the kept row or a newer one, and the prune deletes an older one only when a newer one
-// is in its snapshot. What SERIALIZABLE cost here was a relation-wide SIRead lock on otp (a scan), so every send, sign-up, judge and change of a
-// code could be aborted with 40001 by the hourly prune, for nothing (review L1 of W6-AF3); the throttle's prune of attempt runs the same way.
+// delete finds no row, and that code was past its end, refused anyway. What SERIALIZABLE cost here was a relation-wide SIRead lock on otp (a scan),
+// so every send, sign-up, judge and change of a code could be aborted with 40001 by the hourly prune, for nothing (review L1 of W6-AF3); the throttle's prune of attempt runs the same way.
 func (m *Identity) pruneCodes(ctx context.Context) (n int64, err error) {
 	err = m.readCommitted(ctx, func(tx pgx.Tx) error {
 		tag, e := tx.Exec(ctx, codesToPrune)

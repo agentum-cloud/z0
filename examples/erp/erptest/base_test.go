@@ -253,14 +253,10 @@ func TestProbeP4EachByAnEdge(t *testing.T) {
 }
 
 // P5 (case 7): an accepted invitation is a record a flow joins to another record by its address. The accept starts a run of a flow on
-// invitation.accept whose input holds the address (measured); the join, an each over the customers of $input.email that marks the one it finds,
-// is refused at the save.
-//
-// GAP of contrib/identity, not of flow values: identity declares its addresses (invitation.email, user.email) as String fields, while core
-// offers z0.Email, which an app's address is. Core's kind rule holds as documented (a reference has the kind of the field it is compared with,
-// docs/policy-reference.md, kind_mismatch), so the each's filter is 422 kind_mismatch ("email" is a string and "email" a email). The story it
-// asks is identity's addresses as z0.Email (identity uses core for everything), not a cast in flow values. Until then an app that joins by
-// address declares its own address as a String (MaxLen 254), the kind identity uses.
+// invitation.accept whose input holds the address (measured); the join, an each over the customers of $input.email that marks the one it finds.
+// Core's kind rule holds (a reference has the kind of the field it is compared with, docs/policy-reference.md,
+// kind_mismatch): identity declares its addresses (invitation.email, user.email) as z0.Email since 19.13e, the kind an app's address is, so the
+// each's filter on customer.email saves and runs.
 func TestProbeP5InvitationJoinsByAddress(t *testing.T) {
 	t.Parallel()
 	w := erptest.New(t)
@@ -280,7 +276,6 @@ func TestProbeP5InvitationJoinsByAddress(t *testing.T) {
 		t.Fatalf("the run's input: %v", in)
 	}
 	t.Run("join", func(t *testing.T) {
-		t.Skip("identity gap: contrib/identity declares invitation.email as a String, not core's z0.Email, so the each's filter on customer.email is 422 kind_mismatch (core's kind rule)")
 		fid, ver := w.Flow("p5-join", `{"trigger":{"type":"invitation.accept"},"steps":[{"stepId":"find","each":{"operationId":"list_customers","parameters":{"email":"$input.email"}},
 			"steps":[{"stepId":"mark","operationId":"patch_customer","parameters":{"id":"$item.id"},"requestBody":{"tier":"gold"}}]}]}`)
 		w.AddRows("invitation", flowRow("p5-join-reads", "p5-join", "get"))

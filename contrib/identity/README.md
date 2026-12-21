@@ -41,7 +41,7 @@ the app compares the database with the declarations and with the module's SQL fi
 
 ## Users
 
-The resource `users` (declared by the module, in `public`): `email` (as typed, `Filter`), `email_key` (the match key, unique),
+The resource `users` (declared by the module, in `public`): `email` and `email_key` (both core's `z0.Email`, kept in lower case, `Filter`; `email_key` is the match key, unique),
 `email_verified_at`, `disabled_at`, `mfa_confirmed_at` (the module's, read-only: set when a second factor is confirmed), and the state of the second factor as Generated fields kept by a trigger: `recovery_left`, `mfa_pending_until` and `mfa_locked_until` (instants: one that has passed means not pending, not locked). Each write of the table by the module's handler leaves its outbox event ([docs/identity.md](../../docs/identity.md), "Events of the user"); `CreateUser` needs the context of a request of the app for it (a handler's, a public path's or `App.Context`; not a Hook's: a `Do` inside a Hook is refused) and makes the user as the module's handler, so the app's row `identity-writes-user` judges it (its proofs and its factor are its own confirmed facts, `Handler.Confirms`: no row; [docs/identity.md](../../docs/identity.md), "The rows the module needs"). `email`, `email_key`, `email_verified_at`, `mfa_confirmed_at` and `credentials_changed_at` are `Immutable`: the API never sets them. An app that declares its own `Hook` on its `User` calls `identity.User{}.Hook()` in it. The resource is closed with no table: an app that wants a user to `GET /users/{id}` of **their own** record says it with a row on `id`
 (`{"field": "id", "eq": {"ref": "$actor.id"}}`; an owner-only row on `created_by` misses a user the module's handler made), as `examples/identity/seed.json` does; the API never lists, creates, changes or deletes users, in REST, batch or MCP. The module writes
 the table through its own pool; `id.CreateUser(ctx, email, true)` (the last argument: the address is verified) makes a user the way the API would have
@@ -78,7 +78,8 @@ become `Principal.Scopes` as they are, so a row reads them as `$request.scopes` 
 
 The lifetimes (`WithAccessTTL`, `WithRefreshTTL`, `WithReuseGrace`) are the defaults of the settings `identity.token.access_ttl`, `identity.token.idle_ttl`,
 `identity.token.absolute_ttl` and `identity.token.reuse_grace` (whole milliseconds), which `Plugin()` declares: with `contrib/settings` wired, a stored value
-changes them live and wins over the option; without it the options are the values. The account settings are declared the same way:
+changes them live and wins over the option; without it the options are the values. A refresh token is judged against the idle and absolute limits in force
+when it is used, so a lowered limit refuses the families past it at their next refresh and does not end them (docs/identity.md, "A limit is judged at the use of a refresh token"). The account settings are declared the same way:
 `identity.signup.open` (without the provider only), `identity.login.allow_unverified`, `identity.otp.ttl`, `identity.otp.attempts`, `identity.otp.digits`, `identity.otp.send_rate`,
 `identity.password.min_length`, `identity.mfa.pending_ttl`, `identity.mfa.pending_attempts`, `identity.mfa.confirm_ttl`, `identity.invite.ttl`, `identity.proof.max_age` (with the provider only) and `identity.api_key.max_ttl`
 (defaults and bounds: docs/identity.md, "Account settings").
@@ -216,7 +217,7 @@ and `/email`, and the same for an address that has no user. A later send never c
   refusal (wrong, used, expired, another address or purpose, no user) is the same 401 `invalid_code`; 429 after 5 guesses of a pair.
   `verify` marks the address verified and answers a login (200 with a pair of tokens, method `email`; 401 `mfa_required` for a user with a second factor); `reset` sets the password, verifies
   the address, revokes **every** token and key, ends every other open code and answers a login; `change` swaps the address of the user who
-  asked for it (stored as typed, its match key in lower case; 204, no session) and tells the **old** address; if another user has the address by then it is a 409 `email_taken`, after
+  asked for it (stored in lower case, as core's Email keeps it; 204, no session) and tells the **old** address; if another user has the address by then it is a 409 `email_taken`, after
   the proof, and the code is spent.
 - `POST /users/{id}/change_password` (Bearer, an access token of the module: a key, a token issued to a client or a refresh token is refused; `{id}` is the caller's own, any other is 404; an override of the action `change_password`, judged by the row `identity-own-user`) `{"current"?,"new"}`: needs the current
   password OR a login within the last 10 minutes (`auth_time`, which a refresh copies and never renews; a token with none is stale; 401

@@ -56,7 +56,7 @@ func newInviteTTL() *z0.Setting[time.Duration] {
 // Fields of an invitation. state moves only by the four actions (Strict); expires_at and token_hash are the Hook's (HookSet).
 func (Invitation) Fields() []z0.Field {
 	return []z0.Field{
-		z0.String("email").MaxLen(254).Filter().Immutable().Comment("The address invited."),
+		z0.Email("email").MaxLen(maxEmail).Filter().Immutable().Comment("The address invited."),
 		z0.Enum("state").Values(invitePending, inviteAccepted, inviteExpired, inviteRevoked).Default(invitePending).Filter().Strict().Comment("pending until accepted, revoked or expired; each of those is final."),
 		z0.Time("expires_at").HookSet().Comment("The create's instant plus identity.invite.ttl; the accept refuses a token at or after it."),
 		z0.Time("sent_at").Optional().Immutable().Comment("When the mail was queued: set by the action send, once."),

@@ -23,6 +23,7 @@ CREATE TABLE "users" (
   "credentials_changed_at" timestamptz NULL,
   "sessions_valid_after" timestamptz NULL,
   "factors_reset_at" timestamptz NULL,
+  "signup_client" text NULL,
   PRIMARY KEY ("id")
 );
 
@@ -428,7 +429,6 @@ CREATE TABLE "otp" (
   "signup" boolean NOT NULL DEFAULT false,
   "link_issuer" text NULL,
   "link_subject" text NULL,
-  "signup_client" text NULL,
   "user_id" uuid NULL,
   PRIMARY KEY ("id"),
   CONSTRAINT "otp_id_digest_check" CHECK (id_digest ~ '^(?:[0-9a-f]{64})$'::text),
@@ -1448,8 +1448,8 @@ BEGIN
   RETURN NEW;
 END $$;
 
-CREATE OR REPLACE TRIGGER users_last_owner BEFORE UPDATE OF disabled_at, deleted_at ON public.users FOR EACH ROW
-  WHEN (OLD.disabled_at IS NULL AND NEW.disabled_at IS NOT NULL OR OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL)
+CREATE OR REPLACE TRIGGER users_last_owner BEFORE UPDATE OF disabled_at, deleted_at, person ON public.users FOR EACH ROW
+  WHEN (OLD.disabled_at IS NULL AND NEW.disabled_at IS NOT NULL OR OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL OR OLD.person AND NOT NEW.person)
   EXECUTE FUNCTION identity.last_owner();
 
 CREATE OR REPLACE TRIGGER users_last_owner_erase BEFORE DELETE ON public.users FOR EACH ROW EXECUTE FUNCTION identity.last_owner();

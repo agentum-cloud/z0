@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"golang.org/x/net/idna"
 
 	"github.com/agentum-cloud/z0"
 )
@@ -34,8 +35,8 @@ func (User) Actor() bool { return true }
 // Immutable (only its actions change them) or HookSet (the application's own SQL sets them).
 func (User) Fields() []z0.Field {
 	return []z0.Field{
-		z0.String("email").MaxLen(maxEmail).Filter().Immutable().Comment("The address as the user typed it."),
-		z0.String("email_key").MaxLen(maxEmail).Unique().Immutable().Comment("The address in lower case: what a login matches."),
+		z0.Email("email").MaxLen(maxEmail).Filter().Immutable().Comment("The address, in lower case as core keeps an Email: a flow compares it with an Email field of an app."),
+		z0.Email("email_key").MaxLen(maxEmail).Unique().Filter().Immutable().Comment("The address in lower case: what a login matches ([EmailKey]; an address it refuses is no user's)."),
 		z0.Bool("person").Default(true).Immutable().Comment("The kind of the user, set at the create and never changed: true a person, who signs in; false a client's actor (an agent, a service), which never holds a person's login (identity.can_login). The rows of user judge a create with it."),
 		z0.Time("email_verified_at").Optional().Immutable(),
 		z0.Time("disabled_at").Optional().Immutable().Comment("Set: the user cannot log in. The module's actions disable and enable set and clear it."),
@@ -46,6 +47,7 @@ func (User) Fields() []z0.Field {
 		z0.Time("credentials_changed_at").Optional().Immutable().Comment("The instant of the last change that ends the user's keys, consents and links (a password change or reset, the proof of an address that had a password): the module's, read-only. A key, a consent or a link made before it does not authenticate."),
 		z0.Time("sessions_valid_after").Optional().Immutable().Comment("The instant of the last disable or end_sessions of the user, written at its commit: a login made at or before it (a token, a session, an open code) does not authenticate. Only rises."),
 		z0.Time("factors_reset_at").Optional().Immutable().Comment("The instant of the last factor_reset of the user, written at its commit: a second factor confirmed, and a login, key or consent made, at or before it does not count. Only rises."),
+		z0.String("signup_client").MaxLen(255).Optional().Immutable().Comment("The door the user came through: the client_id of the client a sign-up went through (the provider's), written by the create alone. A verify of the address, the sign-up's own code or one sent again, asks the mode of that client again. Empty for a user made another way."),
 	}
 }
 
@@ -299,7 +301,7 @@ type Account struct {
 
 // EmailKey returns the match key of an address, or [ErrInvalidEmail]. The rule is the narrowest that is safe: an address of
 // printable ASCII only, one @, a dot-atom local part of at most 64 characters that does not begin with a hyphen (the pattern of `mail.to` refuses it) and a domain of letters, digits and hyphens with at
-// least two labels, at most 254 characters in all; the key is that address in ASCII lower case. So an address with a bidirectional
+// least two labels that core's z0.Email also takes (the key is stored in an Email field), at most 254 characters in all; the key is that address in ASCII lower case. So an address with a bidirectional
 // control, a default-ignorable, zero-width or fullwidth character, a lookalike letter or any other non-ASCII rune is refused
 // by construction, and two spellings of one key can differ in ASCII case only. Addresses with non-ASCII characters (internationalized
 // email) are refused.
@@ -336,6 +338,9 @@ func EmailKey(email string) (string, error) {
 		}
 	}
 	if last := labels[len(labels)-1]; strings.Trim(last, "0123456789") == "" { // an IP address, not a name
+		return "", ErrInvalidEmail
+	}
+	if _, err := idna.Lookup.ToASCII(domain); err != nil { // core's Email holds the domain to these rules (a label with hyphens at its 3rd and 4th place, a bad xn-- label): the key never names an address the user's own field would refuse
 		return "", ErrInvalidEmail
 	}
 	return strings.ToLower(email), nil
@@ -383,7 +388,7 @@ func (m *Identity) newUser(ctx context.Context, email, key string, verified, per
 	var id string
 	var made bool
 	err := z0.Do(ctx, z0.AsHandlerFor(m.self, p), func(tx z0.Tx) (e error) {
-		id, made, e = createUser(tx, newID, email, key, verified, person)
+		id, made, e = createUser(tx, newID, email, key, verified, person, "")
 		return e
 	})
 	if err != nil {
@@ -392,7 +397,7 @@ func (m *Identity) newUser(ctx context.Context, email, key string, verified, per
 	if !made {
 		return Account{}, ErrEmailTaken
 	}
-	a := Account{ID: id, Email: email, EmailKey: key, Person: person}
+	a := Account{ID: id, Email: key, EmailKey: key, Person: person} // core's Email keeps the address in lower case: the key is what is stored
 	if verified {
 		now := z0.At(ctx)
 		a.EmailVerifiedAt = &now
@@ -402,11 +407,15 @@ func (m *Identity) newUser(ctx context.Context, email, key string, verified, per
 
 // createUser makes the user of an address key in tx through the engine when no user has the key, and says whether it did (id is then the new
 // one, else the existing user's): the one create of the account's, sign-up's, the invitation's and the owner's resolve (each a person) and of
-// [Identity.CreateNonPerson].
-func createUser(tx z0.Tx, id, email, key string, verified, person bool) (gotID string, made bool, err error) {
+// [Identity.CreateNonPerson]. client is the door a sign-up came through (the provider's client_id, "" for none), kept on the row for ever: the
+// verify of the address asks that client's mode again.
+func createUser(tx z0.Tx, id, email, key string, verified, person bool, client string) (gotID string, made bool, err error) {
 	rec := map[string]any{"id": id, "email": email, "email_key": key, "person": person}
 	if verified {
 		rec["email_verified_at"] = instant(tx)
+	}
+	if client != "" {
+		rec["signup_client"] = client
 	}
 	return tx.CreateIfAbsentOn("user", "email_key", rec)
 }
@@ -455,14 +464,9 @@ func (m *Identity) markVerified(dtx z0.Tx, userID string, signup bool) error {
 // reset and the proof of an address do it in identity.end_credentials). A transaction that calls it locks the user's row (FOR NO KEY
 // UPDATE) before anything else, so two of one user go one after the other: without it a proof holds its own code while the other
 // writer, who holds what the proof writes next, deletes that code: a deadlock, found only after deadlock_timeout, which spends half
-// the retry budget (409 contention under load). The newest code that holds the client of a sign-up of an unverified user is spent instead
-// (keepsSignupClient): a change of password raises no cut S, so a kept open code could still be judged; spent, it licenses nothing and a resend
-// still copies its client (AF3 D1). The delete and the spend are one statement, a data-modifying WITH: one snapshot, and one error, which
-// reaches the caller as PostgreSQL gave it (a 40001 on the delete is retried, never turned into the 25P02 of a second statement; review M1 of
-// W6-AF6). The two row sets are disjoint (the update skips what the delete returned), so no row is changed twice.
+// the retry budget (409 contention under load). No code is kept for the client of a sign-up: the door is on the user's row (signup_client).
 func deleteOpenCodes(ctx context.Context, tx pgx.Tx, userID string) error {
-	_, err := tx.Exec(ctx, `WITH gone AS (DELETE FROM otp o WHERE o.user_id = $1 AND o.used_at IS NULL AND `+keepsSignupClient+` RETURNING o.id)
-		UPDATE otp SET used_at = now() WHERE user_id = $1 AND used_at IS NULL AND id NOT IN (SELECT id FROM gone)`, userID)
+	_, err := tx.Exec(ctx, `DELETE FROM otp WHERE user_id = $1 AND used_at IS NULL`, userID)
 	return err
 }
 

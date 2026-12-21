@@ -201,8 +201,8 @@ func TestChangeOfAddress(t *testing.T) {
 		t.Errorf("the old address is told: %+v", m)
 	}
 	var typed, key string
-	if err := r.pool.QueryRow(context.Background(), `SELECT email, email_key FROM users WHERE id = $1`, id).Scan(&typed, &key); err != nil || typed != "New.Typed@Example.com" || key != "new.typed@example.com" {
-		t.Errorf("the address as typed %q, its key %q %v", typed, key, err)
+	if err := r.pool.QueryRow(context.Background(), `SELECT email, email_key FROM users WHERE id = $1`, id).Scan(&typed, &key); err != nil || typed != "new.typed@example.com" || key != "new.typed@example.com" { // core's Email keeps the address in lower case
+		t.Errorf("the address %q, its key %q %v", typed, key, err)
 	}
 	if got := r.userID(t, "new.typed@example.com"); got != id {
 		t.Errorf("the address of another user changed: %s", got)

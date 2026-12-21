@@ -256,6 +256,52 @@ func TestThePassErasesPastWindowAndFloor(t *testing.T) {
 	}
 }
 
+// Law: Tokens.erase_one_clock
+// 19.13e, 931 L2: the pass reads the clock ONCE, from the database (the stamps of deleted_at are the database's now()), never the host's. The database's
+// clock here lags the host's by 3 days (the schema lag shadows now() on the app's pool, as the identity tests do): a record deleted 9 days ago by the
+// host's clock is 6 by the database's, below the floor of 8 days, and stays; one deleted 12 days ago is 9 and goes. The host's clock would erase both.
+func TestThePassReadsTheDatabasesClock(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t) // the test adds a schema to the database
+	schemas := []Interface{Order{}}
+	u := pgDB(t, schemas, allowAllSeed(schemas)...)
+	pool, err := pgxpool.New(t.Context(), u) // the true clock: it ages the rows
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if _, err := pool.Exec(t.Context(), `CREATE SCHEMA lag;
+		CREATE FUNCTION lag.now() RETURNS timestamptz LANGUAGE sql STABLE AS $$ SELECT pg_catalog.now() - interval '3 days' $$;
+		CREATE FUNCTION lag.clock_timestamp() RETURNS timestamptz LANGUAGE sql VOLATILE AS $$ SELECT pg_catalog.clock_timestamp() - interval '3 days' $$`); err != nil {
+		t.Fatal(err)
+	}
+	cfg := pool.Config()
+	cfg.ConnConfig.RuntimeParams["search_path"] = `"$user", public, lag, pg_catalog`
+	lagged, err := pgxpool.NewWithConfig(t.Context(), cfg) // the app's: its now() lags
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(lagged.Close)
+	a, err := New(schemas, append(allowAllSeed(schemas), withTuning(tuneOf(t)), WithPool(lagged), asAnn, withSource(map[string]string{"z0.data.erase_after@order": day1}))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(a)
+	t.Cleanup(func() { ts.Close(); a.Close() })
+	o9 := erased(t, ts.URL, "orders", `{"number":"a"}`)
+	o12 := erased(t, ts.URL, "orders", `{"number":"b"}`)
+	ageDeleted(t, pool, "orders", o9, 9)
+	ageDeleted(t, pool, "orders", o12, 12)
+	var log bytes.Buffer
+	a.retain(t.Context(), &log)
+	if rowCount(t, pool, "orders", o9) != 1 {
+		t.Errorf("a record 9 days deleted by the host's clock, 6 by the database's, was erased (%s)", log.String())
+	}
+	if rowCount(t, pool, "orders", o12) != 0 {
+		t.Errorf("a record 12 days deleted by the host's clock, 9 by the database's, stays (%s)", log.String())
+	}
+}
+
 // The pass is judged by the rows as any request is: a table that admits no handler z0_retention erases nothing, and the pass says
 // so in one line.
 func TestThePassIsJudgedByRows(t *testing.T) {

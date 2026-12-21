@@ -47,17 +47,15 @@ var errOtherPerson = errors.New("identity: the challenge is no more of the user 
 // judgeSQL counts and judges a guess ($4 the digest of the code) in ONE statement: a judgeable challenge has its attempts counted and is
 // spent when the code is right. Of any number of guesses at once at most identity.otp.attempts are judged and at most one succeeds: they all update the one
 // row. It returns whether the code was right, the user the challenge is for (NULL: none, the row is dead), the sign-up flag, for a
-// change, the new address as typed and, for a sign-up, the client it went through and, with an identity proof, the pair to link.
+// change, the new address as typed and, with an identity proof, the pair to link.
 var judgeSQL = `
 UPDATE otp o SET attempts = attempts + 1, used_at = CASE WHEN code_digest = $4 THEN now() END
 WHERE ` + judgeable("$5::int") + `
-RETURNING used_at IS NOT NULL, user_id::text, signup, address, link_issuer, link_subject, signup_client`
+RETURNING used_at IS NOT NULL, user_id::text, signup, address, link_issuer, link_subject`
 
-// kept is what a sign-up's challenge keeps for its verify: the pair of the identity proof (none for a password) and the client the sign-up went through
-// (none without the provider).
+// kept is what a sign-up's challenge keeps for its verify: the pair of the identity proof (none for a password).
 type kept struct {
-	pair   proofOf
-	client string
+	pair proofOf
 }
 
 // verifyIn is what the handler reads of [verifyBody]; Password is nil when the member was left out or null.
@@ -150,11 +148,11 @@ func (m *Identity) otpVerify(w http.ResponseWriter, r *http.Request) {
 		out, userID, old, right = refusedCode, "", "", false
 		p, challenge, enrol, refused, failed = pair{}, "", "", nil, nil
 		var signup bool
-		var uid, typed, linkIss, linkSub, client *string
+		var uid, typed, linkIss, linkSub *string
 		if _, e := tx.Exec(r.Context(), lockSQL, idDigest(b.Challenge), key, b.Purpose, attempts); e != nil { // first
 			return e
 		}
-		e := tx.QueryRow(r.Context(), judgeSQL, idDigest(b.Challenge), key, b.Purpose, codeDigest(b.Challenge, b.Code), attempts).Scan(&right, &uid, &signup, &typed, &linkIss, &linkSub, &client)
+		e := tx.QueryRow(r.Context(), judgeSQL, idDigest(b.Challenge), key, b.Purpose, codeDigest(b.Challenge, b.Code), attempts).Scan(&right, &uid, &signup, &typed, &linkIss, &linkSub)
 		if errors.Is(e, pgx.ErrNoRows) {
 			right = false
 			return nil
@@ -169,9 +167,6 @@ func (m *Identity) otpVerify(w http.ResponseWriter, r *http.Request) {
 		var k kept
 		if linkIss != nil && linkSub != nil {
 			k.pair = proofOf{iss: *linkIss, sub: *linkSub}
-		}
-		if client != nil {
-			k.client = *client
 		}
 		out, old, e = m.win(r.Context(), dtx, b.Purpose, key, userID, signup, hash, typed, k)
 		switch {
@@ -222,8 +217,8 @@ func (m *Identity) otpVerify(w http.ResponseWriter, r *http.Request) {
 
 const purposeChange = "change"
 
-// win does what a right code is for, in the transaction that spent it. old is the address a change leaves, as it was stored. A verify's code that holds a
-// client (the sign-up's own, or one sent again for the user it made) first asks the mode of that client again (the first read of the Do after the code was
+// win does what a right code is for, in the transaction that spent it. old is the address a change leaves, as it was stored. A verify of a user that came
+// through a client (users.signup_client) first asks the mode of that client again (the first read of the Do after the code was
 // judged): a client that is not open now admits no verify, the Do ends with [errDoorClosed] and nothing, the spent code included, is kept. A reset is of an
 // account that exists: it holds none and works whatever the client's mode. Then, for a code that kept the pair of an identity proof, it
 // links the pair to the new user, the one create of a link of a door. Only the sign-up's own challenge keeps a pair: a code sent again (POST /otp) keeps
@@ -232,10 +227,10 @@ const purposeChange = "change"
 // Law: Accounts.account_through_admitted_door, Accounts.link_needs_both, Accounts.door_names_new_account
 func (m *Identity) win(ctx context.Context, dtx z0.Tx, purpose, key, userID string, signup bool, hash string, typed *string, k kept) (out outcome, old string, err error) {
 	tx := dtx.SQL()
-	var emailKey string
+	var emailKey, client string
 	var v *time.Time
 	var canAct bool
-	err = tx.QueryRow(ctx, `SELECT email, email_key, email_verified_at, identity.can_login(id) FROM users WHERE id = $1 AND deleted_at IS NULL`, userID).Scan(&old, &emailKey, &v, &canAct)
+	err = tx.QueryRow(ctx, `SELECT email, email_key, email_verified_at, identity.can_login(id), coalesce(signup_client, '') FROM users WHERE id = $1 AND deleted_at IS NULL`, userID).Scan(&old, &emailKey, &v, &canAct, &client)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return refusedCode, "", nil
 	}
@@ -247,8 +242,8 @@ func (m *Identity) win(ctx context.Context, dtx z0.Tx, purpose, key, userID stri
 		if v != nil || emailKey != key { // a code never logs a verified user in; and the address of the code is the user's own
 			return refusedCode, "", nil
 		}
-		if k.client != "" { // the sign-up's own code, and a code sent again for that user (otpSQL copies the client)
-			if open, e := admits(dtx, k.client, modeOpen); e != nil || !open {
+		if client != "" { // the user came through a client (users.signup_client): the sign-up's own code, and a code sent again for that user
+			if open, e := admits(dtx, client, modeOpen); e != nil || !open {
 				return refusedCode, "", cmp.Or(e, errDoorClosed)
 			}
 		}

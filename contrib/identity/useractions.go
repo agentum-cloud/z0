@@ -33,9 +33,7 @@ func matchOffboard(_ context.Context, r z0.Request) []string {
 // (at least once). The action ended its credentials AT the commit, by the marks every verifier reads (sessions_valid_after, factors_reset_at), and the
 // trigger users_cut_tokens revoked the tokens (and so ended the records of their sessions) in the same transaction; a factor reset deleted the factor,
 // its codes, the keys, the grants and the links in it too ([Identity.resetFactor]). This only deletes the open codes under the marks, read now, never
-// from the event's action, so a repeated, late or reordered delivery removes only what is dead at that moment and a newer code stays. It keeps the
-// newest code that holds the client of a sign-up of an unverified user (keepsSignupClient): at or below the mark, no guess is judged against it, and a
-// resend still copies the client, so the verify asks the client's mode again (AF3 D1).
+// from the event's action, so a repeated, late or reordered delivery removes only what is dead at that moment and a newer code stays.
 func (m *Identity) collect(ctx context.Context, _ http.Handler, e z0.Event) error {
 	switch {
 	case e.Resource == "passkey":
@@ -44,7 +42,7 @@ func (m *Identity) collect(ctx context.Context, _ http.Handler, e z0.Event) erro
 		return m.deliverLogout(ctx, e)
 	}
 	return z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error {
-		_, err := dtx.SQL().Exec(ctx, `DELETE FROM otp o WHERE o.user_id = $1 AND o.used_at IS NULL AND o.created_at <= identity.cut('S', $1::uuid) AND `+keepsSignupClient, e.RecordID)
+		_, err := dtx.SQL().Exec(ctx, `DELETE FROM otp WHERE user_id = $1 AND used_at IS NULL AND created_at <= identity.cut('S', $1::uuid)`, e.RecordID)
 		return err
 	})
 }

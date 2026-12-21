@@ -221,7 +221,7 @@ END $$;
 CREATE OR REPLACE TRIGGER passkeys_keep_signin AFTER UPDATE OF deleted_at ON public.passkeys FOR EACH ROW
   WHEN (OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL) EXECUTE FUNCTION identity.passkey_keeps_signin();
 
--- last_owner: the disable, the delete and the erase of a user of the owner set in force (z0_owner.ids, the ids the newest declaration resolved,
+-- last_owner: the disable, the delete, the change of kind (a person made a non-person) and the erase of a user of the owner set in force (z0_owner.ids, the ids the newest declaration resolved,
 -- never its addresses again) when no other member is a live, enabled person (can_login; a key that names no user never counts), whatever the
 -- rows said and whoever writes (a route, a /batch, a flow, a Hook's write, a z0.Do, a cascade, an app's Hook that does not call the module's):
 -- core's SQLSTATE of the last owner, Z0O01, the 409 last_owner. The rows judged the write before its statement, so their 403 and 404 come first.
@@ -247,8 +247,8 @@ BEGIN
   RETURN NEW;
 END $$;
 
-CREATE OR REPLACE TRIGGER users_last_owner BEFORE UPDATE OF disabled_at, deleted_at ON public.users FOR EACH ROW
-  WHEN (OLD.disabled_at IS NULL AND NEW.disabled_at IS NOT NULL OR OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL)
+CREATE OR REPLACE TRIGGER users_last_owner BEFORE UPDATE OF disabled_at, deleted_at, person ON public.users FOR EACH ROW
+  WHEN (OLD.disabled_at IS NULL AND NEW.disabled_at IS NOT NULL OR OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL OR OLD.person AND NOT NEW.person)
   EXECUTE FUNCTION identity.last_owner();
 
 CREATE OR REPLACE TRIGGER users_last_owner_erase BEFORE DELETE ON public.users FOR EACH ROW EXECUTE FUNCTION identity.last_owner();

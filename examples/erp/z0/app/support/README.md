@@ -36,7 +36,9 @@ Controls, each tried and refused in the tests:
 
 - **New gap, value tables in a seed:** `CheckSeeds` asks a resource for every table entry (`internal/decision/decisions_seed.go`), so the SLA
   and segment tables of the trial are `when` branches of the flows, not decisions an owner edits as data.
-- `email` is a String, as identity's `user.email` is (the `own-address` count compares the two; P5).
+- **Open since 19.13e (a ruling is owed):** `email` is `z0.Email`, as identity's `user.email` is (the `own-address` count compares the two, and core's
+  kind rule refuses a String against an Email). `email_domain` can no longer be `GeneratedAs` over it: `split_part` takes a String, not an Email
+  (`kind_mismatch`), so the field is a plain Optional String nobody sets, and cases 11 and 15 (the intake flow's `each` by that domain) fail.
 
 ## Measures (§7)
 

@@ -148,10 +148,11 @@ func TestCase07HireInvitesAndLinks(t *testing.T) {
 }
 
 // hireWaiting makes the employee name with the address email, HR hires them, and the hire run waits for the accept: it answers the employee, the
-// run and the token the invitation mailed.
+// run and the token the invitation mailed. The address is core's Email, kept in lower case (the mail goes to that form).
 func hireWaiting(w *erptest.World, hr, name, email string) (emp, run, token string) {
 	w.T.Helper()
 	emp = w.Make(hr, "/employees", `{"name":"`+name+`","email":"`+email+`"}`)
+	email = strings.ToLower(email)
 	seen := w.Mail.Seen(email, "invite")
 	if c := w.Move(hr, "/employees/"+emp, "hire", ""); c != 200 {
 		w.T.Fatalf("HR hires %s: %d", name, c)
@@ -167,8 +168,10 @@ func accept(w *erptest.World, token string) (int, map[string]any) {
 	return c, out
 }
 
-// TestCase07AddressInAnotherCase: HR types the address of a person who has a user in another case. The accept goes through (identity matches
-// an address by its lower case), but the hire flow's join by email finds nobody: the step unmatched leaves HR a note on the employee (row
+// TestCase07AddressInAnotherCase: HR types the address of a person who has a user in another case, and that user existed before the invitation.
+// Both addresses are core's Email (identity's since 19.13e), kept in lower case, so the case is no difference and the join by email finds the user
+// (before 19.13e it found nobody); but the user was made before the invitation, which the link's guard (`$item.created_at` against the
+// invitation's) refuses. The accept goes through, nobody is linked and the step unmatched leaves HR a note on the employee (row
 // hr-reads-employee-notes), so the hire that is not linked is not silent.
 func TestCase07AddressInAnotherCase(t *testing.T) {
 	t.Parallel()

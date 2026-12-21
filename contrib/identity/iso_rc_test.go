@@ -633,6 +633,66 @@ func TestAuthRequestIsReadByDigestOrByThePruneOnly(t *testing.T) {
 	}
 }
 
+// passkeyChallengeSQL is what a statement may do to passkey_challenge: the two blind inserts, the spends by digest (deletes) and the prune's expiry.
+var passkeyChallengeSQL = regexp.MustCompile(`^(?:INTO passkey_challenge \(digest,|FROM passkey_challenge WHERE (?:digest = \$1\b|expires_at <= now\(\)$))`)
+
+// Fence (19.13e, 941; Passkey.opts_commutes): the options insert of a login runs at READ COMMITTED, one blind INSERT ... VALUES, so no SERIALIZABLE
+// transaction may read passkey_challenge by a predicate a fresh row can match (PostgreSQL would not see the conflict with a READ COMMITTED writer). Every
+// statement of the module that names the table inserts a row, deletes one by its digest (the ceremony's spend), or is the prune's DELETE ... WHERE
+// expires_at <= now(), which a row younger than its life never matches. identity.sql never names it.
+func TestPasskeyChallengeIsReadByDigestOrByThePruneOnly(t *testing.T) {
+	t.Parallel()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(f, func(x ast.Node) bool {
+			lit, ok := x.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			s, err := strconv.Unquote(lit.Value)
+			if err != nil || !strings.Contains(s, " ") { // a statement, not the resource's name
+				return true
+			}
+			s = strings.Join(strings.Fields(s), " ")
+			for from := 0; ; {
+				j := strings.Index(s[from:], "passkey_challenge")
+				if j < 0 {
+					break
+				}
+				i := from + j
+				from = i + 1
+				n++
+				kw := strings.Fields(s[:i]) // the keyword before the table: FROM, INTO
+				if len(kw) == 0 || !passkeyChallengeSQL.MatchString(kw[len(kw)-1]+" "+s[i:]) {
+					t.Errorf("%s: a statement names passkey_challenge other than by an insert, a spend by digest or the prune's expiry: %s", path, s)
+				}
+			}
+			return true
+		})
+	}
+	if n != 5 { // the two inserts, the two spends and the prune
+		t.Fatalf("the scan found %d statements on passkey_challenge, want the five", n)
+	}
+	sql, err := os.ReadFile("identity.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(sql), "passkey_challenge") {
+		t.Error("identity.sql names passkey_challenge: the fence above does not read its functions")
+	}
+}
+
 // next is the index of the next "auth_request" in s after the one at i, -1 for none.
 func next(s string, i int) int {
 	j := strings.Index(s[i+1:], "auth_request")

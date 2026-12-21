@@ -416,7 +416,7 @@ func AddNonPerson(ctx context.Context, pool *pgxpool.Pool, email string) (string
 	var id string
 	err = asModule(ctx, pool, func(tx z0.Tx) (e error) {
 		var made bool
-		if id, made, e = createUser(tx, newUUID(), email, key, false, false); e == nil && !made {
+		if id, made, e = createUser(tx, newUUID(), email, key, false, false, ""); e == nil && !made {
 			e = ErrEmailTaken
 		}
 		return e

@@ -35,6 +35,8 @@ func TestEmailKey(t *testing.T) {
 		"quote":              `"ann"@example.com`,
 		"hyphen label":       "ann@-example.com",
 		"empty label":        "ann@example..com",
+		"hyphens 3 and 4":    "ann@ab--cd.example.com", // core's Email refuses it (IDNA): the key refuses it first
+		"bad punycode":       "ann@xn--a.example.com",
 		"long local":         strings.Repeat("a", 65) + "@example.com",
 		"long":               "a@" + strings.Repeat("b.", 130) + "com",
 		"bidi override":      "ann\u202e@example.com",
@@ -68,7 +70,7 @@ func TestCreateUser(t *testing.T) {
 	m := newModule(t, newDB(t, nil), nil)
 	ctx := appCtx(m) // CreateUser writes through z0.Do: the context of the app
 	u, err := m.CreateUser(ctx, "Ann@Example.com", false)
-	if err != nil || u.ID == "" || u.EmailKey != "ann@example.com" || u.Email != "Ann@Example.com" {
+	if err != nil || u.ID == "" || u.EmailKey != "ann@example.com" || u.Email != "ann@example.com" { // core's Email keeps the address in lower case
 		t.Fatalf("CreateUser: %+v %v", u, err)
 	}
 	if _, err := m.CreateUser(ctx, "ann@EXAMPLE.com", false); !errors.Is(err, ErrEmailTaken) {
