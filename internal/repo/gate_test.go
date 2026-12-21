@@ -226,7 +226,7 @@ func TestFullGateRunsEveryStep(t *testing.T) {
 		"go examples/erp run github.com/agentum-cloud/z0/cmd/z0 generate -check ./z0/app/...",
 		"scan . --test", "go . test -race -count=1 -timeout 40m ./...", "scan .", buildVetCall,
 	}
-	want = append(want, vetCalls(".")...) // the preflight runs it over the root
+	want = append(want, vetCalls(".")...) // the preflight runs it over the root and, below, over every module of the tree
 	for _, m := range strings.Fields(gateModules) {
 		want = append(want, vetCalls(m)...)
 		want = append(want, "go "+m+" vet ./...", "golangci-lint "+m+" run ./...")
@@ -453,9 +453,15 @@ func TestARedPreflightStartsNoHeavyTest(t *testing.T) {
 			}
 		})
 	}
+	// green: z0vet runs over the modules the tree holds, not over a list: contrib/zz is in no list of bin/check, and the go.mod files under
+	// testdata, a dot directory and an underscore one are no modules of the tree
 	t.Run("green", func(t *testing.T) {
 		dir, stubs := t.TempDir(), t.TempDir()
-		for base, files := range map[string]map[string]string{dir: {"bin/check": string(script), "internal/z0vet/go.mod": "module m\n"}, stubs: {"go": stubGo}} {
+		tree := map[string]string{"bin/check": string(script), "internal/z0vet/go.mod": "module m\n", "contrib/zz/go.mod": "module m\n"}
+		for _, skipped := range []string{"internal/z0vet/testdata/src/a", ".cache/x", "_old/y"} {
+			tree[skipped+"/go.mod"] = "module m\n"
+		}
+		for base, files := range map[string]map[string]string{dir: tree, stubs: {"go": stubGo}} {
 			for name, body := range files {
 				p := filepath.Join(base, name)
 				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -475,6 +481,20 @@ func TestARedPreflightStartsNoHeavyTest(t *testing.T) {
 		}
 		if args, _ := os.ReadFile(filepath.Join(dir, "log.args")); strings.Count(string(args), "\n") != 1 {
 			t.Errorf("--preflight ran more than one go test:\n%s", args)
+		}
+		root, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vet, _ := os.ReadFile(filepath.Join(dir, "log.vet"))
+		var vetted []string
+		for _, l := range strings.Fields(string(vet)) {
+			p, _ := filepath.EvalSymlinks(l)
+			vetted = append(vetted, strings.TrimPrefix(strings.TrimPrefix(p, root), "/"))
+		}
+		slices.Sort(vetted)
+		if want := []string{"", "contrib/zz", "internal/z0vet"}; !slices.Equal(vetted, want) {
+			t.Errorf("--preflight ran z0vet in %q, want the root and the two modules of the tree %q", vetted, want)
 		}
 	})
 }

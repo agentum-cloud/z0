@@ -24,26 +24,35 @@
 set -eu
 gosec_mod=github.com/securego/gosec/v2 gosec_ver=v2.30.0 gosec_pkg=github.com/securego/gosec/v2/cmd/gosec
 vuln_mod=golang.org/x/vuln vuln_ver=v1.9.0 vuln_pkg=golang.org/x/vuln/cmd/govulncheck
-scan_limit=600
+scan_limit=600 scan_grace=5
 
 # bounded <seconds> <log> <command...>: runs the command with its output in <log>, prints its seconds, and answers its status; a command still
-# running after <seconds> is stopped (TERM) and answers 124 with a line that names it. No timeout(1): macOS has none.
+# running after <seconds> is stopped and answers 124 with a line that names it: its whole process group gets TERM, then KILL when any of it is
+# left after scan_grace seconds (a tool's own children, as the `go list` that gosec and govulncheck start, go with it). No timeout(1) and no
+# setsid(1): macOS has neither; perl's setpgrp makes the group (then exec: the same pid), as dash's `set -m` cannot without a terminal.
+# ponytail: a process that leaves the group (its own setsid) is not stopped; none of the scanners does.
 bounded() {
 	lim=$1 log=$2; shift 2
 	s=$(date +%s) late=$(mktemp)
-	"$@" >"$log" 2>&1 &
+	perl -e 'setpgrp(0, 0) or die "setpgrp: $!\n"; exec { $ARGV[0] } @ARGV or die "$ARGV[0]: $!\n"' "$@" </dev/null >"$log" 2>&1 &
 	pid=$!
-	# the watchdog: its sleep is killed with it, and its output goes nowhere, so no pipe of the caller waits for an orphan
+	# the watchdog sleeps a second at a time, so a sleep that outlives its kill lives a second at most; its output goes nowhere, so no pipe of the
+	# caller waits for it. "late" is written before the TERM, and taken back when the group had already ended.
 	(
-		trap 'kill "$sp" 2>/dev/null; exit 0' TERM
-		sleep "$lim" &
-		sp=$!
-		wait "$sp"
-		kill "$pid" 2>/dev/null && echo late >"$late"
-	) >/dev/null 2>&1 &
+		n=0; while [ "$n" -lt "$lim" ]; do sleep 1; n=$((n + 1)); done
+		echo late >"$late"
+		kill -TERM -"$pid" 2>/dev/null || { : >"$late"; exit 0; }
+		n=0; while [ "$n" -lt "$scan_grace" ] && kill -0 -"$pid" 2>/dev/null; do sleep 1; n=$((n + 1)); done
+		kill -KILL -"$pid" 2>/dev/null || true
+	) </dev/null >/dev/null 2>&1 &
 	dog=$!
+	# the group is no longer the terminal's: a ^C or a TERM of bin/scan ends it here
+	trap 'kill -KILL -"$pid" 2>/dev/null; exit 130' INT TERM HUP
 	st=0; wait "$pid" || st=$?
-	kill "$dog" 2>/dev/null || true; wait "$dog" 2>/dev/null || true
+	# in time: the watchdog goes; late: it ends the group (TERM, the grace, KILL) and is waited for
+	[ -s "$late" ] || kill "$dog" 2>/dev/null || true
+	wait "$dog" 2>/dev/null || true
+	trap - INT TERM HUP
 	echo "  $1: $(($(date +%s) - s))s"
 	if [ -s "$late" ]; then
 		rm -f "$late"; echo "bin/scan: $1 still ran after ${lim}s and was stopped (a stalled scanner, or a wait on the network)"; return 124
@@ -148,6 +157,21 @@ if [ "${1:-}" = --test ]; then
 	s=$(date +%s) st=0
 	out=$(bounded 1 "$t/b" sleep 30) || st=$?
 	[ "$st" = 124 ] && [ $(($(date +%s) - s)) -lt 10 ] && echo "$out" | grep -q 'sleep still ran after 1s' || { echo "bin/scan --test: a stalled tool was not stopped loudly: status $st, $out"; exit 1; }
+	# no sleep of the watchdog outlives a bounded that ended in time (a limit no other process sleeps, and fifty runs: the old watchdog left one
+	# in ten for the whole limit)
+	mark=9$$ i=0
+	while [ "$i" -lt 50 ]; do bounded "$mark" "$t/b" true >/dev/null; i=$((i + 1)); done
+	sleep 1
+	[ "$(ps -A -o args= | grep -c "^sleep $mark\$")" = 0 ] || { echo "bin/scan --test: a watchdog's sleep $mark outlived its bounded"; exit 1; }
+	# the whole group is stopped: a tool that ignores TERM, and a child that ignores it after its parent ended on it, are killed after the grace
+	scan_grace=1
+	for tool in "trap '' TERM; sleep $mark; :" "(trap '' TERM; sleep $mark) & sleep $mark"; do
+		s=$(date +%s) st=0
+		(bounded 1 "$t/b" sh -c "$tool") >/dev/null 2>&1 || st=$?
+		sleep 1
+		[ "$st" = 124 ] && [ $(($(date +%s) - s)) -lt 10 ] && [ "$(ps -A -o args= | grep -c "^sleep $mark\$")" = 0 ] ||
+			{ echo "bin/scan --test: sh -c \"$tool\" was not killed whole after the grace: status $st, $(($(date +%s) - s))s"; exit 1; }
+	done
 	exit 0
 fi
 [ $# = 0 ] || { echo "usage: bin/scan [--test]"; exit 2; }

@@ -4,10 +4,11 @@
 security scanners. It prints the name of each step and its seconds, and the total at the end. The tests of the root and of each module run two at a time
 (`Z0_FAST_JOBS=n` sets n, `Z0_FAST_JOBS=1` runs them one after the other). `bin/check --pkg <dir>` checks one
 package (gofmt, vet, golangci-lint, the race test) in the module that holds it: run it before asking for the gate.
-The gate runs a preflight right after the vet and lint, before any step that costs minutes: seven cheap tests (the layer rule, the
-stability pin, the Go API golden, the OpenAPI golden and the three DDL goldens), a few seconds and no PostgreSQL.
-A red preflight stops the gate before the race tests start; a renamed test fails it too, because exactly seven must pass.
-`bin/check --preflight` runs only that step, and `z0vet` over the root module.
+The gate runs a preflight right after the vet and lint, before any step that costs minutes: eight cheap tests (the layer rule, the
+stability pin, the Go API golden, the OpenAPI golden, the three DDL goldens and identity's SQL file in the migrations of `examples/identity`),
+then `z0vet` over every module of the tree (each `go.mod`), a few seconds and no PostgreSQL.
+A red preflight stops the gate before the race tests start; a renamed test fails it too, because each of the eight must pass.
+`bin/check --preflight` runs only that step.
 `z0vet` is the vet tool of this repository (`internal/z0vet`, a module of its own, so that z0's `go.mod` does not take `golang.org/x/tools`):
 analyzers that every module is checked with, as `go vet -vettool`, in seconds and with no PostgreSQL. `layers` is the layer rule of
 `TestLayers` (the same table, `internal/layerrule`) with the position of the import. `txonly` reports a write, a `Begin` or a `BeginTx` that is not in a transaction of z0's own (`z0.Serializable`, which chooses the level of its case) on a pool or a connection (a plain

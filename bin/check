@@ -150,13 +150,15 @@ tmods="internal/z0vet contrib/identity contrib/settings contrib/audit contrib/ma
 # the three DDL goldens, identity's SQL file in the example), about 5 s and no PostgreSQL, run before any step that costs minutes. A test that was
 # renamed would drop out silently (go test -run that matches nothing passes), so each of the eight must pass (runnamed; a renamed one: update the list here).
 # Then z0vet over every module: over the root alone, a stale `wrote` exception in contrib/identity passed the loop and failed the gate (W6-IL M1).
+# The modules are the go.mod files the tree holds (testdata and the directories Go ignores, . and _, aside), as TestEveryModuleOfTheTreeIsInTheGate
+# finds them: a module is vetted because it exists, never because a list names it.
 preflight() {
 	# the eighth: the example's migrations hold identity's SQL file (z0.Plugin.SQL, written by migrate diff); one that is not the file of today
 	# fails here, so every merge gate meets it (18.7 left develop's nightly red two days on a copy no gate compared)
 	step "preflight (8 cheap tests)"
 	runnamed preflight "cheap tests" . internal/repo internal/rest TestLayers TestStabilityIsComplete TestTheGoAPIGolden TestOpenAPIGolden TestDDLGolden TestEntryDDLGolden TestTheJoinDDLGolden TestTheExampleMigrationsHoldTheModulesSQL
-	# shellcheck disable=SC2086
-	z0vet . $tmods examples/oidc-keycloak examples/identity
+	# shellcheck disable=SC2046
+	z0vet . $(find . -mindepth 1 \( -type d \( -name testdata -o -name '.*' -o -name '_*' \) -prune \) -o -name go.mod ! -path ./go.mod -print | sed 's|^\./||; s|/go\.mod$||' | sort)
 }
 # z0vet <module>...: the analyzers of this repository (internal/z0vet, a module of its own) over each module, as go vet -vettool: layers,
 # txonly, panicvalue, shape, parshared, wrote (a SQL write of a declared resource's table outside internal/postgres: a named exception with
