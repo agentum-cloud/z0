@@ -18,8 +18,9 @@ import (
 	"github.com/agentum-cloud/z0/internal/decision/apptest"
 )
 
-// itemFields are the declared fields of the fixture's item; stage is its one guarded field (a Strict Enum that the action submit moves).
-var itemFields = []string{"status", "amount", "flag", "owner", "label", "stage"}
+// itemFields are the declared fields of the fixture's item; stage, the last, is its one guarded field (a Strict Enum that the action submit
+// moves), and rank the one a list filters and sorts by (Filter, Sort).
+var itemFields = []string{"status", "amount", "flag", "owner", "label", "rank", "stage"}
 
 // twinPending are the writes ("<hidden field> <kind of write>") by which develop still tells the twins apart, with the story that closes the
 // leak. A listed one must still tell them apart (the test fails when it no longer does: delete the line); an unlisted one never may. Each is
@@ -56,15 +57,16 @@ func TestPendingOnlyShrinks(t *testing.T) {
 // as a property: for every field of the item that a reader's mask hides, two records that differ only in that field answer the same random
 // sequence of writes of that reader (a PATCH, a PUT of its own GET, a /batch patch, the action submit on its route or as /batch's op when
 // it does not move the hidden field) with the same status, code, field list and masked body; a guarded hidden field keeps its stored value, and any other is either kept
-// on both or written alike on both. The tables are drawn too: the reader's write rows may list fields and refuse by a shown field. Seeded;
-// a failure prints the seed, the field and the trial.
+// on both or written alike on both. The tables are drawn too: the reader's write rows may list fields and refuse by a shown field. A list of
+// that reader filtered and sorted by the hidden rank (docs/policy-reference.md: a hidden field reads as empty wherever a client names it)
+// places the twins alike before and after their values of rank are swapped. Seeded; a failure prints the seed, the field and the trial.
 func TestTwinRecordsAnswerAlikeUnderAMask(t *testing.T) {
 	t.Parallel()
 	const seed, trials, steps = 20261215, 10, 5
 	w := apptest.NewPooledWorld(t)
 	rng := rand.New(rand.NewPCG(seed, trials))
 	told := map[string]string{}
-	writes := 0
+	writes, lists := 0, 0
 	for _, f := range itemFields {
 		for trial := range trials {
 			at := fmt.Sprintf("[seed %d, hidden %s, trial %d]", seed, f, trial)
@@ -74,6 +76,9 @@ func TestTwinRecordsAnswerAlikeUnderAMask(t *testing.T) {
 			for step := range steps {
 				why, kind := twinStep(w, rng, f, a, b)
 				writes += 2
+				if kind == "list" {
+					lists++
+				}
 				if why == "" {
 					continue
 				}
@@ -96,8 +101,8 @@ func TestTwinRecordsAnswerAlikeUnderAMask(t *testing.T) {
 			t.Logf("pending %q (%s): %s", key, story, told[key])
 		}
 	}
-	if writes < len(itemFields)*trials*steps { // two writes a step: at least half the steps ran
-		t.Fatalf("the draw is too thin: %d writes committed or refused", writes)
+	if writes < len(itemFields)*trials*steps || lists < trials { // two writes a step: at least half the steps ran
+		t.Fatalf("the draw is too thin: %d writes committed or refused, %d lists", writes, lists)
 	}
 }
 
@@ -114,7 +119,7 @@ func twinTable(rng *rand.Rand, f string) string {
 	if rng.IntN(3) == 0 {
 		x := shown[rng.IntN(len(shown))]
 		cond := map[string]string{"status": `{"field":"status","eq":"open"}`, "amount": `{"field":"amount","gt":5}`, "flag": `{"field":"flag","eq":true}`,
-			"owner": `{"field":"owner","eq":"cat"}`, "label": `{"field":"label","eq":"l1"}`, "stage": `{"field":"stage","eq":"review"}`}[x]
+			"owner": `{"field":"owner","eq":"cat"}`, "label": `{"field":"label","eq":"l1"}`, "rank": `{"field":"rank","gt":4}`, "stage": `{"field":"stage","eq":"review"}`}[x]
 		rows = append(rows, apptest.RowJSON("refuse", "deny", `{"field":"$actor.id","eq":"bob"},{"field":"$request.action","in":["patch","update"]},`+cond))
 	}
 	extra := []string{}
@@ -140,7 +145,7 @@ type twin struct{ id, version string }
 func makeTwins(w *apptest.World, rng *rand.Rand, f, at string) (*twin, *twin) {
 	w.T.Helper()
 	body := map[string]any{}
-	for _, x := range itemFields[:5] {
+	for _, x := range itemFields[:len(itemFields)-1] {
 		if v := drawValue(rng, x, false); v != nil {
 			body[x] = v
 		}
@@ -192,9 +197,11 @@ func ann(w *apptest.World, at, method string, t *twin, body string, suffix ...st
 // drawValue is a value of field x; bad draws one its rules refuse now and then.
 func drawValue(rng *rand.Rand, x string, bad bool) any {
 	if bad && rng.IntN(6) == 0 {
-		return map[string]any{"status": "bogus", "amount": "x", "flag": "no", "owner": strings.Repeat("o", 30), "label": 7, "stage": "gone"}[x]
+		return map[string]any{"status": "bogus", "amount": "x", "flag": "no", "owner": strings.Repeat("o", 30), "label": 7, "rank": "x", "stage": "gone"}[x]
 	}
 	switch x {
+	case "rank": // required: never NULL
+		return []any{0, 2, 5, 9}[rng.IntN(4)]
 	case "status":
 		return []any{"new", "open", "closed", nil}[rng.IntN(4)]
 	case "amount":
@@ -261,7 +268,13 @@ func twinStep(w *apptest.World, rng *rand.Rand, f string, a, b *twin) (string, s
 	if f != "stage" {
 		kinds = append(kinds, "submit", "batchsubmit") // the action (its route, /batch's op) moves stage: exempt when stage is the hidden field
 	}
+	if f == "rank" {
+		kinds = append(kinds, "list", "list")
+	}
 	kind := kinds[rng.IntN(len(kinds))]
+	if kind == "list" {
+		return twinList(w, rng, f, a, b), kind
+	}
 	if kind == "put" { // bob's own GET, edited
 		_, out := w.Call("bob", "GET", "/items/"+a.id, "")
 		got := decode(out)
@@ -314,6 +327,53 @@ func twinStep(w *apptest.World, rng *rand.Rand, f string, a, b *twin) (string, s
 		return fmt.Sprintf("a %s of %s wrote the hidden %s as %v, not as the body says", kind, raw, f, after[0]), kind
 	}
 	return "", kind
+}
+
+// twinList lists the items as bob, filtered and sorted by the hidden f, then again after ann swapped the twins' values of f; it returns why
+// the twins' places (in the page or not, which first) moved or their masked records differ ("" when neither).
+func twinList(w *apptest.World, rng *rand.Rand, f string, a, b *twin) string {
+	w.T.Helper()
+	q := fmt.Sprintf("/items?limit=200&%s%s=%v&sort=%s%s", f, []string{"", "_ne", "_gt", "_gte", "_lt", "_lte"}[rng.IntN(6)], drawValue(rng, f, false),
+		[]string{"", "-"}[rng.IntN(2)], f)
+	places := func() (string, string) { // the twins in page order, and why their masked records differ
+		code, out := w.Call("bob", "GET", q, "")
+		if code != 200 {
+			w.T.Fatalf("bob's list %s: %d %s", q, code, out)
+		}
+		var page struct{ Items []map[string]any }
+		dec := json.NewDecoder(bytes.NewReader(out))
+		dec.UseNumber()
+		_ = dec.Decode(&page)
+		var p string
+		seen := map[string]answer{}
+		for _, it := range page.Items {
+			for role, t := range map[string]*twin{"a": a, "b": b} {
+				if it["id"] == t.id {
+					p += role
+					raw, _ := json.Marshal(it)
+					seen[role] = answerOf(200, raw)
+				}
+			}
+		}
+		if len(seen) == 2 && seen["a"] != seen["b"] {
+			return p, fmt.Sprintf("a list %s shows the twins as %v and %v", q, seen["a"], seen["b"])
+		}
+		return p, ""
+	}
+	was, why := places()
+	if why != "" {
+		return why
+	}
+	va, vb := stored(w, a)[f], stored(w, b)[f]
+	swap, _ := json.Marshal(map[string]any{f: vb})
+	ann(w, "twin list", "PATCH", a, string(swap))
+	swap, _ = json.Marshal(map[string]any{f: va})
+	ann(w, "twin list", "PATCH", b, string(swap))
+	is, why := places()
+	if why == "" && is != was {
+		why = fmt.Sprintf("a list %s places the twins (%v, %v) as %q, swapped as %q", q, va, vb, was, is)
+	}
+	return why
 }
 
 // stored is the record as ann (who sees every field) reads it.

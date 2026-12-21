@@ -12,7 +12,7 @@ type Item struct{ z0.Schema }
 // Writers makes the store keep the writers of each item.
 func (Item) Writers() bool { return true }
 
-// Fields lists the fields; every one may be NULL.
+// Fields lists the fields; every one but rank and stage may be NULL. rank is the one a list filters and sorts by.
 func (Item) Fields() []z0.Field {
 	return []z0.Field{
 		z0.Enum("status").Values("new", "open", "closed").Optional(),
@@ -20,6 +20,7 @@ func (Item) Fields() []z0.Field {
 		z0.Bool("flag").Optional(),
 		z0.String("owner").MaxLen(20).Optional(),
 		z0.String("label").MaxLen(20).Optional(),
+		z0.Int("rank").Default(0).Filter().Sort(),
 		z0.Enum("stage").Values("draft", "review").Default("draft").Strict(),
 	}
 }

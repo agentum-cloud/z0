@@ -17,6 +17,7 @@ CREATE TABLE "items" (
   "flag" boolean NULL,
   "owner" text NULL,
   "label" text NULL,
+  "rank" bigint NOT NULL,
   "stage" text NOT NULL,
   PRIMARY KEY ("id")
 );
@@ -24,6 +25,10 @@ CREATE TABLE "items" (
 CREATE INDEX "items_created_at_id_idx" ON "items" ("created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "items_updated_at_id_idx" ON "items" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "items_rank_id_idx" ON "items" ("rank", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "items_rank_created_at_id_idx" ON "items" ("rank", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "items_owner_idx" ON "items" ("owner") WHERE (deleted_at IS NULL);
 
