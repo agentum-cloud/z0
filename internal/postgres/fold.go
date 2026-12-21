@@ -33,13 +33,15 @@ func foldBatch() int {
 // a batch of rows to a transaction, and is run again by every start, which finds nothing to do once it has run: a value always has a folded text (an empty
 // one when the Fold gives nothing), so the rows it leaves are the rows it has not reached. Replicas that start together begin at different
 // ids, and one that writes the same text twice does no harm.
-// A GeneratedAs fold is refolded over every row instead, writing only the rows whose stored value is not the fold of its field (review L3):
-// rules read it as that fold (a get row, $old), and a change no migration sees leaves other values there: its field changed, a plain column
-// (values a client wrote) became the fold, or the app's Fold changed. Each start reads the whole table for it.
+// A GeneratedAs fold is filled the same way: rules read it as the fold of its field (a get row, $old, review L3), and the migration that
+// changes the field it reads, or makes a plain column (values a client wrote) the fold, sets the column NULL (migrate's staleFolds), so the
+// start that follows folds every row again and the starts after it fold only the rows still NULL (review 18.61 L6). A change of the app's
+// Fold is RefoldFolds's.
 func (s *Store) BackfillFolds(ctx context.Context) error { return s.fold(ctx, "", false) }
 
-// RefoldFolds writes again the folded text of every row of the resource named, the rows that hold a folded text already included: for an app
-// that changed its Fold, or the x/text version the default Fold comes from, since the stored texts are the old ones.
+// RefoldFolds writes again the folded text of every row of the resource named, the rows that hold a folded text already included, and the
+// column of each GeneratedAs fold: for an app that changed its Fold, or the x/text version the default Fold comes from, since the stored
+// texts are the old ones.
 func (s *Store) RefoldFolds(ctx context.Context, resource string) error {
 	if _, ok := s.tables[resource]; !ok {
 		return fmt.Errorf("no resource %q", resource)
@@ -74,7 +76,7 @@ func (s *Store) foldTables(ctx context.Context, only string, all bool) error {
 		}
 		for _, f := range t.r.Fields {
 			if f.Search || f.FoldFrom != "" {
-				if err := s.foldField(ctx, t, f, all || f.FoldFrom != ""); err != nil {
+				if err := s.foldField(ctx, t, f, all); err != nil {
 					return err
 				}
 			}

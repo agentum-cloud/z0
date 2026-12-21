@@ -421,17 +421,18 @@ func (a *App) Close() {
 }
 
 // RefoldSearch writes again the folded text of every record of the resource named (its Go name, "mug" for Mug), of every field that declares
-// [FieldBuilder.Search]: the records that hold a folded text already included. Run it once after a change of [WithSearchFold], or of the
-// version of golang.org/x/text the default fold comes from, and once every replica runs the release that made the change: until then the
-// stored texts are the old ones and a prefix search finds by the old rule. It runs in batches of records, never under a lock on the table, is
-// safe to run again and while the app serves (a record written meanwhile is folded by its own write). Experimental.
+// [FieldBuilder.Search], and of every field whose [FieldBuilder.GeneratedAs] is a fold: the records that hold a folded text already included.
+// Run it once after a change of [WithSearchFold], or of the version of golang.org/x/text the default fold comes from, and once every replica
+// runs the release that made the change: until then the stored texts are the old ones and a prefix search finds by the old rule. It runs in
+// batches of records, never under a lock on the table, is safe to run again and while the app serves (a record written meanwhile is folded by
+// its own write). Experimental.
 func (a *App) RefoldSearch(ctx context.Context, resource string) error {
 	r, ok := a.peers[resource]
 	if !ok {
 		return fmt.Errorf("RefoldSearch: no resource %q", resource)
 	}
-	if !slices.ContainsFunc(r.Fields, func(f model.Field) bool { return f.Search }) {
-		return fmt.Errorf("RefoldSearch: the resource %q declares no Search field", resource)
+	if !slices.ContainsFunc(r.Fields, func(f model.Field) bool { return f.Search || f.FoldFrom != "" }) {
+		return fmt.Errorf("RefoldSearch: the resource %q declares no Search field and no fold", resource)
 	}
 	s, ok := a.store.(interface {
 		RefoldFolds(ctx context.Context, resource string) error
