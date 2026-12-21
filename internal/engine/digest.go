@@ -221,12 +221,15 @@ func OpCoreMove(ctx context.Context, tx model.Tx, r model.Resource, name, id str
 	return OpActivate(ctx, tx, r, id, body, by, ifMatch)
 }
 
-// purgeBatch is how many expired pending records one transaction of PurgePending retires.
+// purgeBatch is how many expired pending records one transaction of PurgePending reads.
 const purgeBatch = 100
 
 // PurgePending soft-deletes the live pending records (a Digest resource, no digest) whose window to activate has passed at now, in
 // batches. A lookup excludes them before and after (they hold no digest, and are deleted); this only retires the rows. It is z0's own
 // housekeeping: no Hook, no rule, no outbox row. It says how many it retired.
+// It is the one soft delete of the engine besides OpDelete and deletePrivate, so it keeps INV as they do: check B (checkNotNamed) runs on each
+// row in the row's transaction, and a row a live record still names stays live, logged once a run (it is of no use: its window has passed).
+// The batches go on after the last row read (keyset), so a row kept live is not read again.
 func PurgePending(ctx context.Context, s model.Store, rs []model.Resource, now time.Time) (int, error) {
 	total := 0
 	by := model.Stamp{At: now, By: "z0", Kind: model.KindService}
@@ -242,17 +245,34 @@ func PurgePending(ctx context.Context, s model.Store, rs []model.Resource, now t
 			},
 			SortField: "created_at", SortType: model.Time, Limit: purgeBatch,
 		}
-		for n := purgeBatch; n == purgeBatch; {
-			err := s.Do(ctx, func(tx model.Tx) error {
-				rows, err := tx.List(r.Name, q)
-				if err != nil {
+		for {
+			type keptRow struct {
+				id  string
+				ref *Referenced
+			}
+			var rows []model.Record
+			var kept []keptRow
+			n := 0
+			err := s.Do(ctx, func(tx model.Tx) error { // run again from the start on a retry: its counts are its own
+				var err error
+				if rows, err = tx.List(r.Name, q); err != nil {
 					return err
 				}
-				n = len(rows)
+				n, kept = 0, nil
 				for _, old := range rows {
+					id, _ := old["id"].(string)
+					err := checkNotNamed(ctx, tx, r, id)
+					if ref, named := errors.AsType[*Referenced](err); named {
+						kept = append(kept, keptRow{id, ref})
+						continue
+					}
+					if err != nil {
+						return err
+					}
 					if err := tx.Update(r.Name, model.StampDelete(old, by)); err != nil {
 						return err
 					}
+					n++
 				}
 				return nil
 			})
@@ -260,6 +280,14 @@ func PurgePending(ctx context.Context, s model.Store, rs []model.Resource, now t
 				return total, err
 			}
 			total += n
+			for _, k := range kept {
+				slog.WarnContext(ctx, "z0: an expired pending record is not purged: a live record names it", "resource", r.Name, "id", k.id, "named_by", k.ref.Resource, "field", k.ref.Field)
+			}
+			if len(rows) == 0 {
+				break
+			}
+			last := rows[len(rows)-1]
+			q.After = &model.Position{Value: last["created_at"], ID: fmt.Sprint(last["id"])}
 		}
 	}
 	return total, nil

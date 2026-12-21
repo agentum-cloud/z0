@@ -541,20 +541,8 @@ func TestThePurgeRetiresExpiredPendingKeysOnly(t *testing.T) {
 		}
 		agent := asHeader("agent", "bot", "")
 		young, oldPending, oldActive := mk(agent), mk(agent), mk(person)
-		age := func(id string) {
-			if err := store.Do(t.Context(), func(tx model.Tx) error {
-				rec, _, err := tx.Get("key", id)
-				if err != nil {
-					return err
-				}
-				rec["created_at"] = model.TimeText(time.Now().Add(-25 * time.Hour))
-				return tx.Update("key", rec)
-			}); err != nil {
-				t.Fatal(err)
-			}
-		}
-		age(oldPending)
-		age(oldActive)
+		ageKey(t, store, oldPending)
+		ageKey(t, store, oldActive)
 		rs, err := resources([]Interface{Key{}})
 		if err != nil {
 			t.Fatal(err)
@@ -573,6 +561,63 @@ func TestThePurgeRetiresExpiredPendingKeysOnly(t *testing.T) {
 			t.Errorf("activate of a purged key: %d %s, want 404", c, body)
 		}
 	})
+}
+
+// ageKey moves the create of key id 25 hours back: its window to activate has passed.
+func ageKey(t *testing.T, store model.Store, id string) {
+	t.Helper()
+	if err := store.Do(t.Context(), func(tx model.Tx) error {
+		rec, _, err := tx.Get("key", id)
+		if err != nil {
+			return err
+		}
+		rec["created_at"] = model.TimeText(time.Now().Add(-25 * time.Hour))
+		return tx.Update("key", rec)
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// KeyUse names a Key by an edge.
+type KeyUse struct{ Schema }
+
+func (KeyUse) Fields() []Field { return []Field{String("note").Optional()} }
+func (KeyUse) Edges() []Edge   { return []Edge{To("key", Key{})} }
+
+// The purge is a soft delete, so it keeps INV as OpDelete does (check B): an expired pending key a live record names stays live, and that
+// record's PATCH, which keeps the edge unjudged, still names a live key. The control: an expired pending key no record names is purged.
+func TestThePurgeKeepsAnExpiredPendingKeyALiveRecordNames(t *testing.T) {
+	t.Parallel()
+	u, store := appOver(t, digestActor, Key{}, KeyUse{})
+	agent := asHeader("agent", "bot", "")
+	mk := func(path, body string, who []string) string {
+		c, b := send(t, "POST", u+path, body, "", who...)
+		if c != 201 {
+			t.Fatalf("POST %s: %d %s", path, c, b)
+		}
+		return decode(t, b)["id"].(string)
+	}
+	named, unnamed := mk("/keys", `{"name":"n"}`, agent), mk("/keys", `{"name":"u"}`, agent)
+	use := mk("/key_uses", `{"key_id":"`+named+`"}`, person)
+	ageKey(t, store, named)
+	ageKey(t, store, unnamed)
+	rs, err := resources([]Interface{Key{}, KeyUse{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := engine.PurgePending(t.Context(), store, rs, time.Now()); err != nil || n != 1 {
+		t.Fatalf("purged %d, %v, want 1: the unnamed key only", n, err)
+	}
+	live := map[string]bool{}
+	for _, r := range storedRows(t, store, "key") {
+		live[r["id"].(string)] = r["deleted_at"] == nil
+	}
+	if !live[named] || live[unnamed] {
+		t.Errorf("live after the purge: named %v, unnamed %v; want true, false", live[named], live[unnamed])
+	}
+	if c, b := send(t, "PATCH", u+"/key_uses/"+use, `{"note":"x"}`, "", append(person, "If-Match", `"1"`, "Content-Type", "application/merge-patch+json")...); c != 200 {
+		t.Errorf("PATCH of the record that names the kept key: %d %s, want 200", c, b)
+	}
 }
 
 // A 23505 on the digest index is retried with a NEW draw, never answered 409. The collision is made, not drawn: a trigger gives the
@@ -875,7 +920,7 @@ func mapStrings(m map[string]any) (out []string) {
 // The tables of these schemas let every request through, so the tests run the assembly as an app does (the judge is core's own).
 func init() {
 	rowsOf[reflect.TypeOf(NoteTarget{})] = `[{"key":"no-activate","when":{"field":"$request.action","eq":"activate"},"then":{"effect":"deny"}},` + allowRow + `]`
-	for _, s := range []Interface{Key{}, DigestHooked{}, DigestNester{}, ActivateNester{}} {
+	for _, s := range []Interface{Key{}, KeyUse{}, DigestHooked{}, DigestNester{}, ActivateNester{}} {
 		rowsOf[reflect.TypeOf(s)] = `[` + allowRow + `]`
 	}
 	rowsOf[reflect.TypeOf(NoActivateKey{})] = `[{"key":"no-activate","when":{"field":"$request.action","eq":"activate"},"then":{"effect":"deny"}},` + allowRow + `]`

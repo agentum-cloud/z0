@@ -156,6 +156,8 @@ func TestTheExampleMigrationsHoldTheModulesSQL(t *testing.T) {
 // holds (the engine's OpDelete refuses the delete of a record a live record names). So no raw write of deleted_at may end a record an edge can
 // name: in any source of the repository (a string of Go, folded with the string constants of its package; a .sql file; a migration) an UPDATE
 // that sets deleted_at names a table of softDeleteTables, or is core's store itself (softDeleteHomes).
+// The fence reads SQL text; a soft delete through the store (Tx.Update of model.StampDelete, Tx.DeleteNaming) is not text. The engine has
+// three: OpDelete (and a Do's set delete) and engine.PurgePending, both through check B, and deletePrivate, whose Private rows no edge names.
 //
 // What identity soft-deletes, and why each is safe: by its own SQL, token (Private: no edge names it) and sessions (session_settle, once the
 // family has no live token: identity.SQL refuses at start any edge to session but its own token's); through the engine's OpDelete as its
@@ -169,25 +171,50 @@ var (
 		"token":    "identity's token is Private: the start refuses an edge to it",
 		"sessions": "identity's session_settle ends a session whose family has no live token; identity.SQL refuses at start an edge to session (its token's own aside)",
 	}
-	updateSet   = regexp.MustCompile(`(?is)\bupdate\s+(?:only\s+)?("?[\w.?]+"?)(?:\s+(?:as\s+)?\w+)?\s+set\s`)
-	setsDeleted = regexp.MustCompile(`(?i)"?\bdeleted_at"?\s*=`)
-	setEnd      = regexp.MustCompile(`(?i)\bwhere\b|;|\breturning\b`)
+	// a table name: plain or quoted, schema-qualified or not, or a placeholder (%s, %I, the "?" of an operand foldedSources cannot fold)
+	sqlName = `(?:"[^"]+"|[\w%?$]+)(?:\s*\.\s*(?:"[^"]+"|[\w%?$]+))*`
+	// the SET of an UPDATE: of `UPDATE t [alias] SET`, or of `DO UPDATE SET` (INSERT ... ON CONFLICT) and `THEN UPDATE SET` (MERGE), which name no table
+	updateSet = regexp.MustCompile(`(?is)\bupdate\s+(?:only\s+)?(?:(` + sqlName + `)(?:\s+(?:as\s+)?\w+)?\s+)?set\b`)
+	// the table of an UPDATE SET that names none: the INSERT's or the MERGE's
+	intoTable = regexp.MustCompile(`(?is)\b(?:insert|merge)\s+into\s+(?:only\s+)?(` + sqlName + `)`)
+	// deleted_at assigned alone or in a list: `deleted_at =`, `SET (version, deleted_at) =`
+	setsDeleted = regexp.MustCompile(`(?is)"?\bdeleted_at"?\s*=|\([^()]*\bdeleted_at\b[^()]*\)\s*=`)
+	setEnd      = regexp.MustCompile(`(?i)\bwhere\b|\breturning\b|\bwhen\b`)
 )
 
-// softDeletes are the tables the UPDATEs of text set deleted_at on, "?" for a table the text does not name (one built at run time).
+// softDeletes are the tables the UPDATEs of text set deleted_at on, by statement, "?" for a table the text does not name (one built at run
+// time).
 func softDeletes(text string) []string {
 	var out []string
-	for _, m := range updateSet.FindAllStringSubmatchIndex(text, -1) {
-		set := text[m[1]:]
-		if e := setEnd.FindStringIndex(set); e != nil {
-			set = set[:e[0]]
-		}
-		if setsDeleted.MatchString(set) {
-			table := strings.Trim(text[m[2]:m[3]], `"`)
-			out = append(out, strings.TrimPrefix(table, "public."))
+	for _, st := range strings.Split(text, ";") {
+		for _, m := range updateSet.FindAllStringSubmatchIndex(st, -1) {
+			set := st[m[1]:]
+			if e := setEnd.FindStringIndex(set); e != nil {
+				set = set[:e[0]]
+			}
+			if !setsDeleted.MatchString(set) {
+				continue
+			}
+			table := "?"
+			if m[2] >= 0 {
+				table = st[m[2]:m[3]]
+			} else if into := intoTable.FindStringSubmatch(st[:m[0]]); into != nil {
+				table = into[1]
+			}
+			out = append(out, tableName(table))
 		}
 	}
 	return out
+}
+
+// tableName is the table of a name as SQL writes it: no schema, no quotes, "?" for a placeholder.
+func tableName(s string) string {
+	parts := strings.Split(s, ".")
+	name := strings.Trim(strings.TrimSpace(parts[len(parts)-1]), `"`)
+	if strings.ContainsAny(name, "%?$") {
+		return "?"
+	}
+	return name
 }
 
 // foldedSources are the texts of the Go files of one package that can reach the database, by file: each string expression, its literals and
@@ -325,6 +352,15 @@ func TestTheSoftDeleteFenceFoldsConstants(t *testing.T) {
 		{"UPDATE orders SET note = $1 WHERE deleted_at = $2", nil},
 		{"UPDATE orders SET deleted_at = NULL WHERE id = $1; UPDATE parts SET name = 'x'", []string{"orders"}},
 		{"SELECT 1 FROM orders WHERE deleted_at IS NULL", nil},
+		{"INSERT INTO orders (id) VALUES ($1) ON CONFLICT (id) DO UPDATE SET deleted_at = now()", []string{"orders"}},
+		{"INSERT INTO orders (id, deleted_at) VALUES ($1, $2) ON CONFLICT (id) DO UPDATE SET note = EXCLUDED.note", nil},
+		{"MERGE INTO public.orders o USING src s ON o.id = s.id WHEN MATCHED THEN UPDATE SET deleted_at = now()", []string{"orders"}},
+		{"MERGE INTO orders o USING src s ON o.deleted_at = s.at WHEN MATCHED THEN UPDATE SET note = 'x'", nil},
+		{"UPDATE orders SET (version, deleted_at) = (version + 1, now()) WHERE id = $1", []string{"orders"}},
+		{`UPDATE "public"."orders" SET deleted_at = now() WHERE id = $1`, []string{"orders"}},
+		{`UPDATE public."orders" SET "deleted_at" = now()`, []string{"orders"}},
+		{"UPDATE %s SET deleted_at = now() WHERE id = $1", []string{"?"}},
+		{"EXECUTE format('UPDATE %I SET deleted_at = now() WHERE id = $1', tbl);", []string{"?"}},
 	} {
 		if got := softDeletes(c.text); !slices.Equal(got, c.want) {
 			t.Errorf("%q: %v, want %v", c.text, got, c.want)
