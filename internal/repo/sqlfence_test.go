@@ -156,13 +156,18 @@ func TestTheExampleMigrationsHoldTheModulesSQL(t *testing.T) {
 // holds (the engine's OpDelete refuses the delete of a record a live record names). So no raw write of deleted_at may end a record an edge can
 // name: in any source of the repository (a string of Go, folded with the string constants of its package; a .sql file; a migration) an UPDATE
 // that sets deleted_at names a table of softDeleteTables, or is core's store itself (softDeleteHomes).
+//
+// What identity soft-deletes, and why each is safe: by its own SQL, token (Private: no edge names it) and sessions (session_settle, once the
+// family has no live token: identity.SQL refuses at start any edge to session but its own token's); through the engine's OpDelete as its
+// handler, so through check B, api_key, session (the hourly prune), login_identity, passkey, oauth_grant and oauth_client (the provider's
+// prune and RevokeGrant), and its other Private tables by the cascade of a parent's delete.
 var (
 	softDeleteHomes = []string{
 		"internal/postgres/rows.go", // core's store: the engine's own writes (OpDelete after check B; the cascade into a Private child, which no edge names)
 	}
 	softDeleteTables = map[string]string{
 		"token":    "identity's token is Private: the start refuses an edge to it",
-		"sessions": "identity's session_settle ends a session whose family has no live token; no edge of core or the module names a session",
+		"sessions": "identity's session_settle ends a session whose family has no live token; identity.SQL refuses at start an edge to session (its token's own aside)",
 	}
 	updateSet   = regexp.MustCompile(`(?is)\bupdate\s+(?:only\s+)?("?[\w.?]+"?)(?:\s+(?:as\s+)?\w+)?\s+set\s`)
 	setsDeleted = regexp.MustCompile(`(?i)"?\bdeleted_at"?\s*=`)

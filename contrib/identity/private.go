@@ -5,6 +5,7 @@ package identity
 
 import (
 	_ "embed" // identity.sql
+	"fmt"
 	"slices"
 	"strings"
 
@@ -320,7 +321,22 @@ const providerMark = "-- The provider's rules"
 // module calls and the triggers that hold its state rules for every writer; the provider's rules only when the schemas hold the provider's
 // table signing_horizon (the module of an Issuer declares it). `<app> migrate diff` writes it into the app's migrations after the tables, and
 // the start refuses a database that lacks a function or trigger of it or holds another body.
+//
+// It refuses (and so does the start, New and Run) schemas where a record other than the module's token names a session: session_settle ends
+// a session by its own SQL once its family has no live token, outside the reference check that keeps a named record live, so a session is
+// never the target of an edge.
 func SQL(schemas []z0.Interface) (string, error) {
+	for _, s := range schemas {
+		if _, own := s.(Token); own {
+			continue // the family whose live tokens session_settle reads
+		}
+		fs, _ := z0.ConditionFields(s) // a schema New refuses is reported there
+		for _, f := range fs {
+			if f.Target == "session" {
+				return "", fmt.Errorf("identity: the edge %s.%s names a session, which identity ends outside the reference check (session_settle, once its family has no live token): a session is never the target of an edge", z0.ResourceName(s), f.Name)
+			}
+		}
+	}
 	if slices.ContainsFunc(schemas, func(s z0.Interface) bool { return z0.ResourceName(s) == "signing_horizon" }) {
 		return identitySQL, nil
 	}

@@ -615,6 +615,9 @@ So a login narrowed to `notes:read api_keys:create api_keys:activate` mints a ke
 judged by the rows of `user`), and the activate of a pending key reads nothing of its user. A judged `Ref` whose target is hidden, deleted or
 absent answers the same 400 `unknown_reference` at the field.
 
+A session is never a `Ref` target: the module ends one by its own SQL once its last token ends, whoever names it, so the start refuses (New,
+Run) an app whose schema declares an edge to `session`, naming the field.
+
 ## Security notes
 
 - **Prove and issue in one transaction** (z0-laws `CredTx`). A write that a credential or a session licenses reads that credential or session in its own transaction, so a change, a reset or a logout that commits in between always wins:
