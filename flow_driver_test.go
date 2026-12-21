@@ -652,8 +652,8 @@ func TestRetiredVersionFinishes(t *testing.T) {
 	})
 }
 
-// rwf-4: settle writes the why as whyText cuts it: a run moved to incident with a why that a 40-byte cut would split in a rune keeps it whole or
-// drops it, never as invalid text (a cut at settle, not in whyText, would make U+FFFD of it).
+// rwf-4: settle writes the why as driver.WhyText cuts it: a run moved to incident with a why that a 40-byte cut would split in a rune keeps it whole
+// or drops it, never as invalid text (a cut at settle, not in WhyText, would make U+FFFD of it).
 func TestSettleWritesTheWhyCutAtARune(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -687,7 +687,7 @@ func TestWhyIsCutAtARune(t *testing.T) {
 		{strings.Repeat("a", 38) + "đb", strings.Repeat("a", 38) + "đ"},
 	} {
 		if got := driver.WhyText(c.in); got != c.want || !utf8.ValidString(got) {
-			t.Errorf("whyText(%q) = %q, want %q", c.in, got, c.want)
+			t.Errorf("WhyText(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}
 }

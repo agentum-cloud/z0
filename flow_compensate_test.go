@@ -870,13 +870,13 @@ func (Parked) Hook() Hook {
 
 func init() { rowsOf[reflect.TypeOf(Parked{})] = "[" + allowRow + "]" }
 
-// TestForShareOrdersPlan: a call in flight was stamped sent before it left, so a compensate asked meanwhile is refused (outcome_unknown, FlowSettle),
-// whether it waits for the call's transaction or not; once the call is answered, compensate plans it: the step is completed and its undo is the
-// plan. Nothing the call made is left out of the plan.
+// TestCompensateRefusedWhileACallIsInFlight: a call in flight was stamped sent before it left, so a compensate asked while it is held inside its
+// transaction is refused (outcome_unknown, FlowSettle); once the call is answered, compensate plans it: the step is completed and its undo is the
+// plan. Nothing the call made is left out of the plan. The order of a move against a call's transaction (FOR SHARE) is held by TestPauseVsSend.
 // Law: FlowSettle.compensate_unknown_pays_twice
 //
 //testhygiene:serial writes ledgerHold, package state other tests share
-func TestForShareOrdersPlan(t *testing.T) {
+func TestCompensateRefusedWhileACallIsInFlight(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		in, out := make(chan struct{}), make(chan struct{})
 		ledgerHold.Lock()
@@ -900,7 +900,7 @@ func TestForShareOrdersPlan(t *testing.T) {
 		select {
 		case code = <-done:
 			close(out)
-		case <-time.After(700 * time.Millisecond): // it waits for the call's transaction
+		case <-time.After(700 * time.Millisecond): // it may wait for the call's transaction: its answer is the same
 			close(out)
 			code = <-done
 		}

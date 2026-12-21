@@ -50,7 +50,7 @@ func runPrincipal(flowID, runID, chain string) Principal {
 	return Principal{Actor: flowID, Via: chain, Kind: KindService, Claims: map[string]any{"token_kind": "run", "run_id": runID}}
 }
 
-// principalOf is the account the run (its record, or what a start knows of it) acts as: its Via is the whole chain (chainOf), the accounts its
+// principalOf is the account the run (its record, or what a start knows of it) acts as: its Via is the whole chain (driver.ChainOf), the accounts its
 // starter acted through and the starter.
 func principalOf(run map[string]any) Principal {
 	return runPrincipal(driver.Str(run, "flow_id"), driver.Str(run, "id"), driver.ChainOf(run))

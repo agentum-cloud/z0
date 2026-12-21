@@ -145,7 +145,7 @@ func settledOutputs(ctx context.Context, run map[string]any, node string, claim 
 	}
 	for _, n := range names {
 		if s.Outputs[n] == "id" && fmt.Sprint(m[n]) != id {
-			return nil, badClaim("the output " + n + " is the id of the record the step acts on: " + id)
+			return nil, badClaim("the output " + n + " is the id of the record the step acts on") // never that id: the settler may not read the record
 		}
 	}
 	if len(names) == 0 {

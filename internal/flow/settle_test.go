@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -241,6 +243,9 @@ func TestSettledOutputs(t *testing.T) {
 		got, err := settledOutputs(ctx, run, c.node, c.claim, settleOps, payouts)
 		if codeOf(err) != c.code || c.code == "" && (err != nil || !jsonEq(got, c.want)) {
 			t.Errorf("%s: %v %v, want %q %v", c.name, got, err, c.code, c.want)
+		}
+		if err != nil && slices.ContainsFunc([]string{"p1", "p2", "p3"}, func(id string) bool { return strings.Contains(err.Error(), id) }) {
+			t.Errorf("%s: the refusal %q names a record id, which the settler may not read", c.name, err)
 		}
 	}
 }

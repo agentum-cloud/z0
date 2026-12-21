@@ -95,7 +95,7 @@ func (d *decideWorld) runner(run string, hold func()) (*driver.Runner, *answers)
 	return &driver.Runner{Engine: d.w.app.flow, Ctx: ctx, API: api, ID: run}, a
 }
 
-// register is the drive's registration of the wait of the run on the refund rec, decided at at (flowRunner.register, as wait calls it).
+// register is the drive's registration of the wait of the run on the refund rec, decided at at (Runner.Register, as the wait step calls it).
 func (d *decideWorld) register(r *driver.Runner, rec string, at time.Time) (bool, error) {
 	rd := fl.Reading{Input: map[string]any{"id": rec}, Done: map[string]map[string]any{}}
 	return r.Register("", d.def, d.steps, d.steps[0], rd, 1, at)

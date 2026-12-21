@@ -373,7 +373,8 @@ func TestWaitSurvivesRestart(t *testing.T) {
 }
 
 // TestPollSettlesWithinP: with no wake (the lookup of the waits of a written record answers none), the wait's own row looks again within P and
-// settles the wait: a poll settle leaves woken_by empty.
+// settles the wait: a poll settle leaves woken_by empty. The bound is half the least P an app may set, at every race scale, so a P that is not
+// the test's 300 ms (the setting's minimum of 10 s, or its default) fails.
 func TestPollSettlesWithinP(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -396,7 +397,7 @@ func TestPollSettlesWithinP(t *testing.T) {
 		if got := w.ends(run); got != fl.RunDone {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
-		if d := time.Since(t0); d > 3*time.Second*raceScale { // the default P is 5 minutes, the wait's deadline an hour
+		if d := time.Since(t0); d > flowWaitPoll.Min/2 { // the wait's deadline is an hour
 			t.Errorf("settled after %v, P is 300ms", d)
 		}
 		if ws := w.waits(run); len(ws) != 1 || ws[0]["status"] != fl.WaitMatched || ws[0]["woken_by"] != nil {
