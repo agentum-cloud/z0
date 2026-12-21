@@ -13,7 +13,7 @@ Wall times are one run of `go test -v ./z0/app/finance/... ./z0/app/payroll/...`
 | schema Go (`ar.go`, `ap.go`, `gl.go` less their Hooks and helpers) | 337 |
 | logic Go (the four Hooks, the journal helper of `ar.go` and `postedBy` of `gl.go`; function lines, 19.12) | 110 |
 | integration Go (`finance.go`: the plugin, the bank handler) | 142 |
-| SQL (`finance.sql`) | 125 |
+| SQL (`finance.sql`) | 132 |
 | seed JSON (`seed/finance.json`) | 132 |
 | tests (`*_test.go`) and the fake bank (`banktest`) | 1083 and 79 |
 
@@ -25,8 +25,8 @@ warning was logged at the start.
 | Case | Verdict | Flows and rows | Tests, wall time |
 |---|---|---|---|
 | 4 bills, the weekly run, the bank | data plus integration Go (the bank handler) | ap-due, ap-weekly-run; four-eyes, approved-bill-kept, amount-is-lines, over-approval-level (no writer's vote), over-weekly-limit; `Min(0)` on the amounts | `TestCase04BillApprovalAndWeeklyRun` 13.1 s, `TestCase04BankSendOnce` 13.3 s, `TestCase04BillRules` 7.6 s, `TestBankConnectionOwnerOnly` 7.0 s |
-| 5 dunning by due date | data | ar-dunning (`at` due_at + 168h); issued-invoice-frozen, staff-redates | `TestCase05DunningByDueDate` 302.7 s, `TestCase05RedatedInvoice` 302.7 s |
-| 6 close and lock | data plus SQL (the lock, the kept dates, the ledger) | gl-close (`at` close_from), gl-lock; tasks-open, period-locked | `TestCase06CloseAndLock` 12.8 s, `TestJournalEntryBalances` 8.7 s |
+| 5 dunning by due date | data | ar-dunning (`at` due_at + 168h); issued-invoice-frozen, staff-redates | `TestCase05DunningByDueDate` 28.3 s, `TestCase05RedatedInvoice` 28.3 s (19.12, P at its default since 19.5) |
+| 6 close and lock | data plus SQL (the lock, the kept dates, the ledger) | gl-close (`at` close_from), gl-lock; tasks-open, period-locked | `TestCase06CloseAndLock` 12.8 s, `TestJournalEntryBalances` 8.7 s, `TestPeriodLockWaitsForTheLock` 9.6 s |
 | G5 numbering | SQL | none | `TestNumberingGapFree` 7.9 s, `TestNumberingRollback` 8.5 s |
 | decision 10 | data plus logic Go (Hook Writer) | issued-invoice-kept | `TestInvoicePostsJournalOrNothing` 7.2 s |
 | D107 | data (owner rows on core's `flow`) | none | `TestFlowActivationFourEyes` 5.1 s |

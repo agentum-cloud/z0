@@ -18,10 +18,10 @@ Wall times come from one run of `go test -v ./z0/app/ops/`, with every test in p
 | logic Go (the Hook of a stock move, `stock.go`) | 21 |
 | integration Go (`ops.go`: the plugin and the handler of the parties) | 148 |
 | SQL (`ops.sql`) | 44 |
-| seed JSON (`seed/ops.json`) | 191, plus 8 rows and 1 input in `master/seed/master.json` and 11 rows and 6 inputs in `finance/seed/finance.json` (below) |
-| tests (`*_test.go`) and the fake parties (`opstest`) | 1046 and 72 |
+| seed JSON (`seed/ops.json`) | 180, plus 4 rows and 1 input in `master/seed/master.json` and 11 rows and 6 inputs in `finance/seed/finance.json` (below) |
+| tests (`*_test.go`) and the fake parties (`opstest`) | 1204 and 72 (19.12) |
 
-`seed/ops.json` has 19 tables, 98 rows (30 of them deny) and 6 flows. The start logged no save warning.
+`seed/ops.json` has 19 tables, 92 rows (29 of them deny) and 6 flows. The start logged no save warning.
 
 | Case | Verdict | Flows and rows | Tests, wall time |
 |---|---|---|---|
