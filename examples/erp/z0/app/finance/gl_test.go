@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/agentum-cloud/z0/examples/erp/erptest"
@@ -227,7 +228,7 @@ func (b *books) mcpRun(tok string, args map[string]any) (int, string) {
 // entry's Hook names the invoice of the issue, and the credit note of the create, its Writer posts for. So a /batch that issues two invoices
 // gives each its own entry (the G1 L8 case: the SQL rule Z0F06 told the writes of one request apart by created_at, which every item of a
 // /batch shares). A client's own write of a line of a posted entry (a create, a patch, a replace moving it out, a patch moving a line in, a
-// delete) is refused whatever the rows say; a line of a manual entry is not.
+// delete, a restore) is refused whatever the rows say; a line of a manual entry is not.
 func TestJournalDocumentIsTheModules(t *testing.T) {
 	t.Parallel()
 	b := newBooks(t)
@@ -313,5 +314,75 @@ func TestJournalDocumentIsTheModules(t *testing.T) {
 	hookRefused(t, "a PATCH moving a manual line into a posted entry", c, out)
 	if n := b.Count(`SELECT count(*) FROM journal_lines WHERE journal_entry_id = $1`, entry[first]); n != 2 {
 		t.Errorf("the posted entry has %d lines, want 2", n)
+	}
+
+	// a restore too: both lines of a posted entry deleted by a raw write (the entry balances with none), the client's restore of both in one
+	// /batch (which would balance) is refused by the Hook, not by the database
+	gone := b.Items(b.sam, "/journal_lines?journal_entry_id="+entry[second])
+	if _, err := b.Pool.Exec(context.Background(), `UPDATE journal_lines SET deleted_at = now() WHERE journal_entry_id = $1`, entry[second]); err != nil || len(gone) != 2 {
+		t.Fatalf("the raw delete of the posted lines %v: %v", gone, err)
+	}
+	var ops []string
+	for _, l := range gone {
+		ops = append(ops, `{"resource":"journal_lines","op":"restore","id":"`+l["id"].(string)+`","if_match":`+fmt.Sprint(l["version"])+`}`)
+	}
+	c, out, _ = b.Do(b.sam, "POST", "/batch", `{"operations":[`+strings.Join(ops, ",")+`]}`)
+	hookRefused(t, "a restore of the lines of a posted entry", c, out)
+}
+
+// TestPeriodLockWaitsForTheLock (Z0F02's FOR SHARE): a raw move of an entry into a period, at READ COMMITTED, while the period's lock is
+// written and not committed, waits for the lock and is refused once it commits. Without the FOR SHARE the move reads the period open and
+// commits at once, so a locked period's books would change after its lock. No timing: the test sees the move either wait on a lock
+// (pg_stat_activity) or end.
+func TestPeriodLockWaitsForTheLock(t *testing.T) {
+	t.Parallel()
+	b := newBooks(t)
+	ctx := context.Background()
+	p := b.Make(b.sam, "/fiscal_periods", `{"code":"`+year+`-10","starts_on":"`+year+`-10-01","ends_on":"`+year+`-10-31","close_from":"`+time.Now().Add(time.Hour).UTC().Format(time.RFC3339)+`"}`)
+	entry := b.Make(b.sam, "/journal_entries", `{"posting_date":"`+year+`-09-10","memo":"moved"}`)
+	lock, err := b.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Rollback(ctx) }()
+	if _, err := lock.Exec(ctx, `UPDATE fiscal_periods SET status = 'locked' WHERE id = $1`, p); err != nil {
+		t.Fatalf("the lock: %v", err)
+	}
+	conn, err := b.Pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	var pid int
+	if err := conn.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `UPDATE journal_entries SET posting_date = '`+year+`-10-15' WHERE id = $1`, entry)
+			return err
+		})
+	}()
+	var moved error
+	ended := false
+	b.Eventually("the move waits for the lock, or ends", func() bool {
+		select {
+		case moved = <-done:
+			ended = true
+			return true
+		default:
+		}
+		return b.Count(`SELECT count(*) FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock'`, pid) == 1
+	})
+	if ended {
+		t.Fatalf("the move did not wait for the period's lock: %v", moved)
+	}
+	if err := lock.Commit(ctx); err != nil {
+		t.Fatalf("the lock's commit: %v", err)
+	}
+	var pe *pgconn.PgError
+	if err := <-done; !errors.As(err, &pe) || pe.Code != "Z0F02" {
+		t.Errorf("the move after the lock committed: %v, want Z0F02", err)
 	}
 }

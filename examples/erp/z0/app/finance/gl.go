@@ -68,14 +68,12 @@ func (JournalLine) Edges() []z0.Edge {
 	return []z0.Edge{z0.To("journal_entry", JournalEntry{}).Part(), z0.To("account", Account{})}
 }
 
-// Hook of a line: a line of an entry a document posted is written only by the Hook's Writer that posted it (a request with an Outer). A client's
-// own write of such a line (a create, a replace, a patch, a delete, a restore, and a move of a line into or out of such an entry) is refused,
-// whatever the rows say. An entry's document is fixed at its create (HookSet), so the read cannot race a write that posts it.
+// Hook of a line: a line of an entry a document posted is written only by the Hook's Writer of the write that posted it (the request's Outer
+// is that invoice's issue, or that credit note's create). Any other write of such a line (a client's create, replace, patch, delete or restore,
+// a move of a line into or out of such an entry, another Hook's inner write) is refused, whatever the rows say. An entry's document is fixed
+// at its create (HookSet), so the read cannot race a write that posts it.
 func (JournalLine) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
-		if req.Outer != nil {
-			return nil
-		}
 		for _, id := range []any{rec["journal_entry_id"], req.Old["journal_entry_id"]} {
 			if id == nil {
 				continue
@@ -84,12 +82,24 @@ func (JournalLine) Hook() z0.Hook {
 			if err != nil {
 				return err
 			}
-			if ok && (e["invoice_id"] != nil || e["credit_note_id"] != nil) {
+			if ok && !postedBy(req.Outer, e) {
 				return errors.New("an entry a document posted takes no line but its own")
 			}
 		}
 		return nil
 	}
+}
+
+// postedBy tells whether the write o may write the lines of the entry e: any write for a manual entry (no document), and for a posted one only
+// the write that posted it, the issue of its invoice or the create of its credit note.
+func postedBy(o *z0.Request, e map[string]any) bool {
+	switch {
+	case e["invoice_id"] != nil:
+		return o != nil && o.Resource == "invoice" && o.Action == "issue" && fmt.Sprint(o.New["id"]) == fmt.Sprint(e["invoice_id"])
+	case e["credit_note_id"] != nil:
+		return o != nil && o.Resource == "credit_note" && o.Op == z0.OpCreate && fmt.Sprint(o.New["id"]) == fmt.Sprint(e["credit_note_id"])
+	}
+	return true
 }
 
 // FiscalPeriod is a period of the books: the flow gl-close opens its close at close_from (the first business day after it, a date the staff

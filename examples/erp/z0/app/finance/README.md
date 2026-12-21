@@ -10,12 +10,12 @@ Wall times are one run of `go test -v ./z0/app/finance/... ./z0/app/payroll/...`
 
 | | lines |
 |---|---|
-| schema Go (`ar.go` less its Hooks, `ap.go`, `gl.go`) | 314 |
-| logic Go (two Hooks and the journal helper, `ar.go`) | 74 |
-| integration Go (`finance.go`: the plugin, the bank handler) | 141 |
+| schema Go (`ar.go`, `ap.go`, `gl.go` less their Hooks and helpers) | 337 |
+| logic Go (the four Hooks, the journal helper of `ar.go` and `postedBy` of `gl.go`; function lines, 19.12) | 110 |
+| integration Go (`finance.go`: the plugin, the bank handler) | 142 |
 | SQL (`finance.sql`) | 125 |
-| seed JSON (`seed/finance.json`) | 138, and 4 rows in `master/seed/master.json` (below) |
-| tests (`*_test.go`) and the fake bank (`banktest`) | 838 and 79 |
+| seed JSON (`seed/finance.json`) | 132 |
+| tests (`*_test.go`) and the fake bank (`banktest`) | 1083 and 79 |
 
 `seed/finance.json`: 15 tables, 78 rows (23 deny), 5 flows. Finance's own are 59 rows (12 deny). The rest are other modules' rows appended to
 finance's entries (N3): 11 for ops's order-to-cash and match (5 deny: `ops-po-unmatched`, `ops-receiver-approves`, `ops-po-bill-unlinked`,
@@ -40,7 +40,7 @@ warning was logged at the start.
   and the next issue takes that number. A cancellation is a credit note in its own series; an issued invoice is never deleted (a deny row).
 - **Decision 10, the derived write.** The Hook Writer posts the invoice's entry (receivables against revenue) and the credit note's reverse
   entry in the write's own transaction, as the same actor, judged by the rows of `journal_entry` and `journal_line`. An entry the database
-  refuses rolls the issue back whole. There are 74 lines of logic Go and no need for a declaration. Since 19.7 the entry's document is
+  refuses rolls the issue back whole. It is logic Go (the measures above) and needs no declaration. Since 19.7 the entry's document is
   `HookSet` (`EdgeBuilder.HookSet`): no client body names `invoice_id` or `credit_note_id` (400 `generated` on every route, whatever the
   rows say), and the entry's own Hook sets it from the write it is made for (`Request.Outer`: an invoice's `issue`, a credit note's create).
 - **D107.**
@@ -76,12 +76,14 @@ warning was logged at the start.
 - **The ledger (SQL, `finance.sql`).** A line is one positive debit or credit (Z0F04); each entry balances at the commit (Z0F05, a
   deferred constraint trigger, so a manual entry's lines come in one `/batch`); and a document has one entry (a `Unique` edge, 409). An
   entry that names an invoice names an issued one at the commit (Z0F07, a deferred constraint trigger: the issue's own entry sees the
-  invoice issued), so a raw write cannot hold a draft's one slot either. No client writes a line of an entry a document posted (the
-  `journal_line` Hook, Go, below). A period whose close started keeps
+  invoice issued), so a raw write cannot hold a draft's one slot either. Only the write that posted an entry writes its lines (the
+  `journal_line` Hook, Go, below; a restore too, `TestJournalDocumentIsTheModules`). A period whose close started keeps
   its dates, is never deleted, soft or hard, and stays locked once locked (Z0F03). No entry is moved into or out of a locked period or
   deleted from one, and no line of such an entry is added, changed or deleted (Z0F02 on both tables, before an insert, an update or a
   delete, reading the old row too; a row soft-deleted before the lock is not judged by its old date, so a retention purge passes). So the
-  lock cannot be moved off the entries it covers, by a raw write either.
+  lock cannot be moved off the entries it covers, by a raw write either. The trigger reads the periods of the dates `FOR SHARE`, whatever
+  their status: a write at READ COMMITTED that meets a lock written and not committed waits for it and is then refused, instead of reading
+  the period open and committing after the lock (`TestPeriodLockWaitsForTheLock`; an API write that waits there at SERIALIZABLE gets a 40001, is run again and is refused).
 
 ## Findings (no core change made)
 
@@ -102,7 +104,7 @@ warning was logged at the start.
 5. **A row cannot tell a Hook's write from the actor's own (closed by story 19.7).** The issue's Hook posts the entry and its lines as the
    person who issues, so no row of `journal_line` can refuse staff's lines on a posted entry and still admit the Hook's (`Request.Outer` is
    no atom). The SQL rule that stood in (Z0F06, keyed on the one instant of the request) let an item of the same `/batch` through. The
-   `journal_line` Hook now refuses a create, replace, patch, delete or restore of a line of a posted entry when the request is the client's
-   own (`Request.Outer` is nil), whatever the rows say; the Writer's lines have an Outer.
+   `journal_line` Hook now refuses a create, replace, patch, delete or restore of a line of a posted entry unless the request's Outer is
+   the write that posted it (that invoice's `issue`, that credit note's create; 19.12), whatever the rows say.
 6. **A start by hand needs the starter to read the record.** The owner's `get` rows on `fiscal_period` and `vendor_bill` are test-only
    (`AddRows`).

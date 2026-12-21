@@ -34,11 +34,16 @@ CREATE OR REPLACE TRIGGER credit_notes_number BEFORE INSERT ON credit_notes FOR 
 -- Z0F02: no journal entry is written, changed or deleted in a fiscal period that is locked, nor moved out of one; no line of such an entry is
 -- added, changed or deleted, by a raw write too. A row soft-deleted before the lock is not judged by its old date (a retention purge of it is
 -- no change of the books).
+-- The read takes the periods of the dates FOR SHARE, whatever their status, and only then asks whether one is locked: a lock written and not
+-- yet committed makes the write wait for it and then see it (READ COMMITTED reads the row again once the lock commits). Anomaly ruled out: a
+-- write at READ COMMITTED (a raw one) that read the period open, committing after the period's lock did, so the books of a locked period
+-- change after the lock (TestPeriodLockWaitsForTheLock). A write that took its share first commits before the lock's UPDATE goes on.
 CREATE OR REPLACE FUNCTION finance_period_lock() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF EXISTS (SELECT 1 FROM fiscal_periods p WHERE p.status = 'locked' AND p.deleted_at IS NULL
+  IF EXISTS (SELECT 1 FROM (SELECT p.status FROM fiscal_periods p WHERE p.deleted_at IS NULL
              AND ((TG_OP <> 'DELETE' AND NEW.posting_date BETWEEN p.starts_on AND p.ends_on)
-                  OR (TG_OP <> 'INSERT' AND OLD.deleted_at IS NULL AND OLD.posting_date BETWEEN p.starts_on AND p.ends_on))) THEN
+                  OR (TG_OP <> 'INSERT' AND OLD.deleted_at IS NULL AND OLD.posting_date BETWEEN p.starts_on AND p.ends_on)) FOR SHARE) p
+             WHERE p.status = 'locked') THEN
     RAISE EXCEPTION 'the period is locked' USING ERRCODE = 'Z0F02';
   END IF;
   IF TG_OP = 'DELETE' THEN
@@ -49,10 +54,11 @@ END $$;
 CREATE OR REPLACE TRIGGER journal_entries_period_lock BEFORE INSERT OR UPDATE OR DELETE ON journal_entries FOR EACH ROW EXECUTE FUNCTION finance_period_lock();
 CREATE OR REPLACE FUNCTION finance_line_period_lock() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF EXISTS (SELECT 1 FROM journal_entries e JOIN fiscal_periods p ON e.posting_date BETWEEN p.starts_on AND p.ends_on
-             WHERE p.status = 'locked' AND p.deleted_at IS NULL
+  IF EXISTS (SELECT 1 FROM (SELECT p.status FROM journal_entries e JOIN fiscal_periods p ON e.posting_date BETWEEN p.starts_on AND p.ends_on
+             WHERE p.deleted_at IS NULL
              AND ((TG_OP <> 'DELETE' AND e.id = NEW.journal_entry_id)
-                  OR (TG_OP <> 'INSERT' AND OLD.deleted_at IS NULL AND e.id = OLD.journal_entry_id))) THEN
+                  OR (TG_OP <> 'INSERT' AND OLD.deleted_at IS NULL AND e.id = OLD.journal_entry_id)) FOR SHARE OF p) p
+             WHERE p.status = 'locked') THEN
     RAISE EXCEPTION 'the period is locked' USING ERRCODE = 'Z0F02';
   END IF;
   IF TG_OP = 'DELETE' THEN
