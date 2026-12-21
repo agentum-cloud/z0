@@ -162,20 +162,11 @@ func (d *delegation) cells(t *testing.T, tok string) [3]string {
 	return out
 }
 
-// matches says got is want, where a want "-" is a refusal of either kind: the table refuses and the scopes do too (the law's deny; Go asks the
-// token after the rows have made a filter of the get, so it may name the scope).
-func matches(got, want [3]string) bool {
-	for i := range got {
-		if got[i] != want[i] && (want[i] != "-" || got[i] == "yes") {
-			return false
-		}
-	}
-	return true
-}
-
 // Delegation.david_anna: one agent of two persons, on issued tokens. Through A, by a key or by a consent, each
 // person gets exactly their own answers (P's table ∧ A's scopes): the same cells as their own login. With A's scopes {ledger} David keeps the
-// ledger and his slip is cut by the scope, and Anna keeps nothing. The key is the person with Via the key, the consent the person with Via the
+// ledger and his slip is cut by the scope, and Anna keeps nothing. A cell that both the table and the scopes refuse (David's PA through A
+// {ledger}) is the scope's 403 insufficient_scope, whatever the table says (ScopeRefusal.get_refusal_uniform), so every cell is one answer.
+// The key is the person with Via the key, the consent the person with Via the
 // client for both persons, both of kind agent; the consent's token kind is access, the same as a login's, so a row tells the consent from the
 // login by $actor.via or the kind, never by $request.token. A write through A records the person and A.
 // Law: Delegation.via_eq_meet
@@ -201,10 +192,10 @@ func TestAnAgentOfTwoPersonsAnswersEachByTheirRowsAndItsScopes(t *testing.T) {
 		{"David's login", d.davidTok, david}, {"Anna's login", d.annaTok, anna},
 		{"David's key", davidKey, david}, {"Anna's key", annaKey, anna},
 		{"David's consent", davidConsent, david}, {"Anna's consent", annaConsent, anna},
-		{"David's key {ledger}", davidCut, [3]string{"yes", "-", "scope"}}, {"Anna's key {ledger}", annaCut, [3]string{"no", "scope", "scope"}},
-		{"David's consent {ledger}", davidConsentCut, [3]string{"yes", "-", "scope"}}, {"Anna's consent {ledger}", annaConsentCut, [3]string{"no", "scope", "scope"}},
+		{"David's key {ledger}", davidCut, [3]string{"yes", "scope", "scope"}}, {"Anna's key {ledger}", annaCut, [3]string{"no", "scope", "scope"}},
+		{"David's consent {ledger}", davidConsentCut, [3]string{"yes", "scope", "scope"}}, {"Anna's consent {ledger}", annaConsentCut, [3]string{"no", "scope", "scope"}},
 	} {
-		if got := d.cells(t, c.tok); !matches(got, c.want) {
+		if got := d.cells(t, c.tok); got != c.want {
 			t.Errorf("%s reads L, PA, PD: %v, want %v", c.name, got, c.want)
 		}
 	}
@@ -284,18 +275,15 @@ func TestACountOfTheAgentsNotesCountsNoneDirectly(t *testing.T) {
 		`{"key":"david-writes","when":{"all":[{"field":"$request.action","in":["create","get","list"]},{"field":"$actor.id","eq":"`+d.david+`"}]},"then":{"effect":"allow"}}`))
 	a, aID := d.key(t, d.davidTok, "notes:create")
 	b, _ := d.key(t, d.davidTok, "notes:create")
-	write := func(tok, name string) int {
-		c, _, _ := d.r.do(t, "POST", "/notes", tok, `{"name":"`+name+`"}`)
-		return c
-	}
 	for i, c := range []struct {
 		tok, name string
 		want      int
 	}{
 		{a, "a1", 201}, {a, "a2", 403}, {d.davidTok, "d1", 201}, {d.davidTok, "d2", 201}, {b, "b1", 201}, {d.davidTok, "d3", 201},
 	} {
-		if got := write(c.tok, c.name); got != c.want {
-			t.Errorf("write %d (%s): %d, want %d", i, c.name, got, c.want)
+		got, out, _ := d.r.do(t, "POST", "/notes", c.tok, `{"name":"`+c.name+`"}`)
+		if got != c.want || (got == 403 && out["row"] != "agent-budget") { // the refusal is the budget's, not the absence of an allow
+			t.Errorf("write %d (%s): %d %v, want %d", i, c.name, got, out, c.want)
 		}
 	}
 	if n := d.r.count(t, `SELECT count(*) FROM notes WHERE created_via = '`+aID+`'`); n != 1 {

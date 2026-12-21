@@ -612,7 +612,7 @@ func (m *Identity) passkeyFirst(r *http.Request, a assertion, issue func(dtx z0.
 }
 
 // passkeyAuth judges the assertion a and calls issue for its user, the one path of a passkey's sign-in (the API's and the provider's pages): with
-// pending "" a login by the passkey alone ([Identity.passkeyFirst]), else the second step of that pending login ([Module.secondStep]: the passkey must be
+// pending "" a login by the passkey alone ([Identity.passkeyFirst]), else the second step of that pending login ([Identity.secondStep]: the passkey must be
 // the password user's own, and the methods are the first factor's with hwk and mfa).
 func (m *Identity) passkeyAuth(r *http.Request, a assertion, pending string, issue func(dtx z0.Tx, userID string, amr []string) error) (userID string, st loginStatus, wait time.Duration, err error) {
 	if pending == "" {

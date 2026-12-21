@@ -40,7 +40,7 @@ var (
 	// errPasswordLogin: the rows would let the user in with a second factor, which a login by the code of a mail can never make (SP 800-63B 5.1.3.1).
 	errPasswordLogin = errors.New("identity: a login with a second factor starts with the password")
 	// errUnverified: a second factor is enrolled only on a verified address, so the proof of an address only ever ends what someone who never
-	// proved it set ([Module.markVerified]).
+	// proved it set ([Identity.markVerified]).
 	errUnverified = errors.New("identity: a second factor needs a verified address")
 )
 

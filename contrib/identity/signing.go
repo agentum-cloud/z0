@@ -82,6 +82,19 @@ func (m *Identity) signing(ctx context.Context) context.Context {
 	return context.WithValue(ctx, moduleKey{}, m)
 }
 
+// drawnKey is the context key of the key the module drew for its own create (firstKey, addNextKey) before the transaction: an RSA key takes up
+// to a second to draw, which no transaction (nor the start's advisory lock) waits through, and a retry of the transaction stores the same key.
+type drawnKey struct{}
+
+// signingDrawn is signing with a key of alg drawn now, for the create of the Do.
+func (m *Identity) signingDrawn(ctx context.Context, alg string) (context.Context, error) {
+	row, err := m.newRow(alg, "next")
+	if err != nil {
+		return nil, err
+	}
+	return context.WithValue(m.signing(ctx), drawnKey{}, row), nil
+}
+
 // module is the module the key serves: its own, or, for a SigningKey listed by hand, the module of the context, and only for the module's own Do
 // (the AsHandler handle sets the handler); a write from any other source gets nil, and the provider is off for it.
 func (s SigningKey) module(ctx context.Context, req z0.Request) *Identity {
@@ -174,10 +187,12 @@ func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]
 		}
 	}
 	// One next key at a time is the deferred exclusion constraint of SigningKey.Indexes: a second create fails at its commit and core
-	// answers 409, as for any unique clash.
-	row, err := m.newRow(alg, "next")
-	if err != nil {
-		return err
+	// answers 409, as for any unique clash. The module's own create brings the key it drew before its transaction (drawnKey).
+	row, drawn := ctx.Value(drawnKey{}).(keyRow)
+	if !drawn || row.alg != alg {
+		if row, err = m.newRow(alg, "next"); err != nil {
+			return err
+		}
 	}
 	var jwk map[string]any
 	if err := json.Unmarshal([]byte(row.jwk), &jwk); err != nil {
@@ -206,8 +221,12 @@ func (s SigningKey) rotate(ctx context.Context, req z0.Request, rec map[string]a
 	if err != nil || len(act) == 0 {
 		return err
 	}
-	return z0.WriterFrom(ctx).Patch(req.Resource, fmt.Sprint(act[0]["id"]), map[string]any{ //z0vet:clock the retired key stays in the JWKS for hours past the request's instant; a skew moves that end by the skew alone
-		"status": "retired", "retire_at": stamp(req.At.Add(m.keys.retired.Get(ctx)))})
+	now, err := dbNow(ctx) // the JWKS compares retire_at with now(): the window is counted on that clock
+	if err != nil {
+		return err
+	}
+	return z0.WriterFrom(ctx).Patch(req.Resource, fmt.Sprint(act[0]["id"]), map[string]any{
+		"status": "retired", "retire_at": stamp(now.Add(m.keys.retired.Get(ctx)))})
 }
 
 // Errors of the key life.
@@ -302,7 +321,7 @@ func (m *Identity) start(ctx context.Context) error {
 	return nil
 }
 
-// rotateDue is the schedule of the signing keys (the setting identity.keys.rotate_every, 0 is off), run by [Module.prune]: for each algorithm, a
+// rotateDue is the schedule of the signing keys (the setting identity.keys.rotate_every, 0 is off), run by [Identity.prune]: for each algorithm, a
 // next key is rotated in once the JWKS max-age has passed since it was published (ErrKeyNotPublished is "not yet"), and when there is none and the
 // active key is older than the period, one is published. Nothing is made while the setting is 0. ctx is the context of an app.
 func (m *Identity) rotateDue(ctx context.Context) error {
@@ -345,7 +364,7 @@ func (m *Identity) rotateDue(ctx context.Context) error {
 // The first key of an algorithm added to an app that runs (the horizon row exists) cannot sign yet: the wait of the max-age already announced
 // holds the move. The start then ends OK with that key made and published as `next`, as every next key is before it signs, and logs the algorithm
 // and the instant it can sign; an issue with the algorithm fails with [ErrNoSigningKey] until the rotation (the operator's or the schedule's) makes
-// the key active. Nothing falls back to another algorithm's key.
+// the key active. Nothing falls back to another algorithm's key. The key is drawn before the transactions (drawnKey).
 func (m *Identity) firstKey(ctx context.Context, alg string) error {
 	lock := func(tx z0.Tx) error {
 		// The writers of this key queue on the transaction-scoped advisory lock of its constraint, taken before any other lock, so they cannot form a
@@ -360,8 +379,21 @@ func (m *Identity) firstKey(ctx context.Context, alg string) error {
 		}
 		return id, err
 	}
-	var active bool
-	err := z0.Do(m.signing(ctx), z0.AsHandler(m.self), func(tx z0.Tx) error { // the start's context carries a minute of retries: a deadlock is reported only after deadlock_timeout
+	// The key is drawn before the transaction, and only when the database has neither an active nor a next key of alg: a restart draws none, and
+	// a replica that loses the race drew one for nothing. A key that appears between this read and the transaction is found there, under the lock.
+	var active, next bool
+	if err := m.pool.QueryRow(ctx, `SELECT coalesce(bool_or(status = 'active'), false), coalesce(bool_or(status = 'next'), false) FROM signing_keys
+		WHERE alg = $1 AND deleted_at IS NULL`, alg).Scan(&active, &next); err != nil || active {
+		return err
+	}
+	dctx := m.signing(ctx)
+	if !next {
+		var err error
+		if dctx, err = m.signingDrawn(ctx, alg); err != nil {
+			return err
+		}
+	}
+	err := z0.Do(dctx, z0.AsHandler(m.self), func(tx z0.Tx) error { // the start's context carries a minute of retries: a deadlock is reported only after deadlock_timeout
 		active = false
 		if err := lock(tx); err != nil {
 			return err
@@ -457,7 +489,11 @@ func (m *Identity) addNextKey(ctx context.Context, alg string) (kid string, err 
 	if err != nil {
 		return "", err
 	}
-	err = z0.Do(m.signing(ctx), z0.AsHandler(m.self), func(tx z0.Tx) error {
+	dctx, err := m.signingDrawn(ctx, alg)
+	if err != nil {
+		return "", err
+	}
+	err = z0.Do(dctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
 		if err := m.horizon(tx.Context(), tx.SQL(), age); err != nil { // the sight of the max-age comes before the key: the trigger reads it
 			return err
 		}

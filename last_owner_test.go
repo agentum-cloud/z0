@@ -21,7 +21,11 @@ type Lodge struct{ Schema }
 
 func (Lodge) Fields() []Field { return []Field{String("title"), String("owner")} }
 
-func init() { rowsOf[reflect.TypeOf(Lodge{})] = vestibuleRows }
+// The rows of a lodge are Vestibule's and one more: dan may delete any lodge and get none.
+func init() {
+	rowsOf[reflect.TypeOf(Lodge{})] = strings.TrimSuffix(vestibuleRows, "]") +
+		`,{"key":"dan-deletes","when":{"all":[{"field":"$actor.id","eq":"dan"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}]`
+}
 
 // lodgeLastOwner is the rule: the delete of a lodge titled "last" raises Z0O01.
 const lodgeLastOwner = `CREATE FUNCTION lodge_last() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
@@ -32,7 +36,7 @@ CREATE TRIGGER lodge_last BEFORE UPDATE OF deleted_at ON lodges FOR EACH ROW WHE
 
 // The SQLSTATE of the last owner is answered 409 last_owner, in REST and in /batch, and nothing is stored. The rule runs in the write's statement,
 // after the rows: a caller they refuse gets their refusal, and a caller who cannot get the record its 404, the same answers as for a delete the
-// rule lets through. A Go caller of Do gets ErrLastOwner.
+// rule lets through; a caller whose rows allow the delete and not the get (dan) gets the 409. A Go caller of Do gets ErrLastOwner.
 func TestARuleOfTheLastOwnerIsA409AfterTheRows(t *testing.T) {
 	t.Parallel()
 	schemas := []Interface{Lodge{}}
@@ -79,6 +83,12 @@ func TestARuleOfTheLastOwnerIsA409AfterTheRows(t *testing.T) {
 	}
 	if code, body := do("DELETE", "/lodges/"+annLast, "ann", ""); code != 409 || !strings.Contains(body, `"last_owner"`) {
 		t.Errorf("the rows allow the delete of the last: %d %s, want 409 last_owner", code, body)
+	}
+	if code, body := do("GET", "/lodges/"+annLast, "dan", ""); code < 400 {
+		t.Fatalf("dan gets the lodge: %d %s, want a refusal", code, body)
+	}
+	if code, body := do("DELETE", "/lodges/"+annLast, "dan", ""); code != 409 || !strings.Contains(body, `"last_owner"`) {
+		t.Errorf("rows that allow the delete and not the get: %d %s, want 409 last_owner", code, body)
 	}
 	batch := `{"operations":[{"resource":"lodges","op":"delete","id":"` + annFine + `","if_match":1},{"resource":"lodges","op":"delete","id":"` + annLast + `","if_match":1}]}`
 	if code, body := do("POST", "/batch", "ann", batch); code != 409 || !strings.Contains(body, `"last_owner"`) {

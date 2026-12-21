@@ -92,7 +92,9 @@ func TestMFAConfirmTTLIsASetting(t *testing.T) {
 	}
 }
 
-// identity.api_key.max_ttl: the default is the option (90 days); a lower value caps a mint, 0 is no cap, and a stored key keeps its end.
+// identity.api_key.max_ttl: the default is the option (90 days); a lower value caps a mint, 0 is no cap, and a stored key keeps its end. The
+// reread of a change is polled by a mint whose end only the new value refuses (or only it admits): a polled mint that lands makes a key with
+// that end, which none of the counts below takes.
 func TestAPIKeyMaxTTLIsASetting(t *testing.T) {
 	t.Parallel()
 	r := newStoredRig(t, nil, nil)
@@ -102,29 +104,39 @@ func TestAPIKeyMaxTTLIsASetting(t *testing.T) {
 	within := func(d time.Duration) int {
 		return r.count(t, fmt.Sprintf(`SELECT count(*) FROM api_keys WHERE abs(extract(epoch FROM expires_at - created_at) - %d) < 30`, int64(d.Seconds())))
 	}
+	ending := func(d time.Duration) (int, map[string]any) { // a mint that asks the end d from now
+		c, out, _ := r.do(t, "POST", "/api_keys", acc, oldKeyBody(pre+`,"expires_at":"`+dbIn(t, r.tokRig)(d)+`"}`))
+		if k, ok := out["digest"].(string); ok {
+			out["key"] = k
+		}
+		return c, out
+	}
 	r.mint(t, acc, pre+`}`, 201)
 	if n := within(90 * 24 * time.Hour); n != 1 {
 		t.Fatalf("none stored: the option's 90 days: %d", n)
 	}
 
 	r.set(t, "identity.api_key.max_ttl", "86400000")
-	settle()
+	until(t, "a day in force: two days refused", func() bool { c, _ := ending(48 * time.Hour); return c == 422 })
 	r.mint(t, acc, pre+`}`, 201)
 	if n := within(24 * time.Hour); n != 1 {
 		t.Fatalf("a mint with no end gets the stored day: %d", n)
 	}
-	r.mint(t, acc, pre+`,"expires_at":"`+dbIn(t, r.tokRig)(48*time.Hour)+`"}`, 422)
 
 	r.set(t, "identity.api_key.max_ttl", "0")
-	settle()
+	var long string
+	until(t, "0 in force: five years admitted", func() bool {
+		c, out := ending(5 * 365 * 24 * time.Hour)
+		long = s(out, "key")
+		return c == 201
+	})
 	key := s(r.mint(t, acc, pre+`}`, 201), "key")
-	long := s(r.mint(t, acc, pre+`,"expires_at":"`+dbIn(t, r.tokRig)(5*365*24*time.Hour)+`"}`, 201), "key")
 	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE expires_at IS NULL`); n != 1 {
 		t.Fatalf("0 is no cap: a key with no end: %d", n)
 	}
 
 	r.set(t, "identity.api_key.max_ttl", "86400000")
-	settle()
+	until(t, "a day in force again", func() bool { c, _ := ending(48 * time.Hour); return c == 422 })
 	for _, k := range []string{key, long} {
 		if _, err := r.m.Verify(context.Background(), k); err != nil {
 			t.Errorf("a lower cap shortened a stored key: %v", err)

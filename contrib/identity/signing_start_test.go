@@ -10,12 +10,14 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity/internal/jose"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -147,6 +149,79 @@ func TestTheFirstKeySignsAtOnceWithTheHostClockAhead(t *testing.T) {
 				t.Errorf("the module cannot sign after its start: %v", err)
 			}
 		})
+	}
+}
+
+// A rotate retires the active key for the retired window counted from the database's clock, the one the JWKS compares retire_at with (893): with
+// the host 5 minutes ahead of PostgreSQL, retire_at is the window after the database's now(), not after the host's instant (5 minutes later).
+func TestARetiredKeysEndIsTheDatabasesClock(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t) // the test adds a schema
+	pool := hostAhead(t, newDB(t, nil), "5 minutes")
+	m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"},
+		WithJWKSMaxAge(0), WithRetiredKeyWindow(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	t.Cleanup(func() { closeServed(m) })
+	servedWith(m, z0.WithSeed([]byte(grantSeed)))
+	if _, err := m.addNextKey(appCtx(m), "RS256"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.rotateKey(appCtx(m), "RS256"); err != nil {
+		t.Fatal(err)
+	}
+	if n := keysWhere(t, pool, "status = 'retired' AND abs(extract(epoch FROM retire_at - (now() + interval '1 hour'))) < 60"); n != 1 {
+		t.Errorf("the retired key does not leave the JWKS an hour after the database's clock: %d", n)
+	}
+}
+
+// The private key of the module's own create is drawn before its transaction (nightly N1): no draw runs while a transaction of the module holds a
+// lock on signing_keys or signing_horizon (the start's reads under its advisory lock, AddNextKey's sight of the max-age), so a slow draw of an RSA
+// key (up to a second, longer on a starved CPU) holds no transaction open past the idle-in-transaction bound. The start draws one key, AddNextKey
+// one, and a restart that finds the key active draws none.
+//
+//testhygiene:serial drawKey is the process's
+func TestTheModuleDrawsItsKeyBeforeTheTransaction(t *testing.T) {
+	pool := newDB(t, nil)
+	db := pool.Config().ConnConfig.Database
+	var draws, inside atomic.Int64
+	was := drawKey.Load()
+	draw := func(p *pgxpool.Pool, alg string) (*jose.Private, error) {
+		if p.Config().ConnConfig.Database == db {
+			draws.Add(1)
+			var held int
+			if err := p.QueryRow(context.Background(), `SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
+				WHERE l.pid <> pg_backend_pid() AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
+				AND c.relname IN ('signing_keys', 'signing_horizon')`).Scan(&held); err != nil || held != 0 {
+				inside.Add(1)
+			}
+		}
+		if was != nil {
+			return (*was)(p, alg)
+		}
+		return jose.Generate(alg)
+	}
+	drawKey.Store(&draw)
+	t.Cleanup(func() { drawKey.Store(was) })
+	start := func() *Identity {
+		m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, WithJWKSMaxAge(0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(m.Close)
+		t.Cleanup(func() { closeServed(m) })
+		servedWith(m, z0.WithSeed([]byte(grantSeed)))
+		return m
+	}
+	m := start()
+	if _, err := m.addNextKey(appCtx(m), "RS256"); err != nil {
+		t.Fatal(err)
+	}
+	start()
+	if n, in := draws.Load(), inside.Load(); n != 2 || in != 0 {
+		t.Errorf("%d draws (want 2: the start's and AddNextKey's; the restart's none), %d of them inside a transaction of the keys", n, in)
 	}
 }
 

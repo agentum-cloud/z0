@@ -20,7 +20,16 @@ import (
 // reuseApp is a provider in an assembled app whose table of session is rows(second), with two clients and a handler to go through it.
 func reuseApp(t *testing.T, rows func(second cfx) string) (m *Identity, pool *pgxpool.Pool, through http.Handler, first, second cfx) {
 	t.Helper()
+	return reuseAppWith(t, rows, nil)
+}
+
+// reuseAppWith is reuseApp with edit called on the module before the app is assembled on it (nil: none).
+func reuseAppWith(t *testing.T, rows func(second cfx) string, edit func(*Identity)) (m *Identity, pool *pgxpool.Pool, through http.Handler, first, second cfx) {
+	t.Helper()
 	m, pool, _ = pm(t)
+	if edit != nil {
+		edit(m)
+	}
 	m.allowed = z0.Allowed // the real question, put through an assembled app
 	first, second = newClient(t, pool, nil), newClient(t, pool, nil)
 	table := sessionSeedOf(rows(second))

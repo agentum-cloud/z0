@@ -683,6 +683,25 @@ func TestStoredKeyWithNoExpiryIsNotShortened(t *testing.T) {
 	}
 }
 
+// A key's end is on the database's clock, the one the verifier compares it with (893): with the host 5 minutes ahead of PostgreSQL, a mint with no
+// end ends the longest life after the database's now() of the mint's transaction, not the host's instant (that would be 5 minutes later), and a
+// body's end is judged on that clock (an end 2 minutes past the longest life on the database's clock is refused, which the host's clock admits).
+func TestAKeysEndIsTheDatabasesClock(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t) // the lag is a schema of the database
+	r := buildRig(t, rigSpec{lag: "5 minutes", opts: []identity.Option{identity.WithMaxKeyTTL(24 * time.Hour)}})
+	_, tk := r.user(t, "ann@example.com")
+	acc := s(tk, "access_token")
+	pre := `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["` + resource + `"]`
+	r.mint(t, acc, pre+`}`, 201)
+	// r.pool's now() is the database's (lagging) clock: the end is a day after it, to the second the mint and this read are apart
+	if n := r.count(t, `SELECT count(*) FROM api_keys WHERE abs(extract(epoch FROM expires_at - (now() + interval '1 day'))) < 60`); n != 1 {
+		t.Errorf("a key's default end is not a day after the database's clock: %d", n)
+	}
+	r.mint(t, acc, pre+`,"expires_at":"`+dbIn(t, r)(24*time.Hour+2*time.Minute)+`"}`, 422)
+	r.mint(t, acc, pre+`,"expires_at":"`+dbIn(t, r)(24*time.Hour-2*time.Minute)+`"}`, 201)
+}
+
 // SettingRow is the resource that holds the stored settings, as WithSettingsResource reads it.
 type SettingRow struct{ z0.Schema }
 

@@ -142,11 +142,15 @@ func (k APIKey) mint(ctx context.Context, p z0.Principal, rec map[string]any, ki
 	if ttl == nil {
 		ttl = newMaxKeyTTL(90 * day)
 	}
-	longest, now := ttl.Get(ctx), z0.At(ctx)
+	now, err := dbNow(ctx) // the verifier compares expires_at with now(): the end and the judging of a body's end are on that clock
+	if err != nil {
+		return err
+	}
+	longest := ttl.Get(ctx)
 	end, set := instantOf(rec["expires_at"])
 	switch {
 	case rec["expires_at"] == nil:
-		if longest > 0 { //z0vet:clock a key's lifetime from the request's instant, as a body's expires_at is judged (below): a skew moves the end of days by the skew alone
+		if longest > 0 {
 			rec["expires_at"] = now.Add(longest).UTC().Format(time.RFC3339Nano)
 		}
 	case !set || !end.After(now):
@@ -162,4 +166,14 @@ func (k APIKey) mint(ctx context.Context, p z0.Principal, rec map[string]any, ki
 		rec["minted_by_family"] = sid
 	}
 	return nil
+}
+
+// dbNow is the database's clock in the transaction of the write whose Hook ctx is: now(), the instant that transaction began (a retry's own).
+// The ends the module stamps in a Hook (a key's expires_at, a retired signing key's retire_at) are compared with now() by its SQL, so they
+// are stamped on that clock too: a skew of the host's clock moves no end. Outside a Hook there is no transaction to read it in.
+func dbNow(ctx context.Context) (time.Time, error) {
+	if c, ok := z0.ReaderFrom(ctx).(interface{ Now() (time.Time, error) }); ok {
+		return c.Now()
+	}
+	return time.Time{}, errors.New("identity: the database's clock is read inside a Hook only")
 }

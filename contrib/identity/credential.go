@@ -26,7 +26,7 @@ import (
 //     (the passkey's DELETE is the one credential delete that removes a way in; the authenticator is a second factor only);
 //  5. the authenticator has no DELETE: remove_factor alone removes it, against its code;
 //  6. a notice follows: the factor added or removed (PurposeFactorAdded in add_passkey's transaction, PurposeFactorRemoved after a passkey's
-//     DELETE, [Module.collect]).
+//     DELETE, [Identity.collect]).
 
 // credWrite is one credential write as the check reads it.
 type credWrite struct {

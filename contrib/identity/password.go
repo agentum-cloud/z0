@@ -63,7 +63,7 @@ const (
 )
 
 var (
-	passwordRule     = fmt.Sprintf(passwordRuleFmt, minPassword, maxPassword) // the floor; the rule of the day is [Module.passwordRule]
+	passwordRule     = fmt.Sprintf(passwordRuleFmt, minPassword, maxPassword) // the floor; the rule of the day is [Identity.passwordRule]
 	passwordSizeRule = fmt.Sprintf(passwordSizeFmt, minPassword, maxPassword)
 )
 

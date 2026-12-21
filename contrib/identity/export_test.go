@@ -440,7 +440,7 @@ func (m *Identity) ExportedAccount(ctx context.Context, key string) (Account, st
 	return m.account(ctx, key)
 }
 
-var AdminURL = adminURL
+var AdminURL, HostAhead = adminURL, hostAhead
 
 // CountKeyDraws counts the private keys drawn until the test ends (a test that calls it is not parallel).
 func CountKeyDraws(t interface{ Cleanup(func()) }) *atomic.Int64 {

@@ -50,6 +50,7 @@ type rigSpec struct {
 	resources func([]z0.Interface) []z0.Interface
 	schemas   []z0.Interface // resources of the test besides Note
 	ddl       string         // statements of the database's template, after the module's (the tables of schemas)
+	lag       string         // the database's clock lags the host's by this interval (identity.HostAhead; the test calls pgtest.Own)
 }
 
 // The rig runs on the shipped rows: every table in force after its start is the shipped one of its resource (testdata/tables.json), the
@@ -139,6 +140,9 @@ func buildRig(t *testing.T, sp rigSpec) *tokRig {
 		app = append([]z0.Option{withSettingsResource("setting_rows")}, app...)
 	}
 	pool := identity.NewDB(t, sp.tr, ddl) // the tables of the rig are in the template of the list
+	if sp.lag != "" {
+		pool = identity.HostAhead(t, pool, sp.lag)
+	}
 	for k, v := range sp.stored {
 		if _, err := pool.Exec(ctx, `INSERT INTO setting_rows (id, version, created_at, updated_at, key, value, status) VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, 'active')`, k, v); err != nil {
 			t.Fatal(err)

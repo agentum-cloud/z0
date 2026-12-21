@@ -207,7 +207,8 @@ func (l *stmtLog) tokenEnds() (n int) {
 	return n
 }
 
-// The cascade of a user's delete into its tokens is one judgement and one statement: a user with 36,000 live tokens (the law's number) is
+// The cascade of a user's delete into its tokens is one judgement and one statement for each parent, never one for each token: a user with
+// 36,000 live tokens (the law's number) is
 // deleted in one request that ends every token in its commit by one UPDATE of token for each parent the cascade reaches (the user, her two
 // sessions and her grant: 4), whatever the number of tokens, with no outbox row of a token (the time of the delete is held to the request budget
 // as well); a version of the table of token that refuses the delete makes the user's delete 409 with no UPDATE of token and nothing written.

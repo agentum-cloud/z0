@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // A person the rows of session refuse at the password of the login page, who has no factor and whom the rows would let in with one,
@@ -269,6 +271,46 @@ func TestAuthorizeReuseEnrolNeedsFreshLogin(t *testing.T) {
 	if w = a.do("GET", w.Header().Get("Location"), nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `id="totp_secret"`) {
 		t.Errorf("the fresh login did not show the enrolment page: %d %s", w.Code, w.Body.String())
 	}
+}
+
+// The pages enrol no factor on an address nobody verified (923 L3): the password at the login page of a person let in unverified
+// (identity.login.allow_unverified) whom the rows let in only with a factor, and /authorize's reuse of a fresh session for a client the rows ask mfa
+// for once the person's address is no longer verified, each answer 403 with the words of verified_email_required, and write no enrol row and no
+// session.
+func TestPagesRefuseTheEnrolmentOfAnUnverifiedAddress(t *testing.T) {
+	t.Parallel()
+	refused := func(t *testing.T, p *pgxpool.Pool, w *httptest.ResponseRecorder) {
+		t.Helper()
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), unverifiedDetail) || strings.Contains(w.Body.String(), `id="totp_secret"`) {
+			t.Errorf("an enrolment of an unverified address: %d %s, want 403 %q", w.Code, w.Body.String(), unverifiedDetail)
+		}
+		if n := countWhere(t, p, "token", `kind = 'enrol'`); n != 0 {
+			t.Errorf("%d enrol rows for an unverified address", n)
+		}
+	}
+	t.Run("the login page", func(t *testing.T) {
+		t.Parallel()
+		m, p, through, _, _ := reuseAppWith(t, func(cfx) string { return personsNeedMFA }, func(m *Identity) { m.acct.allowUnverified.Default = true })
+		c := oidcClient(t, p, nil)
+		signed(t, m, "ann@example.com", goodPassword, false)
+		a := newAgent(t, m)
+		a.through = through
+		_, chal := pkce()
+		id := reqID(a.do("GET", authz(c, chal), nil))
+		refused(t, p, a.login(id, "ann@example.com", goodPassword))
+		if a.cookies[cookieSession] != "" {
+			t.Error("the refused login made a browser session")
+		}
+	})
+	t.Run("the reuse at authorize", func(t *testing.T) {
+		t.Parallel()
+		m, p, through, first, second := reuseApp(t, needMFAFor)
+		uid := signed(t, m, "y@example.com", goodPassword, true)
+		a := loggedIn(t, m, through, first, "y@example.com")
+		exec(t, p, `UPDATE users SET email_verified_at = NULL WHERE id = $1`, uid)
+		_, chal := pkce()
+		refused(t, p, a.do("GET", authz(second, chal), nil))
+	})
 }
 
 // The form is CSRF-checked before anything is read, and the challenge of the enrolment is no second step: neither spends or counts it.
