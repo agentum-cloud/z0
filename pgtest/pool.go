@@ -260,18 +260,22 @@ SELECT coalesce(string_agg(l, E'\n' ORDER BY l), '') FROM (
 SELECT format('database %s %s %s %s', datconnlimit, datallowconn, datistemplate, datacl) FROM db
 UNION ALL SELECT format('setting %s %s', setrole, setconfig) FROM pg_db_role_setting, db WHERE setdatabase = db.oid
 UNION ALL SELECT format('schema %s %s %s', nspname, nspowner::regrole, nspacl) FROM ns
-UNION ALL SELECT format('relation %s %s%s %s %s %s', oid::regclass, relkind, relpersistence, relrowsecurity, relacl, reloptions) FROM rel
-UNION ALL SELECT format('column %s %s %s %s %s %s%s %s', a.attrelid::regclass, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull,
-	a.attisdropped, a.attidentity, a.attgenerated, pg_get_expr(d.adbin, d.adrelid))
+UNION ALL SELECT format('relation %s %s%s %s%s%s %s %s', oid::regclass, relkind, relpersistence, relrowsecurity, relforcerowsecurity, relreplident, relacl, reloptions) FROM rel
+UNION ALL SELECT format('column %s %s %s %s %s %s%s %s %s %s', a.attrelid::regclass, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull,
+	a.attisdropped, a.attidentity, a.attgenerated, pg_get_expr(d.adbin, d.adrelid), a.attcollation::regcollation, a.attstorage)
 	FROM rel JOIN pg_attribute a ON a.attrelid = rel.oid LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum WHERE a.attnum > 0
+UNION ALL SELECT format('inherits %s %s %s', i.inhrelid::regclass, i.inhparent::regclass, i.inhseqno) FROM pg_inherits i JOIN rel ON rel.oid = i.inhrelid
 UNION ALL SELECT format('constraint %s %s %s', c.conrelid::regclass, c.conname, pg_get_constraintdef(c.oid)) FROM pg_constraint c JOIN ns ON ns.oid = c.connamespace
 UNION ALL SELECT format('index %s', pg_get_indexdef(oid)) FROM rel WHERE relkind IN ('i', 'I')
 UNION ALL SELECT format('trigger %s %s', pg_get_triggerdef(t.oid), t.tgenabled) FROM pg_trigger t JOIN rel ON rel.oid = t.tgrelid WHERE NOT t.tgisinternal
-UNION ALL SELECT format('function %s %s %s %s', p.oid::regprocedure, p.prokind, md5(coalesce(p.prosrc, '')), p.proconfig) FROM pg_proc p JOIN ns ON ns.oid = p.pronamespace
+UNION ALL SELECT format('function %s %s %s %s %s%s%s %s', p.oid::regprocedure, p.prokind, md5(coalesce(p.prosrc, '') || coalesce(pg_get_function_sqlbody(p.oid), '')),
+	p.proconfig, p.prosecdef, p.provolatile, p.proisstrict, p.proacl) FROM pg_proc p JOIN ns ON ns.oid = p.pronamespace
 UNION ALL SELECT format('view %s %s', oid::regclass, md5(pg_get_viewdef(oid))) FROM rel WHERE relkind IN ('v', 'm')
-UNION ALL SELECT format('type %s %s', t.oid::regtype, t.typtype) FROM pg_type t JOIN ns ON ns.oid = t.typnamespace
+UNION ALL SELECT format('type %s %s %s %s', t.oid::regtype, t.typtype, t.typnotnull, t.typdefault) FROM pg_type t JOIN ns ON ns.oid = t.typnamespace
 UNION ALL SELECT format('enum %s %s %s', enumtypid::regtype, enumlabel, enumsortorder) FROM pg_enum
-UNION ALL SELECT format('policy %s %s %s %s %s', polrelid::regclass, polname, polcmd, pg_get_expr(polqual, polrelid), pg_get_expr(polwithcheck, polrelid)) FROM pg_policy
+UNION ALL SELECT format('policy %s %s %s %s %s %s %s', polrelid::regclass, polname, polcmd, polpermissive, polroles::regrole[], pg_get_expr(polqual, polrelid),
+	pg_get_expr(polwithcheck, polrelid)) FROM pg_policy
+UNION ALL SELECT format('default privileges %s %s %s %s', defaclrole::regrole, defaclnamespace::regnamespace, defaclobjtype, defaclacl) FROM pg_default_acl
 UNION ALL SELECT format('rule %s %s', r.ev_class::regclass, r.rulename) FROM pg_rewrite r JOIN rel ON rel.oid = r.ev_class WHERE r.rulename <> '_RETURN'
 UNION ALL SELECT format('sequence %s %s %s %s %s %s %s', s.seqrelid::regclass, s.seqtypid::regtype, s.seqstart, s.seqincrement, s.seqmax, s.seqmin, s.seqcycle)
 	FROM pg_sequence s JOIN rel ON rel.oid = s.seqrelid
@@ -282,6 +286,15 @@ UNION ALL SELECT format('statistics %s', stxname) FROM pg_statistic_ext
 UNION ALL SELECT format('comment %s %s %s %s', classoid::regclass, objoid, objsubid, md5(description)) FROM pg_description WHERE objoid >= 16384
 UNION ALL SELECT format('large objects %s', count(*)) FROM pg_largeobject_metadata
 UNION ALL SELECT format('prepared transactions %s', count(*)) FROM pg_prepared_xacts, db WHERE database = db.datname
+) f(l)`
+
+// keptSQL names what a template holds that the reset cannot give back: a materialized view (the TRUNCATE leaves its rows, and a REFRESH
+// would read the reset tables, not the template's moment), and a trigger enabled ALWAYS or REPLICA (it fires during the reset's COPY even
+// under session_replication_role replica).
+const keptSQL = `SELECT coalesce(string_agg(l, ', ' ORDER BY l), '') FROM (
+SELECT format('the materialized view %s', c.oid::regclass) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind = 'm' AND ` + userObjects + `
+UNION ALL SELECT format('the trigger %s on %s enabled %s', t.tgname, t.tgrelid::regclass, CASE t.tgenabled WHEN 'A' THEN 'ALWAYS' ELSE 'REPLICA' END)
+	FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE t.tgenabled IN ('A', 'R') AND ` + userObjects + `
 ) f(l)`
 
 // take reads the state of the fresh copy name.
@@ -295,6 +308,13 @@ func (s *state) take(name string) error {
 	defer func() { _ = c.Close(ctx) }()
 	if err := c.QueryRow(ctx, schemaSQL).Scan(&s.schema); err != nil {
 		return err
+	}
+	var kept string
+	if err := c.QueryRow(ctx, keptSQL).Scan(&kept); err != nil {
+		return err
+	}
+	if kept != "" {
+		return fmt.Errorf("pgtest: the DDL makes %s, which a reset of the database FromDDL lends again cannot restore: the test calls pgtest.Own(t) first", kept)
 	}
 	var leaves []string
 	err = c.QueryRow(ctx, `SELECT coalesce(string_agg(c.oid::regclass::text, ', '), ''), coalesce(array_agg(c.oid::regclass::text) FILTER (WHERE c.relkind = 'r'), '{}')
@@ -319,8 +339,9 @@ func (s *state) take(name string) error {
 }
 
 // reset checks that the database name holds the schema of the fresh copy, then gives it back the fresh copy's rows and sequence
-// values: one TRUNCATE of every table, a COPY of each table the template filled, no trigger run (session_replication_role replica), and
-// the statistics of the database zeroed.
+// values: one TRUNCATE of every table, a COPY of each table the template filled, no trigger run (session_replication_role replica), the
+// planner statistics of its relations deleted (an ANALYZE of the test would steer the plans of the next; a fresh copy has none), and the
+// activity counters zeroed.
 func (s *state) reset(ctx context.Context, name string) error {
 	c, err := connect(ctx, name)
 	if err != nil {
@@ -357,12 +378,20 @@ func (s *state) reset(ctx context.Context, name string) error {
 			return err
 		}
 	}
+	if _, err := tx.Exec(ctx, statisticsSQL); err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
 	_, err = c.Exec(ctx, "SELECT pg_stat_reset()")
 	return err
 }
+
+// statisticsSQL deletes the planner statistics of the relations a test's DDL made (pg_stat_reset zeroes the activity counters only); the
+// role is a superuser, as session_replication_role already asks.
+const statisticsSQL = `DELETE FROM pg_statistic s USING pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE s.starelid = c.oid AND ` + userObjects + `;
+DELETE FROM pg_statistic_ext_data d USING pg_statistic_ext e JOIN pg_namespace n ON n.oid = e.stxnamespace WHERE d.stxoid = e.oid AND ` + userObjects
 
 // connect opens a connection to the database name.
 func connect(ctx context.Context, name string) (*pgx.Conn, error) {

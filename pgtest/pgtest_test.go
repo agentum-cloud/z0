@@ -113,8 +113,8 @@ func TestOwnCopiesOneTemplateAndRebuildsADroppedOne(t *testing.T) {
 }
 
 // A database FromDDL lends comes back as the template made it: the same database (no CREATE and no DROP per test), the template's rows
-// restored without running a trigger, the others gone, every sequence where the template left it, the connection the test left ended,
-// its advisory lock released, and the role's three timeouts set.
+// restored without running a trigger, the others gone, every sequence where the template left it, the planner statistics of an ANALYZE
+// gone, the connection the test left ended, its advisory lock released, and the role's three timeouts set.
 func TestFromDDLLendsTheSameDatabaseReset(t *testing.T) {
 	t.Parallel()
 	ddl := []string{fmt.Sprintf(`CREATE TABLE t (id bigserial PRIMARY KEY, n bigint);
@@ -140,7 +140,7 @@ func TestFromDDLLendsTheSameDatabaseReset(t *testing.T) {
 				t.Errorf("%s %q", timeout, v)
 			}
 		}
-		for _, q := range []string{"INSERT INTO t (n) VALUES (2)", "INSERT INTO u SELECT id FROM t", "SELECT nextval('s')", "SELECT pg_advisory_lock(7)", "CREATE TEMP TABLE tmp (x int)"} {
+		for _, q := range []string{"INSERT INTO t (n) VALUES (2)", "INSERT INTO u SELECT id FROM t", "SELECT nextval('s')", "SELECT pg_advisory_lock(7)", "CREATE TEMP TABLE tmp (x int)", "ANALYZE t"} {
 			if _, err := left.Exec(context.Background(), q); err != nil {
 				t.Fatalf("%s: %v", q, err)
 			}
@@ -152,13 +152,14 @@ func TestFromDDLLendsTheSameDatabaseReset(t *testing.T) {
 	t.Run("clean", func(t *testing.T) {
 		c := connect(t, pgtest.FromDDL(t, ddl...))
 		var again uint32
-		var rows, refs, logs, s, id int64
+		var rows, refs, logs, s, id, stats int64
 		var locked bool
 		get(t, c, "SELECT oid FROM pg_database WHERE datname = current_database()", &again)
-		get(t, c, "SELECT (SELECT count(*) FROM t), (SELECT count(*) FROM u), (SELECT count(*) FROM log), nextval('s'), nextval('t_id_seq'), pg_try_advisory_lock(7)",
-			&rows, &refs, &logs, &s, &id, &locked)
-		if again != first || rows != 1 || refs != 0 || logs != 0 || s != 2 || id != 2 || !locked {
-			t.Errorf("database %d then %d; %d rows of t, %d of u, %d of log; next s %d, next id %d; lock free %v", first, again, rows, refs, logs, s, id, locked)
+		get(t, c, "SELECT (SELECT count(*) FROM t), (SELECT count(*) FROM u), (SELECT count(*) FROM log), nextval('s'), nextval('t_id_seq'), pg_try_advisory_lock(7), "+
+			"(SELECT count(*) FROM pg_stats WHERE schemaname = 'public')", &rows, &refs, &logs, &s, &id, &locked, &stats)
+		if again != first || rows != 1 || refs != 0 || logs != 0 || s != 2 || id != 2 || !locked || stats != 0 {
+			t.Errorf("database %d then %d; %d rows of t, %d of u, %d of log; next s %d, next id %d; lock free %v; %d planner statistics left",
+				first, again, rows, refs, logs, s, id, locked, stats)
 		}
 	})
 }
@@ -170,8 +171,9 @@ type cleanups struct {
 	errs []string
 }
 
-func (*cleanups) Helper()            {}
-func (c *cleanups) Cleanup(f func()) { c.fns = append(c.fns, f) }
+func (*cleanups) Helper()             {}
+func (c *cleanups) Cleanup(f func())  { c.fns = append(c.fns, f) }
+func (c *cleanups) Fatal(args ...any) { c.errs = append(c.errs, fmt.Sprint(args...)) }
 func (c *cleanups) Errorf(format string, args ...any) {
 	c.errs = append(c.errs, fmt.Sprintf(format, args...))
 }
@@ -186,7 +188,8 @@ func (c *cleanups) end() {
 // one lent has none of the change.
 func TestFromDDLRefusesADatabaseTheTestChanged(t *testing.T) {
 	t.Parallel()
-	ddl := []string{fmt.Sprintf("CREATE TABLE t (n bigint); INSERT INTO t VALUES (%d)", time.Now().UnixNano())}
+	ddl := []string{fmt.Sprintf("CREATE TABLE t (n bigint); INSERT INTO t VALUES (%d); CREATE FUNCTION g() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; END",
+		time.Now().UnixNano())}
 	for _, change := range []string{
 		"CREATE TABLE extra (x int)",
 		"ALTER TABLE t ADD COLUMN m int",
@@ -194,6 +197,10 @@ func TestFromDDLRefusesADatabaseTheTestChanged(t *testing.T) {
 		"CREATE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT 1'",
 		"COMMENT ON TABLE t IS 'x'",
 		"DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET work_mem = ''8MB''', current_database()); END $$",
+		"CREATE OR REPLACE FUNCTION g() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 2; END", // prosrc is empty: the body is the SQL one
+		"ALTER FUNCTION g() SECURITY DEFINER",
+		"ALTER TABLE t FORCE ROW LEVEL SECURITY",
+		"ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO PUBLIC",
 	} {
 		c := &cleanups{TB: t}
 		conn, err := pgx.Connect(context.Background(), pgtest.FromDDL(c, ddl...))
@@ -215,4 +222,32 @@ func TestFromDDLRefusesADatabaseTheTestChanged(t *testing.T) {
 	if extra+m+functions != 0 {
 		t.Errorf("the next database lent has the table extra %d, the column m %d, the function f %d", extra, m, functions)
 	}
+}
+
+// FromDDL refuses, naming it and Own, a DDL whose objects a reset cannot give back: a materialized view (a REFRESH of the test would
+// survive the TRUNCATE) and a trigger enabled ALWAYS or REPLICA (it fires during the reset's COPY). Own lends such a DDL.
+func TestFromDDLRefusesATemplateItCannotReset(t *testing.T) {
+	t.Parallel()
+	const table = "CREATE TABLE t (n int); CREATE TABLE log (x int); INSERT INTO t VALUES (1); " +
+		"CREATE FUNCTION logged() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN INSERT INTO log VALUES (1); RETURN NEW; END$$; " +
+		"CREATE TRIGGER logged AFTER INSERT ON t FOR EACH ROW EXECUTE FUNCTION logged()"
+	for ddl, want := range map[string]string{
+		table + "; CREATE MATERIALIZED VIEW mv AS SELECT count(*) AS c FROM t": "the materialized view mv",
+		table + "; ALTER TABLE t ENABLE ALWAYS TRIGGER logged":                 "the trigger logged on t enabled ALWAYS",
+		table + "; ALTER TABLE t ENABLE REPLICA TRIGGER logged":                "the trigger logged on t enabled REPLICA",
+	} {
+		c := &cleanups{TB: t}
+		pgtest.FromDDL(c, ddl)
+		if c.end(); len(c.errs) != 1 || !strings.Contains(c.errs[0], want) || !strings.Contains(c.errs[0], "pgtest.Own(t)") {
+			t.Errorf("%s: %q", want, c.errs)
+		}
+	}
+	t.Run("own", func(t *testing.T) {
+		pgtest.Own(t)
+		var c int64
+		get(t, connect(t, pgtest.FromDDL(t, table+"; CREATE MATERIALIZED VIEW mv AS SELECT count(*) AS c FROM t")), "SELECT c FROM mv", &c)
+		if c != 1 {
+			t.Errorf("mv.c %d", c)
+		}
+	})
 }
