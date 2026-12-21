@@ -123,6 +123,8 @@ type EdgeBuilder struct {
 
 func (b *EdgeBuilder) Cascade() *EdgeBuilder
 
+func (b *EdgeBuilder) HookSet() *EdgeBuilder
+
 func (b *EdgeBuilder) Immutable() *EdgeBuilder
 
 func (b *EdgeBuilder) Optional() *EdgeBuilder
