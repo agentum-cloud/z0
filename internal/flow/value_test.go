@@ -78,11 +78,16 @@ func TestAValueIsALiteralAReferenceOrATerm(t *testing.T) {
 func TestValuesGoAsTheirFieldTakesThem(t *testing.T) {
 	t.Parallel()
 	o := Ops{newCatalogue([]model.Resource{{Name: "price", Plural: "prices", Fields: []model.Field{
-		{Name: "amount", Type: model.Decimal, Precision: 12, Scale: 2}, {Name: "qty", Type: model.Int}}}}, nil)}
+		{Name: "amount", Type: model.Decimal, Precision: 12, Scale: 2, Filter: true}, {Name: "qty", Type: model.Int}}}}, nil)}
 	two := map[string]any{"*": []any{map[string]any{"ref": "$input.qty"}, json.Number("2")}}
 	got, ok := o.Values("create_price", map[string]any{"amount": two, "qty": two}, valueEnv(time.Now()))
 	if want := map[string]any{"amount": "6", "qty": json.Number("6")}; !ok || !reflect.DeepEqual(got, want) {
 		t.Errorf("the values %#v %v, want %#v", got, ok, want)
+	}
+	// 19.9: an each's range filter goes as its field takes a value: the text of a decimal
+	got, ok = o.Values("list_prices", map[string]any{"amount_gte": two}, valueEnv(time.Now()))
+	if want := map[string]any{"amount_gte": "6"}; !ok || !reflect.DeepEqual(got, want) {
+		t.Errorf("a range filter %#v %v, want %#v", got, ok, want)
 	}
 	if _, ok := o.Values("create_price", map[string]any{"amount": two, "qty": "$steps.s.x"}, valueEnv(time.Now())); ok {
 		t.Error("a call with a value that cannot be computed is sent")

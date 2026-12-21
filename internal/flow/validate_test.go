@@ -122,24 +122,33 @@ func TestAnEachsFiltersAndAPathIdAreValues(t *testing.T) {
 	t.Parallel()
 	c := newCatalogue([]model.Resource{
 		{Name: "refund_request", Plural: "refund_requests", Fields: []model.Field{{Name: "amount", Type: model.Int}, {Name: "status", Type: model.String}}},
-		{Name: "payout", Plural: "payouts", Fields: []model.Field{{Name: "amount", Type: model.Int, Filter: true}}},
+		{Name: "payout", Plural: "payouts", Fields: []model.Field{{Name: "amount", Type: model.Int, Filter: true}, {Name: "rank", Type: model.Int},
+			{Name: "tag", Type: model.String, Filter: true}}},
 	}, nil)
-	each := func(filter string) string {
-		return `{"stepId":"e","each":{"operationId":"list_payouts","parameters":{"amount":` + filter + `}},"steps":[{"stepId":"p","operationId":"create_payout","requestBody":{"amount":"$item.amount"}}]}`
+	eachOf := func(params string) string {
+		return `{"stepId":"e","each":{"operationId":"list_payouts","parameters":` + params + `},"steps":[{"stepId":"p","operationId":"create_payout","requestBody":{"amount":"$item.amount"}}]}`
 	}
+	each := func(filter string) string { return eachOf(`{"amount":` + filter + `}`) }
 	wait := func(id string) string {
 		return `{"stepId":"w","wait":{"record":{"resource":"refund_request","id":` + id + `},"until":{"field":"status","eq":"x"},"timeout":"1h"}}`
 	}
 	for name, x := range map[string]struct{ step, fault, at string }{
-		"a filter of its kind":   {each(`"$input.amount"`), "", ""},
-		"a filter term":          {each(`{"*":[{"ref":"$input.amount"},2]}`), "", ""},
-		"a filter of a text":     {each(`"$input.status"`), condition.FaultKindMismatch, "/each/parameters/amount"},
-		"a path id of its kind":  {`{"stepId":"g","operationId":"get_refund_request","parameters":{"id":"$input.id"}}`, "", ""},
-		"a path id of a number":  {`{"stepId":"g","operationId":"get_refund_request","parameters":{"id":"$input.amount"}}`, condition.FaultKindMismatch, "/parameters/id"},
-		"no path id":             {`{"stepId":"g","operationId":"get_refund_request"}`, "missing_parameter", ""},
-		"a parameter that is no": {`{"stepId":"g","operationId":"get_refund_request","parameters":{"id":"$input.id","x":1}}`, "unknown_parameter", "/parameters/x"},
-		"a wait on an id":        {wait(`"$input.id"`), "", ""},
-		"a wait on a number":     {wait(`"$input.amount"`), condition.FaultKindMismatch, "/wait/record/id"},
+		"a filter of its kind": {each(`"$input.amount"`), "", ""},
+		"a filter term":        {each(`{"*":[{"ref":"$input.amount"},2]}`), "", ""},
+		"a filter of a text":   {each(`"$input.status"`), condition.FaultKindMismatch, "/each/parameters/amount"},
+		// 19.9: the list's range filters, on a Filter field of an ordered type alone
+		"a range of its kind":       {eachOf(`{"amount_gte":1,"amount_lt":"$input.amount","amount_gt":0,"amount_lte":9}`), "", ""},
+		"a range of a text value":   {eachOf(`{"amount_lt":"$input.status"}`), condition.FaultKindMismatch, "/each/parameters/amount_lt"},
+		"a range of no Filter":      {eachOf(`{"rank_gt":1}`), "unknown_path", "/each/parameters/rank_gt"},
+		"a range of a String":       {eachOf(`{"tag_gt":"a"}`), "unknown_path", "/each/parameters/tag_gt"},
+		"a filter that is no range": {eachOf(`{"amount_ne":1}`), "unknown_path", "/each/parameters/amount_ne"},
+		"an equality of no Filter":  {eachOf(`{"rank":1}`), "unindexed_read", "/each/parameters/rank"},
+		"a path id of its kind":     {`{"stepId":"g","operationId":"get_refund_request","parameters":{"id":"$input.id"}}`, "", ""},
+		"a path id of a number":     {`{"stepId":"g","operationId":"get_refund_request","parameters":{"id":"$input.amount"}}`, condition.FaultKindMismatch, "/parameters/id"},
+		"no path id":                {`{"stepId":"g","operationId":"get_refund_request"}`, "missing_parameter", ""},
+		"a parameter that is no":    {`{"stepId":"g","operationId":"get_refund_request","parameters":{"id":"$input.id","x":1}}`, "unknown_parameter", "/parameters/x"},
+		"a wait on an id":           {wait(`"$input.id"`), "", ""},
+		"a wait on a number":        {wait(`"$input.amount"`), condition.FaultKindMismatch, "/wait/record/id"},
 	} {
 		def := `{"trigger":{"type":"refund_request.create"},"steps":[` + x.step + `]}`
 		_, _, errs := validate([]byte(def), c, time.Now(), none)

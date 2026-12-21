@@ -41,9 +41,9 @@ func exprs(rs []model.Resource, wheres map[string]where) []error {
 					continue
 				}
 			}
-			if f.Type == model.Decimal && (f.Min != nil || f.Max != nil) && !r.Unstored && !r.ReadOnly {
+			if f.Type == model.Decimal && (f.Min != nil || f.Max != nil) && !f.Secret && !r.Unstored && !r.ReadOnly { // a Secret's column is sealed: its bound is the engine's alone
 				if err := bounds(r, f); err != nil {
-					fault("Min or Max", err)
+					fault("Min or Max", err) //mutant:equivalent drop-call a whole-number bound of a declared Decimal column always scopes and compiles; the fault is for a future cause
 				}
 			}
 		}

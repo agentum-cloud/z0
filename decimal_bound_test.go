@@ -15,11 +15,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// A Rated has two bounded Decimals: rate from 0 to 1, and price at least 0 beside a Check of its own.
+// A Rated has bounded Decimals: rate from 0 to 1, price at least 0 beside a Check of its own, big from -100 to 1000 (bounds of several digits),
+// and a Secret one, whose sealed column holds no CHECK.
 type Rated struct{ Schema }
 
 func (Rated) Fields() []Field {
-	return []Field{Decimal("rate", 5, 4).Min(0).Max(1), Decimal("price", 10, 2).Min(0).Check(`{"field":"price","ne":"7.00"}`)}
+	return []Field{Decimal("rate", 5, 4).Min(0).Max(1), Decimal("price", 10, 2).Min(0).Check(`{"field":"price","ne":"7.00"}`),
+		Decimal("big", 6, 0).Min(-100).Max(1000).Optional(), Decimal("hidden", 6, 2).Min(0).Secret().Optional()}
 }
 
 func init() { rowsOf[reflect.TypeOf(Rated{})] = "[" + allowRow + "]" }
@@ -52,6 +54,9 @@ func TestADecimalMinAndMaxBoundAWriteAndTheTable(t *testing.T) {
 		{`{"rate":"1.0001","price":"1.00"}`, 400, []string{`"code":"too_large"`, `"field":"/rate"`}},
 		{`{"rate":"0.5","price":"-0.01"}`, 400, []string{`"code":"too_small"`, `"field":"/price"`}},
 		{`{"rate":"0.5","price":"7.00"}`, 422, []string{"rateds_price_check"}},
+		{`{"rate":"0.5","price":"1","big":"-100","hidden":"0"}`, 201, nil},
+		{`{"rate":"0.5","price":"1","big":"-101"}`, 400, []string{`"code":"too_small"`, `"field":"/big"`}},
+		{`{"rate":"0.5","price":"1","hidden":"-1"}`, 400, []string{`"code":"too_small"`, `"field":"/hidden"`}},
 	} {
 		code, b := asUser(a, "ann", "POST", "/rateds", c.body)
 		if code != c.status {
@@ -106,13 +111,22 @@ func TestADecimalMinAndMaxBoundAWriteAndTheTable(t *testing.T) {
 		`UPDATE rateds SET rate = -1`:     "rateds_rate_check",
 		`UPDATE rateds SET price = -0.01`: "rateds_price_check",
 		`UPDATE rateds SET price = 7`:     "rateds_price_check",
+		`UPDATE rateds SET big = -101`:    "rateds_big_check",
+		`UPDATE rateds SET big = 1001`:    "rateds_big_check",
 	} {
 		_, err := pool.Exec(context.Background(), stmt)
 		if pe, ok := errors.AsType[*pgconn.PgError](err); !ok || pe.Code != "23514" || pe.ConstraintName != constraint {
 			t.Errorf("%s: %v, want 23514 of %s", stmt, err, constraint)
 		}
 	}
-	if _, err := pool.Exec(context.Background(), `UPDATE rateds SET rate = 1, price = 0`); err != nil {
-		t.Errorf("a write on the bound: %v", err)
+	if _, err := pool.Exec(context.Background(), `UPDATE rateds SET rate = 1, price = 0, big = -100`); err != nil {
+		t.Errorf("a write on the bounds: %v", err)
+	}
+	if _, err := pool.Exec(context.Background(), `UPDATE rateds SET big = 1000`); err != nil {
+		t.Errorf("a write on the upper bound: %v", err)
+	}
+	var checks int
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_constraint WHERE conname = 'rateds_hidden_check'`).Scan(&checks); err != nil || checks != 0 {
+		t.Errorf("the sealed column has %d CHECKs (%v), want none", checks, err)
 	}
 }
