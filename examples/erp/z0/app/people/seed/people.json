@@ -15,7 +15,7 @@
  {"key":"hr-hires-and-terminates","when":{"all":[{"field":"$request.action","in":["hire","terminate"]},{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"$input.hr","gte":1}]},"then":{"effect":"allow"}},
  {"key":"hire-flow-reads","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}},
  {"key":"hire-flow-keeps-the-invitation","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"invited"},{"field":"$old.invitation_id","eq":null}]},"then":{"effect":"allow"}},
- {"key":"hire-flow-links-a-hired","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"link"},{"field":"$old.status","eq":"hired"}]},"then":{"effect":"allow"}},
+ {"key":"hire-flow-links-a-hired","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"link"},{"field":"$old.status","eq":"hired"},{"field":"$old.user_id","eq":null}]},"then":{"effect":"allow"}},
  {"key":"offboard-flow","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-offboard"}},{"field":"$request.action","in":["get","list","leave"]}]},"then":{"effect":"allow"}},
  {"key":"it-reads-names","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.it","gte":1}]},"then":{"effect":"allow","fields":["name","email","status"]}}]}},
 {"name":"onboarding_task","resource":"onboarding_task","table":{"hit":"PRIORITY","inputs":[

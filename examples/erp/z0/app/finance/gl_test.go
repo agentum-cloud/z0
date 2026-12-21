@@ -330,16 +330,26 @@ func TestJournalDocumentIsTheModules(t *testing.T) {
 	hookRefused(t, "a restore of the lines of a posted entry", c, out)
 }
 
-// TestPeriodLockWaitsForTheLock (Z0F02's FOR SHARE): a raw move of an entry into a period, at READ COMMITTED, while the period's lock is
-// written and not committed, waits for the lock and is refused once it commits. Without the FOR SHARE the move reads the period open and
-// commits at once, so a locked period's books would change after its lock. No timing: the test sees the move either wait on a lock
-// (pg_stat_activity) or end.
+// TestPeriodLockWaitsForTheLock (Z0F02's FOR SHARE, of the entry's trigger and of the line's): a raw move of an entry into a period, and a
+// raw change of a line of an entry in it, at READ COMMITTED, while the period's lock is written and not committed, wait for the lock and are
+// refused once it commits. Without the FOR SHARE a write reads the period open and commits at once, so a locked period's books would change
+// after its lock. No timing: the test sees each write either wait on a lock (pg_stat_activity) or end.
 func TestPeriodLockWaitsForTheLock(t *testing.T) {
 	t.Parallel()
 	b := newBooks(t)
 	ctx := context.Background()
 	p := b.Make(b.sam, "/fiscal_periods", `{"code":"`+year+`-10","starts_on":"`+year+`-10-01","ends_on":"`+year+`-10-31","close_from":"`+time.Now().Add(time.Hour).UTC().Format(time.RFC3339)+`"}`)
 	entry := b.Make(b.sam, "/journal_entries", `{"posting_date":"`+year+`-09-10","memo":"moved"}`)
+	held := b.Make(b.sam, "/journal_entries", `{"posting_date":"`+year+`-10-10","memo":"held"}`)
+	accounts := map[string]string{}
+	for _, a := range b.Items(b.sam, "/accounts") {
+		accounts[a["code"].(string)] = a["id"].(string)
+	}
+	pair := `{"operations":[{"resource":"journal_lines","op":"create","body":{"journal_entry_id":"` + held + `","account_id":"` + accounts["1100"] + `","debit":"100.00"}},` +
+		`{"resource":"journal_lines","op":"create","body":{"journal_entry_id":"` + held + `","account_id":"` + accounts["4000"] + `","credit":"100.00"}}]}`
+	if c, out, _ := b.Do(b.sam, "POST", "/batch", pair); c != 200 {
+		t.Fatalf("the held entry's pair: %d %v", c, out)
+	}
 	lock, err := b.Pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -348,41 +358,55 @@ func TestPeriodLockWaitsForTheLock(t *testing.T) {
 	if _, err := lock.Exec(ctx, `UPDATE fiscal_periods SET status = 'locked' WHERE id = $1`, p); err != nil {
 		t.Fatalf("the lock: %v", err)
 	}
-	conn, err := b.Pool.Acquire(ctx)
-	if err != nil {
-		t.Fatal(err)
+	type write struct {
+		pid  int
+		done chan error
 	}
-	defer conn.Release()
-	var pid int
-	if err := conn.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() {
-		done <- pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, `UPDATE journal_entries SET posting_date = '`+year+`-10-15' WHERE id = $1`, entry)
-			return err
-		})
-	}()
-	var moved error
-	ended := false
-	b.Eventually("the move waits for the lock, or ends", func() bool {
-		select {
-		case moved = <-done:
-			ended = true
-			return true
-		default:
+	start := func(q, id string) write {
+		conn, err := b.Pool.Acquire(ctx)
+		if err != nil {
+			t.Fatal(err)
 		}
-		return b.Count(`SELECT count(*) FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock'`, pid) == 1
-	})
-	if ended {
-		t.Fatalf("the move did not wait for the period's lock: %v", moved)
+		t.Cleanup(conn.Release)
+		w := write{done: make(chan error, 1)}
+		if err := conn.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&w.pid); err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			w.done <- pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+				_, err := tx.Exec(ctx, q, id)
+				return err
+			})
+		}()
+		return w
+	}
+	writes := map[string]write{
+		"the move of an entry into the period":       start(`UPDATE journal_entries SET posting_date = '`+year+`-10-15' WHERE id = $1`, entry),
+		"the change of a line of the period's entry": start(`UPDATE journal_lines SET debit = debit * 100, credit = credit * 100 WHERE journal_entry_id = $1`, held),
+	}
+	for what, w := range writes {
+		var err error
+		ended := false
+		b.Eventually(what+" waits for the lock, or ends", func() bool {
+			select {
+			case err = <-w.done:
+				ended = true
+				return true
+			default:
+			}
+			return b.Count(`SELECT count(*) FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock'`, w.pid) == 1
+		})
+		if ended {
+			t.Fatalf("%s did not wait for the period's lock: %v", what, err)
+		}
 	}
 	if err := lock.Commit(ctx); err != nil {
 		t.Fatalf("the lock's commit: %v", err)
 	}
-	var pe *pgconn.PgError
-	if err := <-done; !errors.As(err, &pe) || pe.Code != "Z0F02" {
-		t.Errorf("the move after the lock committed: %v, want Z0F02", err)
+	for what, w := range writes {
+		var pe *pgconn.PgError
+		if err := <-w.done; !errors.As(err, &pe) || pe.Code != "Z0F02" {
+			t.Errorf("%s after the lock committed: %v, want Z0F02", what, err)
+		}
 	}
 }

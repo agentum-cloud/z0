@@ -407,6 +407,79 @@ func TestCase08OwnerLinksAnOlderAccount(t *testing.T) {
 	}
 }
 
+// TestCase08HireKeepsTheOwnersLink (19.12 M1): HR hires Leo at a new address while Leo is staff the owner made. While the hire run waits, the
+// owner links Leo's older account by the README's row owner-links. Leo accepts at the new address, which makes a new user, and the hire's link
+// is refused (row hire-flow-links-a-hired, $old.user_id eq null): the run stops at the link, the owner's link stays and the new user is not
+// staff. At leaves_at the offboard disables the account the owner linked.
+func TestCase08HireKeepsTheOwnersLink(t *testing.T) {
+	t.Parallel()
+	w := world(t)
+	admin(w, "employee", "get")
+	w.AddRows("employee", `{"key":"owner-links","when":{"all":[{"field":"$actor.id","eq":"`+w.OwnerID()+`"},{"field":"$request.action","eq":"link"},{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}]},"then":{"effect":"allow"}}`)
+	hr := staffIn(w, "hana", "hr")
+	staffIn(w, "leo", "it")
+	const second = "leo.second@example.com"
+	emp, run, token := hireWaiting(w, hr, "Leo", second)
+	if c, out := w.MoveOut(w.Owner(), "/employees/"+emp, "link", `{"user_id":"`+w.UserID("leo")+`"}`); c != 200 {
+		t.Fatalf("the owner links Leo's account: %d %v", c, out)
+	}
+	if c, out := accept(w, token); c != 204 {
+		t.Fatalf("Leo accepts at the new address: %d %v", c, out)
+	}
+	if got := w.Ends(run); got == "done" || w.Steps(run)["join:0:staff"] != nil {
+		t.Errorf("the hire run of an employee the owner linked is %s: %v, want it stopped at the link (hire-flow-links-a-hired)", got, w.Steps(run))
+	}
+	if got := w.Get(hr, "/employees/"+emp)["user_id"]; got != w.UserID("leo") {
+		t.Errorf("the employee links %v after the accept, want the owner's link %s", got, w.UserID("leo"))
+	}
+	if n := w.Count(`SELECT count(*) FROM staff_members s JOIN users u ON u.id = s.user_id WHERE u.email = $1 AND s.deleted_at IS NULL`, second); n != 0 {
+		t.Errorf("the user of the new address is staff: %d", n)
+	}
+	if c, out := act(w, hr, hr, "/employees/"+emp, "terminate", `{"leaves_at":"`+in(2*time.Second)+`"}`); c != 200 {
+		t.Fatalf("HR terminates: %d %v", c, out)
+	}
+	if off := w.RunOn(w.FlowID("people-offboard"), emp); w.Ends(off) != "done" || w.Steps(off)["off"]["status"] != "completed" {
+		t.Fatalf("the offboard run: %v", w.Steps(off))
+	}
+	if n := w.Count(`SELECT count(*) FROM users WHERE id = $1 AND disabled_at IS NULL`, w.UserID("leo")); n != 0 {
+		t.Errorf("the account the owner linked stays enabled after the offboard: %d", n)
+	}
+}
+
+// TestCase08LinkedStaffNotStray (19.12 L2): Leo is hired and linked. HR makes a second employee with Leo's address and hires it, Leo accepts
+// that invitation too, and HR terminates the second employee. Its offboard's step stray finds Leo by the address, and the row people-offboard
+// of user admits him (people_hired counts any employee), so the shut's when alone (a user made after this employee's own invitation) keeps
+// him enabled.
+func TestCase08LinkedStaffNotStray(t *testing.T) {
+	t.Parallel()
+	w := world(t)
+	hr := staffIn(w, "hana", "hr")
+	_, run1, tok1 := hireWaiting(w, hr, "Leo", erptest.Mail("leo"))
+	if c, out := accept(w, tok1); c != 204 {
+		t.Fatalf("Leo accepts: %d %v", c, out)
+	}
+	if w.Ends(run1) != "done" {
+		t.Fatalf("the first hire: %v", w.Steps(run1))
+	}
+	emp2, run2, tok2 := hireWaiting(w, hr, "Leo again", erptest.Mail("leo"))
+	if c, out := accept(w, tok2); c != 204 {
+		t.Fatalf("Leo accepts the second invitation: %d %v", c, out)
+	}
+	if got := w.Ends(run2); got != "done" {
+		t.Fatalf("the second hire is %s: %v", got, w.Steps(run2))
+	}
+	if c, out := act(w, hr, hr, "/employees/"+emp2, "terminate", `{"leaves_at":"`+in(2*time.Second)+`"}`); c != 200 {
+		t.Fatalf("HR terminates the second: %d %v", c, out)
+	}
+	off := w.RunOn(w.FlowID("people-offboard"), emp2)
+	if got, steps := w.Ends(off), w.Steps(off); got != "done" || steps["stray:0:shut"]["status"] != "skipped" {
+		t.Errorf("the second offboard is %s: %v, want done with stray:0:shut skipped", got, steps)
+	}
+	if n := w.Count(`SELECT count(*) FROM users WHERE email = $1 AND disabled_at IS NULL`, erptest.Mail("leo")); n != 1 {
+		t.Errorf("HR disabled linked staff Leo through a second employee: enabled %d, want 1", n)
+	}
+}
+
 // TestCase13AccessExpires (the port of examples/refund's scenario 13): IT approves a staff member's access request, the flow people-access
 // gives the membership and revokes it at until; a membership IT revoked by hand meanwhile ends the wait, so the flow revokes nothing. Only IT
 // approves, never their own request, the request is at most 90 days and stays as it was approved, and nobody makes a membership by hand.

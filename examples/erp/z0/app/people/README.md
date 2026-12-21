@@ -25,7 +25,9 @@ of a trial that is still running. Customers read their own workspace and rename 
 Controls that hold after the fact. Each test tries every one as staff and gets refused:
 - A hired employee's `user_id` is moved by `link` alone, and only the hire flow's row (and the owner's own row, below) allows it. HR's create or patch of `user_id` is refused,
   and HR's `link` is 403. The flow links only an employee still `hired` (row `hire-flow-links-a-hired`, `$old.status eq hired`): a hire
-  terminated while the run waits is not linked or made staff when they accept, the run stops at the link. `leaves_at` is moved by `terminate` alone. HR edits an employee while it is `offer` or `hired`, and only `name`,
+  terminated while the run waits is not linked or made staff when they accept, the run stops at the link. It links only an employee nobody
+  links yet (`$old.user_id eq null`): an account the owner linked while the run waited stays linked, the run stops at the link, and the
+  offboard disables the owner's choice (TestCase08HireKeepsTheOwnersLink). `leaves_at` is moved by `terminate` alone. HR edits an employee while it is `offer` or `hired`, and only `name`,
   `start_date` and `department_id`. A `left` employee is frozen.
 - The due date of an escalated (`late`) task does not move. HR's patch row asks `$old.status eq open`.
 - An approved access request does not change: the requester edits only while `new`. Approval is direct (`not $actor.via intersects`, the
@@ -39,18 +41,22 @@ Controls that hold after the fact. Each test tries every one as staff and gets r
   `hire-flow-keeps-the-invitation` while it is empty); HR's `invited` is 403. HR's terminate and patch keep the reference and read nothing
   of the invitation.
 - The offboard disables only a user an employee links or the hire invited (row `people-offboard` of user): one an employee links
-  (`people_hired`: `user_id`, which only the hire flow's row and the owner's set), or one made after an invitation of `people-hire` to its
-  address that was accepted (`people_invited`, step `stray`). Step `stray` also skips a user made before this employee's own invitation
-  (its `when` on `$item.created_at` against the kept invitation's `created_at`, as the hire's join), and the row stays the backstop. Any other
+  (`people_hired`: `user_id`, which only the hire flow's row, while it is empty, and the owner's set), or one made after an invitation of
+  `people-hire` to its address that was accepted (`people_invited`, step `stray`). Step `stray` also skips a user made before this employee's
+  own invitation (its `when` on `$item.created_at` against the kept invitation's `created_at`, as the hire's join). That `when` is the only
+  guard for a user another employee links: `people_hired` counts any employee, so the row admits them. Staff Leo, hired and linked, who accepts
+  a second hire's invitation to his address, stays enabled when HR terminates that second employee (TestCase08LinkedStaffNotStray). Any other
   user, the owner's account above all, is untouched: an employee HR makes with the owner's address, hired, accepted by the owner and
   terminated, is marked `left` and the owner stays enabled (TestCase08OwnerInvitedIsNotOffboarded). `people_hired` keeps a hire who changed
   their address after the link in reach (TestCase08TerminateOnLastDay).
 - **An account older than the hire is linked by the owner.** Staff the owner made before HR used the hire flow (an `erptest.Person`, IT,
   HR), a customer who becomes staff, a hire whose clock check failed: the hire's join never links them (the `unmatched` note). The owner
   links the employee to the account with the action `link`, under a row of their own on `employee`, which no seed may name (the owners'
-  ids are the deploy's): `{"key":"owner-links","when":{"all":[{"field":"$actor.id","eq":"<owner's id>"},{"field":"$request.action","eq":"link"}]},"then":{"effect":"allow"}}`,
-  with a `get`. HR has no such row. The offboard then disables by that link (TestCase08OwnerLinksAnOlderAccount; the test's row is the
-  owner's admin row `world-owner-employee`). An employee nobody links is offboarded without a disable: the owner disables and unstaffs by
+  ids are the deploy's). A link chooses whose account the offboard disables, so the row asks what `terminate`'s does: the owner in person,
+  directly, by a session, access, key or oauth token:
+  `{"key":"owner-links","when":{"all":[{"field":"$actor.id","eq":"<owner's id>"},{"field":"$request.action","eq":"link"},{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}]},"then":{"effect":"allow"}}`,
+  with a `get`. HR has no such row. The offboard then disables by that link (TestCase08OwnerLinksAnOlderAccount, whose row is the owner's
+  admin row `world-owner-employee`; TestCase08HireKeepsTheOwnersLink puts this row in force). An employee nobody links is offboarded without a disable: the owner disables and unstaffs by
   hand.
 
 ## Rows on identity's tables
