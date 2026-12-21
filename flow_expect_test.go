@@ -188,6 +188,40 @@ func TestARowTheStepExpects(t *testing.T) {
 	})
 }
 
+// TestAnOkEvaluateReadsNoRow (19.8 FIX M1, FlowExpect `lift`: an ok answer's code and row are empty): a table asked with `expect` answers deny
+// by its row short, and the step completes; a later step reads its row as NULL, not the answering row (which the step row keeps), so the
+// branch of a refusal does not run and the run ends done.
+func TestAnOkEvaluateReadsNoRow(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk, withOpenFlowRules("decision"))
+		_, page := w.call("GET", "/decisions?resource=refund", "")
+		items, _ := page["items"].([]any)
+		if len(items) != 1 {
+			t.Fatalf("the table of the refunds: %v", page)
+		}
+		name, _ := items[0].(map[string]any)["name"].(string)
+		check := `{"stepId":"check","operationId":"evaluate_decision","parameters":{"id":"` + name + `"},"requestBody":{"record_id":"$steps.mk.rid","action":"pay"},` +
+			`"outputs":{"effect":"$response.body#/effect"},"expect":[{"row":"short"}]}`
+		branch := func(id, op string) string {
+			return `{"stepId":"` + id + `","when":{"field":"$steps.check.row","` + op + `":null},"operationId":"create_refund","requestBody":{"amount":1}}`
+		}
+		fid, vid := w.flow("refund", defT(stepMk, check, branch("refused", "ne"), branch("answered", "eq")))
+		activate(t, w.app, "", Refund{}, shortPayDenied(fid))
+		run := w.startIn(map[string]any{"amount": 40}, fid, vid, "bob", "", "k40")
+		if s := w.ends(run); s != fl.RunDone {
+			t.Fatalf("%s: %v", s, w.steps(run))
+		}
+		ok, _ := w.steps(run)["check"]["outcome"].(map[string]any)["ok"].(map[string]any)
+		if statusOf(w, run, "check") != fl.StepCompleted || ok["effect"] != "deny" || ok["row"] != "short" {
+			t.Errorf("check: %v", w.steps(run)["check"])
+		}
+		if r, a := statusOf(w, run, "refused"), statusOf(w, run, "answered"); r != fl.StepSkipped || a != fl.StepCompleted {
+			t.Errorf("refused %q, answered %q: %v", r, a, w.steps(run))
+		}
+	})
+}
+
 // TestExpectRowSaveChecks (19.8, FlowExpect.saved_no_bare): a call lists {"row": k} beside its codes, and a later step reads its code and row;
 // a step that expects names no output code or row of its own. The refusals are in saveRefusals.
 func TestExpectRowSaveChecks(t *testing.T) {

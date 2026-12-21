@@ -93,8 +93,9 @@ Rows a test adds, the owner's ones because no seed may name the owners:
   (`expect: [{"row": "out-of-stock"}]`, story 19.8), so an order with a line short of stock is no incident: the run deletes the order's
   reservations (`short`), cancels the order (`void`) and ends `done`, with no person. A run that stops after its reservations for another
   reason (a gateway that never answers, a link past the wait's cap) is an incident holding stock. `ops-order` declares the undos: each hold
-  deletes its reservation, the intent expires (pending or sent), and the first step's undo cancels the order. A person compensates the run
-  (a row on `flow_run`, for an unpaid order: an intent not captured). Compensating a paid order strands it: the undo
+  deletes its reservation, the intent expires (pending or sent), and the first step's undo cancels the order. No seed or test row lets a
+  person compensate an `ops-order` run, and no test of the ERP compensates one (deferred): the owner adds a row on `flow_run` for that, for
+  an unpaid order (an intent not captured). Compensating a paid order strands it: the undo
   stops at the captured intent (403), the run stays an incident that is `undoing` and never goes forward, the delivered order is never
   invoiced or completed, and its reservation stays held (only the flow deletes one; `terminate` ends the run and releases nothing). A
   refund is not built.

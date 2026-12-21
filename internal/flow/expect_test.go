@@ -4,6 +4,7 @@
 package flow
 
 import (
+	"maps"
 	"testing"
 	"time"
 )
@@ -57,6 +58,37 @@ func TestKeptReadsTheStoredVerdict(t *testing.T) {
 	}
 	if nested := failed(map[string]any{"status": 403, "code": CallNotAllowed, "row": "locked"}); !rematch(s, nested) {
 		t.Errorf("the control keeps nothing: the test shows no hazard")
+	}
+}
+
+// TestAnOkAnswerReadsNoCodeOrRow (FlowExpect `lift`: an ok answer's code and row are empty): a step that expects reads code and row from a
+// refusal only, whatever the step kind; an evaluate's answering row and a field of the answer named code stay in the stored row, unread.
+func TestAnOkAnswerReadsNoCodeOrRow(t *testing.T) {
+	t.Parallel()
+	completed := func(ok map[string]any) map[string]any {
+		return map[string]any{"status": StepCompleted, "outcome": map[string]any{"ok": ok}}
+	}
+	for _, c := range []struct {
+		name string
+		s    Step
+		ok   map[string]any
+	}{
+		{"an evaluate, a row entry", Step{Operation: EvaluateID, ExpectRows: []string{"short"}}, map[string]any{"effect": "deny", "row": "short", "version_id": "v"}},
+		{"an evaluate, a code entry", Step{Operation: EvaluateID, Expect: []string{"precondition_failed"}}, map[string]any{"effect": "deny", "row": "short", "version_id": "v"}},
+		{"a call", Step{Operation: "x", ExpectRows: []string{"locked"}}, map[string]any{"code": "locked", "row": "locked", "id": "r"}},
+		{"a wait", Step{Wait: &WaitFor{}, Expect: []string{IncidentWaitTimeout}}, map[string]any{"outcome": WaitMatched, "code": IncidentWaitTimeout}},
+	} {
+		stored := maps.Clone(c.ok)
+		want := maps.Clone(c.ok)
+		delete(want, "code")
+		delete(want, "row")
+		if out, kept := Kept(c.s, completed(c.ok)); !kept || !maps.Equal(out, want) || !maps.Equal(c.ok, stored) {
+			t.Errorf("%s: %v %v, want %v; stored %v", c.name, out, kept, want, c.ok)
+		}
+	}
+	// a step with no expect reads its answer as it is: no code or row is declared for it
+	if out, _ := Kept(Step{Operation: EvaluateID}, completed(map[string]any{"effect": "deny", "row": "short"})); out["row"] != "short" {
+		t.Errorf("no expect: %v", out)
 	}
 }
 

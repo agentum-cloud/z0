@@ -72,13 +72,20 @@ type Reading struct {
 // Kept is what the later steps read of a step row that is over: the outputs of a step completed, the code of a refusal its `expect` lists, and
 // not_allowed with the row of a refusal by a row it lists, as the match stored it when it judged (ExpectedKey: never matched again here, so a
 // refusal it did not keep, another table's or a nested one's naming the same key, stays one); false for a step that did not complete (skipped,
-// failed with a code or a row it did not list, or with no row).
+// failed with a code or a row it did not list, or with no row). On a step that expects, code and row come only from a refusal: an ok answer
+// reads both empty, whatever its own fields (an evaluate's answering row is stored as row, and is not read as one).
 // Law: FlowExpect.stored_read_agrees
 func Kept(s Step, row map[string]any) (map[string]any, bool) {
 	o, _ := row["outcome"].(map[string]any)
 	switch versionlifeStr(row, "status") {
 	case StepCompleted, StepCompensated: // a step that was undone still has its outputs: the undo of an earlier step may read them
-		if m, _ := o["ok"].(map[string]any); m != nil {
+		m, _ := o["ok"].(map[string]any)
+		if len(s.Expect)+len(s.ExpectRows) > 0 { // the save refuses an output named code or row on such a step
+			m = maps.Clone(m)
+			delete(m, "code")
+			delete(m, "row")
+		}
+		if m != nil {
 			return m, true
 		}
 		return map[string]any{}, true

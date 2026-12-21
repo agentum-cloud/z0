@@ -125,7 +125,9 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   A call also lists rows: `{"row": "<key>"}` takes a refusal by that deny row of the table of the call's target, in force when the step runs,
   as its result, whether the rules refused before the send or in the send's own transaction (the record changed in between: a race). The
   step is `failed`, keeps `{status: 403, code: "not_allowed", row: "<key>", expected: true}`, made nothing, and the later steps read
-  `$steps.<step>.code` (`not_allowed`) and `$steps.<step>.row` (the key; NULL for a code entry), so two rows are told apart:
+  `$steps.<step>.code` (`not_allowed`) and `$steps.<step>.row` (the key; NULL for a code entry), so two rows are told apart. A step
+  that expects and completes reads both as NULL, whatever it called: an `evaluate_decision` keeps the row that answered in its step row,
+  but `$steps.<step>.row` is never that row, so `{"field": "$steps.<step>.row", "ne": null}` runs after a refusal only:
   ```json
   {"stepId": "lock", "operationId": "lock_fiscal_period", "parameters": {"id": "$input.id"}, "expect": [{"row": "not-closing"}]}
   ```
