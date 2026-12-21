@@ -20,7 +20,7 @@ func (Item) Fields() []z0.Field {
 		z0.Bool("flag").Optional(),
 		z0.String("owner").MaxLen(20).Optional(),
 		z0.String("label").MaxLen(20).Optional(),
-		z0.Int("rank").Default(0).Filter().Sort(),
+		z0.Int("rank").Default(0).Filter().Sort(), //mutant:equivalent const-swap a fixture's default is arbitrary: no test reads its value, every twin and path is compared with its pair
 		z0.Enum("stage").Values("draft", "review").Default("draft").Strict(),
 	}
 }
