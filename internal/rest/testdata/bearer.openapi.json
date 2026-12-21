@@ -1565,7 +1565,7 @@
                 }
               }
             },
-            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
+            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again"
           },
           "413": {
             "content": {

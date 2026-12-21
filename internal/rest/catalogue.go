@@ -78,7 +78,7 @@ func Nodes(rs []model.Resource) (map[string]Node, error) {
 		}
 	}
 	b := model.BatchOperation(rs)
-	in := batchRequestBody(rs)["content"].(obj)["application/json"].(obj)["schema"]
+	in := batchRequestBody(rs, options{})["content"].(obj)["application/json"].(obj)["schema"]
 	var n Node
 	var err error
 	if n.Input, err = marshal(in, comps, grammars); err != nil {

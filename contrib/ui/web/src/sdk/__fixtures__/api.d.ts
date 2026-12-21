@@ -3986,7 +3986,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id) */
+            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4617,7 +4617,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description a flow run that is still going works on it */
+            /** @description a record, deleted or not, still names it; or a flow run that is still going works on it */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4910,7 +4910,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id) */
+            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -5504,7 +5504,7 @@ export interface operations {
                         /** Format: uuid */
                         id: string;
                         /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
-                        if_match: number;
+                        if_match?: number;
                         /** @constant */
                         op: "retry";
                         /** @constant */
@@ -5518,7 +5518,7 @@ export interface operations {
                         /** Format: uuid */
                         id: string;
                         /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
-                        if_match: number;
+                        if_match?: number;
                         /** @constant */
                         op: "discard";
                         /** @constant */
@@ -6666,7 +6666,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id) */
+            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7188,7 +7188,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description a flow run that is still going works on it */
+            /** @description a record, deleted or not, still names it; or a flow run that is still going works on it */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7481,7 +7481,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id) */
+            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7761,7 +7761,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description a flow run that is still going works on it */
+            /** @description a record, deleted or not, still names it; or a flow run that is still going works on it */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7966,7 +7966,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id) */
+            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8389,7 +8389,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description a Unique field already has this value */
+            /** @description a Unique field already has this value; or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8526,7 +8526,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description a Unique field already has this value */
+            /** @description a Unique field already has this value; or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -8646,7 +8646,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description a flow run that is still going works on it */
+            /** @description a record, deleted or not, still names it; or a flow run that is still going works on it */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9076,7 +9076,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id) */
+            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9499,7 +9499,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description a Unique field already has this value */
+            /** @description a Unique field already has this value; or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9626,7 +9626,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description a Unique field already has this value */
+            /** @description a Unique field already has this value; or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9728,7 +9728,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description a flow run that is still going works on it */
+            /** @description a record, deleted or not, still names it; or a flow run that is still going works on it */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9837,7 +9837,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description a Unique field already has this value */
+            /** @description a Unique field already has this value; or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10055,7 +10055,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description a Unique field already has this value */
+            /** @description a Unique field already has this value; or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10164,7 +10164,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description a Unique field already has this value */
+            /** @description a Unique field already has this value; or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10280,7 +10280,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description a Unique field already has this value */
+            /** @description a Unique field already has this value; or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10407,7 +10407,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description a Unique field already has this value */
+            /** @description a Unique field already has this value; or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -10600,7 +10600,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id) */
+            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11014,7 +11014,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description a Unique field already has this value */
+            /** @description a Unique field already has this value; or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11442,7 +11442,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id) */
+            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11856,7 +11856,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description a Unique field already has this value */
+            /** @description a Unique field already has this value; or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12290,7 +12290,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id) */
+            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12760,7 +12760,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id) */
+            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13040,7 +13040,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description a flow run that is still going works on it */
+            /** @description a record, deleted or not, still names it; or a flow run that is still going works on it */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13243,7 +13243,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id) */
+            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -13657,7 +13657,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description a Unique field already has this value */
+            /** @description a Unique field already has this value; or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -14091,7 +14091,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id) */
+            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -14514,7 +14514,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description a Unique field already has this value */
+            /** @description a Unique field already has this value; or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -14651,7 +14651,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description a Unique field already has this value */
+            /** @description a Unique field already has this value; or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -14771,7 +14771,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description a flow run that is still going works on it */
+            /** @description a record, deleted or not, still names it; or a flow run that is still going works on it */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15119,7 +15119,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id) */
+            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15533,7 +15533,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description a Unique field already has this value */
+            /** @description a Unique field already has this value; or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -15976,7 +15976,10 @@ export interface operations {
     discard_outbox_message: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description the ETag of the row from an earlier answer; when it is sent the action is refused with 412 if the row has changed */
+                "If-Match"?: string;
+            };
             path: {
                 id: string;
             };
@@ -16001,8 +16004,17 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description not_dead: the row is not one this action may change; stale: it changed after it was judged; approval_refused: the request cited does not allow this run */
+            /** @description not_dead: the row is not one this action may change; stale: it changed after it was judged; approval_refused: the request cited does not allow this run; contention: the record kept changing; try again */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the row changed since the If-Match version */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16024,7 +16036,10 @@ export interface operations {
     retry_outbox_message: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description the ETag of the row from an earlier answer; when it is sent the action is refused with 412 if the row has changed */
+                "If-Match"?: string;
+            };
             path: {
                 id: string;
             };
@@ -16049,8 +16064,17 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description not_dead: the row is not one this action may change; stale: it changed after it was judged; approval_refused: the request cited does not allow this run */
+            /** @description not_dead: the row is not one this action may change; stale: it changed after it was judged; approval_refused: the request cited does not allow this run; contention: the record kept changing; try again */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the row changed since the If-Match version */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16217,7 +16241,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id) */
+            /** @description the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -16619,7 +16643,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description a Unique field already has this value */
+            /** @description a Unique field already has this value; or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;

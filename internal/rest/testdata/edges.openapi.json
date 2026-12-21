@@ -1563,7 +1563,7 @@
                 }
               }
             },
-            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
+            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again"
           },
           "413": {
             "content": {
@@ -2239,7 +2239,7 @@
                 }
               }
             },
-            "description": "a flow run that is still going works on it"
+            "description": "a record, deleted or not, still names it; or a flow run that is still going works on it"
           },
           "412": {
             "content": {
@@ -2805,7 +2805,7 @@
                 }
               }
             },
-            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
+            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again"
           },
           "413": {
             "content": {

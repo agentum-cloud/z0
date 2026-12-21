@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -290,6 +291,56 @@ func TestABatchRefusesAModuleOverride(t *testing.T) {
 	mustHave(t, "a retry with a plain create", code, b, 400, "invalid_batch", "isolations")
 	if s, _, _ := f.stateOf(dead); s != "dead" || f.rowsIn("carriers") != carriers {
 		t.Errorf("the refused batch left the row %s", s)
+	}
+}
+
+// W6-OV L-1: the batch body of the OpenAPI document offers what a batch runs: no variant of a module's override (refused 400), and the outbox
+// moves with if_match offered, never required (their route takes If-Match when it is sent).
+func TestTheBatchBodyOffersNoModuleOverride(t *testing.T) {
+	t.Parallel()
+	f := ovApp(t, nil)
+	code, b := f.do(apAlice, "GET", "/openapi.json", "")
+	var doc struct {
+		Paths map[string]json.RawMessage `json:"paths"`
+	}
+	var batch map[string]struct {
+		RequestBody struct {
+			Content map[string]struct {
+				Schema struct {
+					Properties struct {
+						Operations struct {
+							Items struct {
+								OneOf []struct {
+									Properties map[string]struct {
+										Const string `json:"const"`
+									} `json:"properties"`
+									Required []string `json:"required"`
+								} `json:"oneOf"`
+							} `json:"items"`
+						} `json:"operations"`
+					} `json:"properties"`
+				} `json:"schema"`
+			} `json:"content"`
+		} `json:"requestBody"`
+	}
+	if err := json.Unmarshal([]byte(b), &doc); code != 200 || err != nil {
+		t.Fatalf("the document: %d %v", code, err)
+	}
+	if err := json.Unmarshal(doc.Paths["/batch"], &batch); err != nil {
+		t.Fatalf("the path /batch: %v", err)
+	}
+	seen := map[string]bool{}
+	for _, v := range batch["post"].RequestBody.Content["application/json"].Schema.Properties.Operations.Items.OneOf {
+		op := v.Properties["resource"].Const + "." + v.Properties["op"].Const
+		seen[op] = true
+		if op == "outbox_messages.retry" || op == "outbox_messages.discard" {
+			if _, offered := v.Properties["if_match"]; !offered || slices.Contains(v.Required, "if_match") {
+				t.Errorf("%s: if_match offered %v, required %v; want offered and not required", op, offered, v.Required)
+			}
+		}
+	}
+	if seen["carriers.dispatch"] || !seen["outbox_messages.retry"] || !seen["carriers.create"] {
+		t.Errorf("the batch variants: %v; want no carriers.dispatch, and outbox_messages.retry and carriers.create", seen)
 	}
 }
 

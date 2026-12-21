@@ -44,9 +44,21 @@ func WithOutsideRead(read approval.Outside) Option {
 }
 
 // OutsideItem is one /batch item of an override that writes outside the batch's SERIALIZABLE transaction: its row (operationId), the record
-// and the approval_request it cites ("" for none).
+// and the approval_request it cites ("" for none), and the version its if_match (the If-Match of its route) names: 0 for none, -1 for a
+// validator z0 did not issue, which matches no version.
 type OutsideItem struct {
 	Row, ID, Cites string
+	IfMatch        int64
+}
+
+// IfMatch is the version the If-Match header of req names, as a write's route reads it: 0 when there is none (an outbox move takes it when it
+// is sent), -1 for a validator z0 did not issue (weak, or not a version), which matches no version. ok is false when the header cannot be
+// used (several, a list, * or not quoted): the problem is answered.
+func IfMatch(w http.ResponseWriter, req *http.Request) (version int64, ok bool) {
+	if len(req.Header.Values("If-Match")) == 0 {
+		return 0, true
+	}
+	return ifMatch(w, req)
 }
 
 // Outside runs every item of a /batch whose rows are all overrides that write outside a SERIALIZABLE transaction (core's outbox moves, at

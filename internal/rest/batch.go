@@ -164,7 +164,7 @@ func (h batchHandler) runOutside(w http.ResponseWriter, req *http.Request, ops [
 	}
 	items := make([]OutsideItem, len(ops))
 	for i, op := range ops {
-		items[i] = OutsideItem{Row: op.row.ID, ID: op.id, Cites: op.cites}
+		items[i] = OutsideItem{Row: op.row.ID, ID: op.id, Cites: op.cites, IfMatch: op.ifMatch}
 	}
 	failed, err := h.outside(req.Context(), items, dry)
 	if err != nil {
@@ -378,13 +378,18 @@ func runBatch(ctx context.Context, tx model.Tx, ops []batchOp, by model.Stamp) (
 	return model.Record{"results": results}, true, nil
 }
 
-// batchRequestBody is the request body of the batch for OpenAPI: one variant for each operation of each resource.
-func batchRequestBody(rs []model.Resource) obj {
+// batchRequestBody is the request body of the batch for OpenAPI: one variant for each operation of each resource that a batch runs. cfg
+// names the overrides: a module's (WithOverride alone) is refused in a batch and has no variant; one WithOutside names (an outbox move) takes
+// if_match when it is sent, as its route takes If-Match, and never needs it.
+func batchRequestBody(rs []model.Resource, cfg options) obj {
 	id := obj{"type": "string", "format": "uuid"}
 	ifMatch := obj{"type": "integer", "minimum": 1, "description": "the version of the record the operation expects; if it has changed the batch fails with 412"}
 	var ops []obj
 	for _, r := range rs {
 		for _, row := range batchRows(operations(r)) {
+			if _, served := cfg.overrides[row.ID]; served && !cfg.outsideOf[row.ID] {
+				continue
+			}
 			props, required := obj{"op": obj{"const": row.Name}, "resource": obj{"const": r.Plural}}, []string{"resource", "op"}
 			if row.On == model.OnRecord {
 				props["id"] = id
@@ -392,7 +397,9 @@ func batchRequestBody(rs []model.Resource) obj {
 			}
 			if row.Version {
 				props["if_match"] = ifMatch
-				required = append(required, "if_match")
+				if !cfg.outsideOf[row.ID] {
+					required = append(required, "if_match")
+				}
 			}
 			if row.Writes {
 				props["approval_request"] = obj{"type": "string", "format": "uuid", "description": "the approval_request this operation is the one run of (the header Approval-Request of the same write)"}

@@ -450,7 +450,10 @@ func (t Tx) Restore(resource, id string) (map[string]any, error) {
 // the first write of its first Do is the one the request allows: it must be this Action of the row's own move on
 // the row's record, made as the request's own actor and Via, with the body the request holds. That write binds the request, which is used in
 // the same transaction (a Do refused leaves it open); every other write, and every later Do, cites nothing. Any other first write, and a first Do
-// as another principal, is refused with nothing written: the error matches [ErrForbidden].
+// as another principal, is refused with nothing written: the error matches [ErrForbidden], and so does a citation the request does not allow
+// (not open, another principal's, another record, version or body). There is no public name for approval_refused: the handler answers the
+// error as any refusal (core's own routes answer it 409 approval_refused). body is compared as the request holds it, so a body the handler
+// computes (a stamp, a digest) never matches, and such an override cannot be approved.
 func (t Tx) Action(resource, id, action string, body map[string]any) (map[string]any, error) {
 	return t.cited(resource, id, action, body, func() (map[string]any, error) {
 		out, err := t.d.Action(resource, id, action, body)

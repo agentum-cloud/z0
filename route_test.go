@@ -214,8 +214,9 @@ func TestStartRefusesABadRoute(t *testing.T) {
 	}
 }
 
-// MCP refuses the action an override serves (rg3a-10): the document of the record has no control for it, and the handler does not run.
-func TestMCPRefusesAnOverriddenAction(t *testing.T) {
+// MCP offers a visitor (no token) no control for the action an override serves (rg3a-10): its run is refused, and the handler does not run.
+// A token that holds the action's scope runs it through MCP: TestAnOverrideIsAlikeOnEveryPath.
+func TestMCPOffersAVisitorNoOverriddenAction(t *testing.T) {
 	t.Parallel()
 	var ran atomic.Int32
 	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { ran.Add(1); _, _ = io.WriteString(w, `{}`) })

@@ -168,3 +168,57 @@ func TestARunnerPurgesOnlyWhenAsked(t *testing.T) {
 		}
 	}
 }
+
+// rcOnly is a Store whose Do and View fail the test: a runner that opened a SERIALIZABLE (or a REPEATABLE READ) transaction is seen.
+type rcOnly struct {
+	model.Store
+	t *testing.T
+}
+
+func (s rcOnly) Do(context.Context, func(model.Tx) error) error {
+	s.t.Error("the runner called Store.Do")
+	return errors.New("no Do")
+}
+
+func (s rcOnly) View(context.Context, func(model.Tx) error) error {
+	s.t.Error("the runner called Store.View")
+	return errors.New("no View")
+}
+
+// The fence of the claim, the run and the purge of internal/repo's rcSites (W6-OB L5): each runs in a READ COMMITTED transaction of its own,
+// through Store.ReadCommitted, never Store.Do or Store.View. A failed delivery and a good one end, and the purge forgets the delivered row.
+func TestTheRunnerUsesReadCommittedAlone(t *testing.T) {
+	t.Parallel()
+	s := testdb.NewStore(t)
+	testdb.Runs(t, s, "h") // the instance of s is live and runs h: its runners claim
+	good, bad := model.NewID(), model.NewID()
+	if err := s.Do(t.Context(), func(tx model.Tx) error {
+		return tx.EnqueueAll([]model.Message{
+			{ID: good, Handler: "h", Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now()},
+			{ID: bad, Handler: "h", Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now()},
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r := outbox.New(rcOnly{s, t}, "h", func(_ context.Context, m model.Message) error {
+		if m.ID == bad {
+			return errors.New("down")
+		}
+		return nil
+	})
+	r.Runners, r.Poll, r.Purge = 2, time.Millisecond, true
+	if worked, err := r.Step(t.Context()); !worked || err != nil { // the claim, and the end of each row
+		t.Fatalf("step: %v %v", worked, err)
+	}
+	r.Now = func() time.Time { return time.Now().Add(30 * 24 * time.Hour) } // a month on: the delivered row is past what is kept
+	ctx, stop := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	r.Run(ctx) // its first act is the purge
+	stop()
+	var kept bool
+	if err := s.View(t.Context(), func(tx model.Tx) (err error) { _, kept, err = tx.Message(good, "h"); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if kept {
+		t.Error("the purge kept the delivered row")
+	}
+}

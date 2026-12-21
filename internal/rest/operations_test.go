@@ -170,7 +170,7 @@ func TestTheSpecIsTheTable(t *testing.T) {
 				t.Errorf("%s: 415, 412 or 422 do not follow from its row", op.Key(r))
 			}
 			for _, oc := range op.Outcomes {
-				applies := oc.When == model.Always || oc.When == model.IfUnique && len(r.UniqueIndexes()) > 0 || oc.When == model.IfNotUnique && len(r.UniqueIndexes()) == 0
+				applies := oc.When == model.Always || oc.When == model.IfUnique && len(r.UniqueIndexes()) > 0
 				if applies && o.Responses[strconv.Itoa(oc.Status)] == nil {
 					t.Errorf("%s: the outcome %d is not in the spec", op.Key(r), oc.Status)
 				}

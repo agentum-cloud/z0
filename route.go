@@ -35,8 +35,10 @@ import (
 // action's control to a token that holds its scope, never to a visitor) with the caller's address. /batch refuses the action (400): the handler
 // may commit a refusal of its own (a count of failures), which a batch would roll back. A citation of an approval_request (the header
 // Approval-Request, MCP's approval_request) binds the first write of the handler's first Do, which must be the action itself on its record
-// ([Tx.Action]). The OpenAPI entry of the action is the Route's own: its
-// Summary, Body, Answer and Status.
+// ([Tx.Action]). A citation the request does not allow fails that Do with an error that matches [ErrForbidden] (z0 has no public name for
+// approval_refused): the handler answers it as it answers any refusal, where core's own routes answer 409 approval_refused. The request holds
+// the Action's body, so an action whose body the handler computes (a stamp, a digest) never matches a request made before and is never
+// approved. The OpenAPI entry of the action is the Route's own: its Summary, Body, Answer and Status.
 type Route struct {
 	Method, Path string
 	// ID is the operationId: the name a client generated from the OpenAPI document gives the route.

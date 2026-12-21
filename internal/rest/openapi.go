@@ -101,7 +101,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 		}
 	}
 	batch := specOperation(model.Resource{}, batchOperation(rs))
-	batch["requestBody"] = batchRequestBody(rs)
+	batch["requestBody"] = batchRequestBody(rs, cfg)
 	batch["responses"].(obj)["200"].(obj)["content"] = obj{"application/json": obj{"schema": batchResult(rs)}}
 	paths["/batch"] = obj{"post": batch}
 	paths["/"] = obj{"get": obj{"operationId": "entry", "summary": "the entry of the service: a link to every resource",
@@ -252,10 +252,14 @@ func specOperation(r model.Resource, op operation) obj {
 	}
 
 	responses := obj{strconv.Itoa(op.Success): specSuccess(r, op, ref)}
+	texts := map[int][]string{} // one response a status: the meanings of its outcomes joined (a Unique clash; or the record kept changing)
 	for _, oc := range op.Outcomes {
 		if oc.When.Holds(r) {
-			responses[strconv.Itoa(oc.Status)] = problemResp(oc.Text)
+			texts[oc.Status] = append(texts[oc.Status], oc.Text)
 		}
+	}
+	for status, t := range texts {
+		responses[strconv.Itoa(status)] = problemResp(strings.Join(t, "; or "))
 	}
 	if op.Returns {
 		responses["200"] = obj{"description": "z0 Hypermedia only (Accept: " + mediaHyper + "): " + op.SuccessMsg + ", and the record as it is now",

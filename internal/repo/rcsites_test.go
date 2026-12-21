@@ -34,9 +34,9 @@ var rcSites = map[string]string{
 	"internal/postgres/filerows.go: DropFile":         "TestTheUploadStatementsRunAtReadCommitted",
 	"internal/postgres/files.go: Put":                 "TestAChunkBlockedByADoomWritesNothing",
 	"internal/postgres/files.go: Delete":              "TestADoomWaitsForAChunkAndTheWipeDeletesIt",
-	"internal/outbox/outbox.go: claim":                "TestTwoBatchClaimsAtOnceTakeDisjointRows",    // a batch claim: SKIP LOCKED rows, one id each, the fence
-	"internal/outbox/outbox.go: run":                  "TestAStaleEndOfALostClaimChangesNothing",     // the end of a row: one UPDATE under the claim's own id
-	"internal/outbox/outbox.go: purge":                "TestNoSerializableTransactionReadsTheOutbox", // delivered rows (final) and the registry's prune
+	"internal/outbox/outbox.go: claim":                "TestTwoBatchClaimsAtOnceTakeDisjointRows",    // a batch claim: SKIP LOCKED rows, one id each, the fence (level: TestTheRunnerUsesReadCommittedAlone)
+	"internal/outbox/outbox.go: run":                  "TestAStaleEndOfALostClaimChangesNothing",     // the end of a row: one UPDATE under the claim's own id (level: TestTheRunnerUsesReadCommittedAlone)
+	"internal/outbox/outbox.go: purge":                "TestNoSerializableTransactionReadsTheOutbox", // delivered rows (final) and the registry's prune (level: TestTheRunnerUsesReadCommittedAlone)
 	"contrib/identity/identity.go: readCommitted":     "TestTheLogoutTheTouchAndTheRequestRunAtReadCommitted",
 	"contrib/identity/logout.go: signOut":             "TestALogoutRacingAnEndOfTheSessionEndsItOnce",
 	"contrib/identity/authorize.go: storeRequest":     "TestAuthRequestIsReadByDigestOrByThePruneOnly",

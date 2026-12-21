@@ -7528,7 +7528,7 @@
                 }
               }
             },
-            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
+            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again"
           },
           "413": {
             "content": {
@@ -8429,7 +8429,7 @@
                 }
               }
             },
-            "description": "a flow run that is still going works on it"
+            "description": "a record, deleted or not, still names it; or a flow run that is still going works on it"
           },
           "412": {
             "content": {
@@ -9028,7 +9028,7 @@
                 }
               }
             },
-            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
+            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again"
           },
           "413": {
             "content": {
@@ -10090,8 +10090,7 @@
                           "required": [
                             "resource",
                             "op",
-                            "id",
-                            "if_match"
+                            "id"
                           ],
                           "type": "object"
                         },
@@ -10122,8 +10121,7 @@
                           "required": [
                             "resource",
                             "op",
-                            "id",
-                            "if_match"
+                            "id"
                           ],
                           "type": "object"
                         },
@@ -12777,7 +12775,7 @@
                 }
               }
             },
-            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
+            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again"
           },
           "413": {
             "content": {
@@ -13508,7 +13506,7 @@
                 }
               }
             },
-            "description": "a flow run that is still going works on it"
+            "description": "a record, deleted or not, still names it; or a flow run that is still going works on it"
           },
           "412": {
             "content": {
@@ -14113,7 +14111,7 @@
                 }
               }
             },
-            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
+            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again"
           },
           "413": {
             "content": {
@@ -14510,7 +14508,7 @@
                 }
               }
             },
-            "description": "a flow run that is still going works on it"
+            "description": "a record, deleted or not, still names it; or a flow run that is still going works on it"
           },
           "412": {
             "content": {
@@ -15003,7 +15001,7 @@
                 }
               }
             },
-            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
+            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again"
           },
           "413": {
             "content": {
@@ -15443,7 +15441,7 @@
                 }
               }
             },
-            "description": "a Unique field already has this value"
+            "description": "a Unique field already has this value; or the record kept changing; try again"
           },
           "412": {
             "content": {
@@ -15854,7 +15852,7 @@
                 }
               }
             },
-            "description": "a Unique field already has this value"
+            "description": "a Unique field already has this value; or the record kept changing; try again"
           },
           "412": {
             "content": {
@@ -16010,7 +16008,7 @@
                 }
               }
             },
-            "description": "a flow run that is still going works on it"
+            "description": "a record, deleted or not, still names it; or a flow run that is still going works on it"
           },
           "412": {
             "content": {
@@ -16976,7 +16974,7 @@
                 }
               }
             },
-            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
+            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again"
           },
           "413": {
             "content": {
@@ -17441,7 +17439,7 @@
                 }
               }
             },
-            "description": "a Unique field already has this value"
+            "description": "a Unique field already has this value; or the record kept changing; try again"
           },
           "412": {
             "content": {
@@ -17855,7 +17853,7 @@
                 }
               }
             },
-            "description": "a Unique field already has this value"
+            "description": "a Unique field already has this value; or the record kept changing; try again"
           },
           "412": {
             "content": {
@@ -17991,7 +17989,7 @@
                 }
               }
             },
-            "description": "a flow run that is still going works on it"
+            "description": "a record, deleted or not, still names it; or a flow run that is still going works on it"
           },
           "412": {
             "content": {
@@ -18179,7 +18177,7 @@
                 }
               }
             },
-            "description": "a Unique field already has this value"
+            "description": "a Unique field already has this value; or the record kept changing; try again"
           },
           "412": {
             "content": {
@@ -18555,7 +18553,7 @@
                 }
               }
             },
-            "description": "a Unique field already has this value"
+            "description": "a Unique field already has this value; or the record kept changing; try again"
           },
           "412": {
             "content": {
@@ -18743,7 +18741,7 @@
                 }
               }
             },
-            "description": "a Unique field already has this value"
+            "description": "a Unique field already has this value; or the record kept changing; try again"
           },
           "412": {
             "content": {
@@ -18948,7 +18946,7 @@
                 }
               }
             },
-            "description": "a Unique field already has this value"
+            "description": "a Unique field already has this value; or the record kept changing; try again"
           },
           "412": {
             "content": {
@@ -19156,7 +19154,7 @@
                 }
               }
             },
-            "description": "a Unique field already has this value"
+            "description": "a Unique field already has this value; or the record kept changing; try again"
           },
           "412": {
             "content": {
@@ -19595,7 +19593,7 @@
                 }
               }
             },
-            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
+            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again"
           },
           "413": {
             "content": {
@@ -20013,7 +20011,7 @@
                 }
               }
             },
-            "description": "a Unique field already has this value"
+            "description": "a Unique field already has this value; or the record kept changing; try again"
           },
           "412": {
             "content": {
@@ -21018,7 +21016,7 @@
                 }
               }
             },
-            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
+            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again"
           },
           "413": {
             "content": {
@@ -21436,7 +21434,7 @@
                 }
               }
             },
-            "description": "a Unique field already has this value"
+            "description": "a Unique field already has this value; or the record kept changing; try again"
           },
           "412": {
             "content": {
@@ -22443,7 +22441,7 @@
                 }
               }
             },
-            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
+            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again"
           },
           "413": {
             "content": {
@@ -23305,7 +23303,7 @@
                 }
               }
             },
-            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
+            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again"
           },
           "413": {
             "content": {
@@ -23714,7 +23712,7 @@
                 }
               }
             },
-            "description": "a flow run that is still going works on it"
+            "description": "a record, deleted or not, still names it; or a flow run that is still going works on it"
           },
           "412": {
             "content": {
@@ -24221,7 +24219,7 @@
                 }
               }
             },
-            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
+            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again"
           },
           "413": {
             "content": {
@@ -24639,7 +24637,7 @@
                 }
               }
             },
-            "description": "a Unique field already has this value"
+            "description": "a Unique field already has this value; or the record kept changing; try again"
           },
           "412": {
             "content": {
@@ -25658,7 +25656,7 @@
                 }
               }
             },
-            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
+            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again"
           },
           "413": {
             "content": {
@@ -26122,7 +26120,7 @@
                 }
               }
             },
-            "description": "a Unique field already has this value"
+            "description": "a Unique field already has this value; or the record kept changing; try again"
           },
           "412": {
             "content": {
@@ -26557,7 +26555,7 @@
                 }
               }
             },
-            "description": "a Unique field already has this value"
+            "description": "a Unique field already has this value; or the record kept changing; try again"
           },
           "412": {
             "content": {
@@ -26713,7 +26711,7 @@
                 }
               }
             },
-            "description": "a flow run that is still going works on it"
+            "description": "a record, deleted or not, still names it; or a flow run that is still going works on it"
           },
           "412": {
             "content": {
@@ -27570,7 +27568,7 @@
                 }
               }
             },
-            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
+            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again"
           },
           "413": {
             "content": {
@@ -27988,7 +27986,7 @@
                 }
               }
             },
-            "description": "a Unique field already has this value"
+            "description": "a Unique field already has this value; or the record kept changing; try again"
           },
           "412": {
             "content": {
@@ -28999,6 +28997,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "the ETag of the row from an earlier answer; when it is sent the action is refused with 412 if the row has changed",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -29026,7 +29033,17 @@
                 }
               }
             },
-            "description": "not_dead: the row is not one this action may change; stale: it changed after it was judged; approval_refused: the request cited does not allow this run"
+            "description": "not_dead: the row is not one this action may change; stale: it changed after it was judged; approval_refused: the request cited does not allow this run; contention: the record kept changing; try again"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the row changed since the If-Match version"
           },
           "default": {
             "content": {
@@ -29063,6 +29080,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "the ETag of the row from an earlier answer; when it is sent the action is refused with 412 if the row has changed",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -29090,7 +29116,17 @@
                 }
               }
             },
-            "description": "not_dead: the row is not one this action may change; stale: it changed after it was judged; approval_refused: the request cited does not allow this run"
+            "description": "not_dead: the row is not one this action may change; stale: it changed after it was judged; approval_refused: the request cited does not allow this run; contention: the record kept changing; try again"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the row changed since the If-Match version"
           },
           "default": {
             "content": {
@@ -29466,7 +29502,7 @@
                 }
               }
             },
-            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
+            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again"
           },
           "413": {
             "content": {
@@ -29837,7 +29873,7 @@
                 }
               }
             },
-            "description": "a Unique field already has this value"
+            "description": "a Unique field already has this value; or the record kept changing; try again"
           },
           "412": {
             "content": {

@@ -6,13 +6,17 @@ package z0
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -202,6 +206,66 @@ func TestEachOutboxActionHasItsOwnScope(t *testing.T) {
 	mustHave(t, "a batch of retry with its scope", code, b, 200)
 	if s, _, _ := f.stateOf(id); s != "pending" {
 		t.Errorf("a batch of retry left the row %q, want pending", s)
+	}
+}
+
+// W6-OV L-5 (RFC 9110 13.1.1): an outbox move evaluates the If-Match it is sent, on its route and as a batch item's if_match: another
+// revision, or a validator z0 did not issue, is 412 and the row stays; the row's own runs; none runs as before.
+func TestAnOutboxMoveHonoursIfMatch(t *testing.T) {
+	t.Parallel()
+	f := obApp(t, apVerify, allowAll())
+	dead := f.row("ghost", "dead")
+	for _, tag := range []string{`"2"`, `W/"1"`, `"x"`} {
+		code, b := f.do(apAlice, "POST", "/outbox_messages/"+dead+"/retry", "", "If-Match", tag)
+		mustHave(t, "a retry with If-Match "+tag, code, b, 412, "precondition_failed")
+	}
+	code, b := f.do(apAlice, "POST", "/batch", `{"operations":[{"resource":"outbox_messages","op":"retry","id":"`+dead+`","if_match":2}]}`)
+	mustHave(t, "a batch retry with if_match 2", code, b, 412, "precondition_failed", `"index":0`)
+	if s, _, _ := f.stateOf(dead); s != "dead" {
+		t.Fatalf("a refused move left the row %s", s)
+	}
+	if code, b = f.do(apAlice, "POST", "/outbox_messages/"+dead+"/retry", "", "If-Match", `"1.z0"`); code != 204 {
+		t.Fatalf("a retry with the row's own ETag: %d %s", code, b)
+	}
+	other := f.row("ghost", "dead")
+	if code, b = f.do(apAlice, "POST", "/batch", `{"operations":[{"resource":"outbox_messages","op":"discard","id":"`+other+`","if_match":1}]}`); code != 200 {
+		t.Errorf("a batch discard with the row's if_match: %d %s", code, b)
+	}
+	third := f.row("ghost", "dead")
+	if code, b = f.do(apAlice, "POST", "/outbox_messages/"+third+"/discard", ""); code != 204 {
+		t.Errorf("a discard with no If-Match: %d %s", code, b)
+	}
+}
+
+// 19.9 L2: a move that meets contention answers 409 contention, and one past its time 503 timeout, as every route does, and logs no Error
+// line for a retried failure (the store already said Warn); any other error is still the server's 500 and an Error line.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
+func TestAnOutboxMoveAnswersContentionAsEveryRoute(t *testing.T) {
+	logs := &syncBuffer{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	serial := &pgconn.PgError{Code: "40001"}
+	for _, c := range []struct {
+		err   error
+		code  int
+		want  string
+		error bool
+	}{
+		{fmt.Errorf("%w: %w", model.ErrContention, serial), 409, `"code":"contention"`, false},
+		{fmt.Errorf("%w: %w", model.ErrTimeout, serial), 503, `"code":"timeout"`, false},
+		{errors.New("boom"), 500, `"code":"internal_error"`, true},
+	} {
+		before := strings.Count(logs.String(), "level=ERROR")
+		w := httptest.NewRecorder()
+		outboxReply(w, httptest.NewRequest("POST", "/outbox_messages/x/retry", nil), "retry", c.err)
+		if w.Code != c.code || !strings.Contains(w.Body.String(), c.want) {
+			t.Errorf("%v: %d %s, want %d %s", c.err, w.Code, w.Body.String(), c.code, c.want)
+		}
+		if errs := strings.Count(logs.String(), "level=ERROR") - before; (errs > 0) != c.error {
+			t.Errorf("%v: %d Error lines, want any: %v", c.err, errs, c.error)
+		}
 	}
 }
 

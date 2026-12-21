@@ -94,7 +94,6 @@ type Applies int
 const (
 	Always       Applies = iota
 	IfUnique             // the resource has a Unique field
-	IfNotUnique          // it has none
 	IfReferenced         // another resource has an edge to it
 	IfEdge               // the resource has an edge: its get takes expand
 )
@@ -104,8 +103,6 @@ func (a Applies) Holds(r Resource) bool {
 	switch a {
 	case IfUnique:
 		return len(r.UniqueIndexes()) > 0
-	case IfNotUnique:
-		return len(r.UniqueIndexes()) == 0
 	case IfReferenced:
 		return len(r.Inbound) > 0
 	case IfEdge:
@@ -114,7 +111,8 @@ func (a Applies) Holds(r Resource) bool {
 	return true
 }
 
-// Outcome is a status an operation can answer with besides its success, and what it means. A 415 (the body is not JSON), a 412 (the
+// Outcome is a status an operation can answer with besides its success, and what it means; the OpenAPI document joins the meanings of
+// one status ("a Unique field already has this value; or the record kept changing; try again"). A 415 (the body is not JSON), a 412 (the
 // version is stale) and a 422 (the Idempotency-Key was used with another request) follow from the Body, the Version and the
 // Idempotent of the operation and are not listed.
 type Outcome struct {
@@ -284,6 +282,7 @@ func table(r Resource) []Operation {
 		return o
 	}
 	notFound := Outcome{404, TextNotFound, Always, "not_found"}
+	busy := Outcome{409, TextBusy, Always, "contention"} // a create or a patch whose retry budget is spent: beside a Unique clash, never instead of it
 	rows := []Operation{
 		op("list", "list_"+r.Plural, "GET", "", Operation{
 			Result: ResultPage, Success: 200, SuccessMsg: "a page of " + r.Plural,
@@ -291,7 +290,7 @@ func table(r Resource) []Operation {
 		}),
 		op("create", "create_"+r.Name, "POST", "", Operation{
 			Writes: true, Body: BodyCreate, Hooked: true, Result: ResultRecord, Success: 201, SuccessMsg: "created", Idempotent: true,
-			Outcomes: []Outcome{{400, TextInvalid, Always, "invalid_record"}, {409, TextTaken, Always, "unique_conflict"}},
+			Outcomes: []Outcome{{400, TextInvalid, Always, "invalid_record"}, {409, TextTaken, Always, "unique_conflict"}, busy},
 		}),
 		op("get", "get_"+r.Name, "GET", "/{id}", Operation{
 			Needs: StateLive, Result: ResultRecord, Success: 200, SuccessMsg: r.Name,
@@ -304,7 +303,7 @@ func table(r Resource) []Operation {
 		op("patch", "patch_"+r.Name, "PATCH", "/{id}", Operation{
 			Summary: "JSON Merge Patch: a field is set, null removes it, absent is kept",
 			Needs:   StateLive, Writes: true, Body: BodyPatch, Hooked: true, Result: ResultRecord, Success: 200, SuccessMsg: "patched", Version: true, Idempotent: true,
-			Outcomes: []Outcome{{400, TextInvalid, Always, "invalid_record"}, notFound, {409, TextClash, IfUnique, "unique_conflict"}, {409, TextBusy, IfNotUnique, "contention"}},
+			Outcomes: []Outcome{{400, TextInvalid, Always, "invalid_record"}, notFound, {409, TextClash, IfUnique, "unique_conflict"}, busy},
 		}),
 		op("delete", "delete_"+r.Name, "DELETE", "/{id}", Operation{ //nolint:dupl // one row per verb: the two rows repeat by design
 			Summary: "hide the record; restore brings it back",
@@ -366,7 +365,7 @@ func actionRow(r Resource, m Action) Operation {
 	return Operation{
 		Name: m.Name, Op: OpPatch, ID: m.ID(r), Method: "POST", Path: "/{id}/" + m.Name, Summary: words(m.ID(r)), On: OnRecord, Action: &m,
 		Needs: StateLive, Writes: true, Body: body, Hooked: true, Result: ResultRecord, Success: 200, SuccessMsg: m.Name, Version: true, Idempotent: true,
-		Outcomes: []Outcome{{400, "the body is not valid, or the record cannot take the action from where it is (action_refused)", Always, "invalid_record"}, {404, TextNotFound, Always, "not_found"}, {409, TextClash, IfUnique, "unique_conflict"}, {409, TextBusy, IfNotUnique, "contention"}},
+		Outcomes: []Outcome{{400, "the body is not valid, or the record cannot take the action from where it is (action_refused)", Always, "invalid_record"}, {404, TextNotFound, Always, "not_found"}, {409, TextClash, IfUnique, "unique_conflict"}, {409, TextBusy, Always, "contention"}},
 	}
 }
 
