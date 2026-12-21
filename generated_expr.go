@@ -6,6 +6,7 @@ package z0
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/agentum-cloud/z0/internal/condition"
@@ -37,11 +38,42 @@ func exprs(rs []model.Resource, wheres map[string]where) []error {
 			if f.CheckExpr != "" {
 				if err := check(r, f); err != nil {
 					fault("Check", err)
+					continue
+				}
+			}
+			if f.Type == model.Decimal && (f.Min != nil || f.Max != nil) && !r.Unstored && !r.ReadOnly {
+				if err := bounds(r, f); err != nil {
+					fault("Min or Max", err)
 				}
 			}
 		}
 	}
 	return errs
+}
+
+// bounds adds the Min and Max of f, a Decimal field of r, to the CHECK of its table, beside its Check: the engine refuses a body past them
+// with the 400 of an Int's bound, and the database refuses a write the module's own SQL makes. numeric compares exactly; NULL passes.
+func bounds(r model.Resource, f *model.Field) error {
+	var cs []model.Cond
+	if f.Min != nil {
+		cs = append(cs, model.CondCmp(f.Name, model.Gte, strconv.FormatInt(*f.Min, 10)))
+	}
+	if f.Max != nil {
+		cs = append(cs, model.CondCmp(f.Name, model.Lte, strconv.FormatInt(*f.Max, 10)))
+	}
+	ws, err := r.Scope(cs)
+	if err != nil {
+		return err
+	}
+	sql, err := postgres.CheckSQL(r, ws)
+	if err != nil {
+		return err
+	}
+	if f.CheckSQL != "" {
+		sql = "(" + sql + ") AND (" + f.CheckSQL + ")"
+	}
+	f.CheckSQL = sql
+	return nil
 }
 
 // generatedAs binds the GeneratedAs of f, a field of r, and writes its SQL into f, or the field its fold reads.

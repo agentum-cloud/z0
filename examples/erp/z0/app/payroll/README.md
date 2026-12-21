@@ -36,7 +36,7 @@ the previous run is always the last approved one.
   approved run, whose slot is the only free one.
 - The person who opened a run does not approve it (`Writers()` and `four-eyes`), and their vote does not count for the variance (the
   `votes` input leaves out the votes of the run's writers).
-- No gross is negative and the tax rate is from 0 to 1 (`gross-not-negative`, `tax-rate-0-to-1`).
+- No gross is negative and the tax rate is from 0 to 1 (`Min` and `Max` on the Decimals: a 400, and a CHECK of the table).
 
 A run that names the last approved run and is never approved (an each past its ceiling leaves it a draft, or any staff member opens one)
 holds the chain's one free slot. A staff member cancels it (`TestCase09CancelUnapproved`):

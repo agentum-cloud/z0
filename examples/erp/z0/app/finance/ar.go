@@ -105,7 +105,7 @@ func (InvoiceLine) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("description").MaxLen(200),
 		z0.Int("qty").Min(1),
-		z0.Decimal("unit_price", 12, 2),
+		z0.Decimal("unit_price", 12, 2).Min(0),
 		z0.Decimal("amount", 14, 2).GeneratedAs(`{"*":[{"ref":"$record.qty"},{"ref":"$record.unit_price"}]}`),
 	}
 }

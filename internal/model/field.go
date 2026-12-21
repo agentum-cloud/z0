@@ -52,7 +52,8 @@ type Field struct {
 	// Pattern is an RE2 expression a text field's whole value must match (it is anchored: ^(?:Pattern)$); a value that does not is a
 	// wrong_type with the pattern in its detail. The OpenAPI schema carries the anchored form, so a JSON Schema validator and Violation agree.
 	Pattern string
-	// Min and Max bound an Int field; nil is no bound. Go 1.26 writes one as new(int64(0)).
+	// Min and Max bound an Int or a Decimal field (a whole number, compared exactly with the decimal); nil is no bound. Go 1.26 writes one as
+	// new(int64(0)).
 	Min, Max *int64
 	// Precision and Scale are the digits of a Decimal, in all and after the point: numeric(Precision, Scale).
 	Precision, Scale int
@@ -362,8 +363,8 @@ func (f Field) validateRules() error {
 	if (f.Precision != 0 || f.Scale != 0 || f.Type == Decimal) && (f.Type != Decimal || f.Precision < 1 || f.Precision > MaxDecimalDigits || f.Scale < 0 || f.Scale > f.Precision) {
 		return fmt.Errorf("the Precision and Scale are for a Decimal field, 1 to %d digits and a Scale from 0 to the Precision", MaxDecimalDigits)
 	}
-	if (f.Min != nil || f.Max != nil) && f.Type != Int {
-		return fmt.Errorf("a Min or Max is for an Int field")
+	if (f.Min != nil || f.Max != nil) && f.Type != Int && f.Type != Decimal {
+		return fmt.Errorf("a Min or Max is for an Int or a Decimal field")
 	}
 	switch {
 	case f.MinLength < 0 || f.MaxLength < 0:

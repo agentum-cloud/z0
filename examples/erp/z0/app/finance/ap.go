@@ -18,7 +18,7 @@ type VendorBill struct{ z0.Schema }
 func (VendorBill) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("reference").MaxLen(60).Comment("The vendor's number of the bill."),
-		z0.Decimal("amount", 14, 2),
+		z0.Decimal("amount", 14, 2).Min(0),
 		z0.Time("due_at").Filter().Comment("When the vendor must be paid."),
 		z0.Enum("status").Values("new", "approved", "scheduled", "paid").Default("new").Strict().Filter(),
 		z0.Enum("due").Values("no", "yes").Default("no").Strict().Filter().Comment("yes once the bill falls due within the week (the flow ap-due)."),
@@ -49,7 +49,7 @@ func (VendorBillLine) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("description").MaxLen(200),
 		z0.Int("qty").Min(1),
-		z0.Decimal("unit_price", 12, 2),
+		z0.Decimal("unit_price", 12, 2).Min(0),
 		z0.Decimal("amount", 14, 2).GeneratedAs(`{"*":[{"ref":"$record.qty"},{"ref":"$record.unit_price"}]}`),
 	}
 }

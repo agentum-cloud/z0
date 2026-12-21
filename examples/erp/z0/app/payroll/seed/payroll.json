@@ -2,8 +2,6 @@
 {"name":"payroll_profile","resource":"payroll_profile","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"staff-writes","when":{"all":[{"field":"$request.action","in":["create","update","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
- {"key":"gross-not-negative","when":{"all":[{"field":"$request.action","in":["create","update","patch"]},{"field":"gross","lt":0}]},"then":{"effect":"deny"}},
- {"key":"tax-rate-0-to-1","when":{"all":[{"field":"$request.action","in":["create","update","patch"]},{"any":[{"field":"tax_rate","lt":0},{"field":"tax_rate","gt":1}]}]},"then":{"effect":"deny"}},
  {"key":"run","when":{"all":[{"field":"$actor.id","eq":{"flow":"payroll-run"}},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}]}},
 {"name":"payroll_run","resource":"payroll_run","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},
   {"name":"total","value":{"sum":{"resource":"payslip","field":"net","where":{"field":"payroll_run_id","eq":{"ref":"$record.id"}}}}},

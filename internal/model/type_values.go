@@ -144,6 +144,13 @@ func decimalRule(f Field, s string) (code, why string) {
 	case len(whole) > f.Precision-f.Scale:
 		return CodeWrongType, "have at most " + strconv.Itoa(f.Precision-f.Scale) + " digits before the point"
 	}
+	x, _ := new(big.Rat).SetString(s) // exact: never a float
+	switch {
+	case f.Min != nil && x.Cmp(new(big.Rat).SetInt64(*f.Min)) < 0:
+		return CodeTooSmall, fmt.Sprintf("be at least %d", *f.Min)
+	case f.Max != nil && x.Cmp(new(big.Rat).SetInt64(*f.Max)) > 0:
+		return CodeTooLarge, fmt.Sprintf("be at most %d", *f.Max)
+	}
 	return "", ""
 }
 

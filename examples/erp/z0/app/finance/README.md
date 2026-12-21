@@ -24,7 +24,7 @@ warning was logged at the start.
 
 | Case | Verdict | Flows and rows | Tests, wall time |
 |---|---|---|---|
-| 4 bills, the weekly run, the bank | data plus integration Go (the bank handler) | ap-due, ap-weekly-run; four-eyes, approved-bill-kept, amount-is-lines, over-approval-level (no writer's vote), not-negative, over-weekly-limit | `TestCase04BillApprovalAndWeeklyRun` 13.1 s, `TestCase04BankSendOnce` 13.3 s, `TestCase04BillRules` 7.6 s, `TestBankConnectionOwnerOnly` 7.0 s |
+| 4 bills, the weekly run, the bank | data plus integration Go (the bank handler) | ap-due, ap-weekly-run; four-eyes, approved-bill-kept, amount-is-lines, over-approval-level (no writer's vote), over-weekly-limit; `Min(0)` on the amounts | `TestCase04BillApprovalAndWeeklyRun` 13.1 s, `TestCase04BankSendOnce` 13.3 s, `TestCase04BillRules` 7.6 s, `TestBankConnectionOwnerOnly` 7.0 s |
 | 5 dunning by due date | data | ar-dunning (`at` due_at + 168h); issued-invoice-frozen, staff-redates | `TestCase05DunningByDueDate` 302.7 s, `TestCase05RedatedInvoice` 302.7 s |
 | 6 close and lock | data plus SQL (the lock, the kept dates, the ledger) | gl-close (`at` close_from), gl-lock; tasks-open, period-locked | `TestCase06CloseAndLock` 12.8 s, `TestJournalEntryBalances` 8.7 s |
 | G5 numbering | SQL | none | `TestNumberingGapFree` 7.9 s, `TestNumberingRollback` 8.5 s |
@@ -63,7 +63,7 @@ warning was logged at the start.
   its lines are frozen with it, and the approve is refused unless `amount` is the sum of its lines (`amount-is-lines`, an input `sum` of
   the lines; a bill with no line cannot be summed, so the row refuses it too). The approval level of case 1 is a row on the amount: over
   50,000.00 the approve needs a second person's vote (`over-approval-level`), and the vote of a writer of the bill does not count (the
-  `votes` input leaves out an approval whose `created_by` is in `$request.writers`), so the level asks a third person. No amount or unit price is negative (`not-negative`), so
+  `votes` input leaves out an approval whose `created_by` is in `$request.writers`), so the level asks a third person. No amount or unit price is negative (`Min(0)` on the Decimal: a 400, and a CHECK of the table), so
   `over-weekly-limit` sums only positive payments. An issued invoice is never updated or patched (`issued-invoice-frozen`); its due date
   moves by the action `redate`, which has its own staff row.
 - **An approved run is never written again (a dependency of agents, case 19).** The agents' budget on `payment_run` (`agents-*` rows, the

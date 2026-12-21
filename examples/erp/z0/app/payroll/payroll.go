@@ -16,8 +16,8 @@ type PayrollProfile struct{ z0.Schema }
 func (PayrollProfile) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("name").MaxLen(200).Title(),
-		z0.Decimal("gross", 12, 2),
-		z0.Decimal("tax_rate", 5, 4).Comment("The share of the gross withheld, 0.2000 for a fifth."),
+		z0.Decimal("gross", 12, 2).Min(0),
+		z0.Decimal("tax_rate", 5, 4).Min(0).Max(1).Comment("The share of the gross withheld, 0.2000 for a fifth."),
 		z0.Enum("status").Values("active", "left").Default("active").Filter(),
 	}
 }

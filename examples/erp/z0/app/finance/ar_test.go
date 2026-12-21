@@ -6,6 +6,7 @@ package finance_test
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -148,7 +149,7 @@ func TestInvoicePostsJournalOrNothing(t *testing.T) {
 	if inv := b.Get(b.sam, "/invoices/"+late); inv["status"] != "draft" || inv["total"] != nil {
 		t.Errorf("the refused invoice: %v", inv)
 	}
-	if c, out, _ := b.Do(b.sam, "POST", "/invoice_lines", `{"invoice_id":"`+late+`","description":"refund","qty":1,"unit_price":"-5.00"}`); c != 403 || out["row"] != "not-negative" {
+	if c, out, _ := b.Do(b.sam, "POST", "/invoice_lines", `{"invoice_id":"`+late+`","description":"refund","qty":1,"unit_price":"-5.00"}`); c != 400 || !strings.Contains(fmt.Sprint(out["errors"]), "too_small") {
 		t.Errorf("a negative line: %d %v", c, out)
 	}
 }

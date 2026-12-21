@@ -4,6 +4,8 @@
 package finance_test
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -186,11 +188,11 @@ func TestCase04BillRules(t *testing.T) {
 	if c, out := cited(b.World, b.kim, "/vendor_bills/"+large, "approve", "", r); c != 200 {
 		t.Errorf("a bill over the level approved with a second person's vote: %d %v", c, out)
 	}
-	if c, out, _ := b.Do(b.sam, "POST", "/vendor_bills", `{"vendor_id":"`+v+`","reference":"B-N","amount":"-60000.00","due_at":"`+time.Now().Add(time.Hour).UTC().Format(time.RFC3339)+`"}`); c != 403 || out["row"] != "not-negative" {
+	if c, out, _ := b.Do(b.sam, "POST", "/vendor_bills", `{"vendor_id":"`+v+`","reference":"B-N","amount":"-60000.00","due_at":"`+time.Now().Add(time.Hour).UTC().Format(time.RFC3339)+`"}`); c != 400 || !strings.Contains(fmt.Sprint(out["errors"]), "too_small") {
 		t.Errorf("a negative bill: %d %v", c, out)
 	}
 	draft := b.newBill(v, "5.00", "5.00")
-	if c, out, _ := b.Do(b.sam, "POST", "/vendor_bill_lines", `{"vendor_bill_id":"`+draft+`","description":"refund","qty":1,"unit_price":"-5.00"}`); c != 403 || out["row"] != "not-negative" {
+	if c, out, _ := b.Do(b.sam, "POST", "/vendor_bill_lines", `{"vendor_bill_id":"`+draft+`","description":"refund","qty":1,"unit_price":"-5.00"}`); c != 400 || !strings.Contains(fmt.Sprint(out["errors"]), "too_small") {
 		t.Errorf("a negative line: %d %v", c, out)
 	}
 }

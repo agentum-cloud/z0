@@ -5,6 +5,7 @@ package payroll_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -182,13 +183,13 @@ func TestCase09Variance(t *testing.T) {
 func TestCase09RunChain(t *testing.T) {
 	t.Parallel()
 	p := newPay(t)
-	for body, row := range map[string]string{
-		`{"name":"x","gross":"-3000.00","tax_rate":"0.2000"}`: "gross-not-negative",
-		`{"name":"x","gross":"3000.00","tax_rate":"5.0000"}`:  "tax-rate-0-to-1",
-		`{"name":"x","gross":"3000.00","tax_rate":"-0.1000"}`: "tax-rate-0-to-1",
+	for body, code := range map[string]string{ // the fields' Min and Max
+		`{"name":"x","gross":"-3000.00","tax_rate":"0.2000"}`: "too_small",
+		`{"name":"x","gross":"3000.00","tax_rate":"5.0000"}`:  "too_large",
+		`{"name":"x","gross":"3000.00","tax_rate":"-0.1000"}`: "too_small",
 	} {
-		if c, out, _ := p.Do(p.sam, "POST", "/payroll_profiles", body); c != 403 || out["row"] != row {
-			t.Errorf("a profile %s: %d %v, want 403 %s", body, c, out, row)
+		if c, out, _ := p.Do(p.sam, "POST", "/payroll_profiles", body); c != 400 || !strings.Contains(fmt.Sprint(out["errors"]), code) {
+			t.Errorf("a profile %s: %d %v, want 400 %s", body, c, out, code)
 		}
 	}
 	p.payees(3, "3000.00")

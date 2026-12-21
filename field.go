@@ -385,10 +385,12 @@ func (b *FieldBuilder) MaxLen(n int) *FieldBuilder { b.f.MaxLength = n; return b
 // pattern. It is an error of the schema on a field that is not text, or when the expression does not compile. Experimental.
 func (b *FieldBuilder) Pattern(re string) *FieldBuilder { b.f.Pattern = re; return b }
 
-// Min sets the smallest value an Int field may hold; a smaller one answers 400.
+// Min sets the smallest value an Int or a Decimal field may hold; a smaller one answers 400 too_small. On a Decimal it is compared exactly
+// (no float) and is also a CHECK of the table (<plural>_<field>_check, with the field's [FieldBuilder.Check]), so the module's own SQL cannot
+// write past it either.
 func (b *FieldBuilder) Min(n int64) *FieldBuilder { b.f.Min = &n; return b }
 
-// Max sets the largest value an Int field may hold; a larger one answers 400.
+// Max sets the largest value an Int or a Decimal field may hold; a larger one answers 400 too_large. On a Decimal it is a CHECK as Min is.
 func (b *FieldBuilder) Max(n int64) *FieldBuilder { b.f.Max = &n; return b }
 
 // Strict says the field changes only by its actions, on any field. A record starts at the Default, or empty for an Optional field with
