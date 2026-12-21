@@ -254,8 +254,8 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 		return allowedAs(ctx, req, principal(model.ActorFrom(ctx))) // the actor of the context: its Via is part of who asks, a row on $actor.via reads it
 	}
 	var j *dec.Judge
-	patchable := func(ctx context.Context, resource string) (bool, bool, error) { // a flow save's warnings read the tables in force
-		return j.Patchable(model.ReaderFrom(ctx), resource)
+	patchable := func(ctx context.Context, resource, action string) (bool, bool, error) { // a flow save's warnings read the tables in force
+		return j.Patchable(model.ReaderFrom(ctx), resource, action)
 	}
 	o := c.decisions
 	o.Needs = c.needsAt // an activation that would fail a handler's Need is refused, as the start is

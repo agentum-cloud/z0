@@ -101,7 +101,7 @@
  {"stepId":"linked","operationId":"get_employee","parameters":{"id":"$input.id"},"outputs":{"user_id":"$response.body#/user_id"}},
  {"stepId":"unmatched","when":{"field":"$steps.linked.user_id","eq":null},"operationId":"create_notification","requestBody":{"employee_id":"$input.id","text":"No user has this address as it is written (the case counts), or its user existed before the invitation: the hire is not linked"}}]}},
 {"name":"people-onboarding-late","definition":{"trigger":{"at":{"resource":"onboarding_task","field":"due_at"},"criteria":{"field":"$input.status","eq":"open"}},"steps":[
- {"stepId":"late","operationId":"escalate_onboarding_task","parameters":{"id":"$input.id"},"expect":["action_refused"]}]}},
+ {"stepId":"late","operationId":"escalate_onboarding_task","parameters":{"id":"$input.id"}}]}},
 {"name":"people-offboard","definition":{"trigger":{"at":{"resource":"employee","field":"leaves_at"},"criteria":{"field":"$input.status","eq":"leaving"}},"steps":[
  {"stepId":"off","when":{"field":"$input.user_id","ne":null},"operationId":"disable_user","parameters":{"id":"$input.user_id"}},
  {"stepId":"unstaff","when":{"field":"$input.user_id","ne":null},"each":{"operationId":"list_staff_members","parameters":{"user_id":"$input.user_id"}},
@@ -125,7 +125,7 @@
 {"name":"people-trial-nudge","definition":{"trigger":{"at":{"resource":"workspace","field":"trial_ends_at","offset":"-264h"},"criteria":{"field":"$input.status","eq":"trial"}},"steps":[
  {"stepId":"nudge","operationId":"create_notification","requestBody":{"user_id":"$input.user_id","text":"Your trial ends in 11 days"}}]}},
 {"name":"people-trial-end","definition":{"trigger":{"at":{"resource":"workspace","field":"trial_ends_at"},"criteria":{"field":"$input.status","eq":"trial"}},"steps":[
- {"stepId":"end","operationId":"expire_workspace","parameters":{"id":"$input.id"},"expect":["action_refused"]}]}},
+ {"stepId":"end","operationId":"expire_workspace","parameters":{"id":"$input.id"}}]}},
 {"name":"people-mfa-nudge","definition":{"trigger":{"type":"group_member.create","criteria":{"all":[{"field":"$input.team","eq":"mfa-required"},{"field":"$input.enrol_by","ne":null}]}},"steps":[
  {"stepId":"user","operationId":"get_user","parameters":{"id":"$input.user_id"},"outputs":{"mfa":"$response.body#/mfa_confirmed_at"},"end":{"field":"$steps.user.mfa","ne":null}},
  {"stepId":"first","operationId":"create_notification","requestBody":{"user_id":"$input.user_id","text":"Your group signs in with a second factor: enrol one"}},

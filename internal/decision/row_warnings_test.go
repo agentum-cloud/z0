@@ -163,19 +163,24 @@ func TestARowThatReadsAFieldTheTableCanHideWarns(t *testing.T) {
 // write_after_decided (19.11, from 18.23 G1 H1): a vendor bill moves new -> submitted -> approved -> paid, and cancel leaves new and
 // submitted. G1's staff-writes allowed update and patch at every state, so the bill's writer changed the amount after the approver's vote;
 // the save warns that row, at the sinks paid and cancelled, and the table still saves; a delete row is warned as well. A row that names
-// the status ($old.status, or status: a write leaves it as it is), a deny row on a state for the same writes (G1's fix, approved-bill-kept),
-// a create row, a row for a handler and the actions (a move of the status, or of another field) warn nothing.
+// the status ($old.status; $new.status or status when the status is Strict: a write leaves it as it is), a deny row on a state for the
+// same writes (G1's fix, approved-bill-kept; one on the flag too, the ponytail of checkSinks), a create row, a row whose top-level conjunct
+// names a handler and the actions (a move of the status, or of another field) warn nothing. $new.status and status of a status that is not
+// Strict, and a handler inside an any or under a not are warned (19.11 FIX1, F3 b and c).
 func TestAWriteAllowedAfterTheDecidingStateWarns(t *testing.T) {
 	t.Parallel()
 	bill := model.Resource{Name: "vendor_bill", Plural: "vendor_bills", Fields: []model.Field{{Name: "amount", Type: model.Decimal},
-		{Name: "status", Type: model.String, Enum: []string{"new", "submitted", "approved", "paid", "cancelled"}},
+		{Name: "status", Type: model.String, Enum: []string{"new", "submitted", "approved", "paid", "cancelled"}, Strict: true},
 		{Name: "flag", Type: model.String, Enum: []string{"none", "held"}}},
 		Actions: []model.Action{{Name: "submit", Field: "status", From: []string{"new"}, To: "submitted"},
 			{Name: "approve", Field: "status", From: []string{"submitted"}, To: "approved"},
 			{Name: "pay", Field: "status", From: []string{"approved"}, To: "paid"},
 			{Name: "cancel", Field: "status", From: []string{"new", "submitted"}, To: "cancelled"},
 			{Name: "hold", Field: "flag", From: []string{"none"}, To: "held"}, {Name: "release", Field: "flag", From: []string{"held"}, To: "none"}}}
-	cat := AppOf([]model.Resource{bill})
+	loose := bill // its status is not Strict: a patch moves it, so $new.status and status read what the write leaves, not the stored state
+	loose.Name, loose.Plural, loose.Fields = "loose_bill", "loose_bills", slices.Clone(bill.Fields)
+	loose.Fields[1].Strict = false
+	cat := AppOf([]model.Resource{bill, loose})
 	cat.Handlers = []string{"finance"}
 	table := func(rows ...string) []byte {
 		for i := range rows {
@@ -189,24 +194,37 @@ func TestAWriteAllowedAfterTheDecidingStateWarns(t *testing.T) {
 	denyRow := func(when string) string { return `{"when":` + when + `,"then":{"effect":"deny"}}` }
 	before := `{"field":"$old.status","in":["new","submitted"]}`
 	kept := denyRow(`{"all":[` + act(`"update","patch"`) + `,{"field":"$old.status","in":["approved","paid","cancelled"]}]}`)
+	handler := `{"field":"$request.handler","eq":"finance"}`
 	for name, c := range map[string]struct {
-		rows []string
-		want string // the pointer warned, "" for none
+		rows  []string
+		want  string // the pointer warned, "" for none
+		loose bool   // the table is loose_bill's
 	}{
-		"G1 H1: staff-writes":               {[]string{allowRow(`{"all":[` + act(`"create","update","patch"`) + `,` + staff + `]}`)}, "/rows/0/when"},
-		"a row with no when":                {[]string{`{"then":{"effect":"allow"}}`}, "/rows/0"},
-		"a delete row":                      {[]string{allowRow(`{"all":[` + act(`"delete"`) + `,` + staff + `]}`)}, "/rows/0/when"},
-		"an action on another field":        {[]string{allowRow(act(`"hold"`))}, ""},
-		"the row names the states before":   {[]string{allowRow(`{"all":[` + act(`"update","patch"`) + `,` + before + `]}`)}, ""},
-		"the row names the status":          {[]string{allowRow(`{"all":[` + act(`"delete"`) + `,{"field":"status","eq":"new"}]}`)}, ""},
-		"G1's fix: a deny row keeps it":     {[]string{allowRow(`{"all":[` + act(`"create","update","patch"`) + `,` + staff + `]}`), kept}, ""},
-		"a deny row on another state keeps": {[]string{allowRow(act(`"patch"`)), denyRow(`{"all":[` + act(`"patch"`) + `,{"field":"$old.flag","eq":"held"}]}`)}, ""},
-		"a create row":                      {[]string{allowRow(act(`"create","get","list"`))}, ""},
-		"a handler's row":                   {[]string{allowRow(`{"all":[` + act(`"patch"`) + `,{"field":"$request.handler","eq":"finance"}]}`)}, ""},
-		"the moves of the status":           {[]string{allowRow(act(`"submit","approve","pay","cancel"`))}, ""},
-		"a deny row on another write keeps": {[]string{allowRow(act(`"patch"`)), denyRow(`{"all":[` + act(`"update"`) + `,{"field":"$old.status","eq":"paid"}]}`)}, "/rows/0/when"},
+		"G1 H1: staff-writes":               {[]string{allowRow(`{"all":[` + act(`"create","update","patch"`) + `,` + staff + `]}`)}, "/rows/0/when", false},
+		"a row with no when":                {[]string{`{"then":{"effect":"allow"}}`}, "/rows/0", false},
+		"a delete row":                      {[]string{allowRow(`{"all":[` + act(`"delete"`) + `,` + staff + `]}`)}, "/rows/0/when", false},
+		"an action on another field":        {[]string{allowRow(act(`"hold"`))}, "", false},
+		"the row names the states before":   {[]string{allowRow(`{"all":[` + act(`"update","patch"`) + `,` + before + `]}`)}, "", false},
+		"the row names the status":          {[]string{allowRow(`{"all":[` + act(`"delete"`) + `,{"field":"status","eq":"new"}]}`)}, "", false},
+		"$new.status of a Strict status":    {[]string{allowRow(`{"all":[` + act(`"patch"`) + `,{"field":"$new.status","eq":"new"}]}`)}, "", false},
+		"$new.status of a loose status":     {[]string{allowRow(`{"all":[` + act(`"patch"`) + `,{"field":"$new.status","eq":"new"}]}`)}, "/rows/0/when", true},
+		"status of a loose status":          {[]string{allowRow(`{"all":[` + act(`"patch"`) + `,{"field":"status","eq":"new"}]}`)}, "/rows/0/when", true},
+		"$old.status of a loose status":     {[]string{allowRow(`{"all":[` + act(`"patch"`) + `,{"field":"$old.status","eq":"new"}]}`)}, "", true},
+		"G1's fix: a deny row keeps it":     {[]string{allowRow(`{"all":[` + act(`"create","update","patch"`) + `,` + staff + `]}`), kept}, "", false},
+		"a deny row on another state keeps": {[]string{allowRow(act(`"patch"`)), denyRow(`{"all":[` + act(`"patch"`) + `,{"field":"$old.flag","eq":"held"}]}`)}, "", false},
+		"a create row":                      {[]string{allowRow(act(`"create","get","list"`))}, "", false},
+		"a handler's row":                   {[]string{allowRow(`{"all":[` + act(`"patch"`) + `,` + handler + `]}`)}, "", false},
+		"a handler alone":                   {[]string{allowRow(handler)}, "", false},
+		"a handler inside an any":           {[]string{allowRow(`{"all":[` + act(`"patch"`) + `,{"any":[` + handler + `,` + staff + `]}]}`)}, "/rows/0/when", false},
+		"a handler under a not":             {[]string{allowRow(`{"all":[` + act(`"patch"`) + `,{"not":` + handler + `}]}`)}, "/rows/0/when", false},
+		"the moves of the status":           {[]string{allowRow(act(`"submit","approve","pay","cancel"`))}, "", false},
+		"a deny row on another write keeps": {[]string{allowRow(act(`"patch"`)), denyRow(`{"all":[` + act(`"update"`) + `,{"field":"$old.status","eq":"paid"}]}`)}, "/rows/0/when", false},
 	} {
-		got, err := CheckDecisionTable(cat, "vendor_bill", table(c.rows...))
+		res := "vendor_bill"
+		if c.loose {
+			res = "loose_bill"
+		}
+		got, err := CheckDecisionTable(cat, res, table(c.rows...))
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -225,14 +243,23 @@ func TestAWriteAllowedAfterTheDecidingStateWarns(t *testing.T) {
 	}
 }
 
-// Patchable (19.11, what a flow save's expect_unreachable asks): whether an allow row of the table in force may judge a patch, the request a
-// call of an action past its From is judged as. An action-only table answers no, a patch row (or a row of every action) yes, a deny row on a
-// patch no; with no table in force, a closed one, or a read that fails, nothing is in force and the save says nothing.
+// Patchable (19.11, what a flow save's expect_unreachable asks): whether an allow row of the table in force that may judge the action may also
+// judge a patch, the request a call of the action past its From is judged as. An action-only table answers no, and so does a patch row of no
+// caller of the action (a person's edit: G1 L1's staff-writes, which hid the case, 19.11 FIX1 F2); a row of the action and a patch, or of
+// every action, yes; a deny row on a patch no; with no table in force, a closed one, or a read that fails, nothing is in force and the save
+// says nothing. G1 L1 is its fiscal_period table of 17adcd00 with the inputs dropped and the flows' ids written in.
 func TestPatchableReadsTheTableInForce(t *testing.T) {
 	t.Parallel()
-	res := model.Resource{Name: "w", Plural: "ws", Fields: []model.Field{{Name: "status", Type: model.String, Enum: []string{"open", "locked"}}},
-		Actions: []model.Action{{Name: "lock", Field: "status", From: []string{"open"}, To: "locked"}}}
+	res := model.Resource{Name: "w", Plural: "ws", Fields: []model.Field{{Name: "status", Type: model.String, Enum: []string{"open", "closing", "locked"}}},
+		Actions: []model.Action{{Name: "start_close", Field: "status", From: []string{"open"}, To: "closing"},
+			{Name: "lock", Field: "status", From: []string{"closing"}, To: "locked"}}}
 	j := New([]model.Resource{res}, nil, Options{})
+	g1 := `{"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]}]},"then":{"effect":"allow"}},` +
+		`{"key":"staff-writes","when":{"all":[{"field":"$request.action","in":["create","update","patch"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}},` +
+		`{"key":"staff-closes","when":{"all":[{"field":"$request.action","in":["start_close","lock"]},{"field":"$request.kind","eq":"person"},` +
+		`{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}]},"then":{"effect":"allow"}},` +
+		`{"key":"close","when":{"all":[{"field":"$actor.id","eq":"0b6c3f1e-6a4e-4d5b-9b1a-3c2d1e0f9a81"},{"field":"$request.action","in":["get","list","start_close"]}]},"then":{"effect":"allow"}},` +
+		`{"key":"lock","when":{"all":[{"field":"$actor.id","eq":"5d2e7a90-1c3b-4f6e-8a7d-2b9c0e4f6a13"},{"field":"$request.action","in":["get","lock"]}]},"then":{"effect":"allow"}}`
 	table := func(rows string) map[string]map[string]any {
 		return map[string]map[string]any{"v1": {"id": "v1", "decision_id": "d-id", "table": json.RawMessage(
 			`{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + rows + `]}`)}}
@@ -248,10 +275,13 @@ func TestPatchableReadsTheTableInForce(t *testing.T) {
 		"a closed table":        {inForceReads{d, table(`{"key":"r","when":{"field":"dropped","eq":1},"then":{"effect":"allow"}}`)}, false, false, false},
 		"the action alone":      {inForceReads{d, table(`{"key":"r","when":{"field":"$request.action","eq":"lock"},"then":{"effect":"allow"}}`)}, false, true, false},
 		"a deny of a patch":     {inForceReads{d, table(`{"key":"r","when":{"field":"$request.action","eq":"patch"},"then":{"effect":"deny"}}`)}, false, true, false},
-		"a patch row":           {inForceReads{d, table(`{"key":"r","when":{"field":"$request.action","in":["lock","patch"]},"then":{"effect":"allow"}}`)}, true, true, false},
+		"a patch row of lock":   {inForceReads{d, table(`{"key":"r","when":{"field":"$request.action","in":["lock","patch"]},"then":{"effect":"allow"}}`)}, true, true, false},
 		"a row of every action": {inForceReads{d, table(`{"key":"r","when":{"field":"status","eq":"open"},"then":{"effect":"allow"}}`)}, true, true, false},
+		"a patch row alone":     {inForceReads{d, table(`{"key":"r","when":{"field":"$request.action","eq":"patch"},"then":{"effect":"allow"}}`)}, false, true, false},
+		"G1 L1's table":         {inForceReads{d, table(g1)}, false, true, false},
+		"G1 L1's, lock patches": {inForceReads{d, table(strings.Replace(g1, `"in":["get","lock"]`, `"in":["get","lock","patch"]`, 1))}, true, true, false},
 	} {
-		patch, inForce, err := j.Patchable(c.rd, "w")
+		patch, inForce, err := j.Patchable(c.rd, "w", "lock")
 		if patch != c.patch || inForce != c.inForce || (err != nil) != c.err {
 			t.Errorf("%s: patch %v, in force %v, %v; want %v, %v", name, patch, inForce, err, c.patch, c.inForce)
 		}

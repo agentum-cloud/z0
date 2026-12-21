@@ -71,5 +71,5 @@
  {"stepId":"tell","operationId":"create_agent_notice","requestBody":{"agent_profile_id":"$input.agent_profile_id","outbound_message_id":"$input.id","text":"Your agent drafted a message"}}]}},
 {"name":"agents-sponsor-gone","definition":{"trigger":{"type":"user.disable"},"steps":[
  {"stepId":"agents","each":{"operationId":"list_agent_profiles","parameters":{"sponsor_id":"$input.id","status":"active"}},"steps":[
-  {"stepId":"suspend","operationId":"suspend_agent_profile","parameters":{"id":"$item.id"},"expect":["action_refused"]}]}]}}
+  {"stepId":"suspend","operationId":"suspend_agent_profile","parameters":{"id":"$item.id"}}]}]}}
 ]

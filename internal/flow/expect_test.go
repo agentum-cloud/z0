@@ -6,8 +6,10 @@ package flow
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -119,10 +121,12 @@ func TestTheSaveOfARowEntry(t *testing.T) {
 	}
 }
 
-// expect_unreachable (19.11, from 18.23 G1 L1 and G3 L11): a call of an action past its From is judged as a patch, so under a table whose allow
-// rows name the action alone, expect: ["action_refused"] is never met. G1's gl-lock expected it of lock_fiscal_period, G3's people-offboard of
-// revoke_invitation in an each's body: the save warns at the step's expect and keeps the definition. A table with a row that may judge a patch,
-// no table in force, a row entry, another code, a call of no action and a save with no table reader warn nothing.
+// expect_unreachable (19.11, from 18.23 G1 L1 and G3 L11): a call of an action past its From is judged as a patch, so under a table where no
+// allow row of the action may judge a patch, expect: ["action_refused"] is never met. G1's gl-lock expected it of lock_fiscal_period, G3's
+// people-offboard of revoke_invitation in an each's body: the save warns at the step's expect and keeps the definition, the action asked by
+// name. A table with such a row, no table in force, a row entry, another code, a call of no action and a save with no table reader warn
+// nothing; nor does a table the caller may not get (its decision row, as a step's decision is found), unless the save is the seed's own; nor
+// a resource no decision names. The real table read through the judge is the root's TestAnUnreachableExpectWarnsOnlyToItsReader.
 func TestAnUnreachableExpectWarns(t *testing.T) {
 	t.Parallel()
 	status := func(values ...string) model.Field {
@@ -134,30 +138,47 @@ func TestAnUnreachableExpectWarns(t *testing.T) {
 		{Name: "invitation", Plural: "invitations", Fields: []model.Field{status("pending", "accepted", "revoked")}, Actions: []model.Action{
 			{Name: "revoke", Field: "status", From: []string{"pending"}, To: "revoked"}}},
 	}
-	tables := map[string]bool{"fiscal_period": false, "invitation": false} // in force, by resource: whether a row may judge a patch
-	patchable := func(_ context.Context, r string) (patch, inForce bool, err error) {
+	tables := map[string]bool{"fiscal_period": false, "invitation": false} // in force, by resource: whether a row of the action may judge a patch
+	var asked []string
+	patchable := func(_ context.Context, r, action string) (patch, inForce bool, err error) {
+		asked = append(asked, r+"."+action)
 		patch, inForce = tables[r]
 		return patch, inForce, nil
 	}
+	named := decisionRows{"fiscal_period": {"id": "d-fp", "resource": "fiscal_period"}, "invitation": {"id": "d-inv", "resource": "invitation"}}
 	gl := `{"stepId":"lock","operationId":"lock_fiscal_period","parameters":{"id":"$input.id"},"expect":%s}`
 	offboard := `{"stepId":"off","each":{"operationId":"list_invitations"},"steps":[{"stepId":"uninvite","operationId":"revoke_invitation","parameters":{"id":"$item.id"},"expect":%s}]}`
 	for name, c := range map[string]struct {
 		step, expect string
 		tables       map[string]bool
 		reader       bool
+		decisions    decisionRows
+		hidden, own  bool   // the caller's get of the decision is refused; the save is the seed's own
 		want         string // the pointer warned, "" for none
 	}{
-		"G1 L1: gl-lock":                  {gl, `["action_refused"]`, tables, true, "/definition/steps/0/expect"},
-		"G3 L11: offboard's uninvite":     {offboard, `["unique_conflict","action_refused"]`, tables, true, "/definition/steps/0/steps/0/expect"},
-		"a row may judge a patch":         {gl, `["action_refused"]`, map[string]bool{"fiscal_period": true}, true, ""},
-		"no table in force":               {gl, `["action_refused"]`, map[string]bool{}, true, ""},
-		"a row entry (19.8's fix)":        {gl, `[{"row":"not-closing"}]`, tables, true, ""},
-		"another code":                    {gl, `["precondition_failed"]`, tables, true, ""},
-		"a patch is no action":            {`{"stepId":"p","operationId":"patch_fiscal_period","parameters":{"id":"$input.id"},"requestBody":{"status":"locked"},"expect":%s}`, `["action_refused"]`, tables, true, ""},
-		"a save with no reader of tables": {gl, `["action_refused"]`, tables, false, ""},
+		"G1 L1: gl-lock":                  {gl, `["action_refused"]`, tables, true, named, false, false, "/definition/steps/0/expect"},
+		"G3 L11: offboard's uninvite":     {offboard, `["unique_conflict","action_refused"]`, tables, true, named, false, false, "/definition/steps/0/steps/0/expect"},
+		"a row may judge a patch":         {gl, `["action_refused"]`, map[string]bool{"fiscal_period": true}, true, named, false, false, ""},
+		"no table in force":               {gl, `["action_refused"]`, map[string]bool{}, true, named, false, false, ""},
+		"a row entry (19.8's fix)":        {gl, `[{"row":"not-closing"}]`, tables, true, named, false, false, ""},
+		"another code":                    {gl, `["precondition_failed"]`, tables, true, named, false, false, ""},
+		"a patch is no action":            {`{"stepId":"p","operationId":"patch_fiscal_period","parameters":{"id":"$input.id"},"requestBody":{"status":"locked"},"expect":%s}`, `["action_refused"]`, tables, true, named, false, false, ""},
+		"a save with no reader of tables": {gl, `["action_refused"]`, tables, false, named, false, false, ""},
+		"a table the caller may not get":  {gl, `["action_refused"]`, tables, true, named, true, false, ""},
+		"the seed's own save reads it":    {gl, `["action_refused"]`, tables, true, named, true, true, "/definition/steps/0/expect"},
+		"no decision names the resource":  {gl, `["action_refused"]`, tables, true, decisionRows{}, false, false, ""},
 	} {
-		cat := newCatalogue(rs, nil)
-		tables = c.tables
+		allowed := func(_ context.Context, req model.Request) error {
+			if req.Resource != ResDecision || req.Op != model.OpGet || req.ID != c.decisions[fmt.Sprint(req.Old["resource"])]["id"] {
+				return fmt.Errorf("asked %+v", req)
+			}
+			if c.hidden {
+				return errors.New("refused")
+			}
+			return nil
+		}
+		cat := newCatalogue(rs, allowed)
+		tables, asked = c.tables, nil
 		if c.reader {
 			cat.patchable = patchable
 		}
@@ -165,7 +186,18 @@ func TestAnUnreachableExpectWarns(t *testing.T) {
 		if err := json.Unmarshal([]byte(`{"trigger":{"type":"invitation.create"},"steps":[`+fmt.Sprintf(c.step, c.expect)+`]}`), &def); err != nil {
 			t.Fatal(err)
 		}
-		set, err := cat.check(context.Background(), model.Request{At: time.Now()}, nil, map[string]any{"definition": def})
+		ctx, req := model.WithHooked(context.Background(), &model.Hooked{Reader: c.decisions}), model.Request{At: time.Now()}
+		if c.own {
+			step := model.WithStep(ctx, true)
+			req = model.MarkStep(step, model.Request{At: req.At, Outer: &model.Request{Resource: ResDecision, Op: model.OpCreate}})
+		}
+		set, err := cat.check(ctx, req, nil, map[string]any{"definition": def})
+		if c.want != "" && !slices.Contains(asked, "fiscal_period.lock") && !slices.Contains(asked, "invitation.revoke") {
+			t.Errorf("%s: asked %v, not the action of the step", name, asked)
+		}
+		if c.hidden && !c.own && asked != nil {
+			t.Errorf("%s: a table the caller may not get was read: %v", name, asked)
+		}
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -178,6 +210,19 @@ func TestAnUnreachableExpectWarns(t *testing.T) {
 			t.Errorf("%s: warns %v, want one expect_unreachable at %s", name, ws, c.want)
 		}
 	}
+}
+
+// decisionRows is a Reader of the decision rows, by the resource each names: a list by resource finds its row, every other read none.
+type decisionRows map[string]map[string]any
+
+func (decisionRows) Get(string, string) (map[string]any, bool, error) { return nil, false, nil }
+func (d decisionRows) List(resource string, _ int, conds ...model.Cond) ([]map[string]any, error) {
+	for r, row := range d {
+		if resource == ResDecision && len(conds) == 1 && reflect.DeepEqual(conds[0], model.CondEq("resource", r)) {
+			return []map[string]any{row}, nil
+		}
+	}
+	return nil, nil
 }
 
 // TestOutputsOfAStepThatExpects (FlowExpect item 6): a call with expect declares the outputs code and row, a wait with expect code alone, a step

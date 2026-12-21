@@ -392,10 +392,11 @@ FALSE still decides an `all` and TRUE an `any`. So `{"all": [{"field": "team_id"
 - `handler_alone`, a warning only: an allow row whose `when` names `$request.handler` and has no `$request.action` atom: every Hook of the resources the handler writes runs with it ("A module's rows" below).
 - `reads_hidden`, a warning only: a row that may judge a patch or an update and reads a field (`$old.f`, `$new.f` or `f`) that some get or list row of the same table leaves out of its `fields`, or a get row that reads a field its own `fields` leave out. Such a row tells its principals that field's bit with every answer ("The fields a read shows"). Refusing it is no rule of z0: a clerk may edit the customers that are not VIP without seeing the flag, and learns only that bit. It is a scan of the atoms over every caller, so it may warn where the caller who reads the field sees it.
 - `write_after_decided`, a warning only: "a write allowed after the deciding state". An allow row that may judge a patch, an update or a delete
-  of a resource whose actions move a field `f` from their `From`, with no atom on `f` (`$old.f`, `$new.f` or `f`: only an action moves `f`, so a
-  write leaves it as it is), holds at a sink of `f`, a state some action leads to and none leads out of (paid, cancelled, locked): the record
-  can be written after the state that decided it. Not warned: a write some deny row with an atom on a state field may judge (the frozen row,
-  `{"field": "$old.status", "ne": "new"}` on update and patch), a row that names `$request.handler` (a module's code), and the actions (each is
+  of a resource whose actions move a field `f` from their `From`, with no atom on `f` (`$old.f`; `$new.f` or `f` only when `f` is `Strict`, so
+  only an action moves it and a write leaves it as it is), holds at a sink of `f`, a state some action leads to and none leads out of (paid,
+  cancelled, locked): the record can be written after the state that decided it. Not warned: a write some deny row with such an atom on a
+  state field may judge (the frozen row, `{"field": "$old.status", "ne": "new"}` on update and patch), a row one of whose top-level conjuncts (the row's
+  `when`, or a member of its `all`) is `$request.handler` (a module's code; inside an `any` or a `not` it is not), and the actions (each is
   guarded by its own `From`). Name the states the row allows in, `{"field": "$old.status", "in": [...]}` (a create has no `$old`: put it beside
   the create in an `any`), or add the frozen deny row. A state reached before the sink that still decides (approved, then paid) is intent, not
   in the graph, and is not seen.

@@ -210,17 +210,20 @@ func (j *Judge) Hides(resource string) func(ctx context.Context, rd model.Reader
 	}
 }
 
-// Patchable says whether some allow row of the table in force of resource may judge a patch, the request a call of an action on a record past
-// its From is judged as (the engine derives no action then): with none, that call is refused by the table, never action_refused. inForce is
-// false when no table is in force (or it is closed): the resource refuses every call, and the table that comes later decides.
-func (j *Judge) Patchable(rd model.Reader, resource string) (patch, inForce bool, err error) {
+// Patchable says whether some allow row of the table in force of resource that may judge the action may also judge a patch, the request a
+// call of that action on a record past its From is judged as (the engine derives no action then): with none, that call is refused by the
+// table, never action_refused. A row of the action alone, or of a patch alone (a person's edit, which names no caller of the action), is
+// none. inForce is false when no table is in force (or it is closed): the resource refuses every call, and the table that comes later
+// decides.
+func (j *Judge) Patchable(rd model.Reader, resource, action string) (patch, inForce bool, err error) {
 	_, p, err := j.inForce(rd, resource)
 	if err != nil || p == nil || p.Closed != "" {
 		return false, false, err
 	}
 	return slices.ContainsFunc(p.rows, func(r planRow) bool {
-		may, _ := actionIs(r.when, string(model.OpPatch))
-		return r.then.Effect == allow && may
+		acts, _ := actionIs(r.when, action)
+		patches, _ := actionIs(r.when, string(model.OpPatch))
+		return r.then.Effect == allow && acts && patches
 	}), true, nil
 }
 

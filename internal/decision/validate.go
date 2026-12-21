@@ -500,10 +500,10 @@ const WarnAfterDecided = "write_after_decided"
 
 // checkSinks warns write_after_decided for each allow row of t that may judge a patch, an update or a delete with no atom on the state f,
 // where f is a field of res an action moves from its From: the row then holds at a sink of f, a state some action leads to and none leads
-// out of (the deciding state: approved, paid, cancelled), so the write is allowed after the state that decided it. An atom on f reads the
-// stored state on a write whichever way it is named ($old.f, $new.f or f: only an action moves f, so a write leaves it as it is). A write
-// some deny row with an atom on a state may judge (a frozen row: G1's approved-bill-kept) is kept by that row, and a row for a handler
-// ($request.handler) is the module's code, not a principal's grant: neither warns. An action is no write here: its own From guards it, and a
+// out of (the deciding state: approved, paid, cancelled), so the write is allowed after the state that decided it. An atom $old.f reads the
+// stored state on a write; $new.f and f do only when f is Strict (only an action moves it, so a write leaves it as it is; else a patch moves
+// it). A write some deny row with such an atom on a state field may judge (a frozen row: G1's approved-bill-kept) is kept by that row, and a row with a
+// top-level conjunct on $request.handler is the module's code, not a principal's grant: neither warns. An action is no write here: its own From guards it, and a
 // free action (prioritize an escalated ticket) is meant to run late. An atom scan, as checkRows is: it never refuses, and a row whose atom
 // on f leaves a sink in still saves quiet.
 func checkSinks(cat App, res model.Resource, t Table) (warns []Warning) {
@@ -512,23 +512,32 @@ func checkSinks(cat App, res model.Resource, t Table) (warns []Warning) {
 		return nil
 	}
 	states := stateFields(res)
-	reads := func(r *planRow, fs ...string) (found bool) {
+	reads := func(r *planRow, f string) (found bool) { // $old.f; $new.f or f only when f is Strict (else a patch moves it)
+		strict := false
+		if d, ok := res.Field(f); ok {
+			strict = d.Strict
+		}
 		r.when.Atoms(func(a *condition.Node) {
-			found = found || slices.Contains(fs, strings.TrimPrefix(strings.TrimPrefix(a.Field, "$old."), "$new."))
+			found = found || a.Field == "$old."+f || strict && (a.Field == f || a.Field == "$new."+f)
 		})
 		return found
 	}
-	handler := func(r *planRow) (found bool) {
-		r.when.Atoms(func(a *condition.Node) {
-			found = found || a.Field == "$request.handler" && (a.Op == model.Eq || a.Op == model.In)
+	handler := func(r *planRow) bool { // a top-level conjunct only: one inside an any or a not leaves the row to other callers
+		top := []condition.Node{*r.when}
+		if r.when.Op == model.All {
+			top = r.when.Subs
+		}
+		return slices.ContainsFunc(top, func(a condition.Node) bool {
+			return a.Field == "$request.handler" && (a.Op == model.Eq || a.Op == model.In)
 		})
-		return found
 	}
 	writes := []string{string(model.OpPatch), string(model.OpUpdate), string(model.OpDelete)}
+	// ponytail: a deny on any state field freezes every one; a flag sink (a bill's due) is kept by the deny on its status only through a
+	// cross-field invariant the scan cannot see, so asking for a deny on f itself warns there. Narrow it when the lint reads invariants.
 	frozen := func(w string) bool {
 		return slices.ContainsFunc(p.rows, func(r planRow) bool {
 			may, _ := actionIs(r.when, w)
-			return r.then.Effect == deny && may && r.when != nil && reads(&r, states...)
+			return r.then.Effect == deny && may && r.when != nil && slices.ContainsFunc(states, func(g string) bool { return reads(&r, g) })
 		})
 	}
 	for _, f := range states {

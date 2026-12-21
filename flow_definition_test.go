@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	fl "github.com/agentum-cloud/z0/internal/flow"
 )
 
 // RefundRequest and Payout are the two resources of the refund flow of docs/flow.md, "The definition".
@@ -503,7 +505,53 @@ func TestSaveFindsOnlyTheTablesTheCallerMayRead(t *testing.T) {
 	}
 }
 
-// TestSaveAsksTheReadOfATableAsTheAgentThatSaves: the question "may the caller read this table" is the caller's with the agent it acts through: a
+// TestAnUnreachableExpectWarnsOnlyToItsReader (19.11 FIX1, F1 and F2): a save warns expect_unreachable of a call of approve that expects
+// action_refused when no allow row of approve in the table in force of refund_request may judge a patch, as the judge reads it. G1 L1's shape
+// (a person's edit, a patch row of no caller of approve, beside the approve rows) warns, so a person's patch row hides nothing; a row of
+// approve and a patch does not. A caller who may not get the decision of refund_request is told nothing either way: the save answers the
+// same whether the hidden table has that row or not. The seed's own save of the flow reads the table it made, so its version warns under
+// G1's shape whoever may read the table.
+func TestAnUnreachableExpectWarnsOnlyToItsReader(t *testing.T) {
+	t.Parallel()
+	g1 := `[{"key":"staff-writes","when":{"all":[{"field":"$request.action","in":["create","update","patch"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}},` +
+		`{"key":"staff-approves","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}},` +
+		`{"key":"flow","when":{"all":[{"field":"$request.kind","eq":"service"},{"field":"$request.action","in":["get","approve"]}]},"then":{"effect":"allow"}}]`
+	patched := strings.Replace(g1, `"in":["get","approve"]`, `"in":["get","approve","patch"]`, 1)
+	def := `{` + onCreate + `"steps":[{"stepId":"a","operationId":"approve_refund_request","parameters":{"id":"$input.id"},"expect":["action_refused"]}]}`
+	for name, c := range map[string]struct {
+		rows        string
+		reads, want bool // the caller may get the decision; ann's save warns
+	}{
+		"G1 L1's shape, read":       {g1, true, true},
+		"a patch row of approve":    {patched, true, false},
+		"G1 L1's shape, hidden":     {g1, false, false},
+		"a patch row of it, hidden": {patched, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			decisions := withOpenRules()
+			if !c.reads {
+				decisions = onlyCreateDecisions
+			}
+			table, _ := json.Marshal(tableOf(c.rows))
+			seed := seedOf(`{"name":"refunds-access","resource":"refund_request","table":`+string(table)+`}`, `{"name":"seeded","definition":`+def+`}`)
+			_, ts := postgresApp(t, []Interface{RefundRequest{}, Payout{}}, decisions, withOpenFlowRules(), seed, asAnn)
+			_, _, seeded := hdo(t, "GET", ts.URL+"/flow_versions", "")
+			if !strings.Contains(seeded, `"definition"`) || strings.Contains(seeded, fl.WarnExpectUnreachable) != (c.rows == g1) {
+				t.Errorf("the seed's version, under G1's shape %v: %s", c.rows == g1, seeded)
+			}
+			var f struct{ ID string }
+			_, _, b := hdo(t, "POST", ts.URL+"/flows", `{"name":"refunds"}`)
+			_ = json.Unmarshal([]byte(b), &f)
+			code, _, body := hdo(t, "POST", ts.URL+"/flow_versions", `{"flow_id":"`+f.ID+`","definition":`+def+`}`)
+			if code != 201 || strings.Contains(body, fl.WarnExpectUnreachable) != c.want {
+				t.Errorf("ann's save: %d %s, want a warning %v", code, body, c.want)
+			}
+		})
+	}
+}
+
+// TestSaveAsksTheReadOfATableAsTheAgentThatSaves:the question "may the caller read this table" is the caller's with the agent it acts through: a
 // row that refuses the read to whoever acts through bot hides the table from a save made through bot (an app with no WithAuth gives the question
 // the actor of the request, and the agent is part of it).
 func TestSaveAsksTheReadOfATableAsTheAgentThatSaves(t *testing.T) {
