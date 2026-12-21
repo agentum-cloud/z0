@@ -158,7 +158,7 @@ var saveRefusals = map[string]struct{ def, code, at string }{
 	"a list with a body":          {`{"steps":[{"stepId":"l","operationId":"list_refund_requests","requestBody":{"amount":1}}]}`, "unknown_member", "/definition/steps/0/requestBody"},
 	"a list with a compensate":    {`{"steps":[{"stepId":"l","operationId":"list_refund_requests","compensate":{"operationId":"get_refund_request","parameters":{"id":"x"}}}]}`, "unknown_member", "/definition/steps/0/compensate"},
 	"a compensate that lists":     {`{"steps":[{"stepId":"a","operationId":"create_payout","requestBody":{"amount":1},"compensate":{"operationId":"list_refund_requests"}}]}`, "not_supported", "/definition/steps/0/compensate/operationId"},
-	"the ids as one id":           {`{"steps":[{"stepId":"l","operationId":"list_refund_requests"},{"stepId":"g","operationId":"get_refund_request","parameters":{"id":"$steps.l.ids"}}]}`, "kind_mismatch", "/definition/steps/1/parameters/id"},}
+	"the ids as one id":           {`{"steps":[{"stepId":"l","operationId":"list_refund_requests"},{"stepId":"g","operationId":"get_refund_request","parameters":{"id":"$steps.l.ids"}}]}`, "kind_mismatch", "/definition/steps/1/parameters/id"}}
 
 // listStep is a definition of one list step "l" over the refund requests, with the parameters.
 func listStep(params string) string {
