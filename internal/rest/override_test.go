@@ -200,14 +200,48 @@ func TestABatchOfOutsideMovesIsTheRunners(t *testing.T) {
 		h.ServeHTTP(w, req.WithContext(model.WithActor(req.Context(), a)))
 	})
 	const id, cites = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"
-	body := `{"operations":[{"resource":"jobs","op":"go","id":"` + id + `","approval_request":"` + cites + `"}]}`
+	body := `{"operations":[{"resource":"jobs","op":"go","id":"` + id + `","approval_request":"` + cites + `","if_match":3}]}`
 	w := call(as, "POST", "/batch", body, nil)
-	if w.Code != 200 || len(got) != 1 || got[0] != (OutsideItem{Row: row.ID, ID: id, Cites: cites}) || !strings.Contains(w.Body.String(), `"status":204`) {
+	if w.Code != 200 || len(got) != 1 || got[0] != (OutsideItem{Row: row.ID, ID: id, Cites: cites, IfMatch: 3}) || !strings.Contains(w.Body.String(), `"status":204`) {
 		t.Fatalf("%d %s, the runner got %+v: want 200 and the one item", w.Code, w.Body, got)
 	}
 	fail = model.ErrApprovalRefused
 	if w := call(as, "POST", "/batch", body, nil); w.Code != http.StatusConflict {
 		t.Fatalf("a refusal of the runner answers %d %s, want 409", w.Code, w.Body)
+	}
+}
+
+// IfMatch is the optional If-Match of an outbox move (W6-OV L-5): none is 0, a version of z0's either form is that version, one z0 did
+// not issue is -1, and a header that cannot be used is answered (428 for *, 400 for a list) and refused.
+func TestIfMatchIsOptionalAndReadAsAWritesIs(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		h    string
+		want int64
+		ok   bool
+		code int
+	}{{"", 0, true, 200}, {`"3"`, 3, true, 200}, {`"3.z0"`, 3, true, 200}, {`W/"3"`, -1, true, 200}, {`"x"`, -1, true, 200}, {"*", 0, false, 428}, {`"1", "2"`, 0, false, 400}} {
+		req := httptest.NewRequest("POST", "/outbox_messages/x/retry", nil)
+		if c.h != "" {
+			req.Header.Set("If-Match", c.h)
+		}
+		w := httptest.NewRecorder()
+		got, ok := IfMatch(w, req)
+		if got != c.want || ok != c.ok || w.Code != c.code {
+			t.Errorf("If-Match %q: %d %v, answered %d; want %d %v %d", c.h, got, ok, w.Code, c.want, c.ok, c.code)
+		}
+	}
+}
+
+// The batch's node in the catalogue (Nodes) is the batch body of the document, with a variant of every write (W6-OV L-1).
+func TestTheNodesHoldTheBatchBody(t *testing.T) {
+	t.Parallel()
+	nodes, err := Nodes(model.Link([]model.Resource{overrideJob()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in := string(nodes["batch"].Input); !strings.Contains(in, `"go"`) || !strings.Contains(in, `"if_match"`) {
+		t.Errorf("the batch node's input %s has no variant of the move go", in)
 	}
 }
 

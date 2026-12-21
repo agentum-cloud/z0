@@ -5,6 +5,7 @@ package z0
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -232,6 +233,11 @@ func TestAnOutboxMoveHonoursIfMatch(t *testing.T) {
 		t.Errorf("a batch discard with the row's if_match: %d %s", code, b)
 	}
 	third := f.row("ghost", "dead")
+	code, b = f.do(apAlice, "POST", "/outbox_messages/"+third+"/discard", "", "If-Match", "*")
+	mustHave(t, "a discard with If-Match *", code, b, 428, "precondition_required")
+	if _, _, ok := f.stateOf(third); !ok {
+		t.Fatal("a discard refused for its If-Match deleted the row")
+	}
 	if code, b = f.do(apAlice, "POST", "/outbox_messages/"+third+"/discard", ""); code != 204 {
 		t.Errorf("a discard with no If-Match: %d %s", code, b)
 	}
@@ -257,7 +263,7 @@ func TestAnOutboxMoveAnswersContentionAsEveryRoute(t *testing.T) {
 		{fmt.Errorf("%w: %w", model.ErrTimeout, serial), 503, `"code":"timeout"`, false},
 		{errors.New("boom"), 500, `"code":"internal_error"`, true},
 	} {
-		before := strings.Count(logs.String(), "level=ERROR")
+		before, lines := strings.Count(logs.String(), "level=ERROR"), strings.Count(logs.String(), "the outbox action failed")
 		w := httptest.NewRecorder()
 		outboxReply(w, httptest.NewRequest("POST", "/outbox_messages/x/retry", nil), "retry", c.err)
 		if w.Code != c.code || !strings.Contains(w.Body.String(), c.want) {
@@ -265,6 +271,9 @@ func TestAnOutboxMoveAnswersContentionAsEveryRoute(t *testing.T) {
 		}
 		if errs := strings.Count(logs.String(), "level=ERROR") - before; (errs > 0) != c.error {
 			t.Errorf("%v: %d Error lines, want any: %v", c.err, errs, c.error)
+		}
+		if n := strings.Count(logs.String(), "the outbox action failed") - lines; n != 1 { // at Debug for a retried one, never lost
+			t.Errorf("%v: %d log lines of the failure, want 1", c.err, n)
 		}
 	}
 }
@@ -274,7 +283,27 @@ func TestTheOutboxActionsAreInTheOpenAPIDocument(t *testing.T) {
 	t.Parallel()
 	f := obApp(t, apVerify, allowAll())
 	code, b := f.do(apAlice, "GET", "/openapi.json", "")
-	mustHave(t, "the document", code, b, 200, `"retry_outbox_message"`, `"discard_outbox_message"`, `/outbox_messages/{id}/retry`, `/outbox_messages/{id}/discard`, "not_dead")
+	mustHave(t, "the document", code, b, 200, `"retry_outbox_message"`, `"discard_outbox_message"`, `/outbox_messages/{id}/retry`, `/outbox_messages/{id}/discard`, "not_dead",
+		"the row changed since the If-Match version")
+	var doc struct {
+		Paths map[string]map[string]json.RawMessage `json:"paths"`
+	}
+	if err := json.Unmarshal([]byte(b), &doc); err != nil {
+		t.Fatal(err)
+	}
+	type param struct {
+		Name     string `json:"name"`
+		Required bool   `json:"required"`
+	}
+	for _, move := range []string{"retry", "discard"} { // W6-OV L-5: If-Match is taken when it is sent, never needed
+		var op struct{ Parameters []param }
+		if err := json.Unmarshal(doc.Paths["/outbox_messages/{id}/"+move]["post"], &op); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(op.Parameters, param{"If-Match", false}) {
+			t.Errorf("%s: the parameters %+v have no If-Match that is not required", move, op.Parameters)
+		}
+	}
 }
 
 // hearAll is a handler of every write that does nothing: the start's writes leave rows for it.
