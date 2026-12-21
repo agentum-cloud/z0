@@ -54,6 +54,7 @@ var clockAllowed = map[string]string{
 // retryAllowed lists the places other than internal/postgres that hold a SQLSTATE of a retry.
 var retryAllowed = map[string]string{
 	"internal/z0vet/shape/shape.go: retryCodes": "this analyzer's own list of the codes it looks for",
+	"internal/model/store.go: Retried":          "the level of a log line (model.FailLevel): it reads the code of an error that internal/postgres runs again, and runs nothing",
 }
 
 // scoped are the directories (and everything below them) whose code must not read with the transaction.
