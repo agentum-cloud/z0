@@ -6424,17 +6424,15 @@
                   "type": "object"
                 },
                 "parameters": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "id": {
-                      "type": [
-                        "string",
-                        "number",
-                        "boolean",
-                        "object"
-                      ]
-                    }
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "object"
+                    ]
                   },
+                  "description": "the path parameter id; of a list, its filters (field: value, an equality or a range on a Filter field) and sort, a Sort field or one with a - in front",
                   "type": [
                     "object",
                     "null"
@@ -6719,17 +6717,15 @@
             "type": "object"
           },
           "parameters": {
-            "additionalProperties": false,
-            "properties": {
-              "id": {
-                "type": [
-                  "string",
-                  "number",
-                  "boolean",
-                  "object"
-                ]
-              }
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "object"
+              ]
             },
+            "description": "the path parameter id; of a list, its filters (field: value, an equality or a range on a Filter field) and sort, a Sort field or one with a - in front",
             "type": [
               "object",
               "null"
