@@ -188,34 +188,68 @@ func (c *cleanups) end() {
 // one lent has none of the change.
 func TestFromDDLRefusesADatabaseTheTestChanged(t *testing.T) {
 	t.Parallel()
-	ddl := []string{fmt.Sprintf("CREATE TABLE t (n bigint); INSERT INTO t VALUES (%d); CREATE FUNCTION g() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; END",
-		time.Now().UnixNano())}
-	for _, change := range []string{
-		"CREATE TABLE extra (x int)",
-		"ALTER TABLE t ADD COLUMN m int",
-		"CREATE INDEX ON t (n)",
-		"CREATE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT 1'",
-		"COMMENT ON TABLE t IS 'x'",
-		"DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET work_mem = ''8MB''', current_database()); END $$",
-		"CREATE OR REPLACE FUNCTION g() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 2; END", // prosrc is empty: the body is the SQL one
-		"ALTER FUNCTION g() SECURITY DEFINER",
-		"ALTER TABLE t FORCE ROW LEVEL SECURITY",
-		"ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO PUBLIC",
-	} {
-		c := &cleanups{TB: t}
-		conn, err := pgx.Connect(context.Background(), pgtest.FromDDL(c, ddl...))
-		if err != nil {
-			t.Fatal(err)
+	ddl := []string{fmt.Sprintf(`CREATE TABLE t (n bigint, s text); INSERT INTO t VALUES (%d); CREATE INDEX ti ON t (n); CREATE SEQUENCE q;
+		CREATE RULE r AS ON UPDATE TO t DO ALSO NOTIFY a; CREATE FOREIGN DATA WRAPPER w; CREATE FUNCTION h(x int) RETURNS int LANGUAGE sql AS 'SELECT x';
+		CREATE FUNCTION g() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; END`, time.Now().UnixNano())}
+	t.Run("changes", func(t *testing.T) {
+		for i, change := range []string{
+			"CREATE TABLE extra (x int)",
+			"ALTER TABLE t ADD COLUMN m int",
+			"CREATE INDEX ON t (n)",
+			"CREATE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+			"COMMENT ON TABLE t IS 'x'",
+			"DO $$ BEGIN EXECUTE format('ALTER DATABASE %I SET work_mem = ''8MB''', current_database()); END $$",
+			"CREATE OR REPLACE FUNCTION g() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 2; END", // prosrc is empty: the body is the SQL one
+			"ALTER FUNCTION g() SECURITY DEFINER",
+			"ALTER TABLE t FORCE ROW LEVEL SECURITY",
+			"ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO PUBLIC",
+			// a function's definition and owner
+			"DROP FUNCTION g(); CREATE FUNCTION g() RETURNS SETOF int LANGUAGE sql BEGIN ATOMIC SELECT 1; END",
+			"CREATE OR REPLACE FUNCTION h(x int DEFAULT 1) RETURNS int LANGUAGE sql AS 'SELECT x'",
+			"ALTER FUNCTION g() COST 5",
+			"ALTER FUNCTION g() PARALLEL SAFE",
+			"ALTER FUNCTION g() LEAKPROOF",
+			"ALTER FUNCTION g() OWNER TO pg_database_owner",
+			// a table's owner, a column's grant and attributes, an index, a sequence, a rule
+			"ALTER TABLE t OWNER TO pg_database_owner",
+			"GRANT SELECT (n) ON t TO PUBLIC",
+			"ALTER TABLE t ALTER COLUMN n SET STATISTICS 5",
+			"ALTER TABLE t ALTER COLUMN s SET COMPRESSION pglz",
+			"ALTER TABLE t ALTER COLUMN n SET (n_distinct = 5)",
+			"ALTER TABLE t CLUSTER ON ti",
+			"ALTER SEQUENCE q CACHE 10",
+			"ALTER SEQUENCE q OWNED BY t.n",
+			"CREATE OR REPLACE RULE r AS ON UPDATE TO t DO ALSO NOTIFY b",
+			"ALTER TABLE t DISABLE RULE r",
+			// objects outside a schema's relations, functions and types, and the database's comment
+			"CREATE CAST (t AS int) WITH INOUT",
+			"CREATE OPERATOR === (LEFTARG = int, RIGHTARG = int, FUNCTION = int4eq)",
+			"CREATE COLLATION c FROM \"C\"",
+			"CREATE TEXT SEARCH CONFIGURATION ts (COPY = simple)",
+			"CREATE FOREIGN DATA WRAPPER w2",
+			"CREATE SERVER v FOREIGN DATA WRAPPER w",
+			"CREATE ACCESS METHOD m TYPE TABLE HANDLER heap_tableam_handler",
+			"DO $$ BEGIN EXECUTE format('COMMENT ON DATABASE %I IS ''x''', current_database()); END $$",
+		} {
+			t.Run(strconv.Itoa(i), func(t *testing.T) {
+				t.Parallel() // the dropped databases share their checkpoints
+				c := &cleanups{TB: t}
+				conn, err := pgx.Connect(context.Background(), pgtest.FromDDL(c, ddl...))
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = conn.Exec(context.Background(), change)
+				_ = conn.Close(context.Background())
+				if err != nil {
+					c.end()
+					t.Fatalf("%s: %v", change, err)
+				}
+				if c.end(); len(c.errs) != 1 || !strings.Contains(c.errs[0], "pgtest.Own(t)") {
+					t.Errorf("%s: %q", change, c.errs)
+				}
+			})
 		}
-		_, err = conn.Exec(context.Background(), change)
-		_ = conn.Close(context.Background())
-		if err != nil {
-			t.Fatalf("%s: %v", change, err)
-		}
-		if c.end(); len(c.errs) != 1 || !strings.Contains(c.errs[0], "pgtest.Own(t)") {
-			t.Errorf("%s: %q", change, c.errs)
-		}
-	}
+	})
 	var extra, m, functions int64
 	get(t, connect(t, pgtest.FromDDL(t, ddl...)), `SELECT count(to_regclass('extra')), count(*) FILTER (WHERE attname = 'm'), (SELECT count(*) FROM pg_proc WHERE proname = 'f')
 		FROM pg_attribute WHERE attrelid = 't'::regclass`, &extra, &m, &functions)

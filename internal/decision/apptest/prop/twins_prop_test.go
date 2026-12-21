@@ -66,7 +66,7 @@ func TestTwinRecordsAnswerAlikeUnderAMask(t *testing.T) {
 	w := apptest.NewPooledWorld(t)
 	rng := rand.New(rand.NewPCG(seed, trials))
 	told := map[string]string{}
-	writes, lists := 0, 0
+	writes, lists, sorted := 0, 0, 0
 	for _, f := range itemFields {
 		for trial := range trials {
 			at := fmt.Sprintf("[seed %d, hidden %s, trial %d]", seed, f, trial)
@@ -74,10 +74,13 @@ func TestTwinRecordsAnswerAlikeUnderAMask(t *testing.T) {
 			w.Install(table)
 			a, b := makeTwins(w, rng, f, at)
 			for step := range steps {
-				why, kind := twinStep(w, rng, f, a, b)
+				why, kind, both := twinStep(w, rng, f, a, b)
 				writes += 2
 				if kind == "list" {
 					lists++
+				}
+				if both {
+					sorted++
 				}
 				if why == "" {
 					continue
@@ -101,9 +104,11 @@ func TestTwinRecordsAnswerAlikeUnderAMask(t *testing.T) {
 			t.Logf("pending %q (%s): %s", key, story, told[key])
 		}
 	}
-	if writes < len(itemFields)*trials*steps || lists < trials { // two writes a step: at least half the steps ran
-		t.Fatalf("the draw is too thin: %d writes committed or refused, %d lists", writes, lists)
+	// two writes a step: at least half the steps ran; the sort is seen only on a page that holds both twins
+	if writes < len(itemFields)*trials*steps || lists < trials || sorted < 2 {
+		t.Fatalf("the draw is too thin: %d writes committed or refused, %d lists, %d of them holding both twins", writes, lists, sorted)
 	}
+	t.Logf("%d lists, %d of them holding both twins", lists, sorted)
 }
 
 // twinTable is a table under which the reader bob's mask hides f: ann (the owner) does anything and sees everything, bob gets and lists every
@@ -255,8 +260,8 @@ func decode(out []byte) map[string]any {
 }
 
 // twinStep sends one drawn write of bob to both twins and checks the answers and the stored f; it returns why they differ ("" when they agree)
-// and the kind of the write (patch, put, batch, submit or batchsubmit).
-func twinStep(w *apptest.World, rng *rand.Rand, f string, a, b *twin) (string, string) {
+// and the kind of the write (patch, put, batch, submit or batchsubmit), or of the read list, with whether its page held both twins.
+func twinStep(w *apptest.World, rng *rand.Rand, f string, a, b *twin) (why, kind string, both bool) {
 	w.T.Helper()
 	before := [2]any{stored(w, a)[f], stored(w, b)[f]}
 	body := map[string]any{}
@@ -271,9 +276,10 @@ func twinStep(w *apptest.World, rng *rand.Rand, f string, a, b *twin) (string, s
 	if f == "rank" {
 		kinds = append(kinds, "list", "list")
 	}
-	kind := kinds[rng.IntN(len(kinds))]
+	kind = kinds[rng.IntN(len(kinds))]
 	if kind == "list" {
-		return twinList(w, rng, f, a, b), kind
+		why, both = twinList(w, rng, f, a, b)
+		return why, kind, both
 	}
 	if kind == "put" { // bob's own GET, edited
 		_, out := w.Call("bob", "GET", "/items/"+a.id, "")
@@ -313,28 +319,32 @@ func twinStep(w *apptest.World, rng *rand.Rand, f string, a, b *twin) (string, s
 	}
 	ra, rb := send(a), send(b)
 	if ra != rb {
-		return fmt.Sprintf("a %s of %s answers\n  %d %s\n  %d %s", kind, raw, ra.status, ra.what, rb.status, rb.what), kind
+		return fmt.Sprintf("a %s of %s answers\n  %d %s\n  %d %s", kind, raw, ra.status, ra.what, rb.status, rb.what), kind, false
 	}
 	after := [2]any{stored(w, a)[f], stored(w, b)[f]}
 	_, named := body[f]
 	switch {
 	case after == before:
 	case f == "stage":
-		return fmt.Sprintf("a %s of %s moved the guarded hidden stage: %v -> %v", kind, raw, before, after), kind
+		return fmt.Sprintf("a %s of %s moved the guarded hidden stage: %v -> %v", kind, raw, before, after), kind, false
 	case fmt.Sprint(after[0]) != fmt.Sprint(after[1]):
-		return fmt.Sprintf("a %s of %s changed the hidden %s apart: %v -> %v", kind, raw, f, before, after), kind
+		return fmt.Sprintf("a %s of %s changed the hidden %s apart: %v -> %v", kind, raw, f, before, after), kind, false
 	case ra.status/100 == 2 && named && fmt.Sprint(after[0]) != fmt.Sprint(body[f]):
-		return fmt.Sprintf("a %s of %s wrote the hidden %s as %v, not as the body says", kind, raw, f, after[0]), kind
+		return fmt.Sprintf("a %s of %s wrote the hidden %s as %v, not as the body says", kind, raw, f, after[0]), kind, false
 	}
-	return "", kind
+	return "", kind, false
 }
 
 // twinList lists the items as bob, filtered and sorted by the hidden f, then again after ann swapped the twins' values of f; it returns why
-// the twins' places (in the page or not, which first) moved or their masked records differ ("" when neither).
-func twinList(w *apptest.World, rng *rand.Rand, f string, a, b *twin) string {
+// the twins' places (in the page or not, which first) moved or their masked records differ ("" when neither), and whether the first page
+// held both twins (only then is their order, the sort, seen).
+func twinList(w *apptest.World, rng *rand.Rand, f string, a, b *twin) (string, bool) {
 	w.T.Helper()
-	q := fmt.Sprintf("/items?limit=200&%s%s=%v&sort=%s%s", f, []string{"", "_ne", "_gt", "_gte", "_lt", "_lte"}[rng.IntN(6)], drawValue(rng, f, false),
-		[]string{"", "-"}[rng.IntN(2)], f)
+	filter, ops := "", []string{"", "_ne", "_gt", "_gte", "_lt", "_lte"}
+	if i := rng.IntN(len(ops) + 1); i < len(ops) { // else no filter: the page holds both twins, and the sort alone places them
+		filter = fmt.Sprintf("%s%s=%v&", f, ops[i], drawValue(rng, f, false))
+	}
+	q := fmt.Sprintf("/items?limit=200&%ssort=%s%s", filter, []string{"", "-"}[rng.IntN(2)], f)
 	places := func() (string, string) { // the twins in page order, and why their masked records differ
 		code, out := w.Call("bob", "GET", q, "")
 		if code != 200 {
@@ -362,7 +372,7 @@ func twinList(w *apptest.World, rng *rand.Rand, f string, a, b *twin) string {
 	}
 	was, why := places()
 	if why != "" {
-		return why
+		return why, len(was) == 2
 	}
 	va, vb := stored(w, a)[f], stored(w, b)[f]
 	swap, _ := json.Marshal(map[string]any{f: vb})
@@ -373,7 +383,7 @@ func twinList(w *apptest.World, rng *rand.Rand, f string, a, b *twin) string {
 	if why == "" && is != was {
 		why = fmt.Sprintf("a list %s places the twins (%v, %v) as %q, swapped as %q", q, va, vb, was, is)
 	}
-	return why
+	return why, len(was) == 2
 }
 
 // stored is the record as ann (who sees every field) reads it.

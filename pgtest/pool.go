@@ -252,23 +252,35 @@ func rename(ctx context.Context, name, next string) error {
 const userObjects = `n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^pg_(toast|temp_)'`
 
 // schemaSQL is the schema of the current database and what else a reset does not restore, one sorted line for each object: names and
-// definitions, never an OID, so that two copies of one template read the same.
+// definitions, never an OID, so that two copies of one template read the same. A function's line holds its whole definition
+// (pg_get_functiondef: return type, arguments and defaults, COST, ROWS, PARALLEL, LEAKPROOF, SET...; an aggregate has none, its source
+// stands in), a sequence's its owning column, and the kinds a test's DDL seldom makes (a cast, an operator, a collation, a text search
+// configuration, a foreign data wrapper or server, an access method) a count of each; a comment on the database is in the database line.
 const schemaSQL = `WITH ns AS (SELECT n.* FROM pg_namespace n WHERE ` + userObjects + `),
 rel AS (SELECT c.* FROM pg_class c JOIN ns ON ns.oid = c.relnamespace),
 db AS (SELECT * FROM pg_database WHERE datname = current_database())
 SELECT coalesce(string_agg(l, E'\n' ORDER BY l), '') FROM (
-SELECT format('database %s %s %s %s', datconnlimit, datallowconn, datistemplate, datacl) FROM db
+SELECT format('database %s %s %s %s %s', datconnlimit, datallowconn, datistemplate, datacl,
+	(SELECT md5(description) FROM pg_shdescription WHERE objoid = db.oid AND classoid = 'pg_database'::regclass)) FROM db
+UNION ALL SELECT format('objects cast %s operator %s collation %s text search %s wrapper %s server %s access method %s',
+	(SELECT count(*) FROM pg_cast WHERE oid >= 16384), (SELECT count(*) FROM pg_operator WHERE oid >= 16384),
+	(SELECT count(*) FROM pg_collation WHERE oid >= 16384), (SELECT count(*) FROM pg_ts_config WHERE oid >= 16384),
+	(SELECT count(*) FROM pg_foreign_data_wrapper WHERE oid >= 16384), (SELECT count(*) FROM pg_foreign_server WHERE oid >= 16384),
+	(SELECT count(*) FROM pg_am WHERE oid >= 16384))
 UNION ALL SELECT format('setting %s %s', setrole, setconfig) FROM pg_db_role_setting, db WHERE setdatabase = db.oid
 UNION ALL SELECT format('schema %s %s %s', nspname, nspowner::regrole, nspacl) FROM ns
-UNION ALL SELECT format('relation %s %s%s %s%s%s %s %s', oid::regclass, relkind, relpersistence, relrowsecurity, relforcerowsecurity, relreplident, relacl, reloptions) FROM rel
-UNION ALL SELECT format('column %s %s %s %s %s %s%s %s %s %s', a.attrelid::regclass, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull,
-	a.attisdropped, a.attidentity, a.attgenerated, pg_get_expr(d.adbin, d.adrelid), a.attcollation::regcollation, a.attstorage)
+UNION ALL SELECT format('relation %s %s %s%s %s%s%s %s %s', oid::regclass, relowner::regrole, relkind, relpersistence, relrowsecurity, relforcerowsecurity, relreplident,
+	relacl, reloptions) FROM rel
+UNION ALL SELECT format('column %s %s %s %s %s %s%s %s %s %s %s %s %s %s', a.attrelid::regclass, a.attname, format_type(a.atttypid, a.atttypmod), a.attnotnull,
+	a.attisdropped, a.attidentity, a.attgenerated, pg_get_expr(d.adbin, d.adrelid), a.attcollation::regcollation, a.attstorage, a.attcompression, a.attstattarget,
+	a.attacl, a.attoptions)
 	FROM rel JOIN pg_attribute a ON a.attrelid = rel.oid LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum WHERE a.attnum > 0
 UNION ALL SELECT format('inherits %s %s %s', i.inhrelid::regclass, i.inhparent::regclass, i.inhseqno) FROM pg_inherits i JOIN rel ON rel.oid = i.inhrelid
 UNION ALL SELECT format('constraint %s %s %s', c.conrelid::regclass, c.conname, pg_get_constraintdef(c.oid)) FROM pg_constraint c JOIN ns ON ns.oid = c.connamespace
-UNION ALL SELECT format('index %s', pg_get_indexdef(oid)) FROM rel WHERE relkind IN ('i', 'I')
+UNION ALL SELECT format('index %s %s', pg_get_indexdef(x.indexrelid), x.indisclustered) FROM pg_index x JOIN rel ON rel.oid = x.indexrelid
 UNION ALL SELECT format('trigger %s %s', pg_get_triggerdef(t.oid), t.tgenabled) FROM pg_trigger t JOIN rel ON rel.oid = t.tgrelid WHERE NOT t.tgisinternal
-UNION ALL SELECT format('function %s %s %s %s %s%s%s %s', p.oid::regprocedure, p.prokind, md5(coalesce(p.prosrc, '') || coalesce(pg_get_function_sqlbody(p.oid), '')),
+UNION ALL SELECT format('function %s %s %s %s %s %s%s%s %s',p.oid::regprocedure, p.prokind, p.proowner::regrole,
+	md5(coalesce(CASE WHEN p.prokind <> 'a' THEN pg_get_functiondef(p.oid) END, '') || coalesce(p.prosrc, '') || coalesce(pg_get_function_sqlbody(p.oid), '')),
 	p.proconfig, p.prosecdef, p.provolatile, p.proisstrict, p.proacl) FROM pg_proc p JOIN ns ON ns.oid = p.pronamespace
 UNION ALL SELECT format('view %s %s', oid::regclass, md5(pg_get_viewdef(oid))) FROM rel WHERE relkind IN ('v', 'm')
 UNION ALL SELECT format('type %s %s %s %s', t.oid::regtype, t.typtype, t.typnotnull, t.typdefault) FROM pg_type t JOIN ns ON ns.oid = t.typnamespace
@@ -276,9 +288,11 @@ UNION ALL SELECT format('enum %s %s %s', enumtypid::regtype, enumlabel, enumsort
 UNION ALL SELECT format('policy %s %s %s %s %s %s %s', polrelid::regclass, polname, polcmd, polpermissive, polroles::regrole[], pg_get_expr(polqual, polrelid),
 	pg_get_expr(polwithcheck, polrelid)) FROM pg_policy
 UNION ALL SELECT format('default privileges %s %s %s %s', defaclrole::regrole, defaclnamespace::regnamespace, defaclobjtype, defaclacl) FROM pg_default_acl
-UNION ALL SELECT format('rule %s %s', r.ev_class::regclass, r.rulename) FROM pg_rewrite r JOIN rel ON rel.oid = r.ev_class WHERE r.rulename <> '_RETURN'
-UNION ALL SELECT format('sequence %s %s %s %s %s %s %s', s.seqrelid::regclass, s.seqtypid::regtype, s.seqstart, s.seqincrement, s.seqmax, s.seqmin, s.seqcycle)
-	FROM pg_sequence s JOIN rel ON rel.oid = s.seqrelid
+UNION ALL SELECT format('rule %s %s %s %s', r.ev_class::regclass, r.rulename, r.ev_enabled, md5(pg_get_ruledef(r.oid))) FROM pg_rewrite r JOIN rel ON rel.oid = r.ev_class
+	WHERE r.rulename <> '_RETURN'
+UNION ALL SELECT format('sequence %s %s %s %s %s %s %s %s %s %s', s.seqrelid::regclass, s.seqtypid::regtype, s.seqstart, s.seqincrement, s.seqmax, s.seqmin,
+	s.seqcycle, s.seqcache, d.refobjid::regclass, d.refobjsubid)
+	FROM pg_sequence s JOIN rel ON rel.oid = s.seqrelid LEFT JOIN pg_depend d ON d.classid = 'pg_class'::regclass AND d.objid = s.seqrelid AND d.deptype = 'a'
 UNION ALL SELECT format('extension %s %s', extname, extversion) FROM pg_extension
 UNION ALL SELECT format('event trigger %s %s', evtname, evtenabled) FROM pg_event_trigger
 UNION ALL SELECT format('publication %s', pubname) FROM pg_publication
