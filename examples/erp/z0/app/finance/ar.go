@@ -93,7 +93,7 @@ func (Invoice) Hook() z0.Hook {
 			rec["issued_on"] = req.At.UTC().Format("2006-01-02")
 		}
 		rec["total"] = total.FloatString(2)
-		return journal(ctx, rec["issued_on"], "invoice_id", rec["id"], rec["total"], receivables, revenue)
+		return journal(ctx, rec["issued_on"], rec["total"], receivables, revenue)
 	}
 }
 
@@ -143,16 +143,17 @@ func (CreditNote) Hook() z0.Hook {
 			return errors.New("only an issued invoice is credited")
 		}
 		rec["amount"] = inv["total"]
-		if err := journal(ctx, rec["issued_on"], "credit_note_id", rec["id"], inv["total"], revenue, receivables); err != nil {
+		if err := journal(ctx, rec["issued_on"], inv["total"], revenue, receivables); err != nil {
 			return err
 		}
 		return z0.WriterFrom(ctx).Patch("invoice", fmt.Sprint(inv["id"]), map[string]any{"status": "cancelled"})
 	}
 }
 
-// journal writes the journal entry of a document (edge names it, id is its id) on day, of amount: debit the account of code debit, credit that
-// of code credit. The writes run in the document's transaction, as its writer: the rows of journal_entry and journal_line judge them.
-func journal(ctx context.Context, day any, edge string, id, amount any, debit, credit string) error {
+// journal writes the journal entry of the document whose Hook calls it on day, of amount: debit the account of code debit, credit that of code
+// credit. The entry's Hook names the document from the write it is made for (Request.Outer): no body names it. The writes run in the document's
+// transaction, as its writer: the rows of journal_entry and journal_line judge them.
+func journal(ctx context.Context, day, amount any, debit, credit string) error {
 	r, w := z0.ReaderFrom(ctx), z0.WriterFrom(ctx)
 	accounts := map[string]any{}
 	for _, code := range []string{debit, credit} {
@@ -165,7 +166,7 @@ func journal(ctx context.Context, day any, edge string, id, amount any, debit, c
 		}
 		accounts[code] = got[0]["id"]
 	}
-	entry, err := w.Create("journal_entry", map[string]any{"posting_date": day, edge: id})
+	entry, err := w.Create("journal_entry", map[string]any{"posting_date": day})
 	if err != nil {
 		return err
 	}

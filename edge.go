@@ -68,6 +68,11 @@ func (b *EdgeBuilder) Immutable() *EdgeBuilder { b.f.Immutable = true; return b 
 // so a Strict edge must be [EdgeBuilder.Optional] (else the schema is refused at start) and a record starts with none. Experimental.
 func (b *EdgeBuilder) Strict() *EdgeBuilder { b.f.Strict = true; return b }
 
+// HookSet makes the edge one no client body writes: the Hook of the resource sets it, as [FieldBuilder.HookSet] (a body that names it is
+// 400 generated on every route, unless a replace or a patch repeats the stored value). The token is asked no read scope of its target, since
+// no body names it; the rows of the target judge it all the same. Experimental.
+func (b *EdgeBuilder) HookSet() *EdgeBuilder { b.f.HookSet = true; return b }
+
 // Part says the record is a part of the record the edge names, as a line is of an order: every write of it (create, update, patch,
 // delete, restore) bumps the version and updated_at of that record in the same transaction, so an If-Match of the whole is stale
 // once a part changed. The bump is a write of the target in the transaction of the part: no hook, no rule, no outbox message, and

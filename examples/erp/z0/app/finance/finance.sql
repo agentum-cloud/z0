@@ -81,16 +81,10 @@ END $$;
 CREATE OR REPLACE TRIGGER fiscal_periods_kept BEFORE UPDATE OR DELETE ON fiscal_periods FOR EACH ROW EXECUTE FUNCTION finance_period_kept();
 
 -- Z0F04: a journal line is a positive debit or a positive credit, never both and never neither.
--- Z0F06: a line is added to an entry that posts a document (an invoice, a credit note) only by the write that made the entry: its created_at
--- is the entry's, as every write of one request is stamped at one instant.
 CREATE OR REPLACE FUNCTION finance_journal_line() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF ((NEW.debit > 0 AND NEW.credit IS NULL) OR (NEW.credit > 0 AND NEW.debit IS NULL)) IS NOT TRUE THEN
     RAISE EXCEPTION 'a journal line is one positive debit or credit' USING ERRCODE = 'Z0F04';
-  END IF;
-  IF TG_OP = 'INSERT' AND EXISTS (SELECT 1 FROM journal_entries e WHERE e.id = NEW.journal_entry_id
-      AND (e.invoice_id IS NOT NULL OR e.credit_note_id IS NOT NULL) AND e.created_at <> NEW.created_at) THEN
-    RAISE EXCEPTION 'an entry a document posted takes no new line' USING ERRCODE = 'Z0F06';
   END IF;
   RETURN NEW;
 END $$;
@@ -111,8 +105,8 @@ CREATE CONSTRAINT TRIGGER journal_lines_balance AFTER INSERT OR UPDATE OR DELETE
   FOR EACH ROW EXECUTE FUNCTION finance_entry_balances();
 
 -- Z0F07: at the commit, an entry that names an invoice names an issued one (no longer a draft): the issue's own entry sees its invoice issued
--- in its transaction, and an entry staff post naming a draft never commits, so nobody holds the one entry of a document (its Unique edge).
--- A credit note has no draft: its entry is made in its create.
+-- in its transaction, and a raw write naming a draft never commits, so nobody holds the one entry of a document (its Unique edge; no client
+-- body names it, HookSet). A credit note has no draft: its entry is made in its create.
 CREATE OR REPLACE FUNCTION finance_entry_document() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF NEW.invoice_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.id = NEW.invoice_id AND i.status <> 'draft') THEN

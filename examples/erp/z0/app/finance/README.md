@@ -40,7 +40,9 @@ warning was logged at the start.
   and the next issue takes that number. A cancellation is a credit note in its own series; an issued invoice is never deleted (a deny row).
 - **Decision 10, the derived write.** The Hook Writer posts the invoice's entry (receivables against revenue) and the credit note's reverse
   entry in the write's own transaction, as the same actor, judged by the rows of `journal_entry` and `journal_line`. An entry the database
-  refuses rolls the issue back whole. There are 74 lines of logic Go and no need for a declaration.
+  refuses rolls the issue back whole. There are 74 lines of logic Go and no need for a declaration. Since 19.7 the entry's document is
+  `HookSet` (`EdgeBuilder.HookSet`): no client body names `invoice_id` or `credit_note_id` (400 `generated` on every route, whatever the
+  rows say), and the entry's own Hook sets it from the write it is made for (`Request.Outer`: an invoice's `issue`, a credit note's create).
 - **D107.**
   - (a) Four-eyes on a flow's activation works as data. The owner's row on core's `flow` table denies `activate` without a cited request
     holding a vote that is not by its author. A request is used once, and one cited for another version is a 409.
@@ -70,10 +72,10 @@ warning was logged at the start.
   an approved run (a `close`, a `reconcile`, an owner's row) resets that budget: agents' TestCase19EnvelopeAndApproval fails when staff are
   offered a write on an approved run.
 - **The ledger (SQL, `finance.sql`).** A line is one positive debit or credit (Z0F04); each entry balances at the commit (Z0F05, a
-  deferred constraint trigger, so a manual entry's lines come in one `/batch`); no line is added to an entry a document posted (Z0F06: the
-  line's `created_at` must be the entry's, as every write of one request is stamped at one instant); and a document has one entry (a
-  `Unique` edge, 409). An entry that names an invoice names an issued one at the commit (Z0F07, a deferred constraint trigger: the issue's
-  own entry sees the invoice issued), so staff cannot post an entry naming a draft and hold its one slot. A period whose close started keeps
+  deferred constraint trigger, so a manual entry's lines come in one `/batch`); and a document has one entry (a `Unique` edge, 409). An
+  entry that names an invoice names an issued one at the commit (Z0F07, a deferred constraint trigger: the issue's own entry sees the
+  invoice issued), so a raw write cannot hold a draft's one slot either. No client writes a line of an entry a document posted (the
+  `journal_line` Hook, Go, below). A period whose close started keeps
   its dates, is never deleted, soft or hard, and stays locked once locked (Z0F03). No entry is moved into or out of a locked period or
   deleted from one, and no line of such an entry is added, changed or deleted (Z0F02 on both tables, before an insert, an update or a
   delete, reading the old row too; a row soft-deleted before the lock is not judged by its old date, so a retention purge passes). So the
@@ -94,8 +96,10 @@ warning was logged at the start.
 4. **N5, rows naming the owners are not seedable.** Since 19.4 a seed entry marked `extend` adds rows to core's tables of `flow`,
    `approval_request` and `approval`, so a staff row (one that counts `staff_member`) could be seeded there; the staff's votes are still the
    tests' rows today (a follow-up moves them). A row that names the owners' ids stays a row through the API: no seed may name the owners.
-5. **A row cannot tell a Hook's write from the actor's own.** The issue's Hook posts the entry and its lines as the person who issues, so no
-   row of `journal_line` can refuse staff's lines on a posted entry and still admit the Hook's (`Request.Outer` is no atom). The rule is SQL
-   instead (Z0F06), keyed on the one instant of the request.
+5. **A row cannot tell a Hook's write from the actor's own (closed by story 19.7).** The issue's Hook posts the entry and its lines as the
+   person who issues, so no row of `journal_line` can refuse staff's lines on a posted entry and still admit the Hook's (`Request.Outer` is
+   no atom). The SQL rule that stood in (Z0F06, keyed on the one instant of the request) let an item of the same `/batch` through. The
+   `journal_line` Hook now refuses a create, replace, patch, delete or restore of a line of a posted entry when the request is the client's
+   own (`Request.Outer` is nil), whatever the rows say; the Writer's lines have an Outer.
 6. **A start by hand needs the starter to read the record.** The owner's `get` rows on `fiscal_period` and `vendor_bill` are test-only
    (`AddRows`).

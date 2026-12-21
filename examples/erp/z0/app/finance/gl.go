@@ -3,7 +3,13 @@
 
 package finance
 
-import "github.com/agentum-cloud/z0"
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/agentum-cloud/z0"
+)
 
 // Account is an account of the chart.
 type Account struct{ z0.Schema }
@@ -25,13 +31,31 @@ func (JournalEntry) Fields() []z0.Field {
 	return []z0.Field{z0.Date("posting_date").Filter(), z0.String("memo").MaxLen(200).Optional()}
 }
 
-// Edges: the document the entry posts, when one does; a document has one entry.
+// Edges: the document the entry posts, when one does; a document has one entry. No client body writes them (HookSet): the Hook sets them.
 func (JournalEntry) Edges() []z0.Edge {
-	return []z0.Edge{z0.To("invoice", Invoice{}).Optional().Unique(), z0.To("credit_note", CreditNote{}).Optional().Unique()}
+	return []z0.Edge{z0.To("invoice", Invoice{}).Optional().Unique().HookSet(), z0.To("credit_note", CreditNote{}).Optional().Unique().HookSet()}
 }
 
-// JournalLine is a line of an entry, a part of it: a debit or a credit of an account. The SQL of the module takes one positive side, balances
-// each entry at the commit, and adds no line to an entry a document posted.
+// Hook of an entry: the document it posts is the write that made it. An entry created by the Writer of an invoice's issue names that invoice,
+// one created by the Writer of a credit note's create names that credit note, and any other entry names no document.
+func (JournalEntry) Hook() z0.Hook {
+	return func(_ context.Context, req z0.Request, rec map[string]any) error {
+		o := req.Outer
+		if req.Op != z0.OpCreate || o == nil {
+			return nil
+		}
+		switch {
+		case o.Resource == "invoice" && o.Action == "issue":
+			rec["invoice_id"] = o.New["id"]
+		case o.Resource == "credit_note" && o.Op == z0.OpCreate:
+			rec["credit_note_id"] = o.New["id"]
+		}
+		return nil
+	}
+}
+
+// JournalLine is a line of an entry, a part of it: a debit or a credit of an account. The SQL of the module takes one positive side and balances
+// each entry at the commit; the Hook keeps the lines of an entry a document posted to the write that posted it.
 type JournalLine struct{ z0.Schema }
 
 // Fields of a line.
@@ -42,6 +66,30 @@ func (JournalLine) Fields() []z0.Field {
 // Edges: the entry, and the account.
 func (JournalLine) Edges() []z0.Edge {
 	return []z0.Edge{z0.To("journal_entry", JournalEntry{}).Part(), z0.To("account", Account{})}
+}
+
+// Hook of a line: a line of an entry a document posted is written only by the Hook's Writer that posted it (a request with an Outer). A client's
+// own write of such a line (a create, a replace, a patch, a delete, a restore, and a move of a line into or out of such an entry) is refused,
+// whatever the rows say. An entry's document is fixed at its create (HookSet), so the read cannot race a write that posts it.
+func (JournalLine) Hook() z0.Hook {
+	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
+		if req.Outer != nil {
+			return nil
+		}
+		for _, id := range []any{rec["journal_entry_id"], req.Old["journal_entry_id"]} {
+			if id == nil {
+				continue
+			}
+			e, ok, err := z0.ReaderFrom(ctx).Get("journal_entry", fmt.Sprint(id))
+			if err != nil {
+				return err
+			}
+			if ok && (e["invoice_id"] != nil || e["credit_note_id"] != nil) {
+				return errors.New("an entry a document posted takes no line but its own")
+			}
+		}
+		return nil
+	}
 }
 
 // FiscalPeriod is a period of the books: the flow gl-close opens its close at close_from (the first business day after it, a date the staff

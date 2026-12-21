@@ -4,7 +4,8 @@
 // Package finance is the money of the ERP: receivables (the invoices, their lines and credit notes, numbered without a gap), payables (the
 // vendor bills, the weekly payment run and its payments), the general ledger (accounts, journal entries, fiscal periods and their close) and the
 // bank. Who may do what, and the flows, are seed/finance.json; the rules a writer of any kind must obey (the numbering, the period lock, the
-// balance of an entry) are finance.sql, the SQL of [Plugin]; the one logic in Go is the Hook that posts an invoice or a credit note to the ledger in its own transaction (ar.go).
+// balance of an entry) are finance.sql, the SQL of [Plugin]; the logic in Go is the Hooks that post an invoice or a credit note to the ledger in its own
+// transaction (ar.go), and those that name an entry's document from the write that posts it and keep its lines to that write (gl.go).
 package finance
 
 import (

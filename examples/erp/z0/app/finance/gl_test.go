@@ -4,9 +4,14 @@
 package finance_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -94,8 +99,8 @@ func TestCase06CloseAndLock(t *testing.T) {
 
 // TestJournalEntryBalances: the module's SQL holds the ledger for every writer. A line is one positive debit or credit; an entry's debits
 // equal its credits at the commit (a /batch writes a balanced pair, one line alone is refused); no line is added to the entry an invoice's
-// issue posted, balanced or not; an entry names no draft invoice (Z0F07), so staff cannot hold the invoice's one entry before its issue; and a
-// document has one entry, so staff cannot post a second one for it.
+// issue posted, balanced or not (the line's Hook); and no staff entry names an invoice (HookSet), so staff can neither hold a draft's one entry
+// before its issue nor post a second one for an issued invoice.
 func TestJournalEntryBalances(t *testing.T) {
 	t.Parallel()
 	b := newBooks(t)
@@ -128,17 +133,152 @@ func TestJournalEntryBalances(t *testing.T) {
 	}
 	inv := b.invoice("", "1", "100.00")
 	c, out, _ = b.Do(b.sam, "POST", "/journal_entries", `{"posting_date":"`+year+`-06-15","invoice_id":"`+inv+`"}`)
-	refused("an entry naming a draft invoice (Z0F07)", c, out, "an entry posts an issued invoice, not a draft")
+	generated(t, "an entry naming a draft invoice", c, out)
 	if c, out := b.issue(inv, year+"-06-15"); c != 200 {
 		t.Fatalf("the issue: %d %v", c, out)
 	}
 	posted := b.Items(b.sam, "/journal_entries?invoice_id="+inv)[0]["id"].(string)
 	c, out, _ = b.Do(b.sam, "POST", "/batch", pair(posted))
-	refused("a balanced pair on the invoice's entry", c, out, "an entry a document posted takes no new line")
-	if c, out, _ := b.Do(b.sam, "POST", "/journal_entries", `{"posting_date":"`+year+`-06-16","invoice_id":"`+inv+`"}`); c != 409 {
-		t.Errorf("a second entry of the invoice: %d %v", c, out)
-	}
+	hookRefused(t, "a balanced pair on the invoice's entry", c, out)
+	c, out, _ = b.Do(b.sam, "POST", "/journal_entries", `{"posting_date":"`+year+`-06-16","invoice_id":"`+inv+`"}`)
+	generated(t, "a second entry of the invoice", c, out)
 	if n := b.Count(`SELECT count(*) FROM journal_lines WHERE journal_entry_id = $1`, posted); n != 2 {
 		t.Errorf("the invoice's entry has %d lines, want 2", n)
+	}
+}
+
+// generated fails the test unless the answer is the 400 of a body that names a HookSet field.
+func generated(t *testing.T, what string, c int, out map[string]any) {
+	t.Helper()
+	if c != 400 || !strings.Contains(fmt.Sprint(out["errors"]), "generated") {
+		t.Errorf("%s: %d %v, want 400 generated", what, c, out)
+	}
+}
+
+// hookRefused fails the test unless the answer is the journal_line Hook's refusal of a client's line on a posted entry.
+func hookRefused(t *testing.T, what string, c int, out map[string]any) {
+	t.Helper()
+	if c != 422 || out["code"] != "hook_refused" || out["detail"] != "an entry a document posted takes no line but its own" {
+		t.Errorf("%s: %d %v, want 422 hook_refused", what, c, out)
+	}
+}
+
+// mcpRun calls the tool run of /mcp as tok (a login's token is for the API and /mcp) and answers the status of the tool's answer and its text.
+func (b *books) mcpRun(tok string, args map[string]any) (int, string) {
+	b.T.Helper()
+	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "run", "arguments": args}})
+	req := httptest.NewRequest("POST", "/mcp", bytes.NewReader(body))
+	req.Host = "localhost:8080"
+	for k, v := range map[string]string{"Content-Type": "application/json", "Accept": "application/json, text/event-stream", "Mcp-Protocol-Version": "2025-03-26", "Authorization": "Bearer " + tok} {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	b.App.ServeHTTP(rec, req)
+	out := rec.Body.String()
+	if i := strings.Index(out, "data: "); i >= 0 {
+		out = strings.SplitN(out[i+6:], "\n", 2)[0]
+	}
+	var r struct {
+		Result struct{ Content []struct{ Text string } }
+	}
+	if json.Unmarshal([]byte(out), &r) != nil || len(r.Result.Content) == 0 {
+		b.T.Fatalf("the MCP call: %d %s", rec.Code, out)
+	}
+	var env struct{ Status int }
+	_ = json.Unmarshal([]byte(r.Result.Content[0].Text), &env)
+	return env.Status, r.Result.Content[0].Text
+}
+
+// TestJournalDocumentIsTheModules (19.7): the document an entry posts (invoice_id, credit_note_id) is HookSet. A client's write that names it
+// is 400 generated on a create, a PATCH (one that clears it too), a PUT, a /batch item and an MCP call, under rows that allow every write; the
+// entry's Hook names the invoice of the issue, and the credit note of the create, its Writer posts for. So a /batch that issues two invoices
+// gives each its own entry (the G1 L8 case: the SQL rule Z0F06 told the writes of one request apart by created_at, which every item of a
+// /batch shares). A client's own write of a line of a posted entry (a create, a patch, a replace moving it out, a patch moving a line in, a
+// delete) is refused whatever the rows say; a line of a manual entry is not.
+func TestJournalDocumentIsTheModules(t *testing.T) {
+	t.Parallel()
+	b := newBooks(t)
+	anyWrite := `{"key":"world-anyone-writes","when":{"field":"$request.action","in":["create","update","patch","delete","restore","get","list"]},"then":{"effect":"allow"}}`
+	b.AddRows("journal_entry", anyWrite)
+	b.AddRows("journal_line", anyWrite)
+	first, second, draft := b.invoice("", "1", "10.00"), b.invoice("", "2", "15.00"), b.invoice("", "1", "5.00")
+	issue := func(id string) string {
+		return `{"resource":"invoices","op":"issue","id":"` + id + `","if_match":` + fmt.Sprint(b.Get(b.sam, "/invoices/"+id)["version"]) + `,"body":{"issued_on":"` + year + `-06-15"}}`
+	}
+	if c, out, _ := b.Do(b.sam, "POST", "/batch", `{"operations":[`+issue(first)+`,`+issue(second)+`]}`); c != 200 {
+		t.Fatalf("one /batch issues two invoices: %d %v", c, out)
+	}
+	entry := map[string]string{}
+	for inv, total := range map[string]string{first: "10.00", second: "30.00"} {
+		es := b.Items(b.sam, "/journal_entries?invoice_id="+inv)
+		if len(es) != 1 {
+			t.Fatalf("the entries of invoice %s: %v", inv, es)
+		}
+		entry[inv] = es[0]["id"].(string)
+		for _, l := range b.Items(b.sam, "/journal_lines?journal_entry_id="+entry[inv]) {
+			if l["debit"] != nil && fmt.Sprint(l["debit"]) != total {
+				t.Errorf("the entry of invoice %s debits %v, want %s", inv, l["debit"], total)
+			}
+		}
+	}
+	cn := b.Make(b.sam, "/credit_notes", `{"invoice_id":"`+first+`","issued_on":"`+year+`-06-20"}`)
+	if es := b.Items(b.sam, "/journal_entries?credit_note_id="+cn); len(es) != 1 || es[0]["invoice_id"] != nil {
+		t.Errorf("the entry of the credit note: %v", es)
+	}
+
+	// no client body names the document, whatever the rows say
+	manual := b.Make(b.sam, "/journal_entries", `{"posting_date":"`+year+`-06-16","memo":"accrual"}`)
+	c, out, _ := b.Do(b.sam, "POST", "/journal_entries", `{"posting_date":"`+year+`-06-16","invoice_id":"`+draft+`"}`)
+	generated(t, "a create naming an invoice", c, out)
+	c, out, _ = b.Do(b.sam, "POST", "/journal_entries", `{"posting_date":"`+year+`-06-16","credit_note_id":"`+cn+`"}`)
+	generated(t, "a create naming a credit note", c, out)
+	c, out = patch(b.World, b.sam, "/journal_entries/"+manual, `{"invoice_id":"`+draft+`"}`)
+	generated(t, "a PATCH naming an invoice", c, out)
+	c, out = patch(b.World, b.sam, "/journal_entries/"+entry[second], `{"invoice_id":null}`)
+	generated(t, "a PATCH clearing the invoice of a posted entry", c, out)
+	_, _, h := b.Do(b.sam, "GET", "/journal_entries/"+manual, "")
+	c, out, _ = b.Do(b.sam, "PUT", "/journal_entries/"+manual, `{"posting_date":"`+year+`-06-16","credit_note_id":"`+cn+`"}`, "If-Match", h.Get("ETag"))
+	generated(t, "a PUT naming a credit note", c, out)
+	c, out, _ = b.Do(b.sam, "POST", "/batch", `{"operations":[{"resource":"journal_entries","op":"create","body":{"posting_date":"`+year+`-06-16","invoice_id":"`+draft+`"}}]}`)
+	generated(t, "a /batch create naming an invoice", c, out)
+	in := map[string]any{"posting_date": year + "-06-16", "invoice_id": draft}
+	if c, text := b.mcpRun(b.sam, map[string]any{"href": "/journal_entries", "control": "create", "input": in}); c != 400 || !strings.Contains(text, "generated") {
+		t.Errorf("an MCP create naming an invoice: %d %s, want 400 generated", c, text)
+	}
+	delete(in, "invoice_id")
+	if c, text := b.mcpRun(b.sam, map[string]any{"href": "/journal_entries", "control": "create", "input": in}); c != 201 {
+		t.Errorf("an MCP create of a manual entry: %d %s, want 201", c, text)
+	}
+	if got := b.Get(b.sam, "/journal_entries/"+entry[second])["invoice_id"]; got != second {
+		t.Errorf("the posted entry names %v, want %s", got, second)
+	}
+
+	// a client's own line on a posted entry is refused whatever the rows say; one on a manual entry is not
+	accounts := map[string]string{}
+	for _, a := range b.Items(b.sam, "/accounts") {
+		accounts[a["code"].(string)] = a["id"].(string)
+	}
+	pair := func(entry string) string {
+		return `{"operations":[{"resource":"journal_lines","op":"create","body":{"journal_entry_id":"` + entry + `","account_id":"` + accounts["1100"] + `","debit":"1.00"}},` +
+			`{"resource":"journal_lines","op":"create","body":{"journal_entry_id":"` + entry + `","account_id":"` + accounts["4000"] + `","credit":"1.00"}}]}`
+	}
+	c, out, _ = b.Do(b.sam, "POST", "/batch", pair(entry[first]))
+	hookRefused(t, "a balanced pair on a posted entry", c, out)
+	if c, out, _ := b.Do(b.sam, "POST", "/batch", pair(manual)); c != 200 {
+		t.Fatalf("a balanced pair on a manual entry: %d %v", c, out)
+	}
+	line := "/journal_lines/" + b.Items(b.sam, "/journal_lines?journal_entry_id="+entry[first])[0]["id"].(string)
+	c, out = patch(b.World, b.sam, line, `{"debit":"11.00"}`)
+	hookRefused(t, "a PATCH of a posted line", c, out)
+	_, _, h = b.Do(b.sam, "GET", line, "")
+	c, out, _ = b.Do(b.sam, "PUT", line, `{"journal_entry_id":"`+manual+`","account_id":"`+accounts["1100"]+`","debit":"10.00"}`, "If-Match", h.Get("ETag"))
+	hookRefused(t, "a PUT moving a posted line out", c, out)
+	c, out, _ = b.Do(b.sam, "DELETE", line, "", "If-Match", h.Get("ETag"))
+	hookRefused(t, "a delete of a posted line", c, out)
+	own := "/journal_lines/" + b.Items(b.sam, "/journal_lines?journal_entry_id="+manual)[0]["id"].(string)
+	c, out = patch(b.World, b.sam, own, `{"journal_entry_id":"`+entry[first]+`"}`)
+	hookRefused(t, "a PATCH moving a manual line into a posted entry", c, out)
+	if n := b.Count(`SELECT count(*) FROM journal_lines WHERE journal_entry_id = $1`, entry[first]); n != 2 {
+		t.Errorf("the posted entry has %d lines, want 2", n)
 	}
 }

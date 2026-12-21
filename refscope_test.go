@@ -218,6 +218,76 @@ func TestAKeptReferenceIsNotJudgedAndANamedOneIsUnknownWhateverItsState(t *testi
 	})
 }
 
+// A Sticker is a Placard whose edge no body writes (EdgeBuilder.HookSet): its Hook alone fills it, from the name "fill:<id>".
+type Sticker struct{ Schema }
+
+func (Sticker) Fields() []Field { return []Field{String("name").MaxLen(60)} }
+func (Sticker) Edges() []Edge   { return []Edge{To("customer", Customer{}).Optional().HookSet()} }
+func (Sticker) Hook() Hook      { return Placard{}.Hook() }
+
+// EdgeBuilder.HookSet (19.7): a body that names a HookSet edge is 400 generated on every route (create, PATCH, PUT, /batch, MCP), the token's
+// customers:read and an allow-all table notwithstanding, unless a patch repeats the stored value; the Hook's value asks the token no
+// customers:read (RefScope.checkA_iff: no body names it), and the rows of the target still judge it (a hidden customer is 400
+// unknown_reference).
+func TestAHookSetEdgeIsTheHooksAndTheTargetsRowsJudgeIt(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		customers := `[{"key":"admin","when":{"field":"$actor.id","eq":"admin"},"then":{"effect":"allow"}},{"key":"shown","when":{"field":"name","ne":"hidden"},"then":{"effect":"allow"}}]`
+		f := newScoped(t, mk, []Interface{Customer{}, Sticker{}}, seedTables(table{Customer{}, customers}, table{Sticker{}, "[" + allowRow + "]"})...)
+		customer := func(name string) string {
+			c, _, b := f.call("admin|customers:create", "POST", "/customers", `{"name":"`+name+`"}`)
+			if c != 201 {
+				t.Fatalf("the customer %s: %d %s", name, c, b)
+			}
+			return idOf(t, b)
+		}
+		shown, other, hidden := customer("shown"), customer("other"), customer("hidden")
+		const (
+			own  = "u|stickers:create stickers:list stickers:read stickers:patch stickers:update" // list and read: /mcp reads the collection first
+			read = own + " customers:read"
+		)
+		c, _, b := f.call(own, "POST", "/stickers", `{"name":"fill:`+shown+`"}`)
+		if c != 201 || !strings.Contains(b, `"customer_id":"`+shown+`"`) {
+			t.Fatalf("the Hook fills the edge, no customers:read: %d %s, want 201", c, b)
+		}
+		badge := idOf(t, b)
+		if c, _, b := f.call(own, "POST", "/stickers", `{"name":"fill:`+hidden+`"}`); c != 400 || !strings.Contains(b, `"unknown_reference"`) {
+			t.Errorf("the Hook fills the edge with a customer the rows hide: %d %s, want 400 unknown_reference", c, b)
+		}
+		generated := func(what string, c int, b string) {
+			t.Helper()
+			if c == 200 || c == 201 || !strings.Contains(b, `"generated"`) {
+				t.Errorf("%s: %d %s, want 400 generated", what, c, b)
+			}
+		}
+		c, _, b = f.call(read, "POST", "/stickers", `{"name":"x","customer_id":"`+shown+`"}`)
+		generated("a create naming the edge", c, b)
+		patch := `application/merge-patch+json`
+		c, _, b = f.call(read, "PATCH", "/stickers/"+badge, `{"customer_id":"`+other+`"}`, "If-Match", `"1"`, "Content-Type", patch)
+		generated("a PATCH moving the edge", c, b)
+		c, _, b = f.call(read, "PATCH", "/stickers/"+badge, `{"customer_id":null}`, "If-Match", `"1"`, "Content-Type", patch)
+		generated("a PATCH clearing the edge", c, b)
+		c, _, b = f.call(read, "PUT", "/stickers/"+badge, `{"name":"x","customer_id":"`+other+`"}`, "If-Match", `"1"`)
+		generated("a PUT moving the edge", c, b)
+		c, _, b = f.call(read, "POST", "/batch", `{"operations":[{"resource":"stickers","op":"create","body":{"name":"x","customer_id":"`+shown+`"}}]}`)
+		generated("a /batch create naming the edge", c, b)
+		if c, _, b := f.call(read, "PATCH", "/stickers/"+badge, `{"customer_id":"`+shown+`"}`, "If-Match", `"1"`, "Content-Type", patch); c != 200 {
+			t.Errorf("a PATCH repeating the stored edge: %d %s, want 200", c, b)
+		}
+		ts := httptest.NewServer(f.app)
+		t.Cleanup(ts.Close)
+		cs, err := mcpWithToken(ts, base64.RawURLEncoding.EncodeToString([]byte(read)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cs.Close() })
+		text, _ := tool(t, cs, "run", map[string]any{"href": hrefOf(t, cs, "/stickers"), "control": "create", "input": map[string]any{"name": "x", "customer_id": shown}})
+		if !strings.Contains(text, `generated`) {
+			t.Errorf("an MCP create naming the edge: %s, want generated", text)
+		}
+	})
+}
+
 // jsonMap is the object s.
 func jsonMap(t *testing.T, s string) map[string]any {
 	t.Helper()
