@@ -110,10 +110,10 @@
   "steps":[{"stepId":"out","operationId":"delete_group_member","parameters":{"id":"$item.id"}}]},
  {"stepId":"unmember","when":{"field":"$input.user_id","ne":null},"each":{"operationId":"list_memberships","parameters":{"user_id":"$input.user_id","status":"active"}},
   "steps":[{"stepId":"cut","operationId":"revoke_membership","parameters":{"id":"$item.id"}}]},
- {"stepId":"invitation","when":{"field":"$input.invitation_id","ne":null},"operationId":"get_invitation","parameters":{"id":"$input.invitation_id"},"outputs":{"state":"$response.body#/state"}},
+ {"stepId":"invitation","when":{"field":"$input.invitation_id","ne":null},"operationId":"get_invitation","parameters":{"id":"$input.invitation_id"},"outputs":{"state":"$response.body#/state","at":"$response.body#/created_at"}},
  {"stepId":"uninvite","when":{"all":[{"field":"$input.invitation_id","ne":null},{"field":"$steps.invitation.state","eq":"pending"}]},"operationId":"revoke_invitation","parameters":{"id":"$input.invitation_id"}},
  {"stepId":"stray","when":{"all":[{"field":"$input.user_id","eq":null},{"field":"$input.invitation_id","ne":null},{"field":"$steps.invitation.state","eq":"accepted"}]},"each":{"operationId":"list_users","parameters":{"email":"$input.email"}},
-  "steps":[{"stepId":"shut","operationId":"disable_user","parameters":{"id":"$item.id"}}]},
+  "steps":[{"stepId":"shut","when":{"field":"$item.created_at","gt":{"ref":"$steps.invitation.at"}},"operationId":"disable_user","parameters":{"id":"$item.id"}}]},
  {"stepId":"left","operationId":"leave_employee","parameters":{"id":"$input.id"}}]}},
 {"name":"people-access","definition":{"trigger":{"type":"access_request.approve"},"steps":[
  {"stepId":"grant","operationId":"create_membership","requestBody":{"team":"$input.team","user_id":"$input.user_id","access_request_id":"$input.id"},"outputs":{"mid":"$response.body#/id"}},

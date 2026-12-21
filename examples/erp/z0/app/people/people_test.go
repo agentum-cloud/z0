@@ -300,6 +300,11 @@ func TestCase08TerminateOnLastDay(t *testing.T) {
 	if c, out := w.PatchOut(hr, "/employees/"+emp, `{"leaves_at":"`+in(time.Second)+`"}`); !erptest.Refused(c, out, "default") {
 		t.Errorf("HR writes leaves_at by a patch: %d %v", c, out)
 	}
+	// Leo's address changes (identity's change_email, here by SQL): no invitation names his user's address now, so the offboard reaches him
+	// through the link alone (people_hired)
+	if _, err := w.Pool.Exec(t.Context(), `UPDATE users SET email = 'leo.moved@example.com', email_key = 'leo.moved@example.com' WHERE id = $1`, w.UserID("leo")); err != nil {
+		t.Fatalf("Leo's new address: %v", err)
+	}
 	if c, out := act(w, hr, hr, "/employees/"+emp, "terminate", `{"leaves_at":"`+in(3*time.Second)+`"}`); c != 200 {
 		t.Fatalf("HR terminates: %d %v", c, out)
 	}
@@ -334,8 +339,9 @@ func TestCase08TerminateOnLastDay(t *testing.T) {
 // TestCase08OwnerInvitedIsNotOffboarded (round table 107, adversary H1): HR makes an employee with the owner's address and hires it, the hire
 // flow invites the address, and the owner accepts. The owner's user existed before the invitation, so the hire's join (users made after it)
 // links nobody and leaves HR the unmatched note. HR terminates: at leaves_at the offboard's step stray finds the owner's user by the address,
-// and the row people-offboard of user refuses the disable, since no employee links that user and no invitation of people-hire predates it.
-// The run stops there for a person to look at, and the owner is enabled and still signs in.
+// and its shut skips a user made before this employee's own invitation (19.12 L1; the row people-offboard of user would refuse it too, since
+// no employee links that user and no invitation of people-hire predates it). The run marks the employee left, and the owner is enabled and
+// still signs in.
 func TestCase08OwnerInvitedIsNotOffboarded(t *testing.T) {
 	t.Parallel()
 	w := world(t)
@@ -354,16 +360,50 @@ func TestCase08OwnerInvitedIsNotOffboarded(t *testing.T) {
 		t.Fatalf("HR terminates: %d %v", c, out)
 	}
 	off := w.RunOn(w.FlowID("people-offboard"), emp)
-	got, steps := w.Ends(off), w.Steps(off)
-	// a step's refusal by a row it does not list keeps no row (the outcome names one only for an expect of it): its code is the rules' no
-	if got == "done" || steps["stray:0:shut"]["status"] != "failed" || erptest.Code(steps["stray:0:shut"]) != "not_allowed" {
-		t.Errorf("the offboard run is %s: %v, want it stopped at stray:0:shut, refused by the rules of user (not_allowed)", got, steps)
+	if got, steps := w.Ends(off), w.Steps(off); got != "done" || steps["stray:0:shut"]["status"] != "skipped" || steps["left"]["status"] != "completed" {
+		t.Errorf("the offboard run is %s: %v, want done with stray:0:shut skipped", got, steps)
 	}
 	if n := w.Count(`SELECT count(*) FROM users WHERE id = $1 AND disabled_at IS NULL`, w.OwnerID()); n != 1 {
 		t.Errorf("the owner is disabled: enabled %d, want 1", n)
 	}
 	if c, out, _ := w.Do(w.Owner(), "GET", "/users/"+w.OwnerID(), ""); c != 200 {
 		t.Errorf("the owner's login after the offboard: %d %v, want 200", c, out)
+	}
+}
+
+// TestCase08OwnerLinksAnOlderAccount (19.12 M1): Leo was staff before HR used the hire flow (the owner's way, erptest.Person), so the hire's
+// join would never link him: his user is older than the invitation. HR cannot link him (the action link has no HR row); the owner can, by a
+// row of their own on employee, which no seed may name (README). At leaves_at the offboard disables him by that link (people_hired), ends his
+// staff and his groups, and revokes the invitation still pending, which ends the hire run.
+func TestCase08OwnerLinksAnOlderAccount(t *testing.T) {
+	t.Parallel()
+	w := world(t)
+	admin(w, "employee", "get", "link")
+	hr, leo := staffIn(w, "hana", "hr"), staffIn(w, "leo", "it")
+	emp, run, _ := hireWaiting(w, hr, "Leo", erptest.Mail("leo"))
+	link := `{"user_id":"` + w.UserID("leo") + `"}`
+	if c, out := w.MoveOut(hr, "/employees/"+emp, "link", link); !erptest.Refused(c, out, "default") {
+		t.Errorf("HR links an older account: %d %v", c, out)
+	}
+	if c, out := w.MoveOut(w.Owner(), "/employees/"+emp, "link", link); c != 200 {
+		t.Fatalf("the owner links Leo's account: %d %v", c, out)
+	}
+	if c, out := act(w, hr, hr, "/employees/"+emp, "terminate", `{"leaves_at":"`+in(2*time.Second)+`"}`); c != 200 {
+		t.Fatalf("HR terminates: %d %v", c, out)
+	}
+	off := w.RunOn(w.FlowID("people-offboard"), emp)
+	if got, steps := w.Ends(off), w.Steps(off); got != "done" || steps["off"]["status"] != "completed" || steps["uninvite"]["status"] != "completed" {
+		t.Fatalf("the offboard run is %s: %v", got, steps)
+	}
+	if c, _, _ := w.Do(leo, "GET", "/customers", ""); c != 401 {
+		t.Errorf("Leo's login after the end: %d, want 401", c)
+	}
+	if n := w.Count(`SELECT count(*) FROM staff_members WHERE user_id = $1 AND deleted_at IS NULL`, w.UserID("leo")) +
+		w.Count(`SELECT count(*) FROM group_members WHERE user_id = $1 AND deleted_at IS NULL`, w.UserID("leo")); n != 0 {
+		t.Errorf("Leo is still staff or in a group: %d", n)
+	}
+	if got := w.Ends(run); got != "done" || w.Steps(run)["answer"]["status"] != "completed" {
+		t.Errorf("the hire run after the revoke is %s: %v", got, w.Steps(run))
 	}
 }
 

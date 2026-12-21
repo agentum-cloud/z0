@@ -1,6 +1,6 @@
 [
 {"name":"user","resource":"user","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},
-  {"name":"people_hired","value":{"count":{"resource":"employee","where":{"all":[{"field":"user_id","ne":null},{"field":"user_id","eq":{"ref":"$record.id"}},{"field":"created_at","lt":{"ref":"$record.created_at"}}]}}}},
+  {"name":"people_hired","value":{"count":{"resource":"employee","where":{"all":[{"field":"user_id","ne":null},{"field":"user_id","eq":{"ref":"$record.id"}}]}}}},
   {"name":"people_invited","value":{"count":{"resource":"invitation","where":{"all":[{"field":"email","eq":{"ref":"$record.email"}},{"field":"created_by","eq":{"flow":"people-hire"}},{"field":"state","eq":"accepted"},{"field":"created_at","lt":{"ref":"$record.created_at"}}]}}}}],"outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
  {"key":"own-record","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},
  {"key":"identity-writes-user","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},
