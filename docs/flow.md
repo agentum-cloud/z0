@@ -159,6 +159,12 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   `row` of its own (`bad_name`). The driver keeps its verdict in the row (`expected`) and never judges the stored row again.
 - A save is checked at once; a fault comes back with the JSON Pointer of the member (`/definition/steps/1/wait/until`). A definition never holds
   a secret.
+- What the save says of a definition it keeps is in `flow_version.warnings`, `{code, pointer, detail}` as a decision version's
+  ([policy](policy-reference.md)), written by the save and never by a client; a warning never refuses. One code: `expect_unreachable`, a call of
+  an action whose step lists `action_refused` when the table in force of its target has no allow row that may judge a patch. A call of an
+  action on a record past its `From` is judged as a patch, so that table refuses it (403, an incident) before the `From` is checked, and the
+  expect is never met: name the deny row that refuses it, `{"row": "<key>"}` (above). The scan reads the rows' atoms over every caller, so it may
+  stay silent where a patch row holds for other callers only; with no table in force for the target it says nothing.
 - An `operationId` that is none lists the ones a step may call that are close to it.
 - The schema of a definition is the entry `z0_flow_definition` of `components/schemas` in `/openapi.json`, and under `$defs` of the
   `input_schema` of a row of `/catalogue.json`; its conditions refer to `z0_condition`. The `definition` field links it.

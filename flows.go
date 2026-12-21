@@ -50,6 +50,7 @@ func (flowVersion) Fields() []Field {
 	return []Field{
 		JSON("definition").grammar(fl.DefinitionGrammar).Comment("The flow as data: trigger, steps. Its JSON Schema is the entry z0_flow_definition of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/flow.md."),
 		String("trigger_type").MaxLen(100).Optional().HookSet().Filter().Comment("The event the definition is triggered by, <resource>.<op|action>, or at:<resource> for an `at` trigger; written by the save, never by a client."),
+		JSON("warnings").Optional().HookSet().Comment("What the save says of the definition it kept, as {code, pointer, detail}; written by the save, never by a client."),
 	}
 }
 

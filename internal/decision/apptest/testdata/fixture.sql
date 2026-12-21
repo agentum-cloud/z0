@@ -125,6 +125,7 @@ CREATE TABLE "flow_versions" (
   "deleted_by" text NULL,
   "definition" jsonb NOT NULL,
   "trigger_type" text NULL,
+  "warnings" jsonb NULL,
   "flow_id" uuid NOT NULL,
   PRIMARY KEY ("id")
 );

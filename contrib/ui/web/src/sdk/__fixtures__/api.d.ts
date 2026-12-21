@@ -2832,6 +2832,8 @@ export interface components {
             readonly updated_by?: string;
             /** Format: int64 */
             readonly version: number;
+            /** @description What the save says of the definition it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
+            readonly warnings?: unknown;
         };
         flow_version_create: {
             /** Format: date-time */
@@ -2861,6 +2863,8 @@ export interface components {
             readonly updated_by?: string;
             /** Format: int64 */
             readonly version?: number;
+            /** @description What the save says of the definition it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
+            readonly warnings?: unknown;
         };
         flow_version_patch: {
             /** @description The flow as data: trigger, steps. Its JSON Schema is the entry z0_flow_definition of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/flow.md. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
@@ -2872,6 +2876,8 @@ export interface components {
             flow_id?: string | null;
             /** @description The event the definition is triggered by, <resource>.<op|action>, or at:<resource> for an `at` trigger; written by the save, never by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string | null;
+            /** @description What the save says of the definition it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
+            readonly warnings?: unknown;
         };
         flow_version_replace: {
             /** Format: date-time */
@@ -2898,6 +2904,8 @@ export interface components {
             readonly updated_by?: string;
             /** Format: int64 */
             readonly version?: number;
+            /** @description What the save says of the definition it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
+            readonly warnings?: unknown;
         };
         flow_wait: {
             /** Format: date-time */

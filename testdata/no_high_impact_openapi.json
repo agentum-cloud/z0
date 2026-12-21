@@ -3427,6 +3427,11 @@
             "minimum": 1,
             "readOnly": true,
             "type": "integer"
+          },
+          "warnings": {
+            "description": "What the save says of the definition it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
+            "readOnly": true,
+            "x-z0-kind": "json"
           }
         },
         "required": [
@@ -3503,6 +3508,11 @@
             "minimum": 1,
             "readOnly": true,
             "type": "integer"
+          },
+          "warnings": {
+            "description": "What the save says of the definition it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
+            "readOnly": true,
+            "x-z0-kind": "json"
           }
         },
         "required": [
@@ -3534,6 +3544,11 @@
               "string",
               "null"
             ]
+          },
+          "warnings": {
+            "description": "What the save says of the definition it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
+            "readOnly": true,
+            "x-z0-kind": "json"
           }
         },
         "type": "object"
@@ -3603,6 +3618,11 @@
             "minimum": 1,
             "readOnly": true,
             "type": "integer"
+          },
+          "warnings": {
+            "description": "What the save says of the definition it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
+            "readOnly": true,
+            "x-z0-kind": "json"
           }
         },
         "required": [

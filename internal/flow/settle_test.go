@@ -466,7 +466,7 @@ func TestTheHooksOfTheFlowResources(t *testing.T) {
 	for _, n := range []string{ResFlow, ResVersion, ResRun, ResStep, ResWait, ResScan, ResTask, "other"} {
 		rs = append(rs, model.Resource{Name: n})
 	}
-	out := Hooks(rs, func(context.Context, model.Request) error { return nil }, nil, nil, func() Sending { return Sending{} })
+	out := Hooks(rs, func(context.Context, model.Request) error { return nil }, nil, nil, func() Sending { return Sending{} }, nil)
 	if len(out) != len(rs) || out[len(out)-1].Hook != nil {
 		t.Fatalf("%d resources, the other's hook set: %v", len(out), out[len(out)-1].Hook != nil)
 	}

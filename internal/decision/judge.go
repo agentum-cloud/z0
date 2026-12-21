@@ -210,6 +210,20 @@ func (j *Judge) Hides(resource string) func(ctx context.Context, rd model.Reader
 	}
 }
 
+// Patchable says whether some allow row of the table in force of resource may judge a patch, the request a call of an action on a record past
+// its From is judged as (the engine derives no action then): with none, that call is refused by the table, never action_refused. inForce is
+// false when no table is in force (or it is closed): the resource refuses every call, and the table that comes later decides.
+func (j *Judge) Patchable(rd model.Reader, resource string) (patch, inForce bool, err error) {
+	_, p, err := j.inForce(rd, resource)
+	if err != nil || p == nil || p.Closed != "" {
+		return false, false, err
+	}
+	return slices.ContainsFunc(p.rows, func(r planRow) bool {
+		may, _ := actionIs(r.when, string(model.OpPatch))
+		return r.then.Effect == allow && may
+	}), true, nil
+}
+
 // source is the decision table that judges a resource: its name and the id of its version in force.
 type source struct{ decision, version string }
 

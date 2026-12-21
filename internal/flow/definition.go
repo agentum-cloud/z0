@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 
 	"github.com/agentum-cloud/z0/internal/condition"
@@ -29,6 +30,8 @@ type catalogue struct {
 	fields map[string][]condition.Field // read only: fieldsOf hands out copies
 	// allowed is the question of core's rules, asked of a read of a decision table by the caller who saves.
 	allowed func(context.Context, model.Request) error
+	// patchable reads the tables in force for the save's warnings; nil: none.
+	patchable Patchable
 }
 
 // fieldsOf is a copy of the fields of a resource: a save that renames one (an output) changes its copy and never what a later save reads.
@@ -105,9 +108,62 @@ func (c *catalogue) check(ctx context.Context, req model.Request, _, rec map[str
 		}
 		return nil, errors.Join(out...)
 	}
-	set := map[string]any{"definition": root, "trigger_type": nil} // a save that has no trigger clears the last one
+	ws, err := c.warnings(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	set := map[string]any{"definition": root, "trigger_type": nil, "warnings": nil} // a save that has no trigger clears the last one
 	if trigger != "" {
 		set["trigger_type"] = trigger
 	}
+	if ws != nil {
+		set["warnings"] = ws
+	}
 	return set, nil
+}
+
+// WarnExpectUnreachable is a step that expects action_refused of a call its target's table can never answer so ([catalogue.warnings]).
+const WarnExpectUnreachable = "expect_unreachable"
+
+// Patchable says whether some allow row of the table in force of resource may judge a patch, as [decision.Judge.Patchable] does; inForce is
+// false when the resource has none in force. The root gives it; nil asks nothing.
+type Patchable func(ctx context.Context, resource string) (patch, inForce bool, err error)
+
+// warnings are what the save says of the definition root it keeps, as {code, pointer, detail}, the form of a decision version's; nil for
+// none. expect_unreachable: a call step (one of an each's body too) of an action that lists action_refused in expect, where no allow row of
+// the table in force of the action's resource may judge a patch. A call of an action on a record past its From is judged as a patch, so that
+// table refuses it (a 403, an incident) before the From check, and action_refused never comes. It warns and never refuses: the table may
+// change before the run, and with no table in force it says nothing.
+func (c *catalogue) warnings(ctx context.Context, root any) (out []any, err error) {
+	steps, err := StepsOf(root)
+	if c.patchable == nil || err != nil { // a definition the driver cannot read is the check's to refuse, and the run's to stop
+		return nil, nil
+	}
+	var walk func(at string, ss []Step) error
+	walk = func(at string, ss []Step) error {
+		for i, s := range ss {
+			p := fmt.Sprintf("%s/%d", at, i)
+			if s.Each != nil {
+				if err := walk(p+"/steps", s.Each.Body); err != nil {
+					return err
+				}
+				continue
+			}
+			op, found := c.ops[s.Operation]
+			if !found || op.Action == nil || !slices.Contains(s.Expect, model.CodeActionRefused) {
+				continue
+			}
+			switch patch, inForce, err := c.patchable(ctx, op.resource.Name); {
+			case err != nil:
+				return err
+			case inForce && !patch:
+				out = append(out, map[string]any{"code": WarnExpectUnreachable, "pointer": p + "/expect", "detail": fmt.Sprintf("the step expects "+
+					"action_refused of %s, but no allow row of the table of %s may judge a patch, and a call of %s on a record past its From is judged "+
+					"as a patch: the table refuses it (403) before the From check, so the run is an incident; expect the row that refuses it, "+
+					"{\"row\": \"<key>\"}, or drop the expect", op.ID, op.resource.Name, op.Action.Name)})
+			}
+		}
+		return nil
+	}
+	return out, walk(base+"/steps", steps)
 }

@@ -253,14 +253,18 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 		}
 		return allowedAs(ctx, req, principal(model.ActorFrom(ctx))) // the actor of the context: its Via is part of who asks, a row on $actor.via reads it
 	}
+	var j *dec.Judge
+	patchable := func(ctx context.Context, resource string) (bool, bool, error) { // a flow save's warnings read the tables in force
+		return j.Patchable(model.ReaderFrom(ctx), resource)
+	}
 	o := c.decisions
 	o.Needs = c.needsAt // an activation that would fail a handler's Need is refused, as the start is
-	o.SeedFlow = seedFlow(fl.Spec(rs, allowed).Check, fl.NewOps(rs))
+	o.SeedFlow = seedFlow(fl.Spec(rs, allowed, patchable).Check, fl.NewOps(rs))
 	o.Handlers = []string{} // the catalogue's names of $request.handler: every registered mark, z0_flow among them; never nil (nil checks none)
 	for _, m := range c.marks {
 		o.Handlers = append(o.Handlers, m.Name)
 	}
-	j := dec.New(rs, allowed, o)
+	j = dec.New(rs, allowed, o)
 	c.judge = j
 	if dec.Assembled != nil {
 		dec.Assembled(j)
@@ -303,7 +307,7 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 			hooked[i].Owners = owners
 		}
 	}
-	out := appr.Hooks(fl.Hooks(hooked, allowed, readAsRun, flowWaitTimeout.Get, c.tune.sending), allowed, c.hiddenValue(rs))
+	out := appr.Hooks(fl.Hooks(hooked, allowed, readAsRun, flowWaitTimeout.Get, c.tune.sending, patchable), allowed, c.hiddenValue(rs))
 	for i := range out {
 		out[i].Judge, out[i].Hides = j.Rules(out[i].Name), j.Hides(out[i].Name)
 	}

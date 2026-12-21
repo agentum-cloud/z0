@@ -1,4 +1,4 @@
-h1:tbSMiZhJVVYcZBwZ83EAAWePtso7k2Glbk4xZRGuh1s=
+h1:BV9uyGxsoHluBtiOyJVgA1UqMVZmnTvOc+CmkRYTCUs=
 20261217063037_init.sql h1:eViz4xvTic+zmP58kQYi57nC81EMVpASmpFSfCdaq5g=
 20261218035942_passkeys.sql h1:N4GrZb/xO48G3kfO9s36r4lbJvncnXMcvrMC6H0PYbU=
 20261218071701_backchannel_logout.sql h1:55LmSQDiKZnaahkhAL5RIhV+kqaTPw7RZz26F4hgOWY=
@@ -6,3 +6,4 @@ h1:tbSMiZhJVVYcZBwZ83EAAWePtso7k2Glbk4xZRGuh1s=
 20261219144742_decided_at.sql h1:JNKL4nBLauEW/NKgjC1f5x6x3Z21wzy+v6zzLvbheZw=
 20261219183909_flow_waits_key.sql h1:QU4p0q2buOg8vRf1jzFVCmLG8lu0jnm3Dt1udDcnJ3w=
 20261220185339_kind_and_owner_ids.sql h1:6DoSPraLRasre5FaFjstLkERc5d2+SUx02aJUIUdPKE=
+20261221091708_flow_version_warnings.sql h1:QpwdSdvp+biSRoMuJIUKL8GEcZulg/XvhkdIdTfxnF0=

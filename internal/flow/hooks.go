@@ -18,10 +18,13 @@ import (
 )
 
 // Spec is the version life of a flow: the frame the decision tables use too. allowed is the question of core's rules (the Allowed of the
-// judge), asked first of a create so a caller with no right is told nothing about the flows there are.
-func Spec(rs []model.Resource, allowed func(context.Context, model.Request) error) versionlife.Spec {
+// judge), asked first of a create so a caller with no right is told nothing about the flows there are; patchable reads the tables in force
+// for the warnings of a save (nil: none).
+func Spec(rs []model.Resource, allowed func(context.Context, model.Request) error, patchable Patchable) versionlife.Spec {
+	c := newCatalogue(rs, allowed)
+	c.patchable = patchable
 	return versionlife.Spec{
-		Check:  newCatalogue(rs, allowed).check,
+		Check:  c.check,
 		Parent: ResFlow, Version: ResVersion, ParentKey: "flow_id", Pointer: "active_version_id",
 		Copy: []string{"trigger_type"}, Activated: ActivatedKey,
 		MayCreate: func(ctx context.Context, req model.Request, rec map[string]any) error {
@@ -33,10 +36,10 @@ func Spec(rs []model.Resource, allowed func(context.Context, model.Request) erro
 // Hooks is rs with the hooks of the seven flow resources; every other resource is left as it is.
 //
 // read reads a record as a get of the starter or of the account of a run shows it (the input of a manual start, the wait's read of its record),
-// timeout is the setting z0.flow.wait_timeout in force, and send the clock of a call's send.
+// timeout is the setting z0.flow.wait_timeout in force, send the clock of a call's send, and patchable Spec's.
 // Law: FlowAuthority.step_judged_once
-func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) error, read ReadAs, timeout func(context.Context) time.Duration, send func() Sending) []model.Resource {
-	spec := Spec(rs, allowed)
+func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) error, read ReadAs, timeout func(context.Context) time.Duration, send func() Sending, patchable Patchable) []model.Resource {
+	spec := Spec(rs, allowed, patchable)
 	ops := NewOps(rs)
 	out := make([]model.Resource, len(rs))
 	for i, r := range rs {

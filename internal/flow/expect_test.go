@@ -4,9 +4,16 @@
 package flow
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
 	"maps"
+	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // TestKeptReadsTheStoredVerdict (FlowExpect R5, R3): a step that lists {"row": k} is kept from the verdict its match stored when it judged (the mark
@@ -108,6 +115,67 @@ func TestTheSaveOfARowEntry(t *testing.T) {
 		_, _, errs := validate([]byte(def), testCatalogue(), time.Now(), none)
 		if c.code == "" && len(errs) > 0 || c.code != "" && (len(errs) == 0 || errs[0].Field != base+"/steps/0"+c.at || errs[0].Code != c.code) {
 			t.Errorf("%s: %+v, want %s at %s", name, errs, c.code, c.at)
+		}
+	}
+}
+
+// expect_unreachable (19.11, from 18.23 G1 L1 and G3 L11): a call of an action past its From is judged as a patch, so under a table whose allow
+// rows name the action alone, expect: ["action_refused"] is never met. G1's gl-lock expected it of lock_fiscal_period, G3's people-offboard of
+// revoke_invitation in an each's body: the save warns at the step's expect and keeps the definition. A table with a row that may judge a patch,
+// no table in force, a row entry, another code, a call of no action and a save with no table reader warn nothing.
+func TestAnUnreachableExpectWarns(t *testing.T) {
+	t.Parallel()
+	status := func(values ...string) model.Field {
+		return model.Field{Name: "status", Type: model.String, Enum: values}
+	}
+	rs := []model.Resource{
+		{Name: "fiscal_period", Plural: "fiscal_periods", Fields: []model.Field{status("open", "closing", "locked")}, Actions: []model.Action{
+			{Name: "close", Field: "status", From: []string{"open"}, To: "closing"}, {Name: "lock", Field: "status", From: []string{"closing"}, To: "locked"}}},
+		{Name: "invitation", Plural: "invitations", Fields: []model.Field{status("pending", "accepted", "revoked")}, Actions: []model.Action{
+			{Name: "revoke", Field: "status", From: []string{"pending"}, To: "revoked"}}},
+	}
+	tables := map[string]bool{"fiscal_period": false, "invitation": false} // in force, by resource: whether a row may judge a patch
+	patchable := func(_ context.Context, r string) (patch, inForce bool, err error) {
+		patch, inForce = tables[r]
+		return patch, inForce, nil
+	}
+	gl := `{"stepId":"lock","operationId":"lock_fiscal_period","parameters":{"id":"$input.id"},"expect":%s}`
+	offboard := `{"stepId":"off","each":{"operationId":"list_invitations"},"steps":[{"stepId":"uninvite","operationId":"revoke_invitation","parameters":{"id":"$item.id"},"expect":%s}]}`
+	for name, c := range map[string]struct {
+		step, expect string
+		tables       map[string]bool
+		reader       bool
+		want         string // the pointer warned, "" for none
+	}{
+		"G1 L1: gl-lock":                  {gl, `["action_refused"]`, tables, true, "/definition/steps/0/expect"},
+		"G3 L11: offboard's uninvite":     {offboard, `["unique_conflict","action_refused"]`, tables, true, "/definition/steps/0/steps/0/expect"},
+		"a row may judge a patch":         {gl, `["action_refused"]`, map[string]bool{"fiscal_period": true}, true, ""},
+		"no table in force":               {gl, `["action_refused"]`, map[string]bool{}, true, ""},
+		"a row entry (19.8's fix)":        {gl, `[{"row":"not-closing"}]`, tables, true, ""},
+		"another code":                    {gl, `["precondition_failed"]`, tables, true, ""},
+		"a patch is no action":            {`{"stepId":"p","operationId":"patch_fiscal_period","parameters":{"id":"$input.id"},"requestBody":{"status":"locked"},"expect":%s}`, `["action_refused"]`, tables, true, ""},
+		"a save with no reader of tables": {gl, `["action_refused"]`, tables, false, ""},
+	} {
+		cat := newCatalogue(rs, nil)
+		tables = c.tables
+		if c.reader {
+			cat.patchable = patchable
+		}
+		var def any
+		if err := json.Unmarshal([]byte(`{"trigger":{"type":"invitation.create"},"steps":[`+fmt.Sprintf(c.step, c.expect)+`]}`), &def); err != nil {
+			t.Fatal(err)
+		}
+		set, err := cat.check(context.Background(), model.Request{At: time.Now()}, nil, map[string]any{"definition": def})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		ws, _ := set["warnings"].([]any)
+		switch w, _ := slices.Concat(ws, []any{nil})[0].(map[string]any); {
+		case c.want == "" && set["warnings"] != nil:
+			t.Errorf("%s: warns %v", name, set["warnings"])
+		case c.want != "" && (len(ws) != 1 || w["code"] != WarnExpectUnreachable || w["pointer"] != c.want ||
+			!strings.Contains(fmt.Sprint(w["detail"]), "judged as a patch")):
+			t.Errorf("%s: warns %v, want one expect_unreachable at %s", name, ws, c.want)
 		}
 	}
 }
