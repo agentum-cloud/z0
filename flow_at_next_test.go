@@ -5,6 +5,7 @@ package z0
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -80,23 +81,41 @@ func TestAtNextDuePhantomCoveredByClamp(t *testing.T) {
 	})
 }
 
-// TestAtNextDueReadsEveryPage: the read of the next due takes every page of the records due within P (a list is in the order they were made, not
-// by the date): the earliest due, made last on the second page, is the RetryAt.
-func TestAtNextDueReadsEveryPage(t *testing.T) {
+// Alarm is a resource whose date is Sort(): the read of its next due is its one earliest row.
+type Alarm struct{ Schema }
+
+func (Alarm) Fields() []Field { return []Field{Time("due_at").Filter().Sort()} }
+
+func init() { rowsOf[reflect.TypeOf(Alarm{})] = "[" + allowRow + "]" }
+
+// TestAtNextDueOnePage (19.5 (a), M2): the read of the next due is one page of the records due within P, whoever writes how many. On a Sort()
+// field it is the earliest row (sort, limit 1), so the earliest due, made last behind a full page, is the RetryAt. On a field that is not Sort()
+// (a list is in the order the records were made) it is the earliest of the first page alone: the earliest due, on the second page, is not read,
+// and the pass comes at the first page's due, late but never later than now + P.
+func TestAtNextDueOnePage(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		tuneOf(t).FlowWaitPoll.Set(5 * time.Minute)
 		t.Cleanup(func() { tuneOf(t).FlowWaitPoll.Set(0) })
-		w := newAtWorld(t, mk)
-		_, vid, began := w.atFlow("pages", "due_at", "")
+		w := worldOf(t, mk, []Interface{Refund{}, Receipt{}, Alarm{}}, owned, withOpenFlowRules(), asAnnUnlessOwner)
+		_, plain, began := w.atFlow("page", "due_at", "")
+		fid, sorted := w.flow("sorted", trigDef(`{"at":{"resource":"alarm","field":"due_at","offset":"9h"}}`, "1h"))
+		activate(w.t, w.app, "", Alarm{}, invoiceRows(fid))
+		w.rows(fid)
+		w.atActivate(fid, sorted)
 		at := atDue(began, 0)
 		for range 200 {
 			w.invoice("due_at", at.Add(-time.Minute), "")
+			w.make("/alarms", `{"due_at":"`+stored("due_at", at.Add(-time.Minute))+`"}`)
 		}
 		w.invoice("due_at", at.Add(-4*time.Minute), "")
+		w.make("/alarms", `{"due_at":"`+stored("due_at", at.Add(-4*time.Minute))+`"}`)
 		w.setNow(at.Add(-5 * time.Minute))
-		if d := retryIn(t, w.fire(vid)); !near(d, time.Minute) {
-			t.Errorf("the pass asks again in %v, want the earliest due's 1m", d)
+		if d := retryIn(t, w.fire(sorted)); !near(d, time.Minute) {
+			t.Errorf("the pass of a Sort() field asks again in %v, want the earliest due's 1m", d)
+		}
+		if d := retryIn(t, w.fire(plain)); !near(d, 4*time.Minute) {
+			t.Errorf("the pass of a field that is not Sort() asks again in %v, want the first page's 4m", d)
 		}
 	})
 }

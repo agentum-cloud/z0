@@ -250,9 +250,10 @@ refused on `$old` and `$new` as on `$input`.
 - **`at`** starts a run for each record of `resource` whose `field` plus `offset` (a Go duration, negative for before the date) comes due. The
   field is of kind time or date (a date is midnight UTC), no Secret, and declared `Filter()`: the scan asks the list for the records due in a range,
   which only an indexed field answers (`unindexed_read`). `criteria` reads the record as `$input` as for a write; `$old` and `$new` are refused (no write starts the run), and so is `fields`.
-- **The scan** is the delivery of the row the activation leaves, made again at the next due date the flow's account reads (one list of the
-  dates due within P, at READ COMMITTED), never later than P (`z0.flow.wait_poll`, default 5 minutes). A record written after that read with an
-  earlier due is seen by its own row (below), or at most P late. It reads as the account of the flow, page after page, so a record the flow may not read makes no run and a field it may not
+- **The scan** is the delivery of the row the activation leaves, made again at the next due date the flow's account reads (one page of the
+  dates due within P, at READ COMMITTED), never later than P (`z0.flow.wait_poll`, default 5 minutes). On a field declared `Sort()` that page is
+  the one earliest date; on any other it is the first page of the list, so when more dates than a page fall within P the earliest may not be on
+  it and comes up to P late. A record written after that read with an earlier due is seen by its own row (below), or at most P late. It reads as the account of the flow, page after page, so a record the flow may not read makes no run and a field it may not
   read is not in the input. It first moves the reach of the version (`flow_scans.scan_reach`, never back) to its instant, then lists the records that came due
   since the cursor (`flow_scans.scanned_until`), each page at `SERIALIZABLE READ ONLY`, and the cursor moves to the scan's instant once every record of
   the window has its run. **The state is one row for each version**, kept in a table of its own that no write of a watched record reads: a pass aborts no

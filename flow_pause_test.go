@@ -379,9 +379,9 @@ func TestResumeKeepsWaiting(t *testing.T) {
 	})
 }
 
-// TestResumeAfterPollEnded: a look of the wait's own row came while the run was paused, and no wake finds the wait (the lookup of the wake finds
-// none): the row looks again while the deadline is ahead, so the approval that comes after the resume is settled within P.
-func TestResumeAfterPollEnded(t *testing.T) {
+// TestResumeWhileOwnRowLooks: the wait's own row looks while the run is paused and, its deadline ahead, settles nothing and asks to look again; no
+// wake finds the wait (the lookup of the wake finds none), so the approval that comes after the resume is settled by that row within P.
+func TestResumeWhileOwnRowLooks(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		tuneOf(t).FlowWaitPoll.Set(300 * time.Millisecond)
@@ -391,8 +391,8 @@ func TestResumeAfterPollEnded(t *testing.T) {
 		w := newFlowWorld(t, mk)
 		rec, run := waiting(t, w, "1h")
 		w.mustMove(run, "pause")
-		waitUntil(t, time.Now().Add(300*time.Millisecond)) // the poll of the wait has come due ...
-		w.quiet()                                          // ... and its pending look is delivered and ended
+		waitUntil(t, time.Now().Add(300*time.Millisecond)) // the wait's own row has come due while the run is paused ...
+		w.quiet()                                          // ... and its look settled nothing and asked to look again, P later
 		w.mustMove(run, "resume")
 		time.Sleep(200 * time.Millisecond)
 		w.pay(rec)

@@ -6,6 +6,7 @@ package driver
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -239,8 +240,10 @@ func (r *Runner) Wake(ev model.Event) error {
 
 // Poll is the delivery of the wait's own row (flowPollTag), which its create left when it ended waiting (ev.RecordID is the wait): it settles
 // that wait alone and answers that wait's RetryAt or none, never a drive's. Not yet, it answers min(deadline, t0 + k·P); a wait no longer waiting
-// ends its row. A run that is not running (paused) is looked at again while the deadline is ahead; past it the row ends, and the move that runs the
-// run again settles the wait in its drive. A settle it makes leaves the row that drives the run (Match): this delivery drives nothing.
+// ends its row. A run that is not running (paused) is looked at again until one P past the deadline, so a resume that lands while this clock is
+// past the deadline and the database's is not still has a look to come; past that the row ends, and the move that runs the run again settles the
+// wait in its drive. A settle refused for a reason no waiting mends (the run or its version gone, the node no wait) makes the run an incident, as
+// its own drive did before the wait had a row. A settle it makes leaves the row that drives the run (Match): this delivery drives nothing.
 // Law: FlowWait.row_ends
 func (r *Runner) Poll(ev model.Event) error {
 	code, w, tag := r.Do(r.Ctx, "GET", "/flow_waits/"+url.PathEscape(ev.RecordID), nil)
@@ -255,13 +258,17 @@ func (r *Runner) Poll(ev model.Event) error {
 		return nil
 	}
 	res, err := r.trySettle(w, tag, "")
+	var wait *outbox.WaitError
 	switch {
-	case err != nil:
+	case errors.As(err, &wait):
 		return err
+	case err != nil:
+		slog.Warn("flow: the settle of a wait was refused", "wait", ev.RecordID, "error", err.Error())
+		return (&Runner{Engine: r.Engine, Ctx: r.Ctx, API: r.API, ID: Str(w, "flow_run_id")}).stuck(fl.WhyDriver, Str(w, "node"))
 	case res == reread: // another settle was first, or this one could not be serialized: read again
 		return r.later()
 	case res == halted: // the run is not running
-		if d, err := time.Parse(time.RFC3339Nano, Str(w, "deadline")); err != nil || !d.After(wall()) {
+		if d, err := time.Parse(time.RFC3339Nano, Str(w, "deadline")); err != nil || !d.Add(r.pollEvery()).After(wall()) {
 			return nil
 		}
 		return &outbox.WaitError{At: r.nextLook(w)}

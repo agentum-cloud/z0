@@ -5,6 +5,7 @@ package z0
 
 import (
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -202,8 +203,9 @@ func TestRowEnds(t *testing.T) {
 	})
 }
 
-// TestPollWhilePaused: the wait's own row of a paused run settles nothing; it looks again while the deadline is ahead and ends past it, and the
-// resume then settles the wait in its own drive (not matched: timeout, the incident wait_timeout).
+// TestPollWhilePaused: the wait's own row of a paused run settles nothing; it looks again until one P past the deadline (a resume while this
+// clock is past the deadline and the database's is not still has a look to come) and ends after, and the resume then settles the wait in its own
+// drive (not matched: timeout, the incident wait_timeout).
 func TestPollWhilePaused(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -220,9 +222,15 @@ func TestPollWhilePaused(t *testing.T) {
 				t.Errorf("paused, before the deadline: %v, want RetryAt the deadline %s", err, deadline)
 			}
 		}
+		const p = 2 * time.Second
+		tuneOf(t).FlowWaitPoll.Set(p) // one P past the deadline comes within the test
 		waitUntil(t, deadline.Add(100*time.Millisecond))
+		if err := w.deliverPoll(id); !errors.As(err, &wait) || wait.At.After(time.Now().Add(time.Second)) {
+			t.Errorf("paused, past the deadline by less than P: %v, want RetryAt within a second", err)
+		}
+		waitUntil(t, deadline.Add(p+100*time.Millisecond))
 		if err := w.deliverPoll(id); err != nil {
-			t.Errorf("paused, past the deadline: %v, want the row ended", err)
+			t.Errorf("paused, one P past the deadline: %v, want the row ended", err)
 		}
 		if w.waitStatus(run) != fl.WaitWaiting {
 			t.Fatalf("a paused run's wait was settled: %v", w.waits(run))
@@ -230,6 +238,86 @@ func TestPollWhilePaused(t *testing.T) {
 		w.mustMove(run, "resume")
 		if got := w.ends(run); got != fl.RunIncident || w.waitStatus(run) != fl.WaitTimeout {
 			t.Errorf("%s: %v", got, w.waits(run))
+		}
+	})
+}
+
+// TestPollRefusedSettleIsIncident (L2 of the review): a settle the Hook refuses for a reason no waiting mends (here the node of the wait is no
+// wait step of the run's version any more, not_a_wait) makes the run an incident `driver` at the wait's node, and the delivery of the wait's row
+// ends: no backoff to a dead row with no incident.
+func TestPollRefusedSettleIsIncident(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		_, run := waiting(t, w, "1h")
+		def := `{"trigger":{"type":"refund.patch"},"steps":[{"stepId":"approval","delay":"1h"},` + mkStep + `]}`
+		if _, err := w.pool.Exec(t.Context(), `UPDATE flow_versions SET definition = $2::jsonb WHERE id = $1`, w.run(run)["flow_version_id"], def); err != nil { // past its Hook
+			t.Fatal(err)
+		}
+		if err := w.deliverPoll(w.waits(run)[0]["id"].(string)); err != nil {
+			t.Errorf("the delivery of the row of a wait whose settle is refused answered %v, want none", err)
+		}
+		if r := w.run(run); r["status"] != fl.RunIncident || r["why"] != fl.WhyDriver || r["node"] != "approval" {
+			t.Errorf("the run: %v", r)
+		}
+	})
+}
+
+// TestDriveRowEachStepOnce (L3 of the review; Lean Outbox.outbox_atomic_all, FlowWait.polled_by_own_registration with any h₂,
+// FlowDecide.one_decision_per_try, two_drives_one_commits): two waits of one run, each settled by its own row, leave one drive row each, written
+// with the settle; two drives of the run at once after each settle, as two deliveries, take every step once: one wait and one step row per node,
+// one effect.
+func TestDriveRowEachStepOnce(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		tuneOf(t).FlowStopped.Store(true) // the handler drives nothing: the test is every drive
+		t.Cleanup(func() { tuneOf(t).FlowStopped.Store(false) })
+		w := newFlowWorld(t, mk)
+		rec := w.refund(`{"amount":100}`)
+		_, run := w.waitOn(twoWaits("1h", "1h", false), rec)
+		runner := func(id string) *driver.Runner {
+			return &driver.Runner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.engineAPI, ID: id}
+		}
+		drives := func() {
+			var wg sync.WaitGroup
+			for range 2 {
+				wg.Go(func() {
+					for range 20 { // a RetryAt (a contention, a version read again) is delivered again
+						err := runner(run).DriveSafe()
+						if !errors.As(err, new(*outbox.WaitError)) {
+							if err != nil {
+								t.Errorf("a drive: %v", err)
+							}
+							return
+						}
+					}
+				})
+			}
+			wg.Wait()
+		}
+		settle := func(node string) {
+			id := w.waitAt(run, node)["id"].(string)
+			if err := runner(id).Poll(Event{ID: "poll-" + id, Resource: fl.ResWait, RecordID: id, Tags: []string{"poll"}}); err != nil || w.waitAt(run, node)["status"] != fl.WaitMatched {
+				t.Fatalf("the settle of %s: %v, the waits %v", node, err, w.waits(run))
+			}
+		}
+		drives() // both register `first`: one wait, the other reads it
+		w.pay(rec)
+		settle("first")
+		drives()
+		w.patch(rec, `{"note":"two"}`)
+		settle("second")
+		drives()
+		if r := w.run(run); r["status"] != fl.RunDone {
+			t.Fatalf("the run: %v, the steps %v", r, w.steps(run))
+		}
+		var rows int
+		if err := w.pool.QueryRow(t.Context(), `SELECT count(*) FROM z0_outbox WHERE handler = $1 AND $2 = ANY(tags)`, fl.HandlerName, "drive:"+run).Scan(&rows); err != nil || rows != 2 {
+			t.Errorf("the drive rows of the run: %d %v, want 2", rows, err)
+		}
+		_, page := w.call("GET", "/flow_steps?flow_run_id="+run, "")
+		if items, _ := page["items"].([]any); len(items) != 3 || len(w.waits(run)) != 2 || w.effects() != 1 {
+			t.Errorf("the steps %v, the waits %v, %d effects: want one row per node and one effect", items, w.waits(run), w.effects())
 		}
 	})
 }

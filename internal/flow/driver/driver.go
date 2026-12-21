@@ -210,8 +210,10 @@ const flowDriveTag = "drive:"
 
 // waitTags are the rows a write of a wait leaves: one poll row for a create that ends waiting (a create that ends at once leaves none), one drive
 // row for a settle to an end (the Hook of a wait takes a write from waiting only: a settle or a stop's cancel, which leaves none, as the move
-// drives the run).
-// Law: FlowWait.polled_by_own_registration
+// drives the run). The drive row is a drive of the run at any time, which FlowWait.polled_by_own_registration allows (the drive inside a
+// delivery is arbitrary, its h₂ any); each step still has one outcome by FlowDecide's keys (FlowDecide.one_decision_per_try) and its
+// conditional settle (FlowDecide.two_drives_one_commits); and the settle and its drive row commit in one transaction:
+// Law: Outbox.outbox_atomic_all
 func waitTags(r model.Request) []string {
 	_, _, ended := fl.WaitEnd(r.New)
 	switch {

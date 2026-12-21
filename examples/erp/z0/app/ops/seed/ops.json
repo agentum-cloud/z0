@@ -59,6 +59,7 @@
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"order","when":{"all":[{"field":"$actor.id","eq":{"flow":"ops-order"}},{"field":"$request.action","in":["create","get","expire"]}]},"then":{"effect":"allow"}},
  {"key":"send","when":{"all":[{"field":"$request.handler","eq":"ops"},{"field":"$request.action","in":["get","sent"]}]},"then":{"effect":"allow"}},
+ {"key":"link-expired","when":{"all":[{"field":"$request.action","eq":"capture"},{"field":"expires_at","lte":{"now":"0s"}}]},"then":{"effect":"deny"}},
  {"key":"gateway-captures","when":{"all":[{"field":"$request.action","in":["get","capture"]},{"field":"$input.gateway","gte":1}]},"then":{"effect":"allow"}}]}},
 {"name":"shipment","resource":"shipment","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},
   {"name":"carrier","value":{"count":{"resource":"party_connection","where":{"all":[{"field":"party","eq":"carrier"},{"field":"caller","eq":{"ref":"$actor.id"}}]}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[

@@ -108,9 +108,11 @@ func (r *Runner) scan(ev model.Event, ver map[string]any, a fl.At) error {
 }
 
 // nextPass is how long after now the next pass of the scan comes: at the next due the flow's account reads, never later than P. The read is
-// one list of the records due in (now, now + P], made as the flow at READ COMMITTED (no SERIALIZABLE page: it only says when to look; a due a
-// cursor ahead of now covered already costs one pass that finds nothing). A record that commits after it with an earlier due is a phantom it
-// misses: its run comes at the clamp, now + P, from the next pass, or from its own write's row (due), once by the key of its instant.
+// one page of the records due in (now, now + P], made as the flow at READ COMMITTED (no SERIALIZABLE page: it only says when to look; a due a
+// cursor ahead of now covered already costs one pass that finds nothing). On a Sort() field it is the one earliest row (sort, limit 1); on any
+// other, the earliest of the first page, so a window of more than a page can come up to P late, at the clamp (docs/flow.md, "Dates"): one page,
+// whatever a writer of the resource puts in the window. A record that commits after the read with an earlier due is a phantom it misses: its run
+// comes at the clamp, now + P, from the next pass, or from its own write's row (due), once by the key of its instant.
 // Law: FlowAt.cursor_covered
 func (r *Runner) nextPass(fid string, res model.Resource, a fl.At, now time.Time) time.Duration {
 	p := r.pollEvery()
@@ -121,9 +123,17 @@ func (r *Runner) nextPass(fid string, res model.Resource, a fl.At, now time.Time
 		}
 		return model.TimeText(t)
 	}
-	query := url.Values{a.Field + "_gt": {bound(now.Add(-a.Offset))}, a.Field + "_lte": {bound(now.Add(p - a.Offset))}}
-	recs, _ := r.listAll(r.asFlow(fid), "/"+res.Plural, query, 0) // none when the read is refused: P
-	for _, rec := range recs {
+	q := url.Values{"limit": {"200"}, a.Field + "_gt": {bound(now.Add(-a.Offset))}, a.Field + "_lte": {bound(now.Add(p - a.Offset))}}
+	if field.Sort {
+		q["sort"], q["limit"] = []string{a.Field}, []string{"1"}
+	}
+	code, page, _ := r.Do(r.asFlow(fid), "GET", "/"+res.Plural+"?"+q.Encode(), nil)
+	if code != http.StatusOK { // the read is refused or failed: P
+		return p
+	}
+	items, _ := page["items"].([]any)
+	for _, x := range items {
+		rec, _ := x.(map[string]any)
 		if due, has := a.Due(rec); has && due.Sub(now) < p {
 			p = due.Sub(now)
 		}

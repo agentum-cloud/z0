@@ -314,10 +314,12 @@ func TestCase17ReservedStockKept(t *testing.T) {
 
 // TestCase17UnpaidReleases: the gateway's link expires with no capture. The run's wait on the payment times out at the instant the gateway gave
 // (expect wait_timeout; the wait's own row looks at its deadline), and the run expires the intent, releases the reservation and cancels the
-// order; a capture after it is refused.
+// order; a capture after it is refused. A second order's run is paused before its link expires: a capture after `expires_at` is refused by the
+// row link-expired in the capture's own transaction while the run's timeout has not settled, and the resumed run cancels the order.
 func TestCase17UnpaidReleases(t *testing.T) {
 	t.Parallel()
 	s := newShop(t)
+	s.AddRows("flow_run", `{"key":"world-owner-pauses","when":{"all":[{"field":"$actor.id","eq":"`+s.OwnerID()+`"},{"field":"$request.action","in":["pause","resume","patch"]}]},"then":{"effect":"allow"}}`)
 	s.parties.LinkLives(2 * time.Second)
 	o, run := s.order(2)
 	in := s.intent(o)
@@ -349,6 +351,36 @@ func TestCase17UnpaidReleases(t *testing.T) {
 	}
 	if stored, _ := s.onHand(s.product, s.level); stored != 10 {
 		t.Errorf("on hand %d, want 10", stored)
+	}
+
+	// link-expired, in a fixed order: the run paused before the link expires, the capture after it, then the resume
+	s.parties.LinkLives(5 * time.Second)
+	o, run = s.order(2)
+	in = s.one(s.sam, "/payment_intents?sales_order_id="+o, "the intent is made", func(map[string]any) bool { return true })
+	id = in["id"].(string)
+	if c := s.Move(s.Owner(), "/flow_runs/"+run, "pause", ""); c != 200 {
+		t.Fatalf("the owner pauses the run: %d", c)
+	}
+	in = s.intent(o)
+	if expires, err = time.Parse(time.RFC3339, in["expires_at"].(string)); err != nil {
+		t.Fatalf("the intent's expires_at: %v", in)
+	}
+	paused, err := time.Parse(time.RFC3339Nano, s.Get(s.Owner(), "/flow_runs/"+run)["paused_at"].(string))
+	if err != nil || !paused.Before(expires) {
+		t.Fatalf("the run was paused at %v, its link expires at %v", paused, expires)
+	}
+	time.Sleep(time.Until(expires) + 100*time.Millisecond)
+	if c, out := cited(s.World, s.caller["gateway"], "/payment_intents/"+id, "capture", "", ""); c != 403 || out["row"] != "link-expired" {
+		t.Errorf("a capture after the link expired: %d %v", c, out)
+	}
+	if c := s.Move(s.Owner(), "/flow_runs/"+run, "resume", ""); c != 200 {
+		t.Fatalf("the owner resumes the run: %d", c)
+	}
+	if s.Ends(run) != "done" {
+		t.Fatalf("the paused order's run: %s", s.why(run))
+	}
+	if st := s.Get(s.eve, "/sales_orders/"+o)["status"]; st != "cancelled" {
+		t.Errorf("the paused unpaid order is %v", st)
 	}
 }
 
