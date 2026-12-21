@@ -80,7 +80,7 @@ func newRig(t *testing.T) *rig {
 	t.Helper()
 	db := newPG(t)
 	ev := make(chan z0.Event, 16)
-	app, err := z0.New([]z0.Interface{}, append(testOptions(), db.opt, kek,
+	app, err := z0.New([]z0.Interface{}, append(testOptions(), db.opt(t), kek,
 		withSettings(maxPage, hosts), z0.WithAuth(aud, verifyAll, "https://idp.test"),
 		withHandler(z0.Handler{Name: "seen", Resources: []string{"setting"}, Func: func(_ context.Context, _ http.Handler, e z0.Event) error { ev <- e; return nil }}))...)
 	if err != nil {
@@ -154,7 +154,7 @@ func TestATableNamingSettingsRevealIsRefusedAtStart(t *testing.T) {
 	_, err := z0.New([]z0.Interface{}, append(table(
 		`{"key":"hide","when":{"all":[{"field":"redacted","eq":true},{"field":"$request.scopes","lacks":"settings:reveal"}]},"then":{"effect":"deny"}}`,
 		`{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`),
-		newPG(t).opt, kek, withSettings(hosts), z0.WithAuth(aud, verifyAll, "https://idp.test"))...)
+		newPG(t).opt(t), kek, withSettings(hosts), z0.WithAuth(aud, verifyAll, "https://idp.test"))...)
 	if err == nil || !strings.Contains(err.Error(), "settings:reveal") {
 		t.Fatalf("a table naming settings:reveal starts: %v", err)
 	}

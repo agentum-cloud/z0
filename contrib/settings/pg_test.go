@@ -12,7 +12,10 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgconn/ctxwatch"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
@@ -23,26 +26,60 @@ import (
 // kek is the key encryption key of every app of the tests: an app that serves the settings resource needs one.
 var kek = z0.WithKeyEncryptionKey([]byte("0123456789abcdef0123456789abcdef"))
 
-// pg is the database of one test: its url, and the option that makes an App use a pool of it.
-type pg struct {
-	url string
-	opt z0.Option
-}
+// pg is the database of one test.
+type pg struct{ url string }
 
-// newPG makes a database of its own with the table of the overrides and a pool of it, closed with the test. With no PostgreSQL it fails.
+// newPG makes a database of its own with the table of the overrides. With no PostgreSQL it fails.
 func newPG(t *testing.T) pg {
 	t.Helper()
 	schema, err := os.ReadFile("testdata/schema.sql") // what "z0 ddl" prints for Setting
 	if err != nil {
 		t.Fatal(err)
 	}
-	u := pgtest.FromDDL(t, string(schema))
-	pool, err := pgxpool.New(context.Background(), u)
+	return pg{pgtest.FromDDL(t, string(schema))}
+}
+
+// pool opens a pool of the database as z0 opens its own from DATABASE_URL, closed with the test: one per App, as each instance of a
+// deployment has its own.
+func (db pg) pool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	cfg, err := pgxpool.ParseConfig(db.url)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
-	return pg{u, z0.WithPool(pool)}
+	cfg.ConnConfig.BuildContextWatcherHandler = func(c *pgconn.PgConn) ctxwatch.Handler { // as internal/postgres.Config, which a module cannot import
+		return &pgconn.CancelRequestContextWatcherHandler{Conn: c, DeadlineDelay: time.Second}
+	}
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close) // after the App's Close, registered later: WithPool leaves the pool open
+	return pool
+}
+
+// opt makes an App use a pool of its own of the database.
+func (db pg) opt(t *testing.T) z0.Option { return z0.WithPool(db.pool(t)) }
+
+// A request whose context ends cancels its statement and keeps its connection, as on z0's own pool.
+func TestThePoolOfATestKeepsACancelledConnection(t *testing.T) {
+	t.Parallel()
+	c, err := newPG(t).pool(t).Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Release()
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := c.Exec(ctx, "SELECT pg_sleep(10)"); err == nil {
+		t.Fatal("the statement outlived its context")
+	}
+	if c.Conn().IsClosed() {
+		t.Fatal("a cancelled statement closed its connection")
+	}
+	if _, err := c.Exec(t.Context(), "SELECT 1"); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // release is one App of a deployment: the bounds of its release for the live setting page, the restart setting fixed and rate.
@@ -54,7 +91,7 @@ func release(t *testing.T, db pg, maxPage int) hi {
 	pr := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprintf(w, "%d %d %d", page.Get(r.Context()), fx.Get(r.Context()), rt.Get(r.Context()))
 	})
-	app, err := z0.New([]z0.Interface{}, append(testOptions(), db.opt, kek,
+	app, err := z0.New([]z0.Interface{}, append(testOptions(), db.opt(t), kek,
 		withSettings(page, fx, rt), z0.WithAuth(aud, verifyHI, "https://idp.test"), withPublic(pr, "/probe"))...)
 	if err != nil {
 		t.Fatal(err)
@@ -114,7 +151,7 @@ var revealRows = []byte(`[{"name":"settings","resource":"setting","table":{"hit"
 // revealRows.
 func releaseHosts(t *testing.T, db pg, mode string) string {
 	t.Helper()
-	opts := append([]z0.Option{settings.Plugin()}, db.opt, kek, z0.WithSeed(revealRows), z0.WithAuth(aud, verifyAll, "https://idp.test"))
+	opts := append([]z0.Option{settings.Plugin()}, db.opt(t), kek, z0.WithSeed(revealRows), z0.WithAuth(aud, verifyAll, "https://idp.test"))
 	if mode != "" {
 		opts = append(opts, withSettings(&z0.Setting[string]{Key: "shop.net.hosts", Default: "a", OneOf: []string{"a", secret}, Live: true, Redacted: mode == "redacted"}))
 	}
