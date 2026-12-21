@@ -275,7 +275,8 @@ func (w *world) bounded(who, member, body string) {
 }
 
 // claimBounds tries every widening of a claim, one guard of the row invitee-claims at a time, so dropping any one guard turns claim-bounds
-// red (TestEveryClaimGuardMatters, which says why $new.user_id and $old.state have no mutant). Bob's invite inv is still open.
+// red (TestEveryClaimGuardMatters, which says why $new.user_id has no mutant; $old.state is probed in run, on bob's active seat). Bob's
+// invite inv is still open.
 func (w *world) claimBounds(acme, inv, annSeat, eng, pos string) {
 	bob, cy := w.uid["bob"], w.uid["cy"]
 	for _, extra := range []string{
@@ -291,7 +292,7 @@ func (w *world) claimBounds(acme, inv, annSeat, eng, pos string) {
 	// A person on a seat still invited ($new.state); another address ($input.invitee, its email_key).
 	w.bounded("bob", inv, fmt.Sprintf(`{"user_id":%q}`, bob))
 	w.bounded("cy", inv, fmt.Sprintf(`{"state":"active","user_id":%q}`, cy))
-	// A removed invite is not claimed again ($old.state, and before it the get).
+	// A removed invite is not claimed again (404: cy cannot get it).
 	gone := w.create("setup", "ann", "/members", fmt.Sprintf(`{"org_id":%q,"email":"cy@example.com"}`, acme))
 	code, out := w.do("ann", "POST", "/members/"+gone+"/remove", `{}`)
 	w.ok("setup", code == 200, "ann removes cy's invite: %d %s", code, out)
@@ -352,6 +353,8 @@ func (w *world) run() {
 	eve := w.join("setup", "setup", "ann", "eve", acme, "member")
 	w.patch("member-edit", "ann", "/members/"+dee, fmt.Sprintf(`{"department_id":%q,"leads":true}`, plat))
 	w.patch("member-edit", "ann", "/members/"+bobSeat, fmt.Sprintf(`{"department_id":%q}`, eng))
+	// An active member does not empty what the admin set on the seat: invitee-claims wants the seat invited ($old.state), not only its fields null.
+	w.refused("claim-bounds", "bob", "PATCH", "/members/"+bobSeat, `{"department_id":null}`, 403, "")
 	w.patch("member-edit", "ann", "/members/"+eve, fmt.Sprintf(`{"department_id":%q,"manager_id":%q}`, sales, bobSeat))
 	w.refused("same-org-member", "ann", "PATCH", "/members/"+bobSeat, fmt.Sprintf(`{"department_id":%q}`, x), 403, "same-org")
 
@@ -506,13 +509,12 @@ func withoutAtom(t *testing.T, which, field string) []byte {
 }
 
 // TestEveryClaimGuardMatters drops one guard of the claim at a time and wants its check to fail: the row invitee-claims is all that bounds
-// what an invitee writes on the claim and on a PATCH to active. Two guards are not dropped, as no request can tell them apart from their
-// absence: $new.user_id = $actor.id, because the Hook writes the actor into user_id on the move invited -> active; and $old.state = invited,
-// because a write first needs a get, and the one record of a person's address that the person can get in any other state is their own
-// active seat, which every other guard holds as it is (claimBounds's removed invite answers 404 with all the row's guards dropped).
+// what an invitee writes on the claim and on a PATCH to active. One guard is not dropped, as no request can tell it apart from its absence:
+// $new.user_id = $actor.id, because the Hook writes the actor into user_id on the move invited -> active.
 func TestEveryClaimGuardMatters(t *testing.T) {
 	t.Parallel()
 	for _, m := range [][3]string{
+		{"members/invitee-claims", "$old.state", "claim-bounds"}, // bob, active, empties the department ann set
 		{"members/invitee-claims", "$new.state", "claim-bounds"},
 		{"members/invitee-claims", "$new.seat", "claim-bounds"},
 		{"members/invitee-claims", "$new.leads", "claim-bounds"},
