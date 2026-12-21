@@ -19,9 +19,37 @@
 # The tools are pinned here and installed by hand once per machine (and again when the Go of the machine changes its minor version: a
 # gosec built with an older Go cannot load the newer syntax and skips the file). A missing or stale one fails with the command to run.
 # govulncheck reads the vulnerability database from vuln.go.dev: with no network it fails (a load error), it never passes unscanned.
+# Each run of a tool prints its seconds, and one still running after scan_limit seconds is stopped and fails the scan, naming the tool: a scan
+# of the nightly of 2026-12-20 ran 5.5 hours and its log did not say which tool stalled (each takes seconds).
 set -eu
 gosec_mod=github.com/securego/gosec/v2 gosec_ver=v2.30.0 gosec_pkg=github.com/securego/gosec/v2/cmd/gosec
 vuln_mod=golang.org/x/vuln vuln_ver=v1.9.0 vuln_pkg=golang.org/x/vuln/cmd/govulncheck
+scan_limit=600
+
+# bounded <seconds> <log> <command...>: runs the command with its output in <log>, prints its seconds, and answers its status; a command still
+# running after <seconds> is stopped (TERM) and answers 124 with a line that names it. No timeout(1): macOS has none.
+bounded() {
+	lim=$1 log=$2; shift 2
+	s=$(date +%s) late=$(mktemp)
+	"$@" >"$log" 2>&1 &
+	pid=$!
+	# the watchdog: its sleep is killed with it, and its output goes nowhere, so no pipe of the caller waits for an orphan
+	(
+		trap 'kill "$sp" 2>/dev/null; exit 0' TERM
+		sleep "$lim" &
+		sp=$!
+		wait "$sp"
+		kill "$pid" 2>/dev/null && echo late >"$late"
+	) >/dev/null 2>&1 &
+	dog=$!
+	st=0; wait "$pid" || st=$?
+	kill "$dog" 2>/dev/null || true; wait "$dog" 2>/dev/null || true
+	echo "  $1: $(($(date +%s) - s))s"
+	if [ -s "$late" ]; then
+		rm -f "$late"; echo "bin/scan: $1 still ran after ${lim}s and was stopped (a stalled scanner, or a wait on the network)"; return 124
+	fi
+	rm -f "$late"; return "$st"
+}
 
 # gosec_verdict <json> <want>: 0 when gosec scanned <want> files with no Golang error and no finding
 gosec_verdict() {
@@ -45,7 +73,7 @@ vuln_verdict() {
 gosec_scan() {
 	rep=$1 want=$2; shift 2
 	rm -f "$rep"; gst=0
-	gosec -tests=false -fmt json -out "$rep" "$@" >"$rep.log" 2>&1 || gst=$?
+	bounded "$scan_limit" "$rep.log" gosec -tests=false -fmt json -out "$rep" "$@" || gst=$?
 	{ [ "$gst" = 0 ] || [ "$gst" = 1 ]; } || { echo "gosec: exit status $gst"; return 1; }
 	[ -s "$rep" ] || { echo "gosec: it wrote no report"; return 1; }
 	gosec_verdict "$rep" "$want"
@@ -113,6 +141,13 @@ if [ "${1:-}" = --test ]; then
 	expect fail vuln_verdict 3 "$t/v" # a finding
 	printf 'govulncheck: loading packages: err\n' >"$t/v"; expect fail vuln_verdict 1 "$t/v"
 	expect fail vuln_verdict 0 "$t/v" # exit 0 without a verdict
+	# bounded: the status of a command that ends in time, its output in the log; one past the limit is stopped and answers 124, at once
+	expect ok bounded 5 "$t/b" true
+	expect fail bounded 5 "$t/b" false
+	bounded 5 "$t/b" echo said >/dev/null; [ "$(cat "$t/b")" = said ] || { echo "bin/scan --test: bounded did not keep the output in its log"; exit 1; }
+	s=$(date +%s) st=0
+	out=$(bounded 1 "$t/b" sleep 30) || st=$?
+	[ "$st" = 124 ] && [ $(($(date +%s) - s)) -lt 10 ] && echo "$out" | grep -q 'sleep still ran after 1s' || { echo "bin/scan --test: a stalled tool was not stopped loudly: status $st, $out"; exit 1; }
 	exit 0
 fi
 [ $# = 0 ] || { echo "usage: bin/scan [--test]"; exit 2; }
@@ -138,10 +173,11 @@ scan() {
 		# shellcheck disable=SC2086
 		gosec_scan "$tmp/j" "$want" $dirs || { grep -E '"(rule_id|file|line)":' "$tmp/j" 2>/dev/null | paste - - - | head -n 40; tail -n 3 "$tmp/j.log"; return 1; }
 	fi
-	st=0; govulncheck ./... >"$tmp/vuln" 2>&1 || st=$?
+	st=0; bounded "$scan_limit" "$tmp/vuln" govulncheck ./... || st=$?
 	vuln_verdict "$st" "$tmp/vuln" || { tail -n 20 "$tmp/vuln"; return 1; }
 }
 for gm in $(find . -name go.mod -not -path './.git/*' | sort); do
 	m=$(dirname "$gm")
+	echo "bin/scan $m"
 	(cd "$m" && scan) || { echo "bin/scan: $m failed"; exit 1; }
 done

@@ -248,7 +248,7 @@ func TestRacingConsumesOfAStoredErrorAnswerItOnce(t *testing.T) {
 	}
 }
 
-// Anomaly ruled out (laws Logout, SessionAsk.ends_keep_cut): a session ended twice, or a logout that fails because another end raced it. In
+// Anomaly ruled out (laws Logout, SessionAsk.rc_ends_keep_cut): a session ended twice, or a logout that fails because another end raced it. In
 // both orders against an end of the user's sessions (a mark: users_cut_tokens, at SERIALIZABLE), both commit: a logout blocked by the mark
 // reads the row again at its latest version, finds it ended, writes nothing and answers signed out; a mark blocked by the logout runs again
 // (40001) and ends what is left. The token is ended once, by the first to commit.
@@ -301,7 +301,7 @@ func TestALogoutRacingAnEndOfTheSessionEndsItOnce(t *testing.T) {
 	})
 }
 
-// Anomaly ruled out (SessionAsk.ends_keep_cut): an end that undoes an issue. A logout of the old session, open while a login of the same user
+// Anomaly ruled out (SessionAsk.rc_ends_keep_cut): an end that undoes an issue. A logout of the old session, open while a login of the same user
 // issues a new one, ends the old family only: both commit, and the new session is live.
 func TestALogoutRacingALoginOfTheSameUserEndsOnlyTheOld(t *testing.T) {
 	t.Parallel()
@@ -371,7 +371,7 @@ func lockedOrDone(t *testing.T, pool *pgxpool.Pool, done <-chan struct{}) {
 	}
 }
 
-// The other order of the test above (laws SessionAsk.ends_keep_cut, Logout): a login of the same user holds its transaction open, its new
+// The other order of the test above (laws SessionAsk.rc_ends_keep_cut, Logout): a login of the same user holds its transaction open, its new
 // session written and not committed, while the logout of the old session runs. The logout ends the old family only (it waits for the login,
 // if at all, never ends what the login made); the login then commits, and its session is live.
 func TestALoginHeldWhileALogoutOfTheSameUserRunsEndsOnlyTheOld(t *testing.T) {

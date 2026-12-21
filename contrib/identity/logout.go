@@ -184,10 +184,10 @@ func (m *Identity) logout(w http.ResponseWriter, r *http.Request) {
 // before it ends, or the module's page. Signing out twice is no error.
 //
 // The end is one statement at READ COMMITTED (endBrowserSQL by the cookie's digest): an end only ends, so it needs no serial place against an
-// issue (SessionAsk.ends_keep_cut). Racing another end of the session (end_sessions, a reset, a reuse) it waits on the token row, reads it
+// issue (SessionAsk.rc_ends_keep_cut, the READ COMMITTED form). Racing another end of the session (end_sessions, a reset, a reuse) it waits on the token row, reads it
 // again at its latest version, finds it ended and writes nothing, or ends it first and the other one runs again; identity.session_settle's
 // record UPDATE keeps deleted_at IS NULL too, so no record is ended twice. A deadlock with a writer that locks the record first is run again.
-// Law: SessionAsk.ends_keep_cut
+// Law: SessionAsk.rc_ends_keep_cut
 func (m *Identity) signOut(w http.ResponseWriter, r *http.Request, l logoutReq) {
 	bs, live, err := m.browser(r)
 	if err != nil {
