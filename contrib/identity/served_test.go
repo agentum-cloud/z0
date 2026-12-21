@@ -81,9 +81,11 @@ func servedWith(m *Identity, opts ...z0.Option) http.Handler {
 	verify := noTokens
 	var app *z0.App
 	var err error
-	for range 5 { // goroutines that race to make the app of one database lose the first start's writes (the seed, the key) with 40001 until the winner commits
+	// goroutines that race to make the app of one database lose the first start's writes (the seed, the key) with 40001 until the winner commits;
+	// the start has a deadline of its own that a loaded host can pass (its lookup of a resource's table: context deadline exceeded)
+	for range 5 {
 		all := append([]z0.Option{m.Plugin()}, append(slices.Clone(opts), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)
-		if app, err = NewApp(m.Resources(), all...); !errors.Is(err, z0.ErrContention) {
+		if app, err = NewApp(m.Resources(), all...); !errors.Is(err, z0.ErrContention) && !errors.Is(err, context.DeadlineExceeded) {
 			break
 		}
 	}

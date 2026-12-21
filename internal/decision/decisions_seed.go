@@ -133,7 +133,7 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 		}
 		// the set in force is these ids, never its addresses again (G-O1)
 		if err = tx.ResolveOwners(row.ID, string(named)); err != nil { //mutant:equivalent drop-cond a failed UPDATE aborts the transaction: the next statement fails 25P02 and the declaration with it
-			return false, false, err
+			return false, false, err //mutant:equivalent negate-bool the error is returned with it, and the caller fails on the error, whatever the flags say
 		}
 	}
 	ownerTables, err := parseSeed(bytes.ReplaceAll(seedTables, []byte(`["@owners"]`), named))

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -102,7 +103,13 @@ func TestPublicConcurrentRefreshRevokesFamily(t *testing.T) {
 		for range 2 {
 			wg.Go(func() {
 				<-start
-				if st, out := refreshAs(t, m, &c, r1); st == 200 {
+				st, out := refreshAs(t, m, &c, r1)
+				// 503 temporarily_unavailable is the answer of a request whose retry budget load spent: it rolled back whole and decided nothing,
+				// so the client sends it again (RFC 6749 5.2), as the second use that it then is; the property is about the answers that decide
+				for end := time.Now().Add(time.Minute); st == 503 && time.Now().Before(end); {
+					st, out = refreshAs(t, m, &c, r1)
+				}
+				if st == 200 {
 					ok.Add(1)
 				} else if st != 400 || out["error"] != "invalid_grant" {
 					t.Errorf("round %d: %d %v", i, st, out)

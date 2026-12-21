@@ -545,6 +545,19 @@ func (w *World) Call(tok, method, path, body string, hdr ...string) (int, []byte
 	return code, out
 }
 
+// Setup is Call for a write that only prepares a test (not the answer the test is about): a write that loses its retries (409 contention, 503
+// timeout) rolled back whole, so it is sent again. A request has two seconds of retries (postgres.RetryBudget); a world has one client, and on
+// the one PostgreSQL of a parallel gate its write can still be refused for longer (the gate of 2026-12-15 lost six sends in a row), so it is
+// sent again for a minute, not a count of tries.
+func (w *World) Setup(tok, method, path, body string, hdr ...string) (int, []byte) {
+	w.T.Helper()
+	code, out := w.Call(tok, method, path, body, hdr...)
+	for end := time.Now().Add(time.Minute); (code == 503 || code == 409 && bytes.Contains(out, []byte(`"contention"`))) && time.Now().Before(end); {
+		code, out = w.Call(tok, method, path, body, hdr...)
+	}
+	return code, out
+}
+
 // Do is Call with the headers of the answer too.
 func (w *World) Do(tok, method, path, body string, hdr ...string) (int, []byte, http.Header) {
 	w.T.Helper()
@@ -632,13 +645,7 @@ func (w *World) Put(res, doc string) {
 		if match != "" {
 			hdr = append(hdr, "If-Match", match)
 		}
-		code, out := w.Call("ann", method, path, body, hdr...)
-		// A write that loses its retries (409 contention, 503 timeout) rolled back whole: send it again. A request has two seconds of retries
-		// (postgres.RetryBudget); a world has one client, and on the one PostgreSQL of a parallel gate its write can still be refused for longer
-		// (the gate of 2026-12-15 lost six sends in a row), so it is sent again for a minute, not a count of tries.
-		for end := time.Now().Add(time.Minute); (code == 503 || code == 409 && bytes.Contains(out, []byte(`"contention"`))) && time.Now().Before(end); {
-			code, out = w.Call("ann", method, path, body, hdr...)
-		}
+		code, out := w.Setup("ann", method, path, body, hdr...)
 		if code/100 != 2 {
 			w.T.Fatalf("put %s: %s %s: %d %s\n%s", res, method, path, code, out, doc)
 		}

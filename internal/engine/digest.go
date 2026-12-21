@@ -252,7 +252,7 @@ func PurgePending(ctx context.Context, s model.Store, rs []model.Resource, now t
 			}
 			var rows []model.Record
 			var kept []keptRow
-			n := 0
+			var n int
 			err := s.Do(ctx, func(tx model.Tx) error { // run again from the start on a retry: its counts are its own
 				var err error
 				if rows, err = tx.List(r.Name, q); err != nil {

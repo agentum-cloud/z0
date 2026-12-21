@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
@@ -114,13 +115,23 @@ func newPbWorld(t *testing.T) *pbWorld {
 	}
 	for i := 4; i < 6; i++ { // two clients no deal names, deleted, for the restores of a client
 		id := w.make("client", fmt.Sprintf(`{"name":"r%d"}`, i))
-		w.serve("DELETE", "/clients/"+id, "", map[string]string{"If-Match": `"1"`})
+		w.setup("DELETE", "/clients/"+id, "", map[string]string{"If-Match": `"1"`})
 	}
 	return w
 }
 
+// setup is serve for a write that only prepares a probe (not the answer the probe is about): a write that lost its retries to load (409
+// contention, 503 timeout) rolled back whole, so it is sent again, for a minute.
+func (w *pbWorld) setup(method, path, body string, hdr map[string]string) *httptest.ResponseRecorder {
+	r := w.serve(method, path, body, hdr)
+	for end := time.Now().Add(time.Minute); (r.Code == 503 || r.Code == 409 && strings.Contains(r.Body.String(), `"contention"`)) && time.Now().Before(end); {
+		r = w.serve(method, path, body, hdr)
+	}
+	return r
+}
+
 func (w *pbWorld) make(res, body string) string {
-	r := w.serve("POST", "/"+res+"s", body, nil)
+	r := w.setup("POST", "/"+res+"s", body, nil)
 	var rec map[string]any
 	if err := json.Unmarshal(r.Body.Bytes(), &rec); err != nil || r.Code != 201 {
 		w.t.Fatalf("setup %s: %d %s", res, r.Code, r.Body)

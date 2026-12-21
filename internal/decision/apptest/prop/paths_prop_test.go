@@ -79,7 +79,7 @@ func onePath(w *apptest.World, rng *rand.Rand, tok, op string) (string, bool, bo
 	if op != "create" {
 		w.Spy("item", allowAll)
 		for i := range recs {
-			code, out := w.Call("ann", "POST", "/items", bodies[0])
+			code, out := w.Setup("ann", "POST", "/items", bodies[0]) // a create that only makes the record the paths then write to
 			if code != 201 {
 				w.T.Fatalf("create: %d %s", code, out)
 			}
