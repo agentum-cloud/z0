@@ -71,7 +71,7 @@ func TestCase03CrossesLevelOnce(t *testing.T) {
 		t.Errorf("a move of a product with no level: %d %v", c, out)
 	}
 	fresh, _ := o.level("P3", 0, 1)
-	if c, out := o.move(o.sam, fresh, -1); !erptest.Refused(c, out, "below-zero-first") {
+	if c, out := o.move(o.sam, fresh, -1); !erptest.Refused(c, out, "below-zero") { // the sum of no move is 0
 		t.Errorf("a first move out of nothing: %d %v", c, out)
 	}
 }

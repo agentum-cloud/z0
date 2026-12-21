@@ -42,10 +42,9 @@
  {"key":"order","when":{"all":[{"field":"$actor.id","eq":{"flow":"ops-order"}},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}]}},
 {"name":"reservation","resource":"reservation","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},
   {"name":"level","value":{"max":{"resource":"stock_level","field":"on_hand","where":{"field":"product_id","eq":{"ref":"$record.product_id"}}}}},
-  {"name":"holds","value":{"count":{"resource":"reservation","where":{"field":"product_id","eq":{"ref":"$record.product_id"}}}}},
   {"name":"held","value":{"sum":{"resource":"reservation","field":"qty","where":{"field":"product_id","eq":{"ref":"$record.product_id"}}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
- {"key":"out-of-stock","when":{"all":[{"field":"$request.action","eq":"create"},{"any":[{"all":[{"field":"$input.holds","eq":0},{"field":"qty","gt":{"ref":"$input.level"}}]},{"all":[{"field":"$input.holds","gte":1},{"field":"qty","gt":{"-":[{"ref":"$input.level"},{"ref":"$input.held"}]}}]}]}]},"then":{"effect":"deny"}},
+ {"key":"out-of-stock","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"qty","gt":{"-":[{"ref":"$input.level"},{"ref":"$input.held"}]}}]},"then":{"effect":"deny"}},
  {"key":"order","when":{"all":[{"field":"$actor.id","eq":{"flow":"ops-order"}},{"field":"$request.action","in":["create","get","list","delete"]}]},"then":{"effect":"allow"}}]}},
 {"name":"payment_intent","resource":"payment_intent","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},
   {"name":"gateway","value":{"count":{"resource":"party_connection","where":{"all":[{"field":"party","eq":"gateway"},{"field":"caller","eq":{"ref":"$actor.id"}}]}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
@@ -98,19 +97,16 @@
  {"key":"po","when":{"all":[{"field":"$actor.id","eq":{"flow":"ops-po"}},{"field":"$request.action","in":["create","get"]}]},"then":{"effect":"allow"}}]}},
 {"name":"receipt","resource":"receipt","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},
   {"name":"ordered","value":{"max":{"resource":"purchase_order_line","field":"qty","where":{"field":"id","eq":{"ref":"$record.purchase_order_line_id"}}}}},
-  {"name":"receipts","value":{"count":{"resource":"receipt","where":{"field":"purchase_order_line_id","eq":{"ref":"$record.purchase_order_line_id"}}}}},
   {"name":"received","value":{"sum":{"resource":"receipt","field":"qty","where":{"field":"purchase_order_line_id","eq":{"ref":"$record.purchase_order_line_id"}}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
- {"key":"received-over-ordered","when":{"all":[{"field":"$request.action","eq":"create"},{"any":[{"all":[{"field":"$input.receipts","eq":0},{"field":"qty","gt":{"ref":"$input.ordered"}}]},{"all":[{"field":"$input.receipts","gte":1},{"field":"qty","gt":{"-":[{"ref":"$input.ordered"},{"ref":"$input.received"}]}}]}]}]},"then":{"effect":"deny"}},
+ {"key":"received-over-ordered","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"qty","gt":{"-":[{"ref":"$input.ordered"},{"ref":"$input.received"}]}}]},"then":{"effect":"deny"}},
  {"key":"staff-receives","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}}]}},
 {"name":"stock_move","resource":"stock_move","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},
-  {"name":"moves","value":{"count":{"resource":"stock_move","where":{"field":"product_id","eq":{"ref":"$record.product_id"}}}}},
   {"name":"on_hand","value":{"sum":{"resource":"stock_move","field":"qty","where":{"field":"product_id","eq":{"ref":"$record.product_id"}}}}},
   {"name":"holds","value":{"count":{"resource":"reservation","where":{"field":"product_id","eq":{"ref":"$record.product_id"}}}}},
   {"name":"held","value":{"sum":{"resource":"reservation","field":"qty","where":{"field":"product_id","eq":{"ref":"$record.product_id"}}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
- {"key":"below-zero-first","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$input.moves","eq":0},{"field":"qty","lt":0}]},"then":{"effect":"deny"}},
- {"key":"below-zero","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$input.moves","gte":1},{"field":"qty","lt":{"-":[0,{"ref":"$input.on_hand"}]}}]},"then":{"effect":"deny"}},
+ {"key":"below-zero","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"qty","lt":{"-":[0,{"ref":"$input.on_hand"}]}}]},"then":{"effect":"deny"}},
  {"key":"reserved-stock","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.token","ne":"run"},{"field":"$input.holds","gte":1},{"field":"qty","lt":{"-":[{"ref":"$input.held"},{"ref":"$input.on_hand"}]}}]},"then":{"effect":"deny"}},
  {"key":"staff-moves","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"order","when":{"all":[{"field":"$actor.id","eq":{"flow":"ops-order"}},{"field":"$request.action","in":["create","get"]}]},"then":{"effect":"allow"}}]}},

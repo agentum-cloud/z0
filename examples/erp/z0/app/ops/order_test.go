@@ -379,6 +379,37 @@ func TestCase17UnpaidReleases(t *testing.T) {
 	}
 }
 
+// TestCase17OwnerCompensates (19.8 L1): an unpaid order's run waits for the capture, and the owner compensates it (the owner's row on
+// flow_run, as docs/flow.md shows it). ops-order's undos run, last first: the intent expires, the reservation is deleted and the order
+// cancelled, and the run is compensated. The stock is whole again, and a capture after it is refused.
+func TestCase17OwnerCompensates(t *testing.T) {
+	t.Parallel()
+	s := newShop(t)
+	s.AddRows("flow_run", `{"key":"world-owner-compensates","when":{"all":[{"field":"$actor.id","eq":"`+s.OwnerID()+`"},{"field":"$request.action","in":["compensate","patch"]}]},"then":{"effect":"allow"}}`)
+	o, run := s.order(2)
+	id := s.intent(o)["id"].(string)
+	s.Eventually("the run waits for the capture", func() bool { return s.Steps(run)["link"]["status"] == "completed" })
+	if c := s.Move(s.Owner(), "/flow_runs/"+run, "compensate", ""); c != 200 {
+		t.Fatalf("the owner compensates: %d", c)
+	}
+	s.Eventually("the run is compensated", func() bool { return s.Get(s.Owner(), "/flow_runs/"+run)["status"] == "compensated" })
+	if st := s.Get(s.eve, "/sales_orders/"+o)["status"]; st != "cancelled" {
+		t.Errorf("the compensated order is %v", st)
+	}
+	if n := len(s.Items(s.sam, "/reservations?sales_order_id="+o)); n != 0 {
+		t.Errorf("%d reservations left", n)
+	}
+	if st := s.Get(s.sam, "/payment_intents/"+id)["status"]; st != "expired" {
+		t.Errorf("the compensated intent is %v", st)
+	}
+	if stored, _ := s.onHand(s.product, s.level); stored != 10 {
+		t.Errorf("on hand %d, want 10", stored)
+	}
+	if c, out := cited(s.World, s.caller["gateway"], "/payment_intents/"+id, "capture", "", ""); !erptest.Refused(c, out, "default") {
+		t.Errorf("a capture after the compensation: %d %v", c, out)
+	}
+}
+
 // TestCase17Guest records N1: a visitor (no token) cannot open an order, since a create needs an actor; the guest checks out as a signed-up
 // shopper (erp-shop's open sign-up, then a shop account), which TestCase17Paid runs.
 func TestCase17Guest(t *testing.T) {

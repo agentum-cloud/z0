@@ -86,7 +86,7 @@ func TestBaseTokens(t *testing.T) {
 // TestMasterStaffOnly: staff and customers are separate. erp-web admits no sign-up (staff join by invitation), and a stranger who signs up
 // through erp-shop is a customer: no staff_member, so the master tables give them the catalogue and no write. Their vendor create and their
 // product reprice are 403, and their vendor approve is 404, the vendor being hidden from a customer; the records stay as they were. A staff
-// member makes the same three writes.
+// member makes the same three writes, and then no longer patches the approved vendor.
 func TestMasterStaffOnly(t *testing.T) {
 	t.Parallel()
 	w := erptest.New(t)
@@ -116,6 +116,10 @@ func TestMasterStaffOnly(t *testing.T) {
 	}
 	if c := w.Move(staff, "/vendors/"+v, "approve", ""); c != 200 {
 		t.Errorf("the staff member approves the vendor: %d", c)
+	}
+	// an approved vendor is frozen (staff-writes asks $old.status eq new): its name and address stay what the approver saw
+	if c, out := w.PatchOut(staff, "/vendors/"+v, `{"name":"Someone else"}`); !erptest.Refused(c, out, "default") {
+		t.Errorf("the staff member renames the approved vendor: %d %v", c, out)
 	}
 	if c := w.Patch(staff, "/products/"+p, `{"price":"8.00"}`); c != 200 {
 		t.Errorf("the staff member reprices the product: %d", c)
