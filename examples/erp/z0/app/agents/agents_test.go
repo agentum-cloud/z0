@@ -639,8 +639,8 @@ func TestCase19EnvelopeAndApproval(t *testing.T) {
 }
 
 // TestCase19BudgetConcurrent: three runs of 600.00 released at once by an agent whose budget is 1,500.00 (envelope 1,000.00) make exactly
-// two releases. The anomaly ruled out is write skew: each release reads the agent's released runs of the window and sums their payments
-// with its own (agents_after), then writes a run into that set; the judge reads it in the write's SERIALIZABLE transaction, so of two releases that read
+// two releases. The anomaly ruled out is write skew: each release reads the agent's released runs of the window (agents_released_ids) and
+// sums their payments (agents_spent) with its own (total), then writes a run into that set; the judge reads it in the write's SERIALIZABLE transaction, so of two releases that read
 // the same sum one is aborted (40001), run again and refused (agents-over-budget).
 func TestCase19BudgetConcurrent(t *testing.T) {
 	t.Parallel()

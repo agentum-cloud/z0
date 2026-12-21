@@ -24,7 +24,7 @@ There are 3 tables, 18 rows (6 deny) and 1 flow. No warning was logged at the st
 | `TestCase09RunChain` | 10.6 s | no previous after an approved run (with a vote too), a previous named twice, a previous not approved, the opener's approve, a negative gross or a rate past 1: each refused by its row (or 409); then the chain goes on from the last approved run |
 
 The variance row reads three aggregates as inputs: the sum of this run's nets, the sum of the previous run's nets, and the votes. A delta input
-is computed from the first two. The row checks `previous_id ne null`, because with no run before there is no month to compare with (the sum over nothing is 0).
+is computed from the first two. The row checks `previous_id ne null`, because with no run before there is no month to compare with, and `prev` cannot be computed (its where compares with NULL).
 
 The month before is the server's, not the client's choice (`TestCase09RunChain`): the approved runs form one chain, whatever the votes, so
 the previous run is always the last approved one.
