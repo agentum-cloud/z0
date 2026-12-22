@@ -514,7 +514,7 @@ func checkSinks(cat App, res model.Resource, t Table) (warns []Warning) {
 	}
 	states := stateFields(res)
 	names := func(f string) []string { // $old.f; $new.f or f only when f is Strict (else a patch moves it)
-		if d, ok := res.Field(f); ok && d.Strict {
+		if d, _ := res.Field(f); d.Strict {
 			return []string{"$old." + f, "$new." + f, f}
 		}
 		return []string{"$old." + f}
