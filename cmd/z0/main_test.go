@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"go/format"
 	"go/parser"
 	"go/token"
 	"io"
@@ -91,33 +92,34 @@ func TestRunWalksModules(t *testing.T) {
 	}
 }
 
-// TestInitWritesNoPolicyDocument: init writes no policy directory and no document of rows; the generated main.go wires the decision tables
-// (core wires them), names no owner and no policy module, and holds no rule and no devNoLogin.
-func TestInitWritesNoPolicyDocument(t *testing.T) {
+// TestInitSaysHowToTurnTheTrialLoginOn: init says that a request is refused until there is a sign-in, how to turn the trial login on and
+// that it is for a trial only; the policy is the one table of policy/seed.json, none in the schema; the Go files are as gofmt writes them.
+func TestInitSaysHowToTurnTheTrialLoginOn(t *testing.T) {
 	t.Parallel()
-	for _, args := range [][]string{nil} {
-		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/shop\n\ngo 1.27\n\nrequire github.com/agentum-cloud/z0 v0.0.0\n"), 0o644); err != nil {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/shop\n\ngo 1.27\n\nrequire github.com/agentum-cloud/z0 v0.0.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if code := run([]string{"init", dir}, &out, io.Discard); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	for _, want := range []string{"every request is refused until there is a sign-in", "For a TRIAL only", "DEV_LOGIN=1 go run .", "go run . init --owner ann"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("init does not say %q: %q", want, out.String())
+		}
+	}
+	for _, name := range []string{"main.go", "dev.go", "z0/schema/invoice.go"} {
+		src, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
 			t.Fatal(err)
 		}
-		var out bytes.Buffer
-		if code := run(append(append([]string{"init"}, args...), dir), &out, io.Discard); code != 0 {
-			t.Fatalf("%v: exit %d", args, code)
+		if want, err := format.Source(src); err != nil || !bytes.Equal(want, src) {
+			t.Errorf("%s is not as gofmt writes it (%v)", name, err)
 		}
-		if _, err := os.Stat(filepath.Join(dir, "policy")); err == nil {
-			t.Errorf("%v: init writes a policy directory", args)
-		}
-		main, _ := os.ReadFile(filepath.Join(dir, "main.go"))
-		if !strings.Contains(string(main), "z0.Run(schema.All)") || strings.Contains(string(main), "WithPopulation") ||
-			strings.Contains(string(main), "contrib/policy") || strings.Contains(string(main), "Z0_OWNER") {
-			t.Errorf("%v: main.go does not wire the decision tables:\n%s", args, main)
-		}
-		if !strings.Contains(out.String(), "no policy document is written") || !strings.Contains(out.String(), "a trial with no sign-in is not available until a later release") {
-			t.Errorf("%v: the lines of init: %q", args, out.String())
-		}
-		if src, _ := os.ReadFile(filepath.Join(dir, "z0", "schema", "invoice.go")); strings.Contains(string(src), "Policy") || strings.Contains(string(src), "devNoLogin") {
-			t.Errorf("%v: the schema holds a rule", args)
-		}
+	}
+	if src, _ := os.ReadFile(filepath.Join(dir, "z0", "schema", "invoice.go")); strings.Contains(string(src), "Policy") {
+		t.Error("the schema holds a rule")
 	}
 }
 
@@ -130,6 +132,8 @@ func TestInitWritesNothingWhenItCannotStart(t *testing.T) {
 		code int
 	}{
 		"z0 exists":       {[]string{"init"}, func(d string) { _ = os.Mkdir(filepath.Join(d, "z0"), 0o755) }, 2},
+		"policy exists":   {[]string{"init"}, func(d string) { _ = os.Mkdir(filepath.Join(d, "policy"), 0o755) }, 2},
+		"dev.go exists":   {[]string{"init"}, func(d string) { _ = os.WriteFile(filepath.Join(d, "dev.go"), nil, 0o644) }, 2},
 		"flag after args": {[]string{"init", "-nope"}, func(string) {}, 2},
 		"old meta flag":   {[]string{"init", "-meta", "person-only"}, func(string) {}, 2},
 		"old owner flag":  {[]string{"init", "-owner", "ann"}, func(string) {}, 2},
@@ -164,10 +168,10 @@ func TestInitExitCodes(t *testing.T) {
 		say   string // a part of the line printed
 		files int    // regular files in the directory afterwards
 	}{
-		{"ok", func(d string) { write(d, "go.mod", gomod) }, func(d string) []string { return []string{"init", d} }, 0, "wrote main.go", 5},
+		{"ok", func(d string) { write(d, "go.mod", gomod) }, func(d string) []string { return []string{"init", d} }, 0, "wrote main.go", 7},
 		{"comment after module", func(d string) {
 			write(d, "go.mod", "module example.com/a/v2 // the shop\n\ngo 1.27\n\nrequire github.com/agentum-cloud/z0 v0.0.0\n")
-		}, func(d string) []string { return []string{"init", d} }, 0, "wrote main.go", 5},
+		}, func(d string) []string { return []string{"init", d} }, 0, "wrote main.go", 7},
 		{"no go.mod", func(string) {}, func(d string) []string { return []string{"init", d} }, 2, "run go mod init first", 0},
 		{"main.go exists", func(d string) { write(d, "go.mod", gomod); write(d, "main.go", "package main\n") }, func(d string) []string { return []string{"init", d} }, 2, "main.go already exists", 2},
 		{"z0 exists", func(d string) { write(d, "go.mod", gomod); write(d, "z0/keep", "") }, func(d string) []string { return []string{"init", d} }, 2, "z0 already exists", 2},

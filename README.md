@@ -5,12 +5,18 @@ serves them as an HTTP API with its OpenAPI 3.1 description, hypermedia, an expl
 Status: pre-release, not published; the API may change. License: Apache-2.0 (see LICENSE and NOTICE).
 
 Quickstart, in an empty directory (the five steps of [docs/schema.md](docs/schema.md)):
-```
+```sh
+mkdir shop && cd shop
 go mod init example.com/shop
 go get -tool github.com/agentum-cloud/z0/cmd/z0
 go tool z0 init
+go mod tidy
 go generate ./...
-# then PostgreSQL, DATABASE_URL and a sign-in: the five steps of docs/schema.md
+createdb shop  # PostgreSQL 18 or later
+export DATABASE_URL=postgres://localhost/shop
+go run . ddl | psql "$DATABASE_URL"
+go run . init --owner ann  # puts the first tables in force; ann may change them
+DEV_LOGIN=1 go run .  # open http://localhost:8080/_explorer and give the token ann
 ```
 `go tool z0 init` writes `main.go` and one resource, and no policy document: `<app> init --owner OWNER` puts the first decision tables in force. The files of `examples/orders` below show what a larger application
 looks like (in `main.go` the schema package is imported under the name of your own module).

@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -24,11 +25,15 @@ import (
 // the two piped ones as `go run`, the last as the built binary), and TestTheQuickstartIsWhatTheEndToEndRuns keeps the document to it.
 var quickstart = []string{
 	"go tool z0 init",
+	"go mod tidy",
 	"go generate ./...",
 	`go run . ddl | psql "$DATABASE_URL"`,
 	"go run . init --owner ann",
-	"go run .",
+	"DEV_LOGIN=1 go run .",
 }
+
+// ddlStep is the step of quickstart that prints the tables of the app.
+const ddlStep = 3
 
 // sqlOf runs the left side of a documented `cmd | psql` step in dir and returns what it prints.
 func sqlOf(t *testing.T, dir, step string) string {
@@ -45,29 +50,47 @@ func sqlOf(t *testing.T, dir, step string) string {
 	return string(out)
 }
 
-// authGo gives the generated app a sign-in for the test: ann and bob are persons, bot is an agent.
-const authGo = `package main
+// loginTest is a test of the trial login put into the package of the app init wrote, for what no request to the served app can show: a caller
+// of another machine (the app listens on loopback only) and each form of an address.
+const loginTest = `package main
 
 import (
-	"context"
-
-	"github.com/agentum-cloud/z0"
+	"net/http"
+	"net/http/httptest"
+	"testing"
 )
 
-func authOption() z0.Option {
-	return z0.WithAuth("https://shop.test", func(_ context.Context, tok string) (z0.Principal, error) {
-		p := z0.Principal{Actor: tok, Kind: z0.KindPerson, Audience: []string{"https://shop.test", "https://shop.test/mcp"}, Scopes: []string{
-			"invoices:read", "invoices:list", "invoices:create", "decisions:read", "decisions:list", "decision_versions:read",
-			"decision_versions:list"}}
-		switch tok {
-		case "ann", "bob":
-		case "bot":
-			p.Kind = z0.KindAgent
-		default:
-			return z0.Principal{}, z0.ErrInvalidToken
+func TestLogin(t *testing.T) {
+	for _, c := range []struct {
+		login, listen string
+		options       int
+		refused       bool
+	}{
+		{"", "", 0, false}, {"", "0.0.0.0:80", 0, false}, {"0", "", 0, true}, {"true", "", 0, true},
+		{"1", "", 2, false}, {"1", "localhost:80", 2, false}, {"1", "127.0.0.1:80", 2, false}, {"1", "[::1]:80", 2, false},
+		{"1", ":80", 0, true}, {"1", "0.0.0.0:80", 0, true}, {"1", "[::]:80", 0, true}, {"1", "192.0.2.1:80", 0, true},
+		{"1", "localhost.example.com:80", 0, true}, {"1", "80", 0, true},
+	} {
+		opts, err := trialLogin(func(k string) string { return map[string]string{"DEV_LOGIN": c.login, "Z0_LISTEN": c.listen}[k] })
+		if len(opts) != c.options || (err != nil) != c.refused {
+			t.Errorf("DEV_LOGIN=%q Z0_LISTEN=%q: %d options, %v", c.login, c.listen, len(opts), err)
 		}
-		return p, nil
-	}, "https://idp.test")
+	}
+	for _, c := range []struct {
+		remote, header string
+		want           int
+	}{
+		{"127.0.0.1:5000", "Accept", 200}, {"[::1]:5000", "Accept", 200}, {"192.0.2.1:5000", "Accept", 403}, {"", "Accept", 403},
+		{"127.0.0.1:5000", "Forwarded", 403}, {"127.0.0.1:5000", "X-Forwarded-For", 403}, {"127.0.0.1:5000", "X-Real-IP", 403},
+	} {
+		r, w := httptest.NewRequest("GET", "/", nil), httptest.NewRecorder()
+		r.RemoteAddr = c.remote
+		r.Header.Add(c.header, "") // an empty value is a forwarded request too
+		thisMachineOnly(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).ServeHTTP(w, r)
+		if w.Code != c.want {
+			t.Errorf("a request of %q with %s: %d, want %d", c.remote, c.header, w.Code, c.want)
+		}
+	}
 }
 `
 
@@ -111,34 +134,23 @@ func newShop(t *testing.T, dir string) (gocmd func(args ...string)) {
 	return gocmd
 }
 
-// builtInit runs the real z0 init in a new module that uses this checkout of z0, gives the app a sign-in, builds it and returns its
-// directory and executable.
-func builtInit(t *testing.T) (dir, exe string) {
+// initShop runs the real z0 init in a new module that uses this checkout of z0; the app is what init wrote, with nothing added.
+func initShop(t *testing.T) (dir string, gocmd func(args ...string)) {
 	t.Helper()
 	dir = t.TempDir()
-	gocmd := newShop(t, dir)
+	gocmd = newShop(t, dir)
 	var out bytes.Buffer
 	if code := run([]string{"init", dir}, &out, os.Stderr); code != 0 {
 		t.Fatalf("init: exit %d", code)
 	}
-	main, err := os.ReadFile(filepath.Join(dir, "main.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	const wire = "z0.Run(schema.All)"
-	if !bytes.Contains(main, []byte(wire)) {
-		t.Fatalf("main.go does not wire the engine:\n%s", main)
-	}
-	main = bytes.Replace(main, []byte(wire), []byte("z0.Run(schema.All, authOption())"), 1)
-	for name, content := range map[string][]byte{"main.go": main, "auth.go": []byte(authGo)} {
-		if err := os.WriteFile(filepath.Join(dir, name), content, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
 	gocmd("mod", "tidy")
-	if gomod, err := os.ReadFile(filepath.Join(dir, "go.mod")); err != nil || bytes.Contains(gomod, []byte("contrib/policy")) {
-		t.Fatalf("the generated app requires contrib/policy (%v):\n%s", err, gomod)
-	}
+	return dir, gocmd
+}
+
+// builtInit is initShop built: its directory and executable.
+func builtInit(t *testing.T) (dir, exe string) {
+	t.Helper()
+	dir, gocmd := initShop(t)
 	gocmd("build", "-o", "app", ".")
 	return dir, filepath.Join(dir, "app")
 }
@@ -146,7 +158,7 @@ func builtInit(t *testing.T) (dir, exe string) {
 // pgFor makes a new database with the tables of the app (pgtest.FromDDL), and returns its URL.
 func pgFor(t *testing.T, dir string) string {
 	t.Helper()
-	return pgtest.FromDDL(t, sqlOf(t, dir, quickstart[2]))
+	return pgtest.FromDDL(t, sqlOf(t, dir, quickstart[ddlStep]))
 }
 
 type api struct {
@@ -188,17 +200,16 @@ func (a api) want(code int, tok, method, path, body string, hdr ...string) strin
 	return out
 }
 
-// TestInitThenStartIsClosed: z0 init writes no policy document and names no owner, so the first start puts no table in force and says
-// so (no Go rule); nobody reads the decision tables (an owner comes with init --owner), and the app's own resource is closed until a table
-// names it. It runs the real init and the built app, so it needs the module cache and a PostgreSQL.
+const anInvoice = `{"number":"A-1","issued":"2026-01-02","amount":"10.00"}`
+
+// TestInitThenStartIsClosed: the app as init wrote it, started with no owner declared and DEV_LOGIN not set, refuses every request: the name
+// of a trial user opens nothing. The first start puts the table of policy/seed.json in force, says that nobody owns the tables, and with
+// the trial login on, nobody reads or changes them (an owner comes with init --owner). It needs the module cache and a PostgreSQL.
 func TestInitThenStartIsClosed(t *testing.T) {
 	t.Parallel()
 	dir, exe := builtInit(t)
-	if _, err := os.Stat(filepath.Join(dir, "policy")); err == nil {
-		t.Fatal("init wrote a policy directory")
-	}
 	dsn := pgFor(t, dir)
-	url, stop := startBinary(t, dir, exe, "DATABASE_URL="+dsn, "Z0_SCHEMA_CHECK=warn")
+	url, stop := startBinary(t, dir, exe, "DATABASE_URL="+dsn, "Z0_SCHEMA_CHECK=warn", "DEV_LOGIN=")
 	defer stop()
 	ctx := context.Background()
 	db, err := pgx.Connect(ctx, dsn)
@@ -206,29 +217,30 @@ func TestInitThenStartIsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close(ctx) }()
-	var seeded int
-	if err := db.QueryRow(ctx, `SELECT count(*) FROM decision_versions`).Scan(&seeded); err != nil || seeded != 0 {
-		t.Fatalf("seeded versions with no owner: %d, %v", seeded, err)
+	var seeded string
+	if err := db.QueryRow(ctx, `SELECT string_agg(resource, ',') FROM decisions`).Scan(&seeded); err != nil || seeded != "invoice" {
+		t.Fatalf("tables seeded with no owner: %q, %v", seeded, err)
 	}
 	a := api{t, url}
-	for _, who := range []string{"ann", "bob"} {
-		if code, _, _ := a.do(who, "GET", "/decision_versions", ""); code == 200 {
-			t.Errorf("%s reads the decision tables, which have no owner", who)
+	for _, who := range []string{"ann", "bob", ""} {
+		for _, path := range []string{"/invoices", "/decisions", "/decision_versions"} {
+			a.want(403, who, "GET", path, "")
 		}
-	}
-	a.want(401, "", "GET", "/decision_versions", "")
-	// no table names the invoice: it is closed, to its owner as well
-	if code, _, _ := a.do("ann", "POST", "/invoices", `{"number":"A-1","issued":"2026-01-02","amount":"10.00"}`); code != 403 {
-		t.Errorf("a create of an invoice with no table: %d, want 403", code)
+		a.want(403, who, "POST", "/invoices", anInvoice)
 	}
 	if out := stop(); !strings.Contains(out, "no owner") {
 		t.Errorf("the start does not say that the tables have no owner:\n%s", out)
 	}
+	url, stop = startBinary(t, dir, exe, "DATABASE_URL="+dsn, "Z0_SCHEMA_CHECK=warn", "DEV_LOGIN=1")
+	defer stop()
+	for _, who := range []string{"ann", "bob"} {
+		api{t, url}.want(403, who, "GET", "/decision_versions", "")
+	}
 }
 
-// TestInitOwnerThenStartServes: the app's own `init --owner ann` (the sub of ann's token, as given: the generated app has no user module)
-// puts the first tables in force, so ann manages the decision tables and bob does not, and the start says nothing of a missing owner; the
-// invoice stays closed until a table names it. It runs the built app, so it needs the module cache and a PostgreSQL.
+// TestInitOwnerThenStartServes: after the app's own `init --owner ann` (the actor id as given: the generated app has no user module), the
+// trial login lets ann create an invoice and list it, and manage the tables; bob, the other user, reaches neither her invoice nor the
+// tables. A request a proxy forwarded and an unknown token are refused. It needs the module cache and a PostgreSQL.
 func TestInitOwnerThenStartServes(t *testing.T) {
 	t.Parallel()
 	dir, exe := builtInit(t)
@@ -238,30 +250,79 @@ func TestInitOwnerThenStartServes(t *testing.T) {
 	if out, err := initApp.CombinedOutput(); err != nil || !strings.Contains(string(out), "owner: ann") {
 		t.Fatalf("init --owner ann: %v\n%s", err, out)
 	}
-	url, stop := startBinary(t, dir, exe, "DATABASE_URL="+dsn, "Z0_SCHEMA_CHECK=warn")
+	url, stop := startBinary(t, dir, exe, "DATABASE_URL="+dsn, "Z0_SCHEMA_CHECK=warn", "DEV_LOGIN=1")
 	defer stop()
 	a := api{t, url}
+	if page := a.want(200, "", "GET", "/_explorer", ""); !strings.Contains(page, `name="z0-auth"`) {
+		t.Error("the explorer asks for no token")
+	}
+	var inv struct{ ID string }
+	if err := json.Unmarshal([]byte(a.want(201, "ann", "POST", "/invoices", anInvoice)), &inv); err != nil || inv.ID == "" {
+		t.Fatalf("the invoice has no id: %v", err)
+	}
+	if list := a.want(200, "ann", "GET", "/invoices", ""); !strings.Contains(list, inv.ID) {
+		t.Errorf("ann does not see her invoice: %s", list)
+	}
+	if list := a.want(200, "bob", "GET", "/invoices", ""); strings.Contains(list, inv.ID) {
+		t.Errorf("bob sees ann's invoice: %s", list)
+	}
+	a.want(404, "bob", "GET", "/invoices/"+inv.ID, "")
 	a.want(200, "ann", "GET", "/decision_versions", "")
 	a.want(403, "bob", "GET", "/decision_versions", "")
-	if code, _, _ := a.do("ann", "POST", "/invoices", `{"number":"A-1","issued":"2026-01-02","amount":"10.00"}`); code != 403 {
-		t.Errorf("a create of an invoice with no table: %d, want 403", code)
+	a.want(401, "eve", "GET", "/invoices", "")
+	a.want(401, "", "GET", "/invoices", "")
+	for _, h := range []string{"Forwarded", "X-Forwarded-For", "X-Real-IP"} {
+		a.want(403, "ann", "GET", "/invoices", "", h, "203.0.113.9")
 	}
 	if out := stop(); strings.Contains(out, "no owner") {
 		t.Errorf("the start says the tables have no owner after init --owner:\n%s", out)
 	}
+	// the trial login beyond loopback, or with a value that is not 1, starts nothing
+	for name, env := range map[string][]string{"loopback": {"DEV_LOGIN=1", "Z0_LISTEN=0.0.0.0:0"}, "the only value is 1": {"DEV_LOGIN=0", "Z0_LISTEN=127.0.0.1:0"}} {
+		ctx, cancel := context.WithTimeout(t.Context(), pgtest.Patience)
+		c := exec.CommandContext(ctx, exe)
+		c.Dir, c.Env = dir, append(append(os.Environ(), "DATABASE_URL="+dsn, "Z0_SCHEMA_CHECK=warn"), env...)
+		out, _ := c.CombinedOutput()
+		cancel()
+		if c.ProcessState.ExitCode() != 2 || !strings.Contains(string(out), name) {
+			t.Errorf("%v: exit %d, want 2 naming %q:\n%s", env, c.ProcessState.ExitCode(), name, out)
+		}
+	}
 }
 
-// TestTheQuickstartIsWhatTheEndToEndRuns: the first sh block of docs/schema.md holds, in order, every step this file runs.
-func TestTheQuickstartIsWhatTheEndToEndRuns(t *testing.T) {
+// TestTheTrialLoginOfInit runs loginTest in the package of the app init wrote: DEV_LOGIN is off, or 1 on a loopback address, and the middleware
+// refuses a caller of another machine and a forwarded request.
+func TestTheTrialLoginOfInit(t *testing.T) {
 	t.Parallel()
-	b, err := os.ReadFile("../../docs/schema.md")
+	dir, gocmd := initShop(t)
+	if err := os.WriteFile(filepath.Join(dir, "login_test.go"), []byte(loginTest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gocmd("test", "-count=1", "-run", "^TestLogin$", ".")
+}
+
+// shBlock is the first sh block of a document of this repository.
+func shBlock(t *testing.T, doc string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", doc))
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, rest, ok := strings.Cut(string(b), "```sh\n")
 	block, _, ok2 := strings.Cut(rest, "```")
 	if !ok || !ok2 {
-		t.Fatal("no sh block in docs/schema.md")
+		t.Fatalf("no sh block in %s", doc)
+	}
+	return block
+}
+
+// TestTheQuickstartIsWhatTheEndToEndRuns: the first sh block of docs/schema.md holds, in order, every step this file runs, and the README
+// shows the same block.
+func TestTheQuickstartIsWhatTheEndToEndRuns(t *testing.T) {
+	t.Parallel()
+	block := shBlock(t, "docs/schema.md")
+	if readme := shBlock(t, "README.md"); readme != block {
+		t.Errorf("the quickstart of README.md is not the one of docs/schema.md:\n%s", readme)
 	}
 	var lines []string
 	for _, l := range strings.Split(block, "\n") {
@@ -277,5 +338,62 @@ func TestTheQuickstartIsWhatTheEndToEndRuns(t *testing.T) {
 			t.Fatalf("docs/schema.md first block lacks %q (in order): %q", step, lines)
 		}
 		i++
+	}
+}
+
+// TestBinQuickstart: bin/quickstart --test lists the sh block of docs/schema.md and starts nothing. A real run whose app fails exits non-zero
+// and removes the containers of its own label alone; it publishes no port. A script stands for docker and logs each call.
+func TestBinQuickstart(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	log := filepath.Join(dir, "log")
+	stub := `#!/bin/sh
+echo "$*" >>"` + log + `"
+case "$1" in
+run) case " $* " in *" -d "*) echo pg-of-this-run ;; *) exit 7 ;; esac ;;
+ps) echo pg-of-this-run ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	quick := func(args ...string) (string, int) {
+		c := exec.Command("../../bin/quickstart", args...)
+		c.Env = []string{"PATH=" + dir + ":/usr/bin:/bin", "TMPDIR=" + dir}
+		out, _ := c.CombinedOutput()
+		return string(out), c.ProcessState.ExitCode()
+	}
+	out, code := quick("--test")
+	if want := shBlock(t, "docs/schema.md") + "GET /_explorer\nPOST /invoices as ann\nGET /invoices as ann\n"; code != 0 || out != want {
+		t.Errorf("--test: exit %d\n%s\nwant\n%s", code, out, want)
+	}
+	if _, err := os.Stat(log); err == nil {
+		t.Error("--test called docker")
+	}
+	if _, code := quick("--nope"); code != 2 {
+		t.Errorf("an unknown flag: exit %d, want 2", code)
+	}
+	if out, code = quick(); code != 7 {
+		t.Fatalf("a run whose app fails: exit %d, want 7\n%s", code, out)
+	}
+	b, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if len(calls) != 4 {
+		t.Fatalf("the calls of docker: %q", calls)
+	}
+	_, label, _ := strings.Cut(calls[2], "--filter label=")
+	if label == "" || !strings.Contains(calls[0], "--label "+label+" ") || !strings.Contains(calls[1], "--label "+label+" ") || calls[3] != "rm -fv pg-of-this-run" {
+		t.Errorf("the run does not remove the containers of its label: %q", calls)
+	}
+	for _, c := range calls[:2] {
+		if strings.Contains(c, " -p ") || strings.Contains(c, "publish") {
+			t.Errorf("a port is published: %s", c)
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "tmp.*")); len(left) != 0 {
+		t.Errorf("left behind: %v", left)
 	}
 }
