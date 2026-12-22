@@ -239,7 +239,7 @@ func TestApprovalRequestRefusals(t *testing.T) {
 	}
 }
 
-// Law: ApprovalRequest.cancel_from_open. A client cannot write status but by the action: cancel goes from open, once.
+// A client cannot write status but by the action: cancel goes from open, once.
 func TestApprovalRequestLife(t *testing.T) {
 	t.Parallel()
 	f := apApp(t, openTables()...)
@@ -309,7 +309,7 @@ func TestOneVotePerAccount(t *testing.T) {
 	}
 }
 
-// Law: ApprovalRequest.vote_life. A vote is never changed or restored; it is withdrawn while the request is open; a closed request takes none.
+// A vote is never changed or restored; it is withdrawn while the request is open; a closed request takes none.
 func TestVoteLife(t *testing.T) {
 	t.Parallel()
 	f := apApp(t, openTables()...)

@@ -65,7 +65,7 @@ the client never sees them. Four answers can still reach the client:
   record, or send the request again **with the same `Idempotency-Key`**: a write that did happen answers with its first answer.
 
 An action needs `If-Match` (428 without), so an approval that was read at version 3 cannot approve an order that is now at version 4.
-See [stability.md](stability.md) "The retry budget of a write", [README.md](../README.md) (PgBouncer) and [hypermedia.md](hypermedia.md).
+See [stability.md](stability.md) "The retry budget of a write", [operating.md](operating.md) "Behind a pooler" and [hypermedia.md](hypermedia.md).
 
 ## 5. After the commit
 

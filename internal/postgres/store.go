@@ -149,8 +149,8 @@ func (s *Store) depth(ctx context.Context) int {
 const DefaultListTimeout = 5 * time.Second
 
 // Config parses a connection URL for a pool that works behind a pooler in transaction mode: the session carries no state, and a request
-// whose context ends cancels its statement and keeps the connection, where pgx by default closes it. The deploy rules are in the README,
-// "Behind a pooler".
+// whose context ends cancels its statement and keeps the connection, where pgx by default closes it. The deploy rules are in
+// docs/operating.md, "Behind a pooler".
 func Config(url string) (*pgxpool.Config, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {

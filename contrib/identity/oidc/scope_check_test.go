@@ -245,7 +245,7 @@ func TestAMapperThatWritesAClientClaimDoesNotExempt(t *testing.T) {
 	}
 }
 
-// Law: OidcScope
+// Law: OidcScope.aud_key_breaks
 // New refuses a login client with no id, an empty declared claim, two claims, a declared claim that is
 // a registered or protocol claim (aud would exempt any token whose one aud is the login client), the kind claim, and WithIDTokens without a login
 // client. One row per refused name.

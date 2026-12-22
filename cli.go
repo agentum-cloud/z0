@@ -268,7 +268,7 @@ func limits(h http.Handler, streams context.Context) http.Handler {
 	})
 }
 
-// commands is the one list of the commands of Run: usage is printed from it, and a test holds the README table and the doc comment
+// commands is the one list of the commands of Run: usage is printed from it, and a test holds the table of docs/operating.md and the doc comment
 // of Run to it. use is how the command is written; does what it does.
 //
 // Two tests replace the table to see that a row with no dispatch is refused; run, known and usage read it on the goroutine
