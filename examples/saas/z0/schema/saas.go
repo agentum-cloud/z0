@@ -49,7 +49,7 @@ type Member struct{ z0.Schema }
 func (Member) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("email").MaxLen(254).Optional().Immutable(),
-		z0.String("email_key").MaxLen(254).Optional().HookSet().Filter(),
+		z0.Email("email_key").MaxLen(254).Optional().HookSet().Filter(), // an Email, as identity's addresses are: the invitee row compares it with user.email_key
 		// person is user_id as text: created_by is a string, and a row cannot compare it with a ref (finding F1), so "the docs of my reports" reads it.
 		z0.String("person").MaxLen(36).Optional().HookSet(),
 		z0.Enum("seat").Values("admin", "member").Default("member").Optional(),

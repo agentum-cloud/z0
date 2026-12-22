@@ -746,7 +746,7 @@ func (r Resource) fieldCmp(name string, op Cmp) (Type, error) {
 	}
 	op, _ = op.Base()
 	if !Cmps[op].AllowsInRule(t, enum, IsStamp(name)) {
-		return 0, fmt.Errorf("the scope asks %s.%s to be in a list: only id, a Ref, an Enum, a String, created_by, updated_by, created_kind and created_via can be", r.Name, name)
+		return 0, fmt.Errorf("the scope asks %s.%s to be in a list: only id, a Ref, an Enum, a String, an Email, created_by, updated_by, created_kind and created_via can be", r.Name, name)
 	}
 	if slices.Contains(rangeOps, op) && !ordered(t) {
 		return 0, fmt.Errorf("the scope asks %s.%s to be %s a value: only an Int, a Time, a Date and a Decimal have an order", r.Name, name, Cmps[op].Words)

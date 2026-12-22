@@ -496,8 +496,11 @@ func TestEngineLoginIdentityOfAnAccountIsTheModulesOwn(t *testing.T) {
 		"email with a mixed-case copy": `{"email":"Ann@Example.com"}`,
 	} {
 		want := 400 // the field: Immutable, or HookSet for the disabled mark
-		if name == "email alone" {
+		switch name {
+		case "email alone":
 			want = 422 // the Hook: an address apart from its key
+		case "email with a mixed-case copy":
+			want = 200 // core's Email keeps the lower case: it is the address the user has, so nothing changes (a copy that differs is refused above)
 		}
 		if c, o, _ := r.do(t, "PATCH", url, acc, body, "If-Match", etag()); c != want {
 			t.Errorf("patch of %s: %d %v, want %d", name, c, o, want)

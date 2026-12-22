@@ -109,10 +109,11 @@ type CmpInfo struct {
 // parameters and the scope of a rule, ask it here.
 func (o CmpInfo) Allows(t Type, enum, stamp bool) bool { return !o.List || t == Ref || enum || stamp }
 
-// AllowsInRule is Allows for a condition of a rule, which also takes a list of plain strings: the same as an Any of Eq, written shorter.
-// The filter parameters keep Allows, since a client's list of strings would be unbounded work.
+// AllowsInRule is Allows for a condition of a rule, which also takes a list of plain strings or of Emails (each literal read as its
+// normal form): the same as an Any of Eq, written shorter. The filter parameters keep Allows, since a client's list of strings would be
+// unbounded work.
 func (o CmpInfo) AllowsInRule(t Type, enum, stamp bool) bool {
-	return o.Allows(t, enum, stamp) || t == String
+	return o.Allows(t, enum, stamp) || t == String || t == Email
 }
 
 var Cmps = map[Cmp]CmpInfo{

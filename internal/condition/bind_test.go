@@ -19,6 +19,7 @@ var orders = model.Resource{Name: "order", Fields: []model.Field{
 	{Name: "amount", Type: model.Decimal, Precision: 10, Scale: 2, Optional: true},
 	{Name: "count", Type: model.Int, Optional: true},
 	{Name: "region", Type: model.String, Optional: true},
+	{Name: "email", Type: model.Email, Optional: true},
 	{Name: "status", Type: model.String, Enum: []string{"open", "done"}, Optional: true},
 	{Name: "placed", Type: model.Time, Optional: true},
 	{Name: "flag", Type: model.Bool, Optional: true},
@@ -166,6 +167,41 @@ func TestInOverPlainStringsIsTheAnyOfEq(t *testing.T) {
 			t.Fatal(err)
 		}
 		wantFault(t, n.Check(decl(e)), "/in kind_mismatch")
+	}
+}
+
+// in and not_in take an Email as they take a string: each literal is read as its normal form at save, so a mixed-case literal matches the
+// stored lower-case address (the same values go to PostgreSQL), and a literal that is not an address is refused at save. A reference in the
+// list stays refused (it can be NULL), and an Email is still not compared with a String.
+func TestInOverEmailsReadsEachLiteralAsAnEmail(t *testing.T) {
+	t.Parallel()
+	e := env(map[string]any{}, map[string]any{}, nil)
+	for _, c := range []struct {
+		doc  string
+		rec  map[string]any
+		want bool
+	}{
+		{`{"field": "email", "in": ["Ann@X.com", "bob@x.com"]}`, map[string]any{"email": "ann@x.com"}, true},
+		{`{"field": "email", "in": ["Ann@X.com"]}`, map[string]any{"email": "cy@x.com"}, false},
+		{`{"field": "email", "not_in": ["Ann@X.com"]}`, map[string]any{"email": "ann@x.com"}, false},
+		{`{"field": "email", "not_in": ["Ann@X.com"]}`, map[string]any{"email": "cy@x.com"}, true},
+	} {
+		if got, err := judge(t, c.doc, e, c.rec); err != nil || got != c.want {
+			t.Errorf("%s on %v is %v (%v), want %v", c.doc, c.rec, got, err, c.want)
+		}
+	}
+	for doc, want := range map[string]string{
+		`{"field": "email", "in": ["Ann@X.com", "not an address"]}`:        "/in/1 kind_mismatch",
+		`{"field": "email", "in": ["ann@x.com", {"ref": "$actor.email"}]}`: "/in kind_mismatch",
+		`{"field": "email", "in": [5]}`:                                    "/in/0 kind_mismatch",
+	} {
+		n, err := ParseNode([]byte(doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := codes(n.Check(decl(e))); !reflect.DeepEqual(got, []string{want}) {
+			t.Errorf("%s: faults %q, want %q", doc, got, want)
+		}
 	}
 }
 

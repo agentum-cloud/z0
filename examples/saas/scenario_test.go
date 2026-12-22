@@ -246,7 +246,8 @@ func (w *world) signup(name string) {
 	}
 	w.tok[name] = field(out, "access_token")
 	var id string
-	if err := w.pool.QueryRow(context.Background(), `SELECT id::text FROM users WHERE email = $1`, email).Scan(&id); err != nil {
+	// core's Email keeps the address in lower case; the test's names have capitals
+	if err := w.pool.QueryRow(context.Background(), `SELECT id::text FROM users WHERE email = lower($1)`, email).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	w.uid[name] = id

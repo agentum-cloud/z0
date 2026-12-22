@@ -418,7 +418,7 @@ func (w *walker) tested(name, ctx string) (Field, bool) {
 
 // allows says whether the operator suits the field: the one table of the catalogue. fld is a set, or bound, for a $slot.f, and isNil is
 // the null of an eq or a ne, which every field takes. A list of a bound field is not a list of a Store: every kind takes it. A list of
-// literals takes a plain string too, as an any of eq does; a list that holds a reference, a null or any computed value, or a list
+// literals takes a plain string or an Email too (each literal is read as its normal form, see record), as an any of eq does; a list that holds a reference, a null or any computed value, or a list
 // input, does not (notLiteral): such a member can be NULL, and x IN (..NULL..) is three-valued.
 func (w *walker) allows(op model.Cmp, f Field, t model.Type, set, bound, isNil, notLiteral bool) bool {
 	w.f.push(gram(op))
@@ -437,8 +437,8 @@ func (w *walker) allows(op model.Cmp, f Field, t model.Type, set, bound, isNil, 
 		w.f.add(FaultKindMismatch, "has and lacks read a set, and a set takes no other comparison: %q", cut(f.Name, maxTokenLen))
 	case set:
 		return true
-	case !bound && !model.Cmps[base].Allows(t, f.Enum, stamp) && (notLiteral || t != model.String):
-		w.f.add(FaultKindMismatch, "in and not_in take only an id, a reference, an enum, a string, created_by, updated_by, created_kind or created_via, not %q", cut(f.Name, maxTokenLen))
+	case !bound && !model.Cmps[base].Allows(t, f.Enum, stamp) && (notLiteral || t != model.String && t != model.Email):
+		w.f.add(FaultKindMismatch, "in and not_in take only an id, a reference, an enum, a string, an email, created_by, updated_by, created_kind or created_via, not %q", cut(f.Name, maxTokenLen))
 	case base != model.Eq && base != model.In && !model.Types[t].Ordered:
 		w.f.add(FaultKindMismatch, "only an int, a time, a date and a decimal have an order, not %q", cut(f.Name, maxTokenLen))
 	default:
