@@ -159,7 +159,7 @@ func (m *Identity) signInRoutes() []z0.Route {
 		withBody(enrolConfirmBody, public(post, p+"/login/mfa/enrol/confirm", "login_mfa_enrol_confirm", "Confirm the new authenticator with its first code: the pair of the login and the recovery codes, shown once", 0, m.loginEnrolConfirm, "confirm_authenticator_user", "create_session")),
 		withBody(otpBody, public(post, p+"/otp", "otp", "Ask for a code by mail, to verify an address or to reset a password; the answer is the same for every address", http.StatusAccepted, m.otp)),
 		withBody(verifyBody, public(post, p+"/otp/verify", "otp_verify", "Prove an address with the code of a mail: verify an address, reset a password or complete a change of address", 0, m.otpVerify, "verify_email_user", "confirm_email_change_user")),
-		withBody(inviteBody, public(post, p+"/invitations/accept", "invitations_accept", "Accept an invitation with the token of its mail; no session is started", http.StatusNoContent, m.acceptInvitation, "accept_invitation")),
+		withBody(inviteBody, public(post, p+"/invitations/accept", "accept_invitation_by_token", "Accept an invitation with the token of its mail; no session is started", http.StatusNoContent, m.acceptInvitation, "accept_invitation")),
 	}
 }
 

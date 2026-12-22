@@ -233,10 +233,10 @@ func TestCase08TerminateBeforeAccept(t *testing.T) {
 		t.Fatalf("Olga's offboard run: %v", w.Steps(run))
 	}
 	kept, _ := w.Get(hr, "/employees/"+olga)["invitation_id"].(string)
-	if n := w.Count(`SELECT count(*) FROM invitations WHERE id = $1 AND state = 'revoked'`, kept); kept == "" || n != 1 {
+	if n := w.Count(`SELECT count(*) FROM invitations WHERE id = $1 AND status = 'revoked'`, kept); kept == "" || n != 1 {
 		t.Errorf("the invitation kept on Olga's employee (%q, hire-flow-keeps-the-invitation) revoked: %d", kept, n)
 	}
-	if n := w.Count(`SELECT count(*) FROM invitations WHERE id = $1 AND state = 'pending'`, other); n != 1 {
+	if n := w.Count(`SELECT count(*) FROM invitations WHERE id = $1 AND status = 'pending'`, other); n != 1 {
 		t.Errorf("the offboard revoked another invitation to Olga's address: pending %d, want 1", n)
 	}
 	if c, out := accept(w, olgaToken); c != 401 {

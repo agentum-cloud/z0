@@ -26,7 +26,7 @@ func badInvitation(w http.ResponseWriter) {
 
 // inviteSQL is the lookup of a pending invitation by the digest of its token ($1), at the instant of the request ($2): a token is dead at or
 // after expires_at whether or not the flow has marked it, and a deleted record has none.
-const inviteSQL = `SELECT id::text, email FROM invitations WHERE token_hash = $1 AND state = 'pending' AND expires_at > $2 AND deleted_at IS NULL`
+const inviteSQL = `SELECT id::text, email FROM invitations WHERE token_digest = $1 AND status = 'pending' AND expires_at > $2 AND deleted_at IS NULL`
 
 // acceptInvitation is POST {Prefix}/invitations/accept {token}: the holder of the token proves the mailbox, and the user of the address is made
 // with the address verified (or, for an existing unverified user, is verified as a code of otp/verify does it: the password deleted, every
@@ -55,7 +55,7 @@ func (m *Identity) acceptInvitation(w http.ResponseWriter, r *http.Request) {
 			busy(w, "the invitation could not be accepted", e)
 			return
 		case !ok:
-			m.event(r, "invite", "refused")
+			m.event(r, "invitation", "refused")
 			badInvitation(w)
 			return
 		}
@@ -65,7 +65,7 @@ func (m *Identity) acceptInvitation(w http.ResponseWriter, r *http.Request) {
 		var e error
 		switch pr, e = m.doorProof(r.Context(), token); {
 		case errors.Is(e, z0.ErrInvalidToken):
-			m.event(r, "invite", "refused")
+			m.event(r, "invitation", "refused")
 			badInvitation(w)
 			return
 		case e != nil:
@@ -130,7 +130,7 @@ func (m *Identity) acceptInvitation(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case errors.Is(err, errInviteRefused), errors.Is(err, errProofUsed):
-		m.event(r, "invite", "refused")
+		m.event(r, "invitation", "refused")
 		badInvitation(w)
 	case conflict(err): // the pair is linked already (the unique index): nothing was written, the invitation stays pending
 		problem(w, http.StatusConflict, "unique_conflict", "a record with these values already exists", 0)
@@ -140,7 +140,7 @@ func (m *Identity) acceptInvitation(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		busy(w, "the invitation could not be accepted", err)
 	default:
-		m.event(r, "invite", "ok", "user", uid)
+		m.event(r, "invitation", "ok", "user", uid)
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusNoContent)
 	}

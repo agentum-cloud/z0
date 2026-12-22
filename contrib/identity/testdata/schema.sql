@@ -109,10 +109,10 @@ CREATE TABLE "invitations" (
   "deleted_at" timestamptz NULL,
   "deleted_by" text NULL,
   "email" text NOT NULL,
-  "state" text NOT NULL,
+  "status" text NOT NULL,
   "expires_at" timestamptz NOT NULL,
   "sent_at" timestamptz NULL,
-  "token_hash" text NULL,
+  "token_digest" text NULL,
   PRIMARY KEY ("id")
 );
 
@@ -122,9 +122,9 @@ CREATE INDEX "invitations_updated_at_id_idx" ON "invitations" ("updated_at", "id
 
 CREATE INDEX "invitations_email_created_at_id_idx" ON "invitations" ("email", "created_at", "id") WHERE (deleted_at IS NULL);
 
-CREATE INDEX "invitations_state_created_at_id_idx" ON "invitations" ("state", "created_at", "id") WHERE (deleted_at IS NULL);
+CREATE INDEX "invitations_status_created_at_id_idx" ON "invitations" ("status","created_at", "id") WHERE (deleted_at IS NULL);
 
-CREATE INDEX "invitations_token_hash_idx" ON "invitations" ("token_hash") WHERE (deleted_at IS NULL);
+CREATE INDEX "invitations_token_digest_idx" ON "invitations" ("token_digest") WHERE (deleted_at IS NULL);
 
 CREATE TABLE "login_identities" (
   "id" uuid NOT NULL,

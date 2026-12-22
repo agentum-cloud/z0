@@ -15,9 +15,9 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// Invitation is the resource of an invitation to an address, the table invitations. The inviter creates it and z0's seed flow identity_invite
+// Invitation is the resource of an invitation to an address, the table invitations. The inviter creates it and z0's seed flow identity_invitation
 // does the rest: the action send (by the flow only, once) draws the token, keeps its digest and queues the mail that carries it, the wait ends
-// when the state leaves pending, and expire marks an invitation nobody answered. The token reaches no answer, no event, no audit row and no
+// when the status leaves pending, and expire marks an invitation nobody answered. The token reaches no answer, no event, no audit row and no
 // log: its one copy is the Secret member of the mail record, which the mail handler wipes at the delivery. POST {Prefix}/invitations/accept
 // is the module's own accept ([Identity.acceptInvitation]); the action accept is its alone (z0.Handler.Only and Confirms), so core's route is 403.
 // To invite again is to revoke and create: a new record, a new token. A delete does not revoke (the digest stays) and a restore is refused.
@@ -42,8 +42,8 @@ const (
 	inviteActionAccept = "accept"
 )
 
-// inviteFlowName is the seed flow, and the name a row writes as {"flow": "identity_invite"}.
-const inviteFlowName = "identity_invite"
+// inviteFlowName is the seed flow, and the name a row writes as {"flow": "identity_invitation"}.
+const inviteFlowName = "identity_invitation"
 
 // identitySeed is the seed of the module: the table of session (session_ask.go), the table and flow of invitation, the table of login_identity
 // (login_identity.go), the table of passkey (passkey.go) and the tables of the Private resources a parent's cascade reaches (private.go), one JSON
@@ -58,28 +58,28 @@ func newInviteTTL() *z0.Setting[time.Duration] {
 	return dur("identity.invitation.ttl", "How long an invitation is good for, from its creation: the token mailed with it is refused after that (the flow marks it expired).", 7*day, time.Hour, 90*day)
 }
 
-// Fields of an invitation. state moves only by the four actions (Strict); expires_at and token_hash are the Hook's (HookSet).
+// Fields of an invitation. status moves only by the four actions (Strict); expires_at and token_digest are the Hook's (HookSet).
 func (Invitation) Fields() []z0.Field {
 	return []z0.Field{
 		z0.Email("email").MaxLen(maxEmail).Filter().Immutable().Comment("The address invited."),
-		z0.Enum("state").Values(inviteStatusPending, inviteStatusAccepted, inviteStatusExpired, inviteStatusRevoked).Default(inviteStatusPending).Filter().Strict().Comment("pending until accepted, revoked or expired; each of those is final."),
+		z0.Enum("status").Values(inviteStatusPending, inviteStatusAccepted, inviteStatusExpired, inviteStatusRevoked).Default(inviteStatusPending).Filter().Strict().Comment("pending until accepted, revoked or expired; each of those is final."),
 		z0.Time("expires_at").HookSet().Comment("The create's instant plus identity.invitation.ttl; the accept refuses a token at or after it."),
 		z0.Time("sent_at").Optional().Immutable().Comment("When the mail was queued: set by the action send, once."),
-		z0.String("token_hash").Digest("").HookSet().Comment("The SHA-256 of the token, in hex: set by send, null once the invitation is no longer pending; the accept looks it up. Never in an answer."),
+		z0.String("token_digest").Digest("").HookSet().Comment("The SHA-256 of the token, in hex: set by send, null once the invitation is no longer pending; the accept looks it up. Never in an answer."),
 	}
 }
 
 // Indexes: the lookup of the accept is by the digest.
-func (Invitation) Indexes() []z0.Index { return []z0.Index{z0.Fields("token_hash")} }
+func (Invitation) Indexes() []z0.Index { return []z0.Index{z0.Fields("token_digest")} }
 
 // Actions: send is the flow's one write of the token; revoke is the inviter's; expire is the flow's; accept is the module's alone.
 // Law: Invite.final_stays
 func (Invitation) Actions() []z0.Action {
 	return []z0.Action{
-		z0.Act(inviteActionSend).Input("sent_at").Comment("Mail the token to the address, once: the seed flow identity_invite calls it."),
-		z0.Act(inviteActionRevoke).Sets("state", inviteStatusRevoked).From(inviteStatusPending).Comment("Cancel the invitation: its token stops working. A delete does not."),
-		z0.Act(inviteActionExpire).Sets("state", inviteStatusExpired).From(inviteStatusPending).Comment("Mark an invitation nobody answered: the seed flow calls it at the deadline."),
-		z0.Act(inviteActionAccept).Sets("state", inviteStatusAccepted).From(inviteStatusPending).Comment("The module's own: POST {Prefix}/invitations/accept makes it."),
+		z0.Act(inviteActionSend).Input("sent_at").Comment("Mail the token to the address, once: the seed flow identity_invitation calls it."),
+		z0.Act(inviteActionRevoke).Sets("status", inviteStatusRevoked).From(inviteStatusPending).Comment("Revoke the invitation: its token stops working. A delete does not."),
+		z0.Act(inviteActionExpire).Sets("status", inviteStatusExpired).From(inviteStatusPending).Comment("Mark an invitation nobody answered: the seed flow calls it at the deadline."),
+		z0.Act(inviteActionAccept).Sets("status", inviteStatusAccepted).From(inviteStatusPending).Comment("The module's own: POST {Prefix}/invitations/accept makes it."),
 	}
 }
 
@@ -106,7 +106,7 @@ func (Invitation) NoRestore() bool { return true }
 
 // Hook is the one place with logic. A create checks the address (no read of any user, so its answer cannot depend on who exists), refuses
 // when no mail plugin is listed (an invitation that can never be mailed) and sets the end of the life. send draws the token and queues the
-// mail in the same commit as the digest; a final state clears the digest.
+// mail in the same commit as the digest; a final status clears the digest.
 func (i Invitation) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
 		switch {
@@ -130,7 +130,7 @@ func (i Invitation) Hook() z0.Hook {
 			return i.send(ctx, req, rec)
 		case req.Action == inviteActionRevoke || req.Action == inviteActionExpire || req.Action == inviteActionAccept:
 			// Law: Invite.final_no_hash
-			rec["token_hash"] = nil
+			rec["token_digest"] = nil
 		}
 		return nil
 	}
@@ -139,7 +139,7 @@ func (i Invitation) Hook() z0.Hook {
 // send makes the token, keeps its digest and queues the mail, the clear token living only in the map handed to the Writer.
 // Law: Invite.token_ni
 func (Invitation) send(ctx context.Context, req z0.Request, rec map[string]any) error {
-	if req.Old["state"] != inviteStatusPending || req.Old["sent_at"] != nil {
+	if req.Old["status"] != inviteStatusPending || req.Old["sent_at"] != nil {
 		return errors.New("an invitation is sent once, while it is pending")
 	}
 	at := z0.At(ctx)
@@ -148,7 +148,7 @@ func (Invitation) send(ctx context.Context, req z0.Request, rec map[string]any) 
 		return errors.New("the invitation has no end")
 	}
 	token := randomID(32) // per attempt: a retried Hook draws again and the digest and the mail are one commit
-	rec["sent_at"], rec["token_hash"] = at.UTC().Format(time.RFC3339Nano), inviteDigest(token)
+	rec["sent_at"], rec["token_digest"] = at.UTC().Format(time.RFC3339Nano), inviteDigest(token)
 	_, err := z0.WriterFrom(ctx).Create("mail", map[string]any{
 		"to": rec["email"], "purpose": PurposeInvite, "ref": rec["id"], "code": token,
 		"expires_in": json.Number(strconv.FormatInt(int64(end.Sub(at)/time.Second), 10)),
@@ -157,12 +157,12 @@ func (Invitation) send(ctx context.Context, req z0.Request, rec map[string]any) 
 }
 
 // inviteSeed is what the module seeds beside the table of session: the table of invitation with the flow's rows only (who creates, reads
-// and revokes is the app's, and so is the row of mail that lets the flow queue the message), and the flow identity_invite. The flow waits
-// for the state to leave pending until expires_at, then expires the invitation.
+// and revokes is the app's, and so is the row of mail that lets the flow queue the message), and the flow identity_invitation. The flow waits
+// for the status to leave pending until expires_at, then expires the invitation.
 const inviteSeed = `{"name":"invitation","resource":"invitation","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` +
-	`{"key":"flow-sends-and-expires","when":{"all":[{"field":"$actor.id","eq":{"flow":"identity_invite"}},{"field":"$request.action","in":["send","expire"]}]},"then":{"effect":"allow"}},` +
-	`{"key":"flow-reads","when":{"all":[{"field":"$actor.id","eq":{"flow":"identity_invite"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow","fields":["state","expires_at"]}}]}},` +
-	`{"name":"identity_invite","definition":{"trigger":{"type":"invitation.create"},"steps":[` +
+	`{"key":"flow-sends-and-expires","when":{"all":[{"field":"$actor.id","eq":{"flow":"identity_invitation"}},{"field":"$request.action","in":["send","expire"]}]},"then":{"effect":"allow"}},` +
+	`{"key":"flow-reads","when":{"all":[{"field":"$actor.id","eq":{"flow":"identity_invitation"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow","fields":["status","expires_at"]}}]}},` +
+	`{"name":"identity_invitation","definition":{"trigger":{"type":"invitation.create"},"steps":[` +
 	`{"stepId":"send","operationId":"send_invitation","parameters":{"id":"$input.id"}},` +
-	`{"stepId":"wait","wait":{"record":{"resource":"invitation","id":"$input.id"},"until":{"field":"state","ne":"pending"},"deadline":"$input.expires_at"},"expect":["wait_timeout"]},` +
+	`{"stepId":"wait","wait":{"record":{"resource":"invitation","id":"$input.id"},"until":{"field":"status","ne":"pending"},"deadline":"$input.expires_at"},"expect":["wait_timeout"]},` +
 	`{"stepId":"expire","when":{"field":"$steps.wait.code","ne":null},"operationId":"expire_invitation","parameters":{"id":"$input.id"}}]}}`

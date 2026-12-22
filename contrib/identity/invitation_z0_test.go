@@ -21,7 +21,7 @@ import (
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
-// The invitation: the seed flow identity_invite mails the token of a pending invitation and waits; POST /auth/invitations/accept makes the
+// The invitation: the seed flow identity_invitation mails the token of a pending invitation and waits; POST /auth/invitations/accept makes the
 // verified user. Law: z0-laws Z0laws/Invite.lean (invite_once, final_stays, final_no_hash, step_ag, answer_independent_run, token_ni).
 
 // inviteFlowRows are the rows the module seeds for the flow (the app's table keeps them when it adds its own).
@@ -98,7 +98,7 @@ func (r *invRig) accept(token string) (int, map[string]any, http.Header) {
 
 func (r *invRig) state(t *testing.T, id string) (state string, hashed bool) {
 	t.Helper()
-	if err := r.pool.QueryRow(context.Background(), `SELECT state, token_hash IS NOT NULL FROM invitations WHERE id = $1`, id).Scan(&state, &hashed); err != nil {
+	if err := r.pool.QueryRow(context.Background(), `SELECT status, token_digest IS NOT NULL FROM invitations WHERE id = $1`, id).Scan(&state, &hashed); err != nil {
 		t.Fatal(err)
 	}
 	return state, hashed
@@ -171,7 +171,7 @@ func TestInviteAcceptMakesAVerifiedUserOnce(t *testing.T) {
 }
 
 // Law: Invite.token_ni. The clear token is in the Transport's message and nowhere else: no column of any table, once the mail is delivered (and
-// its code wiped), and the digest only in invitations.token_hash (a Digest the Hook sets: stored as written, so the accept finds it by = $1); no
+// its code wiped), and the digest only in invitations.token_digest (a Digest the Hook sets: stored as written, so the accept finds it by = $1); no
 // read of the API shows either.
 // Law: Sealed.dump_opens_nothing
 func TestInviteTokenLivesOnlyInTheMailCode(t *testing.T) {
@@ -179,7 +179,7 @@ func TestInviteTokenLivesOnlyInTheMailCode(t *testing.T) {
 	r := newInviteRig(t, true)
 	id, token := r.invite(t, "tok@example.com")
 	var hash string
-	if err := r.pool.QueryRow(context.Background(), `SELECT token_hash FROM invitations WHERE id = $1`, id).Scan(&hash); err != nil || len(hash) != 64 {
+	if err := r.pool.QueryRow(context.Background(), `SELECT token_digest FROM invitations WHERE id = $1`, id).Scan(&hash); err != nil || len(hash) != 64 {
 		t.Fatalf("hash %q %v", hash, err)
 	}
 	for end := time.Now().Add(pgtest.Patience); time.Now().Before(end); time.Sleep(50 * time.Millisecond) { // the mail handler wipes the code once it is delivered
@@ -217,7 +217,7 @@ func TestInviteTokenLivesOnlyInTheMailCode(t *testing.T) {
 	for _, path := range []string{"/invitations/" + id, "/invitations"} {
 		c, out, _ := r.do(t, "GET", path, r.admin, "", "Accept", "application/vnd.z0+json")
 		b, _ := json.Marshal(out)
-		if c != 200 || out["token_hash"] != nil || strings.Contains(string(b), `"token_hash":`) || strings.Contains(string(b), hash) || strings.Contains(string(b), token) {
+		if c != 200 || out["token_digest"] != nil || strings.Contains(string(b), `"token_digest":`) || strings.Contains(string(b), hash) || strings.Contains(string(b), token) {
 			t.Errorf("GET %s: %d %s", path, c, b)
 		}
 	}
@@ -257,7 +257,7 @@ func TestInviteCreateAnswerIndependentOfAddress(t *testing.T) {
 		for k := range out {
 			keys = append(keys, k)
 		}
-		shapes = append(shapes, fmt.Sprint(c, len(keys), out["state"]))
+		shapes = append(shapes, fmt.Sprint(c, len(keys), out["status"]))
 		if c != 201 {
 			t.Errorf("create for %s: %d %v", e, c, out)
 		}
@@ -398,7 +398,7 @@ func TestInviteDigestOnAFinalRecordIsNoToken(t *testing.T) {
 	t.Parallel()
 	r := newInviteRig(t, true)
 	id, token := r.invite(t, "left@example.com")
-	if _, err := r.pool.Exec(context.Background(), `UPDATE invitations SET state = 'revoked' WHERE id = $1`, id); err != nil {
+	if _, err := r.pool.Exec(context.Background(), `UPDATE invitations SET status = 'revoked' WHERE id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
 	if c, _, _ := r.accept(token); c != 401 {
@@ -450,7 +450,7 @@ func TestInviteFinalStaysFinal(t *testing.T) {
 	if c := r.act(t, id, "revoke"); c < 400 {
 		t.Errorf("a second revoke: %d", c)
 	}
-	if c := r.write(t, "PATCH", id, "", `{"state":"pending"}`); c < 400 {
+	if c := r.write(t, "PATCH", id, "", `{"status":"pending"}`); c < 400 {
 		t.Errorf("revoked back to pending: %d", c)
 	}
 	id2, token2 := r.invite(t, "fin2@example.com")
@@ -469,12 +469,12 @@ func TestInviteFinalStaysFinal(t *testing.T) {
 	}
 }
 
-// Law: Invite.final_stays. The server sets the members it owns: a body that names state, token_hash, sent_at or expires_at is refused on a
+// Law: Invite.final_stays. The server sets the members it owns: a body that names status, token_digest, sent_at or expires_at is refused on a
 // create and on a patch, and nothing it named is stored.
 func TestInviteServerSetFieldsRefused(t *testing.T) {
 	t.Parallel()
 	r := newInviteRig(t, true)
-	for _, f := range []string{`"state":"accepted"`, `"token_hash":"` + strings.Repeat("a", 64) + `"`, `"sent_at":"2020-01-01T00:00:00Z"`, `"expires_at":"2099-01-01T00:00:00Z"`} {
+	for _, f := range []string{`"status":"accepted"`, `"token_digest":"` + strings.Repeat("a", 64) + `"`, `"sent_at":"2020-01-01T00:00:00Z"`, `"expires_at":"2099-01-01T00:00:00Z"`} {
 		if c, out, _ := r.do(t, "POST", "/invitations", r.admin, `{"email":"srv@example.com",`+f+`}`); c < 400 || c > 499 {
 			t.Errorf("create naming %s: %d %v", f, c, out)
 		}
@@ -483,12 +483,12 @@ func TestInviteServerSetFieldsRefused(t *testing.T) {
 		t.Errorf("a refused create stored %d", n)
 	}
 	id, _ := r.invite(t, "srv2@example.com")
-	for _, f := range []string{`"state":"accepted"`, `"token_hash":"` + strings.Repeat("a", 64) + `"`, `"sent_at":"2020-01-01T00:00:00Z"`, `"expires_at":"2099-01-01T00:00:00Z"`} {
-		if c := r.write(t, "PATCH", id, "", `{`+f+`}`); c != 400 && (c != 403 || !strings.HasPrefix(f, `"state"`)) { // a state by patch is the move to accepted: the module's alone
+	for _, f := range []string{`"status":"accepted"`, `"token_digest":"` + strings.Repeat("a", 64) + `"`, `"sent_at":"2020-01-01T00:00:00Z"`, `"expires_at":"2099-01-01T00:00:00Z"`} {
+		if c := r.write(t, "PATCH", id, "", `{`+f+`}`); c != 400 && (c != 403 || !strings.HasPrefix(f, `"status"`)) { // a status by patch is the move to accepted: the module's alone
 			t.Errorf("patch naming %s: %d", f, c)
 		}
 	}
-	if n := r.count(t, `SELECT count(*) FROM invitations WHERE token_hash LIKE 'aaaa%' OR state <> 'pending' OR sent_at < '2021-01-01' OR expires_at > '2090-01-01'`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM invitations WHERE token_digest LIKE 'aaaa%' OR status <> 'pending' OR sent_at < '2021-01-01' OR expires_at > '2090-01-01'`); n != 0 {
 		t.Errorf("a refused write was stored: %d", n)
 	}
 	if c := r.act(t, id, "send"); c < 400 {
@@ -634,7 +634,7 @@ func TestInviteTokenIsInNoLog(t *testing.T) {
 	r := newInviteRig(t, true)
 	id, token := r.invite(t, "nolog@example.com")
 	var hash string
-	if err := r.pool.QueryRow(context.Background(), `SELECT token_hash FROM invitations WHERE id = $1`, id).Scan(&hash); err != nil || hash == "" {
+	if err := r.pool.QueryRow(context.Background(), `SELECT token_digest FROM invitations WHERE id = $1`, id).Scan(&hash); err != nil || hash == "" {
 		t.Fatalf("hash %q %v", hash, err)
 	}
 	if c, _, _ := r.accept(token); c != 204 {

@@ -276,7 +276,7 @@
       "default": {"effect": "deny"},
       "rows": [
         {"key": "identity-creates-mail", "then": {"effect": "allow"}, "when": {"all": [{"field": "$request.handler", "eq": "identity"}, {"field": "$request.action", "eq": "create"}]}},
-        {"key": "flow-creates-mail", "then": {"effect": "allow"}, "when": {"all": [{"field": "$actor.id", "eq": {"flow": "identity_invite"}}, {"field": "$request.action", "eq": "create"}]}},
+        {"key": "flow-creates-mail", "then": {"effect": "allow"}, "when": {"all": [{"field": "$actor.id", "eq": {"flow": "identity_invitation"}}, {"field": "$request.action", "eq": "create"}]}},
         {"key": "mail-ends-mail", "then": {"effect": "allow"}, "when": {"all": [{"field": "$request.handler", "eq": "mail"}, {"field": "$request.action", "in": ["patch", "update"]}]}}
       ]
     }

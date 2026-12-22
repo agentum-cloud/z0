@@ -1,7 +1,7 @@
 [
 {"name":"user","resource":"user","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},
   {"name":"people_hired","value":{"count":{"resource":"employee","where":{"all":[{"field":"user_id","ne":null},{"field":"user_id","eq":{"ref":"$record.id"}}]}}}},
-  {"name":"people_invited","value":{"count":{"resource":"invitation","where":{"all":[{"field":"email","eq":{"ref":"$record.email"}},{"field":"created_by","eq":{"flow":"people-hire"}},{"field":"state","eq":"accepted"},{"field":"created_at","lt":{"ref":"$record.created_at"}}]}}}}],"outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
+  {"name":"people_invited","value":{"count":{"resource":"invitation","where":{"all":[{"field":"email","eq":{"ref":"$record.email"}},{"field":"created_by","eq":{"flow":"people-hire"}},{"field":"status","eq":"accepted"},{"field":"created_at","lt":{"ref":"$record.created_at"}}]}}}}],"outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
  {"key":"own-record","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},
  {"key":"identity-writes-user","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},
  {"key":"identity-own-user","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":["end_other_sessions","change_password","request_email_change","enrol_authenticator","regenerate_recovery_codes","begin_link","link","begin_passkey","add_passkey"]},{"field":"id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},
@@ -21,7 +21,7 @@
  {"key":"module-ends-keys","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}]}},
 {"name":"mail","resource":"mail","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"identity-creates-mail","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},
- {"key":"flow-creates-mail","when":{"all":[{"field":"$actor.id","eq":{"flow":"identity_invite"}},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},
+ {"key":"flow-creates-mail","when":{"all":[{"field":"$actor.id","eq":{"flow":"identity_invitation"}},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},
  {"key":"mail-ends-mail","when":{"all":[{"field":"$request.handler","eq":"mail"},{"field":"$request.action","in":["patch","update"]}]},"then":{"effect":"allow"}}]}},
 {"name":"oauth_client","resource":"oauth_client","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
  {"key":"module-creates-clients","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},

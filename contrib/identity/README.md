@@ -233,7 +233,7 @@ proves. So the proof of an address that was not verified, by any code except the
 it, revokes every token and key and ends the open codes. The sign-up's own challenge (held only by whoever signed up, who set the
 password) keeps the password: that is the honest path. A reset replaces the password anyway.
 
-**Invitations:** `Invitation{}` (in `Resources()`) and the mail plugin; the inviter creates a record, the seed flow `identity_invite` mails the token and expires an unanswered invitation, and `POST {Prefix}/invitations/accept {token}` makes the verified user (204, no session, no role). The app adds the row `mail` create for `{"flow":"identity_invite"}` and its own rows for who creates, reads and revokes: docs/identity.md, "Invitations".
+**Invitations:** `Invitation{}` (in `Resources()`) and the mail plugin; the inviter creates a record, the seed flow `identity_invitation` mails the token and expires an unanswered invitation, and `POST {Prefix}/invitations/accept {token}` makes the verified user (204, no session, no role). The app adds the row `mail` create for `{"flow":"identity_invitation"}` and its own rows for who creates, reads and revokes: docs/identity.md, "Invitations".
 
 **Not built:** login by code, roles, just-in-time user creation, rate limiting in front of the module.
 
