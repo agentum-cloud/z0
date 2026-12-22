@@ -4,7 +4,14 @@
 package repo
 
 import (
+	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
 	"os"
+	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -137,6 +144,187 @@ func TestTheReadmeShowsTheRefusalsOfTheDemo(t *testing.T) {
 	want := regexp.MustCompile(`(?m)^\t// ?`).ReplaceAllString(out[1], "")
 	if !strings.Contains(read(t, "README.md"), "```text\n"+want+"\n```") {
 		t.Errorf("README.md has no text block that is the output of the demo:\n%s", want)
+	}
+}
+
+// The README shows one row of a permission table, and that row is the row `four-eyes` of the seed the demo runs.
+func TestTheReadmeShowsTheRowOfTheDemo(t *testing.T) {
+	t.Parallel()
+	var tables []struct {
+		Table struct{ Rows []map[string]any }
+	}
+	if err := json.Unmarshal([]byte(read(t, "examples/orders/policy/seed.json")), &tables); err != nil {
+		t.Fatal(err)
+	}
+	var want map[string]any
+	for _, table := range tables {
+		for _, row := range table.Table.Rows {
+			if row["key"] == "four-eyes" {
+				want = row
+			}
+		}
+	}
+	blocks := regexp.MustCompile("(?s)```json\n(.*?)```").FindAllStringSubmatch(read(t, "README.md"), -1)
+	if want == nil || len(blocks) != 1 {
+		t.Fatalf("the seed's row four-eyes is %v, README.md has %d JSON blocks, want 1", want, len(blocks))
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(blocks[0][1]), &got); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("README.md shows the row (%v)\n%v\nthe seed has\n%v", err, got, want)
+	}
+}
+
+// plain is a document as one line of lower-case words: a phrase is found across a line break and inside a quote.
+func plain(doc string) string {
+	return strings.ToLower(strings.Join(strings.Fields(strings.ReplaceAll(doc, "\n>", "\n")), " "))
+}
+
+// neverUsed is what no page says of z0, because it is false, promises more than the tests hold, or names what z0 is not.
+var neverUsed = []string{
+	"formally verified", "proved correct", "mathematically guaranteed", "the same method as cedar", "your rules are proved", "unhackable",
+	"secure by default", "admin panel", "enterprise-ready", "full hateoas", "go library",
+}
+
+// denials is the sentences that hold such a phrase to deny it, by page, each with the reason it stays.
+var denials = []struct{ file, text, reason string }{
+	{"README.md", "not an admin panel", "it says what the explorer is not"},
+}
+
+// overclaims is the phrases of neverUsed a page still says once its denials are taken out.
+func overclaims(file, doc string) (found []string) {
+	doc = plain(doc)
+	for _, d := range denials {
+		if d.file == file {
+			doc = strings.ReplaceAll(doc, d.text, "")
+		}
+	}
+	for _, phrase := range neverUsed {
+		if strings.Contains(doc, phrase) {
+			found = append(found, phrase)
+		}
+	}
+	return found
+}
+
+// TestTheDocsAvoidTheNeverUseList: README.md, AGENTS.md and the pages of docs/ say no phrase of neverUsed, but in a sentence of denials; a
+// denial that is gone from its page goes from the list.
+func TestTheDocsAvoidTheNeverUseList(t *testing.T) {
+	t.Parallel()
+	entries, err := os.ReadDir("../../docs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := []string{"README.md", "AGENTS.md"}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".md") {
+			files = append(files, "docs/"+e.Name())
+		}
+	}
+	for _, file := range files {
+		for _, phrase := range overclaims(file, read(t, file)) {
+			t.Errorf("%s says %q", file, phrase)
+		}
+	}
+	for _, d := range denials {
+		if !strings.Contains(plain(read(t, d.file)), d.text) {
+			t.Errorf("%s no longer says %q (%s): take it off the list", d.file, d.text, d.reason)
+		}
+	}
+	for text, want := range map[string]int{
+		"z0 is Formally\n> verified": 1, "an admin panel, not an admin panel": 1, "not an admin panel": 0, "z0 is a Go framework": 0,
+	} {
+		if got := overclaims("README.md", text); len(got) != want {
+			t.Errorf("%q: %q, want %d", text, got, want)
+		}
+	}
+	if len(overclaims("docs/schema.md", "not an admin panel")) != 1 {
+		t.Error("a denial of the README is let through on another page")
+	}
+}
+
+// TestTheReadmeIsShortAndCurrent: a reader sees at most 1,200 words (the one fold, which holds nothing but Go files of the example, is
+// closed on the page), its names, commands and links are not stale (staleIn), and the sentences on the proofs are those of docs/lean.md.
+func TestTheReadmeIsShortAndCurrent(t *testing.T) {
+	t.Parallel()
+	doc := read(t, "README.md")
+	folds := regexp.MustCompile(`(?s)<details>.*?</details>`).FindAllString(doc, -1)
+	if len(folds) != 1 {
+		t.Fatalf("README.md has %d folds, want 1", len(folds))
+	}
+	if rest := strings.TrimSpace(goBlock.ReplaceAllString(folds[0], "")); len(strings.Fields(rest)) > 8 {
+		t.Errorf("the fold of README.md hides more than Go files: %q", rest)
+	}
+	if n := len(strings.Fields(strings.Replace(doc, folds[0], "", 1))); n > 1200 {
+		t.Errorf("README.md shows %d words, at most 1,200", n)
+	}
+	for _, f := range staleIn(t, doc) {
+		// the limit and the module zip are AGENTS.md's: the README is read in the repository
+		if !strings.HasSuffix(f, " words, at most 1,000") && !strings.HasPrefix(f, "a link into a nested module: ") {
+			t.Errorf("README.md: %s", f)
+		}
+	}
+	lean := strings.SplitN(read(t, "docs/lean.md"), "\n\n", 3)
+	if len(lean) < 3 || !strings.HasPrefix(lean[1], "Like Cedar") || !strings.Contains(plain(doc), plain(lean[1])) {
+		t.Error("README.md does not say the first paragraph of docs/lean.md word for word")
+	}
+}
+
+// testNames is the tests of every module of the repository, read from the syntax of its _test.go files.
+func testNames(t *testing.T) map[string]bool {
+	t.Helper()
+	names := map[string]bool{}
+	err := filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && (d.Name() == ".git" || d.Name() == "testdata" || d.Name() == "node_modules") {
+			return filepath.SkipDir
+		}
+		if !strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		for _, decl := range f.Decls {
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && strings.HasPrefix(fn.Name.Name, "Test") {
+				names[fn.Name.Name] = true
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return names
+}
+
+// TestTheTestsOfTheReadmeExist: each row of the README's table has a status, the tests it names exist, and only what is not built names none.
+func TestTheTestsOfTheReadmeExist(t *testing.T) {
+	t.Parallel()
+	doc, tests, name := read(t, "README.md"), testNames(t), regexp.MustCompile(`\bTest\w+`)
+	for _, n := range name.FindAllString(doc, -1) {
+		if !tests[n] {
+			t.Errorf("README.md names %s, which is no test", n)
+		}
+	}
+	_, table, _ := strings.Cut(doc, "\n|---|---|---|\n")
+	table, _, _ = strings.Cut(table, "\n\n")
+	rows := strings.Split(table, "\n")
+	if len(rows) < 10 {
+		t.Fatalf("the table of README.md has %d rows", len(rows))
+	}
+	for _, row := range rows {
+		cells := strings.Split(strings.Trim(row, "| "), " | ")
+		if len(cells) != 3 {
+			t.Errorf("not three cells: %s", row)
+			continue
+		}
+		named := len(name.FindAllString(cells[2], -1))
+		if ok := map[string]bool{"Available": named > 0, "Experimental": named > 0, "Roadmap": named == 0}[cells[1]]; !ok {
+			t.Errorf("the status %q with %d tests: %s", cells[1], named, row)
+		}
 	}
 }
 

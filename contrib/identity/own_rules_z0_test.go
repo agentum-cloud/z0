@@ -24,11 +24,11 @@ import (
 const allowAllRow = `{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`
 
 // The shipped rows a test puts in a table of its own: what lets a user read their own record, a person read, rename or delete their own keys
-// (core holds a key to api_keys:update and api_keys:delete), and mint one with an access token directly.
+// (core holds a key to api_keys:patch and api_keys:delete), and mint one with an access token directly.
 var (
 	ownUserRow  = identity.ShippedRow("user", "own-record")
 	ownKeyReads = identity.ShippedRow("api_key", "own-read")
-	// ownKeyWrites are two rows: a login (a direct person, which carries no scope names) and a token that holds api_keys:update or api_keys:delete (core's check)
+	// ownKeyWrites are two rows: a login (a direct person, which carries no scope names) and a token that holds api_keys:patch or api_keys:delete (core's check)
 	ownKeyWrites = identity.ShippedRow("api_key", "own-change") + "," + identity.ShippedRow("api_key", "own-change-key")
 	personMints  = identity.ShippedRow("api_key", "person-mints")
 	// personActivates lets a person activate their own pending key (a person's create is judged as the activate too, so without it every

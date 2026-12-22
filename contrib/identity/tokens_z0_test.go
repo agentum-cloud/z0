@@ -808,7 +808,7 @@ func TestMintRefusesForeignClaims(t *testing.T) {
 }
 
 // Rename and delete of a key need the scopes of the operation (core's check, one operation one scope): a key with only api_keys:read and
-// api_keys:list lists and reads its owner's keys and changes none; one with api_keys:update and api_keys:patch renames and does not delete.
+// api_keys:list lists and reads its owner's keys and changes none; one with api_keys:patch renames and does not delete, one with api_keys:update (a PUT's) does not rename.
 func TestAKeyWithoutTheUpdateScopeIsRefusedAChange(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
@@ -816,7 +816,7 @@ func TestAKeyWithoutTheUpdateScopeIsRefusedAChange(t *testing.T) {
 	acc := s(tk, "access_token")
 	target := r.mint(t, acc, `{"name":"target","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201)
 	weak := s(r.mint(t, acc, `{"name":"weak","kind":"agent","scopes":["api_keys:read","api_keys:list"],"audience":["`+resource+`"]}`, 201), "key")
-	strong := s(r.mint(t, acc, `{"name":"strong","kind":"agent","scopes":["api_keys:read","api_keys:list","api_keys:update","api_keys:patch","api_keys:delete"],"audience":["`+resource+`"]}`, 201), "key")
+	strong := s(r.mint(t, acc, `{"name":"strong","kind":"agent","scopes":["api_keys:read","api_keys:list","api_keys:patch","api_keys:delete"],"audience":["`+resource+`"]}`, 201), "key")
 	onlyNotes := s(r.mint(t, acc, `{"name":"notes","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
 	url := "/api_keys/" + s(target, "id")
 	etag := func(tok string) string { _, _, h := r.do(t, "GET", url, tok, ""); return h.Get("ETag") }
@@ -831,9 +831,14 @@ func TestAKeyWithoutTheUpdateScopeIsRefusedAChange(t *testing.T) {
 		t.Errorf("a weak key renames: %d %v %v", c, out, hdr)
 	}
 	// a key that reads keys but holds no api_keys:delete is refused the delete (the catalogue's check api_keys:delete)
-	noDelete := s(r.mint(t, acc, `{"name":"nodelete","kind":"agent","scopes":["api_keys:read","api_keys:update","api_keys:patch"],"audience":["`+resource+`"]}`, 201), "key")
+	noDelete := s(r.mint(t, acc, `{"name":"nodelete","kind":"agent","scopes":["api_keys:read","api_keys:update"],"audience":["`+resource+`"]}`, 201), "key")
 	if c, out, _ := r.do(t, "DELETE", url, noDelete, "", "If-Match", etag(weak)); c != 403 {
 		t.Errorf("a key without api_keys:delete deletes a key: %d %v", c, out)
+	}
+	// a rename is a PATCH, whose scope is api_keys:patch: api_keys:update is that of PUT
+	c, out, hdr = r.do(t, "PATCH", url, noDelete, `{"name":"renamed"}`, "If-Match", etag(weak))
+	if c != 403 || out["code"] != "insufficient_scope" || !strings.Contains(hdr.Get("WWW-Authenticate"), `scope="api_keys:patch"`) {
+		t.Errorf("a key with api_keys:update alone renames: %d %v %v", c, out, hdr)
 	}
 	// a key with only notes:read cannot even read the key it would delete: not found, and nothing is deleted
 	if c, out, _ := r.do(t, "DELETE", url, onlyNotes, "", "If-Match", etag(weak)); c != 404 && c != 403 {
@@ -846,7 +851,7 @@ func TestAKeyWithoutTheUpdateScopeIsRefusedAChange(t *testing.T) {
 		t.Errorf("a weak key changed a key: %d", n)
 	}
 	if c, _, _ := r.do(t, "PATCH", url, strong, `{"name":"renamed"}`, "If-Match", etag(strong)); c != 200 {
-		t.Errorf("a key with api_keys:update renames: %d", c)
+		t.Errorf("a key with api_keys:patch renames: %d", c)
 	}
 	if c, _, _ := r.do(t, "DELETE", url, strong, "", "If-Match", etag(strong)); c != 204 {
 		t.Errorf("a key with api_keys:delete deletes: %d", c)

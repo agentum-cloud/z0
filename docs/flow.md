@@ -31,7 +31,9 @@ before these tables existed has the seven closed until it writes them. The seed 
 a row an app adds. The seed's row `engine` of `flow_runs` names `retry`, the move the engine makes after a settle that landed ("Settle"): a table of
 `flow_runs` an app writes itself needs it too, or a person's `retry` goes on in its place. A table of `flow_scans` an app writes itself needs the row of the seed that lets the engine
 `get`, `list`, `create` and `patch` it (`engine`: `$request.handler` `z0_flow`): without it the engine cannot write the scan state of a date trigger, and no date makes a
-run. The row `ends-with-version` of the seed (`delete` once the version of the row is gone, the cascade of the delete of the version) lets the version's delete end its scan row; a table of an app that has no such row refuses the delete of a version that was ever scanned (409 `referenced`). A schedule needs no such row: it keeps no cursor.
+run. The row `ends-with-version` of the seed (`delete` once the version of the row is gone, the cascade of the delete of the version) lets the version's delete end its scan row; a table of an app that has no such row refuses the delete of a version that was ever scanned (409 `referenced`). A
+module's handler that acts as itself has no actor, so that row does not let it delete a scanned version: it acts for a person (`AsHandlerFor`), or the app adds a
+row of its own. A schedule needs no such row: it keeps no cursor.
 
 **A flow holds nothing until a row names it.** What a flow may do is rows of the tables of the resources it touches, naming its id
 (`$actor.id`). Make the flow, then write the rows; a flow made again under the same name has none. A run acts as the flow's account, whoever
@@ -425,7 +427,7 @@ run (from `incident`; `POST /flow_runs/{id}/settle` with `If-Match`):
 
 No table opens an action until an app adds the rows, and the seed opens none. Each of `pause`, `resume`, `retry`, `terminate`, `compensate` and `settle` is a
 row of the table of `flow_runs` that names the action in `$request.action`; for a token, the scope is `flow_runs:<action>`, and it covers the cancel of the run's open waits that `compensate` and `terminate` make inside (no `flow_waits` scope is asked of the token; the rows of `flow_waits` still judge each write). **An action needs a `patch`
-row as well**, and `flow_runs:update` for a token, whenever its Hook writes more than the status: `pause` and `resume` write `paused_at`, `retry` and
+row as well**, and `flow_runs:patch` for a token, whenever its Hook writes more than the status: `pause` and `resume` write `paused_at`, `retry` and
 `compensate` the run's `try` (`compensate` also the mark that it compensates), and any action that leaves `paused` clears `paused_at`. A write that is an
 action and edits another field asks the table twice, as the action and as a patch ([policy-reference.md](policy-reference.md#the-action-and-the-request-id)); name both. The
 `patch` row opens no field: with it a person still cannot change `status`, `try`, `plan`, `planned`, `undoing` or `paused_at` directly (only the

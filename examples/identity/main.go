@@ -49,7 +49,7 @@ func resources() []z0.Interface {
 // seed is who may do what, as permission tables (seed.json; the module has no rule of its own, so without its tables the users and the
 // keys are closed): a note is only your own (a login has every scope and a key the ones it was made with; z0 itself holds a key to the
 // scope of each operation, so a row need not ask for it); a user reads their own record and nothing else; a user reads and lists their own
-// keys and, with the scope api_keys:update or api_keys:delete, renames or deletes one; a key is core's create (POST /api_keys), judged by the
+// keys and, with the scope api_keys:patch or api_keys:delete, renames or deletes one; a key is core's create (POST /api_keys), judged by the
 // table of api_key (a person's own access token may make a key) and by the Hook of identity.APIKey.
 //
 //go:embed seed.json

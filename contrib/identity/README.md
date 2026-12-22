@@ -134,7 +134,7 @@ Principal (the trigger): a Principal of another verifier (an identity provider c
 core's routes, so `/openapi.json` lists them with the scopes `api_keys:create` and `api_keys:activate`. The row records `minted_by_family`, the family of the token that made it: **informational**; revoking that family (a
 logout, a reuse alarm) does **not** revoke the key. Delete the key to stop it.
 
-The keys are the resource `APIKey` (`/api_keys`, the explorer is its UI): under the usual rows of `api_key` a user reads and lists their **own**, and renames (`name`) and deletes them with a token that holds `api_keys:update` or `api_keys:delete` (a key with only `notes:read` cannot change its owner's keys: 403, core's check); with no policy the resource is closed; the
+The keys are the resource `APIKey` (`/api_keys`, the explorer is its UI): under the usual rows of `api_key` a user reads and lists their **own**, and renames (`name`) and deletes them with a token that holds `api_keys:patch` or `api_keys:delete` (a key with only `notes:read` cannot change its owner's keys: 403, core's check); with no policy the resource is closed; the
 API changes nothing else of a key and restores none, so a deleted key stays deleted. `scopes` and `audience` are lists separated by
 spaces. The key itself is in no column of it (the column `digest` is its hex SHA-256).
 

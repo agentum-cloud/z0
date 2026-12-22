@@ -1,10 +1,17 @@
 # z0
 
-z0 is a Go library for business applications on PostgreSQL. You declare resources and their fields as Go types, and z0
-serves them as an HTTP API with its OpenAPI 3.1 description, hypermedia, an explorer page and an MCP server.
-Status: pre-release, not published; the API may change. License: Apache-2.0 (see LICENSE and NOTICE).
+**One rule for people and AI agents, checked inside the database transaction.**
 
-Quickstart, in an empty directory (the five steps of [docs/schema.md](docs/schema.md)):
+z0 is a Go framework for business applications on PostgreSQL. You describe your data as Go types. z0 serves the web API, its
+documentation, a page to try it, and tools for AI agents. You write once who may do what, and every request meets that rule,
+whoever sends it.
+
+Pre-release, private, not published: `go get` needs access to this repository. The API may change. License: [Apache-2.0](LICENSE).
+
+## Try it
+
+With Go 1.27, PostgreSQL 18 and its `psql`, in an empty directory:
+
 ```sh
 mkdir shop && cd shop
 go mod init example.com/shop
@@ -18,10 +25,18 @@ go run . ddl | psql "$DATABASE_URL"
 go run . init --owner ann  # puts the first tables in force; ann may change them
 DEV_LOGIN=1 go run .  # open http://localhost:8080/_explorer and give the token ann
 ```
-`go tool z0 init` writes `main.go`, one resource, its first permission table (`policy/seed.json`) and a trial login with no password (`dev.go`), for your own machine, off unless `DEV_LOGIN=1`: never put a proxy or a tunnel in front of it, and delete it before you serve anyone. The files of `examples/orders` below show what a larger application
-looks like (in `main.go` the schema package is imported under the name of your own module).
 
-A resource embeds `z0.Schema` (`z0/schema/order.go`):
+Open `/invoices` and create an invoice. Then give the token `bob`: he does not see it. That rule is a row of `policy/seed.json`.
+`z0 init` wrote it, with `main.go`, one resource, `AGENTS.md` (the way to z0's guide for an AI agent) and `dev.go`, a trial login.
+
+**The trial login has no password.** It is for your own machine, off unless `DEV_LOGIN=1`. Never put a proxy or a tunnel in front of
+it, and delete it before you serve anyone.
+
+## The bug you won't ship
+
+Alice writes an order; somebody else must pay it. You hide her button, but the API still takes the request, and so does her AI
+agent. In z0 you declare the order:
+
 ```go
 // Package schema declares the resources of the orders application.
 package schema
@@ -63,18 +78,15 @@ func (Order) Actions() []z0.Action {
 func (Order) Writers() bool { return true }
 ```
 
-A resource with no permission table is closed: z0 does not know who may read or change what. The policy of this example is data: the file
-`policy/seed.json` holds owner-only decision tables (a signed-in user reads and changes only the records they
-created), and the first start puts them in force (`docs/policy.md`, "The first policy"). The resources declare no
-rule of their own.
+`Strict` lets the status change only by a named step, and `Writers` keeps who wrote the order. The rule is one row of a table:
 
-Three rows of the orders table add a separation of duties: every person may read and pay an order, the row `four-eyes` refuses the
-payment to whoever wrote the order, or had an AI agent write it (`docs/policy-reference.md`, "The default, strict"), and the row
-`paid-stays` refuses every edit and the delete of an order that is no longer new, so what was paid stays. The route, a PATCH
-that makes the same step and MCP all meet `four-eyes`, and the control `pay` is not offered. A row binds while its table is in force:
-whoever may activate a table, here alice and bob, can remove it, and a second person for that is a row too (`docs/policy.md`,
-"Approvals"). `examples/orders/demo_test.go` prints what a client
-reads when alice pays her own order, when bob pays with a stale `If-Match`, and with none:
+```json
+{"key": "four-eyes", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "eq": "pay"},
+  {"field": "$request.writers", "intersects": {"set": [{"ref": "$actor.id"}, {"ref": "$actor.via"}]}}]}}
+```
+
+Alice is no longer offered `pay`. The route, a `PATCH` of the status and her agent are refused. Bob pays. This is the answer to
+Alice, to Bob with an old copy of the order, and to Bob without naming his copy:
 
 ```text
 403 {
@@ -99,9 +111,11 @@ reads when alice pays her own order, when bob pays with a stale `If-Match`, and 
 }
 ```
 
-The `go:generate` directive in `main.go` (below) writes the list.
+The write reads the table in its own transaction (steps that all happen, or none). If the table changes meanwhile, the write follows
+the one it read; the next write meets the new one. Who may change the table can remove the row, unless
+[a second person must approve](docs/policy.md#approvals).
 
-`go generate ./...` lists every such type in `z0/schema/schemas_gen.go` (the example has two more types, `Customer` and `Product`; an order names its customer by an edge, `z0.To`):
+<details><summary>The rest of this app</summary>
 
 ```go
 // Code generated by z0; DO NOT EDIT.
@@ -113,8 +127,6 @@ import "github.com/agentum-cloud/z0"
 // All lists every schema type of the package; run go generate after adding or removing one.
 var All = []z0.Interface{Customer{}, Order{}, Product{}}
 ```
-
-`main.go` hands the list to `z0.Run`:
 
 ```go
 // Command orders serves the resources of its schema package. Who may do what is data: policy/seed.json, put in force at the first start.
@@ -172,12 +184,54 @@ func options(getenv func(string) string) ([]z0.Option, error) {
 }
 ```
 
-Run it on a PostgreSQL whose tables you made from `go run . ddl`:
-`DATABASE_URL=postgres://... go run .` (in a clone of z0, the same example is `cd examples/orders && go run .`, a module of its own). With no login set up, every request of the example is refused (`examples/orders/README.md` has a trial login). It listens on `localhost:8080`. To serve z0 from a program of your own, `z0.New(schema.All)` returns an `http.Handler` ([docs/schema.md](docs/schema.md), section 3).
+</details>
 
-To deploy and run an app (the commands, the environment, host names, "Behind a pooler", the key encryption key, migrations), read
-[docs/operating.md](docs/operating.md). What is proved about z0's model, and what is not, is [docs/lean.md](docs/lean.md).
+[examples/orders](examples/orders/README.md) says how to run it.
 
-Documents: [docs/schema.md](docs/schema.md), [docs/hypermedia.md](docs/hypermedia.md), [docs/mcp.md](docs/mcp.md), [docs/policy.md](docs/policy.md), [docs/outbox.md](docs/outbox.md), [docs/plugins.md](docs/plugins.md) (how a module gives an app its resources, routes, settings and handler), [docs/audit.md](docs/audit.md) (the trail of every write), [docs/lifecycle.md](docs/lifecycle.md) (how status, actions, controls, anonymous reads, the retry and the outbox fit), [docs/relations.md](docs/relations.md), [docs/auth.md](docs/auth.md), [docs/identity.md](docs/identity.md) (users, login and API keys), [docs/contributing.md](docs/contributing.md) (the gate, the scanners, fuzzing),
-[docs/threat-model.md](docs/threat-model.md), [docs/evaluating.md](docs/evaluating.md) (what an evaluator checks), [docs/roadmap.md](docs/roadmap.md),
-[THIRD_PARTY.md](THIRD_PARTY.md).
+## What works today
+
+**Available**: a change is announced. **Experimental**: works, may change in a minor release. **Roadmap**: not built. A test
+fails when its row stops being true.
+
+| What you get | Status | Test |
+|---|---|---|
+| [An API from your types](docs/schema.md): filters, pages, batches, OpenAPI | Available | TestListFiltersAndSort, TestBatchDoesEveryOperationInOrder, TestTheOpenAPINamesOfOneResource |
+| [One rule on every path](docs/policy.md), read in the write's transaction | Available | TestAPolicyIsNotBypassedByBatchOrMCP, TestAWriteRacingAnActivationIsJudgedByTheTableItReads |
+| [Closed until a table opens it](docs/policy.md#closed-by-default) | Available | TestAnAppWithNoRuleOpensNothing |
+| [Tools for AI agents (MCP)](docs/mcp.md) | Available | TestTheToolsAndWhatTheyTellAHost |
+| [A browser explorer](docs/hypermedia.md), not an admin panel | Available | TestTheRootLinksTheExplorerAndOpenAPIAndSendsABrowserToTheExplorer |
+| [An old copy never overwrites; a request sent twice counts once](docs/lifecycle.md) | Available | TestETagAndIfMatch, TestIdempotentCreateReplays |
+| [Who made and last changed a record](docs/hypermedia.md#4-system-fields) | Available | TestSystemFields |
+| [Secrets in no answer](docs/schema.md#secret) | Available | TestSecretNeverLeaves |
+| [Secrets encrypted in the database](docs/schema.md#secret) | Experimental | TestSecretIsSealedAtRest |
+| [Migrations planned from your types](docs/operating.md#migrations) | Available | TestMigrateDiffThenCheckThenLint |
+| [Answers list the actions you may take](docs/hypermedia.md) | Experimental | TestARuleThatDeniesAMoveRefusesItAndHidesItsControl |
+| [A status changes by named steps](docs/lifecycle.md) | Experimental | TestAStrictFieldOverREST, TestTwoRacingMovesHaveOneWinner |
+| [An agent's write counts as its person's](docs/policy-reference.md#separation-of-duties-the-writers-of-a-record) | Experimental | TestNobodyPaysTheirOwnOrder, TestTheAgentOfTheCreatorIsRefusedToo |
+| [Approval by a second person](docs/policy.md#approvals) | Experimental | TestFourEyesActivation, TestSecondUseRefused |
+| [High-impact actions are marked](docs/mcp.md) | Experimental | TestAHighImpactRowIsMarkedOnEverySurface |
+| [Your code after a save, again if it fails](docs/outbox.md) | Experimental | TestAHandlerGetsOneEventPerWriteAndNoActor, TestAFailingHandlerIsCalledAgainAndItsSiblingIsNot |
+| [Flows that wait, undo and run on schedule](docs/flow.md) | Experimental | TestWaitSurvivesRestart, TestCompensateReverseOrder, TestMissedWindowRunsOnce |
+| [A history of changes](docs/audit.md) | Experimental | TestEveryOperationLeavesOneRow |
+| [Settings within limits](docs/settings.md) | Experimental | TestAWriteIsHeldToTheBoundsAndInForceAtOnce |
+| [A list of every operation](docs/schema.md#the-catalogue) | Experimental | TestTheCatalogueRouteServesTheOperationsInOrder |
+| [Files in PostgreSQL or S3](docs/schema.md#files) | Experimental | TestFilesContract, TestAppFilesInTheBucket |
+| [Sign-in by your identity provider](docs/auth.md) | Experimental | TestAuthTheVerifierCannotLetARequestThroughByFailing, TestDiscovery |
+| [Or by z0](docs/identity.md): passwords, passkeys, codes, API keys, OAuth provider | Experimental | TestLoginRequiresAVerifiedEmail, TestEveryPasskeyCeremonyRequiresUserVerification, TestMFAStepOnce, TestAKeyIsNeverWiderThanItsMinterAndNeverHoldsTheOldKeysScope, TestACodeIsIssuedOnceADenialConsumesAndAnExpiredOrSignedOutRequestIsGone |
+| [Admin UI](docs/roadmap.md) | Roadmap | none |
+
+## How we know it holds
+
+[Every promise](docs/stability.md) names its test (TestStabilityIsComplete). z0 calls no address of its own (TestNoTelemetry).
+[What it does not protect](docs/threat-model.md) is written down, and so is [what is proved](docs/lean.md):
+
+> Like Cedar, z0 models its core rules in Lean 4 and proves them with machine-checked proofs, using only Lean's standard axioms. The
+> proofs are about the model; tests check the Go code. Cedar's second step, checking the real code against the model on random inputs, is
+> on our roadmap.
+
+## Next
+
+- [Roadmap](docs/roadmap.md): what comes, what does not, and the four conditions of 1.0.
+- Reference: [operating](docs/operating.md), [plugins](docs/plugins.md), [relations](docs/relations.md),
+  [who is who](docs/who-is-who.md), [evaluating](docs/evaluating.md), [ui](docs/ui.md), [third party](THIRD_PARTY.md).
+- Security and contributing: not yet public. [How a change is checked](docs/contributing.md).
