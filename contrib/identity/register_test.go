@@ -312,7 +312,7 @@ func TestARegistrationDeletesTheOldestUnusedClientAndNeverOneWithAConsent(t *tes
 	if _, err := add("d"); !errors.Is(err, errRegistrationFull) {
 		t.Errorf("every client has a consent: %v", err)
 	}
-	m.reg.dcrMax.Default, m.reg.dcrPerAddr.Default = 100, 1
+	m.reg.dcrMax.Default, m.reg.dcrPerIP.Default = 100, 1
 	if _, err := add("c"); !errors.Is(err, errRegistrationAddress) {
 		t.Errorf("every client of the address has a consent: %v", err)
 	}

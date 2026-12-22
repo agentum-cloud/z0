@@ -28,14 +28,14 @@ func (r *storedRig) password(t *testing.T) (int, map[string]any) {
 	return c, out
 }
 
-// identity.mfa.pending_ttl changes the answer and the end of the pending row.
+// identity.mfa.login_ttl changes the answer and the end of the pending row.
 func TestMFAPendingTTLIsASetting(t *testing.T) {
 	t.Parallel()
 	r, _ := mfaStored(t)
 	if _, out := r.password(t); out["expires_in"] != float64(300) {
 		t.Fatalf("none stored is five minutes: %v", out)
 	}
-	r.set(t, "identity.mfa.pending_ttl", "120000")
+	r.set(t, "identity.mfa.login_ttl", "120000")
 	until(t, "expires_in 120", func() bool { _, out := r.password(t); return out["expires_in"] == float64(120) })
 	var secs float64
 	if err := r.pool.QueryRow(context.Background(), `SELECT extract(epoch FROM expires_at - now()) FROM token WHERE kind = 'mfa' ORDER BY expires_at LIMIT 1`).Scan(&secs); err != nil || secs > 121 || secs < 100 {
@@ -43,7 +43,7 @@ func TestMFAPendingTTLIsASetting(t *testing.T) {
 	}
 }
 
-// identity.mfa.pending_attempts: a wrong code is counted on the row, and the row takes that many.
+// identity.mfa.login_max_failures: a wrong code is counted on the row, and the row takes that many.
 func TestMFAPendingAttemptsIsASetting(t *testing.T) {
 	t.Parallel()
 	r, secret := mfaStored(t)
@@ -62,7 +62,7 @@ func TestMFAPendingAttemptsIsASetting(t *testing.T) {
 	if c := second(); c != 200 {
 		t.Fatalf("five tries by default: a right code after one wrong one: %d", c)
 	}
-	r.set(t, "identity.mfa.pending_attempts", "1")
+	r.set(t, "identity.mfa.login_max_failures", "1")
 	settle()
 	if c := second(); c != 401 {
 		t.Fatalf("one try: a right code after one wrong one is refused: %d", c)

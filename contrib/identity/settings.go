@@ -60,17 +60,17 @@ func (m *Identity) reuseGrace(ctx context.Context) time.Duration { return m.life
 // throttleSettings are the numbers of the throttle of the password routes and of the second factor: a larger number or a shorter window
 // lets a stranger try more passwords or codes.
 type throttleSettings struct {
-	attempts, revokeRate, addressRate, maxFailures *z0.Setting[int]
-	window                                         *z0.Setting[time.Duration]
+	attempts, revokeRate, ipRate, maxFailures *z0.Setting[int]
+	window                                    *z0.Setting[time.Duration]
 }
 
 func newThrottleSettings() throttleSettings {
 	return throttleSettings{
-		attempts: num("identity.throttle.attempts", "How many attempts one email may make from one address within the window (an address may make ten times as many, an account twenty times as many in an hour). A successful login is not counted.", 5, 1, 1000),
-		window:   dur("identity.throttle.window", "The window of the attempts of a pair of an email and an address.", 15*time.Minute, time.Minute, day),
-		revokeRate: num("identity.revoke.rate", "How many revocations (POST /revoke, every attempt counted, a good one too) one client may make from one address within identity.throttle.window; an address may make ten times as many (RFC 7009 5).",
+		attempts: num("identity.throttle.attempts", "How many attempts one email address may make from one IP address within the window (an IP address may make ten times as many, an account twenty times as many in an hour). A successful login is not counted.", 5, 1, 1000),
+		window:   dur("identity.throttle.window", "The window of the attempts of a pair of an email address and an IP address.", 15*time.Minute, time.Minute, day),
+		revokeRate: num("identity.revoke.rate", "How many revocations (POST /revoke, every attempt counted, a good one too) one client may make from one IP address within identity.throttle.window; an IP address may make ten times as many (RFC 7009 5).",
 			100, 1, 100000),
-		addressRate: num("identity.token.address_rate", "How many requests that name no client and end or refresh nothing (a refused refresh at POST /token, a POST /revoke of no live token), and token or code misses of a public client at POST /token, one address may make within identity.throttle.window, the two routes together; one that refreshes or revokes is never refused.",
+		ipRate: num("identity.token.ip_rate", "How many requests that name no client and end or refresh nothing (a refused refresh at POST /token, a POST /revoke of no live token), and token or code misses of a public client at POST /token, one IP address may make within identity.throttle.window, the two routes together; one that refreshes or revokes is never refused.",
 			1000, 10, 100000),
 		// at most 100 (NIST SP 800-63B 5.2.2)
 		maxFailures: num("identity.mfa.max_failures", "How many authenticator (TOTP) codes of one person may be wrong before no authenticator code is judged any more (RFC 4226 7.2). The count halves for every full hour since the last wrong code (a locked factor admits about half of this many more tries an hour); a right authenticator code keeps it and a recovery code clears it at once.",
@@ -79,7 +79,7 @@ func newThrottleSettings() throttleSettings {
 }
 
 func (t throttleSettings) all() []z0.AnySetting {
-	return []z0.AnySetting{t.attempts, t.window, t.revokeRate, t.addressRate, t.maxFailures}
+	return []z0.AnySetting{t.attempts, t.window, t.revokeRate, t.ipRate, t.maxFailures}
 }
 
 // capped is d, or the setting limit when the tokens are a public client's and it is the shorter.

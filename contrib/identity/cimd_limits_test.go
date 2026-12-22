@@ -132,7 +132,7 @@ func TestAGrantAloneKeepsTheRowOfItsDocument_Spec_CIMD27(t *testing.T) {
 	}
 }
 
-// ASVS V4.2.5: the stale_limit bound holds when the refresh BUDGET of the address is what forbids the fetch, as when the slots do: past it the answer is
+// ASVS V4.2.5: the stale_ttl bound holds when the refresh BUDGET of the address is what forbids the fetch, as when the slots do: past it the answer is
 // a 503. Spec CIMD-26, 6.2.
 func TestStaleServedOnTheRefreshBudgetIsBoundedByStaleLimit_Spec_CIMD26(t *testing.T) {
 	t.Parallel()
@@ -147,12 +147,12 @@ func TestStaleServedOnTheRefreshBudgetIsBoundedByStaleLimit_Spec_CIMD26(t *testi
 		t.Fatal(w.Code)
 	}
 	before := r.hits.Load()
-	r.expire(t, false) // inside stale_limit: the budget is used up, the stale document is served
+	r.expire(t, false) // inside stale_ttl: the budget is used up, the stale document is served
 	if w := getFrom(r.m, authz(r.client(), chal), "198.51.100.9"); w.Code != http.StatusSeeOther || r.hits.Load() != before {
 		t.Errorf("inside the bound: %d, %d fetches", w.Code, r.hits.Load()-before)
 	}
-	exec(t, r.pool, `UPDATE client_metadata SET expires_at = now() - interval '2 hours'`) // past stale_limit, inside stale_until
+	exec(t, r.pool, `UPDATE client_metadata SET expires_at = now() - interval '2 hours'`) // past stale_ttl, inside stale_until
 	if w := getFrom(r.m, authz(r.client(), chal), "198.51.100.9"); w.Code != http.StatusServiceUnavailable || r.hits.Load() != before {
-		t.Errorf("past stale_limit: %d, %d fetches", w.Code, r.hits.Load()-before)
+		t.Errorf("past stale_ttl: %d, %d fetches", w.Code, r.hits.Load()-before)
 	}
 }

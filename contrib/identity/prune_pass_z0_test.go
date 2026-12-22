@@ -21,12 +21,12 @@ const refuseProtectedKey = `{"key":"keep","when":{"all":[{"field":"$request.acti
 
 // pruneRig is a provider whose app hears the writes of api_key and oauth_client, with a signed-up ann, one expired token of ann, one expired key of ann
 // named protected, one registered client nobody consented to and that has outlived its time, and an active signing key past the period of
-// identity.keys.rotate_every; keyRows go before the module's row of api_key.
+// identity.signing_key.rotate_every; keyRows go before the module's row of api_key.
 func pruneRig(t *testing.T, keyRows ...string) (*Identity, *pgxpool.Pool) {
 	t.Helper()
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com", WithJWKSMaxAge(0))
-	m.keys.rotate = dur("identity.keys.rotate_every", "a test's period", time.Hour, 0, 3650*day)
+	m.keys.rotate = dur("identity.signing_key.rotate_every", "a test's period", time.Hour, 0, 3650*day)
 	servedWith(m, shippedFor(m, map[string][]func([]Row) []Row{"oauth_client": {After(openRegistrationRow)}, "api_key": {Before(keyRows...)}}), heard("heard", "api_key", "oauth_client"))
 	ann := signed(t, m, "ann@example.com", goodPassword, true)
 	exec(t, pool, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at)
@@ -66,7 +66,7 @@ func TestThePluginsPruneDoesEveryStepOfTheHourlyPass(t *testing.T) {
 
 // Go test (G7 review M3): the steps of the prune are independent. A row of the app that refuses the module's delete of one expired key makes the pass
 // return that error, naming the step, and the other steps still ran: the token, the client and the scheduled rotation (which is what
-// identity.keys.rotate_every is for), the hour after hour.
+// identity.signing_key.rotate_every is for), the hour after hour.
 //
 //testhygiene:serial slog.SetDefault: it reads the process log
 func TestARefusedKeyDeleteStopsNeitherTheOtherStepsNorTheRotation(t *testing.T) {

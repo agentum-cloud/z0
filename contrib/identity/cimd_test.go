@@ -800,7 +800,7 @@ func TestTheRefreshBudgetIsNotTheBudgetOfNewDocuments_Spec_CIMD26(t *testing.T) 
 }
 
 // When the reserved slots are used up as well, the stale document is the last resort: served (and logged) only until stale_until and no longer than
-// stale_limit past its expiry. Spec CIMD-26, 6.2.
+// stale_ttl past its expiry. Spec CIMD-26, 6.2.
 //
 //testhygiene:serial slog.SetDefault: it reads the process log
 func TestStaleServedOnOurOwnLimitsIsBoundedAndLogged_Spec_CIMD26(t *testing.T) {
@@ -817,16 +817,16 @@ func TestStaleServedOnOurOwnLimitsIsBoundedAndLogged_Spec_CIMD26(t *testing.T) {
 		r.m.cimdSlots <- struct{}{}
 	}
 	before := r.hits.Load()
-	r.expire(t, false) // expired a second ago: inside stale_limit
+	r.expire(t, false) // expired a second ago: inside stale_ttl
 	if w := getWithin(t, r.m, authz(r.client(), chal), ""); w.Code != http.StatusSeeOther || r.hits.Load() != before {
 		t.Errorf("inside the bound: %d, %d fetches", w.Code, r.hits.Load()-before)
 	}
 	if !strings.Contains(logs.String(), "served stale") || !strings.Contains(logs.String(), r.id) {
 		t.Errorf("the stale serve was not logged: %q", logs.String())
 	}
-	exec(t, r.pool, `UPDATE client_metadata SET expires_at = now() - interval '2 hours'`) // past stale_limit (an hour), inside stale_until (a day)
+	exec(t, r.pool, `UPDATE client_metadata SET expires_at = now() - interval '2 hours'`) // past stale_ttl (an hour), inside stale_until (a day)
 	if w := getWithin(t, r.m, authz(r.client(), chal), ""); w.Code != http.StatusServiceUnavailable {
-		t.Errorf("past stale_limit: %d", w.Code)
+		t.Errorf("past stale_ttl: %d", w.Code)
 	}
 	for range cap(r.m.cimdSlots) {
 		<-r.m.cimdSlots
@@ -901,7 +901,7 @@ func TestAFullCacheDropsTheOldestRowThatNoConsentStandsOn(t *testing.T) {
 func TestOneAddressMayHaveOnlySoManyDocumentsInTheCache(t *testing.T) {
 	t.Parallel()
 	r, _ := newDocRig(t, true)
-	r.m.reg.cimdPerAddr.Default = 3
+	r.m.reg.cimdPerIP.Default = 3
 	r.m.reg.cimdRate.Default = 1000
 	_, chal := pkce()
 	getFrom(r.m, authz(cfx{id: r.other("friend")}, chal), "198.51.100.9")

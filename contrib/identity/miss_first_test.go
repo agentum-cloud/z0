@@ -91,7 +91,7 @@ func TestABogusTokenBeginsNoSerializableTransaction(t *testing.T) {
 	}
 }
 
-// Rank 2 and the count: each kind of miss is counted by the address, a public client's as a login's (identity.token.address_rate, not the five of a
+// Rank 2 and the count: each kind of miss is counted by the address, a public client's as a login's (identity.token.ip_rate, not the five of a
 // failed client authentication: W6-ISO part 1, L3), and answered 429 over the limit (400 invalid_grant, 200 for a revoke, before it); a hit from the
 // same address is never refused for throttling (a stranger's junk in a public client's name must not stop its real request: the id of a public
 // client is public).
@@ -140,7 +140,7 @@ func TestAMissIsCountedAndAHitIsNeverRefused(t *testing.T) {
 			uid := signed(t, m, "ann@example.com", goodPassword, true)
 			cl := newClient(t, pool, nil)
 			limited := false
-			for i := range 1100 { // identity.token.address_rate is 1000 a window
+			for i := range 1100 { // identity.token.ip_rate is 1000 a window
 				st, out := c.miss(t, m, cl)
 				if st == 429 {
 					if out["error"] != "temporarily_unavailable" {
@@ -166,7 +166,7 @@ func TestAMissIsCountedAndAHitIsNeverRefused(t *testing.T) {
 	t.Run("a revoke of a token that is none", func(t *testing.T) {
 		t.Parallel()
 		m, _, _ := pm(t)
-		for i := range 1100 { // identity.token.address_rate is 1000 a window
+		for i := range 1100 { // identity.token.ip_rate is 1000 a window
 			switch w := revokeAt(m, url.Values{"token": {bogus(prefixRefresh)}}); w.Code {
 			case 200: // RFC 7009 2.2: a token that is none is answered 200
 			case 429:

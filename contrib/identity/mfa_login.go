@@ -22,7 +22,7 @@ import (
 // browser session.
 const (
 	prefixPending = "z0mf_"
-	// liveRow is a pending row of token (alias t) that is unused, has judged fewer than $2 tries (identity.mfa.pending_attempts) and is live
+	// liveRow is a pending row of token (alias t) that is unused, has judged fewer than $2 tries (identity.mfa.login_max_failures) and is live
 	// (identity.session_live: not revoked or expired, of a user who can act, above the user's cut S).
 	liveRow     = ` t.used_at IS NULL AND t.attempts < $2 AND identity.session_live(t, NULL)`
 	livePending = ` t.kind = 'mfa' AND` + liveRow   // the second step of a login
@@ -32,14 +32,14 @@ const (
 // pendingLogin is what an issuing path returns instead of tokens or a session: the first factor passed and the second is asked.
 type pendingLogin struct {
 	challenge string
-	ttl       time.Duration // the identity.mfa.pending_ttl the row was written with: the answer says the same
+	ttl       time.Duration // the identity.mfa.login_ttl the row was written with: the answer says the same
 }
 
 func (pendingLogin) Error() string { return "identity: the login needs its second factor" }
 
 // pendingStep is asked by every path that issues a login from a first factor, in the transaction that would issue it: for a user with a
 // confirmed factor it writes the pending row (amr is the first factor) and returns its challenge; for any other user it returns "". ttl is
-// the life of the row: the caller reads identity.mfa.pending_ttl once, for the row and for its answer (a setting's snapshot may swap between two reads).
+// the life of the row: the caller reads identity.mfa.login_ttl once, for the row and for its answer (a setting's snapshot may swap between two reads).
 func (m *Identity) pendingStep(ctx context.Context, tx pgx.Tx, userID string, amr []string, ttl time.Duration) (challenge string, err error) {
 	tok, d := newToken(prefixPending)
 	tag, err := tx.Exec(ctx, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at, principal_kind, created_at)

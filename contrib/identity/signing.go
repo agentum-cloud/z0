@@ -241,7 +241,7 @@ func (s SigningKey) rotate(ctx context.Context, req z0.Request, rec map[string]a
 
 // Errors of the key life.
 var (
-	ErrNoNextKey         = errors.New("identity: there is no next key of this algorithm: POST a signing key (or set identity.keys.rotate_every) and wait for it to be published")
+	ErrNoNextKey         = errors.New("identity: there is no next key of this algorithm: POST a signing key (or set identity.signing_key.rotate_every) and wait for it to be published")
 	ErrKeyNotPublished   = errors.New("identity: the next key has not been published long enough: clients may not have fetched it yet")
 	ErrNextKeyExists     = errors.New("identity: a next key of this algorithm already exists")
 	ErrNoSigningKey      = errors.New("identity: there is no active signing key")
@@ -261,17 +261,17 @@ type keySettings struct{ maxAge, retired, rotate *z0.Setting[time.Duration] }
 
 func newKeySettings(o options) keySettings {
 	return keySettings{
-		maxAge:  dur("identity.keys.jwks_max_age", "How long a client may keep the JWKS (Cache-Control max-age); a next key signs no earlier than this after it was published.", o.jwksAge, 0, 24*time.Hour),
-		retired: dur("identity.keys.retired_window", "How long a retired signing key stays in the JWKS: at least the life of the longest token it signed.", o.retiredWindow, time.Minute, 30*day),
-		rotate:  dur("identity.keys.rotate_every", "How old the active signing key of an algorithm may get before the hourly prune publishes a next key, and rotates it in once the JWKS max-age has passed: 0 is off (the keys rotate when an administrator rotates them through the API).", 0, 0, 3650*day),
+		maxAge:  dur("identity.signing_key.jwks_max_age", "How long a client may keep the JWKS (Cache-Control max-age); a next key signs no earlier than this after it was published.", o.jwksAge, 0, 24*time.Hour),
+		retired: dur("identity.signing_key.retired_window", "How long a retired signing key stays in the JWKS: at least the life of the longest token it signed.", o.retiredWindow, time.Minute, 30*day),
+		rotate:  dur("identity.signing_key.rotate_every", "How old the active signing key of an algorithm may get before the hourly prune publishes a next key, and rotates it in once the JWKS max-age has passed: 0 is off (the keys rotate when an administrator rotates them through the API).", 0, 0, 3650*day),
 	}
 }
 
-// WithJWKSMaxAge is the default of the setting identity.keys.jwks_max_age (10 minutes): how long a client may cache the JWKS, and the
+// WithJWKSMaxAge is the default of the setting identity.signing_key.jwks_max_age (10 minutes): how long a client may cache the JWKS, and the
 // time a next key is published before it may sign.
 func WithJWKSMaxAge(d time.Duration) Option { return func(o *options) { o.jwksAge = d } }
 
-// WithRetiredKeyWindow is the default of the setting identity.keys.retired_window (24 hours): how long a retired key stays in the JWKS.
+// WithRetiredKeyWindow is the default of the setting identity.signing_key.retired_window (24 hours): how long a retired key stays in the JWKS.
 func WithRetiredKeyWindow(d time.Duration) Option { return func(o *options) { o.retiredWindow = d } }
 
 func (m *Identity) algs() []string { return m.opt.algs }
@@ -331,7 +331,7 @@ func (m *Identity) start(ctx context.Context) error {
 	return nil
 }
 
-// rotateDue is the schedule of the signing keys (the setting identity.keys.rotate_every, 0 is off), run by [Identity.prune]: for each algorithm, a
+// rotateDue is the schedule of the signing keys (the setting identity.signing_key.rotate_every, 0 is off), run by [Identity.prune]: for each algorithm, a
 // next key is rotated in once the JWKS max-age has passed since it was published (ErrKeyNotPublished is "not yet"), and when there is none and the
 // active key is older than the period, one is published. Nothing is made while the setting is 0. ctx is the context of an app.
 func (m *Identity) rotateDue(ctx context.Context) error {
@@ -482,7 +482,7 @@ func (m *Identity) horizon(ctx context.Context, tx pgx.Tx, age time.Duration) (e
 }
 
 // addNextKey makes a key of alg and publishes it in the JWKS as `next`, to sign no earlier than the JWKS max-age (setting
-// identity.keys.jwks_max_age) from now: [Identity.rotateKey] refuses before. It returns the kid. ErrNextKeyExists: one next key at a time.
+// identity.signing_key.jwks_max_age) from now: [Identity.rotateKey] refuses before. It returns the kid. ErrNextKeyExists: one next key at a time.
 //
 // It is the handler's own create of a signing key (the scheduled rotation's; a person's is POST /signing_keys), through the engine as the handler ([z0.AsHandler]): the Hook of the key, the rows of the app for
 // $request.handler = identity (docs/identity.md "The rows the module needs") and the outbox row of the write. ctx is the context of an app
@@ -522,7 +522,7 @@ func (m *Identity) addNextKey(ctx context.Context, alg string) (kid string, err 
 }
 
 // rotateKey makes the next key of alg the active one and the active one retired, in one transaction: a signer sees one or the other, never
-// none. The retired key stays in the JWKS for the retired window (setting identity.keys.retired_window). It refuses without a next key
+// none. The retired key stays in the JWKS for the retired window (setting identity.signing_key.retired_window). It refuses without a next key
 // (ErrNoNextKey) and before the next key has been published for the JWKS max-age (ErrKeyNotPublished): until then a client holding the
 // old JWKS could not verify what the new key signs. It returns the kid that now signs.
 //
@@ -664,7 +664,7 @@ func (m *Identity) Sign(ctx context.Context, claims []byte, typ string) (string,
 	return m.signWith(ctx, m.algs()[0], claims, typ)
 }
 
-// jwks serves the public keys. A client may cache it for the setting identity.keys.jwks_max_age; the ETag is the digest of the body. The
+// jwks serves the public keys. A client may cache it for the setting identity.signing_key.jwks_max_age; the ETag is the digest of the body. The
 // stored value (its one row, not this instance's snapshot) is seen before it is announced, a 304 included (the 304 renews the client's
 // answer for the max-age it gives), in the transaction that reads the keys: a key committed after that read waits for the value seen.
 //

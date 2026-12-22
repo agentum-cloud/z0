@@ -467,7 +467,7 @@ func (p pair) json() map[string]any {
 // (client, address) in identity.revoke.rate (§5; a request that revokes a token is never refused for throttling, as a correct secret is accepted
 // at /token whatever the counters say, so junk in the name of a public client cannot stop its real revoke); the failures of client authentication
 // are counted by the throttle of /token. A request that names no client and ends nothing is counted by the address alone, in the bucket it
-// shares with /token (identity.token.address_rate); a logout ends something, so a stranger's requests never stop it.
+// shares with /token (identity.token.ip_rate); a logout ends something, so a stranger's requests never stop it.
 func (m *Identity) revoke(w http.ResponseWriter, r *http.Request) {
 	f, ok := form(w, r)
 	if !ok || !checkForm(w, f, revokeForm) {
@@ -506,12 +506,12 @@ func (m *Identity) revoke(w http.ResponseWriter, r *http.Request) {
 }
 
 // countNothing counts a request that ended and issued nothing: of a client by (client, address) in identity.revoke.rate (POST /revoke only;
-// a client's failures at /token are counted where it authenticates), of no client by the address in identity.token.address_rate, one bucket
+// a client's failures at /token are counted where it authenticates), of no client by the address in identity.token.ip_rate, one bucket
 // for /revoke and /token. It answers 429 over the limit, 503 when it cannot count, and returns false then.
 func (m *Identity) countNothing(w http.ResponseWriter, r *http.Request, clientID string) bool {
 	ctx := r.Context()
 	window := m.thrSet.window.Get(ctx)
-	k := keyed{keyOf("noclient", m.addr(r)), rule{int(m.thrSet.addressRate.Get(ctx)), window}}
+	k := keyed{keyOf("noclient", m.addr(r)), rule{int(m.thrSet.ipRate.Get(ctx)), window}}
 	if clientID != "" {
 		k = keyed{keyOf("revoke", "client", clientID, m.addr(r)), rule{int(m.thrSet.revokeRate.Get(ctx)), window}}
 	}

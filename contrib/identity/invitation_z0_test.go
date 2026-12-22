@@ -512,7 +512,7 @@ func TestInviteCreateRefusedWithNoMailPlugin(t *testing.T) {
 	}
 }
 
-// The setting moves the end: expires_at is the create's instant plus identity.invite.ttl, 7 days by default; the mail says so.
+// The setting moves the end: expires_at is the create's instant plus identity.invitation.ttl, 7 days by default; the mail says so.
 func TestInviteTTLIsTheSetting(t *testing.T) {
 	t.Parallel()
 	r := newInviteRig(t, true)

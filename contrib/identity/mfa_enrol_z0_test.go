@@ -73,7 +73,7 @@ func TestForcedEnrolNoToken(t *testing.T) {
 		t.Errorf("%d live enrol rows", n)
 	}
 	if n := r.count(t, `SELECT count(*) FROM token WHERE kind = 'enrol' AND actor_id = '`+r.id+`' AND expires_at < now() + interval '301 seconds'`); n != 1 {
-		t.Errorf("the life of the challenge is not pending_ttl: %d", n)
+		t.Errorf("the life of the challenge is not login_ttl: %d", n)
 	}
 	// a wrong password is the same 401 as ever, and makes no challenge
 	r.call(t, "POST", "/auth/login", "", `{"email":"`+r.email+`","password":"wrong wrong wrong"}`, 401, "invalid_credentials")
@@ -150,7 +150,7 @@ func TestEnrolConfirmLogsIn(t *testing.T) {
 	r.second(t, r.password(t), "code", code, 401)
 }
 
-// A wrong code counts a try on the challenge and spends nothing; after pending_attempts of them the challenge is dead, the right code too.
+// A wrong code counts a try on the challenge and spends nothing; after login_max_failures of them the challenge is dead, the right code too.
 func TestEnrolWrongCodesKillTheChallenge(t *testing.T) {
 	t.Parallel()
 	r := forcedRig(t)

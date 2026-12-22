@@ -227,7 +227,7 @@ func (m *Identity) filterMiss(w http.ResponseWriter, r *http.Request, c *client,
 }
 
 // countMiss counts a token or a code that is no row at all, when the presenter holds no secret of its own: a login's family (no client) and a public
-// client's (its id is public, so any stranger may name it) by the address alone, in the bucket of identity.token.address_rate ([Identity.countNothing]).
+// client's (its id is public, so any stranger may name it) by the address alone, in the bucket of identity.token.ip_rate ([Identity.countNothing]).
 // A miss is no failed authentication of the client: counted by the pair (client, address), five a window as a password's, a stranger behind the
 // same address could turn a real user's miss (a refresh token that was erased) into a 429 that a client library backs off on, where invalid_grant
 // starts a new login. A confidential client proved a secret and is not counted, as before. It answers 429 over the limit and 503 when it cannot

@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// The schedule of the signing keys (the hourly prune, the setting identity.keys.rotate_every): 0 is off and changes nothing however old the active key is;
+// The schedule of the signing keys (the hourly prune, the setting identity.signing_key.rotate_every): 0 is off and changes nothing however old the active key is;
 // a period the active key has passed makes a next key, and a later run moves it in once the horizon has passed.
 func TestTheScheduleRotatesAnOldKeyOnlyWhenTheSettingIsOn(t *testing.T) {
 	t.Parallel()
@@ -23,7 +23,7 @@ func TestTheScheduleRotatesAnOldKeyOnlyWhenTheSettingIsOn(t *testing.T) {
 	if err := m.rotateDue(ctx); err != nil || keysWhere(t, pool, "true") != 1 {
 		t.Fatalf("rotate_every 0 made a key: %v, %d rows", err, keysWhere(t, pool, "true"))
 	}
-	m.keys.rotate = dur("identity.keys.rotate_every", "a test's period", time.Hour, 0, 3650*day)
+	m.keys.rotate = dur("identity.signing_key.rotate_every", "a test's period", time.Hour, 0, 3650*day)
 	if err := m.rotateDue(ctx); err != nil || keysWhere(t, pool, "status = 'next'") != 1 || keysWhere(t, pool, "status = 'active' AND kid = '"+first+"'") != 1 {
 		t.Fatalf("a key past the period did not make the next key: %v", err)
 	}

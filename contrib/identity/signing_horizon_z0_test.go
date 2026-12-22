@@ -48,10 +48,10 @@ func TestRotateWaitsForTheHorizon(t *testing.T) {
 func TestAKeyMadeAfterALoweringWaitsForTheAnswersStillCached(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	r := buildRig(t, rigSpec{edit: func(c *identity.Config) { c.Issuer = "http://localhost" }, stored: map[string]string{"identity.keys.jwks_max_age": "100000"}})
+	r := buildRig(t, rigSpec{edit: func(c *identity.Config) { c.Issuer = "http://localhost" }, stored: map[string]string{"identity.signing_key.jwks_max_age": "100000"}})
 	set := func(ms string) {
 		t.Helper()
-		if _, err := r.pool.Exec(ctx, `UPDATE setting_rows SET value = $1 WHERE key = 'identity.keys.jwks_max_age'`, ms); err != nil {
+		if _, err := r.pool.Exec(ctx, `UPDATE setting_rows SET value = $1 WHERE key = 'identity.signing_key.jwks_max_age'`, ms); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -26,7 +26,7 @@ import (
 // Law: Invite.invite_once
 type Invitation struct {
 	z0.Schema
-	ttl *z0.Setting[time.Duration] // identity.invite.ttl (Identity.Resources gives it the module's setting)
+	ttl *z0.Setting[time.Duration] // identity.invitation.ttl (Identity.Resources gives it the module's setting)
 }
 
 // The status of an invitation, and its actions. The flow's seed reads them as text.
@@ -55,7 +55,7 @@ var inviteOnly = []z0.Need{{Resource: "invitation", Op: inviteActionAccept}}
 
 // newInviteTTL is the setting of the life of an invitation: it is the default of a declaration made with no module (z0 ddl).
 func newInviteTTL() *z0.Setting[time.Duration] {
-	return dur("identity.invite.ttl", "How long an invitation is good for, from its creation: the token mailed with it is refused after that (the flow marks it expired).", 7*day, time.Hour, 90*day)
+	return dur("identity.invitation.ttl", "How long an invitation is good for, from its creation: the token mailed with it is refused after that (the flow marks it expired).", 7*day, time.Hour, 90*day)
 }
 
 // Fields of an invitation. state moves only by the four actions (Strict); expires_at and token_hash are the Hook's (HookSet).
@@ -63,7 +63,7 @@ func (Invitation) Fields() []z0.Field {
 	return []z0.Field{
 		z0.Email("email").MaxLen(maxEmail).Filter().Immutable().Comment("The address invited."),
 		z0.Enum("state").Values(inviteStatusPending, inviteStatusAccepted, inviteStatusExpired, inviteStatusRevoked).Default(inviteStatusPending).Filter().Strict().Comment("pending until accepted, revoked or expired; each of those is final."),
-		z0.Time("expires_at").HookSet().Comment("The create's instant plus identity.invite.ttl; the accept refuses a token at or after it."),
+		z0.Time("expires_at").HookSet().Comment("The create's instant plus identity.invitation.ttl; the accept refuses a token at or after it."),
 		z0.Time("sent_at").Optional().Immutable().Comment("When the mail was queued: set by the action send, once."),
 		z0.String("token_hash").Digest("").HookSet().Comment("The SHA-256 of the token, in hex: set by send, null once the invitation is no longer pending; the accept looks it up. Never in an answer."),
 	}

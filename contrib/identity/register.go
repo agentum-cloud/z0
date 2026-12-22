@@ -178,7 +178,7 @@ func (m *Identity) insertDynamic(ctx context.Context, who z0.Principal, requeste
 	if rm.idAlg == "" {
 		delete(body, "id_token_alg") // none: the module signs with RS256
 	}
-	perAddr, most := int(m.reg.dcrPerAddr.Get(ctx)), int(m.reg.dcrMax.Get(ctx))
+	perAddr, most := int(m.reg.dcrPerIP.Get(ctx)), int(m.reg.dcrMax.Get(ctx))
 	for range 4 {
 		err = z0.Do(context.WithValue(ctx, registeringKey{}, rec["client_id"]), z0.As(who), func(tx z0.Tx) error {
 			if _, err := tx.SQL().Exec(tx.Context(), `INSERT INTO registration (client_id, requester) VALUES ($1, $2)`, rec["client_id"], requester); err != nil {

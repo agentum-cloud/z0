@@ -20,8 +20,8 @@ import (
 
 // The forced enrolment. A person the rows of session refuse at the first factor (the password), who has
 // no confirmed factor and whom the rows would let in with one, gets no token: the login answers 401 mfa_enrolment_required with a challenge,
-// a row of the table token of kind enrol, which lives and counts tries as the pending second step does (identity.mfa.pending_ttl and
-// pending_attempts). The challenge opens two public routes and nothing else: {Prefix}/login/mfa/enrol (the secret) and
+// a row of the table token of kind enrol, which lives and counts tries as the pending second step does (identity.mfa.login_ttl and
+// identity.mfa.login_max_failures). The challenge opens two public routes and nothing else: {Prefix}/login/mfa/enrol (the secret) and
 // {Prefix}/login/mfa/enrol/confirm (the first code; it answers the recovery codes and the login). Not a Bearer token, and not read by
 // /login/mfa, which reads kind mfa only. A first factor that is not the password (a code of a mail) never enrols: 403 password_login_required.
 const prefixEnrol = "z0en_"
@@ -174,7 +174,7 @@ func (m *Identity) enrolSecret(ctx context.Context, challenge string, reuse bool
 
 // loginEnrol is POST {Prefix}/login/mfa/enrol: {challenge}, answered with the secret of a new authenticator and its otpauth link, as
 // POST /users/{id}/enrol_authenticator does (it replaces an unconfirmed one).
-// ponytail: no cap on how often one challenge asks for a secret; the challenge lives pending_ttl and needs the password.
+// ponytail: no cap on how often one challenge asks for a secret; the challenge lives identity.mfa.login_ttl and needs the password.
 func (m *Identity) loginEnrol(w http.ResponseWriter, r *http.Request) {
 	b, ok := enrolChallengeBody.Read(w, r)
 	if !ok {

@@ -24,32 +24,32 @@ import (
 type registrationSettings struct {
 	dcr, cimd                   *z0.Setting[bool]
 	dcrRate, dcrMax, cimdRate   *z0.Setting[int]
-	cimdMaxDocs, cimdPerAddr    *z0.Setting[int]
-	cimdReserved, dcrPerAddr    *z0.Setting[int]
+	cimdMaxDocs, cimdPerIP      *z0.Setting[int]
+	cimdReserved, dcrPerIP      *z0.Setting[int]
 	dcrUnused, cimdMin, cimdMax *z0.Setting[time.Duration]
-	cimdStaleLimit              *z0.Setting[time.Duration]
+	cimdStaleTTL                *z0.Setting[time.Duration]
 }
 
 func newRegistrationSettings() registrationSettings {
 	return registrationSettings{
-		dcr:            on("identity.registration.enabled", "Whether POST /register lets a client register itself (RFC 7591). Off by default. Who may is a row of the policy (for oauth_client).", false),
-		cimd:           on("identity.client_metadata.enabled", "Whether a client_id that is an https address is read as a Client ID Metadata Document: the server fetches it. Off by default.", false),
-		dcrRate:        num("identity.registration.rate", "How many registrations one address may make within identity.throttle.window.", 10, 1, 10000),
-		dcrMax:         num("identity.registration.max_clients", "How many dynamically registered clients the server keeps: at the limit the oldest one that nobody consented to is deleted to make room for a new one, and a registration is refused when every one has a consent.", 10000, 1, 10000000),
-		cimdRate:       num("identity.client_metadata.fetch_rate", "How many fetches that are not served from the cache one address, and one document address, may cause within identity.throttle.window.", 30, 1, 10000),
-		cimdMaxDocs:    num("identity.client_metadata.max_documents", "How many client metadata documents the server keeps: at the limit the document fetched longest ago that no consent stands on is dropped to make room for a new one, and a new one is not fetched when every one has a consent.", 10000, 1, 10000000),
-		cimdPerAddr:    num("identity.client_metadata.max_per_address", "How many client metadata documents one address (an IPv4 address, an IPv6 /64) may have in the cache: at the limit its own oldest one without a consent is dropped for a new one.", 100, 1, 10000000),
-		cimdReserved:   num("identity.client_metadata.reserved_slots", "How many of the 8 fetch slots only the refresh of a document that is already cached may use (a new document may use the other ones), so that strangers who fetch documents of their own cannot keep a cached client from being refreshed.", 2, 1, 7),
-		dcrPerAddr:     num("identity.registration.max_per_address", "How many registered clients one address (an IPv4 address, an IPv6 /64) may have: at the limit its own oldest one that nobody consented to is deleted for a new one.", 100, 1, 10000000),
-		dcrUnused:      dur("identity.registration.unused_ttl", "How long a dynamically registered client that nobody consented to is kept.", 7*day, time.Hour, 365*day),
-		cimdMin:        dur("identity.client_metadata.min_ttl", "The shortest time a fetched document is kept, whatever its cache headers say (the time when it says none).", 5*time.Minute, 10*time.Second, time.Hour),
-		cimdStaleLimit: dur("identity.client_metadata.stale_limit", "How long past its expiry a cached document is still served when a limit of this server (the fetch rates, the fetch slots) forbids fetching it again; it is never served past max_ttl either. Each such answer is logged.", time.Hour, time.Minute, day),
-		cimdMax:        dur("identity.client_metadata.max_ttl", "The longest time a fetched document is kept, whatever its cache headers say; also how long a cached document is used when the server of the document does not answer.", day, time.Minute, 7*day),
+		dcr:          on("identity.registration.enabled", "Whether POST /register lets a client register itself (RFC 7591). Off by default. Who may is a row of the policy (for oauth_client).", false),
+		cimd:         on("identity.client_metadata.enabled", "Whether a client_id that is an https address is read as a Client ID Metadata Document: the server fetches it. Off by default.", false),
+		dcrRate:      num("identity.registration.rate", "How many registrations one IP address may make within identity.throttle.window.", 10, 1, 10000),
+		dcrMax:       num("identity.registration.max_clients", "How many dynamically registered clients the server keeps: at the limit the oldest one that nobody consented to is deleted to make room for a new one, and a registration is refused when every one has a consent.", 10000, 1, 10000000),
+		cimdRate:     num("identity.client_metadata.fetch_rate", "How many fetches that are not served from the cache one IP address, and one document address, may cause within identity.throttle.window.", 30, 1, 10000),
+		cimdMaxDocs:  num("identity.client_metadata.max_documents", "How many client metadata documents the server keeps: at the limit the document fetched longest ago that no consent stands on is dropped to make room for a new one, and a new one is not fetched when every one has a consent.", 10000, 1, 10000000),
+		cimdPerIP:    num("identity.client_metadata.max_per_ip", "How many client metadata documents one IP address (an IPv4 address, an IPv6 /64) may have in the cache: at the limit its own oldest one without a consent is dropped for a new one.", 100, 1, 10000000),
+		cimdReserved: num("identity.client_metadata.reserved_slots", "How many of the 8 fetch slots only the refresh of a document that is already cached may use (a new document may use the other ones), so that strangers who fetch documents of their own cannot keep a cached client from being refreshed.", 2, 1, 7),
+		dcrPerIP:     num("identity.registration.max_per_ip", "How many registered clients one IP address (an IPv4 address, an IPv6 /64) may have: at the limit its own oldest one that nobody consented to is deleted for a new one.", 100, 1, 10000000),
+		dcrUnused:    dur("identity.registration.unused_ttl", "How long a dynamically registered client that nobody consented to is kept.", 7*day, time.Hour, 365*day),
+		cimdMin:      dur("identity.client_metadata.min_ttl", "The shortest time a fetched document is kept, whatever its cache headers say (the time when it says none).", 5*time.Minute, 10*time.Second, time.Hour),
+		cimdStaleTTL: dur("identity.client_metadata.stale_ttl", "How long past its expiry a cached document is still served when a limit of this server (the fetch rates, the fetch slots) forbids fetching it again; it is never served past max_ttl either. Each such answer is logged.", time.Hour, time.Minute, day),
+		cimdMax:      dur("identity.client_metadata.max_ttl", "The longest time a fetched document is kept, whatever its cache headers say; also how long a cached document is used when the server of the document does not answer.", day, time.Minute, 7*day),
 	}
 }
 
 func (s registrationSettings) all() []z0.AnySetting {
-	return []z0.AnySetting{s.dcr, s.cimd, s.dcrRate, s.dcrMax, s.cimdRate, s.cimdMaxDocs, s.cimdPerAddr, s.cimdReserved, s.dcrPerAddr, s.dcrUnused, s.cimdMin, s.cimdMax, s.cimdStaleLimit}
+	return []z0.AnySetting{s.dcr, s.cimd, s.dcrRate, s.dcrMax, s.cimdRate, s.cimdMaxDocs, s.cimdPerIP, s.cimdReserved, s.dcrPerIP, s.dcrUnused, s.cimdMin, s.cimdMax, s.cimdStaleTTL}
 }
 
 func (m *Identity) cimdOn(ctx context.Context) bool { return m.reg.cimd.Get(ctx) }
@@ -119,7 +119,7 @@ func (m *Identity) refreshClient(ctx context.Context, r *http.Request, id string
 	// the record of the last accepted redirects)
 	switch err := m.pool.QueryRow(ctx, `SELECT expires_at > now(), stale_until > now(), expires_at + make_interval(secs => $2) > now(), failed_at IS NOT NULL,
 		coalesce(failed_at + make_interval(secs => $3) > now(), false) FROM client_metadata WHERE url = $1 AND deleted_at IS NULL`,
-		id, m.reg.cimdStaleLimit.Get(ctx).Seconds(), m.reg.cimdMin.Get(ctx).Seconds()).Scan(&fresh, &usable, &inBound, &failing, &backoff); {
+		id, m.reg.cimdStaleTTL.Get(ctx).Seconds(), m.reg.cimdMin.Get(ctx).Seconds()).Scan(&fresh, &usable, &inBound, &failing, &backoff); {
 	case errors.Is(err, pgx.ErrNoRows):
 	case err != nil:
 		return err
@@ -131,7 +131,7 @@ func (m *Identity) refreshClient(ctx context.Context, r *http.Request, id string
 	// (a throttle writes its attempt on every key it is given). The refresh of a document that is usable (cached, inside stale_until) has its own key and
 	// its own reserved slots, which a fetch of a new document never uses or charges: a stranger who fetches new documents, however many, cannot keep a
 	// cached client from being refreshed. When a limit of ours still forbids the refresh, the cached document is served as the last resort (what was valid,
-	// grants nothing new, a fetch that does not happen cannot be an SSRF) but only until stale_until and stale_limit past its expiry, and each time it is
+	// grants nothing new, a fetch that does not happen cannot be an SSRF) but only until stale_until and stale_ttl past its expiry, and each time it is
 	// logged. A document that was dropped (invalid, another client_id) or is past stale_until is not usable, and a no-store one is never kept past its lifetime.
 	// ponytail: many addresses may each fetch one document address in a window; a negative cache per document if a document server asks for it.
 	refresh := usable && !failing
@@ -269,7 +269,7 @@ func anyList(l []string) []any {
 // ponytail: a requester is its /64 or IPv4 address, so an owner of a /48 holds 65536 of them: the drop of the oldest row, not the per-address limit, is what
 // keeps the table open to others.
 func (m *Identity) makeRoom(ctx context.Context, who string) error {
-	limit, perAddr := int(m.reg.cimdMaxDocs.Get(ctx)), int(m.reg.cimdPerAddr.Get(ctx))
+	limit, perAddr := int(m.reg.cimdMaxDocs.Get(ctx)), int(m.reg.cimdPerIP.Get(ctx))
 	var live, all, mine int
 	if err := m.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE stale_until > now()), count(*), count(*) FILTER (WHERE stale_until > now() AND requester = $1)
 		FROM client_metadata WHERE deleted_at IS NULL`, who).Scan(&live, &all, &mine); err != nil {
@@ -305,7 +305,7 @@ func (m *Identity) makeRoom(ctx context.Context, who string) error {
 	return nil
 }
 
-// staleForOurLimit is nil when the cached document may be served although a limit of ours forbids the fetch (usable and inside stale_limit), and logs
+// staleForOurLimit is nil when the cached document may be served although a limit of ours forbids the fetch (usable and inside stale_ttl), and logs
 // the serve: a flood of them is how an operator sees an attack on the limits.
 func (m *Identity) staleForOurLimit(id string, ok bool, limit string, err error) error {
 	if !ok {

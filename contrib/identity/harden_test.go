@@ -15,12 +15,12 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// Requests that name no client and end nothing share one bucket per address at /token and /revoke (identity.token.address_rate); one that
+// Requests that name no client and end nothing share one bucket per address at /token and /revoke (identity.token.ip_rate); one that
 // refreshes or revokes is never refused, and a client's request is not in the bucket.
 func TestRequestsWithNoClientShareOneBucketPerAddress_Spec_RFC7009_5(t *testing.T) {
 	t.Parallel()
 	m, _, a, _, _ := twoClients(t)
-	m.thrSet.addressRate.Default = 10 // the least
+	m.thrSet.ipRate.Default = 10 // the least
 	signed(t, m, "bob@example.com", goodPassword, true)
 	bob := login(t, m, "bob@example.com")
 	junk := url.Values{"token": {"junk"}}

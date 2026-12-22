@@ -48,7 +48,7 @@ func newProviderSettings() providerSettings {
 		browserIdle:     dur("identity.browser.idle_ttl", "How long a browser session lives unused.", 2*time.Hour, time.Minute, 30*day),
 		browserAbsolute: dur("identity.browser.absolute_ttl", "How long a browser session lives at most, counted from the login.", 8*time.Hour, time.Minute, 90*day),
 		idToken:         dur("identity.provider.id_token_ttl", "How long an ID token is valid (its exp is its iat plus this).", 10*time.Minute, time.Minute, time.Hour),
-		rate: num("identity.provider.authorize_rate", "How many authorization requests (each stores a row of at most 4 KiB until it expires) one address may start within identity.throttle.window.",
+		rate: num("identity.provider.authorize_rate", "How many authorization requests (each stores a row of at most 4 KiB until it expires) one IP address may start within identity.throttle.window.",
 			120, 1, 100000),
 	}
 }

@@ -494,7 +494,7 @@ func (m *Identity) SetRegistration(on bool, rate, maxClients int) {
 }
 
 // SetRegistrationPerAddress sets how many registered clients one address may have.
-func (m *Identity) SetRegistrationPerAddress(n int) { m.reg.dcrPerAddr.Default = n }
+func (m *Identity) SetRegistrationPerAddress(n int) { m.reg.dcrPerIP.Default = n }
 
 // Judge runs the judge of a second factor in a Do of the module's handler (the secret opens for it alone: ctx is the app's, appCtx) and,
 // after the commit, tells a spent recovery code through the bounded mail, as the callers of secondFactor tell it in their own (NIST SP 800-63B-4 4.2).
