@@ -122,7 +122,7 @@ CREATE INDEX "invitations_updated_at_id_idx" ON "invitations" ("updated_at", "id
 
 CREATE INDEX "invitations_email_created_at_id_idx" ON "invitations" ("email", "created_at", "id") WHERE (deleted_at IS NULL);
 
-CREATE INDEX "invitations_status_created_at_id_idx" ON "invitations" ("status","created_at", "id") WHERE (deleted_at IS NULL);
+CREATE INDEX "invitations_status_created_at_id_idx" ON "invitations" ("status", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "invitations_token_digest_idx" ON "invitations" ("token_digest") WHERE (deleted_at IS NULL);
 
