@@ -171,10 +171,10 @@ func (w *bclWorld) rows(t *testing.T, sid, client string) int {
 	return countWhere(t, w.pool, "z0_outbox", "action = 'backchannel_logout' AND record_id = $1::uuid AND tags[1] = $2", sid, client)
 }
 
-// clients is the field clients of the record sid.
+// clients is the field client_ids of the record sid.
 func (w *bclWorld) clients(t *testing.T, sid string) (list string) {
 	t.Helper()
-	if err := w.pool.QueryRow(context.Background(), `SELECT coalesce(clients, '') FROM sessions WHERE id = $1::uuid`, sid).Scan(&list); err != nil {
+	if err := w.pool.QueryRow(context.Background(), `SELECT coalesce(client_ids, '') FROM sessions WHERE id = $1::uuid`, sid).Scan(&list); err != nil {
 		t.Fatal(err)
 	}
 	return list
@@ -273,7 +273,7 @@ func TestACodeRedeemedAfterItsSessionEndedIsRefused(t *testing.T) {
 
 // BCL-1 (Logout.refresh_survives_end, refresh_after_end_no_sid, refresh_appends_nothing, refresh_writes_no_row; control
 // strict_refresh_breaks_offline): while the session lives the refresh's ID token carries its sid; after a logout or the idle prune (neither revokes
-// an offline_access token: S2b) the refresh is 200 with an ID token without sid, the record's clients unchanged and no new delivery row.
+// an offline_access token: S2b) the refresh is 200 with an ID token without sid, the record's client_ids unchanged and no new delivery row.
 func TestARefreshAfterALogoutOrTheIdlePruneHasNoSid(t *testing.T) {
 	t.Parallel()
 	for _, end := range []string{"a logout", "the idle prune"} {
@@ -1088,7 +1088,7 @@ func TestAnEmptyLogoutAddressWritesNoRow(t *testing.T) {
 	exec(t, w.pool, `INSERT INTO client_metadata (id, version, created_at, updated_at, url, name, redirect_uris, post_logout_redirect_uris, scopes, fetched_at, expires_at, stale_until, backchannel_logout_uri)
 		VALUES (gen_random_uuid(), 1, now(), now(), $1, 'Doc', '[]', '[]', 'openid', now(), now() + interval '1 hour', now() + interval '1 hour', '')`, doc)
 	a, sid, _ := w.signIn(t, false, w.c, w.quiet, empty)
-	exec(t, w.pool, `UPDATE sessions SET clients = clients || ' ' || $2 WHERE id = $1::uuid`, sid, doc)
+	exec(t, w.pool, `UPDATE sessions SET client_ids = client_ids || ' ' || $2 WHERE id = $1::uuid`, sid, doc)
 	w.logout(t, a)
 	if c, q, e, d := w.rows(t, sid, w.c.id), w.rows(t, sid, w.quiet.id), w.rows(t, sid, empty.id), w.rows(t, sid, doc); c != 1 || q != 0 || e != 0 || d != 0 {
 		t.Errorf("delivery rows: %d for c (want 1), %d for no address, %d for '', %d for a document's '' (want 0 each)", c, q, e, d)

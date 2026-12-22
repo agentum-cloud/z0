@@ -15,12 +15,29 @@ import (
 func publicPathsOf(m *Identity) []string {
 	var out []string
 	for _, d := range publicRoutes(m) {
-		if !strings.HasPrefix(d.ID, "discovery_") && d.ID != "jwks" && d.ID != "passkey_endpoints" && !slices.Contains(out, d.Path) {
+		if !strings.HasPrefix(d.Path, "/.well-known/") && !slices.Contains(out, d.Path) {
 			out = append(out, d.Path)
 		}
 	}
 	slices.Sort(out)
 	return out
+}
+
+// The route of a discovery document is named by the document, and no two addresses of one issuer share an ID (an issuer with a path has two each).
+func TestTheDiscoveryRoutesAreNamedByTheirDocument(t *testing.T) {
+	t.Parallel()
+	for path, want := range map[string]string{
+		"/.well-known/oauth-authorization-server":          "oauth_authorization_server",
+		"/.well-known/openid-configuration":                "openid_configuration",
+		"/.well-known/oauth-authorization-server/tenant/a": "oauth_authorization_server",
+		"/.well-known/openid-configuration/tenant/a":       "openid_configuration",
+		"/tenant/a/.well-known/oauth-authorization-server": "oauth_authorization_server_appended",
+		"/tenant/a/.well-known/openid-configuration":       "openid_configuration_appended",
+	} {
+		if got := discoveryID(path); got != want {
+			t.Errorf("%s: %q, want %q", path, got, want)
+		}
+	}
 }
 
 // The routes the module declares are the public paths it served before they were routes (Plugin.PublicPaths), and the two of a passkey's

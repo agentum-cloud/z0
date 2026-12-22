@@ -380,8 +380,7 @@ func EmailKey(email string) (string, error) {
 // the resource user, in one [z0.Do] of the module's handler for the principal of ctx (the new user itself when ctx has none): the module's row
 // judges the create (a create is the module's alone, z0.Handler.Only), and the outbox rows of the create carry that actor. ctx must be the context of a request of the app (a handler's, a route's, a
 // public path's, [z0.App.Context]), else the user is not made; never a Hook's (a [z0.Do] inside a Hook is refused: use a handler, a route or the
-// context of the app). A script with no app makes users with [AddUser], which writes as the operator
-// through the engine; the owner the deploy declares is made by the declaration of the start ([z0.WithOwnerLookup]), through the engine too.
+// context of the app). The owner the deploy declares is made by the declaration of the start ([z0.WithOwnerLookup]), through the engine too.
 // ErrInvalidEmail is returned for an address [EmailKey] refuses, ErrEmailTaken for one a live user has.
 func (m *Identity) CreateUser(ctx context.Context, email string, verified bool) (Account, error) {
 	key, err := EmailKey(email)

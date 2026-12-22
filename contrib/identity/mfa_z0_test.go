@@ -128,7 +128,7 @@ func (r *tokRig) factor(t *testing.T, token, state string, left int) {
 	}
 }
 
-// The first code of a new authenticator is recorded, wrong then right, at POST /mfa/totp/confirm as at the forced enrolment (ASVS V16.3.1),
+// The first code of a new authenticator is recorded, wrong then right, at confirm_authenticator as at the forced enrolment (ASVS V16.3.1),
 // Not parallel: it reads the default logger.
 //
 //testhygiene:serial slog.SetDefault: it reads the process log

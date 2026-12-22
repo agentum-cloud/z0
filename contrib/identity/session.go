@@ -403,10 +403,10 @@ func (m *Identity) rotate(ctx context.Context, refresh, resource, clientID strin
 
 // refreshSidSQL reads, in the transaction of a refresh, the instant of its ID token and whether that token carries the sid of its family's code
 // ($1): the session record is not ended, its browser session is live (identity.session_live, $4 the idle limit), it is a session of the token's own
-// user ($2) and it already lists the client ($3). A refresh never appends to clients: after the session ended its ID token has no sid.
+// user ($2) and it already lists the client ($3). A refresh never appends to client_ids: after the session ended its ID token has no sid.
 // Law: Logout.refresh_appends_nothing
 const refreshSidSQL = `SELECT now(), EXISTS (SELECT 1 FROM sessions s JOIN token b ON b.session_id = s.id AND b.kind = 'browser'
-	WHERE s.id = NULLIF($1, '')::uuid AND s.deleted_at IS NULL AND s.user_id = $2::uuid AND $3 = ANY (string_to_array(coalesce(s.clients, ''), ' '))
+	WHERE s.id = NULLIF($1, '')::uuid AND s.deleted_at IS NULL AND s.user_id = $2::uuid AND $3 = ANY (string_to_array(coalesce(s.client_ids, ''), ' '))
 	  AND identity.session_live(b, $4))`
 
 // refreshID is what the ID token of a refresh of the client's family g says (OpenID Core 12.2): the subject, the client, the instant and the

@@ -238,7 +238,7 @@ func TestPasswordChangeEndsEnrol(t *testing.T) {
 	r.call(t, "POST", "/auth/login/mfa/enrol", "", `{"challenge":"`+ch+`"}`, 401, "invalid_code")
 }
 
-// A challenge confirms only the factor made for it: the code of the secret of another challenge of the user, or of one made by POST /mfa/totp, is
+// A challenge confirms only the factor made for it: the code of the secret of another challenge of the user, or of one made by enrol_authenticator, is
 // a wrong code (a try on the challenge), the factor stays unconfirmed, and no token is issued.
 func TestEnrolConfirmsOnlyItsOwnFactor(t *testing.T) {
 	t.Parallel()
@@ -254,7 +254,7 @@ func TestEnrolConfirmsOnlyItsOwnFactor(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM mfa WHERE identity.factor_on(user_id)`); n != 0 || r.count(t, issuedSQL) != before {
 		t.Fatalf("the first challenge confirmed the second's factor: %d confirmed, %d issued", n, r.count(t, issuedSQL)-before)
 	}
-	// a factor made by POST /mfa/totp (no challenge) is not this challenge's either
+	// a factor made by enrol_authenticator (no challenge) is not this challenge's either
 	made := r.call(t, "POST", "/auth/mfa/totp", r.login, `{}`, 201, "")
 	apiSecret, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(s(made, "secret"))
 	if err != nil {

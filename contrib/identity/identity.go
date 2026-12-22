@@ -204,7 +204,7 @@ func (m *Identity) readCommitted(ctx context.Context, fn func(pgx.Tx) error) err
 	return z0.Serializable(ctx, m.pool, fn, z0.ReadCommittedTx())
 }
 
-// startupBudget is the budget of the writes that contend like the start's but are reached outside it (Rewrap, Rotate, the client-id metadata
+// startupBudget is the budget of the writes that contend like the start's but are reached outside it (Rewrap, the rotate of a signing key, the client-id metadata
 // document); the writes of the start have it from its context. PostgreSQL reports a deadlock only after deadlock_timeout
 // (1 s by default), so a budget of 2 s holds one try after the first report. Replicas that start together deadlock on the unique index and each
 // try that is a victim costs that timeout; the owner's rule is that 40001 and 40P01 are retried, so the window is several timeouts long. Twenty

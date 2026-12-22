@@ -82,11 +82,11 @@ CREATE TABLE "sessions" (
   "deleted_by" text NULL,
   "kind" text NOT NULL,
   "auth_time" timestamptz NULL,
-  "client" text NULL,
+  "client_id" text NULL,
   "amr" text NULL,
   "last_used_at" timestamptz NULL,
   "expires_at" timestamptz NULL,
-  "clients" text NULL,
+  "client_ids" text NULL,
   "user_id" uuid NOT NULL,
   PRIMARY KEY ("id")
 );
@@ -1583,7 +1583,7 @@ BEGIN
   INSERT INTO public.z0_outbox (id, handler, resource, record_id, op, version, actor, created_at, status, attempts, due_at, action, tags)
     SELECT gen_random_uuid(), 'identity', 'session', NEW.id, 'delete', NEW.version, NULLIF(current_setting('z0.actor', true), ''), now(), 'pending', 0, now(),
       'backchannel_logout', ARRAY[c, NEW.user_id::text]
-    FROM unnest(string_to_array(NEW.clients, ' ')) AS c
+    FROM unnest(string_to_array(NEW.client_ids, ' ')) AS c
     WHERE EXISTS (SELECT 1 FROM public.oauth_clients o WHERE o.client_id = c AND o.deleted_at IS NULL AND o.backchannel_logout_uri <> '')
        OR EXISTS (SELECT 1 FROM public.client_metadata d WHERE d.url = c AND d.deleted_at IS NULL AND d.backchannel_logout_uri <> '');
   RETURN NULL;

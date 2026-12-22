@@ -190,7 +190,7 @@ func spendProof(tx z0.Tx, pr proofOf) error {
 
 // link is the override of the action link of the user, POST /users/{id}/link (a person's own login, no Via): the identity proof is verified first,
 // outside the transaction (it may call the provider); then, in ONE Do as the person, the nonce is spent (it is the caller's, of their login family,
-// unused), the rows judge the action, and the module creates the link. 201 {link_id}. A refused proof is 401 invalid_proof, a pair that is linked
+// unused), the rows judge the action, and the module creates the link. 201 {login_identity_id}. A refused proof is 401 invalid_proof, a pair that is linked
 // already is 409 conflict (the unique index, a race included), a stale login is the 401 step-up. 404 until [Identity.Linked] was called.
 //
 // Law: Accounts.link_needs_both
@@ -260,6 +260,6 @@ func (m *Identity) link(w http.ResponseWriter, r *http.Request) {
 	case done:
 		m.event(r, "link", "ok", "user", c.id, "link", id)
 		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, http.StatusCreated, map[string]string{"link_id": id})
+		writeJSON(w, http.StatusCreated, map[string]string{"login_identity_id": id})
 	}
 }

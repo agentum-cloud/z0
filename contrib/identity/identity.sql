@@ -397,7 +397,7 @@ CREATE OR REPLACE TRIGGER oauth_grants_revoked BEFORE UPDATE OF deleted_at ON pu
 
 -- session_ended: the end of a session record (deleted_at from NULL to set, whoever writes it: core's delete, the prune, session_settle and every
 -- write it follows, the cascade of the user's delete) leaves, in the ending transaction, one delivery row of OpenID Connect Back-Channel Logout for
--- each client of the record's clients that has a backchannel_logout_uri then (not empty: '' is none, as NULL is): for the handler identity, the action backchannel_logout, the
+-- each client of the record's client_ids that has a backchannel_logout_uri then (not empty: '' is none, as NULL is): for the handler identity, the action backchannel_logout, the
 -- session as record_id and only the client and the user as tags (the delivery reads the address again and signs the logout token then). A plain
 -- INSERT: nothing of z0_outbox is read, so no SERIALIZABLE end takes a predicate lock on it (RT44); the edge in WHEN writes a record's rows once.
 -- Law: Logout.logout_once_per_end
@@ -406,7 +406,7 @@ BEGIN
   INSERT INTO public.z0_outbox (id, handler, resource, record_id, op, version, actor, created_at, status, attempts, due_at, action, tags)
     SELECT gen_random_uuid(), 'identity', 'session', NEW.id, 'delete', NEW.version, NULLIF(current_setting('z0.actor', true), ''), now(), 'pending', 0, now(),
       'backchannel_logout', ARRAY[c, NEW.user_id::text]
-    FROM unnest(string_to_array(NEW.clients, ' ')) AS c
+    FROM unnest(string_to_array(NEW.client_ids, ' ')) AS c
     WHERE EXISTS (SELECT 1 FROM public.oauth_clients o WHERE o.client_id = c AND o.deleted_at IS NULL AND o.backchannel_logout_uri <> '')
        OR EXISTS (SELECT 1 FROM public.client_metadata d WHERE d.url = c AND d.deleted_at IS NULL AND d.backchannel_logout_uri <> '');
   RETURN NULL;

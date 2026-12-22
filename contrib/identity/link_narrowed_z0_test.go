@@ -19,7 +19,7 @@ func TestANarrowedLoginLinksWithTheScopeOfTheLinkAlone(t *testing.T) {
 	d, _ := linkWorld(r)
 	id, tk := r.user(t, "ann@example.com")
 	r.exec(t, `UPDATE token SET scopes = 'users:begin_link users:link' WHERE actor_id = $1`, id)
-	r.linked(t, d, id, s(tk, "access_token"), "s1") // 201 and a link_id, or it fails
+	r.linked(t, d, id, s(tk, "access_token"), "s1") // 201 and a login_identity_id, or it fails
 	if n := r.liveLinks(t, id); n != 1 {
 		t.Errorf("%d login_identity rows after the link of a narrowed login, want 1", n)
 	}

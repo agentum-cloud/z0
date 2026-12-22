@@ -21,7 +21,7 @@ import (
 )
 
 // OpenID Connect Back-Channel Logout 1.0, the provider's side. A session record lists the clients that got an ID token
-// whose sid is the session (its field clients, appended by the redemption of a code: joinSQL). When the record ends, whoever ends it, the trigger
+// whose sid is the session (its field client_ids, appended by the redemption of a code: joinSQL). When the record ends, whoever ends it, the trigger
 // identity.session_ended leaves one row in the outbox for each listed client that has a backchannel_logout_uri: the handler identity, the action
 // backchannel_logout, the session as the record and the client and the user as the tags, nothing else. The module's handler delivers each row
 // (deliverLogout): it reads the client's address again, signs a NEW logout token (a token signed at the end would have expired by a retry), and

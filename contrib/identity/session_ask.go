@@ -18,7 +18,7 @@ import (
 
 // Session is the resource of a login: the record of the family of tokens one login made (the API's access and refresh tokens, or the
 // browser's cookie), the table sessions. Every path that issues a token or a browser session first asks the table of session, in the
-// transaction that issues, with a create whose New is {user_id, client}; a refusal issues nothing. Then, in the same transaction, the module
+// transaction that issues, with a create whose New is {user_id, client_id}; a refusal issues nothing. Then, in the same transaction, the module
 // makes the record (id = the family). The record is immutable: made by a login, listed and read by its user, and deleted, which revokes the
 // family in the same transaction (the trigger identity.session_deleted); [Identity.Verify] never reads it. The table in force says who may get a
 // login: the shipped seed allows every create (a login of a user is the module's own business), lets a person read and delete their own, and
@@ -42,15 +42,15 @@ func (Session) Fields() []z0.Field {
 	return []z0.Field{
 		z0.Enum("kind").Values(sessionLogin, sessionBrowser).Default(sessionLogin).Comment("login: access and refresh tokens; browser: the cookie of the pages."),
 		z0.Time("auth_time").Optional().Comment("When the user signed in."),
-		z0.String("client").MaxLen(255).Optional().Comment("Asked only: the OAuth client the login is made for; empty for a login of the user's own. A client's tokens make no record."),
+		z0.String("client_id").MaxLen(255).Optional().NotEdge().Comment("Asked only: the OAuth client the login is made for, by its public identifier; empty for a login of the user's own. A client's tokens make no record. Not an edge: a Client Identifier URL names no record."),
 		z0.String("amr").MaxLen(100).Generated().Comment("The methods of the login, separated by spaces (RFC 8176), as the newest token of the family says."),
-		z0.Time("last_used_at").Generated().Comment("When the session was made."),
+		z0.Time("last_used_at").Generated().Comment("Of a login, when it was made (a use does not move it); of a browser session, its last use."),
 		z0.Time("expires_at").Generated().Comment("When the family's tokens end: the longest of them at the login, raised by each refresh to the end of its new token, lowered to the instant the last live token is revoked."),
-		z0.String("clients").MaxLen(maxClientsList).Generated().Comment("Of a browser session: the OAuth clients given an ID token whose sid is this session, by their client_id, separated by spaces, each once. Each of them that has a backchannel_logout_uri is told when the session ends (OpenID Connect Back-Channel Logout)."),
+		z0.String("client_ids").MaxLen(maxClientsList).Generated().Comment("Of a browser session: the OAuth clients given an ID token whose sid is this session, by their client_id, separated by spaces, each once. Each of them that has a backchannel_logout_uri is told when the session ends (OpenID Connect Back-Channel Logout)."),
 	}
 }
 
-// maxClientsList is the stated bound of a session's clients: the list grows only by a code the person redeems for a client they consented to.
+// maxClientsList is the stated bound of a session's client_ids: the list grows only by a code the person redeems for a client they consented to.
 const maxClientsList = 16000
 
 // Edges: user is the account the login is for (the column user_id). A delete of the user deletes its records, each judged by the rows of
@@ -174,7 +174,7 @@ func (m *Identity) askSession(ctx context.Context, tx pgx.Tx, a sessionAsk) erro
 		rec["user_id"] = a.user
 	}
 	if a.client != "" {
-		rec["client"] = a.client
+		rec["client_id"] = a.client
 	}
 	req := z0.Request{Resource: "session", Op: z0.OpCreate, New: rec, At: now}
 	who := z0.Principal{Actor: a.actor, Kind: a.kind, Claims: map[string]any{"amr": amr, "auth_time": auth.Unix()}}

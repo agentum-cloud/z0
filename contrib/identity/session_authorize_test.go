@@ -48,7 +48,7 @@ func reuseAppWith(t *testing.T, rows func(second cfx) string, edit func(*Identit
 
 // needMFAFor denies a code for client c made from a session whose methods lack mfa.
 func needMFAFor(c cfx) string {
-	return `{"key":"mfa-for-second","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","eq":"create"},{"field":"client","ne":null},{"field":"client","eq":"` + c.id + `"},{"field":"$request.amr","lacks":"mfa"}]},"then":{"effect":"deny"}}`
+	return `{"key":"mfa-for-second","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","eq":"create"},{"field":"client_id","ne":null},{"field":"client_id","eq":"` + c.id + `"},{"field":"$request.amr","lacks":"mfa"}]},"then":{"effect":"deny"}}`
 }
 
 // loggedIn signs a user in at the first client (a code is issued) and returns the browser that holds the session.
@@ -120,7 +120,7 @@ func TestAuthorizeReuseAsked(t *testing.T) {
 func TestAuthorizeReuseDenied(t *testing.T) {
 	t.Parallel()
 	m, pool, through, first, second := reuseApp(t, func(c cfx) string {
-		return `{"key":"no-second","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","eq":"create"},{"field":"client","ne":null},{"field":"client","eq":"` + c.id + `"}]},"then":{"effect":"deny"}}`
+		return `{"key":"no-second","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","eq":"create"},{"field":"client_id","ne":null},{"field":"client_id","eq":"` + c.id + `"}]},"then":{"effect":"deny"}}`
 	})
 	x := signed(t, m, "x@example.com", goodPassword, true)
 	a := loggedIn(t, m, through, first, "x@example.com")

@@ -98,7 +98,7 @@ func TestClientCredentialsAmrEmpty(t *testing.T) {
 	if amr, ok := who.Claims["amr"].([]string); !ok || amr == nil || len(amr) != 0 {
 		t.Errorf("the question saw amr %#v", who.Claims["amr"])
 	}
-	if _, ok := req.New["user_id"]; ok || req.New["client"] == nil || who.Kind != z0.KindService {
+	if _, ok := req.New["user_id"]; ok || req.New["client_id"] == nil || who.Kind != z0.KindService {
 		t.Errorf("the question: %+v as %+v", req, who)
 	}
 }

@@ -4,9 +4,9 @@
 package identity
 
 import (
-	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/agentum-cloud/z0"
 )
@@ -62,8 +62,8 @@ func (m *Identity) routes() []z0.Route {
 		rs = append(rs, z0.Route{Method: http.MethodGet, Path: passkeyEndpointsPath, ID: "passkey_endpoints", Summary: "The Passkey Endpoints document: where a passkey is made and managed",
 			Public: true, CrossOrigin: true, Handler: publicDocument(m.passkeyEndpoints)})
 	}
-	for i, p := range m.providerPaths() { // the public documents (discovery, the JWKS): a script of any origin reads them
-		d := z0.Route{Method: http.MethodGet, Path: p, ID: fmt.Sprintf("discovery_%d", i), Summary: "The discovery document (RFC 8414, OpenID Connect Discovery)",
+	for _, p := range m.providerPaths() { // the public documents (discovery, the JWKS): a script of any origin reads them
+		d := z0.Route{Method: http.MethodGet, Path: p, ID: discoveryID(p), Summary: "The discovery document (RFC 8414, OpenID Connect Discovery)",
 			Public: true, CrossOrigin: true, Handler: publicDocument(m.serveMetadata)}
 		if p == jwksPath {
 			d.ID, d.Summary, d.Handler = "jwks", "The public signing keys (RFC 7517)", publicDocument(m.jwks)
@@ -71,6 +71,19 @@ func (m *Identity) routes() []z0.Route {
 		rs = append(rs, d)
 	}
 	return rs
+}
+
+// discoveryID is the ID of the route of a discovery document: its well-known name, and with _appended the second address of an issuer that has a
+// path (providerPaths: the name after the path, where older clients look).
+func discoveryID(path string) string {
+	id, name := "oauth_authorization_server", metadataPath
+	if strings.HasPrefix(path, openidMetadataName) || strings.HasSuffix(path, openidMetadataName) {
+		id, name = "openid_configuration", openidMetadataName
+	}
+	if !strings.HasPrefix(path, name) {
+		id += "_appended"
+	}
+	return id
 }
 
 // factorRoutes are the overrides of the second factor of a user, each on the caller's own record (a person's login, no Via): the answer of
@@ -129,7 +142,7 @@ func (m *Identity) linkRoutes() []z0.Route {
 	}, {
 		Method: post, Path: "/users/{id}/link", ID: "link_user", Status: http.StatusCreated,
 		Summary: "Link another provider's sign-in to the caller's account: the provider's token (proof) holds the nonce of begin_link and this API's audience",
-		Body:    linkBody, Answer: z0.Body{z0.String("link_id").NotEdge().Comment("The id of the login_identity the link made.")}, Handler: http.HandlerFunc(m.link),
+		Body:    linkBody, Answer: z0.Body{z0.String("login_identity_id").NotEdge().Comment("The id of the login_identity the link made.")}, Handler: http.HandlerFunc(m.link),
 	}}
 }
 
