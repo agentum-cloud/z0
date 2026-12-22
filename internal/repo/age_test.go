@@ -19,7 +19,7 @@ import (
 // the version in the making), and fails when the version in the making is two minors or more after it, unless the row is listed in
 // clockExceptions with its reason and the release that must close it. An exception that is not needed, or that is due, fails too.
 // A row renamed keeps the clock of its name at the tag (renamed), and a row Experimental at the newest tag that has no row now is
-// renamed or deleted, so a rename never starts a clock again unseen. A row that was Experimental, promoted and Experimental again
+// renamed or deleted, and every name a rename maps to is a row now, so a rename never starts a clock again unseen. A row that was Experimental, promoted and Experimental again
 // counts from its first tag.
 
 // clockException is a row whose clock was reset by the owner: Reason says why, Close is the release (major*1000+minor) at which it
@@ -58,6 +58,7 @@ var clockExceptions = map[string]clockException{
 	"A PUT that omits a Secret keeps it":                    {"follows Secret, whose clock was reset", 7},
 	"Writers, the optional method of a schema":              {"follows z0_writers and Request.Writers, whose clocks were reset", 7},
 	"The authentication in OpenAPI and the explorer":        {"follows the authentication API, whose clock was reset", 7},
+	"WithPlugin":                                            {"WithHandler is the field Handler of Plugin (18.58); Handler.Match takes a context", 7},
 }
 
 // renamed maps the name of a row now to its name at a tag, so that the row keeps that name's clock.
@@ -69,6 +70,7 @@ var renamed = map[string]string{
 	"Scopes, Principal.CheckScopes": "Scopes, HoldsScope, Principal.CheckScopes",
 	"Strict, the method of FieldBuilder and of EdgeBuilder": "Strict, the method of FieldBuilder",
 	"WithAnonymous, Request.Anonymous":                      "WithAnonymous, the schema method Public() []Op, Request.Anonymous",
+	"WithPlugin":                                            "WithHandler",
 	"ParseKind, NarrowKind":                                 "KindSystem, ParseKind",
 	"Comment of an action and of a schema":                  "Comment of a move and of a schema",
 	"Condition.Check, Condition.Bind, Decl, Env, Env.Inputs, Slot, SubjectSlot, ResourceSlot":                        "Condition.Check, Condition.Bind, Decl, Env, Slot, Mode, ModeFlow, ModeScope, SubjectSlot, ExistsSlot",
@@ -82,7 +84,7 @@ var renamed = map[string]string{
 // deleted lists the rows Experimental at the newest tag whose surface is gone (its CHANGELOG line says so).
 var deleted = []string{
 	"`settings force` `-reason`", "`Z0_STORE`", "`z0_operator_log`", "`z0.http` `z0.db`",
-	"WithPrincipal", "WithUnsafeOpenAccess", "WithPublic", "WithDocs", "WithHandler",
+	"WithPrincipal", "WithUnsafeOpenAccess", "WithPublic", "WithDocs",
 }
 
 var (
@@ -113,6 +115,11 @@ func oldRows(docs map[int]string, now string, current int, exceptions map[string
 			if rowOf(now, r) == "" && !slices.Contains(was, r) && !slices.Contains(deleted, r) {
 				out = append(out, "a row gone with no rename or delete: "+r)
 			}
+		}
+	}
+	for r := range renamed {
+		if rowOf(now, r) == "" {
+			out = append(out, "a rename to a row that is not there: "+r)
 		}
 	}
 	for _, v := range tags {
@@ -246,6 +253,7 @@ func TestTheExceptionsAreTheOnesTheOwnerSet(t *testing.T) {
 		"A PUT that omits a Secret keeps it":                    7,
 		"Writers, the optional method of a schema":              7,
 		"The authentication in OpenAPI and the explorer":        7,
+		"WithPlugin":                                            7,
 	}
 	got := map[string]int{}
 	for r, ex := range clockExceptions {
@@ -298,5 +306,9 @@ func TestTheClockOfTheRowsIsKept(t *testing.T) {
 	}
 	if got := oldRows(tagged, renamedNow, 3, ex, moved, nil); len(got) != 1 || got[0] != "a row gone with no rename or delete: Dropped" {
 		t.Errorf("a row gone with no delete must fail: %v", got)
+	}
+	// a renamed row renamed again leaves its key with no row
+	if got := oldRows(tagged, renamedNow, 3, ex, map[string]string{"New": "Moved", "Newer": "Moved"}, []string{"Dropped"}); len(got) != 1 || got[0] != "a rename to a row that is not there: Newer" {
+		t.Errorf("a rename to a row that is not there must fail: %v", got)
 	}
 }
