@@ -45,7 +45,7 @@ func (APIKey) Fields() []z0.Field {
 		z0.String("audience").MinLen(1).MaxLen(2000).Pattern(z0.ScopeListPattern).Immutable().Comment("The addresses the key is for, separated by spaces: within the minter's."),
 		z0.Time("expires_at").Optional().Immutable().Comment("When the key stops working; none: the longest life the setting identity.api_key.max_ttl gives, or no end when that is 0."),
 		z0.Time("last_used_at").Generated().Comment("The last use, to the minute: usage tracking written by the verifier, so a use changes no version and no ETag."),
-		z0.String("minted_by_session").MaxLen(36).Optional().Immutable().HookSet().Comment("The id of the session (the family of tokens) the key was made from; informational, revoking the session does not revoke the key."),
+		z0.String("minted_by_session").MaxLen(36).Optional().Immutable().HookSet().Comment("The id of the session (the family of tokens) the key was made from; informational, revoking the session does not revoke the key."), //mutant:equivalent const-swap a UUID the Hook sets is 36 characters: no longer value reaches the bound
 		z0.Enum("kind").Values(string(z0.KindAgent), string(z0.KindService)).Optional().Immutable().Comment("What holds the key, declared at its mint: agent or service; none for a key made before the kind existed."),
 		z0.Enum("status").Values(apiKeyStatusPending, apiKeyStatusActive).Default(apiKeyStatusPending).Strict().Comment("pending: made, not yet activated by a person, no key exists; active: the key works. Moves by activate alone."),
 		z0.String("digest").Digest(prefixKey).Comment("The SHA-256 of the key, in hex: the key itself is shown once and kept nowhere."),
