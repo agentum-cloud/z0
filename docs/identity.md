@@ -610,7 +610,8 @@ A row asks for a scope by reading `$request.scopes` (`has` of one scope), and a 
 The actor is the user's id. A key's `Principal` has no `auth_time` and `Claims["token_kind"]` is `"key"`: a row that wants a recent login refuses both.
 
 **The references of a write.** A `Ref` the client's body names and the write changes asks the token `<target plural>:read` and the rows of
-the target's `get`. A `Ref` the body names unchanged, or that a Hook sets, asks the rows alone. A `Ref` an update or a patch keeps (left out
+the target's `get`. A `Ref` the body names unchanged, or that a Hook or a PUT's `Default` sets, asks the rows alone (a PUT's body is the
+client's members, taken before the Defaults go in). A `Ref` an update or a patch keeps (left out
 of the body and unchanged) asks nothing: its target stays live while the record names it. A create and a restore ask the rows of every `Ref`.
 So a login narrowed to `notes:read api_keys:create api_keys:activate` mints a key with no `users:read` (the key's `actor_id` is the Hook's,
 judged by the rows of `user`), and the activate of a pending key reads nothing of its user. A judged `Ref` whose target is hidden, deleted or

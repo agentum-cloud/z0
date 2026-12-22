@@ -185,6 +185,11 @@ func (p *Plan) worstRows(action string) (as, ds []match, err error) {
 	env.Worst = true
 	env.Slots["request"] = condition.Slot{Fields: env.Slots["request"].Fields, Rec: map[string]any{"action": action}}
 	env.Slots["actor"] = condition.Slot{Fields: env.Slots["actor"].Fields}
+	return p.boundRows(env)
+}
+
+// boundRows are the allow and the deny rows bound in env, every row not FALSE kept: what worstRows and [Judge.Patchable] read.
+func (p *Plan) boundRows(env condition.Env) (as, ds []match, err error) {
 	for i := range p.rows {
 		r := &p.rows[i]
 		m := match{row: r, always: r.when == nil}

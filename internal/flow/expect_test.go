@@ -122,9 +122,9 @@ func TestTheSaveOfARowEntry(t *testing.T) {
 }
 
 // expect_unreachable (19.11, from 18.23 G1 L1 and G3 L11): a call of an action past its From is judged as a patch, so under a table where no
-// allow row of the action may judge a patch, expect: ["action_refused"] is never met. G1's gl-lock expected it of lock_fiscal_period, G3's
-// people-offboard of revoke_invitation in an each's body: the save warns at the step's expect and keeps the definition, the action asked by
-// name. A table with such a row, no table in force, a row entry, another code, a call of no action and a save with no table reader warn
+// allow row may judge a patch by a run of the flow, expect: ["action_refused"] is never met. G1's gl-lock expected it of lock_fiscal_period,
+// G3's people-offboard of revoke_invitation in an each's body: the save warns at the step's expect and keeps the definition, the table asked
+// for the flow of the version saved. A table with such a row, no table in force, a row entry, another code, a call of no action and a save with no table reader warn
 // nothing; nor does a table the caller may not get (its decision row, as a step's decision is found), unless the save is the seed's own; nor
 // a resource no decision names. The real table read through the judge is the root's TestAnUnreachableExpectWarnsOnlyToItsReader.
 func TestAnUnreachableExpectWarns(t *testing.T) {
@@ -138,10 +138,10 @@ func TestAnUnreachableExpectWarns(t *testing.T) {
 		{Name: "invitation", Plural: "invitations", Fields: []model.Field{status("pending", "accepted", "revoked")}, Actions: []model.Action{
 			{Name: "revoke", Field: "status", From: []string{"pending"}, To: "revoked"}}},
 	}
-	tables := map[string]bool{"fiscal_period": false, "invitation": false} // in force, by resource: whether a row of the action may judge a patch
+	tables := map[string]bool{"fiscal_period": false, "invitation": false} // in force, by resource: whether a row may judge a run's patch
 	var asked []string
-	patchable := func(_ context.Context, r, action string) (patch, inForce bool, err error) {
-		asked = append(asked, r+"."+action)
+	patchable := func(_ context.Context, r, flowID string) (patch, inForce bool, err error) {
+		asked = append(asked, r+"."+flowID)
 		patch, inForce = tables[r]
 		return patch, inForce, nil
 	}
@@ -191,9 +191,9 @@ func TestAnUnreachableExpectWarns(t *testing.T) {
 			step := model.WithStep(ctx, true)
 			req = model.MarkStep(step, model.Request{At: req.At, Outer: &model.Request{Resource: ResDecision, Op: model.OpCreate}})
 		}
-		set, err := cat.check(ctx, req, nil, map[string]any{"definition": def})
-		if c.want != "" && !slices.Contains(asked, "fiscal_period.lock") && !slices.Contains(asked, "invitation.revoke") {
-			t.Errorf("%s: asked %v, not the action of the step", name, asked)
+		set, err := cat.check(ctx, req, nil, map[string]any{"flow_id": "f-1", "definition": def})
+		if c.want != "" && !slices.Contains(asked, "fiscal_period.f-1") && !slices.Contains(asked, "invitation.f-1") {
+			t.Errorf("%s: asked %v, not the resource of the step for the run of the flow", name, asked)
 		}
 		if c.hidden && !c.own && asked != nil {
 			t.Errorf("%s: a table the caller may not get was read: %v", name, asked)

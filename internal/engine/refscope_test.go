@@ -246,6 +246,35 @@ func TestAWriteJudgesTheReferencesItNamesAndNeverAKeptOne(t *testing.T) {
 	}
 }
 
+// Law: RefScope.one_action_one_scope. A PUT's named set is the client's body before PrepareReplace puts the Defaults in: a PUT that leaves a
+// defaulted Ref out asks its token no parts:read for the Default and commits on uses:update alone (the rows still judge the Default: the test
+// above refuses a hidden one), while the same Ref named in the body asks parts:read, which the token lacks: 400 unknown_reference.
+func TestAReplaceThatLeavesADefaultedReferenceOutAsksTheTokenNothingOfIt(t *testing.T) {
+	t.Parallel()
+	p := newParts(t)
+	u, err := p.create(model.Record{"part_id": p.id["s"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := model.WithActor(t.Context(), model.Actor{ID: "alice", Token: &model.Token{Scopes: []string{"uses:update"}, Check: true}})
+	put := func(body model.Record) error {
+		if err := engine.PrepareReplace(p.use, body); err != nil {
+			return err
+		}
+		return p.store.Do(t.Context(), func(tx model.Tx) error {
+			_, _, err := engine.OpUpdate(tok, tx, p.use, u, body, model.Stamp{}, 0)
+			return err
+		})
+	}
+	missAt(t, "a PUT whose body names the Default, no parts:read", put(model.Record{"note": "named", "part_id": dflt}))
+	if err := put(model.Record{"note": "left out"}); err != nil {
+		t.Errorf("a PUT that leaves the defaulted Ref out, no parts:read: %v, want it committed", err)
+	}
+	if got := p.partOf(u); got != dflt {
+		t.Errorf("the use names %v after the PUT, want its Default %s", got, dflt)
+	}
+}
+
 // Law: RefScope.named_cases. An inner write (a Hook's Writer) has no client body: its own record decides which Refs are kept, so a patch of a
 // use whose part the actor no longer gets commits, as the client's own would.
 func TestAnInnerWriteKeepsTheReferencesItsOwnRecordKeeps(t *testing.T) {

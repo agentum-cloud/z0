@@ -93,17 +93,18 @@ var (
 	ErrReadOnly = errors.New("z0: write in a read-only transaction")
 )
 
-// Retried says err holds a failure the transaction is run again for: a serialization failure (SQLSTATE 40001) or a deadlock (40P01), seen by
-// the SQLState of the database's error inside it (pgconn.PgError has one), so a layer above the store tells it without the driver. Such an
-// error is expected under contention: it is logged at Debug, never at Error.
-func Retried(err error) bool {
+// retried says err holds a failure the transaction is run again for: a serialization failure (SQLSTATE 40001) or a deadlock (40P01), seen by
+// the SQLState of the database's error inside it (pgconn.PgError has one). Such an error is expected under contention: it is logged at Debug,
+// never at Error. It is FailLevel's alone, unexported: a loop elsewhere that ran a write again on it would hide from z0vet's retry rule, which
+// sees only the codes written out.
+func retried(err error) bool {
 	var s interface{ SQLState() string }
 	return errors.As(err, &s) && (s.SQLState() == "40001" || s.SQLState() == "40P01")
 }
 
-// FailLevel is the level of the log line of a failure that is run again: Debug for a Retried one, Error for any other.
+// FailLevel is the level of the log line of a failure that is run again: Debug for a retried one (40001, 40P01), Error for any other.
 func FailLevel(err error) slog.Level {
-	if Retried(err) {
+	if retried(err) {
 		return slog.LevelDebug
 	}
 	return slog.LevelError

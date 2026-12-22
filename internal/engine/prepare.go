@@ -207,12 +207,15 @@ func madeFaults(r model.Resource, body model.Record) (errs []FieldError) {
 // back; OpUpdate keeps the stored value. A Secret sent as null is removed (refused when required). A guarded field (one a guard reads the
 // stored value of: Strict, Immutable, HookSet, Generated, a moved Enum, a File...) is left to OpUpdate as the body has it, with no Default and
 // no Check: whether the caller's mask hides it decides whether it is outside the write (refused when named, kept as stored) or takes the
-// body's value or its Default, and only OpUpdate knows the caller.
+// body's value or its Default, and only OpUpdate knows the caller. Any other Default is checked here and then taken out again, so OpUpdate
+// gives it as well: the body a PUT hands on holds the client's members alone, the set check A asks the token for (a Default is no member the
+// client named; the rows still judge its value).
 // Law: MaskWrite.put_of_get_keeps
+// Law: RefScope.token_read_through_body_edges
 func PrepareReplace(r model.Resource, rec model.Record) error {
-	empty := map[string]bool{} // the guarded members the body leaves out (false) or sends as null (true)
+	empty := map[string]bool{} // the guarded or defaulted members the body leaves out (false) or sends as null (true)
 	for _, f := range r.Fields {
-		if v, sent := rec[f.Name]; guarded(r, f) && v == nil {
+		if v, sent := rec[f.Name]; (guarded(r, f) || f.Default != nil) && v == nil {
 			empty[f.Name] = sent
 		}
 	}

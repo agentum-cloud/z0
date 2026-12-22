@@ -522,7 +522,8 @@ func stored(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, by 
 // OpUpdate makes rec (the new user fields, PrepareReplace's) the record id; ok is false when there is no live record the actor can see. The
 // guarded fields PrepareReplace left are given here, where the caller's mask is known: one outside the caller's write keeps its stored value
 // (a body that names it is refused before), any other takes the body's value or its Default (none for a field the module or the database
-// gives) and is held to Check.
+// gives) and is held to Check. Every other Default the body leaves out is given here too (PrepareReplace checked it), after withBody: the
+// body's names are the client's alone.
 // Law: MaskWrite.put_of_get_keeps
 func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	ctx = withBody(begin(ctx, by), rec)
@@ -530,7 +531,7 @@ func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec
 		out := outsideOf(r, hidden)
 		full := maps.Clone(rec) // a copy: rec stays the client's body, which finish judges
 		for _, f := range r.Fields {
-			if guarded(r, f) && !out[f.Name] && !f.Given() && f.Default != nil && full[f.Name] == nil {
+			if !out[f.Name] && !f.Given() && f.Default != nil && full[f.Name] == nil {
 				full[f.Name] = model.DefaultValue(f)
 			}
 		}

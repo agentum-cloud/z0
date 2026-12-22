@@ -210,21 +210,23 @@ func (j *Judge) Hides(resource string) func(ctx context.Context, rd model.Reader
 	}
 }
 
-// Patchable says whether some allow row of the table in force of resource that may judge the action may also judge a patch, the request a
-// call of that action on a record past its From is judged as (the engine derives no action then): with none, that call is refused by the
-// table, never action_refused. A row of the action alone, or of a patch alone (a person's edit, which names no caller of the action), is
-// none. inForce is false when no table is in force (or it is closed): the resource refuses every call, and the table that comes later
-// decides.
-func (j *Judge) Patchable(rd model.Reader, resource, action string) (patch, inForce bool, err error) {
+// Patchable says whether some allow row of the table in force of resource may judge a patch by a run of the flow flowID: the request a call
+// of an action on a record past its From is judged as (the engine derives no action then), with none of which that call is refused by the
+// table, never action_refused. The rows are bound as the run acts (runPrincipal of the root): the action patch, the kind service and the actor
+// the flow's id, every other fact NULL (the run's chain, its token, its instant), and a row not FALSE then may judge it. A row of another
+// action, of a person's edit or of another actor is none; a row whose test the fold leaves NULL counts, so the save warns only of a call
+// no run of this flow can meet. inForce is false when no table is in force (or it is closed): the resource refuses every call, and the
+// table that comes later decides.
+func (j *Judge) Patchable(rd model.Reader, resource, flowID string) (patch, inForce bool, err error) {
 	_, p, err := j.inForce(rd, resource)
 	if err != nil || p == nil || p.Closed != "" {
 		return false, false, err
 	}
-	return slices.ContainsFunc(p.rows, func(r planRow) bool {
-		acts, _ := actionIs(r.when, action)
-		patches, _ := actionIs(r.when, string(model.OpPatch))
-		return r.then.Effect == allow && acts && patches
-	}), true, nil
+	env := Facts{}.env(p.res)
+	env.Slots["request"] = condition.Slot{Fields: env.Slots["request"].Fields, Rec: map[string]any{"action": string(model.OpPatch), "kind": string(model.KindService)}}
+	env.Slots["actor"] = condition.Slot{Fields: env.Slots["actor"].Fields, Rec: map[string]any{"id": flowID, "present": true}}
+	as, _, err := p.boundRows(env)
+	return len(as) > 0, true, err
 }
 
 // source is the decision table that judges a resource: its name and the id of its version in force.

@@ -33,8 +33,8 @@ func TestRetriedReadsTheCodeOfTheError(t *testing.T) {
 		if want {
 			level = slog.LevelDebug
 		}
-		if Retried(err) != want || FailLevel(err) != level {
-			t.Errorf("%v: Retried %v, FailLevel %v; want %v, %v", err, Retried(err), FailLevel(err), want, level)
+		if retried(err) != want || FailLevel(err) != level {
+			t.Errorf("%v: Retried %v, FailLevel %v; want %v, %v", err, retried(err), FailLevel(err), want, level)
 		}
 	}
 }

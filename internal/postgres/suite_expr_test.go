@@ -549,6 +549,11 @@ func whereUnknownBreaks(t *testing.T, s model.Store) {
 		x := `{"` + fn + `":{"resource":"specimen","field":"v_int","where":{"any":[{"field":"v_int","eq":4},` + by0 + `]}}}`
 		cases = append(cases, exprCase{x, `{"field":"$input.x","eq":4}`, model.TriUnknown}, exprCase{x, xIsNull, model.TriUnknown})
 	}
+	// where_unknown_refuses (other_lines_story): no record is TRUE and ("a", NULL) is NULL, so the sum is unknown, never the 0 of no record
+	noneTrue := `{"sum":{"resource":"specimen","field":"v_int","where":{"field":"v_int","eq":5}}}`
+	for _, doc := range []string{`{"field":"$input.x","eq":0}`, xIsNull, `{"field":"$input.x","gt":0}`} {
+		cases = append(cases, exprCase{noneTrue, doc, model.TriUnknown})
+	}
 	// every record is FALSE on the first condition, so what cannot be computed is never reached
 	exprCases(t, s, append(cases, countIs(countAll(isNone, by0), 0)))
 }

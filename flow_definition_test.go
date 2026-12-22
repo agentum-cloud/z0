@@ -506,9 +506,9 @@ func TestSaveFindsOnlyTheTablesTheCallerMayRead(t *testing.T) {
 }
 
 // TestAnUnreachableExpectWarnsOnlyToItsReader (19.11 FIX1, F1 and F2): a save warns expect_unreachable of a call of approve that expects
-// action_refused when no allow row of approve in the table in force of refund_request may judge a patch, as the judge reads it. G1 L1's shape
-// (a person's edit, a patch row of no caller of approve, beside the approve rows) warns, so a person's patch row hides nothing; a row of
-// approve and a patch does not. A caller who may not get the decision of refund_request is told nothing either way: the save answers the
+// action_refused when no allow row of the table in force of refund_request may judge a patch by a run of the flow, as the judge reads it.
+// G1 L1's shape (a person's edit beside the approve rows) warns, so a person's patch row hides nothing; a row of approve and a patch does
+// not, nor (19.11 D1) a patch row of the flow apart from its approve row. A caller who may not get the decision of refund_request is told nothing either way: the save answers the
 // same whether the hidden table has that row or not. The seed's own save of the flow reads the table it made, so its version warns under
 // G1's shape whoever may read the table.
 func TestAnUnreachableExpectWarnsOnlyToItsReader(t *testing.T) {
@@ -517,6 +517,7 @@ func TestAnUnreachableExpectWarnsOnlyToItsReader(t *testing.T) {
 		`{"key":"staff-approves","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}},` +
 		`{"key":"flow","when":{"all":[{"field":"$request.kind","eq":"service"},{"field":"$request.action","in":["get","approve"]}]},"then":{"effect":"allow"}}]`
 	patched := strings.Replace(g1, `"in":["get","approve"]`, `"in":["get","approve","patch"]`, 1)
+	apart := strings.TrimSuffix(g1, "]") + `,{"key":"flow-patches","when":{"all":[{"field":"$request.kind","eq":"service"},{"field":"$request.action","eq":"patch"}]},"then":{"effect":"allow"}}]`
 	def := `{` + onCreate + `"steps":[{"stepId":"a","operationId":"approve_refund_request","parameters":{"id":"$input.id"},"expect":["action_refused"]}]}`
 	for name, c := range map[string]struct {
 		rows        string
@@ -524,6 +525,7 @@ func TestAnUnreachableExpectWarnsOnlyToItsReader(t *testing.T) {
 	}{
 		"G1 L1's shape, read":       {g1, true, true},
 		"a patch row of approve":    {patched, true, false},
+		"D1: a flow's patch apart":  {apart, true, false},
 		"G1 L1's shape, hidden":     {g1, false, false},
 		"a patch row of it, hidden": {patched, false, false},
 	} {

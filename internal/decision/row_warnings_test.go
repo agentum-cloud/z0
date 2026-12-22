@@ -243,11 +243,12 @@ func TestAWriteAllowedAfterTheDecidingStateWarns(t *testing.T) {
 	}
 }
 
-// Patchable (19.11, what a flow save's expect_unreachable asks): whether an allow row of the table in force that may judge the action may also
-// judge a patch, the request a call of the action past its From is judged as. An action-only table answers no, and so does a patch row of no
-// caller of the action (a person's edit: G1 L1's staff-writes, which hid the case, 19.11 FIX1 F2); a row of the action and a patch, or of
-// every action, yes; a deny row on a patch no; with no table in force, a closed one, or a read that fails, nothing is in force and the save
-// says nothing. G1 L1 is its fiscal_period table of 17adcd00 with the inputs dropped and the flows' ids written in.
+// Patchable (19.11, what a flow save's expect_unreachable asks): whether an allow row of the table in force may judge a patch by a run of the
+// flow (its id, a service), the request a call of an action past its From is judged as. An action-only table answers no, and so does a
+// person's edit (G1 L1's staff-writes, which hid the case, 19.11 FIX1 F2) and a patch row of another flow; a row of a patch that holds for
+// the run, beside the rows of the action or in one of them, or a row of every action, yes (19.11 D1: a patch row apart for the flow is no
+// false warning); a deny row on a patch no; with no table in force, a closed one, or a read that fails, nothing is in force and the save says
+// nothing. G1 L1 is its fiscal_period table of 17adcd00 with the inputs dropped and the flows' ids written in: lockFlow is the flow that locks.
 func TestPatchableReadsTheTableInForce(t *testing.T) {
 	t.Parallel()
 	res := model.Resource{Name: "w", Plural: "ws", Fields: []model.Field{{Name: "status", Type: model.String, Enum: []string{"open", "closing", "locked"}}},
@@ -265,23 +266,31 @@ func TestPatchableReadsTheTableInForce(t *testing.T) {
 			`{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + rows + `]}`)}}
 	}
 	d := map[string]map[string]any{"d": {"id": "d-id", "name": "d", "active_version_id": "v1"}}
+	const lockFlow, closeFlow = "5d2e7a90-1c3b-4f6e-8a7d-2b9c0e4f6a13", "0b6c3f1e-6a4e-4d5b-9b1a-3c2d1e0f9a81"
+	lockPatches := inForceReads{d, table(strings.Replace(g1, `"in":["get","lock"]`, `"in":["get","lock","patch"]`, 1))}
+	apart := `{"key":"a","when":{"all":[{"field":"$request.kind","eq":"service"},{"field":"$request.action","eq":"lock"}]},"then":{"effect":"allow"}},` +
+		`{"key":"p","when":{"all":[{"field":"$request.kind","eq":"service"},{"field":"$request.action","eq":"patch"}]},"then":{"effect":"allow"}}`
 	for name, c := range map[string]struct {
 		rd             model.Reader
+		flow           string
 		patch, inForce bool
 		err            bool
 	}{
-		"no table in force":     {noRecords{}, false, false, false},
-		"a read that fails":     {failedReads{}, false, false, true},
-		"a closed table":        {inForceReads{d, table(`{"key":"r","when":{"field":"dropped","eq":1},"then":{"effect":"allow"}}`)}, false, false, false},
-		"the action alone":      {inForceReads{d, table(`{"key":"r","when":{"field":"$request.action","eq":"lock"},"then":{"effect":"allow"}}`)}, false, true, false},
-		"a deny of a patch":     {inForceReads{d, table(`{"key":"r","when":{"field":"$request.action","eq":"patch"},"then":{"effect":"deny"}}`)}, false, true, false},
-		"a patch row of lock":   {inForceReads{d, table(`{"key":"r","when":{"field":"$request.action","in":["lock","patch"]},"then":{"effect":"allow"}}`)}, true, true, false},
-		"a row of every action": {inForceReads{d, table(`{"key":"r","when":{"field":"status","eq":"open"},"then":{"effect":"allow"}}`)}, true, true, false},
-		"a patch row alone":     {inForceReads{d, table(`{"key":"r","when":{"field":"$request.action","eq":"patch"},"then":{"effect":"allow"}}`)}, false, true, false},
-		"G1 L1's table":         {inForceReads{d, table(g1)}, false, true, false},
-		"G1 L1's, lock patches": {inForceReads{d, table(strings.Replace(g1, `"in":["get","lock"]`, `"in":["get","lock","patch"]`, 1))}, true, true, false},
+		"no table in force":          {noRecords{}, lockFlow, false, false, false},
+		"a read that fails":          {failedReads{}, lockFlow, false, false, true},
+		"a closed table":             {inForceReads{d, table(`{"key":"r","when":{"field":"dropped","eq":1},"then":{"effect":"allow"}}`)}, lockFlow, false, false, false},
+		"the action alone":           {inForceReads{d, table(`{"key":"r","when":{"field":"$request.action","eq":"lock"},"then":{"effect":"allow"}}`)}, lockFlow, false, true, false},
+		"a deny of a patch":          {inForceReads{d, table(`{"key":"r","when":{"field":"$request.action","eq":"patch"},"then":{"effect":"deny"}}`)}, lockFlow, false, true, false},
+		"a patch row of lock":        {inForceReads{d, table(`{"key":"r","when":{"field":"$request.action","in":["lock","patch"]},"then":{"effect":"allow"}}`)}, lockFlow, true, true, false},
+		"a row of every action":      {inForceReads{d, table(`{"key":"r","when":{"field":"status","eq":"open"},"then":{"effect":"allow"}}`)}, lockFlow, true, true, false},
+		"a patch row alone":          {inForceReads{d, table(`{"key":"r","when":{"field":"$request.action","eq":"patch"},"then":{"effect":"allow"}}`)}, lockFlow, true, true, false},
+		"D1: a patch row apart":      {inForceReads{d, table(apart)}, lockFlow, true, true, false},
+		"a person's patch row":       {inForceReads{d, table(strings.ReplaceAll(apart, `"service"`, `"person"`))}, lockFlow, false, true, false},
+		"G1 L1's table":              {inForceReads{d, table(g1)}, lockFlow, false, true, false},
+		"G1 L1's, lock patches":      {lockPatches, lockFlow, true, true, false},
+		"lock patches, another flow": {lockPatches, closeFlow, false, true, false},
 	} {
-		patch, inForce, err := j.Patchable(c.rd, "w", "lock")
+		patch, inForce, err := j.Patchable(c.rd, "w", c.flow)
 		if patch != c.patch || inForce != c.inForce || (err != nil) != c.err {
 			t.Errorf("%s: patch %v, in force %v, %v; want %v, %v", name, patch, inForce, err, c.patch, c.inForce)
 		}
