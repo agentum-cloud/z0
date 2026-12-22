@@ -58,6 +58,7 @@ type Identity struct {
 	enqueue   func(context.Context, Message)                                // a unit test's double of the mail plugin (the app has none); nil in an app
 	self      z0.Handler                                                    // the handle of z0.WithPlugin: the handler's writes as itself (z0.AsHandler(m.self)); plug registers it
 	plug      z0.Option
+	chunk     int // the rows one chunk of a pass writes (pruneLive, pruneRows); 0 is the pass's own (a test sets 1)
 }
 
 // New starts the module over the database of pool: the app checks at its start that the tables of the module (its resources) and its SQL file

@@ -99,10 +99,10 @@ func (tx *pgTx) SaveKey(k model.KeyRecord, since time.Time) error {
 	return err
 }
 
-func (tx *pgTx) PurgeKeys(before time.Time) (int, error) {
+func (tx *pgTx) PurgeKeys(before time.Time, limit int) (int, error) {
 	if !tx.write {
 		return 0, model.ErrReadOnly
 	}
-	tag, err := tx.q.Exec(tx.ctx, `DELETE FROM "`+keysTable+`" WHERE "created_at" < $1`, before)
+	tag, err := tx.q.Exec(tx.ctx, `DELETE FROM "`+keysTable+`" WHERE ctid = ANY (ARRAY (SELECT ctid FROM "`+keysTable+`" WHERE "created_at" < $1 LIMIT $2))`, before, limit)
 	return int(tag.RowsAffected()), err
 }

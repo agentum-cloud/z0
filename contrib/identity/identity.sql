@@ -424,3 +424,15 @@ BEGIN
 END $$;
 
 CREATE OR REPLACE TRIGGER sessions_kept BEFORE DELETE ON public.sessions FOR EACH ROW WHEN (OLD.deleted_at IS NULL) EXECUTE FUNCTION identity.session_kept();
+
+-- client_marks: the mark of a client whose metadata document changed (or did not match its address): a grant of the client last written (created or
+-- widened: updated_at) at or before consents_after is dead for every reader (grantStale), and the pass that ends such grants, one transaction per
+-- chunk, picks them. The document's first transaction raises it and nothing lowers or deletes it: it lives here, never on a client_metadata row, which
+-- a drop, an eviction or core's retention removes, and a lost mark would read as none.
+-- Law: ClientMark.marked_needs_new_consent
+CREATE TABLE IF NOT EXISTS identity.client_marks (client_id text PRIMARY KEY, consents_after timestamptz NOT NULL);
+
+-- client_mark: the mark of the client c, '-infinity' for none (the shape of cut).
+CREATE OR REPLACE FUNCTION identity.client_mark(c text) RETURNS timestamptz LANGUAGE sql STABLE PARALLEL SAFE AS $$
+  SELECT coalesce((SELECT m.consents_after FROM identity.client_marks m WHERE m.client_id = c), '-infinity')
+$$;

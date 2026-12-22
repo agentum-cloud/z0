@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -664,20 +665,21 @@ func (m *Identity) prune(ctx context.Context) (total int64, err error) {
 		// a token that expired is ended (soft-deleted), never removed: it leaves the table only by core's erase after erase_after@token, so a used
 		// refresh row is kept for the reuse check until its own expires_at: core's retention never erases a Private row before it (law
 		// Tokens.erase_window_keeps_reuse; TestAPrivateRowIsKeptUntilItsExpiresAt)
-		{"tokens", `UPDATE token SET ` + endStamp + ` WHERE expires_at <= now() AND deleted_at IS NULL`},
+		{"tokens", `UPDATE token SET ` + endStamp + ` WHERE ctid = ANY (ARRAY (SELECT ctid FROM token WHERE expires_at <= now() AND deleted_at IS NULL LIMIT $1))`},
 		// a proof of a door whose end has passed is refused by its own end: its digest is no more needed
-		{"proofs", `DELETE FROM proof_used WHERE expires_at <= now()`},
+		{"proofs", `DELETE FROM proof_used WHERE ctid = ANY (ARRAY (SELECT ctid FROM proof_used WHERE expires_at <= now() LIMIT $1))`},
 		// a passkey ceremony's challenge that was never answered: its end refuses it already
-		{"passkey challenges", `DELETE FROM passkey_challenge WHERE expires_at <= now()`},
+		{"passkey challenges", `DELETE FROM passkey_challenge WHERE ctid = ANY (ARRAY (SELECT ctid FROM passkey_challenge WHERE expires_at <= now() LIMIT $1))`},
 	}
 	if m.provider() {
 		rows = append(rows, []struct{ name, query string }{
-			{"authorization requests", `DELETE FROM auth_request WHERE expires_at <= now()`},
+			{"authorization requests", `DELETE FROM auth_request WHERE ctid = ANY (ARRAY (SELECT ctid FROM auth_request WHERE expires_at <= now() LIMIT $1))`},
 			// a client metadata document past its use stays while a grant or a live token stands on it: its redirect addresses are what a document that
 			// returns is compared with; one nothing stands on is erased at once, and an evicted one waits for core's retention
 			{"client metadata documents", deadDocuments},
 			// who registered a client that is gone
-			{"registrations", `DELETE FROM registration r WHERE NOT EXISTS (SELECT 1 FROM public.oauth_clients c WHERE c.client_id = r.client_id AND c.deleted_at IS NULL)`},
+			{"registrations", `DELETE FROM registration WHERE ctid = ANY (ARRAY (SELECT r.ctid FROM registration r
+				WHERE NOT EXISTS (SELECT 1 FROM public.oauth_clients c WHERE c.client_id = r.client_id AND c.deleted_at IS NULL) LIMIT $1))`},
 		}...)
 	}
 	for _, s := range rows {
@@ -688,21 +690,36 @@ func (m *Identity) prune(ctx context.Context) (total int64, err error) {
 	step("links", func() (int64, error) { return m.pruneLinks(ctx) })
 	if m.provider() {
 		step("grants", func() (int64, error) { return m.pruneLive(ctx, "oauth_grants", "oauth_grant", grantsToPrune) })
+		// the pass of a client whose document changed that a chunk stopped (or a crash cut), resumed: a step of its own (Offboard.prune_idle stays as stated)
+		step("marked grants", func() (int64, error) { return m.pruneLive(ctx, "oauth_grants", "oauth_grant", markedGrants) })
 	}
 	step("clients", func() (int64, error) { return m.pruneClients(ctx) })
 	step("scheduled rotation", func() (int64, error) { return 0, m.rotateDue(ctx) })
 	return total, err
 }
 
-// pruneRows runs the delete q in a transaction of its own and returns how many rows went.
+// pruneRows runs the statement q a chunk at a time, each chunk in a transaction of its own, and returns how many rows went. q writes the rows whose
+// ctid its subselect picks, at most $1 (the chunk), so no transaction grows with the table; the pass ends at a chunk that writes fewer, and an error
+// stops it with the chunks before it committed.
 func (m *Identity) pruneRows(ctx context.Context, q string) (n int64, err error) {
-	err = m.serializableWithin(ctx, pruneBudget, false, func(tx pgx.Tx) error {
-		tag, e := tx.Exec(ctx, q)
-		n = tag.RowsAffected()
-		return e
-	})
-	return n, err
+	size := int64(cmp.Or(m.chunk, rowsPerChunk))
+	for {
+		var k int64
+		if err = m.serializableWithin(ctx, pruneBudget, false, func(tx pgx.Tx) error {
+			tag, e := tx.Exec(ctx, q, size)
+			k = tag.RowsAffected()
+			return e
+		}); err != nil {
+			return n, err
+		}
+		if n += k; k < size {
+			return n, nil
+		}
+	}
 }
+
+// rowsPerChunk is how many rows one chunk of pruneRows writes.
+const rowsPerChunk = 1000
 
 // codesToPrune deletes the codes of a mail past their end, used or not, of a user or of none (a stranger's /otp, the sign-up or the change to a
 // taken address), whose address would otherwise stay for ever, out of reach of every erase: a hard delete, as the module's other deletes of a code.
@@ -759,23 +776,35 @@ func (m *Identity) pruneLinks(ctx context.Context) (int64, error) {
 	return m.pruneLive(ctx, "login_identities", "login_identity", linksToPrune)
 }
 
-// pruneLive deletes, as the module, in ONE z0.Do (the engine's set delete: the Hook, the app's row for $request.handler = identity, one outbox row
-// each, no cap of writes), the live rows of table (of the resource) that cond picks (args its parameters), and returns how many. A row that refuses one
-// refuses them all.
-// Law: Offboard.prune_idle
+// pruneLive deletes, as the module, a chunk at a time (the engine's set delete: the Hook, the app's row for $request.handler = identity, one outbox
+// row each), the live rows of table (of the resource) that cond picks (args its parameters, the same for the whole pass), and returns how many. Each
+// chunk is its own z0.Do that picks again, in its snapshot, at most a chunk of rows, so no transaction of the pass grows with the table; the pass ends
+// at a chunk that picks fewer. A row that refuses one refuses its chunk and stops the pass: the chunks before it stay committed, and the next pass
+// resumes from what is left.
+// Law: Offboard.prune_idle, ClientMark.pass_converges
 func (m *Identity) pruneLive(ctx context.Context, table, resource, cond string, args ...any) (n int64, err error) {
 	var live bool
 	if err := m.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM `+table+` WHERE deleted_at IS NULL AND `+cond+`)`, args...).Scan(&live); err != nil || !live {
 		return 0, err
 	}
-	err = z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) (e error) {
-		n, e = deletePicked(tx, resource, `SELECT id::text FROM `+table+` WHERE deleted_at IS NULL AND `+cond, args...)
-		return e
-	}, z0.RetryFor(pruneBudget))
-	return n, err
+	size := cmp.Or(m.chunk, idsPerSet)
+	pick := `SELECT id::text FROM ` + table + ` WHERE deleted_at IS NULL AND ` + cond + ` LIMIT ` + strconv.Itoa(size)
+	for {
+		var k int64
+		if err = z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) (e error) {
+			k, e = deletePicked(tx, resource, pick, args...)
+			return e
+		}, z0.RetryFor(pruneBudget)); err != nil {
+			return n, err
+		}
+		if n += k; k < int64(size) {
+			return n, nil
+		}
+	}
 }
 
-// idsPerSet is how many ids one set delete of deletePicked names: a filter's tree holds a few hundred conditions.
+// idsPerSet is how many ids one set delete of deletePicked names (a filter's tree holds a few hundred conditions), and the chunk of a pass of
+// pruneLive.
 const idsPerSet = 200
 
 // deletePicked deletes, in tx, through the engine's set delete, the records of resource whose ids the query pick (the module's own predicate) reads in

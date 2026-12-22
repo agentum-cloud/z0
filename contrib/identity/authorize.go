@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -287,10 +288,23 @@ func (m *Identity) peekRequest(ctx context.Context, id string) (a areq, found bo
 }
 
 // grantStale is the condition on oauth_grants that a grant was last written (created or widened: updated_at) at or before the user's last credential
-// change or factor reset (cutK), or that its user is disabled: such a grant is dead for every reader. Every cut deletes the user's grants in its own
-// transaction and a consent at or below the cut is refused, so the first branch is the readers' backstop; a disable deletes nothing, so a disable refuses
-// every grant while it lasts and an enable gives it back.
-const grantStale = `(oauth_grants.updated_at <= identity.cut('K', oauth_grants.actor_id) OR NOT identity.can_act(oauth_grants.actor_id))`
+// change or factor reset (cutK), or at or before the mark of its client (identity.client_mark: its metadata document changed), or that its user is
+// disabled: such a grant is dead for every reader, which reads the marks in SQL in its own transaction. Every cut deletes the user's grants in its own
+// transaction and a consent at or below the cut is refused, so the first branch is the readers' backstop; the client's mark is raised first and its
+// grants are ended after it, a chunk at a time, so the second is what holds them dead meanwhile; a disable deletes nothing, so a disable refuses every
+// grant while it lasts and an enable gives it back. updated_at is written by a consent alone: the Hook of oauth_grant refuses every write but the
+// handler's create and widen, and every member is Immutable.
+// Law: ClientMark.marked_needs_new_consent, ClientMark.marked_unlisted
+// The control, a reader that does not read the mark: ClientMark.unread_mark_keeps_code.
+const grantStale = `(oauth_grants.updated_at <= identity.cut('K', oauth_grants.actor_id) OR oauth_grants.updated_at <= identity.client_mark(oauth_grants.client_id)
+	OR NOT identity.can_act(oauth_grants.actor_id))`
+
+// consentAtMark says the instant of a consent ($1) is at or below the mark of its client ($2): the consent is refused (errAtMark).
+const consentAtMark = `SELECT $1::timestamptz <= identity.client_mark($2)`
+
+// errAtMark refuses a consent stamped at or below the mark of its client: the grant it wrote would be dead for every reader, and a grant the pass
+// still has to end would be widened past the mark. Liveness only: the mark is at most the clock skew ahead of the database's now().
+var errAtMark = fmt.Errorf("identity: the consent is at or below the mark of its client: %w", z0.ErrForbidden)
 
 // covers says the live grant of the user for the client and the resource of the request (a grant is for one resource: a scope consented
 // for another never counts) holds every scope of the request.
@@ -663,14 +677,33 @@ func (m *Identity) writeGrant(ctx context.Context, bs bsession, c client, scopes
 		if err := refuseAtCut(tx, actor); err != nil { // a create or a widen at or below the cut: it could never act
 			return err
 		}
+		var at bool // a create or a widen at or below the client's mark: refused, as at the cut
+		if err := tx.SQL().QueryRow(tx.Context(), consentAtMark, z0.At(tx.Context()), clientID).Scan(&at); err != nil {
+			return err
+		}
+		if at {
+			return errAtMark
+		}
 		var gid, gs string
+		var stale bool
 		// the live grant, never a deleted one: a cut deleted every grant of before, so a consent after it makes a new row
-		switch err := tx.SQL().QueryRow(tx.Context(), `SELECT id::text, scopes FROM oauth_grants WHERE actor_id = $1 AND client_id = $2 AND audience = $3 AND revoked_at IS NULL AND deleted_at IS NULL`,
-			actor, clientID, audience).Scan(&gid, &gs); {
+		switch err := tx.SQL().QueryRow(tx.Context(), liveOrStale, actor, clientID, audience).Scan(&gid, &gs, &stale); {
 		case errors.Is(err, pgx.ErrNoRows):
 			gid, gs = "", ""
 		case err != nil:
 			return err
+		}
+		// A stale one (at or below the person's cut or the client's mark: a pass has still to end it) is never widened: that would carry a scope
+		// consented to before the mark into a usable grant. It is ended here, by the engine's delete as the handler for the person (the rows of
+		// oauth_grant judge it as they judge the person's own end; a row that refuses it fails the consent, which goes through once the pass has
+		// ended the grant), and the consent makes a new grant with the scopes it asks alone.
+		// Law: ClientMark.above_mark_new
+		// The control, a stale grant widened: ClientMark.restamp_carries_old_scope.
+		if stale {
+			if _, err := tx.Delete("oauth_grant", gid); err != nil {
+				return err
+			}
+			gid, gs = "", ""
 		}
 		written := m.recordScopes(cl, strings.Fields(gs), scopes)
 		rec := map[string]any{"scopes": strings.Join(written, " "), "consent_kind": string(kind),
@@ -700,6 +733,12 @@ func (m *Identity) writeGrant(ctx context.Context, bs bsession, c client, scopes
 	}
 	return err
 }
+
+// liveOrStale reads, in the consent's transaction, the live grant of a person ($1) for a client ($2) and a resource ($3) and whether it is stale
+// (grantStale): the client's mark and the person's cut read in SQL, so a raise of the mark that commits meanwhile makes a cycle of SERIALIZABLE with
+// the consent (the raise reads the stamps of the client's grants, the consent writes one) and one of the two runs again.
+const liveOrStale = `SELECT id::text, scopes, ` + grantStale + ` FROM oauth_grants WHERE actor_id = $1 AND client_id = $2 AND audience = $3
+	AND revoked_at IS NULL AND deleted_at IS NULL`
 
 // consentKind is the kind a consent is given at: what the client may act as, narrowed to the kind of the session (a browser session's, or the
 // one a code carries).

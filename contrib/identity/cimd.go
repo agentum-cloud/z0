@@ -346,9 +346,10 @@ func (m *Identity) dropDocument(ctx context.Context, id string, failure error, r
 // deadDocuments erases the client metadata rows past their use that no grant and no live token stands on: the cache's garbage, removed at once by the
 // prune and by a full cache (makeRoom). An evicted row (a person's delete, through core) is not garbage: it is the record of what was last accepted, and
 // stays until core's retention erases it (erase_after@client_metadata, while no live grant stands on it: identity-erases-documents).
-const deadDocuments = `DELETE FROM client_metadata c WHERE c.deleted_at IS NULL AND c.stale_until <= now()
+// A chunk of pruneRows: at most $1 rows.
+const deadDocuments = `DELETE FROM client_metadata WHERE ctid = ANY (ARRAY (SELECT c.ctid FROM client_metadata c WHERE c.deleted_at IS NULL AND c.stale_until <= now()
 	AND NOT EXISTS (SELECT 1 FROM public.oauth_grants g WHERE g.client_id = c.url AND g.revoked_at IS NULL AND g.deleted_at IS NULL)
-	AND NOT EXISTS (SELECT 1 FROM token t WHERE t.client_id = c.url AND t.deleted_at IS NULL AND t.expires_at > now())`
+	AND NOT EXISTS (SELECT 1 FROM token t WHERE t.client_id = c.url AND t.deleted_at IS NULL AND t.expires_at > now()) LIMIT $1))`
 
 // oldestDocument erases the live document fetched longest ago (of the requester $1 when it is not empty) that no live grant and no live token stands on,
 // by its id: the evicted rows of the same address stay.
@@ -357,19 +358,23 @@ const oldestDocument = `DELETE FROM client_metadata WHERE id = (SELECT c.id FROM
 	AND NOT EXISTS (SELECT 1 FROM token t WHERE t.client_id = c.url AND t.deleted_at IS NULL AND t.expires_at > now())
 	ORDER BY c.fetched_at LIMIT 1 FOR UPDATE SKIP LOCKED)`
 
-// storeDocument runs, as the handler itself (z0.AsHandler), the change of a client's cache row in ONE transaction: changed says whether the consents
-// given to the client end, and then every grant of it ends ([endGrants]: the engine's set delete, whatever their number), every token that carries
-// its client_id is revoked, and store writes the row through core. A refusal of the rows (of the cache row's write, or of a grant's delete) or a grant
-// or cache row they hide is an ERROR (it matches z0.ErrForbidden or z0.ErrNotFound) and is logged: nothing is written, the grants and their tokens are still live,
-// and the document is not stored.
+// storeDocument runs, as the handler itself (z0.AsHandler), the change of a client's cache row: changed says whether the consents given to the
+// client end. The first transaction (SERIALIZABLE, ONE z0.Do) raises the client's mark (raiseMark), so every grant of it is dead for every reader
+// (grantStale) from its commit on, revokes every token that carries its client_id, and store writes the row through core; it ends no grant. A
+// refusal of the rows of the cache row's write, or a cache row they hide, is an ERROR (it matches z0.ErrForbidden or z0.ErrNotFound) and is logged:
+// nothing is written, the mark is not raised, and the grants and their tokens are still live. After its commit the grants at or below the mark are
+// ended a chunk at a time (endMarked).
+// Law: ClientMark.marked_needs_new_consent, ClientMark.old_tokens_ended
+// The controls, the tokens left to the chunks and a reader that does not read the mark: ClientMark.tokens_by_chunk_live, ClientMark.unread_mark_keeps_code.
 func (m *Identity) storeDocument(ctx context.Context, id string, changed func(pgx.Tx) (bool, error), store func(z0.Tx) error) error {
+	var marked bool
 	err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
 		revoke, err := changed(tx.SQL())
-		if err != nil {
+		if marked = revoke; err != nil {
 			return err
 		}
 		if revoke {
-			if _, err = endGrants(tx, z0.Eq("client_id", id)); err != nil {
+			if _, err = tx.SQL().Exec(ctx, raiseMark, id); err != nil {
 				return err
 			}
 			// a document client has no row for an edge to cascade from: every token that carries its client_id ends here, a code a grant did not carry too
@@ -378,15 +383,42 @@ func (m *Identity) storeDocument(ctx context.Context, id string, changed func(pg
 			}
 		}
 		return store(tx)
-	}, z0.RetryFor(startupBudget)) // the deletes of many grants take seconds on a loaded machine, and core's 2 s lets one clash end them: a bound, not a wait
+	}, z0.RetryFor(startupBudget)) // the revocation of many tokens takes seconds on a loaded machine, and core's 2 s lets one clash end it: a bound, not a wait
 	switch {
-	case errors.Is(err, z0.ErrNotFound): // z0 logs a refusal; a row that hides a record the transaction writes from the module is told here
-		slog.Error("identity: the rows hide from the module a grant of the client (oauth_grant) or its cache row (client_metadata), so nothing was written", "module", handlerName, "client_id", id, "error", err)
+	case errors.Is(err, z0.ErrNotFound): // z0 logs a refusal; a row that hides the cache row the transaction writes from the module is told here
+		slog.Error("identity: the rows hide from the module the client's cache row (client_metadata), so nothing was written", "module", handlerName, "client_id", id, "error", err)
 		fallthrough
 	case errors.Is(err, z0.ErrForbidden):
-		return fmt.Errorf("identity: the client's document was NOT stored, and its grants, if it changed, were NOT ended: they and their tokens are still live: %w", err)
+		return fmt.Errorf("identity: the client's document was NOT stored, and its consents, if it changed, were NOT ended: they and their tokens are still live: %w", err)
+	case err == nil && marked:
+		m.endMarked(ctx, id)
 	}
 	return err
+}
+
+// raiseMark raises the mark of the client $1 to the greatest of the mark it had, the database's now() and the latest stamp of a grant of the client
+// plus a microsecond, the aggregate read in the raising transaction: a grant stamped by an instance whose clock leads the database's is at or below
+// the mark too (the floor). It never lowers it. The cost of the floor: when a leading clock stamped a grant, the mark is ahead of now(), and every
+// consent to the client is refused (errAtMark) until the clocks pass it (liveness only, bounded by the clock skew).
+// Law: ClientMark.mark_step
+// The control, the mark with no floor: ClientMark.mark_without_floor_keeps.
+const raiseMark = `INSERT INTO identity.client_marks AS m (client_id, consents_after)
+	SELECT $1, greatest(now(), max(g.updated_at) + interval '1 microsecond') FROM oauth_grants g WHERE g.client_id = $1
+	ON CONFLICT (client_id) DO UPDATE SET consents_after = greatest(m.consents_after, EXCLUDED.consents_after)`
+
+// markedGrants picks the live grants at or below the mark of their client: the pass after a document's change (endMarked, the client named by $1)
+// and its resume by the prune (every client: no parameter) end them. It is a step of its own, never a disjunct of grantsToPrune.
+const markedGrants = `revoked_at IS NULL AND updated_at <= identity.client_mark(oauth_grants.client_id)`
+
+// endMarked runs the pass that ends the grants of the client id at or below its mark, a chunk at a time, each chunk its own transaction (pruneLive:
+// the engine's set delete as the module, the cascade to the tokens of each). A chunk the rows refuse (or a grant they hide) stops the pass and is
+// logged with the client: the grants left are dead for every reader (grantStale) and off the account page, and the hourly prune resumes the pass.
+// Law: ClientMark.chunk_pick, ClientMark.pass_converges, ClientMark.pick_steady
+func (m *Identity) endMarked(ctx context.Context, id string) {
+	if _, err := m.pruneLive(ctx, "oauth_grants", "oauth_grant", markedGrants+` AND client_id = $1`, id); err != nil {
+		slog.Error("identity: the pass that ends the grants of a client whose document changed stopped; the grants left are refused by every reader and the hourly prune resumes it",
+			"module", handlerName, "resource", "oauth_grant", "client_id", id, "error", err)
+	}
 }
 
 func sameJSON(a, b []byte) bool {

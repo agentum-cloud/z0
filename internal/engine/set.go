@@ -71,10 +71,15 @@ func (h *Handle) WriteWhere(resource string, op model.Op, patch map[string]any, 
 			return 0, err
 		}
 	}
-	ids, err := h.members(r, conds)
+	// the rows' reads of the set, the list of its members and the judgement of each, on the one snapshot before any write of the set: the table in
+	// force is read once for the set, before any write, and every member is judged on it (SetWrite.set_is_each)
+	m := newMemo()
+	ids, err := h.members(r, conds, m)
 	if err != nil {
 		return 0, err
 	}
+	rows := &setRows{tx: h.tx}
+	ctx := context.WithValue(h.ctx, rowsKey{}, rows)
 	for _, id := range ids { // a record once in the Do: a cascade child that is a member is not queued again, and none counts against maxInner
 		k := [2]string{r.Name, id}
 		if h.chain.seen[k] {
@@ -84,7 +89,7 @@ func (h *Handle) WriteWhere(resource string, op model.Op, patch map[string]any, 
 	}
 	plan := make([]planned, 0, len(ids))
 	for _, id := range ids {
-		p := planned{ctx: begin(h.ctx, h.by), id: id}
+		p := planned{ctx: begin(ctx, h.by), id: id}
 		var mk func(model.Record, map[string]bool) (model.Record, error)
 		var body model.Record
 		if op == model.OpPatch { // as OpPatch: the caller's mask, then the guards on the body after the rule (finish)
@@ -96,7 +101,7 @@ func (h *Handle) WriteWhere(resource string, op model.Op, patch map[string]any, 
 				return mergeChecked(r, old, patch, h.by, hidden)
 			}
 		}
-		_, found, err := finish(p.ctx, h.tx, r, op, id, 0, body, mk, func(old, rec model.Record, rd *reader) (model.Record, bool, error) {
+		_, found, err := finishIn(p.ctx, &reader{tx: h.tx, peers: r.Peers, memo: m}, r, op, id, 0, body, mk, func(old, rec model.Record, rd *reader) (model.Record, bool, error) {
 			p.old, p.rec, p.rd = old, rec, rd
 			if op == model.OpDelete { // the children are read and queued on the snapshot; they are deleted after their parent, as a delete of one does
 				return nil, true, queueCascade(p.ctx, h.tx, r, id)
@@ -124,6 +129,7 @@ func (h *Handle) WriteWhere(resource string, op model.Op, patch map[string]any, 
 		if op == model.OpDelete {
 			rec = model.StampDelete(p.old, h.by)
 		}
+		p.rd.memo = nil // the writes begin: a read of the commit sees them
 		if _, err := commit(p.ctx, h.tx, r, op, p.old, rec, h.by, p.rd); err != nil {
 			return 0, err
 		}
@@ -135,6 +141,11 @@ func (h *Handle) WriteWhere(resource string, op model.Op, patch map[string]any, 
 			}
 		}
 	}
+	if len(rows.ms) > 0 { // every row of the set, one statement
+		if err := h.tx.EnqueueAll(rows.ms); err != nil {
+			return 0, err
+		}
+	}
 	return len(plan), nil
 }
 
@@ -143,19 +154,21 @@ func (h *Handle) WriteWhere(resource string, op model.Op, patch map[string]any, 
 // cannot read. A handler's set reads the records as stored: nothing leaks to a handler's code, and each record is judged as it is written, so one
 // the rows hide from the handler refuses the whole (target answers it not found: SetWrite's handler_set_exact). Two stores that agree on what
 // the writer can read have the same members (members_noninterference).
+// The rows are read through m, the memo of the set.
 // Law: SetWrite.members_are_list
-func (h *Handle) members(r model.Resource, conds []model.Cond) ([]string, error) {
+func (h *Handle) members(r model.Resource, conds []model.Cond, m *memo) ([]string, error) {
 	fs, err := r.Scope(conds)
 	if err != nil {
 		return nil, err
 	}
 	q := model.Query{Filters: fs}
 	if model.InternalFrom(h.ctx) == "" {
-		sc, shown, err := scopeMask(h.ctx, h.tx, r, request(h.ctx, r, model.OpList))
+		rd := &reader{tx: h.tx, peers: r.Peers, memo: m}
+		sc, err := scopeWith(h.ctx, rd, r, request(h.ctx, r, model.OpList))
 		if err != nil {
 			return nil, err
 		}
-		q.Filters = slices.Concat(maskedWhere(maskOf(r, shown), q.Filters), sc)
+		q.Filters = slices.Concat(maskedWhere(maskOf(r, rd.mask), q.Filters), sc)
 	}
 	return listAll(h.tx, r.Name, q)
 }

@@ -209,8 +209,8 @@ type Tx interface {
 	// SaveKey keeps an answer under its (Actor, Key); an older one kept before
 	// since is replaced, a fresher one is an error.
 	SaveKey(k KeyRecord, since time.Time) error
-	// PurgeKeys forgets the keys kept before the given time and says how many.
-	PurgeKeys(before time.Time) (int, error)
+	// PurgeKeys forgets at most limit of the keys kept before the given time and says how many.
+	PurgeKeys(before time.Time, limit int) (int, error)
 
 	OutboxTx
 	OwnerTx

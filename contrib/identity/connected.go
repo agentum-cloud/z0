@@ -45,12 +45,14 @@ type app struct {
 }
 
 // grantsSQL picks the candidates: the live grants of the person ($1), newest first, with the use of their tokens (token is the module's Private table).
-// No grant at or below the person's cut is live: every cut deletes the person's grants in its own transaction ([Identity.cutRows]).
-const grantsSQL = `SELECT g.id::text, g.client_id, coalesce(g.oauth_client_id::text, ''), g.audience, g.scopes, g.consent_kind, g.created_at,
-		max(greatest(t.created_at, t.used_at))
-	FROM oauth_grants g LEFT JOIN token t ON t.grant_id = g.id AND t.kind IN ('access', 'refresh')
-	WHERE g.actor_id = $1 AND g.revoked_at IS NULL AND g.deleted_at IS NULL
-	GROUP BY g.id ORDER BY g.created_at DESC LIMIT $2`
+// No grant at or below the person's cut is live: every cut deletes the person's grants in its own transaction ([Identity.cutRows]); a grant at or
+// below its client's mark is left out (grantStale) while the pass that ends it has not reached it.
+// Law: ClientMark.marked_unlisted
+const grantsSQL = `SELECT oauth_grants.id::text, oauth_grants.client_id, coalesce(oauth_grants.oauth_client_id::text, ''), oauth_grants.audience,
+		oauth_grants.scopes, oauth_grants.consent_kind, oauth_grants.created_at, max(greatest(t.created_at, t.used_at))
+	FROM oauth_grants LEFT JOIN token t ON t.grant_id = oauth_grants.id AND t.kind IN ('access', 'refresh')
+	WHERE oauth_grants.actor_id = $1 AND oauth_grants.revoked_at IS NULL AND oauth_grants.deleted_at IS NULL AND NOT ` + grantStale + `
+	GROUP BY oauth_grants.id ORDER BY oauth_grants.created_at DESC LIMIT $2`
 
 // clientNameSQL is the name and source of a live client, read raw (the rows' yes or no is asked before: the page applies no mask).
 const clientNameSQL = `SELECT coalesce(name, ''), coalesce(source, '') FROM oauth_clients WHERE id = $1 AND deleted_at IS NULL`
@@ -133,8 +135,8 @@ func (m *Identity) revokeAs(ctx context.Context, actor, clientID string) (found 
 	return found, nil
 }
 
-// endGrants is the ONE ending of grants of the module (F12: a person's grants for a client, every grant of a client whose document changed, and,
-// through [Identity.cutRows], every grant of a user at a cut): in tx, the engine's set delete of the grants conds pick, each judged by the rows of
+// endGrants is the ONE ending of grants of the module that is whole (F12: a person's grants for a client, and, through [Identity.cutRows], every
+// grant of a user at a cut; the grants of a client whose document changed are ended a chunk at a time, [Identity.endMarked]): in tx, the engine's set delete of the grants conds pick, each judged by the rows of
 // oauth_grant as the authority of tx, with its Hook and its outbox row, all of them or none, whatever their number. The cascade of the edge token.grant
 // ends every token hanging on each in the same transaction (the codes included: a code in flight is refused at its redemption by the grant it reads).
 // With no filter it ends nothing. The engine's answers come back as they are (z0.ErrForbidden, z0.ErrNotFound): what each caller makes of them is its own.

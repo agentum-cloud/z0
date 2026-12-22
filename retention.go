@@ -188,7 +188,9 @@ func instant(v any) (at time.Time) {
 // erase erases the due deleted records of the group g, a round at a time: the seeds of a round are the oldest deleted records of each
 // resource past their window, and the transaction erases them with all that names them. It stops at a round that erases nothing (every seed held:
 // the rows refuse it, a run names it, or a record that names it is not yet due) or that the database refuses (ErrStillNamed: a record outside the
-// set named a member), with one error that says so.
+// set named a member), with one error that says so. Each round is a transaction of its own, bounded by erase_set_max: a reader between two rounds
+// sees a part of the due rows erased, and a used refresh row that is not due is still found.
+// Law: Chunks.erase_part_keeps_reuse
 func (a *App) erase(ctx context.Context, g []string, win map[string]time.Duration, now time.Time) error {
 	cutoff := func(res string) time.Duration { return max(win[res], retentionFloor) }
 	due := func(res string, rec model.Record) bool {

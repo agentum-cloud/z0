@@ -399,6 +399,11 @@ type Runner struct {
 	// wrote is the row the last makeRow made or answer wrote, as the api answered it; nil when that write was not ours (another runner was first)
 	// or none was made. The item loop of an each reads it instead of every row of the run again.
 	wrote map[string]any
+	// wrote2xx are the rows of the run's steps the driver wrote since Drive last read them, as the api answered each 2xx; stale says a write since
+	// then may have changed a row another way (an engine write other than a step's, or one refused: overtaken, 409, 412, 422). Drive reads every
+	// row again when stale, or when nothing was written (Do keeps both).
+	wrote2xx []map[string]any
+	stale    bool
 }
 
 func Str(m map[string]any, k string) string { s, _ := m[k].(string); return s }
@@ -447,7 +452,21 @@ func (r *Runner) Do(ctx context.Context, method, path string, body any, hdr ...s
 	dec := json.NewDecoder(w.Body)
 	dec.UseNumber()
 	_ = dec.Decode(&m)
+	r.track(method, path, w.Code, m)
 	return w.Code, m, w.Header().Get("ETag")
+}
+
+// track keeps what a call of the driver tells of the rows of the run's steps (wrote2xx, stale): a read changes nothing, a write of a step answered
+// 2xx is that row as it is now, and any other write of the engine's own resources (a refused step, a wait, the run) may change a row another way.
+// A call of a step to the app's resources writes no row of the engine.
+func (r *Runner) track(method, path string, code int, m map[string]any) {
+	switch {
+	case method == http.MethodGet || !strings.HasPrefix(path, "/flow_"):
+	case strings.HasPrefix(path, "/flow_steps") && code >= 200 && code < 300 && Str(m, "node") != "":
+		r.wrote2xx = append(r.wrote2xx, m)
+	default:
+		r.stale = true
+	}
 }
 
 func (r *Runner) Get(path string) (map[string]any, string, bool) {
@@ -541,8 +560,13 @@ func (r *Runner) stuck(why, node string) error {
 	return r.incident(tag, why, node)
 }
 
-// Drive does the steps of the run, one after another, until it ends, must wait (RetryAt) or is no longer running.
+// Drive does the steps of the run, one after another, until it ends, must wait (RetryAt) or is no longer running. It reads the run each time,
+// and the rows of its steps once: then it keeps them, with the rows its own writes answered, and reads every row again only after a write that
+// may have changed one another way (track). A row another drive wrote meanwhile is met by the write it decides: the Hook or the version refuses
+// it (overtaken, 409, 412, 422), and the rows are read again (FlowDecide.one_decision_per_try holds per try whatever the drive read).
+// Law: FlowDecide.two_drives_one_commits
 func (r *Runner) Drive() error {
+	var rows map[string]map[string]any
 	for range 1000 {
 		if r.Ctx.Err() != nil {
 			return &outbox.WaitError{At: wall()}
@@ -567,10 +591,18 @@ func (r *Runner) Drive() error {
 			slog.Warn("flow: the run is an incident", "run", r.ID, "why", err.Error())
 			return r.Settle(tag, fl.RunIncident, "", fl.WhyDriver)
 		}
-		rows, ok := r.rows()
-		if !ok {
-			return r.later()
+		if rows == nil || r.stale || len(r.wrote2xx) == 0 { // none written: the step went on from a row another drive wrote, read it
+			if rows, ok = r.rows(); !ok {
+				return r.later()
+			}
+		} else {
+			for _, m := range r.wrote2xx {
+				if n := Str(m, "node"); rows[n] == nil || tryOf(m) >= tryOf(rows[n]) {
+					rows[n] = m
+				}
+			}
 		}
+		r.wrote2xx, r.stale = nil, false
 		next := r.advance
 		if status == fl.RunCompensating {
 			next = r.undo

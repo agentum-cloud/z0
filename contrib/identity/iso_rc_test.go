@@ -580,7 +580,8 @@ func TestALogoutThatDeadlocksIsRunAgain(t *testing.T) {
 }
 
 // authRequestSQL is what a statement may read of auth_request: by its digest, the blind insert's column list, or the prune's expiry.
-var authRequestSQL = regexp.MustCompile(`^(?:INTO auth_request \(digest,|(?:FROM|UPDATE) auth_request (?:SET consumed_at = now\(\) )?WHERE digest = \$1\b|FROM auth_request WHERE expires_at <= now\(\)$)`)
+// The prune's expiry is a chunk: the rows whose ctid its subselect of the expiry picks (a ctid names rows read, never a predicate a fresh row matches).
+var authRequestSQL = regexp.MustCompile(`^(?:INTO auth_request \(digest,|(?:FROM|UPDATE) auth_request (?:SET consumed_at = now\(\) )?WHERE digest = \$1\b|FROM auth_request WHERE ctid = ANY \(ARRAY \(SELECT ctid FROM auth_request WHERE expires_at <= now\(\) LIMIT \$1\)\)$|FROM auth_request WHERE expires_at <= now\(\) LIMIT \$1\)\)$)`)
 
 // Fence: storeRequest inserts at READ COMMITTED, so no SERIALIZABLE transaction may read auth_request by a predicate a fresh
 // row can match (PostgreSQL would not see the conflict with a READ COMMITTED writer). Every statement of the module that names the table reads it
@@ -634,7 +635,8 @@ func TestAuthRequestIsReadByDigestOrByThePruneOnly(t *testing.T) {
 }
 
 // passkeyChallengeSQL is what a statement may do to passkey_challenge: the two blind inserts, the spends by digest (deletes) and the prune's expiry.
-var passkeyChallengeSQL = regexp.MustCompile(`^(?:INTO passkey_challenge \(digest,|FROM passkey_challenge WHERE (?:digest = \$1\b|expires_at <= now\(\)$))`)
+// The prune's expiry is a chunk, as auth_request's (authRequestSQL).
+var passkeyChallengeSQL = regexp.MustCompile(`^(?:INTO passkey_challenge \(digest,|FROM passkey_challenge WHERE (?:digest = \$1\b|ctid = ANY \(ARRAY \(SELECT ctid FROM passkey_challenge WHERE expires_at <= now\(\) LIMIT \$1\)\)$|expires_at <= now\(\) LIMIT \$1\)\)$))`)
 
 // Fence (19.13e, 941; Passkey.opts_commutes): the options insert of a login runs at READ COMMITTED, one blind INSERT ... VALUES, so no SERIALIZABLE
 // transaction may read passkey_challenge by a predicate a fresh row can match (PostgreSQL would not see the conflict with a READ COMMITTED writer). Every
@@ -681,8 +683,8 @@ func TestPasskeyChallengeIsReadByDigestOrByThePruneOnly(t *testing.T) {
 			return true
 		})
 	}
-	if n != 5 { // the two inserts, the two spends and the prune
-		t.Fatalf("the scan found %d statements on passkey_challenge, want the five", n)
+	if n != 6 { // the two inserts, the two spends and the prune's chunk, which names the table twice
+		t.Fatalf("the scan found %d names of passkey_challenge, want the six", n)
 	}
 	sql, err := os.ReadFile("identity.sql")
 	if err != nil {

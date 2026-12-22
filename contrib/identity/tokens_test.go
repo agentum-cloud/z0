@@ -356,7 +356,7 @@ func TestRefreshAfterRevokeWritesNothing(t *testing.T) {
 		_, _ = pool2.Exec(context.Background(), `UPDATE token SET `+set+` WHERE kind = 'refresh'`)
 		var n int
 		tx, _ := pool2.Begin(context.Background())
-		rows, err := tx.Query(context.Background(), rotateSQL, digestOf(str(tk, "refresh_token")), "")
+		rows, err := tx.Query(context.Background(), rotateSQL, digestOf(str(tk, "refresh_token")), "", float64(day/time.Second), float64(day/time.Second)) // the idle and age limits a day: only the token's state refuses
 		if err != nil {
 			t.Fatal(err)
 		}

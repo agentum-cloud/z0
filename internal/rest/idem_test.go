@@ -207,6 +207,22 @@ func TestKeysAreForgottenAfterAPurge(t *testing.T) {
 	}
 }
 
+// The purge forgets the keys a chunk at a time, each its own transaction, until a chunk forgets fewer: three keys in chunks of one are all forgotten.
+func TestKeysArePurgedAChunkAtATime(t *testing.T) {
+	t.Parallel()
+	store := testdb.NewStore(t, order)
+	h, _ := Handler([]model.Resource{order}, store)
+	for _, k := range []string{"a", "b", "c"} {
+		keyed(h, "POST", "/orders", `{"number":"`+k+`"}`, k)
+	}
+	if n, err := purgeKeys(context.Background(), store, time.Now().Add(time.Hour), 1); err != nil || n != 3 {
+		t.Fatalf("a purge in chunks of one: %d %v, want 3", n, err)
+	}
+	if n, err := purgeKeys(context.Background(), store, time.Now().Add(time.Hour), 1); err != nil || n != 0 {
+		t.Errorf("a second purge: %d %v, want nothing left", n, err)
+	}
+}
+
 // A key kept in an encoding this binary does not know (a later version wrote it) means the first request may have happened: the
 // replay cannot be sent and the write must not be done twice, so the request is refused as outcome_unknown (503), the same until
 // the key is forgotten, and nothing is written. The version this binary writes is still read.

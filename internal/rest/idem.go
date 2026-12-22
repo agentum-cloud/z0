@@ -364,12 +364,27 @@ func (h resourceHandler) send(w http.ResponseWriter, req *http.Request, res resp
 // PurgeKeys forgets the Idempotency-Keys kept before the given time and says
 // how many it forgot. A key older than a day is never replayed whether or not it
 // is still there; this only frees the space. z0 serve calls it every hour with
-// time.Now().Add(-KeyTTL).
+// time.Now().Add(-KeyTTL). It forgets them a chunk at a time, each chunk a
+// transaction of its own, so no transaction grows with the table; an error
+// stops it with the chunks before it committed.
 func PurgeKeys(ctx context.Context, s model.Store, before time.Time) (int, error) {
-	var n int
-	err := s.Do(ctx, func(tx model.Tx) (err error) {
-		n, err = tx.PurgeKeys(before)
-		return
-	})
-	return n, err
+	return purgeKeys(ctx, s, before, keysPerChunk)
+}
+
+// keysPerChunk is how many keys one chunk of PurgeKeys forgets.
+const keysPerChunk = 1000
+
+func purgeKeys(ctx context.Context, s model.Store, before time.Time, chunk int) (n int, err error) {
+	for {
+		var k int
+		if err = s.Do(ctx, func(tx model.Tx) (err error) {
+			k, err = tx.PurgeKeys(before, chunk)
+			return
+		}); err != nil {
+			return n, err
+		}
+		if n += k; k < chunk {
+			return n, nil
+		}
+	}
 }

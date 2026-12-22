@@ -1599,3 +1599,9 @@ BEGIN
 END $$;
 
 CREATE OR REPLACE TRIGGER sessions_kept BEFORE DELETE ON public.sessions FOR EACH ROW WHEN (OLD.deleted_at IS NULL) EXECUTE FUNCTION identity.session_kept();
+
+CREATE TABLE IF NOT EXISTS identity.client_marks (client_id text PRIMARY KEY, consents_after timestamptz NOT NULL);
+
+CREATE OR REPLACE FUNCTION identity.client_mark(c text) RETURNS timestamptz LANGUAGE sql STABLE PARALLEL SAFE AS $$
+  SELECT coalesce((SELECT m.consents_after FROM identity.client_marks m WHERE m.client_id = c), '-infinity')
+$$;

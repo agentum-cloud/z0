@@ -20,8 +20,8 @@ import (
 )
 
 // A changed client document ends the consents given to the old one as the MODULE: the engine deletes each grant (the Hook, the rows of oauth_grant
-// for $request.handler = identity, the outbox row of the delete) in the transaction that stores the new document and revokes the tokens of the
-// client.
+// for $request.handler = identity, the outbox row of the delete) a chunk at a time, after the transaction that stores the new document, raises the
+// client's mark and revokes the tokens of the client.
 
 // countRows runs a query that selects one count.
 func countRows(t *testing.T, pool *pgxpool.Pool, q string, args ...any) (n int) {
@@ -122,42 +122,45 @@ func TestAChangedDocumentLeavesTheOutboxRowOfEachDelete(t *testing.T) {
 	}
 }
 
-// A deny row for the module refuses the revocation loudly: the document is not stored as changed, the grant and its tokens stand, nothing is left
-// in the outbox, and the refusal is logged with the module.
+// A deny row for the module refuses the pass that ends the grants, loudly: the document is stored and the mark raised, so the grant is dead for every
+// reader and its token ended, but the grant stays (no outbox row of a delete), and the refusal is logged with the module, the resource and the client.
 //
 //testhygiene:serial slog.SetDefault: it reads the process log
-func TestAChangedDocumentTheModuleMayNotEndFailsLoudlyAndEndsNothing(t *testing.T) {
+func TestAChangedDocumentWhoseGrantTheModuleMayNotEndIsStoredAndTheGrantIsDead(t *testing.T) {
 	// the row names the client: the start's own probe of the module's row (a record with no client) is not refused, a delete of this client's grant is
 	r, access := changedDoc(t, func(id string) string {
 		return `{"key":"no-module","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"},{"field":"client_id","eq":"` + id + `"}]},"then":{"effect":"deny"}}`
 	})
 	out := logInto(t)
 	_, chal := pkce()
-	if w := get(r.m, authz(r.client(), chal)); w.Code != http.StatusServiceUnavailable {
-		t.Errorf("a refused revocation answered %d, want 503", w.Code)
+	if w := get(r.m, authz(r.client(), chal)); w.Code >= 500 {
+		t.Errorf("a refused pass answered %d", w.Code)
 	}
-	if _, err := r.m.Verify(context.Background(), access); err != nil {
-		t.Errorf("the token of the consent after a refused revocation: %v", err)
+	if _, err := r.m.Verify(context.Background(), access); err == nil {
+		t.Error("the token of the consent to the old document verifies")
 	}
 	if n := countWhere(t, r.pool, "oauth_grants", "client_id = $1 AND revoked_at IS NULL AND deleted_at IS NULL", r.id); n != 1 {
 		t.Errorf("%d live grants, want the one that was refused", n)
 	}
+	if n := countWhere(t, r.pool, "oauth_grants", "client_id = $1 AND revoked_at IS NULL AND deleted_at IS NULL AND NOT "+grantStale, r.id); n != 0 {
+		t.Errorf("%d grants a reader still takes for live", n)
+	}
 	if n := countRows(t, r.pool, `SELECT count(*) FROM z0_outbox WHERE resource = 'oauth_grant' AND op = 'delete'`); n != 0 {
 		t.Errorf("%d outbox rows of a delete after a refusal", n)
 	}
-	if got := out.String(); !strings.Contains(got, "identity") || !strings.Contains(got, "oauth_grant") {
-		t.Errorf("the refusal is not logged with the module and the resource:\n%s", got)
+	if got := out.String(); !strings.Contains(got, "identity") || !strings.Contains(got, "oauth_grant") || !strings.Contains(got, r.id) {
+		t.Errorf("the refusal is not logged with the module, the resource and the client:\n%s", got)
 	}
-	if n := countWhere(t, r.pool, "client_metadata", "url = $1 AND scopes LIKE '%notes:write%' AND scopes NOT LIKE '%notes:read%'", r.id); n != 0 {
-		t.Error("the changed document was stored although its revocation was refused")
+	if n := countWhere(t, r.pool, "client_metadata", "url = $1 AND scopes = 'notes:write'", r.id); n != 1 {
+		t.Error("the changed document was not stored")
 	}
 }
 
-// A client with more grants than the thousand writes of a Do (18.7: the set delete has no cap) is ended in ONE transaction: every grant, one outbox
-// row each, and the changed document is stored with them.
+// A client with more grants than the thousand writes of a Do is ended a chunk at a time (Chunks: each chunk its own transaction of at most
+// idsPerSet grants): every grant, one outbox row each, the changed document stored before them.
 //
 //testhygiene:serial writes of more than a thousand grants; under the load of the parallel tests it ended in SQLSTATE 40001 (a 503)
-func TestAChangedDocumentEndsMoreGrantsThanOneTransactionMay(t *testing.T) {
+func TestAChangedDocumentEndsItsGrantsAChunkAtATime(t *testing.T) {
 	r, _ := changedDoc(t)
 	const bulk = 1001 // past the thousand writes of a Do
 	exec(t, r.pool, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor_id, client_id, scopes, audience, consent_kind)
@@ -172,17 +175,19 @@ func TestAChangedDocumentEndsMoreGrantsThanOneTransactionMay(t *testing.T) {
 	if n := countRows(t, r.pool, `SELECT count(*) FROM z0_outbox WHERE resource = 'oauth_grant' AND op = 'delete' AND handler = 'grants'`); n != bulk+1 {
 		t.Errorf("%d outbox rows of a delete, want %d (the consent and the bulk)", n, bulk+1)
 	}
-	if n := countRows(t, r.pool, `SELECT count(DISTINCT request_id) FROM z0_outbox WHERE resource = 'oauth_grant' AND op = 'delete' AND handler = 'grants'`); n != 1 {
-		t.Errorf("the grants were ended by %d requests, want one transaction", n)
+	// the transactions that ended them (the xmin of each row is the transaction of its last write, the delete): ceil(1002 / 200)
+	if n := countRows(t, r.pool, `SELECT count(DISTINCT xmin::text) FROM oauth_grants WHERE client_id = $1 AND deleted_at IS NOT NULL`, r.id); n != (bulk+1+idsPerSet-1)/idsPerSet {
+		t.Errorf("the grants were ended by %d transactions, want %d", n, (bulk+1+idsPerSet-1)/idsPerSet)
 	}
 	if n := countWhere(t, r.pool, "client_metadata", "url = $1 AND scopes = 'notes:write'", r.id); n != 1 {
 		t.Error("the changed document was not stored")
 	}
 }
 
-// W6-NIGHT4: rows that hide a document client's grants from the module keep its changed document from being stored, and every consent CIMD 6.1
-// says must end stays live. The one record that says so, and names the client, is storeDocument's ERROR: through /token, /end_session and /userinfo
-// alike it is logged once with the client_id, and each endpoint logs the cause itself, which never reaches its answer.
+// W6-NIGHT4: rows that hide a document client's grants from the module stop the pass that ends them. The changed document is stored and the
+// mark raised, so the grant is dead for every reader and the tokens of the client end; the grant itself stays. The one record that says so, and
+// names the client, is endMarked's ERROR, logged once with the client_id by the /token that fetched the document; the cause never reaches the
+// answer.
 //
 //testhygiene:serial slog.SetDefault: it reads the process log
 func TestARefreshTheRowsHideFromTheModuleIsLoggedWithTheClient(t *testing.T) {
@@ -193,11 +198,9 @@ func TestARefreshTheRowsHideFromTheModuleIsLoggedWithTheClient(t *testing.T) {
 		return z0.WithSeed([]byte(grantRows(hide(id), personCreates, personPatches)))
 	})
 	signed(t, r.m, "ann@example.com", goodPassword, true)
-	pair := issued(t, r.m, r.client(), "ann@example.com", "scope", "openid notes:read")
-	access, idt := pair["access_token"].(string), pair["id_token"].(string)
+	access := issued(t, r.m, r.client(), "ann@example.com", "scope", "openid notes:read")["access_token"].(string)
 	r.expire(t, false)
 	r.set(metaDoc(r.id, map[string]any{"redirect_uris": []string{cb, "https://app.example.com/cb2"}}), 200, "")
-	h := userinfoApp(t, r.m, r.pool)
 
 	old := slog.Default()
 	t.Cleanup(func() { slog.SetDefault(old) })
@@ -224,39 +227,26 @@ func TestARefreshTheRowsHideFromTheModuleIsLoggedWithTheClient(t *testing.T) {
 		}
 		return n
 	}
-	check := func(path string, w *httptest.ResponseRecorder, want int, recs []map[string]any, own string, client bool) {
-		t.Helper()
-		if body := w.Body.String(); w.Code != want || strings.Contains(body, "NOT stored") || strings.Contains(body, "hide") {
-			t.Errorf("%s: %d %s, want %d and no cause in the answer", path, w.Code, body, want)
-		}
-		if n := count(recs, "rows hide from the module", "", true); n != 1 {
-			t.Errorf("%s: %d ERROR records of the hidden grant with the client_id, want 1: %v", path, n, recs)
-		}
-		if n := count(recs, own, "NOT stored", client); n != 1 {
-			t.Errorf("%s: %d ERROR records %q with the cause, want 1: %v", path, n, own, recs)
-		}
-	}
-
 	var w *httptest.ResponseRecorder
 	recs := errorsOf(func() {
 		_, _, w = newAgent(t, r.m).token(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {"gone"}, "client_id": {r.id}})
 	})
-	check("/token", w, http.StatusServiceUnavailable, recs, "the token endpoint could not decide", false)
-	recs = errorsOf(func() {
-		w = get(r.m, endSessionPath+"?"+url.Values{"id_token_hint": {idt}, "post_logout_redirect_uri": {out}}.Encode())
-	})
-	check("/end_session", w, http.StatusServiceUnavailable, recs, "the provider could not decide", false)
-	recs = errorsOf(func() {
-		w = browser(h, "GET", "/userinfo", "https://app.example.com", nil, "Authorization", "Bearer "+access)
-	})
-	check("/userinfo", w, http.StatusOK, recs, "could not be read for /userinfo", true)
-	if w.Header().Get("Access-Control-Allow-Origin") != "" {
-		t.Errorf("/userinfo: %v, want no origin allowed", w.Header())
+	if body := w.Body.String(); w.Code >= 500 || strings.Contains(body, "hide") || strings.Contains(body, "pass") {
+		t.Errorf("/token: %d %s, want the refresh's own answer and no cause in it", w.Code, body)
+	}
+	if n := count(recs, "the pass that ends the grants", "", true); n != 1 {
+		t.Errorf("%d ERROR records of the stopped pass with the client_id, want 1: %v", n, recs)
+	}
+	if _, err := r.m.Verify(context.Background(), access); err == nil {
+		t.Error("the access token of the old document verifies")
 	}
 	if n := countWhere(t, r.pool, "oauth_grants", "client_id = $1 AND revoked_at IS NULL AND deleted_at IS NULL", r.id); n != 1 {
 		t.Errorf("%d live grants, want the one the rows hid", n)
 	}
-	if n := countWhere(t, r.pool, "client_metadata", "url = $1 AND redirect_uris = $2::jsonb", r.id, `["`+cb+`"]`); n != 1 {
-		t.Error("the changed document was stored")
+	if n := countWhere(t, r.pool, "oauth_grants", "client_id = $1 AND revoked_at IS NULL AND deleted_at IS NULL AND NOT "+grantStale, r.id); n != 0 {
+		t.Errorf("%d grants a reader still takes for live", n)
+	}
+	if n := countWhere(t, r.pool, "client_metadata", "url = $1 AND redirect_uris = $2::jsonb", r.id, `["`+cb+`","https://app.example.com/cb2"]`); n != 1 {
+		t.Error("the changed document was not stored")
 	}
 }

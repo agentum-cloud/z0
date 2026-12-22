@@ -60,7 +60,21 @@ func Emit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, move 
 	if err != nil {
 		return err
 	}
+	if c, _ := ctx.Value(rowsKey{}).(*setRows); c != nil && c.tx == tx { // a set write's: enqueued with the others after its last member
+		c.ms = append(c.ms, ms...)
+		return nil
+	}
 	return tx.EnqueueAll(ms)
+}
+
+type rowsKey struct{}
+
+// setRows are the outbox rows of the writes of a set write in tx: Emit keeps them here in place of enqueuing them one write at a time, and the
+// set enqueues every row of its members and of what they cascade to in one statement after its last write, in the same transaction. A write of
+// another transaction (none is made with this ctx in core) enqueues its own.
+type setRows struct {
+	tx model.Tx
+	ms []model.Message
 }
 
 // messages are the rows of a write: one per handler of r that selects it, all of the one event, a handler's fate being its own. req is the
@@ -444,10 +458,15 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 // reader the rule asked, which keeps it). mk makes the new record through clientWrite, which refuses first a body that names a field outside
 // the caller's write and gives mk the caller's mask; the guards come after the rule and the version (D235, defence in depth).
 func finish(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id string, ifMatch int64, body model.Record, mk func(old model.Record, hidden map[string]bool) (model.Record, error), end func(old, rec model.Record, rd *reader) (model.Record, bool, error)) (model.Record, bool, error) {
+	return finishIn(ctx, &reader{tx: tx, peers: r.Peers}, r, op, id, ifMatch, body, mk, end)
+}
+
+// finishIn is finish whose rule reads through rd (a member of a set reads through the memo of the set: WriteWhere).
+func finishIn(ctx context.Context, rd *reader, r model.Resource, op model.Op, id string, ifMatch int64, body model.Record, mk func(old model.Record, hidden map[string]bool) (model.Record, error), end func(old, rec model.Record, rd *reader) (model.Record, bool, error)) (model.Record, bool, error) {
 	if !r.Changes(op) { // the catalogue has no such row, so no route reaches here (Resource.Changes): z0.Do and a Hook's Writer do
 		return nil, false, notChanged(r)
 	}
-	rd := &reader{tx: tx, peers: r.Peers}
+	tx := rd.tx
 	var made func(model.Record) (model.Record, error)
 	if mk != nil {
 		made = func(old model.Record) (model.Record, error) { return clientWrite(ctx, tx, r, op, old, body, rd, mk) }
