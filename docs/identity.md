@@ -353,15 +353,16 @@ Set `Config.Issuer` (an https address, a path allowed, no query, fragment or tra
 
 ### Changing the key encryption key
 
-The private signing keys are core's: `private_enc` is a Secret field, sealed at rest by core under the app's key encryption key (`z0.WithKeyEncryptionKey`, docs/schema.md "Secret"), bound to its record, and sealed again by core's `rewrap` command after a rotation of that key. The module reads a private key through core, in a `z0.Do` as its own handler (a raw read, which asks no row: core opens the value for the plugin that declares `signing_key` and for no other code), and never sees the app's key; its start opens the active and next keys first, so an app given another key refuses to start and writes no key. The module's own key, `identity.WithKeyEncryptionKey`, seals the TOTP secrets alone (also without an Issuer), until they are a Secret field of core too. The module seals with it and opens with it and with those of `WithPreviousKeyEncryptionKeys`; a row does not say which sealed it. To change it:
+The module has no key of its own. The private signing keys (`signing_keys.private_enc`) and the TOTP secrets (`mfa.secret`) are Secret fields,
+sealed at rest under the app's key encryption key (`z0.WithKeyEncryptionKey`, [schema.md](schema.md) "Secret"), each bound to its record. Change
+the key by the steps of [operating.md](operating.md), "The key encryption key": **no start seals anything again, only `<app> rewrap` does**, so
+the old key leaves only after a `rewrap` that fails on nothing. The start opens the active and next signing keys first: an app given another key
+refuses to start and writes no key.
 
-1. With more than one replica, first deploy all of them (every instance that reads the database, readers included) with the old key as the key and the new one as previous, so that each can open what any other seals during the next step.
-2. Deploy every instance, readers included, with the new key as the key and the old one as previous. A module reads both variables itself: the options take bytes.
-3. When no running module seals with the old key any more, the next start of a provider's app rewraps by itself (the start seals again what an old key sealed when previous keys are set, and logs the count; a TOTP secret is credential material that no API shows or changes). It seals again every factor an old key sealed, unconfirmed ones included, 100 rows to a SERIALIZABLE transaction, and may run again after an interruption.
-4. Check: start once more with a module built without the previous keys. A report of 0 re-sealed and 0 open with no key given says every row opens with the new key alone.
-5. Deploy without the previous key. Keep the old key for as long as a backup sealed with it may be restored.
-
-A row that opens with no key given (another key, a row copied from another place) is listed in the report, left as it is: give the missing key; or, for a factor, have an admin reset it (the action `factor_reset` of `user`); or, for a signing key, rotate it out (a key row is never deleted, nor soft-deleted: the trigger of `signing_keys` refuses both, so the row stays listed; one that someone soft-deleted with the trigger switched off is neither read nor sealed again, since the engine patches no deleted record and nothing can use it). If the old key leaked together with the database, sealing again is not enough: what it sealed is known, so rotate the signing keys and have the factors enrolled anew.
+A value `rewrap` names, because it opens under no key given (another key, or a row copied from another place), is left as it is: give the
+missing key; or, for a factor, have an admin reset it (the action `factor_reset` of `user`); or, for a signing key, rotate it out (a key row is
+never deleted, so `rewrap` names it still). If the old key leaked together with the database, sealing again is not enough: what it sealed is
+known, so rotate the signing keys and have the factors enrolled anew.
 
 ## The authorization server
 
@@ -673,7 +674,7 @@ Refused authorization of a record (a 403 of core) is not logged by the module.
 | Codes of a mail, recovery codes | random, SHA-256 digest stored | none | single use |
 | TOTP | HMAC-SHA-1 (RFC 6238), 160 bit secret | the secret, sealed by core in `mfa.secret` (the app's key encryption key) | enrol again |
 | Token, ID token and logout token signatures | RS256 (RSA 3072) and, if listed, ES256 (P-256) | private key sealed in `signing_keys`; public in the JWKS | the scheduled rotation (`identity.keys.rotate_every`), or `POST /signing_keys` and the action `rotate` |
-| Sealing of the two secrets above | AES-256-GCM, random nonce per row, row identity as additional data | the key encryption key: 32 bytes outside the database, in the module's process only | "Changing the key encryption key" |
+| Sealing of the two secrets above | AES-256-GCM, random nonce per row, row identity as additional data | the key encryption key: 32 bytes outside the database, in the app's process only | "Changing the key encryption key" |
 | PKCE | SHA-256 | none | per request |
 | `at_hash` of an ID token | SHA-256, the left half (OIDC Core 3.1.3.6) | none | per token |
 | Throttle keys (`attempt`); the requester of a registration and of a fetched document (`registration`, `client_metadata`); the `ETag` of the JWKS | SHA-256 digest, no secret: a key of an address is pseudonymous, not anonymous (an IPv4 address or an IPv6 /64 is found by trying every candidate) | none | none |
@@ -686,7 +687,7 @@ The key encryption key must not be shared with another application; a private si
 - **Pre-activation.** A new key is `next`: published in the JWKS and signing nothing until it has been published for `identity.keys.jwks_max_age` and the horizon, so every client can have fetched it.
 - **Active, and the rotation.** One key of each algorithm is active and signs. The hourly prune rotates it when it is older than `identity.keys.rotate_every`: it publishes a next key, then makes it active once the wait above has passed. The setting is 0 (off) by default: the application picks its cryptoperiod there, or a person rotates through the API (`POST /signing_keys`, then the action `rotate`).
 - **Retired.** The key a rotation replaces is retired: it signs nothing, and it stays in the JWKS for `identity.keys.retired_window` from the rotate, on the database's clock (24 hours by default, at least the life of the longest token it signed), so its tokens and hints still verify; then it leaves the JWKS. Its row is never deleted (the trigger of `signing_keys`).
-- **The key encryption key.** Changed as "Changing the key encryption key" says: the new key and the previous ones are given together, and the start seals again (rewraps) every row an old key sealed; the old key leaves once a start reports nothing left under it.
+- **The key encryption key.** Changed as "Changing the key encryption key" says: `<app> rewrap` seals again what the old key sealed, and the old key leaves only after a run that fails on nothing.
 - **Compromise.** A signing key that leaked is rotated out at once (a next key, its wait, `rotate`). A key encryption key that leaked with the database is changed, and the signing keys are rotated and the factors enrolled anew: sealing again does not hide what was already known.
 
 ## Retention of identity data

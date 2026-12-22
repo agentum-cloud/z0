@@ -43,8 +43,8 @@ func (e *SealError) Error() string {
 	return fmt.Sprintf("z0: the Secret %s of the %s record %s does not open with any key encryption key given (another key, or a value moved from another record or field)", e.Field, e.Resource, e.ID)
 }
 
-// Keys are the key encryption keys of an app: Current seals and opens, each of Previous only opens (a rotation: deploy current and previous
-// everywhere, rewrap, then drop the previous ones). A nil *Keys is an app with none. They are an option of the app, never a setting, a row, a log
+// Keys are the key encryption keys of an app: Current seals and opens, each of Previous only opens (a rotation: the new key as previous
+// everywhere, then as current with the old one previous, rewrap, then drop the old one). A nil *Keys is an app with none. They are an option of the app, never a setting, a row, a log
 // line or an error text.
 type Keys struct {
 	current  cipher.AEAD
