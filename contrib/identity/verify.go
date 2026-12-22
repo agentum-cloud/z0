@@ -195,7 +195,7 @@ func (m *Identity) otpVerify(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, errOtherPerson), errors.Is(err, errDoorClosed): // nothing is kept: the code stays as it was (a closed client admits no verify of a sign-up it admitted)
 		badCode(w)
 	case conflict(err): // the pair a sign-up's proof named was linked in between (the unique index): 409, nothing is written, the code stays as it was
-		problem(w, http.StatusConflict, "conflict", "a record with these values already exists", 0)
+		problem(w, http.StatusConflict, "unique_conflict", "a record with these values already exists", 0)
 	case errors.Is(err, errCannotAct): // the reset's password could not be set (the user cannot act): the whole Do rolled back, the code included
 		invalidCredentials(w)
 	case z0.Code(err) != "": // a refusal of the body (core's code, no second copy of it here): the rows give the module no get of the user the link names (docs/identity.md "The rows the module needs"): not "try again"

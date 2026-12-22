@@ -40,7 +40,7 @@ func forcedRig(t *testing.T) *mfaRig {
 func (r *mfaRig) forced(t *testing.T, password string) string {
 	t.Helper()
 	before := r.count(t, issuedSQL)
-	out := r.call(t, "POST", "/auth/login", "", `{"email":"`+r.email+`","password":"`+password+`"}`, 401, "mfa_enrollment_required")
+	out := r.call(t, "POST", "/auth/login", "", `{"email":"`+r.email+`","password":"`+password+`"}`, 401, "mfa_enrolment_required")
 	ch := s(out, "challenge")
 	if !strings.HasPrefix(ch, "z0en_") || out["expires_in"] != float64(300) || out["access_token"] != nil || out["refresh_token"] != nil || r.count(t, issuedSQL) != before {
 		t.Fatalf("the forced enrolment: %v (%d issued, were %d)", out, r.count(t, issuedSQL), before)
@@ -177,7 +177,7 @@ func TestEnrolConfirmAskedAgain(t *testing.T) {
 	secret := r.secretOf(t, ch)
 	r.setSession(t, denyAllRow)
 	before := r.count(t, issuedSQL)
-	r.confirmWith(t, ch, r.code(t, secret, 0), 403, "access_denied")
+	r.confirmWith(t, ch, r.code(t, secret, 0), 403, "forbidden")
 	if n := r.count(t, `SELECT count(*) FROM mfa WHERE identity.factor_on(user_id)`); n != 0 || r.count(t, issuedSQL) != before || r.count(t, liveEnrolSQL) != 1 {
 		t.Errorf("a refused confirm kept something: %d confirmed, %d issued, %d live challenges", n, r.count(t, issuedSQL)-before, r.count(t, liveEnrolSQL))
 	}
@@ -290,7 +290,7 @@ func TestEnrolConfirmRowReadsFactorJustWritten(t *testing.T) {
 }
 
 // 18.8-PK review M2 (the reviewer's probe): the forced enrolment is for a user with no factor of the set, read in each of its two steps. A
-// challenge issued before the person registered a passkey asks no secret after it (409 mfa_enabled), and a secret asked before it confirms
+// challenge issued before the person registered a passkey asks no secret after it (409 factor_enabled), and a secret asked before it confirms
 // nothing (401 invalid_code): no authenticator is turned on, no recovery code is made and no login of pwd otp mfa is issued from the password
 // alone while the passkey is on (IdentityPredicates.factor_on_set).
 func TestAStaleEnrolChallengeServesNothingAfterAPasskey(t *testing.T) {
@@ -305,7 +305,7 @@ func TestAStaleEnrolChallengeServesNothingAfterAPasskey(t *testing.T) {
 	if !r.copyIsTheFold(t, r.id) {
 		t.Fatal("no factor on after the passkey: the test would prove nothing")
 	}
-	r.call(t, "POST", "/auth/login/mfa/enrol", "", `{"challenge":"`+late+`"}`, 409, "mfa_enabled")
+	r.call(t, "POST", "/auth/login/mfa/enrol", "", `{"challenge":"`+late+`"}`, 409, "factor_enabled")
 	before := r.count(t, issuedSQL)
 	r.confirmWith(t, early, r.code(t, secret, 0), 401, "invalid_code")
 	if n := r.count(t, `SELECT count(*) FROM mfa WHERE confirmed_at IS NOT NULL`) + r.count(t, `SELECT count(*) FROM recovery`); n != 0 || r.count(t, issuedSQL) != before {
@@ -319,7 +319,7 @@ func TestEnrolUndeterminedNoChallenge(t *testing.T) {
 	r := forcedRig(t)
 	for name, rows := range map[string][]string{"nothing decides": {onlyGetsRow}, "denied for everyone": {denyAllRow}} {
 		r.setSession(t, rows...)
-		out := r.call(t, "POST", "/auth/login", "", `{"email":"`+r.email+`","password":"`+enrolPW+`"}`, 403, "access_denied")
+		out := r.call(t, "POST", "/auth/login", "", `{"email":"`+r.email+`","password":"`+enrolPW+`"}`, 403, "forbidden")
 		if out["challenge"] != nil || r.count(t, enrolsSQL) != 0 {
 			t.Errorf("%s: %v, %d enrol rows", name, out, r.count(t, enrolsSQL))
 		}

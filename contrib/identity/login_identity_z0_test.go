@@ -245,7 +245,7 @@ func TestTwoLinksOfOnePairGive201And409(t *testing.T) {
 		t.Fatalf("two links of one pair: %v %v, want 201 and 409", codes, bodies)
 	}
 	for _, b := range bodies {
-		if c := s(b, "code"); c != "" && c != "conflict" {
+		if c := s(b, "code"); c != "" && c != "unique_conflict" {
 			t.Errorf("the refused link says %v, want conflict", b)
 		}
 	}

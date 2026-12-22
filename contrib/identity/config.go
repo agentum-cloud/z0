@@ -44,20 +44,27 @@ type Config struct {
 	Issuer string
 }
 
-// The purposes of a [Message]. A code is for PurposeVerify (the address of a new user, or the new address of a change) and PurposeReset (a
-// forgotten password). The others carry no code: PurposeAccountExists tells the owner of an address that someone signed up with it,
-// PurposePasswordChanged and PurposeEmailChanged tell the user (the second one goes to the OLD address) that the change happened,
-// PurposeAuthenticatorLocked that too many codes of their authenticator were wrong and only a recovery code is taken now, PurposeFactorAdded and
-// PurposeFactorRemoved that a second factor was turned on or removed, PurposeFactorReset that an administrator removed it, PurposeRecoveryCodeUsed that one of their recovery codes was spent
-// (NIST SP 800-63B-4 4.1.2.1, 4.2), PurposeLoginLinked that a sign-in at another provider was linked to the account (ASVS V6.3.7).
+// The purposes of a [Message] that carries a code, which the text says how to use: PurposeVerify proves the address of a new user, PurposeReset sets
+// a new password for a forgotten one, PurposeChange proves the new address a user asked to change to (POST /otp/verify takes each by the same
+// word), and PurposeInvite is the token of an invitation (POST /invitations/accept).
 const (
-	PurposeVerify              = "verify"
-	PurposeReset               = "reset"
-	PurposeChange              = "change"
+	PurposeVerify = "verify"
+	PurposeReset  = "reset"
+	PurposeChange = "change"
+	PurposeInvite = "invite"
+)
+
+// The purposes of a [Message] that is a notice and carries no code: PurposeAccountExists tells the owner of an address that someone signed up with
+// it, PurposePasswordChanged and PurposeEmailChanged tell the user (the second one goes to the OLD address) that the change happened,
+// PurposeAuthenticatorLocked that too many codes of their authenticator were wrong and only a recovery code is taken now, PurposeFactorAdded and
+// PurposeFactorRemoved that a second factor was turned on or removed, PurposeFactorReset that an administrator removed every one,
+// PurposeRecoveryCodeUsed that one of their recovery codes was spent (NIST SP 800-63B-4 4.1.2.1, 4.2), PurposeLoginLinked that a sign-in at
+// another provider was linked to the account (ASVS V6.3.7).
+const (
 	PurposeAccountExists       = "account_exists"
 	PurposePasswordChanged     = "password_changed"
 	PurposeEmailChanged        = "email_changed"
-	PurposeAuthenticatorLocked = "factor_locked"
+	PurposeAuthenticatorLocked = "authenticator_locked"
 	PurposeFactorAdded         = "factor_added"
 	PurposeFactorRemoved       = "factor_removed"
 	PurposeFactorReset         = "factor_reset"
@@ -66,7 +73,7 @@ const (
 )
 
 // Message is what identity's handler writes as a record of the resource mail (contrib/mail) after the commit of what it is about, when the app lists
-// that plugin and it is on: for To, a Purpose and, for a verify or a reset, a Code of identity.otp.digits digits (8) valid for ExpiresIn,
+// that plugin and it is on: for To, a Purpose and, for a verify, a reset or a change, a Code of identity.otp.digits digits (8) valid for ExpiresIn,
 // in the Locale the request asked for (the Accept-Language it carried, cut to 100 bytes, "" when none). The write is asynchronous and
 // its result changes no answer (it must not tell whether the address exists). With no mail plugin nothing is sent. The rows of the app
 // admit the create: $request.handler = identity on mail (docs/identity.md). Never log or store the Code.

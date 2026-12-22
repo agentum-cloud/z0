@@ -211,7 +211,7 @@ func TestMFAConfirmEvent(t *testing.T) {
 	r := eventRig(t, ev, nil)
 	id, access := r.signedUp(t)
 	before := len(r.userRows(t))
-	secret := r.enroll(t, access)
+	secret := r.enrol(t, access)
 	r.newest(t, before, "patch", id, 3, id)
 	if req := ev.last(t, z0.OpPatch); req.New["mfa_confirmed_at"] != nil {
 		t.Fatalf("an enrolled factor, not confirmed, has a stamp: %v", req.New)

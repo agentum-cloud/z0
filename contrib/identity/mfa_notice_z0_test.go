@@ -89,7 +89,7 @@ func TestTheLockCommitsWhenItsNoticeIsRefused(t *testing.T) {
 		if !r.locked(t, r.login) {
 			t.Error("the refused notice rolled the lock back")
 		}
-		r.remove(t, r.login, r.code(t, r.secret, 0), 403, "factor_locked")
+		r.remove(t, r.login, r.code(t, r.secret, 0), 403, "authenticator_locked")
 		r.mails.none(t, "the row is not there")
 	})
 	t.Run("login_mfa", func(t *testing.T) {

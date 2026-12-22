@@ -306,7 +306,7 @@ func TestEmailChangeStarts(t *testing.T) {
 
 	c1, free, _ := r.do(t, "POST", "/auth/email", access, `{"email":"New@Example.com"}`)
 	m := mails.next(t)
-	if c1 != 202 || m.To != "New@Example.com" || m.Purpose != identity.PurposeVerify || !codeRe.MatchString(m.Code) {
+	if c1 != 202 || m.To != "New@Example.com" || m.Purpose != identity.PurposeChange || !codeRe.MatchString(m.Code) {
 		t.Fatalf("free: %d %v %+v", c1, free, m)
 	}
 	c2, taken, _ := r.do(t, "POST", "/auth/email", access, `{"email":"taken@example.com"}`)
@@ -351,6 +351,26 @@ func TestEmailChangeStarts(t *testing.T) {
 	}
 	if c, out := r.prove(t, s(free, "challenge"), "new@example.com", "change", m.Code, ""); c != 204 || r.userID(t, "new@example.com") != id {
 		t.Errorf("the code of the free address: %d %v, want 204 and the address changed", c, out)
+	}
+}
+
+// The mail of an address change says what its code is for: its purpose is the word POST /otp/verify takes it with, and a sign-up's stays verify, so
+// a transport can write two texts and an app can hand the word of the mail back.
+func TestTheMailOfAnAddressChangeSaysChange(t *testing.T) {
+	t.Parallel()
+	mails := make(inbox, 20)
+	r := newMailRig(t, mails.send)
+	id, tk := r.user(t, "gus@example.com")
+	if m := mails.next(t); m.Purpose != "verify" || m.Code == "" {
+		t.Errorf("the mail of a sign-up: %+v, want a code of the purpose verify", m)
+	}
+	c, out, _ := r.do(t, "POST", "/users/"+id+"/request_email_change", s(tk, "access_token"), `{"email":"gus2@example.com"}`)
+	m := mails.next(t)
+	if c != 202 || m.To != "gus2@example.com" || m.Purpose != "change" || !codeRe.MatchString(m.Code) {
+		t.Fatalf("the mail of a change: %d %v %+v, want a code of the purpose change", c, out, m)
+	}
+	if c, out := r.prove(t, s(out, "challenge"), m.To, m.Purpose, m.Code, ""); c != 204 || r.userID(t, m.To) != id {
+		t.Errorf("the code with the purpose of its mail: %d %v, want 204 and the address changed", c, out)
 	}
 }
 

@@ -582,7 +582,7 @@ and a get of it is 404, with no challenge); a write the re-ask lifts on a record
 `_controls`. Over `/mcp` a lifted refusal stays the plain 403. To require MFA, write a row on the table of `session` (the login), never a
 deny on every table: a deny on every table locks out keys and agents (they never carry `amr mfa`) and leaves a person with no factor no way
 to enrol one, where a row on `session` makes the login ask for the enrolment ([identity.md](identity.md), "A forced enrolment"; the pages
-show `mfa_enroll`). A row on `amr` without `auth_age` lets an agent through for the whole life of its token. A row on `otp` rather than on
+show `mfa_enrol`). A row on `amr` without `auth_age` lets an agent through for the whole life of its token. A row on `otp` rather than on
 `mfa` also accepts a mail login with a recovery code (`["email","otp"]`: mailbox plus a recovery code, no authenticator). A person who lost
 the factor is let back by an admin's reset (the action `reset_factors` of `user`; the command `z0identity mfa reset` is gone); a table that shuts out everyone but the owners is replaced through the API by an owner, and one that shuts the owners out too is replaced by declaring a set of owners that was never declared before ("The first policy"), which puts core's tables back in force.
 - `$actor.id`: the id of the actor, NULL with no actor (then folded). It takes `eq`, `ne`, `in` and `not_in` (a list of 1 to 200 ids); against constants it is judged once.

@@ -39,15 +39,15 @@ type factorNo struct {
 }
 
 var (
-	factorBadCode    = &factorNo{http.StatusForbidden, "invalid_code", "the code is wrong, used or expired"}
-	factorEnabled    = &factorNo{http.StatusConflict, "mfa_enabled", "a second factor is on: remove it first"}
-	factorNotEnabled = &factorNo{http.StatusConflict, "mfa_not_enabled", "no second factor is on"}
-	factorLocked     = &factorNo{http.StatusForbidden, "factor_locked", factorLockedDetail}
+	factorBadCode           = &factorNo{http.StatusForbidden, "invalid_code", "the code is wrong, used or expired"}
+	authenticatorEnabled    = &factorNo{http.StatusConflict, "authenticator_enabled", "the authenticator is on: remove it first"}
+	authenticatorNotEnabled = &factorNo{http.StatusConflict, "authenticator_not_enabled", "no authenticator is on"}
+	authenticatorLocked     = &factorNo{http.StatusForbidden, "authenticator_locked", authenticatorLockedDetail}
 )
 
 const (
-	factorLockedDetail = "too many codes of the authenticator were wrong: use a recovery code"
-	factorWhat         = "the second factor could not be changed" // the 503 text of the factor routes
+	authenticatorLockedDetail = "too many codes of the authenticator were wrong: use a recovery code"
+	factorWhat                = "the second factor could not be changed" // the 503 text of the factor routes
 )
 
 // callerStale is what fn returns to ask for the step-up (a login within reauthWindow) when only fn can tell it is needed.
@@ -91,7 +91,7 @@ func (m *Identity) callerTell(w http.ResponseWriter, r *http.Request, c caller, 
 	case errors.Is(err, z0.ErrForbidden), z0.Code(err) != "":
 		problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let you do this", 0)
 	case conflict(err): // a unique index refused the write, still there after the one run again: 409, never a 503 (the link of a pair that is linked)
-		problem(w, http.StatusConflict, "conflict", "a record with these values already exists", 0)
+		problem(w, http.StatusConflict, "unique_conflict", "a record with these values already exists", 0)
 	case err != nil:
 		busy(w, what, err)
 	case gone:
@@ -154,7 +154,7 @@ func (m *Identity) mfaEnrol(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	c, ok := m.reauth(w, r, "mfa-enroll", p, tokenID, asString(b["current"]))
+	c, ok := m.reauth(w, r, "mfa-enrol", p, tokenID, asString(b["current"]))
 	if !ok {
 		return
 	}
@@ -166,7 +166,7 @@ func (m *Identity) mfaEnrol(w http.ResponseWriter, r *http.Request) {
 		}
 		var on bool // an authenticator on is no enrolment at all, whoever asks
 		if err := dtx.SQL().QueryRow(r.Context(), `SELECT identity.totp_on($1)`, c.id).Scan(&on); err != nil || on {
-			return factorEnabled, err
+			return authenticatorEnabled, err
 		}
 		if no, err := credentialOK(dtx, c, p, t); no != nil || err != nil {
 			return no, err
@@ -183,7 +183,7 @@ func (m *Identity) mfaEnrol(w http.ResponseWriter, r *http.Request) {
 		case err != nil:
 			return nil, err
 		case !applied: // a factor is on: nothing was written, and no action was made
-			return factorEnabled, nil
+			return authenticatorEnabled, nil
 		}
 		return nil, actUser(dtx, c.id, userActionEnrolAuthenticator, nil) // a refusal of the rows rolls the factor back with it
 	}); !done {
@@ -462,7 +462,7 @@ func (m *Identity) mfaRegenerate(w http.ResponseWriter, r *http.Request) {
 		}
 		var on bool // the codes are the authenticator's: none while it is not on
 		if err := tx.QueryRow(r.Context(), `SELECT identity.totp_on($1)`, c.id).Scan(&on); err != nil || !on {
-			return factorNotEnabled, err
+			return authenticatorNotEnabled, err
 		}
 		if no, err := credentialOK(dtx, c, p, t); no != nil || err != nil { // a factor is on: the login must have used one
 			return no, err
@@ -523,7 +523,7 @@ func (m *Identity) mfaRemove(w http.ResponseWriter, r *http.Request) {
 		}
 		switch {
 		case j.locked:
-			return factorLocked, nil
+			return authenticatorLocked, nil
 		case !j.ok:
 			return factorBadCode, lockedNotice(tell, j, locale(r)) // in the count's transaction; a refused notice runs it again without (tellDo)
 		}

@@ -97,7 +97,7 @@ func staleLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func tokenGone(w http.ResponseWriter) {
-	problem(w, http.StatusUnauthorized, "invalid_token", "the token is no longer valid", 0)
+	problem(w, http.StatusUnauthorized, "unauthorized", "the token is no longer valid", 0)
 }
 
 // caller is who asks for a sensitive change, once it passed the throttle and proved itself.
@@ -314,7 +314,7 @@ func (m *Identity) requestEmailChange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if sent {
-		m.mail(r.Context(), Message{To: address, Purpose: PurposeVerify, Code: ch.code, ExpiresIn: ch.ttl, Locale: locale(r)})
+		m.mail(r.Context(), Message{To: address, Purpose: PurposeChange, Code: ch.code, ExpiresIn: ch.ttl, Locale: locale(r)})
 	}
 	ch.answer(w)
 }

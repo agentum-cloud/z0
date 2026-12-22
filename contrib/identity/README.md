@@ -188,10 +188,10 @@ docs/identity.md "The rows the module needs"), and the plugin's handler hands a 
 ```go
 send := func(ctx context.Context, m mail.Message) error {
 	switch m.Purpose {
-	case identity.PurposeVerify, identity.PurposeReset: // m.Code is 8 digits (identity.otp.digits), valid for m.ExpiresIn (10 minutes)
+	case identity.PurposeVerify, identity.PurposeReset, identity.PurposeChange: // m.Code is 8 digits (identity.otp.digits), valid for m.ExpiresIn (10 minutes)
 		// the text MUST say what the code is for and carry "if you did not ask for this, ignore this message"
 		return mailer.Send(ctx, m.To, subject(m.Locale, m.Purpose), body(m.Locale, m.Purpose, m.Code)+"\n"+ignoreIfNotYou(m.Locale))
-	case identity.PurposeAccountExists, identity.PurposePasswordChanged, identity.PurposeEmailChanged, identity.PurposeLinked, identity.PurposeFactorLocked,
+	case identity.PurposeAccountExists, identity.PurposePasswordChanged, identity.PurposeEmailChanged, identity.PurposeLoginLinked, identity.PurposeAuthenticatorLocked,
 		identity.PurposeFactorAdded, identity.PurposeFactorRemoved, identity.PurposeFactorReset, identity.PurposeRecoveryCodeUsed: // no code
 		return mailer.Send(ctx, m.To, subject(m.Locale, m.Purpose), body(m.Locale, m.Purpose, ""))
 	}
@@ -199,7 +199,7 @@ send := func(ctx context.Context, m mail.Message) error {
 }
 ```
 
-**The text of a verify and of a reset mail must say what the code is for and end with "if you did not ask for this, ignore this message":** anyone can make the module send a code to any address, and that line is what stops the owner of the address from reading it out to a stranger who asks for it (the one social path left). The module's handler writes the record in a goroutine **after** the commit that made the challenge, with a time limit of a minute. The answer to the
+**The text of a verify, a reset and a change mail must say what the code is for and end with "if you did not ask for this, ignore this message":** anyone can make the module send a code to any address, and that line is what stops the owner of the address from reading it out to a stranger who asks for it (the one social path left). The module's handler writes the record in a goroutine **after** the commit that made the challenge, with a time limit of a minute. The answer to the
 client never waits for it and never depends on it. A failed write and a panic are logged (the purpose and the error text, never the code or
 the address): a crash between the commit and the write loses one mail and the user asks again. From the write on, the plugin delivers with
 retries and wipes the code (`code` is a Secret: it is in no answer, event, audit row or outbox row). With no mail plugin no code is sent. Never log or store `m.Code`.
@@ -226,7 +226,7 @@ and `/email`, and the same for an address that has no user. A later send never c
 - `POST /users/{id}/request_email_change` (Bearer, access token; the override of `request_email_change`, the same row and the same id rule) `{"email","current"?}`, the same freshness rule: 202 `{"challenge","expires_in"}` whether the new
   address is free or taken (for a taken one the row has no user and no mail is sent). The code goes to the NEW address; `POST /otp/verify`
   with purpose `change` completes it, but only while the session that asked for it is alive.
-- `POST /users/{id}/begin_link` and `POST /users/{id}/link` (Bearer, an access token of the person's own login, as `change_password`; the overrides of the actions `begin_link` and `link`, judged by the rows; 404 until `Linked` was called): `begin_link` `{"current"?}` answers 202 `{"challenge","expires_in"}`, the nonce once; `link` `{"proof","current"?}` verifies the provider's token (`proof`; any provider given to `Linked`) and answers 201 `{"link_id"}` of the new `login_identity`, then mails the address (`login_linked`). A refused proof is 401 `invalid_proof`, a pair that is linked already 409 `conflict`, a person with no row that lets them get their own user 403 (`begin_link` still answers 202). Both want the current password or a login within the last 10 minutes.
+- `POST /users/{id}/begin_link` and `POST /users/{id}/link` (Bearer, an access token of the person's own login, as `change_password`; the overrides of the actions `begin_link` and `link`, judged by the rows; 404 until `Linked` was called): `begin_link` `{"current"?}` answers 202 `{"challenge","expires_in"}`, the nonce once; `link` `{"proof","current"?}` verifies the provider's token (`proof`; any provider given to `Linked`) and answers 201 `{"link_id"}` of the new `login_identity`, then mails the address (`login_linked`). A refused proof is 401 `invalid_proof`, a pair that is linked already 409 `unique_conflict`, a person with no row that lets them get their own user 403 (`begin_link` still answers 202). Both want the current password or a login within the last 10 minutes.
 
 **The pre-hijack.** Whoever signs up with someone else's address and a password of their own must not keep an account the owner then
 proves. So the proof of an address that was not verified, by any code except the one the sign-up answered and except a change of address (the one who asks for it is logged in and proves the NEW address, so a change clears nothing and ends only the other open codes), deletes the password set before

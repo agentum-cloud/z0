@@ -627,7 +627,7 @@ func TestAnEnrolmentBegunBeforeTheResetIsNotAFactor(t *testing.T) {
 	t.Parallel()
 	o := newOffboard(t)
 	o.freeze(t)
-	secret := o.r.enroll(t, o.annTok)
+	secret := o.r.enrol(t, o.annTok)
 	o.r.sql(t, `UPDATE users SET factors_reset_at = now() WHERE id = $1`, o.ann)
 	if n := o.r.count(t, `SELECT count(*) FROM mfa WHERE user_id = '`+o.ann+`'`); n != 1 {
 		t.Fatalf("%d enrolments after the mark, want the one of before: the test would prove nothing", n)

@@ -91,7 +91,7 @@ func TestAFutureFailedAtKeepsTheCount(t *testing.T) {
 	r := enrolledUser(t)
 	r.setFailures(t, 10)
 	r.sql(t, `UPDATE mfa SET failed_at = now() + interval '2 hours'`)
-	r.remove(t, r.login, r.code(t, r.secret, 0), 403, "factor_locked")
+	r.remove(t, r.login, r.code(t, r.secret, 0), 403, "authenticator_locked")
 	if !r.locked(t, r.login) {
 		t.Fatal("a failed_at in the future: not locked")
 	}
@@ -112,7 +112,7 @@ func TestALockThatEndedShowsAPastInstantAndRefusesNothing(t *testing.T) {
 	if !r.locked(t, r.login) {
 		t.Fatal("ten wrong codes: not locked")
 	}
-	r.remove(t, r.login, r.code(t, r.secret, 0), 403, "factor_locked")
+	r.remove(t, r.login, r.code(t, r.secret, 0), 403, "authenticator_locked")
 	r.sql(t, `UPDATE mfa SET failed_at = now() - interval '61 minutes', locked_until = now() - interval '1 minute'`) // the lock ends an hour after failed_at
 	out := r.call(t, "GET", "/users/"+r.id, r.login, "", 200, "")
 	if until := instant(out, "authenticator_locked_until"); until.IsZero() || !until.Before(time.Now()) {
@@ -210,9 +210,9 @@ func TestMFALockoutAtTheCap(t *testing.T) {
 	}
 
 	right := r.code(t, r.secret, 0)
-	r.remove(t, r.login, right, 403, "factor_locked")
+	r.remove(t, r.login, right, 403, "authenticator_locked")
 	ch := r.password(t)
-	r.call(t, "POST", "/auth/login/mfa", "", `{"challenge":"`+ch+`","code":"`+right+`"}`, 401, "factor_locked")
+	r.call(t, "POST", "/auth/login/mfa", "", `{"challenge":"`+ch+`","code":"`+right+`"}`, 401, "authenticator_locked")
 	if n := r.count(t, `SELECT attempts FROM token WHERE kind = 'mfa' AND used_at IS NULL ORDER BY created_at DESC LIMIT 1`); n != 1 {
 		t.Errorf("a locked code cost %d attempts of the challenge", n)
 	}
@@ -248,7 +248,7 @@ func TestMFALockoutAtTheCap(t *testing.T) {
 func TestMFAUncountedRefusals(t *testing.T) {
 	t.Parallel()
 	r, _, tok := mfaUser(t, "ann@example.com")
-	r.enroll(t, tok)
+	r.enrol(t, tok)
 	r.remove(t, tok, "000000", 403, "invalid_code")
 	if n := r.failures(t); n != 0 {
 		t.Fatalf("an unconfirmed factor: %d counted", n)
@@ -281,7 +281,7 @@ func TestMFAConcurrentWrongCodes(t *testing.T) {
 	for _, g := range got {
 		n[g]++
 	}
-	if n["403 invalid_code"] != 3 || n["403 factor_locked"] != 2 || r.failures(t) != 10 {
+	if n["403 invalid_code"] != 3 || n["403 authenticator_locked"] != 2 || r.failures(t) != 10 {
 		t.Fatalf("%v, %d failures", n, r.failures(t))
 	}
 	if m := r.mails.next(t); m.Purpose != identity.PurposeAuthenticatorLocked {
@@ -303,12 +303,12 @@ func TestMFAMaxFailuresIsALiveSetting(t *testing.T) {
 	}
 	r.sql(t, `INSERT INTO setting_rows VALUES (gen_random_uuid(), 1, now(), now(), NULL, NULL, NULL, NULL, NULL, NULL, 'identity.mfa.max_failures', '2', 'active')`)
 	settle()
-	r.remove(t, tok, r.code(t, secret, 0), 403, "factor_locked") // the lowered cap holds the two failures the row has: no code is judged, the right one too
+	r.remove(t, tok, r.code(t, secret, 0), 403, "authenticator_locked") // the lowered cap holds the two failures the row has: no code is judged, the right one too
 	r.sql(t, `UPDATE setting_rows SET value = '3'`)
 	settle()
 	r.remove(t, tok, r.code(t, secret, 3), 403, "invalid_code") // two failures are under the raised cap: the wrong code is judged, and its count reaches it
 	if !r.locked(t, tok) {
 		t.Fatal("the wrong code that reached the cap of 3 left no authenticator_locked_until")
 	}
-	r.remove(t, tok, r.code(t, secret, 0), 403, "factor_locked")
+	r.remove(t, tok, r.code(t, secret, 0), 403, "authenticator_locked")
 }

@@ -24,7 +24,7 @@ func TestCallerTxOfATokenThatIsGoneIs401AndNeverCallsFn(t *testing.T) {
 		called = true
 		return nil, nil
 	})
-	if called || done || refused || w.Code != 401 || !strings.Contains(w.Body.String(), `"code":"invalid_token"`) {
-		t.Errorf("fn called %v, done %v, refused %v, answer %d %s: want 401 invalid_token and nothing run", called, done, refused, w.Code, w.Body)
+	if called || done || refused || w.Code != 401 || !strings.Contains(w.Body.String(), `"code":"unauthorized"`) {
+		t.Errorf("fn called %v, done %v, refused %v, answer %d %s: want 401 unauthorized and nothing run", called, done, refused, w.Code, w.Body)
 	}
 }

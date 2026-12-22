@@ -202,7 +202,7 @@ func TestTwoEnrolsDrawTwoSecrets(t *testing.T) {
 		t.Fatalf("the confirm answered %d recovery codes, want 10: %v", n, out)
 	}
 	before := r.factorState(t)
-	r.call(t, "POST", poPath(id, "enrol_authenticator"), tok, `{}`, 409, "mfa_enabled")
+	r.call(t, "POST", poPath(id, "enrol_authenticator"), tok, `{}`, 409, "authenticator_enabled")
 	if r.factorState(t) != before {
 		t.Error("an enrolment against a factor that is on changed it")
 	}

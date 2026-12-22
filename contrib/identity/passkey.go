@@ -292,7 +292,7 @@ const maxCeremony = 64 << 10
 // then. Members the module does not read (a newer browser's) are ignored, as SimpleWebAuthn's server does.
 func readCeremony(w http.ResponseWriter, r *http.Request, v any) bool {
 	if ct, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || ct != "application/json" {
-		problem(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "the body is application/json", 0)
+		problem(w, http.StatusUnsupportedMediaType, "unsupported_media", "the body is application/json", 0)
 		return false
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxCeremony)
@@ -664,7 +664,7 @@ func (m *Identity) passkeyLogin(w http.ResponseWriter, r *http.Request) {
 	case loginBusy:
 		busy(w, "the passkey could not be judged", err)
 	case loginForbidden:
-		problem(w, http.StatusForbidden, "access_denied", "the rules of this application do not let this login in", 0)
+		problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let this login in", 0)
 	default:
 		problem(w, http.StatusUnauthorized, "invalid_passkey", "the passkey is not accepted", 0)
 	}

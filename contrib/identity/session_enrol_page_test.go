@@ -18,7 +18,7 @@ import (
 )
 
 // A person the rows of session refuse at the password of the login page, who has no factor and whom the rows would let in with one,
-// sees the page mfa_enroll (the secret, the otpauth link, a code field) and gets no browser session until the first code is right; the same page
+// sees the page mfa_enrol (the secret, the otpauth link, a code field) and gets no browser session until the first code is right; the same page
 // is the answer of /authorize to a session made before the rows, for a person with no factor. No QR code (an app replaces the page).
 
 const personsNeedMFA = `{"key":"persons-need-mfa","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"},{"field":"$request.amr","lacks":"mfa"}]},"then":{"effect":"deny"}}`
@@ -34,7 +34,7 @@ func enrolPageOf(t *testing.T, w *httptest.ResponseRecorder, status int) (id, ch
 	t.Helper()
 	body := w.Body.String()
 	ch, sec, req := enrolChallenge.FindStringSubmatch(body), enrolSecretIn.FindStringSubmatch(body), enrolRequestIn.FindStringSubmatch(body)
-	if w.Code != status || ch == nil || sec == nil || req == nil || !strings.Contains(body, `id="totp_code"`) || !strings.Contains(body, `id="enroll_button"`) ||
+	if w.Code != status || ch == nil || sec == nil || req == nil || !strings.Contains(body, `id="totp_code"`) || !strings.Contains(body, `id="enrol_button"`) ||
 		!strings.Contains(body, `name="csrf"`) || !strings.Contains(body, `href="otpauth://totp/`) || !strings.Contains(body, "secret="+sec[1]) {
 		t.Fatalf("not the enrolment page: %d %s", w.Code, body)
 	}

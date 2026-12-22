@@ -195,9 +195,9 @@ func (m *Identity) loginMFA(w http.ResponseWriter, r *http.Request) {
 	case loginBusy:
 		busy(w, "the second step could not be decided", err)
 	case loginLocked:
-		problem(w, http.StatusUnauthorized, factorLocked.code, factorLocked.detail, 0)
+		problem(w, http.StatusUnauthorized, authenticatorLocked.code, authenticatorLocked.detail, 0)
 	case loginForbidden:
-		problem(w, http.StatusForbidden, "access_denied", "the rules of this application do not let this login in", 0)
+		problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let this login in", 0)
 	default:
 		badCode(w)
 	}

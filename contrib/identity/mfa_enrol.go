@@ -19,7 +19,7 @@ import (
 )
 
 // The forced enrolment. A person the rows of session refuse at the first factor (the password), who has
-// no confirmed factor and whom the rows would let in with one, gets no token: the login answers 401 mfa_enrollment_required with a challenge,
+// no confirmed factor and whom the rows would let in with one, gets no token: the login answers 401 mfa_enrolment_required with a challenge,
 // a row of the table token of kind enrol, which lives and counts tries as the pending second step does (identity.mfa.pending_ttl and
 // pending_attempts). The challenge opens two public routes and nothing else: {Prefix}/login/mfa/enrol (the secret) and
 // {Prefix}/login/mfa/enrol/confirm (the first code; it answers the recovery codes and the login). Not a Bearer token, and not read by
@@ -173,7 +173,7 @@ func (m *Identity) enrolSecret(ctx context.Context, challenge string, reuse bool
 }
 
 // loginEnrol is POST {Prefix}/login/mfa/enrol: {challenge}, answered with the secret of a new authenticator and its otpauth link, as
-// POST /mfa/totp does (it replaces an unconfirmed one).
+// POST /users/{id}/enrol_authenticator does (it replaces an unconfirmed one).
 // ponytail: no cap on how often one challenge asks for a secret; the challenge lives pending_ttl and needs the password.
 func (m *Identity) loginEnrol(w http.ResponseWriter, r *http.Request) {
 	b, ok := enrolChallengeBody.Read(w, r)
@@ -185,7 +185,7 @@ func (m *Identity) loginEnrol(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, errEnrolGone):
 		badCode(w)
 	case errors.Is(err, errFactorOn):
-		problem(w, factorEnabled.status, factorEnabled.code, factorEnabled.detail, 0)
+		problem(w, http.StatusConflict, "factor_enabled", "a second factor is on", 0) // the authenticator or a passkey (identity.factor_on)
 	case err != nil:
 		busy(w, "the second factor could not be set up", err)
 	default:
@@ -200,7 +200,7 @@ type enrolled struct {
 }
 
 // confirmEnrol judges the first code of the new authenticator against the challenge. A right code, in the window of the factor's own secret (as
-// POST /mfa/totp/confirm), spends the challenge, turns the factor on and calls issue, in the same transaction, with the methods `pwd otp mfa`;
+// POST /users/{id}/confirm_authenticator), spends the challenge, turns the factor on and calls issue, in the same transaction, with the methods `pwd otp mfa`;
 // issue asks the rows of session first. Nothing of it is kept when issue refuses (loginForbidden: the transaction rolls back). A wrong code
 // counts a try on the challenge (loginRefused), and the throttle of the account counts it too (loginThrottled). A user who has a factor of the
 // set on by now (a passkey registered since the challenge) enrols nothing: loginRefused, nothing written.
@@ -224,7 +224,7 @@ func (m *Identity) confirmEnrol(r *http.Request, challenge, code string, issue f
 	shown, digests := newRecovery()
 	var email string
 	var done bool
-	err = z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error { // the action factor of the user is the module's confirmed fact (no row), for the person's own record
+	err = z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error { // the action confirm_authenticator of the user is the module's confirmed fact (no row), for the person's own record
 		tx := dtx.SQL()
 		email, done = "", false
 		var amr string
@@ -239,7 +239,7 @@ func (m *Identity) confirmEnrol(r *http.Request, challenge, code string, issue f
 		if e = tx.QueryRow(ctx, factorOnSQL, userID).Scan(&on); e != nil || on {
 			return cmp.Or(e, errFactorOn)
 		}
-		// only the factor made for THIS challenge: not another challenge's, not one of POST /mfa/totp (its challenge is NULL)
+		// only the factor made for THIS challenge: not another challenge's, not one of POST /users/{id}/enrol_authenticator (its challenge is NULL)
 		step, right, _, e := m.matchFactor(ctx, dtx, userID, code, pendingSQL+` AND challenge = $3`, m.acct.confirmTTL.Get(ctx).Seconds(), d)
 		if e != nil {
 			return e
@@ -297,13 +297,13 @@ func (m *Identity) loginEnrolConfirm(w http.ResponseWriter, r *http.Request) {
 	case loginBusy:
 		busy(w, "the second factor could not be set up", err)
 	case loginForbidden:
-		problem(w, http.StatusForbidden, "access_denied", "the rules of this application do not let this login in", 0)
+		problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let this login in", 0)
 	default:
 		badCode(w)
 	}
 }
 
-// enrolSubmit is POST /mfa/enrol of the provider: the first code of the new authenticator, from the page mfa_enroll. A right code confirms
+// enrolSubmit is POST /mfa/enrol of the provider: the first code of the new authenticator, from the page mfa_enrol. A right code confirms
 // the factor, makes the browser session (the methods pwd otp mfa; the session of the request, if any, ends) and answers the page recovery_codes,
 // the one time the codes are shown, whose form goes on with the request. A wrong code shows the page again with the same secret.
 func (m *Identity) enrolSubmit(w http.ResponseWriter, r *http.Request) {
@@ -330,7 +330,7 @@ func (m *Identity) enrolSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// enrolPage shows the page mfa_enroll for a live challenge: the secret (the one already made, when there is one), the otpauth link and the field
+// enrolPage shows the page mfa_enrol for a live challenge: the secret (the one already made, when there is one), the otpauth link and the field
 // of the code. A challenge that is gone (too many wrong codes, expired) is a page that says to sign in again.
 func (m *Identity) enrolPage(w http.ResponseWriter, r *http.Request, id, challenge string, status int, failed bool) {
 	_, text, uri, err := m.enrolSecret(r.Context(), challenge, true)
@@ -340,6 +340,6 @@ func (m *Identity) enrolPage(w http.ResponseWriter, r *http.Request, id, challen
 	case err != nil:
 		busyPage(w, err)
 	default:
-		m.page(w, r, Page{Name: "mfa_enroll", Status: status, Request: id, Challenge: challenge, CSRF: csrf(w), Failed: failed, Secret: text, URI: uri})
+		m.page(w, r, Page{Name: "mfa_enrol", Status: status, Request: id, Challenge: challenge, CSRF: csrf(w), Failed: failed, Secret: text, URI: uri})
 	}
 }

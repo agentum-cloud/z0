@@ -92,14 +92,14 @@ var pages = template.Must(template.New("").Funcs(template.FuncMap{"otpauth": otp
 <form id="passkey_form" method="post" action="/mfa/passkey" data-options="{{.Options}}" hidden><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="challenge" value="{{.Challenge}}"><input type="hidden" name="credential">
 <button id="passkey_button" type="submit">Use a passkey</button></form><p id="passkey_error" hidden>The passkey could not be used. Try again, or use a code.</p>
 <script>` + passkeyScript + `</script></body></html>{{end}}
-{{define "mfa_enroll"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Set up a second factor</title></head><body><h1>Set up a second factor</h1>
+{{define "mfa_enrol"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Set up a second factor</title></head><body><h1>Set up a second factor</h1>
 <p>This application asks for a second factor. Add this key to an authenticator app on your phone, then type the code the app shows.</p>
 {{if .Failed}}<p id="error">The code is wrong, used or expired. Check the key in the app and try the next code.</p>{{end}}
 <p>Key: <code id="totp_secret">{{.Secret}}</code></p>
 <p><a id="totp_link" href="{{otpauth .URI}}">Open it in an authenticator app on this device</a></p>
 <form method="post" action="/mfa/enrol"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="challenge" value="{{.Challenge}}">
 <label>Code of your authenticator <input id="totp_code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required></label>
-<button id="enroll_button" type="submit">Turn it on and continue</button></form></body></html>{{end}}
+<button id="enrol_button" type="submit">Turn it on and continue</button></form></body></html>{{end}}
 {{define "recovery_codes"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Recovery codes</title></head><body><h1>Keep your recovery codes</h1>
 <p>Your second factor is on. If you lose your phone, each of these codes lets you sign in once. They are shown now and never again: write them down or save them somewhere safe.</p>
 <ul id="recovery_codes">{{range .Codes}}<li><code>{{.}}</code></li>{{end}}</ul>
@@ -191,23 +191,23 @@ func render(w http.ResponseWriter, status int, name string, data any) {
 // script, which their Content-Security-Policy allows by its hash and nothing else; a handler that writes these pages runs its own ceremony and sets
 // the policy its script needs.
 //
-// The page "mfa_enroll" is shown to a person the rules of the application ask a second factor of and who has none. The module's page shows the
+// The page "mfa_enrol" is shown to a person the rules of the application ask a second factor of and who has none. The module's page shows the
 // secret as letters (the id totp_secret), a link that an authenticator app on the same device opens (totp_link; URI is its otpauth address) and a
-// field of the first code (totp_code, name code) with the button enroll_button. It draws no QR code: an application that wants one writes this
+// field of the first code (totp_code, name code) with the button enrol_button. It draws no QR code: an application that wants one writes this
 // page itself and draws URI with any library; the form still posts request, csrf, challenge and code to /mfa/enrol.
 //
 // The page "recovery_codes" is the answer of the first right code of that form: the person's session is made, and Codes are the recovery codes,
 // shown now and never again (the module's page lists them in the element recovery_codes, and its form, a GET with the field request, goes on to /consent). A
 // handler that writes it shows the codes and goes on to /consent?request=<Request>; one that does not leaves the person with codes they never saw.
 type Page struct {
-	Name             string   // "login", "mfa", "mfa_enroll", "recovery_codes" or "consent"
+	Name             string   // "login", "mfa", "mfa_enrol", "recovery_codes" or "consent"
 	Codes            []string // recovery_codes: the recovery codes, shown once
 	Status           int
 	Request, CSRF    string
 	Failed           bool
-	Challenge        string   // mfa, mfa_enroll: the pending login, posted back with code (to /mfa, to /mfa/enrol) or credential (to /mfa/passkey)
+	Challenge        string   // mfa, mfa_enrol: the pending login, posted back with code (to /mfa, to /mfa/enrol) or credential (to /mfa/passkey)
 	Options          string   // login, mfa: the address ({Prefix}/login/passkey/options) a passkey ceremony asks its options of, with the body {} or {"challenge"}
-	Secret, URI      string   // mfa_enroll: the new authenticator's secret in letters (base32), and its otpauth address
+	Secret, URI      string   // mfa_enrol: the new authenticator's secret in letters (base32), and its otpauth address
 	Locked           bool     // mfa: ask for a recovery code
 	Client, Acts     string   // consent: the name of the client as registered, and what it will be, in words
 	Scopes, Audience []string // consent: the scopes in words and the addresses the token is for
@@ -228,7 +228,7 @@ func PageFrom(r *http.Request) (Page, bool) {
 	return p, ok
 }
 
-// WithPageHandler gives the login page, the second-step page, the enrolment page (mfa_enroll) and the consent page to an application's own handler, which reads what it shows with [PageFrom]. The
+// WithPageHandler gives the login page, the second-step page, the enrolment page (mfa_enrol) and the consent page to an application's own handler, which reads what it shows with [PageFrom]. The
 // provider still checks, posts and answers everything else; the error page stays the module's. Without it the module's default pages are
 // shown (no script, no external asset). A handler that does not carry the fields above breaks the login of its application, never its security.
 func WithPageHandler(h http.Handler) Option { return func(o *options) { o.pages = h } }

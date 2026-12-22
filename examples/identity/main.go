@@ -106,7 +106,7 @@ func kek() []z0.Option {
 // http://127.0.0.1:8025), or, when Z0_SMTP_ADDR is "print", the terminal of the app. Never print with a real server: a code is a password
 // for ten minutes. Mailpit accepts any sender and any login, so there is no credential here. A real server needs smtp.PlainAuth and TLS
 // (send uses STARTTLS when the server offers it), both from your own configuration, never from a file of the repository.
-// A verify or a reset mail must say what the code is for and end with that last line (docs/identity.md).
+// A verify, a reset or a change mail must say what the code is for and end with that last line (docs/identity.md).
 func sender(ctx context.Context, m mail.Message) error {
 	addr := env("Z0_SMTP_ADDR", "127.0.0.1:1025")
 	if addr == "print" {
@@ -117,16 +117,18 @@ func sender(ctx context.Context, m mail.Message) error {
 	switch m.Purpose {
 	case "verify":
 		subject, what = "Verify your email address", "Your code to verify your email address"
+	case "change":
+		subject, what = "Confirm your new email address", "Your code to change the email address of your account to this one"
 	case "reset":
 		subject, what = "Reset your password", "Your code to reset your password"
-	case "factor_locked":
+	case "authenticator_locked":
 		subject, what = "Your authenticator is locked", "Too many wrong codes: sign in with a recovery code. If it was not you, change your password"
 	}
 	body := what + "\r\n"
 	if m.Code != "" {
 		body = fmt.Sprintf("%s: %s\r\nIt is valid for %d minutes.\r\n", what, m.Code, int(m.ExpiresIn.Minutes()))
 	}
-	if m.Purpose != "factor_locked" { // that one is a warning, not something to ignore
+	if m.Purpose != "authenticator_locked" { // that one is a warning, not something to ignore
 		body += "If you did not ask for this, ignore this message.\r\n"
 	}
 	msg := "From: noreply@example.test\r\nTo: " + m.To + "\r\nSubject: " + subject + "\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + body

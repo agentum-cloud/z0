@@ -412,7 +412,7 @@ func TestE2E(t *testing.T) {
 	has("invalid_credentials on /email", b, "invalid_credentials")
 	c, b, _ = do("POST", "/auth/email", acc4, "", `{"email":"ann2@example.com"}`)
 	is("POST /email from a fresh session: 202", c, 202, b)
-	c, b, _ = do("POST", "/auth/otp/verify", "", "", fmt.Sprintf(`{"challenge":%q,"email":"ann2@example.com","purpose":"change","code":%q}`, str(b, "challenge"), mail.take(t, "ann2@example.com", "verify")))
+	c, b, _ = do("POST", "/auth/otp/verify", "", "", fmt.Sprintf(`{"challenge":%q,"email":"ann2@example.com","purpose":"change","code":%q}`, str(b, "challenge"), mail.take(t, "ann2@example.com", "change")))
 	is("the code sent to the new address changes the address: 204", c, 204, b)
 	mail.take(t, email, "email_changed")
 

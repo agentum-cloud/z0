@@ -289,7 +289,7 @@ func (m *Identity) session(w http.ResponseWriter, r *http.Request, userID, amr s
 		return
 	case errors.As(err, &enrol): // the rows want a second factor of a user who has none: no token until one is enrolled
 		m.event(r, "login", "enrol_required", "user", userID, "amr", amr)
-		challenged(w, "mfa_enrollment_required", "set up a second factor: POST "+m.cfg.Prefix+"/login/mfa/enrol, then "+m.cfg.Prefix+"/login/mfa/enrol/confirm, with this challenge",
+		challenged(w, "mfa_enrolment_required", "set up a second factor: POST "+m.cfg.Prefix+"/login/mfa/enrol, then "+m.cfg.Prefix+"/login/mfa/enrol/confirm, with this challenge",
 			enrol.challenge, enrol.ttl)
 		return
 	case errors.Is(err, errPasswordLogin): // a code of a mail never makes a second factor
@@ -302,7 +302,7 @@ func (m *Identity) session(w http.ResponseWriter, r *http.Request, userID, amr s
 		return
 	case errors.Is(err, errSessionRefused): // the rows of session: no token was made
 		m.event(r, "login", "denied", "user", userID, "amr", amr)
-		problem(w, http.StatusForbidden, "access_denied", "the rules of this application do not let this login in", 0)
+		problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let this login in", 0)
 		return
 	case errors.Is(err, errCannotAct): // disabled, cut, or the password changed between the check and the issue: nothing was made
 		invalidCredentials(w)

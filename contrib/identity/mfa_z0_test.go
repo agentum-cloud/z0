@@ -59,7 +59,7 @@ func (r *tokRig) code(t *testing.T, secret []byte, offset int64) string {
 	return identity.TOTPCode(secret, step+offset)
 }
 
-func (r *tokRig) enroll(t *testing.T, token string) []byte {
+func (r *tokRig) enrol(t *testing.T, token string) []byte {
 	t.Helper()
 	out := r.call(t, "POST", "/auth/mfa/totp", token, `{}`, 201, "")
 	secret, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(s(out, "secret"))
@@ -73,7 +73,7 @@ func (r *tokRig) enroll(t *testing.T, token string) []byte {
 // factor (twoFactor): a credential write of a person with a factor on needs a login that used one (A3), and these tests change credentials in it.
 func (r *tokRig) confirmed(t *testing.T, token string) ([]byte, []string) {
 	t.Helper()
-	secret := r.enroll(t, token)
+	secret := r.enrol(t, token)
 	out := r.call(t, "POST", "/auth/mfa/totp/confirm", token, `{"code":"`+r.code(t, secret, 0)+`"}`, 200, "")
 	var codes []string
 	list, _ := out["recovery_codes"].([]any)
@@ -134,7 +134,7 @@ func (r *tokRig) factor(t *testing.T, token, state string, left int) {
 //testhygiene:serial slog.SetDefault: it reads the process log
 func TestTheFirstCodeOfAFactorIsLogged_Spec_ASVS_16_3_1(t *testing.T) {
 	r, id, tok := mfaUser(t, "ann@example.com")
-	secret := r.enroll(t, tok)
+	secret := r.enrol(t, tok)
 	old := slog.Default()
 	var buf bytes.Buffer
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
@@ -153,11 +153,11 @@ func TestTheFirstCodeOfAFactorIsLogged_Spec_ASVS_16_3_1(t *testing.T) {
 }
 
 // An unconfirmed factor accepts no second step; only a code of its own secret, within ten minutes, confirms it, and that code is spent.
-func TestMFAEnrollPendingUntilProven(t *testing.T) {
+func TestMFAEnrolPendingUntilProven(t *testing.T) {
 	t.Parallel()
 	r, id, tok := mfaUser(t, "ann@example.com")
 	r.factor(t, tok, "none", 0)
-	old := r.enroll(t, tok)
+	old := r.enrol(t, tok)
 	r.factor(t, tok, "pending", 0)
 	if r.judge(t, id, r.code(t, old, 0), "") {
 		t.Fatal("an unconfirmed factor accepts a second step")
@@ -165,7 +165,7 @@ func TestMFAEnrollPendingUntilProven(t *testing.T) {
 	if c, out, _ := r.do(t, "POST", "/auth/login", "", `{"email":"ann@example.com","password":"correct horse battery"}`); c != 200 || s(out, "access_token") == "" {
 		t.Fatalf("an unconfirmed factor stops a login: %d %v", c, out)
 	}
-	secret := r.enroll(t, tok) // replaces the unconfirmed one
+	secret := r.enrol(t, tok) // replaces the unconfirmed one
 	confirm := func(code string, status int) {
 		r.call(t, "POST", "/auth/mfa/totp/confirm", tok, `{"code":"`+code+`"}`, status, "")
 	}
@@ -190,7 +190,7 @@ func TestMFAEnrollPendingUntilProven(t *testing.T) {
 		t.Error("the code that confirmed is accepted again")
 	}
 	confirm(r.code(t, secret, 1), 403)
-	r.call(t, "POST", "/auth/mfa/totp", tok, `{}`, 409, "mfa_enabled")
+	r.call(t, "POST", "/auth/mfa/totp", tok, `{}`, 409, "authenticator_enabled")
 }
 
 // A step is accepted once, and no step before an accepted one.
@@ -210,7 +210,7 @@ func TestMFAStepOnce(t *testing.T) {
 func TestMFASecretAtRest(t *testing.T) {
 	t.Parallel()
 	r, id, tok := mfaUser(t, "ann@example.com")
-	first := r.enroll(t, tok)
+	first := r.enrol(t, tok)
 	secret, _ := r.confirmed(t, tok)
 	if len(first) != 20 || len(secret) != 20 || bytes.Equal(first, secret) {
 		t.Fatalf("secrets: %x %x", first, secret)
@@ -368,7 +368,7 @@ func TestMFANoticeFailureKeepsTheChange(t *testing.T) {
 func TestMFACodesAreThrottled(t *testing.T) {
 	t.Parallel()
 	r, _, tok := mfaUser(t, "ann@example.com")
-	secret := r.enroll(t, tok)
+	secret := r.enrol(t, tok)
 	r.sql(t, `DELETE FROM attempt`)
 	for range 40 {
 		if c, _, _ := r.do(t, "POST", "/auth/mfa/totp/confirm", tok, `{"code":"x"}`); c == 429 {

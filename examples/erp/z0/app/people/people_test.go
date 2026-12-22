@@ -666,7 +666,7 @@ func TestCase14OnboardingAfterVerify(t *testing.T) {
 }
 
 // TestCase16MfaGroup (the port of examples/refund's scenario 16): the group mfa-required is data, a deny row of the table of session counting
-// the person's group_member; a member with no second factor is sent to enrol one at the login (401 mfa_enrollment_required), a member with one
+// the person's group_member; a member with no second factor is sent to enrol one at the login (401 mfa_enrolment_required), a member with one
 // gets the second step, anyone else signs in, and a member IT removes signs in again. The flow people-mfa-nudge tells a member who has no
 // factor and reminds them once at enrol_by if they still have none: never one who enrolled. Only IT adds and removes members.
 func TestCase16MfaGroup(t *testing.T) {
@@ -686,7 +686,7 @@ func TestCase16MfaGroup(t *testing.T) {
 	for _, name := range []string{"ann", "bob"} {
 		gm[name] = w.Make(it, "/group_members", `{"team":"mfa-required","user_id":"`+w.UserID(name)+`","enrol_by":"`+in(3*time.Second)+`"}`)
 	}
-	for name, want := range map[string][2]any{"ann": {401, "mfa_required"}, "bob": {401, "mfa_enrollment_required"}, "cid": {200, ""}} {
+	for name, want := range map[string][2]any{"ann": {401, "mfa_required"}, "bob": {401, "mfa_enrolment_required"}, "cid": {200, ""}} {
 		if c, cd := login(name); c != want[0] || cd != want[1] {
 			t.Errorf("%s logs in by password: %d %s, want %v", name, c, cd, want)
 		}

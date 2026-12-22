@@ -83,7 +83,7 @@ func TestSessionDenyRowRefusesLogin(t *testing.T) {
 	r.setSession(t, denyActorRow(x), issueRow)
 	body := func(e string) string { return `{"email":"` + e + `","password":"correct horse battery"}` }
 	r.sql(t, `DELETE FROM attempt`)
-	r.call(t, "POST", "/auth/login", "", body("x@example.com"), 403, "access_denied")
+	r.call(t, "POST", "/auth/login", "", body("x@example.com"), 403, "forbidden")
 	if n := r.tokens(t); n != 0 {
 		t.Fatalf("a refused login left %d token rows", n)
 	}
@@ -117,7 +117,7 @@ func TestSessionDenyRowRefusesLogin(t *testing.T) {
 	r.setSession(t, needsMFARow, issueRow)
 	r.sql(t, `DELETE FROM attempt`)
 	before = r.pairsOf(t)
-	r.call(t, "POST", "/auth/login", "", `{"email":"y@example.com","password":"a brand new password"}`, 401, "mfa_enrollment_required")
+	r.call(t, "POST", "/auth/login", "", `{"email":"y@example.com","password":"a brand new password"}`, 401, "mfa_enrolment_required")
 	if n := r.pairsOf(t); n != before {
 		t.Errorf("a login that needs a factor issued %d tokens", n-before)
 	}
@@ -138,7 +138,7 @@ func TestSessionDenyRowKeepsTheResetOfACode(t *testing.T) {
 		code = mails.next(t).Code
 	}
 	verify := `{"challenge":"` + s(out, "challenge") + `","email":"x@example.com","purpose":"reset","code":"` + code + `","password":"a brand new password"}`
-	r.call(t, "POST", "/auth/otp/verify", "", verify, 403, "access_denied")
+	r.call(t, "POST", "/auth/otp/verify", "", verify, 403, "forbidden")
 	r.setSession(t, issueRow)
 	r.call(t, "POST", "/auth/login", "", `{"email":"x@example.com","password":"a brand new password"}`, 200, "")
 	r.call(t, "POST", "/auth/otp/verify", "", verify, 401, "invalid_code")
@@ -200,8 +200,8 @@ func TestSessionRefusedKeepsPendingRow(t *testing.T) {
 	ch := r.password(t)
 	r.setSession(t, denyAllRow)
 	before := r.pairs(t)
-	r.call(t, "POST", "/auth/login/mfa", "", `{"challenge":"`+ch+`","code":"`+r.code(t, r.secret, 0)+`"}`, 403, "access_denied")
-	r.call(t, "POST", "/auth/login/mfa", "", `{"challenge":"`+ch+`","recovery_code":"`+r.codes[0]+`"}`, 403, "access_denied")
+	r.call(t, "POST", "/auth/login/mfa", "", `{"challenge":"`+ch+`","code":"`+r.code(t, r.secret, 0)+`"}`, 403, "forbidden")
+	r.call(t, "POST", "/auth/login/mfa", "", `{"challenge":"`+ch+`","recovery_code":"`+r.codes[0]+`"}`, 403, "forbidden")
 	if n := r.pairs(t); n != before {
 		t.Errorf("a refused second step left %d token rows, were %d", n, before)
 	}
