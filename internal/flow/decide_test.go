@@ -75,18 +75,18 @@ func TestStepOverAWaitIsItsEnd(t *testing.T) {
 		{"no wait, an active row", nil, active, ""},
 		{"no wait, a refused registration's end", nil, gone, ""},
 		{"matched, its end", map[string]any{"status": WaitMatched}, matched, ""},
-		{"matched, a skip", map[string]any{"status": WaitMatched}, skipped, CodeDecided},
-		{"matched, an active row", map[string]any{"status": WaitMatched}, active, CodeDecided},
-		{"matched, gone", map[string]any{"status": WaitMatched}, gone, CodeDecided},
-		{"matched, timeout", map[string]any{"status": WaitMatched}, timeout, CodeDecided},
+		{"matched, a skip", map[string]any{"status": WaitMatched}, skipped, FaultDecided},
+		{"matched, an active row", map[string]any{"status": WaitMatched}, active, FaultDecided},
+		{"matched, gone", map[string]any{"status": WaitMatched}, gone, FaultDecided},
+		{"matched, timeout", map[string]any{"status": WaitMatched}, timeout, FaultDecided},
 		{"timeout, its end", map[string]any{"status": WaitTimedOut}, timeout, ""},
-		{"timeout, matched", map[string]any{"status": WaitTimedOut}, matched, CodeDecided},
+		{"timeout, matched", map[string]any{"status": WaitTimedOut}, matched, FaultDecided},
 		{"gone read refused, its end", map[string]any{"status": WaitGone, "ended_code": IncidentWaitReadRefused}, refused, ""},
-		{"gone read refused, gone", map[string]any{"status": WaitGone, "ended_code": IncidentWaitReadRefused}, gone, CodeDecided},
+		{"gone read refused, gone", map[string]any{"status": WaitGone, "ended_code": IncidentWaitReadRefused}, gone, FaultDecided},
 		{"gone, no code, its end", map[string]any{"status": WaitGone}, gone, ""},
-		{"waiting, matched", map[string]any{"status": WaitWaiting}, matched, CodeDecided},
-		{"waiting, a skip", map[string]any{"status": WaitWaiting}, skipped, CodeDecided},
-		{"cancelled, a skip", map[string]any{"status": WaitCancelled}, skipped, CodeDecided},
+		{"waiting, matched", map[string]any{"status": WaitWaiting}, matched, FaultDecided},
+		{"waiting, a skip", map[string]any{"status": WaitWaiting}, skipped, FaultDecided},
+		{"cancelled, a skip", map[string]any{"status": WaitCancelled}, skipped, FaultDecided},
 	} {
 		held := 0
 		err := h(decideCtx(c.wait, nil, &held), model.Request{Op: model.OpCreate, Handler: HandlerName}, c.rec)
@@ -106,7 +106,7 @@ func TestWaitOverAStepIsRefused(t *testing.T) {
 	}
 	for _, r := range []map[string]any{row("a", StepSkipped), row("a", StepActive), row("a", StepFailed, IncidentWaitRecordGone), row("a", StepCompleted)} {
 		held := 0
-		if err := h(decideCtx(nil, []map[string]any{r}, &held), model.Request{Op: model.OpCreate, Handler: HandlerName}, rec()); codeOf(err) != CodeDecided || held != 1 {
+		if err := h(decideCtx(nil, []map[string]any{r}, &held), model.Request{Op: model.OpCreate, Handler: HandlerName}, rec()); codeOf(err) != FaultDecided || held != 1 {
 			t.Errorf("over %v: %v, %d holds", r, err, held)
 		}
 	}

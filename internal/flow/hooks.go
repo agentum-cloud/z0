@@ -295,7 +295,7 @@ func ended(status string) bool {
 func engineAction(ctx context.Context, req model.Request, rec map[string]any) error {
 	from := versionlife.Str(req.Old, "status")
 	if ended(from) && rec["status"] != req.Old["status"] {
-		return model.FieldError{Field: "/status", Code: CodeEnded, Detail: "a run that is over does not change"}
+		return model.FieldError{Field: "/status", Code: FaultEnded, Detail: "a run that is over does not change"}
 	}
 	switch {
 	case req.Action == ActionRetry:
@@ -433,7 +433,7 @@ func refuseWrite(allowed func(context.Context, model.Request) error, refuse hook
 // dueHolds refuses the run of a due date whose record changed after the scan that made the key: the record is read in the transaction of the create, and
 // its field plus offset must still be the instant the key names (422 due_moved). A record that is gone has no due.
 func dueHolds(ctx context.Context, key, record string, ver map[string]any) error {
-	moved := model.FieldError{Field: "/trigger_key", Code: CodeDueMoved, Detail: "the date of the record is no longer the instant of this run"}
+	moved := model.FieldError{Field: "/trigger_key", Code: FaultDueMoved, Detail: "the date of the record is no longer the instant of this run"}
 	parts := strings.SplitN(strings.TrimPrefix(key, TriggerPrefixAt), ":", 3) // <flow>:<record>:<instant>: an id has no colon, an instant has
 	a, ok := AtOf(ver["definition"])
 	if !ok || len(parts) != 3 || parts[1] != record {
@@ -492,7 +492,7 @@ func scheduleHolds(ctx context.Context, key string, rec map[string]any) error {
 	case err != nil:
 		return err
 	case len(later) > 0:
-		return model.FieldError{Field: "/trigger_key", Code: CodeDuePassed, Detail: "a run of this due instant or a later one of the flow exists"}
+		return model.FieldError{Field: "/trigger_key", Code: FaultDuePassed, Detail: "a run of this due instant or a later one of the flow exists"}
 	}
 	rec[FieldDueAt] = model.TimeText(due)
 	return nil
@@ -527,7 +527,7 @@ func runHook(allowed func(context.Context, model.Request) error, mayCreate hook,
 				case err != nil:
 					return err
 				case !found || versionlife.Str(f, "active_version_id") != versionlife.Str(rec, "flow_version_id"):
-					return model.FieldError{Field: "/flow_version_id", Code: CodeNotActive, Detail: "a due instant makes a run only of the version in force"}
+					return model.FieldError{Field: "/flow_version_id", Code: FaultNotActive, Detail: "a due instant makes a run only of the version in force"}
 				}
 				if strings.HasPrefix(key, TriggerPrefixAt) {
 					if err := afterActivation(key, f); err != nil {

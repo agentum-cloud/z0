@@ -73,7 +73,7 @@ func startByHand(ctx context.Context, req model.Request, rec map[string]any, may
 		found = versionlife.Str(f, "active_version_id") == vid
 	}
 	if !found {
-		return model.FieldError{Field: given, Code: CodeNotActive, Detail: "a run is started from the version in force"}
+		return model.FieldError{Field: given, Code: FaultNotActive, Detail: "a run is started from the version in force"}
 	}
 	for _, k := range []string{"input", "started_by", "started_via", "trigger_key", "node", FieldDueAt} {
 		if rec[k] != nil {

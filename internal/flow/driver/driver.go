@@ -632,7 +632,7 @@ func (r *Runner) SetStatus(tag, status, node, why string) error {
 	switch code, m, _ := r.Do(r.Ctx, "PATCH", "/flow_runs/"+r.ID, body, "If-Match", tag); {
 	case code == 200:
 		return nil
-	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.CodeEnded): // a run that is over does not change: another runner or a stop was first
+	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.FaultEnded): // a run that is over does not change: another runner or a stop was first
 		return nil
 	case code == 412:
 		return &outbox.WaitError{At: wall()}
@@ -742,7 +742,7 @@ func (r *Runner) MakeRow(b map[string]any) (bool, error) {
 		return false, r.stuck(fl.IncidentOutcomeUnknown, Str(b, "node"))
 	case overtaken(code, m): // a wait of the try decides it: read the rows again
 		return true, nil
-	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.CodeNotUndone): // an undo no plan of the run holds: none is made
+	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.FaultNotUndone): // an undo no plan of the run holds: none is made
 		return false, nil
 	}
 	return r.makeRowWrite(code, m, tag)
@@ -752,7 +752,7 @@ func (r *Runner) MakeRow(b map[string]any) (bool, error) {
 // recorded since this drive read the row (bad_send). The Hook refuses before the version check would answer 412; the rows changed, which is no
 // fault: the driver reads them again.
 func overtaken(code int, m map[string]any) bool {
-	return code == http.StatusUnprocessableEntity && slices.ContainsFunc(faultCodes(m), func(c string) bool { return c == fl.CodeDecided || c == fl.CodeBadSend })
+	return code == http.StatusUnprocessableEntity && slices.ContainsFunc(faultCodes(m), func(c string) bool { return c == fl.FaultDecided || c == fl.FaultBadSend })
 }
 
 // bookkeeping says what an answer of the api to a write of a row means for the delivery: the rows changed (201, or 409 and 412 where another
@@ -977,7 +977,7 @@ func (r *Runner) send(as context.Context, op model.Operation, res model.Resource
 	judged := new(model.Judged) // the refusal the api answers with as the engine made it, never read off the answer
 	code, m, _ := r.Do(model.WithAnswered(ctx, judged), op.Method, path, body, hdr...)
 	switch {
-	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.CodeRunNotRunning):
+	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.FaultRunNotRunning):
 		return false, nil // the run does not run: the send took no effect and nothing was kept; the step stays unknown and is sent again, under the same key, if a move runs the run
 	case code >= 200 && code < 300:
 		out := map[string]any{} // the rows of a step are read by people who may not read what the call made

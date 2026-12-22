@@ -154,7 +154,7 @@ func (d *decideWorld) race(t *testing.T, run string, second, first drive) raced 
 // driver read as "the rows changed" (again, no error): the overlap the laws rest on happened, and the driver made no incident of it.
 func (g raced) refusedAfterRetry(t *testing.T) {
 	t.Helper()
-	if g.tries != 2 || !strings.HasPrefix(g.answer, "422 ") || !strings.Contains(g.answer, `"code":"`+fl.CodeDecided+`"`) || !g.secondAgain || g.secondErr != nil {
+	if g.tries != 2 || !strings.HasPrefix(g.answer, "422 ") || !strings.Contains(g.answer, `"code":"`+fl.FaultDecided+`"`) || !g.secondAgain || g.secondErr != nil {
 		t.Fatalf("the held drive: %d tries, answered %s, the driver %v %v; want two tries, 422 decided, read again", g.tries, g.answer, g.secondAgain, g.secondErr)
 	}
 }

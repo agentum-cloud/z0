@@ -42,9 +42,9 @@ func waitHook(mayCreate hook, ops Ops, read ReadAs, timeout func(context.Context
 // unique key of its (run, node, try) or hides it from the read of the other table (FlowDecide, "no row of either table is deleted").
 var errNoDelete = errors.New("a row of a step or a wait is a decision of its try: it is never deleted")
 
-// CodeDecided is the code of a create of a step row or a wait refused because its (run, node, try) is decided already: a wait of that try that the row
+// FaultDecided is the code of a create of a step row or a wait refused because its (run, node, try) is decided already: a wait of that try that the row
 // is not the end of, or a step row under a wait. The driver reads the rows again.
-const CodeDecided = "decided"
+const FaultDecided = "decided"
 
 // decidedKey is the (run, node, try) of the row rec.
 func decidedKey(rec map[string]any) []model.Cond {
@@ -77,7 +77,7 @@ func noStep(ctx context.Context, rec map[string]any) error {
 	case err != nil:
 		return err
 	case len(rows) > 0:
-		return model.FieldError{Field: "/try", Code: CodeDecided, Detail: "a row of the step of this try is there: the try is decided"}
+		return model.FieldError{Field: "/try", Code: FaultDecided, Detail: "a row of the step of this try is there: the try is decided"}
 	}
 	return nil
 }
@@ -95,7 +95,7 @@ func overWait(ctx context.Context, rec map[string]any) error {
 	if status, outcome, ok := WaitEnd(ws[0]); ok && rec["status"] == status && versionlife.SameJSON(rec["outcome"], outcome) {
 		return nil
 	}
-	return model.FieldError{Field: "/status", Code: CodeDecided, Detail: "a wait of this try decides it: the row of its step is the end the wait came to"}
+	return model.FieldError{Field: "/status", Code: FaultDecided, Detail: "a wait of this try decides it: the row of its step is the end the wait came to"}
 }
 
 type holdKey struct{}
@@ -136,7 +136,7 @@ func runOf(ctx context.Context, id string) (map[string]any, error) {
 	case !found:
 		return nil, model.FieldError{Field: "/flow_run_id", Code: model.CodeUnknownReference, Detail: "no such run"}
 	case versionlife.Str(run, "status") != RunRunning:
-		return nil, model.FieldError{Field: "/flow_run_id", Code: CodeRunNotRunning, Detail: "a wait is made and ended for a run that is running"}
+		return nil, model.FieldError{Field: "/flow_run_id", Code: FaultRunNotRunning, Detail: "a wait is made and ended for a run that is running"}
 	}
 	return run, nil
 }
@@ -301,7 +301,7 @@ var waitFixed = []string{"flow_run_id", "node", "try", "resource", "record_id", 
 // Law: FlowWait.settle_sound
 func endWait(ctx context.Context, req model.Request, rec map[string]any, ops Ops, read ReadAs) error {
 	if req.Old["status"] != WaitWaiting {
-		return model.FieldError{Field: "/status", Code: CodeNotWaiting, Detail: "a wait is ended from waiting only"}
+		return model.FieldError{Field: "/status", Code: FaultNotWaiting, Detail: "a wait is ended from waiting only"}
 	}
 	for _, k := range waitFixed {
 		if !versionlife.SameJSON(req.Old[k], rec[k]) {
@@ -342,7 +342,7 @@ func endWait(ctx context.Context, req model.Request, rec map[string]any, ops Ops
 	case !req.At.Before(deadline):
 		rec["status"] = WaitTimedOut
 	default:
-		return model.FieldError{Field: "/status", Code: CodeNotDue, Detail: "the record does not meet the condition and the deadline has not come"}
+		return model.FieldError{Field: "/status", Code: FaultNotDue, Detail: "the record does not meet the condition and the deadline has not come"}
 	}
 	return nil
 }

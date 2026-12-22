@@ -286,7 +286,7 @@ func TestRefusedUndoIsIncident(t *testing.T) {
 			t.Fatalf("compensate again: %d", code)
 		}
 		w.until(run, fl.RunCompensated)
-		// F11: compensate clears the incident's node and why (mutant X: the `rec["node"], rec["why"] = nil, nil` of ActionCompensate removed in
+		// F11: compensate clears the incident's node and incident_code (mutant X: the `rec["node"], rec[FieldIncidentCode] = nil, nil` of ActionCompensate removed in
 		// internal/flow/hooks.go actionRun, which leaves "b" and "undo" on the run it compensated)
 		if r := w.run(run); r["node"] != nil || r["incident_code"] != nil {
 			t.Errorf("the compensated run still says %v at %v", r["incident_code"], r["node"])

@@ -267,7 +267,7 @@ func TestPollSettlesAResumeInsideTheSkew(t *testing.T) {
 			if r.Method == http.MethodPatch && r.URL.Path == "/flow_waits/"+id && skewed.CompareAndSwap(true, false) {
 				rw.Header().Set("Content-Type", "application/problem+json")
 				rw.WriteHeader(http.StatusUnprocessableEntity)
-				_, _ = fmt.Fprintf(rw, `{"code":"invalid_record","errors":[{"field":"/status","code":%q}]}`, fl.CodeNotDue)
+				_, _ = fmt.Fprintf(rw, `{"code":"invalid_record","errors":[{"field":"/status","code":%q}]}`, fl.FaultNotDue)
 				return
 			}
 			next.ServeHTTP(rw, r)

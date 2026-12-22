@@ -399,10 +399,10 @@ func delayOver(ctx context.Context, req model.Request) error {
 			continue
 		}
 		if versionlife.Str(run, "status") != RunRunning {
-			return model.FieldError{Field: "/status", Code: CodeRunNotRunning, Detail: "a delay ends for a run that is running"}
+			return model.FieldError{Field: "/status", Code: FaultRunNotRunning, Detail: "a delay ends for a run that is running"}
 		}
 		if made, ok := req.Old["created_at"].(time.Time); ok && req.At.Before(made.Add(s.Delay)) {
-			return model.FieldError{Field: "/status", Code: CodeNotDue, Detail: "the delay is not over"}
+			return model.FieldError{Field: "/status", Code: FaultNotDue, Detail: "the delay is not over"}
 		}
 	}
 	return nil

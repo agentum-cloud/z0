@@ -720,10 +720,16 @@ const tableOwnerActor = tableOwner + ":person"
 // saveChargebackRows saves rows as a draft version of the table of chargeback, as the tables' owner does, and answers the status and body.
 func (w *flowWorld) saveChargebackRows(rows string) (int, string) {
 	w.t.Helper()
-	_, _, b := w.as(tableOwnerActor, "GET", "/decisions?resource=chargeback", "")
+	return w.saveRows("chargeback", rows)
+}
+
+// saveRows is saveChargebackRows of the table of any resource that has one.
+func (w *flowWorld) saveRows(resource, rows string) (int, string) {
+	w.t.Helper()
+	_, _, b := w.as(tableOwnerActor, "GET", "/decisions?resource="+resource, "")
 	var ds struct{ Items []struct{ ID string } }
 	if err := json.Unmarshal([]byte(b), &ds); err != nil || len(ds.Items) != 1 {
-		w.t.Fatalf("the decision of chargeback: %s", b)
+		w.t.Fatalf("the decision of %s: %s", resource, b)
 	}
 	table, _ := json.Marshal(tableOf(rows))
 	code, _, b := w.as(tableOwnerActor, "POST", "/decision_versions", `{"decision_id":"`+ds.Items[0].ID+`","table":`+string(table)+`}`)

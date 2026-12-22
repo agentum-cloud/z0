@@ -487,7 +487,7 @@ func TestAtSaveRefusals(t *testing.T) {
 			{`{"at":{"resource":"receipt","field":"due_at"},"schedule":{"every":"1h"}}`, tr + " one_of"},
 			{`{"at":{"resource":"receipt","field":"due_at"},"criteria":{"field":"$input.nope","gt":1}}`, tr + "/criteria/field unknown_path"},
 			{`{"at":{"resource":"receipt","field":"due_at"},"criteria":{"field":"$old.amount","gt":1}}`, tr + "/criteria/field unknown_path"}, // 18.56: a date follows no write
-			{`{"at":"due_at"}`, tr + "/at schema"},
+			{`{"at":"due_at"}`, tr + "/at wrong_type"},
 		} {
 			code, m := w.call("POST", "/flow_versions", `{"flow_id":"`+fid+`","definition":{"trigger":`+c.trigger+end+`}`)
 			if got := faultsOf(m); code != 422 && code != 400 || !slices.ContainsFunc(got, func(g string) bool { return strings.HasPrefix(g, c.want) }) {

@@ -543,7 +543,7 @@ func TestScheduleSaveRefusals(t *testing.T) {
 			{`{"schedule":{"cron":"0 0 30 2 *","tz":"UTC"}}`, tr + "/schedule/cron bad_cron"},
 			{`{"schedule":{"cron":"*/0 * * * *","tz":"UTC"}}`, tr + "/schedule/cron bad_cron"},
 			{`{"schedule":{"every":5}}`, tr + "/schedule/every bad_duration"},
-			{`{"schedule":"1h"}`, tr + "/schedule schema"},
+			{`{"schedule":"1h"}`, tr + "/schedule wrong_type"},
 		} {
 			code, m := w.call("POST", "/flow_versions", `{"flow_id":"`+fid+`","definition":{"trigger":`+c.trigger+end+`}`)
 			if got := faultsOf(m); code != 422 && code != 400 || !slices.Contains(got, c.want) {

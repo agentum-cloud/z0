@@ -40,7 +40,6 @@ const (
 	codeUniqueConflict     = "unique_conflict"                  // a value that a Unique field already has
 	codeReferenced         = "referenced"                       // a delete of a record that a live record names, an erase of one that any record names
 	codeInUse              = "in_use"                           // an erase of a record that a flow run still going works on
-	codeContention         = model.CodeContention               // writes that kept clashing; try again
 	codeOutcomeUnknown     = "outcome_unknown"                  // a write whose COMMIT was lost: it may or may not have happened
 	codeTooManyParameters  = "too_many_parameters"              // a read whose statement would bind over 65,535 parameters (a scope and a filter together)
 	codeChainTooDeep       = "chain_too_deep"                   // a write that sets a self edge so that a chain would pass the K steps of a path (z0.policy.path_depth)
@@ -91,7 +90,7 @@ var problemTable = []Problem{
 	{codeInUse, 409, "no", "Wait until the flow run that works on the record ends, then erase it."},
 	{model.CodeApprovalRefused, 409, "no", "Make a new approval request for exactly this run (operation, record, version, body), have it voted, and cite that one."},
 	{model.CodeLastOwner, 409, "no", "Declare another owner who can sign in (Z0_OWNER) and restart, then disable or delete this one."},
-	{codeContention, 409, "same", "Writes clashed: send the same request again, with the same Idempotency-Key."},
+	{model.CodeContention, 409, "same", "Writes clashed: send the same request again, with the same Idempotency-Key."},
 	{codeOutcomeUnknown, 503, "same", "The write may have happened: read the record, or send the same request again with the same Idempotency-Key; if it answers the same again (during a rolling deploy an older version meets an answer a newer one kept), read the record."},
 	{codeTimeout, 503, "later", "The read or the write took longer than the server allows: narrow a read (a filter, a smaller limit), or send it again after the Retry-After (a write with the same Idempotency-Key)."},
 	{codeTooManyParameters, 422, "no", "The read binds more values than one statement takes: narrow the lists of the filter, the detail names the count."},
@@ -225,7 +224,7 @@ func problemFor(err error) (status int, code, detail string, known bool) {
 	case errors.Is(err, model.ErrContention) && errors.Is(err, model.ErrTimeout): // the budget ended inside the first try: slow, not contended
 		return http.StatusServiceUnavailable, codeTimeout, "the write took longer than the server allows; send it again later, with the same Idempotency-Key", true
 	case errors.Is(err, model.ErrContention):
-		return http.StatusConflict, codeContention, model.TextBusy, true
+		return http.StatusConflict, model.CodeContention, model.TextBusy, true
 	case errors.Is(err, model.ErrOutcomeUnknown):
 		return http.StatusServiceUnavailable, codeOutcomeUnknown, "the connection was lost while the write was committed, so it may or may not have happened; read the record, or send the request again with the same Idempotency-Key", true
 	case errors.Is(err, model.ErrForbidden):

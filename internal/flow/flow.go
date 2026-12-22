@@ -218,18 +218,18 @@ func ItemNode(each string, i int, sub string) string { return each + ":" + strco
 // WaitIncidents are the codes above.
 var WaitIncidents = []string{IncidentWaitTimeout, IncidentWaitReadRefused, IncidentWaitRecordGone, IncidentWaitDeadlineInvalid}
 
-// The codes of a refused write of the engine's rows that the driver branches on, as CodeDecided and CodeBadSend are.
+// The codes of a refused write of the engine's rows that the driver branches on, as FaultDecided and FaultBadSend are.
 const (
-	CodeRunNotRunning      = "run_not_running"      // the run does not run: no row is made or ended for it, and a call of it takes no effect (ErrRunNotRunning)
-	CodeRunNotCompensating = "run_not_compensating" // the run does not compensate: it has no plan to make and no step to undo
-	CodeNotUndone          = "not_undone"           // the plan of the run lacks the step, or the undo of the step is not completed
-	CodeStepUnknown        = "step_unknown"         // a step was sent and has no answer: no plan is made yet
-	CodeEnded              = "ended"                // the run is over: its status does not change
-	CodeNotWaiting         = "not_waiting"          // the wait has ended
-	CodeNotDue             = "not_due"              // the wait or the delay has not ended yet: no `until` is met and no deadline has come
-	CodeNotActive          = "not_active"           // the version is not the one in force
-	CodeDueMoved           = "due_moved"            // the date of the record is no longer the instant of the run
-	CodeDuePassed          = "due_passed"           // the schedule has a run of this instant or of a later one
+	FaultRunNotRunning      = "run_not_running"      // the run does not run: no row is made or ended for it, and a call of it takes no effect (ErrRunNotRunning)
+	FaultRunNotCompensating = "run_not_compensating" // the run does not compensate: it has no plan to make and no step to undo
+	FaultNotUndone          = "not_undone"           // the plan of the run lacks the step, or the undo of the step is not completed
+	FaultStepUnknown        = "step_unknown"         // a step was sent and has no answer: no plan is made yet
+	FaultEnded              = "ended"                // the run is over: its status does not change
+	FaultNotWaiting         = "not_waiting"          // the wait has ended
+	FaultNotDue             = "not_due"              // the wait or the delay has not ended yet: no `until` is met and no deadline has come
+	FaultNotActive          = "not_active"           // the version is not the one in force
+	FaultDueMoved           = "due_moved"            // the date of the record is no longer the instant of the run
+	FaultDuePassed          = "due_passed"           // the schedule has a run of this instant or of a later one
 )
 
 // OneLiveRun is the unique index of the runs: one live run of a flow for a record, among the runs that ask for it (FieldOneRunPerRecord).

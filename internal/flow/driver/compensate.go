@@ -54,7 +54,7 @@ func (r *Runner) undo(run map[string]any, tag string, def any, steps []fl.Step, 
 			}
 		}
 		code, m, _ := r.Do(r.Ctx, "PATCH", "/flow_runs/"+r.ID, map[string]any{"planned": true}, "If-Match", tag)
-		if code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.CodeStepUnknown) { // a step was sent since the rows were read: read them again
+		if code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.FaultStepUnknown) { // a step was sent since the rows were read: read them again
 			return true, nil
 		}
 		return r.bookkeeping(code)
@@ -107,7 +107,7 @@ func (r *Runner) undone(row map[string]any) (bool, error) {
 // bookkeeping says.
 func (r *Runner) makeRowWrite(code int, m map[string]any, _ string) (bool, error) {
 	if code == http.StatusUnprocessableEntity {
-		if codes := faultCodes(m); slices.Contains(codes, fl.CodeRunNotRunning) || slices.Contains(codes, fl.CodeRunNotCompensating) {
+		if codes := faultCodes(m); slices.Contains(codes, fl.FaultRunNotRunning) || slices.Contains(codes, fl.FaultRunNotCompensating) {
 			return false, nil
 		}
 	}

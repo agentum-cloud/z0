@@ -172,7 +172,7 @@ func (r *Runner) Register(tag string, def any, steps []fl.Step, s fl.Step, rd fl
 				return r.EndStep(s, try, fl.StepFailed, NoCode(c), at)
 			}
 		}
-		if slices.Contains(codes, fl.CodeRunNotRunning) {
+		if slices.Contains(codes, fl.FaultRunNotRunning) {
 			return false, nil
 		}
 	}
@@ -199,11 +199,11 @@ func (r *Runner) tryEndWait(w map[string]any, tag, by string) (waitResult, error
 	switch {
 	case code == 200:
 		return waitEnded, nil
-	case code == 412 || code == 409 || code == 422 && slices.Contains(codes, fl.CodeNotWaiting):
+	case code == 412 || code == 409 || code == 422 && slices.Contains(codes, fl.FaultNotWaiting):
 		return reread, nil
-	case code == 422 && slices.Contains(codes, fl.CodeNotDue):
+	case code == 422 && slices.Contains(codes, fl.FaultNotDue):
 		return notYet, nil
-	case code == 422 && slices.Contains(codes, fl.CodeRunNotRunning):
+	case code == 422 && slices.Contains(codes, fl.FaultRunNotRunning):
 		return halted, nil
 	case code >= 400 && code < 500 && code != 408 && code != 429:
 		return halted, fmt.Errorf("flow: the wait %s was refused: %d", Str(w, "id"), code)

@@ -686,11 +686,11 @@ func TestPauseRefusedStates(t *testing.T) {
 			state     string // what the fault says of the run
 		}{
 			{incident, "pause", 422, `"code":"hook_refused"`, "that is incident cannot become paused"},
-			{done, "pause", 422, `"code":"hook_refused"`, "that is done cannot become paused"},
+			{done, "pause", 422, `"code":"hook_refused"`, "that is completed cannot become paused"},
 			{paused, "pause", 0, "", ""}, // a paused run stays paused: no state changes, so there is nothing to name
 			{compensating, "pause", 422, `"code":"hook_refused"`, "that is compensating cannot become paused"},
 			{incident, "resume", 400, `"code":"action_refused"`, ""},
-			{done, "resume", 422, `"code":"hook_refused"`, "that is done cannot become running"},
+			{done, "resume", 422, `"code":"hook_refused"`, "that is completed cannot become running"},
 			{compensating, "resume", 422, `"code":"hook_refused"`, "that is compensating cannot become running"},
 		} {
 			was := w.run(c.run)["status"]

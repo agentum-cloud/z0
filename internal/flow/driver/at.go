@@ -232,10 +232,10 @@ func (r *Runner) startAt(vid, fid, key string, trig fl.Trigger, def any, a fl.At
 		if !strings.Contains(fmt.Sprint(m["errors"]), "trigger_key") {
 			slog.Info("flow: a date made no run, a run of the flow is live for the record", "flow", fid, "version", vid, "record", Str(rec, "id"))
 		}
-	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.CodeNotActive):
+	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.FaultNotActive):
 		slog.Info("flow: a date trigger ended, its version is no longer in force", "version", vid)
 		return atEnded, nil
-	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.CodeDueMoved): // the date changed between the read and the create: the new date has its own row
+	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.FaultDueMoved): // the date changed between the read and the create: the new date has its own row
 	case code >= 400 && code < 500 && code != 408 && code != 429:
 		slog.Warn("flow: a date's run was refused", "flow", fid, "version", vid, "status", code)
 	default:

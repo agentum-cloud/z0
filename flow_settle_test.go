@@ -344,7 +344,7 @@ func undoUnknown(t *testing.T, mk appMaker, lands bool) (w *flowWorld, run strin
 // sqlMove writes the run's status and try as a move would, but past its Hook: what a move's check leaves to the guard of the next row.
 func (w *flowWorld) sqlMove(run, status string, try int) {
 	w.t.Helper()
-	if _, err := w.pool.Exec(w.t.Context(), `UPDATE flow_runs SET status = $2, try = $3, node = NULL, why = NULL WHERE id = $1`, run, status, try); err != nil {
+	if _, err := w.pool.Exec(w.t.Context(), `UPDATE flow_runs SET status = $2, try = $3, node = NULL, incident_code = NULL WHERE id = $1`, run, status, try); err != nil {
 		w.t.Fatal(err)
 	}
 }

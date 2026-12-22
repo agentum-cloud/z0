@@ -82,7 +82,7 @@ func sendRace(t *testing.T, w *flowWorld, run, node string) (string, error) {
 // stale fails the test unless the held write was refused bad_send, the drive read the rows again with no error, and node's row has the three sends.
 func stale(t *testing.T, w *flowWorld, run, node, answer string, err error) {
 	t.Helper()
-	if !strings.HasPrefix(answer, "422 ") || !strings.Contains(answer, `"code":"`+fl.CodeBadSend+`"`) || err != nil {
+	if !strings.HasPrefix(answer, "422 ") || !strings.Contains(answer, `"code":"`+fl.FaultBadSend+`"`) || err != nil {
 		t.Fatalf("the held send: answered %s, the drive %v; want 422 bad_send, read again", answer, err)
 	}
 	if rows := w.stepRows(run, node); len(rows) != 1 || rows[0]["status"] != fl.StepCompleted || rows[0][fl.FieldSends] != float64(3) {

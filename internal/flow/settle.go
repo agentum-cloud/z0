@@ -240,9 +240,9 @@ func orNil(s string) any {
 	return s
 }
 
-// CodeBadSend is the code of a write that records a send other than the next one of an active step with no answer: for the driver, another drive
+// FaultBadSend is the code of a write that records a send other than the next one of an active step with no answer: for the driver, another drive
 // recorded a send since its read, and it reads the rows again.
-const CodeBadSend = "bad_send"
+const FaultBadSend = "bad_send"
 
 // sent records one send of a step row before its request leaves, in a write the engine commits first, by the database's clock: sends goes up by
 // one, sent_at is the first send of the try and last_sent_at this one. A row sent before is sent again under its key only while now + L < sent_at +
@@ -251,7 +251,7 @@ const CodeBadSend = "bad_send"
 // Law: FlowSettle.unsent_has_no_effect
 func sent(ctx context.Context, req model.Request, rec map[string]any, s Sending) error {
 	if intOf(rec[FieldSends]) != intOf(req.Old[FieldSends])+1 || req.Old["status"] != StepActive || rec["status"] != StepActive || rec["outcome"] != nil {
-		return model.FieldError{Field: "/" + FieldSends, Code: CodeBadSend, Detail: "a send is recorded one at a time, of an active step with no answer"}
+		return model.FieldError{Field: "/" + FieldSends, Code: FaultBadSend, Detail: "a send is recorded one at a time, of an active step with no answer"}
 	}
 	now, err := model.NowFrom(ctx)
 	if err != nil {

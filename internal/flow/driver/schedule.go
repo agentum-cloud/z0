@@ -83,8 +83,8 @@ func (r *Runner) Fire(ev model.Event, vid string) error {
 		case contended(code, m): // the create could not be serialized in its budget: made again, the instant is not lost
 			return r.later()
 		case code == http.StatusCreated, code == http.StatusConflict: // 409: the run of this instant exists, another runner or row made it
-		case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.CodeDuePassed): // this instant or a later one has its run: this one was computed before it
-		case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.CodeNotActive): // retired between the read above and the create
+		case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.FaultDuePassed): // this instant or a later one has its run: this one was computed before it
+		case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.FaultNotActive): // retired between the read above and the create
 			slog.Info("flow: a schedule ended, its version is no longer in force", "version", ev.RecordID)
 			return nil
 		case code >= 400 && code < 500 && code != 408 && code != 429: // a refusal the next instant meets again: never an error while the version is in force
