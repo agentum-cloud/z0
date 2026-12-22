@@ -31,7 +31,7 @@ if [ -z "$sha" ]; then
 	exit 0
 fi
 
-tmp=$(mktemp -d)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/tmp.XXXXXX")
 label=z0.quickstart=$(basename "$tmp")
 clean() {
 	ids=$(docker ps -aq --filter "label=$label")
@@ -55,6 +55,7 @@ git config --global url.file:///q/z0.git.insteadOf https://github.com/agentum-cl
 git config --global --add safe.directory '*'
 for _ in $(seq 60); do pg_isready -q && break; sleep 1; done
 pg_isready -q || fail "PostgreSQL does not answer"
+echo '\set ON_ERROR_STOP on' >~/.psqlrc # psql reading a pipe exits 0 after a failed statement
 cd "$(mktemp -d)"
 set -v
 . /q/steps.sh
@@ -78,5 +79,6 @@ EOF
 echo "bin/quickstart: $sha"
 pg=$(docker run -d --label "$label" -e POSTGRES_PASSWORD=z0 postgres:18)
 docker run --rm --label "$label" --network "container:$pg" -v "$tmp:/q:ro" -e "SHA=$sha" -e 'GOPRIVATE=github.com/agentum-cloud/*' \
-	-e PGHOST=localhost -e PGUSER=postgres -e PGPASSWORD=z0 golang:1.27 bash /q/run.sh
+	-e PGHOST=localhost -e PGUSER=postgres -e PGPASSWORD=z0 golang:1.27 bash /q/run.sh &
+wait $! # in the background, so that an interrupt ends the run at once
 echo "bin/quickstart: ok"

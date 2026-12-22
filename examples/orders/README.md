@@ -26,6 +26,7 @@ To try the app by hand, set `ORDERS_DEV_LOGIN=1`. This is a TRIAL, never for a d
 both owners of the decisions), or `alice-agent` (an AI agent acting for alice). The rows for alice match her agent too, so its token
 holds only the scopes of the customers, the orders and the products, none of the policy. The login believes whatever the caller writes, so it refuses to start unless `Z0_LISTEN` is empty
 or a loopback address, and it refuses every request from another machine and every request that carries `Forwarded`, `X-Forwarded-For` or `X-Real-IP`.
+A proxy or a tunnel on this machine that adds none of them is not seen: never put one in front of it.
 Put `z0.WithAuth` with a real verifier in `main.go` before you serve anyone.
 
 ```

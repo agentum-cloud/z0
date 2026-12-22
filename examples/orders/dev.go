@@ -46,7 +46,7 @@ func trialVerify(_ context.Context, token string) (z0.Principal, error) {
 }
 
 // trialLogin is the trial login of ORDERS_DEV_LOGIN: it refuses to start unless the app listens on this machine only (Z0_LISTEN, empty is
-// localhost:8080), and it refuses every request that is not from this machine or that a proxy forwarded.
+// localhost:8080), and it refuses every request that is not from this machine or that carries a forwarding header.
 func trialLogin(listen string) ([]z0.Option, error) {
 	if listen != "" {
 		host, _, err := net.SplitHostPort(listen)
@@ -59,8 +59,9 @@ func trialLogin(listen string) ([]z0.Option, error) {
 
 var errNotHere = errors.New("the trial login serves only a caller on this machine, direct")
 
-// thisMachineOnly refuses a caller that is not on this machine and any request a proxy forwarded: behind a reverse proxy on the same host every
-// caller would look local.
+// thisMachineOnly refuses a caller that is not on this machine and any request that carries a forwarding header: behind a reverse proxy on the
+// same host every caller would look local. A proxy or a tunnel that adds none of these headers is not seen, and whoever reaches it signs in as
+// alice: never put one in front of the trial login.
 func thisMachineOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _, err := net.SplitHostPort(r.RemoteAddr)

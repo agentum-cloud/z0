@@ -14,7 +14,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -277,6 +279,11 @@ func TestInitOwnerThenStartServes(t *testing.T) {
 	if out := stop(); strings.Contains(out, "no owner") {
 		t.Errorf("the start says the tables have no owner after init --owner:\n%s", out)
 	}
+	// with the login off no table lets a request with no user in, core's own included
+	_, stop = startBinary(t, dir, exe, "DATABASE_URL="+dsn, "Z0_SCHEMA_CHECK=warn", "DEV_LOGIN=")
+	if out := stop(); strings.Contains(out, "no user in") {
+		t.Errorf("a start with no sign-in after init --owner:\n%s", out)
+	}
 	// the trial login beyond loopback, or with a value that is not 1, starts nothing
 	for name, env := range map[string][]string{"loopback": {"DEV_LOGIN=1", "Z0_LISTEN=0.0.0.0:0"}, "the only value is 1": {"DEV_LOGIN=0", "Z0_LISTEN=127.0.0.1:0"}} {
 		ctx, cancel := context.WithTimeout(t.Context(), pgtest.Patience)
@@ -350,7 +357,7 @@ func TestBinQuickstart(t *testing.T) {
 	stub := `#!/bin/sh
 echo "$*" >>"` + log + `"
 case "$1" in
-run) case " $* " in *" -d "*) echo pg-of-this-run ;; *) exit 7 ;; esac ;;
+run) case " $* " in *" -d "*) echo pg-of-this-run ;; *) [ -z "$STUB_WAITS" ] || exec sleep 60; exit 7 ;; esac ;;
 ps) echo pg-of-this-run ;;
 esac
 `
@@ -395,5 +402,36 @@ esac
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, "tmp.*")); len(left) != 0 {
 		t.Errorf("left behind: %v", left)
+	}
+
+	// an interrupt ends the run at once, and the containers of its label are removed
+	if err := os.Remove(log); err != nil {
+		t.Fatal(err)
+	}
+	c := exec.Command("../../bin/quickstart")
+	c.Env = []string{"PATH=" + dir + ":/usr/bin:/bin", "TMPDIR=" + dir, "STUB_WAITS=1"}
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() { _ = c.Wait(); close(ended) }()
+	logged := func() string { b, _ := os.ReadFile(log); return string(b) }
+	for start := time.Now(); strings.Count(logged(), "run ") < 2 && time.Since(start) < 20*time.Second; {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := c.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ended:
+	case <-time.After(20 * time.Second):
+		_ = c.Process.Kill()
+		t.Fatal("an interrupted run goes on")
+	}
+	if code := c.ProcessState.ExitCode(); code != 130 || !strings.HasSuffix(logged(), "rm -fv pg-of-this-run\n") {
+		t.Errorf("an interrupted run: exit %d, want 130\n%s", code, logged())
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "tmp.*")); len(left) != 0 {
+		t.Errorf("an interrupted run left behind: %v", left)
 	}
 }

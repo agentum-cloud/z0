@@ -31,8 +31,8 @@ import (
 
 // seed is the first permission table of the app. It has one row, creator-reads-and-changes-their-own: a signed-in user creates invoices, and
 // reads and changes those they created. No row lets a user reach the invoice of another, and a request no row allows is refused.
-// "go run . init --owner ID" puts it in force once, with ID as the one who may change the tables; after that they are changed through the
-// API, never by editing the file again (docs/policy.md).
+// The first start puts it in force, or "go run . init --owner ID", with ID as the one who may change the tables; after that they are changed
+// through the API, never by editing the file again (docs/policy.md).
 //
 //go:embed policy/seed.json
 var seed []byte
@@ -96,8 +96,9 @@ func trialLogin(getenv func(string) string) ([]z0.Option, error) {
 	return []z0.Option{z0.WithAuth(trialAudience, trialVerify, "https://idp.invalid"), z0.WithMiddleware(thisMachineOnly)}, nil
 }
 
-// thisMachineOnly refuses a caller that is not on this machine, and a request a proxy forwarded: behind a proxy on this machine every caller
-// looks local.
+// thisMachineOnly refuses a caller that is not on this machine, and a request that carries a forwarding header: behind a proxy on this machine
+// every caller looks local. A proxy or a tunnel that adds none of these headers is not seen, and whoever reaches it signs in as ann: never put
+// one in front of the trial login.
 func thisMachineOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -199,7 +200,7 @@ func initApp(dir string, stdout io.Writer) error {
 		return err
 	}
 	say(stdout, "z0 init: wrote main.go, dev.go, policy/seed.json, z0/schema/invoice.go, z0/schema/"+generate.File+", z0/migrations/")
-	say(stdout, "z0 init: policy/seed.json lets a signed-in user create invoices and reach only their own: `go run . init --owner ann` puts it in force, and ann may change it; every other resource is closed until a table names it (docs/policy.md)")
+	say(stdout, "z0 init: policy/seed.json lets a signed-in user create invoices and reach only their own: the first start puts it in force, or `go run . init --owner ann`, and then ann alone may change it; every other resource is closed until a table names it (docs/policy.md)")
 	say(stdout, "z0 init: every request is refused until there is a sign-in. For a TRIAL only, on this machine only: `DEV_LOGIN=1 go run .` takes the token ann or bob, with no password (dev.go). Before you serve anyone, delete dev.go and wire z0.WithAuth (docs/auth.md)")
 	return nil
 }

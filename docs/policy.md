@@ -42,7 +42,7 @@ forgotten resource is closed, not open.
 
 ## The first policy
 
-z0 ships no policy templates. The deploy declares the owners (`Z0_OWNER`, or `<app> init --owner OWNER`). They may manage core's
+z0 ships no policy templates (`z0 init` writes one first table, for its example resource). The deploy declares the owners (`Z0_OWNER`, or `<app> init --owner OWNER`). They may manage core's
 decision, flow and approval resources and nothing else; every other table is the app's.
 
 ## Scopes

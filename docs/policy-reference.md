@@ -72,7 +72,7 @@ the MCP `initialize` and `tools/list`.
 
 ## The first policy
 
-z0 ships no policy templates. The owners are declared by the deploy: `Z0_OWNER` (a comma list), or `<app> init --owner OWNER` (after `<app> ddl`, needs `DATABASE_URL`) for one OWNER. The
+z0 ships no policy templates (`z0 init` writes one first table, for its example resource). The owners are declared by the deploy: `Z0_OWNER` (a comma list), or `<app> init --owner OWNER` (after `<app> ddl`, needs `DATABASE_URL`) for one OWNER. The
 start declares the set once; the first step of a start is that declaration, committed before anything else of the start runs, so a start
 refused after it (a handler's Needs, a `Plugin.Start` error) keeps it, and a redeploy of the same set writes nothing. A set is the ids trimmed,
 sorted and without duplicates; a set that was declared before writes nothing and, when it is not the last one declared (an old release

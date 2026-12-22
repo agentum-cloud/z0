@@ -25,7 +25,8 @@ In the explorer, open `/invoices` and create an invoice as `ann`. The token `bob
 **The trial login is a sign-in with no password.** `DEV_LOGIN=1` turns it on, for a try on your own machine only: whoever sends the token
 `ann` or `bob` is that user. It is off when the variable is not set, and another value stops the start (exit 2). It starts only when `Z0_LISTEN` is
 empty or a loopback address, and it refuses a request that is not from this machine or that carries `Forwarded`, `X-Forwarded-For` or
-`X-Real-IP`. With it off a new app has no sign-in, so every request is refused, by design. Before you serve anyone, delete `dev.go` and wire
+`X-Real-IP`. **A proxy or a tunnel on your machine that adds none of these headers is not seen: whoever reaches it signs in as `ann`.** Never put
+one in front of the trial login. With it off a new app has no sign-in, so every request is refused, by design. Before you serve anyone, delete `dev.go` and wire
 a real sign-in in `main.go` (`z0.WithAuth`, `docs/auth.md`).
 
 `z0 init [dir]` refuses a directory without a `go.mod` (exit 2) and one that already holds `main.go`, `dev.go`, `policy/` or `z0/` (exit 2,
@@ -33,7 +34,7 @@ nothing written). It writes `main.go` (the `go:generate` directive and `z0.Run`)
 permission table), `z0/schema/invoice.go` (one resource of four fields), `z0/schema/schemas_gen.go` and `z0/migrations/` (a `.gitkeep`). It
 runs and downloads nothing. The table has one row: a signed-in user creates invoices, and reads and changes only those they created.
 
-`<app> init --owner OWNER` needs PostgreSQL (`DATABASE_URL`, the tables of `<app> ddl`, the step above). It puts the first tables in force (`docs/policy.md`): the app's own, and those of the decisions for OWNER, who alone may then change a table. The same owner again writes nothing; another owner is a hand-over, which puts the tables of the decisions in force for the new one and leaves the app's own as they are. OWNER is the actor id as given, unless a module turns it into one (`Plugin.OwnerKey and Plugin.OwnerResolve`: `contrib/identity` finds or makes the user of an email address, whose address must be verified). A start with no owner declared puts the app's own tables in force too, and nobody may change them. Every resource you add is closed until a table names it. The generated code never executes anything from a table.
+`<app> init --owner OWNER` needs PostgreSQL (`DATABASE_URL`, the tables of `<app> ddl`, the step above). It puts the first tables in force (`docs/policy.md`): the app's own, and those of the decisions for OWNER, who alone may then change a table. The same owner again writes nothing; an owner never declared before is a hand-over, which puts the tables of the decisions in force for the new one and leaves the app's own as they are; one declared earlier changes nothing, and the command says so. OWNER is the actor id as given, unless a module turns it into one (`Plugin.OwnerKey and Plugin.OwnerResolve`: `contrib/identity` finds or makes the user of an email address, whose address must be verified). A start with no owner declared puts the app's own tables in force too, and nobody may change them. Every resource you add is closed until a table names it. The generated code never executes anything from a table.
 
 ## 1. A resource
 
@@ -708,7 +709,7 @@ To embed z0 in a program of your own, `z0.New(schema.All, options...)` returns a
 | `migrate check [-dir D]` | fails when the directory does not reach the declarations |
 | `migrate hash [-dir D]` | rewrites `atlas.sum` for the files in the directory, after you added one by hand; prints `atlas.sum: written` |
 | `rewrap` | seals every Secret value again under the current key encryption key, after a rotation; prints the count, and is exit 1 while a value opens under no key given (see "Secret") |
-| `init --owner OWNER` | puts the first tables in force, with OWNER as the one who may change them (needs `DATABASE_URL`); the same owner again writes nothing, another is a hand-over; see the first steps above and docs/policy.md |
+| `init --owner OWNER` | puts the first tables in force, with OWNER as the one who may change them (needs `DATABASE_URL`); an owner declared before writes nothing, a new one is a hand-over; see the first steps above and docs/policy.md |
 
 Exit codes: 0 done (`help`, `-h` and `--help` print the usage on stdout and exit 0); 1 it failed on contact (a database that does
 not answer, a start check failed, a file it cannot read), a declaration error (the types do not make a schema), or it found something
