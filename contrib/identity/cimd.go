@@ -391,7 +391,10 @@ func (m *Identity) storeDocument(ctx context.Context, id string, changed func(pg
 	case errors.Is(err, z0.ErrForbidden):
 		return fmt.Errorf("identity: the client's document was NOT stored, and its consents, if it changed, were NOT ended: they and their tokens are still live: %w", err)
 	case err == nil && marked:
-		m.endMarked(ctx, id)
+		if _, e := m.endMarked(ctx, id); e != nil {
+			slog.Error("identity: the pass that ends the grants of a client whose document changed stopped; the grants left are refused by every reader and the hourly prune resumes it",
+				"module", handlerName, "resource", "oauth_grant", "client_id", id, "error", e)
+		}
 	}
 	return err
 }
@@ -407,7 +410,7 @@ const raiseMark = `INSERT INTO identity.client_marks AS m (client_id, consents_a
 	ON CONFLICT (client_id) DO UPDATE SET consents_after = greatest(m.consents_after, EXCLUDED.consents_after)`
 
 // markedGrants picks the live grants at or below the mark of their client: the pass after a document's change (endMarked, the client named by $1)
-// and its resume by the prune (every client: no parameter) end them. It is a step of its own, never a disjunct of grantsToPrune.
+// and its resume by the prune (resumeMarked, which reads the clients with no parameter and runs endMarked for each) end them. It is a step of its own, never a disjunct of grantsToPrune.
 const markedGrants = `revoked_at IS NULL AND updated_at <= identity.client_mark(oauth_grants.client_id)`
 
 // deadMarks deletes the marks that judge no grant: past (consents_after < now()), with no grant of the client that is not ended at or below it. Its
@@ -420,14 +423,28 @@ const deadMarks = `DELETE FROM identity.client_marks WHERE ctid = ANY (ARRAY (SE
 	  AND g.updated_at <= k.consents_after) LIMIT $1))`
 
 // endMarked runs the pass that ends the grants of the client id at or below its mark, a chunk at a time, each chunk its own transaction (pruneLive:
-// the engine's set delete as the module, the cascade to the tokens of each). A chunk the rows refuse (or a grant they hide) stops the pass and is
-// logged with the client: the grants left are dead for every reader (grantStale) and off the account page, and the hourly prune resumes the pass.
+// the engine's set delete as the module, the cascade to the tokens of each), and returns how many. A chunk the rows refuse (or a grant they hide) stops
+// the pass with its error: the grants left are dead for every reader (grantStale) and off the account page, and the hourly prune resumes the pass.
 // Law: ClientMark.chunk_pick, ClientMark.pass_converges, ClientMark.pick_steady
-func (m *Identity) endMarked(ctx context.Context, id string) {
-	if _, err := m.pruneLive(ctx, "oauth_grants", "oauth_grant", markedGrants+` AND client_id = $1`, id); err != nil {
-		slog.Error("identity: the pass that ends the grants of a client whose document changed stopped; the grants left are refused by every reader and the hourly prune resumes it",
-			"module", handlerName, "resource", "oauth_grant", "client_id", id, "error", err)
+func (m *Identity) endMarked(ctx context.Context, id string) (int64, error) {
+	return m.pruneLive(ctx, "oauth_grants", "oauth_grant", markedGrants+` AND client_id = $1`, id)
+}
+
+// resumeMarked is the prune's resume of the passes a chunk stopped or a crash cut: one pass (endMarked) for each client with a live grant at or below
+// its mark, so a client whose chunk a row refuses for good stops its own pass alone, never another client's. The errors are joined, each with its client.
+func (m *Identity) resumeMarked(ctx context.Context) (n int64, err error) {
+	rows, err := m.pool.Query(ctx, `SELECT DISTINCT client_id FROM oauth_grants WHERE deleted_at IS NULL AND `+markedGrants)
+	if err != nil {
+		return 0, err
 	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	for _, id := range ids {
+		k, e := m.endMarked(ctx, id)
+		if n += k; e != nil {
+			err = errors.Join(err, fmt.Errorf("client %s: %w", id, e))
+		}
+	}
+	return n, err
 }
 
 func sameJSON(a, b []byte) bool {

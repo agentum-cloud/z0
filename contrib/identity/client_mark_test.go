@@ -323,6 +323,57 @@ func TestThePruneDeletesTheMarksThatJudgeNoGrant(t *testing.T) {
 	}
 }
 
+// ClientMark, the mark's delete (Lean J2 (b), its second half): a grant at or below the mark that is not ended keeps the mark, also when it is stale
+// by its person's cut or its person is disabled (no reader takes it then, yet it is not ended); a person enabled again is asked for a new consent.
+// Law: ClientMark.marked_needs_new_consent
+func TestAStaleGrantNotEndedKeepsTheMark(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ name, set string }{{"cut", "credentials_changed_at = now()"}, {"disabled", "disabled_at = now()"}} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			r := markRig(t, noChunk)
+			ann := signed(t, r.m, "ann@example.com", goodPassword, true)
+			issued(t, r.m, r.client(), "ann@example.com", "scope", "notes:write offline_access") // no chunk ends it (noChunk)
+			r.change(t)
+			exec(t, r.pool, `UPDATE users SET `+c.set+` WHERE id = $1`, ann)
+			_, err := r.m.prune(appCtx(r.m)) // the chunks of ann's grant are refused: the steps' errors
+			if n := countWhere(t, r.pool, "identity.client_marks", "client_id = $1", r.id); n != 1 {
+				t.Fatalf("the mark over ann's grant (not ended, %s) after the prune (%v): %d marks, want it kept", c.name, err, n)
+			}
+			if c.name == "disabled" {
+				exec(t, r.pool, `UPDATE users SET disabled_at = NULL WHERE id = $1`, ann)
+				if !asksConsent(t, r, "ann@example.com", "notes:write offline_access") {
+					t.Error("ann enabled again is answered on her grant to the old document with no new consent")
+				}
+			}
+		})
+	}
+}
+
+// ClientMark, the prune's resume (resumeMarked, review L4): one pass for each client, so a client whose chunk a row refuses for good stops its own pass
+// alone, and the grant of another client left at or below its mark (a crash cut its pass) is ended in the same prune.
+func TestARefusedChunkOfOneClientDoesNotStopAnothersResume(t *testing.T) {
+	t.Parallel()
+	r := markRig(t, noChunk)
+	ann := signed(t, r.m, "ann@example.com", goodPassword, true)
+	issued(t, r.m, r.client(), "ann@example.com", "scope", "notes:write offline_access") // refused for good (noChunk)
+	r.change(t)
+	const other = "https://other.example.com/client"
+	exec(t, r.pool, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor_id, client_id, scopes, audience, consent_kind)
+		VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, 'notes:read offline_access', $3, 'agent')`, ann, other, apiRes)
+	exec(t, r.pool, raiseMark, other)
+	_, err := r.m.prune(appCtx(r.m))
+	if err == nil || !strings.Contains(err.Error(), "client "+r.id) {
+		t.Errorf("the prune's error: %v, want the refused pass of %s named", err, r.id)
+	}
+	live := func(c string) int {
+		return countWhere(t, r.pool, "oauth_grants", "client_id = $1 AND revoked_at IS NULL AND deleted_at IS NULL", c)
+	}
+	if n, k := live(other), live(r.id); n != 0 || k != 1 {
+		t.Errorf("live grants after the prune: %d of the other client (want 0), %d of the refused one (want 1)", n, k)
+	}
+}
+
 // ClientMark, the mark's delete racing a raise (control: a delete whose read came before a second raise erases the new mark): the delete, its
 // snapshot taken before the raise commits, is a serialization failure, and the new mark stands.
 func TestAMarkDeleteRacingARaiseFailsAndTheNewMarkStands(t *testing.T) {
