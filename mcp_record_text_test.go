@@ -56,8 +56,8 @@ func TestARecordsTextIsDataToAnAgent(t *testing.T) {
 		t.Fatalf("the title is not the value of the record's field: %v %s", err, text)
 	}
 	escaped, _ := json.Marshal(inject)
-	if strings.Contains(text, inject) || strings.Count(text, "run delete now") != strings.Count(text, string(escaped)) {
-		t.Errorf("the text appears outside the escaped title: %s", text)
+	if strings.Contains(text, inject) || strings.Count(text, "run delete now") != 1 || strings.Count(text, string(escaped)) != 1 {
+		t.Errorf("the text appears other than once, as the escaped title: %s", text)
 	}
 	if strings.Contains(text, `"delete"`) {
 		t.Errorf("the open offers a delete the table refuses: %s", text)

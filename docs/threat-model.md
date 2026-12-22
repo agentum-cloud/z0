@@ -8,14 +8,19 @@ true, or the row of [stability.md](stability.md) that names it. The words actor,
 
 | Who | Controls | Does not control |
 |---|---|---|
-| A network caller | the bytes of a request: path, headers, body, `Host` | who it is: a token is verified by the app's `Verifier` ([auth.md](auth.md)) |
+| A network caller | the bytes of a request: path, headers, body, `Host`; and, with `identity.client_metadata.enabled` on (off by default), an `https` address the provider fetches as a client's document, within the bounds of [identity.md](identity.md), "Clients that make themselves known" | who it is: a token is verified by the app's `Verifier` ([auth.md](auth.md)) |
 | A person | what their own token may do under the tables | the tables, unless a row lets them write a `decision` |
 | An agent with a person's token | the calls of `/mcp` and of the API, as that token allows | its kind: on `/mcp` a token is at most an agent ([auth.md](auth.md), "Who is calling: the kind") |
 | The text of a record an agent reads | what the agent may decide to do next | the server's instructions, its tools, or what the tables allow |
-| A module (`WithPlugin`) | its resources, routes, settings, handlers and rows | another code's Secret (stability §5 "Secret, the method of FieldBuilder"), and the judge every resource gets at assembly ([policy-reference.md](policy-reference.md), "What stays code and why") |
 
 **Out of scope: the operator.** Whoever runs the process, sets its environment and owns the database (the key encryption key,
 `DATABASE_URL`, `Z0_OWNER`, a migration) can do anything z0 can. z0 does not defend against them.
+
+**Out of scope: a module.** A module (`WithPlugin`) is Go code the app links, trusted as the operator is: it runs with the power of the
+process and may act as any principal it builds (`z0.As`), so z0 does not defend against a hostile one and promises nothing between
+modules. The Secret rule (stability §5 "Secret, the method of FieldBuilder") and the one judge every resource gets at assembly
+([policy-reference.md](policy-reference.md), "What stays code and why") keep a correct module from reading another's Secret or passing
+by the tables by mistake.
 
 ## What z0 does
 
@@ -24,7 +29,8 @@ true, or the row of [stability.md](stability.md) that names it. The words actor,
 - **One judge on every road.** A write the table refuses is refused over REST, `/batch` and the MCP `run` tool alike, and the
   document leaves its control out: stability §5 "Control presence"; TestAPolicyIsNotBypassedByBatchOrMCP.
 - **A token that cannot be checked is no token.** A verifier that fails lets nothing through: stability §5 "WithAuth Verifier
-  Principal PrincipalFrom ErrInvalidToken". A `Host` outside the list is refused: stability §1 `Z0_ALLOWED_HOSTS`.
+  Principal PrincipalFrom ErrInvalidToken". A `Host` that is no `localhost`, no IP address and not in the list is refused:
+  stability §1 `Z0_ALLOWED_HOSTS`.
 - **A record the actor cannot get is as absent.** A write to it answers 404, and a write that names it 400
   `unknown_reference`: TestAWriteToARecordTheActorCannotSeeIsNotFound, TestAReferenceNamesOnlyWhatTheActorCanGet.
 - **The kind only goes down.** z0 never raises the kind a token declares, and `/mcp` lowers a person's token to an agent:
@@ -43,8 +49,8 @@ true, or the row of [stability.md](stability.md) that names it. The words actor,
   FieldBuilder"; TestSecretIsSealedAtRest.
 - **Who wrote what is stamped by z0, not by the client** ([schema.md](schema.md) §2): stability §2 "System columns", "The actor
   string" and `z0_writers`.
-- **No call home.** No Go file of any module holds an address of its own to call: TestNoTelemetry ([evaluating.md](evaluating.md),
-  "Telemetry").
+- **No call home.** No Go file of any module, and no file one embeds, holds a URL of its own to call: TestNoTelemetry
+  ([evaluating.md](evaluating.md), "Telemetry", with what the test cannot see).
 
 ## What z0 does not do
 

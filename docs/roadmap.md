@@ -5,20 +5,21 @@ scheduled) or **Not planned** (with the reason). What ships today is in [evaluat
 
 | Item | Status |
 |---|---|
-| An admin UI built from the catalogue of operations (`contrib/ui` holds only its theme today, [ui.md](ui.md)) | Later |
+| `@z0/sdk`, the TypeScript client of the API as a package of its own, with no React | Next: a package archive you keep in your own repository; not published to a registry |
+| An admin UI built from the catalogue of operations (`contrib/ui` has a theme and a page at `/app` today, both Experimental: [ui.md](ui.md), [stability.md](stability.md) §9; its screens are paused) | Later |
 | Random tests of the Go code against the Lean model, the policy engine first (below) | Later |
 | An outside security review and a disclosure process | Later |
 | Integration points for payment, tax and CRM services | Not planned here: the integration point is open (handlers, [outbox.md](outbox.md); flows, [flow.md](flow.md)); ready-made adapters live outside this repository |
 | SAML and SCIM | Not planned: use your identity provider through OpenID Connect ([auth.md](auth.md)) |
 | Tenant isolation built into the core | Not planned: a tenant is data, judged by the tables ([relations.md](relations.md), "Tenancy through an edge") |
-| Waiting for a message that is no record, parallel branches, a loop with no bound in a flow | Not planned ([flow.md](flow.md), "Not in this release") |
+| The flow features that [flow.md](flow.md), "Not in this release", lists | Not planned |
 
 ## Lean and Go
 
 Like Cedar, z0 models its core rules in Lean 4 and proves them with machine-checked proofs, using only Lean's standard axioms. The
-proofs are about the model; tests check the Go code, and each core mechanism names the law it implements in a `// Law:` line
-(TestLawLines). Cedar's second step, checking the real code against the model on random inputs, is the "Random tests" row above. The
-laws are in a repository that is private for now.
+proofs are about the model; tests check the Go code. A core mechanism cites the law it implements in a `// Law:` line; TestLawLines
+checks the form of the line, not that the law exists. Cedar's second step, checking the real code against the model on random
+inputs, is the "Random tests" row above. The laws are in a repository that is private for now.
 
 ## 1.0
 
