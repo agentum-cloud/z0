@@ -635,9 +635,12 @@ func TestAuthRequestIsReadByDigestOrByThePruneOnly(t *testing.T) {
 }
 
 // passkeyChallengeSQL is what a statement may do to passkey_challenge: the two blind inserts, the spends by digest (deletes) and the prune's expiry.
-// The prune's expiry is a chunk, as auth_request's (authRequestSQL). A spend and the prune are matched to the end of the statement, so a predicate
-// added to either (an OR, a second condition) is not one of them.
-var passkeyChallengeSQL = regexp.MustCompile(`^(?:INTO passkey_challenge \(digest, purpose, bound, session, rp_id, expires_at\) (?:VALUES|SELECT) |FROM passkey_challenge WHERE (?:` +
+// The prune's expiry is a chunk, as auth_request's (authRequestSQL). Every statement is matched to its end, so a predicate added to a spend or the
+// prune (an OR, a second condition), or an ON CONFLICT added to an insert, is not one of them.
+var passkeyChallengeSQL = regexp.MustCompile(`^(?:` + regexp.QuoteMeta(`INTO passkey_challenge (digest, purpose, bound, session, rp_id, expires_at) `+
+	`SELECT $1, 'reg', u.id::text, $3, $4, now() + $5::float8 * interval '1 second' FROM users u WHERE u.id = $2::uuid AND identity.can_login(u.id) `+
+	`RETURNING (SELECT email FROM users WHERE id = $2::uuid)`) + `|` + regexp.QuoteMeta(`INTO passkey_challenge (digest, purpose, bound, session, rp_id, expires_at) `+
+	`VALUES ($1, 'auth', $2, '', $3, now() + $4::float8 * interval '1 second')`) + `$|FROM passkey_challenge WHERE (?:` +
 	`digest = \$1 AND purpose = '(?:reg|auth)' AND bound = \$2 AND session = (?:\$3|'') RETURNING rp_id, expires_at > now\(\)|` +
 	`ctid = ANY \(ARRAY \(SELECT ctid FROM passkey_challenge WHERE expires_at <= now\(\) LIMIT \$1\)\)|expires_at <= now\(\) LIMIT \$1\)\))$)`)
 
@@ -655,6 +658,7 @@ func TestPasskeyChallengeIsReadByDigestOrByThePruneOnly(t *testing.T) {
 		`FROM passkey_challenge WHERE ctid = ANY (ARRAY (SELECT ctid FROM passkey_challenge WHERE expires_at <= now() LIMIT $1)) OR bound = $2`,
 		`FROM passkey_challenge WHERE expires_at <= now() OR purpose = 'auth' LIMIT $1))`,
 		`UPDATE passkey_challenge SET expires_at = now()`,
+		`INTO passkey_challenge (digest, purpose, bound, session, rp_id, expires_at) VALUES ($1, 'auth', $2, '', $3, now() + $4::float8 * interval '1 second') ON CONFLICT (digest) DO UPDATE SET expires_at = excluded.expires_at`,
 	} {
 		if passkeyChallengeSQL.MatchString(widened) {
 			t.Errorf("the fence admits a widened statement: %s", widened)
