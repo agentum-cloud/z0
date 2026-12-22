@@ -69,7 +69,7 @@ func hashFailed(w http.ResponseWriter, err error) {
 // linked already takes the path of a taken address: no user, a dead challenge, the same 202 and no mail. An app whose rows give the module no get of
 // the user a link names (identity-reads-users) can never verify such a sign-up: the verify answers 403, and the rows must not depend on the user record.
 //
-// Law: Accounts.account_through_admitted_door, Accounts.door_names_new_account
+// Law: Accounts.account_through_admitted_door
 func (m *Identity) signup(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	if !m.provider() && !m.acct.signupOpen.Get(ctx) {
@@ -154,6 +154,7 @@ func (m *Identity) signup(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		var issuer, subject *string // kept with the challenge of a new user only: the pair is linked when its code is verified
+		// Law: Accounts.door_names_new_account
 		if made && pr.sub != "" {
 			issuer, subject = &pr.iss, &pr.sub
 		}

@@ -67,7 +67,8 @@ var verifiedRequired = &factorNo{http.StatusForbidden, "verified_email_required"
 // decided nothing, or deny the login with a factor too), errPasswordLogin, errUnverified or the database's. The lifted question is the same with the
 // methods `pwd otp mfa` at age 0, as askCode asks it. ttl is the life of the row, as pendingStep's.
 func (m *Identity) enrolStep(ctx context.Context, tx pgx.Tx, userID string, amr []string, refused error, ttl time.Duration) (challenge string, err error) {
-	if errors.Is(refused, z0.ErrUndetermined) { // never a challenge for a question no row decided (StepUp.lean undetermined_never_challenges)
+	// Law: StepUp.undetermined_never_challenges
+	if errors.Is(refused, z0.ErrUndetermined) { // never a challenge for a question no row decided
 		return "", refused
 	}
 	switch e := m.askSession(ctx, tx, personAsk(userID, joinedAMR([]string{amrPassword}))); {

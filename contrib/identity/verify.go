@@ -226,7 +226,7 @@ const purposeChange = "change"
 // links the pair to the new user, the one create of a link of a door. Only the sign-up's own challenge keeps a pair: a code sent again (POST /otp) keeps
 // none, so whoever signed up with another person's address and his own proof is not linked to the account its owner verifies.
 //
-// Law: Accounts.account_through_admitted_door, Accounts.verify_reads_door, Accounts.verify_admits, Accounts.link_needs_both, Accounts.door_names_new_account
+// Law: Accounts.account_through_admitted_door
 func (m *Identity) win(ctx context.Context, dtx z0.Tx, purpose, key, userID string, signup bool, hash string, typed *string, k kept) (out outcome, old string, err error) {
 	tx := dtx.SQL()
 	var emailKey, client string
@@ -241,16 +241,20 @@ func (m *Identity) win(ctx context.Context, dtx z0.Tx, purpose, key, userID stri
 	}
 	switch purpose {
 	case PurposeVerify:
+		// Law: Accounts.verify_admits
 		if v != nil || emailKey != key { // a code never logs a verified user in; and the address of the code is the user's own
 			return refusedCode, "", nil
 		}
+		// Law: Accounts.verify_reads_door
 		if client != "" { // the user came through a client (users.signup_client): the sign-up's own code, and a code sent again for that user
 			if open, e := admits(dtx, client, modeOpen); e != nil || !open {
 				return refusedCode, "", cmp.Or(e, errDoorClosed)
 			}
 		}
+		// Law: Accounts.link_needs_both
 		if err = m.markVerified(dtx, userID, signup); err == nil && signup && k.pair.sub != "" {
 			if err = refuseAtCut(dtx, userID); err == nil {
+				// Law: Accounts.door_names_new_account
 				_, err = dtx.Create("login_identity", map[string]any{"issuer": k.pair.iss, "subject": k.pair.sub, "user_id": userID})
 			}
 		}

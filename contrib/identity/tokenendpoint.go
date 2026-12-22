@@ -302,7 +302,7 @@ const redeemSQL = `UPDATE token t SET used_at = now(), ` + endStamp + `
 // record as its sid, and only while the record is live: not ended, its browser session live (identity.session_live, $3 the idle limit). It answers
 // 1 when the record is live (the client is listed now) and 0 when it is not: the redemption is then refused and writes nothing. The append and an
 // end write the same row, so under SERIALIZABLE one of them runs again (and a READ COMMITTED end that waited for it reads the client listed).
-// Law: Logout.issued_sid_listed, Logout.issue_needs_live
+// Law: Logout.issued_sid_listed
 const joinSQL = `WITH s AS (SELECT r.id, coalesce(r.clients, '') AS clients FROM sessions r WHERE r.id = NULLIF($1, '')::uuid AND r.deleted_at IS NULL
 		AND EXISTS (SELECT 1 FROM token b WHERE b.session_id = r.id AND b.kind = 'browser' AND identity.session_live(b, $3))),
 	u AS (UPDATE sessions r SET clients = ltrim(s.clients || ' ' || $2) FROM s WHERE r.id = s.id AND NOT $2 = ANY (string_to_array(s.clients, ' ')) RETURNING 1)
@@ -393,6 +393,7 @@ func (m *Identity) codeGrant(w http.ResponseWriter, r *http.Request, c client, f
 			if e = tx.QueryRow(ctx, joinSQL, g.sid, c.id, m.idle(ctx)).Scan(&live); e != nil {
 				return e
 			}
+			// Law: Logout.issue_needs_live
 			if live == 0 {
 				return errRefused // the session ended since the code: rolls the use of the code back, nothing is issued
 			}

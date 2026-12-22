@@ -155,7 +155,8 @@ func TestSignupModeDoors(t *testing.T) {
 	}
 }
 
-// Law: Accounts.picked_mode_breaks, default_mode_breaks. A create through the API with no mode is the Hook's 422 on /signup (required: the column is
+// Law: Accounts.picked_mode_breaks
+// Law: Accounts.default_mode_breaks. A create through the API with no mode is the Hook's 422 on /signup (required: the column is
 // nullable for a registered client, so the engine cannot ask for it) and writes no row: no default stands in for the admin's choice. A create with a
 // mode stores it, and an admin's patch changes it; a value that is no mode is a 400.
 func TestClientCreateNeedsSignupMode(t *testing.T) {

@@ -55,6 +55,7 @@ const maxClientsList = 16000
 
 // Edges: user is the account the login is for (the column user_id). A delete of the user deletes its records, each judged by the rows of
 // session (the rule ends-with-user of the seed): the cascade of a user's delete ends the family of every login of the user.
+// Law: SessionRecord.user_delete_ends_records
 func (Session) Edges() []z0.Edge {
 	return []z0.Edge{z0.To("user", User{}).Immutable().Cascade()}
 }
@@ -65,13 +66,14 @@ func (Session) Edges() []z0.Edge {
 // dead already and the step-up would guard nothing (the rows of user, which may ask auth_age, judged the deleter). The module's own page,
 // which checks its browser session's login time in code, passes.
 //
-// Law: SessionRecord.record_only_by_issue, SessionRecord.delete_stepup_after_scope, SessionRecord.user_delete_ends_records
+// Law: SessionRecord.record_only_by_issue
 func (Session) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, _ map[string]any) error {
 		switch {
 		case req.Op == z0.OpCreate && req.Handler != handlerName:
 			return errors.New("a session is made by a login of the module, not here")
 		case req.Op == z0.OpDelete && req.Handler != handlerName && !endsFresh(ctx, req):
+			// Law: SessionRecord.delete_stepup_after_scope
 			uid, ok := req.Old["user_id"].(string)
 			if !ok || uid == "" {
 				return z0.StepUp(int(reauthWindow.Seconds())) // a record that names no user is no record of a deleted one: fail closed
@@ -199,11 +201,12 @@ const (
 )
 
 // askCode puts the question of a code of client c made from the browser session bs, in a transaction of its own: the verdict that
-// routes the user before the consent page. It is the one asker that is not an issue (SessionAsk.lean): its transaction is
+// routes the user before the consent page. It is the one asker that is not an issue: its transaction is
 // REPEATABLE READ READ ONLY and writes nothing, so no family is issued on its answer, and the authoritative question is asked again by
 // issueCode, in the SERIALIZABLE transaction that issues. It still asks through its own transaction ([z0.AllowedIn]): one connection. A refusal
-// is lifted by a second step only when the rows refused (never when none decided: StepUp.lean undetermined_never_challenges), the
+// is lifted by a second step only when the rows refused (never when none decided), the
 // session was a password login (a mail code never makes mfa) and the same question with the methods `pwd otp mfa` at age 0 is allowed.
+// Law: StepUp.undetermined_never_challenges
 func (m *Identity) askCode(ctx context.Context, c client, bs bsession) (v issueVerdict, err error) {
 	a := browserAsk(c, bs, consentKind(c, bs.kind))
 	err = m.serializable(ctx, true, func(tx pgx.Tx) error {

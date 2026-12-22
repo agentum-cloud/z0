@@ -24,7 +24,7 @@ import (
 // It is not promptError, whose condition is "signed in OR static or trusted" (a prompt=none that finds nobody signed in). No error_description:
 // the page keeps the words. The state is echoed when the request sent exactly one. The caller passed the throttle of /authorize before: a
 // stored request is a row.
-// Law: OAuthSpec.request_error_after_login, OAuthSpec.request_error_page_unless_operator
+// Law: OAuthSpec.request_error_after_login
 func (m *Identity) requestError(w http.ResponseWriter, r *http.Request, c client, live bool, q url.Values, code, desc string) {
 	state := ""
 	if len(q["state"]) == 1 {
@@ -46,6 +46,7 @@ func (m *Identity) requestError(w http.ResponseWriter, r *http.Request, c client
 		}
 		redirectTo(w, loginPath, id)
 	default:
+		// Law: OAuthSpec.request_error_page_unless_operator
 		msg := "the application's request is not valid (" + code + ")"
 		if desc != "" {
 			msg += ": " + desc

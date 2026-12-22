@@ -35,7 +35,6 @@ import (
 // masked in this transaction (the setting z0.masked, which core's erase leaves: core masks approval_requests.input and flow_runs.input itself,
 // with or without this plugin), and (d) writes one row, op erase, with no changes: who and when are kept, no value is. The rows of the other
 // records are left as they are. A reused id restarts at version 1, so the rows of a record from its last erase row on are its incarnation's.
-// Law: Audit.audit_row_of_commit
 // Law: Audit.erase_scrubs
 const function = `DO $z0$ BEGIN EXECUTE format($f$CREATE OR REPLACE FUNCTION z0_audit() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, %I, pg_temp AS $$
 DECLARE
@@ -94,6 +93,7 @@ var coreAudited = []string{"decision", "flow"}
 // that calls it after every insert, update and delete. It skips a resource that has no table, the resource audit and the names in off. The statements
 // are idempotent: run it again, after a resource is added, as a new migration file. The user fields come from the schema (a field of the
 // table z0 keeps itself is none of them), so a column a trigger of yours adds is not in the trail.
+// Law: Audit.audit_row_of_commit
 func SQL(rs []z0.Interface, off ...string) (string, error) {
 	ops, err := z0.Operations(rs)
 	if err != nil {
@@ -130,7 +130,7 @@ func SQL(rs []z0.Interface, off ...string) (string, error) {
 		}
 		user := []string{} // never null: the trigger walks the array
 		for _, f := range fs {
-			if !isSystem(f.Name) && !f.Secret { // Law: Sealed.rewrap_same_plain (a rewrap leaves no row)
+			if !isSystem(f.Name) && !f.Secret { // Law: Sealed.rewrap_same_plain
 				user = append(user, f.Name)
 			}
 		}

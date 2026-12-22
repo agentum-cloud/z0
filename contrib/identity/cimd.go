@@ -364,7 +364,7 @@ const oldestDocument = `DELETE FROM client_metadata WHERE id = (SELECT c.id FROM
 // refusal of the rows of the cache row's write, or a cache row they hide, is an ERROR (it matches z0.ErrForbidden or z0.ErrNotFound) and is logged:
 // nothing is written, the mark is not raised, and the grants and their tokens are still live. After its commit the grants at or below the mark are
 // ended a chunk at a time (endMarked).
-// Law: ClientMark.marked_needs_new_consent, ClientMark.old_tokens_ended
+// Law: ClientMark.marked_needs_new_consent
 // The controls, the tokens left to the chunks and a reader that does not read the mark: ClientMark.tokens_by_chunk_live, ClientMark.unread_mark_keeps_code.
 func (m *Identity) storeDocument(ctx context.Context, id string, changed func(pgx.Tx) (bool, error), store func(z0.Tx) error) error {
 	var marked bool
@@ -378,6 +378,7 @@ func (m *Identity) storeDocument(ctx context.Context, id string, changed func(pg
 				return err
 			}
 			// a document client has no row for an edge to cascade from: every token that carries its client_id ends here, a code a grant did not carry too
+			// Law: ClientMark.old_tokens_ended
 			if _, err = tx.SQL().Exec(ctx, `UPDATE token SET `+endStamp+` WHERE client_id = $1 AND deleted_at IS NULL`, id); err != nil {
 				return err
 			}
@@ -411,6 +412,7 @@ const raiseMark = `INSERT INTO identity.client_marks AS m (client_id, consents_a
 
 // markedGrants picks the live grants at or below the mark of their client: the pass after a document's change (endMarked, the client named by $1)
 // and its resume by the prune (resumeMarked, which reads the clients with no parameter and runs endMarked for each) end them. It is a step of its own, never a disjunct of grantsToPrune.
+// Law: ClientMark.pick_steady
 const markedGrants = `revoked_at IS NULL AND updated_at <= identity.client_mark(oauth_grants.client_id)`
 
 // deadMarks deletes the marks that judge no grant: past (consents_after < now()), with no grant of the client that is not ended at or below it. Its
@@ -425,8 +427,9 @@ const deadMarks = `DELETE FROM identity.client_marks WHERE ctid = ANY (ARRAY (SE
 // endMarked runs the pass that ends the grants of the client id at or below its mark, a chunk at a time, each chunk its own transaction (pruneLive:
 // the engine's set delete as the module, the cascade to the tokens of each), and returns how many. A chunk the rows refuse (or a grant they hide) stops
 // the pass with its error: the grants left are dead for every reader (grantStale) and off the account page, and the hourly prune resumes the pass.
-// Law: ClientMark.chunk_pick, ClientMark.pass_converges, ClientMark.pick_steady
+// Law: ClientMark.chunk_pick
 func (m *Identity) endMarked(ctx context.Context, id string) (int64, error) {
+	// Law: ClientMark.pass_converges
 	return m.pruneLive(ctx, "oauth_grants", "oauth_grant", markedGrants+` AND client_id = $1`, id)
 }
 

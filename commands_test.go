@@ -13,11 +13,11 @@ import (
 	"testing"
 )
 
-// The README table and the doc comment of Run name every command of the table of commands.go, so a command cannot be added in one
+// The table of docs/operating.md and the doc comment of Run name every command of the table of commands.go, so a command cannot be added in one
 // place only.
 func TestCommandListIsTheSameEverywhere(t *testing.T) {
 	t.Parallel()
-	readme, err := os.ReadFile("README.md")
+	operating, err := os.ReadFile("docs/operating.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,8 +33,8 @@ func TestCommandListIsTheSameEverywhere(t *testing.T) {
 	}
 	for _, c := range commands {
 		name := words(c.use)
-		if !strings.Contains(string(readme), "| `"+c.use+"` |") {
-			t.Errorf("README.md has no table row for `%s`", c.use)
+		if !strings.Contains(string(operating), "| `"+c.use+"` |") {
+			t.Errorf("docs/operating.md has no table row for `%s`", c.use)
 		}
 		if !strings.Contains(strings.Join(strings.Fields(doc), " "), strings.Join(name, " ")) {
 			t.Errorf("the doc comment of Run does not name the command %q", strings.Join(name, " "))

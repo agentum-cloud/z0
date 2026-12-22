@@ -165,8 +165,9 @@ func (m *Identity) endCredentialsOf(dtx z0.Tx, userID, action string, set map[st
 // at or below the cut are one set, so the cut leaves none live and the lists show none from its commit. A refusal of one (a row of the app, a Hook,
 // a record that names one) fails the cut whole, its stamp included: a setup fault, which z0 logs as an error. passkeys is how many live passkeys
 // it deleted, for the notice of a change that removed them.
-// Law: Offboard.cut_is_set_delete, Offboard.cut_all_or_nothing, Offboard.cut_ends_all
+// Law: Offboard.cut_is_set_delete
 func (m *Identity) cutRows(dtx z0.Tx, userID string) (passkeys int, err error) {
+	// Law: Offboard.cut_all_or_nothing
 	if _, err = dtx.DeleteWhere("api_key", z0.Eq("actor_id", userID)); err != nil {
 		return 0, err
 	}
@@ -180,6 +181,7 @@ func (m *Identity) cutRows(dtx z0.Tx, userID string) (passkeys int, err error) {
 	if !m.provider() {
 		return passkeys, nil // the grants are the provider's
 	}
+	// Law: Offboard.cut_ends_all
 	_, err = endGrants(dtx, z0.Eq("actor_id", userID))
 	return passkeys, err
 }
@@ -207,13 +209,14 @@ func refuseAtCut(dtx z0.Tx, userID string) error {
 // identity.can_login(user) (identity.can_act for client credentials, a machine's own) AND created_at > identity.cut('S', user), read in the transaction that inserts: a disable or a mark that commits between the read
 // and the commit of the issue makes a cycle of SERIALIZABLE and one of the two aborts, and a row stamped at or below the mark (a replica whose clock lags)
 // is not made. A statement that inserted no row was refused: [errCannotAct].
-// Law: IdentityPredicates.listed_iff_live, Offboard.racing_issue_refused_or_revoked
+// Law: IdentityPredicates.listed_iff_live
 // The control, a login issued at the cut: IdentityPredicates.login_at_cut_breaks.
 
 // errCannotAct is an issue of a credential for a user who is disabled, gone, no person (a person's login) or cut at the instant of the issue.
 var errCannotAct = errors.New("identity: the user is disabled, gone or no person, or the issue is at or below the user's mark: nothing was issued")
 
 // wrote turns the answer of an issuing INSERT ... WHERE identity.can_act(...) into an error when it wrote no row.
+// Law: Offboard.racing_issue_refused_or_revoked
 func wrote(tag pgconn.CommandTag, err error) error {
 	if err == nil && tag.RowsAffected() == 0 {
 		return errCannotAct

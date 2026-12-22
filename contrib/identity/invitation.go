@@ -23,7 +23,7 @@ import (
 // To invite again is to revoke and create: a new record, a new token. A delete does not revoke (the digest stays) and a restore is refused.
 // Which people create, read and revoke an invitation is for the rows of the application: the module's seed holds the flow's rows only.
 //
-// Law: Invite.invite_once, Invite.final_stays, Invite.final_no_hash, Invite.token_ni
+// Law: Invite.invite_once
 type Invitation struct {
 	z0.Schema
 	ttl *z0.Setting[time.Duration] // identity.invite.ttl (Identity.Resources gives it the module's setting)
@@ -68,6 +68,7 @@ func (Invitation) Fields() []z0.Field {
 func (Invitation) Indexes() []z0.Index { return []z0.Index{z0.Fields("token_hash")} }
 
 // Actions: send is the flow's one write of the token; revoke is the inviter's; expire is the flow's; accept is the module's alone.
+// Law: Invite.final_stays
 func (Invitation) Actions() []z0.Action {
 	return []z0.Action{
 		z0.Act("send").Input("sent_at").Comment("Mail the token to the address, once: the seed flow identity_invite calls it."),
@@ -123,6 +124,7 @@ func (i Invitation) Hook() z0.Hook {
 		case req.Action == inviteSend:
 			return i.send(ctx, req, rec)
 		case req.Action == "revoke" || req.Action == "expire" || req.Action == inviteAccept:
+			// Law: Invite.final_no_hash
 			rec["token_hash"] = nil
 		}
 		return nil
@@ -130,6 +132,7 @@ func (i Invitation) Hook() z0.Hook {
 }
 
 // send makes the token, keeps its digest and queues the mail, the clear token living only in the map handed to the Writer.
+// Law: Invite.token_ni
 func (Invitation) send(ctx context.Context, req z0.Request, rec map[string]any) error {
 	if req.Old["state"] != invitePending || req.Old["sent_at"] != nil {
 		return errors.New("an invitation is sent once, while it is pending")

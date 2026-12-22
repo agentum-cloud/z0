@@ -49,7 +49,7 @@ func uuidShaped(s string) bool {
 // ownerQuery is the user a key names (the condition is appended: by its address $1, or by its id), read in the declaration's transaction: its
 // id, and whether it cannot act (disabled), is no person, is unverified, and holds a credential (identity.holds_credential, $2 the browser's idle
 // limit: a password, a second factor that is on, a live session row, a live key, a live link to another provider's sign-in).
-// Law: IdentityPredicates.owner_old_covers, Accounts.nonperson_owner_strands
+// Law: IdentityPredicates.owner_old_covers
 const ownerQuery = `
 SELECT u.id::text, NOT identity.can_act(u.id), NOT u.person, u.email_verified_at IS NULL, identity.holds_credential(u.id, $2)
 FROM users u WHERE u.deleted_at IS NULL AND `
@@ -87,6 +87,7 @@ func (m *Identity) resolveOwner(tx z0.Tx, key string) (string, error) {
 	case disabled:
 		return "", fmt.Errorf("user %s is disabled", id)
 	case machine:
+		// Law: Accounts.nonperson_owner_strands
 		return "", fmt.Errorf("user %s is not a person (a client's actor): an owner signs in", id)
 	case unverified && held:
 		return "", fmt.Errorf("user %s holds a credential while its address is not verified (a pre-hijacked address?): verify the address, or name another owner", id)

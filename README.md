@@ -173,50 +173,10 @@ func options(getenv func(string) string) ([]z0.Option, error) {
 ```
 
 Run it on a PostgreSQL whose tables you made from `go run . ddl`:
-`DATABASE_URL=postgres://... go run .` (in a clone of z0, the same example is `cd examples/orders && go run .`, a module of its own). With no login set up, every request of the example is refused (`examples/orders/README.md` has a trial login). It listens on `localhost:8080`; `PORT` changes the port and `Z0_LISTEN=host:port` the address, and refuses to listen outside loopback while some table lets a request with no user in (docs/auth.md, "A table that lets a request with no user in"). A `Host` that is an IP address or `localhost` is accepted on every address; a deployment behind a proxy that forwards its public name (`api.example.com`) needs that name in `Z0_ALLOWED_HOSTS` (comma list, exact names), else z0 answers 403 `invalid_host`. To serve z0 from a program of your own, `z0.New(schema.All)` returns an `http.Handler`; `z0.WithMiddleware(mw)` puts your authentication in front of every path, and `Z0_ACTOR` names the actor of the `mcp` command. A middleware that wraps the `ResponseWriter` should give it an `Unwrap() http.ResponseWriter` method, so `http.NewResponseController` reaches `Flush` and the answer of `/mcp` is not held back, and one that authenticates must let `/healthz` through. See `docs/schema.md`, section 3.
+`DATABASE_URL=postgres://... go run .` (in a clone of z0, the same example is `cd examples/orders && go run .`, a module of its own). With no login set up, every request of the example is refused (`examples/orders/README.md` has a trial login). It listens on `localhost:8080`. To serve z0 from a program of your own, `z0.New(schema.All)` returns an `http.Handler` ([docs/schema.md](docs/schema.md), section 3).
 
-### Behind a pooler
-
-z0 keeps no session state (no session-level setting, no advisory lock, no `LISTEN`, no `PREPARE` of its own), so a pooler in transaction mode
-is fine. Check five things:
-
-- PgBouncer 1.26.2 or later, with `max_prepared_statements` above 0: pgx names its prepared statements. 1.26.1 and before have
-  CVEs on the paths z0 uses: in transaction mode a client could run SQL as another user (CVE-2026-145683), and the tracking of
-  prepared statements could free its data twice (CVE-2026-145681).
-- `max_client_conn` at least the pool size (`pool_max_conns` in the URL, by default the number of CPUs, at least 4) plus 8, for each
-  process that connects.
-- `Z0_DEV_DATABASE_URL`, the scratch database of `migrate`, connects to PostgreSQL directly, never through the pooler.
-- A request that ends cancels its statement and keeps the connection.
-  A pool you build yourself and give to `WithPool` lacks the cancel-request watcher z0 sets on its own pool, so a cancelled request
-  closes its connection instead of keeping it (it works behind PgBouncer; the doc of `WithPool` says the same).
-- When the connection is lost while a write is being committed, the write may or may not have happened: z0 does not run it again
-  and answers 503 `outcome_unknown`. Read the record, or send the request again with the same `Idempotency-Key`.
-
-Two things to know. A resource added without running `go generate` is not served, and nothing says so at start: only
-`go tool z0 generate -check ./z0/schema` notices, so run it in CI (it writes nothing and exits 1 when `schemas_gen.go` is stale). For modules, `z0 generate z0/app/...` also writes `app.Seed`, one `WithSeed` per `<module>/seed/*.json` (`z0.Run(app.All, app.Seed...)`; docs/schema.md §4).
-Renaming a type or a field is, to the migration, a drop and an add, which loses the data: add the new field as `Optional()`
-first, copy the data, then remove the old one.
-
-| Command | Does |
-|---|---|
-| `[serve]` | serves the API, `/openapi.json`, `/_explorer` and `/mcp` (the default) |
-| `ddl` | prints the `CREATE TABLE` and `CREATE INDEX` statements |
-| `mcp` | serves MCP on stdin and stdout |
-| `migrate diff NAME` | writes the migration that reaches the declarations |
-| `migrate down NAME` | writes the SQL that goes back over the last migrations (`-n N`; `-allow-destructive` for one that loses data), never applied by z0 |
-| `migrate lint` | analyzes the migrations |
-| `migrate check` | fails when the migrations do not reach the declarations |
-| `migrate hash` | writes `atlas.sum` for the migration files, after you added one by hand |
-| `rewrap` | seals every Secret value again under the current key encryption key, after a rotation; fails while a value opens under no key given |
-| `init --owner OWNER` | declares the owner (an email address or an id) as the start does, once per owner set: their decision tables go in force; a set already declared writes nothing |
-
-To work on z0, start the test databases with `docker compose up -d` (PostgreSQL 18 on 127.0.0.1:5464 and PgBouncer in
-transaction mode on 127.0.0.1:6432, user and password z0, see `compose.yaml`), then run `bin/check`. Set `Z0_TEST_PG` or
-`Z0_TEST_PGBOUNCER` to use others; `bin/check` fails when either is down, a plain `go test` skips the tests that need them.
-
-`bin/check` is the gate of every merge: every static step and every test, fresh (`-count=1`: Go's test cache does not see a
-changed PostgreSQL, the clock or code that a test compiles through the `go` command). While you work, run the tests of what you
-changed, `bin/check --pkg <dir>` and `bin/check --compile`.
+To deploy and run an app (the commands, the environment, host names, "Behind a pooler", the key encryption key, migrations), read
+[docs/operating.md](docs/operating.md). What is proved about z0's model, and what is not, is [docs/lean.md](docs/lean.md).
 
 Documents: [docs/schema.md](docs/schema.md), [docs/hypermedia.md](docs/hypermedia.md), [docs/mcp.md](docs/mcp.md), [docs/policy.md](docs/policy.md), [docs/outbox.md](docs/outbox.md), [docs/plugins.md](docs/plugins.md) (how a module gives an app its resources, routes, settings and handler), [docs/audit.md](docs/audit.md) (the trail of every write), [docs/lifecycle.md](docs/lifecycle.md) (how status, actions, controls, anonymous reads, the retry and the outbox fit), [docs/relations.md](docs/relations.md), [docs/auth.md](docs/auth.md), [docs/identity.md](docs/identity.md) (users, login and API keys), [docs/contributing.md](docs/contributing.md) (the gate, the scanners, fuzzing),
 [docs/threat-model.md](docs/threat-model.md), [docs/evaluating.md](docs/evaluating.md) (what an evaluator checks), [docs/roadmap.md](docs/roadmap.md),

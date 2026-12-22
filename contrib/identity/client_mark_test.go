@@ -86,7 +86,11 @@ func refreshForm(r *docRig, token string) url.Values {
 // every grant is refused at /authorize, every old token is refused, the account page lists none of them, also once the document row is erased
 // in the middle of the pass (the mark is no part of it); a consent after the mark over the grant the pass could not end makes a new grant with its
 // own scopes only, and the next prune ends the rest and leaves it.
-// Law: ClientMark.marked_needs_new_consent, ClientMark.marked_unlisted, ClientMark.old_tokens_ended, ClientMark.pass_converges, ClientMark.above_mark_new
+// Law: ClientMark.marked_needs_new_consent
+// Law: ClientMark.marked_unlisted
+// Law: ClientMark.old_tokens_ended
+// Law: ClientMark.pass_converges
+// Law: ClientMark.above_mark_new
 func TestAChangedDocumentEndsItsGrantsAChunkAtATimeBehindTheMark(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

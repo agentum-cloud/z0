@@ -114,7 +114,7 @@ func (m *Identity) factorReset(w http.ResponseWriter, r *http.Request) {
 // written first: the triggers of mfa and recovery write it too, so every writer of a user's factor takes it first (lockUser). It
 // says whether the user had a factor (an enrolment of the authenticator, or a factor on: the authenticator or a passkey): the person is told then.
 // The passkeys go with the keys, the grants and the links (cutRows), each below the cut by its floor.
-// Law: Offboard.cut_is_set_delete, Offboard.cut_all_or_nothing
+// Law: Offboard.cut_is_set_delete
 func (m *Identity) resetFactor(dtx z0.Tx, id string) (had bool, err error) {
 	if err = dtx.SQL().QueryRow(dtx.Context(), `SELECT identity.factor_on($1) OR EXISTS (SELECT 1 FROM mfa WHERE user_id = $1)`, id).Scan(&had); err != nil {
 		return false, err
@@ -128,6 +128,7 @@ func (m *Identity) resetFactor(dtx z0.Tx, id string) (had bool, err error) {
 	if _, err = dtx.SQL().Exec(dtx.Context(), `DELETE FROM recovery WHERE user_id = $1`, id); err != nil {
 		return false, err
 	}
+	// Law: Offboard.cut_all_or_nothing
 	_, err = m.cutRows(dtx, id)
 	return had, err
 }

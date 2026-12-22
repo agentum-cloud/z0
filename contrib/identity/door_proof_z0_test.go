@@ -70,7 +70,8 @@ func TestPruneEndsUsedProofs(t *testing.T) {
 	}
 }
 
-// Law: Accounts.link_needs_both, Invite.accept_refusal_uniform. The same at the accept: a stale proof and a used one (at a sign-up or at an accept) are the
+// Law: Accounts.link_needs_both
+// Law: Invite.accept_refusal_uniform. The same at the accept: a stale proof and a used one (at a sign-up or at an accept) are the
 // one 401 of every refusal, and the invitation stays pending.
 func TestAcceptProofWorksOnceAndWhileFresh(t *testing.T) {
 	t.Parallel()
@@ -186,7 +187,8 @@ func TestVerifyAsksTheClientAgain(t *testing.T) {
 	}
 }
 
-// Law: Accounts.self_has_door, Accounts.verify_admits (Accounts D6). Each sign-up through a client, with a password and with an identity proof, writes
+// Law: Accounts.self_has_door
+// Law: Accounts.verify_admits. Each sign-up through a client, with a password and with an identity proof, writes
 // that client on its user's row in its create; an account an administrator made has none, and its verify asks no client: it verifies with every
 // client closed.
 func TestEachSignupThroughAClientKeepsItsDoorAndAnAdminsAccountVerifies(t *testing.T) {

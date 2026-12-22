@@ -42,7 +42,8 @@ func (r *tokRig) otpRows(t *testing.T, email string) int {
 	return r.count(t, fmt.Sprintf(`SELECT count(*) FROM otp WHERE email = '%s'`, email))
 }
 
-// Law: Accounts.link_needs_both, door_names_new_account. A sign-up with a proof through an open client answers 202 and mails the code; the right code
+// Law: Accounts.link_needs_both
+// Law: Accounts.door_names_new_account. A sign-up with a proof through an open client answers 202 and mails the code; the right code
 // verifies the address and links the pair to the new user, who has no password, and Linked then acts as that user; a wrong code links nothing.
 func TestIdPSignupLinksAtProof(t *testing.T) {
 	t.Parallel()
@@ -89,7 +90,9 @@ func TestIdPSignupLinksAtProof(t *testing.T) {
 	}
 }
 
-// Law: Accounts.link_needs_both, door_names_new_account, unlinked_never_acts. A wrong aud is 401, both or neither of a password and a proof is 400 and a
+// Law: Accounts.link_needs_both
+// Law: Accounts.door_names_new_account
+// Law: Accounts.unlinked_never_acts. A wrong aud is 401, both or neither of a password and a proof is 400 and a
 // closed client is 404: none of them writes anything. A taken address, a pair that is linked already and an address match give the same 202 and make
 // no link, no user and no challenge that names a pair.
 func TestIdPSignupRefusals(t *testing.T) {

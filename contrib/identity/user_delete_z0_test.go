@@ -143,7 +143,8 @@ func (w *deleteWorld) clientTokenOf(t *testing.T, user, scopes string) string {
 // judged by its own rows, with an outbox row whose actor is the administrator. Ann's tokens (both logins, the key, the consent's, the client's) are 401,
 // her Linked sign-in acts as nobody, and the link keeps who made it. Run twice: with the administrator's own fresh login, and with a token issued to an
 // OAuth client (not fresh, with a Via): the step-up of a session's delete is for a record of a live user, and the user is gone when the record is judged.
-// Law: SessionRecord.user_delete_ends_records, Reference.cascade_is_chain.
+// Law: SessionRecord.user_delete_ends_records
+// Law: Reference.cascade_is_chain
 func TestAUsersDeleteEndsWhatIsTheirs(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"a fresh login", "a client token"} {

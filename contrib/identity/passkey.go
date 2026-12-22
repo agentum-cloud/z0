@@ -23,7 +23,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity/internal/webauthn"
 )
 
-// Passkeys (Z0laws/Passkey.lean). A passkey is a credential and a factor: a person registers one with their own fresh
+// Passkeys. A passkey is a credential and a factor: a person registers one with their own fresh
 // login (begin_passkey, add_passkey: the WebAuthn Level 3 JSON forms, which SimpleWebAuthn's browser calls take and give unchanged), lists,
 // renames and deletes their own through the resource passkey, signs in with one alone (POST {Prefix}/login/passkey: a login of two factors, the
 // user verified on the authenticator) or answers a password login's second step with one. Every ceremony requires user verification (lead
@@ -34,10 +34,11 @@ import (
 // person reads, renames (name, the one member a PATCH writes) and deletes it, judged by the rows and, for the delete, by the credential-write
 // check of the Hook. A delete is soft and is never undone (no restore: a deleted passkey verifies nothing), and the delete of the user ends them.
 //
-// Law: Passkey.deleted_verifies_nothing, Passkey.pk_gives_no_authority
+// Law: Passkey.pk_gives_no_authority
 type Passkey struct{ z0.Schema }
 
 // NoRestore: a deleted passkey stays deleted.
+// Law: Passkey.deleted_verifies_nothing
 func (Passkey) NoRestore() bool { return true }
 
 // Fields of a passkey.
@@ -328,7 +329,7 @@ type registrationIn struct {
 // K, the rows judge the action, and the person is told. 201 {passkey_id}; a refused answer is 400 invalid_passkey, an id registered already 409
 // passkey_registered, a stale login the 401 step-up, a login of one factor while a factor is on 403 mfa_login_required.
 //
-// Law: Passkey.stored_by_owner, Passkey.challenge_bound, Passkey.cid_unique
+// Law: Passkey.stored_by_owner
 func (m *Identity) addPasskey(w http.ResponseWriter, r *http.Request) {
 	p, tokenID, ok := ownPerson(w, r)
 	if !ok {
@@ -366,6 +367,7 @@ func (m *Identity) addPasskey(w http.ResponseWriter, r *http.Request) {
 		}
 		var rp string
 		var live bool
+		// Law: Passkey.challenge_bound
 		switch e := tx.QueryRow(ctx, spendRegChallenge, challengeDigest(challenge), c.id, t.family).Scan(&rp, &live); {
 		case errors.Is(e, pgx.ErrNoRows):
 			return passkeyBad, nil
@@ -392,6 +394,7 @@ func (m *Identity) addPasskey(w http.ResponseWriter, r *http.Request) {
 		case dead: // a credential change committed first and this Do ran again: the passkey would be dead at its making
 			return callerStale, nil
 		case taken:
+			// Law: Passkey.cid_unique
 			return passkeyTaken, nil
 		}
 		if e := actUser(dtx, c.id, "add_passkey", nil); e != nil { // the rows judge it
@@ -438,7 +441,7 @@ var passkeyOptionsBody = z0.Body{
 // which PostgreSQL checks against the latest committed rows at every level: a repeated digest (32 random bytes, never) is a 23505, answered 503, never a
 // second row. The ceremonies spend a challenge by its digest alone, and the digest is sent only in the answer, after the commit, so every interleaving
 // of the inserts with the ceremonies is a serial run with the same answers.
-// Law: Passkey.opts_commutes, Passkey.opts_commutes_run
+// Law: Passkey.opts_commutes
 func (m *Identity) passkeyOptions(w http.ResponseWriter, r *http.Request) {
 	b, ok := readCapped(passkeyOptionsBody, w, r)
 	if !ok {
@@ -469,6 +472,7 @@ func (m *Identity) passkeyOptions(w http.ResponseWriter, r *http.Request) {
 		bound = digestOf(pending)
 	}
 	ch := randomID(32)
+	// Law: Passkey.opts_commutes_run
 	if err := m.readCommitted(ctx, func(tx pgx.Tx) error {
 		_, e := tx.Exec(ctx, insertAuthChallenge, challengeDigest(ch), bound, m.opt.rpID, passkeyTTL.Seconds())
 		return e
@@ -522,11 +526,12 @@ func decodeAssertion(in assertionIn) (a assertion, ok bool) {
 // key); BE is the stored one; the counter is accepted by CountOK. An accepted assertion writes the new counter and backup state and the last use.
 // who is the credential's user: the user a login is ever made for. A refusal is ok false with nothing but the spent challenge written.
 //
-// Law: Passkey.asserts_own_user, Passkey.sign_count_floor, Passkey.be_immutable, Passkey.mfa_needs_uv
+// Law: Passkey.asserts_own_user
 func (m *Identity) passkeyFactor(ctx context.Context, dtx z0.Tx, a assertion, bound, user string) (who string, ok bool, err error) {
 	tx := dtx.SQL()
 	var rp string
 	var live bool
+	// Law: Passkey.challenge_once_pruned
 	switch e := tx.QueryRow(ctx, spendAuthChallenge, challengeDigest(a.challenge), bound).Scan(&rp, &live); {
 	case errors.Is(e, pgx.ErrNoRows):
 		return "", false, nil
@@ -556,9 +561,11 @@ func (m *Identity) passkeyFactor(ctx context.Context, dtx z0.Tx, a assertion, bo
 		return "", false, err // a stored key the verifier took once: a fault, never a refusal
 	}
 	ad, err := webauthn.VerifyAssertion(webauthn.Expect{Type: webauthn.TypeGet, Challenge: a.challenge, Origins: m.opt.origins, RPID: rp}, a.clientData, a.authData, a.sig, key)
+	// Law: Passkey.be_immutable
 	if err != nil || ad.BE != be || !webauthn.CountOK(uint32(count), ad.SignCount) { // #nosec G115 -- the column holds a uint32 the verifier wrote
 		return "", false, nil
 	}
+	// Law: Passkey.sign_count_floor
 	if _, err := tx.Exec(ctx, `UPDATE passkey_credential SET sign_count = $2 WHERE id = $1`, row, int64(ad.SignCount)); err != nil {
 		return "", false, err
 	}
@@ -569,6 +576,7 @@ func (m *Identity) passkeyFactor(ctx context.Context, dtx z0.Tx, a assertion, bo
 }
 
 // passkeyAMR is what a passkey adds to the methods of a login: hwk and mfa (the user verified on the authenticator: a login of two factors).
+// Law: Passkey.mfa_needs_uv
 func passkeyAMR(first []string) []string {
 	out := slices.Clone(first)
 	for _, a := range []string{amrHWK, amrMFA} {

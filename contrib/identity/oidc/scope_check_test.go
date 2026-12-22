@@ -119,7 +119,8 @@ func checked(t *testing.T, v z0.Verifier, token string) bool {
 	return accept(t, v, token).CheckScopes
 }
 
-// Law: OidcScope.login_key, OidcScope.vendor_claim_no_id_step. The key, one row each (the Go list of OidcScope.lean): azp, else client_id, else for an
+// Law: OidcScope.login_key
+// Law: OidcScope.vendor_claim_no_id_step. The key, one row each (the Go list of OidcScope.lean): azp, else client_id, else for an
 // ID token only a single aud; never aud membership, the kind claim or a client claim that is not a string. An exempt token has CheckScopes false.
 func TestTheLoginKey(t *testing.T) {
 	t.Parallel()
@@ -180,7 +181,8 @@ func TestTheLoginKey(t *testing.T) {
 	refuse(t, v, k.sign(t, p.claims(idTok...)))
 }
 
-// Law: OidcScope.declared_claim_cases, OidcScope.undeclared_claim_never_exempts. The claim WithLoginClient declares (Okta cid, Entra v1 appid) is read
+// Law: OidcScope.declared_claim_cases
+// Law: OidcScope.undeclared_claim_never_exempts. The claim WithLoginClient declares (Okta cid, Entra v1 appid) is read
 // with azp and client_id: each present must name the login client and one must; a vendor claim that is not declared is never read as the client.
 func TestTheDeclaredClaim(t *testing.T) {
 	t.Parallel()

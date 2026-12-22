@@ -294,7 +294,7 @@ func (m *Identity) peekRequest(ctx context.Context, id string) (a areq, found bo
 // grants are ended after it, a chunk at a time, so the second is what holds them dead meanwhile; a disable deletes nothing, so a disable refuses every
 // grant while it lasts and an enable gives it back. updated_at is written by a consent alone: the Hook of oauth_grant refuses every write but the
 // handler's create and widen, and every member is Immutable.
-// Law: ClientMark.marked_needs_new_consent, ClientMark.marked_unlisted
+// Law: ClientMark.marked_needs_new_consent
 // The control, a reader that does not read the mark: ClientMark.unread_mark_keeps_code.
 const grantStale = `(oauth_grants.updated_at <= identity.cut('K', oauth_grants.actor_id) OR oauth_grants.updated_at <= identity.client_mark(oauth_grants.client_id)
 	OR NOT identity.can_act(oauth_grants.actor_id))`
@@ -351,7 +351,7 @@ func liveGrant(ctx context.Context, q queryer, actor, client, by, arg string) (g
 // factor is offered the second step (OpenID Core 5.5.1.1 MAY), never for prompt=none, and every other session goes on as a request without
 // acr_values, its code saying the acr reached. Without openid it is necessary (RFC 9470 5): values this server never meets are
 // unmet_authentication_requirements, before the step and max_age; acrMFA is the step, or that error for a user with no factor.
-// Law: Session.authorize_honours_acr, Session.acr_voluntary_under_openid, Session.second_step_only_with_factor
+// Law: Session.authorize_honours_acr
 func (m *Identity) proceed(w http.ResponseWriter, r *http.Request, id string, bs bsession, ask func()) {
 	ctx := r.Context()
 	a, found, err := m.peekRequest(ctx, id)
@@ -381,9 +381,11 @@ func (m *Identity) proceed(w http.ResponseWriter, r *http.Request, id string, bs
 		return
 	case a.mfa && acrOf(bs.amr) == "" && !lax.unfit(bs, kept) && !a.none && slices.Contains(bs.amr, "pwd"): // only the second factor is missing (a mail code never makes mfa)
 		unmet := "unmet_authentication_requirements"
+		// Law: Session.acr_voluntary_under_openid
 		if oid {
 			unmet = "" // voluntary: a user with no factor goes on below
 		}
+		// Law: Session.second_step_only_with_factor
 		if m.stepUp(w, r, id, a, c, bs, unmet, false) {
 			return
 		}
@@ -642,7 +644,7 @@ func (m *Identity) issueCode(ctx context.Context, id string, bs bsession) (loc s
 // row's, and its kind and scopes are judged by the client read there (cl), never by c, the request's earlier read: c gives only the kind of the
 // principal, which must be fixed before the Do, and the write is errNotAllowed unless the live row's user and consentKind(cl, the row's kind) are
 // that principal's, so the rows judge the write at the kind the record stores.
-// Law: CredTx.consent_reads_own_tx, CredTx.client_change_then_consent
+// Law: CredTx.consent_reads_own_tx
 func (m *Identity) writeGrant(ctx context.Context, bs bsession, c client, scopes, aud []string) error {
 	clientID, audience := c.id, strings.Join(aud, " ")
 	who := m.who(bs)
@@ -659,15 +661,17 @@ func (m *Identity) writeGrant(ctx context.Context, bs bsession, c client, scopes
 		// the client is read live, in this transaction: a client's row (a Hook-ended record: the delete of the client ends every grant it can see), or
 		// a document client's live cache row (the cache's drop erases a row no grant stands on). A consent racing either conflicts with it at
 		// SERIALIZABLE (it reads the target, the drop reads the grants) and runs again, finding the client gone: never a grant without its client
-		// Law: Reference.step_preserves, Reference.reachable_inv
+		// Law: Reference.step_preserves
 		// The control, the same pair below SERIALIZABLE: Reference.write_skew_breaks_inv.
 		cl, found, err := m.client(tx.Context(), tx.SQL(), clientID)
 		switch {
 		case err != nil:
 			return err
 		case !found:
+			// Law: Reference.reachable_inv
 			return errNotAllowed
 		}
+		// Law: CredTx.client_change_then_consent
 		kind := consentKind(cl, live.kind)
 		if live.actor != who.Actor || kind != who.Kind { // a ceiling moved (lowered or raised) since the request read the client: errNotAllowed, the 403 page
 			return errNotAllowed

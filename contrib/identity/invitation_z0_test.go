@@ -126,7 +126,8 @@ func (r *invRig) users(t *testing.T, email string) int {
 	return r.count(t, `SELECT count(*) FROM users WHERE email_key = '`+email+`' AND deleted_at IS NULL`)
 }
 
-// Law: Invite.invite_once, Invite.accept_no_role. The token of the mail makes the verified user once: 204, no session, no password, no token;
+// Law: Invite.invite_once
+// Law: Invite.accept_no_role. The token of the mail makes the verified user once: 204, no session, no password, no token;
 // the second use of it is the one 401; the invitation is accepted and its digest gone; the flow's run ended done.
 func TestInviteAcceptMakesAVerifiedUserOnce(t *testing.T) {
 	t.Parallel()
@@ -238,7 +239,8 @@ func TestInviteMailCodeReadByTheHandlerOnly(t *testing.T) {
 	}
 }
 
-// Law: Invite.step_ag, Invite.answer_independent_run. A create answers the same for an address a live user holds, a disabled user holds and nobody holds,
+// Law: Invite.step_ag
+// Law: Invite.answer_independent_run. A create answers the same for an address a live user holds, a disabled user holds and nobody holds,
 // and the table has no unique index on the address: the inviter learns nothing of who exists.
 func TestInviteCreateAnswerIndependentOfAddress(t *testing.T) {
 	t.Parallel()
@@ -429,7 +431,8 @@ func TestInviteDisabledUserRefusedWritesNothing(t *testing.T) {
 	}
 }
 
-// Law: Invite.final_stays, Invite.final_no_hash. A revoke clears the digest and is final; the module's accept is its alone (core's route is 403 even for a person
+// Law: Invite.final_stays
+// Law: Invite.final_no_hash. A revoke clears the digest and is final; the module's accept is its alone (core's route is 403 even for a person
 // whose rows allow every action); a delete does not revoke and a restore is refused.
 func TestInviteFinalStaysFinal(t *testing.T) {
 	t.Parallel()
@@ -577,7 +580,8 @@ func (r *invRig) revokeRaw(id string, v int) int {
 	return res.StatusCode
 }
 
-// Law: Invite.final_stays, Invite.invite_once. An accept and a revoke of one invitation, started together (the revoke's If-Match read first), end in one of two
+// Law: Invite.final_stays
+// Law: Invite.invite_once. An accept and a revoke of one invitation, started together (the revoke's If-Match read first), end in one of two
 // ways and never a mix: the accept wins (204, accepted, one verified user, the revoke refused) or the revoke wins (2xx, revoked, the accept 401, no user).
 func TestInviteAcceptRacesRevoke(t *testing.T) {
 	t.Parallel()

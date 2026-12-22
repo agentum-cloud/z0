@@ -115,7 +115,7 @@ func (m *Identity) principal(ctx context.Context, token string) (z0.Principal, e
 			slog.Error("identity: an access token row stores a kind that is not one", "token_id", id, "principal_kind", stored)
 			return z0.Principal{}, invalidToken()
 		}
-		// A person's own login carries no scope names and is not checked (Calvin, 2026-12-10; ScopeCheck.lean): the table alone judges it. The row
+		// A person's own login carries no scope names and is not checked: the table alone judges it. The row
 		// keeps the list, which the trigger api_keys_minter_check reads as the ceiling of a key. Only a login that holds the module's whole list is such: one whose stored
 		// list was narrowed (no path does that today) keeps its scopes and is checked, so the rule does not rest on that staying true.
 		unchecked := clientID == "" && sameScopes(scopes, m.opt.scopes)

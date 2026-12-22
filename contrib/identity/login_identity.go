@@ -23,7 +23,7 @@ import (
 // change or reset, a factor reset and the proof of an unverified address (the later of credentials_changed_at and factors_reset_at, [cutK]), is
 // refused while its user is disabled and is deleted with the user (the edge is a cascade). An unlink is the engine's delete, judged by the rows.
 //
-// Law: Accounts.link_functional, Accounts.link_is_grant_aux
+// Law: Accounts.link_is_grant_aux
 type LoginIdentity struct{ z0.Schema }
 
 // Immutable: a link is made and deleted, never written.
@@ -43,6 +43,7 @@ func (LoginIdentity) Edges() []z0.Edge {
 }
 
 // Indexes: one live link for a pair, so a pair names one account in every store, a race included (a second link of the pair is a 409).
+// Law: Accounts.link_functional
 func (LoginIdentity) Indexes() []z0.Index {
 	return []z0.Index{z0.Unique("issuer", "subject")}
 }
@@ -75,7 +76,7 @@ const selLinked = `SELECT l.user_id::text FROM login_identities l
 // verify the identity proof; call it once for each provider, before the app runs (Google and Microsoft: both can be linked, a proof is taken when
 // one of them verifies it). Each call adds a verifier, so a call made again (for each request) keeps one more; the action answers 404 until the first call.
 //
-// Law: Accounts.actor_of_account, Accounts.unlinked_never_acts
+// Law: Accounts.actor_of_account
 func (m *Identity) Linked(v z0.Verifier) z0.Verifier {
 	m.proofMu.Lock()
 	m.proofVs = append(m.proofVs, v)
@@ -100,6 +101,7 @@ func (m *Identity) Linked(v z0.Verifier) z0.Verifier {
 		var id string
 		switch err = m.pool.QueryRow(ctx, selLinked, iss, sub, iat).Scan(&id); {
 		case errors.Is(err, pgx.ErrNoRows):
+			// Law: Accounts.unlinked_never_acts
 			return z0.Principal{}, invalidToken()
 		case err != nil:
 			return z0.Principal{}, err // an outage: 503, never anonymous

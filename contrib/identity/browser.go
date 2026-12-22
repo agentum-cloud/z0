@@ -64,6 +64,7 @@ func (m *Identity) browser(r *http.Request) (bs bsession, ok bool, err error) {
 	bs.digest = digestOf(ck.Value)
 	var kind, amr string
 	var stale bool
+	// Law: IdentityPredicates.idle_raise_revives
 	err = m.pool.QueryRow(ctx, browserSQL, bs.digest, m.idle(ctx)).Scan(&bs.actor, &bs.authTime, &amr, &kind, &stale, &bs.session)
 	bs.amr = strings.Fields(amr)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -94,7 +95,6 @@ func (m *Identity) browser(r *http.Request) (bs bsession, ok bool, err error) {
 // idle is the idle limit of a browser session in seconds, the setting identity.browser.idle_ttl as it is now: every check reads it, both ways (a lowered
 // limit ends an unused session at once, a raised one applies to the sessions the hourly prune has not yet removed).
 // Law: IdentityPredicates.idle_witness
-// Law: IdentityPredicates.idle_raise_revives
 func (m *Identity) idle(ctx context.Context) float64 { return m.prov.browserIdle.Get(ctx).Seconds() }
 
 // newBrowser makes the id of the session of a login. write inserts its row in tx and ends the old session of the request, if any, in the

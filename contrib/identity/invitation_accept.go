@@ -19,6 +19,7 @@ import (
 var errInviteRefused = errors.New("identity: the invitation is refused")
 
 // badInvitation is the one answer to every refusal of a token: unknown, malformed, used, revoked, expired, or an address a disabled user holds.
+// Law: Invite.accept_refusal_uniform
 func badInvitation(w http.ResponseWriter) {
 	problem(w, http.StatusUnauthorized, "invalid_invitation", "the invitation is wrong, used or expired", 0)
 }
@@ -38,7 +39,7 @@ const inviteSQL = `SELECT id::text, email FROM invitations WHERE token_hash = $1
 // doorProof, spendProof; a stale or used one is the same 401) links the user the accept MADE to its sign-in; for an address that already has a user
 // the accept links nothing and answers the same 204. A pair that is linked already is a 409 with nothing written.
 //
-// Law: Invite.invite_once, Invite.accept_no_role, Invite.accept_refusal_uniform, Accounts.account_through_admitted_door, Accounts.link_needs_both
+// Law: Invite.invite_once
 func (m *Identity) inviteAccept(w http.ResponseWriter, r *http.Request) {
 	b, ok := readCapped(inviteBody, w, r)
 	if !ok {
@@ -77,6 +78,7 @@ func (m *Identity) inviteAccept(w http.ResponseWriter, r *http.Request) {
 		uid = ""
 		ctx, db := tx.Context(), tx.SQL()
 		if m.provider() {
+			// Law: Accounts.account_through_admitted_door
 			if open, e := admits(tx, asString(b["client_id"]), modeInvitation, modeOpen); e != nil || !open { // first: the mode of the door's snapshot
 				return cmp.Or(e, errInviteRefused)
 			}
@@ -96,6 +98,7 @@ func (m *Identity) inviteAccept(w http.ResponseWriter, r *http.Request) {
 		if e != nil {
 			return errInviteRefused
 		}
+		// Law: Invite.accept_no_role
 		got, made, e := createUser(tx, newUUID(), email, key, true, true, "")
 		if e != nil {
 			return e
@@ -115,6 +118,7 @@ func (m *Identity) inviteAccept(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		// Law: Accounts.link_needs_both
 		if made && pr.sub != "" { // only the user this accept made (no cut yet: refuseAtCut has nothing to refuse): an existing user's account is never linked by an invitation
 			if _, e = tx.Create("login_identity", map[string]any{"issuer": pr.iss, "subject": pr.sub, "user_id": got}); e != nil {
 				return e

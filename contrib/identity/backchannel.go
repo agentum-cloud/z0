@@ -77,7 +77,7 @@ type logoutClaims struct {
 }
 
 // mintLogout is the claims of the logout token of session sid of user sub for client, at now.
-// Law: Logout.mint_shape, Logout.jti_per_try
+// Law: Logout.mint_shape
 func mintLogout(issuer, client, sid, sub string, now time.Time) ([]byte, error) {
 	return json.Marshal(logoutClaims{Iss: issuer, Aud: client, Iat: now.Unix(), Exp: now.Add(logoutLife).Unix(), Jti: randomID(16),
 		Events: map[string]struct{}{logoutEvent: {}}, Sub: sub, Sid: sid})
@@ -92,7 +92,7 @@ const logoutTargetSQL = `SELECT now(),
 
 // deliverLogout is one try of a delivery row e (the module's handler gives it the rows of logoutAction): one POST at most. nil ends the row; an
 // error is a failed try, which the outbox runs again later, at most the handler's attempts in all.
-// Law: Logout.tries_bounded, Logout.minted_accepted, Logout.jti_per_try
+// Law: Logout.tries_bounded
 // The control, a token signed once and stored in the row: Logout.signed_at_end_expires.
 func (m *Identity) deliverLogout(ctx context.Context, e z0.Event) error {
 	if len(e.Tags) != 2 || e.RecordID == "" {
@@ -111,10 +111,12 @@ func (m *Identity) deliverLogout(ctx context.Context, e z0.Event) error {
 	if uri == "" || checkLogoutURI(uri, m.fetch.port) != nil { // nothing to tell, or an address written past the checks: no request
 		return nil
 	}
+	// Law: Logout.jti_per_try
 	claims, err := mintLogout(m.cfg.Issuer, client, e.RecordID, sub, now)
 	if err != nil {
 		return err
 	}
+	// Law: Logout.minted_accepted
 	tok, err := m.signWith(ctx, cmp.Or(alg, rs256), claims, logoutTyp)
 	if err != nil {
 		return err

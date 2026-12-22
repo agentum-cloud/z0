@@ -99,7 +99,7 @@ const (
 	// It also checks the limits in force at its use, the browser's form: unused within $3 (the idle limit, seconds) and the login within $4 (the
 	// absolute limit), each capped for a public client by rotate, which reads the settings and the client before this statement. Both read the
 	// token row; a refused rotation writes nothing, so it revokes nothing, and expires_at stays the stored upper bound the prune and the reuse read.
-	// Law: IdentityPredicates.rotate_ends_presented, RefreshLimits.family_stays
+	// Law: IdentityPredicates.rotate_ends_presented
 	rotateSQL = `UPDATE token t SET used_at = now(), ` + endStamp + `
 		WHERE t.digest = $1 AND t.kind = 'refresh' AND t.used_at IS NULL AND t.client_id IS NOT DISTINCT FROM NULLIF($2::text, '')
 		  AND identity.session_live(t, NULL) AND identity.can_login(t.actor_id)
@@ -213,7 +213,7 @@ func loginIssued(challenge, enrol string, ttl time.Duration, err error) error {
 // proof of an address that committed since the check set another hash and cleared rehashed_from, or deleted the row: the login issues nothing. Under
 // SERIALIZABLE such a cut that commits while the issue runs makes a cycle with it (the issue reads the row the cut writes, the cut ends by predicate
 // the token rows the issue inserts), and the one that runs again sees the other's commit.
-// Law: CredTx.checked_before_cut_issues_nothing, CredTx.cut_leaves_no_old_password_session
+// Law: CredTx.checked_before_cut_issues_nothing
 const passwordHeld = `SELECT EXISTS (SELECT 1 FROM password WHERE user_id = $1 AND deleted_at IS NULL
 	AND (hash = $2 OR rehashed_from = encode(sha256(convert_to($2, 'UTF8')), 'hex')))` // #nosec G101 -- a SQL query
 
@@ -227,6 +227,7 @@ func (m *Identity) issueLogin(dtx z0.Tx, user, hash string, amr []string, ttl ti
 	if hash == "" && slices.Contains(amr, amrPassword) {
 		return "", "", errCannotAct
 	}
+	// Law: CredTx.cut_leaves_no_old_password_session
 	if hash != "" {
 		var held bool
 		if err = dtx.SQL().QueryRow(dtx.Context(), passwordHeld, user, hash).Scan(&held); err != nil || !held {
@@ -313,6 +314,7 @@ func (m *Identity) rotate(ctx context.Context, refresh, resource, clientID strin
 			}
 			public = !found || c.method == authNone
 		}
+		// Law: RefreshLimits.family_stays
 		idle, abs := m.capped(ctx, m.refreshIdle(ctx), public, m.life.publicIdle), m.capped(ctx, m.refreshAbsolute(ctx), public, m.life.publicAbsolute)
 		e := tx.QueryRow(ctx, rotateSQL, d, clientID, idle.Seconds(), abs.Seconds()).Scan(&parent, &g.family, &g.actor, &scopes, &aud, &at, &amr, &g.kind, &g.via, &g.client, &g.session, &g.sid)
 		if e == nil && g.client != "" { // a client's family: its grant and its client's row, which the pair names as the parent did
@@ -402,18 +404,20 @@ func (m *Identity) rotate(ctx context.Context, refresh, resource, clientID strin
 // refreshSidSQL reads, in the transaction of a refresh, the instant of its ID token and whether that token carries the sid of its family's code
 // ($1): the session record is not ended, its browser session is live (identity.session_live, $4 the idle limit), it is a session of the token's own
 // user ($2) and it already lists the client ($3). A refresh never appends to clients: after the session ended its ID token has no sid.
-// Law: Logout.refresh_survives_end, Logout.refresh_after_end_no_sid, Logout.refresh_appends_nothing
+// Law: Logout.refresh_appends_nothing
 const refreshSidSQL = `SELECT now(), EXISTS (SELECT 1 FROM sessions s JOIN token b ON b.session_id = s.id AND b.kind = 'browser'
 	WHERE s.id = NULLIF($1, '')::uuid AND s.deleted_at IS NULL AND s.user_id = $2::uuid AND $3 = ANY (string_to_array(coalesce(s.clients, ''), ' '))
 	  AND identity.session_live(b, $4))`
 
 // refreshID is what the ID token of a refresh of the client's family g says (OpenID Core 12.2): the subject, the client, the instant and the
 // methods of the login (never rewritten), no nonce, and the sid of the code only while refreshSidSQL says so. It is signed after the commit.
+// Law: Logout.refresh_survives_end
 func (m *Identity) refreshID(ctx context.Context, tx pgx.Tx, g grant, alg string) (in idInput, err error) {
 	var listed bool
 	if err = tx.QueryRow(ctx, refreshSidSQL, g.sid, g.actor, g.client, m.idle(ctx)).Scan(&in.iat, &listed); err != nil {
 		return idInput{}, err
 	}
+	// Law: Logout.refresh_after_end_no_sid
 	if listed {
 		in.sid = g.sid
 	}
@@ -683,6 +687,7 @@ func (m *Identity) prune(ctx context.Context) (total int64, err error) {
 	for _, s := range rows {
 		step(s.name, func() (int64, error) { return m.pruneRows(ctx, s.query) })
 	}
+	// Law: Passkey.prune_invisible_run
 	step("passkey challenges", func() (int64, error) { return m.pruneRows(ctx, challengesToPrune, z0.ReadCommittedTx()) })
 	step("codes", func() (int64, error) { return m.pruneCodes(ctx) })
 	step("keys", func() (int64, error) { return m.pruneKeys(ctx) })
@@ -710,7 +715,7 @@ func (m *Identity) prune(ctx context.Context) (total int64, err error) {
 // level: a spend whose snapshot is older than the chunk's commit gets 40001 and runs again, one whose DELETE comes later finds no row. Admitted, as
 // liveness only: a spend begun before its row's end whose DELETE comes after a chunk at or past that end is refused, a ceremony slower than its
 // TTL (TestASpendBegunBeforeThePruneOfItsRowIsRefused). The fence is TestPasskeyChallengeIsReadByDigestOrByThePruneOnly.
-// Law: Passkey.prune_commutes_later, Passkey.prune_invisible_run, Passkey.challenge_once_pruned
+// Law: Passkey.prune_commutes_later
 const challengesToPrune = `DELETE FROM passkey_challenge WHERE ctid = ANY (ARRAY (SELECT ctid FROM passkey_challenge WHERE expires_at <= now() LIMIT $1))`
 
 // pruneRows runs the statement q a chunk at a time, each chunk in a transaction of its own (SERIALIZABLE, or as opts say: challengesToPrune runs at
@@ -797,7 +802,7 @@ func (m *Identity) pruneLinks(ctx context.Context) (int64, error) {
 // chunk is its own z0.Do that picks again, in its snapshot, at most a chunk of rows, so no transaction of the pass grows with the table; the pass ends
 // at a chunk that picks fewer. A row that refuses one refuses its chunk and stops the pass: the chunks before it stay committed, and the next pass
 // resumes from what is left.
-// Law: Offboard.prune_idle, ClientMark.pass_converges
+// Law: Offboard.prune_idle
 func (m *Identity) pruneLive(ctx context.Context, table, resource, cond string, args ...any) (n int64, err error) {
 	var live bool
 	if err := m.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM `+table+` WHERE deleted_at IS NULL AND `+cond+`)`, args...).Scan(&live); err != nil || !live {
@@ -813,6 +818,7 @@ func (m *Identity) pruneLive(ctx context.Context, table, resource, cond string, 
 		}, z0.RetryFor(pruneBudget)); err != nil {
 			return n, err
 		}
+		// Law: ClientMark.pass_converges
 		if n += k; k < int64(size) {
 			return n, nil
 		}

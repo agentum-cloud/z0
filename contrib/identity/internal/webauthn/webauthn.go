@@ -8,7 +8,7 @@
 // origins and the RP ID, and the caller compares the record (its user, its BE flag, its signCount). Every refusal wraps [ErrRefused] and says no
 // value of the response.
 //
-// User verification is required by every ceremony (lead ruling M-B on Z0laws/Passkey.lean): a response without the UV flag is refused, so a
+// User verification is required by every ceremony: a response without the UV flag is refused, so a
 // credential this package accepts has uvInitialized true. The attestation statement is not verified: z0 asks for attestation "none" and trusts no
 // attestation, so only the authenticator data is read (its AAGUID is kept to name the passkey's provider).
 package webauthn

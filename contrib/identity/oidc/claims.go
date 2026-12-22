@@ -99,7 +99,7 @@ func (v *verifier) principal(payload []byte, typ string) (z0.Principal, error) {
 // one, azp, client_id) must each be absent or a string naming the client, and one must name it; with none present, only an ID token under
 // WithIDTokens that carries no vendor client claim (appid, cid) and whose one aud is the client. Unknown never exempts: a claim that is not a
 // string (null too), two that disagree, no claim. Never aud membership, the kind claim or the scope names.
-// Law: OidcScope.login_some, OidcScope.login_key, OidcScope.undeclared_claim_never_exempts
+// Law: OidcScope.login_key
 func (v *verifier) login(claims map[string]any, aud []string, idToken bool) bool {
 	lc := v.c.login
 	if lc == nil {
@@ -116,9 +116,11 @@ func (v *verifier) login(claims map[string]any, aud []string, idToken bool) bool
 		}
 		named = true
 	}
+	// Law: OidcScope.login_some
 	if named {
 		return true
 	}
+	// Law: OidcScope.undeclared_claim_never_exempts
 	vendor := slices.ContainsFunc([]string{"appid", "cid"}, func(k string) bool { _, has := claims[k]; return has }) // a declared one present returned above
 	return v.c.idTokens && idToken && !vendor && len(aud) == 1 && aud[0] == lc.id
 }
