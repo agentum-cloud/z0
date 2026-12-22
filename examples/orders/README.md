@@ -1,7 +1,8 @@
 # orders
 
 Customers, products and orders, served by `z0.Run`. Who may do what is data: `policy/seed.json` holds owner-only decision tables
-(a signed-in caller reads and changes only the records they created). The first start puts them in force, beside the tables of the decisions
+(a signed-in caller reads and changes only the records they created), and two more rows for an order: every person reads and pays one, and
+the row `four-eyes` refuses the payment (the action `pay`) to whoever wrote the order or had an agent write it. The first start puts them in force, beside the tables of the decisions
 themselves, which `alice` and `bob` manage (`Z0_OWNER=alice,bob`; the tables are `z0.WithSeed`); after that a table is changed through the API, never by
 editing the file again. The resources declare no rule of their own.
 
@@ -18,7 +19,7 @@ There is no open mode: with nothing else set, a request with no user is refused,
 ## A trial login
 
 To try the app by hand, set `ORDERS_DEV_LOGIN=1`. This is a TRIAL, never for a deployment: the bearer token is the user, `alice` or `bob` (both persons and
-both owners of the decisions), and the login believes whatever the caller writes. So it refuses to start unless `Z0_LISTEN` is empty
+both owners of the decisions), or `alice-agent` (an AI agent acting for alice), and the login believes whatever the caller writes. So it refuses to start unless `Z0_LISTEN` is empty
 or a loopback address, and it refuses every request from another machine and every request that carries `Forwarded`, `X-Forwarded-For` or `X-Real-IP`.
 Put `z0.WithAuth` with a real verifier in `main.go` before you serve anyone.
 
@@ -28,6 +29,8 @@ curl -H 'Authorization: Bearer alice' -H 'Content-Type: application/json' -d '{"
 curl -H 'Authorization: Bearer bob' localhost:8080/customers   # bob sees none of alice's customers
 ```
 
+`demo_test.go` runs the payment: alice and alice-agent are refused alice's order on the route `POST /orders/{id}/pay`, a `PATCH` to
+`paid`, MCP's `run` and the missing control, and bob pays it.
+
 `go test ./...` runs against the PostgreSQL of `Z0_TEST_PG` (default `127.0.0.1:5464`): `golden_test.go` asks the same requests of every kind of caller
-(an owner, another person, an agent, a service, an unknown caller, no token) and compares the answers with `testdata/golden.txt`, recorded from the Go
-rule these resources had before their policy moved to data.
+(an owner, another person, an agent, a service, an unknown caller, no token) and compares the answers with `testdata/golden.txt`.

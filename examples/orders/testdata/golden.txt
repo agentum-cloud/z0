@@ -169,20 +169,20 @@ svc create orders: 201
 unk create orders: 201
 visitor create orders: 401
 bob create orders naming ann's customer: 400
-ann list orders: ord-ann
+ann list orders: ord-ann,ord-bob,ord-bot,ord-svc,ord-unk
 ann get orders of ann: 200
-ann patch orders of ann: 200
-ann get orders of bob: 404
-ann patch orders of bob: 404
-ann get orders of bot: 404
-ann patch orders of bot: 404
-bob list orders: ord-bob
-bob get orders of ann: 404
-bob patch orders of ann: 404
+ann patch orders of ann: 403
+ann get orders of bob: 200
+ann patch orders of bob: 200
+ann get orders of bot: 200
+ann patch orders of bot: 200
+bob list orders: ord-ann,ord-bob,ord-bot,ord-svc,ord-unk
+bob get orders of ann: 200
+bob patch orders of ann: 200
 bob get orders of bob: 200
 bob patch orders of bob: 200
-bob get orders of bot: 404
-bob patch orders of bot: 404
+bob get orders of bot: 200
+bob patch orders of bot: 403
 bot list orders: ord-bot
 bot get orders of ann: 404
 bot patch orders of ann: 404
@@ -211,8 +211,8 @@ visitor get orders of bob: 401
 visitor patch orders of bob: 401
 visitor get orders of bot: 401
 visitor patch orders of bot: 401
-bob delete orders of ann: 404
-bob restore orders of ann: 404
+bob delete orders of ann: 403
+bob restore orders of ann: 403
 bob delete orders of bob: 204
 bob restore orders of bob: 412
 bot delete orders of ann: 404
@@ -234,4 +234,4 @@ visitor restore orders of bob: 401
 ann delete orders of ann: 204
 ann restore orders of ann: 412
 ann delete orders of bob: 404
-ann restore orders of bob: 404
+ann restore orders of bob: 403

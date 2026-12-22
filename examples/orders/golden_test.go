@@ -25,7 +25,7 @@ func verify(_ context.Context, tok string) (z0.Principal, error) {
 			scopes = append(scopes, r+":"+a)
 		}
 	}
-	p := z0.Principal{Actor: tok, Scopes: scopes, Audience: []string{aud}}
+	p := z0.Principal{Actor: tok, Scopes: append(scopes, "orders:pay"), Audience: []string{aud}}
 	switch tok {
 	case "ann", "bob":
 		p.Kind = z0.KindPerson
@@ -200,8 +200,8 @@ func newApp(t *testing.T) string {
 	return ts.URL
 }
 
-// TestAnswersAreThoseOfTheGoldenFile: every kind of caller gets the answers recorded from the Go rule this app had before its policy moved
-// to policy/seed.json (a rule that scoped a signed-in caller to the records they created and refused the rest). Z0_GOLDEN=1 records.
+// TestAnswersAreThoseOfTheGoldenFile: every kind of caller gets the answers of policy/seed.json recorded in the golden file (a signed-in
+// caller has the records they created; a person also reads and pays every order, but no order they wrote). Z0_GOLDEN=1 records.
 func TestAnswersAreThoseOfTheGoldenFile(t *testing.T) {
 	t.Parallel()
 	got := strings.Join(scenario(t, newApp(t)), "\n") + "\n"

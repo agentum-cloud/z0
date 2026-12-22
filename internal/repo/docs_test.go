@@ -126,6 +126,20 @@ func TestPolicyDocIsTheExample(t *testing.T) {
 	}
 }
 
+// The README shows the refusals of the demo of examples/orders as a text block, and that block is the output of the example that makes them
+// (examples/orders/demo_test.go), so what the README shows is what happens.
+func TestTheReadmeShowsTheRefusalsOfTheDemo(t *testing.T) {
+	t.Parallel()
+	out := regexp.MustCompile("(?s)// Output:\n(.*?)\n}\n").FindStringSubmatch(read(t, "examples/orders/demo_test.go"))
+	if out == nil {
+		t.Fatal("examples/orders/demo_test.go has no Output comment")
+	}
+	want := regexp.MustCompile(`(?m)^\t// ?`).ReplaceAllString(out[1], "")
+	if !strings.Contains(read(t, "README.md"), "```text\n"+want+"\n```") {
+		t.Errorf("README.md has no text block that is the output of the demo:\n%s", want)
+	}
+}
+
 // The one Go block of docs/outbox.md is examples/outbox/outbox.go byte for byte, and its text block is the output of the example that
 // runs it (examples/outbox/example_test.go).
 func TestOutboxDocIsTheExample(t *testing.T) {

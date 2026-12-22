@@ -25,7 +25,8 @@ const fixtureDir = "../../contrib/ui/web/src/sdk/__fixtures__"
 
 const vnd = "application/vnd.z0+json"
 
-// uiSeed is the policy of the app plus one row that lets any person read an order with two fields, so a second reader meets a masked record.
+// uiSeed is the policy of the app with the owner-only rows of an order (its row own: the demo's rows are left out, so the owner pays by
+// PATCH) plus one row that lets any person read an order with two fields, so a second reader meets a masked record.
 func uiSeed(t *testing.T) []byte {
 	t.Helper()
 	raw, err := os.ReadFile("policy/seed.json")
@@ -48,7 +49,8 @@ func uiSeed(t *testing.T) []byte {
 		if err := json.Unmarshal([]byte(peek), &row); err != nil {
 			t.Fatal(err)
 		}
-		table["rows"] = append(table["rows"].([]any), row)
+		own := slices.DeleteFunc(table["rows"].([]any), func(r any) bool { return r.(map[string]any)["key"] != "own" })
+		table["rows"] = append(own, row)
 	}
 	out, err := json.Marshal(tables)
 	if err != nil {

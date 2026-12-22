@@ -1142,6 +1142,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/orders/{id}/pay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pay order */
+        post: operations["pay_order"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orders/{id}/restore": {
         parameters: {
             query?: never;
@@ -5418,6 +5437,20 @@ export interface operations {
                          * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
                          */
                         approval_request?: string;
+                        /** Format: uuid */
+                        id: string;
+                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
+                        if_match: number;
+                        /** @constant */
+                        op: "pay";
+                        /** @constant */
+                        resource: "orders";
+                    } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
                         body: components["schemas"]["product_create"];
                         /** @constant */
                         op: "create";
@@ -6430,7 +6463,7 @@ export interface operations {
                         dry_run?: boolean;
                         results: {
                             /** @enum {string} */
-                            op: "activate" | "cancel" | "compensate" | "create" | "delete" | "discard" | "erase" | "evaluate" | "patch" | "pause" | "restore" | "resume" | "retry" | "settle" | "terminate" | "update";
+                            op: "activate" | "cancel" | "compensate" | "create" | "delete" | "discard" | "erase" | "evaluate" | "patch" | "pause" | "pay" | "restore" | "resume" | "retry" | "settle" | "terminate" | "update";
                             record?: components["schemas"]["customer"] | components["schemas"]["order"] | components["schemas"]["product"] | components["schemas"]["outbox_message"] | components["schemas"]["decision"] | components["schemas"]["decision_evaluation"] | components["schemas"]["decision_version"] | components["schemas"]["flow"] | components["schemas"]["flow_version"] | components["schemas"]["flow_run"] | components["schemas"]["flow_step"] | components["schemas"]["flow_wait"] | components["schemas"]["flow_scan"] | components["schemas"]["flow_task"] | components["schemas"]["approval_request"] | components["schemas"]["approval"];
                             /** @description the status the same operation alone would answer with */
                             status: number;
@@ -15654,6 +15687,115 @@ export interface operations {
                 };
             };
             /** @description a flow run that is still going works on it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the record changed since the If-Match version */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the Idempotency-Key was used with a different request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description there is no If-Match, or it is * */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    pay_order: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
+                "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
+                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description pay */
+            200: {
+                headers: {
+                    /** @description the version of the record, for If-Match */
+                    ETag?: string;
+                    /** @description true when this is the answer kept under the Idempotency-Key */
+                    "Idempotent-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["order"];
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description the body is not valid, or the record cannot take the action from where it is (action_refused) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description a Unique field already has this value; or the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;

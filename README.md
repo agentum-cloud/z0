@@ -44,12 +44,46 @@ func (Order) Fields() []z0.Field {
 
 // Edges lists what an order names: its customer, which must be live when the order is written.
 func (Order) Edges() []z0.Edge { return []z0.Edge{z0.To("customer", Customer{})} }
+
+// Actions lists the steps of an order: pay moves a new order to paid (POST /orders/{id}/pay, or a PATCH that makes the same step).
+func (Order) Actions() []z0.Action { return []z0.Action{z0.Act("pay").Sets("status", "paid").From("new")} }
+
+// Writers keeps who wrote an order, and the agent each acted through, so a row of the policy can read them ($request.writers).
+func (Order) Writers() bool { return true }
 ```
 
 A resource with no permission table is closed: z0 does not know who may read or change what. The policy of this example is data: the file
 `policy/seed.json` holds owner-only decision tables (a signed-in user reads and changes only the records they
 created), and the first start puts them in force (`docs/policy.md`, "The first policy"). The resources declare no
 rule of their own.
+
+Two rows of the orders table add a separation of duties: every person may read and pay an order, and the row `four-eyes` refuses the
+payment to whoever wrote the order, or had an AI agent write it (`docs/policy-reference.md`, "The default, strict"). The route, a PATCH
+that makes the same step and MCP all meet it, and the control `pay` is not offered. `examples/orders/demo_test.go` prints what a client
+reads when alice pays her own order, when bob pays with a stale `If-Match`, and with none:
+
+```text
+403 {
+  "code": "forbidden",
+  "decision": "orders",
+  "detail": "a policy refused the request",
+  "row": "four-eyes",
+  "status": 403,
+  "title": "Forbidden"
+}
+412 {
+  "code": "precondition_failed",
+  "detail": "the record changed since the If-Match version; fetch it again",
+  "status": 412,
+  "title": "Precondition Failed"
+}
+428 {
+  "code": "precondition_required",
+  "detail": "a write needs If-Match with the ETag of the record (read it first; * is not accepted)",
+  "status": 428,
+  "title": "Precondition Required"
+}
+```
 
 The `go:generate` directive in `main.go` (below) writes the list.
 

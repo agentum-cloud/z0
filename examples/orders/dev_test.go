@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // env is the environment a test gives options (its getenv); a name it lacks is empty.
@@ -24,21 +25,25 @@ type trial struct {
 
 func newTrial(t *testing.T, login string) trial {
 	t.Helper()
-	pool := database(t)
-	opts, err := options(env{"ORDERS_DEV_LOGIN": login}.get)
-	if err != nil {
-		t.Fatal(err)
-	}
-	schemas, _, err := engine()
-	if err != nil {
-		t.Fatal(err)
-	}
-	app, err := z0.New(schemas, append(opts, z0.WithPool(pool))...)
+	app, err := trialApp(database(t), login)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
 	return trial{t, app}
+}
+
+// trialApp is the app main serves on pool, with ORDERS_DEV_LOGIN set to login.
+func trialApp(pool *pgxpool.Pool, login string) (*z0.App, error) {
+	opts, err := options(env{"ORDERS_DEV_LOGIN": login}.get)
+	if err != nil {
+		return nil, err
+	}
+	schemas, _, err := engine()
+	if err != nil {
+		return nil, err
+	}
+	return z0.New(schemas, append(opts, z0.WithPool(pool))...)
 }
 
 func (a trial) do(remote, token, method, path, body string, hdr ...string) (int, string, string) {

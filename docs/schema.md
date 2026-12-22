@@ -59,6 +59,12 @@ func (Order) Fields() []z0.Field {
 
 // Edges lists what an order names: its customer, which must be live when the order is written.
 func (Order) Edges() []z0.Edge { return []z0.Edge{z0.To("customer", Customer{})} }
+
+// Actions lists the steps of an order: pay moves a new order to paid (POST /orders/{id}/pay, or a PATCH that makes the same step).
+func (Order) Actions() []z0.Action { return []z0.Action{z0.Act("pay").Sets("status", "paid").From("new")} }
+
+// Writers keeps who wrote an order, and the agent each acted through, so a row of the policy can read them ($request.writers).
+func (Order) Writers() bool { return true }
 ```
 
 A resource needs a permission table: one with none is closed (`docs/policy.md`, "Closed by default"). `z0 init` writes no table: the owners add one with `z0.WithSeed`. The orders example keeps its policy as data: `policy/seed.json`

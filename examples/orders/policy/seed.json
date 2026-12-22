@@ -33,7 +33,7 @@
     }
   },
   {
-    "name": "owner-only-order",
+    "name": "orders",
     "resource": "order",
     "table": {
       "hit": "PRIORITY",
@@ -51,6 +51,33 @@
       },
       "rows": [
         {
+          "key": "four-eyes",
+          "then": {
+            "effect": "deny"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "eq": "pay"
+              },
+              {
+                "field": "$request.writers",
+                "intersects": {
+                  "set": [
+                    {
+                      "ref": "$actor.id"
+                    },
+                    {
+                      "ref": "$actor.via"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
           "key": "own",
           "then": {
             "effect": "allow"
@@ -60,6 +87,28 @@
             "eq": {
               "ref": "$actor.id"
             }
+          }
+        },
+        {
+          "key": "persons-read-and-pay",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "get",
+                  "list",
+                  "pay"
+                ]
+              },
+              {
+                "field": "$request.kind",
+                "eq": "person"
+              }
+            ]
           }
         }
       ]
