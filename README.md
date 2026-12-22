@@ -18,7 +18,7 @@ go run . ddl | psql "$DATABASE_URL"
 go run . init --owner ann  # puts the first tables in force; ann may change them
 DEV_LOGIN=1 go run .  # open http://localhost:8080/_explorer and give the token ann
 ```
-`go tool z0 init` writes `main.go` and one resource, and no policy document: `<app> init --owner OWNER` puts the first decision tables in force. The files of `examples/orders` below show what a larger application
+`go tool z0 init` writes `main.go`, one resource, its first permission table (`policy/seed.json`) and a trial login with no password (`dev.go`), which works on your own machine only and is off unless `DEV_LOGIN=1`: delete it before you serve anyone. The files of `examples/orders` below show what a larger application
 looks like (in `main.go` the schema package is imported under the name of your own module).
 
 A resource embeds `z0.Schema` (`z0/schema/order.go`):
