@@ -376,8 +376,8 @@ func TestCase08OwnerInvitedIsNotOffboarded(t *testing.T) {
 
 // TestCase08OwnerLinksAnOlderAccount (19.12 M1): Leo was staff before HR used the hire flow (the owner's way, erptest.Person), so the hire's
 // join would never link him: his user is older than the invitation. HR cannot link him (the action link has no HR row); the owner can, by a
-// row of their own on employee, which no seed may name (README). At leaves_at the offboard disables him by that link (people_hired), ends his
-// staff and his groups, and revokes the invitation still pending, which ends the hire run.
+// row of their own on employee, which no seed may name (README), and its control is high impact (1153). At leaves_at the offboard disables
+// him by that link (people_hired), ends his staff and his groups, and revokes the invitation still pending, which ends the hire run.
 func TestCase08OwnerLinksAnOlderAccount(t *testing.T) {
 	t.Parallel()
 	w := world(t)
@@ -387,6 +387,12 @@ func TestCase08OwnerLinksAnOlderAccount(t *testing.T) {
 	link := `{"user_id":"` + w.UserID("leo") + `"}`
 	if c, out := w.MoveOut(hr, "/employees/"+emp, "link", link); !erptest.Refused(c, out, "default") {
 		t.Errorf("HR links an older account: %d %v", c, out)
+	}
+	// A link chooses whose account the offboard disables: its control is high impact, as terminate's is, so an AI host asks first.
+	_, doc, _ := w.Do(w.Owner(), "GET", "/employees/"+emp, "", "Accept", "application/vnd.z0+json")
+	ctl, _ := doc["_controls"].(map[string]any)
+	if l, _ := ctl["link"].(map[string]any); l["high_impact"] != true {
+		t.Errorf("the owner's link control is not high impact: %v", ctl["link"])
 	}
 	if c, out := w.MoveOut(w.Owner(), "/employees/"+emp, "link", link); c != 200 {
 		t.Fatalf("the owner links Leo's account: %d %v", c, out)

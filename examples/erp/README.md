@@ -95,4 +95,4 @@ trigger of the resource it runs on.
 | rows the tests add, test-only | 5 owner rows (`Person`: get a user, invite, make a staff member; `Standing`: make a machine client, its secret), beside each probe's own |
 
 Wall time (one run of `go test ./erptest/`, every test in parallel, 2026-12-20): 9.5 s. Each test: TestBaseTokens 8.6 s,
-TestMasterStaffOnly 6.3 s, P1 4.3 s (its control 5.5 s), P2 6.4 s, P4 6.5 s, P5 7.4 s, P6 2.3 s and 2.5 s; the P5 join is skipped (P3 was too, until 19.10).
+TestMasterStaffOnly 6.3 s, P1 4.3 s (its control 5.5 s), P2 6.4 s, P4 6.5 s, P5 7.4 s, P6 2.3 s and 2.5 s; the P5 join was skipped then and runs since 19.13e (P3 was skipped too, until 19.10).

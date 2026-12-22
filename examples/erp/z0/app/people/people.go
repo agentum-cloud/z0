@@ -54,7 +54,8 @@ func (Employee) Actions() []z0.Action {
 	return []z0.Action{
 		z0.Act("hire").Sets("status", "hired").From("offer").Comment("Hire: the flow people-hire invites the address and opens the onboarding."),
 		z0.Act("invited").Input("invitation_id").Comment("Keep the invitation the hire flow made, once: the offboard flow revokes that one and no other."),
-		z0.Act("link").Input("user_id").Comment("Join the user who accepted the invitation to the employee."),
+		// HighImpact like terminate: the link chooses whose account the offboard flow disables.
+		z0.Act("link").Input("user_id").HighImpact().Comment("Join the user who accepted the invitation to the employee."),
 		z0.Act("terminate").Sets("status", "leaving").From("hired").Input("leaves_at").HighImpact().Comment("End the employment: at leaves_at the flow people-offboard disables the user."),
 		z0.Act("leave").Sets("status", "left").From("leaving").Comment("The offboard flow's mark that the person is gone."),
 	}

@@ -52,7 +52,8 @@ Controls that hold after the fact. Each test tries every one as staff and gets r
 - **An account older than the hire is linked by the owner.** Staff the owner made before HR used the hire flow (an `erptest.Person`, IT,
   HR), a customer who becomes staff, a hire whose clock check failed: the hire's join never links them (the `unmatched` note). The owner
   links the employee to the account with the action `link`, under a row of their own on `employee`, which no seed may name (the owners'
-  ids are the deploy's). A link chooses whose account the offboard disables, so the row asks what `terminate`'s does: the owner in person,
+  ids are the deploy's). A link chooses whose account the offboard disables, so `link` is `HighImpact` like `terminate` (an AI host asks the
+  person first), and the row asks what `terminate`'s does: the owner in person,
   directly, by a session, access, key or oauth token:
   `{"key":"owner-links","when":{"all":[{"field":"$actor.id","eq":"<owner's id>"},{"field":"$request.action","eq":"link"},{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}]},"then":{"effect":"allow"}}`,
   with a `get`. HR has no such row. The offboard then disables by that link (TestCase08OwnerLinksAnOlderAccount, whose row is the owner's
