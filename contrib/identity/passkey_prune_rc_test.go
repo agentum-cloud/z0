@@ -164,7 +164,7 @@ func (r pkRig) prune() (done <-chan struct{}, p *pruned) {
 	d, p := make(chan struct{}), &pruned{}
 	go func() {
 		defer close(d)
-		p.n, p.err = r.m.pruneRows(context.Background(), challengesToPrune, true)
+		p.n, p.err = r.m.pruneRows(context.Background(), challengesToPrune, z0.ReadCommittedTx()) // as prune runs it (TestThePasskeyChallengePruneRunsAtReadCommitted)
 	}()
 	return d, p
 }
