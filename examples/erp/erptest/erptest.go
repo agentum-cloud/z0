@@ -109,8 +109,9 @@ func RefusedOrHidden(code int, out map[string]any, row string) bool {
 
 // Lint is the test lint of 19.11 over the Go files of the ERP's tests under root (each _test.go, and every file of a helper package whose name
 // ends in "test", this file aside; testdata is skipped): each place that names a 403 (the literal 403, as a number or a string, and
-// http.StatusForbidden), which an assert passes through Refused instead, and each `if` or `case` whose whole condition is a status of 2xx and
-// whose body fails the test, a refusal asserted by "not a success", which names no refusal at all. A finding is "file:line: what".
+// http.StatusForbidden), which an assert passes through Refused instead, and each `if` or `case` whose whole condition is a status of success
+// (a 2xx, http.StatusOK and its kin, `< 300`, `/100 == 2`, an `||` of them, a case list on the status) and whose body fails the test, a refusal
+// asserted by "not a success", which names no refusal at all. A finding is "file:line: what".
 func Lint(root string) (found []string, err error) {
 	fset := token.NewFileSet()
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -146,9 +147,13 @@ func Lint(root string) (found []string, err error) {
 				if success(x.Cond) && fails(x.Body) {
 					add(x.Pos(), "a refusal asserted as no success: assert the refusal (erptest.Refused for a 403, with its row)")
 				}
-			case *ast.CaseClause:
-				if len(x.List) == 1 && success(x.List[0]) && fails(&ast.BlockStmt{List: x.Body}) {
-					add(x.Pos(), "a refusal asserted as no success: assert the refusal (erptest.Refused for a 403, with its row)")
+			case *ast.SwitchStmt: // a case on the status (switch c { case 200, 201: }) or a case of conditions (switch { case c == 200: })
+				for _, s := range x.Body.List {
+					c := s.(*ast.CaseClause)
+					ok := func(e ast.Expr) bool { return x.Tag == nil && success(e) || x.Tag != nil && twoXX(e) }
+					if len(c.List) > 0 && !slices.ContainsFunc(c.List, func(e ast.Expr) bool { return !ok(e) }) && fails(&ast.BlockStmt{List: c.Body}) {
+						add(c.Pos(), "a refusal asserted as no success: assert the refusal (erptest.Refused for a 403, with its row)")
+					}
 				}
 			}
 			return true
@@ -158,18 +163,45 @@ func Lint(root string) (found []string, err error) {
 	return found, err
 }
 
-// success says e is `x == 2xx`, a status of success, and nothing else.
+// success says e is a status of success and nothing else: `x == 2xx` (twoXX), `x < 300`, `x/100 == 2`, or an `||` of them.
 func success(e ast.Expr) bool {
-	b, ok := e.(*ast.BinaryExpr)
-	if !ok || b.Op != token.EQL {
+	b, ok := ast.Unparen(e).(*ast.BinaryExpr)
+	if !ok {
 		return false
 	}
-	for _, side := range []ast.Expr{b.X, b.Y} {
-		if l, ok := side.(*ast.BasicLit); ok && l.Kind == token.INT && len(l.Value) == 3 && l.Value[0] == '2' {
-			return true
+	switch b.Op {
+	case token.LOR:
+		return success(b.X) && success(b.Y)
+	case token.LSS:
+		return isInt(b.Y, "300")
+	case token.EQL:
+		if q, ok := ast.Unparen(b.X).(*ast.BinaryExpr); ok && q.Op == token.QUO && isInt(q.Y, "100") {
+			return isInt(b.Y, "2")
 		}
+		return twoXX(b.X) || twoXX(b.Y)
 	}
 	return false
+}
+
+// statusOK are the names of net/http's statuses of success.
+var statusOK = []string{"StatusOK", "StatusCreated", "StatusAccepted", "StatusNonAuthoritativeInfo", "StatusNoContent", "StatusResetContent",
+	"StatusPartialContent", "StatusMultiStatus", "StatusAlreadyReported", "StatusIMUsed"}
+
+// twoXX says e is a status of success: an int literal 2xx, or http.StatusOK and the others of statusOK.
+func twoXX(e ast.Expr) bool {
+	switch v := ast.Unparen(e).(type) {
+	case *ast.BasicLit:
+		return v.Kind == token.INT && len(v.Value) == 3 && v.Value[0] == '2'
+	case *ast.SelectorExpr:
+		return slices.Contains(statusOK, v.Sel.Name)
+	}
+	return false
+}
+
+// isInt says e is the int literal v.
+func isInt(e ast.Expr, v string) bool {
+	l, ok := ast.Unparen(e).(*ast.BasicLit)
+	return ok && l.Kind == token.INT && l.Value == v
 }
 
 // fails says the block calls a method that fails a test: Error, Errorf, Fatal or Fatalf.

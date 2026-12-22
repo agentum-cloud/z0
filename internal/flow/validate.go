@@ -432,8 +432,10 @@ func (v *checker) step(at string, x any, body bool) {
 	switch {
 	case btoi(delay)+btoi(wait)+btoi(call)+btoi(each) != 1:
 		v.fail(at, "one_action", "allowed: exactly one of operationId, delay, wait and each")
+	case call && body:
+		out = v.call(at, o, callItem)
 	case call:
-		out = v.call(at, o, true)
+		out = v.call(at, o, callStep)
 	default:
 		for _, k := range callMembers {
 			if _, has := o[k]; has && (!wait || k != "expect") { // a wait may list expect: wait_timeout
@@ -464,7 +466,7 @@ func (v *checker) step(at string, x any, body bool) {
 	}
 	if c, has := o["compensate"]; has && call {
 		if co, ok := v.object(at+"/compensate", c, "operationId", "parameters", "requestBody"); ok {
-			v.call(at+"/compensate", co, false)
+			v.call(at+"/compensate", co, callUndo)
 		}
 	}
 }
@@ -578,13 +580,9 @@ func (o Ops) ListOp(id string) bool {
 	return found && listOp(op)
 }
 
-// call checks a call: the operation, its parameters and body, and what the step keeps of the answer (outputs, expect). It returns the
-// fields of the slot of the step. own is the call of a step; a compensate's is not, and lists nothing.
-func (v *checker) call(at string, o map[string]any, own bool) []condition.Field {
-	kind := callStep
-	if !own {
-		kind = callUndo
-	}
+// call checks a call of the place kind (a step's, a step of an each's body, a compensate's): the operation, its parameters and body, and what
+// the step keeps of the answer (outputs, expect). It returns the fields of the slot of the step; a compensate keeps nothing.
+func (v *checker) call(at string, o map[string]any, kind calls) []condition.Field {
 	op, ok := v.operation(at+"/operationId", o["operationId"], kind)
 	if !ok {
 		return nil
@@ -594,7 +592,7 @@ func (v *checker) call(at string, o map[string]any, own bool) []condition.Field 
 	}
 	v.parameters(at, o["parameters"], op)
 	v.body(at+"/requestBody", o["requestBody"], op)
-	if !own {
+	if kind == callUndo {
 		return nil
 	}
 	var out []condition.Field
@@ -660,12 +658,14 @@ func (v *checker) expect(at string, x any, allowed []string, rows bool) []condit
 	return expectFields(rows, true)
 }
 
-// calls is what a place of a definition may call (operation): a step's call, one record's operation or a list (ids only); a compensate's, one
-// record's operation; an each's, a list.
+// calls is what a place of a definition may call (operation): a step's call, one record's operation or a list (ids only); a step of an each's
+// body, one record's operation (a list there would read each_max records for each item); a compensate's, one record's operation; an each's, a
+// list.
 type calls int
 
 const (
 	callStep calls = iota
+	callItem
 	callUndo
 	callEach
 )
@@ -694,6 +694,8 @@ func (v *checker) refusal(op operation, kind calls) (code, detail string) {
 		return faultNotSupported, "a run is no person: the write " + op.Action.Name + " of " + op.resource.Name + " is made by core's own route alone"
 	case kind == callEach && !listOp(op.Operation):
 		return faultNotSupported, "an each lists the records of a resource: its operation is a list"
+	case kind == callItem && listOp(op.Operation): // as an each in an each: each item would list up to each_max records
+		return faultNotSupported, "a step of an each's body lists nothing: a list there would read up to z0.flow.each_max records for each item"
 	case kind != callUndo && listOp(op.Operation): // a list, of an each or a step: the checks of a call below do not refuse it
 	case op.Op == "" || op.Result == model.ResultPage || op.Result == model.ResultFile || op.Result == model.ResultBatch:
 		return faultNotSupported, "a step calls no upload, download or batch, and a compensate no list"
@@ -753,9 +755,8 @@ func (v *checker) parameters(at string, x any, op operation) {
 	case !given || !need:
 	case op.ID == EvaluateID:
 		v.decisionID(at+"/parameters/id", p)
-	default:
+	default: // the id field's target is op's resource: value refuses an id of another (sameTarget)
 		v.value(at+"/parameters/id", val, v.c.fieldsOf(op.resource.Name), "id")
-		v.sameTarget(at+"/parameters/id", val, op.resource.Name)
 	}
 }
 
@@ -980,9 +981,8 @@ func (v *checker) wait(at string, x any) {
 		switch {
 		case !isString || !reference.MatchString(id):
 			v.fail(at+"/record/id", "bad_expression", "allowed: a reference, $input.<field> or $steps.<step>.<output>")
-		case known:
+		case known: // the id field's target is the waited resource: value refuses an id of another (sameTarget)
 			v.value(at+"/record/id", id, v.c.fieldsOf(waitedOn.Name), "id")
-			v.sameTarget(at+"/record/id", id, name)
 		}
 	}
 	switch u, has := o["until"]; {
@@ -1036,7 +1036,8 @@ func (v *checker) deadline(at string, x any) {
 }
 
 // sameTarget refuses a reference, bare or {"ref": ...}, that names a record of another resource than the one an id is given to: the record waited
-// for, the path id of a call, an edge (the first or the ids of a list step, an output of an edge). Any other value is the checks' of its kind.
+// for, the path id of a call, an edge (the first or the ids of a list step, an output of an edge, a record's own id: $input.id, $item.id, an
+// output of id). Any other value is the checks' of its kind.
 func (v *checker) sameTarget(at string, val any, resource string) {
 	if t, isTerm := val.(map[string]any); isTerm && len(t) == 1 {
 		val = t["ref"]

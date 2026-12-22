@@ -5,13 +5,17 @@ package z0
 
 import (
 	"errors"
+	"fmt"
+	"net/http"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/flow/driver"
 	"github.com/agentum-cloud/z0/internal/outbox"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // The tests of the wait's own row (Lean FlowWait, "What PostgreSQL and the Go must do", items 1 to 8; item 7 is kept by the tests of
@@ -203,9 +207,10 @@ func TestRowEnds(t *testing.T) {
 	})
 }
 
-// TestPollWhilePaused: the wait's own row of a paused run settles nothing; it looks again until one P past the deadline (a resume while this
-// clock is past the deadline and the database's is not still has a look to come) and ends after, and the resume then settles the wait in its own
-// drive (not matched: timeout, the incident wait_timeout).
+// TestPollWhilePaused (deferred group E, 1107; Lean FlowMoves2, a poll while paused ends and is not rescheduled): the wait's own row of a
+// paused run settles nothing; before the deadline it looks at the deadline, past it once more at deadline + P (a resume while this clock is
+// past the deadline and the database's is not still has that look to come: TestPollSettlesAResumeInsideTheSkew), and it ends at that look;
+// the resume then settles the wait in its own drive (not matched: timeout, the incident wait_timeout).
 func TestPollWhilePaused(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -225,8 +230,8 @@ func TestPollWhilePaused(t *testing.T) {
 		const p = 2 * time.Second
 		tuneOf(t).FlowWaitPoll.Set(p) // one P past the deadline comes within the test
 		waitUntil(t, deadline.Add(100*time.Millisecond))
-		if err := w.deliverPoll(id); !errors.As(err, &wait) || wait.At.After(time.Now().Add(time.Second)) {
-			t.Errorf("paused, past the deadline by less than P: %v, want RetryAt within a second", err)
+		if err := w.deliverPoll(id); !errors.As(err, &wait) || !wait.At.Equal(deadline.Add(p)) {
+			t.Errorf("paused, past the deadline by less than P: %v, want RetryAt the deadline + P, %s", err, deadline.Add(p))
 		}
 		waitUntil(t, deadline.Add(p+100*time.Millisecond))
 		if err := w.deliverPoll(id); err != nil {
@@ -238,6 +243,46 @@ func TestPollWhilePaused(t *testing.T) {
 		w.mustMove(run, "resume")
 		if got := w.ends(run); got != fl.RunIncident || w.waitStatus(run) != fl.WaitTimeout {
 			t.Errorf("%s: %v", got, w.waits(run))
+		}
+	})
+}
+
+// TestPollSettlesAResumeInsideTheSkew (deferred group E, 1107; Lean FlowMoves2.resume_times_out, which needs the wait's own row still
+// pending): the row of a paused run's wait, past its deadline, is due once more at deadline + P. A resume lands in between while the database's
+// clock is still before the deadline (made so: the resume's drive is answered wait_not_due, as that clock would answer it), and its drive
+// leaves the wait to the row: the row's one look settles it, timeout and the incident wait_timeout, at deadline + P and not before.
+func TestPollSettlesAResumeInsideTheSkew(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		const p = 2 * time.Second
+		tuneOf(t).FlowWaitPoll.Set(p)
+		t.Cleanup(func() { tuneOf(t).FlowWaitPoll.Set(0) })
+		w := newFlowWorld(t, mk)
+		_, run := waiting(t, w, "3s")
+		w.mustMove(run, "pause")
+		x := w.waits(run)[0]
+		id, last := x["id"].(string), instantOf(t, x, "deadline").Add(p)
+		var skewed atomic.Bool
+		tap(t, func(next http.Handler, rw http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPatch && r.URL.Path == "/flow_waits/"+id && skewed.CompareAndSwap(true, false) {
+				rw.Header().Set("Content-Type", "application/problem+json")
+				rw.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = fmt.Fprintf(rw, `{"code":"invalid_record","errors":[{"field":"/status","code":%q}]}`, fl.WaitNotDue)
+				return
+			}
+			next.ServeHTTP(rw, r)
+		})
+		eventually(t, "the row of the paused wait is due at deadline + P", func() bool {
+			rows := w.pollRows(id)
+			return len(rows) == 1 && rows[0].status == "pending" && rows[0].due.Sub(last).Abs() < time.Millisecond
+		})
+		skewed.Store(true)
+		w.mustMove(run, "resume")
+		if got := w.ends(run); got != fl.RunIncident || w.waitStatus(run) != fl.WaitTimeout || skewed.Load() {
+			t.Fatalf("%s: %v, the resume's drive met the clock behind: %v", got, w.waits(run), !skewed.Load())
+		}
+		if at := instantOf(t, w.waits(run)[0], "updated_at"); at.Before(last) {
+			t.Errorf("the wait was settled at %s, before the look at deadline + P, %s", at, last)
 		}
 	})
 }
@@ -266,7 +311,8 @@ func TestPollRefusedSettleIsIncident(t *testing.T) {
 // TestDriveRowEachStepOnce (L3 of the review; Lean Outbox.outbox_atomic_all, FlowWait.polled_by_own_registration with any h₂,
 // FlowDecide.one_decision_per_try, two_drives_one_commits): two waits of one run, each settled by its own row, leave one drive row each, written
 // with the settle; two drives of the run at once after each settle, as two deliveries, take every step once: one wait and one step row per node,
-// one effect.
+// one effect. The drives overlap by force: the first create of each round's drives (fl.WithHold, after the Hook's read) waits until the other's
+// is there too, as in TestDecideBothOpenOneCommits.
 func TestDriveRowEachStepOnce(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -279,11 +325,25 @@ func TestDriveRowEachStepOnce(t *testing.T) {
 			return &driver.Runner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.engineAPI, ID: id}
 		}
 		drives := func() {
+			both := make(chan struct{})
+			var met atomic.Int32
 			var wg sync.WaitGroup
 			for range 2 {
+				var once sync.Once
+				ctx := fl.WithHold(w.app.carry(t.Context()), func() { // the drive's first create, inside its transaction, meets the other's
+					once.Do(func() {
+						if met.Add(1) == 2 {
+							close(both)
+						}
+						select {
+						case <-both:
+						case <-time.After(pgtest.Patience):
+						}
+					})
+				})
 				wg.Go(func() {
 					for range 20 { // a RetryAt (a contention, a version read again) is delivered again
-						err := runner(run).DriveSafe()
+						err := (&driver.Runner{Engine: w.app.flow, Ctx: ctx, API: w.app.engineAPI, ID: run}).DriveSafe()
 						if !errors.As(err, new(*outbox.WaitError)) {
 							if err != nil {
 								t.Errorf("a drive: %v", err)
@@ -294,6 +354,9 @@ func TestDriveRowEachStepOnce(t *testing.T) {
 				})
 			}
 			wg.Wait()
+			if met.Load() != 2 {
+				t.Errorf("%d drives met inside a create: the drives did not overlap", met.Load())
+			}
 		}
 		settle := func(node string) {
 			id := w.waitAt(run, node)["id"].(string)

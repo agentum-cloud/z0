@@ -101,6 +101,8 @@ type Host struct {
 	MayCall func(ctx context.Context, req model.Request, run map[string]any, key, node string) error
 	// SerialRead is ctx whose reads run at SERIALIZABLE READ ONLY.
 	SerialRead func(context.Context) context.Context
+	// Snapshot is ctx whose reads run in one read-only transaction, until end: every page of a list read under it is one snapshot's.
+	Snapshot func(context.Context) (ctx context.Context, end func())
 	// EachMax is the most items of an each (z0.flow.each_max).
 	EachMax func(context.Context) int
 	// WaitPoll is P of a wait (z0.flow.wait_poll).

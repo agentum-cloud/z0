@@ -291,7 +291,7 @@ func (s *Store) On(ctx context.Context, tx pgx.Tx) model.Tx {
 // SERIALIZABLE writers stays possible; SERIALIZABLE READ ONLY DEFERRABLE would close it at the price of waiting.
 // Under [WithSerialRead] it runs SERIALIZABLE READ ONLY instead: PostgreSQL aborts the read or a writer that would
 // make the anomaly, and a read it aborts (40001) is model.ErrContention, made again by its caller, never here.
-// Each read costs BEGIN, its statement and COMMIT.
+// Each read costs BEGIN, its statement and COMMIT; under [WithSnapshot] the first read begins the one transaction every later read of ctx runs in.
 func (s *Store) View(ctx context.Context, fn func(tx model.Tx) error) error {
 	opts := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
 	begin := "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
@@ -308,9 +308,13 @@ func (s *Store) View(ctx context.Context, fn func(tx model.Tx) error) error {
 	opts.BeginQuery = withActor(ctx, begin, append(limits(ctx, s.IdleTimeout, 0, false),
 		"set_config('jit', 'off', true)", "set_config('plan_cache_mode', 'force_custom_plan', true)",
 		fmt.Sprintf("set_config('statement_timeout', '%dms', true)", timeout.Milliseconds()))...)
-	err := pgx.BeginTxFunc(ctx, s.pool, opts, func(tx pgx.Tx) error {
-		return fn(&pgTx{ctx: ctx, s: s, q: tx})
-	})
+	run := func(tx pgx.Tx) error { return fn(&pgTx{ctx: ctx, s: s, q: tx}) }
+	var err error
+	if h, held := ctx.Value(snapshotKey{}).(*snapshot); held {
+		err = h.view(ctx, s.pool, opts, run)
+	} else {
+		err = pgx.BeginTxFunc(ctx, s.pool, opts, run)
+	}
 	pe, ok := errors.AsType[*pgconn.PgError](err)
 	switch {
 	case ok && pe.Code == "57014" && ctx.Err() == nil: // the timeout above; a client that went away has no context
@@ -334,6 +338,38 @@ func WithSerialRead(ctx context.Context) context.Context {
 
 // SerialRead says the reads of ctx run at SERIALIZABLE READ ONLY ([WithSerialRead]).
 func SerialRead(ctx context.Context) bool { v, _ := ctx.Value(serialReadKey{}).(bool); return v }
+
+type snapshotKey struct{}
+
+// snapshot is the one read-only transaction of the reads of a context under [WithSnapshot], nil until the first read.
+type snapshot struct{ tx pgx.Tx }
+
+// WithSnapshot is ctx whose reads ([Store.View]) run in one REPEATABLE READ READ ONLY transaction, begun by the first read and ended by end:
+// every page of a list read under it is the answer of one snapshot, so a record whose sort field changes between two pages is neither
+// listed twice nor missed (a flow's list: an each's snapshot, a list step). The reads are made one after another, never at once, and not
+// under [WithSerialRead], whose answer counts only once its transaction commits. A read that fails leaves the transaction aborted, so
+// every later read of ctx fails too.
+// Law: FlowEach.snapshot_whole_or_incident
+func WithSnapshot(ctx context.Context) (context.Context, func()) {
+	h := &snapshot{}
+	return context.WithValue(ctx, snapshotKey{}, h), func() {
+		if h.tx != nil {
+			_ = h.tx.Commit(context.WithoutCancel(ctx)) // read only: what was read stands whatever the commit answers
+		}
+	}
+}
+
+// view runs fn in the transaction of h, begun with opts on the first read.
+func (h *snapshot) view(ctx context.Context, pool *pgxpool.Pool, opts pgx.TxOptions, fn func(pgx.Tx) error) error {
+	if h.tx == nil {
+		tx, err := pool.BeginTx(ctx, opts)
+		if err != nil {
+			return err
+		}
+		h.tx = tx
+	}
+	return fn(h.tx)
+}
 
 // ReadCommitted runs fn in one READ COMMITTED transaction and hands it the outbox part of a Tx: the claim, the end and the purge of a runner,
 // the prune of the registry, and the two statements of an operator on one row (Requeue, Discard). It is Run with RunOptions.ReadCommitted, so the 40P01 retry and the

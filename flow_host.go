@@ -32,6 +32,7 @@ func newFlowEngine(t *tuning) *driver.Engine {
 			return Allowed(ctx, req, p)
 		},
 		SerialRead: postgres.WithSerialRead,
+		Snapshot:   postgres.WithSnapshot,
 		EachMax:    flowEachMax.Get,
 		WaitPoll:   flowWaitPoll.Get,
 	}}

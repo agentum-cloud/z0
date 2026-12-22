@@ -240,9 +240,11 @@ func (r *Runner) Wake(ev model.Event) error {
 
 // Poll is the delivery of the wait's own row (flowPollTag), which its create left when it ended waiting (ev.RecordID is the wait): it settles
 // that wait alone and answers that wait's RetryAt or none, never a drive's. Not yet, it answers min(deadline, t0 + k·P); a wait no longer waiting
-// ends its row. A run that is not running (paused) is looked at again until one P past the deadline, so a resume that lands while this clock is
-// past the deadline and the database's is not still has a look to come; past that the row ends, and the move that runs the run again settles the
-// wait in its drive. A settle refused for a reason no waiting mends (the run or its version gone, the node no wait) makes the run an incident, as
+// ends its row. A run that is not running (paused) is looked at as a waiting run is until the deadline, then once more, at deadline + P (this
+// clock's), and the row ends at that look if the run is still not running: a resume that lands while this clock is past the deadline and the
+// database's is not (its drive finds the wait not due, and leaves it to this row) is settled by that one look, at most P late. A resume after
+// the row ended reads the database's clock at or past the deadline, and its drive settles the wait. That rests on one assumption about the
+// world: this instance's clock and the database's are less than P apart. A settle refused for a reason no waiting mends (the run or its version gone, the node no wait) makes the run an incident, as
 // its own drive did before the wait had a row. A settle it makes leaves the row that drives the run (Match): this delivery drives nothing.
 // Law: FlowWait.row_ends
 func (r *Runner) Poll(ev model.Event) error {
@@ -268,8 +270,13 @@ func (r *Runner) Poll(ev model.Event) error {
 	case res == reread: // another settle was first, or this one could not be serialized: read again
 		return r.later()
 	case res == halted: // the run is not running
-		if d, err := time.Parse(time.RFC3339Nano, Str(w, "deadline")); err != nil || !d.Add(r.pollEvery()).After(wall()) {
+		d, err := time.Parse(time.RFC3339Nano, Str(w, "deadline"))
+		last := d.Add(r.pollEvery())
+		switch {
+		case err != nil || !last.After(wall()): // the look at deadline + P, or later
 			return nil
+		case !d.After(wall()): // past the deadline: the one look left
+			return &outbox.WaitError{At: last}
 		}
 		return &outbox.WaitError{At: r.nextLook(w)}
 	case res == notYet:

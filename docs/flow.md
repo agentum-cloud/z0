@@ -82,7 +82,8 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   `lacks` read it), and `$steps.<step>.first`, the first id, NULL when the list is empty: the step after decides with `when`. A step that wants
   a field of a record gets it by its id, judged as any call. The ids name records of the listed resource: given as the path `id` of another
   resource's operation, or to an edge whose target is another, the save refuses them (`wrong_target`), as it refuses any reference to an edge
-  of another target there and as a wait's record. The list is read as an each's is: once, as the flow's account, through the public
+  of another target there and as a wait's record, and a record's own id (`$input.id`, `$item.id`, an output of `id`) there too. A list step
+  is no step of an `each`'s body (`not_supported`): each item would list up to `z0.flow.each_max` records. The list is read as an each's is: once, as the flow's account, through the public
   list, so the read filter of the table in force applies and a record the flow may not list is not in it; the step's row keeps the ids, and a
   redelivery, a restart and a `retry` past it read the row and never list again. A list of more than `z0.flow.each_max` records is the incident
   `each_too_many` at the step, never a prefix; a refused list (a 403 `not_allowed`, any other 4xx `read_refused`) is an incident, and an empty
@@ -121,11 +122,12 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
 
   `operationId` is a list operation of the app, and its `parameters` are filters on fields declared `Filter()` (literals, or references to
   the steps before): an equality by the field's name, or a range by the list's own range parameters, `<field>_gt`, `_gte`, `_lt` and `_lte`, on
-  an Int, a Time, a Date or a Decimal (`{"due_at_lt": "$input.until", "amount_gte": 100}`). The `steps` are 1 to 16 calls or tables with `when`, `expect`, `outputs` and `compensate`, and no `wait`, `delay`, `end` or
-  `each`. The body reads the record as `$item.<field>` (a Secret field never) and its own outputs as `$steps.<step>.<output>`, in the body alone; a
+  an Int, a Time, a Date or a Decimal (`{"due_at_lt": "$input.until", "amount_gte": 100}`). The `steps` are 1 to 16 calls or tables with `when`, `expect`, `outputs` and `compensate`, and no `wait`, `delay`, `end`,
+  `each` or list step. The body reads the record as `$item.<field>` (a Secret field never) and its own outputs as `$steps.<step>.<output>`, in the body alone; a
   step id is unique in the whole definition. The list is read once, as the flow's account, and kept as the row `<each>:items` with the `id` and
-  the fields the body names: a redelivery, a pause, a restart and a `retry` never read it again, and a record made after is not in the run (the
-  pages are separate reads, so one made during the reading may or may not be). A list of more than `z0.flow.each_max` records (default 1,000,
+  the fields the body names: a redelivery, a pause, a restart and a `retry` never read it again, and a record made after is not in the run (every
+  page is read in one read-only transaction, so the list is one instant's: a record a write changes or adds meanwhile is as that instant had it,
+  never in it twice and never missed for a sort field that moved). A list of more than `z0.flow.each_max` records (default 1,000,
   at most 10,000, live) or of more than 1 MiB is the incident `each_too_many` or `each_too_large` at the each: never a prefix, and no item runs. The
   same code answers a list that would make the plan of the compensation of the whole run (one list: every each and every step with a `compensate`) more than 1 MiB.
   Every step of an item is judged and sent as a call of its own, under the key `run:each:i:step:try` (`i` is the position in the list), so
@@ -170,7 +172,8 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   rows it cannot bind so, it says nothing. The table is read only when the
   caller who saves may get its decision, as a step that names a decision is found (the seed's own save reads the tables it made): one the
   caller may not read gives no warning, so a save tells nothing of a table its caller cannot see. The stored warning is read by whoever may
-  read the version, whatever their right on the decision, as the decision id a step stores is.
+  read the version, whatever their right on the decision, as the decision id a step stores is: an app that lets callers who may
+  not get a decision read flow versions leaves `warnings` out of the `fields` of that row ([policy-reference.md](policy-reference.md#the-fields-a-read-shows)).
 - An `operationId` that is none lists the ones a step may call that are close to it.
 - The schema of a definition is the entry `z0_flow_definition` of `components/schemas` in `/openapi.json`, and under `$defs` of the
   `input_schema` of a row of `/catalogue.json`; its conditions refer to `z0_condition`. The `definition` field links it.

@@ -77,7 +77,11 @@ func newCatalogue(rs []model.Resource, allowed func(context.Context, model.Reque
 			continue
 		}
 		c.res[r.Name] = r
-		c.fields[r.Name] = condition.FieldsOf(r)
+		fs := condition.FieldsOf(r)
+		if i := slices.IndexFunc(fs, func(f condition.Field) bool { return f.Name == "id" }); i >= 0 {
+			fs[i].Target = r.Name // an id names a record of r, as an edge to r does: given where another resource's id goes, the save refuses it
+		}
+		c.fields[r.Name] = fs
 		for _, o := range model.Catalogue(r) {
 			c.ops[o.ID] = operation{o, r}
 			if o.Writes && o.Read == nil {

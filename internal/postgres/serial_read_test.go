@@ -10,6 +10,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -46,5 +47,45 @@ func TestViewSerialRead(t *testing.T) {
 	})
 	if !errors.Is(err, model.ErrContention) {
 		t.Errorf("a read aborted by 40001: %v, want model.ErrContention", err)
+	}
+}
+
+// TestViewSnapshot (deferred group E, 1136; the pages of a flow's list): under WithSnapshot every read of the context runs in the one REPEATABLE
+// READ READ ONLY transaction the first read began, so a row committed between two reads is not seen by the second, while a read of another
+// context sees it; end ends the transaction and gives its connection back.
+func TestViewSnapshot(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t) // it adds a table
+	rs := Resources()
+	pool := newDB(t, rs)
+	s, err := postgres.New(t.Context(), pool, rs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `CREATE TABLE snap_rows (n int)`); err != nil {
+		t.Fatal(err)
+	}
+	count := func(ctx context.Context) (n int, iso string) {
+		t.Helper()
+		if err := s.ViewForTest(ctx, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*), current_setting('transaction_isolation') FROM snap_rows`).Scan(&n, &iso)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return n, iso
+	}
+	snap, end := postgres.WithSnapshot(t.Context())
+	first, iso := count(snap)
+	if _, err := pool.Exec(t.Context(), `INSERT INTO snap_rows VALUES (1)`); err != nil {
+		t.Fatal(err)
+	}
+	second, _ := count(snap)
+	other, _ := count(t.Context())
+	if held := pool.Stat().AcquiredConns(); first != 0 || second != 0 || iso != "repeatable read" || other != 1 || held != 1 {
+		t.Errorf("under the snapshot %d then %d at %s, another read %d, %d connections held: want 0, 0, repeatable read, 1, 1", first, second, iso, other, held)
+	}
+	end()
+	if held := pool.Stat().AcquiredConns(); held != 0 {
+		t.Errorf("%d connections held after end", held)
 	}
 }

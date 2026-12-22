@@ -334,7 +334,8 @@ func TestTheSeedSavesWithNoWarning(t *testing.T) {
 }
 
 // 19.11: the test lint flags each line of testdata/lint marked "flagged" (the five asserts 18.23 found naming no row: G1 L3, G2 L5, G4 L2, L6
-// and E1, rebuilt) and no other line there, and nothing in the ERP's own tests, which Main lints before any test of a package runs.
+// and E1, rebuilt; and the four shapes of a success 19.11 F5 found it missing: a case list on the status, http.StatusOK and its kin, an || of
+// successes, < 300 and /100 == 2) and no other line there, and nothing in the ERP's own tests, which Main lints before any test of a package runs.
 func TestTheLintFlagsAnAssertThatNamesNoRow(t *testing.T) {
 	t.Parallel()
 	const fixture = "testdata/lint/unnamed_test.go"
@@ -359,7 +360,7 @@ func TestTheLintFlagsAnAssertThatNamesNoRow(t *testing.T) {
 			got = append(got, l)
 		}
 	}
-	if len(want) < 9 || !slices.Equal(got, want) {
+	if len(want) < 14 || !slices.Equal(got, want) {
 		t.Errorf("the lint flags %v, want %v", got, want)
 	}
 	if found, err := erptest.Lint(".."); err != nil || len(found) > 0 {

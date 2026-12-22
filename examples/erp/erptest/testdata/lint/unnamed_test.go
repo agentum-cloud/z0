@@ -74,3 +74,31 @@ func g4E1(t *testing.T, w *erptest.World, agent, quote string) {
 		return
 	}
 }
+
+// The shapes 19.11 F5 found the lint missing: a case list on the status, http.StatusOK and its kin, an || of successes, < 300 and /100 == 2.
+func f5(t *testing.T, w *erptest.World, agent, quote string) {
+	switch c := w.Move(agent, "/quotes/"+quote, "approve", ""); c {
+	case 200, http.StatusNoContent: // flagged
+		t.Fatal("the agent approves")
+	case 404:
+		t.Fatal("a refusal named by its own status is no success")
+	}
+	if c := w.Move(agent, "/quotes/"+quote, "approve", ""); c == http.StatusOK { // flagged
+		t.Errorf("the agent approves: %d", c)
+	}
+	if c := w.Move(agent, "/quotes/"+quote, "approve", ""); c == 200 || (c == http.StatusCreated) { // flagged
+		t.Errorf("the agent approves: %d", c)
+	}
+	if c := w.Move(agent, "/quotes/"+quote, "approve", ""); c < 300 { // flagged
+		t.Errorf("the agent approves: %d", c)
+	}
+	if c := w.Move(agent, "/quotes/"+quote, "approve", ""); c/100 == 2 { // flagged
+		t.Errorf("the agent approves: %d", c)
+	}
+	if c := w.Move(agent, "/quotes/"+quote, "approve", ""); c == 200 || c == 404 {
+		t.Errorf("an || with a failure is a different check: %d", c)
+	}
+	if c := w.Move(agent, "/quotes/"+quote, "approve", ""); c < 400 && c != 200 {
+		t.Errorf("an && is a different check: %d", c)
+	}
+}

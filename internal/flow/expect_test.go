@@ -183,7 +183,7 @@ func TestAnUnreachableExpectWarns(t *testing.T) {
 			cat.patchable = patchable
 		}
 		var def any
-		if err := json.Unmarshal([]byte(`{"trigger":{"type":"invitation.create"},"steps":[`+fmt.Sprintf(c.step, c.expect)+`]}`), &def); err != nil {
+		if err := json.Unmarshal([]byte(`{"trigger":{"type":"fiscal_period.create"},"steps":[`+fmt.Sprintf(c.step, c.expect)+`]}`), &def); err != nil { // $input.id is the period's
 			t.Fatal(err)
 		}
 		ctx, req := model.WithHooked(context.Background(), &model.Hooked{Reader: c.decisions}), model.Request{At: time.Now()}

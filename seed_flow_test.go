@@ -366,8 +366,8 @@ func TestASeedFlowNameGivenTwice(t *testing.T) {
 func TestASeedFlowCallingAnUnseededResourceInUndoOrEachIsADraft(t *testing.T) {
 	t.Parallel()
 	for name, step := range map[string]string{
-		"compensate": `{"stepId":"a","operationId":"get_alpha","parameters":{"id":"$input.id"},"compensate":{"operationId":"get_lobby","parameters":{"id":"$input.id"}}}`,
-		"each":       `{"stepId":"e","each":{"operationId":"list_lobbies"},"steps":[{"stepId":"p","operationId":"get_alpha","parameters":{"id":"$item.id"}}]}`,
+		"compensate": `{"stepId":"a","operationId":"get_alpha","parameters":{"id":"$input.id"},"compensate":{"operationId":"get_lobby","parameters":{"id":"00000000-0000-4000-8000-000000000001"}}}`, // an alpha's id is no lobby's (wrong_target)
+		"each":       `{"stepId":"e","each":{"operationId":"list_lobbies"},"steps":[{"stepId":"p","operationId":"get_lobby","parameters":{"id":"$item.id"}}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

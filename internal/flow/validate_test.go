@@ -220,7 +220,7 @@ func TestStepWritesWhatTheRunRefuses(t *testing.T) {
 		if c2.op != "create_item" {
 			params = `"parameters":{"id":"$input.id"},`
 		}
-		def := `{"trigger":{"type":"other.create"},"steps":[{"stepId":"s","operationId":"` + c2.op + `",` + params + `"requestBody":` + c2.body + `}]}`
+		def := `{"trigger":{"type":"item.delete"},"steps":[{"stepId":"s","operationId":"` + c2.op + `",` + params + `"requestBody":` + c2.body + `}]}` // $input.id is an item's: another's is wrong_target
 		_, _, errs := validate([]byte(def), c, time.Now(), none)
 		if c2.code == "" {
 			if len(errs) > 0 {

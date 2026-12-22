@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
@@ -54,15 +55,15 @@ func (w *flowWorld) listRows(batch string, ranks ...int) []string {
 }
 
 // TestAListStepSaves: a list step with an equality, a range and a sort is saved; a later step reads its first as an id and its ids as a set, another
-// gives the first to an edge of the listed resource, and a list step in the body of an each reads $item. The refusals are the rows of saveRefusals
-// ("a list, ...", "the first of another, ...").
+// gives the first to an edge of the listed resource, and another filters by a reference and sorts by updated_at. The refusals are the rows of
+// saveRefusals ("a list, ...", "the first of another, ...", "a list in an each": since deferred group E no list step is in an each's body).
 func TestAListStepSaves(t *testing.T) {
 	t.Parallel()
 	_, save := definitionApp(t)
 	const ok = `{` + onCreate + `"steps":[{"stepId":"l","operationId":"list_refund_requests","parameters":{"status":"approved","sort":"-created_at"}},` +
 		`{"stepId":"g","when":{"all":[{"field":"$steps.l.first","ne":null},{"field":"$steps.l.ids","has":{"ref":"$input.id"}}]},"operationId":"get_refund_request","parameters":{"id":"$steps.l.first"}},` +
 		`{"stepId":"p","operationId":"create_payout","requestBody":{"refund_request_id":{"ref":"$steps.l.first"},"amount":1}},` +
-		`{"stepId":"e","each":{"operationId":"list_refund_requests"},"steps":[{"stepId":"m","operationId":"list_refund_requests","parameters":{"status":"$item.status","sort":"updated_at"}}]}]}`
+		`{"stepId":"m","operationId":"list_refund_requests","parameters":{"status":"$input.status","sort":"updated_at"}}]}`
 	if code, body := save(ok); code != 201 {
 		t.Fatalf("a list step: %d %s", code, body)
 	}
@@ -139,6 +140,44 @@ func TestAListStepOverTheBoundIsAnIncidentNeverAPrefix(t *testing.T) {
 		var o struct{ Ok struct{ IDs []string } }
 		if out := mustJSON(w.steps(run)["pick"]["outcome"]); json.Unmarshal([]byte(out), &o) != nil || len(o.Ok.IDs) != 2 {
 			t.Errorf("a list of the bound keeps %s, want its two ids", out)
+		}
+	})
+}
+
+// TestAListStepIsOneSnapshot (deferred group E, 1136; Lean FlowEach.snapshot_whole_or_incident: the list is the answer of one instant, whole):
+// a list of more than one page (200), sorted by a field that a write changes between the first page and the second, keeps every id once, in the
+// order the first page's instant had: the record moved past the cursor is not read again on the second page.
+func TestAListStepIsOneSnapshot(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := listWorld(t, mk, "300")
+		ranks := make([]int, 205)
+		for i := range ranks {
+			ranks[i] = i + 1
+		}
+		ids := w.listRows("b", ranks...)
+		top := ids[len(ids)-1] // the highest rank: the first of the first page
+		var moved atomic.Bool
+		tap(t, func(next http.Handler, rw http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(rw, r)
+			if r.Method == "GET" && r.URL.Path == "/list_rows" && r.URL.Query().Get("cursor") == "" && moved.CompareAndSwap(false, true) {
+				if _, err := w.pool.Exec(t.Context(), `UPDATE list_rows SET rank = 0 WHERE id = $1`, top); err != nil { // after the cursor now
+					t.Error(err)
+				}
+			}
+		})
+		run := w.eachRun(defOf(pickTop), "k1")
+		if got := w.ends(run); got != fl.RunDone {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		var o struct{ Ok struct{ IDs []string } }
+		if err := json.Unmarshal([]byte(mustJSON(w.steps(run)["pick"]["outcome"])), &o); err != nil {
+			t.Fatal(err)
+		}
+		want := slices.Clone(ids)
+		slices.Reverse(want)
+		if !moved.Load() || !slices.Equal(o.Ok.IDs, want) {
+			t.Errorf("moved %v: the list kept %d ids, want the %d of the first page's instant, each once, the moved one first", moved.Load(), len(o.Ok.IDs), len(want))
 		}
 	})
 }

@@ -105,8 +105,10 @@ func (r *Runner) snapshot(run map[string]any, tag string, def any, s fl.Step, rd
 
 // listed is the one list path of a run, of an each's snapshot and of a list step: the records of the list operation, filtered by params bound in
 // env, read through the public list as the run's account under the key of the step node (the read filter of the table in force applies: a record
-// the flow may not list is not there), every page up to the one that brings them past most, z0.flow.each_max. ok is false when a filter cannot be
-// computed or is NULL (a filter on NULL lists nothing it means); code is the status of the list.
+// the flow may not list is not there), every page up to the one that brings them past most, z0.flow.each_max, all in one read-only transaction
+// (Host.Snapshot): the list is one instant's answer, so a record whose sort field a write changes between two pages is in it once, where it was. ok
+// is false when a filter cannot be computed or is NULL (a filter on NULL lists nothing it means); code is the status of the list.
+// Law: FlowEach.snapshot_whole_or_incident
 func (r *Runner) listed(run map[string]any, operation string, params map[string]any, env condition.Env, node string) (recs []map[string]any, most, code int, ok bool) {
 	_, res, _ := r.Engine.Ops.Find(operation)
 	bound, ok := r.Engine.Ops.Values(operation, params, env)
@@ -120,7 +122,8 @@ func (r *Runner) listed(run map[string]any, operation string, params map[string]
 	if !ok {
 		return nil, 0, 0, false
 	}
-	as := r.Engine.Host.AsCall(context.WithoutCancel(r.Ctx), run, fl.KeyForward, node, "") // a list: no write, so no row to fence
+	as, end := r.Engine.Host.Snapshot(r.Engine.Host.AsCall(context.WithoutCancel(r.Ctx), run, fl.KeyForward, node, "")) // a list: no write, so no row to fence
+	defer end()
 	most = r.Engine.Host.EachMax(r.Ctx)
 	recs, code = r.listAll(as, "/"+res.Plural, q, most+1)
 	return recs, most, code, true
