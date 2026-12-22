@@ -13,6 +13,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -306,6 +308,120 @@ func TestTheTrialLoginOfInit(t *testing.T) {
 		t.Fatal(err)
 	}
 	gocmd("test", "-count=1", "-run", "^TestLogin$", ".")
+}
+
+// TestAgentsMDIsWhatAnInitAppRuns: the AGENTS.md init writes leads to the guide of the z0 the app uses, and an agent that follows the guide on
+// a quickstart app, already started once, gets what it says: its resource, the migration that holds that table alone, its seed entry and its
+// test, which passes; the next start keeps the new table as a version not in force, and the owner's activation opens the resource.
+func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t) // the migration changes the schema
+	dir, gocmd := initShop(t)
+	pointer, err := os.ReadFile(filepath.Join(dir, "AGENTS.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, cmd, _ := strings.Cut(string(pointer), "\n    ")
+	where := exec.Command("sh", "-c", cmd)
+	where.Dir, where.Env = dir, append(os.Environ(), "GOPROXY=off", "GOFLAGS=")
+	at, err := where.Output()
+	if err != nil {
+		t.Fatalf("%q: %v", cmd, err)
+	}
+	guide, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(at)), "AGENTS.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks := map[string][]string{}
+	for _, m := range regexp.MustCompile("(?s)```(go|json)\n(.*?)```").FindAllStringSubmatch(string(guide), -1) {
+		blocks[m[1]] = append(blocks[m[1]], m[2])
+	}
+	if len(blocks["go"]) != 2 || len(blocks["json"]) != 1 {
+		t.Fatalf("the guide has %d Go and %d JSON blocks, want a resource, a test and a table", len(blocks["go"]), len(blocks["json"]))
+	}
+
+	dsn, dev, exe := pgFor(t, dir), pgtest.Scratch(t, ""), filepath.Join(dir, "app")
+	app := func(args ...string) string {
+		t.Helper()
+		c := exec.Command(exe, args...)
+		c.Dir, c.Env = dir, append(os.Environ(), "DATABASE_URL="+dsn, "Z0_DEV_DATABASE_URL="+dev, "Z0_SCHEMA_CHECK=")
+		out, err := c.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	gocmd("build", "-o", "app", ".")
+	app("init", "--owner", "ann")
+	app("migrate", "diff", "initial")
+
+	seedFile := filepath.Join(dir, "policy", "seed.json")
+	seed, err := os.ReadFile(seedFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		filepath.Join(dir, "z0", "schema", "payment.go"): blocks["go"][0],
+		filepath.Join(dir, "payment_test.go"):            blocks["go"][1],
+		seedFile:                                         strings.TrimSuffix(strings.TrimSpace(string(seed)), "]") + "," + blocks["json"][0] + "]",
+	} {
+		if err := os.WriteFile(name, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := run([]string{"generate", filepath.Join(dir, "z0", "schema")}, io.Discard, os.Stderr); code != 0 {
+		t.Fatalf("generate: exit %d", code)
+	}
+	gocmd("build", "-o", "app", ".")
+	file, err := os.ReadFile(filepath.Join(dir, app("migrate", "diff", "payment")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(file), "CREATE TABLE"); n != 1 || !strings.Contains(string(file), `CREATE TABLE "payments"`) {
+		t.Fatalf("the migration after the initial one makes %d tables, want payments alone:\n%s", n, file)
+	}
+	db, err := pgx.Connect(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(t.Context(), string(file))
+	_ = db.Close(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app("migrate", "lint")
+	app("migrate", "check")
+	gocmd("test", "-count=1", ".")
+
+	url, stop := startBinary(t, dir, exe, "DATABASE_URL="+dsn, "Z0_SCHEMA_CHECK=", "DEV_LOGIN=1")
+	defer stop()
+	a := api{t, url}
+	a.want(403, "ann", "GET", "/payments", "")
+	type rec struct {
+		ID, Resource string
+		Active       string `json:"active_version_id"`
+	}
+	list := func(path string) []rec {
+		t.Helper()
+		var l struct{ Items []rec }
+		if err := json.Unmarshal([]byte(a.want(200, "ann", "GET", path, "")), &l); err != nil {
+			t.Fatal(err)
+		}
+		return l.Items
+	}
+	decisions := list("/decisions")
+	i := slices.IndexFunc(decisions, func(d rec) bool { return d.Resource == "payment" })
+	if i < 0 || decisions[i].Active != "" {
+		t.Fatalf("the next start does not keep the new table as a version not in force: %+v", decisions)
+	}
+	self := "/decisions/" + decisions[i].ID
+	versions := list("/decision_versions?decision_id=" + decisions[i].ID)
+	if len(versions) != 1 {
+		t.Fatalf("the decision has %d versions, want the one of the seed", len(versions))
+	}
+	_, _, etag := a.do("ann", "GET", self, "")
+	a.want(200, "ann", "POST", self+"/activate", `{"active_version_id":"`+versions[0].ID+`"}`, "If-Match", etag)
+	a.want(200, "ann", "GET", "/payments", "")
 }
 
 // shBlock is the first sh block of a document of this repository.

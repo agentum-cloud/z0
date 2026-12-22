@@ -154,13 +154,21 @@ func (Invoice) Fields() []z0.Field {
 }
 `
 
+// agentsTemplate points an AI agent that works on the app to the guide of the z0 version the app uses.
+const agentsTemplate = `# For an AI agent that works on this application
+
+This application is built with z0. Before you change it, read ` + "`AGENTS.md`" + ` of the z0 version in ` + "`go.mod`" + `: the file is in the directory this prints.
+
+    go list -m -f '{{.Dir}}' github.com/agentum-cloud/z0
+`
+
 // refusal is an error of the request, not of the machine: exit 2.
 type refusal string
 
 func (r refusal) Error() string { return string(r) }
 
-// initApp writes main.go, dev.go (the trial login), policy/seed.json (the first permission table), z0/schema/invoice.go and z0/migrations/ into
-// dir, then the list of the schema types. The table is put in force by `<app> init --owner ID`. It writes nothing when dir has no go.mod or
+// initApp writes main.go, dev.go (the trial login), AGENTS.md (where an AI agent finds the guide), policy/seed.json (the first permission
+// table), z0/schema/invoice.go and z0/migrations/ into dir, then the list of the schema types. The table is put in force by `<app> init --owner ID`. It writes nothing when dir has no go.mod or
 // already holds one of them.
 func initApp(dir string, stdout io.Writer) error {
 	mod, err := generate.ModulePath(filepath.Join(dir, "go.mod"))
@@ -170,7 +178,7 @@ func initApp(dir string, stdout io.Writer) error {
 	} else if err != nil {
 		return err
 	}
-	for _, name := range []string{"main.go", "dev.go", "policy", "z0"} {
+	for _, name := range []string{"main.go", "dev.go", "AGENTS.md", "policy", "z0"} {
 		if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
 			return refusal(fmt.Sprintf("%s already exists in %s: nothing written", name, dir))
 		}
@@ -186,6 +194,7 @@ func initApp(dir string, stdout io.Writer) error {
 	files := map[string]string{
 		filepath.Join(dir, "main.go"):          strings.Replace(mainTemplate, "SCHEMA_IMPORT", strconv.Quote(mod+"/z0/schema"), 1),
 		filepath.Join(dir, "dev.go"):           devTemplate,
+		filepath.Join(dir, "AGENTS.md"):        agentsTemplate,
 		filepath.Join(policy, "seed.json"):     seedTemplate,
 		filepath.Join(schemaDir, "invoice.go"): invoiceTemplate,
 		// git keeps no empty directory.
@@ -199,7 +208,7 @@ func initApp(dir string, stdout io.Writer) error {
 	if _, err := generate.Generate(schemaDir); err != nil {
 		return err
 	}
-	say(stdout, "z0 init: wrote main.go, dev.go, policy/seed.json, z0/schema/invoice.go, z0/schema/"+generate.File+", z0/migrations/")
+	say(stdout, "z0 init: wrote main.go, dev.go, AGENTS.md, policy/seed.json, z0/schema/invoice.go, z0/schema/"+generate.File+", z0/migrations/")
 	say(stdout, "z0 init: policy/seed.json lets a signed-in user create invoices and reach only their own: the first start puts it in force, or `go run . init --owner ann`, and then ann alone may change it; every other resource is closed until a table names it (docs/policy.md)")
 	say(stdout, "z0 init: every request is refused until there is a sign-in. For a TRIAL only, on this machine only: `DEV_LOGIN=1 go run .` takes the token ann or bob, with no password (dev.go). Before you serve anyone, delete dev.go and wire z0.WithAuth (docs/auth.md)")
 	return nil

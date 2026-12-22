@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Command z0 is the tool of the z0 library. `z0 init [dir]` writes a first application (main.go, one example schema, its first
-// permission table, a trial login, z0/migrations) into a directory that has a go.mod and none of main.go, dev.go, policy and z0; `z0 generate [dir]` writes schemas_gen.go, the list of the schema types of the package in
+// permission table, a trial login, a pointer for an AI agent, z0/migrations) into a directory that has a go.mod and none of main.go, dev.go, AGENTS.md, policy and z0; `z0 generate [dir]` writes schemas_gen.go, the list of the schema types of the package in
 // dir (default "."), or for `z0 generate dir/...` the schema types of every module package under dir and `Seed`, one z0.WithSeed per
 // <module>/seed/*.json file (run as z0.Run(app.All, app.Seed...)); `z0 generate -check [dir]` writes nothing and exits 1 when the file is out of date, for CI. Exit codes: 0 ok,
 // 1 error, 2 usage.
@@ -18,7 +18,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/generate"
 )
 
-const usage = `usage: z0 init [dir]   write main.go, dev.go (a trial login), policy/seed.json, an example schema and z0/migrations into dir (default .)
+const usage = `usage: z0 init [dir]   write main.go, dev.go (a trial login), AGENTS.md (for an AI agent), policy/seed.json, an example schema and z0/migrations into dir (default .)
        z0 generate [-check] [dir]   write schemas_gen.go, the list of the schema types of the package in dir (default .);
                                     dir/... lists every module package under dir and adds Seed, one WithSeed per <module>/seed/*.json`
 

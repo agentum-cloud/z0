@@ -1,0 +1,155 @@
+# AGENTS.md: writing an application on z0
+
+For an AI agent that writes an app on z0. This copy matches the version in the app's `go.mod`; the links are files beside it, in the directory
+`go list -m -f '{{.Dir}}' github.com/agentum-cloud/z0` prints. `go doc github.com/agentum-cloud/z0` lists every public name. z0 serves the
+API, OpenAPI, hypermedia, `/mcp` and `/_explorer` from the declarations: write no handler, SQL or role check for them.
+
+## Add a resource
+
+1. **Declare it**, one file in `z0/schema/`:
+
+```go
+package schema
+
+import "github.com/agentum-cloud/z0"
+
+type Payment struct{ z0.Schema }
+
+func (Payment) Fields() []z0.Field {
+	return []z0.Field{
+		z0.Decimal("amount", 10, 2).Min(0),
+		z0.Enum("status").Values("received", "refunded").Default("received").Strict().Filter(),
+		z0.Text("refund_reason").Optional(),
+	}
+}
+
+func (Payment) Edges() []z0.Edge { return []z0.Edge{z0.To("invoice", Invoice{}).Immutable()} }
+
+func (Payment) Actions() []z0.Action {
+	return []z0.Action{z0.Act("refund").Sets("status", "refunded").From("received").Input("refund_reason").HighImpact()}
+}
+```
+
+2. **`go generate ./...`** lists it. Forgotten, the resource is silently not served. In CI: `go tool z0 generate -check ./z0/schema`.
+3. **`go run . migrate diff NAME`** writes the SQL. It needs `Z0_DEV_DATABASE_URL`, an empty scratch database, never `DATABASE_URL`. The first
+   file holds every table, core's too: on a database made by `go run . ddl` (the quickstart), write and commit `go run . migrate diff initial`
+   before you change the schema, and do not apply that file there. z0 never runs DDL: apply each later file with the team's tool. Then
+   `go run . migrate lint` and `go run . migrate check`. A rename is a drop and an add: the data is lost
+   ([migrations](docs/schema.md#5-migrations-and-the-check-at-start)).
+4. **Give it a permission table**, else every request to it is a 403. This entry goes into the list of `policy/seed.json`:
+
+```json
+{"name": "payment", "resource": "payment", "table": {
+  "hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"},
+  "rows": [
+    {"key": "refunded-stays", "then": {"effect": "deny"}, "when": {"all": [
+      {"field": "$request.action", "in": ["update", "patch", "delete"]}, {"field": "$old.status", "eq": "refunded"}]}},
+    {"key": "own", "then": {"effect": "allow"}, "when": {"field": "created_by", "eq": {"ref": "$actor.id"}}}]}}
+```
+
+5. **Test it** (below), refusals too.
+
+## Who may do what is rows, never Go
+
+- z0 has no roles and no policy method. A deny row wins, and fires on an unknown value too; what no row allows is refused
+  ([policy](docs/policy.md)).
+- **A seed is first data only.** The first start on a database puts it in force. Later, a start saves an edited or added entry as a
+  version that is *not* in force, your new resource's too. An owner (named by `go run . init --owner ID`) activates it: `GET /decisions` finds the
+  decision, `GET /decision_versions?decision_id=<id>` the version, then `POST /decisions/{id}/activate` with `If-Match` and
+  `{"active_version_id": "<id>"}`.
+- To change a table in force, `POST /decision_versions` `{"decision_id", "table"}`, then activate. A version is never edited; a rollback activates
+  an old one. Never write these tables with SQL.
+- `$request.kind` tells a `person` from an `agent` or a `service`. "Only a person" is a deny row with `ne` `"person"`.
+- A 403 names the deny `row` that fired: change the request or the table, not the code.
+
+## Steps, edges, effects
+
+- A step of a record is a declared action. `refund` is `POST /payments/{id}/refund`, with its own scope (`payments:refund`), and rows read its
+  name in `$request.action`. A PATCH that makes the same step *is* that action. `Strict()` leaves no other way
+  ([actions](docs/schema.md#actions)).
+- `HighImpact()` marks what pays, deletes or sends outside, so a client asks its person first. It refuses nothing.
+- An edge `invoice` makes the field `invoice_id`: do not declare it. A body that names a record the caller cannot get is a 400
+  `unknown_reference`.
+- A check no row can say is a [Hook](docs/schema.md#hooks). It runs in the transaction and may run again: no mail, no HTTP call. Those go in a
+  handler of `z0.WithPlugin`, run after the commit, at least once ([outbox](docs/outbox.md)).
+
+## What a client meets
+
+- A write to a record needs `If-Match` with the `ETag` it read: 428 without, 412 when stale. To retry safely, send an `Idempotency-Key`.
+- An unknown field or query parameter is a 400 and an unknown route a 404, never ignored. A record the caller may not see is a 404.
+- With `Accept: application/vnd.z0+json`, a record lists its `_controls`. One the user may not use now is absent: build no URL
+  ([hypermedia](docs/hypermedia.md#6-controls)). `GET /catalogue.json` lists every operation.
+
+## When it does not start
+
+- *does not match the declarations*: apply the migration. `Z0_SCHEMA_CHECK=warn` only hides the fault.
+- *lets a request with no user in*: add a sign-in ([auth](docs/auth.md)). `DEV_LOGIN=1` and `Z0_ALLOW_NO_SIGN_IN=1` are for a trial.
+- `closed, no table` is a warning: that resource answers 403 until a table is in force.
+
+## Test
+
+`Z0_TEST_PG` names a PostgreSQL 18 whose user may create databases; with none, the tests fail. `z0.WithActor` sets no kind: to test a row on
+`$request.kind`, give `z0.WithAuth` a verifier of the test. In package `main` (with your module path):
+
+```go
+package main
+
+import (
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path"
+	"strings"
+	"testing"
+
+	"example.com/shop/z0/schema"
+	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/pgtest"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == "ddl" {
+		main() // prints the tables
+	}
+	os.Exit(pgtest.Run(m))
+}
+
+func TestRefund(t *testing.T) {
+	ddl, err := exec.Command(os.Args[0], "ddl").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := pgxpool.New(t.Context(), pgtest.FromDDL(t, string(ddl)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	app, err := z0.New(schema.All, z0.WithSeed(seed), z0.WithPool(pool))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	do := func(want int, actor, method, url, etag, body string) (location, newTag string) {
+		t.Helper()
+		r := httptest.NewRequest(method, url, strings.NewReader(body))
+		r.Host = "localhost"
+		r.Header.Set("Content-Type", "application/json")
+		if etag != "" {
+			r.Header.Set("If-Match", etag)
+		}
+		w := httptest.NewRecorder()
+		app.ServeHTTP(w, r.WithContext(z0.WithActor(r.Context(), actor)))
+		if w.Code != want {
+			t.Fatalf("%s %s as %s: %d, want %d: %s", method, url, actor, w.Code, want, w.Body)
+		}
+		return w.Header().Get("Location"), w.Header().Get("ETag")
+	}
+	invoice, _ := do(201, "ann", "POST", "/invoices", "", `{"number":"A-1","issued":"2026-01-02","amount":"10.00"}`)
+	payment, etag := do(201, "ann", "POST", "/payments", "", `{"amount":"10.00","invoice_id":"`+path.Base(invoice)+`"}`)
+	do(404, "bob", "GET", payment, "", "")
+	do(428, "ann", "POST", payment+"/refund", "", `{}`)
+	_, etag = do(200, "ann", "POST", payment+"/refund", etag, `{}`)
+	do(403, "ann", "DELETE", payment, etag, "") // the row refunded-stays
+}
+```

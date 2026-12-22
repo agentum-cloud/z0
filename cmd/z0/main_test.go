@@ -131,12 +131,13 @@ func TestInitWritesNothingWhenItCannotStart(t *testing.T) {
 		pre  func(dir string)
 		code int
 	}{
-		"z0 exists":       {[]string{"init"}, func(d string) { _ = os.Mkdir(filepath.Join(d, "z0"), 0o755) }, 2},
-		"policy exists":   {[]string{"init"}, func(d string) { _ = os.Mkdir(filepath.Join(d, "policy"), 0o755) }, 2},
-		"dev.go exists":   {[]string{"init"}, func(d string) { _ = os.WriteFile(filepath.Join(d, "dev.go"), nil, 0o644) }, 2},
-		"flag after args": {[]string{"init", "-nope"}, func(string) {}, 2},
-		"old meta flag":   {[]string{"init", "-meta", "person-only"}, func(string) {}, 2},
-		"old owner flag":  {[]string{"init", "-owner", "ann"}, func(string) {}, 2},
+		"z0 exists":        {[]string{"init"}, func(d string) { _ = os.Mkdir(filepath.Join(d, "z0"), 0o755) }, 2},
+		"policy exists":    {[]string{"init"}, func(d string) { _ = os.Mkdir(filepath.Join(d, "policy"), 0o755) }, 2},
+		"dev.go exists":    {[]string{"init"}, func(d string) { _ = os.WriteFile(filepath.Join(d, "dev.go"), nil, 0o644) }, 2},
+		"AGENTS.md exists": {[]string{"init"}, func(d string) { _ = os.WriteFile(filepath.Join(d, "AGENTS.md"), nil, 0o644) }, 2},
+		"flag after args":  {[]string{"init", "-nope"}, func(string) {}, 2},
+		"old meta flag":    {[]string{"init", "-meta", "person-only"}, func(string) {}, 2},
+		"old owner flag":   {[]string{"init", "-owner", "ann"}, func(string) {}, 2},
 	} {
 		dir := t.TempDir()
 		_ = os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/shop\n\nrequire github.com/agentum-cloud/z0 v0.0.0\n"), 0o644)
@@ -168,10 +169,10 @@ func TestInitExitCodes(t *testing.T) {
 		say   string // a part of the line printed
 		files int    // regular files in the directory afterwards
 	}{
-		{"ok", func(d string) { write(d, "go.mod", gomod) }, func(d string) []string { return []string{"init", d} }, 0, "wrote main.go", 7},
+		{"ok", func(d string) { write(d, "go.mod", gomod) }, func(d string) []string { return []string{"init", d} }, 0, "wrote main.go", 8},
 		{"comment after module", func(d string) {
 			write(d, "go.mod", "module example.com/a/v2 // the shop\n\ngo 1.27\n\nrequire github.com/agentum-cloud/z0 v0.0.0\n")
-		}, func(d string) []string { return []string{"init", d} }, 0, "wrote main.go", 7},
+		}, func(d string) []string { return []string{"init", d} }, 0, "wrote main.go", 8},
 		{"no go.mod", func(string) {}, func(d string) []string { return []string{"init", d} }, 2, "run go mod init first", 0},
 		{"main.go exists", func(d string) { write(d, "go.mod", gomod); write(d, "main.go", "package main\n") }, func(d string) []string { return []string{"init", d} }, 2, "main.go already exists", 2},
 		{"z0 exists", func(d string) { write(d, "go.mod", gomod); write(d, "z0/keep", "") }, func(d string) []string { return []string{"init", d} }, 2, "z0 already exists", 2},

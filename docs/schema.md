@@ -29,9 +29,9 @@ empty or a loopback address, and it refuses a request that is not from this mach
 one in front of the trial login. With it off a new app has no sign-in, so every request is refused, by design. Before you serve anyone, delete `dev.go` and wire
 a real sign-in in `main.go` (`z0.WithAuth`, `docs/auth.md`).
 
-`z0 init [dir]` refuses a directory without a `go.mod` (exit 2) and one that already holds `main.go`, `dev.go`, `policy/` or `z0/` (exit 2,
-nothing written). It writes `main.go` (the `go:generate` directive and `z0.Run`), `dev.go` (the trial login), `policy/seed.json` (the first
-permission table), `z0/schema/invoice.go` (one resource of four fields), `z0/schema/schemas_gen.go` and `z0/migrations/` (a `.gitkeep`). It
+`z0 init [dir]` refuses a directory without a `go.mod` (exit 2) and one that already holds `main.go`, `dev.go`, `AGENTS.md`, `policy/` or `z0/` (exit 2,
+nothing written). It writes `main.go` (the `go:generate` directive and `z0.Run`), `dev.go` (the trial login), `AGENTS.md` (it points an AI agent that
+works on the app to the [guide](../AGENTS.md) of the z0 version in `go.mod`), `policy/seed.json` (the first permission table), `z0/schema/invoice.go` (one resource of four fields), `z0/schema/schemas_gen.go` and `z0/migrations/` (a `.gitkeep`). It
 runs and downloads nothing. The table has one row: a signed-in user creates invoices, and reads and changes only those they created.
 
 `<app> init --owner OWNER` needs PostgreSQL (`DATABASE_URL`, the tables of `<app> ddl`, the step above). It puts the first tables in force (`docs/policy.md`): the app's own, and those of the decisions for OWNER, who alone may then change a table. The same owner again writes nothing; an owner never declared before is a hand-over, which puts the tables of the decisions in force for the new one and leaves the app's own as they are; one declared earlier changes nothing, and the command says so. OWNER is the actor id as given, unless a module turns it into one (`Plugin.OwnerKey and Plugin.OwnerResolve`: `contrib/identity` finds or makes the user of an email address, whose address must be verified). A start with no owner declared puts the app's own tables in force too, and nobody may change them. Every resource you add is closed until a table names it. The generated code never executes anything from a table.
