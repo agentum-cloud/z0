@@ -1,7 +1,7 @@
 # AGENTS.md: writing an application on z0
 
 For an AI agent that writes an app on z0. This copy matches the version in the app's `go.mod`; the links are files beside it, in the directory
-`go list -m -f '{{.Dir}}' github.com/agentum-cloud/z0` prints. `go doc github.com/agentum-cloud/z0` lists every public name. z0 serves the
+`go list -m -f '{{.Dir}}' github.com/agentum-cloud/z0` prints. `go doc -all github.com/agentum-cloud/z0` lists every public name. z0 serves the
 API, OpenAPI, hypermedia, `/mcp` and `/_explorer` from the declarations: write no handler, SQL or role check for them.
 
 ## Add a resource
@@ -33,7 +33,7 @@ func (Payment) Actions() []z0.Action {
 2. **`go generate ./...`** lists it. Forgotten, the resource is silently not served. In CI: `go tool z0 generate -check ./z0/schema`.
 3. **`go run . migrate diff NAME`** writes the SQL. It needs `Z0_DEV_DATABASE_URL`, an empty scratch database, never `DATABASE_URL`. The first
    file holds every table, core's too: on a database made by `go run . ddl` (the quickstart), write and commit `go run . migrate diff initial`
-   before you change the schema, and do not apply that file there. z0 never runs DDL: apply each later file with the team's tool. Then
+   before you change the schema, and do not apply that file there: mark it as applied in the team's tool. z0 never runs DDL: apply each later file with the team's tool. Then
    `go run . migrate lint` and `go run . migrate check`. A rename is a drop and an add: the data is lost
    ([migrations](docs/schema.md#5-migrations-and-the-check-at-start)).
 4. **Give it a permission table**, else every request to it is a 403. This entry goes into the list of `policy/seed.json`:
@@ -54,12 +54,15 @@ func (Payment) Actions() []z0.Action {
 - z0 has no roles and no policy method. A deny row wins, and fires on an unknown value too; what no row allows is refused
   ([policy](docs/policy.md)).
 - **A seed is first data only.** The first start on a database puts it in force. Later, a start saves an edited or added entry as a
-  version that is *not* in force, your new resource's too. An owner (named by `go run . init --owner ID`) activates it: `GET /decisions` finds the
+  version that is *not* in force, your new resource's too. The app's owner (named once, by `go run . init --owner ID`) activates it: `GET /decisions` finds the
   decision, `GET /decision_versions?decision_id=<id>` the version, then `POST /decisions/{id}/activate` with `If-Match` and
   `{"active_version_id": "<id>"}`.
+- **Never run `init --owner` with another ID to get past a refusal.** It hands the decision tables to that ID, shuts the owner out and drops the rows
+  they added to core's tables. Naming the old owner again does not undo it. Ask the owner.
 - To change a table in force, `POST /decision_versions` `{"decision_id", "table"}`, then activate. A version is never edited; a rollback activates
   an old one. Never write these tables with SQL.
 - `$request.kind` tells a `person` from an `agent` or a `service`. "Only a person" is a deny row with `ne` `"person"`.
+  It is the kind of the token: outside `/mcp`, an AI that sends a person's token passes as that person ([auth](docs/auth.md)).
 - A 403 names the deny `row` that fired: change the request or the table, not the code.
 
 ## Steps, edges, effects
@@ -83,7 +86,7 @@ func (Payment) Actions() []z0.Action {
 ## When it does not start
 
 - *does not match the declarations*: apply the migration. `Z0_SCHEMA_CHECK=warn` only hides the fault.
-- *lets a request with no user in*: add a sign-in ([auth](docs/auth.md)). `DEV_LOGIN=1` and `Z0_ALLOW_NO_SIGN_IN=1` are for a trial.
+- *let a request with no user in*: add a sign-in ([auth](docs/auth.md)). `DEV_LOGIN=1` and `Z0_ALLOW_NO_SIGN_IN=1` are for a trial.
 - `closed, no table` is a warning: that resource answers 403 until a table is in force.
 
 ## Test
