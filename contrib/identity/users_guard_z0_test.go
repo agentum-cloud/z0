@@ -132,7 +132,7 @@ func TestAPersonCannotProveTheirOwnAddressByTheRoute(t *testing.T) {
 	access := s(tk, "access_token")
 	r.sql(t, `UPDATE users SET email_verified_at = NULL WHERE id = $1`, id)
 	_, _, h := r.do(t, "GET", "/users/"+id, access, "")
-	if c, out, _ := r.do(t, "POST", "/users/"+id+"/proof", access, `{"email_verified_at":"2001-01-01T00:00:00Z"}`, "If-Match", h.Get("ETag")); c != 403 {
+	if c, out, _ := r.do(t, "POST", "/users/"+id+"/verify_email", access, `{"email_verified_at":"2001-01-01T00:00:00Z"}`, "If-Match", h.Get("ETag")); c != 403 {
 		t.Errorf("ann proves her own address: %d %v, want 403", c, out)
 	}
 	if n := r.count(t, `SELECT count(*) FROM users WHERE email_verified_at IS NOT NULL`); n != 0 {

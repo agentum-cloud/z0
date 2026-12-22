@@ -128,7 +128,7 @@ func TestMasterStaffOnly(t *testing.T) {
 
 // P1 (cases 7, 14, 15): a seed flow that reads $old and $new of email_verified_at starts one run when identity proves an address (the module's
 // own confirmed fact, a write with no actor): none for a sign-up that is not proved, and none for a later proof of an address that was verified
-// already (a password reset). The trigger names the action, user.proof: a flow on user.patch hears none of the proofs (measured), though the
+// already (a password reset). The trigger names the action, user.verify_email: a flow on user.patch hears none of the proofs (measured), though the
 // event's Op is patch (docs/identity.md, "Events of the user").
 //
 // ann's first run ends before her reset, so one_run_per_record refuses nothing and only the $old atom can keep the reset from a second run;
@@ -144,7 +144,7 @@ func TestProbeP1VerifiedAddressStartsOneRun(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			w := erptest.New(t, erptest.Seed([]byte(`[{"name":"p1-verified","definition":{"trigger":{"type":"user.proof","criteria":{"all":[`+c.criteria+`]}},
+			w := erptest.New(t, erptest.Seed([]byte(`[{"name":"p1-verified","definition":{"trigger":{"type":"user.verify_email","criteria":{"all":[`+c.criteria+`]}},
 				"steps":[{"stepId":"read","operationId":"get_user","parameters":{"id":"$input.id"}}]}}]`)))
 			w.AddRows("user", flowRow("p1-reads", "p1-verified", "get"))
 			fid := w.FlowID("p1-verified")

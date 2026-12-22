@@ -549,7 +549,7 @@ func TestCase13AccessExpires(t *testing.T) {
 }
 
 // TestCase14OnboardingAfterVerify: each sign-up whose address is proved gets one trial workspace of 14 days and a welcome (the flow
-// people-welcome on user.proof); a later proof of the same address (a password reset) makes none, and neither does the proof of the owner or of
+// people-welcome on user.verify_email); a later proof of the same address (a password reset) makes none, and neither does the proof of the owner or of
 // an invited person. Eleven days before the end the flow
 // people-trial-nudge reminds the person, and at the end people-trial-end expires the trial. The person renames their workspace and nothing
 // else; staff move the end of a trial, never of one that ended.

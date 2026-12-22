@@ -71,7 +71,7 @@ so a second code of one purpose to one address (a second invitation, a resend) i
 
 | Probe | Cases | Result |
 |---|---|---|
-| P1 a flow on the proof of an address starts one run | 7, 14, 15 | pass, with the trigger `user.proof`. ann's first run ends before her reset, so only the `$old` atom refuses the second run; the control without it counts 2. A flow on `user.patch` hears no proof, though the event's Op is `patch` (`docs/identity.md`, "Events of the user") |
+| P1 a flow on the proof of an address starts one run | 7, 14, 15 | pass, with the trigger `user.verify_email`. ann's first run ends before her reset, so only the `$old` atom refuses the second run; the control without it counts 2. A flow on `user.patch` hears no proof, though the event's Op is `patch` (`docs/identity.md`, "Events of the user") |
 | P2 a flow step calls `disable` on a user, under a row that names the flow | 8 | pass; the person's token is 401 after it |
 | P3 a step lists, and a later step reads the first id | 6, 15 | pass since 19.10: a call step of a list is a list step, which keeps `$steps.<step>.ids` and `.first`, ids only (`docs/flow.md`, "a list"); a later step gets a field by the id. Case 15's round robin takes the first of a list sorted by the instant each rep was last given a lead (support's README says why no counter) |
 | P4 `each` over a list filtered by an edge (`vendor_id`) | 2, 17 | pass |

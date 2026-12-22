@@ -239,7 +239,7 @@ A token's Principal from `idp` alone has the bare `sub`; wrap it with `Linked`. 
 
 ## Events of the user: a flow or a handler after a sign-up
 
-Each write of `users` the module makes is a write of the engine (one `z0.Do` as the person it is for; for a proof, a change and a factor, as the module's own confirmed fact, see below), so a handler (`z0.WithPlugin`) that selects the resource `user` hears it like a write of core, and a rolled-back write leaves no row. The writes, by `Op` of the event (its `Type` is `user.<op>`, or `user.<action>` for a write of an action: a flow triggered by the proof of an address names `user.proof`, not `user.patch`):
+Each write of `users` the module makes is a write of the engine (one `z0.Do` as the person it is for; for a proof, a change and a factor, as the module's own confirmed fact, see below), so a handler (`z0.WithPlugin`) that selects the resource `user` hears it like a write of core, and a rolled-back write leaves no row. The writes, by `Op` of the event (its `Type` is `user.<op>`, or `user.<action>` for a write of an action: a flow triggered by the proof of an address names `user.verify_email`, not `user.patch`):
 
 | When | `Op` | What `Match` sees (`Old` / `New`) |
 |---|---|---|
