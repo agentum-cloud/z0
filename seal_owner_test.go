@@ -532,10 +532,15 @@ func TestARenamedReplacementOfAPluginsTypeIsRefused(t *testing.T) {
 	}
 }
 
-// PtrHoard embeds a pointer to the plugin's type; DeepHoard has one at depth two.
+// PtrHoard embeds a pointer to the plugin's type; DeepHoard has one at depth two; PlainHoard embeds one to a type with no method.
 type (
-	PtrHoard  struct{ *Hoard }
-	DeepHoard struct{ PtrHoard }
+	PtrHoard   struct{ *Hoard }
+	DeepHoard  struct{ PtrHoard }
+	PlainHoard struct {
+		Hoard
+		*Methodless
+	}
+	Methodless struct{}
 )
 
 // A schema whose embedded pointer is nil is refused at the start, naming the type and the pointer: its promoted methods would panic. It is one of
@@ -559,7 +564,7 @@ func TestANilEmbeddedPointerIsRefusedAtTheStart(t *testing.T) {
 			t.Errorf("%s: %v, want %q", name, err, c.want)
 		}
 	}
-	for _, s := range []Interface{PtrHoard{&Hoard{}}, DeepHoard{PtrHoard{&Hoard{}}}} {
+	for _, s := range []Interface{PtrHoard{&Hoard{}}, DeepHoard{PtrHoard{&Hoard{}}}, PlainHoard{}} { // a nil pointer that gives no method harms nothing
 		if r, _, err := resourceOf(s); err != nil || len(r.Fields) == 0 {
 			t.Errorf("%T with a value: %v, %d fields", s, err, len(r.Fields))
 		}

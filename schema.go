@@ -157,10 +157,14 @@ func elem(t reflect.Type) reflect.Type {
 	return t
 }
 
-// nilEmbed is the type of an embedded pointer or interface of v, at any depth, that is nil (a method v has through it panics), nil for none.
+// nilEmbed is the type of an embedded pointer or interface of v, at any depth, that is nil and has methods (one v has through it
+// panics), nil for none.
 func nilEmbed(v reflect.Value, seen map[reflect.Type]bool) reflect.Type {
 	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
 		if v.IsNil() {
+			if v.Type().NumMethod() == 0 {
+				return nil
+			}
 			return v.Type()
 		}
 		v = v.Elem()
