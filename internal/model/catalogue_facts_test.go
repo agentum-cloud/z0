@@ -94,6 +94,21 @@ func TestTheErrorsOfARowAreTheCodesOfItsOutcomes(t *testing.T) {
 			t.Errorf("%s: Errors %v do not follow Hooked, Move, Version and Idempotent", o.Name, o.Errors)
 		}
 	}
+	// a view's moves (core's outbox_message) are an override's, whose If-Match is optional: a stale one is 412, none or an empty one is no 428
+	view := Resource{Name: "message", Plural: "messages", ReadOnly: true, Actions: []Action{{Name: "retry"}, {Name: "discard"}}}
+	moves := 0
+	for _, o := range Catalogue(view) {
+		if !o.Version {
+			continue
+		}
+		moves++
+		if slices.Contains(o.Errors, "precondition_required") || !slices.Contains(o.Errors, "precondition_failed") {
+			t.Errorf("%s of a view: Errors %v, want precondition_failed and no precondition_required", o.Name, o.Errors)
+		}
+	}
+	if moves != 2 {
+		t.Errorf("a view has %d moves, want 2", moves)
+	}
 }
 
 // TestHookAndEdgeCodesAreListedOnlyWhereTheyCanHold: a resource with no Hook lists no hook_refused (nor does the batch of an app with

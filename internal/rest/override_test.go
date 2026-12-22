@@ -213,18 +213,19 @@ func TestABatchOfOutsideMovesIsTheRunners(t *testing.T) {
 }
 
 // IfMatch is the optional If-Match of an outbox move (W6-OV L-5): none is 0, a version of z0's either form is that version, one z0 did
-// not issue is -1, * is no condition (19.13b L-2: a read of a row that is not there answers 404), and a header that cannot be used is
-// answered (400 for a list) and refused.
+// not issue is -1, * is no condition (19.13b L-2: a read of a row that is not there answers 404), an empty header is none (never 428), and
+// a header that cannot be used is answered (400 for a list) and refused.
 func TestIfMatchIsOptionalAndReadAsAWritesIs(t *testing.T) {
 	t.Parallel()
+	const none = "(none)"
 	for _, c := range []struct {
 		h    string
 		want int64
 		ok   bool
 		code int
-	}{{"", 0, true, 200}, {`"3"`, 3, true, 200}, {`"3.z0"`, 3, true, 200}, {`W/"3"`, -1, true, 200}, {`"x"`, -1, true, 200}, {"*", 0, true, 200}, {" * ", 0, true, 200}, {`"1", "2"`, 0, false, 400}, {`*, "2"`, 0, false, 400}} {
+	}{{none, 0, true, 200}, {"", 0, true, 200}, {" ", 0, true, 200}, {`"3"`, 3, true, 200}, {`"3.z0"`, 3, true, 200}, {`W/"3"`, -1, true, 200}, {`"x"`, -1, true, 200}, {"*", 0, true, 200}, {" * ", 0, true, 200}, {`"1", "2"`, 0, false, 400}, {`*, "2"`, 0, false, 400}} {
 		req := httptest.NewRequest("POST", "/outbox_messages/x/retry", nil)
-		if c.h != "" {
+		if c.h != none {
 			req.Header.Set("If-Match", c.h)
 		}
 		w := httptest.NewRecorder()

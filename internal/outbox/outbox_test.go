@@ -214,6 +214,7 @@ func TestTheRunnerUsesReadCommittedAlone(t *testing.T) {
 	ctx, stop := context.WithTimeout(t.Context(), 30*time.Second)           // a loaded host may take seconds for the DELETE: the run ends when the row is gone
 	done := make(chan struct{})
 	go func() { defer close(done); r.Run(ctx) }() // its first act is the purge
+	defer func() { stop(); <-done }()             // a t.Fatal below stops Run too: rcOnly's t.Error after the test ended would panic
 	kept := true
 	for deadline := time.Now().Add(20 * time.Second); kept && time.Now().Before(deadline); {
 		if err := s.View(t.Context(), func(tx model.Tx) (err error) { _, kept, err = tx.Message(good, "h"); return err }); err != nil {
@@ -223,8 +224,6 @@ func TestTheRunnerUsesReadCommittedAlone(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 	}
-	stop()
-	<-done
 	if kept {
 		t.Error("the purge kept the delivered row")
 	}

@@ -254,7 +254,8 @@ func (op *Operation) describe(r Resource, edge bool) {
 	add(op.Method == "GET", "timeout")             // a read the database cancelled at its statement timeout
 	add(op.Method == "GET", "invalid_query")       // a list refuses a parameter it does not know; a get answers 200 to one, but ?expand=x is refused, an edge or not
 	add(op.Body != BodyNone && op.Body != BodyFile, "invalid_body", "unsupported_media")
-	add(op.Version, "precondition_failed", "precondition_required")
+	add(op.Version, "precondition_failed")
+	add(op.Version && !r.ReadOnly, "precondition_required") // a view's moves are an override's, whose If-Match is optional: none, an empty one or * is no condition
 	add(op.Version || op.Idempotent, "invalid_header")
 	add(op.Idempotent, "key_reused")
 	add(edge && (op.Body == BodyCreate || op.Body == BodyRecord || op.Body == BodyPatch || op.Body == BodyAction), CodeUnknownReference)

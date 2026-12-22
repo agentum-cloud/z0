@@ -4,6 +4,7 @@
 package postgres_test
 
 import (
+	"context"
 	"errors"
 	"os"
 	"strings"
@@ -169,6 +170,22 @@ func TestRequeueChangesADeadRowOnly(t *testing.T) {
 	}
 	if a.total() != before+3 {
 		t.Errorf("%d rows, want %d: a requeue wrote an outbox row", a.total(), before+3)
+	}
+}
+
+// A transaction that never began (a cancelled context: the BEGIN fails) names no step: failed is -1, so a /batch answers the error as its
+// own, never as item 0's (W6-OV).
+func TestAFailedBeginNamesNoStep(t *testing.T) {
+	t.Parallel()
+	a := newAdmin(t)
+	_, dead := a.rows("dead", "h")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if failed, err := a.st.OutboxSteps(ctx, []postgres.OutboxStep{{Judged: a.judged(dead[0])}}, false); failed != -1 || err == nil {
+		t.Errorf("the steps on a cancelled context: failed %d, %v; want -1 and the error", failed, err)
+	}
+	if s := a.statusOf(dead[0]); s != "dead" {
+		t.Errorf("the row is %s, want dead", s)
 	}
 }
 

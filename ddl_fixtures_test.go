@@ -4,6 +4,7 @@
 package z0
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,23 +13,35 @@ import (
 	"testing"
 )
 
-// ddlFixtures are the schema files the tests of the contribs and of the decision tables build their databases from: each holds core's tables as
-// `ddl` prints them (D177: they were edited by hand, a column at a time, when core's tables changed; the five of D177 are among them:
-// contrib/{settings,identity,storage-s3}/testdata/schema.sql by the glob, internal/decision/apptest/testdata/{lists,records}.sql by name; the root's
-// testdata/*.sql are held by join_test.go and run_test.go). The schemas of the apps of other tests are among them too (18.54: six missed a column
-// of core's): ui's menu_schema.sql, oidc's, the policy and Keycloak examples'. testdata/schema_before_digest.sql of identity is not: it is an
-// older release on purpose. The identity example's migrations are held by its own drift test.
+// ddlFixtures are the schema files the tests build their databases from: every .sql file under a testdata directory of the repository, of
+// any module, that creates one of core's tables, so each holds them as `ddl` prints them (D177: they were edited by hand, a column at a time,
+// when core's tables changed; 18.54 and W6-OV found five more a list by name had missed). The goldens are not among them: each is the whole
+// output of `ddl` or of `migrate`, held byte for byte by its own test. A file of an older release on purpose (the outbox fixtures of
+// internal/postgres) creates no table in `ddl`'s form; the identity example's migrations are no testdata and are held by its own drift test.
 func ddlFixtures(t *testing.T) []string {
 	t.Helper()
-	files, err := filepath.Glob("contrib/*/testdata/schema.sql")
-	if err != nil || len(files) == 0 {
-		t.Fatalf("no schema of a contrib: %v", err)
+	goldens := map[string]bool{"testdata/order.sql": true, "testdata/entry.sql": true, "testdata/post_topic.sql": true, "testdata/order_app.sql": true,
+		"internal/migrate/testdata/edges.sql": true}
+	var files []string
+	err := filepath.WalkDir(".", func(p string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case d.IsDir() && p != "." && (d.Name() == "node_modules" || strings.HasPrefix(d.Name(), ".")):
+			return filepath.SkipDir
+		case d.IsDir() || filepath.Ext(p) != ".sql" || goldens[filepath.ToSlash(p)] || !slices.Contains(strings.Split(filepath.ToSlash(filepath.Dir(p)), "/"), "testdata"):
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err == nil && strings.Contains(string(b), `CREATE TABLE "z0_`) {
+			files = append(files, p)
+		}
+		return err
+	})
+	if err != nil || len(files) < 15 { // the fifteen of 2026-12-22: six contribs' schema.sql, oidc's, ui's menu, four of apptest, three of the examples
+		t.Fatalf("the schema fixtures: %v %v", files, err)
 	}
-	for _, f := range []string{"lists", "records", "fixture", "schema_decisions"} {
-		files = append(files, "internal/decision/apptest/testdata/"+f+".sql")
-	}
-	return append(files, "contrib/ui/testdata/menu_schema.sql", "contrib/identity/oidc/testdata/schema.sql", "examples/policy/testdata/blog_schema.sql",
-		"examples/policy/testdata/grants_schema.sql", "examples/oidc-keycloak/testdata/schema.sql")
+	return files
 }
 
 // statements splits a DDL into its statements (a blank line ends one), the comment lines dropped.

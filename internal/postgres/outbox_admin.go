@@ -78,8 +78,10 @@ var errDryRun = errors.New("postgres: a dry run of the outbox steps")
 // changes no row rolls the whole transaction back, and failed is its index; one read of that row, in the same transaction, tells why (the
 // error only: the statement already ran): ErrOutboxGone, ErrOutboxNotDead for a row at its judged revision, ErrOutboxStale for one that changed
 // (a row named twice is changed by the first statement: the second meets it changed). dry rolls the transaction back when every statement passed.
+// An error before any statement (a BEGIN that failed) names no step: failed is -1.
 // Law: OverridePaths.req_batch_all_or_none
 func (s *Store) OutboxSteps(ctx context.Context, steps []OutboxStep, dry bool) (failed int, err error) {
+	failed = -1
 	err = s.runWith(ctx, RunOptions{ReadCommitted: true}, func(tx pgx.Tx) error {
 		failed = -1 //mutant:equivalent const-swap any negative index names no step (outboxRun reads it only beside an error, as no item)
 		for i, st := range steps {

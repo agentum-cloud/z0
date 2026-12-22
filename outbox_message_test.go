@@ -247,6 +247,11 @@ func TestAnOutboxMoveHonoursIfMatch(t *testing.T) {
 	if code, b = f.do(apAlice, "POST", "/outbox_messages/"+fourth+"/discard", ""); code != 204 {
 		t.Errorf("a discard with no If-Match: %d %s", code, b)
 	}
+	// 19.13b nit: an empty If-Match is no condition, as none (never 428: the route needs no If-Match)
+	fifth := f.row("ghost", "dead")
+	if code, b = f.do(apAlice, "POST", "/outbox_messages/"+fifth+"/retry", "", "If-Match", ""); code != 204 {
+		t.Errorf("a retry with an empty If-Match: %d %s, want 204", code, b)
+	}
 }
 
 // 19.13b M-1 (RFC 9110 13.2.1: a server ignores the preconditions of a request it would refuse): a policy that allows the get and denies

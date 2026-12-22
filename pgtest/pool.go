@@ -253,20 +253,25 @@ const userObjects = `n.nspname NOT IN ('pg_catalog', 'information_schema') AND n
 
 // schemaSQL is the schema of the current database and what else a reset does not restore, one sorted line for each object: names and
 // definitions, never an OID, so that two copies of one template read the same. A function's line holds its whole definition
-// (pg_get_functiondef: return type, arguments and defaults, COST, ROWS, PARALLEL, LEAKPROOF, SET...; an aggregate has none, its source
-// stands in), a sequence's its owning column, and the kinds a test's DDL seldom makes (a cast, an operator, a collation, a text search
-// configuration, a foreign data wrapper or server, an access method) a count of each; a comment on the database is in the database line.
+// (pg_get_functiondef: return type, arguments and defaults, COST, ROWS, PARALLEL, LEAKPROOF, SET...; an aggregate has none, its
+// pg_aggregate line stands in: its transition and final functions, state type and initial value), a sequence's its owning column, and the
+// kinds a test's DDL seldom makes (a cast, an operator, a collation, a text search configuration or dictionary, a conversion, an operator
+// class or family, a foreign data wrapper or server, an access method) a count of each; a comment on the database is in the database line.
 const schemaSQL = `WITH ns AS (SELECT n.* FROM pg_namespace n WHERE ` + userObjects + `),
 rel AS (SELECT c.* FROM pg_class c JOIN ns ON ns.oid = c.relnamespace),
 db AS (SELECT * FROM pg_database WHERE datname = current_database())
 SELECT coalesce(string_agg(l, E'\n' ORDER BY l), '') FROM (
 SELECT format('database %s %s %s %s %s', datconnlimit, datallowconn, datistemplate, datacl,
 	(SELECT md5(description) FROM pg_shdescription WHERE objoid = db.oid AND classoid = 'pg_database'::regclass)) FROM db
-UNION ALL SELECT format('objects cast %s operator %s collation %s text search %s wrapper %s server %s access method %s',
+UNION ALL SELECT format('objects cast %s operator %s collation %s text search %s dictionary %s conversion %s operator class %s family %s wrapper %s server %s access method %s',
 	(SELECT count(*) FROM pg_cast WHERE oid >= 16384), (SELECT count(*) FROM pg_operator WHERE oid >= 16384),
 	(SELECT count(*) FROM pg_collation WHERE oid >= 16384), (SELECT count(*) FROM pg_ts_config WHERE oid >= 16384),
+	(SELECT count(*) FROM pg_ts_dict WHERE oid >= 16384), (SELECT count(*) FROM pg_conversion WHERE oid >= 16384),
+	(SELECT count(*) FROM pg_opclass WHERE oid >= 16384), (SELECT count(*) FROM pg_opfamily WHERE oid >= 16384),
 	(SELECT count(*) FROM pg_foreign_data_wrapper WHERE oid >= 16384), (SELECT count(*) FROM pg_foreign_server WHERE oid >= 16384),
 	(SELECT count(*) FROM pg_am WHERE oid >= 16384))
+UNION ALL SELECT format('aggregate %s %s %s %s %s', a.aggfnoid::regprocedure, a.aggtransfn::regprocedure, a.aggfinalfn::regprocedure, a.aggtranstype::regtype,
+	a.agginitval) FROM pg_aggregate a JOIN pg_proc p ON p.oid = a.aggfnoid JOIN ns ON ns.oid = p.pronamespace
 UNION ALL SELECT format('setting %s %s', setrole, setconfig) FROM pg_db_role_setting, db WHERE setdatabase = db.oid
 UNION ALL SELECT format('schema %s %s %s', nspname, nspowner::regrole, nspacl) FROM ns
 UNION ALL SELECT format('relation %s %s %s%s %s%s%s %s %s', oid::regclass, relowner::regrole, relkind, relpersistence, relrowsecurity, relforcerowsecurity, relreplident,
