@@ -241,7 +241,7 @@ func TestRestoreOfADeletedRecordAsAGetAnswersIt(t *testing.T) {
 			return
 		},
 		"update": func(tx model.Tx, id string) (ok bool, err error) {
-			_, ok, err = engine.OpUpdate(ctx, tx, a.doc, id, model.Record{"title": "x", "team": "a"}, model.Stamp{}, 0)
+			_, ok, err = engine.OpUpdate(ctx, tx, a.doc, id, model.Record{"title": "x", "team": "a"}, engine.NamesOf(model.Record{"title": "x", "team": "a"}), model.Stamp{}, 0)
 			return
 		},
 		"patch": func(tx model.Tx, id string) (ok bool, err error) {

@@ -111,7 +111,7 @@ func TestTheBumpOfAWholeIsNotAWriteOfIt(t *testing.T) {
 	id := w["id"].(string)
 	v := ifm(id)
 	do("dan", func(ctx context.Context, tx model.Tx, by model.Stamp) error {
-		_, _, err := engine.OpUpdate(ctx, tx, rs[0], id, model.Record{"text": "b"}, by, v)
+		_, _, err := engine.OpUpdate(ctx, tx, rs[0], id, model.Record{"text": "b"}, engine.NamesOf(model.Record{"text": "b"}), by, v)
 		return err
 	})
 	v = ifm(id)

@@ -272,7 +272,7 @@ func (c catalogue) input(ctx context.Context, op operation, rec map[string]any, 
 	body := model.CloneRecord(in)
 	switch op.Body {
 	case model.BodyCreate, model.BodyRecord, model.BodyPatch, model.BodyAction:
-		if err := engine.PrepareBody(op.res, op.Body, body); err != nil {
+		if _, err := engine.PrepareBody(op.res, op.Body, body); err != nil { // a replace's Defaults stay in: the input is what the write makes
 			return nil, underInput(rec, err)
 		}
 		if op.Body == model.BodyPatch || op.Body == model.BodyAction {
@@ -416,8 +416,9 @@ func (c catalogue) vote(ctx context.Context, req model.Request, rec map[string]a
 	return nil
 }
 
-// Run is what a write row does, in its transaction: the row of the REST table (internal/rest.operation.run).
-type Run = func(ctx context.Context, tx model.Tx, r model.Resource, id string, body model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error)
+// Run is what a write row does, in its transaction: the row of the REST table (internal/rest.operation.run). body is prepared
+// (engine.PrepareBody), and named is what PrepareBody answered with it.
+type Run = func(ctx context.Context, tx model.Tx, r model.Resource, id string, body model.Record, named engine.Names, by model.Stamp, ifMatch int64) (model.Record, bool, error)
 
 // Cited is run for the write row o, that a citation of an approval_request lets through. A run that cites none is run as it is (the table of
 // permissions then judges it with $request.approval_request NULL). One that cites R, in the transaction of the write, reads R and the record
@@ -431,16 +432,16 @@ func Cited(o model.Operation, run Run) Run {
 	if !o.Writes || o.Read != nil {
 		return run
 	}
-	return func(ctx context.Context, tx model.Tx, r model.Resource, id string, body model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+	return func(ctx context.Context, tx model.Tx, r model.Resource, id string, body model.Record, named engine.Names, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 		rid := model.CitationFrom(ctx)
 		if rid == "" {
-			return run(ctx, tx, r, id, body, by, ifMatch)
+			return run(ctx, tx, r, id, body, named, by, ifMatch)
 		}
 		req, err := Check(ctx, tx, o, r, id, body, by, rid, nil)
 		if err != nil {
 			return nil, false, err
 		}
-		rec, found, err := run(model.Verified(ctx, model.CitationFor(ctx, rid, r.Name, id)), tx, r, id, body, by, ifMatch) // the engine binds the request from this mark alone, for this resource, record and principal
+		rec, found, err := run(model.Verified(ctx, model.CitationFor(ctx, rid, r.Name, id)), tx, r, id, body, named, by, ifMatch) // the engine binds the request from this mark alone, for this resource, record and principal
 		if err != nil || !found {
 			return rec, found, err
 		}

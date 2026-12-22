@@ -137,13 +137,14 @@ func PrepareCreate(r model.Resource, rec model.Record, own bool) error {
 }
 
 // PrepareBody prepares the body of an operation row of kind kind the way the engine expects it (the one place REST's routes, /batch and
-// the approval request's Hook share); the error is an *Invalid.
-func PrepareBody(r model.Resource, kind model.BodyKind, rec model.Record) error {
+// the approval request's Hook share); the error is an *Invalid. named is a replace's (PrepareReplace), which OpUpdate takes; nil for the
+// other kinds, whose Op takes the names from the body itself.
+func PrepareBody(r model.Resource, kind model.BodyKind, rec model.Record) (named Names, err error) {
 	switch kind {
 	case model.BodyCreate:
-		return PrepareCreate(r, rec, false)
+		return nil, PrepareCreate(r, rec, false)
 	case model.BodyPatch, model.BodyAction:
-		return Prepare(r, rec, true) // a patch is checked after it is merged
+		return nil, Prepare(r, rec, true) // a patch is checked after it is merged
 	}
 	return PrepareReplace(r, rec)
 }
@@ -207,19 +208,23 @@ func madeFaults(r model.Resource, body model.Record) (errs []FieldError) {
 // back; OpUpdate keeps the stored value. A Secret sent as null is removed (refused when required). A guarded field (one a guard reads the
 // stored value of: Strict, Immutable, HookSet, Generated, a moved Enum, a File...) is left to OpUpdate as the body has it, with no Default and
 // no Check: whether the caller's mask hides it decides whether it is outside the write (refused when named, kept as stored) or takes the
-// body's value or its Default, and only OpUpdate knows the caller. Any other Default is checked here and then taken out again, so OpUpdate
-// gives it as well: the body a PUT hands on holds the client's members alone, the set check A asks the token for (a Default is no member the
-// client named; the rows still judge its value).
+// body's value or its Default, and only OpUpdate knows the caller. Any other Default goes into rec, which is the record the write makes and
+// the input an approval request holds. named is the set of the fields the client's body names, taken before the Defaults: the set check A
+// asks the token for (OpUpdate), as a Default is no member the client named (the rows still judge its value).
 // Law: MaskWrite.put_of_get_keeps
-// Law: RefScope.token_read_through_body_edges
-func PrepareReplace(r model.Resource, rec model.Record) error {
-	empty := map[string]bool{} // the members the body leaves out (false) or sends as null (true): what prepare puts in them goes again
+func PrepareReplace(r model.Resource, rec model.Record) (named Names, err error) {
+	named = Names{}
+	empty := map[string]bool{} // the guarded members the body leaves out (false) or sends as null (true)
 	for _, f := range r.Fields {
-		if v, sent := rec[f.Name]; v == nil {
+		v, sent := rec[f.Name]
+		if sent {
+			named[f.Name] = struct{}{}
+		}
+		if guarded(r, f) && v == nil {
 			empty[f.Name] = sent
 		}
 	}
-	err := prepare(r, rec, false, func(f model.Field) bool {
+	err = prepare(r, rec, false, func(f model.Field) bool {
 		_, sent := rec[f.Name] // prepare calls skip after it has put the Defaults into rec, so sent is always true for a field that has a Default
 		return guarded(r, f) || f.Secret && !sent || f.ServerSet()
 	})
@@ -230,7 +235,7 @@ func PrepareReplace(r model.Resource, rec model.Record) error {
 			delete(rec, name)
 		}
 	}
-	return err
+	return named, err
 }
 
 // keepSecrets is rec with each Secret or HookSet field it leaves out, and each Generated field and each field outside the caller's write

@@ -322,8 +322,8 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 	if !r.Changes(model.OpCreate) { // a ReadOnly view
 		return nil, notChanged(r)
 	}
-	holder := model.HolderFrom(ctx)                          // the value of a Digest field goes to the holder of the REST row, and to nothing the engine calls
-	ctx = withBody(model.WithoutHolder(begin(ctx, by)), rec) // the client's names, before the Hook
+	holder := model.HolderFrom(ctx)                                   // the value of a Digest field goes to the holder of the REST row, and to nothing the engine calls
+	ctx = withBody(model.WithoutHolder(begin(ctx, by)), NamesOf(rec)) // the client's names, before the Hook
 	if holder != nil {
 		holder.Reset() // each attempt of a retried write starts with no value
 	}
@@ -519,20 +519,20 @@ func stored(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, by 
 	}
 }
 
-// OpUpdate makes rec (the new user fields, PrepareReplace's) the record id; ok is false when there is no live record the actor can see. The
-// guarded fields PrepareReplace left are given here, where the caller's mask is known: one outside the caller's write keeps its stored value
-// (a body that names it is refused before), any other takes the body's value or its Default (none for a field the module or the database
-// gives) and is held to Check. Every other Default the body leaves out is given here too (PrepareReplace checked it), after withBody: the
-// body's names are the client's alone.
+// OpUpdate makes rec (the new user fields, PrepareReplace's, with their Defaults) the record id; ok is false when there is no live record the
+// actor can see. named is the set of the fields the client's body names (PrepareReplace's), the set check A asks the token for. The guarded
+// fields PrepareReplace left are given here, where the caller's mask is known: one outside the caller's write keeps its stored value (a body
+// that names it is refused before), any other takes the body's value or its Default (none for a field the module or the database gives) and
+// is held to Check.
 // Law: MaskWrite.put_of_get_keeps
-func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
-	ctx = withBody(begin(ctx, by), rec)
+func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec model.Record, named Names, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+	// Law: RefScope.token_read_through_body_edges
+	ctx = withBody(begin(ctx, by), named)
 	return finish(ctx, tx, r, model.OpUpdate, id, ifMatch, rec, func(old model.Record, hidden map[string]bool) (model.Record, error) {
 		out := outsideOf(r, hidden)
 		full := maps.Clone(rec) // a copy: rec stays the client's body, which finish judges
-		// a field outside the write gets its Default here too, and keepSecrets puts the stored value back
 		for _, f := range r.Fields {
-			if !f.Given() && f.Default != nil && full[f.Name] == nil {
+			if guarded(r, f) && !out[f.Name] && !f.Given() && f.Default != nil && full[f.Name] == nil {
 				full[f.Name] = model.DefaultValue(f)
 			}
 		}
@@ -554,7 +554,7 @@ func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec
 // OpPatch applies a merge patch to the live record id. The merged record
 // is tested by Check, the way a whole record is; its error is an *Invalid.
 func OpPatch(ctx context.Context, tx model.Tx, r model.Resource, id string, patch model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
-	ctx = withBody(begin(ctx, by), patch)
+	ctx = withBody(begin(ctx, by), NamesOf(patch))
 	return finish(ctx, tx, r, model.OpPatch, id, ifMatch, patch, func(old model.Record, hidden map[string]bool) (model.Record, error) {
 		if errs := madeFaults(r, patch); errs != nil { // with any value: no stored value is read
 			return nil, newInvalid(errs)

@@ -51,7 +51,7 @@ func TestAHookStepUpComesAfterTheRows(t *testing.T) {
 			return err
 		},
 		model.OpUpdate: func(ctx context.Context, tx model.Tx) error {
-			_, _, err := engine.OpUpdate(ctx, tx, rs[0], live, model.Record{"title": "u"}, by, 0)
+			_, _, err := engine.OpUpdate(ctx, tx, rs[0], live, model.Record{"title": "u"}, engine.NamesOf(model.Record{"title": "u"}), by, 0)
 			return err
 		},
 		model.OpDelete: func(ctx context.Context, tx model.Tx) error {

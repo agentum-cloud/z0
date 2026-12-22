@@ -143,11 +143,12 @@ func (p *parts) patch(id string, body model.Record) error {
 }
 
 func (p *parts) put(id string, body model.Record) error {
-	if err := engine.PrepareReplace(p.use, body); err != nil {
+	named, err := engine.PrepareReplace(p.use, body)
+	if err != nil {
 		return err
 	}
 	return p.try(func(ctx context.Context, tx model.Tx) error {
-		_, _, err := engine.OpUpdate(ctx, tx, p.use, id, body, model.Stamp{}, 0)
+		_, _, err := engine.OpUpdate(ctx, tx, p.use, id, body, named, model.Stamp{}, 0)
 		return err
 	})
 }
@@ -258,11 +259,12 @@ func TestAReplaceThatLeavesADefaultedReferenceOutAsksTheTokenNothingOfIt(t *test
 	}
 	tok := model.WithActor(t.Context(), model.Actor{ID: "alice", Token: &model.Token{Scopes: []string{"uses:update"}, Check: true}})
 	put := func(body model.Record) error {
-		if err := engine.PrepareReplace(p.use, body); err != nil {
+		named, err := engine.PrepareReplace(p.use, body)
+		if err != nil {
 			return err
 		}
 		return p.store.Do(t.Context(), func(tx model.Tx) error {
-			_, _, err := engine.OpUpdate(tok, tx, p.use, u, body, model.Stamp{}, 0)
+			_, _, err := engine.OpUpdate(tok, tx, p.use, u, body, named, model.Stamp{}, 0)
 			return err
 		})
 	}

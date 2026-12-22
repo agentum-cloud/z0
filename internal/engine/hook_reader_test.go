@@ -117,7 +117,7 @@ func TestADatabaseErrorOfTheHookReaderIsNotHiddenByTheAbortItCaused(t *testing.T
 				var err error
 				switch op {
 				case "update":
-					_, _, err = engine.OpUpdate(t.Context(), tx, rs[0], id, model.Record{"n": "x"}, model.Stamp{}, 0)
+					_, _, err = engine.OpUpdate(t.Context(), tx, rs[0], id, model.Record{"n": "x"}, engine.NamesOf(model.Record{"n": "x"}), model.Stamp{}, 0)
 				case "patch":
 					_, _, err = engine.OpPatch(t.Context(), tx, rs[0], id, model.Record{"n": "x"}, model.Stamp{}, 0)
 				case "delete":

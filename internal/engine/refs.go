@@ -60,16 +60,25 @@ const flowRun = "flow_run"
 // bodyKey carries the names of the fields the client's body names, taken at the start of an outer write, before its Hook runs.
 type bodyKey struct{}
 
-// withBody notes the field names body holds (a create's, a PUT's or a PATCH's body, an action's Input, a /batch item's body, an MCP call's
-// arguments, a hypermedia form's: every route reaches an Op with the client's body). The set is made once, here, from the body as the
-// client sent it; a Hook sees the record, never this set, so it cannot add to it. An inner write (a Hook's Writer, a cascade, a step) sets
-// its own from its own record, and asks no token name whatever it holds (scopeWith); a delete, a restore and a regenerate change no Ref.
-// Law: RefScope.token_read_through_body_edges
-func withBody(ctx context.Context, body model.Record) context.Context {
-	names := make(map[string]struct{}, len(body))
+// Names is a set of the names of a body's members: the ones the client's body names, which check A asks the token for (withBody).
+type Names map[string]struct{}
+
+// NamesOf is the set of the names body holds.
+func NamesOf(body model.Record) Names {
+	names := make(Names, len(body))
 	for k := range body {
 		names[k] = struct{}{}
 	}
+	return names
+}
+
+// withBody notes names, the field names the client's body holds (a create's, a PATCH's body, an action's Input, a /batch item's body, an MCP
+// call's arguments, a hypermedia form's: every route reaches an Op with the client's body; a PUT's are PrepareReplace's, taken before the
+// Defaults). The set is made once, from the body as the client sent it; a Hook sees the record, never this set, so it cannot add to it. An
+// inner write (a Hook's Writer, a cascade, a step) sets its own from its own record, and asks no token name whatever it holds (scopeWith); a
+// delete, a restore and a regenerate change no Ref.
+// Law: RefScope.token_read_through_body_edges
+func withBody(ctx context.Context, names Names) context.Context {
 	return context.WithValue(ctx, bodyKey{}, names)
 }
 
@@ -98,7 +107,7 @@ func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, old, rec m
 		target string
 		token  bool
 	}
-	named, _ := ctx.Value(bodyKey{}).(map[string]struct{})
+	named, _ := ctx.Value(bodyKey{}).(Names)
 	oldLive := old != nil && model.IsLive(old) // an update or a patch of a live record; a create and a restore judge every Ref
 	views := map[asking]view{}                 // asked once for each
 	for _, f := range r.Fields {

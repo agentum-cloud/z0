@@ -53,7 +53,7 @@ func TestReferencesAreChecked(t *testing.T) {
 			t.Errorf("an order of a customer: %v", err)
 			return nil
 		}
-		if _, _, err := engine.OpUpdate(t.Context(), tx, order, o["id"].(string), model.Record{"customer_id": ghost}, by, 0); err == nil {
+		if _, _, err := engine.OpUpdate(t.Context(), tx, order, o["id"].(string), model.Record{"customer_id": ghost}, engine.NamesOf(model.Record{"customer_id": ghost}), by, 0); err == nil {
 			t.Error("an update to a customer nobody has")
 		}
 		if _, _, err := engine.OpPatch(t.Context(), tx, order, o["id"].(string), model.Record{"customer_id": ghost}, by, 0); err == nil {

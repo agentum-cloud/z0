@@ -50,7 +50,8 @@ type batchOp struct {
 	id      string
 	ifMatch int64
 	body    model.Record
-	cites   string // the id of the approval_request the operation cites, "" for none
+	named   engine.Names // a replace's: the members its body names, before the Defaults (engine.PrepareBody)
+	cites   string       // the id of the approval_request the operation cites, "" for none
 }
 
 // itemError is the error of the operation at index of a batch.
@@ -343,9 +344,11 @@ func (h batchHandler) parseOp(m map[string]any) (batchOp, string, *engine.Invali
 		if row.Read != nil { // its own run reads it
 			return op, "", nil
 		}
-		if inv, ok := errors.AsType[*engine.Invalid](engine.PrepareBody(r, row.Body, op.body)); ok {
+		named, err := engine.PrepareBody(r, row.Body, op.body)
+		if inv, ok := errors.AsType[*engine.Invalid](err); ok {
 			return op, "", inv
 		}
+		op.named = named
 	}
 	return op, "", nil
 }
@@ -359,7 +362,7 @@ func runBatch(ctx context.Context, tx model.Tx, ops []batchOp, by model.Stamp) (
 		by := by
 		by.At = by.At.Add(time.Duration(i) * time.Microsecond) // records made by one batch keep their order in a list
 		// each operation names its own request, or none: the header of the batch cites nothing
-		rec, found, err := op.row.run(model.Cite(ctx, op.cites), tx, op.r, op.id, op.body, by, op.ifMatch)
+		rec, found, err := op.row.run(model.Cite(ctx, op.cites), tx, op.r, op.id, op.body, op.named, by, op.ifMatch)
 		if op.row.Result == model.ResultNone { // a delete answers with no record
 			rec = nil
 		}

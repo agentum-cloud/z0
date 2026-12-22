@@ -100,11 +100,12 @@ func (a *strictApp) patch(id string, body model.Record) error {
 }
 
 func (a *strictApp) put(id string, body model.Record) error {
-	if err := engine.PrepareReplace(a.r, body); err != nil {
+	named, err := engine.PrepareReplace(a.r, body)
+	if err != nil {
 		return err
 	}
 	return a.store.Do(a.t.Context(), func(tx model.Tx) error {
-		_, _, err := engine.OpUpdate(a.t.Context(), tx, a.r, id, body, model.Stamp{}, 0)
+		_, _, err := engine.OpUpdate(a.t.Context(), tx, a.r, id, body, named, model.Stamp{}, 0)
 		return err
 	})
 }

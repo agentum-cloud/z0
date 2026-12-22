@@ -36,7 +36,7 @@ func TestAReplaceKeepsAGeneratedValue(t *testing.T) {
 	}
 	for name, run := range map[string]func(tx model.Tx) (model.Record, bool, error){
 		"replace": func(tx model.Tx) (model.Record, bool, error) {
-			return engine.OpUpdate(t.Context(), tx, rs[0], id, model.Record{"qty": json.Number("2")}, model.Stamp{}, 0)
+			return engine.OpUpdate(t.Context(), tx, rs[0], id, model.Record{"qty": json.Number("2")}, engine.NamesOf(model.Record{"qty": json.Number("2")}), model.Stamp{}, 0)
 		},
 		"patch": func(tx model.Tx) (model.Record, bool, error) {
 			return engine.OpPatch(t.Context(), tx, rs[0], id, model.Record{"qty": json.Number("3")}, model.Stamp{}, 0)

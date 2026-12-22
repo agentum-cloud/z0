@@ -32,3 +32,34 @@ func TestTheInputOfAPatchOrAnActionNamesFieldsOnly(t *testing.T) {
 		}
 	}
 }
+
+// oneRow is a Reader of one record, raw.
+type oneRow struct{ rec model.Record }
+
+func (o oneRow) Get(_, id string) (map[string]any, bool, error) { return o.rec, o.rec["id"] == id, nil }
+func (oneRow) List(string, int, ...model.Cond) ([]map[string]any, error) {
+	return nil, errors.New("no list")
+}
+
+// TestAReplacesInputHoldsTheDefaultsItWrites (E13 group D, L-2): the input of a replace is the record the write makes, its Defaults in, so a
+// defaulted Ref the body leaves out names its target there, and the maker of that Immutable target is an author, as when the body names it.
+func TestAReplacesInputHoldsTheDefaultsItWrites(t *testing.T) {
+	t.Parallel()
+	const made = "22222222-3333-4444-8555-666666666666"
+	ver := model.Resource{Name: "ver", Plural: "vers", Immutable: true}
+	use := model.Resource{Name: "use", Plural: "uses", Fields: []model.Field{{Name: "note", Type: model.String, Optional: true},
+		{Name: "ver_id", Type: model.Ref, Target: "ver", Optional: true, Default: made}}}
+	row := model.Record{"id": made, "created_by": "n-carol", "created_via": ""}
+	ctx := model.WithHooked(context.Background(), &model.Hooked{Reader: oneRow{row}, Get: func(_ context.Context, _, id string) (map[string]any, bool, error) {
+		return row, id == made, nil
+	}})
+	c := catalogue{res: map[string]model.Resource{ver.Name: ver, use.Name: use}}
+	op := operation{model.Operation{ID: "update_use", Body: model.BodyRecord}, use}
+	for _, in := range []map[string]any{{"note": "n"}, {"note": "n", "ver_id": made}} {
+		rec := map[string]any{"input": in}
+		makers, err := c.input(ctx, op, rec, nil)
+		if sealed, _ := rec["input"].(map[string]any); err != nil || sealed["ver_id"] != made || len(makers) != 1 || makers[0] != "n-carol" {
+			t.Errorf("the input %v: sealed %v, makers %v, %v; want the Default sealed and its maker an author", in, rec["input"], makers, err)
+		}
+	}
+}

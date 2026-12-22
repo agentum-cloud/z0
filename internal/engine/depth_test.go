@@ -73,7 +73,7 @@ func TestAMoveThatPassesKIsRefused(t *testing.T) {
 		if _, _, err := engine.OpPatch(t.Context(), tx, r, a[0], model.Record{"manager_id": b[2]}, by, 0); !tooDeep(err) {
 			t.Errorf("a patch that puts the leaf at K + 1: %v", err)
 		}
-		if _, _, err := engine.OpUpdate(t.Context(), tx, r, a[0], model.Record{"manager_id": b[2]}, by, 0); !tooDeep(err) {
+		if _, _, err := engine.OpUpdate(t.Context(), tx, r, a[0], model.Record{"manager_id": b[2]}, engine.NamesOf(model.Record{"manager_id": b[2]}), by, 0); !tooDeep(err) {
 			t.Errorf("an update that puts the leaf at K + 1: %v", err)
 		}
 		if _, ok, err := engine.OpPatch(t.Context(), tx, r, a[0], model.Record{"manager_id": b[1]}, by, 0); err != nil || !ok {

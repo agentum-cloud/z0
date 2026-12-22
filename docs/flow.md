@@ -164,9 +164,10 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   an action whose step lists `action_refused` when no allow row of the table in force of its target may judge a patch by a run of the flow. A
   call of an action on a record past its `From` is judged as a patch, so that table refuses it (403, an incident) before the `From` is checked,
   and the expect is never met: name the deny row that refuses it, `{"row": "<key>"}` (above). The scan binds each row as a run acts: the
-  action `patch`, `$request.kind` `service`, `$actor.id` the flow's id, every other fact (the run's chain, its token) unknown. A row FALSE
-  then (a person's edit, another flow's row) does not silence it; any other row does, a patch row apart from the action's included, so it may
-  stay silent where a row holds for some runs only. With no table in force for the target it says nothing. The table is read only when the
+  action `patch`, `$request.kind` `service`, `$request.anonymous` false, no `$request.handler`, `$actor.id` the flow's id, every other fact
+  (the run's chain, its token) unknown. A row FALSE then (a person's edit, another flow's row) does not silence it; any other row does, a patch
+  row apart from the action's included, so it may stay silent where a row holds for some runs only. With no table in force for the target, or
+  rows it cannot bind so, it says nothing. The table is read only when the
   caller who saves may get its decision, as a step that names a decision is found (the seed's own save reads the tables it made): one the
   caller may not read gives no warning, so a save tells nothing of a table its caller cannot see. The stored warning is read by whoever may
   read the version, whatever their right on the decision, as the decision id a step stores is.

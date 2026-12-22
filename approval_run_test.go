@@ -4,6 +4,7 @@
 package z0
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -594,6 +595,68 @@ const (
 	votesNotWriters    = `[{"name":"votes","value":{"count":{"resource":"approval","where":{"all":[{"field":"approval_request_id","eq":{"ref":"$request.approval_request"}},{"field":"verdict","eq":"approve"},{"field":"by_author","eq":false},` +
 		`{"not":{"field":"created_by","intersects":{"ref":"$request.writers"}}},{"not":{"field":"created_via","intersects":{"ref":"$request.writers"}}}]}}}}]`
 )
+
+// Pallet's grade has a Default, the type's own value (std when none): a start with another Pallet is a restart that changes the Default.
+type Pallet struct {
+	Schema
+	grade string
+}
+
+func (c Pallet) Fields() []Field {
+	return []Field{Int("weight").Optional(), Enum("grade").Values("std", "premium").Default(cmp.Or(c.grade, "std"))}
+}
+
+// putNeedsApproval denies a PUT that cites no request with a vote that counts.
+const putNeedsApproval = `{"key":"needs-approval","when":{"all":[{"field":"$request.action","in":["update"]},{"any":[{"field":"$request.approval_request","eq":null},{"field":"$input.votes","lt":1}]}]},"then":{"effect":"deny"}}`
+
+// Four-eyes binds to what the write makes (E13 group D, L-1): a request for a PUT that leaves a defaulted field out seals the Default in its
+// input, where the approver reads it, and the approved run that leaves it out writes it. A restart that changes the Default while a request is
+// open makes the run's body another one: refused, and the request stays open.
+func TestAnApprovedReplaceBindsItsDefaults(t *testing.T) {
+	t.Parallel()
+	opts := append([]Option{WithAuth(authRes, apVerify, "https://idp.example.com")}, feSeed(map[string]string{"pallet": putNeedsApproval}, map[string]string{"pallet": votesInput}, Pallet{})...)
+	u := pgDB(t, []Interface{Bare{}, Pallet{}}, opts...)
+	start := func(c Pallet) *apFix {
+		pool, err := pgxpool.New(context.Background(), u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		a, err := newEnv(os.Getenv, []Interface{Bare{}, c}, append([]Option{WithPool(pool)}, opts...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(a.Close)
+		return &apFix{t, a}
+	}
+	f := start(Pallet{})
+	ask := func(c string) string { // Bob asks to PUT weight 2, grade left out; Alice, no author, approves
+		r := f.make(apBob, "/approval_requests", `{"operation":"update_pallet","record_id":"`+c+`","input":{"weight":2},"expires_at":"`+inAnHour()+`"}`)
+		if code, b := f.vote(apAlice, r); code != 201 {
+			t.Fatalf("Alice's vote: %d %s", code, b)
+		}
+		return r
+	}
+	run := func(c, r string) (int, string) {
+		return f.do(apBob, "PUT", "/pallets/"+c, `{"weight":2}`, "If-Match", fmt.Sprintf(`"%v.z0"`, f.get(apAlice, "/pallets/"+c)["version"]), "Approval-Request", r)
+	}
+	c := f.make(apAlice, "/pallets", `{"weight":1,"grade":"premium"}`)
+	r := ask(c)
+	if in, _ := f.get(apBob, "/approval_requests/"+r)["input"].(map[string]any); in["grade"] != "std" {
+		t.Errorf("the request's input is %v, want the Default the PUT writes, grade std", in)
+	}
+	code, b := run(c, r)
+	mustHave(t, "the approved PUT that leaves grade out", code, b, 200, `"grade":"std"`)
+
+	c2 := f.make(apAlice, "/pallets", `{"weight":1,"grade":"premium"}`)
+	r2 := ask(c2)
+	f = start(Pallet{grade: "premium"}) // the restart
+	code, b = run(c2, r2)
+	mustHave(t, "the run after a restart changed the Default", code, b, 409, "approval_refused")
+	if f.status(r2) != "open" {
+		t.Errorf("the refused run left the request %v, want open", f.status(r2))
+	}
+}
 
 // writer_row_excludes: a target that keeps its writers (a CRUD record, not an immutable version) leaves a writer's vote out only when the
 // table says so: Carol, who wrote the parcel after Alice made it, counts without the row and counts nothing with it, Alice neither, Dave does.

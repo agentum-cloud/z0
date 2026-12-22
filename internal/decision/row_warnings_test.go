@@ -247,8 +247,8 @@ func TestAWriteAllowedAfterTheDecidingStateWarns(t *testing.T) {
 // flow (its id, a service), the request a call of an action past its From is judged as. An action-only table answers no, and so does a
 // person's edit (G1 L1's staff-writes, which hid the case, 19.11 FIX1 F2) and a patch row of another flow; a row of a patch that holds for
 // the run, beside the rows of the action or in one of them, or a row of every action, yes (19.11 D1: a patch row apart for the flow is no
-// false warning); a deny row on a patch no; with no table in force, a closed one, or a read that fails, nothing is in force and the save says
-// nothing. G1 L1 is its fiscal_period table of 17adcd00 with the inputs dropped and the flows' ids written in: lockFlow is the flow that locks.
+// false warning); a deny row on a patch no, nor a row of an anonymous caller or of a handler; a row that cannot be bound yes (nothing said); with no
+// table in force, a closed one, or a read that fails, nothing is in force and the save says nothing. G1 L1 is its fiscal_period table of 17adcd00 with the inputs dropped and the flows' ids written in: lockFlow is the flow that locks.
 func TestPatchableReadsTheTableInForce(t *testing.T) {
 	t.Parallel()
 	res := model.Resource{Name: "w", Plural: "ws", Fields: []model.Field{{Name: "status", Type: model.String, Enum: []string{"open", "closing", "locked"}}},
@@ -290,6 +290,11 @@ func TestPatchableReadsTheTableInForce(t *testing.T) {
 		"G1 L1's table":              {inForceReads{d, table(g1)}, lockFlow, false, true, false},
 		"G1 L1's, lock patches":      {lockPatches, lockFlow, true, true, false},
 		"lock patches, another flow": {lockPatches, closeFlow, false, true, false},
+		// L-3: a run is no visitor and comes through no handler
+		"an anonymous caller's patch": {inForceReads{d, table(strings.ReplaceAll(apart, `{"field":"$request.kind","eq":"service"}`, `{"field":"$request.anonymous","eq":true}`))}, lockFlow, false, true, false},
+		"a handler's patch":           {inForceReads{d, table(strings.ReplaceAll(apart, `{"field":"$request.kind","eq":"service"}`, `{"field":"$request.handler","eq":"z0_identity"}`))}, lockFlow, false, true, false},
+		// L-5: a row the run's facts cannot bind (a flow id that is no text) says nothing, as a warning never refuses
+		"a bind fault": {inForceReads{d, table(`{"key":"r","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"status","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`)}, "bad\xff", true, true, false},
 	} {
 		patch, inForce, err := j.Patchable(c.rd, "w", c.flow)
 		if patch != c.patch || inForce != c.inForce || (err != nil) != c.err {

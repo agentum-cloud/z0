@@ -211,7 +211,7 @@ func (t Tx) cited(resource, id, op string, body map[string]any, write func() (ma
 		in = model.Record{}
 	}
 	if p.Op.Body != model.BodyNone { // the body as the row's run prepares it, which the request holds
-		if err := engine.PrepareBody(r, p.Op.Body, in); err != nil {
+		if _, err := engine.PrepareBody(r, p.Op.Body, in); err != nil {
 			return write() // the engine answers the invalid body
 		}
 	}

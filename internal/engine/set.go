@@ -94,7 +94,7 @@ func (h *Handle) WriteWhere(resource string, op model.Op, patch map[string]any, 
 		var mk func(model.Record, map[string]bool) (model.Record, error)
 		var body model.Record
 		if op == model.OpPatch { // as OpPatch: the caller's mask, then the guards on the body after the rule (finish)
-			p.ctx, body = withBody(p.ctx, patch), patch
+			p.ctx, body = withBody(p.ctx, NamesOf(patch)), patch
 			mk = func(old model.Record, hidden map[string]bool) (model.Record, error) {
 				if errs := madeFaults(r, patch); errs != nil {
 					return nil, newInvalid(errs)

@@ -303,7 +303,7 @@ func OpActivate(ctx context.Context, tx model.Tx, r model.Resource, id string, b
 		return nil, false, fmt.Errorf("engine: %s has no Digest field to activate", r.Name)
 	}
 	h := model.HolderFrom(ctx)
-	ctx = withBody(model.WithoutHolder(begin(ctx, by)), body)
+	ctx = withBody(model.WithoutHolder(begin(ctx, by)), NamesOf(body))
 	if a := model.ActorFrom(ctx); !a.Persons() {
 		return nil, false, &model.Refusal{Resource: r.Name} // before the record is read: nothing of it is told to a chain that is not persons
 	}

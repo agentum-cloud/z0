@@ -260,13 +260,13 @@ func (h *Handle) prepCreate(r model.Resource, rec *map[string]any) (string, erro
 	return id, nil
 }
 
-// prepReplace is the body of a PUT of the record id made a client's: a copy of its own, checked.
-func prepReplace(r model.Resource, rec *map[string]any, id string) (string, error) {
+// prepReplace is the body of a PUT made a client's: a copy of its own, checked, and the names it holds (PrepareReplace).
+func prepReplace(r model.Resource, rec *map[string]any) (Names, error) {
 	var err error
 	if *rec, err = asBody(*rec); err != nil {
-		return "", err
+		return nil, err
 	}
-	return id, PrepareReplace(r, *rec)
+	return PrepareReplace(r, *rec)
 }
 
 // prepPatch is the body of a merge patch of the record id made a client's: a copy of its own, checked.
@@ -324,10 +324,14 @@ func (h *Handle) CreateIfAbsent(resource, key string, rec map[string]any) (id st
 
 // Update is a client's PUT of rec on the record id.
 func (h *Handle) Update(resource, id string, rec map[string]any) (model.Record, error) {
-	out, _, err := h.write(resource, id, func(r model.Resource) (string, error) { return prepReplace(r, &rec, id) },
-		func(ctx context.Context, tx model.Tx, r model.Resource, by model.Stamp) (model.Record, bool, error) {
-			return OpUpdate(ctx, tx, r, id, rec, by, 0)
-		})
+	var named Names
+	out, _, err := h.write(resource, id, func(r model.Resource) (string, error) {
+		var err error
+		named, err = prepReplace(r, &rec)
+		return id, err
+	}, func(ctx context.Context, tx model.Tx, r model.Resource, by model.Stamp) (model.Record, bool, error) {
+		return OpUpdate(ctx, tx, r, id, rec, named, by, 0)
+	})
 	return out, err
 }
 

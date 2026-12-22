@@ -322,7 +322,8 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 			}
 		}
 		var body model.Record
-		var shown any // what the request asked for, with its Secret values cut, to tell the same request from another under one Idempotency-Key
+		var named engine.Names // a PUT's: the members the client sent, before the Defaults
+		var shown any          // what the request asked for, with its Secret values cut, to tell the same request from another under one Idempotency-Key
 		if op.Body != model.BodyNone {
 			if op.Body == model.BodyAction && req.Header.Get("Content-Type") == "" && emptyBody(req) { // a move with nothing to input is posted with no body, of any framing
 				body = model.Record{}
@@ -331,7 +332,8 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 			} else {
 				body = b
 			}
-			if err := engine.PrepareBody(h.r, op.Body, body); err != nil {
+			var err error
+			if named, err = engine.PrepareBody(h.r, op.Body, body); err != nil {
 				if _, invalid := errors.AsType[*engine.Invalid](err); invalid || op.Body != model.BodyPatch && op.Body != model.BodyAction { // a patch is not checked here: another fault of Prepare is the server's to classify
 					problemWith(w, http.StatusBadRequest, codeInvalidRecord, err.Error(), map[string]any{"errors": errorItems(err, 0, "", "")})
 				} else {
@@ -365,7 +367,7 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 			req = req.WithContext(model.WithHolder(req.Context(), new(model.Holder)))
 		}
 		h.write(w, req, op, shown, func(ctx context.Context, tx model.Tx) (model.Record, bool, error) {
-			return op.run(ctx, tx, h.r, h.id(req), body, by, cond)
+			return op.run(ctx, tx, h.r, h.id(req), body, named, by, cond)
 		})
 	}
 }
@@ -379,7 +381,7 @@ func (h resourceHandler) read(w http.ResponseWriter, req *http.Request, op opera
 	var rec model.Record
 	var found bool
 	err := h.store.View(req.Context(), func(tx model.Tx) (err error) {
-		rec, found, err = op.run(req.Context(), tx, h.r, h.id(req), body, model.Stamp{}, 0)
+		rec, found, err = op.run(req.Context(), tx, h.r, h.id(req), body, nil, model.Stamp{}, 0)
 		return err
 	})
 	if err == nil && !found {

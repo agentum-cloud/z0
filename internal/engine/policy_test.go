@@ -194,7 +194,7 @@ func TestDenyByDefault(t *testing.T) {
 					t.Errorf("%s %s: %v %v, want not found", r.Name, label, ok, err)
 				}
 			}
-			_, ok, err := engine.OpUpdate(ctx, tx, r, id, rec, model.Stamp{}, 0)
+			_, ok, err := engine.OpUpdate(ctx, tx, r, id, rec, engine.NamesOf(rec), model.Stamp{}, 0)
 			notFound("update", ok, err)
 			_, ok, err = engine.OpPatch(ctx, tx, r, id, rec, model.Stamp{}, 0)
 			notFound("patch", ok, err)
@@ -247,7 +247,7 @@ func TestInvisibleIsAbsent(t *testing.T) {
 		err := a.do(ctx, func(tx model.Tx) error {
 			for name, op := range map[string]func() (model.Record, bool, error){
 				"update": func() (model.Record, bool, error) {
-					return engine.OpUpdate(ctx, tx, a.doc, id, model.Record{"title": "x", "team": "b"}, model.Stamp{}, 99)
+					return engine.OpUpdate(ctx, tx, a.doc, id, model.Record{"title": "x", "team": "b"}, engine.NamesOf(model.Record{"title": "x", "team": "b"}), model.Stamp{}, 99)
 				},
 				"patch": func() (model.Record, bool, error) {
 					return engine.OpPatch(ctx, tx, a.doc, id, model.Record{"title": "x"}, model.Stamp{}, 99)
@@ -372,7 +372,7 @@ func TestWriteWithinScope(t *testing.T) {
 		if _, err := engine.OpCreate(ctx, tx, a.doc, model.Record{"title": "x", "team": "b"}, model.Stamp{}); !isRefusal(err) {
 			t.Errorf("a create in team b: %v", err)
 		}
-		if _, _, err := engine.OpUpdate(ctx, tx, a.doc, a.id["da"], model.Record{"title": "x", "team": "b"}, model.Stamp{}, 0); !isRefusal(err) {
+		if _, _, err := engine.OpUpdate(ctx, tx, a.doc, a.id["da"], model.Record{"title": "x", "team": "b"}, engine.NamesOf(model.Record{"title": "x", "team": "b"}), model.Stamp{}, 0); !isRefusal(err) {
 			t.Errorf("an update that moves the doc to team b: %v", err)
 		}
 		if _, _, err := engine.OpPatch(ctx, tx, a.doc, a.id["da"], model.Record{"team": "b"}, model.Stamp{}, 0); !isRefusal(err) {
@@ -382,7 +382,7 @@ func TestWriteWithinScope(t *testing.T) {
 		if _, err := engine.OpCreate(ctx, tx, a.doc, model.Record{"title": "x", "team": "a"}, model.Stamp{}); err != nil {
 			t.Errorf("a create in team a: %v", err)
 		}
-		if _, ok, err := engine.OpUpdate(ctx, tx, a.doc, a.id["da"], model.Record{"title": "y", "team": "a"}, model.Stamp{}, 0); !ok || err != nil {
+		if _, ok, err := engine.OpUpdate(ctx, tx, a.doc, a.id["da"], model.Record{"title": "y", "team": "a"}, engine.NamesOf(model.Record{"title": "y", "team": "a"}), model.Stamp{}, 0); !ok || err != nil {
 			t.Errorf("an update in team a: %v %v", ok, err)
 		}
 		if rec, ok, err := engine.OpPatch(ctx, tx, a.doc, a.id["da"], model.Record{"title": "z"}, model.Stamp{}, 0); !ok || err != nil || rec["title"] != "z" {
@@ -646,7 +646,7 @@ func TestScopeIsTestedBeforeTargets(t *testing.T) {
 		if _, _, err := engine.OpPatch(ctx, tx, a.cmt, c["id"].(string), model.Record{"doc_id": a.id["db"]}, model.Stamp{}, 0); !isRefusal(err) {
 			t.Errorf("a patch outside the scope that names an invisible doc: %v", err)
 		}
-		if _, _, err := engine.OpUpdate(ctx, tx, a.cmt, c["id"].(string), model.Record{"doc_id": a.id["db"]}, model.Stamp{}, 0); !isRefusal(err) {
+		if _, _, err := engine.OpUpdate(ctx, tx, a.cmt, c["id"].(string), model.Record{"doc_id": a.id["db"]}, engine.NamesOf(model.Record{"doc_id": a.id["db"]}), model.Stamp{}, 0); !isRefusal(err) {
 			t.Errorf("an update outside the scope that names an invisible doc: %v", err)
 		}
 		return nil
