@@ -27,17 +27,31 @@ type clockException struct {
 	Close  int
 }
 
+// The resets of 9.16 (v0.5.0): each row changed in the making of v0.5.0 (the CHANGELOG line its row names) and closes at v0.7.0.
 var clockExceptions = map[string]clockException{
-	"`Z0_TOKEN`": {"the token follows the kind of principal, which will grow", 5},
-	"WithAuth Verifier Principal PrincipalFrom ErrInvalidToken": {"the principal kind and its grants add members", 5},
-	"The authentication in OpenAPI and the explorer":            {"it follows the authentication API", 5},
-	"InsufficientScope": {"it follows the authentication API", 5},
-	"Event members":     {"the delivery adds members, one per handler", 5},
+	"`Z0_TOKEN`": {"a verifier's run claims are dropped (18.3); the token follows the principal", 7},
+	"WithAuth Verifier Principal PrincipalFrom ErrInvalidToken": {"WithActor drops the old token's principal; the run claims are dropped (18.3)", 7},
+	"InsufficientScope":                     {"offline_access and openid are a plain 403; one 403 names every scope lacking", 7},
+	"Event members":                         {"the move became Action (18.2r) and the JSON is CloudEvents", 7},
+	"Control presence":                      {"the Rule it asked is gone: the permission table decides", 7},
+	"Generated, the method of FieldBuilder": {"GeneratedAs and Check (18.61) changed what a table may read of it", 7},
+	"ReaderFrom":                            {"it is also the Reader of Handler.Match, which takes a context now", 7},
+	"Request.At":                            {"the Rule that read it is gone; unsure what the table and the Hook keep", 7},
+	"Request.ID, Event.RequestID, WithRequestIDHeader": {"the Event's JSON is CloudEvents; unsure: one id per batch has no test", 7},
+	"Request.Outer":                      {"the Writer of a delete's Hook writes, with the delete as Outer", 7},
+	"Request.Writers, Author":            {"Allowed judges the stored writers, not the given ones", 7},
+	"Secret, the method of FieldBuilder": {"sealed at rest under the key encryption key (18.8-S)", 7},
+	"The bounds of a scope's tree":       {"the scope of a Rule is gone; the bounds hold on a table's conditions", 7},
+	"The retry budget of a write":        {"a first try past the budget is 503 timeout (W5-R)", 7},
+	"Writer, WriterFrom, ErrNoWriter":    {"the Writer of a delete's Hook writes (it answered ErrNoWriter)", 7},
+	"`database_refused`":                 {"a RAISE of class Z0 keeps its code (18.8-P1b)", 7},
+	"`z0_writers`":                       {"Allowed reads the stored set; no stored-bytes test pins it yet", 7},
 }
 
 var (
 	tagVersion       = regexp.MustCompile(`^v(\d+)\.(\d+)\.\d+$`)
 	changelogVersion = regexp.MustCompile(`(?m)^## v(\d+)\.(\d+)\.\d+`)
+	resetNote        = regexp.MustCompile(`clock reset at 0\.\d+\.0: `)
 )
 
 // experimentalRows returns the first cell of every Experimental row of a stability.md.
@@ -134,8 +148,8 @@ func TestAnExperimentalRowIsSettledWithinTwoMinors(t *testing.T) {
 		t.Error(p)
 	}
 	for name := range clockExceptions {
-		if !strings.Contains(now, "| "+name+" | Experimental | ") || !strings.Contains(rowOf(now, name), "clock reset at 0.3.0: ") {
-			t.Errorf("the row of an exception must say \"clock reset at 0.3.0: <reason>\": %s", name)
+		if !strings.Contains(now, "| "+name+" | Experimental | ") || !resetNote.MatchString(rowOf(now, name)) {
+			t.Errorf("the row of an exception must say \"clock reset at 0.N.0: <reason>\": %s", name)
 		}
 	}
 }
@@ -155,11 +169,23 @@ func rowOf(doc, name string) string {
 func TestTheExceptionsAreTheOnesTheOwnerSet(t *testing.T) {
 	t.Parallel()
 	want := map[string]int{
-		"`Z0_TOKEN`": 5,
-		"WithAuth Verifier Principal PrincipalFrom ErrInvalidToken": 5,
-		"The authentication in OpenAPI and the explorer":            5,
-		"InsufficientScope": 5,
-		"Event members":     5,
+		"`Z0_TOKEN`": 7,
+		"WithAuth Verifier Principal PrincipalFrom ErrInvalidToken": 7,
+		"InsufficientScope":                     7,
+		"Event members":                         7,
+		"Control presence":                      7,
+		"Generated, the method of FieldBuilder": 7,
+		"ReaderFrom":                            7,
+		"Request.At":                            7,
+		"Request.ID, Event.RequestID, WithRequestIDHeader": 7,
+		"Request.Outer":                      7,
+		"Request.Writers, Author":            7,
+		"Secret, the method of FieldBuilder": 7,
+		"The bounds of a scope's tree":       7,
+		"The retry budget of a write":        7,
+		"Writer, WriterFrom, ErrNoWriter":    7,
+		"`database_refused`":                 7,
+		"`z0_writers`":                       7,
 	}
 	got := map[string]int{}
 	for r, ex := range clockExceptions {
