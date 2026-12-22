@@ -99,7 +99,7 @@
   {"stepId":"link","when":{"field":"$item.created_at","gt":{"ref":"$steps.answer.at"}},"operationId":"link_employee","parameters":{"id":"$input.id"},"requestBody":{"user_id":"$item.id"}},
   {"stepId":"staff","when":{"field":"$item.created_at","gt":{"ref":"$steps.answer.at"}},"operationId":"create_staff_member","requestBody":{"user_id":"$item.id"}}]},
  {"stepId":"linked","operationId":"get_employee","parameters":{"id":"$input.id"},"outputs":{"user_id":"$response.body#/user_id"}},
- {"stepId":"unmatched","when":{"field":"$steps.linked.user_id","eq":null},"operationId":"create_notification","requestBody":{"employee_id":"$input.id","text":"No user has this address as it is written (the case counts), or its user existed before the invitation: the hire is not linked"}}]}},
+ {"stepId":"unmatched","when":{"field":"$steps.linked.user_id","eq":null},"operationId":"create_notification","requestBody":{"employee_id":"$input.id","text":"No user has this address, or its user existed before the invitation: the hire is not linked"}}]}},
 {"name":"people-onboarding-late","definition":{"trigger":{"at":{"resource":"onboarding_task","field":"due_at"},"criteria":{"field":"$input.status","eq":"open"}},"steps":[
  {"stepId":"late","operationId":"escalate_onboarding_task","parameters":{"id":"$input.id"}}]}},
 {"name":"people-offboard","definition":{"trigger":{"at":{"resource":"employee","field":"leaves_at"},"criteria":{"field":"$input.status","eq":"leaving"}},"steps":[

@@ -22,6 +22,8 @@ const (
 	FnDate = "date" // (instant, zone): the calendar date of the instant in the zone
 )
 
+var emailKind = model.Types[model.Email].Name
+
 // sig is the types of the arguments and of the value of the function name: those of model.Call, and of fold and date.
 func sig(name string) (in []model.Type, out model.Type, ok bool) {
 	switch name {
@@ -56,11 +58,12 @@ func (b *builder) call(m Member) Value {
 	return out
 }
 
-// argField is what an argument of type t is read as: a text, an instant, or a number.
+// argField is what an argument of type t is read as: a text (an Email is stored as its normal text, so a function of a text takes one), an
+// instant, or a number.
 func argField(fn string, t model.Type) Field {
 	switch t {
 	case model.String:
-		return Field{Name: fn, Kind: model.Types[model.String].Name}
+		return Field{Name: fn, Kind: model.Types[model.String].Name, text: true}
 	case model.Time:
 		return Field{Name: fn, Kind: timeKind}
 	}
@@ -82,7 +85,7 @@ func (w *walker) call(v Value) (operand, bool) {
 		want := argField(v.Fn, in[i])
 		w.f.pushIdx(i)
 		o, read := w.expr(a, want)
-		if read && !fits(want.Kind, o.kind) {
+		if read && !want.takes(o.kind) {
 			w.f.add(FaultKindMismatch, "%s takes a %s, not a %s", v.Fn, want.Kind, o.kind)
 			read = false
 		}

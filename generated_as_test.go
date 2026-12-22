@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // A Levy is a Sale with no trigger: its total, amount and plus are GeneratedAs (PostgreSQL computes them), key is the fold z0 writes of
@@ -37,6 +39,13 @@ func (Signin) Fields() []Field {
 		String("domain").GeneratedAs(`{"split_part":[{"ref":"$record.email"},"@",2]}`)}
 }
 
+// A Mailbox keeps an Email whose domain PostgreSQL computes: a function of a text takes an Email as its text.
+type Mailbox struct{ Schema }
+
+func (Mailbox) Fields() []Field {
+	return []Field{Email("address").MaxLen(100), String("domain").GeneratedAs(`{"split_part":[{"ref":"$record.address"},"@",2]}`)}
+}
+
 // A Twicer has a Hook that sets its Generated field and a field of its own: the spy keeps what each write was judged on.
 type Twicer struct{ Schema }
 
@@ -59,6 +68,7 @@ var genJudged struct {
 func init() {
 	rowsOf[reflect.TypeOf(Levy{})] = "[" + allowRow + "]"
 	rowsOf[reflect.TypeOf(Twicer{})] = "[" + allowRow + "]"
+	rowsOf[reflect.TypeOf(Mailbox{})] = "[" + allowRow + "]"
 	rowsOf[reflect.TypeOf(BigLevy{})] = `[{"key":"big","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"total","gt":100}]},"then":{"effect":"allow"}},` +
 		`{"key":"make","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}}]`
 	rowsOf[reflect.TypeOf(Signin{})] = `[{"key":"evil","when":{"all":[{"field":"$request.action","in":["update","patch"]},{"field":"$old.domain","eq":"evil.example"}]},"then":{"effect":"deny"}},` +
@@ -122,6 +132,32 @@ func TestAGeneratedExprIsStoredAndAnswered(t *testing.T) {
 	}
 	if c, b := asUser(a, "ann", "POST", "/levies", `{"customer":"Bo","qty":10000,"price":"1.00"}`); c != 422 || !strings.Contains(b, "a number is out of range of its column") {
 		t.Errorf("an amount past numeric(6,2): %d %s, want the 422 of a number past its column", c, b)
+	}
+}
+
+// A GeneratedAs split_part over an Email field: PostgreSQL computes the domain of the stored (lower-case) address and Go, model.Call, gives the
+// same text; an Email read as itself into a String field is still refused (a kind is not a text), and so is an Email in a number function.
+func TestAGeneratedFunctionOfATextTakesAnEmail(t *testing.T) {
+	t.Parallel()
+	a := genApp(t, Mailbox{})
+	c, b := asUser(a, "ann", "POST", "/mailboxes", `{"address":"Ann@Example.COM"}`)
+	if c != 201 || !strings.Contains(b, `"address":"ann@example.com"`) {
+		t.Fatalf("create: %d %s", c, b)
+	}
+	want, ok := model.Call(model.FnSplitPart, []any{"ann@example.com", "@", json.Number("2")})
+	if !ok || !strings.Contains(b, `"domain":"`+want.(string)+`"`) || want != "example.com" {
+		t.Errorf("create: %s, want the domain %v Go computes", b, want)
+	}
+	for name, c := range map[string]struct {
+		f    Field
+		want string
+	}{
+		"an Email into a String": {String("g").GeneratedAs(`{"ref":"$record.e"}`), "computes a email"},
+		"an Email into a number": {Int("g").GeneratedAs(`{"abs":[{"ref":"$record.e"}]}`), "abs takes a decimal, not a email"},
+	} {
+		if _, err := resources([]Interface{genBad{fs: []Field{Email("e"), c.f}}}); err == nil || !strings.Contains(err.Error(), `field "g"`) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want a refusal of g that says %q", name, err, c.want)
+		}
 	}
 }
 

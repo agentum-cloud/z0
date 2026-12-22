@@ -36,7 +36,7 @@ const (
 // resource or group and pass; the next pass tries again. The pass reads the clock ONCE, from the database (dbNow): every window, and the
 // expires_at a Private row is kept until, is judged against the instant the rows were stamped on (their deleted_at and expires_at are now()), so a
 // host whose clock leads PostgreSQL's never erases a row before its end.
-// Law: Reference.due_closure_erasable, Tokens.erase_one_clock
+// Law: Reference.due_closure_erasable
 func (a *App) retain(ctx context.Context, stderr io.Writer) {
 	if a.snap == nil || len(a.peers) == 0 {
 		return
@@ -80,6 +80,7 @@ func (a *App) retain(ctx context.Context, stderr io.Writer) {
 }
 
 // dbNow is the database's now(), read in a read transaction of its own: the one instant of a pass of retention.
+// Law: Tokens.erase_one_clock
 func (a *App) dbNow(ctx context.Context) (at time.Time, err error) {
 	err = a.store.View(ctx, func(tx model.Tx) error {
 		c, ok := tx.(interface{ Now() (time.Time, error) }) // the Postgres transaction's, as a Hook's NowFrom reads it

@@ -49,7 +49,11 @@ type Field struct {
 	Enum       bool
 	Scale      int
 	Target     string
+	text       bool // the argument of a function of a text: an Email is read as its text (takes)
 }
+
+// takes says a value of kind is read where f is wanted: it fits f's kind, or f is the text of a function and kind an Email.
+func (f Field) takes(kind string) bool { return fits(f.Kind, kind) || f.text && kind == emailKind }
 
 // Slot is one slot given to Bind: the fields declared now, and the record of the run (nil when only declared). A step that did not run
 // has Skipped, or no slot at all: a reference to it is undetermined, a NULL.
@@ -574,7 +578,7 @@ func (w *walker) ref(v Value, fld Field, t model.Type, typed bool) (any, bool, b
 		return nil, false, false
 	case !typed:
 		return nil, false, false
-	case rf.Kind != fld.Kind && (!actorID || rf.Kind != "string"):
+	case rf.Kind != fld.Kind && (!actorID || rf.Kind != "string") && (!fld.text || rf.Kind != emailKind):
 		w.f.add(FaultKindMismatch, "%q is a %s and %q a %s", cut(v.Field, maxTokenLen), rf.Kind, cut(fld.Name, maxTokenLen), fld.Kind)
 		return nil, false, false
 	case w.check:

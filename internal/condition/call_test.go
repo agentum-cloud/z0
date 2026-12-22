@@ -89,6 +89,69 @@ func TestCallCheckRefusals(t *testing.T) {
 	}
 }
 
+// A function of a text takes an Email as its text (a field of the record, a generated value's operand), gives a String, and still refuses a
+// number-only function; an Email compared with a String is kind_mismatch, whichever side the Email is.
+func TestCallsOfATextTakeAnEmail(t *testing.T) {
+	t.Parallel()
+	email, text := model.Types[model.Email].Name, model.Types[model.String].Name
+	fields := []Field{{Name: "mail", Kind: email}, {Name: "name", Kind: text}}
+	for name, tc := range map[string]struct{ value, kind string }{
+		"split_part": {`{"split_part":[{"ref":"$record.mail"},"@",2]}`, text},
+		"trim":       {`{"trim":[{"ref":"$record.mail"}]}`, text},
+		"length":     {`{"length":[{"ref":"$record.mail"}]}`, decimalKind},
+		"concat":     {`{"concat":[{"ref":"$record.mail"},"!"]}`, text},
+	} {
+		v, err := ParseValue([]byte(tc.value))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if e, kind, err := RecordValue(v, fields); err != nil || kind != tc.kind || e == nil {
+			t.Errorf("%s: %v, %q (want the kind %q)", name, err, kind, tc.kind)
+		}
+	}
+	v, _ := ParseValue([]byte(`{"abs":[{"ref":"$record.mail"}]}`))
+	if _, _, err := RecordValue(v, fields); err == nil || !strings.Contains(strings.Join(codes(err), " "), FaultKindMismatch) {
+		t.Errorf("abs of an Email: %v (want %s)", err, FaultKindMismatch)
+	}
+	for name, doc := range map[string]string{
+		"an Email against a String field":  `{"field":"name","eq":{"ref":"$record.mail"}}`,
+		"a String field against an Email":  `{"field":"mail","eq":{"ref":"$record.name"}}`,
+		"an Email against a function text": `{"field":"mail","eq":{"trim":[{"ref":"$record.mail"}]}}`,
+	} {
+		n, err := ParseNode([]byte(doc))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if _, err := RecordNode(n, fields); err == nil || !strings.Contains(strings.Join(codes(err), " "), FaultKindMismatch) {
+			t.Errorf("%s: %v (want %s)", name, err, FaultKindMismatch)
+		}
+	}
+}
+
+// The same in a bind, where Go computes: a fact of the kind Email is the text of a function, and a comparison with a String stays refused.
+func TestCallOfAnEmailFactIsComputedInGo(t *testing.T) {
+	t.Parallel()
+	d := append(fieldsOf(orders), Field{Name: "mail", Kind: model.Types[model.Email].Name})
+	e := env(nil, nil, nil)
+	e.Slots["trigger"] = Slot{Fields: d, Rec: map[string]any{"mail": "ann@example.com"}}
+	for _, tc := range []struct {
+		doc  string
+		want bool
+	}{
+		{`{"field":"region","eq":{"split_part":[{"ref":"$trigger.mail"},"@",2]}}`, true},
+		{`{"field":"region","ne":{"split_part":[{"ref":"$trigger.mail"},"@",1]}}`, true},
+		{`{"field":"count","eq":{"length":[{"ref":"$trigger.mail"}]}}`, true},
+	} {
+		got, err := judge(t, tc.doc, e, map[string]any{"region": "example.com", "count": json.Number("15")})
+		if err != nil || got != tc.want {
+			t.Errorf("%s: %v, %v (want %v)", tc.doc, got, err, tc.want)
+		}
+	}
+	if _, err := judge(t, `{"field":"region","eq":{"ref":"$trigger.mail"}}`, e, map[string]any{"region": "ann@example.com"}); err == nil || !strings.Contains(strings.Join(codes(err), " "), FaultKindMismatch) {
+		t.Errorf("an Email fact against a String field: %v (want %s)", err, FaultKindMismatch)
+	}
+}
+
 // Bind computes a function over closed values in Go, where fold runs the app's fold and round goes half to even.
 func TestCallBinds(t *testing.T) {
 	t.Parallel()
