@@ -171,4 +171,5 @@ changed PostgreSQL, the clock or code that a test compiles through the `go` comm
 changed, `bin/check --pkg <dir>` and `bin/check --compile`.
 
 Documents: [docs/schema.md](docs/schema.md), [docs/hypermedia.md](docs/hypermedia.md), [docs/mcp.md](docs/mcp.md), [docs/policy.md](docs/policy.md), [docs/outbox.md](docs/outbox.md), [docs/plugins.md](docs/plugins.md) (how a module gives an app its resources, routes, settings and handler), [docs/audit.md](docs/audit.md) (the trail of every write), [docs/lifecycle.md](docs/lifecycle.md) (how status, actions, controls, anonymous reads, the retry and the outbox fit), [docs/relations.md](docs/relations.md), [docs/auth.md](docs/auth.md), [docs/identity.md](docs/identity.md) (users, login and API keys), [docs/contributing.md](docs/contributing.md) (the gate, the scanners, fuzzing),
+[docs/threat-model.md](docs/threat-model.md), [docs/evaluating.md](docs/evaluating.md) (what an evaluator checks), [docs/roadmap.md](docs/roadmap.md),
 [THIRD_PARTY.md](THIRD_PARTY.md).
