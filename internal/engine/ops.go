@@ -530,8 +530,9 @@ func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec
 	return finish(ctx, tx, r, model.OpUpdate, id, ifMatch, rec, func(old model.Record, hidden map[string]bool) (model.Record, error) {
 		out := outsideOf(r, hidden)
 		full := maps.Clone(rec) // a copy: rec stays the client's body, which finish judges
+		// a field outside the write gets its Default here too, and keepSecrets puts the stored value back
 		for _, f := range r.Fields {
-			if !out[f.Name] && !f.Given() && f.Default != nil && full[f.Name] == nil {
+			if !f.Given() && f.Default != nil && full[f.Name] == nil {
 				full[f.Name] = model.DefaultValue(f)
 			}
 		}

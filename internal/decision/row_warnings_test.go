@@ -286,6 +286,7 @@ func TestPatchableReadsTheTableInForce(t *testing.T) {
 		"a patch row alone":          {inForceReads{d, table(`{"key":"r","when":{"field":"$request.action","eq":"patch"},"then":{"effect":"allow"}}`)}, lockFlow, true, true, false},
 		"D1: a patch row apart":      {inForceReads{d, table(apart)}, lockFlow, true, true, false},
 		"a person's patch row":       {inForceReads{d, table(strings.ReplaceAll(apart, `"service"`, `"person"`))}, lockFlow, false, true, false},
+		"a signed-in caller's patch": {inForceReads{d, table(strings.ReplaceAll(apart, `{"field":"$request.kind","eq":"service"}`, `{"field":"$actor.present","eq":true}`))}, lockFlow, true, true, false},
 		"G1 L1's table":              {inForceReads{d, table(g1)}, lockFlow, false, true, false},
 		"G1 L1's, lock patches":      {lockPatches, lockFlow, true, true, false},
 		"lock patches, another flow": {lockPatches, closeFlow, false, true, false},

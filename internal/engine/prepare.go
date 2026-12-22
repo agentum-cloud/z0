@@ -213,9 +213,9 @@ func madeFaults(r model.Resource, body model.Record) (errs []FieldError) {
 // Law: MaskWrite.put_of_get_keeps
 // Law: RefScope.token_read_through_body_edges
 func PrepareReplace(r model.Resource, rec model.Record) error {
-	empty := map[string]bool{} // the guarded or defaulted members the body leaves out (false) or sends as null (true)
+	empty := map[string]bool{} // the members the body leaves out (false) or sends as null (true): what prepare puts in them goes again
 	for _, f := range r.Fields {
-		if v, sent := rec[f.Name]; (guarded(r, f) || f.Default != nil) && v == nil {
+		if v, sent := rec[f.Name]; v == nil {
 			empty[f.Name] = sent
 		}
 	}
