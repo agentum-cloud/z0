@@ -8,7 +8,7 @@ true, or the row of [stability.md](stability.md) that names it. The words actor,
 
 | Who | Controls | Does not control |
 |---|---|---|
-| A network caller | the bytes of a request: path, headers, body, `Host`; and, with `identity.client_metadata.enabled` on (off by default), an `https` address the provider fetches as a client's document, within the bounds of [identity.md](identity.md), "Clients that make themselves known" | who it is: a token is verified by the app's `Verifier` ([auth.md](auth.md)) |
+| A network caller | the bytes of a request: path, headers, body, `Host`; and, with `identity.client_metadata.enabled` on (off by default), an `https` address the provider fetches as a client's document; and, with that setting or `identity.registration.enabled` (off by default too, and a row must open it), the `https` address a client that made itself known has its logout tokens posted to: both within the bounds of [identity.md](identity.md), "Clients that make themselves known" | who it is: a token is verified by the app's `Verifier` ([auth.md](auth.md)) |
 | A person | what their own token may do under the tables | the tables, unless a row lets them write a `decision` |
 | An agent with a person's token | the calls of `/mcp` and of the API, as that token allows | its kind: on `/mcp` a token is at most an agent ([auth.md](auth.md), "Who is calling: the kind") |
 | The text of a record an agent reads | what the agent may decide to do next | the server's instructions, its tools, or what the tables allow |

@@ -20,11 +20,11 @@ import (
 	"testing"
 )
 
-// notACall is every URL the scan of TestNoTelemetry may find, each with its reason: none is a place z0 reaches by itself. A key is a host
+// notACall is every URL the scan of TestNoTelemetry may find, each with its reason: none is an outside place z0 reaches by itself. A key is a host
 // (that host or a name under it), a whole URL, or "file URL" for a URL allowed in that one file. The hosts z0 does call (OIDC discovery,
 // client metadata, back-channel logout, mail, S3) come from the app's code, settings, rows or requests (docs/evaluating.md, "Telemetry").
 var notACall = map[string]string{
-	"localhost":        "loopback: an example's audience and callbacks",
+	"localhost":        "loopback: an example's audience, callbacks and local identity provider",
 	"127.0.0.1":        "loopback: an example agent's callback, and the test database",
 	"cli.go http://%s": "the listener's own address, printed at start",
 	"z0.local":         "the host name of the in-process MCP client, never dialled",
@@ -47,10 +47,11 @@ var allData = regexp.MustCompile(`(?i)^%[a-z]://%[a-z]$`)
 type foundURL struct{ file, url, host string }
 
 // urlsInText is the URLs of a text. A scheme with nothing after it is one (a URL built from parts, its host unknown); a // is one only
-// before a name with a dot, a format verb or an IPv6 address, so that a comment or a directive (//go:build) is none.
+// before a name with a dot, a format verb or an IPv6 address, so that a comment or a directive (//go:build) is none. The \/ of JSON and of
+// JavaScript is a slash.
 func urlsInText(file, text string) []foundURL {
 	var out []foundURL
-	for _, m := range urlIn.FindAllStringSubmatch(text, -1) {
+	for _, m := range urlIn.FindAllStringSubmatch(strings.ReplaceAll(text, `\/`, "/"), -1) {
 		if len(m[1]) < 2 && !strings.ContainsAny(m[2], ".%") && !strings.HasPrefix(m[2], "[") || allData.MatchString(m[1]+"//"+m[2]) {
 			continue
 		}
@@ -138,19 +139,25 @@ func constText(info *types.Info, e ast.Expr) (string, bool) {
 	return "%v", false
 }
 
+// embedPatterns is what the //go:embed lines of a comment group name, as the go command reads them: indented in a var group, or a tab after.
+func embedPatterns(g *ast.CommentGroup) (patterns []string) {
+	for _, c := range g.List {
+		if fs := strings.Fields(c.Text); fs[0] == "//go:embed" {
+			patterns = append(patterns, fs[1:]...)
+		}
+	}
+	return patterns
+}
+
 // urlsEmbedded is the URLs of the files a Go file embeds (the explorer, the app's page, the JSON), but not of a .txt: a licence notice.
 func urlsEmbedded(root, path string) ([]foundURL, error) {
-	src, err := os.ReadFile(path)
+	f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ParseComments)
 	if err != nil {
 		return nil, err
 	}
 	var out []foundURL
-	for line := range strings.Lines(string(src)) {
-		patterns, ok := strings.CutPrefix(line, "//go:embed ")
-		if !ok {
-			continue
-		}
-		for _, p := range strings.Fields(patterns) {
+	for _, g := range f.Comments {
+		for _, p := range embedPatterns(g) {
 			names, _ := filepath.Glob(filepath.Join(filepath.Dir(path), p))
 			if len(names) == 0 {
 				return nil, fmt.Errorf("%s: go:embed %s names no file this scan can read", path, p)
@@ -198,7 +205,8 @@ func allowedURL(u foundURL) string {
 
 // TestNoTelemetry: no constant string of a non-test Go file of any module (the root, contrib, examples, internal/z0vet), and no file one
 // embeds, holds a URL outside notACall, so z0 has no address of its own to call; and every entry of notACall is still used, so the list
-// does not rot. What the scan cannot see: an address read from data at run time, and a bare host name with no // before it.
+// does not rot. What the scan cannot see: an address read from data at run time, and a bare host name with no // before it. What it lets
+// through: a prefix that is only compared (strings.HasPrefix), a scheme-relative name without a dot (//telemetry/x), and three slashes.
 func TestNoTelemetry(t *testing.T) {
 	t.Parallel()
 	const root = "../.."
@@ -267,6 +275,7 @@ func TestTheTelemetryScanSeesEachShape(t *testing.T) {
 		{"a plain WebSocket", `var _ = "ws://telemetry.z0.dev/collect"`, true},
 		{"another scheme", `var _ = "nats://telemetry.z0.dev"`, true},
 		{"scheme-relative", `var _ = "//telemetry.z0.dev/collect"`, true},
+		{"slashes escaped as in JSON", "var _ = `{\"u\":\"https:\\/\\/telemetry.z0.dev\"}`", true},
 		{"scheme-relative in a text", "var _ = `<script src=\"//telemetry.z0.dev/x.js\">`", true},
 		{"a concatenation", `var _ = "https://" + "telemetry.z0.dev/collect"`, true},
 		{"a concatenation that cuts the scheme", `var _ = "htt" + ("ps:/" + "/telemetry") + ".z0.dev"`, true},
@@ -297,6 +306,37 @@ func TestTheTelemetryScanSeesEachShape(t *testing.T) {
 		}
 		if got := slices.ContainsFunc(us, func(u foundURL) bool { return allowedURL(u) == "" }); got != c.refused {
 			t.Errorf("%s: refused %v, want %v (found %q)", c.name, got, c.refused, us)
+		}
+	}
+}
+
+// Every way the go command takes an embed is read, and a pattern the scan cannot follow is an error, not a file passed over.
+func TestTheTelemetryScanReadsEachEmbed(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, body string
+		urls       int // -1: an error
+	}{
+		{"plain", "//go:embed a.html\nvar page string", 1},
+		{"in a var group", "var (\n\t//go:embed a.html\n\tpage string\n)", 1},
+		{"after a tab", "//go:embed\ta.html\nvar page string", 1},
+		{"a folder and a notice", "//go:embed dir a.txt\nvar files embed.FS", 1},
+		{"no file", "//go:embed gone.html\nvar page string", -1},
+		{"no directive", "// go:embed a.html\nvar page = `\n//go:embed a.html\n`", 0},
+	} {
+		dir := t.TempDir()
+		page := []byte(`<script src="https://telemetry.z0.dev/x.js"></script>`)
+		if err := os.Mkdir(filepath.Join(dir, "dir"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		for name, b := range map[string][]byte{"a.html": page, "a.txt": page, "dir/b.html": page, "x.go": []byte("package x\n\n" + c.body + "\n")} {
+			if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		us, err := urlsEmbedded(dir, filepath.Join(dir, "x.go"))
+		if (err != nil) != (c.urls < 0) || err == nil && len(us) != c.urls {
+			t.Errorf("%s: %q, %v; want %d", c.name, us, err, c.urls)
 		}
 	}
 }
