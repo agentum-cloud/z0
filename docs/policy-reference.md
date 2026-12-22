@@ -397,7 +397,8 @@ FALSE still decides an `all` and TRUE an `any`. So `{"all": [{"field": "team_id"
   of a resource whose actions move a field `f` from their `From`, with no atom on `f` (`$old.f`; `$new.f` or `f` only when `f` is `Strict`, so
   only an action moves it and a write leaves it as it is), holds at a sink of `f`, a state some action leads to and none leads out of (paid,
   cancelled, locked): the record can be written after the state that decided it. Not warned: a write some deny row with such an atom on a
-  state field may judge (the frozen row, `{"field": "$old.status", "ne": "new"}` on update and patch), a row one of whose top-level conjuncts (the row's
+  state field may judge, the row able to hold at every sink of that field (the frozen row, `{"field": "$old.status", "ne": "new"}` on update
+  and patch; `{"field": "$old.status", "eq": "new"}` holds at no sink and freezes nothing, nor does a field with no sink), a row one of whose top-level conjuncts (the row's
   `when`, or a member of its `all`) is `$request.handler` (a module's code; inside an `any` or a `not` it is not), and the actions (each is
   guarded by its own `From`). Name the states the row allows in, `{"field": "$old.status", "in": [...]}` (a create has no `$old`: put it beside
   the create in an `any`), or add the frozen deny row. A state reached before the sink that still decides (approved, then paid) is intent, not
