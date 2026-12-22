@@ -635,15 +635,31 @@ func TestAuthRequestIsReadByDigestOrByThePruneOnly(t *testing.T) {
 }
 
 // passkeyChallengeSQL is what a statement may do to passkey_challenge: the two blind inserts, the spends by digest (deletes) and the prune's expiry.
-// The prune's expiry is a chunk, as auth_request's (authRequestSQL).
-var passkeyChallengeSQL = regexp.MustCompile(`^(?:INTO passkey_challenge \(digest,|FROM passkey_challenge WHERE (?:digest = \$1\b|ctid = ANY \(ARRAY \(SELECT ctid FROM passkey_challenge WHERE expires_at <= now\(\) LIMIT \$1\)\)$|expires_at <= now\(\) LIMIT \$1\)\)$))`)
+// The prune's expiry is a chunk, as auth_request's (authRequestSQL). A spend and the prune are matched to the end of the statement, so a predicate
+// added to either (an OR, a second condition) is not one of them.
+var passkeyChallengeSQL = regexp.MustCompile(`^(?:INTO passkey_challenge \(digest, purpose, bound, session, rp_id, expires_at\) (?:VALUES|SELECT) |FROM passkey_challenge WHERE (?:` +
+	`digest = \$1 AND purpose = '(?:reg|auth)' AND bound = \$2 AND session = (?:\$3|'') RETURNING rp_id, expires_at > now\(\)|` +
+	`ctid = ANY \(ARRAY \(SELECT ctid FROM passkey_challenge WHERE expires_at <= now\(\) LIMIT \$1\)\)|expires_at <= now\(\) LIMIT \$1\)\))$)`)
 
 // Fence (19.13e, 941; Passkey.opts_commutes): the options insert of a login runs at READ COMMITTED, one blind INSERT ... VALUES, so no SERIALIZABLE
 // transaction may read passkey_challenge by a predicate a fresh row can match (PostgreSQL would not see the conflict with a READ COMMITTED writer). Every
-// statement of the module that names the table inserts a row, deletes one by its digest (the ceremony's spend), or is the prune's DELETE ... WHERE
-// expires_at <= now(), which a row younger than its life never matches. identity.sql never names it.
+// statement of the module that names the table inserts a row, deletes one by its digest (the ceremony's spend), or is the prune's chunk (at READ
+// COMMITTED too, Passkey.prune_invisible_run), which deletes rows with expires_at <= now() only. identity.sql never names it. The match is of the
+// whole statement: a spend or a prune widened by a predicate is refused (the controls below).
 func TestPasskeyChallengeIsReadByDigestOrByThePruneOnly(t *testing.T) {
 	t.Parallel()
+	for _, widened := range []string{
+		`FROM passkey_challenge WHERE digest = $1 OR expires_at > now()`,
+		`FROM passkey_challenge WHERE digest = $1 AND purpose = 'auth' AND bound = $2 AND session = '' OR expires_at > now() RETURNING rp_id, expires_at > now()`,
+		`FROM passkey_challenge WHERE digest = $1 AND purpose = 'auth' AND bound = $2 AND session = '' RETURNING rp_id, expires_at > now() OR true`,
+		`FROM passkey_challenge WHERE ctid = ANY (ARRAY (SELECT ctid FROM passkey_challenge WHERE expires_at <= now() LIMIT $1)) OR bound = $2`,
+		`FROM passkey_challenge WHERE expires_at <= now() OR purpose = 'auth' LIMIT $1))`,
+		`UPDATE passkey_challenge SET expires_at = now()`,
+	} {
+		if passkeyChallengeSQL.MatchString(widened) {
+			t.Errorf("the fence admits a widened statement: %s", widened)
+		}
+	}
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)

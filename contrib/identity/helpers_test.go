@@ -245,7 +245,7 @@ func signed(t *testing.T, m *Identity, email, password string, verified bool) st
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, made, err := insertSigned(context.Background(), m, email, key, hashedOnce(t, m, password), verified)
+	id, made, err := insertSigned(context.Background(), m, key, hashedOnce(t, m, password), verified)
 	if err != nil || !made {
 		t.Fatalf("insertSigned: %v %v", made, err)
 	}
@@ -253,21 +253,22 @@ func signed(t *testing.T, m *Identity, email, password string, verified bool) st
 }
 
 // insertSignedSQL makes a user and its password row by one statement, as the tests' fixture (the bootstrap's statement makes the first user only).
+// The address is stored as its key ($1), as the engine's create stores an Email: in lower case.
 const insertSignedSQL = `
 WITH u AS (
   INSERT INTO users (id, version, created_at, updated_at, email, email_key, email_verified_at, person)
-  VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, CASE WHEN $4 THEN now() END, true)
+  VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, CASE WHEN $3 THEN now() END, true)
   ON CONFLICT DO NOTHING
   RETURNING id)
 , p AS (
-  INSERT INTO password (user_id, hash, changed_at) SELECT id, $3, now() FROM u WHERE $3 <> '' RETURNING 1)
+  INSERT INTO password (user_id, hash, changed_at) SELECT id, $2, now() FROM u WHERE $2 <> '' RETURNING 1)
 SELECT id FROM u`
 
 // insertSigned runs insertSignedSQL in a SERIALIZABLE transaction: made is false for a taken key.
-func insertSigned(ctx context.Context, m *Identity, email, key, hash string, verified bool) (id string, made bool, err error) {
+func insertSigned(ctx context.Context, m *Identity, key, hash string, verified bool) (id string, made bool, err error) {
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
 		id, made = "", false
-		e := tx.QueryRow(ctx, insertSignedSQL, email, key, hash, verified).Scan(&id)
+		e := tx.QueryRow(ctx, insertSignedSQL, key, hash, verified).Scan(&id)
 		if errors.Is(e, pgx.ErrNoRows) {
 			return nil
 		}

@@ -47,7 +47,7 @@ var errOtherPerson = errors.New("identity: the challenge is no more of the user 
 // judgeSQL counts and judges a guess ($4 the digest of the code) in ONE statement: a judgeable challenge has its attempts counted and is
 // spent when the code is right. Of any number of guesses at once at most identity.otp.attempts are judged and at most one succeeds: they all update the one
 // row. It returns whether the code was right, the user the challenge is for (NULL: none, the row is dead), the sign-up flag, for a
-// change, the new address as typed and, with an identity proof, the pair to link.
+// change, the new address as stored (its key) and, with an identity proof, the pair to link.
 var judgeSQL = `
 UPDATE otp o SET attempts = attempts + 1, used_at = CASE WHEN code_digest = $4 THEN now() END
 WHERE ` + judgeable("$5::int") + `
@@ -219,12 +219,14 @@ const purposeChange = "change"
 
 // win does what a right code is for, in the transaction that spent it. old is the address a change leaves, as it was stored. A verify of a user that came
 // through a client (users.signup_client) first asks the mode of that client again (the first read of the Do after the code was
-// judged): a client that is not open now admits no verify, the Do ends with [errDoorClosed] and nothing, the spent code included, is kept. A reset is of an
+// judged): a client that is not open now admits no verify, the Do ends with [errDoorClosed] and nothing, the spent code included, is kept. A user made
+// another way (an administrator's, the owner's, a sign-up with no client while the provider was off) has no door, NULL, and its verify asks no client:
+// every sign-up through a client writes the door in its create, the column is immutable, and no other path writes it ([createUser]). A reset is of an
 // account that exists: it holds none and works whatever the client's mode. Then, for a code that kept the pair of an identity proof, it
 // links the pair to the new user, the one create of a link of a door. Only the sign-up's own challenge keeps a pair: a code sent again (POST /otp) keeps
 // none, so whoever signed up with another person's address and his own proof is not linked to the account its owner verifies.
 //
-// Law: Accounts.account_through_admitted_door, Accounts.link_needs_both, Accounts.door_names_new_account
+// Law: Accounts.account_through_admitted_door, Accounts.verify_reads_door, Accounts.verify_admits, Accounts.link_needs_both, Accounts.door_names_new_account
 func (m *Identity) win(ctx context.Context, dtx z0.Tx, purpose, key, userID string, signup bool, hash string, typed *string, k kept) (out outcome, old string, err error) {
 	tx := dtx.SQL()
 	var emailKey, client string
@@ -268,7 +270,7 @@ func (m *Identity) win(ctx context.Context, dtx z0.Tx, purpose, key, userID stri
 			err = wrote(tx.Exec(ctx, setPassword, userID, hash))
 		}
 	case purposeChange:
-		address := key // a row of this module always has the address as typed
+		address := key // the change's row keeps the new address as core keeps an Email: its key, in lower case
 		if typed != nil {
 			address = *typed
 		}

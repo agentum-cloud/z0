@@ -31,7 +31,7 @@ type User struct{ z0.Schema }
 // Actor: the id of a user is an actor's, so the API names none; the module draws it ([createUser]) and writes it as its own.
 func (User) Actor() bool { return true }
 
-// Fields: email is what the user typed; email_key is the match key (see [EmailKey]), the only column a lookup uses. The members of the module are
+// Fields: email is the address in lower case, as core keeps an Email; email_key is the match key (see [EmailKey]), the only column a lookup uses. The members of the module are
 // Immutable (only its actions change them) or HookSet (the application's own SQL sets them).
 func (User) Fields() []z0.Field {
 	return []z0.Field{
@@ -408,7 +408,9 @@ func (m *Identity) newUser(ctx context.Context, email, key string, verified, per
 // createUser makes the user of an address key in tx through the engine when no user has the key, and says whether it did (id is then the new
 // one, else the existing user's): the one create of the account's, sign-up's, the invitation's and the owner's resolve (each a person) and of
 // [Identity.CreateNonPerson]. client is the door a sign-up came through (the provider's client_id, "" for none), kept on the row for ever: the
-// verify of the address asks that client's mode again.
+// verify of the address asks that client's mode again. Every sign-up through a client passes its client here, and no other path writes the column
+// (Immutable; a user made another way has none, and its verify asks no client).
+// Law: Accounts.self_has_door
 func createUser(tx z0.Tx, id, email, key string, verified, person bool, client string) (gotID string, made bool, err error) {
 	rec := map[string]any{"id": id, "email": email, "email_key": key, "person": person}
 	if verified {

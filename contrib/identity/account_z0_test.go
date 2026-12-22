@@ -319,6 +319,9 @@ func TestEmailChangeStarts(t *testing.T) {
 	if withUser != 1 || noUser != 1 {
 		t.Errorf("rows for the user %d, with no user %d", withUser, noUser)
 	}
+	if n := r.count(t, `SELECT count(*) FROM otp WHERE purpose = 'change' AND address = 'new@example.com'`); n != 1 { // as core keeps an Email; the mail went to the typed one
+		t.Errorf("%d codes of the change keep the new address as its key, want 1", n)
+	}
 	if c, _, _ := r.do(t, "POST", "/auth/email", key, `{"email":"k@example.com"}`); c != 403 {
 		t.Errorf("a key: %d", c)
 	}

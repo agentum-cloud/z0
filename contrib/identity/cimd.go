@@ -276,7 +276,7 @@ func (m *Identity) makeRoom(ctx context.Context, who string) error {
 		return err
 	}
 	if all >= limit && all > live {
-		if _, err := m.pruneRows(ctx, deadDocuments); err != nil {
+		if _, err := m.pruneRows(ctx, deadDocuments, false); err != nil {
 			return err
 		}
 	}

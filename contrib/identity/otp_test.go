@@ -101,7 +101,7 @@ func TestSignupSendsTheMail(t *testing.T) {
 		}
 		send(ctx, msg)
 	}
-	signed(t, m, "Taken@Example.com", goodPassword, true)
+	signed(t, m, "Taken@Example.com", goodPassword, true) // stored in lower case, as the engine's create stores an Email
 	c, body, _ := post(m, "/auth/signup", "192.0.2.1:1", cr("New@Example.com", goodPassword), "Accept-Language", "vi-VN")
 	if c != 202 {
 		t.Fatal(c, body)
@@ -121,7 +121,7 @@ func TestSignupSendsTheMail(t *testing.T) {
 		t.Fatal(c, body)
 	}
 	msg2 := b.next(t)
-	if msg2.To != "Taken@Example.com" || msg2.Purpose != PurposeAccountExists || msg2.Code != "" {
+	if msg2.To != "taken@example.com" || msg2.Purpose != PurposeAccountExists || msg2.Code != "" { // the address the user has, as core stores it
 		t.Errorf("message to the owner: %+v", msg2)
 	}
 	var n int

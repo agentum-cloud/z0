@@ -168,6 +168,27 @@ func TestAPublicClientsFamilyIsCappedAtItsUse(t *testing.T) {
 	if c, out := r.refresh(t, r.hand(t, uid, pub, "1 hour", "1 hour"), pub); c != accepted {
 		t.Errorf("a public client's family within its limits: %d %v, want 200", c, out)
 	}
+	// the caps are the settings in force at the use: each lowered to an hour refuses a public family of 3 hours, while a confidential one of the same
+	// age (the settings of every client, 30 and 90 days) still refreshes
+	for _, tc := range []struct{ key, idle, abs, back string }{
+		{"identity.token.public_absolute_ttl", "1 hour", "3 hours", day30ms},
+		{"identity.token.public_idle_ttl", "3 hours", "3 hours", "604800000"}, // back to the defaults, 30 and 7 days
+	} {
+		r.set(t, tc.key, oneHrMs)
+		settle()
+		pubRT := r.hand(t, uid, pub, tc.idle, tc.abs)
+		if c, out := r.refresh(t, pubRT, pub); c != refusal || s(out, "error") != "invalid_grant" {
+			t.Errorf("%s lowered to an hour: a public family of 3 hours: %d %v, want 400 invalid_grant", tc.key, c, out)
+		}
+		if n := r.familyLive(t, pubRT); n != 1 {
+			t.Errorf("%s lowered: the refused rotation changed the public client's family: %d live tokens", tc.key, n)
+		}
+		if c, out := confRefresh(r.hand(t, uid, conf, tc.idle, tc.abs)); c != accepted {
+			t.Errorf("%s lowered: a confidential client's family of the same age: %d %v, want 200", tc.key, c, out)
+		}
+		r.set(t, tc.key, tc.back)
+	}
+	settle()
 	// the client's method is read at the use: the confidential client's family becomes public's when the client is made public (a stricter flag)
 	rt := r.hand(t, uid, conf, "10 days", "10 days")
 	if _, err := r.pool.Exec(ctx, `UPDATE oauth_clients SET token_endpoint_auth_method = 'none' WHERE client_id = $1`, conf); err != nil {

@@ -661,29 +661,32 @@ func (m *Identity) prune(ctx context.Context) (total int64, err error) {
 	step("sessions", func() (int64, error) {
 		return m.pruneLive(ctx, "sessions", "session", sessionsToPrune, m.prov.browserIdle.Get(ctx).Seconds())
 	})
-	rows := []struct{ name, query string }{
+	type chunked struct {
+		name, query string
+		rc          bool // each chunk at READ COMMITTED (its statement names why), else SERIALIZABLE
+	}
+	rows := []chunked{
 		// a token that expired is ended (soft-deleted), never removed: it leaves the table only by core's erase after erase_after@token, so a used
 		// refresh row is kept for the reuse check until its own expires_at: core's retention never erases a Private row before it (law
 		// Tokens.erase_window_keeps_reuse; TestAPrivateRowIsKeptUntilItsExpiresAt)
-		{"tokens", `UPDATE token SET ` + endStamp + ` WHERE ctid = ANY (ARRAY (SELECT ctid FROM token WHERE expires_at <= now() AND deleted_at IS NULL LIMIT $1))`},
+		{"tokens", `UPDATE token SET ` + endStamp + ` WHERE ctid = ANY (ARRAY (SELECT ctid FROM token WHERE expires_at <= now() AND deleted_at IS NULL LIMIT $1))`, false},
 		// a proof of a door whose end has passed is refused by its own end: its digest is no more needed
-		{"proofs", `DELETE FROM proof_used WHERE ctid = ANY (ARRAY (SELECT ctid FROM proof_used WHERE expires_at <= now() LIMIT $1))`},
-		// a passkey ceremony's challenge that was never answered: its end refuses it already
-		{"passkey challenges", `DELETE FROM passkey_challenge WHERE ctid = ANY (ARRAY (SELECT ctid FROM passkey_challenge WHERE expires_at <= now() LIMIT $1))`},
+		{"proofs", `DELETE FROM proof_used WHERE ctid = ANY (ARRAY (SELECT ctid FROM proof_used WHERE expires_at <= now() LIMIT $1))`, false},
+		{"passkey challenges", challengesToPrune, true},
 	}
 	if m.provider() {
-		rows = append(rows, []struct{ name, query string }{
-			{"authorization requests", `DELETE FROM auth_request WHERE ctid = ANY (ARRAY (SELECT ctid FROM auth_request WHERE expires_at <= now() LIMIT $1))`},
+		rows = append(rows, []chunked{
+			{"authorization requests", `DELETE FROM auth_request WHERE ctid = ANY (ARRAY (SELECT ctid FROM auth_request WHERE expires_at <= now() LIMIT $1))`, false},
 			// a client metadata document past its use stays while a grant or a live token stands on it: its redirect addresses are what a document that
 			// returns is compared with; one nothing stands on is erased at once, and an evicted one waits for core's retention
-			{"client metadata documents", deadDocuments},
+			{"client metadata documents", deadDocuments, false},
 			// who registered a client that is gone
 			{"registrations", `DELETE FROM registration WHERE ctid = ANY (ARRAY (SELECT r.ctid FROM registration r
-				WHERE NOT EXISTS (SELECT 1 FROM public.oauth_clients c WHERE c.client_id = r.client_id AND c.deleted_at IS NULL) LIMIT $1))`},
+				WHERE NOT EXISTS (SELECT 1 FROM public.oauth_clients c WHERE c.client_id = r.client_id AND c.deleted_at IS NULL) LIMIT $1))`, false},
 		}...)
 	}
 	for _, s := range rows {
-		step(s.name, func() (int64, error) { return m.pruneRows(ctx, s.query) })
+		step(s.name, func() (int64, error) { return m.pruneRows(ctx, s.query, s.rc) })
 	}
 	step("codes", func() (int64, error) { return m.pruneCodes(ctx) })
 	step("keys", func() (int64, error) { return m.pruneKeys(ctx) })
@@ -694,7 +697,7 @@ func (m *Identity) prune(ctx context.Context) (total int64, err error) {
 		// then the marks that judge no grant any more (deadMarks), whatever the chunks of one client did: the predicate reads the grants itself
 		step("marked grants", func() (int64, error) {
 			n, err := m.resumeMarked(ctx)
-			k, e := m.pruneRows(ctx, deadMarks)
+			k, e := m.pruneRows(ctx, deadMarks, false)
 			return n + k, errors.Join(err, e)
 		})
 	}
@@ -703,14 +706,29 @@ func (m *Identity) prune(ctx context.Context) (total int64, err error) {
 	return total, err
 }
 
-// pruneRows runs the statement q a chunk at a time, each chunk in a transaction of its own, and returns how many rows went. q writes the rows whose
-// ctid its subselect picks, at most $1 (the chunk), so no transaction grows with the table; the pass ends at a chunk that writes fewer, and an error
-// stops it with the chunks before it committed.
-func (m *Identity) pruneRows(ctx context.Context, q string) (n int64, err error) {
+// challengesToPrune is one chunk of the prune of the passkey ceremonies' challenges past their end, never answered: each spend checks its own
+// expires_at > now() already, so a pruned row is one no ceremony could spend. It runs at READ COMMITTED (pruneRows, rc), alone in its transaction,
+// with the database's now(), as the options' insert is. Anomaly ruled out: none that SERIALIZABLE would; its read decides no write but its own
+// delete of the rows it read, and no statement moves expires_at. What SERIALIZABLE cost: a predicate read over the table, tracked by SSI beside every
+// spend and every insert. A spend deletes the row it judges, so a chunk and a spend of one row are a write-write pair PostgreSQL orders at every
+// level: a spend whose snapshot is older than the chunk's commit gets 40001 and runs again, one whose DELETE comes later finds no row. Admitted, as
+// liveness only: a spend begun before its row's end whose DELETE comes after a chunk at or past that end is refused, a ceremony slower than its
+// TTL (TestASpendBegunBeforeThePruneOfItsRowIsRefused). The fence is TestPasskeyChallengeIsReadByDigestOrByThePruneOnly.
+// Law: Passkey.prune_commutes_later, Passkey.prune_invisible_run, Passkey.challenge_once_pruned
+const challengesToPrune = `DELETE FROM passkey_challenge WHERE ctid = ANY (ARRAY (SELECT ctid FROM passkey_challenge WHERE expires_at <= now() LIMIT $1))`
+
+// pruneRows runs the statement q a chunk at a time, each chunk in a transaction of its own (SERIALIZABLE, or READ COMMITTED with rc), and returns how
+// many rows went. q writes the rows whose ctid its subselect picks, at most $1 (the chunk), so no transaction grows with the table; the pass ends at a
+// chunk that writes fewer, and an error stops it with the chunks before it committed.
+func (m *Identity) pruneRows(ctx context.Context, q string, rc bool) (n int64, err error) {
 	size := int64(cmp.Or(m.chunk, rowsPerChunk))
+	run := func(fn func(pgx.Tx) error) error { return m.serializableWithin(ctx, pruneBudget, false, fn) }
+	if rc {
+		run = func(fn func(pgx.Tx) error) error { return m.readCommitted(ctx, fn) }
+	}
 	for {
 		var k int64
-		if err = m.serializableWithin(ctx, pruneBudget, false, func(tx pgx.Tx) error {
+		if err = run(func(tx pgx.Tx) error {
 			tag, e := tx.Exec(ctx, q, size)
 			k = tag.RowsAffected()
 			return e

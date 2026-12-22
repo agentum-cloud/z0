@@ -186,6 +186,57 @@ func TestVerifyAsksTheClientAgain(t *testing.T) {
 	}
 }
 
+// Law: Accounts.self_has_door, Accounts.verify_admits (Accounts D6). Each sign-up through a client, with a password and with an identity proof, writes
+// that client on its user's row in its create; an account an administrator made has none, and its verify asks no client: it verifies with every
+// client closed.
+func TestEachSignupThroughAClientKeepsItsDoorAndAnAdminsAccountVerifies(t *testing.T) {
+	t.Parallel()
+	r := newProviderInviteRig(t)
+	d, _ := linkWorld(r.tokRig)
+	addModeClient(t, r.pool, "m-door", "open")
+	door := func(email string) string {
+		t.Helper()
+		var c string
+		if err := r.pool.QueryRow(context.Background(), `SELECT coalesce(signup_client, '') FROM users WHERE email_key = $1`, email).Scan(&c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	if c, out := r.signupVia(t, "pw@example.com", "m-door"); c != 202 {
+		t.Fatalf("the sign-up with a password: %d %v", c, out)
+	}
+	r.mails.next(t)
+	if c, out := r.signupProof(t, "proof@example.com", d.token(idpIssuer, "s-door", ""), "m-door"); c != 202 {
+		t.Fatalf("the sign-up with a proof: %d %v", c, out)
+	}
+	r.mails.next(t)
+	for _, email := range []string{"pw@example.com", "proof@example.com"} {
+		if got := door(email); got != "m-door" {
+			t.Errorf("the user of %s keeps the door %q, want m-door", email, got)
+		}
+	}
+	const email = "made@example.com"
+	if _, err := r.m.CreateUser(r.app.Context(context.Background()), email, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := door(email); got != "" {
+		t.Fatalf("an administrator's account keeps the door %q, want none", got)
+	}
+	if _, err := r.pool.Exec(context.Background(), `UPDATE oauth_clients SET signup = 'closed'`); err != nil {
+		t.Fatal(err)
+	}
+	c, out, _ := r.do(t, "POST", "/auth/otp", "", jsonOf(map[string]string{"email": email, "purpose": "verify"}))
+	if c != 202 {
+		t.Fatalf("the code of the administrator's account: %d %v", c, out)
+	}
+	if c, ans := r.prove(t, s(out, "challenge"), email, "verify", r.mails.next(t).Code, ""); c != 200 {
+		t.Errorf("the verify of an administrator's account, every client closed: %d %v, want 200", c, ans)
+	}
+	if n := r.count(t, `SELECT count(*) FROM users WHERE email_key = '`+email+`' AND email_verified_at IS NOT NULL`); n != 1 {
+		t.Error("the verify did not verify the address")
+	}
+}
+
 // Law: Accounts.account_through_admitted_door
 // The door is on the user's row (users.signup_client), not on a code: the prune keeps no code for it, and a code sent again after the sign-up's own
 // one expired and was pruned still asks the client's mode, so a client closed since the sign-up still refuses the verify (401).
