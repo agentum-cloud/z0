@@ -168,8 +168,8 @@ func (PasskeyCredential) Edges() []z0.Edge {
 	return []z0.Edge{z0.To("passkey", Passkey{}).Unique().Cascade(), z0.To("user", User{}).Cascade()}
 }
 
-// PasskeyChallenge is a challenge of a passkey ceremony (the table passkey_challenge): its digest (never the value), its purpose (reg, a
-// registration; auth, an authentication), the principal it is bound to (a registration's user; at an authentication the pending login a second
+// PasskeyChallenge is a challenge of a passkey ceremony (the table passkey_challenge): its digest (never the value), its purpose (registration
+// or authentication), the principal it is bound to (a registration's user; at an authentication the pending login a second
 // step answers, or none: the challenge is the attempt), the session record that began a registration, the RP ID, and its end. A ceremony
 // deletes it by digest, purpose, binding and session, whatever its outcome, so it serves once.
 type PasskeyChallenge struct{ z0.Schema }

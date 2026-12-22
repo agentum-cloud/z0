@@ -96,12 +96,12 @@ type tokRig struct {
 // rigClientID is the client_id of the open client a rig with the provider makes.
 const rigClientID = "rig-signup-open"
 
-// addModeClient inserts a static client with the sign-in mode given ("" is none, NULL: a registered client's) as WithClients writes one, with no
+// addModeClient inserts a static client with the sign-up mode given ("" is none, NULL: a registered client's) as WithClients writes one, with no
 // row of the app needed. It makes a client to sign up or accept through; a test of the client's own writes goes through the API.
 func addModeClient(t *testing.T, pool *pgxpool.Pool, id, mode string) {
 	t.Helper()
 	if _, err := pool.Exec(context.Background(), `INSERT INTO oauth_clients (id, version, created_at, updated_at, client_id, name, redirect_uris, allowed_scopes, kind_ceiling,
-		token_endpoint_auth_method, pkce_required, trusted, source, signup) VALUES (gen_random_uuid(), 1, now(), now(), $1, 'Rig client', '["https://app.example.com/cb"]'::jsonb, '', 'agent', 'none', true, false, 'static', nullif($2, ''))`, id, mode); err != nil {
+		token_endpoint_auth_method, pkce_required, trusted, source, signup_mode) VALUES (gen_random_uuid(), 1, now(), now(), $1, 'Rig client', '["https://app.example.com/cb"]'::jsonb, '', 'agent', 'none', true, false, 'static', nullif($2, ''))`, id, mode); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -351,10 +351,10 @@ func TestKeyAsBearerEndToEnd(t *testing.T) {
 		t.Errorf("rename: %d %v", c, out)
 	}
 	for name, body := range map[string]string{"scopes": `{"scopes":"notes:read notes:write"}`, "audience": `{"audience":"x"}`, "actor": `{"actor_id":"00000000-0000-4000-8000-0000000000b1"}`,
-		"expiry": `{"expires_at":"2099-01-01T00:00:00Z"}`, "minted_by_family": `{"minted_by_family":"x"}`, "kind": `{"kind":"service"}`} {
-		code, want := 400, "immutable" // the module's own member minted_by_family is refused as `generated` (no edit the rows ask: HookSet); the actor edge is Immutable, but the rows ask first
+		"expiry": `{"expires_at":"2099-01-01T00:00:00Z"}`, "minted_by_session": `{"minted_by_session":"x"}`, "kind": `{"kind":"service"}`} {
+		code, want := 400, "immutable" // the module's own member minted_by_session is refused as `generated` (no edit the rows ask: HookSet); the actor edge is Immutable, but the rows ask first
 		switch name {
-		case "minted_by_family":
+		case "minted_by_session":
 			want = "generated"
 		case "actor":
 			code, want = 403, "forbidden"
@@ -568,8 +568,8 @@ func TestKeyRecordsItsFamilyAndOutlivesIt(t *testing.T) {
 	_, tk := r.user(t, "ann@example.com")
 	key := s(r.mint(t, s(tk, "access_token"), `{"name":"k","kind":"agent","scopes":["notes:read","notes:list"],"audience":["`+resource+`"]}`, 201), "key")
 	var fam, want string
-	if err := r.pool.QueryRow(context.Background(), `SELECT k.minted_by_family, t.family FROM api_keys k, token t WHERE t.kind = 'access'`).Scan(&fam, &want); err != nil || fam != want {
-		t.Fatalf("minted_by_family %q, family %q: %v", fam, want, err)
+	if err := r.pool.QueryRow(context.Background(), `SELECT k.minted_by_session, t.family FROM api_keys k, token t WHERE t.kind = 'access'`).Scan(&fam, &want); err != nil || fam != want {
+		t.Fatalf("minted_by_session %q, family %q: %v", fam, want, err)
 	}
 	if c, _, _ := r.do(t, "POST", "/auth/revoke", "", "token="+url.QueryEscape(s(tk, "access_token"))); c != 200 {
 		t.Fatal(c)

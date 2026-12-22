@@ -945,7 +945,7 @@ func TestALogoutAddressIsHTTPSOn443WithNoFragment_Spec_OIDC_BCL_2_2(t *testing.T
 	hook := OAuthClient{}.Hook()
 	admin := func(v string) error {
 		return hook(context.Background(), z0.Request{Op: z0.OpCreate, Kind: z0.KindPerson, Actor: "a"}, map[string]any{"redirect_uris": []any{cb}, "token_endpoint_auth_method": authNone,
-			"pkce_required": true, "trusted": false, "kind_ceiling": "agent", "signup": signupModeClosed, "backchannel_logout_uri": v})
+			"pkce_required": true, "trusted": false, "kind_ceiling": "agent", "signup_mode": signupModeClosed, "backchannel_logout_uri": v})
 	}
 	meta := func(v any, cimd bool) *metaError {
 		_, err := m.checkMeta(map[string]any{"redirect_uris": []any{cb}, "client_name": "RP", "backchannel_logout_uri": v}, cimd)

@@ -21,8 +21,8 @@ func TestARetiredKeyKeepsItsEndAndNoKeyIsDeleted(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, sql := range []string{
-		`UPDATE signing_keys SET retire_at = retire_at + interval '1 year' WHERE status = 'retired'`,
-		`UPDATE signing_keys SET retire_at = now() WHERE status = 'retired'`,
+		`UPDATE signing_keys SET published_until = published_until + interval '1 year' WHERE status = 'retired'`,
+		`UPDATE signing_keys SET published_until = now() WHERE status = 'retired'`,
 		`DELETE FROM signing_keys WHERE status = 'retired'`,
 		`DELETE FROM signing_keys WHERE status = 'active'`,
 	} {

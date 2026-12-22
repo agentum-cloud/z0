@@ -116,7 +116,7 @@ func TestClosedClientCostsNoProofCheck(t *testing.T) {
 	r := newProviderInviteRig(t)
 	d, _ := linkWorld(r.tokRig)
 	addModeClient(t, r.pool, "m-closed", "closed")
-	addModeClient(t, r.pool, "m-invitation", "invitation")
+	addModeClient(t, r.pool, "m-invitation", "invitation_only")
 	p := d.token(idpIssuer, "s-closed", "")
 	for _, client := range []string{"m-closed", "m-invitation", "no-such-client"} {
 		if c, out := r.signupProof(t, "x@example.com", p, client); c != 404 {
@@ -148,7 +148,7 @@ func TestVerifyAsksTheClientAgain(t *testing.T) {
 	}
 	code := r.mails.next(t).Code
 	id := r.userID(t, email)
-	if c, out := r.patchClient(t, "m-late", `{"signup":"closed"}`); c != 200 {
+	if c, out := r.patchClient(t, "m-late", `{"signup_mode":"closed"}`); c != 200 {
 		t.Fatalf("the patch to closed: %d %v", c, out)
 	}
 	if c, ans := r.prove(t, s(out, "challenge"), email, "verify", code, ""); c != 401 {
@@ -160,7 +160,7 @@ func TestVerifyAsksTheClientAgain(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM otp WHERE email = '`+email+`' AND (used_at IS NOT NULL OR attempts <> 0)`); n != 0 {
 		t.Error("the refused verify spent or counted the code")
 	}
-	if c, out := r.patchClient(t, "m-late", `{"signup":"open"}`); c != 200 {
+	if c, out := r.patchClient(t, "m-late", `{"signup_mode":"open"}`); c != 200 {
 		t.Fatalf("the patch to open: %d %v", c, out)
 	}
 	if c, ans := r.prove(t, s(out, "challenge"), email, "verify", code, ""); c != 200 {
@@ -176,7 +176,7 @@ func TestVerifyAsksTheClientAgain(t *testing.T) {
 		t.Fatalf("the sign-up with a password: %d %v", c, out)
 	}
 	code = r.mails.next(t).Code
-	if c, out := r.patchClient(t, "m-late2", `{"signup":"closed"}`); c != 200 {
+	if c, out := r.patchClient(t, "m-late2", `{"signup_mode":"closed"}`); c != 200 {
 		t.Fatalf("the patch to closed: %d %v", c, out)
 	}
 	if c, ans := r.prove(t, s(out, "challenge"), "bob@example.com", "verify", code, ""); c != 401 {
@@ -224,7 +224,7 @@ func TestEachSignupThroughAClientKeepsItsDoorAndAnAdminsAccountVerifies(t *testi
 	if got := door(email); got != "" {
 		t.Fatalf("an administrator's account keeps the door %q, want none", got)
 	}
-	if _, err := r.pool.Exec(context.Background(), `UPDATE oauth_clients SET signup = 'closed'`); err != nil {
+	if _, err := r.pool.Exec(context.Background(), `UPDATE oauth_clients SET signup_mode = 'closed'`); err != nil {
 		t.Fatal(err)
 	}
 	c, out, _ := r.do(t, "POST", "/auth/otp", "", jsonOf(map[string]string{"email": email, "purpose": "verify"}))
@@ -251,7 +251,7 @@ func TestAResendAfterThePruneStillAsksTheClient(t *testing.T) {
 		t.Fatalf("the sign-up with a password: %d %v", c, out)
 	}
 	r.mails.next(t)
-	if c, out := r.patchClient(t, "m-pruned", `{"signup":"closed"}`); c != 200 {
+	if c, out := r.patchClient(t, "m-pruned", `{"signup_mode":"closed"}`); c != 200 {
 		t.Fatalf("the patch to closed: %d %v", c, out)
 	}
 	ctx := context.Background()
@@ -321,13 +321,13 @@ func TestACutOrAPasswordChangeStillAsksTheClientOfTheSignup(t *testing.T) {
 			if n := r.count(t, `SELECT count(*) FROM users WHERE id = '`+id+`' AND signup_client_id = 'm-cut'`); n != 1 {
 				t.Fatalf("the user's row does not hold the door after the %s (%d)", cut, n)
 			}
-			if c, out := r.patchClient(t, "m-cut", `{"signup":"open"}`); c != 200 { // the code is gone, the client open or not
+			if c, out := r.patchClient(t, "m-cut", `{"signup_mode":"open"}`); c != 200 { // the code is gone, the client open or not
 				t.Fatalf("the patch to open: %d %v", c, out)
 			}
 			if c, ans := r.prove(t, s(out, "challenge"), email, "verify", signupCode, ""); c != 401 {
 				t.Errorf("the sign-up's own code after the %s: %d %v, want 401", cut, c, ans)
 			}
-			if c, out := r.patchClient(t, "m-cut", `{"signup":"closed"}`); c != 200 {
+			if c, out := r.patchClient(t, "m-cut", `{"signup_mode":"closed"}`); c != 200 {
 				t.Fatalf("the patch to closed: %d %v", c, out)
 			}
 			c, out, _ = r.do(t, "POST", "/auth/otp", "", jsonOf(map[string]string{"email": email, "purpose": "verify"}))

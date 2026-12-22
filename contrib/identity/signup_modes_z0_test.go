@@ -13,8 +13,8 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-// G5a, the sign-in mode of a client (Accounts.lean doors_of_mode, account_through_admitted_door, global_switch_bypasses, picked_mode_breaks,
-// default_mode_breaks): each client carries closed, invitation or open, picked at its create with no default; a sign-up through a client is admitted
+// G5a, the sign-up mode of a client (Accounts.lean doors_of_mode, account_through_admitted_door, global_switch_bypasses, picked_mode_breaks,
+// default_mode_breaks): each client carries closed, invitation_only or open, picked at its create with no default; a sign-up through a client is admitted
 // by open alone, an accepted invitation by invitation and open; a registered client and a metadata-document client have none and admit nothing.
 
 // newProviderInviteRig is the app of a provider (an Issuer) that lists the mail plugin and the invitations, whose rows of oauth_client let anyone
@@ -77,7 +77,7 @@ func (r *invRig) patchClient(t *testing.T, clientID, body string) (int, map[stri
 func (r *invRig) storedMode(t *testing.T, clientID string) string {
 	t.Helper()
 	var mode string
-	if err := r.pool.QueryRow(context.Background(), `SELECT coalesce(signup, '') FROM oauth_clients WHERE client_id = $1`, clientID).Scan(&mode); err != nil {
+	if err := r.pool.QueryRow(context.Background(), `SELECT coalesce(signup_mode, '') FROM oauth_clients WHERE client_id = $1`, clientID).Scan(&mode); err != nil {
 		t.Fatal(err)
 	}
 	return mode
@@ -94,7 +94,7 @@ func TestSignupModeDoors(t *testing.T) {
 		signup, accept int
 	}{
 		{"m-closed", "closed", 404, 401},
-		{"m-invitation", "invitation", 404, 204},
+		{"m-invitation", "invitation_only", 404, 204},
 		{"m-open", "open", 202, 204},
 		{"m-none", "", 404, 401},
 	}
@@ -137,7 +137,7 @@ func TestSignupModeDoors(t *testing.T) {
 		}
 	}
 	// the mode is read in the request: a patch to closed takes effect at once
-	if code, out := r.patchClient(t, "m-open", `{"signup":"closed"}`); code != 200 || r.storedMode(t, "m-open") != "closed" {
+	if code, out := r.patchClient(t, "m-open", `{"signup_mode":"closed"}`); code != 200 || r.storedMode(t, "m-open") != "closed" {
 		t.Fatalf("the patch to closed: %d %v", code, out)
 	}
 	if code, out := r.signupVia(t, "after@example.com", "m-open"); code != 404 {
@@ -147,7 +147,7 @@ func TestSignupModeDoors(t *testing.T) {
 	if code, _ := r.acceptVia(t, token, "m-open", ""); code != 401 {
 		t.Errorf("accept after the patch to closed: %d, want 401", code)
 	}
-	if code, out := r.patchClient(t, "m-closed", `{"signup":"open"}`); code != 200 {
+	if code, out := r.patchClient(t, "m-closed", `{"signup_mode":"open"}`); code != 200 {
 		t.Fatalf("the patch to open: %d %v", code, out)
 	}
 	if code, out := r.signupVia(t, "later@example.com", "m-closed"); code != 202 {
@@ -168,9 +168,9 @@ func TestClientCreateNeedsSignupMode(t *testing.T) {
 	for name, c := range map[string]struct {
 		extra  string
 		status int
-	}{"no mode": {"", 422}, "a null mode": {`,"signup":null`, 422}, "a mode that is none": {`,"signup":"sometimes"`, 400}} {
+	}{"no mode": {"", 422}, "a null mode": {`,"signup_mode":null`, 422}, "a mode that is none": {`,"signup_mode":"sometimes"`, 400}} {
 		got, out, _ := r.do(t, "POST", "/oauth_clients", r.admin, body(name, c.extra))
-		if got != c.status || !strings.Contains(fmt.Sprint(out), "signup") {
+		if got != c.status || !strings.Contains(fmt.Sprint(out), "signup_mode") {
 			t.Errorf("a create with %s: %d %v, want %d on /signup", name, got, out, c.status)
 		}
 		if c.status == 422 && !strings.Contains(fmt.Sprint(out), "required") {
@@ -180,21 +180,21 @@ func TestClientCreateNeedsSignupMode(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM oauth_clients WHERE name IN ('no mode', 'a null mode', 'a mode that is none')`); n != 0 {
 		t.Errorf("a refused create wrote %d rows", n)
 	}
-	c, out, _ := r.do(t, "POST", "/oauth_clients", r.admin, body("with a mode", `,"signup":"invitation"`))
+	c, out, _ := r.do(t, "POST", "/oauth_clients", r.admin, body("with a mode", `,"signup_mode":"invitation_only"`))
 	if c != 201 {
 		t.Fatalf("a create with a mode: %d %v", c, out)
 	}
 	cid := s(out, "client_id")
-	if got := r.storedMode(t, cid); got != "invitation" {
+	if got := r.storedMode(t, cid); got != "invitation_only" {
 		t.Errorf("the stored mode is %q, want invitation", got)
 	}
-	if code, out := r.patchClient(t, cid, `{"signup":"open"}`); code != 200 || r.storedMode(t, cid) != "open" {
+	if code, out := r.patchClient(t, cid, `{"signup_mode":"open"}`); code != 200 || r.storedMode(t, cid) != "open" {
 		t.Errorf("the admin's patch to open: %d %v, now %q", code, out, r.storedMode(t, cid))
 	}
-	if code, out := r.patchClient(t, cid, `{"signup":"sometimes"}`); code != 400 || r.storedMode(t, cid) != "open" {
+	if code, out := r.patchClient(t, cid, `{"signup_mode":"sometimes"}`); code != 400 || r.storedMode(t, cid) != "open" {
 		t.Errorf("a patch to a value that is no mode: %d %v, now %q", code, out, r.storedMode(t, cid))
 	}
-	if code, out := r.patchClient(t, cid, `{"signup":null}`); code == 200 && r.storedMode(t, cid) != "" {
+	if code, out := r.patchClient(t, cid, `{"signup_mode":null}`); code == 200 && r.storedMode(t, cid) != "" {
 		t.Errorf("a patch that cleared the mode left %q: %v", r.storedMode(t, cid), out)
 	} else if code != 200 && r.storedMode(t, cid) != "open" {
 		t.Errorf("a refused patch changed the mode to %q", r.storedMode(t, cid))
@@ -207,7 +207,7 @@ func TestRegisteredClientHasNoMode(t *testing.T) {
 	t.Parallel()
 	r := newProviderInviteRig(t)
 	r.m.SetRegistration(true, 100, 100)
-	c, out, _ := r.do(t, "POST", "/register", "", `{"redirect_uris":["https://app.example.com/cb"],"client_name":"Dynamic","signup":"open"}`)
+	c, out, _ := r.do(t, "POST", "/register", "", `{"redirect_uris":["https://app.example.com/cb"],"client_name":"Dynamic","signup_mode":"open"}`)
 	if c != 201 {
 		t.Fatalf("a registration: %d %v", c, out)
 	}
@@ -228,7 +228,7 @@ func TestRegisteredClientHasNoMode(t *testing.T) {
 			t.Errorf("a refusal through %s wrote: %s", client, st)
 		}
 	}
-	if code, out := r.patchClient(t, cid, `{"signup":"open"}`); code != 200 {
+	if code, out := r.patchClient(t, cid, `{"signup_mode":"open"}`); code != 200 {
 		t.Fatalf("the admin's patch of the registered client: %d %v", code, out)
 	}
 	if code, out := r.signupVia(t, "dyn@example.com", cid); code != 202 {

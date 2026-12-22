@@ -34,7 +34,7 @@ const inviteSQL = `SELECT id::text, email FROM invitations WHERE token_digest = 
 // throttle counted before anything is read, and the whole accept is one SERIALIZABLE Do: of two accepts of one token the loser finds no
 // pending invitation. A disabled user's address is refused with nothing written.
 //
-// With the provider the body names the client the accept goes through, and its mode must be invitation or open (anything else is the same 401,
+// With the provider the body names the client the accept goes through, and its mode must be invitation_only or open (anything else is the same 401,
 // before a proof is verified). A body that carries a proof (another provider's token holding this API's audience, fresh and never used before:
 // doorProof, spendProof; a stale or used one is the same 401) links the user the accept MADE to its sign-in; for an address that already has a user
 // the accept links nothing and answers the same 204. A pair that is linked already is a 409 with nothing written.

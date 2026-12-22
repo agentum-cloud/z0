@@ -339,7 +339,7 @@ func TestSignWithoutAnActiveKeyRefuses(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com")
-	if _, err := pool.Exec(context.Background(), `UPDATE signing_keys SET status = 'retired', retire_at = now()`); err != nil {
+	if _, err := pool.Exec(context.Background(), `UPDATE signing_keys SET status = 'retired', published_until = now()`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := m.Sign(context.Background(), []byte(`{}`), "at+jwt"); !errors.Is(err, ErrNoSigningKey) {

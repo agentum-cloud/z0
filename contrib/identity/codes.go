@@ -21,9 +21,9 @@ const (
 	ruleSessionKept              = "Z0I04" // session_kept: a session record that has not ended is removed
 	ruleSigningKeyDeleted        = "Z0S01" // signing_key_life: a key row is deleted
 	ruleSigningKeySoftDelete     = "Z0S02" // signing_key_life: a key row is soft-deleted
-	ruleSigningKeyShape          = "Z0S03" // signing_key_life: an algorithm, a status or a retire_at that is not one
+	ruleSigningKeyShape          = "Z0S03" // signing_key_life: an algorithm, a status or a published_until that is not one
 	ruleSigningKeyFixed          = "Z0S04" // signing_key_life: the id, the algorithm, the public key or not_before changes
-	ruleSigningKeyPublishedUntil = "Z0S05" // signing_key_life: a retire_at that was set changes
+	ruleSigningKeyPublishedUntil = "Z0S05" // signing_key_life: a published_until that was set changes
 	ruleSigningKeyBack           = "Z0S06" // signing_key_life: a status goes back
 	ruleSigningKeyNotPublished   = "Z0S07" // signing_key_life: a next key becomes active before it was published for the JWKS max-age
 )

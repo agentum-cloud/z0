@@ -18,11 +18,11 @@ import (
 // declaration's transaction, as the identity module, and judged by the seed tables of the app. The deploy holds no secret: a confidential client's is
 // made through the API.
 
-// seedClient is the record of a static client with the sign-in mode given ("" gives none), a public client of one redirect address.
+// seedClient is the record of a static client with the sign-up mode given ("" gives none), a public client of one redirect address.
 func seedClient(id, mode string) string {
 	signup := ""
 	if mode != "" {
-		signup = `,"signup":"` + mode + `"`
+		signup = `,"signup_mode":"` + mode + `"`
 	}
 	return `{"name":"` + id + `","resource":"oauth_client","record":{"client_id":"` + id + `","source":"static","name":"Web","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read"` + signup + `}}`
 }
@@ -71,12 +71,12 @@ func clientsWhere(t *testing.T, pool *pgxpool.Pool, where string, args ...any) (
 func TestASeededClientIsMadeAtTheFirstInstallAndNeverAgain(t *testing.T) {
 	t.Parallel()
 	pool := identity.NewDB(t, nil)
-	entries := []string{seedClient("seed-closed", "closed"), seedClient("seed-invite", "invitation"), seedClient("seed-open", "open")}
+	entries := []string{seedClient("seed-closed", "closed"), seedClient("seed-invite", "invitation_only"), seedClient("seed-open", "open")}
 	if err := startSeeded(t, pool, entries); err != nil {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"closed", "invitation", "open"} {
-		if n := clientsWhere(t, pool, `client_id = $1 AND source = 'static' AND signup = $2 AND version = 1`, "seed-"+strings.Replace(mode, "invitation", "invite", 1), mode); n != 1 {
+	for _, mode := range []string{"closed", "invitation_only", "open"} {
+		if n := clientsWhere(t, pool, `client_id = $1 AND source = 'static' AND signup_mode = $2 AND version = 1`, "seed-"+strings.Replace(mode, "invitation_only", "invite", 1), mode); n != 1 {
 			t.Errorf("the seeded client with the mode %s: %d rows as made, want 1", mode, n)
 		}
 	}
@@ -98,7 +98,7 @@ func TestASeededClientIsMadeAtTheFirstInstallAndNeverAgain(t *testing.T) {
 }
 
 // Go test 3: a record the seed tables refuse (no row of the module's create, or a row that refuses its values) or the Hook of the client refuses (a
-// client with no sign-in mode: the deploy picks it, like the admin) stops the first install, names the entry, and leaves no client behind.
+// client with no sign-up mode: the deploy picks it, like the admin) stops the first install, names the entry, and leaves no client behind.
 func TestASeededClientTheRowsOrTheHookRefuseStopsTheInstall(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -107,8 +107,8 @@ func TestASeededClientTheRowsOrTheHookRefuseStopsTheInstall(t *testing.T) {
 	}{
 		"no row for the module's create": {seedClient("seed-norow", "closed"), []func([]identity.Row) []identity.Row{identity.Drop("module-creates-clients")}},
 		"a row that refuses the values": {seedClient("seed-values", "open"), []func([]identity.Row) []identity.Row{identity.Replace("module-creates-clients",
-			`{"key":"module-creates-closed","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"},{"field":"signup","eq":"closed"}]},"then":{"effect":"allow"}}`)}},
-		"no sign-in mode":     {seedClient("seed-nomode", ""), nil},
+			`{"key":"module-creates-closed","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"},{"field":"signup_mode","eq":"closed"}]},"then":{"effect":"allow"}}`)}},
+		"no sign-up mode":     {seedClient("seed-nomode", ""), nil},
 		"a mode that is none": {seedClient("seed-badmode", "sometimes"), nil},
 	} {
 		pool := identity.NewDB(t, nil)
@@ -126,7 +126,7 @@ func TestASeededClientTheRowsOrTheHookRefuseStopsTheInstall(t *testing.T) {
 // /token accepts it.
 func TestASeededConfidentialClientGetsItsSecretThroughTheAPI(t *testing.T) {
 	t.Parallel()
-	conf := `{"name":"seed-conf","resource":"oauth_client","record":{"client_id":"seed-conf","source":"static","name":"Backend","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read","token_endpoint_auth_method":"client_secret_basic","signup":"closed"}}`
+	conf := `{"name":"seed-conf","resource":"oauth_client","record":{"client_id":"seed-conf","source":"static","name":"Backend","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read","token_endpoint_auth_method":"client_secret_basic","signup_mode":"closed"}}`
 	r := newSecretRigWith(t, []z0.Option{z0.WithSeed([]byte("[" + conf + "]"))}, false)
 	_, tok := r.person(t, "ann@example.com")
 	auth := []string{"Authorization", "Bearer " + tok}

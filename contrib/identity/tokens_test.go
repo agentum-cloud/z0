@@ -230,7 +230,7 @@ func (m *Identity) mintKey(ctx context.Context, tokenID, caller string, b mintBo
 	key, digest := newToken(prefixKey)
 	k.key = key
 	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `INSERT INTO api_keys (id, version, created_at, updated_at, created_by, updated_by, name, actor_id, prefix, scopes, audience, minted_by_family, kind, digest, status, minted_by_token)
+		return tx.QueryRow(ctx, `INSERT INTO api_keys (id, version, created_at, updated_at, created_by, updated_by, name, actor_id, prefix, scopes, audience, minted_by_session, kind, digest, status, minted_by_token)
 			SELECT gen_random_uuid(), 1, now(), now(), $1::text, $1::text, $2, $1::text::uuid, $3, $4, $5, t.family, $7, $8, 'active', $6::text FROM token t WHERE t.id = $6::text::uuid RETURNING id::text`,
 			caller, b.Name, key[:10], strings.Join(b.Scopes, " "), strings.Join(b.Audience, " "), tokenID, b.Kind, digest).Scan(&k.id)
 	})

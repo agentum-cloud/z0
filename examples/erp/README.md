@@ -10,7 +10,7 @@ An ERP on z0, built to measure z0 as shipped: the twenty cases of the hub's `doc
 - `z0/app/app.go`: the assembly `main.go` and the tests share: the identity module as the authorization server (`app.Identity`), the
   resources (`app.Schemas`) and the plugins (identity, audit, mail: `app.Plugins`).
 - `z0/app/seed/identity.json`: the tables of identity's resources (user, api_key, mail, oauth_client, oauth_grant, signing_key,
-  client_metadata) and the three static clients: `erp-web` (the staff, mode `invitation`), `erp-shop` (the customers, mode `open`) and
+  client_metadata) and the three static clients: `erp-web` (the staff, mode `invitation_only`), `erp-shop` (the customers, mode `open`) and
   `erp-assistant` (ceiling `agent`, a person's consent by a code grant).
 - `z0/app/master/`: customer, vendor, product and staff_member. Staff read and write the master data, in person or through an agent they
   consented to, and approve a vendor in person, which freezes it (no staff write of an approved vendor); a customer reads the products and
@@ -18,7 +18,7 @@ An ERP on z0, built to measure z0 as shipped: the twenty cases of the hub's `doc
 
 ## Staff and customers
 
-Staff and customers are separate people. Staff join by an owner's invitation through `erp-web` (mode `invitation`, as case 7 hires them), and
+Staff and customers are separate people. Staff join by an owner's invitation through `erp-web` (mode `invitation_only`, as case 7 hires them), and
 the owner (or the hire's flow) makes their `staff_member`, a record whose edge `user` names them. Customers sign up through `erp-shop` (mode
 `open`) and have none. The mechanism is an aggregate input of the master tables (docs/policy-reference.md, "Inputs and aggregates", the
 membership example): `staff` counts the staff members of the actor, `{"count": {"resource": "staff_member", "where": {"field": "user_id",

@@ -256,7 +256,7 @@ type ClientSpec struct {
 	// Actor is the id of the user a machine acts as: the client then signs in as itself (client_credentials). It needs a secret, an agent or
 	// service ceiling, no redirect address and neither openid nor offline_access among its scopes. It never changes.
 	Actor string
-	// Signup is the sign-in mode of the client: closed, invitation or open (see [OAuthClient]). Required by clientRecord (AddClient gives closed).
+	// Signup is the sign-up mode of the client: closed, invitation_only or open (see [OAuthClient]). Required by clientRecord (AddClient gives closed).
 	Signup string
 }
 
@@ -279,7 +279,7 @@ func clientRecord(s ClientSpec) (id, secret string, rec map[string]any, err erro
 		return "", "", nil, errors.New("identity: a client needs a name of at most 100 characters, plain text")
 	}
 	if !slices.Contains([]string{signupModeClosed, signupModeInvitationOnly, signupModeOpen}, s.Signup) {
-		return "", "", nil, errors.New("identity: a client needs a sign-in mode, picked by whoever declares it: Signup is closed, invitation or open")
+		return "", "", nil, errors.New("identity: a client needs a sign-up mode, picked by whoever declares it: Signup is closed, invitation_only or open")
 	}
 	if s.NoPKCE && strings.TrimSpace(s.NoPKCEReason) == "" {
 		return "", "", nil, errNoPKCEReason
@@ -314,7 +314,7 @@ func clientRecord(s ClientSpec) (id, secret string, rec map[string]any, err erro
 	}
 	rec = map[string]any{
 		"client_id": id, "name": s.Name, "redirect_uris": redirects, "allowed_scopes": strings.Join(s.Scopes, " "), "kind_ceiling": s.Ceiling,
-		"token_endpoint_auth_method": s.Method, "pkce_required": !s.NoPKCE, "trusted": s.Trusted, "source": sourceStatic, "post_logout_redirect_uris": postLogout, "signup": s.Signup,
+		"token_endpoint_auth_method": s.Method, "pkce_required": !s.NoPKCE, "trusted": s.Trusted, "source": sourceStatic, "post_logout_redirect_uris": postLogout, "signup_mode": s.Signup,
 	}
 	if s.Method != authNone {
 		if secret = s.Secret; secret == "" {
@@ -356,7 +356,7 @@ func createClient(tx z0.Tx, rec map[string]any, secret string) error {
 
 // AddClient makes a static client as the module and returns its id and, for a client that authenticates, its secret.
 //
-// A spec that names no Signup gets closed (a fixture of a test that is not about the sign-in mode: the mode is required of a deploy, which picks
+// A spec that names no Signup gets closed (a fixture of a test that is not about the sign-up mode: the mode is required of a deploy, which picks
 // one; a test of the mode names its own, and TestStaticClientNeedsSignupMode goes through New).
 func AddClient(ctx context.Context, pool *pgxpool.Pool, s ClientSpec) (id, secret string, err error) {
 	if s.Signup == "" {

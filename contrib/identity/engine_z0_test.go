@@ -328,12 +328,12 @@ func TestEngineFrozenMembersOfAKey(t *testing.T) {
 	scopes0, actor0, kind0 := snapshot()
 	for name, body := range map[string]string{"scopes": `{"scopes":"notes:read notes:write"}`, "audience": `{"audience":"x"}`, "actor": `{"actor_id":"` + bobID + `"}`,
 		"kind": `{"kind":"person"}`, "expires_at": `{"expires_at":"2099-01-01T00:00:00Z"}`, "all at once": `{"scopes":"notes:write","expires_at":null,"kind":"person"}`,
-		"prefix": `{"prefix":"z0k_zzzzzz"}`, "minted_by_family": `{"minted_by_family":"x"}`} {
+		"prefix": `{"prefix":"z0k_zzzzzz"}`, "minted_by_session": `{"minted_by_session":"x"}`} {
 		// the members the verifier reads change by no write: the ones the module sets and the hint are refused as `generated`, a kind that is
 		// no kind of a key by its enum, the rest as `immutable`
 		code := "immutable"
 		switch name {
-		case "prefix", "minted_by_family":
+		case "prefix", "minted_by_session":
 			code = "generated"
 		case "kind", "all at once":
 			code = "not_in_enum"

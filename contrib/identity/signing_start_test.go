@@ -152,8 +152,8 @@ func TestTheFirstKeySignsAtOnceWithTheHostClockAhead(t *testing.T) {
 	}
 }
 
-// A rotate retires the active key for the retired window counted from the database's clock, the one the JWKS compares retire_at with (893): with
-// the host 5 minutes ahead of PostgreSQL, retire_at is the window after the database's now(), not after the host's instant (5 minutes later).
+// A rotate retires the active key for the retired window counted from the database's clock, the one the JWKS compares published_until with (893): with
+// the host 5 minutes ahead of PostgreSQL, published_until is the window after the database's now(), not after the host's instant (5 minutes later).
 func TestARetiredKeysEndIsTheDatabasesClock(t *testing.T) {
 	t.Parallel()
 	pgtest.Own(t) // the test adds a schema
@@ -172,7 +172,7 @@ func TestARetiredKeysEndIsTheDatabasesClock(t *testing.T) {
 	if _, err := m.rotateKey(appCtx(m), "RS256"); err != nil {
 		t.Fatal(err)
 	}
-	if n := keysWhere(t, pool, "status = 'retired' AND abs(extract(epoch FROM retire_at - (now() + interval '1 hour'))) < 60"); n != 1 {
+	if n := keysWhere(t, pool, "status = 'retired' AND abs(extract(epoch FROM published_until - (now() + interval '1 hour'))) < 60"); n != 1 {
 		t.Errorf("the retired key does not leave the JWKS an hour after the database's clock: %d", n)
 	}
 }

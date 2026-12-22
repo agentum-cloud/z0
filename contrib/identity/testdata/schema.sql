@@ -52,7 +52,7 @@ CREATE TABLE "api_keys" (
   "audience" text NOT NULL,
   "expires_at" timestamptz NULL,
   "last_used_at" timestamptz NULL,
-  "minted_by_family" text NULL,
+  "minted_by_session" text NULL,
   "kind" text NULL,
   "status" text NOT NULL,
   "digest" text NULL,
@@ -168,7 +168,7 @@ CREATE TABLE "signing_keys" (
   "private_enc" text NOT NULL,
   "status" text NOT NULL,
   "not_before" timestamptz NOT NULL,
-  "retire_at" timestamptz NULL,
+  "published_until" timestamptz NULL,
   PRIMARY KEY ("id"),
   CONSTRAINT "signing_keys_alg_status_key" EXCLUDE ("alg" WITH =, "status" WITH =) WHERE ((status = ANY (ARRAY['active'::text, 'next'::text])) AND (deleted_at IS NULL)) DEFERRABLE INITIALLY DEFERRED
 );
@@ -206,7 +206,7 @@ CREATE TABLE "oauth_clients" (
   "trusted" boolean NOT NULL,
   "source" text NOT NULL,
   "resource" text NULL,
-  "signup" text NULL,
+  "signup_mode" text NULL,
   "backchannel_logout_uri" text NULL,
   "backchannel_logout_session_required" boolean NULL,
   "actor_id" uuid NULL,
@@ -223,7 +223,7 @@ CREATE INDEX "oauth_clients_updated_at_id_idx" ON "oauth_clients" ("updated_at",
 
 CREATE INDEX "oauth_clients_kind_ceiling_created_at_id_idx" ON "oauth_clients" ("kind_ceiling", "created_at", "id") WHERE (deleted_at IS NULL);
 
-CREATE INDEX "oauth_clients_signup_created_at_id_idx" ON "oauth_clients" ("signup", "created_at", "id") WHERE (deleted_at IS NULL);
+CREATE INDEX "oauth_clients_signup_mode_created_at_id_idx" ON "oauth_clients" ("signup_mode", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "oauth_clients_actor_id_created_at_id_idx" ON "oauth_clients" ("actor_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
@@ -623,7 +623,7 @@ CREATE TABLE "passkey_challenge" (
   "expires_at" timestamptz NOT NULL,
   PRIMARY KEY ("id"),
   CONSTRAINT "passkey_challenge_digest_check" CHECK (digest ~ '^(?:[0-9a-f]{64})$'::text),
-  CONSTRAINT "passkey_challenge_purpose_check" CHECK (purpose = ANY (ARRAY['reg'::text, 'auth'::text]))
+  CONSTRAINT "passkey_challenge_purpose_check" CHECK (purpose = ANY (ARRAY['registration'::text, 'authentication'::text]))
 );
 
 CREATE UNIQUE INDEX "passkey_challenge_digest_key" ON "passkey_challenge" ("digest");
@@ -1532,8 +1532,8 @@ CREATE OR REPLACE FUNCTION identity.signing_key_life() RETURNS trigger LANGUAGE 
     IF NEW.deleted_at IS NOT NULL AND (TG_OP = 'INSERT' OR NEW.deleted_at IS DISTINCT FROM OLD.deleted_at) THEN
       RAISE EXCEPTION 'signing_keys: a key row is kept, never deleted (nor soft-deleted)' USING ERRCODE = 'Z0S02';
     END IF;
-    IF NEW.alg NOT IN ('RS256', 'ES256') OR NEW.status NOT IN ('next', 'active', 'retired') OR (NEW.status = 'retired') <> (NEW.retire_at IS NOT NULL) THEN
-      RAISE EXCEPTION 'signing_keys: an algorithm RS256 or ES256, a status next, active or retired, and a retire_at for a retired key only' USING ERRCODE = 'Z0S03';
+    IF NEW.alg NOT IN ('RS256', 'ES256') OR NEW.status NOT IN ('next', 'active', 'retired') OR (NEW.status = 'retired') <> (NEW.published_until IS NOT NULL) THEN
+      RAISE EXCEPTION 'signing_keys: an algorithm RS256 or ES256, a status next, active or retired, and a published_until for a retired key only' USING ERRCODE = 'Z0S03';
     END IF;
     IF TG_OP = 'INSERT' THEN
       IF NEW.status = 'next' THEN
@@ -1552,8 +1552,8 @@ CREATE OR REPLACE FUNCTION identity.signing_key_life() RETURNS trigger LANGUAGE 
        OR NEW.not_before IS DISTINCT FROM OLD.not_before THEN
       RAISE EXCEPTION 'signing_keys: a key never changes its id, algorithm, public key or not_before' USING ERRCODE = 'Z0S04';
     END IF;
-    IF OLD.retire_at IS NOT NULL AND NEW.retire_at IS DISTINCT FROM OLD.retire_at THEN
-      RAISE EXCEPTION 'signing_keys: a retire_at, once set, never changes' USING ERRCODE = 'Z0S05';
+    IF OLD.published_until IS NOT NULL AND NEW.published_until IS DISTINCT FROM OLD.published_until THEN
+      RAISE EXCEPTION 'signing_keys: a published_until, once set, never changes' USING ERRCODE = 'Z0S05';
     END IF;
     IF (OLD.status, NEW.status) NOT IN (('next', 'next'), ('next', 'active'), ('active', 'active'), ('active', 'retired'), ('retired', 'retired')) THEN
       RAISE EXCEPTION 'signing_keys: a key goes next, active, retired and never back' USING ERRCODE = 'Z0S06';

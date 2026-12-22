@@ -74,7 +74,7 @@
               {"field": "token_endpoint_auth_method", "eq": "none"},
               {"field": "resource", "eq": null},
               {"field": "actor_id", "eq": null},
-              {"field": "signup", "eq": "closed"}
+              {"field": "signup_mode", "eq": "closed"}
             ]
           }
         },

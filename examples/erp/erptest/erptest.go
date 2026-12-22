@@ -750,7 +750,7 @@ func (w *World) Standing(name, scopes string) string {
 		w.AddRows("oauth_client", ownerRow("world-owner-makes-machines", w.OwnerID(), "create", "get"))
 		w.AddRows("oauth_client_secret", ownerRow("world-owner-makes-secrets", w.OwnerID(), "create", "activate", "get")) // a Digest create is judged as its activate too
 	})
-	c, out, _ := w.Do(o, "POST", "/oauth_clients", `{"name":"`+name+`","allowed_scopes":"`+scopes+`","kind_ceiling":"agent","token_endpoint_auth_method":"client_secret_post","signup":"closed","redirect_uris":[],"actor_id":"`+actor+`"}`)
+	c, out, _ := w.Do(o, "POST", "/oauth_clients", `{"name":"`+name+`","allowed_scopes":"`+scopes+`","kind_ceiling":"agent","token_endpoint_auth_method":"client_secret_post","signup_mode":"closed","redirect_uris":[],"actor_id":"`+actor+`"}`)
 	if c != http.StatusCreated {
 		w.T.Fatalf("the machine client of %s: %d %v", name, c, out)
 	}

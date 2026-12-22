@@ -17,7 +17,7 @@ func TestThePostLogoutAddressesOfAClient_Spec_OIDC_RPI_3_1(t *testing.T) {
 	hook := OAuthClient{}.Hook()
 	rec := func(v any) error {
 		return hook(context.Background(), z0.Request{Op: z0.OpCreate, Kind: z0.KindPerson, Actor: "a"}, map[string]any{"redirect_uris": []any{cb}, "token_endpoint_auth_method": authNone,
-			"pkce_required": true, "trusted": false, "kind_ceiling": "agent", "post_logout_redirect_uris": v, "signup": signupModeClosed})
+			"pkce_required": true, "trusted": false, "kind_ceiling": "agent", "post_logout_redirect_uris": v, "signup_mode": signupModeClosed})
 	}
 	for _, v := range []any{nil, []any{}, []any{out}} {
 		if err := rec(v); err != nil {
@@ -115,7 +115,7 @@ func TestTheHintOfARetiredKeyHoldsOnlyInsideItsWindow_Spec_RFC8725_3_8(t *testin
 	}
 	// the test moves the instant itself, past the trigger that keeps it
 	exec(t, pool, `ALTER TABLE signing_keys DISABLE TRIGGER USER`)
-	exec(t, pool, `UPDATE signing_keys SET retire_at = now() - interval '1 second' WHERE status = 'retired'`)
+	exec(t, pool, `UPDATE signing_keys SET published_until = now() - interval '1 second' WHERE status = 'retired'`)
 	exec(t, pool, `ALTER TABLE signing_keys ENABLE TRIGGER USER`)
 	if w := end(a, "id_token_hint", idt); w.Code != 400 || sessions(t, pool) != 1 {
 		t.Errorf("past the window: %d %s", w.Code, w.Body)

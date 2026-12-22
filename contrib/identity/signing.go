@@ -26,7 +26,7 @@ import (
 )
 
 // SigningKey is the resource of the keys the module signs with (the table signing_keys). The API reads its public side: kid, alg,
-// public_jwk, status, not_before and retire_at, as the rows of the policy allow; private_enc, the private key, is a Secret: core seals it at
+// public_jwk, status, not_before and published_until, as the rows of the policy allow; private_enc, the private key, is a Secret: core seals it at
 // rest with the app's key encryption key (z0.WithKeyEncryptionKey), bound to the record, and it is in no answer. The module reads it through
 // core, in a z0.Do as its own handler: core opens it for the code of the plugin that declares signing_key (this module) and for no other, and
 // the module never sees the key encryption key. Two writes come through the API, each judged by the rows: a create (POST with {"alg"}
@@ -36,7 +36,7 @@ import (
 // (create, rotate and retire), and the start refuses to run without them. Every other write is refused.
 //
 // A key is `next` (published in the JWKS, not yet signing), `active` (signs; one for each algorithm) or `retired` (in the JWKS until
-// retire_at, so that what it signed can still be verified, then dropped). A key goes next, active, retired and never back.
+// published_until, so that what it signed can still be verified, then dropped). A key goes next, active, retired and never back.
 type SigningKey struct {
 	z0.Schema
 	m *Identity // the module that signs: nil for a SigningKey listed by hand, which serves the module's own Do only (moduleKey) and refuses every other write
@@ -61,7 +61,7 @@ func (SigningKey) Fields() []z0.Field {
 		z0.String("private_enc").MaxLen(4000).Secret().HookSet().Comment("The private key (its DER, in base64), sealed at rest by core with the key encryption key of the app; never in an answer."), //mutant:equivalent const-swap the DER of an RS256 or ES256 key in base64 is under 2,500 characters: no key reaches 4000 or 4001
 		z0.Enum("status").Values(signingKeyStatusNext, signingKeyStatusActive, signingKeyStatusRetired).Default(signingKeyStatusNext).Strict().Filter().Comment("next: published and not signing; active: signing; retired: only verifies."),
 		z0.Time("not_before").HookSet().Immutable().Comment("A next key becomes active no earlier than this: the time clients and resource servers had to fetch it."),
-		z0.Time("retire_at").Optional().Comment("Of a retired key: when it leaves the JWKS."),
+		z0.Time("published_until").Optional().Comment("Of a retired key: when it leaves the JWKS."),
 	}
 }
 
@@ -78,7 +78,7 @@ func (SigningKey) Indexes() []z0.Index {
 func (SigningKey) Actions() []z0.Action {
 	return []z0.Action{
 		z0.Act(signingKeyActionRotate).Sets("status", signingKeyStatusActive).From(signingKeyStatusNext).Comment("Make the next key the signing one; the active key is retired in the same transaction."),
-		z0.Act(signingKeyActionRetire).Sets("status", signingKeyStatusRetired).From(signingKeyStatusActive).Input("retire_at").Comment("Retire the active key: only as the step of a rotate."),
+		z0.Act(signingKeyActionRetire).Sets("status", signingKeyStatusRetired).From(signingKeyStatusActive).Input("published_until").Comment("Retire the active key: only as the step of a rotate."),
 	}
 }
 
@@ -133,7 +133,7 @@ func (s SigningKey) Hook() z0.Hook {
 			if o := req.Outer; o == nil || o.Resource != req.Resource || o.Action != signingKeyActionRotate || o.Old["alg"] != req.Old["alg"] {
 				return errors.New("a key is retired by the rotate that makes another one active, never by itself")
 			}
-			return keepsKey(req, rec, "retire_at")
+			return keepsKey(req, rec, "published_until")
 		}
 		return errors.New("a signing key is added and rotated, nothing else: it is never edited or deleted")
 	}
@@ -142,7 +142,7 @@ func (s SigningKey) Hook() z0.Hook {
 // keepsKey refuses a write that changes anything of the key but status and the fields named in free; kid, alg, public_jwk and not_before
 // are Immutable, which the engine holds after the Hook.
 func keepsKey(req z0.Request, rec map[string]any, free ...string) error {
-	for _, k := range []string{"private_enc", "retire_at"} {
+	for _, k := range []string{"private_enc", "published_until"} {
 		if !slices.Contains(free, k) && fmt.Sprint(req.Old[k]) != fmt.Sprint(rec[k]) {
 			return fmt.Errorf("%s: a key never changes but by its life", k)
 		}
@@ -173,8 +173,8 @@ func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]
 		return errNoProvider
 	case !slices.Contains(m.algs(), alg):
 		return fmt.Errorf("alg: %s is not one of the signing algorithms of this module", alg)
-	case rec["status"] != signingKeyStatusNext || rec["retire_at"] != nil:
-		return errors.New("a key is created next, with no retire_at")
+	case rec["status"] != signingKeyStatusNext || rec["published_until"] != nil:
+		return errors.New("a key is created next, with no published_until")
 	}
 	// The database sets not_before (the trigger of 20261216000000): the later of its clock at the insert plus the max-age the JWKS last
 	// announced and the horizon. What is proposed here counts only while no sight is recorded yet, and then only when it is later than that
@@ -231,12 +231,12 @@ func (s SigningKey) rotate(ctx context.Context, req z0.Request, rec map[string]a
 	if err != nil || len(act) == 0 {
 		return err
 	}
-	now, err := z0.NowFrom(ctx) // the JWKS compares retire_at with now(): the window is counted on that clock
+	now, err := z0.NowFrom(ctx) // the JWKS compares published_until with now(): the window is counted on that clock
 	if err != nil {
 		return err
 	}
 	return z0.WriterFrom(ctx).Patch(req.Resource, fmt.Sprint(act[0]["id"]), map[string]any{
-		"status": signingKeyStatusRetired, "retire_at": stamp(now.Add(m.keys.retired.Get(ctx)))})
+		"status": signingKeyStatusRetired, "published_until": stamp(now.Add(m.keys.retired.Get(ctx)))})
 }
 
 // Errors of the key life.
@@ -630,7 +630,7 @@ func (m *Identity) Keys(ctx context.Context) (out []jose.Public, err error) {
 
 func keysIn(ctx context.Context, tx pgx.Tx) ([]jose.Public, error) {
 	rows, err := tx.Query(ctx, `SELECT kid, alg, public_jwk::text FROM signing_keys WHERE deleted_at IS NULL
-		AND (status IN ('active', 'next') OR (status = 'retired' AND retire_at > now())) ORDER BY created_at, kid`)
+		AND (status IN ('active', 'next') OR (status = 'retired' AND published_until > now())) ORDER BY created_at, kid`)
 	if err != nil {
 		return nil, err
 	}

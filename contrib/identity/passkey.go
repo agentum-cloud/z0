@@ -145,8 +145,8 @@ const passkeySeed = `{"name":"passkey","resource":"passkey","table":{"hit":"PRIO
 
 // The purpose of a challenge is its ceremony (WebAuthn Level 3 §7.1, §7.2). The statements below spell the values: a test reads each one whole.
 const (
-	ceremonyRegistration   = "reg"
-	ceremonyAuthentication = "auth"
+	ceremonyRegistration   = "registration"
+	ceremonyAuthentication = "authentication"
 )
 
 // passkeyTTL is how long a ceremony's challenge lives, and the timeout its options ask of the browser.
@@ -189,15 +189,15 @@ const (
 	// insertRegChallenge: a registration's challenge, bound to the user ($2) and the session record of the caller's token ($3), while the user
 	// can act; it returns the user's address
 	insertRegChallenge = `INSERT INTO passkey_challenge (digest, purpose, bound, session, rp_id, expires_at)
-		SELECT $1, 'reg', u.id::text, $3, $4, now() + $5::float8 * interval '1 second' FROM users u WHERE u.id = $2::uuid AND identity.can_login(u.id)
+		SELECT $1, 'registration', u.id::text, $3, $4, now() + $5::float8 * interval '1 second' FROM users u WHERE u.id = $2::uuid AND identity.can_login(u.id)
 		RETURNING (SELECT email FROM users WHERE id = $2::uuid)`
 	// insertAuthChallenge: an authentication's challenge, bound to the pending login it answers ($2) or to none
-	insertAuthChallenge = `INSERT INTO passkey_challenge (digest, purpose, bound, session, rp_id, expires_at) VALUES ($1, 'auth', $2, '', $3, now() + $4::float8 * interval '1 second')`
+	insertAuthChallenge = `INSERT INTO passkey_challenge (digest, purpose, bound, session, rp_id, expires_at) VALUES ($1, 'authentication', $2, '', $3, now() + $4::float8 * interval '1 second')`
 	// spendRegChallenge and spendAuthChallenge: the ceremony spends its challenge whatever follows (ONE row, deleted by its digest, purpose,
 	// binding and session: of two ceremonies that present it one gets it), and goes on only with the row it got, unexpired
 	// Law: Passkey.challenge_once
-	spendRegChallenge  = `DELETE FROM passkey_challenge WHERE digest = $1 AND purpose = 'reg' AND bound = $2 AND session = $3 RETURNING rp_id, expires_at > now()`
-	spendAuthChallenge = `DELETE FROM passkey_challenge WHERE digest = $1 AND purpose = 'auth' AND bound = $2 AND session = '' RETURNING rp_id, expires_at > now()`
+	spendRegChallenge  = `DELETE FROM passkey_challenge WHERE digest = $1 AND purpose = 'registration' AND bound = $2 AND session = $3 RETURNING rp_id, expires_at > now()`
+	spendAuthChallenge = `DELETE FROM passkey_challenge WHERE digest = $1 AND purpose = 'authentication' AND bound = $2 AND session = '' RETURNING rp_id, expires_at > now()`
 	// insertCredential: the credential of a new passkey, while its user can act
 	insertCredential = `INSERT INTO passkey_credential (passkey_id, user_id, credential_digest, credential_id, public_key, alg, sign_count, backup_eligible, uv_initialized)
 		SELECT $1, $2, $3, $4, $5, $6, $7, $8, true WHERE identity.can_login($2::uuid)`

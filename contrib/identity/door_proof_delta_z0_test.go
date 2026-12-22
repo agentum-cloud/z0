@@ -160,7 +160,7 @@ func TestResendAsksTheClientAgain(t *testing.T) {
 	}
 	r.mails.next(t)
 	id := r.userID(t, email)
-	if c, out := r.patchClient(t, "m-late", `{"signup":"closed"}`); c != 200 {
+	if c, out := r.patchClient(t, "m-late", `{"signup_mode":"closed"}`); c != 200 {
 		t.Fatalf("the patch to closed: %d %v", c, out)
 	}
 	ch, code := r.ask(t, r.mails, email, "verify")
@@ -176,7 +176,7 @@ func TestResendAsksTheClientAgain(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM otp WHERE email = '`+email+`' AND link_issuer IS NOT NULL AND NOT signup`); n != 0 {
 		t.Error("the code sent again carries the pair")
 	}
-	if c, out := r.patchClient(t, "m-late", `{"signup":"open"}`); c != 200 {
+	if c, out := r.patchClient(t, "m-late", `{"signup_mode":"open"}`); c != 200 {
 		t.Fatalf("the patch to open: %d %v", c, out)
 	}
 	if c, out := r.prove(t, ch, email, "verify", code, ""); c != 200 {
@@ -191,7 +191,7 @@ func TestResendAsksTheClientAgain(t *testing.T) {
 		t.Fatalf("the sign-up with a password: %d %v", c, out)
 	}
 	r.mails.next(t)
-	if c, out := r.patchClient(t, "m-late2", `{"signup":"closed"}`); c != 200 {
+	if c, out := r.patchClient(t, "m-late2", `{"signup_mode":"closed"}`); c != 200 {
 		t.Fatalf("the patch to closed: %d %v", c, out)
 	}
 	ch, code = r.ask(t, r.mails, "bob@example.com", "reset")

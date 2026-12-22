@@ -53,7 +53,7 @@ func keysRig(t *testing.T) (*tokRig, *keyRows, string) {
 
 // The next key is added and rotated through the API, each write judged by the rows: no row, 403; rotate without a row that allows the
 // retire of the active key, 403 (core judges the queued step); with the three rows the create is 201 and shows no private key, a second
-// create is 409, a rotate before not_before is refused and after it makes the key active and retires the old one with its retire_at.
+// create is 409, a rotate before not_before is refused and after it makes the key active and retires the old one with its published_until.
 func TestTheNextKeyIsAddedAndRotatedThroughTheRows(t *testing.T) {
 	t.Parallel()
 	r, rows, acc := keysRig(t)
@@ -61,7 +61,7 @@ func TestTheNextKeyIsAddedAndRotatedThroughTheRows(t *testing.T) {
 		t.Fatalf("no row: %d %v", c, out)
 	}
 	rows.create.Store(true)
-	for _, body := range []string{`{"alg":"ES256"}`, `{"alg":"RS256","kid":"mine"}`, `{"alg":"RS256","status":"active"}`, `{"alg":"RS256","private_enc":"x"}`, `{"alg":"RS256","retire_at":"2030-01-01T00:00:00Z"}`} {
+	for _, body := range []string{`{"alg":"ES256"}`, `{"alg":"RS256","kid":"mine"}`, `{"alg":"RS256","status":"active"}`, `{"alg":"RS256","private_enc":"x"}`, `{"alg":"RS256","published_until":"2030-01-01T00:00:00Z"}`} {
 		if c, out, _ := r.do(t, "POST", "/signing_keys", acc, body); c < 400 || c >= 500 {
 			t.Errorf("%s: %d %v, want a refusal", body, c, out)
 		}
@@ -103,8 +103,8 @@ func TestTheNextKeyIsAddedAndRotatedThroughTheRows(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM signing_keys WHERE alg = 'RS256' AND status = 'active' AND kid = '`+s(nxt, "kid")+`'`); n != 1 {
 		t.Errorf("the next key is not the active one")
 	}
-	if n := r.count(t, `SELECT count(*) FROM signing_keys WHERE alg = 'RS256' AND status = 'retired' AND retire_at > now() + interval '1 hour'`); n != 1 {
-		t.Errorf("the old key is not retired with a retire_at a window away")
+	if n := r.count(t, `SELECT count(*) FROM signing_keys WHERE alg = 'RS256' AND status = 'retired' AND published_until > now() + interval '1 hour'`); n != 1 {
+		t.Errorf("the old key is not retired with a published_until a window away")
 	}
 	_, jwks, _ := r.do(t, "GET", "/.well-known/jwks.json", "", "")
 	if ks, _ := jwks["keys"].([]any); len(ks) != 2 {
@@ -156,7 +156,7 @@ func TestAnIDTokenOfEitherKeyVerifiesAcrossAnAPIRotate(t *testing.T) {
 	if !identity.VerifiedBy(jwks(), old) {
 		t.Error("an ID token of the old key does not verify with the JWKS inside the retired window")
 	}
-	r.exec(t, `ALTER TABLE signing_keys DISABLE TRIGGER USER; UPDATE signing_keys SET retire_at = now() - interval '1 second' WHERE status = 'retired'; ALTER TABLE signing_keys ENABLE TRIGGER USER`)
+	r.exec(t, `ALTER TABLE signing_keys DISABLE TRIGGER USER; UPDATE signing_keys SET published_until = now() - interval '1 second' WHERE status = 'retired'; ALTER TABLE signing_keys ENABLE TRIGGER USER`)
 	if identity.VerifiedBy(jwks(), old) {
 		t.Error("an ID token of the old key still verifies with the JWKS after the retired window")
 	}

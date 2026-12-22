@@ -40,17 +40,17 @@ const (
 
 const maxRedirects = 10
 
-// The sign-in modes of a client (its field signup): what an outside sign-in or an invitation may do through the client. closed admits neither,
-// invitation admits an accepted invitation, open admits that and a sign-up. There is no default and no mapping from a purpose to a mode: the
-// admin (or the deploy, by the `signup` of a seed record) picks one for each client. A registered (dynamic) client has none (NULL), which admits nothing.
+// The sign-up modes of a client (its field signup_mode): what an outside sign-in or an invitation may do through the client. closed admits neither,
+// invitation_only admits an accepted invitation, open admits that and a sign-up. There is no default and no mapping from a purpose to a mode: the
+// admin (or the deploy, by the `signup_mode` of a seed record) picks one for each client. A registered (dynamic) client has none (NULL), which admits nothing.
 const (
 	signupModeClosed         = "closed"
-	signupModeInvitationOnly = "invitation"
+	signupModeInvitationOnly = "invitation_only"
 	signupModeOpen           = "open"
 )
 
 // errDoorClosed rolls the Do of a door back when the client's mode does not admit it: nothing is written.
-var errDoorClosed = errors.New("identity: the client's sign-in mode does not admit this door")
+var errDoorClosed = errors.New("identity: the client's sign-up mode does not admit this door")
 
 // admits reads the client in the transaction of a door (the first statement of its Do, so the mode is the one the door's snapshot sees: a patch is
 // in effect for every door that starts after it commits) and says whether its mode is one of modes. An unknown, deleted, registered or
@@ -65,13 +65,13 @@ func admits(tx z0.Tx, clientID string, modes ...string) (bool, error) {
 // decides), and the verify of a sign-up looks again in its own transaction.
 func admitted(ctx context.Context, q queryer, clientID string, modes ...string) (bool, error) {
 	c, found, err := readClient(ctx, q, clientID)
-	return found && slices.Contains(modes, c.signup), err
+	return found && slices.Contains(modes, c.signupMode), err
 }
 
 // OAuthClient is the resource of the OAuth clients of the provider, the table oauth_clients: who may write one (register it, change its
 // redirect addresses, its scopes, its ceiling) is for the rows of the policy, with the kind and the actor of the requester and the record
 // as it is. The module's Hook fills client_id (random); who registered the client is its created_by. What widens a client (trusted, pkce_required false, a person
-// ceiling, a resource, an actor, a way of authenticating but none, a sign-in mode but closed) is for the rows: a registrant's rows state the safe values in their
+// ceiling, a resource, an actor, a way of authenticating but none, a sign-up mode but closed) is for the rows: a registrant's rows state the safe values in their
 // conditions on a create and list the fields a patch may change. A confidential client's secret is not here: it is the row of [OAuthClientSecret]
 // (a public, dynamic or CIMD client has none). A delete of the client deletes its secret and every live grant that names it (the edges are
 // cascades, each child a delete of its own as an inner write of the delete, whatever their number): the rows of oauth_client_secret and oauth_grant
@@ -97,7 +97,7 @@ func (o OAuthClient) Fields() []z0.Field {
 		z0.Bool("trusted").Default(false).Comment("Skips the consent PAGE, never the consent question: a first-party client only, and the rows admit it."),
 		z0.Enum("source").Values(sourceStatic, sourceAPI, sourceDynamic).Default(sourceAPI).Immutable().Comment("How the client was made: static by the operator, api through the API (written by the module, never by the request), dynamic by the client itself. A registration writes no trust mark: it makes the client untrusted, PKCE-bound and below a person ceiling, and only a write the rows admit widens it later, of any source."),
 		z0.String("resource").MaxLen(maxResource).Unique().Optional().Comment("The https address of the resource server this confidential client is (RFC 8707): tokens may be issued for it, and the client may ask at /introspect about those tokens only. Set by the handler's own write; a registrant's rows leave it out."),
-		z0.Enum("signup").Values(signupModeClosed, signupModeInvitationOnly, signupModeOpen).Optional().Filter().Comment("What a sign-in through this client may do for a person with no account: closed admits nothing, invitation admits the accept of an invitation, open admits that and a sign-up. Required at a create, with no default: the admin (or the deploy) picks it; a registrant's rows admit closed only. A registered client has none, which admits nothing; clearing it fails closed."),
+		z0.Enum("signup_mode").Values(signupModeClosed, signupModeInvitationOnly, signupModeOpen).Optional().Filter().Comment("What a sign-in through this client may do for a person with no account: closed admits nothing, invitation_only admits the accept of an invitation, open admits that and a sign-up. Required at a create, with no default: the admin (or the deploy) picks it; a registrant's rows admit closed only. A registered client has none, which admits nothing; clearing it fails closed."),
 		z0.String("backchannel_logout_uri").MaxLen(maxLogoutURI).Optional().Comment("Where the provider posts a logout token when a browser session the client got an ID token of ends (OpenID Connect Back-Channel Logout 1.0): an absolute https address on port 443, with no fragment and no user."),
 		z0.Bool("backchannel_logout_session_required").Optional().Comment("The client asks that its logout tokens carry sid (Back-Channel Logout 2.2): every logout token of this provider does."),
 	}
@@ -145,12 +145,12 @@ func (o OAuthClient) Hook() z0.Hook {
 		}
 		switch {
 		case registering: // a registered client has no mode, whatever its body says; the admin's patch may give one
-			rec["signup"] = nil
-		case create && rec["signup"] == nil:
-			return z0.FieldError{Field: "/signup", Code: "required", Detail: "a client has a sign-in mode, picked at its create: closed, invitation or open"}
+			rec["signup_mode"] = nil
+		case create && rec["signup_mode"] == nil:
+			return z0.FieldError{Field: "/signup_mode", Code: "required", Detail: "a client has a sign-up mode, picked at its create: closed, invitation_only or open"}
 		}
 		// What widens a client past what a registrant should give it (trusted, pkce_required false, a person ceiling, a resource, an
-		// actor, a sign-in mode but closed) is for the rows of the app: a row names the who and, in its `fields` (a patch) or its conditions on the record (a create), the
+		// actor, a sign-up mode but closed) is for the rows of the app: a row names the who and, in its `fields` (a patch) or its conditions on the record (a create), the
 		// values it admits (docs/identity.md "The rows of the module").
 		if o.declared != nil {
 			as, _ := rec["allowed_scopes"].(string)
@@ -447,10 +447,10 @@ func (OAuthGrant) NoRestore() bool { return true }
 // client is a row of oauth_clients as the provider reads it.
 type client struct {
 	id, name, ceiling, method, source string
-	signup                            string // the sign-in mode (closed, invitation, open); "" for a registered client or a document client: none, which admits nothing
+	signupMode                        string // the sign-up mode (closed, invitation_only, open); "" for a registered client or a document client: none, which admits nothing
 	row                               string // the id of the row (the edge a grant holds), "" for a document client
 	secret                            string // the hex digest of its secret, or ""
-	previous                          string // the digest a rotation replaced, "" once its window has ended
+	previous                          string // the digest a regenerate replaced, "" once its window has ended
 	actor                             string // the user a machine acts as, "" for a client that is not one
 	resource                          string // the resource server it is, "" for none
 	redirects                         []string
@@ -463,7 +463,7 @@ type client struct {
 // clientSQL reads a client with its live secret row, if it has one (the unique live client of the row gives at most one): the current digest, and
 // the previous one while its window is open.
 const clientSQL = `SELECT c.client_id, c.name, c.kind_ceiling, c.token_endpoint_auth_method, coalesce(s.secret, ''), c.redirect_uris, c.allowed_scopes, c.pkce_required, c.trusted, c.source, coalesce(c.id_token_alg, ''), coalesce(c.post_logout_redirect_uris, '[]'::jsonb), coalesce(c.resource, ''),
-	coalesce(c.actor_id::text, ''), coalesce(CASE WHEN s.secret_previous_until > now() THEN s.secret_previous END, ''), c.id::text, coalesce(c.signup, '')
+	coalesce(c.actor_id::text, ''), coalesce(CASE WHEN s.secret_previous_until > now() THEN s.secret_previous END, ''), c.id::text, coalesce(c.signup_mode, '')
 	FROM oauth_clients c LEFT JOIN oauth_client_secrets s ON s.oauth_client_id = c.id AND s.deleted_at IS NULL
 	WHERE c.client_id = $1 AND c.deleted_at IS NULL`
 
@@ -479,7 +479,7 @@ func readClient(ctx context.Context, q queryer, id string) (c client, found bool
 	}
 	var redirects, postLogout []byte
 	var scopes string
-	err = q.QueryRow(ctx, clientSQL, id).Scan(&c.id, &c.name, &c.ceiling, &c.method, &c.secret, &redirects, &scopes, &c.pkce, &c.trusted, &c.source, &c.idAlg, &postLogout, &c.resource, &c.actor, &c.previous, &c.row, &c.signup)
+	err = q.QueryRow(ctx, clientSQL, id).Scan(&c.id, &c.name, &c.ceiling, &c.method, &c.secret, &redirects, &scopes, &c.pkce, &c.trusted, &c.source, &c.idAlg, &postLogout, &c.resource, &c.actor, &c.previous, &c.row, &c.signupMode)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return c, false, nil
 	}
@@ -496,7 +496,7 @@ func readClient(ctx context.Context, q queryer, id string) (c client, found bool
 	return c, true, nil
 }
 
-// secretOK compares a presented secret with the stored digest, and with the one a rotation replaced, in constant time; a client with no
+// secretOK compares a presented secret with the stored digest, and with the one a regenerate replaced, in constant time; a client with no
 // secret never matches.
 func (c client) secretOK(presented string) bool {
 	if presented == "" {

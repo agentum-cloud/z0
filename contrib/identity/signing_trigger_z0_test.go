@@ -10,7 +10,7 @@ import (
 )
 
 // The database keeps what the rows of the API do not: a key row is never deleted nor soft-deleted (a client may hold a JWKS that lists it), and a
-// retire_at, once set, never changes, whatever writes to the table.
+// published_until, once set, never changes, whatever writes to the table.
 func TestTheTriggerKeepsTheKeyRowsAndTheirEnd(t *testing.T) {
 	t.Parallel()
 	r, _, _ := keysRig(t)
@@ -23,9 +23,9 @@ func TestTheTriggerKeepsTheKeyRowsAndTheirEnd(t *testing.T) {
 	}
 	refused("a raw delete", `DELETE FROM signing_keys WHERE status = 'active'`, "never deleted")
 	refused("a delete of every row", `DELETE FROM signing_keys`, "never deleted")
-	r.exec(t, `UPDATE signing_keys SET status = 'retired', retire_at = now() + interval '1 hour' WHERE status = 'active'`)
-	refused("a later retire_at", `UPDATE signing_keys SET retire_at = now() + interval '2 hours' WHERE status = 'retired'`, "never changes")
-	refused("a retire_at taken away", `UPDATE signing_keys SET retire_at = NULL WHERE status = 'retired'`, "retire_at for a retired key only")
+	r.exec(t, `UPDATE signing_keys SET status = 'retired', published_until = now() + interval '1 hour' WHERE status = 'active'`)
+	refused("a later published_until", `UPDATE signing_keys SET published_until = now() + interval '2 hours' WHERE status = 'retired'`, "never changes")
+	refused("a published_until taken away", `UPDATE signing_keys SET published_until = NULL WHERE status = 'retired'`, "published_until for a retired key only")
 	refused("a soft delete", `UPDATE signing_keys SET deleted_at = now() WHERE status = 'retired'`, "never deleted")
 	if n := r.count(t, `SELECT count(*) FROM signing_keys WHERE status = 'retired'`); n != 1 {
 		t.Errorf("the retired key is gone or changed: %d", n)
@@ -52,7 +52,7 @@ func TestTheTriggerGivesTheNotBeforeAndHoldsTheRotate(t *testing.T) {
 	waits("a next key inserted with a not_before of yesterday", "95 seconds", "100 seconds") // now() plus the 100 s last seen
 	r.exec(t, `ALTER TABLE signing_keys DISABLE TRIGGER USER; UPDATE signing_keys SET not_before = now() - interval '1 second' WHERE status = 'next';
 		ALTER TABLE signing_keys ENABLE TRIGGER USER; UPDATE signing_horizon SET horizon = now() + interval '1 hour'`)
-	rotate := `UPDATE signing_keys SET status = 'retired', retire_at = now() WHERE status = 'active'; UPDATE signing_keys SET status = 'active' WHERE status = 'next'`
+	rotate := `UPDATE signing_keys SET status = 'retired', published_until = now() WHERE status = 'active'; UPDATE signing_keys SET status = 'active' WHERE status = 'next'`
 	if _, err := r.pool.Exec(ctx, rotate); err == nil || !strings.Contains(err.Error(), "not been published") {
 		t.Errorf("a key made active before the horizon: %v", err)
 	}

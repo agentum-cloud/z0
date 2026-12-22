@@ -479,7 +479,7 @@ func TestAClientsScopesAreAmongTheDeclaredOnes(t *testing.T) {
 	hook := OAuthClient{declared: []string{"notes:read", "openid"}}.Hook()
 	run := func(scopes string) error {
 		return hook(context.Background(), z0.Request{Op: z0.OpCreate, Kind: z0.KindPerson, Actor: "u"}, map[string]any{"name": "n", "redirect_uris": []any{cb}, "allowed_scopes": scopes,
-			"token_endpoint_auth_method": authNone, "kind_ceiling": "agent", "trusted": false, "pkce_required": true, "signup": signupModeClosed})
+			"token_endpoint_auth_method": authNone, "kind_ceiling": "agent", "trusted": false, "pkce_required": true, "signup_mode": signupModeClosed})
 	}
 	var fe z0.FieldError
 	if err := run("notes:read admin"); !errors.As(err, &fe) || fe.Code != "unknown_scope" {

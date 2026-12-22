@@ -406,7 +406,7 @@ func TestEveryRuleRaisesItsOwnCode(t *testing.T) {
 		{ruleSigningKeyBack, "", `UPDATE signing_keys SET status = 'next' WHERE status = 'active'`},
 		{ruleSigningKeyNotPublished, `INSERT INTO signing_horizon (singleton, max_age_ms, horizon) VALUES ('one', 1000, now() + interval '1 hour')
 			ON CONFLICT (singleton) DO UPDATE SET horizon = excluded.horizon; ` + nextKey, `UPDATE signing_keys SET status = 'active' WHERE status = 'next'`},
-		{ruleSigningKeyPublishedUntil, `UPDATE signing_keys SET status = 'retired', retire_at = now() WHERE status = 'active'`, `UPDATE signing_keys SET retire_at = now() + interval '1 day' WHERE status = 'retired'`}, // last: it retires the active key
+		{ruleSigningKeyPublishedUntil, `UPDATE signing_keys SET status = 'retired', published_until = now() WHERE status = 'active'`, `UPDATE signing_keys SET published_until = now() + interval '1 day' WHERE status = 'retired'`}, // last: it retires the active key
 	}
 	seen := map[string]bool{}
 	for _, c := range cases {

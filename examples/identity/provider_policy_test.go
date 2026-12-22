@@ -197,7 +197,7 @@ func TestAPersonNamedCliPatchesNoClient(t *testing.T) {
 		return z0.Do(app.Context(context.Background()), z0.As(z0.Principal{Actor: actor, Kind: z0.KindPerson}), fn)
 	}
 	err := as("someone", func(tx z0.Tx) error {
-		_, e := tx.Create("oauth_client", map[string]any{"name": "c", "redirect_uris": []any{appCallback}, "allowed_scopes": "notes:read", "kind_ceiling": "agent", "token_endpoint_auth_method": "none", "pkce_required": true, "trusted": false, "signup": "closed"})
+		_, e := tx.Create("oauth_client", map[string]any{"name": "c", "redirect_uris": []any{appCallback}, "allowed_scopes": "notes:read", "kind_ceiling": "agent", "token_endpoint_auth_method": "none", "pkce_required": true, "trusted": false, "signup_mode": "closed"})
 		return e
 	})
 	if err != nil {
@@ -363,7 +363,7 @@ func (r *rig) operatorClient(name, ceiling string, trusted bool) string {
 // apiClient registers a client by the API as the person with this token.
 func (r *rig) apiClient(token, name, ceiling string) (int, string, string) {
 	r.t.Helper()
-	body := fmt.Sprintf(`{"name":%q,"redirect_uris":[%q],"allowed_scopes":"notes:read notes:list","kind_ceiling":%q,"signup":"closed"}`, name, appCallback, ceiling)
+	body := fmt.Sprintf(`{"name":%q,"redirect_uris":[%q],"allowed_scopes":"notes:read notes:list","kind_ceiling":%q,"signup_mode":"closed"}`, name, appCallback, ceiling)
 	st, out := r.api(token, "POST", "/oauth_clients", body)
 	var rec struct {
 		ClientID string `json:"client_id"`
@@ -421,7 +421,7 @@ func TestClientRegistrationIsJudgedByTheClientsRowsLikeAnyRequest(t *testing.T) 
 	if st, out, _ := r.apiClient(ann, "Elevated", "person"); st != 403 {
 		t.Errorf("a person ceiling is refused by the rows: %d %s", st, out)
 	}
-	st, out = r.api(ann, "POST", "/oauth_clients", fmt.Sprintf(`{"name":"Trusted","redirect_uris":[%q],"allowed_scopes":"notes:read","kind_ceiling":"agent","trusted":true,"signup":"closed"}`, appCallback))
+	st, out = r.api(ann, "POST", "/oauth_clients", fmt.Sprintf(`{"name":"Trusted","redirect_uris":[%q],"allowed_scopes":"notes:read","kind_ceiling":"agent","trusted":true,"signup_mode":"closed"}`, appCallback))
 	if st != 403 {
 		t.Errorf("trusted is refused by the rows: %d %s", st, out)
 	}
@@ -440,7 +440,7 @@ func TestClientRegistrationIsJudgedByTheClientsRowsLikeAnyRequest(t *testing.T) 
 	}
 }
 
-// TestARegistrantCannotOpenSignup: the sign-in mode of a client is the admin's to pick. The shipped row `register` admits a create whose signup is
+// TestARegistrantCannotOpenSignup: the sign-up mode of a client is the admin's to pick. The shipped row `register` admits a create whose signup_mode is
 // closed and no other, so a person (or an agent) cannot make a client through which anyone may sign up; the admin the row admin-writes-clients names can.
 //
 //testhygiene:serial t.Setenv: the environment is the process's
@@ -451,14 +451,14 @@ func TestARegistrantCannotOpenSignup(t *testing.T) {
 	}
 	ann, admin := r.login(annMail), r.login(bobMail)
 	create := func(token, mode string) (int, string) {
-		return r.api(token, "POST", "/oauth_clients", fmt.Sprintf(`{"name":"mode-%s","redirect_uris":[%q],"allowed_scopes":"notes:read","kind_ceiling":"agent","signup":%q}`, mode, appCallback, mode))
+		return r.api(token, "POST", "/oauth_clients", fmt.Sprintf(`{"name":"mode-%s","redirect_uris":[%q],"allowed_scopes":"notes:read","kind_ceiling":"agent","signup_mode":%q}`, mode, appCallback, mode))
 	}
-	for _, mode := range []string{"open", "invitation"} {
+	for _, mode := range []string{"open", "invitation_only"} {
 		if st, out := create(ann, mode); st != 403 {
 			t.Errorf("a person creates a client with the mode %s: %d %s, want 403", mode, st, out)
 		}
 	}
-	if n := r.count(`SELECT count(*) FROM oauth_clients WHERE signup IN ('open', 'invitation')`); n != 0 {
+	if n := r.count(`SELECT count(*) FROM oauth_clients WHERE signup_mode IN ('open', 'invitation_only')`); n != 0 {
 		t.Errorf("a refused create left %d clients that admit a sign-up", n)
 	}
 	if st, out := create(ann, "closed"); st != 201 {
@@ -467,7 +467,7 @@ func TestARegistrantCannotOpenSignup(t *testing.T) {
 	if st, out := create(admin, "open"); st != 201 {
 		t.Errorf("the admin creates an open client: %d %s, want 201", st, out)
 	}
-	if n := r.count(`SELECT count(*) FROM oauth_clients WHERE signup = 'open'`); n != 1 {
+	if n := r.count(`SELECT count(*) FROM oauth_clients WHERE signup_mode = 'open'`); n != 1 {
 		t.Errorf("%d open clients, want the admin's one", n)
 	}
 	// a patch of the person's own client may not open it either: own-change lists no signup in its fields
@@ -478,7 +478,7 @@ func TestARegistrantCannotOpenSignup(t *testing.T) {
 	req := httptest.NewRequest("GET", "/oauth_clients/"+rowID(r, id), nil)
 	req.Header.Set("Authorization", "Bearer "+ann)
 	etag := r.serve(req).Header().Get("ETag")
-	req = httptest.NewRequest("PATCH", "/oauth_clients/"+rowID(r, id), strings.NewReader(`{"signup":"open"}`))
+	req = httptest.NewRequest("PATCH", "/oauth_clients/"+rowID(r, id), strings.NewReader(`{"signup_mode":"open"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+ann)
 	req.Header.Set("If-Match", etag)

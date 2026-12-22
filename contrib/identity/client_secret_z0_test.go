@@ -25,8 +25,8 @@ import (
 // as a key is an api_key; a public, dynamic or CIMD client has none (so core's 24 hour purge of pending rows never reaches a client).
 const (
 	personWritesSecrets = `{"key":"person-writes-secrets","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}}`
-	confClient          = `{"name":"Conf","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read","token_endpoint_auth_method":"client_secret_basic","signup":"closed"}`
-	pubClient           = `{"name":"Pub","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read","signup":"closed"}`
+	confClient          = `{"name":"Conf","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read","token_endpoint_auth_method":"client_secret_basic","signup_mode":"closed"}`
+	pubClient           = `{"name":"Pub","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read","signup_mode":"closed"}`
 	// ownClientGet is the one row that lets a person get a client: their own (the client's created_by is the requester).
 	ownClientGet = `{"key":"own-client-get","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"created_by","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 	// anyoneCreatesClients lets any signed-in person create a client and nothing else (a get is for ownClientGet).

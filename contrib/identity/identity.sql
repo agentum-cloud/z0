@@ -333,7 +333,7 @@ CREATE OR REPLACE TRIGGER api_keys_activator_check BEFORE UPDATE ON public.api_k
 -- The provider's rules: an app without the provider (no SigningKey) has none of what follows (identity.SQL cuts the file here).
 
 -- signing_key_life: a signing key row is never deleted, goes next, active, retired and never back, never changes its id, algorithm, public key
--- or not_before, keeps its retire_at once set, and a next key becomes active only once it was published for the JWKS max-age (the horizon).
+-- or not_before, keeps its published_until once set, and a next key becomes active only once it was published for the JWKS max-age (the horizon).
 -- Law: SigningKeys.inv_step
 CREATE OR REPLACE FUNCTION identity.signing_key_life() RETURNS trigger LANGUAGE plpgsql AS $$
   DECLARE
@@ -346,8 +346,8 @@ CREATE OR REPLACE FUNCTION identity.signing_key_life() RETURNS trigger LANGUAGE 
     IF NEW.deleted_at IS NOT NULL AND (TG_OP = 'INSERT' OR NEW.deleted_at IS DISTINCT FROM OLD.deleted_at) THEN
       RAISE EXCEPTION 'signing_keys: a key row is kept, never deleted (nor soft-deleted)' USING ERRCODE = 'Z0S02';
     END IF;
-    IF NEW.alg NOT IN ('RS256', 'ES256') OR NEW.status NOT IN ('next', 'active', 'retired') OR (NEW.status = 'retired') <> (NEW.retire_at IS NOT NULL) THEN
-      RAISE EXCEPTION 'signing_keys: an algorithm RS256 or ES256, a status next, active or retired, and a retire_at for a retired key only' USING ERRCODE = 'Z0S03';
+    IF NEW.alg NOT IN ('RS256', 'ES256') OR NEW.status NOT IN ('next', 'active', 'retired') OR (NEW.status = 'retired') <> (NEW.published_until IS NOT NULL) THEN
+      RAISE EXCEPTION 'signing_keys: an algorithm RS256 or ES256, a status next, active or retired, and a published_until for a retired key only' USING ERRCODE = 'Z0S03';
     END IF;
     IF TG_OP = 'INSERT' THEN
       IF NEW.status = 'next' THEN
@@ -366,8 +366,8 @@ CREATE OR REPLACE FUNCTION identity.signing_key_life() RETURNS trigger LANGUAGE 
        OR NEW.not_before IS DISTINCT FROM OLD.not_before THEN
       RAISE EXCEPTION 'signing_keys: a key never changes its id, algorithm, public key or not_before' USING ERRCODE = 'Z0S04';
     END IF;
-    IF OLD.retire_at IS NOT NULL AND NEW.retire_at IS DISTINCT FROM OLD.retire_at THEN
-      RAISE EXCEPTION 'signing_keys: a retire_at, once set, never changes' USING ERRCODE = 'Z0S05';
+    IF OLD.published_until IS NOT NULL AND NEW.published_until IS DISTINCT FROM OLD.published_until THEN
+      RAISE EXCEPTION 'signing_keys: a published_until, once set, never changes' USING ERRCODE = 'Z0S05';
     END IF;
     IF (OLD.status, NEW.status) NOT IN (('next', 'next'), ('next', 'active'), ('active', 'active'), ('active', 'retired'), ('retired', 'retired')) THEN
       RAISE EXCEPTION 'signing_keys: a key goes next, active, retired and never back' USING ERRCODE = 'Z0S06';

@@ -60,7 +60,7 @@ func TestThePasskeyOptionsInsertRunsAtReadCommitted(t *testing.T) {
 			t.Errorf("an options insert ran at %s, want read committed", o.Iso)
 		}
 	}
-	if n := r.count(t, `SELECT count(*) FROM passkey_challenge WHERE purpose = 'auth'`); n != 2 {
+	if n := r.count(t, `SELECT count(*) FROM passkey_challenge WHERE purpose = 'authentication'`); n != 2 {
 		t.Errorf("%d challenges after two requests, want two rows", n)
 	}
 	// the unique index stays: a row with a digest that is there is refused, and no second row is made
@@ -70,7 +70,7 @@ func TestThePasskeyOptionsInsertRunsAtReadCommitted(t *testing.T) {
 	if !errors.As(err, &pe) || pe.Code != "23505" || pe.ConstraintName != "passkey_challenge_digest_key" {
 		t.Errorf("a repeated digest: %v, want 23505 on passkey_challenge_digest_key", err)
 	}
-	if n := r.count(t, `SELECT count(*) FROM passkey_challenge WHERE purpose = 'auth'`); n != 2 {
+	if n := r.count(t, `SELECT count(*) FROM passkey_challenge WHERE purpose = 'authentication'`); n != 2 {
 		t.Errorf("%d challenges after the refused insert, want the two", n)
 	}
 }

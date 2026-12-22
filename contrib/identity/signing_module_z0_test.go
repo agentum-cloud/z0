@@ -57,7 +57,7 @@ func TestAddNextKeyAndRotateLeaveTheirOutboxRows(t *testing.T) {
 	if n := rows(`op = 'patch' AND action = 'retire'`); n != 1 {
 		t.Errorf("%d outbox rows of the retire the Hook queued, want 1", n)
 	}
-	if n := r.count(t, `SELECT count(*) FROM signing_keys WHERE status = 'retired' AND retire_at > now() + interval '50 minutes'`); n != 1 {
+	if n := r.count(t, `SELECT count(*) FROM signing_keys WHERE status = 'retired' AND published_until > now() + interval '50 minutes'`); n != 1 {
 		t.Errorf("the Hook of rotate did not retire the old key with the window: %d", n)
 	}
 }

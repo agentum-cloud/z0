@@ -638,10 +638,10 @@ func TestAuthRequestIsReadByDigestOrByThePruneOnly(t *testing.T) {
 // The prune's expiry is a chunk, as auth_request's (authRequestSQL). Every statement is matched to its end, so a predicate added to a spend or the
 // prune (an OR, a second condition), or an ON CONFLICT added to an insert, is not one of them.
 var passkeyChallengeSQL = regexp.MustCompile(`^(?:` + regexp.QuoteMeta(`INTO passkey_challenge (digest, purpose, bound, session, rp_id, expires_at) `+
-	`SELECT $1, 'reg', u.id::text, $3, $4, now() + $5::float8 * interval '1 second' FROM users u WHERE u.id = $2::uuid AND identity.can_login(u.id) `+
+	`SELECT $1, 'registration', u.id::text, $3, $4, now() + $5::float8 * interval '1 second' FROM users u WHERE u.id = $2::uuid AND identity.can_login(u.id) `+
 	`RETURNING (SELECT email FROM users WHERE id = $2::uuid)`) + `$|` + regexp.QuoteMeta(`INTO passkey_challenge (digest, purpose, bound, session, rp_id, expires_at) `+
-	`VALUES ($1, 'auth', $2, '', $3, now() + $4::float8 * interval '1 second')`) + `$|FROM passkey_challenge WHERE (?:` +
-	`digest = \$1 AND purpose = '(?:reg|auth)' AND bound = \$2 AND session = (?:\$3|'') RETURNING rp_id, expires_at > now\(\)|` +
+	`VALUES ($1, 'authentication', $2, '', $3, now() + $4::float8 * interval '1 second')`) + `$|FROM passkey_challenge WHERE (?:` +
+	`digest = \$1 AND purpose = '(?:registration|authentication)' AND bound = \$2 AND session = (?:\$3|'') RETURNING rp_id, expires_at > now\(\)|` +
 	`ctid = ANY \(ARRAY \(SELECT ctid FROM passkey_challenge WHERE expires_at <= now\(\) LIMIT \$1\)\)|expires_at <= now\(\) LIMIT \$1\)\))$)`)
 
 // Fence (19.13e, 941; Passkey.opts_commutes): the options insert of a login runs at READ COMMITTED, one blind INSERT ... VALUES, so no SERIALIZABLE
@@ -653,13 +653,13 @@ func TestPasskeyChallengeIsReadByDigestOrByThePruneOnly(t *testing.T) {
 	t.Parallel()
 	for _, widened := range []string{
 		`FROM passkey_challenge WHERE digest = $1 OR expires_at > now()`,
-		`FROM passkey_challenge WHERE digest = $1 AND purpose = 'auth' AND bound = $2 AND session = '' OR expires_at > now() RETURNING rp_id, expires_at > now()`,
-		`FROM passkey_challenge WHERE digest = $1 AND purpose = 'auth' AND bound = $2 AND session = '' RETURNING rp_id, expires_at > now() OR true`,
+		`FROM passkey_challenge WHERE digest = $1 AND purpose = 'authentication' AND bound = $2 AND session = '' OR expires_at > now() RETURNING rp_id, expires_at > now()`,
+		`FROM passkey_challenge WHERE digest = $1 AND purpose = 'authentication' AND bound = $2 AND session = '' RETURNING rp_id, expires_at > now() OR true`,
 		`FROM passkey_challenge WHERE ctid = ANY (ARRAY (SELECT ctid FROM passkey_challenge WHERE expires_at <= now() LIMIT $1)) OR bound = $2`,
-		`FROM passkey_challenge WHERE expires_at <= now() OR purpose = 'auth' LIMIT $1))`,
+		`FROM passkey_challenge WHERE expires_at <= now() OR purpose = 'authentication' LIMIT $1))`,
 		`UPDATE passkey_challenge SET expires_at = now()`,
-		`INTO passkey_challenge (digest, purpose, bound, session, rp_id, expires_at) VALUES ($1, 'auth', $2, '', $3, now() + $4::float8 * interval '1 second') ON CONFLICT (digest) DO UPDATE SET expires_at = excluded.expires_at`,
-		`INTO passkey_challenge (digest, purpose, bound, session, rp_id, expires_at) SELECT $1, 'reg', u.id::text, $3, $4, now() + $5::float8 * interval '1 second' FROM users u WHERE u.id = $2::uuid AND identity.can_login(u.id) RETURNING (SELECT email FROM users WHERE id = $2::uuid), (SELECT 1)`,
+		`INTO passkey_challenge (digest, purpose, bound, session, rp_id, expires_at) VALUES ($1, 'authentication', $2, '', $3, now() + $4::float8 * interval '1 second') ON CONFLICT (digest) DO UPDATE SET expires_at = excluded.expires_at`,
+		`INTO passkey_challenge (digest, purpose, bound, session, rp_id, expires_at) SELECT $1, 'registration', u.id::text, $3, $4, now() + $5::float8 * interval '1 second' FROM users u WHERE u.id = $2::uuid AND identity.can_login(u.id) RETURNING (SELECT email FROM users WHERE id = $2::uuid), (SELECT 1)`,
 	} {
 		if passkeyChallengeSQL.MatchString(widened) {
 			t.Errorf("the fence admits a widened statement: %s", widened)

@@ -201,7 +201,7 @@ func TestTheAlgorithmOfAClientAndNeverNoneOrHMAC_Spec_OIDC_Reg_2_6_RFC8725_3_2(t
 	}
 	// the Hook of the client refuses the same (an API write), the module without ES256 refuses ES256
 	hook := OAuthClient{algs: []string{"RS256"}}.Hook()
-	rec := map[string]any{"redirect_uris": []any{cb}, "allowed_scopes": "", "token_endpoint_auth_method": authNone, "id_token_alg": "ES256", "pkce_required": true, "signup": signupModeClosed}
+	rec := map[string]any{"redirect_uris": []any{cb}, "allowed_scopes": "", "token_endpoint_auth_method": authNone, "id_token_alg": "ES256", "pkce_required": true, "signup_mode": signupModeClosed}
 	if err := hook(context.Background(), z0.Request{Op: z0.OpCreate, Kind: z0.KindPerson, Actor: "x"}, rec); err == nil {
 		t.Error("the Hook let a client name an algorithm the module does not sign with")
 	}
@@ -215,7 +215,7 @@ func TestTheAlgorithmOfAClientAndNeverNoneOrHMAC_Spec_OIDC_Reg_2_6_RFC8725_3_2(t
 		alg   string
 		wants bool // the write is let through
 	}{{[]string{"RS256"}, "", true}, {[]string{"RS256"}, "RS256", true}, {nil, "ES256", true}, {[]string{"RS256", "ES256"}, "ES256", true}, {[]string{"RS256"}, "none", false}} {
-		rec := map[string]any{"redirect_uris": []any{cb}, "allowed_scopes": "", "token_endpoint_auth_method": authNone, "id_token_alg": tc.alg, "pkce_required": true, "signup": signupModeClosed}
+		rec := map[string]any{"redirect_uris": []any{cb}, "allowed_scopes": "", "token_endpoint_auth_method": authNone, "id_token_alg": tc.alg, "pkce_required": true, "signup_mode": signupModeClosed}
 		if err := (OAuthClient{algs: tc.algs}).Hook()(ctx, z0.Request{Op: z0.OpCreate, Kind: z0.KindPerson, Actor: "x"}, rec); (err == nil) != tc.wants {
 			t.Errorf("Hook with %v and %q: %v", tc.algs, tc.alg, err)
 		}
@@ -532,13 +532,13 @@ func TestTheIDTokenHint_Spec_OIDC_Core_3_1_2_1_RFC8725(t *testing.T) {
 		t.Errorf("signing in as ann: %d %v", login.Code, login.Header())
 	}
 	// a hint signed by a retired key past its window is refused; within it, accepted
-	exec(t, pool, `UPDATE signing_keys SET status = 'retired', retire_at = now() + interval '1 hour' WHERE status = 'active'`)
+	exec(t, pool, `UPDATE signing_keys SET status = 'retired', published_until = now() + interval '1 hour' WHERE status = 'active'`)
 	if w := try(ann, idt); !hasCode(w) {
 		t.Errorf("a hint of a key retired within its window: %d %v", w.Code, w.Header())
 	}
 	// the test moves the instant itself, past the trigger that keeps it
 	exec(t, pool, `ALTER TABLE signing_keys DISABLE TRIGGER USER`)
-	exec(t, pool, `UPDATE signing_keys SET retire_at = now() - interval '1 hour' WHERE status = 'retired'`)
+	exec(t, pool, `UPDATE signing_keys SET published_until = now() - interval '1 hour' WHERE status = 'retired'`)
 	exec(t, pool, `ALTER TABLE signing_keys ENABLE TRIGGER USER`)
 	if w := try(ann, idt); !invalidRequestAt(w) {
 		t.Errorf("a hint of a key retired past its window: %d %v", w.Code, w.Header())

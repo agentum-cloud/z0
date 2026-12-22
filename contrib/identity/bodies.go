@@ -53,11 +53,11 @@ var (
 	// enrolChallengeBody is the body of login/mfa/enrol, enrolConfirmBody the one of login/mfa/enrol/confirm.
 	enrolChallengeBody = z0.Body{z0.String("challenge").MaxLen(64).Secret()}
 	enrolConfirmBody   = z0.Body{z0.String("challenge").MaxLen(64).Secret(), z0.String("code").MaxLen(64).Secret()}
-	// inviteBody is the body of invitations/accept: the token, the client the accept goes through (a provider's: its mode must be invitation or
+	// inviteBody is the body of invitations/accept: the token, the client the accept goes through (a provider's: its mode must be invitation_only or
 	// open) and, to link the new user to another provider's sign-in, the proof of it.
 	inviteBody = z0.Body{
 		z0.String("token").MaxLen(256).Secret(),
-		z0.String("client_id").MaxLen(2048).Optional().NotEdge().Comment("The client the accept goes through (a provider's): its mode must be invitation or open. It is the OAuth client identifier the client presents (RFC 6749 section 2.2, or the URL of its metadata document), not the id of a record."),
+		z0.String("client_id").MaxLen(2048).Optional().NotEdge().Comment("The client the accept goes through (a provider's): its mode must be invitation_only or open. It is the OAuth client identifier the client presents (RFC 6749 section 2.2, or the URL of its metadata document), not the id of a record."),
 		z0.String("proof").MaxLen(jose.MaxForeignToken).Optional().Secret().Comment("another provider's token that holds this API's audience: the user the accept makes is linked to its sign-in"),
 	}
 )
