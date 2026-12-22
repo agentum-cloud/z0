@@ -118,18 +118,10 @@ func TestTheTrialLoginRefusesToStartBeyondLoopback(t *testing.T) {
 	}
 }
 
-// A signed-in person drafts a new version of a table (everyone reads the products), the other activates it, and the answers change: the
-// demo can change its policy.
-func TestTheTrialPeopleCanChangeThePolicy(t *testing.T) {
-	t.Parallel()
-	a := newTrial(t, "1")
-	if c, b, _ := a.do(here, "alice", "POST", "/products", `{"sku":"s1","title":"t","price":1}`); c != 201 {
-		t.Fatalf("create: %d %s", c, b)
-	}
-	list := func() string { _, b, _ := a.do(here, "bob", "GET", "/products", ""); return b }
-	if strings.Contains(list(), `"s1"`) {
-		t.Fatal("bob sees alice's product before the change")
-	}
+// draft sends, as token, a new version of the table of resource: the one of policy/seed.json with its rows as edit leaves them. It returns
+// the id of the decision and the answer.
+func draft(t *testing.T, a trial, token, resource string, edit func(rows []any) []any) (decision string, code int, answer string) {
+	t.Helper()
 	seed, err := os.ReadFile("policy/seed.json")
 	if err != nil {
 		t.Fatal(err)
@@ -142,29 +134,49 @@ func TestTheTrialPeopleCanChangeThePolicy(t *testing.T) {
 	if err := json.Unmarshal(seed, &tables); err != nil {
 		t.Fatal(err)
 	}
-	table := tables[slices.IndexFunc(tables, func(e seeded) bool { return e.Resource == "product" })].Table
-	table["rows"] = append(table["rows"].([]any), map[string]any{"key": "read", "then": map[string]any{"effect": "allow"}, "when": map[string]any{"field": "$request.action", "in": []any{"get", "list"}}})
+	table := tables[slices.IndexFunc(tables, func(e seeded) bool { return e.Resource == resource })].Table
+	table["rows"] = edit(table["rows"].([]any))
 	var found struct{ Items []struct{ ID string } }
-	if c, out, _ := a.do(here, "alice", "GET", "/decisions?resource=product", ""); c != 200 || json.Unmarshal([]byte(out), &found) != nil || len(found.Items) != 1 {
-		t.Fatalf("the decision of product: %d %s", c, out)
+	if c, out, _ := a.do(here, "alice", "GET", "/decisions?resource="+resource, ""); c != 200 || json.Unmarshal([]byte(out), &found) != nil || len(found.Items) != 1 {
+		t.Fatalf("the decision of %s: %d %s", resource, c, out)
 	}
-	draft, _ := json.Marshal(map[string]any{"decision_id": found.Items[0].ID, "reason": "a trial", "table": table})
-	c, out, _ := a.do(here, "alice", "POST", "/decision_versions", string(draft))
+	body, _ := json.Marshal(map[string]any{"decision_id": found.Items[0].ID, "reason": "a trial", "table": table})
+	code, answer, _ = a.do(here, token, "POST", "/decision_versions", string(body))
+	return found.Items[0].ID, code, answer
+}
+
+// activate puts a version of the decision in force as token; answer is that of the draft that made it.
+func activate(t *testing.T, a trial, token, decision, answer string) (int, string) {
+	t.Helper()
 	var v struct{ ID string }
-	if c != 201 || json.Unmarshal([]byte(out), &v) != nil {
+	if err := json.Unmarshal([]byte(answer), &v); err != nil || v.ID == "" {
+		t.Fatalf("no version in %s", answer)
+	}
+	_, _, etag := a.do(here, "alice", "GET", "/decisions/"+decision, "")
+	c, out, _ := a.do(here, token, "POST", "/decisions/"+decision+"/activate", `{"active_version_id":"`+v.ID+`"}`, "If-Match", etag)
+	return c, out
+}
+
+// A signed-in person drafts a new version of a table (everyone reads the products), the other activates it, and the answers change: the
+// demo can change its policy.
+func TestTheTrialPeopleCanChangeThePolicy(t *testing.T) {
+	t.Parallel()
+	a := newTrial(t, "1")
+	if c, b, _ := a.do(here, "alice", "POST", "/products", `{"sku":"s1","title":"t","price":1}`); c != 201 {
+		t.Fatalf("create: %d %s", c, b)
+	}
+	list := func() string { _, b, _ := a.do(here, "bob", "GET", "/products", ""); return b }
+	if strings.Contains(list(), `"s1"`) {
+		t.Fatal("bob sees alice's product before the change")
+	}
+	decision, c, out := draft(t, a, "alice", "product", func(rows []any) []any {
+		return append(rows, map[string]any{"key": "read", "then": map[string]any{"effect": "allow"}, "when": map[string]any{"field": "$request.action", "in": []any{"get", "list"}}})
+	})
+	if c != 201 {
 		t.Fatalf("draft: %d %s", c, out)
 	}
-	move := func(who, name string) int {
-		_, _, etag := a.do(here, who, "GET", "/decisions/"+found.Items[0].ID, "")
-		body := `{"active_version_id":"` + v.ID + `"}`
-		c, out, _ := a.do(here, who, "POST", "/decisions/"+found.Items[0].ID+"/"+name, body, "If-Match", etag)
-		if c != 200 {
-			t.Logf("%s: %s", name, out)
-		}
-		return c
-	}
-	if c := move("bob", "activate"); c != 200 {
-		t.Fatalf("activate: %d", c)
+	if c, b := activate(t, a, "bob", decision, out); c != 200 {
+		t.Fatalf("activate: %d %s", c, b)
 	}
 	if !strings.Contains(list(), `"s1"`) {
 		t.Errorf("bob does not see the product after the change: %s", list())

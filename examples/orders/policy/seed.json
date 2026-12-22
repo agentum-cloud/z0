@@ -78,6 +78,28 @@
           }
         },
         {
+          "key": "paid-stays",
+          "then": {
+            "effect": "deny"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "update",
+                  "patch",
+                  "delete"
+                ]
+              },
+              {
+                "field": "$old.status",
+                "ne": "new"
+              }
+            ]
+          }
+        },
+        {
           "key": "own",
           "then": {
             "effect": "allow"

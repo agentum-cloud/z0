@@ -171,14 +171,14 @@ visitor create orders: 401
 bob create orders naming ann's customer: 400
 ann list orders: ord-ann,ord-bob,ord-bot,ord-svc,ord-unk
 ann get orders of ann: 200
-ann patch orders of ann: 403
+ann patch orders of ann: 200
 ann get orders of bob: 200
-ann patch orders of bob: 200
+ann patch orders of bob: 403
 ann get orders of bot: 200
-ann patch orders of bot: 200
+ann patch orders of bot: 403
 bob list orders: ord-ann,ord-bob,ord-bot,ord-svc,ord-unk
 bob get orders of ann: 200
-bob patch orders of ann: 200
+bob patch orders of ann: 403
 bob get orders of bob: 200
 bob patch orders of bob: 200
 bob get orders of bot: 200
@@ -235,3 +235,9 @@ ann delete orders of ann: 204
 ann restore orders of ann: 412
 ann delete orders of bob: 404
 ann restore orders of bob: 403
+bot pay orders of bot: 403
+svc pay orders of bot: 404
+unk pay orders of bot: 404
+visitor pay orders of bot: 401
+bob pay orders of bot: 200
+ann pay orders of bot: 403

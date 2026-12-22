@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +16,7 @@ import (
 )
 
 // The demo: policy/seed.json lets every person read and pay an order, and its row four-eyes refuses the payment to whoever wrote the order,
-// or had an agent write it. Each path to the payment meets the same row.
+// or had an agent write it. Each path to the payment meets the same row. The row paid-stays then refuses every edit and the delete.
 
 const hyper = "application/vnd.z0+json"
 
@@ -33,8 +34,8 @@ func newOrder(a trial, token string) (id, etag string, err error) {
 	return rec.ID, etag, nil
 }
 
-// offered says whether token's document of the order holds the control pay, and the order's ETag.
-func offered(t *testing.T, a trial, token, id string) (bool, string) {
+// offered says whether token's document of the order holds the control, and the order's ETag.
+func offered(t *testing.T, a trial, token, id, control string) (bool, string) {
 	t.Helper()
 	code, body, etag := a.do(here, token, "GET", "/orders/"+id, "", "Accept", hyper)
 	var d struct {
@@ -43,7 +44,7 @@ func offered(t *testing.T, a trial, token, id string) (bool, string) {
 	if code != 200 || json.Unmarshal([]byte(body), &d) != nil {
 		t.Fatalf("%s gets the order: %d %s", token, code, body)
 	}
-	_, ok := d.Controls["pay"]
+	_, ok := d.Controls[control]
 	return ok, etag
 }
 
@@ -82,7 +83,7 @@ func mcpRun(t *testing.T, url, token, id, control, version string, input map[str
 // makes the same step, and over MCP a pay that is not offered and a patch that is refused 403; the order stays new.
 func refused(t *testing.T, a trial, url, token, id string) {
 	t.Helper()
-	ok, etag := offered(t, a, token, id)
+	ok, etag := offered(t, a, token, id, "pay")
 	if ok {
 		t.Errorf("%s: the document offers pay", token)
 	}
@@ -106,7 +107,7 @@ func refused(t *testing.T, a trial, url, token, id string) {
 // pays checks that token is offered pay and pays the order.
 func pays(t *testing.T, a trial, token, id string) {
 	t.Helper()
-	ok, etag := offered(t, a, token, id)
+	ok, etag := offered(t, a, token, id, "pay")
 	if !ok {
 		t.Errorf("%s: the document does not offer pay", token)
 	}
@@ -135,7 +136,9 @@ func TestNobodyPaysTheirOwnOrder(t *testing.T) {
 	pays(t, a, "bob", id)
 }
 
-// T2: alice's agent writes as alice, so it may not pay her order; and alice may not pay the order she had her agent write. Bob pays both.
+// T2: alice's agent writes as alice, so it may not pay her order; and alice may not pay the order she had her agent write. Nor can the agent
+// take the row four-eyes out of the table first: its token holds no scope of the policy, to draft a version or to activate one alice drafted.
+// Bob pays both.
 func TestTheAgentOfTheCreatorIsRefusedToo(t *testing.T) {
 	t.Parallel()
 	a, url := demo(t)
@@ -148,14 +151,82 @@ func TestTheAgentOfTheCreatorIsRefusedToo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	without := func(rows []any) []any {
+		return slices.DeleteFunc(rows, func(r any) bool { return r.(map[string]any)["key"] == "four-eyes" })
+	}
+	if _, c, b := draft(t, a, "alice-agent", "order", without); c != 403 || !strings.Contains(b, "insufficient_scope") {
+		t.Errorf("alice-agent drafts the orders table without four-eyes: %d %s", c, b)
+	}
+	decision, c, version := draft(t, a, "alice", "order", without)
+	if c != 201 {
+		t.Fatalf("alice drafts the same table: %d %s", c, version)
+	}
+	if c, b := activate(t, a, "alice-agent", decision, version); c != 404 { // it lacks decisions:read too, so it is not told that the decision exists
+		t.Errorf("alice-agent activates the orders table without four-eyes: %d %s", c, b)
+	}
 	refused(t, a, url, "alice", drafted)
 	refused(t, a, url, "alice-agent", drafted)
 	pays(t, a, "bob", mine)
 	pays(t, a, "bob", drafted)
 }
 
-// The creator has no way around pay: the status is Strict, so a create that is not new, a PATCH to shipped or to null, and ship before pay
-// are each a 400, for alice and for her agent. Once bob has paid, alice ships, and shipped never goes back to paid.
+// What bob paid stays: once an order is paid, alice, who wrote it, and her agent are refused every edit of it (an edit beside the step ship
+// too) and its delete, and neither control is offered; ship still works. The save of the table warns of no write after the deciding state.
+func TestAPaidOrderStaysAsItWasPaid(t *testing.T) {
+	t.Parallel()
+	a, _ := demo(t)
+	for _, token := range []string{"alice", "alice-agent"} {
+		id, _, err := newOrder(a, token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _, etag := a.do(here, token, "GET", "/orders/"+id, "")
+		if c, b, _ := a.do(here, token, "PATCH", "/orders/"+id, `{"total":1}`, "If-Match", etag, "Content-Type", "application/merge-patch+json"); c != 200 {
+			t.Fatalf("%s edits a new order: %d %s", token, c, b)
+		}
+		pays(t, a, "bob", id)
+		_, paid, etag := a.do(here, token, "GET", "/orders/"+id, "")
+		var rec struct {
+			Number     string
+			CustomerID string `json:"customer_id"`
+		}
+		if err := json.Unmarshal([]byte(paid), &rec); err != nil {
+			t.Fatal(err)
+		}
+		put := func(status string) string {
+			return `{"number":"` + rec.Number + `","customer_id":"` + rec.CustomerID + `","status":"` + status + `","total":1000000}`
+		}
+		for _, try := range [][2]string{
+			{"PATCH", `{"total":1000000}`}, {"PATCH", `{"status":"shipped","total":1000000}`},
+			{"PUT", put("paid")}, {"PUT", put("shipped")}, {"DELETE", ""},
+		} {
+			hdr := []string{"If-Match", etag}
+			if try[0] == "PATCH" {
+				hdr = append(hdr, "Content-Type", "application/merge-patch+json")
+			}
+			if c, b, _ := a.do(here, token, try[0], "/orders/"+id, try[1], hdr...); c != 403 || !strings.Contains(b, `"row":"paid-stays"`) {
+				t.Errorf("%s %s %s on a paid order: %d %s", token, try[0], try[1], c, b)
+			}
+		}
+		for _, control := range []string{"patch", "delete"} {
+			if ok, _ := offered(t, a, token, id, control); ok {
+				t.Errorf("%s: the document of a paid order offers %s", token, control)
+			}
+		}
+		if _, b, _ := a.do(here, token, "GET", "/orders/"+id, ""); b != paid {
+			t.Errorf("after %s's tries the paid order is %s, was %s", token, b, paid)
+		}
+		if c, b, _ := a.do(here, token, "POST", "/orders/"+id+"/ship", "", "If-Match", etag); c != 200 || !strings.Contains(b, `"status":"shipped"`) {
+			t.Errorf("%s ships the paid order: %d %s", token, c, b)
+		}
+	}
+	if _, c, b := draft(t, a, "alice", "order", func(rows []any) []any { return rows }); c != 201 || strings.Contains(b, "write_after_decided") {
+		t.Errorf("the save of the orders table: %d %s", c, b)
+	}
+}
+
+// No write of an order takes its creator around pay: the status is Strict, so a create that is not new, a PATCH to shipped or to null, and
+// ship before pay are each a 400, for alice and for her agent. Once bob has paid, alice ships, and shipped never goes back to paid.
 func TestTheCreatorHasNoDetourToPaid(t *testing.T) {
 	t.Parallel()
 	a, _ := demo(t)
@@ -193,7 +264,7 @@ func TestTheCreatorHasNoDetourToPaid(t *testing.T) {
 	if c, b, _ := a.do(here, "alice", "POST", "/orders/"+id+"/ship", "", "If-Match", etag); c != 200 || !strings.Contains(b, `"status":"shipped"`) {
 		t.Fatalf("alice ships the paid order: %d %s", c, b)
 	}
-	if c, b := patch("alice", `{"status":"paid"}`); c != 400 {
+	if c, b := patch("alice", `{"status":"paid"}`); c != 403 { // paid-stays, before the 400 of a Strict field
 		t.Errorf("alice PATCH shipped back to paid: %d %s", c, b)
 	}
 }

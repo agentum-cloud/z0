@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/agentum-cloud/z0"
@@ -14,11 +16,13 @@ import (
 
 const audience = "http://localhost:8080"
 
-// trialScopes are the scopes of the app, the policy's among them: a login has every one (z0 checks a token that holds a name of the catalogue).
+// trialScopes are the scopes of the app, the policy's among them: a person has every one (z0 checks a token that holds a name of the catalogue).
 var trialScopes = sync.OnceValues(func() ([]string, error) { return z0.Scopes(schema.All) })
 
 // trialVerify is a TRIAL login: the bearer token is the user, alice or bob, both persons, or alice-agent, an AI agent that acts for alice
-// (its writes are alice's, through the agent). It believes whatever the caller writes. A token serves the API and its MCP server (/mcp).
+// (its writes are alice's, through the agent). The rows that let alice change the policy match her agent too, so its token is bound here: it
+// holds the scopes of the customers, the orders and the products, and none of the policy. The login believes whatever the caller writes. A
+// token serves the API and its MCP server (/mcp).
 func trialVerify(_ context.Context, token string) (z0.Principal, error) {
 	p := z0.Principal{Actor: token, Kind: z0.KindPerson, Audience: []string{audience, audience + "/mcp"}}
 	switch token {
@@ -32,7 +36,12 @@ func trialVerify(_ context.Context, token string) (z0.Principal, error) {
 	if err != nil {
 		return z0.Principal{}, err
 	}
-	p.Scopes = scopes
+	for _, s := range scopes {
+		resource, _, _ := strings.Cut(s, ":")
+		if p.Kind == z0.KindPerson || slices.Contains([]string{"customers", "orders", "products"}, resource) {
+			p.Scopes = append(p.Scopes, s)
+		}
+	}
 	return p, nil
 }
 

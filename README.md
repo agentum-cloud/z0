@@ -62,9 +62,12 @@ A resource with no permission table is closed: z0 does not know who may read or 
 created), and the first start puts them in force (`docs/policy.md`, "The first policy"). The resources declare no
 rule of their own.
 
-Two rows of the orders table add a separation of duties: every person may read and pay an order, and the row `four-eyes` refuses the
-payment to whoever wrote the order, or had an AI agent write it (`docs/policy-reference.md`, "The default, strict"). The route, a PATCH
-that makes the same step and MCP all meet it, and the control `pay` is not offered. `examples/orders/demo_test.go` prints what a client
+Three rows of the orders table add a separation of duties: every person may read and pay an order, the row `four-eyes` refuses the
+payment to whoever wrote the order, or had an AI agent write it (`docs/policy-reference.md`, "The default, strict"), and the row
+`paid-stays` refuses every edit and the delete of an order that is no longer new, so what was paid stays. The route, a PATCH
+that makes the same step and MCP all meet `four-eyes`, and the control `pay` is not offered. A row binds while its table is in force:
+whoever may activate a table, here alice and bob, can remove it, and a second person for that is a row too (`docs/policy.md`,
+"Approvals"). `examples/orders/demo_test.go` prints what a client
 reads when alice pays her own order, when bob pays with a stale `If-Match`, and with none:
 
 ```text

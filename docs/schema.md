@@ -73,7 +73,7 @@ func (Order) Writers() bool { return true }
 ```
 
 A resource needs a permission table: one with none is closed (`docs/policy.md`, "Closed by default"). `z0 init` writes no table: the owners add one with `z0.WithSeed`. The orders example keeps its policy as data: `policy/seed.json`
-holds owner-only decision tables, put in force at the first start (`docs/policy.md`, "The first policy"),
+holds owner-only decision tables and, for an order, the rows of the payment, put in force at the first start (`docs/policy.md`, "The first policy"),
 so its resources declare no rule.
 
 `go generate` writes the list of every such type in the package, so the program can name them (there is no registry):

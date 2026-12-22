@@ -73,12 +73,12 @@ func etag(t *testing.T, base, owner, path string) string {
 	return `"1"`
 }
 
-// change is a PATCH, a DELETE or a restore with the If-Match the record has now.
+// change is a PATCH, a DELETE, a restore or a pay with the If-Match the record has now.
 func change(t *testing.T, base, tok, owner, method, path, body string) int {
 	t.Helper()
 	r, _ := http.NewRequest(method, base+path, strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set("If-Match", etag(t, base, owner, strings.TrimSuffix(path, "/restore")))
+	r.Header.Set("If-Match", etag(t, base, owner, strings.TrimSuffix(strings.TrimSuffix(path, "/restore"), "/pay")))
 	if tok != "" {
 		r.Header.Set("Authorization", "Bearer "+tok)
 	}
@@ -129,7 +129,7 @@ func scenario(t *testing.T, base string) []string {
 		}
 		return c
 	}
-	for _, res := range []struct{ plural, key, patch string }{{"customers", "name", `{"name":"changed"}`}, {"products", "sku", `{"title":"changed"}`}, {"orders", "number", `{"status":"paid"}`}} {
+	for _, res := range []struct{ plural, key, patch string }{{"customers", "name", `{"name":"changed"}`}, {"products", "sku", `{"title":"changed"}`}, {"orders", "number", `{"total":1}`}} {
 		body := func(n, cust string) string {
 			switch res.plural {
 			case "products":
@@ -177,6 +177,12 @@ func scenario(t *testing.T, base string) []string {
 				say("%s delete %s of %s: %d", name(c), res.plural, o, change(t, base, c, o, "DELETE", "/"+res.plural+"/"+ids[o], ""))
 				say("%s restore %s of %s: %d", name(c), res.plural, o, change(t, base, c, o, "POST", "/"+res.plural+"/"+ids[o]+"/restore", ""))
 			}
+		}
+		if res.plural != "orders" {
+			continue
+		}
+		for _, c := range []string{"bot", "svc", "unk", "", "bob", "ann"} { // the persons pay last, so the others meet a new order
+			say("%s pay orders of bot: %d", name(c), change(t, base, c, "bot", "POST", "/orders/"+ids["bot"]+"/pay", ""))
 		}
 	}
 	return lines
