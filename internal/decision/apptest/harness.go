@@ -545,22 +545,22 @@ func (w *World) Call(tok, method, path, body string, hdr ...string) (int, []byte
 	return code, out
 }
 
-// Setup is Call for a write that only prepares a test (not the answer the test is about): a write that loses its retries (409 contention, 503
-// timeout) rolled back whole, so it is sent again. A request has two seconds of retries (postgres.RetryBudget); a world has one client, and on
+// Setup is Call for a write that prepares a test, or whose judgment the test compares: a write that loses its retries (409 contention, 503
+// timeout) rolled back whole and was not judged, so it is sent again. A request has two seconds of retries (postgres.RetryBudget); a world has one client, and on
 // the one PostgreSQL of a parallel gate its write can still be refused for longer (the gate of 2026-12-15 lost six sends in a row), so it is
 // sent again for a minute, not a count of tries.
 func (w *World) Setup(tok, method, path, body string, hdr ...string) (int, []byte) {
 	w.T.Helper()
 	code, out := w.Call(tok, method, path, body, hdr...)
-	for end := time.Now().Add(time.Minute); lostRetries(code, out) && time.Now().Before(end); {
+	for end := time.Now().Add(time.Minute); LostRetries(code, out) && time.Now().Before(end); {
 		code, out = w.Call(tok, method, path, body, hdr...)
 	}
 	return code, out
 }
 
-// lostRetries is the answer of a write that rolled back whole: 503 "timeout" or 409 "contention". A 503 "outcome_unknown" (the COMMIT was
+// LostRetries is the answer of a write that rolled back whole: 503 "timeout" or 409 "contention". A 503 "outcome_unknown" (the COMMIT was
 // lost: the write may have happened) or any other answer is not, and is never sent again.
-func lostRetries(status int, out []byte) bool {
+func LostRetries(status int, out []byte) bool {
 	var p struct{ Code string }
 	_ = json.Unmarshal(out, &p)
 	return status == 503 && p.Code == "timeout" || status == 409 && p.Code == "contention"

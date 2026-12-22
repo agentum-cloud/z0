@@ -299,9 +299,15 @@ func TestPollRefusedSettleIsIncident(t *testing.T) {
 		if _, err := w.pool.Exec(t.Context(), `UPDATE flow_versions SET definition = $2::jsonb WHERE id = $1`, w.run(run)["flow_version_id"], def); err != nil { // past its Hook
 			t.Fatal(err)
 		}
-		if err := w.deliverPoll(w.waits(run)[0]["id"].(string)); err != nil {
-			t.Errorf("the delivery of the row of a wait whose settle is refused answered %v, want none", err)
-		}
+		id := w.waits(run)[0]["id"].(string)
+		eventually(t, "the delivery of the row of a wait whose settle is refused ends", func() bool {
+			var again *outbox.WaitError // the app's own runner moved the run first: called again, as the outbox would
+			err := w.deliverPoll(id)
+			if err != nil && !errors.As(err, &again) {
+				t.Fatalf("the delivery answered %v", err)
+			}
+			return err == nil
+		})
 		if r := w.run(run); r["status"] != fl.RunIncident || r["why"] != fl.WhyDriver || r["node"] != "approval" {
 			t.Errorf("the run: %v", r)
 		}

@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/decision/apptest"
 )
@@ -70,7 +71,7 @@ func TestOneWriteAnswersAlikeOnEveryPath(t *testing.T) {
 }
 
 // onePath sends op as tok on each path, to a record of its own (three alike, made by ann with every request allowed) or as three creates of one
-// body. It returns why the paths differ ("" when they agree), whether the write committed, and whether MCP was compared.
+// body. A send that lost its retries is no answer and is sent again (Setup). It returns why the paths differ ("" when they agree), whether the write committed, and whether MCP was compared.
 func onePath(w *apptest.World, rng *rand.Rand, tok, op string) (string, bool, bool) {
 	w.T.Helper()
 	_, bodies := apptest.RandomRecords(rng, 1)
@@ -100,11 +101,11 @@ func onePath(w *apptest.World, rng *rand.Rand, tok, op string) (string, bool, bo
 	var out []byte
 	switch op {
 	case "create":
-		code, out = w.Call(tok, "POST", "/items", input)
+		code, out = w.Setup(tok, "POST", "/items", input)
 	case "patch":
-		code, out = w.Call(tok, "PATCH", "/items/"+recs[0].id, input, "If-Match", `"`+recs[0].version+`"`, "Content-Type", "application/merge-patch+json")
+		code, out = w.Setup(tok, "PATCH", "/items/"+recs[0].id, input, "If-Match", `"`+recs[0].version+`"`, "Content-Type", "application/merge-patch+json")
 	default:
-		code, out = w.Call(tok, "POST", "/items/"+recs[0].id+"/submit", input, "If-Match", `"`+recs[0].version+`"`)
+		code, out = w.Setup(tok, "POST", "/items/"+recs[0].id+"/submit", input, "If-Match", `"`+recs[0].version+`"`)
 	}
 	rest := answerOf(code, out)
 	restID := idOf(op, recs[0], out)
@@ -117,7 +118,7 @@ func onePath(w *apptest.World, rng *rand.Rand, tok, op string) (string, bool, bo
 	default:
 		batch = fmt.Sprintf(`{"operations":[{"resource":"items","op":"submit","id":%q,"if_match":%s}]}`, recs[1].id, recs[1].version)
 	}
-	code, out = w.Call(tok, "POST", "/batch", batch)
+	code, out = w.Setup(tok, "POST", "/batch", batch)
 	bat := answerOf(code, out)
 	batchID := idOf(op, recs[1], out)
 	if (rest.status/100 == 2) != (bat.status/100 == 2) || rest.status/100 != 2 && (rest.status != bat.status || problemCode(rest) != problemCode(bat)) {
@@ -136,7 +137,7 @@ func onePath(w *apptest.World, rng *rand.Rand, tok, op string) (string, bool, bo
 	if tok != "bot" && tok != "svc" {
 		return "", rest.status/100 == 2, false
 	}
-	c, doc := w.Call(tok, "GET", href, "")
+	c, doc := w.Setup(tok, "GET", href, "")
 	if c != 200 || op != "create" && masked(w, recs[2], doc) {
 		return "", rest.status/100 == 2, false
 	}
@@ -145,12 +146,18 @@ func onePath(w *apptest.World, rng *rand.Rand, tok, op string) (string, bool, bo
 		args["version"] = recs[2].version
 	}
 	raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "run", "arguments": args}})
-	code, out = w.Call(tok, "POST", "/mcp", string(raw), "Accept", "application/json, text/event-stream")
-	if code != 200 {
-		w.T.Fatalf("mcp run: %d %s", code, out)
+	var reply map[string]any
+	var status int64
+	for end := time.Now().Add(time.Minute); ; {
+		if code, out = w.Call(tok, "POST", "/mcp", string(raw), "Accept", "application/json, text/event-stream"); code != 200 {
+			w.T.Fatalf("mcp run: %d %s", code, out)
+		}
+		reply = mcpReply(w, out)
+		status, _ = reply["status"].(json.Number).Int64()
+		if doc, _ := json.Marshal(reply["document"]); !apptest.LostRetries(int(status), doc) || time.Now().After(end) { // as Setup sends again
+			break
+		}
 	}
-	reply := mcpReply(w, out)
-	status, _ := reply["status"].(json.Number).Int64()
 	mcpOK := status/100 == 2
 	if mcpOK != (rest.status/100 == 2) {
 		return fmt.Sprintf("REST answers %d %s, MCP %v", rest.status, rest.what, reply), false, true
