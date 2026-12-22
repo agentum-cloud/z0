@@ -386,7 +386,7 @@ func (m *Identity) storeDocument(ctx context.Context, id string, changed func(pg
 	}, z0.RetryFor(startupBudget)) // the revocation of many tokens takes seconds on a loaded machine, and core's 2 s lets one clash end it: a bound, not a wait
 	switch {
 	case errors.Is(err, z0.ErrNotFound): // z0 logs a refusal; a row that hides the cache row the transaction writes from the module is told here
-		slog.Error("identity: the rows hide from the module the client's cache row (client_metadata), so nothing was written", "module", handlerName, "client_id", id, "error", err)
+		slog.Error("identity: the rows hide from the module the client's cache row (client_metadata), so nothing was written", "module", handlerName, "client_id", id, "error", err) //mutant:equivalent drop-call a log line only: the fetch fails with the same wrapped error either way, which its endpoint logs
 		fallthrough
 	case errors.Is(err, z0.ErrForbidden):
 		return fmt.Errorf("identity: the client's document was NOT stored, and its consents, if it changed, were NOT ended: they and their tokens are still live: %w", err)

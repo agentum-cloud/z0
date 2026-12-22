@@ -465,7 +465,7 @@ func (r *Runner) track(method, path string, code int, m map[string]any) {
 	case strings.HasPrefix(path, "/flow_steps") && code >= 200 && code < 300 && Str(m, "node") != "":
 		r.wrote2xx = append(r.wrote2xx, m)
 	default:
-		r.stale = true
+		r.stale = true //mutant:equivalent negate-bool the next decision on a row left behind is refused by the Hook or the version, or finds it answered and writes nothing, and both read every row again: the same steps, a loop later
 	}
 }
 

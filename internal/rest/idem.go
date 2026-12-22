@@ -372,7 +372,7 @@ func PurgeKeys(ctx context.Context, s model.Store, before time.Time) (int, error
 }
 
 // keysPerChunk is how many keys one chunk of PurgeKeys forgets.
-const keysPerChunk = 1000
+const keysPerChunk = 1000 //mutant:equivalent const-swap the chunk size changes how many transactions a purge takes, never which keys it forgets
 
 func purgeKeys(ctx context.Context, s model.Store, before time.Time, chunk int) (n int, err error) {
 	for {
