@@ -272,7 +272,7 @@ func TestProbeP5InvitationJoinsByAddress(t *testing.T) {
 	if c, out, _ := w.Do("", "POST", "/auth/invitations/accept", `{"token":"`+token+`","client_id":"`+erptest.WebClient+`"}`); c != 204 {
 		t.Fatalf("the accept: %d %v", c, out)
 	}
-	if in, _ := w.Get(o, "/flow_runs/"+w.RunOn(fid, inv))["input"].(map[string]any); in["email"] != "hire@example.com" || in["state"] != "accepted" {
+	if in, _ := w.Get(o, "/flow_runs/"+w.RunOn(fid, inv))["input"].(map[string]any); in["email"] != "hire@example.com" || in["status"] != "accepted" {
 		t.Fatalf("the run's input: %v", in)
 	}
 	t.Run("join", func(t *testing.T) {

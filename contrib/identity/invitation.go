@@ -42,9 +42,6 @@ const (
 	inviteActionAccept = "accept"
 )
 
-// inviteFlowName is the seed flow, and the name a row writes as {"flow": "identity_invitation"}.
-const inviteFlowName = "identity_invitation"
-
 // identitySeed is the seed of the module: the table of session (session_ask.go), the table and flow of invitation, the table of login_identity
 // (login_identity.go), the table of passkey (passkey.go) and the tables of the Private resources a parent's cascade reaches (private.go), one JSON
 // array.
