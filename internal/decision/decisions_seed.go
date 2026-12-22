@@ -52,7 +52,8 @@ func OwnerSet(ids []string) []string {
 // Declare is the owner declaration of the start, all of it in tx (D1 to D9): owners is the set as [OwnerSet] gives it, peers the
 // resources as the engine serves them (their outbox handlers get an event for each write of the seed). An empty set declares nothing: on a
 // store that never had a decision the app's own tables ([z0.WithSeed]) go in force, with a warning. A set is written once: a set already
-// declared writes nothing (no version, no event) and last says whether it is still the newest. A new set acts, in this order: its row, the
+// declared writes nothing (no version, no event) and last says whether it is still the newest. A new set acts, in this order: its row (on a
+// hand-over, then each seed flow whose name no live flow has, made again: [Judge.patchFlows]), the
 // app's own tables (all when no decision ever was, else those of core's own resources only, the ones seeds/decisions.json names: each is put
 // back in force from code), core's tables for the owners (those of a resource the app's tables do not rule: the developer's table wins), each
 // with the rows of the seed entries that extend it. Any error rolls the row back with the rest, so a refused set is not burnt. resolve, when not nil,
@@ -110,6 +111,8 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 		if ids, err = j.mintFlows(ctx, tx, peers, by); err != nil {
 			return false, false, err
 		}
+	} else { // a hand-over: a seed flow the owners renamed, or a release added, is there again before a table or the resolve reads its name
+		j.patchFlows(ctx, tx, peers, by)
 	}
 	if err := j.putTables(ctx, tx, peers, j.seed, func(r string) bool { _, ok := core[r]; return len(ever) == 0 || ok }, by, reason); err != nil {
 		return false, false, err
@@ -157,7 +160,7 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 		if err := cancelRequests(ctx, tx, peers, by); err != nil {
 			return false, false, err
 		}
-		j.patchSeed(ctx, tx, peers, by)
+		j.patchTables(ctx, tx, peers, by) // its flows went first
 	}
 	slog.Info("policy: the owners are declared; the decision tables are managed by: " + strings.Join(owners, ", "))
 	return true, true, nil
@@ -445,24 +448,41 @@ func (j *Judge) checkFlow(ctx context.Context, tx model.Tx, peers map[string]mod
 // again, with a draft, when none has it (the owner renamed it). The flows go first: a table may name one. An entry whose check or save is
 // refused (a table it names that the owners renamed or deleted) is logged and skipped: the owners' data never stops a later start.
 func (j *Judge) patchSeed(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp) {
+	j.patchFlows(ctx, tx, peers, by)
+	j.patchTables(ctx, tx, peers, by)
+}
+
+// patchFlows is the first pass of patchSeed: each flow of the seed whose name no live flow has (the owners renamed it, a release added it) is
+// made again, with a draft. A hand-over runs it before the tables and the resolve, so a seed table that names the flow finds it and the owners'
+// renames never block the declaration.
+// Law: Kinds.handover_ignores_edits
+func (j *Judge) patchFlows(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp) {
+	for _, t := range j.seed { // laterSeed changes tables alone: its flows are these
+		if t.Definition == nil {
+			continue
+		}
+		if err := j.patchFlow(ctx, tx, peers, by, t); err != nil { // the owners' data never stops a later start: the entry is skipped and said
+			slog.Warn("policy: a later seed entry is not offered", "entry", t.Name, "error", err)
+		}
+	}
+}
+
+// patchTables is the second pass of patchSeed, after the flows: the tables of the later seed, and the log line of each record.
+func (j *Judge) patchTables(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp) {
 	seed, err := j.laterSeed(tx)
 	if err != nil { // the extends of core's tables are not offered; the rest is
 		slog.Warn("policy: the later seed of core's tables an entry extends is not offered", "error", err) //mutant:equivalent drop-call a log line: the start goes on and offers the rest either way
 	}
-	for _, flows := range []bool{true, false} {
-		for _, t := range seed {
-			var err error
-			switch {
-			case t.Definition != nil && flows:
-				err = j.patchFlow(ctx, tx, peers, by, t)
-			case t.Record != nil && !flows: // a record is first data: a later seed never makes it again, and each start says so
-				slog.Info("policy: a seed record is first-install data and is made at the first install only; a record added by a later release, or lost since, is made through the API", "record", t.Name, "resource", t.Resource)
-			case t.Definition == nil && t.Record == nil && !t.Extend && !flows:
-				err = j.patchTable(ctx, tx, peers, by, t)
-			}
-			if err != nil { // the owners' data (a table they renamed or deleted) never stops a later start: the entry is skipped and said
-				slog.Warn("policy: a later seed entry is not offered", "entry", t.Name, "error", err)
-			}
+	for _, t := range seed {
+		var err error
+		switch {
+		case t.Record != nil: // a record is first data: a later seed never makes it again, and each start says so
+			slog.Info("policy: a seed record is first-install data and is made at the first install only; a record added by a later release, or lost since, is made through the API", "record", t.Name, "resource", t.Resource)
+		case t.Definition == nil && !t.Extend:
+			err = j.patchTable(ctx, tx, peers, by, t)
+		}
+		if err != nil { // the owners' data (a table they renamed or deleted) never stops a later start: the entry is skipped and said
+			slog.Warn("policy: a later seed entry is not offered", "entry", t.Name, "error", err)
 		}
 	}
 }

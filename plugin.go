@@ -26,7 +26,9 @@ type Plugin struct {
 	// every key of Settings.
 	Name string
 	// Schemas are the plugin's resources. They join the app's list, after the app's own and before core's, so the app lists only its own. An
-	// app type of any name that embeds one of them replaces it, and so does the same type in the app's list. The plugin that declares a
+	// app type that embeds one of them replaces it, and so does the same type in the app's list. The replacement keeps the plugin's name (the
+	// type's name, so its resource's): the plugin's code finds the resource by that name and stays its owner. An app type of another name that
+	// embeds one is refused at the start, exit 2, naming the app's type and the plugin's. The plugin that declares a
 	// resource here is the maker of its seed records (see [WithSeed]) and the owner of its sealed Secrets: no other plugin is, whatever its
 	// Handler's Needs. A plugin lists its own types only: one that depends on another plugin's type does not list it, and a resource that two
 	// different plugins list (one plugin that lists a type twice is one owner) is refused at the start, exit 2, naming the resource and both.
@@ -211,7 +213,7 @@ func WithPlugin(p Plugin) (Handler, Option) {
 
 // resources is [resources] of the app's schemas joined with those of the plugins (schemaList), then core's.
 func (c config) resources(app []Interface) ([]model.Resource, error) {
-	if err := c.ownerFault(); err != nil {
+	if err := errors.Join(c.ownerFault(), c.renameFault(app)); err != nil {
 		return nil, wrongSetup(err)
 	}
 	all := c.schemaList(app)
@@ -239,8 +241,36 @@ func (c config) ownerFault() error {
 	return errors.Join(errs...)
 }
 
+// renameFault is the fault of an app type that embeds a plugin's type (so replaces it, schemaList) under another resource name: a replacement
+// keeps the plugin type's name, so the plugin's code finds its resource by that name and the owners, kept by name (seedMakers), stay its plugin.
+// It names the app's type, the plugin's type, their resources and the plugin, once each.
+// Law: Sealed.one_owner
+func (c config) renameFault(app []Interface) error {
+	var msgs []string
+	for _, a := range app {
+		ar, _, _ := resourceOf(a)
+		for _, s := range c.pluginSchemas {
+			pr, _, _ := resourceOf(s)
+			if pr.Name == "" || ar.Name == pr.Name || !embeds(reflect.TypeOf(a), reflect.TypeOf(s), map[reflect.Type]bool{}) {
+				continue
+			}
+			msg := fmt.Sprintf("the app's type %v (resource %q) embeds the type %v (resource %q) of the plugin %q under another name: a type that replaces a plugin's keeps its name, so the plugin's code still finds the resource and owns it; name it %s",
+				reflect.TypeOf(a), ar.Name, reflect.TypeOf(s), pr.Name, c.seedMakers[pr.Name][0].Name, reflect.TypeOf(s).Name())
+			if !slices.Contains(msgs, msg) { // a plugin that lists the type twice
+				msgs = append(msgs, msg)
+			}
+		}
+	}
+	errs := make([]error, len(msgs))
+	for i, m := range msgs {
+		errs[i] = errors.New(m)
+	}
+	return errors.Join(errs...)
+}
+
 // schemaList is the app's schemas joined with those of the plugins: the app's, then the plugins' in the order given. A plugin's schema is left
-// out when the app lists the same type, or a type of the app embeds it (identity's User that an app extends): the app's type is the resource.
+// out when the app lists the same type, or a type of the app embeds it (identity's User that an app extends): the app's type is the resource,
+// under the plugin type's name (renameFault).
 func (c config) schemaList(app []Interface) []Interface {
 	all := slices.Clone(app)
 	for _, s := range c.pluginSchemas {

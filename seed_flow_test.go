@@ -313,6 +313,38 @@ func TestASeedFlowRenamedByItsOwnerIsMintedAgain(t *testing.T) {
 	}
 }
 
+// A hand-over completes over a seed flow the owners renamed. A seed table names the flow, and the owner lookup's resolve writes the resource that
+// table rules (as identity's makes a user), judged by the seed's own tables: the flow of the seed's name is made again before the resolve, so the
+// table holds and the resolve is not refused. The renamed flow stays as it is.
+// Law: Kinds.handover_ignores_edits
+func TestAHandOverOverARenamedSeedFlowCompletes(t *testing.T) {
+	t.Parallel()
+	u := seedFlowDB(t)
+	named := `{"key":"flow","when":{"field":"$actor.id","eq":{"flow":"reads_alpha"}},"then":{"effect":"allow"}}`
+	opts := func() []Option { // each start registers the lookup's handler anew
+		return append(lookupOf(func(tx Tx, key string) (string, error) {
+			_, err := tx.Create("alpha", map[string]any{"n": key})
+			return "id-" + key, err
+		}), seedOf(alphaTableEntry(named), flowEntry("reads_alpha", "alpha")))
+	}
+	if err := startSeeded(t, u, "ann", opts()...); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, u, `UPDATE flows SET name = 'mine' WHERE name = 'reads_alpha'`)
+	if err := startSeeded(t, u, "bob", opts()...); err != nil {
+		t.Fatalf("the hand-over to bob: %v", err)
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM alphas WHERE n = 'bob'`); n != 1 {
+		t.Errorf("the resolve of bob wrote %d alphas, want 1", n)
+	}
+	if n, _ := flowVersions(t, u, "reads_alpha", "draft"); n != 1 {
+		t.Errorf("the flow of the seed's name: %d drafts, want 1", n)
+	}
+	if n, pointed := flowVersions(t, u, "mine", "active"); n != 1 || pointed != 1 {
+		t.Errorf("the renamed flow: active %d, pointed %d, want 1 and 1", n, pointed)
+	}
+}
+
 // A flow name given twice, in two documents, stops the start (exit 2) naming both entries; a table of the same name is no clash.
 func TestASeedFlowNameGivenTwice(t *testing.T) {
 	t.Parallel()

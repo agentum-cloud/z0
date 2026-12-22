@@ -10,7 +10,8 @@ and are no longer exported, so an app cannot wire half of a module. The options 
 - `Name`: the plugin's, which is also the `Name` of its handler (the rules of `Handler.Name` hold; `z0` and `z0_...` are refused) and the first
   word of every key of `Settings` (`shop` for `shop.api.page`).
 - `Schemas`: the plugin's resources. They join the app's list after the app's own and before core's, so the app lists only its own. A type of
-  the app that embeds one of them replaces it.
+  the app that embeds one of them replaces it, under the same name (the plugin's code finds its resource by that name and stays its owner);
+  one of another name is refused at the start, exit 2, naming both types.
 - `Routes`: the routes the plugin serves itself, each a `z0.Route{Method, Path, ID, Summary, Public, Authorization, CrossOrigin, CrossSite, Form,
   Body,
   Answer, Status, Calls, Handler}`. It is the one way to mount an `http.Handler`: the route has its operationId, its way of authenticating and

@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -225,7 +226,8 @@ func (s *probeStorage) Delete(ctx context.Context, _ string) error {
 }
 
 // A Do of As(p) is the code that started it, whoever p is. Each point where z0 hands a context to code marks it with the code's owner: a plugin's
-// Start, Prune, route, page (Session.Verify), Storage, handler (Func) and a Hook of its resource, the app's own code, the verifier given to WithAuth
+// Start, Prune, route, page (Pages and Session.Verify), Storage, handler (Func) and a Hook of its resource, the app's own code (its middleware too,
+// whatever mark the context handed to ServeHTTP carried), the verifier given to WithAuth
 // (core's mark, which owns no resource). A plugin's code through As(the app's owner) opens the Secrets of its own resources, never the app's; the
 // app's own code opens the app's, never a plugin's; a plugin that owns neither reads neither; the verifier reads none, and no code reads the
 // `secrets` of core's approval request. A Hook is its own resource's code, whatever Do wrote the record it is called for, and the write of a
@@ -264,9 +266,7 @@ func TestADoOfAsIsTheCodeThatStartedIt(t *testing.T) {
 			{Method: http.MethodGet, Path: "/keeper/probe", ID: "keeper_probe", Public: true, Handler: p.route("keeper:route")},
 			{Method: http.MethodGet, Path: "/login", ID: "keeper_login", Public: true, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "login") })},
 		},
-		Pages: func(http.Handler) http.Handler {
-			return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "page") })
-		},
+		Pages:       func(http.Handler) http.Handler { return p.route("keeper:page") },
 		PagesPrefix: "/app",
 		Session: Session{Cookie: sidCookie, Login: "/login", Verify: func(ctx context.Context, tok string) (Principal, error) {
 			if tok == "probe" {
@@ -299,7 +299,15 @@ func TestADoOfAsIsTheCodeThatStartedIt(t *testing.T) {
 		}
 		return Principal{Actor: "ann", Kind: KindPerson, Audience: restAud}, nil
 	}
-	f := newAuth(t, verify, []Interface{Kist{}, Hoard{}, Vial{}, Wick{}, Lamp{}, Claim{}}, withTuning(tuneOf(t)), keeperOpt, spyOpt, asker)
+	mw := WithMiddleware(func(next http.Handler) http.Handler { // the app's own code, whatever mark the context it was handed carried
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("X-Probe") == "middleware" {
+				_ = p.do("app:middleware", r.Context())
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	f := newAuth(t, verify, []Interface{Kist{}, Hoard{}, Vial{}, Wick{}, Lamp{}, Claim{}}, withTuning(tuneOf(t)), keeperOpt, spyOpt, asker, mw)
 	appCtx := f.app.Context(t.Context())
 
 	// the app's own code, and a Do as the handler of keeper
@@ -335,6 +343,12 @@ func TestADoOfAsIsTheCodeThatStartedIt(t *testing.T) {
 	if w := f.do("GET", "/vials", bearerOf("probe")...); w.Code != 200 {
 		t.Errorf("a request with the token of the probe: %d %s", w.Code, w.Body)
 	}
+	// a program that embeds the App hands ServeHTTP a context kept from a plugin's code: the mark is set again to the app's
+	marked := httptest.NewRequestWithContext(model.WithCode(t.Context(), "keeper"), "GET", "/vials", nil)
+	marked.Host = "localhost"
+	marked.Header.Set("X-Probe", "middleware")
+	marked.Header.Set("Authorization", bearerOf("rest")[1])
+	f.app.ServeHTTP(httptest.NewRecorder(), marked)
 	if w := f.send(t, "/vials", `{"name":"v"}`, bearerOf("rest")...); w.Code != 201 {
 		t.Fatalf("a vial: %d %s", w.Code, w.Body)
 	}
@@ -375,6 +389,8 @@ func TestADoOfAsIsTheCodeThatStartedIt(t *testing.T) {
 	hoardOf, kistOf := func(n string) any { return "H-" + n }, func(n string) any { return "K-" + n }
 	for name, want := range map[string]codeRead{
 		"app":            {"", nil, kistOf("app")},                   // the app's own code opens the app's Secrets, not a plugin's
+		"app:middleware": {"", nil, kistOf("app:middleware")},        // a middleware is the app's, whatever mark the context of ServeHTTP had
+		"keeper:page":    {"keeper", hoardOf("keeper:page"), nil},    // the handler Pages returns is the plugin's
 		"keeper:handler": {"keeper", hoardOf("keeper:handler"), nil}, // a Do as keeper's handler
 		"keeper:start":   {"keeper", hoardOf("keeper:start"), nil},   // a plugin's code through As(p): its own Secrets, never the app's
 		"keeper:prune":   {"keeper", hoardOf("keeper:prune"), nil},
@@ -482,6 +498,61 @@ func TestAnAppsTypeKeepsOnePluginsOwnership(t *testing.T) {
 	}
 }
 
+// MyHoard replaces keeper's Hoard under another name; keeperHoard lets a type of a test embed Hoard under its own name.
+type (
+	MyHoard     struct{ Hoard }
+	keeperHoard = Hoard
+)
+
+// An app type that replaces a plugin's type keeps its name: one of another name (my_hoard for keeper's hoard) is refused at the start, exit 2,
+// naming the app's type and the plugin's, their resources and the plugin, once though the plugin lists the type twice.
+// Law: Sealed.one_owner
+func TestARenamedReplacementOfAPluginsTypeIsRefused(t *testing.T) {
+	t.Parallel()
+	_, keeper := WithPlugin(Plugin{Name: "keeper", Schemas: []Interface{Hoard{}, Hoard{}}})
+	want := `the app's type z0.MyHoard (resource "my_hoard") embeds the type z0.Hoard (resource "hoard") of the plugin "keeper" under another name`
+	_, err := New([]Interface{MyHoard{}}, keeper)
+	if err == nil || exitCode(err) != 2 || strings.Count(err.Error(), want) != 1 {
+		t.Errorf("New: %v (exit %d), want one refusal, exit 2: %s", err, exitCode(err), want)
+	}
+	var out, errs syncBuffer
+	if code := run(t.Context(), []string{"ddl"}, envOf(), nil, &out, &errs, []Interface{MyHoard{}}, keeper); code != 2 || !strings.Contains(errs.String(), want) {
+		t.Errorf("ddl: exit %d %q, want 2: %s", code, errs.String(), want)
+	}
+}
+
+// An app type of the plugin type's name that embeds it replaces it and stays the plugin's: a Do as keeper's handler opens its Secret, the app's
+// own code does not.
+// Law: Sealed.one_owner
+// Law: Sealed.foreign_code_blind
+func TestASameNameReplacementStaysThePluginsOwn(t *testing.T) {
+	t.Parallel()
+	type Hoard struct{ keeperHoard }
+	keeperH, keeper := WithPlugin(Plugin{Name: "keeper", Schemas: []Interface{keeperHoard{}}})
+	schemas := []Interface{Hoard{}, Kist{}}
+	a, _ := postgresAppEnv(t, envOf(), schemas, append(allowTables(schemas...), keeper)...)
+	ctx := a.Context(t.Context())
+	var id string
+	err := Do(ctx, AsHandler(keeperH), func(tx Tx) error {
+		r, err := tx.Create("hoard", map[string]any{"name": "h", "n": "H-1"})
+		id = str(r["id"])
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for as, want := range map[string]any{"keeper": "H-1", "app": nil} {
+		auth := As(Principal{Actor: "ann", Kind: KindPerson})
+		if as == "keeper" {
+			auth = AsHandler(keeperH)
+		}
+		var n any
+		if err := Do(ctx, auth, func(tx Tx) error { got, _, err := tx.Get("hoard", id); n = got["n"]; return err }); err != nil || n != want {
+			t.Errorf("the %s's code read the hoard's Secret %v (%v), want %v", as, n, err, want)
+		}
+	}
+}
+
 // OwnerResolve runs as the handler of its plugin (its Tx is the handler's): its Get opens the plugin's own Secrets and the app's none.
 func TestOwnerResolveIsItsPluginsCode(t *testing.T) {
 	t.Parallel()
@@ -508,17 +579,33 @@ func TestOwnerResolveIsItsPluginsCode(t *testing.T) {
 }
 
 // A flow step reads a record as a client's get does: it never carries a Secret, and a definition that names one is refused at the save (the
-// refusals of TestSaveRefusals). The run reads a refund request whose pin is a Secret; no row of the run, the steps or the outbox holds its value.
+// refusals of TestSaveRefusals). The run reads a refund request whose pin is a Secret, and an approval request whose `secrets` is core's sealed
+// field (Sealed Go-must 13: the flow engine's mark owns no resource); no row of the run, the steps or the outbox holds either value, and a
+// definition that keeps the `secrets` of the approval request as an output is refused at the save.
 // Law: Secret.outputs_independent_of_secrets
+// Law: Sealed.foreign_code_blind
 func TestAFlowStepNeverReadsASecret(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		const pin = "PIN-FLOW-0461"
-		w := worldOf(t, mk, []Interface{Refund{}, RefundRequest{}}, owned, withOpenFlowRules(), asAnnUnlessOwner)
+		const pin, digest = "PIN-FLOW-0461", "DIGEST-FLOW-0461"
+		w := worldOf(t, mk, []Interface{Refund{}, RefundRequest{}}, owned, withOpenFlowRules(), withOpenFlowRules(model.ResApprovalRequest), asAnnUnlessOwner)
 		activate(t, w.app, "", RefundRequest{}, refundRows(""))
 		rid := w.make("/refund_requests", `{"amount":7,"pin":"`+pin+`"}`)
+		ask := model.NewID()
+		sealed, err := testKeys.SealValue(model.ResApprovalRequest, "secrets", ask, map[string]any{"pin": digest})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.pool.Exec(t.Context(), `INSERT INTO approval_requests (id, version, created_at, updated_at, operation, resource, record_id, input, secrets, authors, expires_at, status)
+			VALUES ($1, 1, now(), now(), 'create', 'refund_request', NULL, '{"pin":true}'::jsonb, $2, '[]', now() + interval '1 day', 'open')`, ask, sealed); err != nil {
+			t.Fatal(err)
+		}
 		look := `{"stepId":"look","operationId":"get_refund_request","parameters":{"id":"` + rid + `"},"outputs":{"amt":"$response.body#/amount"}}`
-		fid, vid := w.flow("look", defOf(look))
+		asked := `{"stepId":"asked","operationId":"get_approval_request","parameters":{"id":"` + ask + `"},"outputs":{"st":"$response.body#/status"}}`
+		if code, m := w.call("POST", "/flow_versions", `{"flow_id":"`+w.make("/flows", `{"name":"keeps"}`)+`","definition":`+defOf(strings.Replace(asked, "/status", "/secrets", 1))+`}`); code != 422 || !strings.Contains(fmt.Sprint(m), "secret_field") {
+			t.Errorf("a definition that keeps the secrets of an approval request: %d %v, want 422 secret_field", code, m)
+		}
+		fid, vid := w.flow("look", defOf(look, asked))
 		w.rows(fid)
 		activate(t, w.app, "", RefundRequest{}, refundRows(fid))
 		run := w.startIn(nil, fid, vid, "bob", "", "k1")
@@ -526,14 +613,19 @@ func TestAFlowStepNeverReadsASecret(t *testing.T) {
 			t.Fatalf("the run is %s: %v", got, w.steps(run))
 		}
 		w.quiet()
+		if st := w.steps(run)["asked"]; !strings.Contains(fmt.Sprint(st), "open") {
+			t.Errorf("the step read no approval request: %v", st)
+		}
 		for _, path := range []string{"/flow_runs/" + run, "/flow_steps?flow_run_id=" + run, "/refund_requests/" + rid} {
-			if code, _, b := hdo(t, "GET", w.base+path, ""); code != 200 || strings.Contains(b, pin) || strings.Contains(b, `"pin"`) {
+			if code, _, b := hdo(t, "GET", w.base+path, ""); code != 200 || strings.Contains(b, pin) || strings.Contains(b, `"pin"`) || strings.Contains(b, digest) {
 				t.Errorf("GET %s: %d %s", path, code, b)
 			}
 		}
-		var n int
-		if err := w.pool.QueryRow(t.Context(), `SELECT count(*) FROM z0_outbox x WHERE strpos(x::text, $1) > 0`, pin).Scan(&n); err != nil || n != 0 {
-			t.Errorf("the outbox holds the value in %d rows (%v)", n, err)
+		for _, v := range []string{pin, digest} {
+			var n int
+			if err := w.pool.QueryRow(t.Context(), `SELECT count(*) FROM z0_outbox x WHERE strpos(x::text, $1) > 0`, v).Scan(&n); err != nil || n != 0 {
+				t.Errorf("the outbox holds %s in %d rows (%v)", v, n, err)
+			}
 		}
 	})
 }
@@ -557,19 +649,20 @@ func (ApprovalRequest) Hook() Hook {
 func TestNoAppOrPluginAttachesAHookToACoreResource(t *testing.T) {
 	t.Parallel()
 	_, plug := WithPlugin(Plugin{Name: "plug", Schemas: []Interface{ApprovalRequest{}}})
+	decision, request := `resource "decision": name or plural "decisions" already used`, `resource "approval_request": name or plural "approval_requests" already used`
 	for name, c := range map[string]struct {
 		schemas []Interface
 		opts    []Option
 		want    string
 	}{
-		"an app's decision":            {[]Interface{Decision{}}, nil, "decision"},
-		"an app's approval request":    {[]Interface{ApprovalRequest{}}, nil, "approval_request"},
-		"a plugin's approval request":  {[]Interface{Dept{}}, []Option{plug}, "approval_request"},
-		"both an app's and a plugin's": {[]Interface{ApprovalRequest{}}, []Option{plug}, "approval_request"},
+		"an app's decision":            {[]Interface{Decision{}}, nil, decision},
+		"an app's approval request":    {[]Interface{ApprovalRequest{}}, nil, request},
+		"a plugin's approval request":  {[]Interface{Dept{}}, []Option{plug}, request},
+		"both an app's and a plugin's": {[]Interface{ApprovalRequest{}}, []Option{plug}, request},
 	} {
 		_, err := New(c.schemas, c.opts...)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s: %v, want a refusal that names %s", name, err, c.want)
+			t.Errorf("%s: %v, want the refusal of a name already used: %s", name, err, c.want)
 		}
 	}
 }
