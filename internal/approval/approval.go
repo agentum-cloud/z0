@@ -262,7 +262,8 @@ func orElse(err, fallback error) error {
 // input prepares the body the run must send the way the engine prepares the body of the operation, and stores that form, except for the
 // members no answer may hold (a Secret field of the resource, or what c.hidden names): each is stored as true and its digest in secrets. It
 // returns the ids of the makers of the records of an Immutable resource that an edge of the input names; a record named that is not stored
-// is refused.
+// is refused. A replace's input that leaves empty a field whose Default the write gives by the caller's mask (engine.LateDefault) is refused,
+// required at /input/<field>: four-eyes binds to what the write makes, so the client names that value.
 // Law: Secret.outputs_independent_of_secrets
 func (c catalogue) input(ctx context.Context, op operation, rec map[string]any, cur model.Record) ([]string, error) {
 	in, isObject := rec["input"].(map[string]any)
@@ -274,6 +275,18 @@ func (c catalogue) input(ctx context.Context, op operation, rec map[string]any, 
 	case model.BodyCreate, model.BodyRecord, model.BodyPatch, model.BodyAction:
 		if _, err := engine.PrepareBody(op.res, op.Body, body); err != nil { // a replace's Defaults stay in: the input is what the write makes
 			return nil, underInput(rec, err)
+		}
+		if op.Body == model.BodyRecord { // a Default the write gives by the caller's mask is no member the request could seal: the input names it
+			var errs []error
+			for _, f := range op.res.Fields {
+				if engine.LateDefault(op.res, f) && body[f.Name] == nil {
+					in[f.Name] = nil // so that the pointer of the fault names a member: the request is refused
+					errs = append(errs, fault("/input/"+f.Name, model.CodeRequired, op.ID+" gives "+f.Name+" its Default when the body leaves it out: the input names its value"))
+				}
+			}
+			if len(errs) > 0 {
+				return nil, errors.Join(errs...)
+			}
 		}
 		if op.Body == model.BodyPatch || op.Body == model.BodyAction {
 			for k := range body { // a patch is checked after it is merged: a name that is no field is known now

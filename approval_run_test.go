@@ -658,6 +658,36 @@ func TestAnApprovedReplaceBindsItsDefaults(t *testing.T) {
 	}
 }
 
+// Four-eyes binds to what the write makes (E13 group D, D1-M1): Sluice's status, which open moves, gets its Default (closed) from the PUT, by
+// the caller's mask, when the body leaves it out. A request for a PUT whose input leaves it out is refused 422 required at /input/status, so
+// the approved run cannot close an opened sluice that no sealed member shows; named, the value is sealed and the approved PUT stores it.
+func TestAReplacesInputNamesAGuardedDefault(t *testing.T) {
+	t.Parallel()
+	f := feAppWith(t, apVerify, map[string]string{"sluice": putNeedsApproval}, map[string]string{"sluice": votesInput}, Sluice{})
+	g := f.make(apAlice, "/sluices", `{}`)
+	if code, b := f.do(apAlice, "POST", "/sluices/"+g+"/open", "", "If-Match", `"1.z0"`); code != 200 {
+		t.Fatalf("Alice opens the sluice: %d %s", code, b)
+	}
+	ask := func(in string) (int, string) {
+		return f.do(apBob, "POST", "/approval_requests", `{"operation":"update_sluice","record_id":"`+g+`","input":`+in+`,"expires_at":"`+inAnHour()+`"}`)
+	}
+	code, b := ask(`{}`)
+	mustHave(t, "a request whose input leaves the guarded status out", code, b, 422, "required", "/input/status")
+	code, b = ask(`{"status":"opened"}`)
+	var made struct{ ID string }
+	if code != 201 || json.Unmarshal([]byte(b), &made) != nil || made.ID == "" {
+		t.Fatalf("a request that names the status: %d %s", code, b)
+	}
+	if code, b := f.vote(apAlice, made.ID); code != 201 {
+		t.Fatalf("Alice's vote: %d %s", code, b)
+	}
+	code, b = f.do(apBob, "PUT", "/sluices/"+g, `{"status":"opened"}`, "If-Match", fmt.Sprintf(`"%v.z0"`, f.get(apAlice, "/sluices/"+g)["version"]), "Approval-Request", made.ID)
+	mustHave(t, "the approved PUT that names the status", code, b, 200, `"status":"opened"`)
+	if f.status(made.ID) != "used" || f.get(apAlice, "/sluices/"+g)["status"] != "opened" {
+		t.Errorf("after the run the request is %v and the sluice %v, want used and opened", f.status(made.ID), f.get(apAlice, "/sluices/"+g)["status"])
+	}
+}
+
 // writer_row_excludes: a target that keeps its writers (a CRUD record, not an immutable version) leaves a writer's vote out only when the
 // table says so: Carol, who wrote the parcel after Alice made it, counts without the row and counts nothing with it, Alice neither, Dave does.
 func TestWriterRowExcludes(t *testing.T) {

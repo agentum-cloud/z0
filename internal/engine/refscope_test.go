@@ -275,6 +275,20 @@ func TestAReplaceThatLeavesADefaultedReferenceOutAsksTheTokenNothingOfIt(t *test
 	if got := p.partOf(u); got != dflt {
 		t.Errorf("the use names %v after the PUT, want its Default %s", got, dflt)
 	}
+	// a caller that passes no names asks the token of every member of the prepared body, the Default's Ref included: more, never less (a use
+	// of s, so the Default changes the Ref)
+	u2, err := p.create(model.Record{"part_id": p.id["s"]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := model.Record{"note": "no names"}
+	if _, err := engine.PrepareReplace(p.use, body); err != nil {
+		t.Fatal(err)
+	}
+	missAt(t, "a PUT whose caller passes no names, no parts:read", p.store.Do(t.Context(), func(tx model.Tx) error {
+		_, _, err := engine.OpUpdate(tok, tx, p.use, u2, body, nil, model.Stamp{}, 0)
+		return err
+	}))
 }
 
 // Law: RefScope.named_cases. An inner write (a Hook's Writer) has no client body: its own record decides which Refs are kept, so a patch of a

@@ -211,7 +211,7 @@ func (t Tx) cited(resource, id, op string, body map[string]any, write func() (ma
 		in = model.Record{}
 	}
 	if p.Op.Body != model.BodyNone { // the body as the row's run prepares it, which the request holds
-		if _, err := engine.PrepareBody(r, p.Op.Body, in); err != nil { //mutant:equivalent drop-cond an action's body fails only by naming created_at of a Digest resource, which no request's input holds: Check refuses it then, nothing written and the request left open
+		if _, err := engine.PrepareBody(r, p.Op.Body, in); err != nil {
 			return write() // the engine answers the invalid body
 		}
 	}

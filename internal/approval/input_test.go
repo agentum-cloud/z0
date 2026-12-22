@@ -68,6 +68,30 @@ func TestAReplacesInputHoldsTheDefaultsItWrites(t *testing.T) {
 	}
 }
 
+// TestAReplacesInputNamesAGuardedDefault (E13 group D, D1-M1): the write, not the input, gives a guarded field its Default, so an input that
+// leaves one empty (out or null) is refused, required at /input/<field>; named, the value is sealed.
+func TestAReplacesInputNamesAGuardedDefault(t *testing.T) {
+	t.Parallel()
+	lot := model.Resource{Name: "lot", Plural: "lots", Fields: []model.Field{{Name: "note", Type: model.String, Optional: true},
+		{Name: "kind", Type: model.String, Immutable: true, Default: "a"}}}
+	c := catalogue{res: map[string]model.Resource{lot.Name: lot}}
+	op := operation{model.Operation{ID: "update_lot", Body: model.BodyRecord}, lot}
+	for _, in := range []map[string]any{{"note": "n"}, {"note": "n", "kind": nil}} {
+		var fe model.FieldError
+		if _, err := c.input(t.Context(), op, map[string]any{"input": in}, nil); !errors.As(err, &fe) || fe.Field != "/input/kind" || fe.Code != model.CodeRequired {
+			t.Errorf("the input %v: %v, want %s at /input/kind", in, err, model.CodeRequired)
+		}
+	}
+	rec := map[string]any{"input": map[string]any{"note": "n", "kind": "b"}}
+	if _, err := c.input(t.Context(), op, rec, nil); err != nil || rec["input"].(map[string]any)["kind"] != "b" {
+		t.Errorf("the input that names kind: %v, sealed %v, want kind b", err, rec["input"])
+	}
+	patch := operation{model.Operation{ID: "patch_lot", Body: model.BodyPatch}, lot} // a patch keeps what it leaves out: nothing to name
+	if _, err := c.input(t.Context(), patch, map[string]any{"input": map[string]any{"note": "n"}}, nil); err != nil {
+		t.Errorf("a patch's input that leaves kind out: %v, want it sealed", err)
+	}
+}
+
 // TestAVoteAsksTheRulesBeforeItsRequest: the Hook of a vote's create asks the rules first, so a caller they refuse is told it as the rule's
 // refusal; one they allow then learns that a request id naming nothing is no request.
 func TestAVoteAsksTheRulesBeforeItsRequest(t *testing.T) {

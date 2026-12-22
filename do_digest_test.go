@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -24,7 +25,7 @@ func (DoKey) Fields() []Field {
 	return []Field{String("name"), Enum("status").Values("pending", "active").Default("pending").Strict(), String("token").Digest("p_"), String("hint").HintOf("token", 6)}
 }
 func (DoKey) Actions() []Action {
-	return []Action{Act("activate").Sets("status", "active").From("pending")}
+	return []Action{Act("activate").Sets("status", "active").From("pending"), Act("rename").Input("name")}
 }
 
 // doKeyRow is the stored digest and hint of the key named name (nil for none).
@@ -170,6 +171,38 @@ func TestADoActivateShowsTheValueToAPersonOnly(t *testing.T) {
 	err := Do(ctx, As(ann), func(tx Tx) (e error) { rec, e = tx.Action("do_key", id, "activate", nil); return e })
 	if err == nil || rec != nil {
 		t.Errorf("second activate: %v, %v, want a refusal that shows no value", err, rec)
+	}
+}
+
+// A cited Do (an override's first write, Tx.cited) whose action body names created_at of a Digest resource, which z0 makes (the window of a
+// pending key), is answered the engine's invalid, never approval_refused: the engine refuses the body before any request is checked.
+//
+//testhygiene:serial writes doSeen, package state other tests share
+func TestACitedDoThatNamesCreatedAtIsInvalid(t *testing.T) {
+	a, _ := doApp(t)
+	ctx := a.carry(t.Context())
+	var id string
+	if err := Do(ctx, As(ann), func(tx Tx) error {
+		rec, err := tx.Create("do_key", map[string]any{"name": "k"})
+		id, _ = rec["id"].(string)
+		return err
+	}); err != nil || id == "" {
+		t.Fatalf("create: %v", err)
+	}
+	r := a.peers["do_key"]
+	ops := model.Catalogue(r)
+	i := slices.IndexFunc(ops, func(o model.Operation) bool { return o.ID == "rename_do_key" })
+	if i < 0 {
+		t.Fatal("no rename_do_key in the catalogue")
+	}
+	p := &model.Pending{ID: model.NewID(), Op: ops[i], Resource: r.Name, Record: id}
+	cited := model.WithCovered(model.WithPending(ctx, p), ann.Actor, ann.Via)
+	err := Do(cited, As(ann), func(tx Tx) error {
+		_, err := tx.Action("do_key", id, "rename", map[string]any{"name": "k2", "created_at": "2026-01-01T00:00:00Z"})
+		return err
+	})
+	if !errors.Is(err, ErrInvalid) || errors.Is(err, model.ErrApprovalRefused) || !strings.Contains(err.Error(), "created_at") {
+		t.Errorf("a cited Do whose body names created_at: %v, want the engine's invalid at created_at", err)
 	}
 }
 

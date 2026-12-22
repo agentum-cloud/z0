@@ -523,16 +523,19 @@ func stored(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, by 
 // actor can see. named is the set of the fields the client's body names (PrepareReplace's), the set check A asks the token for. The guarded
 // fields PrepareReplace left are given here, where the caller's mask is known: one outside the caller's write keeps its stored value (a body
 // that names it is refused before), any other takes the body's value or its Default (none for a field the module or the database gives) and
-// is held to Check.
+// is held to Check. A nil named is the names rec holds, Defaults included: a caller that forgets the set asks the token more, never less.
 // Law: MaskWrite.put_of_get_keeps
 func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec model.Record, named Names, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+	if named == nil {
+		named = NamesOf(rec)
+	}
 	// Law: RefScope.token_read_through_body_edges
 	ctx = withBody(begin(ctx, by), named)
 	return finish(ctx, tx, r, model.OpUpdate, id, ifMatch, rec, func(old model.Record, hidden map[string]bool) (model.Record, error) {
 		out := outsideOf(r, hidden)
 		full := maps.Clone(rec) // a copy: rec stays the client's body, which finish judges
 		for _, f := range r.Fields {
-			if guarded(r, f) && !out[f.Name] && !f.Given() && f.Default != nil && full[f.Name] == nil {
+			if LateDefault(r, f) && !out[f.Name] && full[f.Name] == nil {
 				full[f.Name] = model.DefaultValue(f)
 			}
 		}
@@ -549,6 +552,12 @@ func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec
 		}
 		return keepSecrets(r, old, model.StampUpdate(old, full, by), out), nil
 	}, stored(ctx, tx, r, model.OpUpdate, by))
+}
+
+// LateDefault says a replace's body that leaves f empty gets its Default from OpUpdate, by the caller's mask, and not from PrepareReplace: f is
+// guarded, not Given, and has a Default. The input of an approval request for a replace names each such field, so it seals what the write makes.
+func LateDefault(r model.Resource, f model.Field) bool {
+	return guarded(r, f) && !f.Given() && f.Default != nil
 }
 
 // OpPatch applies a merge patch to the live record id. The merged record
