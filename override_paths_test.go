@@ -17,13 +17,16 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/testdb"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // z0-laws OverridePaths: an override runs through one dispatch on REST, MCP's run and /batch, is offered on its row's scope alone,
@@ -128,6 +131,12 @@ func fourEyes(action string) string {
 // votes of the request cited (approveVotes).
 func ovApp(t *testing.T, rows map[string]string) *obFix {
 	t.Helper()
+	return ovAppWith(t, nil, rows)
+}
+
+// ovAppWith is ovApp over a pool whose configuration tune changes.
+func ovAppWith(t *testing.T, tune func(*pgxpool.Config), rows map[string]string) *obFix {
+	t.Helper()
 	var h Handler
 	serve := ovServe(&h)
 	h, plug := WithPlugin(Plugin{Name: "post", Handler: Handler{Only: dispatchOnly}, Routes: []Route{
@@ -146,7 +155,7 @@ func ovApp(t *testing.T, rows map[string]string) *obFix {
 	seed, _ := json.Marshal(tables)
 	opts := []Option{WithAuth(authRes, ovVerify, "https://idp.example.com"), plug, WithSeed(seed)}
 	schemas := []Interface{Carrier{}, Packet{}}
-	pool := pgStore(t, schemas, opts...)
+	pool := pgStoreWith(t, tune, schemas, opts...)
 	c := newConfig(append([]Option{pool}, opts...))
 	rs, err := c.resources(schemas)
 	if err != nil {
@@ -606,6 +615,48 @@ func TestACitedOutboxRetryBindsItsRevision(t *testing.T) {
 	mustHave(t, "a batch of two voted requests", code, b, 200)
 	if sx, _, _ := f.stateOf(x); sx != "pending" || f.status(rx) != "used" || f.status(ry2) != "used" {
 		t.Errorf("the batch left the row %s and the requests %v and %v", sx, f.status(rx), f.status(ry2))
+	}
+}
+
+// The binding of a cited item that PostgreSQL could not serialize is run again; when that try cannot begin (the pool hands out no connection), the
+// /batch answers the error as its own, never as the item's: no index. Nothing is bound and the row stays dead. The pool's error is one the API has
+// an answer for: an unknown one is a bare 500, which names no item either way.
+func TestABindingWhoseRetryCannotBeginNamesNoItem(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t) // it adds a trigger
+	var armed atomic.Bool
+	f := ovAppWith(t, func(c *pgxpool.Config) {
+		c.PrepareConn = func(ctx context.Context, conn *pgx.Conn) (bool, error) {
+			if !armed.Load() {
+				return true, nil
+			}
+			var fired bool // the first try's trigger ran: a sequence is not rolled back
+			if err := conn.QueryRow(ctx, `SELECT is_called FROM fired`).Scan(&fired); err != nil || fired {
+				return true, errors.Join(err, fmt.Errorf("the pool hands out no connection: %w", model.ErrContention))
+			}
+			return true, nil
+		}
+	}, map[string]string{"outbox_message": fourEyes("retry")})
+	dead := f.row("ghost", "dead")
+	r := f.voted(apAgentAlice, "retry_outbox_message", dead)
+	if _, err := f.db.Exec(t.Context(), `CREATE SEQUENCE fired;
+		CREATE FUNCTION clash() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN PERFORM nextval('fired'); RAISE EXCEPTION 'a clash' USING ERRCODE = '40001'; END$$;
+		CREATE TRIGGER clash BEFORE UPDATE ON approval_requests FOR EACH ROW EXECUTE FUNCTION clash()`); err != nil {
+		t.Fatal(err)
+	}
+	armed.Store(true)
+	code, b := f.do(apAgentAlice, "POST", "/batch", `{"operations":[{"resource":"outbox_messages","op":"retry","id":"`+dead+`","approval_request":"`+r+`"}]}`)
+	armed.Store(false)
+	mustHave(t, "a binding whose retry cannot begin", code, b, 409, "contention")
+	if strings.Contains(b, `"index"`) {
+		t.Errorf("the batch answers the failed BEGIN as an item's: %s", b)
+	}
+	var fired bool
+	if err := f.db.QueryRow(t.Context(), `SELECT is_called FROM fired`).Scan(&fired); err != nil || !fired {
+		t.Fatalf("the binding never ran: %v %v", fired, err)
+	}
+	if s, _, _ := f.stateOf(dead); s != "dead" || f.status(r) != "open" {
+		t.Errorf("the row is %s and the request %v, want dead and open", s, f.status(r))
 	}
 }
 

@@ -639,7 +639,7 @@ func TestAuthRequestIsReadByDigestOrByThePruneOnly(t *testing.T) {
 // prune (an OR, a second condition), or an ON CONFLICT added to an insert, is not one of them.
 var passkeyChallengeSQL = regexp.MustCompile(`^(?:` + regexp.QuoteMeta(`INTO passkey_challenge (digest, purpose, bound, session, rp_id, expires_at) `+
 	`SELECT $1, 'reg', u.id::text, $3, $4, now() + $5::float8 * interval '1 second' FROM users u WHERE u.id = $2::uuid AND identity.can_login(u.id) `+
-	`RETURNING (SELECT email FROM users WHERE id = $2::uuid)`) + `|` + regexp.QuoteMeta(`INTO passkey_challenge (digest, purpose, bound, session, rp_id, expires_at) `+
+	`RETURNING (SELECT email FROM users WHERE id = $2::uuid)`) + `$|` + regexp.QuoteMeta(`INTO passkey_challenge (digest, purpose, bound, session, rp_id, expires_at) `+
 	`VALUES ($1, 'auth', $2, '', $3, now() + $4::float8 * interval '1 second')`) + `$|FROM passkey_challenge WHERE (?:` +
 	`digest = \$1 AND purpose = '(?:reg|auth)' AND bound = \$2 AND session = (?:\$3|'') RETURNING rp_id, expires_at > now\(\)|` +
 	`ctid = ANY \(ARRAY \(SELECT ctid FROM passkey_challenge WHERE expires_at <= now\(\) LIMIT \$1\)\)|expires_at <= now\(\) LIMIT \$1\)\))$)`)
@@ -659,6 +659,7 @@ func TestPasskeyChallengeIsReadByDigestOrByThePruneOnly(t *testing.T) {
 		`FROM passkey_challenge WHERE expires_at <= now() OR purpose = 'auth' LIMIT $1))`,
 		`UPDATE passkey_challenge SET expires_at = now()`,
 		`INTO passkey_challenge (digest, purpose, bound, session, rp_id, expires_at) VALUES ($1, 'auth', $2, '', $3, now() + $4::float8 * interval '1 second') ON CONFLICT (digest) DO UPDATE SET expires_at = excluded.expires_at`,
+		`INTO passkey_challenge (digest, purpose, bound, session, rp_id, expires_at) SELECT $1, 'reg', u.id::text, $3, $4, now() + $5::float8 * interval '1 second' FROM users u WHERE u.id = $2::uuid AND identity.can_login(u.id) RETURNING (SELECT email FROM users WHERE id = $2::uuid), (SELECT 1)`,
 	} {
 		if passkeyChallengeSQL.MatchString(widened) {
 			t.Errorf("the fence admits a widened statement: %s", widened)

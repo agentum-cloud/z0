@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -186,6 +187,43 @@ func TestAFailedBeginNamesNoStep(t *testing.T) {
 	}
 	if s := a.statusOf(dead[0]); s != "dead" {
 		t.Errorf("the row is %s, want dead", s)
+	}
+}
+
+// A step that a deadlock ends is run again; when that try cannot begin (the pool hands out no connection), the error is no step's: failed is -1,
+// not the index the first try left. A deadlock that outlasts the retry budget is still its step's.
+func TestARetryThatCannotBeginNamesNoStep(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t) // it adds a trigger
+	a := newAdmin(t)
+	_, dead := a.rows("dead", "h", "g")
+	steps := []postgres.OutboxStep{{Judged: a.judged(dead[0])}, {Judged: a.judged(dead[1])}}
+	if _, err := a.db.Exec(t.Context(), `CREATE FUNCTION deadlock() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION 'a deadlock' USING ERRCODE = '40P01'; END$$;
+		CREATE TRIGGER deadlock BEFORE UPDATE ON z0_outbox FOR EACH ROW WHEN (OLD.handler = 'g') EXECUTE FUNCTION deadlock()`); err != nil {
+		t.Fatal(err)
+	}
+	if failed, err := a.st.OutboxSteps(postgres.WithBudget(t.Context(), time.Nanosecond), steps, false); failed != 1 || !errors.Is(err, model.ErrContention) {
+		t.Errorf("a deadlock of the second step past the budget: failed %d, %v; want 1 and a contention", failed, err)
+	}
+	none := errors.New("the pool hands out no connection")
+	var armed atomic.Bool
+	var taken atomic.Int32
+	cfg := a.db.Config()
+	cfg.PrepareConn = func(context.Context, *pgx.Conn) (bool, error) {
+		if armed.Load() && taken.Add(1) > 1 { // the first try has the first
+			return true, none
+		}
+		return true, nil
+	}
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	st := newStoreOver(t, pool, a.rs...).(*postgres.Store)
+	armed.Store(true)
+	if failed, err := st.OutboxSteps(t.Context(), steps, false); failed != -1 || !errors.Is(err, none) {
+		t.Errorf("a retry that cannot begin: failed %d, %v; want -1 and the pool's error", failed, err)
 	}
 }
 

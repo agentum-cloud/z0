@@ -243,7 +243,8 @@ func (c config) ownerFault() error {
 
 // renameFault is the fault of an app type that embeds a plugin's type (so replaces it, schemaList) under another resource name: a replacement
 // keeps the plugin type's name, so the plugin's code finds its resource by that name and the owners, kept by name (seedMakers), stay its plugin.
-// It names the app's type, the plugin's type, their resources and the plugin, once each.
+// It names the app's type, the plugin's type (each without the * of a pointer), their resources and the plugin, once each. A type that gives no
+// resource is [resources]' to refuse.
 // Law: Sealed.one_owner
 func (c config) renameFault(app []Interface) error {
 	var msgs []string
@@ -251,11 +252,12 @@ func (c config) renameFault(app []Interface) error {
 		ar, _, _ := resourceOf(a)
 		for _, s := range c.pluginSchemas {
 			pr, _, _ := resourceOf(s)
-			if pr.Name == "" || ar.Name == pr.Name || !embeds(reflect.TypeOf(a), reflect.TypeOf(s), map[reflect.Type]bool{}) {
+			at, pt := elem(reflect.TypeOf(a)), elem(reflect.TypeOf(s))
+			if pr.Name == "" || ar.Name == "" || ar.Name == pr.Name || !embeds(at, pt, map[reflect.Type]bool{}) {
 				continue
 			}
 			msg := fmt.Sprintf("the app's type %v (resource %q) embeds the type %v (resource %q) of the plugin %q under another name: a type that replaces a plugin's keeps its name, so the plugin's code still finds the resource and owns it; name it %s",
-				reflect.TypeOf(a), ar.Name, reflect.TypeOf(s), pr.Name, c.seedMakers[pr.Name][0].Name, reflect.TypeOf(s).Name())
+				at, ar.Name, pt, pr.Name, c.seedMakers[pr.Name][0].Name, pt.Name())
 			if !slices.Contains(msgs, msg) { // a plugin that lists the type twice
 				msgs = append(msgs, msg)
 			}
@@ -309,12 +311,7 @@ func (c *config) bindSQL(app []Interface) error {
 
 // embeds says whether struct type a has t as an embedded field, at any depth.
 func embeds(a, t reflect.Type, seen map[reflect.Type]bool) bool {
-	for a != nil && a.Kind() == reflect.Pointer {
-		a = a.Elem()
-	}
-	for t != nil && t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
+	a, t = elem(a), elem(t)
 	if a == nil || a.Kind() != reflect.Struct || seen[a] {
 		return false
 	}

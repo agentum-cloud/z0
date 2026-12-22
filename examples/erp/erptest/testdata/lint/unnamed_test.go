@@ -102,3 +102,43 @@ func f5(t *testing.T, w *erptest.World, agent, quote string) {
 		t.Errorf("an && is a different check: %d", c)
 	}
 }
+
+// The other ways to write "a success": the two bounds together, a bound by another name, and a comparison written the other way round.
+func bounds(t *testing.T, w *erptest.World, agent, quote string) {
+	if c := w.Move(agent, "/quotes/"+quote, "approve", ""); c >= 200 && c < 300 { // flagged
+		t.Errorf("the agent approves: %d", c)
+	}
+	if c := w.Move(agent, "/quotes/"+quote, "approve", ""); c < http.StatusMultipleChoices && c >= http.StatusOK { // flagged
+		t.Errorf("the agent approves: %d", c)
+	}
+	if c := w.Move(agent, "/quotes/"+quote, "approve", ""); c > 199 && c <= 299 { // flagged
+		t.Errorf("the agent approves: %d", c)
+	}
+	if c := w.Move(agent, "/quotes/"+quote, "approve", ""); 200 <= c && 300 > c { // flagged
+		t.Errorf("the agent approves: %d", c)
+	}
+	if c := w.Move(agent, "/quotes/"+quote, "approve", ""); 299 >= c { // flagged
+		t.Errorf("the agent approves: %d", c)
+	}
+	if c := w.Move(agent, "/quotes/"+quote, "approve", ""); 2 == c/100 { // flagged
+		t.Errorf("the agent approves: %d", c)
+	}
+	if c := w.Move(agent, "/quotes/"+quote, "approve", ""); http.StatusOK == c { // flagged
+		t.Errorf("the agent approves: %d", c)
+	}
+	switch c := w.Move(agent, "/quotes/"+quote, "approve", ""); c / 100 {
+	case 2: // flagged
+		t.Fatal("the agent approves")
+	case 5:
+		t.Fatal("a server error is no success")
+	}
+	if c := w.Move(agent, "/quotes/"+quote, "approve", ""); c >= 200 && c < 500 {
+		t.Errorf("bounds past a success are a different check: %d", c)
+	}
+	if c := w.Move(agent, "/quotes/"+quote, "approve", ""); c >= 400 && c < 300 {
+		t.Errorf("another lower bound is a different check: %d", c)
+	}
+	if c := w.Move(agent, "/quotes/"+quote, "approve", ""); 300 < c {
+		t.Errorf("300 < c is c > 300, no success: %d", c)
+	}
+}

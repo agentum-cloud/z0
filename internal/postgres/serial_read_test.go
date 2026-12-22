@@ -88,4 +88,16 @@ func TestViewSnapshot(t *testing.T) {
 	if held := pool.Stat().AcquiredConns(); held != 0 {
 		t.Errorf("%d connections held after end", held)
 	}
+	// a serializable read is refused under a snapshot, whichever flag came first, before anything runs
+	both, end := postgres.WithSnapshot(postgres.WithSerialRead(t.Context()))
+	defer end()
+	for name, ctx := range map[string]context.Context{"serial, then snapshot": both, "snapshot, then serial": postgres.WithSerialRead(snap)} {
+		ran := false
+		if err := s.ViewForTest(ctx, func(pgx.Tx) error { ran = true; return nil }); err == nil || ran {
+			t.Errorf("%s: %v, the read ran %v; want it refused", name, err, ran)
+		}
+	}
+	if held := pool.Stat().AcquiredConns(); held != 0 {
+		t.Errorf("%d connections held after a refused read", held)
+	}
 }

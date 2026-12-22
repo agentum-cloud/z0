@@ -173,7 +173,7 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   caller who saves may get its decision, as a step that names a decision is found (the seed's own save reads the tables it made): one the
   caller may not read gives no warning, so a save tells nothing of a table its caller cannot see. The stored warning is read by whoever may
   read the version, whatever their right on the decision, as the decision id a step stores is: an app that lets callers who may
-  not get a decision read flow versions leaves `warnings` out of the `fields` of that row ([policy-reference.md](policy-reference.md#the-fields-a-read-shows)).
+  not get a decision read flow versions leaves `warnings` out of the `fields` of every row that lets them read flow versions (a read shows the union of the rows that hold) ([policy-reference.md](policy-reference.md#the-fields-a-read-shows)).
 - An `operationId` that is none lists the ones a step may call that are close to it.
 - The schema of a definition is the entry `z0_flow_definition` of `components/schemas` in `/openapi.json`, and under `$defs` of the
   `input_schema` of a row of `/catalogue.json`; its conditions refer to `z0_condition`. The `definition` field links it.
@@ -375,7 +375,8 @@ it but the row entry of that row (see **`expect`**). `retry` and `compensate` cl
 - The rows that open `pause` and `resume` are "Who may move a run" below. The Hook of an action writes `paused_at` (the database's time of the pause,
   cleared by `resume` and by any action that leaves `paused`).
 - **A pause keeps the stored end of a wait**, of either kind: a long pause can settle `timeout` at resume, and `retry` then waits again with
-  a new deadline. Nothing freezes.
+  a new deadline. Nothing freezes. A `resume` that lands within one period P (`z0.flow.wait_poll`) after the deadline may be settled up to P late, by
+  the wait's own row; that rests on the clock of the app and the database's being less than P apart.
 - **A step in flight.** A call whose row was made just before the pause commits stays `active` and is not sent while the run is paused. A row
   that was never sent is sent at resume as a first send, however long the pause; one that was sent is sent again under its key only inside its
   window, and past it is `outcome_unknown`, which a person may `settle`, then `retry` (after "not landed") or `compensate` (after "landed"), or

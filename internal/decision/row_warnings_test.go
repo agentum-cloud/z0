@@ -163,12 +163,13 @@ func TestARowThatReadsAFieldTheTableCanHideWarns(t *testing.T) {
 // write_after_decided (19.11, from 18.23 G1 H1): a vendor bill moves new -> submitted -> approved -> paid, and cancel leaves new and
 // submitted. G1's staff-writes allowed update and patch at every state, so the bill's writer changed the amount after the approver's vote;
 // the save warns that row, at the sinks paid and cancelled, and the table still saves; a delete row is warned as well. A row that names
-// the status ($old.status; $new.status or status when the status is Strict: a write leaves it as it is), deny rows for the same writes
-// that keep every sink of their state, one row alone or one per sink (G1's fix, approved-bill-kept; beside an atom on the flag too), a
-// create row, a row whose top-level conjunct names a handler and the actions (a move of the status, or of another field) warn nothing.
-// $new.status and status of a status that is not Strict, a handler inside an any or under a not (19.11 FIX1, F3 b and c), and deny rows that
-// leave one sink of their state open on that write (the action in one branch and the sinks in another, a null), or whose state has no sink
-// (the flag), are warned (1151 F3a).
+// the status ($old.status or status, which a write finds; $new.status when the status is Strict: a write leaves it as it is), deny rows for the
+// same writes that keep every sink of their state, one row alone or one per sink (G1's fix, approved-bill-kept; beside an atom on the flag too),
+// a deny row that holds on that write at every state (no delete at all, or a row with no when), a create row, a row whose top-level conjunct
+// names a handler and the actions (a move of the status, or of another field) warn nothing. $new.status of a status that is not Strict, a handler
+// inside an any or under a not (19.11 FIX1, F3 b and c), and deny rows that leave one sink of their state open on that write (the action in one
+// branch and the sinks in another, a null), that hold for some callers and read no state, or whose state has no sink (the flag), are warned (1151
+// F3a).
 func TestAWriteAllowedAfterTheDecidingStateWarns(t *testing.T) {
 	t.Parallel()
 	bill := model.Resource{Name: "vendor_bill", Plural: "vendor_bills", Fields: []model.Field{{Name: "amount", Type: model.Decimal},
@@ -179,7 +180,7 @@ func TestAWriteAllowedAfterTheDecidingStateWarns(t *testing.T) {
 			{Name: "pay", Field: "status", From: []string{"approved"}, To: "paid"},
 			{Name: "cancel", Field: "status", From: []string{"new", "submitted"}, To: "cancelled"},
 			{Name: "hold", Field: "flag", From: []string{"none"}, To: "held"}, {Name: "release", Field: "flag", From: []string{"held"}, To: "none"}}}
-	loose := bill // its status is not Strict: a patch moves it, so $new.status and status read what the write leaves, not the stored state
+	loose := bill // its status is not Strict: a patch moves it, so $new.status reads what the write leaves, not the stored state (status is judged on both)
 	loose.Name, loose.Plural, loose.Fields = "loose_bill", "loose_bills", slices.Clone(bill.Fields)
 	loose.Fields[1].Strict = false
 	cat := AppOf([]model.Resource{bill, loose})
@@ -210,7 +211,12 @@ func TestAWriteAllowedAfterTheDecidingStateWarns(t *testing.T) {
 		"the row names the status":          {[]string{allowRow(`{"all":[` + act(`"delete"`) + `,{"field":"status","eq":"new"}]}`)}, "", false},
 		"$new.status of a Strict status":    {[]string{allowRow(`{"all":[` + act(`"patch"`) + `,{"field":"$new.status","eq":"new"}]}`)}, "", false},
 		"$new.status of a loose status":     {[]string{allowRow(`{"all":[` + act(`"patch"`) + `,{"field":"$new.status","eq":"new"}]}`)}, "/rows/0/when", true},
-		"status of a loose status":          {[]string{allowRow(`{"all":[` + act(`"patch"`) + `,{"field":"status","eq":"new"}]}`)}, "/rows/0/when", true},
+		"status of a loose status":          {[]string{allowRow(`{"all":[` + act(`"patch"`) + `,{"field":"status","eq":"new"}]}`)}, "", true},
+		"a deny by a loose status":          {[]string{allowRow(act(`"patch"`)), denyRow(`{"all":[` + act(`"patch"`) + `,{"field":"status","in":["paid","cancelled"]}]}`)}, "", true},
+		"a deny by a loose $new.status":     {[]string{allowRow(act(`"patch"`)), denyRow(`{"all":[` + act(`"patch"`) + `,{"field":"$new.status","in":["paid","cancelled"]}]}`)}, "/rows/0/when", true},
+		"no delete at all, beside a freeze": {[]string{allowRow(act(`"update","patch","delete"`)), denyRow(act(`"delete"`)), kept}, "", false},
+		"a deny with no when":               {[]string{allowRow(act(`"patch"`)), `{"then":{"effect":"deny"}}`}, "", false},
+		"no delete by an agent":             {[]string{allowRow(act(`"delete"`)), denyRow(`{"all":[` + act(`"delete"`) + `,{"field":"$request.kind","eq":"agent"}]}`)}, "/rows/0/when", false},
 		"$old.status of a loose status":     {[]string{allowRow(`{"all":[` + act(`"patch"`) + `,{"field":"$old.status","eq":"new"}]}`)}, "", true},
 		"G1's fix: a deny row keeps it":     {[]string{allowRow(`{"all":[` + act(`"create","update","patch"`) + `,` + staff + `]}`), kept}, "", false},
 		"a deny at the sinks beside a flag": {[]string{allowRow(act(`"patch"`)), denyRow(`{"all":[` + act(`"patch"`) + `,{"field":"$old.status","in":["paid","cancelled"]},{"field":"$old.flag","eq":"held"}]}`)}, "", false},

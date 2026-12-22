@@ -424,7 +424,6 @@ CREATE TABLE "otp" (
   "attempts" bigint NOT NULL DEFAULT 0,
   "expires_at" timestamptz NOT NULL,
   "used_at" timestamptz NULL,
-  "address" text NULL,
   "family" text NULL,
   "signup" boolean NOT NULL DEFAULT false,
   "link_issuer" text NULL,

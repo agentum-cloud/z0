@@ -78,12 +78,13 @@ var errDryRun = errors.New("postgres: a dry run of the outbox steps")
 // changes no row rolls the whole transaction back, and failed is its index; one read of that row, in the same transaction, tells why (the
 // error only: the statement already ran): ErrOutboxGone, ErrOutboxNotDead for a row at its judged revision, ErrOutboxStale for one that changed
 // (a row named twice is changed by the first statement: the second meets it changed). dry rolls the transaction back when every statement passed.
-// An error before any statement (a BEGIN that failed) names no step: failed is -1.
+// An error that is no step's (a BEGIN that failed, on the first try or after a step's deadlock was run again; the COMMIT) names none: failed is -1.
 // Law: OverridePaths.req_batch_all_or_none
 func (s *Store) OutboxSteps(ctx context.Context, steps []OutboxStep, dry bool) (failed int, err error) {
 	failed = -1
+	var stepErr error // the error of the step failed, maybe of an earlier try
+	at := func(i int, err error) error { failed, stepErr = i, err; return err }
 	err = s.runWith(ctx, RunOptions{ReadCommitted: true}, func(tx pgx.Tx) error {
-		failed = -1 //mutant:equivalent const-swap any negative index names no step (outboxRun reads it only beside an error, as no item)
 		for i, st := range steps {
 			j := st.Judged
 			args := []any{j.MessageID, j.Status, j.Attempts, j.LastError, j.Due, j.Revision}
@@ -93,24 +94,23 @@ func (s *Store) OutboxSteps(ctx context.Context, steps []OutboxStep, dry bool) (
 			}
 			tag, err := tx.Exec(ctx, stmt, args...)
 			if err != nil {
-				failed = i
-				return err
+				return at(i, err)
 			}
 			if tag.RowsAffected() == 1 {
 				continue
 			}
-			failed = i
 			var rev int64
 			err = tx.QueryRow(ctx, `SELECT revision FROM "`+model.OutboxTable.Name+`" WHERE message_id = $1::uuid`, j.MessageID).Scan(&rev)
 			switch {
 			case errors.Is(err, pgx.ErrNoRows):
-				return ErrOutboxGone
+				err = ErrOutboxGone
 			case err != nil:
-				return err
 			case rev == j.Revision:
-				return ErrOutboxNotDead
+				err = ErrOutboxNotDead
+			default:
+				err = ErrOutboxStale
 			}
-			return ErrOutboxStale
+			return at(i, err)
 		}
 		if dry {
 			return errDryRun
@@ -118,7 +118,10 @@ func (s *Store) OutboxSteps(ctx context.Context, steps []OutboxStep, dry bool) (
 		return nil
 	})
 	if errors.Is(err, errDryRun) {
-		return -1, nil
+		err = nil
+	}
+	if !errors.Is(err, stepErr) {
+		failed = -1
 	}
 	return failed, err
 }

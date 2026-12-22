@@ -311,6 +311,9 @@ func (s *Store) View(ctx context.Context, fn func(tx model.Tx) error) error {
 	run := func(tx pgx.Tx) error { return fn(&pgTx{ctx: ctx, s: s, q: tx}) }
 	var err error
 	h, held := ctx.Value(snapshotKey{}).(*snapshot)
+	if held && SerialRead(ctx) { // its answer counts only once its transaction commits, and the end of a snapshot tells no one that it did not
+		return errors.New("postgres: a read is asked under WithSnapshot and WithSerialRead together: take one")
+	}
 	if held && h.tx == nil { // the first read under WithSnapshot begins the transaction its end ends
 		h.tx, err = s.pool.BeginTx(ctx, opts)
 	}
@@ -353,8 +356,9 @@ type snapshot struct{ tx pgx.Tx }
 // WithSnapshot is ctx whose reads ([Store.View]) run in one REPEATABLE READ READ ONLY transaction, begun by the first read and ended by end:
 // every page of a list read under it is the answer of one snapshot, so a record whose sort field changes between two pages is neither
 // listed twice nor missed (a flow's list: an each's snapshot, a list step). The reads are made one after another, never at once, and not
-// under [WithSerialRead], whose answer counts only once its transaction commits. A read that fails leaves the transaction aborted, so
-// every later read of ctx fails too.
+// under [WithSerialRead], whose answer counts only once its transaction commits (View refuses the two together). The settings the first
+// read's BEGIN makes hold for every page: its actor, its request id and its statement timeout. A read that fails leaves the transaction
+// aborted, so every later read of ctx fails too.
 // Law: FlowEach.snapshot_whole_or_incident
 func WithSnapshot(ctx context.Context) (context.Context, func()) {
 	h := &snapshot{}

@@ -305,8 +305,8 @@ func (m *Identity) changeEmail(w http.ResponseWriter, r *http.Request) {
 		}
 		// the code names the asker only while the asker can act, read in the statement; the new address is kept as core keeps an Email, its key
 		// (the mail goes to the address as typed)
-		return nil, dtx.SQL().QueryRow(ctx, `INSERT INTO otp (id_digest, code_digest, user_id, email, purpose, family, address, expires_at, created_at)
-			SELECT $1, $2, CASE WHEN NOT EXISTS (SELECT 1 FROM users WHERE email_key = $3 AND deleted_at IS NULL) THEN $4::uuid END, $3, 'change', $6, $3,
+		return nil, dtx.SQL().QueryRow(ctx, `INSERT INTO otp (id_digest, code_digest, user_id, email, purpose, family, expires_at, created_at)
+			SELECT $1, $2, CASE WHEN NOT EXISTS (SELECT 1 FROM users WHERE email_key = $3 AND deleted_at IS NULL) THEN $4::uuid END, $3, 'change', $6,
 			  now() + $5::float8 * interval '1 second', $7
 			WHERE identity.can_login($4::uuid)
 			RETURNING user_id IS NOT NULL`, ch.id, ch.digest, key, c.id, ch.ttl.Seconds(), t.family, z0.At(ctx)).Scan(&sent)

@@ -110,8 +110,8 @@ func RefusedOrHidden(code int, out map[string]any, row string) bool {
 // Lint is the test lint of 19.11 over the Go files of the ERP's tests under root (each _test.go, and every file of a helper package whose name
 // ends in "test", this file aside; testdata is skipped): each place that names a 403 (the literal 403, as a number or a string, and
 // http.StatusForbidden), which an assert passes through Refused instead, and each `if` or `case` whose whole condition is a status of success
-// (a 2xx, http.StatusOK and its kin, `< 300`, `/100 == 2`, an `||` of them, a case list on the status) and whose body fails the test, a refusal
-// asserted by "not a success", which names no refusal at all. A finding is "file:line: what".
+// (a 2xx, http.StatusOK and its kin, `< 300`, `>= 200 && < 300`, `/100 == 2`, an `||` of them, a case list on the status) and whose body fails the
+// test, a refusal asserted by "not a success", which names no refusal at all. A finding is "file:line: what".
 func Lint(root string) (found []string, err error) {
 	fset := token.NewFileSet()
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -150,7 +150,9 @@ func Lint(root string) (found []string, err error) {
 			case *ast.SwitchStmt: // a case on the status (switch c { case 200, 201: }) or a case of conditions (switch { case c == 200: })
 				for _, s := range x.Body.List {
 					c := s.(*ast.CaseClause)
-					ok := func(e ast.Expr) bool { return x.Tag == nil && success(e) || x.Tag != nil && twoXX(e) }
+					ok := func(e ast.Expr) bool {
+						return x.Tag == nil && success(e) || x.Tag != nil && (twoXX(e) || hundreds(x.Tag) && isInt(e, "2"))
+					}
 					if len(c.List) > 0 && !slices.ContainsFunc(c.List, func(e ast.Expr) bool { return !ok(e) }) && fails(&ast.BlockStmt{List: c.Body}) {
 						add(c.Pos(), "a refusal asserted as no success: assert the refusal (erptest.Refused for a 403, with its row)")
 					}
@@ -163,7 +165,8 @@ func Lint(root string) (found []string, err error) {
 	return found, err
 }
 
-// success says e is a status of success and nothing else: `x == 2xx` (twoXX), `x < 300`, `x/100 == 2`, or an `||` of them.
+// success says e is a status of success and nothing else: `x == 2xx` (twoXX), `x < 300` (or `<= 299`), one of those beside `x >= 200` (or `> 199`),
+// `x/100 == 2`, or an `||` of them, a comparison written either way round.
 func success(e ast.Expr) bool {
 	b, ok := ast.Unparen(e).(*ast.BinaryExpr)
 	if !ok {
@@ -172,15 +175,51 @@ func success(e ast.Expr) bool {
 	switch b.Op {
 	case token.LOR:
 		return success(b.X) && success(b.Y)
+	case token.LAND:
+		return from200(b.X) && success(b.Y) || success(b.X) && from200(b.Y)
+	}
+	x, op, y := constantRight(b)
+	switch op {
 	case token.LSS:
-		return isInt(b.Y, "300")
+		return isInt(y, "300") || isStatus(y, "StatusMultipleChoices")
+	case token.LEQ:
+		return isInt(y, "299")
 	case token.EQL:
-		if q, ok := ast.Unparen(b.X).(*ast.BinaryExpr); ok && q.Op == token.QUO && isInt(q.Y, "100") {
-			return isInt(b.Y, "2")
-		}
-		return twoXX(b.X) || twoXX(b.Y)
+		return twoXX(y) || hundreds(x) && isInt(y, "2")
 	}
 	return false
+}
+
+// from200 says e is the lower bound of a success: `x >= 200` or `x > 199`.
+func from200(e ast.Expr) bool {
+	b, ok := ast.Unparen(e).(*ast.BinaryExpr)
+	if !ok {
+		return false
+	}
+	_, op, y := constantRight(b)
+	return op == token.GEQ && (isInt(y, "200") || isStatus(y, "StatusOK")) || op == token.GTR && isInt(y, "199")
+}
+
+// constantRight is the comparison b with its constant (a literal or a status of net/http) on the right: `300 > x` is `x < 300`.
+func constantRight(b *ast.BinaryExpr) (x ast.Expr, op token.Token, y ast.Expr) {
+	turned := map[token.Token]token.Token{token.EQL: token.EQL, token.LSS: token.GTR, token.GTR: token.LSS, token.LEQ: token.GEQ, token.GEQ: token.LEQ}
+	_, literal := ast.Unparen(b.X).(*ast.BasicLit)
+	if op, ok := turned[b.Op]; ok && (literal || twoXX(b.X) || isStatus(b.X, "StatusMultipleChoices")) {
+		return b.Y, op, b.X
+	}
+	return b.X, b.Op, b.Y
+}
+
+// hundreds says e is the class of a status, x/100.
+func hundreds(e ast.Expr) bool {
+	q, ok := ast.Unparen(e).(*ast.BinaryExpr)
+	return ok && q.Op == token.QUO && isInt(q.Y, "100")
+}
+
+// isStatus says e is one of the names of net/http's statuses.
+func isStatus(e ast.Expr, names ...string) bool {
+	s, ok := ast.Unparen(e).(*ast.SelectorExpr)
+	return ok && slices.Contains(names, s.Sel.Name)
 }
 
 // statusOK are the names of net/http's statuses of success.
@@ -189,13 +228,8 @@ var statusOK = []string{"StatusOK", "StatusCreated", "StatusAccepted", "StatusNo
 
 // twoXX says e is a status of success: an int literal 2xx, or http.StatusOK and the others of statusOK.
 func twoXX(e ast.Expr) bool {
-	switch v := ast.Unparen(e).(type) {
-	case *ast.BasicLit:
-		return v.Kind == token.INT && len(v.Value) == 3 && v.Value[0] == '2'
-	case *ast.SelectorExpr:
-		return slices.Contains(statusOK, v.Sel.Name)
-	}
-	return false
+	l, ok := ast.Unparen(e).(*ast.BasicLit)
+	return ok && l.Kind == token.INT && len(l.Value) == 3 && l.Value[0] == '2' || isStatus(e, statusOK...)
 }
 
 // isInt says e is the int literal v.

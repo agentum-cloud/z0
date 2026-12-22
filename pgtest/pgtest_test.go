@@ -191,7 +191,10 @@ func TestFromDDLRefusesADatabaseTheTestChanged(t *testing.T) {
 	ddl := []string{fmt.Sprintf(`CREATE TABLE t (n bigint, s text); INSERT INTO t VALUES (%d); CREATE INDEX ti ON t (n); CREATE SEQUENCE q;
 		CREATE RULE r AS ON UPDATE TO t DO ALSO NOTIFY a; CREATE FOREIGN DATA WRAPPER w; CREATE FUNCTION h(x int) RETURNS int LANGUAGE sql AS 'SELECT x';
 		CREATE FUNCTION g() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; END;
-		CREATE AGGREGATE agg(int) (SFUNC = int4pl, STYPE = int, INITCOND = '0'); CREATE OPERATOR FAMILY fam USING hash`, time.Now().UnixNano())}
+		CREATE AGGREGATE agg(int) (SFUNC = int4pl, STYPE = int, INITCOND = '0'); CREATE OPERATOR FAMILY fam USING hash;
+		CREATE TEXT SEARCH DICTIONARY dict (TEMPLATE = simple); CREATE TEXT SEARCH CONFIGURATION conf (COPY = simple);
+		CREATE CONVERSION conv FOR 'UTF8' TO 'LATIN1' FROM utf8_to_iso8859_1;
+		CREATE OPERATOR CLASS opc FOR TYPE int4 USING hash AS OPERATOR 1 =, FUNCTION 1 hashint4(int4)`, time.Now().UnixNano())}
 	t.Run("changes", func(t *testing.T) {
 		for i, change := range []string{
 			"CREATE TABLE extra (x int)",
@@ -237,6 +240,18 @@ func TestFromDDLRefusesADatabaseTheTestChanged(t *testing.T) {
 			"CREATE CONVERSION cv FOR 'UTF8' TO 'LATIN1' FROM utf8_to_iso8859_1",
 			"CREATE OPERATOR CLASS oc FOR TYPE int4 USING hash FAMILY fam AS OPERATOR 1 =, FUNCTION 1 hashint4(int4)",
 			"CREATE OPERATOR FAMILY fam2 USING hash",
+			// the other settings of an aggregate, and an ALTER of the rarer kinds
+			"CREATE OR REPLACE AGGREGATE agg(int) (SFUNC = int4pl, STYPE = int, INITCOND = '0', COMBINEFUNC = int4pl)",
+			"CREATE OR REPLACE AGGREGATE agg(int) (SFUNC = int4pl, STYPE = int, INITCOND = '0', PARALLEL = SAFE)",
+			"CREATE OR REPLACE AGGREGATE agg(int) (SFUNC = int4pl, STYPE = int, INITCOND = '0', SORTOP = >)",
+			"CREATE OR REPLACE AGGREGATE agg(int) (SFUNC = int4pl, STYPE = int, INITCOND = '0', MSFUNC = int4pl, MINVFUNC = int4mi, MSTYPE = int)",
+			"ALTER TEXT SEARCH DICTIONARY dict (STOPWORDS = english)",
+			"ALTER TEXT SEARCH CONFIGURATION conf DROP MAPPING FOR word",
+			"ALTER CONVERSION conv RENAME TO conv2",
+			"ALTER OPERATOR CLASS opc USING hash RENAME TO opc2",
+			"ALTER OPERATOR FAMILY fam USING hash ADD FUNCTION 1 (int4) hashint4(int4)",
+			"ALTER OPERATOR FAMILY fam USING hash ADD OPERATOR 1 = (int4, int4)",
+			"ALTER FOREIGN DATA WRAPPER w OPTIONS (ADD a 'b')",
 		} {
 			t.Run(strconv.Itoa(i), func(t *testing.T) {
 				t.Parallel() // the dropped databases share their checkpoints

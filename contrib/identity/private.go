@@ -87,8 +87,8 @@ func (Token) Indexes() []z0.Index {
 	return []z0.Index{z0.Fields("expires_at"), z0.Unique("family").WhereIn("kind", "browser")}
 }
 
-// OTP is a code mailed to an address (the table otp): its challenge's digest and the digest of the challenge with the code, the purpose, and
-// what its verify needs (the user, the new address of a change, the family of the session that asked, the pair of an identity proof). A code
+// OTP is a code mailed to an address (the table otp): its challenge's digest and the digest of the challenge with the code, the address (email: of
+// a change, the new one), the purpose, and what its verify needs (the user, the family of the session that asked, the pair of an identity proof). A code
 // of a sign-up by an address with no account names no user.
 type OTP struct{ z0.Schema }
 
@@ -103,7 +103,6 @@ func (OTP) Fields() []z0.Field {
 		z0.Int("attempts").Default(0),
 		z0.Time("expires_at"),
 		z0.Time("used_at").Optional(),
-		z0.Email("address").MaxLen(maxEmail).Optional(),
 		z0.String("family").MaxLen(36).Optional(),
 		z0.Bool("signup").Default(false),
 		z0.String("link_issuer").MaxLen(2000).Optional(),

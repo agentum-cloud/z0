@@ -466,7 +466,7 @@ func (m *Identity) MarkVerified(ctx context.Context, id string, signup bool) (ch
 		if e := tx.SQL().QueryRow(ctx, `SELECT email_key FROM users WHERE id = $1`, id).Scan(&key); e != nil {
 			return nil
 		}
-		out, _, e := m.win(ctx, tx, PurposeVerify, key, id, signup, "", nil, kept{})
+		out, _, e := m.win(ctx, tx, PurposeVerify, key, id, signup, "", kept{})
 		changed = out == proved
 		return e
 	})

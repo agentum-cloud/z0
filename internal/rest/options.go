@@ -45,19 +45,24 @@ func WithOutsideRead(read approval.Outside) Option {
 
 // OutsideItem is one /batch item of an override that writes outside the batch's SERIALIZABLE transaction: its row (operationId), the record
 // and the approval_request it cites ("" for none), and the version its if_match (the If-Match of its route) names: 0 for none, -1 for a
-// validator z0 did not issue, which matches no version.
+// validator z0 did not issue or an empty header, which matches no version.
 type OutsideItem struct {
 	Row, ID, Cites string
 	IfMatch        int64
 }
 
-// IfMatch is the version the If-Match header of req names, as a write's route reads it: 0 when there is none, it is empty (as absent), or
-// it is * (an outbox move takes the header when it is sent, so * is no condition: RFC 9110 13.1.1 makes it true for a row that exists, and
-// the read answers 404 for one that does not), -1 for a validator z0 did not issue (weak, or not a version), which matches no version. ok is
-// false when the header cannot be used (several, a list, or not quoted): the problem is answered. It never answers 428.
+// IfMatch is the version the If-Match header of req names, as a write's route reads it: 0 when there is none, or it is * (an outbox move
+// takes the header when it is sent, so * is no condition: RFC 9110 13.1.1 makes it true for a row that exists, and the read answers 404 for
+// one that does not), -1 for a validator z0 did not issue (weak, or not a version) and for a header with no member (empty: a list that no
+// row's tag is in, so the condition is false), which match no version. ok is false when the header cannot be used (several, a list, or not
+// quoted): the problem is answered. It never answers 428.
 func IfMatch(w http.ResponseWriter, req *http.Request) (version int64, ok bool) {
-	if v := req.Header.Values("If-Match"); len(v) == 0 || len(v) == 1 && (strings.TrimSpace(v[0]) == "" || strings.TrimSpace(v[0]) == "*") {
+	v := req.Header.Values("If-Match")
+	switch {
+	case len(v) == 0, len(v) == 1 && strings.TrimSpace(v[0]) == "*":
 		return 0, true
+	case strings.Trim(strings.Join(v, ","), ", \t") == "": // the elements of a list may be empty (RFC 9110 5.6.1.2)
+		return -1, true
 	}
 	return ifMatch(w, req)
 }

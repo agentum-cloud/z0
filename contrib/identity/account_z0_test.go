@@ -292,7 +292,7 @@ func TestPasswordChangeRevokedAndThrottled(t *testing.T) {
 var codeRe = regexp.MustCompile(`^[0-9]{8}$`)
 
 // POST /email sends a verify code to the NEW address and answers the same for a free and a taken one; a key, a stale login with no
-// current password and a refused address change nothing and send nothing.
+// current password and a refused address change nothing and send nothing. The code of the free one then changes the address.
 func TestEmailChangeStarts(t *testing.T) {
 	t.Parallel()
 	mails := make(inbox, 20)
@@ -319,7 +319,7 @@ func TestEmailChangeStarts(t *testing.T) {
 	if withUser != 1 || noUser != 1 {
 		t.Errorf("rows for the user %d, with no user %d", withUser, noUser)
 	}
-	if n := r.count(t, `SELECT count(*) FROM otp WHERE purpose = 'change' AND address = 'new@example.com'`); n != 1 { // as core keeps an Email; the mail went to the typed one
+	if n := r.count(t, `SELECT count(*) FROM otp WHERE purpose = 'change' AND email = 'new@example.com'`); n != 1 { // as core keeps an Email; the mail went to the typed one
 		t.Errorf("%d codes of the change keep the new address as its key, want 1", n)
 	}
 	if c, _, _ := r.do(t, "POST", "/auth/email", key, `{"email":"k@example.com"}`); c != 403 {
@@ -348,6 +348,9 @@ func TestEmailChangeStarts(t *testing.T) {
 	_ = r.pool.QueryRow(context.Background(), `SELECT email FROM users WHERE id = $1`, id).Scan(&email)
 	if email != "eve@example.com" {
 		t.Errorf("the address changed before the code: %s", email)
+	}
+	if c, out := r.prove(t, s(free, "challenge"), "new@example.com", "change", m.Code, ""); c != 204 || r.userID(t, "new@example.com") != id {
+		t.Errorf("the code of the free address: %d %v, want 204 and the address changed", c, out)
 	}
 }
 

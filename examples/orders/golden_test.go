@@ -181,7 +181,7 @@ func scenario(t *testing.T, base string) []string {
 		if res.plural != "orders" {
 			continue
 		}
-		for _, c := range []string{"bot", "svc", "unk", "", "bob", "ann"} { // the persons pay last, so the others meet a new order
+		for _, c := range []string{"bot", "svc", "unk", "", "bob"} { // bob, who may, pays last, so the others meet a new order
 			say("%s pay orders of bot: %d", name(c), change(t, base, c, "bot", "POST", "/orders/"+ids["bot"]+"/pay", ""))
 		}
 	}

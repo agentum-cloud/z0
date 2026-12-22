@@ -519,6 +519,51 @@ func TestARenamedReplacementOfAPluginsTypeIsRefused(t *testing.T) {
 	if code := run(t.Context(), []string{"ddl"}, envOf(), nil, &out, &errs, []Interface{MyHoard{}}, keeper); code != 2 || !strings.Contains(errs.String(), want) {
 		t.Errorf("ddl: exit %d %q, want 2: %s", code, errs.String(), want)
 	}
+	// a plugin that lists a pointer: the same words, the hint included
+	_, byPointer := WithPlugin(Plugin{Name: "keeper", Schemas: []Interface{&Hoard{}}})
+	for _, app := range []Interface{MyHoard{}, &MyHoard{}, PtrHoard{&Hoard{}}} {
+		wants := []string{want, "; name it Hoard"}
+		if _, ptr := app.(PtrHoard); ptr {
+			wants[0] = `the app's type z0.PtrHoard (resource "ptr_hoard") embeds the type z0.Hoard (resource "hoard") of the plugin "keeper"`
+		}
+		if _, err := New([]Interface{app}, byPointer); err == nil || exitCode(err) != 2 || !strings.Contains(err.Error(), wants[0]) || !strings.HasSuffix(err.Error(), wants[1]) {
+			t.Errorf("New with %T: %v, want %q", app, err, wants)
+		}
+	}
+}
+
+// PtrHoard embeds a pointer to the plugin's type; DeepHoard has one at depth two.
+type (
+	PtrHoard  struct{ *Hoard }
+	DeepHoard struct{ PtrHoard }
+)
+
+// A schema whose embedded pointer is nil is refused at the start, naming the type and the pointer: its promoted methods would panic. It is one of
+// the app or of a plugin, at any depth, and whether or not a plugin lists the embedded type; with a value in the pointer it is a resource.
+func TestANilEmbeddedPointerIsRefusedAtTheStart(t *testing.T) {
+	t.Parallel()
+	_, keeper := WithPlugin(Plugin{Name: "keeper", Schemas: []Interface{Hoard{}}})
+	_, holder := WithPlugin(Plugin{Name: "holder", Schemas: []Interface{PtrHoard{}}})
+	for name, c := range map[string]struct {
+		app  Interface
+		opts []Option
+		want string
+	}{
+		"the app's":              {PtrHoard{}, nil, "z0: schema z0.PtrHoard: the embedded *z0.Hoard is nil"},
+		"a nil pointer to it":    {(*PtrHoard)(nil), nil, "z0: schema z0.PtrHoard: the embedded *z0.Hoard is nil"},
+		"at depth two":           {DeepHoard{}, nil, "z0: schema z0.DeepHoard: the embedded *z0.Hoard is nil"},
+		"of a plugin's type":     {PtrHoard{}, []Option{keeper}, "z0: schema z0.PtrHoard: the embedded *z0.Hoard is nil"},
+		"in a plugin's own list": {Kist{}, []Option{holder}, "z0: schema z0.PtrHoard: the embedded *z0.Hoard is nil"},
+	} {
+		if _, err := New([]Interface{c.app}, c.opts...); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+	}
+	for _, s := range []Interface{PtrHoard{&Hoard{}}, DeepHoard{PtrHoard{&Hoard{}}}} {
+		if r, _, err := resourceOf(s); err != nil || len(r.Fields) == 0 {
+			t.Errorf("%T with a value: %v, %d fields", s, err, len(r.Fields))
+		}
+	}
 }
 
 // An app type of the plugin type's name that embeds it replaces it and stays the plugin's: a Do as keeper's handler opens its Secret, the app's

@@ -501,10 +501,11 @@ const WarnAfterDecided = "write_after_decided"
 // checkSinks warns write_after_decided for each allow row of t that may judge a patch, an update or a delete with no atom on the state f,
 // where f is a field of res an action moves from its From: the row then holds at a sink of f, a state some action leads to and none leads
 // out of (the deciding state: approved, paid, cancelled), so the write is allowed after the state that decided it. An atom $old.f reads the
-// stored state on a write; $new.f and f do only when f is Strict (only an action moves it, so a write leaves it as it is; else a patch moves
-// it). A write is kept when some state field has each sink of that field kept by a deny row with such an atom on it that may hold there on
-// that write (one frozen row: G1's approved-bill-kept, or one row per sink; a field with no sink freezes nothing), and a row with a top-level
-// conjunct on $request.handler is the module's code, not a principal's grant: neither warns. An action is no write here: its own From guards
+// stored state on a write, and so does f (a write is judged on the record it finds as well as on the one it leaves); $new.f does only when f is
+// Strict (only an action moves it, so a write leaves it as it is; else a patch moves it). A write is kept when some state field has each sink of
+// that field kept by a deny row with such an atom on it that may hold there on that write (one frozen row: G1's approved-bill-kept, or one row
+// per sink; a field with no sink freezes nothing), or by one that cannot be false on that write, whatever it reads (no delete at all), and a
+// row with a top-level conjunct on $request.handler is the module's code, not a principal's grant: neither warns. An action is no write here: its own From guards
 // it, and a free action (prioritize an escalated ticket) is meant to run late. An atom scan, as checkRows is: it never refuses, and a row whose atom
 // on f leaves a sink in still saves quiet.
 func checkSinks(cat App, res model.Resource, t Table) (warns []Warning) {
@@ -513,11 +514,11 @@ func checkSinks(cat App, res model.Resource, t Table) (warns []Warning) {
 		return nil
 	}
 	states := stateFields(res)
-	names := func(f string) []string { // $old.f; $new.f or f only when f is Strict (else a patch moves it)
+	names := func(f string) []string { // $old.f and f; $new.f only when f is Strict (else a patch moves it)
 		if d, _ := res.Field(f); d.Strict {
-			return []string{"$old." + f, "$new." + f, f}
+			return []string{"$old." + f, f, "$new." + f}
 		}
-		return []string{"$old." + f}
+		return []string{"$old." + f, f}
 	}
 	reads := func(r *planRow, f string) (found bool) {
 		ns := names(f)
@@ -535,7 +536,8 @@ func checkSinks(cat App, res model.Resource, t Table) (warns []Warning) {
 	}
 	writes := []string{string(model.OpPatch), string(model.OpUpdate), string(model.OpDelete)}
 	// The deny rows freeze the write w when, for some state field g, each sink of g is kept by one that reads g and may hold there on w, the
-	// action and the state read together ($old.status eq new holds at none; one row on paid and one on cancelled hold at both, 1151 F3a).
+	// action and the state read together ($old.status eq new holds at none; one row on paid and one on cancelled hold at both, 1151 F3a), or by
+	// one that cannot be false there, whether or not it reads g.
 	// ponytail: a deny on any state field freezes every one; a flag sink (a bill's due) is kept by the deny on its status only through a
 	// cross-field invariant the scan cannot see, so asking for a deny on f itself warns there. Narrow it when the lint reads invariants.
 	frozen := func(w string) bool {
@@ -547,8 +549,8 @@ func checkSinks(cat App, res model.Resource, t Table) (warns []Warning) {
 					is[n] = s
 				}
 				return !slices.ContainsFunc(p.rows, func(r planRow) bool {
-					may, _ := namesAre(r.when, is)
-					return r.then.Effect == deny && may && r.when != nil && reads(&r, g)
+					may, mayNot := namesAre(r.when, is) // no when: it holds
+					return r.then.Effect == deny && may && (!mayNot || reads(&r, g))
 				})
 			})
 		})

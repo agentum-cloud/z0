@@ -224,7 +224,7 @@ func outboxRun(ctx context.Context, peers map[string]model.Resource, st *postgre
 
 // outboxBind binds the approval_request every cited item names, all in ONE SERIALIZABLE transaction that reads no outbox row (recs are the rows
 // as the View of outboxRun read them): it commits before any statement runs, and a refusal of one leaves every request as it was. dry checks
-// every citation and rolls the transaction back: a dry run marks no request used.
+// every citation and rolls the transaction back: a dry run marks no request used. An error that is no item's names none, -1, as Store.OutboxSteps'.
 // Law: OverridePaths.override_four_eyes
 func outboxBind(ctx, qctx context.Context, peers map[string]model.Resource, st *postgres.Store, items []rest.OutsideItem, moves []string, recs []model.Record, dry bool) (int, error) {
 	res := peers[outboxResource]
@@ -233,8 +233,9 @@ func outboxBind(ctx, qctx context.Context, peers map[string]model.Resource, st *
 		ops[o.ID] = o
 	}
 	failed := -1
+	var itemErr error // the error of the item failed, maybe of an earlier try
+	at := func(i int, err error) error { failed, itemErr = i, err; return err }
 	err := st.Do(ctx, func(tx model.Tx) error {
-		failed = -1
 		for i, it := range items {
 			if it.Cites == "" {
 				continue
@@ -243,12 +244,10 @@ func outboxBind(ctx, qctx context.Context, peers map[string]model.Resource, st *
 				return engine.AllowedOn(model.Verified(qctx, model.VerifiedFrom(c)), tx, peers, outboxAsk(moves[i], recs[i]))
 			}
 			if err := appr.BindOutside(ctx, tx, ops[it.Row], res, it.ID, recs[i], it.Cites, ask); err != nil {
-				failed = i
-				return err
+				return at(i, err)
 			}
 			if outboxStale(it, recs[i]) { // after the action's question, as for an item that cites nothing: the 412 rolls the binding back
-				failed = i
-				return errOutboxPrecondition
+				return at(i, errOutboxPrecondition)
 			}
 		}
 		if dry {
@@ -258,6 +257,9 @@ func outboxBind(ctx, qctx context.Context, peers map[string]model.Resource, st *
 	})
 	if errors.Is(err, errDryBind) {
 		err = nil
+	}
+	if !errors.Is(err, itemErr) {
+		failed = -1
 	}
 	return failed, err
 }

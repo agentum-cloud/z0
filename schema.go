@@ -149,18 +149,48 @@ func copyOf(s Interface, t reflect.Type) Interface {
 	return pv.Interface().(Interface)
 }
 
-// resourceOf makes the resource of one schema type; its errors are those of the type and of its builders, not yet those of validation.
-// A resource with no name is one the type could not give.
-func resourceOf(s Interface) (model.Resource, where, error) {
-	t := reflect.TypeOf(s)
+// elem is the type t with its pointers taken off, nil for nil.
+func elem(t reflect.Type) reflect.Type {
 	for t != nil && t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
+	return t
+}
+
+// nilEmbed is the type of an embedded pointer or interface of v, at any depth, that is nil (a method v has through it panics), nil for none.
+func nilEmbed(v reflect.Value, seen map[reflect.Type]bool) reflect.Type {
+	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
+		if v.IsNil() {
+			return v.Type()
+		}
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Struct || seen[v.Type()] {
+		return nil
+	}
+	seen[v.Type()] = true
+	for i := range v.NumField() {
+		if v.Type().Field(i).Anonymous {
+			if t := nilEmbed(v.Field(i), seen); t != nil {
+				return t
+			}
+		}
+	}
+	return nil
+}
+
+// resourceOf makes the resource of one schema type; its errors are those of the type and of its builders, not yet those of validation.
+// A resource with no name is one the type could not give.
+func resourceOf(s Interface) (model.Resource, where, error) {
+	t := elem(reflect.TypeOf(s))
 	if t == nil || t.Name() == "" {
 		return model.Resource{}, where{}, fmt.Errorf("z0: schema %T: want a named type that embeds z0.Schema", s)
 	}
 	name := t.Name()
 	v := copyOf(s, t)
+	if e := nilEmbed(reflect.ValueOf(v), map[reflect.Type]bool{}); e != nil {
+		return model.Resource{}, where{}, fmt.Errorf("z0: schema %v: the embedded %v is nil: list the type with a value in it, or embed %v itself", t, e, elem(e))
+	}
 	r := model.Resource{Name: snake(name), Plural: rules.Pluralize(snake(name))}
 	w := where{fields: fieldsPos(t), field: map[string]pos{}}
 	var errs []error

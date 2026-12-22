@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -217,9 +218,9 @@ func TestAnOutboxMoveHonoursIfMatch(t *testing.T) {
 	t.Parallel()
 	f := obApp(t, apVerify, allowAll())
 	dead := f.row("ghost", "dead")
-	for _, tag := range []string{`"2"`, `W/"1"`, `"x"`} {
+	for _, tag := range []string{`"2"`, `W/"1"`, `"x"`, ""} { // an empty If-Match is a list no row's tag is in (never 428: the route needs no If-Match)
 		code, b := f.do(apAlice, "POST", "/outbox_messages/"+dead+"/retry", "", "If-Match", tag)
-		mustHave(t, "a retry with If-Match "+tag, code, b, 412, "precondition_failed")
+		mustHave(t, "a retry with If-Match "+strconv.Quote(tag), code, b, 412, "precondition_failed")
 	}
 	code, b := f.do(apAlice, "POST", "/batch", `{"operations":[{"resource":"outbox_messages","op":"retry","id":"`+dead+`","if_match":2}]}`)
 	mustHave(t, "a batch retry with if_match 2", code, b, 412, "precondition_failed", `"index":0`)
@@ -246,11 +247,6 @@ func TestAnOutboxMoveHonoursIfMatch(t *testing.T) {
 	fourth := f.row("ghost", "dead")
 	if code, b = f.do(apAlice, "POST", "/outbox_messages/"+fourth+"/discard", ""); code != 204 {
 		t.Errorf("a discard with no If-Match: %d %s", code, b)
-	}
-	// 19.13b nit: an empty If-Match is no condition, as none (never 428: the route needs no If-Match)
-	fifth := f.row("ghost", "dead")
-	if code, b = f.do(apAlice, "POST", "/outbox_messages/"+fifth+"/retry", "", "If-Match", ""); code != 204 {
-		t.Errorf("a retry with an empty If-Match: %d %s, want 204", code, b)
 	}
 }
 

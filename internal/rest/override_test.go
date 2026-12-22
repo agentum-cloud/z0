@@ -213,8 +213,9 @@ func TestABatchOfOutsideMovesIsTheRunners(t *testing.T) {
 }
 
 // IfMatch is the optional If-Match of an outbox move (W6-OV L-5): none is 0, a version of z0's either form is that version, one z0 did
-// not issue is -1, * is no condition (19.13b L-2: a read of a row that is not there answers 404), an empty header is none (never 428), and
-// a header that cannot be used is answered (400 for a list) and refused.
+// not issue is -1, * is no condition (19.13b L-2: a read of a row that is not there answers 404), a header with no member (empty, or commas alone,
+// on one line or two) is -1 too, a condition no row meets (RFC 9110 13.1.1), never 428, and a header that cannot be used is answered (400 for a
+// list) and refused.
 func TestIfMatchIsOptionalAndReadAsAWritesIs(t *testing.T) {
 	t.Parallel()
 	const none = "(none)"
@@ -223,7 +224,7 @@ func TestIfMatchIsOptionalAndReadAsAWritesIs(t *testing.T) {
 		want int64
 		ok   bool
 		code int
-	}{{none, 0, true, 200}, {"", 0, true, 200}, {" ", 0, true, 200}, {`"3"`, 3, true, 200}, {`"3.z0"`, 3, true, 200}, {`W/"3"`, -1, true, 200}, {`"x"`, -1, true, 200}, {"*", 0, true, 200}, {" * ", 0, true, 200}, {`"1", "2"`, 0, false, 400}, {`*, "2"`, 0, false, 400}} {
+	}{{none, 0, true, 200}, {"", -1, true, 200}, {" ", -1, true, 200}, {" ,\t,", -1, true, 200}, {`"3"`, 3, true, 200}, {`"3.z0"`, 3, true, 200}, {`W/"3"`, -1, true, 200}, {`"x"`, -1, true, 200}, {"*", 0, true, 200}, {" * ", 0, true, 200}, {`"1", "2"`, 0, false, 400}, {`*, "2"`, 0, false, 400}} {
 		req := httptest.NewRequest("POST", "/outbox_messages/x/retry", nil)
 		if c.h != none {
 			req.Header.Set("If-Match", c.h)
@@ -233,6 +234,11 @@ func TestIfMatchIsOptionalAndReadAsAWritesIs(t *testing.T) {
 		if got != c.want || ok != c.ok || w.Code != c.code {
 			t.Errorf("If-Match %q: %d %v, answered %d; want %d %v %d", c.h, got, ok, w.Code, c.want, c.ok, c.code)
 		}
+	}
+	req := httptest.NewRequest("POST", "/outbox_messages/x/retry", nil)
+	req.Header["If-Match"] = []string{"", ""}
+	if got, ok := IfMatch(httptest.NewRecorder(), req); got != -1 || !ok {
+		t.Errorf("two empty If-Match lines: %d %v, want -1", got, ok)
 	}
 }
 

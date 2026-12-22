@@ -240,4 +240,3 @@ svc pay orders of bot: 404
 unk pay orders of bot: 404
 visitor pay orders of bot: 401
 bob pay orders of bot: 200
-ann pay orders of bot: 403

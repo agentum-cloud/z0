@@ -46,12 +46,12 @@ var errOtherPerson = errors.New("identity: the challenge is no more of the user 
 
 // judgeSQL counts and judges a guess ($4 the digest of the code) in ONE statement: a judgeable challenge has its attempts counted and is
 // spent when the code is right. Of any number of guesses at once at most identity.otp.attempts are judged and at most one succeeds: they all update the one
-// row. It returns whether the code was right, the user the challenge is for (NULL: none, the row is dead), the sign-up flag, for a
-// change, the new address as stored (its key) and, with an identity proof, the pair to link.
+// row. It returns whether the code was right, the user the challenge is for (NULL: none, the row is dead), the sign-up flag and,
+// with an identity proof, the pair to link.
 var judgeSQL = `
 UPDATE otp o SET attempts = attempts + 1, used_at = CASE WHEN code_digest = $4 THEN now() END
 WHERE ` + judgeable("$5::int") + `
-RETURNING used_at IS NOT NULL, user_id::text, signup, address, link_issuer, link_subject`
+RETURNING used_at IS NOT NULL, user_id::text, signup, link_issuer, link_subject`
 
 // kept is what a sign-up's challenge keeps for its verify: the pair of the identity proof (none for a password).
 type kept struct {
@@ -148,11 +148,11 @@ func (m *Identity) otpVerify(w http.ResponseWriter, r *http.Request) {
 		out, userID, old, right = refusedCode, "", "", false
 		p, challenge, enrol, refused, failed = pair{}, "", "", nil, nil
 		var signup bool
-		var uid, typed, linkIss, linkSub *string
+		var uid, linkIss, linkSub *string
 		if _, e := tx.Exec(r.Context(), lockSQL, idDigest(b.Challenge), key, b.Purpose, attempts); e != nil { // first
 			return e
 		}
-		e := tx.QueryRow(r.Context(), judgeSQL, idDigest(b.Challenge), key, b.Purpose, codeDigest(b.Challenge, b.Code), attempts).Scan(&right, &uid, &signup, &typed, &linkIss, &linkSub)
+		e := tx.QueryRow(r.Context(), judgeSQL, idDigest(b.Challenge), key, b.Purpose, codeDigest(b.Challenge, b.Code), attempts).Scan(&right, &uid, &signup, &linkIss, &linkSub)
 		if errors.Is(e, pgx.ErrNoRows) {
 			right = false
 			return nil
@@ -168,7 +168,7 @@ func (m *Identity) otpVerify(w http.ResponseWriter, r *http.Request) {
 		if linkIss != nil && linkSub != nil {
 			k.pair = proofOf{iss: *linkIss, sub: *linkSub}
 		}
-		out, old, e = m.win(r.Context(), dtx, b.Purpose, key, userID, signup, hash, typed, k)
+		out, old, e = m.win(r.Context(), dtx, b.Purpose, key, userID, signup, hash, k)
 		switch {
 		case e != nil || out != proved:
 			return e
@@ -227,7 +227,7 @@ const purposeChange = "change"
 // none, so whoever signed up with another person's address and his own proof is not linked to the account its owner verifies.
 //
 // Law: Accounts.account_through_admitted_door
-func (m *Identity) win(ctx context.Context, dtx z0.Tx, purpose, key, userID string, signup bool, hash string, typed *string, k kept) (out outcome, old string, err error) {
+func (m *Identity) win(ctx context.Context, dtx z0.Tx, purpose, key, userID string, signup bool, hash string, k kept) (out outcome, old string, err error) {
 	tx := dtx.SQL()
 	var emailKey, client string
 	var v *time.Time
@@ -274,15 +274,11 @@ func (m *Identity) win(ctx context.Context, dtx z0.Tx, purpose, key, userID stri
 			err = wrote(tx.Exec(ctx, setPassword, userID, hash))
 		}
 	case purposeChange:
-		address := key // the change's row keeps the new address as core keeps an Email: its key, in lower case
-		if typed != nil {
-			address = *typed
-		}
 		var exists bool
 		if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE email_key = $1 AND deleted_at IS NULL)`, key).Scan(&exists); err != nil || exists {
 			return taken, "", err
 		}
-		if err = actUser(dtx, userID, "change", map[string]any{"email": address, "email_key": key, "email_verified_at": instant(dtx)}); err != nil {
+		if err = actUser(dtx, userID, "change", map[string]any{"email": key, "email_key": key, "email_verified_at": instant(dtx)}); err != nil { //mutant:equivalent drop-cond a refused or failed write ends the Do whatever its function returns after it (z0.Do)
 			return refusedCode, "", err
 		}
 		err = deleteOpenCodes(ctx, tx, userID)
