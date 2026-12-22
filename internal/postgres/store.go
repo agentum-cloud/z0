@@ -310,9 +310,15 @@ func (s *Store) View(ctx context.Context, fn func(tx model.Tx) error) error {
 		fmt.Sprintf("set_config('statement_timeout', '%dms', true)", timeout.Milliseconds()))...)
 	run := func(tx pgx.Tx) error { return fn(&pgTx{ctx: ctx, s: s, q: tx}) }
 	var err error
-	if h, held := ctx.Value(snapshotKey{}).(*snapshot); held {
-		err = h.view(ctx, s.pool, opts, run)
-	} else {
+	h, held := ctx.Value(snapshotKey{}).(*snapshot)
+	if held && h.tx == nil { // the first read under WithSnapshot begins the transaction its end ends
+		h.tx, err = s.pool.BeginTx(ctx, opts)
+	}
+	switch {
+	case err != nil:
+	case held:
+		err = run(h.tx)
+	default:
 		err = pgx.BeginTxFunc(ctx, s.pool, opts, run)
 	}
 	pe, ok := errors.AsType[*pgconn.PgError](err)
@@ -357,18 +363,6 @@ func WithSnapshot(ctx context.Context) (context.Context, func()) {
 			_ = h.tx.Commit(context.WithoutCancel(ctx)) // read only: what was read stands whatever the commit answers
 		}
 	}
-}
-
-// view runs fn in the transaction of h, begun with opts on the first read.
-func (h *snapshot) view(ctx context.Context, pool *pgxpool.Pool, opts pgx.TxOptions, fn func(pgx.Tx) error) error {
-	if h.tx == nil {
-		tx, err := pool.BeginTx(ctx, opts)
-		if err != nil {
-			return err
-		}
-		h.tx = tx
-	}
-	return fn(h.tx)
 }
 
 // ReadCommitted runs fn in one READ COMMITTED transaction and hands it the outbox part of a Tx: the claim, the end and the purge of a runner,
