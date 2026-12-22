@@ -230,6 +230,33 @@ func TestRetryRun(t *testing.T) {
 	}
 }
 
+// TestGuardOneRun: one_run_per_record changes only while no run of the flow is live, a write that leaves it as it was is not asked, and one that
+// leaves it empty stores true.
+func TestGuardOneRun(t *testing.T) {
+	t.Parallel()
+	live := []map[string]any{{"id": "r", "status": RunRunning}}
+	for _, c := range []struct {
+		name     string
+		old, set any
+		rows     []map[string]any
+		code     string
+		kept     any
+	}{
+		{"off while a run is live", true, false, live, "run_live", false},
+		{"on while a run is live", false, true, live, "run_live", true},
+		{"off with no live run", true, false, nil, "", false},
+		{"unchanged while a run is live", true, true, live, "", true},
+		{"emptied, which is true, while a run is live", false, nil, live, "run_live", true},
+	} {
+		ctx := model.WithHooked(context.Background(), &model.Hooked{Reader: &txReader{rows: c.rows}})
+		rec := map[string]any{FieldOneRunPerRecord: c.set}
+		err := guardOneRun(ctx, model.Request{Op: model.OpPatch, Old: map[string]any{"id": "f", FieldOneRunPerRecord: c.old}}, rec)
+		if got := codeOf(err); got != c.code || c.code == "" && err != nil || rec[FieldOneRunPerRecord] != c.kept {
+			t.Errorf("%s: %v, stored %v, want %q and %v", c.name, err, rec[FieldOneRunPerRecord], c.code, c.kept)
+		}
+	}
+}
+
 // guardTx is the transaction of a run's call: the run and the step rows by id.
 type guardTx struct {
 	model.Tx

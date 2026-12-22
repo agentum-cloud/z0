@@ -72,7 +72,7 @@ const FieldScheduleStartedAt = "schedule_started_at"
 
 // DueOfKey is the due instant a schedule key or an `at` key names.
 func DueOfKey(key string) (time.Time, bool) {
-	if !strings.HasPrefix(key, TriggerPrefixAt) {
+	if !strings.HasPrefix(key, TriggerPrefixAt) { //mutant:equivalent drop-cond a schedule key has three parts too, its instant the last: read either way it names the same due
 		return ScheduleDue(key)
 	}
 	parts := strings.SplitN(strings.TrimPrefix(key, TriggerPrefixAt), ":", 3) // <flow>:<record>:<instant>

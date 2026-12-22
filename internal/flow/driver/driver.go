@@ -243,7 +243,7 @@ func (e *Engine) waitedFor(ctx context.Context, r model.Request) bool {
 	if id == "" {
 		return false
 	}
-	ws, err := model.ReaderFrom(ctx).List(fl.ResWait, 1, model.CondEq("resource", r.Resource), model.CondEq("record_id", id), model.CondEq("status", fl.WaitWaiting))
+	ws, err := model.ReaderFrom(ctx).List(fl.ResWait, 1, model.CondEq("resource", r.Resource), model.CondEq("record_id", id), model.CondEq("status", fl.WaitWaiting)) //mutant:equivalent const-swap only whether there is one is read: a second row changes no answer
 	if err != nil {
 		readFailed("flow: the waits for a write could not be read", err, "resource", r.Resource)
 	}
