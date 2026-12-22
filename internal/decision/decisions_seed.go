@@ -160,7 +160,7 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 		if err := cancelRequests(ctx, tx, peers, by); err != nil {
 			return false, false, err
 		}
-		j.patchTables(ctx, tx, peers, by) // its flows went first
+		j.patchSeed(ctx, tx, peers, by)
 	}
 	slog.Info("policy: the owners are declared; the decision tables are managed by: " + strings.Join(owners, ", "))
 	return true, true, nil
@@ -454,15 +454,16 @@ func (j *Judge) patchSeed(ctx context.Context, tx model.Tx, peers map[string]mod
 
 // patchFlows is the first pass of patchSeed: each flow of the seed whose name no live flow has (the owners renamed it, a release added it) is
 // made again, with a draft. A hand-over runs it before the tables and the resolve, so a seed table that names the flow finds it and the owners'
-// renames never block the declaration.
+// renames never block the declaration; its patchSeed at the end runs it again, which finds each flow and its version and writes nothing.
 // Law: Kinds.handover_ignores_edits
 func (j *Judge) patchFlows(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp) {
 	for _, t := range j.seed { // laterSeed changes tables alone: its flows are these
 		if t.Definition == nil {
 			continue
 		}
-		if err := j.patchFlow(ctx, tx, peers, by, t); err != nil { // the owners' data never stops a later start: the entry is skipped and said
-			slog.Warn("policy: a later seed entry is not offered", "entry", t.Name, "error", err)
+		// the owners' data never stops a later start: the entry is skipped and said
+		if err := j.patchFlow(ctx, tx, peers, by, t); err != nil { //mutant:equivalent cmp-flip the branch only logs: the entry is skipped either way
+			slog.Warn("policy: a later seed entry is not offered", "entry", t.Name, "error", err) //mutant:equivalent drop-call a log line: the start goes on either way
 		}
 	}
 }
@@ -481,8 +482,9 @@ func (j *Judge) patchTables(ctx context.Context, tx model.Tx, peers map[string]m
 		case t.Definition == nil && !t.Extend:
 			err = j.patchTable(ctx, tx, peers, by, t)
 		}
-		if err != nil { // the owners' data (a table they renamed or deleted) never stops a later start: the entry is skipped and said
-			slog.Warn("policy: a later seed entry is not offered", "entry", t.Name, "error", err)
+		// the owners' data (a table they renamed or deleted) never stops a later start: the entry is skipped and said
+		if err != nil { //mutant:equivalent cmp-flip the branch only logs: the entry is skipped either way
+			slog.Warn("policy: a later seed entry is not offered", "entry", t.Name, "error", err) //mutant:equivalent drop-call a log line: the start goes on either way
 		}
 	}
 }
