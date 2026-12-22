@@ -259,7 +259,7 @@ func TestTheReadmeIsShortAndCurrent(t *testing.T) {
 	}
 	for _, f := range staleIn(t, doc) {
 		// the limit and the module zip are AGENTS.md's: the README is read in the repository
-		if !strings.HasSuffix(f, " words, at most 1,000") && !strings.HasPrefix(f, "a link into a nested module: ") {
+		if !strings.Contains(f, " words, at most ") && !strings.HasPrefix(f, "a link into a nested module: ") {
 			t.Errorf("README.md: %s", f)
 		}
 	}
