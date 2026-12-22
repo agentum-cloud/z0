@@ -132,6 +132,16 @@ func TestCallsOfATextTakeAnEmail(t *testing.T) {
 // An argument that could not be read has its one fault and no second one: the kind of a value never read is not judged (call.go, `read &&`).
 func TestCallOfAnUnreadArgumentIsItsOneFault(t *testing.T) {
 	t.Parallel()
+	only := func(doc string, err error, want string) {
+		t.Helper()
+		var got []string
+		for _, c := range codes(err) {
+			got = append(got, c[strings.LastIndex(c, " ")+1:])
+		}
+		if !reflect.DeepEqual(got, []string{want}) {
+			t.Errorf("%s: faults %q, want exactly [%s] (%v)", doc, got, want, err)
+		}
+	}
 	fields := []Field{{Name: "mail", Kind: model.Types[model.Email].Name}}
 	for _, doc := range []string{`{"trim":[{"ref":"$record.nope"}]}`, `{"split_part":[{"ref":"$record.nope"},"@",2]}`} {
 		v, err := ParseValue([]byte(doc))
@@ -139,14 +149,16 @@ func TestCallOfAnUnreadArgumentIsItsOneFault(t *testing.T) {
 			t.Fatalf("%s: %v", doc, err)
 		}
 		_, _, err = RecordValue(v, fields)
-		var got []string
-		for _, c := range codes(err) {
-			got = append(got, c[strings.LastIndex(c, " ")+1:])
-		}
-		if !reflect.DeepEqual(got, []string{FaultUnknownPath}) {
-			t.Errorf("%s: faults %q, want exactly [%s] (%v)", doc, got, FaultUnknownPath, err)
-		}
+		only(doc, err, FaultUnknownPath)
 	}
+	// a fact whose value is a list is not read; its declared kind (a String, not a number abs takes) is not judged on top
+	const doc = `{"field":"amount","eq":{"abs":[{"ref":"$actor.region"}]}}`
+	n, err := ParseNode([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = n.Bind(env(map[string]any{"region": []any{"eu"}}, nil, nil))
+	only(doc, err, FaultNotScalar)
 }
 
 // The same in a bind, where Go computes: a fact of the kind Email is the text of a function, and a comparison with a String stays refused.
