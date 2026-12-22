@@ -302,6 +302,35 @@ func TestThePassReadsTheDatabasesClock(t *testing.T) {
 	}
 }
 
+// A pass whose read of the database's clock fails erases nothing: with the context cancelled it says nothing (the app is stopping), with the
+// context live (the pool closed) it says one line about the database's clock.
+func TestAPassWithNoClockErasesNothing(t *testing.T) {
+	t.Parallel()
+	a, ts, pool := retWorld(t, []Interface{Order{}}, map[string]string{"z0.data.erase_after@order": day1})
+	id := erased(t, ts.URL, "orders", `{"number":"a"}`)
+	ageDeleted(t, pool, "orders", id, 9) // due
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	var log bytes.Buffer
+	a.retain(cancelled, &log)
+	if log.Len() != 0 || rowCount(t, pool, "orders", id) != 1 {
+		t.Errorf("a cancelled pass: %q, the row left %d; want no line and the row", log.String(), rowCount(t, pool, "orders", id))
+	}
+	other, err := pgxpool.NewWithConfig(t.Context(), pool.Config()) // counts the rows once the app's pool is closed
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(other.Close)
+	pool.Close()
+	a.retain(t.Context(), &log)
+	if n := strings.Count(log.String(), "\n"); n != 1 || !strings.Contains(log.String(), "the database's clock") {
+		t.Errorf("a pass with the pool closed said %d lines: %q, want one about the database's clock", n, log.String())
+	}
+	if rowCount(t, other, "orders", id) != 1 {
+		t.Error("a pass with no clock erased the due row")
+	}
+}
+
 // The pass is judged by the rows as any request is: a table that admits no handler z0_retention erases nothing, and the pass says
 // so in one line.
 func TestThePassIsJudgedByRows(t *testing.T) {

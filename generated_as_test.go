@@ -46,6 +46,9 @@ func (Mailbox) Fields() []Field {
 	return []Field{Email("address").MaxLen(100), String("domain").GeneratedAs(`{"split_part":[{"ref":"$record.address"},"@",2]}`)}
 }
 
+// An AnnBox lists and gets only the records whose address is in a list of one mixed-case literal.
+type AnnBox struct{ Mailbox }
+
 // A Twicer has a Hook that sets its Generated field and a field of its own: the spy keeps what each write was judged on.
 type Twicer struct{ Schema }
 
@@ -70,6 +73,8 @@ func init() {
 	rowsOf[reflect.TypeOf(Twicer{})] = "[" + allowRow + "]"
 	rowsOf[reflect.TypeOf(Mailbox{})] = "[" + allowRow + "]"
 	rowsOf[reflect.TypeOf(BigLevy{})] = `[{"key":"big","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"total","gt":100}]},"then":{"effect":"allow"}},` +
+		`{"key":"make","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}}]`
+	rowsOf[reflect.TypeOf(AnnBox{})] = `[{"key":"ann","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"address","in":["Ann@Example.COM"]}]},"then":{"effect":"allow"}},` +
 		`{"key":"make","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}}]`
 	rowsOf[reflect.TypeOf(Signin{})] = `[{"key":"evil","when":{"all":[{"field":"$request.action","in":["update","patch"]},{"field":"$old.domain","eq":"evil.example"}]},"then":{"effect":"deny"}},` +
 		allowRow + `]`
@@ -173,6 +178,22 @@ func TestAGeneratedFieldIsReadOnGetAndList(t *testing.T) {
 	c, b := asUser(a, "ann", "GET", "/big_levies", "")
 	if c != 200 || !strings.Contains(b, `"total":200`) || strings.Contains(b, `"total":50`) {
 		t.Errorf("list: %d %s, want the record of total 200 alone", c, b)
+	}
+}
+
+// 19.13e D5: in over an Email in a list row is run by PostgreSQL: the mixed-case literal is read as its normal form at save, so the list returns
+// the stored lower-case address it names and not the other.
+func TestAListRowInOverAnEmailIsRunBySQL(t *testing.T) {
+	t.Parallel()
+	a := genApp(t, AnnBox{})
+	for _, addr := range []string{"ann@example.com", "bob@example.com"} {
+		if c, b := asUser(a, "ann", "POST", "/ann_boxes", `{"address":"`+addr+`"}`); c != 201 {
+			t.Fatalf("create %s: %d %s", addr, c, b)
+		}
+	}
+	c, b := asUser(a, "ann", "GET", "/ann_boxes", "")
+	if c != 200 || !strings.Contains(b, `"address":"ann@example.com"`) || strings.Contains(b, "bob@example.com") {
+		t.Errorf("list: %d %s, want ann's record alone", c, b)
 	}
 }
 

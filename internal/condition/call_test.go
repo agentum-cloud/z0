@@ -8,6 +8,7 @@ package condition
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -124,6 +125,26 @@ func TestCallsOfATextTakeAnEmail(t *testing.T) {
 		}
 		if _, err := RecordNode(n, fields); err == nil || !strings.Contains(strings.Join(codes(err), " "), FaultKindMismatch) {
 			t.Errorf("%s: %v (want %s)", name, err, FaultKindMismatch)
+		}
+	}
+}
+
+// An argument that could not be read has its one fault and no second one: the kind of a value never read is not judged (call.go, `read &&`).
+func TestCallOfAnUnreadArgumentIsItsOneFault(t *testing.T) {
+	t.Parallel()
+	fields := []Field{{Name: "mail", Kind: model.Types[model.Email].Name}}
+	for _, doc := range []string{`{"trim":[{"ref":"$record.nope"}]}`, `{"split_part":[{"ref":"$record.nope"},"@",2]}`} {
+		v, err := ParseValue([]byte(doc))
+		if err != nil {
+			t.Fatalf("%s: %v", doc, err)
+		}
+		_, _, err = RecordValue(v, fields)
+		var got []string
+		for _, c := range codes(err) {
+			got = append(got, c[strings.LastIndex(c, " ")+1:])
+		}
+		if !reflect.DeepEqual(got, []string{FaultUnknownPath}) {
+			t.Errorf("%s: faults %q, want exactly [%s] (%v)", doc, got, FaultUnknownPath, err)
 		}
 	}
 }

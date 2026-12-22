@@ -83,8 +83,9 @@ func (a *App) retain(ctx context.Context, stderr io.Writer) {
 // Law: Tokens.erase_one_clock
 func (a *App) dbNow(ctx context.Context) (at time.Time, err error) {
 	err = a.store.View(ctx, func(tx model.Tx) error {
-		c, ok := tx.(interface{ Now() (time.Time, error) }) // the Postgres transaction's, as a Hook's NowFrom reads it
-		if !ok {
+		// the Postgres transaction's, as a Hook's NowFrom reads it
+		c, ok := tx.(interface{ Now() (time.Time, error) })
+		if !ok { //mutant:equivalent drop-cond the store is PostgreSQL only: its transaction always has Now
 			return errors.New("the store's transaction has no clock of the database")
 		}
 		at, err = c.Now()
