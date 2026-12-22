@@ -410,6 +410,15 @@ const raiseMark = `INSERT INTO identity.client_marks AS m (client_id, consents_a
 // and its resume by the prune (every client: no parameter) end them. It is a step of its own, never a disjunct of grantsToPrune.
 const markedGrants = `revoked_at IS NULL AND updated_at <= identity.client_mark(oauth_grants.client_id)`
 
+// deadMarks deletes the marks that judge no grant: past (consents_after < now()), with no grant of the client that is not ended at or below it. Its
+// tokens were ended by the raise and a later grant is above it, so no reader's answer changes; a consent stamped at or below it is refused while it
+// stands, so none adds a live grant under it, and the transaction (SERIALIZABLE, pruneRows) reads the grants a racing consent writes. Without it a
+// stranger who cycles documents of their own (fetched, changed, evicted) would grow the table by one mark each time. A chunk of pruneRows: at most $1.
+// Law: ClientMark.marked_needs_new_consent
+const deadMarks = `DELETE FROM identity.client_marks WHERE ctid = ANY (ARRAY (SELECT k.ctid FROM identity.client_marks k WHERE k.consents_after < now()
+	AND NOT EXISTS (SELECT 1 FROM public.oauth_grants g WHERE g.client_id = k.client_id AND g.revoked_at IS NULL AND g.deleted_at IS NULL
+	  AND g.updated_at <= k.consents_after) LIMIT $1))`
+
 // endMarked runs the pass that ends the grants of the client id at or below its mark, a chunk at a time, each chunk its own transaction (pruneLive:
 // the engine's set delete as the module, the cascade to the tokens of each). A chunk the rows refuse (or a grant they hide) stops the pass and is
 // logged with the client: the grants left are dead for every reader (grantStale) and off the account page, and the hourly prune resumes the pass.

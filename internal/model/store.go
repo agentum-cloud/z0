@@ -150,6 +150,15 @@ type Store interface {
 	ReadCommitted(ctx context.Context, fn func(tx OutboxTx) error) error
 }
 
+// Announced is one write of Tx.UpdateAll: the record, and the op, the move, the hidden fields and the changed Secrets its announcement says
+// (Tx.Announce; the resource is UpdateAll's, the id the record's).
+type Announced struct {
+	Rec             Record
+	Op              Op
+	Action          string
+	Hidden, Secrets []string
+}
+
 // Tx is what a transaction can do. A Record handed to Insert or Update is
 // complete: id, version, created_*, updated_* and deleted_* are already set. Insert and Update leave rec as the Store
 // stored it: the PostgreSQL Store reads the row back (RETURNING), so a Generated field holds what the database gave it.
@@ -175,6 +184,9 @@ type Tx interface {
 	// Update replaces the record that has rec's id, with the same Unique rule. It
 	// returns ErrNotFound when there is no such record.
 	Update(resource string, rec Record) error
+	// UpdateAll is Update of the record of each of ws, each with its own announcement (what Announce would say of it), in ONE round trip: the
+	// writes of a set's members. Each record is left as Update leaves it; the first that fails stops the rest, its error Update's.
+	UpdateAll(resource string, ws []Announced) error
 	// Erase deletes the row of the record id for good (DELETE, with the announcement of the transaction's next write). It returns
 	// ErrNotFound when there is no such record and ErrStillNamed when another record still names it.
 	Erase(resource, id string) error

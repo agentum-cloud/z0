@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -32,6 +34,11 @@ func (t *table) rows(ctx context.Context, q db, hide, open bool, masked []string
 	if err != nil {
 		return nil, err
 	}
+	return t.read(rows, hide, open, masked)
+}
+
+// read is rows of the rows of a query already sent (a statement of a batch: UpdateAll), and closes them.
+func (t *table) read(rows pgx.Rows, hide, open bool, masked []string) ([]model.Record, error) {
 	defer rows.Close()
 	var out []model.Record
 	size := 0

@@ -6,6 +6,7 @@ package identity
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -287,6 +288,38 @@ func TestARefreshRacingTheRaiseIsRunAgainAndRefused(t *testing.T) {
 	})
 	if st, out, _ := newAgent(t, r.m).token(refreshForm(r, pair["refresh_token"].(string))); st == http.StatusOK {
 		t.Errorf("the retry of the refresh: %v", out)
+	}
+}
+
+// ClientMark, client_marks bounded (the security scan of 1b395ca0): the hourly prune deletes a mark that judges no grant (past, every grant of its
+// client at or below it ended) and keeps one with a live grant at or below it and one not yet past, so a stranger who cycles documents of their own
+// (each changed: a mark raised, no consent) leaves no mark behind.
+// Law: ClientMark.marked_needs_new_consent
+func TestThePruneDeletesTheMarksThatJudgeNoGrant(t *testing.T) {
+	t.Parallel()
+	r := markRig(t, noChunk)
+	ann := signed(t, r.m, "ann@example.com", goodPassword, true)
+	issued(t, r.m, r.client(), "ann@example.com", "scope", "notes:write offline_access") // the pass cannot end it (noChunk): live at the mark
+	r.change(t)
+	const ended, ahead = "https://ended.example.com/client", "https://ahead.example.com/client"
+	exec(t, r.pool, `INSERT INTO oauth_grants (id, version, created_at, updated_at, deleted_at, actor_id, client_id, scopes, audience, consent_kind)
+		VALUES (gen_random_uuid(), 1, now(), now(), now(), $1, $2, 'notes:read', $3, 'agent')`, ann, ended, apiRes) // its one grant, ended
+	exec(t, r.pool, raiseMark, ended)
+	exec(t, r.pool, `INSERT INTO identity.client_marks VALUES ($1, now() + interval '1 hour')`, ahead)
+	for i := range 20 { // the stranger's documents
+		exec(t, r.pool, raiseMark, fmt.Sprintf("https://stranger.example.com/%d", i))
+	}
+	r.m.chunk = 7
+	_, err := r.m.prune(appCtx(r.m)) // the chunk of ann's grant is refused (noChunk): the step's error, the marks pruned all the same
+	var kept string
+	if e := r.pool.QueryRow(context.Background(), `SELECT string_agg(client_id, ' ' ORDER BY client_id) FROM identity.client_marks`).Scan(&kept); e != nil {
+		t.Fatal(e)
+	}
+	if want := ahead + " " + r.id; kept != want {
+		t.Errorf("the marks after the prune (%v): %q, want %q", err, kept, want)
+	}
+	if n := countWhere(t, r.pool, "oauth_grants", "client_id = $1 AND revoked_at IS NULL AND deleted_at IS NULL", r.id); n != 1 || !asksConsent(t, r, "ann@example.com", "notes:write offline_access") {
+		t.Errorf("ann's grant under the kept mark: %d live, or answered with no new consent", n)
 	}
 }
 

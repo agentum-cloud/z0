@@ -427,8 +427,9 @@ CREATE OR REPLACE TRIGGER sessions_kept BEFORE DELETE ON public.sessions FOR EAC
 
 -- client_marks: the mark of a client whose metadata document changed (or did not match its address): a grant of the client last written (created or
 -- widened: updated_at) at or before consents_after is dead for every reader (grantStale), and the pass that ends such grants, one transaction per
--- chunk, picks them. The document's first transaction raises it and nothing lowers or deletes it: it lives here, never on a client_metadata row, which
--- a drop, an eviction or core's retention removes, and a lost mark would read as none.
+-- chunk, picks them. The document's first transaction raises it and nothing lowers it; the hourly prune deletes it once it is past and no grant of
+-- the client that is not ended stands at or below it (deadMarks: it judges no grant). It lives here, never on a client_metadata row, which a drop, an
+-- eviction or core's retention removes while a grant under it is live, and a lost mark would read as none.
 -- Law: ClientMark.marked_needs_new_consent
 CREATE TABLE IF NOT EXISTS identity.client_marks (client_id text PRIMARY KEY, consents_after timestamptz NOT NULL);
 

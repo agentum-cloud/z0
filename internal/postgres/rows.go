@@ -163,6 +163,11 @@ func (tx *pgTx) Announce(resource, id string, op model.Op, action string, hidden
 	if !tx.write {
 		return
 	}
+	tx.pending = note(resource, id, op, action, hidden, secrets)
+}
+
+// note is the announcement of a write as the setting z0.write holds it (JSON), read by the audit trigger.
+func note(resource, id string, op model.Op, action string, hidden, secrets []string) string {
 	if hidden == nil {
 		hidden = []string{}
 	}
@@ -177,7 +182,7 @@ func (tx *pgTx) Announce(resource, id string, op model.Op, action string, hidden
 		Hidden   []string `json:"hidden"`
 		Secrets  []string `json:"secrets"`
 	}{resource, id, string(op), action, hidden, secrets}) // strings and string slices always marshal
-	tx.pending = string(b)
+	return string(b)
 }
 
 // writer is the db of a write: tx.q, or, when an announcement waits, a db whose Query sends it ahead of the statement and clears it after. An
@@ -322,6 +327,50 @@ func (tx *pgTx) Update(resource string, rec model.Record) error {
 	return t.store(tx, t.update, rec)
 }
 
+// UpdateAll sends the writes of ws as ONE batch (one round trip): for each, the set_config of its own announcement and its UPDATE, then one
+// emptying, so the trigger of each row reads that write's announcement (announced sends one write the same way). Each record is left as the row
+// the database stored (store); a failure stops the batch, and the transaction with it.
+func (tx *pgTx) UpdateAll(resource string, ws []model.Announced) error {
+	if !tx.write {
+		return model.ErrReadOnly
+	}
+	t, err := tx.s.table(resource)
+	if err != nil || len(ws) == 0 {
+		return err
+	}
+	b := &pgx.Batch{}
+	for _, w := range ws {
+		args, err := t.args(w.Rec)
+		if err == nil {
+			err = tooMany(args)
+		}
+		if err != nil {
+			return err
+		}
+		id, _ := w.Rec["id"].(string)
+		b.Queue("SELECT set_config('z0.write', $1, true)", note(resource, id, w.Op, w.Action, w.Hidden, w.Secrets))
+		b.Queue(t.update, args...)
+	}
+	b.Queue("SELECT set_config('z0.write', '', true)")
+	br := tx.q.SendBatch(tx.ctx, b)
+	defer func() { _ = br.Close() }()
+	for _, w := range ws {
+		if _, err := br.Exec(); err != nil {
+			return t.fail(err)
+		}
+		rows, err := br.Query()
+		if err != nil {
+			return t.fail(err)
+		}
+		stored, err := t.read(rows, false, true, nil)
+		if err := t.keep(w.Rec, stored, err); err != nil {
+			return err
+		}
+	}
+	_, err = br.Exec()
+	return err
+}
+
 // Erase deletes the row of id with its announcement. An edge's foreign key (NO ACTION, checked at the end of the statement) refuses it while
 // any record names it: model.ErrStillNamed. A record that names itself goes with it.
 func (tx *pgTx) Erase(resource, id string) error {
@@ -455,15 +504,29 @@ func (tx *pgTx) EraseSet(set map[string][]string) error {
 // store runs a write that returns the row the database stored and leaves rec as that row: a value a trigger or a generated column
 // gave is in the answer, its ETag and its outbox message. No row is the record gone (ErrNotFound; an INSERT always has one).
 func (t *table) store(tx *pgTx, sql string, rec model.Record) error {
+	args, err := t.args(rec)
+	if err != nil {
+		return err
+	}
+	stored, err := t.rows(tx.ctx, tx.writer(), false, true, nil, sql, args...)
+	return t.keep(rec, stored, err)
+}
+
+// args are the parameters of an INSERT or an UPDATE of rec: the columns z0 writes, a Secret sealed.
+func (t *table) args(rec model.Record) ([]any, error) {
 	all := t.r.Values(rec)
 	args := make([]any, len(t.written))
 	for i, c := range t.written {
 		args[i] = all[c]
 	}
 	if err := t.sealArgs(rec, args); err != nil {
-		return err
+		return nil, err
 	}
-	stored, err := t.rows(tx.ctx, tx.writer(), false, true, nil, sql, args...)
+	return args, nil
+}
+
+// keep leaves rec as the row the database stored, the first of stored (err the read's): no row is the record gone.
+func (t *table) keep(rec model.Record, stored []model.Record, err error) error {
 	if err != nil {
 		return t.fail(err)
 	}

@@ -517,6 +517,48 @@ func TestNoCorePathReadsTheTrail(t *testing.T) {
 	}
 }
 
+// 19.13 J (916 a): a set write sends the writes of its members at once, each with its own announcement: the trail has one row for each member,
+// with that member's id and its own change.
+// Law: Audit.audit_row_of_commit
+func TestASetWriteLeavesOneRowForEachMember(t *testing.T) {
+	t.Parallel()
+	g := newRig(t, seedOf(table("note", allowAll), table("audit", allowAll)))
+	ids := map[string]string{}
+	for _, title := range []string{"t0", "t1", "t2"} {
+		ids[g.create("/notes", `{"title":"`+title+`"}`)] = title
+	}
+	if err := z0.Do(g.app.Context(t.Context()), z0.As(ann), func(tx z0.Tx) error {
+		n, err := tx.PatchWhere("note", map[string]any{"title": "z"})
+		if err == nil && n != len(ids) {
+			err = fmt.Errorf("the set patched %d notes", n)
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rs, err := g.pool.Query(t.Context(), `SELECT record_id, changes FROM audits WHERE resource = 'note' AND op = 'patch'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rs.Close()
+	seen := map[string]bool{}
+	for rs.Next() {
+		var id string
+		var ch map[string]any
+		if err := rs.Scan(&id, &ch); err != nil {
+			t.Fatal(err)
+		}
+		title, _ := ch["title"].([]any)
+		if seen[id] || len(ch) != 1 || len(title) != 2 || title[0] != ids[id] || title[1] != "z" {
+			t.Errorf("the row of %s (%s): %v", id, ids[id], ch)
+		}
+		seen[id] = true
+	}
+	if rs.Err() != nil || len(seen) != len(ids) {
+		t.Errorf("rows for %d of the %d members (%v)", len(seen), len(ids), rs.Err())
+	}
+}
+
 // SQL leaves out the resource audit, a switched-off resource, a resource that has no table, and a Secret field.
 func TestSQLSkipsWhatItShould(t *testing.T) {
 	t.Parallel()

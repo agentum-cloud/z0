@@ -691,7 +691,12 @@ func (m *Identity) prune(ctx context.Context) (total int64, err error) {
 	if m.provider() {
 		step("grants", func() (int64, error) { return m.pruneLive(ctx, "oauth_grants", "oauth_grant", grantsToPrune) })
 		// the pass of a client whose document changed that a chunk stopped (or a crash cut), resumed: a step of its own (Offboard.prune_idle stays as stated)
-		step("marked grants", func() (int64, error) { return m.pruneLive(ctx, "oauth_grants", "oauth_grant", markedGrants) })
+		// then the marks that judge no grant any more (deadMarks), whatever the chunks of one client did: the predicate reads the grants itself
+		step("marked grants", func() (int64, error) {
+			n, err := m.pruneLive(ctx, "oauth_grants", "oauth_grant", markedGrants)
+			k, e := m.pruneRows(ctx, deadMarks)
+			return n + k, errors.Join(err, e)
+		})
 	}
 	step("clients", func() (int64, error) { return m.pruneClients(ctx) })
 	step("scheduled rotation", func() (int64, error) { return 0, m.rotateDue(ctx) })

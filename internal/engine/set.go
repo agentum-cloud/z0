@@ -49,7 +49,8 @@ type planned struct {
 // WriteWhere is the delete (op OpDelete) or the merge patch (op OpPatch, with patch) of every member of resource that conds pick, as ONE write of
 // the Do, and the number of members. A member is judged as tx.Delete or tx.Patch of its id judges it (the get, the Hook, the rule with the mask of a
 // patch, its cascade with the depth bound), every member on the snapshot BEFORE any write of the set or any write a Hook queues; one refusal
-// refuses the whole and nothing is written. Then each member is written once, with one event and the rows its handlers select, and the cascades
+// refuses the whole and nothing is written. Then each member is written once (the writes of all in one round trip, Tx.UpdateAll, each with its own
+// announcement), with one event and the rows its handlers select, and the cascades
 // run (a record two members reach is written once). Check B is judged once for the set, after every write: members that name each other pass, a
 // live record outside the set that names one refuses the whole. There is no cap of writes: neither the members nor the cascade children count
 // against maxInner. The answer counts the members only, never a cascade child. A Do's only. (SetWrite's each_then_set and dup_child_one_event
@@ -124,13 +125,26 @@ func (h *Handle) WriteWhere(resource string, op model.Op, patch map[string]any, 
 			h.chain.queued[[2]string{r.Name, id}] = true
 		}
 	}
-	for _, p := range plan {
+	// every member staged, then the writes of all in one round trip, each with its own announcement (the audit trigger reads each write's own),
+	// then the rest of each member's commit: its bumps, its rows and its queue (its cascade)
+	ws, ss := make([]model.Announced, len(plan)), make([]staged, len(plan))
+	for i, p := range plan {
 		rec := p.rec
 		if op == model.OpDelete {
 			rec = model.StampDelete(p.old, h.by)
 		}
 		p.rd.memo = nil // the writes begin: a read of the commit sees them
-		if _, err := commit(p.ctx, h.tx, r, op, p.old, rec, h.by, p.rd); err != nil {
+		s, err := stage(p.ctx, h.tx, r, op, p.old, rec, h.by, p.rd)
+		if err != nil {
+			return 0, err
+		}
+		ws[i], ss[i] = model.Announced{Rec: rec, Op: op, Action: s.move, Hidden: s.hidden, Secrets: changedSecrets(r, p.old, rec)}, s
+	}
+	if err := h.tx.UpdateAll(r.Name, ws); err != nil {
+		return 0, gone(r.Name, err)
+	}
+	for i, p := range plan {
+		if _, err := ss[i].written(p.ctx, h.tx, r, op, p.old, ws[i].Rec, h.by, p.rd.mask); err != nil {
 			return 0, err
 		}
 	}

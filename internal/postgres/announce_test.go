@@ -5,6 +5,8 @@ package postgres_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -251,5 +253,79 @@ func TestASerializationFailureOfARowOrRowsIsRunAgain(t *testing.T) {
 		if err != nil || runs != 2 {
 			t.Errorf("%s: err %v after %d runs, want nil after 2", name, err, runs)
 		}
+	}
+}
+
+// 19.13 J (916 a): UpdateAll sends the writes of a set in ONE batch, each with its own announcement: the trigger of each row finds that write's,
+// each record is left as the row stored (its new version), and the setting is empty after the batch. An id that is gone is ErrNotFound.
+func TestUpdateAllSendsEachWriteWithItsOwnAnnouncementInOneBatch(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t) // the test adds a trigger
+	direct, rs := noteApp(t)
+	for _, q := range []string{
+		`CREATE TABLE seen (n serial PRIMARY KEY, id uuid, v text)`,
+		`CREATE FUNCTION see() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+			INSERT INTO seen (id, v) VALUES (NEW.id, coalesce(current_setting('z0.write', true), '')); RETURN NULL; END $$`,
+		`CREATE TRIGGER see AFTER UPDATE ON notes FOR EACH ROW EXECUTE FUNCTION see()`,
+	} {
+		if _, err := direct.Exec(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var seen batches
+	s, err := postgres.New(t.Context(), poolOf(t, direct, "", func(c *pgxpool.Config) { c.ConnConfig.Tracer = &seen }), rs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notes := make([]model.Record, 3)
+	if err := s.Do(t.Context(), func(tx model.Tx) error {
+		for i := range notes {
+			notes[i] = model.NewRecord(model.Record{"title": fmt.Sprint("t", i)}, model.Stamp{})
+			if err := tx.Insert("note", notes[i]); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ws := make([]model.Announced, len(notes))
+	for i, n := range notes {
+		n = model.StampUpdate(n, model.Record{"title": fmt.Sprint("u", i)}, model.Stamp{})
+		ws[i] = model.Announced{Rec: n, Op: model.OpPatch, Action: fmt.Sprint("a", i), Hidden: []string{"title"}}
+	}
+	var sent int32
+	var held string
+	if err := s.DoRaw(t.Context(), postgres.RunOptions{}, func(raw pgx.Tx, tx model.Tx) error {
+		before := seen.n.Load()
+		if err := tx.UpdateAll("note", ws); err != nil {
+			return err
+		}
+		sent = seen.n.Load() - before
+		return raw.QueryRow(t.Context(), `SELECT current_setting('z0.write', true)`).Scan(&held)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if sent != 1 || held != "" {
+		t.Errorf("%d batches for %d writes, the setting after them %q; want one, empty", sent, len(ws), held)
+	}
+	for i, w := range ws {
+		id := notes[i]["id"].(string)
+		var v string
+		if err := direct.QueryRow(t.Context(), `SELECT v FROM seen WHERE id = $1`, id).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		if want := `{"resource":"note","id":"` + id + `","op":"patch","action":"a` + fmt.Sprint(i) + `","hidden":["title"],"secrets":[]}`; v != want {
+			t.Errorf("the trigger of note %d found %s, want %s", i, v, want)
+		}
+		if w.Rec["title"] != fmt.Sprint("u", i) || model.Version(w.Rec) != 2 {
+			t.Errorf("the record %d left as %v", i, w.Rec)
+		}
+	}
+	gone := model.StampUpdate(model.NewRecord(model.Record{"title": "x"}, model.Stamp{}), model.Record{"title": "y"}, model.Stamp{})
+	if err := s.Do(t.Context(), func(tx model.Tx) error {
+		return tx.UpdateAll("note", []model.Announced{{Rec: gone, Op: model.OpPatch}})
+	}); !errors.Is(err, model.ErrNotFound) {
+		t.Errorf("an update of an id that is not there: %v, want ErrNotFound", err)
 	}
 }

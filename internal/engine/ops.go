@@ -38,7 +38,11 @@ func checkVersion(old model.Record, ifMatch int64) error {
 // between the two, so an ErrNotFound is a broken invariant: it is returned as a plain error (the cause is kept as text, not
 // wrapped), which the API answers with a logged 500, not a 404.
 func update(tx model.Tx, resource string, rec model.Record) error {
-	err := tx.Update(resource, rec)
+	return gone(resource, tx.Update(resource, rec))
+}
+
+// gone is err of an update of records read in this transaction (update, a set's UpdateAll), an ErrNotFound turned into update's plain error.
+func gone(resource string, err error) error {
 	if errors.Is(err, model.ErrNotFound) {
 		return fmt.Errorf("engine: the %s record read in this transaction is gone on update: %v", resource, err) //nolint:errorlint // %v on purpose: wrapped, the 404 would answer a broken invariant
 	}
@@ -211,31 +215,12 @@ func changedSecrets(r model.Resource, old, rec model.Record) []string {
 // rd is the reader the rule asked: it holds the field mask of the decision that allowed the write (the answer shows what a get of the record
 // would) and what the table leaves out of the reads (the audit row keeps no value of it).
 func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old, rec model.Record, by model.Stamp, rd *reader) (model.Record, error) {
-	shown := rd.mask
-	if op != model.OpDelete {
-		if err := checkTargets(ctx, tx, r, old, rec, rd.named); err != nil {
-			return nil, err
-		}
-		if err := checkDepth(ctx, tx, r, old, rec, rd.named); err != nil {
-			return nil, err
-		}
-	}
-	w := model.Author{Actor: by.By, Via: model.ActorFrom(ctx).Via}
-	if r.Writers {
-		model.WithWriter(rec, old, w)
-	}
-	if op != model.OpDelete {
-		if err := claimFiles(ctx, tx, r, old, rec, by); err != nil { // before the insert: its foreign key is then met
-			return nil, err
-		}
-	}
-	move := derived(ctx, r, old, rec)
-	hidden, err := hiddenOf(ctx, rd, r, rec, old) // the old image too: its hidden values are no more stored than the new one's
+	s, err := stage(ctx, tx, r, op, old, rec, by, rd)
 	if err != nil {
 		return nil, err
 	}
 	id, _ := rec["id"].(string)
-	tx.Announce(r.Name, id, op, move, hidden, changedSecrets(r, old, rec)) // goes with the write below, commitAbsent's too: one statement for the audit trigger
+	tx.Announce(r.Name, id, op, s.move, s.hidden, changedSecrets(r, old, rec)) // goes with the write below, commitAbsent's too: one statement for the audit trigger
 	if a, _ := ctx.Value(absentKey{}).(*absentRun); a != nil && !a.used && op == model.OpCreate {
 		return nil, commitAbsent(ctx, tx, r, rec, by, a)
 	}
@@ -244,17 +229,58 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old
 	} else {
 		err = update(tx, r.Name, rec)
 	}
-	if err == nil {
-		err = bumpParents(tx, r.Peers, r, old, rec, w, by, map[[2]string]bool{{r.Name, id}: true})
-	}
 	if err != nil {
+		return nil, err
+	}
+	return s.written(ctx, tx, r, op, old, rec, by, rd.mask)
+}
+
+// staged is what commit knows of a write before it stores it: its move, the fields its audit row keeps no value of, and its writer.
+type staged struct {
+	move   string
+	hidden []string
+	w      model.Author
+}
+
+// stage is commit up to the store: the checks of the new record's targets and depth (not for a delete), the writer among the writers, the files
+// claimed, the move and the hidden fields.
+func stage(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old, rec model.Record, by model.Stamp, rd *reader) (staged, error) {
+	if op != model.OpDelete {
+		if err := checkTargets(ctx, tx, r, old, rec, rd.named); err != nil {
+			return staged{}, err
+		}
+		if err := checkDepth(ctx, tx, r, old, rec, rd.named); err != nil {
+			return staged{}, err
+		}
+	}
+	w := model.Author{Actor: by.By, Via: model.ActorFrom(ctx).Via}
+	if r.Writers {
+		model.WithWriter(rec, old, w)
+	}
+	if op != model.OpDelete {
+		if err := claimFiles(ctx, tx, r, old, rec, by); err != nil { // before the insert: its foreign key is then met
+			return staged{}, err
+		}
+	}
+	hidden, err := hiddenOf(ctx, rd, r, rec, old) // the old image too: its hidden values are no more stored than the new one's
+	if err != nil {
+		return staged{}, err
+	}
+	return staged{move: derived(ctx, r, old, rec), hidden: hidden, w: w}, nil
+}
+
+// written is commit after the store of rec: the records it is a part of bumped, the answer masked as a get would (shown), its rows enqueued and
+// the writes its Hook queued run.
+func (s staged) written(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old, rec model.Record, by model.Stamp, shown map[string]model.Cond) (model.Record, error) {
+	id, _ := rec["id"].(string)
+	if err := bumpParents(tx, r.Peers, r, old, rec, s.w, by, map[[2]string]bool{{r.Name, id}: true}); err != nil {
 		return nil, err
 	}
 	out, err := masked(tx, r, rec, shown) // the answer holds no Secret (the hook, the rule and the store had it) and no field a get hides
 	if err != nil {
 		return nil, err
 	}
-	if err := Emit(ctx, tx, r, op, move, old, rec, by); err != nil {
+	if err := Emit(ctx, tx, r, op, s.move, old, rec, by); err != nil {
 		return out, err
 	}
 	if ran, err := runQueue(ctx, tx, r, op, old, rec); err != nil {

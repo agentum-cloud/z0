@@ -5,6 +5,7 @@ package engine
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -12,12 +13,29 @@ import (
 	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
-// setTx counts what a set write asks the store: the lists of each resource and the enqueues of outbox rows.
+// setTx counts what a set write asks the store: the lists of each resource, the enqueues of outbox rows and the updates (one by one, and all
+// at once with the records they hold).
 type setTx struct {
 	model.Tx
-	lists    map[string]int
-	enqueues int
-	rows     int
+	lists            map[string]int
+	enqueues         int
+	rows             int
+	updates, batches int
+	written          []string
+}
+
+func (c *setTx) Update(resource string, rec model.Record) error {
+	c.updates++
+	return c.Tx.Update(resource, rec)
+}
+
+func (c *setTx) UpdateAll(resource string, ws []model.Announced) error {
+	c.batches++
+	for _, w := range ws {
+		id, _ := w.Rec["id"].(string)
+		c.written = append(c.written, id)
+	}
+	return c.Tx.UpdateAll(resource, ws)
 }
 
 func (c *setTx) List(resource string, q model.Query) ([]model.Record, error) {
@@ -84,5 +102,9 @@ func TestASetReadsTheTableInForceOnceAndEnqueuesOnce(t *testing.T) {
 	}
 	if ct.enqueues != 1 || ct.rows != members {
 		t.Errorf("%d enqueues of %d rows, want one of %d", ct.enqueues, ct.rows, members)
+	}
+	// 19.13 J (916 a): the writes of the members go to the store at once (Tx.UpdateAll, one round trip), each member once
+	if ct.batches != 1 || ct.updates != 0 || len(ct.written) != members || len(slices.Compact(slices.Sorted(slices.Values(ct.written)))) != members {
+		t.Errorf("%d writes of all, %d of one, members written %v; want one of all with each of the %d", ct.batches, ct.updates, ct.written, members)
 	}
 }
