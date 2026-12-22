@@ -202,7 +202,7 @@ func TestALaterSeedIsADraftOfTheSameFlow(t *testing.T) {
 		}
 	}
 	// F23: the draft is a version like any other. An owner activates it on the flow (RT98: the flow's pointer, one write) and a record its trigger
-	// watches starts a run of it, which ends done.
+	// watches starts a run of it, which ends completed.
 	ts := serveSeeded(t, u, "carol")
 	draft := oneText(t, u, `SELECT v.id::text FROM flow_versions v JOIN flows f ON f.id = v.flow_id WHERE f.active_version_id::text IS DISTINCT FROM v.id::text`)
 	_, h, _ := hdo(t, "GET", ts.URL+"/flows/"+id, "")
@@ -215,8 +215,8 @@ func TestALaterSeedIsADraftOfTheSameFlow(t *testing.T) {
 	if code, _, b := hdo(t, "POST", ts.URL+"/alphas", `{"n":"x"}`); code != 201 {
 		t.Fatalf("create an alpha: %d %s", code, b)
 	}
-	eventually(t, "a run of the activated draft is done", func() bool {
-		return countOf(t, u, `SELECT count(*) FROM flow_runs WHERE flow_version_id::text = $1 AND status = 'done'`, draft) == 1
+	eventually(t, "a run of the activated draft is completed", func() bool {
+		return countOf(t, u, `SELECT count(*) FROM flow_runs WHERE flow_version_id::text = $1 AND status = 'completed'`, draft) == 1
 	})
 }
 

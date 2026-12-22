@@ -347,7 +347,7 @@ func TestCheckoutWithTaxAndLoyalty(t *testing.T) {
 		time.Sleep(25 * time.Millisecond)
 	}
 	if status != "completed" {
-		t.Fatalf("the flow run is %q, want done", status)
+		t.Fatalf("the flow run is %q, want completed", status)
 	}
 	var paid string
 	if err := p.db.QueryRow(context.Background(), `SELECT status FROM sales WHERE id = $1`, sale).Scan(&paid); err != nil || paid != "paid" {

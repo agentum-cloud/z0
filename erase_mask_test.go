@@ -103,7 +103,7 @@ func TestEraseIsRefusedWhileARunNamesTheRecordInItsInput(t *testing.T) {
 	if !inputIs(t, pool, "flow_runs", run, input) || rowCount(t, pool, "depts", d) != 1 {
 		t.Errorf("the refused erase changed the run or the record")
 	}
-	execSQL(t, pool, `UPDATE flow_runs SET status = 'done' WHERE id = $1`, run)
+	execSQL(t, pool, `UPDATE flow_runs SET status = 'completed' WHERE id = $1`, run)
 	if c, b := erase(t, ts.URL, "depts", d, `"2"`); c != 204 {
 		t.Fatalf("erase after the run ended: %d %s", c, b)
 	}
