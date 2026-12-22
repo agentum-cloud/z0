@@ -154,6 +154,50 @@ func TestTheAgentOfTheCreatorIsRefusedToo(t *testing.T) {
 	pays(t, a, "bob", drafted)
 }
 
+// The creator has no way around pay: the status is Strict, so a create that is not new, a PATCH to shipped or to null, and ship before pay
+// are each a 400, for alice and for her agent. Once bob has paid, alice ships, and shipped never goes back to paid.
+func TestTheCreatorHasNoDetourToPaid(t *testing.T) {
+	t.Parallel()
+	a, _ := demo(t)
+	id, _, err := newOrder(a, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	patch := func(token, body string) (int, string) {
+		_, _, etag := a.do(here, token, "GET", "/orders/"+id, "")
+		c, b, _ := a.do(here, token, "PATCH", "/orders/"+id, body, "If-Match", etag, "Content-Type", "application/merge-patch+json")
+		return c, b
+	}
+	for _, token := range []string{"alice", "alice-agent"} {
+		_, b, _ := a.do(here, token, "POST", "/customers", `{"name":"Acme"}`)
+		var cust struct{ ID string }
+		_ = json.Unmarshal([]byte(b), &cust)
+		if c, b, _ := a.do(here, token, "POST", "/orders", `{"number":"SO-paid-`+token+`","customer_id":"`+cust.ID+`","status":"paid"}`); c != 400 {
+			t.Errorf("%s creates a paid order: %d %s", token, c, b)
+		}
+		for _, body := range []string{`{"status":"shipped"}`, `{"status":null}`} {
+			if c, b := patch(token, body); c != 400 {
+				t.Errorf("%s PATCH %s: %d %s", token, body, c, b)
+			}
+		}
+		_, _, etag := a.do(here, token, "GET", "/orders/"+id, "")
+		if c, b, _ := a.do(here, token, "POST", "/orders/"+id+"/ship", "", "If-Match", etag); c != 400 {
+			t.Errorf("%s ships a new order: %d %s", token, c, b)
+		}
+	}
+	if _, b, _ := a.do(here, "alice", "GET", "/orders/"+id, ""); !strings.Contains(b, `"status":"new"`) {
+		t.Fatalf("after the detours the order is not new: %s", b)
+	}
+	pays(t, a, "bob", id)
+	_, _, etag := a.do(here, "alice", "GET", "/orders/"+id, "")
+	if c, b, _ := a.do(here, "alice", "POST", "/orders/"+id+"/ship", "", "If-Match", etag); c != 200 || !strings.Contains(b, `"status":"shipped"`) {
+		t.Fatalf("alice ships the paid order: %d %s", c, b)
+	}
+	if c, b := patch("alice", `{"status":"paid"}`); c != 400 {
+		t.Errorf("alice PATCH shipped back to paid: %d %s", c, b)
+	}
+}
+
 // T3: the answers of three refusals of a payment, as a client reads them: alice pays her own order (403, the row that decided), bob pays
 // with a version that is no longer the order's (412), and with none (428). The README shows this output.
 func Example_refusals() {

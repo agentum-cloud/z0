@@ -30,7 +30,8 @@ curl -H 'Authorization: Bearer bob' localhost:8080/customers   # bob sees none o
 ```
 
 `demo_test.go` runs the payment: alice and alice-agent are refused alice's order on the route `POST /orders/{id}/pay`, a `PATCH` to
-`paid`, MCP's `run` and the missing control, and bob pays it.
+`paid`, MCP's `run` and the missing control, and bob pays it. The status is `Strict`, so `pay` is the only way to `paid`: a create that is
+not `new`, a `PATCH` to `shipped` and a `ship` before the payment are refused.
 
 `go test ./...` runs against the PostgreSQL of `Z0_TEST_PG` (default `127.0.0.1:5464`): `golden_test.go` asks the same requests of every kind of caller
 (an owner, another person, an agent, a service, an unknown caller, no token) and compares the answers with `testdata/golden.txt`.

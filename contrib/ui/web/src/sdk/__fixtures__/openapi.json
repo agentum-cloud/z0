@@ -4424,9 +4424,6 @@
             "maxLength": 100,
             "type": "string"
           },
-          "paid": {
-            "type": "boolean"
-          },
           "phone": {
             "pattern": "^\\+[1-9][0-9]{1,14}$",
             "type": "string"
@@ -4442,7 +4439,8 @@
               "paid",
               "shipped"
             ],
-            "type": "string"
+            "type": "string",
+            "x-z0-strict": true
           },
           "total": {
             "format": "int64",
@@ -4534,9 +4532,6 @@
             "maxLength": 100,
             "type": "string"
           },
-          "paid": {
-            "type": "boolean"
-          },
           "phone": {
             "pattern": "^\\+[1-9][0-9]{1,14}$",
             "type": "string"
@@ -4552,7 +4547,8 @@
               "paid",
               "shipped"
             ],
-            "type": "string"
+            "type": "string",
+            "x-z0-strict": true
           },
           "total": {
             "format": "int64",
@@ -4622,12 +4618,6 @@
               "null"
             ]
           },
-          "paid": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
           "phone": {
             "pattern": "^\\+[1-9][0-9]{1,14}$",
             "type": [
@@ -4652,7 +4642,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "x-z0-strict": true
           },
           "total": {
             "format": "int64",
@@ -4727,9 +4718,6 @@
             "maxLength": 100,
             "type": "string"
           },
-          "paid": {
-            "type": "boolean"
-          },
           "phone": {
             "pattern": "^\\+[1-9][0-9]{1,14}$",
             "type": "string"
@@ -4745,7 +4733,8 @@
               "paid",
               "shipped"
             ],
-            "type": "string"
+            "type": "string",
+            "x-z0-strict": true
           },
           "total": {
             "format": "int64",
@@ -7044,7 +7033,7 @@
     },
     "securitySchemes": {
       "bearer": {
-        "description": "an access token (RFC 6750) from the authorization server named by /.well-known/oauth-protected-resource (RFC 9728), made for the address of this service. The scope names the schema derives, which the service checks for a token that asks for it (one scope for each operation, none implies another): customers:list customers:create customers:read customers:update customers:patch customers:delete customers:restore customers:erase orders:list orders:create orders:read orders:update orders:patch orders:delete orders:restore orders:erase orders:pay products:list products:create products:read products:update products:patch products:delete products:restore products:erase outbox_messages:list outbox_messages:read outbox_messages:retry outbox_messages:discard decisions:list decisions:create decisions:read decisions:update decisions:patch decisions:delete decisions:restore decisions:erase decisions:activate decisions:evaluate decision_versions:list decision_versions:create decision_versions:read decision_versions:delete decision_versions:erase flows:list flows:create flows:read flows:update flows:patch flows:delete flows:restore flows:erase flows:activate flow_versions:list flow_versions:create flow_versions:read flow_versions:delete flow_versions:erase flow_runs:list flow_runs:create flow_runs:read flow_runs:update flow_runs:patch flow_runs:delete flow_runs:restore flow_runs:erase flow_runs:retry flow_runs:pause flow_runs:resume flow_runs:compensate flow_runs:terminate flow_runs:settle flow_steps:list flow_steps:create flow_steps:read flow_steps:update flow_steps:patch flow_steps:delete flow_steps:restore flow_steps:erase flow_waits:list flow_waits:create flow_waits:read flow_waits:update flow_waits:patch flow_waits:delete flow_waits:restore flow_waits:erase flow_scans:list flow_scans:create flow_scans:read flow_scans:update flow_scans:patch flow_scans:delete flow_scans:restore flow_scans:erase flow_tasks:list flow_tasks:create flow_tasks:read flow_tasks:delete flow_tasks:erase approval_requests:list approval_requests:create approval_requests:read approval_requests:update approval_requests:patch approval_requests:delete approval_requests:restore approval_requests:erase approval_requests:cancel approvals:list approvals:create approvals:read approvals:delete approvals:erase",
+        "description": "an access token (RFC 6750) from the authorization server named by /.well-known/oauth-protected-resource (RFC 9728), made for the address of this service. The scope names the schema derives, which the service checks for a token that asks for it (one scope for each operation, none implies another): customers:list customers:create customers:read customers:update customers:patch customers:delete customers:restore customers:erase orders:list orders:create orders:read orders:update orders:patch orders:delete orders:restore orders:erase orders:pay orders:ship products:list products:create products:read products:update products:patch products:delete products:restore products:erase outbox_messages:list outbox_messages:read outbox_messages:retry outbox_messages:discard decisions:list decisions:create decisions:read decisions:update decisions:patch decisions:delete decisions:restore decisions:erase decisions:activate decisions:evaluate decision_versions:list decision_versions:create decision_versions:read decision_versions:delete decision_versions:erase flows:list flows:create flows:read flows:update flows:patch flows:delete flows:restore flows:erase flows:activate flow_versions:list flow_versions:create flow_versions:read flow_versions:delete flow_versions:erase flow_runs:list flow_runs:create flow_runs:read flow_runs:update flow_runs:patch flow_runs:delete flow_runs:restore flow_runs:erase flow_runs:retry flow_runs:pause flow_runs:resume flow_runs:compensate flow_runs:terminate flow_runs:settle flow_steps:list flow_steps:create flow_steps:read flow_steps:update flow_steps:patch flow_steps:delete flow_steps:restore flow_steps:erase flow_waits:list flow_waits:create flow_waits:read flow_waits:update flow_waits:patch flow_waits:delete flow_waits:restore flow_waits:erase flow_scans:list flow_scans:create flow_scans:read flow_scans:update flow_scans:patch flow_scans:delete flow_scans:restore flow_scans:erase flow_tasks:list flow_tasks:create flow_tasks:read flow_tasks:delete flow_tasks:erase approval_requests:list approval_requests:create approval_requests:read approval_requests:update approval_requests:patch approval_requests:delete approval_requests:restore approval_requests:erase approval_requests:cancel approvals:list approvals:create approvals:read approvals:delete approvals:erase",
         "scheme": "bearer",
         "type": "http"
       }
@@ -9910,6 +9899,38 @@
                               "format": "uuid",
                               "type": "string"
                             },
+                            "id": {
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "if_match": {
+                              "description": "the version of the record the operation expects; if it has changed the batch fails with 412",
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "op": {
+                              "const": "ship"
+                            },
+                            "resource": {
+                              "const": "orders"
+                            }
+                          },
+                          "required": [
+                            "resource",
+                            "op",
+                            "id",
+                            "if_match"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "approval_request": {
+                              "description": "the approval_request this operation is the one run of (the header Approval-Request of the same write)",
+                              "format": "uuid",
+                              "type": "string"
+                            },
                             "body": {
                               "$ref": "#/components/schemas/product_create"
                             },
@@ -12271,6 +12292,7 @@
                               "resume",
                               "retry",
                               "settle",
+                              "ship",
                               "terminate",
                               "update"
                             ],
@@ -27174,14 +27196,6 @@
             }
           },
           {
-            "description": "true: status is empty; false: it holds a value",
-            "in": "query",
-            "name": "status_null",
-            "schema": {
-              "type": "boolean"
-            }
-          },
-          {
             "description": "status equal to one of the values",
             "explode": false,
             "in": "query",
@@ -27273,30 +27287,6 @@
               "maximum": 9007199254740991,
               "minimum": -9007199254740991,
               "type": "integer"
-            }
-          },
-          {
-            "description": "paid equal to the value",
-            "in": "query",
-            "name": "paid",
-            "schema": {
-              "type": "boolean"
-            }
-          },
-          {
-            "description": "paid not equal to the value; a record whose paid is empty is one",
-            "in": "query",
-            "name": "paid_ne",
-            "schema": {
-              "type": "boolean"
-            }
-          },
-          {
-            "description": "true: paid is empty; false: it holds a value",
-            "in": "query",
-            "name": "paid_null",
-            "schema": {
-              "type": "boolean"
             }
           },
           {
@@ -28747,6 +28737,176 @@
           }
         },
         "summary": "bring a deleted record back"
+      }
+    },
+    "/orders/{id}/ship": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "ship_order",
+        "parameters": [
+          {
+            "description": "the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ApprovalRequest"
+          },
+          {
+            "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/order"
+                }
+              },
+              "application/vnd.z0+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/z0_document"
+                }
+              }
+            },
+            "description": "ship",
+            "headers": {
+              "ETag": {
+                "description": "the version of the record, for If-Match",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Idempotent-Replayed": {
+                "description": "true when this is the answer kept under the Idempotency-Key",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "links": {
+              "customer": {
+                "operationId": "get_customer",
+                "parameters": {
+                  "id": "$response.body#/customer_id"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the body is not valid, or the record cannot take the action from where it is (action_refused)"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request",
+            "headers": {
+              "WWW-Authenticate": {
+                "description": "with the code insufficient_scope: Bearer error=\"insufficient_scope\", scope=\"\u003cscopes\u003e\", resource_metadata=\"\u003cthe address of the metadata document\u003e\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a Unique field already has this value; or the record kept changing; try again"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the record changed since the If-Match version"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the Idempotency-Key was used with a different request"
+          },
+          "428": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "there is no If-Match, or it is *"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
+          }
+        },
+        "summary": "Ship order"
       }
     },
     "/outbox_messages": {

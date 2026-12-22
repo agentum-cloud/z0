@@ -12,9 +12,8 @@ type Order struct {
 func (Order) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("number").MaxLen(100).Unique().Filter(),
-		z0.Enum("status").Values("new", "paid", "shipped").Default("new").Optional().Filter(),
+		z0.Enum("status").Values("new", "paid", "shipped").Default("new").Strict().Filter(),
 		z0.Int("total").Min(0).Optional().Filter(),
-		z0.Bool("paid").Optional().Filter(),
 		z0.Time("placed_at").Optional().Filter(),
 		z0.Email("contact").Optional(),
 		z0.Phone("phone").Optional(),
@@ -26,9 +25,13 @@ func (Order) Fields() []z0.Field {
 // Edges lists what an order names: its customer, which must be live when the order is written.
 func (Order) Edges() []z0.Edge { return []z0.Edge{z0.To("customer", Customer{})} }
 
-// Actions lists the steps of an order: pay moves a new order to paid (POST /orders/{id}/pay, or a PATCH that makes the same step).
+// Actions lists the steps of an order, the only ways its Strict status changes: pay moves a new order to paid (POST /orders/{id}/pay, or
+// a PATCH that makes the same step), ship a paid one to shipped. An order starts new.
 func (Order) Actions() []z0.Action {
-	return []z0.Action{z0.Act("pay").Sets("status", "paid").From("new")}
+	return []z0.Action{
+		z0.Act("pay").Sets("status", "paid").From("new"),
+		z0.Act("ship").Sets("status", "shipped").From("paid"),
+	}
 }
 
 // Writers keeps who wrote an order, and the agent each acted through, so a row of the policy can read them ($request.writers).
