@@ -6,6 +6,8 @@ migration files.
 
 ## The first application in five steps
 
+While z0 is private, run `export GOPRIVATE='github.com/agentum-cloud/*'` first, or `go get` asks a public server to check the module and stops.
+
 ```sh
 mkdir shop && cd shop
 go mod init example.com/shop
