@@ -328,4 +328,8 @@ func TestUpdateAllSendsEachWriteWithItsOwnAnnouncementInOneBatch(t *testing.T) {
 	}); !errors.Is(err, model.ErrNotFound) {
 		t.Errorf("an update of an id that is not there: %v, want ErrNotFound", err)
 	}
+	before := seen.n.Load()
+	if err := s.View(t.Context(), func(tx model.Tx) error { return tx.UpdateAll("note", ws) }); err != model.ErrReadOnly || seen.n.Load() != before {
+		t.Errorf("UpdateAll in a read: %v, %d batches sent; want ErrReadOnly and none", err, seen.n.Load()-before)
+	}
 }

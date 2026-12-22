@@ -323,6 +323,35 @@ func TestThePruneDeletesTheMarksThatJudgeNoGrant(t *testing.T) {
 	}
 }
 
+// ClientMark, the mark's delete racing a raise (control: a delete whose read came before a second raise erases the new mark): the delete, its
+// snapshot taken before the raise commits, is a serialization failure, and the new mark stands.
+func TestAMarkDeleteRacingARaiseFailsAndTheNewMarkStands(t *testing.T) {
+	t.Parallel()
+	r := markRig(t)
+	ctx := context.Background()
+	const c = "https://raced.example.com/client"
+	exec(t, r.pool, raiseMark, c)
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var old, raised time.Time
+	if err := tx.QueryRow(ctx, `SELECT consents_after FROM identity.client_marks WHERE client_id = $1`, c).Scan(&old); err != nil { // the delete's snapshot
+		t.Fatal(err)
+	}
+	exec(t, r.pool, raiseMark, c) // the second raise commits
+	if _, err = tx.Exec(ctx, deadMarks, idsPerSet); err == nil {
+		err = tx.Commit(ctx)
+	}
+	if pg := (*pgconn.PgError)(nil); !errors.As(err, &pg) || pg.Code != "40001" {
+		t.Errorf("the delete that read before the raise: %v, want a serialization failure", err)
+	}
+	if err := r.pool.QueryRow(ctx, `SELECT consents_after FROM identity.client_marks WHERE client_id = $1`, c).Scan(&raised); err != nil || !raised.After(old) {
+		t.Errorf("the mark after the race: %v (%v), want the raised one above %v", raised, err, old)
+	}
+}
+
 // The prune writes its rows a chunk at a time: in chunks of one, every expired token is ended.
 func TestThePruneEndsItsRowsAChunkAtATime(t *testing.T) {
 	t.Parallel()

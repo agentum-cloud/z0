@@ -136,7 +136,7 @@ func (h *Handle) WriteWhere(resource string, op model.Op, patch map[string]any, 
 		p.rd.memo = nil // the writes begin: a read of the commit sees them
 		s, err := stage(p.ctx, h.tx, r, op, p.old, rec, h.by, p.rd)
 		if err != nil {
-			return 0, err
+			return 0, err //mutant:equivalent const-swap the count beside an error is never read (Tx.DeleteWhere, PatchWhere)
 		}
 		ws[i], ss[i] = model.Announced{Rec: rec, Op: op, Action: s.move, Hidden: s.hidden, Secrets: changedSecrets(r, p.old, rec)}, s
 	}
