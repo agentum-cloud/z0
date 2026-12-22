@@ -461,9 +461,8 @@ func (j *Judge) patchFlows(ctx context.Context, tx model.Tx, peers map[string]mo
 		if t.Definition == nil {
 			continue
 		}
-		// the owners' data never stops a later start: the entry is skipped and said
-		if err := j.patchFlow(ctx, tx, peers, by, t); err != nil { //mutant:equivalent cmp-flip the branch only logs: the entry is skipped either way
-			slog.Warn("policy: a later seed entry is not offered", "entry", t.Name, "error", err) //mutant:equivalent drop-call a log line: the start goes on either way
+		if err := j.patchFlow(ctx, tx, peers, by, t); err != nil { // the owners' data never stops a later start: the entry is skipped and said
+			slog.Warn("policy: a later seed entry is not offered", "entry", t.Name, "error", err)
 		}
 	}
 }
@@ -482,9 +481,8 @@ func (j *Judge) patchTables(ctx context.Context, tx model.Tx, peers map[string]m
 		case t.Definition == nil && !t.Extend:
 			err = j.patchTable(ctx, tx, peers, by, t)
 		}
-		// the owners' data (a table they renamed or deleted) never stops a later start: the entry is skipped and said
-		if err != nil { //mutant:equivalent cmp-flip the branch only logs: the entry is skipped either way
-			slog.Warn("policy: a later seed entry is not offered", "entry", t.Name, "error", err) //mutant:equivalent drop-call a log line: the start goes on either way
+		if err != nil { // the owners' data (a table they renamed or deleted) never stops a later start: the entry is skipped and said
+			slog.Warn("policy: a later seed entry is not offered", "entry", t.Name, "error", err)
 		}
 	}
 }

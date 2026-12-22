@@ -7,7 +7,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -47,10 +49,16 @@ var patchSeedDoc = []byte(`[{"name":"reads","definition":{"steps":[]}},
 
 // A later start looks up each seed flow by its name, then the decision of each seed table by its resource; a record and an extend of core's table
 // (with no owner in force) are looked up by nothing. A hand-over looks up its seed flows before the resolve: a flow the owners renamed is made
-// again before a table the resolve is judged by names it (Kinds.handover_ignores_edits).
+// again before a table the resolve is judged by names it (Kinds.handover_ignores_edits). An entry the store refuses is skipped and said, one
+// log line each.
 // Law: Kinds.handover_ignores_edits
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestALaterStartPatchesTheSeedFlowsFirst(t *testing.T) {
-	t.Parallel()
+	var log strings.Builder
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
 	j := New(nil, nil, Options{Seed: [][]byte{patchSeedDoc}})
 	for name, c := range map[string]struct {
 		owners   []string
@@ -61,6 +69,7 @@ func TestALaterStartPatchesTheSeedFlowsFirst(t *testing.T) {
 		"the same set": {[]string{"a"}, false, []string{"flow:reads", "decision:item"}},
 		"a hand-over":  {[]string{"a"}, true, []string{"flow:reads", "resolve:a"}},
 	} {
+		log.Reset()
 		tx := &seeding{inserted: c.inserted}
 		resolve := func(_ context.Context, key string) (string, error) {
 			tx.calls = append(tx.calls, "resolve:"+key)
@@ -78,6 +87,15 @@ func TestALaterStartPatchesTheSeedFlowsFirst(t *testing.T) {
 		}
 		if !slices.Equal(got, c.want) {
 			t.Errorf("%s: the lookups %q, want %q", name, tx.calls, c.want)
+		}
+		said := map[string]int{"entry=reads": 1, "entry=items": 1} // the flow and the table, each refused once
+		if c.inserted {
+			said["entry=items"] = 0 // the hand-over stops at core's tables, before the tables of the later seed
+		}
+		for entry, n := range said {
+			if got := strings.Count(log.String(), `a later seed entry is not offered" `+entry+" "); got != n {
+				t.Errorf("%s: %d log lines of %s, want %d: %s", name, got, entry, n, log.String())
+			}
 		}
 	}
 }
