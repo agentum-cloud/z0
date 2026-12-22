@@ -396,9 +396,10 @@ FALSE still decides an `all` and TRUE an `any`. So `{"all": [{"field": "team_id"
 - `write_after_decided`, a warning only: "a write allowed after the deciding state". An allow row that may judge a patch, an update or a delete
   of a resource whose actions move a field `f` from their `From`, with no atom on `f` (`$old.f`; `$new.f` or `f` only when `f` is `Strict`, so
   only an action moves it and a write leaves it as it is), holds at a sink of `f`, a state some action leads to and none leads out of (paid,
-  cancelled, locked): the record can be written after the state that decided it. Not warned: a write some deny row with such an atom on a
-  state field may judge, the row able to hold at every sink of that field (the frozen row, `{"field": "$old.status", "ne": "new"}` on update
-  and patch; `{"field": "$old.status", "eq": "new"}` holds at no sink and freezes nothing, nor does a field with no sink), a row one of whose top-level conjuncts (the row's
+  cancelled, locked): the record can be written after the state that decided it. Not warned: a write that deny rows with such an atom
+  on a state field freeze, each sink of that field kept by a deny row that may hold there on that write (one frozen row,
+  `{"field": "$old.status", "ne": "new"}` on update and patch, or one row for paid and one for cancelled; `{"field": "$old.status", "eq": "new"}`
+  and `"eq": null` hold at no sink and freeze nothing, nor does a field with no sink), a row one of whose top-level conjuncts (the row's
   `when`, or a member of its `all`) is `$request.handler` (a module's code; inside an `any` or a `not` it is not), and the actions (each is
   guarded by its own `From`). Name the states the row allows in, `{"field": "$old.status", "in": [...]}` (a create has no `$old`: put it beside
   the create in an `any`), or add the frozen deny row. A state reached before the sink that still decides (approved, then paid) is intent, not

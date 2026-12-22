@@ -163,11 +163,12 @@ func TestARowThatReadsAFieldTheTableCanHideWarns(t *testing.T) {
 // write_after_decided (19.11, from 18.23 G1 H1): a vendor bill moves new -> submitted -> approved -> paid, and cancel leaves new and
 // submitted. G1's staff-writes allowed update and patch at every state, so the bill's writer changed the amount after the approver's vote;
 // the save warns that row, at the sinks paid and cancelled, and the table still saves; a delete row is warned as well. A row that names
-// the status ($old.status; $new.status or status when the status is Strict: a write leaves it as it is), a deny row for the same writes
-// that may hold at every sink of its state (G1's fix, approved-bill-kept; beside an atom on the flag too), a create row, a row whose
-// top-level conjunct names a handler and the actions (a move of the status, or of another field) warn nothing. $new.status and status of a
-// status that is not Strict, a handler inside an any or under a not (19.11 FIX1, F3 b and c), and a deny row that fails at one sink of
-// its state, or whose state has no sink (the flag), are warned (1151 F3a).
+// the status ($old.status; $new.status or status when the status is Strict: a write leaves it as it is), deny rows for the same writes
+// that keep every sink of their state, one row alone or one per sink (G1's fix, approved-bill-kept; beside an atom on the flag too), a
+// create row, a row whose top-level conjunct names a handler and the actions (a move of the status, or of another field) warn nothing.
+// $new.status and status of a status that is not Strict, a handler inside an any or under a not (19.11 FIX1, F3 b and c), and deny rows that
+// leave one sink of their state open on that write (the action in one branch and the sinks in another, a null), or whose state has no sink
+// (the flag), are warned (1151 F3a).
 func TestAWriteAllowedAfterTheDecidingStateWarns(t *testing.T) {
 	t.Parallel()
 	bill := model.Resource{Name: "vendor_bill", Plural: "vendor_bills", Fields: []model.Field{{Name: "amount", Type: model.Decimal},
@@ -217,6 +218,11 @@ func TestAWriteAllowedAfterTheDecidingStateWarns(t *testing.T) {
 		"a deny that misses one sink":       {[]string{allowRow(act(`"patch"`)), denyRow(`{"all":[` + act(`"patch"`) + `,{"field":"$old.status","eq":"paid"}]}`)}, "/rows/0/when", false},
 		"a deny on a state with no sink":    {[]string{allowRow(act(`"patch"`)), denyRow(`{"all":[` + act(`"patch"`) + `,{"field":"$old.flag","eq":"held"}]}`)}, "/rows/0/when", false},
 		"a deny under a not at every sink":  {[]string{allowRow(act(`"patch"`)), denyRow(`{"all":[` + act(`"patch"`) + `,{"not":` + before + `}]}`)}, "", false},
+		"two deny rows split the sinks": {[]string{allowRow(act(`"patch"`)), denyRow(`{"all":[` + act(`"patch"`) + `,{"field":"$old.status","eq":"paid"}]}`),
+			denyRow(`{"all":[` + act(`"patch"`) + `,{"field":"$old.status","eq":"cancelled"}]}`)}, "", false},
+		"the action and the state in separate branches": {[]string{allowRow(act(`"patch"`)), denyRow(`{"any":[{"all":[` + act(`"patch"`) + `,{"field":"$old.status","eq":"new"}]},` +
+			`{"all":[` + act(`"update"`) + `,{"field":"$old.status","in":["paid","cancelled"]}]}]}`)}, "/rows/0/when", false},
+		"a deny at a null status":           {[]string{allowRow(act(`"patch"`)), denyRow(`{"all":[` + act(`"patch"`) + `,{"field":"$old.status","eq":null}]}`)}, "/rows/0/when", false},
 		"a create row":                      {[]string{allowRow(act(`"create","get","list"`))}, "", false},
 		"a handler's row":                   {[]string{allowRow(`{"all":[` + act(`"patch"`) + `,` + handler + `]}`)}, "", false},
 		"a handler alone":                   {[]string{allowRow(handler)}, "", false},

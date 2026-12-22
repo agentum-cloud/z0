@@ -502,10 +502,10 @@ const WarnAfterDecided = "write_after_decided"
 // where f is a field of res an action moves from its From: the row then holds at a sink of f, a state some action leads to and none leads
 // out of (the deciding state: approved, paid, cancelled), so the write is allowed after the state that decided it. An atom $old.f reads the
 // stored state on a write; $new.f and f do only when f is Strict (only an action moves it, so a write leaves it as it is; else a patch moves
-// it). A write some deny row may judge with such an atom on a state field, the row able to hold at every sink of that field (a frozen row:
-// G1's approved-bill-kept; a field with no sink freezes nothing), is kept by that row, and a row with a
-// top-level conjunct on $request.handler is the module's code, not a principal's grant: neither warns. An action is no write here: its own From guards it, and a
-// free action (prioritize an escalated ticket) is meant to run late. An atom scan, as checkRows is: it never refuses, and a row whose atom
+// it). A write is kept when some state field has each sink of that field kept by a deny row with such an atom on it that may hold there on
+// that write (one frozen row: G1's approved-bill-kept, or one row per sink; a field with no sink freezes nothing), and a row with a top-level
+// conjunct on $request.handler is the module's code, not a principal's grant: neither warns. An action is no write here: its own From guards
+// it, and a free action (prioritize an escalated ticket) is meant to run late. An atom scan, as checkRows is: it never refuses, and a row whose atom
 // on f leaves a sink in still saves quiet.
 func checkSinks(cat App, res model.Resource, t Table) (warns []Warning) {
 	p := Compile(cat, res, t)
@@ -534,20 +534,23 @@ func checkSinks(cat App, res model.Resource, t Table) (warns []Warning) {
 		})
 	}
 	writes := []string{string(model.OpPatch), string(model.OpUpdate), string(model.OpDelete)}
-	// A deny row freezes when it reads a state field g and may hold at every sink of g ($old.status eq new holds at none, 1151 F3a).
+	// The deny rows freeze the write w when, for some state field g, each sink of g is kept by one that reads g and may hold there on w, the
+	// action and the state read together ($old.status eq new holds at none; one row on paid and one on cancelled hold at both, 1151 F3a).
 	// ponytail: a deny on any state field freezes every one; a flag sink (a bill's due) is kept by the deny on its status only through a
 	// cross-field invariant the scan cannot see, so asking for a deny on f itself warns there. Narrow it when the lint reads invariants.
-	atSinks := func(r *planRow, g string) bool {
-		sinks := sinksOf(res, g)
-		return len(sinks) > 0 && reads(r, g) && !slices.ContainsFunc(sinks, func(s string) bool {
-			may, _ := nameIs(r.when, s, names(g)...)
-			return !may
-		})
-	}
 	frozen := func(w string) bool {
-		return slices.ContainsFunc(p.rows, func(r planRow) bool {
-			may, _ := actionIs(r.when, w)
-			return r.then.Effect == deny && may && r.when != nil && slices.ContainsFunc(states, func(g string) bool { return atSinks(&r, g) })
+		return slices.ContainsFunc(states, func(g string) bool {
+			sinks := sinksOf(res, g)
+			return len(sinks) > 0 && !slices.ContainsFunc(sinks, func(s string) bool { // no sink left open
+				is := map[string]string{"$request.action": w}
+				for _, n := range names(g) {
+					is[n] = s
+				}
+				return !slices.ContainsFunc(p.rows, func(r planRow) bool {
+					may, _ := namesAre(r.when, is)
+					return r.then.Effect == deny && may && r.when != nil && reads(&r, g)
+				})
+			})
 		})
 	}
 	for _, f := range states {

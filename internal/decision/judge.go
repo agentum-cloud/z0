@@ -587,36 +587,42 @@ func mayRead(when *condition.Node) bool {
 
 // actionIs says whether n may be true and may be false when the action is a and every other test is unknown (a nil n is true).
 func actionIs(n *condition.Node, a string) (mayTrue, mayFalse bool) {
-	return nameIs(n, a, "$request.action")
+	return namesAre(n, map[string]string{"$request.action": a})
 }
 
-// nameIs says whether n may be true and may be false when each of names is the string a and every other test is unknown (a nil n is true).
-func nameIs(n *condition.Node, a string, names ...string) (mayTrue, mayFalse bool) {
+// namesAre says whether n may be true and may be false when each field that is a key of is holds its string there, all at once, and every
+// other test is unknown (a nil n is true). A null equals no string.
+func namesAre(n *condition.Node, is map[string]string) (mayTrue, mayFalse bool) {
 	switch {
 	case n == nil:
 		return true, false
 	case n.Op == model.All:
 		mayTrue = true
 		for i := range n.Subs {
-			t, f := nameIs(&n.Subs[i], a, names...)
+			t, f := namesAre(&n.Subs[i], is)
 			mayTrue, mayFalse = mayTrue && t, mayFalse || f
 		}
 		return mayTrue, mayFalse
 	case n.Op == model.Any:
 		mayFalse = true
 		for i := range n.Subs {
-			t, f := nameIs(&n.Subs[i], a, names...)
+			t, f := namesAre(&n.Subs[i], is)
 			mayTrue, mayFalse = mayTrue || t, mayFalse && f
 		}
 		return mayTrue, mayFalse
 	case n.Op == model.Not:
-		t, f := nameIs(&n.Subs[0], a, names...)
+		t, f := namesAre(&n.Subs[0], is)
 		return f, t
-	case !slices.Contains(names, n.Field):
+	}
+	a, known := is[n.Field]
+	if !known {
 		return true, true
 	}
 	var in bool
 	for _, v := range n.Vals {
+		if v.Kind == condition.Nil {
+			continue // of an eq or a ne alone, which are never NULL on it
+		}
 		if v.Kind != condition.Literal || !v.Str {
 			return true, true // not a string literal: unknown
 		}
