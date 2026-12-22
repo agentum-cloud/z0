@@ -27,6 +27,19 @@ func digestField(name string) *z0.FieldBuilder {
 	return z0.String(name).MaxLen(64).Pattern(digestPattern)
 }
 
+// The kinds of a token. The first is also the claim token_kind of an access token.
+const (
+	tokenKindAccess     = "access"
+	tokenKindRefresh    = "refresh"
+	tokenKindCode       = "code"
+	tokenKindBrowser    = "browser" // a browser session
+	tokenKindMFALogin   = "mfa"     // the pending second step of a login
+	tokenKindEnrolLogin = "enrol"   // the forced enrolment of a login
+)
+
+// purposeLink is the purpose of the nonce of a link (the table otp): no mail carries it, so it is no [Message]'s.
+const purposeLink = "link"
+
 // Token is a row of the tokens of the module (the table token): an access, a refresh or a code token of a login or a client, a browser
 // session, the pending second step of a login (mfa) and the challenge of a forced enrolment (enrol). A token is found by its digest only. Its
 // end is its soft delete (deleted_at: a revoke, a rotation's use, the cut, a logout, a cascade and the hourly prune of the expired ones), which
@@ -53,7 +66,7 @@ func (Token) Comment() string {
 func (t Token) Fields() []z0.Field {
 	return []z0.Field{
 		digestField("digest").Unique(),
-		z0.Enum("kind").Values("access", "refresh", "code", "browser", "mfa", "enrol"),
+		z0.Enum("kind").Values(tokenKindAccess, tokenKindRefresh, tokenKindCode, tokenKindBrowser, tokenKindMFALogin, tokenKindEnrolLogin),
 		z0.String("family").MaxLen(36).Filter(),
 		z0.String("scopes").MaxLen(listMax(t.scopeLen)),
 		z0.String("audience").MaxLen(4000),
@@ -61,7 +74,7 @@ func (t Token) Fields() []z0.Field {
 		z0.String("amr").MaxLen(255),
 		z0.Time("expires_at"),
 		z0.Time("used_at").Optional(),
-		z0.String("principal_kind").MaxLen(20).Default("person"),
+		z0.String("principal_kind").MaxLen(20).Default(string(z0.KindPerson)),
 		z0.String("via").MaxLen(255).Optional(),
 		z0.String("client_id").MaxLen(255).Optional().NotEdge().Comment("The OAuth client the token was issued to, by its public identifier (a Client Identifier URL has no row); empty for a login's own."),
 		z0.String("redirect_uri").MaxLen(2000).Optional(),
@@ -84,7 +97,7 @@ func (t Token) Edges() []z0.Edge {
 
 // Indexes: the prune finds the expired rows by their expiry; a browser session is one row of its family.
 func (Token) Indexes() []z0.Index {
-	return []z0.Index{z0.Fields("expires_at"), z0.Unique("family").WhereIn("kind", "browser")}
+	return []z0.Index{z0.Fields("expires_at"), z0.Unique("family").WhereIn("kind", tokenKindBrowser)}
 }
 
 // OTP is a code mailed to an address (the table otp): its challenge's digest and the digest of the challenge with the code, the address (email: of
@@ -99,7 +112,7 @@ func (OTP) Fields() []z0.Field {
 		digestField("id_digest").Unique(),
 		digestField("code_digest"),
 		z0.Email("email").MaxLen(maxEmail),
-		z0.Enum("purpose").Values(PurposeVerify, PurposeReset, purposeChange, "link"),
+		z0.Enum("purpose").Values(PurposeVerify, PurposeReset, PurposeChange, purposeLink),
 		z0.Int("attempts").Default(0),
 		z0.Time("expires_at"),
 		z0.Time("used_at").Optional(),
@@ -166,7 +179,7 @@ func (PasskeyChallenge) Plural() string { return "passkey_challenge" }
 func (PasskeyChallenge) Fields() []z0.Field {
 	return []z0.Field{
 		digestField("digest").Unique(),
-		z0.Enum("purpose").Values(purposeRegister, purposeAuthenticate),
+		z0.Enum("purpose").Values(ceremonyRegistration, ceremonyAuthentication),
 		z0.String("bound").MaxLen(64),
 		z0.String("session").MaxLen(36),
 		z0.String("rp_id").MaxLen(255).NotEdge().Comment("The RP ID the options named (WebAuthn §5.1.4.1): a host, no record of z0."),

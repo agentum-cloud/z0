@@ -41,7 +41,7 @@ func browserOf(t *testing.T, m *Identity, uid string, old ...string) (cookie, di
 			cookie = c.Value
 		}
 	}
-	digest = digestOf(cookie)
+	digest = z0.DigestOf(cookie)
 	if err := m.pool.QueryRow(context.Background(), `SELECT family FROM token WHERE digest = $1`, digest).Scan(&family); err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +179,7 @@ func linkFor(t *testing.T, pool *pgxpool.Pool, uid string) {
 // famOf is the family of a token.
 func famOf(t *testing.T, pool *pgxpool.Pool, tok string) (f string) {
 	t.Helper()
-	if err := pool.QueryRow(context.Background(), `SELECT family FROM token WHERE digest = $1`, digestOf(tok)).Scan(&f); err != nil {
+	if err := pool.QueryRow(context.Background(), `SELECT family FROM token WHERE digest = $1`, z0.DigestOf(tok)).Scan(&f); err != nil {
 		t.Fatal(err)
 	}
 	return f
@@ -539,7 +539,7 @@ func TestARecordFollowsItsRows(t *testing.T) {
 	uid := signed(t, m, "bob@example.com", goodPassword, true)
 	_, d, bfam := browserOf(t, m, uid)
 	if _, err := pool.Exec(ctx, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at, principal_kind, created_at)
-		VALUES ($1, 'browser', $2, $3, '', '', now(), 'pwd', now() + interval '1 hour', 'person', now())`, digestOf("z0bs_second"), bfam, uid); sqlState(err) != "23505" {
+		VALUES ($1, 'browser', $2, $3, '', '', now(), 'pwd', now() + interval '1 hour', 'person', now())`, z0.DigestOf("z0bs_second"), bfam, uid); sqlState(err) != "23505" {
 		t.Errorf("a second row in a browser family: %v", err)
 	}
 	exec(t, pool, `UPDATE token SET used_at = now() - interval '5 minutes' WHERE digest = $1`, d)
@@ -599,7 +599,7 @@ func TestARefreshRacingARevokeEndsTheFamily(t *testing.T) {
 		var g grant
 		var at time.Time
 		var id, scopes, aud, amr string
-		if err = tx.QueryRow(ctx, rotateSQL, digestOf(refresh), "", 1e9, 1e9).Scan(&id, &g.family, &g.actor, &scopes, &aud, &at, &amr, &g.kind, &g.via, &g.client, &g.session, &g.sid); err != nil {
+		if err = tx.QueryRow(ctx, rotateSQL, z0.DigestOf(refresh), "", 1e9, 1e9).Scan(&id, &g.family, &g.actor, &scopes, &aud, &at, &amr, &g.kind, &g.via, &g.client, &g.session, &g.sid); err != nil {
 			return "", err
 		}
 		g.scopes, g.aud, g.amr, g.authTime = strings.Fields(scopes), strings.Fields(aud), strings.Fields(amr), &at

@@ -18,9 +18,9 @@ const maxSessions = 100
 // the applications not) in the one transaction of the Do that makes the action, and answers {"ended": n}, the number of live sessions it ended.
 // The rows of the app judge the action ($request.handler = identity, the caller's own record): they stop it, never a brake. It asks no row of
 // `session`, as no brake does. An id that is not the caller's is 404, a key or a token issued to an application 403
-// (bearer), a login older than reauthWindow the 401 step-up (ASVS V7.5.2), checked in the Do's transaction, after the rows.
+// ([callerWithAccessToken]), a login older than reauthWindow the 401 step-up (ASVS V7.5.2), checked in the Do's transaction, after the rows.
 func (m *Identity) endOtherSessions(w http.ResponseWriter, r *http.Request) {
-	p, tokenID, ok := ownBearer(w, r)
+	p, tokenID, ok := callerOnSelf(w, r)
 	if !ok {
 		return
 	}
@@ -31,7 +31,7 @@ func (m *Identity) endOtherSessions(w http.ResponseWriter, r *http.Request) {
 		if ended, err = revokeOthers(ctx, dtx.SQL(), p.Actor, t.family, m.idle(ctx)); err != nil {
 			return nil, err
 		}
-		return nil, actUser(dtx, p.Actor, "end_other_sessions", nil)
+		return nil, actUser(dtx, p.Actor, userActionEndOtherSessions, nil)
 	}); !done {
 		return
 	}

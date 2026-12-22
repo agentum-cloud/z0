@@ -72,7 +72,7 @@ const selLinked = `SELECT l.user_id::text FROM login_identities l
 // issued at or before the last mark of the account. The Principal keeps Kind, Via, Scopes, Audience, CheckScopes and Claims of v and has Actor =
 // the account's id; a pair with no live link is [z0.ErrInvalidToken], so no sign-in names or makes an account by itself. A token with no iss, sub
 // or iat is refused. The Principal has no token_kind (oidc.OwnClaims are dropped from a copy of its Claims, whatever verifier v is): the module's
-// own routes of an account (bearer) refuse it, since an account's own login is the module's. Linked also keeps v, which the action link asks to
+// own routes of an account ([callerWithAccessToken]) refuse it, since an account's own login is the module's. Linked also keeps v, which the action link asks to
 // verify the identity proof; call it once for each provider, before the app runs (Google and Microsoft: both can be linked, a proof is taken when
 // one of them verifies it). Each call adds a verifier, so a call made again (for each request) keeps one more; the action answers 404 until the first call.
 //

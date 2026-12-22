@@ -356,7 +356,7 @@ func TestRefreshAfterRevokeWritesNothing(t *testing.T) {
 		_, _ = pool2.Exec(context.Background(), `UPDATE token SET `+set+` WHERE kind = 'refresh'`)
 		var n int
 		tx, _ := pool2.Begin(context.Background())
-		rows, err := tx.Query(context.Background(), rotateSQL, digestOf(str(tk, "refresh_token")), "", float64(day/time.Second), float64(day/time.Second)) // the idle and age limits a day: only the token's state refuses
+		rows, err := tx.Query(context.Background(), rotateSQL, z0.DigestOf(str(tk, "refresh_token")), "", float64(day/time.Second), float64(day/time.Second)) // the idle and age limits a day: only the token's state refuses
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -611,7 +611,7 @@ func TestRevokeAllAndOthers(t *testing.T) {
 	_, b1 := loginAs(t, m, "bob@example.com")
 	key := mintDirect(t, m, str(a1, "access_token"))
 	var uid, fam string
-	_ = pool.QueryRow(ctx, `SELECT t.actor_id::text, t.family FROM token t WHERE digest = $1`, digestOf(str(a1, "access_token"))).Scan(&uid, &fam)
+	_ = pool.QueryRow(ctx, `SELECT t.actor_id::text, t.family FROM token t WHERE digest = $1`, z0.DigestOf(str(a1, "access_token"))).Scan(&uid, &fam)
 	if err := m.serializable(ctx, false, func(tx pgx.Tx) error { _, e := revokeOthers(ctx, tx, uid, fam, m.idle(ctx)); return e }); err != nil {
 		t.Fatal(err)
 	}
@@ -728,7 +728,7 @@ func TestPruneTokens(t *testing.T) {
 	_, _ = pool.Exec(ctx, `UPDATE token SET expires_at = now() - interval '1 second' WHERE actor_id = (SELECT id FROM users WHERE email = 'bob@example.com')`)
 	liveKey := mintDirect(t, m, str(live, "access_token"))
 	oldKey := mintDirect(t, m, str(live, "access_token"))
-	_, _ = pool.Exec(ctx, `UPDATE api_keys SET expires_at = now() - interval '1 day' WHERE digest = $1`, digestOf(oldKey))
+	_, _ = pool.Exec(ctx, `UPDATE api_keys SET expires_at = now() - interval '1 day' WHERE digest = $1`, z0.DigestOf(oldKey))
 	// many expired rows not ended yet: one statement ends them
 	_, err := pool.Exec(ctx, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at)
 		SELECT encode(sha256(g::text::bytea), 'hex'), 'access', gen_random_uuid()::text, (SELECT id FROM users LIMIT 1), '', '', now(), '', now()
@@ -805,7 +805,7 @@ func TestNoSecretInLogsOrOutput(t *testing.T) {
 	formPost(m2, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(tk2, "refresh_token"))
 	all := logs.String() + strings.Join(outputs[1:], "\n")
 	for name, tok := range map[string]string{"access": acc, "refresh": ref, "key": key, "access2": str(tk2, "access_token"), "refresh2": str(tk2, "refresh_token")} {
-		for _, form := range []string{tok, tok[5:], digestOf(tok)} {
+		for _, form := range []string{tok, tok[5:], z0.DigestOf(tok)} {
 			if strings.Contains(all, form) {
 				t.Errorf("the %s token (or its digest) is in a log or an output", name)
 			}
@@ -822,14 +822,14 @@ func TestExpiry(t *testing.T) {
 	_, tk := loginAs(t, m, "ann@example.com")
 	acc := str(tk, "access_token")
 	k1, k2 := mintDirect(t, m, acc), mintDirect(t, m, acc)
-	_, _ = pool.Exec(ctx, `UPDATE api_keys SET expires_at = now() + interval '1 day' WHERE digest = $1`, digestOf(k1))
+	_, _ = pool.Exec(ctx, `UPDATE api_keys SET expires_at = now() + interval '1 day' WHERE digest = $1`, z0.DigestOf(k1))
 	if _, err := m.Verify(ctx, k1); err != nil {
 		t.Errorf("a key that expires tomorrow: %v", err)
 	}
 	if _, err := m.Verify(ctx, k2); err != nil {
 		t.Errorf("a key that never expires: %v", err)
 	}
-	_, _ = pool.Exec(ctx, `UPDATE api_keys SET expires_at = now() - interval '1 second' WHERE digest = $1`, digestOf(k1))
+	_, _ = pool.Exec(ctx, `UPDATE api_keys SET expires_at = now() - interval '1 second' WHERE digest = $1`, z0.DigestOf(k1))
 	_, err := m.Verify(ctx, k1)
 	refused(t, err, "an expired key")
 	_, _ = pool.Exec(ctx, `UPDATE token SET expires_at = now() - interval '1 second' WHERE kind = 'access'`)

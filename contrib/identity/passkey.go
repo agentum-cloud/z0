@@ -64,7 +64,7 @@ func (Passkey) Edges() []z0.Edge {
 // factors. A login too old is the 401 step-up; any other refusal is the Hook's. The module's own delete (a cut: a factor reset, a password change
 // or reset, the proof of an address) passes, judged by the rows; another handler's is refused. The delete of a passkey whose user is gone (the
 // cascade of the user's delete, by an administrator or by the person) asks nothing of the deleter: the user's delete is stored before its cascade
-// runs, a gone user's passkey verifies nothing (selCredential reads can_act), and the rows judged the user's delete and judge this one
+// runs, a gone user's passkey verifies nothing (selCredential reads can_login), and the rows judged the user's delete and judge this one
 // (ends-with-user), as a session's Hook does.
 func (Passkey) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, _ map[string]any) error {
@@ -143,10 +143,10 @@ const passkeySeed = `{"name":"passkey","resource":"passkey","table":{"hit":"PRIO
 	`{"key":"own-passkeys","when":{"all":[{"field":"$request.action","in":["get","list","patch","delete"]},{"field":"user_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},` +
 	endsWithUserRow + `]}}`
 
-// The purposes of a challenge of a ceremony.
+// The purpose of a challenge is its ceremony (WebAuthn Level 3 §7.1, §7.2). The statements below spell the values: a test reads each one whole.
 const (
-	purposeRegister     = "reg"
-	purposeAuthenticate = "auth"
+	ceremonyRegistration   = "reg"
+	ceremonyAuthentication = "auth"
 )
 
 // passkeyTTL is how long a ceremony's challenge lives, and the timeout its options ask of the browser.
@@ -219,7 +219,7 @@ const (
 // §5.1.8): the RP, the user (its handle the id's 16 bytes, no personal data), the challenge, ES256, EdDSA and RS256, a discoverable credential
 // with user verification required, attestation none, and the user's passkeys excluded.
 func (m *Identity) beginPasskey(w http.ResponseWriter, r *http.Request) {
-	p, tokenID, ok := ownPerson(w, r)
+	p, tokenID, ok := personOnSelf(w, r)
 	if !ok {
 		return
 	}
@@ -235,7 +235,7 @@ func (m *Identity) beginPasskey(w http.ResponseWriter, r *http.Request) {
 		if no, e := credentialOK(dtx, c, p, t); no != nil || e != nil {
 			return no, e
 		}
-		if e := actUser(dtx, c.id, "begin_passkey", nil); e != nil { // the rows judge it first: a refused one has written nothing
+		if e := actUser(dtx, c.id, userActionBeginPasskey, nil); e != nil { // the rows judge it first: a refused one has written nothing
 			return nil, e
 		}
 		switch e := tx.QueryRow(ctx, insertRegChallenge, challengeDigest(ch), c.id, t.family, m.opt.rpID, passkeyTTL.Seconds()).Scan(&email); {
@@ -331,7 +331,7 @@ type registrationIn struct {
 //
 // Law: Passkey.stored_by_owner
 func (m *Identity) addPasskey(w http.ResponseWriter, r *http.Request) {
-	p, tokenID, ok := ownPerson(w, r)
+	p, tokenID, ok := personOnSelf(w, r)
 	if !ok {
 		return
 	}
@@ -397,7 +397,7 @@ func (m *Identity) addPasskey(w http.ResponseWriter, r *http.Request) {
 			// Law: Passkey.cid_unique
 			return passkeyTaken, nil
 		}
-		if e := actUser(dtx, c.id, "add_passkey", nil); e != nil { // the rows judge it
+		if e := actUser(dtx, c.id, userActionAddPasskey, nil); e != nil { // the rows judge it
 			return nil, e
 		}
 		rec, e := dtx.Create("passkey", map[string]any{"name": name, "aaguid": uuidText(cred.AAGUID), "transports": list(transports), "user_id": c.id})
@@ -460,7 +460,7 @@ func (m *Identity) passkeyOptions(w http.ResponseWriter, r *http.Request) {
 	if pending := asString(b["challenge"]); pending != "" {
 		live := false
 		if shaped(pending, prefixPending) {
-			if err := m.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM token t WHERE t.digest = $1 AND`+livePending+`)`, digestOf(pending), m.acct.pendingAttempts.Get(ctx)).Scan(&live); err != nil { // #nosec G202 -- constants only
+			if err := m.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM token t WHERE t.digest = $1 AND`+livePending+`)`, z0.DigestOf(pending), m.acct.loginMaxFailures.Get(ctx)).Scan(&live); err != nil { // #nosec G202 -- constants only
 				busy(w, "the options could not be made", err)
 				return
 			}
@@ -469,7 +469,7 @@ func (m *Identity) passkeyOptions(w http.ResponseWriter, r *http.Request) {
 			badCode(w)
 			return
 		}
-		bound = digestOf(pending)
+		bound = z0.DigestOf(pending)
 	}
 	ch := randomID(32)
 	// Law: Passkey.opts_commutes_run
@@ -632,7 +632,7 @@ func (m *Identity) passkeyAuth(r *http.Request, a assertion, pending string, iss
 	if pending == "" {
 		return m.passkeyFirst(r, a, issue)
 	}
-	bound := digestOf(pending)
+	bound := z0.DigestOf(pending)
 	return m.secondStep(r, pending, "passkey", func(ctx context.Context, dtx z0.Tx, userID string) (judged, error) {
 		_, ok, e := m.passkeyFactor(ctx, dtx, a, bound, userID)
 		return judged{ok: ok}, e

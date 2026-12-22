@@ -51,46 +51,67 @@ func (User) Fields() []z0.Field {
 	}
 }
 
+// The actions of a user. A row of a table names each by its value.
+const (
+	userActionVerifyEmail             = "proof"
+	userActionRequestEmailChange      = "change_email"
+	userActionConfirmEmailChange      = "change"
+	userActionChangePassword          = "change_password"
+	userActionEnrolAuthenticator      = "enrol_factor"
+	userActionConfirmAuthenticator    = "confirm_factor"
+	userActionRemoveAuthenticator     = "remove_factor"
+	userActionRegenerateRecoveryCodes = "regenerate_recovery"
+	userActionResetFactors            = "factor_reset"
+	userActionBeginPasskey            = "begin_passkey"
+	userActionAddPasskey              = "add_passkey"
+	userActionBeginLink               = "start_link"
+	userActionLink                    = "link"
+	userActionDisable                 = "disable"
+	userActionEnable                  = "enable"
+	userActionEndSessions             = "end_sessions"
+	userActionEndOtherSessions        = "end_other_sessions"
+)
+
 // Actions are the handler's writes of a user: proof (a code proved: the address verified, and the instant of a credential change), change (the
 // address swapped for the one a code proved), confirm_factor and remove_factor (a second factor confirmed or removed, the two Confirms); the
 // person's own change_password, change_email, enrol_factor, regenerate_recovery, start_link, link, begin_passkey and add_passkey, with end_other_sessions (overrides, judged by the rows); and the four an administrator does:
 // end_sessions, disable and enable through core's route POST /users/{id}/{action}, no Only of the module, and factor_reset, the module's override
-// ([Identity.factorReset]), which deletes the factor, the codes, the keys, the grants and the links in its own transaction. The rows of the application
+// ([Identity.resetFactors]), which deletes the factor, the codes, the keys, the grants and the links in its own transaction. The rows of the application
 // judge the administrator of each (the age and the methods of the login, the kind, the scopes), an app with no row for one has it closed, and the Hook writes
 // the marks at the commit ([marksOf]). The module's handler only deletes the open codes after it ([Identity.collect]).
 func (User) Actions() []z0.Action {
 	return []z0.Action{
-		z0.Act("proof").Input("email_verified_at", "credentials_changed_at"),
-		z0.Act("change").Input("email", "email_key", "email_verified_at"),
-		z0.Act("confirm_factor").Comment("An authenticator was confirmed with its first code (mfa_confirmed_at follows it). The module's route POST /users/{id}/confirm_factor (an override, Only) and the confirmation of a login's enrolment make it; it is a fact the module checked (Confirms), so no row judges it."),
-		z0.Act("remove_factor").Comment("The authenticator was removed, against a code or a recovery code (mfa_confirmed_at follows it). The module's route POST /users/{id}/remove_factor (an override, Only); a fact the module checked (Confirms), so no row judges it."),
-		z0.Act("begin_passkey").Comment("A person asked for the options of a new passkey (WebAuthn Level 3 PublicKeyCredentialCreationOptionsJSON): the module's route POST /users/{id}/begin_passkey (an override, Only), judged by the rows. The challenge is bound to the user and to the session that asked."),
-		z0.Act("add_passkey").Comment("A person registered a passkey with the answer of their authenticator (RegistrationResponseJSON): the module's route POST /users/{id}/add_passkey (an override, Only), judged by the rows. The module makes the passkey."),
-		z0.Act("enrol_factor").Comment("A person asked for a new authenticator: the module's route POST /users/{id}/enrol_factor (an override, Only), judged by the rows. The secret is answered once and is in no record."),
-		z0.Act("regenerate_recovery").Comment("A person asked for new recovery codes, the old ones void: the module's route POST /users/{id}/regenerate_recovery (an override, Only), judged by the rows. The codes are answered once and are in no record."),
-		z0.Act("end_sessions").Input("sessions_valid_after").Comment("An administrator ended every login of the user: tokens, sessions and open codes, not the keys and not the consents."),
-		z0.Act("factor_reset").Input("factors_reset_at").Comment("An administrator removed the second factor and its recovery codes, a credential change: the keys, consents and links of before are deleted in the same transaction. The module's route POST /users/{id}/factor_reset (an override, Only), judged by the rows as the administrator."),
-		z0.Act("disable").Input("disabled_at", "sessions_valid_after").Comment("An administrator disabled the user: every login ends for good, and the keys and consents are refused while the user is disabled."),
-		z0.Act("enable").Input("disabled_at").Comment("An administrator enabled the user: the keys and consents work again, nothing that ended for good comes back."),
-		z0.Act("end_other_sessions").Comment("A person ended every login of their own but the one they asked from: the module's route POST /users/{id}/end_other_sessions (an override, Only), judged by the rows."),
-		z0.Act("start_link").Comment("A person asked for the nonce of a link to another provider's sign-in: the module's route POST /users/{id}/start_link (an override, Only), judged by the rows. The nonce is answered once."),
-		z0.Act("link").Comment("A person linked another provider's sign-in to their account, with the nonce and the provider's proof: the module's route POST /users/{id}/link (an override, Only), judged by the rows. The module makes the login_identity."),
-		z0.Act("change_password").Input("credentials_changed_at").Comment("A person set a new password for themselves: the module's route POST /users/{id}/change_password (an override, Only), judged by the rows. The password is in no record. It stamps credentials_changed_at, as a reset does: the person's keys, consents and links of before end."),
-		z0.Act("change_email").Comment("A person asked to change their own address: the module's route POST /users/{id}/change_email (an override, Only), judged by the rows. The address changes later, by the change of a code that proved it."),
+		z0.Act(userActionVerifyEmail).Input("email_verified_at", "credentials_changed_at"),
+		z0.Act(userActionConfirmEmailChange).Input("email", "email_key", "email_verified_at"),
+		z0.Act(userActionConfirmAuthenticator).Comment("An authenticator was confirmed with its first code (mfa_confirmed_at follows it). The module's route POST /users/{id}/confirm_factor (an override, Only) and the confirmation of a login's enrolment make it; it is a fact the module checked (Confirms), so no row judges it."),
+		z0.Act(userActionRemoveAuthenticator).Comment("The authenticator was removed, against a code or a recovery code (mfa_confirmed_at follows it). The module's route POST /users/{id}/remove_factor (an override, Only); a fact the module checked (Confirms), so no row judges it."),
+		z0.Act(userActionBeginPasskey).Comment("A person asked for the options of a new passkey (WebAuthn Level 3 PublicKeyCredentialCreationOptionsJSON): the module's route POST /users/{id}/begin_passkey (an override, Only), judged by the rows. The challenge is bound to the user and to the session that asked."),
+		z0.Act(userActionAddPasskey).Comment("A person registered a passkey with the answer of their authenticator (RegistrationResponseJSON): the module's route POST /users/{id}/add_passkey (an override, Only), judged by the rows. The module makes the passkey."),
+		z0.Act(userActionEnrolAuthenticator).Comment("A person asked for a new authenticator: the module's route POST /users/{id}/enrol_factor (an override, Only), judged by the rows. The secret is answered once and is in no record."),
+		z0.Act(userActionRegenerateRecoveryCodes).Comment("A person asked for new recovery codes, the old ones void: the module's route POST /users/{id}/regenerate_recovery (an override, Only), judged by the rows. The codes are answered once and are in no record."),
+		z0.Act(userActionEndSessions).Input("sessions_valid_after").Comment("An administrator ended every login of the user: tokens, sessions and open codes, not the keys and not the consents."),
+		z0.Act(userActionResetFactors).Input("factors_reset_at").Comment("An administrator removed the second factor and its recovery codes, a credential change: the keys, consents and links of before are deleted in the same transaction. The module's route POST /users/{id}/factor_reset (an override, Only), judged by the rows as the administrator."),
+		z0.Act(userActionDisable).Input("disabled_at", "sessions_valid_after").Comment("An administrator disabled the user: every login ends for good, and the keys and consents are refused while the user is disabled."),
+		z0.Act(userActionEnable).Input("disabled_at").Comment("An administrator enabled the user: the keys and consents work again, nothing that ended for good comes back."),
+		z0.Act(userActionEndOtherSessions).Comment("A person ended every login of their own but the one they asked from: the module's route POST /users/{id}/end_other_sessions (an override, Only), judged by the rows."),
+		z0.Act(userActionBeginLink).Comment("A person asked for the nonce of a link to another provider's sign-in: the module's route POST /users/{id}/start_link (an override, Only), judged by the rows. The nonce is answered once."),
+		z0.Act(userActionLink).Comment("A person linked another provider's sign-in to their account, with the nonce and the provider's proof: the module's route POST /users/{id}/link (an override, Only), judged by the rows. The module makes the login_identity."),
+		z0.Act(userActionChangePassword).Input("credentials_changed_at").Comment("A person set a new password for themselves: the module's route POST /users/{id}/change_password (an override, Only), judged by the rows. The password is in no record. It stamps credentials_changed_at, as a reset does: the person's keys, consents and links of before end."),
+		z0.Act(userActionRequestEmailChange).Comment("A person asked to change their own address: the module's route POST /users/{id}/change_email (an override, Only), judged by the rows. The address changes later, by the change of a code that proved it."),
 	}
 }
 
 // userConfirms are the actions of a user that record a fact the module checked itself, a code or a factor (z0.Handler.Confirms): its own write of
 // them needs no row of the application.
-var userConfirms = []z0.Need{{Resource: "user", Op: "proof"}, {Resource: "user", Op: "change"}, {Resource: "user", Op: "confirm_factor"}, {Resource: "user", Op: "remove_factor"}}
+var userConfirms = []z0.Need{{Resource: "user", Op: userActionVerifyEmail}, {Resource: "user", Op: userActionConfirmEmailChange}, {Resource: "user", Op: userActionConfirmAuthenticator}, {Resource: "user", Op: userActionRemoveAuthenticator}}
 
 // userOnly are the writes of a user the module alone makes (z0.Handler.Only): the create, the actions of [userConfirms] and the overrides
 // end_other_sessions, change_password, change_email, enrol_factor, regenerate_recovery, start_link and link, and the administrator's factor_reset. These are no confirmed
 // fact: they are a person's acts, so the rows of the application judge them ($request.handler = identity; factor_reset's administrator first by
 // the rows of the action itself, which the override asks with z0.Allowed).
-var userOnly = append([]z0.Need{{Resource: "user", Op: z0.OpCreate}, {Resource: "user", Op: "end_other_sessions"}, {Resource: "user", Op: "change_password"}, {Resource: "user", Op: "change_email"},
-	{Resource: "user", Op: "enrol_factor"}, {Resource: "user", Op: "regenerate_recovery"}, {Resource: "user", Op: "start_link"}, {Resource: "user", Op: "link"},
-	{Resource: "user", Op: "factor_reset"}, {Resource: "user", Op: "begin_passkey"}, {Resource: "user", Op: "add_passkey"}}, userConfirms...)
+var userOnly = append([]z0.Need{{Resource: "user", Op: z0.OpCreate}, {Resource: "user", Op: userActionEndOtherSessions}, {Resource: "user", Op: userActionChangePassword}, {Resource: "user", Op: userActionRequestEmailChange},
+	{Resource: "user", Op: userActionEnrolAuthenticator}, {Resource: "user", Op: userActionRegenerateRecoveryCodes}, {Resource: "user", Op: userActionBeginLink}, {Resource: "user", Op: userActionLink},
+	{Resource: "user", Op: userActionResetFactors}, {Resource: "user", Op: userActionBeginPasskey}, {Resource: "user", Op: userActionAddPasskey}}, userConfirms...)
 
 // The predicates of the module are SQL functions of identity.sql (the module's one SQL file, [SQL]), one each, which every statement calls (Law:
 // IdentityPredicates.cut_spellings): identity.cut(k, user) is the instant at or below which a row of kind k of the user is dead ('S' a login row: a token,
@@ -101,7 +122,7 @@ var userOnly = append([]z0.Need{{Resource: "user", Op: z0.OpCreate}, {Resource: 
 
 // marksOf are the marks each action of an administrator writes at its commit: the Hook sets each to the instant of the request (the trigger
 // identity.mark_floor raises it above every row issued before it), whatever the body says.
-var marksOf = map[string][]string{"disable": {"sessions_valid_after"}, "end_sessions": {"sessions_valid_after"}, "factor_reset": {"factors_reset_at"}}
+var marksOf = map[string][]string{userActionDisable: {"sessions_valid_after"}, userActionEndSessions: {"sessions_valid_after"}, userActionResetFactors: {"factors_reset_at"}}
 
 // asPerson runs fn in one [z0.Do] of the module's handler for the person id (the user the write is for): the module's Only writes pass, and the
 // rows of the application judge the rest as that person's own. The module's confirmed facts (proof, change, factor) are not made so: they are
@@ -238,7 +259,7 @@ func (User) Hook() z0.Hook {
 				return errors.New("a user is made with no credential change and no revocation mark")
 			}
 		case z0.OpUpdate, z0.OpPatch:
-			if marks, admin := marksOf[req.Action]; admin || req.Action == "enable" {
+			if marks, admin := marksOf[req.Action]; admin || req.Action == userActionEnable {
 				now := z0.At(ctx) // a body value is overwritten: the instant of the commit is the request's, never the caller's
 				at := stamp(now)
 				for _, f := range marks { // a mark only rises: one microsecond above the stored one when that is not before the instant
@@ -249,11 +270,11 @@ func (User) Hook() z0.Hook {
 					rec[f] = stamp(t)
 				}
 				switch {
-				case req.Action == "enable":
+				case req.Action == userActionEnable:
 					rec["disabled_at"] = nil
-				case req.Action == "disable" && req.Old["disabled_at"] == nil:
+				case req.Action == userActionDisable && req.Old["disabled_at"] == nil:
 					rec["disabled_at"] = at
-				case req.Action == "disable":
+				case req.Action == userActionDisable:
 					rec["disabled_at"] = timeString(req.Old["disabled_at"]) // an earlier disable keeps its instant
 				}
 				return nil
@@ -299,7 +320,7 @@ type Account struct {
 	EmailVerifiedAt *time.Time
 	DisabledAt      *time.Time
 	Person          bool // the kind: false for a client's actor ([Identity.CreateNonPerson])
-	canAct          bool // identity.can_login, as the login reads it
+	canLogin        bool // identity.can_login, as the login reads it
 }
 
 // EmailKey returns the match key of an address, or [ErrInvalidEmail]. The rule is the narrowest that is safe: an address of
@@ -432,7 +453,7 @@ func (m *Identity) account(ctx context.Context, key string) (a Account, hash str
 		e := tx.QueryRow(ctx, `SELECT u.id, u.email, u.email_key, u.email_verified_at, u.disabled_at, u.person, identity.can_login(u.id), coalesce(p.hash, '')
 			FROM users u LEFT JOIN password p ON p.user_id = u.id AND p.deleted_at IS NULL
 			WHERE u.email_key = $1 AND u.deleted_at IS NULL`, key).
-			Scan(&a.ID, &a.Email, &a.EmailKey, &a.EmailVerifiedAt, &a.DisabledAt, &a.Person, &a.canAct, &hash)
+			Scan(&a.ID, &a.Email, &a.EmailKey, &a.EmailVerifiedAt, &a.DisabledAt, &a.Person, &a.canLogin, &hash)
 		if errors.Is(e, pgx.ErrNoRows) {
 			return nil
 		}
@@ -460,9 +481,9 @@ func conflict(err error) bool {
 func (m *Identity) markVerified(dtx z0.Tx, userID string, signup bool) error {
 	at := instant(dtx)
 	if signup {
-		return actUser(dtx, userID, "proof", map[string]any{"email_verified_at": at})
+		return actUser(dtx, userID, userActionVerifyEmail, map[string]any{"email_verified_at": at})
 	}
-	return m.endCredentialsOf(dtx, userID, "proof", map[string]any{"email_verified_at": at}, true)
+	return m.endCredentialsOf(dtx, userID, userActionVerifyEmail, map[string]any{"email_verified_at": at}, true)
 }
 
 // deleteOpenCodes deletes the open challenges of a user, in tx: a change of password or of address end what a code of before could still do (a

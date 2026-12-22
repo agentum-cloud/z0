@@ -386,7 +386,7 @@ func TestAnEmailCodeLoginIssuesInTheDoThatSpendsTheCode(t *testing.T) {
 	}
 	var spent, issued int64
 	if err := m.pool.QueryRow(ctx, `SELECT (SELECT xmin::text::bigint FROM otp WHERE id_digest = $1), (SELECT xmin::text::bigint FROM token WHERE digest = $2)`,
-		idDigest(ch3), digestOf(tokenOfBody(t, body))).Scan(&spent, &issued); err != nil || spent != issued {
+		idDigest(ch3), z0.DigestOf(tokenOfBody(t, body))).Scan(&spent, &issued); err != nil || spent != issued {
 		t.Errorf("the spend of the code (xmin %d) and its session (xmin %d) are not one transaction: %v", spent, issued, err)
 	}
 }

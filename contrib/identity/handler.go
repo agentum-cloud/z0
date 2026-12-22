@@ -81,7 +81,7 @@ func (m *Identity) signup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if m.provider() { // the cheap look first, from the pool; the read in the Do below is the one that decides
-		switch open, e := admitted(ctx, m.pool, s.ClientID, modeOpen); {
+		switch open, e := admitted(ctx, m.pool, s.ClientID, signupModeOpen); {
 		case e != nil:
 			busy(w, "signup failed", e)
 			return
@@ -130,7 +130,7 @@ func (m *Identity) signup(w http.ResponseWriter, r *http.Request) {
 	err = m.asPerson(ctx, newID, func(tx z0.Tx) error {
 		made, to = false, ""
 		if m.provider() {
-			if open, e := admits(tx, s.ClientID, modeOpen); e != nil || !open { // first: the mode of the door's snapshot
+			if open, e := admits(tx, s.ClientID, signupModeOpen); e != nil || !open { // first: the mode of the door's snapshot
 				return cmp.Or(e, errDoorClosed)
 			}
 		}
@@ -209,7 +209,7 @@ func (m *Identity) checkLogin(r *http.Request, email, password string) (userID, 
 	var acct Account
 	defer func() { // one record for each attempt that was decided; the user is named when the address has one, never the typed text
 		if o := outcomes[st]; o != "" {
-			m.event(r, "login", o, "user", acct.ID, "amr", "pwd")
+			m.event(r, "login", o, "user", acct.ID, "amr", amrPassword)
 		}
 	}()
 	key, err := EmailKey(email)
@@ -248,7 +248,7 @@ func (m *Identity) checkLogin(r *http.Request, email, password string) (userID, 
 		}
 		return "", "", loginBusy, 0 //mutant:equivalent const-swap wait is read only for loginThrottled
 	}
-	if !real || !match || !acct.canAct || (!m.acct.allowUnverified.Get(ctx) && acct.EmailVerifiedAt == nil) {
+	if !real || !match || !acct.canLogin || (!m.acct.allowUnverified.Get(ctx) && acct.EmailVerifiedAt == nil) {
 		return "", "", loginRefused, 0 //mutant:equivalent const-swap wait is read only for loginThrottled
 	}
 	if rehash {

@@ -256,7 +256,7 @@ func (m *Identity) refreshGrant(w http.ResponseWriter, r *http.Request, c *clien
 		oauthError(w, http.StatusBadRequest, "invalid_grant")
 		return
 	}
-	if !m.filterMiss(w, r, c, refreshRead, digestOf(rt)) {
+	if !m.filterMiss(w, r, c, refreshRead, z0.DigestOf(rt)) {
 		return
 	}
 	clientID := ""
@@ -334,7 +334,7 @@ func (m *Identity) codeGrant(w http.ResponseWriter, r *http.Request, c client, f
 		chal = base64.RawURLEncoding.EncodeToString(h[:])
 	}
 	ctx := r.Context()
-	d := digestOf(code)
+	d := z0.DigestOf(code)
 	if !m.filterMiss(w, r, &c, redeemRead, d) {
 		return
 	}

@@ -68,7 +68,7 @@ func (r *mfaRig) lockedAtTheCap(t *testing.T) {
 	if !r.locked(t, r.login) {
 		t.Error("the update that reached the cap left no mfa_locked_until")
 	}
-	if m := r.mails.next(t); m.Purpose != identity.PurposeFactorLocked || m.To != r.email || m.Locale != "" {
+	if m := r.mails.next(t); m.Purpose != identity.PurposeAuthenticatorLocked || m.To != r.email || m.Locale != "" {
 		t.Errorf("the notice: %q to %q in %q", m.Purpose, m.To, m.Locale)
 	}
 }
@@ -163,7 +163,7 @@ func TestALockAndItsNoticeCommitTogether(t *testing.T) {
 			if r.locked(t, r.login) {
 				t.Error("the transaction that failed before its COMMIT left the lock")
 			}
-			if n := r.count(t, `SELECT count(*) FROM mails WHERE purpose = '`+identity.PurposeFactorLocked+`'`); n != 0 {
+			if n := r.count(t, `SELECT count(*) FROM mails WHERE purpose = '`+identity.PurposeAuthenticatorLocked+`'`); n != 0 {
 				t.Errorf("the transaction that failed before its COMMIT left %d notices", n)
 			}
 			undo()
@@ -175,10 +175,10 @@ func TestALockAndItsNoticeCommitTogether(t *testing.T) {
 			if n := r.failures(t); n != 10 || !r.locked(t, r.login) {
 				t.Errorf("the committed wrong code: %d failures, locked %v", n, r.locked(t, r.login))
 			}
-			if n := r.count(t, `SELECT count(*) FROM mails WHERE purpose = '`+identity.PurposeFactorLocked+`' AND "to" = '`+r.email+`'`); n != 1 {
+			if n := r.count(t, `SELECT count(*) FROM mails WHERE purpose = '`+identity.PurposeAuthenticatorLocked+`' AND "to" = '`+r.email+`'`); n != 1 {
 				t.Errorf("the committed lock has %d notice rows, want 1", n)
 			}
-			if m := r.mails.next(t); m.Purpose != identity.PurposeFactorLocked {
+			if m := r.mails.next(t); m.Purpose != identity.PurposeAuthenticatorLocked {
 				t.Errorf("the notice sent: %q", m.Purpose)
 			}
 		})

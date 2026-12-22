@@ -120,7 +120,7 @@ func (m *Identity) needs() []z0.Need {
 	own := []z0.Need{{Resource: "api_key", Op: z0.OpDelete}, {Resource: "user", Op: z0.OpCreate}, {Resource: "session", Op: z0.OpCreate}, // a revoked key, the keys a password reset ends after its commit, the hourly prune of the keys that expired; the create of a user (its proof, change and factor are Confirms: no row); the record of each login
 		{Resource: "session", Op: z0.OpDelete},                                                       // the hourly prune of the records whose family lapsed
 		{Resource: "user", Op: z0.OpGet},                                                             // check A of every write of the module that names a user (a session, a link, a consent, a machine client) reads the target as the module: the edge's target is read as itself
-		{Resource: "user", Op: "factor_reset"},                                                       // the override of an administrator's factor reset, after the rows judged the administrator (z0.Allowed)
+		{Resource: "user", Op: userActionResetFactors},                                               // the override of an administrator's factor reset, after the rows judged the administrator (z0.Allowed)
 		{Resource: "login_identity", Op: z0.OpCreate}, {Resource: "login_identity", Op: z0.OpDelete}, // the link the action link makes; the links a credential change ends after its commit
 		{Resource: "passkey", Op: z0.OpDelete}} // the passkeys a cut deletes (a factor reset, a password change or reset, the proof of an address)
 	if !m.provider() {
@@ -130,12 +130,12 @@ func (m *Identity) needs() []z0.Need {
 	// for it refuses every consent at run time, as it did before Only. Nor is the create of oauth_client: a static client is a seed record, which
 	// the seed tables of the app judge at the first install, and the start probes nothing for it.
 	return slices.Concat(own, metadataNeeds, []z0.Need{ // metadataNeeds: the fetch, the refresh and the failure of the client metadata documents (cimd.go)
-		{Resource: "oauth_grant", Op: z0.OpDelete},  // RevokeGrant: the operator or the host ends a grant, no end user acting
-		{Resource: "oauth_client", Op: z0.OpDelete}, // a registration that makes room, and the hourly prune: a registered client nobody holds a consent for goes
-		{Resource: "oauth_client", Op: z0.OpGet},    // check A of the consent's grant (its edge oauth_client_id) and the account page read the client as the module
-		{Resource: "signing_key", Op: z0.OpCreate},  // the scheduled rotation's next key
-		{Resource: "signing_key", Op: "rotate"},     // the scheduled rotation
-		{Resource: "signing_key", Op: "retire"},     // the retire of the active key that the Hook of a rotate queues
+		{Resource: "oauth_grant", Op: z0.OpDelete},            // RevokeGrant: the operator or the host ends a grant, no end user acting
+		{Resource: "oauth_client", Op: z0.OpDelete},           // a registration that makes room, and the hourly prune: a registered client nobody holds a consent for goes
+		{Resource: "oauth_client", Op: z0.OpGet},              // check A of the consent's grant (its edge oauth_client_id) and the account page read the client as the module
+		{Resource: "signing_key", Op: z0.OpCreate},            // the scheduled rotation's next key
+		{Resource: "signing_key", Op: signingKeyActionRotate}, // the scheduled rotation
+		{Resource: "signing_key", Op: signingKeyActionRetire}, // the retire of the active key that the Hook of a rotate queues
 	}) // the read of the private keys (readKeys) is a raw read of the handler's Do: core opens private_enc for the plugin that declares signing_key, and asks no row
 }
 

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/agentum-cloud/z0"
 )
 
 // Requests that name no client and end nothing share one bucket per address at /token and /revoke (identity.token.address_rate); one that
@@ -132,7 +134,7 @@ func TestEndingAnotherSessionFromThePageNeedsAFreshLogin_Spec_ASVS_7_5_2(t *test
 		t.Fatal(err)
 	}
 	var otherFam string
-	if err := pool.QueryRow(context.Background(), `SELECT family FROM token WHERE digest = $1`, digestOf(other.access)).Scan(&otherFam); err != nil {
+	if err := pool.QueryRow(context.Background(), `SELECT family FROM token WHERE digest = $1`, z0.DigestOf(other.access)).Scan(&otherFam); err != nil {
 		t.Fatal(err)
 	}
 	exec(t, pool, `UPDATE token SET auth_time = now() - interval '11 minutes' WHERE kind = 'browser'`)

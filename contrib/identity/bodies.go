@@ -40,7 +40,7 @@ var (
 	verifyBody = z0.Body{
 		z0.String("challenge").Pattern(`[A-Za-z0-9_-]{43}`).MaxLen(43).Secret(),
 		z0.String("email").MaxLen(maxEmail),
-		z0.Enum("purpose").Values(PurposeVerify, PurposeReset, purposeChange),
+		z0.Enum("purpose").Values(PurposeVerify, PurposeReset, PurposeChange),
 		z0.String("code").Pattern(fmt.Sprintf("[0-9]{%d,%d}", minDigits, maxDigits)).MaxLen(maxDigits).Secret(),
 		z0.String("password").MinLen(minPassword).MaxLen(maxPassword).Optional().Secret().Comment("a reset only"),
 	}

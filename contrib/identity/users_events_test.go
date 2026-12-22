@@ -28,7 +28,7 @@ func resetOf(t *testing.T, m *Identity, uid string) {
 // the mark, the factor and its codes, the keys, grants and links deleted (resetFactor, in that transaction).
 func factorResetOf(t *testing.T, m *Identity, uid string) {
 	t.Helper()
-	if err := z0.Do(appCtx(m), z0.AsHandler(m.self), func(tx z0.Tx) error { _, err := m.resetFactor(tx, uid); return err }); err != nil {
+	if err := z0.Do(appCtx(m), z0.AsHandler(m.self), func(tx z0.Tx) error { _, err := m.resetFactorsOf(tx, uid); return err }); err != nil {
 		t.Fatal(err)
 	}
 }

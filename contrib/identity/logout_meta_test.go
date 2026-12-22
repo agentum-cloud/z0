@@ -17,7 +17,7 @@ func TestThePostLogoutAddressesOfAClient_Spec_OIDC_RPI_3_1(t *testing.T) {
 	hook := OAuthClient{}.Hook()
 	rec := func(v any) error {
 		return hook(context.Background(), z0.Request{Op: z0.OpCreate, Kind: z0.KindPerson, Actor: "a"}, map[string]any{"redirect_uris": []any{cb}, "token_endpoint_auth_method": authNone,
-			"pkce_required": true, "trusted": false, "kind_ceiling": "agent", "post_logout_redirect_uris": v, "signup": modeClosed})
+			"pkce_required": true, "trusted": false, "kind_ceiling": "agent", "post_logout_redirect_uris": v, "signup": signupModeClosed})
 	}
 	for _, v := range []any{nil, []any{}, []any{out}} {
 		if err := rec(v); err != nil {

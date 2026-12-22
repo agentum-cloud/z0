@@ -205,7 +205,7 @@ func TestMFALockoutAtTheCap(t *testing.T) {
 	r.second(t, r.password(t), "code", r.code(t, r.secret, 3), 401)
 	r.mails.none(t, "below the cap")
 	r.remove(t, r.login, r.code(t, r.secret, 3), 403, "invalid_code")
-	if m := r.mails.next(t); m.Purpose != identity.PurposeFactorLocked || m.To != r.email || m.Code != "" {
+	if m := r.mails.next(t); m.Purpose != identity.PurposeAuthenticatorLocked || m.To != r.email || m.Code != "" {
 		t.Fatalf("the notice: %q to %q", m.Purpose, m.To)
 	}
 
@@ -284,7 +284,7 @@ func TestMFAConcurrentWrongCodes(t *testing.T) {
 	if n["403 invalid_code"] != 3 || n["403 factor_locked"] != 2 || r.failures(t) != 10 {
 		t.Fatalf("%v, %d failures", n, r.failures(t))
 	}
-	if m := r.mails.next(t); m.Purpose != identity.PurposeFactorLocked {
+	if m := r.mails.next(t); m.Purpose != identity.PurposeAuthenticatorLocked {
 		t.Fatal(m.Purpose)
 	}
 	r.mails.none(t, "a second notice")

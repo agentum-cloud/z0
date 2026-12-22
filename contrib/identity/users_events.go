@@ -17,7 +17,7 @@ import (
 // (mfa_confirmed_at) is the database's, written by the trigger of that row (identity.mfa_summary), never here.
 func markFactor(dtx z0.Tx, userID string, on bool) error {
 	if on {
-		return actUser(dtx, userID, "confirm_factor", nil)
+		return actUser(dtx, userID, userActionConfirmAuthenticator, nil)
 	}
-	return actUser(dtx, userID, "remove_factor", nil)
+	return actUser(dtx, userID, userActionRemoveAuthenticator, nil)
 }

@@ -73,7 +73,7 @@ func (m *Identity) client(ctx context.Context, q queryer, id string) (client, bo
 	if !m.cimdOn(ctx) {
 		return client{}, false, nil
 	}
-	c := client{id: id, ceiling: "agent", method: authNone, pkce: true, source: sourceCIMD}
+	c := client{id: id, ceiling: string(z0.KindAgent), method: authNone, pkce: true, source: sourceCIMD}
 	var redirects, postLogout []byte
 	var scopes string
 	err := q.QueryRow(ctx, `SELECT name, redirect_uris, scopes, post_logout_redirect_uris FROM client_metadata WHERE url = $1 AND stale_until > now() AND deleted_at IS NULL`, id).Scan(&c.name, &redirects, &scopes, &postLogout)

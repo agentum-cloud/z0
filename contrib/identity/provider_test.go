@@ -747,7 +747,7 @@ func TestTheBrowserSession_Cookie_Fixation_AndTheCSRFOfTheLogin(t *testing.T) {
 		t.Fatalf("session cookie %+v", ck)
 	}
 	var stored string
-	if err := pool.QueryRow(context.Background(), `SELECT digest FROM token WHERE kind = 'browser'`).Scan(&stored); err != nil || stored != digestOf(ck.Value) {
+	if err := pool.QueryRow(context.Background(), `SELECT digest FROM token WHERE kind = 'browser'`).Scan(&stored); err != nil || stored != z0.DigestOf(ck.Value) {
 		t.Errorf("the row is not the digest of the cookie: %v", err)
 	}
 	if _, err := m.Verify(context.Background(), ck.Value); err == nil {
@@ -770,7 +770,7 @@ func TestAllowsAreRead_TheHookFillsTheClient(t *testing.T) {
 	hook := OAuthClient{}.Hook()
 	ctx := context.Background()
 	rec := func() map[string]any {
-		return map[string]any{"redirect_uris": []any{cb}, "kind_ceiling": "agent", "token_endpoint_auth_method": authNone, "pkce_required": true, "trusted": false, "source": sourceStatic, "signup": modeClosed}
+		return map[string]any{"redirect_uris": []any{cb}, "kind_ceiling": "agent", "token_endpoint_auth_method": authNone, "pkce_required": true, "trusted": false, "source": sourceStatic, "signup": signupModeClosed}
 	}
 	r := rec()
 	if err := hook(ctx, z0.Request{Op: z0.OpCreate, Kind: z0.KindAgent, Actor: "bob"}, r); err != nil {
@@ -1015,7 +1015,7 @@ func TestRevokeOthersKeepsClientFamiliesAndAResetEndsThemAndTheirCodes(t *testin
 	mine, _ := m.loginPair(appCtx(m), uid, storedHash(t, pool, uid), "pwd")
 	_ = login
 	famOf := func(tok string) (f string) {
-		_ = pool.QueryRow(ctx, `SELECT family FROM token WHERE digest = $1`, digestOf(tok)).Scan(&f)
+		_ = pool.QueryRow(ctx, `SELECT family FROM token WHERE digest = $1`, z0.DigestOf(tok)).Scan(&f)
 		return f
 	}
 	if err := m.serializable(ctx, false, func(tx pgx.Tx) error { _, e := revokeOthers(ctx, tx, uid, famOf(mine.access), m.idle(ctx)); return e }); err != nil {

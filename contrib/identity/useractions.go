@@ -14,7 +14,7 @@ import (
 )
 
 // collectedActions are the actions of an administrator the module's handler collects after: enable ends nothing, so it has no garbage.
-var collectedActions = []string{"disable", "end_sessions", "factor_reset"}
+var collectedActions = []string{userActionDisable, userActionEndSessions, userActionResetFactors}
 
 // matchOffboard is the Match of the module's handler: a write of the resource user that is one of the actions it collects after, and a person's
 // own delete of a passkey (no handler's: a cut's delete is told by the cut), which the person is told of.
@@ -32,7 +32,7 @@ func matchOffboard(_ context.Context, r z0.Request) []string {
 // action of an administrator on a user (disable, end_sessions or factor_reset), run after its commit
 // (at least once). The action ended its credentials AT the commit, by the marks every verifier reads (sessions_valid_after, factors_reset_at), and the
 // trigger users_cut_tokens revoked the tokens (and so ended the records of their sessions) in the same transaction; a factor reset deleted the factor,
-// its codes, the keys, the grants and the links in it too ([Identity.resetFactor]). This only deletes the open codes under the marks, read now, never
+// its codes, the keys, the grants and the links in it too ([Identity.resetFactorsOf]). This only deletes the open codes under the marks, read now, never
 // from the event's action, so a repeated, late or reordered delivery removes only what is dead at that moment and a newer code stays.
 func (m *Identity) collect(ctx context.Context, _ http.Handler, e z0.Event) error {
 	switch {
@@ -47,16 +47,16 @@ func (m *Identity) collect(ctx context.Context, _ http.Handler, e z0.Event) erro
 	})
 }
 
-// factorReset is the override of the action factor_reset of the user, POST /users/{id}/factor_reset: an administrator's (the request's principal, its
+// resetFactors is the override of the action factor_reset of the user, POST /users/{id}/factor_reset: an administrator's (the request's principal, its
 // login claims included). One SERIALIZABLE Do of the module acting for the administrator (so the event and updated_by name them) asks the rows
 // first, as the administrator, the action itself (z0.Allowed in the module's own Do passes the claim: the rows judge the action as if no module
 // claimed it, as the principal the request's verifier gave, with its login: ModuleWrite.only_owner_asks). A refusal answers 404 when the rows do not let the administrator get the user either (as an unknown one,
 // as core's route does), else 403, or the 401 of a step-up (a login too old, of too few methods) or the 403 insufficient_scope the API gives.
-// Then [Identity.resetFactor] makes the whole reset in
+// Then [Identity.resetFactorsOf] makes the whole reset in
 // that transaction; any refusal of its writes (a row of the app that refuses or hides from the module the delete of a key, a grant or a link) fails
 // it whole, the mark included, answers 403 and is logged as an error (a setup fault). The person is told by a mail row of the same transaction,
 // and a refused notice never rolls the reset back ([Identity.tellDo]). 204.
-func (m *Identity) factorReset(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) resetFactors(w http.ResponseWriter, r *http.Request) {
 	p, ok := z0.PrincipalFrom(r.Context())
 	if !ok {
 		problem(w, http.StatusUnauthorized, "unauthorized", "a token is needed", 0)
@@ -72,7 +72,7 @@ func (m *Identity) factorReset(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		found = true
-		switch refused = m.allowed(dtx.Context(), z0.Request{Resource: "user", Op: z0.OpPatch, Action: "factor_reset", Old: rec, New: map[string]any{}}, p); {
+		switch refused = m.allowed(dtx.Context(), z0.Request{Resource: "user", Op: z0.OpPatch, Action: userActionResetFactors, Old: rec, New: map[string]any{}}, p); {
 		case refused == nil:
 		case !errors.Is(refused, z0.ErrForbidden):
 			return refused
@@ -85,7 +85,7 @@ func (m *Identity) factorReset(w http.ResponseWriter, r *http.Request) {
 			}
 			return nil
 		}
-		had, err := m.resetFactor(dtx, asString(rec["id"]))
+		had, err := m.resetFactorsOf(dtx, asString(rec["id"]))
 		if err != nil || !had {
 			return err
 		}
@@ -109,17 +109,17 @@ func (m *Identity) factorReset(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// resetFactor is the whole factor reset of the user id in dtx, the transaction of the action: the action (the Hook raises factors_reset_at above
+// resetFactorsOf is the whole factor reset of the user id in dtx, the transaction of the action: the action (the Hook raises factors_reset_at above
 // every row of the user), then the factor and its recovery codes deleted, then the user's keys, grants and links ([Identity.cutRows]). The user row is
 // written first: the triggers of mfa and recovery write it too, so every writer of a user's factor takes it first (lockUser). It
 // says whether the user had a factor (an enrolment of the authenticator, or a factor on: the authenticator or a passkey): the person is told then.
 // The passkeys go with the keys, the grants and the links (cutRows), each below the cut by its floor.
 // Law: Offboard.cut_is_set_delete
-func (m *Identity) resetFactor(dtx z0.Tx, id string) (had bool, err error) {
+func (m *Identity) resetFactorsOf(dtx z0.Tx, id string) (had bool, err error) {
 	if err = dtx.SQL().QueryRow(dtx.Context(), `SELECT identity.factor_on($1) OR EXISTS (SELECT 1 FROM mfa WHERE user_id = $1)`, id).Scan(&had); err != nil {
 		return false, err
 	}
-	if err = actUser(dtx, id, "factor_reset", nil); err != nil {
+	if err = actUser(dtx, id, userActionResetFactors, nil); err != nil {
 		return false, err
 	}
 	if _, err = dtx.SQL().Exec(dtx.Context(), `DELETE FROM mfa WHERE user_id = $1`, id); err != nil {

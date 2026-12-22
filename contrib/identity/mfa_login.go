@@ -83,7 +83,7 @@ func (m *Identity) secondStep(r *http.Request, challenge, factor string, judge s
 	if !shaped(challenge, prefixPending) {
 		return "", loginRefused, 0, nil
 	}
-	d, tries := digestOf(challenge), m.acct.pendingAttempts.Get(ctx)
+	d, tries := z0.DigestOf(challenge), m.acct.loginMaxFailures.Get(ctx)
 	// whose account the attempt counts against; the transaction below reads the row again
 	err = m.pool.QueryRow(ctx, `SELECT t.actor_id::text FROM token t WHERE t.digest = $1 AND`+livePending, d, tries).Scan(&userID) // #nosec G202 -- constants only
 	if errors.Is(err, pgx.ErrNoRows) {

@@ -16,16 +16,16 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// bearer reads the caller of a person's own change (POST /users/{id}/change_password, change_email and end_other_sessions): an access token of
+// callerWithAccessToken reads the caller of a person's own change (POST /users/{id}/change_password, change_email and end_other_sessions): an access token of
 // the module. A key never changes a password or an address; a refresh token is no Principal at all. It answers 401 or 403 itself and returns
 // false then.
-func bearer(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID string, ok bool) {
+func callerWithAccessToken(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID string, ok bool) {
 	p, ok = z0.PrincipalFrom(r.Context())
 	tokenID, _ = p.Claims["token_id"].(string)
 	switch {
 	case !ok:
 		problem(w, http.StatusUnauthorized, "unauthorized", "a token is needed", 0)
-	case p.Claims["token_kind"] != "access" || tokenID == "":
+	case p.Claims["token_kind"] != tokenKindAccess || tokenID == "":
 		problem(w, http.StatusForbidden, "forbidden", "only an access token makes this change", 0)
 	case fromClient(p): // fail closed: a token that does not say it is a login's is not one
 		problem(w, http.StatusForbidden, "forbidden", "a token issued to an application does not make this change: sign in", 0)
@@ -35,10 +35,10 @@ func bearer(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID str
 	return p, "", false
 }
 
-// ownBearer is [bearer] for the overrides of the action of a user on themselves: the id of the path must be the caller's, else 404 (the same
+// callerOnSelf is [callerWithAccessToken] for the overrides of the action of a user on themselves: the id of the path must be the caller's, else 404 (the same
 // answer for another's id and an unknown one), before any body is read.
-func ownBearer(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID string, ok bool) {
-	if p, tokenID, ok = bearer(w, r); !ok {
+func callerOnSelf(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID string, ok bool) {
+	if p, tokenID, ok = callerWithAccessToken(w, r); !ok {
 		return p, "", false
 	}
 	if !strings.EqualFold(r.PathValue("id"), p.Actor) {
@@ -48,11 +48,11 @@ func ownBearer(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID 
 	return p, tokenID, true
 }
 
-// ownPerson is [ownBearer] for the overrides of the second factor: the caller is a person's own login with no Via (the predicate of
-// model.Actor.Persons, internal/model/digest.go:111, which a contrib cannot import: bearer has refused a key, a client's token and a token that
-// is no access token), else 403 with nothing written and nothing answered: the secret and the codes are a person's alone.
-func ownPerson(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID string, ok bool) {
-	if p, tokenID, ok = ownBearer(w, r); !ok {
+// personOnSelf is [callerOnSelf] for the overrides of the second factor: the caller is a person's own login with no Via (the predicate of
+// model.Actor.Persons, internal/model/digest.go:111, which a contrib cannot import: callerWithAccessToken has refused a key, a client's token and
+// a token that is no access token), else 403 with nothing written and nothing answered: the secret and the codes are a person's alone.
+func personOnSelf(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID string, ok bool) {
+	if p, tokenID, ok = callerOnSelf(w, r); !ok {
 		return p, "", false
 	}
 	if p.Kind != z0.KindPerson || p.Via != "" {
@@ -192,7 +192,7 @@ var passwordBody = z0.Body{
 // it must not leave that one's key or sign-in. The same transaction revokes every live token of an application of the person ([revokeClientTokens]), so they
 // end at the commit and the person consents again; the deleted grants only tidy (their cascade into token). The address is told through the mail plugin: the notice is a row of `mail` in the same transaction. 204. The password is in no record, event, outbox row or error.
 func (m *Identity) changePassword(w http.ResponseWriter, r *http.Request) {
-	p, tokenID, ok := ownBearer(w, r)
+	p, tokenID, ok := callerOnSelf(w, r)
 	if !ok {
 		return
 	}
@@ -234,7 +234,7 @@ func (m *Identity) changePassword(w http.ResponseWriter, r *http.Request) {
 		if e != nil {
 			return nil, e
 		}
-		if e = actUser(dtx, c.id, "change_password", map[string]any{"credentials_changed_at": stamp}); e != nil {
+		if e = actUser(dtx, c.id, userActionChangePassword, map[string]any{"credentials_changed_at": stamp}); e != nil {
 			return nil, e
 		}
 		if e := wrote(tx.Exec(ctx, setPassword, c.id, hash)); e != nil {
@@ -272,12 +272,12 @@ var emailBody = z0.Body{
 	z0.String("current").MaxLen(maxPassword).Optional().Secret(),
 }
 
-// changeEmail is the override of the action change_email of the user, POST /users/{id}/change_email (an access token of the person's own
+// requestEmailChange is the override of the action change_email of the user, POST /users/{id}/change_email (an access token of the person's own
 // login): the current password or a fresh login, and the new address. It makes the action (the rows of the app judge it), sends a
 // verify code to the NEW address (the challenge keeps the family of the caller's session: it is judged only while that session lives) and answers 202 {challenge, expires_in} whether that address is free or taken (for a taken one the
 // challenge belongs to no user). The address changes when the code is verified at POST {Prefix}/otp/verify.
-func (m *Identity) changeEmail(w http.ResponseWriter, r *http.Request) {
-	p, tokenID, ok := ownBearer(w, r)
+func (m *Identity) requestEmailChange(w http.ResponseWriter, r *http.Request) {
+	p, tokenID, ok := callerOnSelf(w, r)
 	if !ok {
 		return
 	}
@@ -300,7 +300,7 @@ func (m *Identity) changeEmail(w http.ResponseWriter, r *http.Request) {
 	var sent bool
 	if done, _ := m.callerTx(w, r, c, true, "the database could not answer", z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
 		sent = false
-		if e := actUser(dtx, c.id, "change_email", nil); e != nil { // the rows judge it first: a refused one has written nothing
+		if e := actUser(dtx, c.id, userActionRequestEmailChange, nil); e != nil { // the rows judge it first: a refused one has written nothing
 			return nil, e
 		}
 		// the code names the asker only while the asker can act, read in the statement; the new address is kept as core keeps an Email, its key

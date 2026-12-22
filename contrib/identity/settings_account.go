@@ -16,8 +16,8 @@ type accountSettings struct {
 	otpTTL                      *z0.Setting[time.Duration]
 	otpAttempts, otpDigits      *z0.Setting[int]
 	otpSendRate, passwordMin    *z0.Setting[int]
-	pendingTTL, confirmTTL      *z0.Setting[time.Duration]
-	pendingAttempts             *z0.Setting[int]
+	loginTTL, confirmTTL        *z0.Setting[time.Duration]
+	loginMaxFailures            *z0.Setting[int]
 	maxKeyTTL                   *z0.Setting[time.Duration]
 	inviteTTL                   *z0.Setting[time.Duration]
 	proofMaxAge                 *z0.Setting[time.Duration] // the provider's only: how far from now the iat of a door's proof may lie
@@ -32,9 +32,9 @@ func newAccountSettings(cfg Config, o options) accountSettings {
 		otpDigits:   num("identity.otp.digits", "How many digits a code mailed to an address has. A code made before a change keeps its length.", 8, minDigits, maxDigits),
 		otpSendRate: num("identity.otp.send_rate", "How many codes one email may be sent from one address in an hour (an email may be sent four times as many from all addresses).", 5, 1, 100),
 		passwordMin: num("identity.password.min_length", "The fewest characters of a new password (sign-up, change, reset). A stored password shorter than this still logs in.", minPassword, minPassword, 64),
-		pendingTTL: dur("identity.mfa.pending_ttl", "How long a login that passed its first factor waits for the second step (a code of the authenticator or a recovery code).",
+		loginTTL: dur("identity.mfa.pending_ttl", "How long a login that passed its first factor waits for the second step (a code of the authenticator or a recovery code).",
 			5*time.Minute, time.Minute, 30*time.Minute),
-		pendingAttempts: num("identity.mfa.pending_attempts", "How many wrong codes one waiting login takes before it is spent and the person logs in again.", 5, 1, 10),
+		loginMaxFailures: num("identity.mfa.pending_attempts", "How many wrong codes one waiting login takes before it is spent and the person logs in again.", 5, 1, 10),
 		confirmTTL: dur("identity.mfa.confirm_ttl", "How long a new authenticator waits for the code that confirms it; an older unconfirmed one is confirmed by nothing.",
 			10*time.Minute, time.Minute, time.Hour),
 		maxKeyTTL: newMaxKeyTTL(o.maxKey),
@@ -63,5 +63,5 @@ func (a accountSettings) all() []z0.AnySetting {
 	if a.proofMaxAge != nil { // none without the provider
 		all = append(all, a.proofMaxAge)
 	}
-	return append(all, a.allowUnverified, a.otpTTL, a.otpAttempts, a.otpDigits, a.otpSendRate, a.passwordMin, a.pendingTTL, a.pendingAttempts, a.confirmTTL, a.maxKeyTTL, a.inviteTTL)
+	return append(all, a.allowUnverified, a.otpTTL, a.otpAttempts, a.otpDigits, a.otpSendRate, a.passwordMin, a.loginTTL, a.loginMaxFailures, a.confirmTTL, a.maxKeyTTL, a.inviteTTL)
 }

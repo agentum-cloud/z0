@@ -6,6 +6,8 @@ package identity
 import (
 	"context"
 	"testing"
+
+	"github.com/agentum-cloud/z0"
 )
 
 // RefreshLimits (rotate): a family whose client is not found when it rotates (gone between the authentication and the rotation) takes the caps of a
@@ -20,11 +22,11 @@ func TestARefreshOfAnUnknownClientTakesThePublicCaps(t *testing.T) {
 		rt := prefixRefresh + randomID(32)
 		exec(t, pool, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, created_at, expires_at, principal_kind, client_id)
 			VALUES ($1, 'refresh', gen_random_uuid()::text, $2, 'notes:read offline_access', $3, now() - $4::interval, 'pwd', now() - $4::interval, now() + interval '1 day', 'person', 'gone')`,
-			digestOf(rt), uid, m.cfg.Resource, idle)
+			z0.DigestOf(rt), uid, m.cfg.Resource, idle)
 		return rt
 	}
 	live := func(rt string) (n int) {
-		if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM token WHERE digest = $1 AND used_at IS NULL AND deleted_at IS NULL`, digestOf(rt)).Scan(&n); err != nil {
+		if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM token WHERE digest = $1 AND used_at IS NULL AND deleted_at IS NULL`, z0.DigestOf(rt)).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n

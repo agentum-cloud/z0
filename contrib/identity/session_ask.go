@@ -111,7 +111,7 @@ func freshLogin(p z0.Principal, at time.Time) bool {
 	kind, _ := p.Claims["token_kind"].(string)
 	client, _ := p.Claims["client_id"].(string)
 	authTime, _ := p.Claims["auth_time"].(int64)
-	return kind == "access" && client == "" && p.Kind == z0.KindPerson && p.Via == "" &&
+	return kind == tokenKindAccess && client == "" && p.Kind == z0.KindPerson && p.Via == "" &&
 		!time.Unix(authTime, 0).Before(at.Add(-reauthWindow))
 }
 
@@ -215,7 +215,7 @@ func (m *Identity) askCode(ctx context.Context, c client, bs bsession) (v issueV
 		if e == nil || !errors.Is(e, errSessionRefused) {
 			return e
 		}
-		if v = issueDenied; errors.Is(e, z0.ErrUndetermined) || !slices.Contains(bs.amr, "pwd") {
+		if v = issueDenied; errors.Is(e, z0.ErrUndetermined) || !slices.Contains(bs.amr, amrPassword) {
 			return nil
 		}
 		up := a

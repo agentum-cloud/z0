@@ -159,7 +159,7 @@ func (w *bclWorld) signIn(t *testing.T, offline bool, cs ...cfx) (*agent, string
 // sessionOf is the id of the session record of the browser a.
 func (w *bclWorld) sessionOf(t *testing.T, a *agent) (sid string) {
 	t.Helper()
-	if err := w.pool.QueryRow(context.Background(), `SELECT session_id::text FROM token WHERE digest = $1`, digestOf(a.cookies[cookieSession])).Scan(&sid); err != nil {
+	if err := w.pool.QueryRow(context.Background(), `SELECT session_id::text FROM token WHERE digest = $1`, z0.DigestOf(a.cookies[cookieSession])).Scan(&sid); err != nil {
 		t.Fatal(err)
 	}
 	return sid
@@ -345,7 +345,7 @@ func TestARefreshAfterAMarkOrAReuseIsRefused(t *testing.T) {
 			return err
 		},
 		"a factor reset": func(w *bclWorld) error {
-			return z0.Do(appCtx(w.m), z0.AsHandler(w.m.self), func(tx z0.Tx) error { _, err := w.m.resetFactor(tx, w.ann); return err })
+			return z0.Do(appCtx(w.m), z0.AsHandler(w.m.self), func(tx z0.Tx) error { _, err := w.m.resetFactorsOf(tx, w.ann); return err })
 		},
 		"a password reset": func(w *bclWorld) error {
 			return z0.Do(appCtx(w.m), z0.AsHandler(w.m.self), func(tx z0.Tx) error { return w.m.endCredentialsOf(tx, w.ann, "proof", nil, false) })
@@ -467,7 +467,7 @@ func TestEveryEndOfASessionTellsEachListedClientOnce(t *testing.T) {
 			return err
 		}},
 		"a factor reset": {end: func(w *bclWorld, _ *agent, _ string) error {
-			return z0.Do(appCtx(w.m), z0.AsHandler(w.m.self), func(tx z0.Tx) error { _, err := w.m.resetFactor(tx, w.ann); return err })
+			return z0.Do(appCtx(w.m), z0.AsHandler(w.m.self), func(tx z0.Tx) error { _, err := w.m.resetFactorsOf(tx, w.ann); return err })
 		}},
 		"a password reset": {end: func(w *bclWorld, _ *agent, _ string) error {
 			return z0.Do(appCtx(w.m), z0.AsHandler(w.m.self), func(tx z0.Tx) error { return w.m.endCredentialsOf(tx, w.ann, "proof", nil, false) })
@@ -581,7 +581,7 @@ func TestALogoutRacingEndSessionsTellsEachClientOnce(t *testing.T) {
 					t.Fatalf("the logout: %d", code)
 				}
 			} else {
-				logout, _ := heldTx(t, w.pool, pgx.ReadCommitted, endBrowserSQL, digestOf(cookie))
+				logout, _ := heldTx(t, w.pool, pgx.ReadCommitted, endBrowserSQL, z0.DigestOf(cookie))
 				var err error
 				go func() {
 					defer close(done)
@@ -650,7 +650,7 @@ func TestALogoutRacingARedemptionTellsTheClientOrRefusesIt(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = logout.Rollback(ctx) })
 		for _, q := range []string{endBrowserSQL, `SET CONSTRAINTS ALL IMMEDIATE`} { // the end of the record written now, not at the commit
-			args := []any{digestOf(a.cookies[cookieSession])}
+			args := []any{z0.DigestOf(a.cookies[cookieSession])}
 			if !strings.HasPrefix(q, "UPDATE") {
 				args = nil
 			}
@@ -945,7 +945,7 @@ func TestALogoutAddressIsHTTPSOn443WithNoFragment_Spec_OIDC_BCL_2_2(t *testing.T
 	hook := OAuthClient{}.Hook()
 	admin := func(v string) error {
 		return hook(context.Background(), z0.Request{Op: z0.OpCreate, Kind: z0.KindPerson, Actor: "a"}, map[string]any{"redirect_uris": []any{cb}, "token_endpoint_auth_method": authNone,
-			"pkce_required": true, "trusted": false, "kind_ceiling": "agent", "signup": modeClosed, "backchannel_logout_uri": v})
+			"pkce_required": true, "trusted": false, "kind_ceiling": "agent", "signup": signupModeClosed, "backchannel_logout_uri": v})
 	}
 	meta := func(v any, cimd bool) *metaError {
 		_, err := m.checkMeta(map[string]any{"redirect_uris": []any{cb}, "client_name": "RP", "backchannel_logout_uri": v}, cimd)
@@ -1104,7 +1104,7 @@ func TestAPasswordChangeFromAnotherSessionTellsEachListedClientOnce(t *testing.T
 	_, other, _ := w.signIn(t, false, w.c, w.quiet)
 	mine, own, _ := w.signIn(t, false, w.c)
 	var family string
-	if err := w.pool.QueryRow(context.Background(), `SELECT family FROM token WHERE digest = $1`, digestOf(mine.cookies[cookieSession])).Scan(&family); err != nil {
+	if err := w.pool.QueryRow(context.Background(), `SELECT family FROM token WHERE digest = $1`, z0.DigestOf(mine.cookies[cookieSession])).Scan(&family); err != nil {
 		t.Fatal(err)
 	}
 	ctx := appCtx(w.m)

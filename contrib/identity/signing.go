@@ -42,6 +42,16 @@ type SigningKey struct {
 	m *Identity // the module that signs: nil for a SigningKey listed by hand, which serves the module's own Do only (moduleKey) and refuses every other write
 }
 
+// The status of a signing key, and its actions.
+const (
+	signingKeyStatusNext    = "next"
+	signingKeyStatusActive  = "active"
+	signingKeyStatusRetired = "retired"
+
+	signingKeyActionRotate = "rotate"
+	signingKeyActionRetire = "retire"
+)
+
 // Fields: kid is the RFC 7638 thumbprint of the public key.
 func (SigningKey) Fields() []z0.Field {
 	return []z0.Field{
@@ -49,7 +59,7 @@ func (SigningKey) Fields() []z0.Field {
 		z0.String("alg").MaxLen(10).Filter().Immutable().Comment("RS256 or ES256."),
 		z0.JSON("public_jwk").HookSet().Immutable().Comment("The public key as a JWK: what the JWKS lists."),
 		z0.String("private_enc").MaxLen(4000).Secret().HookSet().Comment("The private key (its DER, in base64), sealed at rest by core with the key encryption key of the app; never in an answer."), //mutant:equivalent const-swap the DER of an RS256 or ES256 key in base64 is under 2,500 characters: no key reaches 4000 or 4001
-		z0.Enum("status").Values("next", "active", "retired").Default("next").Strict().Filter().Comment("next: published and not signing; active: signing; retired: only verifies."),
+		z0.Enum("status").Values(signingKeyStatusNext, signingKeyStatusActive, signingKeyStatusRetired).Default(signingKeyStatusNext).Strict().Filter().Comment("next: published and not signing; active: signing; retired: only verifies."),
 		z0.Time("not_before").HookSet().Immutable().Comment("A next key becomes active no earlier than this: the time clients and resource servers had to fetch it."),
 		z0.Time("retire_at").Optional().Comment("Of a retired key: when it leaves the JWKS."),
 	}
@@ -60,15 +70,15 @@ func (SigningKey) Fields() []z0.Field {
 // signing_keys_one_live; the start of the module and `migrate check` find it by what it enforces, not by its name. A database that
 // `migrate diff` made holds the declared one, signing_keys_alg_status_key, and 20261219000003 drops the hand one there.
 func (SigningKey) Indexes() []z0.Index {
-	return []z0.Index{z0.Unique("alg", "status").WhereIn("status", "active", "next").Deferred()}
+	return []z0.Index{z0.Unique("alg", "status").WhereIn("status", signingKeyStatusActive, signingKeyStatusNext).Deferred()}
 }
 
 // Actions: rotate makes the next key the signing one; retire is the step rotate queues for the active key, and no request makes it alone. A
 // change of the key encryption key is core's rewrap (z0's `rewrap` command), which seals private_enc again in place: no action of the module.
 func (SigningKey) Actions() []z0.Action {
 	return []z0.Action{
-		z0.Act("rotate").Sets("status", "active").From("next").Comment("Make the next key the signing one; the active key is retired in the same transaction."),
-		z0.Act("retire").Sets("status", "retired").From("active").Input("retire_at").Comment("Retire the active key: only as the step of a rotate."),
+		z0.Act(signingKeyActionRotate).Sets("status", signingKeyStatusActive).From(signingKeyStatusNext).Comment("Make the next key the signing one; the active key is retired in the same transaction."),
+		z0.Act(signingKeyActionRetire).Sets("status", signingKeyStatusRetired).From(signingKeyStatusActive).Input("retire_at").Comment("Retire the active key: only as the step of a rotate."),
 	}
 }
 
@@ -88,7 +98,7 @@ type drawnKey struct{}
 
 // signingDrawn is signing with a key of alg drawn now, for the create of the Do.
 func (m *Identity) signingDrawn(ctx context.Context, alg string) (context.Context, error) {
-	row, err := m.newRow(alg, "next")
+	row, err := m.newRow(alg, signingKeyStatusNext)
 	if err != nil {
 		return nil, err
 	}
@@ -117,10 +127,10 @@ func (s SigningKey) Hook() z0.Hook {
 		switch {
 		case req.Op == z0.OpCreate:
 			return s.addNext(ctx, req, rec)
-		case req.Action == "rotate":
+		case req.Action == signingKeyActionRotate:
 			return s.rotate(ctx, req, rec)
-		case req.Action == "retire":
-			if o := req.Outer; o == nil || o.Resource != req.Resource || o.Action != "rotate" || o.Old["alg"] != req.Old["alg"] {
+		case req.Action == signingKeyActionRetire:
+			if o := req.Outer; o == nil || o.Resource != req.Resource || o.Action != signingKeyActionRotate || o.Old["alg"] != req.Old["alg"] {
 				return errors.New("a key is retired by the rotate that makes another one active, never by itself")
 			}
 			return keepsKey(req, rec, "retire_at")
@@ -163,7 +173,7 @@ func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]
 		return errNoProvider
 	case !slices.Contains(m.algs(), alg):
 		return fmt.Errorf("alg: %s is not one of the signing algorithms of this module", alg)
-	case rec["status"] != "next" || rec["retire_at"] != nil:
+	case rec["status"] != signingKeyStatusNext || rec["retire_at"] != nil:
 		return errors.New("a key is created next, with no retire_at")
 	}
 	// The database sets not_before (the trigger of 20261216000000): the later of its clock at the insert plus the max-age the JWKS last
@@ -178,7 +188,7 @@ func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]
 	if req.Handler == handlerName {
 		// The first key of an algorithm is published to nobody yet: the start rotates it at once, in the second transaction of firstKey, so it
 		// proposes no wait. (The trigger honours the proposal only while no sight of the max-age is recorded: with one, the key waits for it.)
-		act, err := z0.ReaderFrom(ctx).List(req.Resource, 1, z0.Eq("alg", alg), z0.Eq("status", "active"))
+		act, err := z0.ReaderFrom(ctx).List(req.Resource, 1, z0.Eq("alg", alg), z0.Eq("status", signingKeyStatusActive))
 		if err != nil {
 			return err
 		}
@@ -190,7 +200,7 @@ func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]
 	// answers 409, as for any unique clash. The module's own create brings the key it drew before its transaction (drawnKey).
 	row, drawn := ctx.Value(drawnKey{}).(keyRow)
 	if !drawn || row.alg != alg {
-		if row, err = m.newRow(alg, "next"); err != nil {
+		if row, err = m.newRow(alg, signingKeyStatusNext); err != nil {
 			return err
 		}
 	}
@@ -217,7 +227,7 @@ func (s SigningKey) rotate(ctx context.Context, req z0.Request, rec map[string]a
 	if m == nil {
 		return errNoProvider
 	}
-	act, err := z0.ReaderFrom(ctx).List(req.Resource, 1, z0.Eq("alg", req.Old["alg"]), z0.Eq("status", "active"))
+	act, err := z0.ReaderFrom(ctx).List(req.Resource, 1, z0.Eq("alg", req.Old["alg"]), z0.Eq("status", signingKeyStatusActive))
 	if err != nil || len(act) == 0 {
 		return err
 	}
@@ -226,7 +236,7 @@ func (s SigningKey) rotate(ctx context.Context, req z0.Request, rec map[string]a
 		return err
 	}
 	return z0.WriterFrom(ctx).Patch(req.Resource, fmt.Sprint(act[0]["id"]), map[string]any{
-		"status": "retired", "retire_at": stamp(now.Add(m.keys.retired.Get(ctx)))})
+		"status": signingKeyStatusRetired, "retire_at": stamp(now.Add(m.keys.retired.Get(ctx)))})
 }
 
 // Errors of the key life.
@@ -398,11 +408,11 @@ func (m *Identity) firstKey(ctx context.Context, alg string) error {
 		if err := lock(tx); err != nil {
 			return err
 		}
-		if id, err := live(tx, "active"); err != nil || id != "" {
+		if id, err := live(tx, signingKeyStatusActive); err != nil || id != "" {
 			active = id != ""
 			return err
 		}
-		if id, err := live(tx, "next"); err != nil || id != "" {
+		if id, err := live(tx, signingKeyStatusNext); err != nil || id != "" {
 			return err
 		}
 		_, err := tx.Create("signing_key", map[string]any{"alg": alg})
@@ -415,17 +425,17 @@ func (m *Identity) firstKey(ctx context.Context, alg string) error {
 		if err := lock(tx); err != nil {
 			return err
 		}
-		if id, err := live(tx, "active"); err != nil || id != "" { // another replica rotated it
+		if id, err := live(tx, signingKeyStatusActive); err != nil || id != "" { // another replica rotated it
 			return err
 		}
-		id, err := live(tx, "next")
+		id, err := live(tx, signingKeyStatusNext)
 		if err != nil {
 			return err
 		}
 		if id == "" {
 			return ErrNoNextKey
 		}
-		_, err = tx.Action("signing_key", id, "rotate", nil)
+		_, err = tx.Action("signing_key", id, signingKeyActionRotate, nil)
 		return err
 	})
 	if notPublished(err) {
@@ -539,7 +549,7 @@ func (m *Identity) rotateKey(ctx context.Context, alg string) (kid string, err e
 		case err != nil:
 			return err
 		}
-		_, err = tx.Action("signing_key", id, "rotate", nil)
+		_, err = tx.Action("signing_key", id, signingKeyActionRotate, nil)
 		return err
 	})
 	if notPublished(err) {
@@ -554,7 +564,7 @@ func (m *Identity) rotateKey(ctx context.Context, alg string) (kid string, err e
 // notPublished says err is the refusal of the trigger for a rotate to a key that is not published yet: its code.
 func notPublished(err error) bool {
 	code, _ := ruleCode(err)
-	return code == ruleNotPublished
+	return code == ruleSigningKeyNotPublished
 }
 
 // readKeys reads the signing keys of status (active or next; of alg alone when alg is not "") through core, in a z0.Do as the module's own
@@ -602,7 +612,7 @@ func (m *Identity) readKeys(ctx context.Context, alg string, status ...string) (
 // openKeys opens every active and next key and keeps them for Sign. A key that does not open (another key encryption key, a value moved to
 // another record) refuses the start: a module that went on would leave the first rotation without a key that signs.
 func (m *Identity) openKeys(ctx context.Context) error {
-	keys, err := m.readKeys(ctx, "", "active", "next")
+	keys, err := m.readKeys(ctx, "", signingKeyStatusActive, signingKeyStatusNext)
 	if err != nil {
 		return err
 	}

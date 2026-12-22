@@ -32,15 +32,15 @@ var linkBody = z0.Body{
 // that was spent, expired or drawn for another login. It tells none of them from another.
 var linkBad = &factorNo{http.StatusUnauthorized, "invalid_proof", "the proof is not valid for this link"}
 
-// startLink is the override of the action start_link of the user, POST /users/{id}/start_link (a person's own login, no Via): it draws the nonce
+// beginLink is the override of the action start_link of the user, POST /users/{id}/start_link (a person's own login, no Via): it draws the nonce
 // the identity proof must carry, keeps its digest in a challenge of purpose link bound to the caller's login family, and answers it once as
 // {challenge, expires_in}. The current password or a fresh login; the rows judge the action. 404 until [Identity.Linked] was called.
-func (m *Identity) startLink(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) beginLink(w http.ResponseWriter, r *http.Request) {
 	if len(m.linkVerifiers()) == 0 {
 		problem(w, http.StatusNotFound, "no_such_path", "no such route", 0)
 		return
 	}
-	p, tokenID, ok := ownPerson(w, r)
+	p, tokenID, ok := personOnSelf(w, r)
 	if !ok {
 		return
 	}
@@ -58,7 +58,7 @@ func (m *Identity) startLink(w http.ResponseWriter, r *http.Request) {
 		if e := lockUser(ctx, dtx.SQL(), c.id); e != nil {
 			return nil, e
 		}
-		if e := actUser(dtx, c.id, "start_link", nil); e != nil { // the rows judge it first: a refused one has written nothing
+		if e := actUser(dtx, c.id, userActionBeginLink, nil); e != nil { // the rows judge it first: a refused one has written nothing
 			return nil, e
 		}
 		// the nonce names the user, read live and able to act in the statement
@@ -200,7 +200,7 @@ func (m *Identity) link(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusNotFound, "no_such_path", "no such route", 0)
 		return
 	}
-	p, tokenID, ok := ownPerson(w, r)
+	p, tokenID, ok := personOnSelf(w, r)
 	if !ok {
 		return
 	}
@@ -244,7 +244,7 @@ func (m *Identity) link(w http.ResponseWriter, r *http.Request) {
 		case tag.RowsAffected() == 0:
 			return linkBad, nil
 		}
-		if e = actUser(dtx, c.id, "link", nil); e != nil { // the rows judge it first
+		if e = actUser(dtx, c.id, userActionLink, nil); e != nil { // the rows judge it first
 			return nil, e
 		}
 		rec, e := dtx.Create("login_identity", map[string]any{"issuer": pr.iss, "subject": pr.sub, "user_id": c.id})
@@ -252,7 +252,7 @@ func (m *Identity) link(w http.ResponseWriter, r *http.Request) {
 			return nil, e
 		}
 		id = asString(rec["id"])
-		return nil, m.notice(dtx, Message{To: c.email, Purpose: PurposeLinked, Locale: locale(r)}) // a new way to sign in: the owner is told (ASVS V6.3.7), in the transaction of the link
+		return nil, m.notice(dtx, Message{To: c.email, Purpose: PurposeLoginLinked, Locale: locale(r)}) // a new way to sign in: the owner is told (ASVS V6.3.7), in the transaction of the link
 	})
 	switch {
 	case refused:

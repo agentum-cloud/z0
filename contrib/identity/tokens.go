@@ -33,15 +33,11 @@ func Owns(token string) bool {
 	return strings.HasPrefix(token, prefixAccess) || strings.HasPrefix(token, prefixRefresh) || strings.HasPrefix(token, prefixKey)
 }
 
-// newToken makes a token of a prefix and its digest.
+// newToken makes a token of a prefix and its stored digest: of the whole token, its prefix included, so a body under another prefix is another token.
 func newToken(prefix string) (token, digest string) {
 	token = prefix + randomID(32)
-	return token, digestOf(token)
+	return token, z0.DigestOf(token)
 }
-
-// digestOf is the stored digest of a token: the lowercase hex SHA-256 of the whole token, its prefix included, so a body under another prefix is
-// another token (z0.DigestOf).
-func digestOf(token string) string { return z0.DigestOf(token) }
 
 // list is a list of names as a column holds it: separated by single spaces, never NULL (an empty list is "").
 func list(names []string) string { return strings.Join(names, " ") }
@@ -102,7 +98,7 @@ func (m *Identity) principal(ctx context.Context, token string) (z0.Principal, e
 	case shaped(token, prefixAccess):
 		var id, actor, stored, via, clientID, family, scopeList, audList, amrList string
 		var authTime, expires time.Time
-		err := m.pool.QueryRow(ctx, selAccess, digestOf(token)).Scan(&id, &actor, &scopeList, &audList, &authTime, &amrList, &stored, &via, &clientID, &expires, &family)
+		err := m.pool.QueryRow(ctx, selAccess, z0.DigestOf(token)).Scan(&id, &actor, &scopeList, &audList, &authTime, &amrList, &stored, &via, &clientID, &expires, &family)
 		scopes, aud, amr := strings.Fields(scopeList), strings.Fields(audList), strings.Fields(amrList)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return z0.Principal{}, invalidToken()
@@ -123,7 +119,7 @@ func (m *Identity) principal(ctx context.Context, token string) (z0.Principal, e
 			scopes = nil
 		}
 		// Law: ScopeCheck.issued_token_always_checked
-		claims := map[string]any{"token_kind": "access", "token_id": id, "auth_time": authTime.Unix(), "amr": amr, "client_id": clientID, "exp": expires.Unix()}
+		claims := map[string]any{"token_kind": tokenKindAccess, "token_id": id, "auth_time": authTime.Unix(), "amr": amr, "client_id": clientID, "exp": expires.Unix()}
 		if clientID == "" { // sid: the family of a login's token, the id of its session record (the Hook of Session: the caller's own session needs no step-up); a client's family has no record
 			claims["sid"] = family
 		}
@@ -150,7 +146,7 @@ func (m *Identity) principal(ctx context.Context, token string) (z0.Principal, e
 		if expires != nil {
 			p.Claims["exp"] = expires.Unix()
 		}
-		if p.Kind == kindAgent { // its writes record the person as the actor and the key as the one behind
+		if p.Kind == z0.KindAgent { // its writes record the person as the actor and the key as the one behind
 			p.Via = id
 		}
 		return p, nil

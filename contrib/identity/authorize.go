@@ -260,7 +260,7 @@ func (m *Identity) storeRequest(ctx context.Context, a areq, window *float64) (i
 				prompt_none, reconsent, not_before, max_age, hint_sub, acr_mfa, acr_unknown, request_error)
 			VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), NULLIF($8, ''), now() + $9::float8 * interval '1 second',
 				$10, $11, CASE WHEN $12::float8 IS NULL THEN NULL ELSE now() - $12::float8 * interval '1 second' END, $13, NULLIF($14, ''), $15, $16, NULLIF($17, ''))`,
-			digestOf(id), a.client, a.redirect, list(a.scopes), list(a.audience), a.challenge, a.state, a.nonce, m.prov.request.Get(ctx).Seconds(), a.none, a.reconsent, window, a.maxAge, a.hintSub, a.mfa,
+			z0.DigestOf(id), a.client, a.redirect, list(a.scopes), list(a.audience), a.challenge, a.state, a.nonce, m.prov.request.Get(ctx).Seconds(), a.none, a.reconsent, window, a.maxAge, a.hintSub, a.mfa,
 			a.unknownACR, a.reqErr)
 		return e
 	})
@@ -280,7 +280,7 @@ func (m *Identity) peekRequest(ctx context.Context, id string) (a areq, found bo
 	if !validB64(id, 43) {
 		return a, false, nil
 	}
-	err = m.pool.QueryRow(ctx, `SELECT `+reqCols+` FROM auth_request WHERE digest = $1 AND consumed_at IS NULL AND expires_at > now()`, digestOf(id)).Scan(a.dest()...)
+	err = m.pool.QueryRow(ctx, `SELECT `+reqCols+` FROM auth_request WHERE digest = $1 AND consumed_at IS NULL AND expires_at > now()`, z0.DigestOf(id)).Scan(a.dest()...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return a, false, nil
 	}
@@ -379,7 +379,7 @@ func (m *Identity) proceed(w http.ResponseWriter, r *http.Request, id string, bs
 	case a.unknownACR && !oid:
 		m.promptError(w, r, a, c, "unmet_authentication_requirements", true)
 		return
-	case a.mfa && acrOf(bs.amr) == "" && !lax.unfit(bs, kept) && !a.none && slices.Contains(bs.amr, "pwd"): // only the second factor is missing (a mail code never makes mfa)
+	case a.mfa && acrOf(bs.amr) == "" && !lax.unfit(bs, kept) && !a.none && slices.Contains(bs.amr, amrPassword): // only the second factor is missing (a mail code never makes mfa)
 		unmet := "unmet_authentication_requirements"
 		// Law: Session.acr_voluntary_under_openid
 		if oid {
@@ -451,7 +451,7 @@ func (m *Identity) proceed(w http.ResponseWriter, r *http.Request, id string, bs
 func (m *Identity) stepUp(w http.ResponseWriter, r *http.Request, id string, a areq, c client, bs bsession, none string, enrol bool) (answered bool) {
 	var challenge, enrolment string
 	var stale, dead bool
-	ttl := m.acct.pendingTTL.Get(r.Context())
+	ttl := m.acct.loginTTL.Get(r.Context())
 	err := m.serializable(r.Context(), false, func(tx pgx.Tx) (e error) {
 		challenge, enrolment, stale, dead = "", "", false, false
 		live, ok, e := browserLive(r.Context(), tx, bs.digest, m.idle(r.Context()))
@@ -545,7 +545,7 @@ func (m *Identity) issueCode(ctx context.Context, id string, bs bsession) (loc s
 		var a areq
 		// a request stored with its error is never a code: answerStored consumes it
 		e := tx.QueryRow(ctx, `UPDATE auth_request SET consumed_at = now() WHERE digest = $1 AND consumed_at IS NULL AND expires_at > now() AND request_error IS NULL
-			RETURNING `+reqCols, digestOf(id)).Scan(a.dest()...)
+			RETURNING `+reqCols, z0.DigestOf(id)).Scan(a.dest()...)
 		if errors.Is(e, pgx.ErrNoRows) {
 			return errRequestGone
 		}
@@ -714,7 +714,7 @@ func (m *Identity) writeGrant(ctx context.Context, bs bsession, c client, scopes
 			"consent_amr": strings.Join(slices.Sorted(slices.Values(live.amr)), " "), "consent_auth_time": live.authTime}
 		op = z0.OpCreate
 		if gid != "" {
-			op = "widen"
+			op = grantActionWiden
 		} else {
 			rec["actor_id"], rec["client_id"], rec["audience"] = actor, clientID, audience
 			if edge != "" { // the client row the grant names, so ?expand=oauth_client carries its name; a document client has none
@@ -725,7 +725,7 @@ func (m *Identity) writeGrant(ctx context.Context, bs bsession, c client, scopes
 			(*f)(z0.Request{Resource: "oauth_grant", Op: op, New: rec, Actor: who.Actor, Kind: who.Kind}, who)
 		}
 		if gid != "" {
-			_, err := tx.Action("oauth_grant", gid, "widen", rec)
+			_, err := tx.Action("oauth_grant", gid, grantActionWiden, rec)
 			return err
 		}
 		_, err = tx.Create("oauth_grant", rec)
@@ -837,15 +837,15 @@ func (m *Identity) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		case errors.As(err, &step):
 			m.page(w, r, Page{Name: "mfa", Status: http.StatusOK, Request: id, Challenge: step.challenge, CSRF: csrf(w)})
 		case errors.As(err, &enrol): // the rows want a second factor of a user who has none: no session until one is enrolled
-			m.event(r, "login", "enrol_required", "user", user, "amr", "pwd")
+			m.event(r, "login", "enrol_required", "user", user, "amr", amrPassword)
 			m.enrolPage(w, r, id, enrol.challenge, http.StatusOK, false)
 		case errors.Is(err, errPasswordLogin): // never reached by the page (it signs in with the password); a first factor that is not one cannot enrol
 			errorPage(w, http.StatusForbidden, "the rules of this application need a second factor: sign in with your password")
 		case errors.Is(err, errUnverified):
-			m.event(r, "login", "denied", "user", user, "amr", "pwd")
+			m.event(r, "login", "denied", "user", user, "amr", amrPassword)
 			errorPage(w, http.StatusForbidden, unverifiedDetail)
 		case errors.Is(err, errSessionRefused):
-			m.event(r, "login", "denied", "user", user, "amr", "pwd")
+			m.event(r, "login", "denied", "user", user, "amr", amrPassword)
 			errorPage(w, http.StatusForbidden, "this application does not let you sign in")
 		case err != nil:
 			busyPage(w, err)
@@ -998,7 +998,7 @@ func (m *Identity) consentSubmit(w http.ResponseWriter, r *http.Request) {
 		// on the row's latest version, so one of them consumes; SERIALIZABLE would add retries and predicate locks only (iso_rc_test.go). The
 		// UPDATE's row count is not read: when an issueCode commits first, this one changes no row and the client still gets access_denied.
 		err = m.readCommitted(r.Context(), func(tx pgx.Tx) error {
-			_, e := tx.Exec(r.Context(), `UPDATE auth_request SET consumed_at = now() WHERE digest = $1 AND consumed_at IS NULL AND expires_at > now()`, digestOf(id))
+			_, e := tx.Exec(r.Context(), `UPDATE auth_request SET consumed_at = now() WHERE digest = $1 AND consumed_at IS NULL AND expires_at > now()`, z0.DigestOf(id))
 			return e
 		})
 		if err != nil { // TestADenyWhoseConsumeFailsRedirectsNothing

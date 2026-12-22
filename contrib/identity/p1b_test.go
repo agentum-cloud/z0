@@ -45,16 +45,16 @@ func TestARotatedFamilyNamesItsGrantAndClient(t *testing.T) {
 	fam := `family = (SELECT family FROM token WHERE digest = $1)`
 	var rows, grants, clients int
 	if err := pool.QueryRow(context.Background(), `SELECT count(*), count(DISTINCT grant_id), count(DISTINCT oauth_client_id) FROM token WHERE `+fam+
-		` AND grant_id = $2::uuid AND oauth_client_id = (SELECT id FROM oauth_clients WHERE client_id = $3)`, digestOf(rt), gid, c.id).Scan(&rows, &grants, &clients); err != nil {
+		` AND grant_id = $2::uuid AND oauth_client_id = (SELECT id FROM oauth_clients WHERE client_id = $3)`, z0.DigestOf(rt), gid, c.id).Scan(&rows, &grants, &clients); err != nil {
 		t.Fatal(err)
 	}
-	if all := countWhere(t, pool, "token", fam, digestOf(rt)); rows != all || rows < 4 || grants != 1 || clients != 1 {
+	if all := countWhere(t, pool, "token", fam, z0.DigestOf(rt)); rows != all || rows < 4 || grants != 1 || clients != 1 {
 		t.Fatalf("%d of the %d rows of the family name its grant and its client (%d grants, %d clients)", rows, all, grants, clients)
 	}
 	if found, err := m.RevokeGrant(appCtx(m), uid, c.id); err != nil || !found {
 		t.Fatalf("the module's end of the grant: %v %v", found, err)
 	}
-	if n := countWhere(t, pool, "token", fam+` AND deleted_at IS NULL`, digestOf(rt)); n != 0 {
+	if n := countWhere(t, pool, "token", fam+` AND deleted_at IS NULL`, z0.DigestOf(rt)); n != 0 {
 		t.Errorf("%d rows of the family live after its grant's delete", n)
 	}
 }
@@ -73,7 +73,7 @@ func TestALoginInsertRacingItsRecordsDeleteLeavesNoOrphan(t *testing.T) {
 			t.Fatal(err)
 		}
 		var session string
-		if err := pool.QueryRow(context.Background(), `SELECT session_id::text FROM token WHERE digest = $1`, digestOf(first.access)).Scan(&session); err != nil {
+		if err := pool.QueryRow(context.Background(), `SELECT session_id::text FROM token WHERE digest = $1`, z0.DigestOf(first.access)).Scan(&session); err != nil {
 			t.Fatal(err)
 		}
 		ctx := appCtx(m)
@@ -384,7 +384,7 @@ func TestEveryRuleRaisesItsOwnCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	var minter string
-	if err := pool.QueryRow(context.Background(), `SELECT id::text FROM token WHERE digest = $1`, digestOf(p.access)).Scan(&minter); err != nil {
+	if err := pool.QueryRow(context.Background(), `SELECT id::text FROM token WHERE digest = $1`, z0.DigestOf(p.access)).Scan(&minter); err != nil {
 		t.Fatal(err)
 	}
 	key := func(minter, created string) string {
@@ -399,14 +399,14 @@ func TestEveryRuleRaisesItsOwnCode(t *testing.T) {
 		{ruleLastSignIn, `INSERT INTO passkeys (id, version, created_at, updated_at, name, user_id) VALUES (gen_random_uuid(), 1, now(), now(), 'p', '` + uid + `');
 			DELETE FROM password WHERE user_id = '` + uid + `'`, `UPDATE passkeys SET deleted_at = now() WHERE user_id = '` + uid + `'`},
 		{ruleSessionKept, "", `DELETE FROM sessions WHERE user_id = '` + uid + `' AND deleted_at IS NULL`}, // the login's record, live
-		{ruleKeyDeleted, "", `DELETE FROM signing_keys WHERE status = 'active'`},
-		{ruleKeySoftDelete, "", `UPDATE signing_keys SET deleted_at = now() WHERE status = 'active'`},
-		{ruleKeyShape, "", `UPDATE signing_keys SET status = 'lost' WHERE status = 'active'`},
-		{ruleKeyFixed, "", `UPDATE signing_keys SET kid = kid || 'x' WHERE status = 'active'`},
-		{ruleKeyBack, "", `UPDATE signing_keys SET status = 'next' WHERE status = 'active'`},
-		{ruleNotPublished, `INSERT INTO signing_horizon (singleton, max_age_ms, horizon) VALUES ('one', 1000, now() + interval '1 hour')
+		{ruleSigningKeyDeleted, "", `DELETE FROM signing_keys WHERE status = 'active'`},
+		{ruleSigningKeySoftDelete, "", `UPDATE signing_keys SET deleted_at = now() WHERE status = 'active'`},
+		{ruleSigningKeyShape, "", `UPDATE signing_keys SET status = 'lost' WHERE status = 'active'`},
+		{ruleSigningKeyFixed, "", `UPDATE signing_keys SET kid = kid || 'x' WHERE status = 'active'`},
+		{ruleSigningKeyBack, "", `UPDATE signing_keys SET status = 'next' WHERE status = 'active'`},
+		{ruleSigningKeyNotPublished, `INSERT INTO signing_horizon (singleton, max_age_ms, horizon) VALUES ('one', 1000, now() + interval '1 hour')
 			ON CONFLICT (singleton) DO UPDATE SET horizon = excluded.horizon; ` + nextKey, `UPDATE signing_keys SET status = 'active' WHERE status = 'next'`},
-		{ruleKeyRetireAt, `UPDATE signing_keys SET status = 'retired', retire_at = now() WHERE status = 'active'`, `UPDATE signing_keys SET retire_at = now() + interval '1 day' WHERE status = 'retired'`}, // last: it retires the active key
+		{ruleSigningKeyPublishedUntil, `UPDATE signing_keys SET status = 'retired', retire_at = now() WHERE status = 'active'`, `UPDATE signing_keys SET retire_at = now() + interval '1 day' WHERE status = 'retired'`}, // last: it retires the active key
 	}
 	seen := map[string]bool{}
 	for _, c := range cases {

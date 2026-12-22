@@ -43,7 +43,7 @@ func TestTheHookRefusesAResourceThatIsNotAConfidentialHTTPSAddress(t *testing.T)
 	t.Parallel()
 	hook := OAuthClient{}.Hook()
 	rec := func(method, resource string) map[string]any {
-		return map[string]any{"redirect_uris": []any{cb}, "kind_ceiling": "agent", "token_endpoint_auth_method": method, "pkce_required": true, "trusted": false, "source": sourceAPI, "resource": resource, "signup": modeClosed}
+		return map[string]any{"redirect_uris": []any{cb}, "kind_ceiling": "agent", "token_endpoint_auth_method": method, "pkce_required": true, "trusted": false, "source": sourceAPI, "resource": resource, "signup": signupModeClosed}
 	}
 	req := z0.Request{Op: z0.OpCreate, Kind: z0.KindPerson, Actor: "x"}
 	for name, r := range map[string]map[string]any{

@@ -175,7 +175,7 @@ func TestTheLogoutTheTouchAndTheRequestRunAtReadCommitted(t *testing.T) {
 		}
 	})
 	var consumed bool
-	if err := pool.QueryRow(ctx, `SELECT consumed_at IS NOT NULL FROM auth_request WHERE digest = $1`, digestOf(rid)).Scan(&consumed); err != nil || !consumed {
+	if err := pool.QueryRow(ctx, `SELECT consumed_at IS NOT NULL FROM auth_request WHERE digest = $1`, z0.DigestOf(rid)).Scan(&consumed); err != nil || !consumed {
 		t.Errorf("the refused request is not consumed: %v %v", consumed, err)
 	}
 }
@@ -204,7 +204,7 @@ func TestADenyWhoseConsumeFailsRedirectsNothing(t *testing.T) {
 		t.Errorf("a deny whose consume failed: %d %q, want 503 and no redirect", w.Code, w.Header().Get("Location"))
 	}
 	var consumed bool
-	if err := pool.QueryRow(context.Background(), `SELECT consumed_at IS NOT NULL FROM auth_request WHERE digest = $1`, digestOf(rid)).Scan(&consumed); err != nil || consumed {
+	if err := pool.QueryRow(context.Background(), `SELECT consumed_at IS NOT NULL FROM auth_request WHERE digest = $1`, z0.DigestOf(rid)).Scan(&consumed); err != nil || consumed {
 		t.Errorf("the request after a failed deny: consumed %v, %v", consumed, err)
 	}
 }

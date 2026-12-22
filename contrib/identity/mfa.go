@@ -141,12 +141,12 @@ func (m *Identity) totpIssuer() string {
 	return from
 }
 
-// mfaEnroll is the override of the action enrol_factor of the user, POST /users/{id}/enrol_factor (a person's own login, no Via, else 403 with nothing
+// mfaEnrol is the override of the action enrol_factor of the user, POST /users/{id}/enrol_factor (a person's own login, no Via, else 403 with nothing
 // written): it writes an unconfirmed factor (it replaces an older unconfirmed one) and answers its secret, once. The rows of the app judge the action;
 // the secret is sealed by core at the row's address (Tx.Seal) and is in no record, event or outbox row, and each call draws a new one. A user whose
 // address is not verified enrols nothing (403 verified_email_required).
-func (m *Identity) mfaEnroll(w http.ResponseWriter, r *http.Request) {
-	p, tokenID, ok := ownPerson(w, r)
+func (m *Identity) mfaEnrol(w http.ResponseWriter, r *http.Request) {
+	p, tokenID, ok := personOnSelf(w, r)
 	if !ok {
 		return
 	}
@@ -185,7 +185,7 @@ func (m *Identity) mfaEnroll(w http.ResponseWriter, r *http.Request) {
 		case !applied: // a factor is on: nothing was written, and no action was made
 			return factorEnabled, nil
 		}
-		return nil, actUser(dtx, c.id, "enrol_factor", nil) // a refusal of the rows rolls the factor back with it
+		return nil, actUser(dtx, c.id, userActionEnrolAuthenticator, nil) // a refusal of the rows rolls the factor back with it
 	}); !done {
 		return
 	}
@@ -343,7 +343,7 @@ func lockedNotice(tell func(Message) error, j judged, loc string) error {
 	if j.tell == "" {
 		return nil
 	}
-	return tell(Message{To: j.tell, Purpose: PurposeFactorLocked, Locale: loc})
+	return tell(Message{To: j.tell, Purpose: PurposeAuthenticatorLocked, Locale: loc})
 }
 
 // logLocked logs, after the commit of the count that judged j, that the factor reached its cap.
@@ -390,7 +390,7 @@ func openSecret(dtx z0.Tx, id, sealed string) ([]byte, error) {
 // mfaConfirm is the override of the action confirm_factor of the user, POST /users/{id}/confirm_factor (a person's own login, no Via): it proves the
 // unconfirmed factor with one of its codes, turns it on and answers the first recovery codes, once. The module's own confirmed fact: no row judges it.
 func (m *Identity) mfaConfirm(w http.ResponseWriter, r *http.Request) {
-	p, tokenID, ok := ownPerson(w, r)
+	p, tokenID, ok := personOnSelf(w, r)
 	if !ok {
 		return
 	}
@@ -442,7 +442,7 @@ func (m *Identity) mfaConfirm(w http.ResponseWriter, r *http.Request) {
 // mfaRegenerate is the override of the action regenerate_recovery of the user, POST /users/{id}/regenerate_recovery (a person's own login, no Via): it
 // replaces the recovery codes, only from a login that used the second factor, and answers the new codes, once. The rows of the app judge the action.
 func (m *Identity) mfaRegenerate(w http.ResponseWriter, r *http.Request) {
-	p, tokenID, ok := ownPerson(w, r)
+	p, tokenID, ok := personOnSelf(w, r)
 	if !ok {
 		return
 	}
@@ -470,7 +470,7 @@ func (m *Identity) mfaRegenerate(w http.ResponseWriter, r *http.Request) {
 		if err := replaceRecovery(r.Context(), tx, c.id, digests); err != nil {
 			return nil, err
 		}
-		return nil, actUser(dtx, c.id, "regenerate_recovery", nil) // a refusal of the rows rolls the new codes back with it
+		return nil, actUser(dtx, c.id, userActionRegenerateRecoveryCodes, nil) // a refusal of the rows rolls the new codes back with it
 	}); !done {
 		return
 	}
@@ -480,7 +480,7 @@ func (m *Identity) mfaRegenerate(w http.ResponseWriter, r *http.Request) {
 // mfaRemove is the override of the action remove_factor of the user, POST /users/{id}/remove_factor (a person's own login, no Via): it deletes the
 // factor and its codes, against a second factor judged as at a login. The module's own confirmed fact: no row judges it.
 func (m *Identity) mfaRemove(w http.ResponseWriter, r *http.Request) {
-	p, tokenID, ok := ownPerson(w, r)
+	p, tokenID, ok := personOnSelf(w, r)
 	if !ok {
 		return
 	}

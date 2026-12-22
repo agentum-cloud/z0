@@ -76,7 +76,7 @@ func (m *Identity) enrolStep(ctx context.Context, tx pgx.Tx, userID string, amr 
 		return "", refused
 	case e != nil:
 		return "", e
-	case !slices.Contains(amr, "pwd"):
+	case !slices.Contains(amr, amrPassword):
 		return "", errPasswordLogin
 	}
 	if err = unverified(ctx, tx, userID); err != nil {
@@ -96,7 +96,7 @@ func (m *Identity) enrolUser(ctx context.Context, challenge string) (userID, ema
 		return "", "", false, nil
 	}
 	err = m.pool.QueryRow(ctx, `SELECT t.actor_id::text, u.email FROM token t JOIN users u ON u.id = t.actor_id
-		WHERE t.digest = $1 AND`+liveEnrol, digestOf(challenge), m.acct.pendingAttempts.Get(ctx)).Scan(&userID, &email) // #nosec G202 -- constants only
+		WHERE t.digest = $1 AND`+liveEnrol, z0.DigestOf(challenge), m.acct.loginMaxFailures.Get(ctx)).Scan(&userID, &email) // #nosec G202 -- constants only
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", false, nil
 	}
@@ -129,7 +129,7 @@ func (m *Identity) enrolSecret(ctx context.Context, challenge string, reuse bool
 	}
 	fresh := make([]byte, totpBytes)
 	_, _ = rand.Read(fresh) // never fails (Go 1.24)
-	d, tries, window := digestOf(challenge), m.acct.pendingAttempts.Get(ctx), m.acct.confirmTTL.Get(ctx).Seconds()
+	d, tries, window := z0.DigestOf(challenge), m.acct.loginMaxFailures.Get(ctx), m.acct.confirmTTL.Get(ctx).Seconds()
 	var live, enabled bool
 	var secret []byte
 	err = z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error {
@@ -220,7 +220,7 @@ func (m *Identity) confirmEnrol(r *http.Request, challenge, code string, issue f
 	case !allowed:
 		return out, loginThrottled, retry, nil
 	}
-	d, tries := digestOf(challenge), m.acct.pendingAttempts.Get(ctx)
+	d, tries := z0.DigestOf(challenge), m.acct.loginMaxFailures.Get(ctx)
 	shown, digests := newRecovery()
 	var email string
 	var done bool

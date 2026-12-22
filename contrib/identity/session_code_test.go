@@ -67,7 +67,7 @@ func TestCodeRedeemAsked(t *testing.T) {
 	if n := countWhere(t, pool, "token", `kind = 'access'`); n != before {
 		t.Errorf("%d access tokens, were %d: a refused redemption issued", n, before)
 	}
-	if n := countWhere(t, pool, "token", `kind = 'code' AND used_at IS NOT NULL AND digest = $1`, digestOf(old)); n != 1 {
+	if n := countWhere(t, pool, "token", `kind = 'code' AND used_at IS NOT NULL AND digest = $1`, z0.DigestOf(old)); n != 1 {
 		t.Errorf("the refused code is not spent: %d", n)
 	}
 	if st, out := redeem(old, ov); st != 400 || out["error"] != "invalid_grant" {

@@ -48,14 +48,14 @@ func (m *Identity) routes() []z0.Route {
 		Status:  http.StatusAccepted,
 		Body:    emailBody,
 		Answer:  z0.Body{z0.String("challenge"), z0.Int("expires_in")},
-		Handler: http.HandlerFunc(m.changeEmail),
+		Handler: http.HandlerFunc(m.requestEmailChange),
 	}, {
 		Method:  http.MethodPost,
 		Path:    "/users/{id}/factor_reset",
 		ID:      "factor_reset_user",
 		Summary: "An administrator removes the user's second factor and recovery codes: the user's keys, consents and links of before are deleted with them",
 		Status:  http.StatusNoContent,
-		Handler: http.HandlerFunc(m.factorReset),
+		Handler: http.HandlerFunc(m.resetFactors),
 	}}, m.factorRoutes(), m.passkeyRoutes(), m.linkRoutes(), m.signInRoutes(), m.tokenRoutes())
 	if m.provider() {
 		rs = slices.Concat(rs, m.pageRoutes(), m.protocolRoutes())
@@ -81,7 +81,7 @@ func (m *Identity) factorRoutes() []z0.Route {
 	return []z0.Route{{
 		Method: post, Path: "/users/{id}/enrol_factor", ID: "enrol_factor_user", Status: http.StatusCreated,
 		Summary: "Ask for a new authenticator: the secret and its otpauth link, shown once",
-		Body:    enrolBody, Answer: z0.Body{z0.String("secret"), z0.String("uri")}, Handler: http.HandlerFunc(m.mfaEnroll),
+		Body:    enrolBody, Answer: z0.Body{z0.String("secret"), z0.String("uri")}, Handler: http.HandlerFunc(m.mfaEnrol),
 	}, {
 		Method: post, Path: "/users/{id}/confirm_factor", ID: "confirm_factor_user",
 		Summary: "Confirm the new authenticator with its first code: the recovery codes are answered once as recovery_codes",
@@ -125,7 +125,7 @@ func (m *Identity) linkRoutes() []z0.Route {
 	return []z0.Route{{
 		Method: post, Path: "/users/{id}/start_link", ID: "start_link_user", Status: http.StatusAccepted,
 		Summary: "Ask for the nonce of a link to another provider's sign-in: it is answered once as challenge, and the provider's token must carry it",
-		Body:    enrolBody, Answer: z0.Body{z0.String("challenge"), z0.Int("expires_in")}, Handler: http.HandlerFunc(m.startLink),
+		Body:    enrolBody, Answer: z0.Body{z0.String("challenge"), z0.Int("expires_in")}, Handler: http.HandlerFunc(m.beginLink),
 	}, {
 		Method: post, Path: "/users/{id}/link", ID: "link_user", Status: http.StatusCreated,
 		Summary: "Link another provider's sign-in to the caller's account: the provider's token (proof) holds the nonce of start_link and this API's audience",
@@ -159,7 +159,7 @@ func (m *Identity) signInRoutes() []z0.Route {
 		withBody(enrolConfirmBody, public(post, p+"/login/mfa/enrol/confirm", "login_mfa_enrol_confirm", "Confirm the new authenticator with its first code: the pair of the login and the recovery codes, shown once", 0, m.loginEnrolConfirm, "confirm_factor_user", "create_session")),
 		withBody(otpBody, public(post, p+"/otp", "otp", "Ask for a code by mail, to verify an address or to reset a password; the answer is the same for every address", http.StatusAccepted, m.otp)),
 		withBody(verifyBody, public(post, p+"/otp/verify", "otp_verify", "Prove an address with the code of a mail: verify an address, reset a password or complete a change of address", 0, m.otpVerify, "proof_user", "change_user")),
-		withBody(inviteBody, public(post, p+"/invitations/accept", "invitations_accept", "Accept an invitation with the token of its mail; no session is started", http.StatusNoContent, m.inviteAccept, "accept_invitation")),
+		withBody(inviteBody, public(post, p+"/invitations/accept", "invitations_accept", "Accept an invitation with the token of its mail; no session is started", http.StatusNoContent, m.acceptInvitation, "accept_invitation")),
 	}
 }
 

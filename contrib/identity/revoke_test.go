@@ -82,7 +82,7 @@ func live(t *testing.T, m *Identity, access string) bool {
 func canRefresh(t *testing.T, m *Identity, _ cfx, refresh string) bool {
 	t.Helper()
 	var n int
-	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM token WHERE digest = $1 AND deleted_at IS NULL AND expires_at > now()`, digestOf(refresh)).Scan(&n); err != nil {
+	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM token WHERE digest = $1 AND deleted_at IS NULL AND expires_at > now()`, z0.DigestOf(refresh)).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n == 1
@@ -443,7 +443,7 @@ func TestARevokeByTheClientRacingARefreshLeavesNothingLive_Spec_RFC7009_2_1_RFC9
 			revokeAt(m, url.Values{"token": {ref}, "client_id": {a.id}})
 		}()
 		wg.Wait()
-		if n := countWhere(t, pool, "token", `family = (SELECT family FROM token WHERE digest = $1) AND deleted_at IS NULL`, digestOf(ref)); n != 0 {
+		if n := countWhere(t, pool, "token", `family = (SELECT family FROM token WHERE digest = $1) AND deleted_at IS NULL`, z0.DigestOf(ref)); n != 0 {
 			t.Fatalf("round %d: %d tokens of the family live after the revoke", i, n)
 		}
 	}
@@ -460,7 +460,7 @@ func TestAKeyIsNotRevokedByAClient_Spec_RFC7009_2_1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = pool.QueryRow(ctx, `SELECT id::text FROM token WHERE digest = $1`, digestOf(lp.access)).Scan(&tokenID)
+	_ = pool.QueryRow(ctx, `SELECT id::text FROM token WHERE digest = $1`, z0.DigestOf(lp.access)).Scan(&tokenID)
 	k, err := m.mintKey(ctx, tokenID, uid, mintBody{Name: "k", Scopes: []string{"notes:read"}, Audience: m.audiences()[:1], Kind: "service"})
 	if err != nil {
 		t.Fatalf("the key: %v", err)

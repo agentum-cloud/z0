@@ -28,7 +28,7 @@ func badInvitation(w http.ResponseWriter) {
 // after expires_at whether or not the flow has marked it, and a deleted record has none.
 const inviteSQL = `SELECT id::text, email FROM invitations WHERE token_hash = $1 AND state = 'pending' AND expires_at > $2 AND deleted_at IS NULL`
 
-// inviteAccept is POST {Prefix}/invitations/accept {token}: the holder of the token proves the mailbox, and the user of the address is made
+// acceptInvitation is POST {Prefix}/invitations/accept {token}: the holder of the token proves the mailbox, and the user of the address is made
 // with the address verified (or, for an existing unverified user, is verified as a code of otp/verify does it: the password deleted, every
 // token and key ended). It answers 204 and starts no session and grants no role; every refusal is the same 401. The digest is taken and the
 // throttle counted before anything is read, and the whole accept is one SERIALIZABLE Do: of two accepts of one token the loser finds no
@@ -40,7 +40,7 @@ const inviteSQL = `SELECT id::text, email FROM invitations WHERE token_hash = $1
 // the accept links nothing and answers the same 204. A pair that is linked already is a 409 with nothing written.
 //
 // Law: Invite.invite_once
-func (m *Identity) inviteAccept(w http.ResponseWriter, r *http.Request) {
+func (m *Identity) acceptInvitation(w http.ResponseWriter, r *http.Request) {
 	b, ok := readCapped(inviteBody, w, r)
 	if !ok {
 		return
@@ -50,7 +50,7 @@ func (m *Identity) inviteAccept(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if m.provider() { // the cheap look first, from the pool: a client that admits no accept costs no call to a verifier (the read in the Do decides)
-		switch ok, e := admitted(r.Context(), m.pool, asString(b["client_id"]), modeInvitation, modeOpen); {
+		switch ok, e := admitted(r.Context(), m.pool, asString(b["client_id"]), signupModeInvitationOnly, signupModeOpen); {
 		case e != nil:
 			busy(w, "the invitation could not be accepted", e)
 			return
@@ -79,7 +79,7 @@ func (m *Identity) inviteAccept(w http.ResponseWriter, r *http.Request) {
 		ctx, db := tx.Context(), tx.SQL()
 		if m.provider() {
 			// Law: Accounts.account_through_admitted_door
-			if open, e := admits(tx, asString(b["client_id"]), modeInvitation, modeOpen); e != nil || !open { // first: the mode of the door's snapshot
+			if open, e := admits(tx, asString(b["client_id"]), signupModeInvitationOnly, signupModeOpen); e != nil || !open { // first: the mode of the door's snapshot
 				return cmp.Or(e, errInviteRefused)
 			}
 		}
@@ -105,11 +105,11 @@ func (m *Identity) inviteAccept(w http.ResponseWriter, r *http.Request) {
 		}
 		if !made { // a user has the address: read it with its row taken (as lockSQL does), the first thing a writer of the user does
 			var verified *time.Time
-			var canAct bool
-			if e = db.QueryRow(ctx, `SELECT identity.can_login(id), email_verified_at FROM users WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE`, got).Scan(&canAct, &verified); e != nil {
+			var canLogin bool
+			if e = db.QueryRow(ctx, `SELECT identity.can_login(id), email_verified_at FROM users WHERE id = $1 AND deleted_at IS NULL FOR NO KEY UPDATE`, got).Scan(&canLogin, &verified); e != nil {
 				return e
 			}
-			if !canAct {
+			if !canLogin {
 				return errInviteRefused
 			}
 			if verified == nil {
@@ -125,7 +125,7 @@ func (m *Identity) inviteAccept(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		uid = got
-		_, e = tx.Action("invitation", id, inviteAccept, map[string]any{})
+		_, e = tx.Action("invitation", id, inviteActionAccept, map[string]any{})
 		return e
 	})
 	switch {

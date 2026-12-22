@@ -57,7 +57,7 @@ type idToken struct {
 
 // acrOf is the acr of a login whose methods are amr: acrMFA when it was multi-factor, none otherwise.
 func acrOf(amr []string) string {
-	if slices.Contains(amr, "mfa") {
+	if slices.Contains(amr, amrMFA) {
 		return acrMFA
 	}
 	return ""
@@ -295,7 +295,7 @@ func (m *Identity) signWith(ctx context.Context, alg string, claims []byte, typ 
 	}
 	p, ok := m.opened.Load(kid)
 	if !ok { // a key another instance made: opened once, through core
-		keys, err := m.readKeys(ctx, alg, "active")
+		keys, err := m.readKeys(ctx, alg, signingKeyStatusActive)
 		if err != nil {
 			return "", err
 		}
@@ -327,7 +327,7 @@ func (m *Identity) userinfo(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("WWW-Authenticate", "Bearer") // RFC 6750 3.1: no token, no error code
 		problem(w, http.StatusUnauthorized, "unauthorized", "an access token is needed", 0)
 		return
-	case p.Claims["token_kind"] != "access" || !fromClient(p) || !slices.Contains(p.Scopes, "openid"):
+	case p.Claims["token_kind"] != tokenKindAccess || !fromClient(p) || !slices.Contains(p.Scopes, "openid"):
 		w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", scope="openid"`)
 		problem(w, http.StatusForbidden, "insufficient_scope", "the token was not issued for the scope openid", 0)
 		return

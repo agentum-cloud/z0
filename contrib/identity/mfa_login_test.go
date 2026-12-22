@@ -89,7 +89,7 @@ func TestMFALoginPageAsksTheSecondStep(t *testing.T) {
 			t.Fatalf("the second step: %d %s", w.Code, w.Body.String())
 		}
 		var amr string
-		if err := pool.QueryRow(context.Background(), `SELECT amr FROM token WHERE digest = $1 AND kind = 'browser'`, digestOf(a.cookies[cookieSession])).Scan(&amr); err != nil || amr != "pwd otp mfa" {
+		if err := pool.QueryRow(context.Background(), `SELECT amr FROM token WHERE digest = $1 AND kind = 'browser'`, z0.DigestOf(a.cookies[cookieSession])).Scan(&amr); err != nil || amr != "pwd otp mfa" {
 			t.Fatalf("the session's amr: %v %v", amr, err)
 		}
 		if w = a.do("GET", w.Header().Get("Location"), nil); w.Code == 200 {

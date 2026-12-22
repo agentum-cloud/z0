@@ -149,8 +149,8 @@ func TestALinkMailsANoticeToThePerson(t *testing.T) {
 	id, tk := r.user(t, "ann@example.com")
 	<-mails // the mail of the signup
 	r.linked(t, d, id, s(tk, "access_token"), "s1")
-	if m := mails.next(t); m.Purpose != identity.PurposeLinked || m.To != "ann@example.com" {
-		t.Errorf("the mail of a link: %s to %s, want %s to ann@example.com", m.Purpose, m.To, identity.PurposeLinked)
+	if m := mails.next(t); m.Purpose != identity.PurposeLoginLinked || m.To != "ann@example.com" {
+		t.Errorf("the mail of a link: %s to %s, want %s to ann@example.com", m.Purpose, m.To, identity.PurposeLoginLinked)
 	}
 }
 

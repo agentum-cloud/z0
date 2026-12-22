@@ -61,7 +61,7 @@ func (m *Identity) browser(r *http.Request) (bs bsession, ok bool, err error) {
 		return bs, false, nil
 	}
 	ctx := r.Context()
-	bs.digest = digestOf(ck.Value)
+	bs.digest = z0.DigestOf(ck.Value)
 	var kind, amr string
 	var stale bool
 	// Law: IdentityPredicates.idle_raise_revives
@@ -113,7 +113,7 @@ func (m *Identity) newBrowser(r *http.Request) (write func(dtx z0.Tx, actor stri
 			return e
 		}
 		if old != nil && shaped(old.Value, prefixBrowser) {
-			if _, e := tx.Exec(ctx, endBrowserSQL, digestOf(old.Value)); e != nil {
+			if _, e := tx.Exec(ctx, endBrowserSQL, z0.DigestOf(old.Value)); e != nil {
 				return e
 			}
 		}
@@ -143,7 +143,7 @@ func sessionCookie(value string, maxAge int) *http.Cookie {
 func (m *Identity) startBrowser(w http.ResponseWriter, r *http.Request, actor, hash, amr string) error {
 	write, set := m.newBrowser(r)
 	var challenge, enrol string
-	ttl := m.acct.pendingTTL.Get(r.Context())
+	ttl := m.acct.loginTTL.Get(r.Context())
 	err := z0.Do(r.Context(), z0.AsHandler(m.self), func(dtx z0.Tx) (e error) {
 		challenge, enrol, e = m.issueLogin(dtx, actor, hash, []string{amr}, ttl, write)
 		return e

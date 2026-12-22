@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity/internal/jose"
 )
 
@@ -198,7 +199,7 @@ func (m *Identity) signOut(w http.ResponseWriter, r *http.Request, l logoutReq) 
 	if ck, err := r.Cookie(cookieSession); err == nil {
 		if shaped(ck.Value, prefixBrowser) {
 			if err := m.readCommitted(r.Context(), func(tx pgx.Tx) error {
-				_, e := tx.Exec(r.Context(), endBrowserSQL, digestOf(ck.Value))
+				_, e := tx.Exec(r.Context(), endBrowserSQL, z0.DigestOf(ck.Value))
 				return e
 			}); err != nil {
 				busyPage(w, err)

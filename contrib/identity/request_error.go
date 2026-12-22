@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/agentum-cloud/z0"
 )
 
 // requestError answers an error of an authorization request whose client and redirect address are known good (OpenID Connect Core 3.1.2.6,
@@ -73,7 +75,7 @@ func askedNone(q url.Values) bool {
 func (m *Identity) answerStored(w http.ResponseWriter, r *http.Request, id string, a areq, c client) {
 	var used bool
 	err := m.readCommitted(r.Context(), func(tx pgx.Tx) error {
-		tag, e := tx.Exec(r.Context(), `UPDATE auth_request SET consumed_at = now() WHERE digest = $1 AND consumed_at IS NULL AND expires_at > now()`, digestOf(id))
+		tag, e := tx.Exec(r.Context(), `UPDATE auth_request SET consumed_at = now() WHERE digest = $1 AND consumed_at IS NULL AND expires_at > now()`, z0.DigestOf(id))
 		used = tag.RowsAffected() == 1
 		return e
 	})

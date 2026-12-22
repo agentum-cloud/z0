@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/agentum-cloud/z0"
 )
 
 // Owner decision 2 (RFC 9700 4.14.2, ASVS 5.0 V10.4.5): a refresh token that was used and is presented again ends its family at once, for a
@@ -34,13 +36,13 @@ func refreshAs(t *testing.T, m *Identity, c *cfx, rt string) (int, map[string]an
 // spentAgo says the token rt was used the given interval ago ("1 second").
 func spentAgo(t *testing.T, pool *pgxpool.Pool, rt, ago string) {
 	t.Helper()
-	exec(t, pool, `UPDATE token SET used_at = now() - $2::interval WHERE digest = $1`, digestOf(rt), ago)
+	exec(t, pool, `UPDATE token SET used_at = now() - $2::interval WHERE digest = $1`, z0.DigestOf(rt), ago)
 }
 
 // liveOf is how many access and refresh tokens of the family of rt are not ended.
 func liveOf(t *testing.T, pool *pgxpool.Pool, rt string) int {
 	t.Helper()
-	return countWhere(t, pool, "token", `kind IN ('access', 'refresh') AND deleted_at IS NULL AND family = (SELECT family FROM token WHERE digest = $1)`, digestOf(rt))
+	return countWhere(t, pool, "token", `kind IN ('access', 'refresh') AND deleted_at IS NULL AND family = (SELECT family FROM token WHERE digest = $1)`, z0.DigestOf(rt))
 }
 
 func wantRefused(t *testing.T, what string, st int, out map[string]any) {

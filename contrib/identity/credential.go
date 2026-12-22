@@ -52,7 +52,7 @@ var (
 func credCheck(c credWrite) error {
 	kind, _ := c.p.Claims["token_kind"].(string)
 	switch {
-	case c.p.Kind != z0.KindPerson || c.p.Via != "" || kind != "access" || fromClient(c.p) || c.p.Actor == "":
+	case c.p.Kind != z0.KindPerson || c.p.Via != "" || kind != tokenKindAccess || fromClient(c.p) || c.p.Actor == "":
 		return errNotOwnLogin
 	case !strings.EqualFold(c.owner, c.p.Actor):
 		return errNotOwner

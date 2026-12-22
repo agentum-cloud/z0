@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -132,7 +133,7 @@ func TestIntrospectionAnswersOnlyTheResourceServerOfTheToken_Spec_RFC7662_2_2_an
 		}
 	}
 
-	exec(t, pool, `UPDATE token SET expires_at = now() - interval '1 second' WHERE digest = $1`, digestOf(access))
+	exec(t, pool, `UPDATE token SET expires_at = now() - interval '1 second' WHERE digest = $1`, z0.DigestOf(access))
 	if got := about(t, m, a, access); !inactive(got) {
 		t.Errorf("expired: %v", got)
 	}
@@ -170,9 +171,9 @@ func TestIntrospectionSaysTheLoginOfAToken_Spec_RFC9470_7(t *testing.T) {
 		t.Fatalf("token %d %v", st, out)
 	}
 	refresh := out["refresh_token"].(string)
-	exec(t, pool, `UPDATE token SET auth_time = auth_time - interval '1 hour' WHERE digest = $1`, digestOf(refresh)) // the login was an hour ago
+	exec(t, pool, `UPDATE token SET auth_time = auth_time - interval '1 hour' WHERE digest = $1`, z0.DigestOf(refresh)) // the login was an hour ago
 	var login int64
-	if err := pool.QueryRow(context.Background(), `SELECT floor(extract(epoch FROM auth_time))::bigint FROM token WHERE digest = $1`, digestOf(refresh)).Scan(&login); err != nil {
+	if err := pool.QueryRow(context.Background(), `SELECT floor(extract(epoch FROM auth_time))::bigint FROM token WHERE digest = $1`, z0.DigestOf(refresh)).Scan(&login); err != nil {
 		t.Fatal(err)
 	}
 	if st, out, _ = a.token(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {c.id}}); st != 200 {

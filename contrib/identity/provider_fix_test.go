@@ -447,7 +447,7 @@ func TestACodeIsIssuedOnceADenialConsumesAndAnExpiredOrSignedOutRequestIsGone(t 
 	}
 	// a request that expired is not read, shown or answered
 	id = fresh()
-	exec(t, pool, `UPDATE auth_request SET expires_at = now() - interval '1 second' WHERE digest = $1`, digestOf(id))
+	exec(t, pool, `UPDATE auth_request SET expires_at = now() - interval '1 second' WHERE digest = $1`, z0.DigestOf(id))
 	if _, found, _ := m.peekRequest(ctx, id); found {
 		t.Error("an expired request was read")
 	}
@@ -479,7 +479,7 @@ func TestAClientsScopesAreAmongTheDeclaredOnes(t *testing.T) {
 	hook := OAuthClient{declared: []string{"notes:read", "openid"}}.Hook()
 	run := func(scopes string) error {
 		return hook(context.Background(), z0.Request{Op: z0.OpCreate, Kind: z0.KindPerson, Actor: "u"}, map[string]any{"name": "n", "redirect_uris": []any{cb}, "allowed_scopes": scopes,
-			"token_endpoint_auth_method": authNone, "kind_ceiling": "agent", "trusted": false, "pkce_required": true, "signup": modeClosed})
+			"token_endpoint_auth_method": authNone, "kind_ceiling": "agent", "trusted": false, "pkce_required": true, "signup": signupModeClosed})
 	}
 	var fe z0.FieldError
 	if err := run("notes:read admin"); !errors.As(err, &fe) || fe.Code != "unknown_scope" {

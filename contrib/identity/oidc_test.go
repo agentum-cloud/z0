@@ -201,7 +201,7 @@ func TestTheAlgorithmOfAClientAndNeverNoneOrHMAC_Spec_OIDC_Reg_2_6_RFC8725_3_2(t
 	}
 	// the Hook of the client refuses the same (an API write), the module without ES256 refuses ES256
 	hook := OAuthClient{algs: []string{"RS256"}}.Hook()
-	rec := map[string]any{"redirect_uris": []any{cb}, "allowed_scopes": "", "token_endpoint_auth_method": authNone, "id_token_alg": "ES256", "pkce_required": true, "signup": modeClosed}
+	rec := map[string]any{"redirect_uris": []any{cb}, "allowed_scopes": "", "token_endpoint_auth_method": authNone, "id_token_alg": "ES256", "pkce_required": true, "signup": signupModeClosed}
 	if err := hook(context.Background(), z0.Request{Op: z0.OpCreate, Kind: z0.KindPerson, Actor: "x"}, rec); err == nil {
 		t.Error("the Hook let a client name an algorithm the module does not sign with")
 	}
@@ -215,7 +215,7 @@ func TestTheAlgorithmOfAClientAndNeverNoneOrHMAC_Spec_OIDC_Reg_2_6_RFC8725_3_2(t
 		alg   string
 		wants bool // the write is let through
 	}{{[]string{"RS256"}, "", true}, {[]string{"RS256"}, "RS256", true}, {nil, "ES256", true}, {[]string{"RS256", "ES256"}, "ES256", true}, {[]string{"RS256"}, "none", false}} {
-		rec := map[string]any{"redirect_uris": []any{cb}, "allowed_scopes": "", "token_endpoint_auth_method": authNone, "id_token_alg": tc.alg, "pkce_required": true, "signup": modeClosed}
+		rec := map[string]any{"redirect_uris": []any{cb}, "allowed_scopes": "", "token_endpoint_auth_method": authNone, "id_token_alg": tc.alg, "pkce_required": true, "signup": signupModeClosed}
 		if err := (OAuthClient{algs: tc.algs}).Hook()(ctx, z0.Request{Op: z0.OpCreate, Kind: z0.KindPerson, Actor: "x"}, rec); (err == nil) != tc.wants {
 			t.Errorf("Hook with %v and %q: %v", tc.algs, tc.alg, err)
 		}
@@ -355,8 +355,8 @@ func TestACodeIsNeverIssuedToAStaleLoginOrAnotherUser(t *testing.T) {
 	b := signedInFor(t, m, c, "ann@example.com")
 	_, chal := pkce()
 	zero := 0.0
-	ctx := appCtx(m)                                                                                                                             // the issue asks the rows of session: the context of the app, as the module's code has it
-	lie := bsession{actor: "someone-else", kind: z0.KindPerson, authTime: time.Now().Add(time.Hour), digest: digestOf(b.cookies[cookieSession])} // a fresh login of another user
+	ctx := appCtx(m)                                                                                                                                // the issue asks the rows of session: the context of the app, as the module's code has it
+	lie := bsession{actor: "someone-else", kind: z0.KindPerson, authTime: time.Now().Add(time.Hour), digest: z0.DigestOf(b.cookies[cookieSession])} // a fresh login of another user
 	id, err := m.storeRequest(ctx, areq{client: c.id, redirect: cb, scopes: []string{"openid"}, audience: []string{apiRes}, challenge: chal}, &zero)
 	if err != nil {
 		t.Fatal(err)
@@ -640,7 +640,7 @@ func TestUserinfo_Spec_OIDC_Core_5_3(t *testing.T) {
 			t.Errorf("%s: %d %v", name, w.Code, w.Header())
 		}
 	}
-	exec(t, pool, `UPDATE token SET deleted_at = now() WHERE digest = $1`, digestOf(tok))
+	exec(t, pool, `UPDATE token SET deleted_at = now() WHERE digest = $1`, z0.DigestOf(tok))
 	if w := callUserinfo(h, "GET", tok, ""); w.Code != 401 {
 		t.Errorf("a revoked token: %d", w.Code)
 	}

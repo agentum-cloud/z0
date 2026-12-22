@@ -185,7 +185,7 @@ func (m *Identity) audiences() []string { return []string{m.cfg.Resource, m.cfg.
 func (m *Identity) loginPair(ctx context.Context, actor, hash, amr string) (p pair, err error) {
 	write := m.pairWriter(newUUID(), &p)
 	var challenge, enrol string
-	ttl := m.acct.pendingTTL.Get(ctx) // once: the row and the answer say the same
+	ttl := m.acct.loginTTL.Get(ctx) // once: the row and the answer say the same
 	err = z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) (e error) {
 		p = pair{}
 		challenge, enrol, e = m.issueLogin(dtx, actor, hash, []string{amr}, ttl, write)
@@ -292,7 +292,7 @@ var (
 // runs again after the 40001, finds the token used and revokes). A token past the idle or the absolute limit in force now (rotateSQL, the settings
 // read here) is refused as a spent one is, with nothing written: it is not revoked, and a raised limit lets it rotate again until its expires_at.
 func (m *Identity) rotate(ctx context.Context, refresh, resource, clientID string, narrow []string, graced bool) (p pair, refused string, err error) {
-	d := digestOf(refresh)
+	d := z0.DigestOf(refresh)
 	var grace *float64 // seconds; nil: none
 	if s := m.reuseGrace(ctx).Seconds(); graced && s > 0 {
 		grace = &s
@@ -538,7 +538,7 @@ var errNotTheirs = errors.New("identity: the token was issued to another client"
 // client's asked by a login, a key asked by a client) changes nothing and is errNotTheirs: the token is 256 bits and only an
 // authenticated client or the holder of a login can ask, so the answer tells a guesser nothing it can use.
 func (m *Identity) revokeToken(ctx context.Context, token, clientID string) (ended bool, err error) {
-	digest := digestOf(token)
+	digest := z0.DigestOf(token)
 	var find string // find reads (owner, what to end); revokeFamily ends it
 	switch {
 	case shaped(token, prefixRefresh), shaped(token, prefixAccess):

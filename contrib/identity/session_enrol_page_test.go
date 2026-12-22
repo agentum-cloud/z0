@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/agentum-cloud/z0"
 )
 
 // A person the rows of session refuse at the password of the login page, who has no factor and whom the rows would let in with one,
@@ -94,7 +96,7 @@ func TestPageForcedEnrol(t *testing.T) {
 	}
 	_, next := recoveryPage(t, a, a.enrol(id, ch, totpNow(t, p, secret), a.cookies[cookieCSRF]), id)
 	var amr string
-	if err := p.QueryRow(t.Context(), `SELECT amr FROM token WHERE digest = $1 AND kind = 'browser'`, digestOf(a.cookies[cookieSession])).Scan(&amr); err != nil || amr != "pwd otp mfa" {
+	if err := p.QueryRow(t.Context(), `SELECT amr FROM token WHERE digest = $1 AND kind = 'browser'`, z0.DigestOf(a.cookies[cookieSession])).Scan(&amr); err != nil || amr != "pwd otp mfa" {
 		t.Fatalf("the session's amr: %v %v", amr, err)
 	}
 	if n := countWhere(t, p, "mfa", `user_id = $1 AND identity.factor_on(user_id)`, uid); n != 1 {

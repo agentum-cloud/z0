@@ -44,9 +44,9 @@ const maxRedirects = 10
 // invitation admits an accepted invitation, open admits that and a sign-up. There is no default and no mapping from a purpose to a mode: the
 // admin (or the deploy, by the `signup` of a seed record) picks one for each client. A registered (dynamic) client has none (NULL), which admits nothing.
 const (
-	modeClosed     = "closed"
-	modeInvitation = "invitation"
-	modeOpen       = "open"
+	signupModeClosed         = "closed"
+	signupModeInvitationOnly = "invitation"
+	signupModeOpen           = "open"
 )
 
 // errDoorClosed rolls the Do of a door back when the client's mode does not admit it: nothing is written.
@@ -90,14 +90,14 @@ func (o OAuthClient) Fields() []z0.Field {
 		z0.JSON("redirect_uris").Comment("The exact redirect addresses of the client: a list of at most 10 absolute https addresses (http only for localhost, 127.0.0.1 and [::1]), no fragment."),
 		z0.JSON("post_logout_redirect_uris").Optional().Comment("The exact addresses a logout the client asked for may return to (RP-Initiated Logout): at most 10, judged as redirect_uris are."),
 		z0.String("allowed_scopes").MaxLen(listMax(len(strings.Join(o.declared, " ")))).Comment("The scopes a token of the client may carry, separated by spaces."), // a registration that asks no scope holds every declared one
-		z0.Enum("kind_ceiling").Values("person", "agent", "service").Default("agent").Filter().Comment("The most a token of this client may be: the kind of a token is the lower of this and the kind of the person's session. A person ceiling is for the rows to admit."),
+		z0.Enum("kind_ceiling").Values(string(z0.KindPerson), string(z0.KindAgent), string(z0.KindService)).Default(string(z0.KindAgent)).Filter().Comment("The most a token of this client may be: the kind of a token is the lower of this and the kind of the person's session. A person ceiling is for the rows to admit."),
 		z0.Enum("token_endpoint_auth_method").Values(authNone, authBasic, authPost).Default(authNone).Comment("How the client proves itself at /token; none needs PKCE."),
 		z0.String("id_token_alg").MaxLen(10).Optional().Comment("The algorithm of the ID tokens issued to the client: RS256 (the default when empty) or another one the module signs with; never none or an HMAC."),
 		z0.Bool("pkce_required").Default(true).Comment("Off only for a conformance client; the rows admit it."),
 		z0.Bool("trusted").Default(false).Comment("Skips the consent PAGE, never the consent question: a first-party client only, and the rows admit it."),
 		z0.Enum("source").Values(sourceStatic, sourceAPI, sourceDynamic).Default(sourceAPI).Immutable().Comment("How the client was made: static by the operator, api through the API (written by the module, never by the request), dynamic by the client itself. A registration writes no trust mark: it makes the client untrusted, PKCE-bound and below a person ceiling, and only a write the rows admit widens it later, of any source."),
 		z0.String("resource").MaxLen(maxResource).Unique().Optional().Comment("The https address of the resource server this confidential client is (RFC 8707): tokens may be issued for it, and the client may ask at /introspect about those tokens only. Set by the handler's own write; a registrant's rows leave it out."),
-		z0.Enum("signup").Values(modeClosed, modeInvitation, modeOpen).Optional().Filter().Comment("What a sign-in through this client may do for a person with no account: closed admits nothing, invitation admits the accept of an invitation, open admits that and a sign-up. Required at a create, with no default: the admin (or the deploy) picks it; a registrant's rows admit closed only. A registered client has none, which admits nothing; clearing it fails closed."),
+		z0.Enum("signup").Values(signupModeClosed, signupModeInvitationOnly, signupModeOpen).Optional().Filter().Comment("What a sign-in through this client may do for a person with no account: closed admits nothing, invitation admits the accept of an invitation, open admits that and a sign-up. Required at a create, with no default: the admin (or the deploy) picks it; a registrant's rows admit closed only. A registered client has none, which admits nothing; clearing it fails closed."),
 		z0.String("backchannel_logout_uri").MaxLen(maxLogoutURI).Optional().Comment("Where the provider posts a logout token when a browser session the client got an ID token of ends (OpenID Connect Back-Channel Logout 1.0): an absolute https address on port 443, with no fragment and no user."),
 		z0.Bool("backchannel_logout_session_required").Optional().Comment("The client asks that its logout tokens carry sid (Back-Channel Logout 2.2): every logout token of this provider does."),
 	}
@@ -412,7 +412,7 @@ func (g OAuthGrant) Fields() []z0.Field {
 		z0.String("client_id").MaxLen(255).Filter().Immutable().NotEdge().Comment("The client the user consented to: its random id, or its Client Identifier URL. Not an edge: it names the client by its public identifier, which a metadata-document client has with no row; the edge oauth_client is the row (Optional), and a grant's client_id is that row's client_id."),
 		z0.String("scopes").MaxLen(listMax(g.scopeLen)).Immutable().Comment("The scopes, separated by spaces."),
 		z0.String("audience").MaxLen(2000).Immutable().Comment("The address of the resource the grant is for: a person consents to a client for one resource at a time."),
-		z0.Enum("consent_kind").Values("person", "agent", "service").Immutable().Comment("The kind the user consented at (the lower of the session's kind and the client's ceiling then): a token of the grant is never higher, whatever the ceiling becomes."),
+		z0.Enum("consent_kind").Values(string(z0.KindPerson), string(z0.KindAgent), string(z0.KindService)).Immutable().Comment("The kind the user consented at (the lower of the session's kind and the client's ceiling then): a token of the grant is never higher, whatever the ceiling becomes."),
 		z0.String("consent_amr").MaxLen(255).Optional().Immutable().Comment("How the user signed in at the consent: the methods of the browser session (amr), sorted and separated by spaces. Only the handler writes it, so a row reads it as proof."),
 		z0.Time("consent_auth_time").Optional().Immutable().Comment("When the user signed in at the consent: the login time of the browser session (auth_time). Only the handler writes it."),
 		z0.Time("revoked_at").Optional().Immutable().Comment("Set: the grant is withdrawn and every token hung on it is revoked; nothing clears it."),
@@ -427,14 +427,17 @@ func (OAuthGrant) Edges() []z0.Edge {
 	return []z0.Edge{z0.To("actor", User{}).Immutable().Cascade(), z0.To("oauth_client", OAuthClient{}).Optional().Immutable().Cascade()}
 }
 
+// grantActionWiden is the one action of a grant.
+const grantActionWiden = "widen"
+
 // Actions: widen is the consent page's write of a live grant, its scopes, the kind they were consented at and the login of that consent. Every
 // other member stays as the create wrote it (Immutable).
 func (OAuthGrant) Actions() []z0.Action {
-	return []z0.Action{z0.Act("widen").Input("scopes", "consent_kind", "consent_amr", "consent_auth_time")}
+	return []z0.Action{z0.Act(grantActionWiden).Input("scopes", "consent_kind", "consent_amr", "consent_auth_time")}
 }
 
 // grantOnly are the writes of a grant the handler alone makes (z0.Handler.Only): the consent page's create and widen.
-var grantOnly = []z0.Need{{Resource: "oauth_grant", Op: z0.OpCreate}, {Resource: "oauth_grant", Op: "widen"}}
+var grantOnly = []z0.Need{{Resource: "oauth_grant", Op: z0.OpCreate}, {Resource: "oauth_grant", Op: grantActionWiden}}
 
 // NoRestore: a grant that was ended is not restored, whoever the rows let (the consent page makes a new one). The engine admits the create and
 // the widen from the handler alone (grantOnly), every member is Immutable (a PATCH or a PUT that changes one is core's 400 immutable), and the

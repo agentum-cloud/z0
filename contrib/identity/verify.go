@@ -72,9 +72,9 @@ func badCode(w http.ResponseWriter) {
 type outcome int
 
 const (
-	refusedCode outcome = iota // the code was right but nothing may follow from it: a user who is gone, disabled, or whose address is another
-	taken                      // a change to an address a user has by now
-	proved
+	outcomeRefused outcome = iota // the code was right but nothing may follow from it: a user who is gone, disabled, or whose address is another
+	outcomeTaken                  // a change to an address a user has by now
+	outcomeProved
 )
 
 // otpVerify is POST {Prefix}/otp/verify: {challenge, email, purpose, code} and, for a reset, {password}. The code of one purpose never completes
@@ -140,12 +140,12 @@ func (m *Identity) otpVerify(w http.ResponseWriter, r *http.Request) {
 	// and is answered as the login's too (failed), never as an error of the proof's own writes.
 	// Law: CredTx.code_before_cut_issues_nothing
 	var p pair
-	write, ttl := m.pairWriter(newUUID(), &p), m.acct.pendingTTL.Get(r.Context())
+	write, ttl := m.pairWriter(newUUID(), &p), m.acct.loginTTL.Get(r.Context())
 	var challenge, enrol string
 	var refused, failed error
 	err = z0.Do(r.Context(), z0.AsHandler(m.self), func(dtx z0.Tx) error {
 		tx := dtx.SQL()
-		out, userID, old, right = refusedCode, "", "", false
+		out, userID, old, right = outcomeRefused, "", "", false
 		p, challenge, enrol, refused, failed = pair{}, "", "", nil, nil
 		var signup bool
 		var uid, linkIss, linkSub *string
@@ -170,9 +170,9 @@ func (m *Identity) otpVerify(w http.ResponseWriter, r *http.Request) {
 		}
 		out, old, e = m.win(r.Context(), dtx, b.Purpose, key, userID, signup, hash, k)
 		switch {
-		case e != nil || out != proved:
+		case e != nil || out != outcomeProved:
 			return e
-		case b.Purpose == purposeChange: // the old address is told in the transaction of the change: it is never lost
+		case b.Purpose == PurposeChange: // the old address is told in the transaction of the change: it is never lost
 			return m.notice(dtx, Message{To: old, Purpose: PurposeEmailChanged, Locale: locale(r)})
 		}
 		challenge, enrol, e = m.issueLogin(dtx, userID, "", []string{amrEmail}, ttl, write)
@@ -184,7 +184,7 @@ func (m *Identity) otpVerify(w http.ResponseWriter, r *http.Request) {
 	})
 	if err == nil {
 		o := "ok"
-		if !right || out == refusedCode || out == taken {
+		if !right || out == outcomeRefused || out == outcomeTaken {
 			o = "refused"
 		}
 		m.event(r, "otp", o, "user", userID, "purpose", b.Purpose)
@@ -203,19 +203,17 @@ func (m *Identity) otpVerify(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let this sign-up link a sign-in", 0)
 	case err != nil:
 		busy(w, "the database could not answer", err)
-	case !right || out == refusedCode:
+	case !right || out == outcomeRefused:
 		badCode(w)
-	case out == taken:
+	case out == outcomeTaken:
 		problem(w, http.StatusConflict, "email_taken", "another user has this address", 0)
-	case b.Purpose == purposeChange:
+	case b.Purpose == PurposeChange:
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		m.session(w, r, userID, amrEmail, p, loginIssued(challenge, enrol, ttl, refused))
 	}
 }
-
-const purposeChange = "change"
 
 // win does what a right code is for, in the transaction that spent it. old is the address a change leaves, as it was stored. A verify of a user that came
 // through a client (users.signup_client) first asks the mode of that client again (the first read of the Do after the code was
@@ -231,24 +229,24 @@ func (m *Identity) win(ctx context.Context, dtx z0.Tx, purpose, key, userID stri
 	tx := dtx.SQL()
 	var emailKey, client string
 	var v *time.Time
-	var canAct bool
-	err = tx.QueryRow(ctx, `SELECT email, email_key, email_verified_at, identity.can_login(id), coalesce(signup_client, '') FROM users WHERE id = $1 AND deleted_at IS NULL`, userID).Scan(&old, &emailKey, &v, &canAct, &client)
+	var canLogin bool
+	err = tx.QueryRow(ctx, `SELECT email, email_key, email_verified_at, identity.can_login(id), coalesce(signup_client, '') FROM users WHERE id = $1 AND deleted_at IS NULL`, userID).Scan(&old, &emailKey, &v, &canLogin, &client)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return refusedCode, "", nil
+		return outcomeRefused, "", nil
 	}
-	if err != nil || !canAct {
-		return refusedCode, "", err
+	if err != nil || !canLogin {
+		return outcomeRefused, "", err
 	}
 	switch purpose {
 	case PurposeVerify:
 		// Law: Accounts.verify_admits
 		if v != nil || emailKey != key { // a code never logs a verified user in; and the address of the code is the user's own
-			return refusedCode, "", nil
+			return outcomeRefused, "", nil
 		}
 		// Law: Accounts.verify_reads_door
 		if client != "" { // the user came through a client (users.signup_client): the sign-up's own code, and a code sent again for that user
-			if open, e := admits(dtx, client, modeOpen); e != nil || !open {
-				return refusedCode, "", cmp.Or(e, errDoorClosed)
+			if open, e := admits(dtx, client, signupModeOpen); e != nil || !open {
+				return outcomeRefused, "", cmp.Or(e, errDoorClosed)
 			}
 		}
 		// Law: Accounts.link_needs_both
@@ -260,7 +258,7 @@ func (m *Identity) win(ctx context.Context, dtx z0.Tx, purpose, key, userID stri
 		}
 	case PurposeReset:
 		if emailKey != key {
-			return refusedCode, "", nil
+			return outcomeRefused, "", nil
 		}
 		// ONE patch of the user: the instant of the credential change, which stops every older key and grant at the commit, and the address
 		// verified when it was not. A reset of a verified address keeps the second factor (a mailbox alone never passes it); a reset of an
@@ -270,21 +268,21 @@ func (m *Identity) win(ctx context.Context, dtx z0.Tx, purpose, key, userID stri
 		if v == nil {
 			set["email_verified_at"] = instant(dtx)
 		}
-		if err = m.endCredentialsOf(dtx, userID, "proof", set, v == nil); err == nil {
+		if err = m.endCredentialsOf(dtx, userID, userActionVerifyEmail, set, v == nil); err == nil {
 			err = wrote(tx.Exec(ctx, setPassword, userID, hash))
 		}
-	case purposeChange:
+	case PurposeChange:
 		var exists bool
 		if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE email_key = $1 AND deleted_at IS NULL)`, key).Scan(&exists); err != nil || exists {
-			return taken, "", err
+			return outcomeTaken, "", err
 		}
-		if err = actUser(dtx, userID, "change", map[string]any{"email": key, "email_key": key, "email_verified_at": instant(dtx)}); err != nil { //mutant:equivalent drop-cond a refused or failed write ends the Do whatever its function returns after it (z0.Do)
-			return refusedCode, "", err
+		if err = actUser(dtx, userID, userActionConfirmEmailChange, map[string]any{"email": key, "email_key": key, "email_verified_at": instant(dtx)}); err != nil { //mutant:equivalent drop-cond a refused or failed write ends the Do whatever its function returns after it (z0.Do)
+			return outcomeRefused, "", err
 		}
 		err = deleteOpenCodes(ctx, tx, userID)
 	}
 	if err != nil {
-		return refusedCode, "", err
+		return outcomeRefused, "", err
 	}
-	return proved, old, nil
+	return outcomeProved, old, nil
 }

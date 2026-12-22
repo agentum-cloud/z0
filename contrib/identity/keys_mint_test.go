@@ -14,7 +14,7 @@ import (
 func TestAMintOutsideAHookIsRefused(t *testing.T) {
 	t.Parallel()
 	rec := map[string]any{}
-	if err := (APIKey{}).mint(context.Background(), z0.Principal{Actor: "u"}, rec, kindAgent); err == nil || rec["expires_at"] != nil {
+	if err := (APIKey{}).mint(context.Background(), z0.Principal{Actor: "u"}, rec, string(z0.KindAgent)); err == nil || rec["expires_at"] != nil {
 		t.Errorf("a mint outside a Hook: %v, expires_at %v; want an error and no end", err, rec["expires_at"])
 	}
 }

@@ -108,7 +108,7 @@ func (m *Identity) BrowserFor(ctx context.Context, uid string) (cookie, family s
 			cookie = c.Value
 		}
 	}
-	err = m.pool.QueryRow(ctx, `SELECT family FROM token WHERE digest = $1`, digestOf(cookie)).Scan(&family)
+	err = m.pool.QueryRow(ctx, `SELECT family FROM token WHERE digest = $1`, z0.DigestOf(cookie)).Scan(&family)
 	return cookie, family, err
 }
 
@@ -278,7 +278,7 @@ func clientRecord(s ClientSpec) (id, secret string, rec map[string]any, err erro
 	if s.Name == "" || len(s.Name) > 100 {
 		return "", "", nil, errors.New("identity: a client needs a name of at most 100 characters, plain text")
 	}
-	if !slices.Contains([]string{modeClosed, modeInvitation, modeOpen}, s.Signup) {
+	if !slices.Contains([]string{signupModeClosed, signupModeInvitationOnly, signupModeOpen}, s.Signup) {
 		return "", "", nil, errors.New("identity: a client needs a sign-in mode, picked by whoever declares it: Signup is closed, invitation or open")
 	}
 	if s.NoPKCE && strings.TrimSpace(s.NoPKCEReason) == "" {
@@ -360,7 +360,7 @@ func createClient(tx z0.Tx, rec map[string]any, secret string) error {
 // one; a test of the mode names its own, and TestStaticClientNeedsSignupMode goes through New).
 func AddClient(ctx context.Context, pool *pgxpool.Pool, s ClientSpec) (id, secret string, err error) {
 	if s.Signup == "" {
-		s.Signup = modeClosed
+		s.Signup = signupModeClosed
 	}
 	id, secret, rec, err := clientRecord(s)
 	if err != nil {
@@ -467,7 +467,7 @@ func (m *Identity) MarkVerified(ctx context.Context, id string, signup bool) (ch
 			return nil
 		}
 		out, _, e := m.win(ctx, tx, PurposeVerify, key, id, signup, "", kept{})
-		changed = out == proved
+		changed = out == outcomeProved
 		return e
 	})
 	return changed, err
@@ -514,7 +514,7 @@ func (m *Identity) Judge(ctx context.Context, userID, code, recovery string) (ok
 // ResetFactor is the whole factor reset of the user as the module makes it in the override's transaction (after the rows judged the
 // administrator), and says whether the user had a factor, which the person is told of.
 func (m *Identity) ResetFactor(ctx context.Context, user string) (had bool, err error) {
-	err = z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) (e error) { had, e = m.resetFactor(dtx, user); return e })
+	err = z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) (e error) { had, e = m.resetFactorsOf(dtx, user); return e })
 	return had, err
 }
 

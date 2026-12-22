@@ -47,21 +47,22 @@ type Config struct {
 // The purposes of a [Message]. A code is for PurposeVerify (the address of a new user, or the new address of a change) and PurposeReset (a
 // forgotten password). The others carry no code: PurposeAccountExists tells the owner of an address that someone signed up with it,
 // PurposePasswordChanged and PurposeEmailChanged tell the user (the second one goes to the OLD address) that the change happened,
-// PurposeFactorLocked that too many codes of their authenticator were wrong and only a recovery code is taken now, PurposeFactorAdded and
+// PurposeAuthenticatorLocked that too many codes of their authenticator were wrong and only a recovery code is taken now, PurposeFactorAdded and
 // PurposeFactorRemoved that a second factor was turned on or removed, PurposeFactorReset that an administrator removed it, PurposeRecoveryCodeUsed that one of their recovery codes was spent
-// (NIST SP 800-63B-4 4.1.2.1, 4.2), PurposeLinked that a sign-in at another provider was linked to the account (ASVS V6.3.7).
+// (NIST SP 800-63B-4 4.1.2.1, 4.2), PurposeLoginLinked that a sign-in at another provider was linked to the account (ASVS V6.3.7).
 const (
-	PurposeVerify           = "verify"
-	PurposeReset            = "reset"
-	PurposeAccountExists    = "account_exists"
-	PurposePasswordChanged  = "password_changed"
-	PurposeEmailChanged     = "email_changed"
-	PurposeFactorLocked     = "factor_locked"
-	PurposeFactorAdded      = "factor_added"
-	PurposeFactorRemoved    = "factor_removed"
-	PurposeFactorReset      = "factor_reset"
-	PurposeRecoveryCodeUsed = "recovery_code_used"
-	PurposeLinked           = "login_linked"
+	PurposeVerify              = "verify"
+	PurposeReset               = "reset"
+	PurposeChange              = "change"
+	PurposeAccountExists       = "account_exists"
+	PurposePasswordChanged     = "password_changed"
+	PurposeEmailChanged        = "email_changed"
+	PurposeAuthenticatorLocked = "factor_locked"
+	PurposeFactorAdded         = "factor_added"
+	PurposeFactorRemoved       = "factor_removed"
+	PurposeFactorReset         = "factor_reset"
+	PurposeRecoveryCodeUsed    = "recovery_code_used"
+	PurposeLoginLinked         = "login_linked"
 )
 
 // Message is what identity's handler writes as a record of the resource mail (contrib/mail) after the commit of what it is about, when the app lists
