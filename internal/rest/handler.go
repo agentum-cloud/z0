@@ -381,7 +381,7 @@ func (h resourceHandler) read(w http.ResponseWriter, req *http.Request, op opera
 	var rec model.Record
 	var found bool
 	err := h.store.View(req.Context(), func(tx model.Tx) (err error) {
-		rec, found, err = op.run(req.Context(), tx, h.r, h.id(req), body, nil, model.Stamp{}, 0)
+		rec, found, err = op.run(req.Context(), tx, h.r, h.id(req), body, nil, model.Stamp{}, 0) //mutant:equivalent const-swap a read row's run is engine.OpRead, which takes no names, stamp or If-Match
 		return err
 	})
 	if err == nil && !found {

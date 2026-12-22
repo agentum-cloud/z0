@@ -62,4 +62,25 @@ func TestAReplacesInputHoldsTheDefaultsItWrites(t *testing.T) {
 			t.Errorf("the input %v: sealed %v, makers %v, %v; want the Default sealed and its maker an author", in, rec["input"], makers, err)
 		}
 	}
+	var fe model.FieldError
+	if _, err := c.input(ctx, op, map[string]any{"input": map[string]any{"note": 5}}, nil); !errors.As(err, &fe) || fe.Field != "/input/note" || fe.Code != model.CodeWrongType {
+		t.Errorf("an input the replace refuses: %v, want %s at /input/note", err, model.CodeWrongType)
+	}
+}
+
+// TestAVoteAsksTheRulesBeforeItsRequest: the Hook of a vote's create asks the rules first, so a caller they refuse is told it as the rule's
+// refusal; one they allow then learns that a request id naming nothing is no request.
+func TestAVoteAsksTheRulesBeforeItsRequest(t *testing.T) {
+	t.Parallel()
+	rec := map[string]any{"approval_request_id": "not-an-id"}
+	req := model.Request{Resource: ResVote, Op: model.OpCreate}
+	deny := catalogue{allowed: func(context.Context, model.Request) error { return model.ErrForbidden }}
+	if err := deny.vote(context.Background(), req, rec); !errors.Is(err, model.ErrAsRule) {
+		t.Errorf("a vote the rules refuse: %v, want the rule's refusal", err)
+	}
+	allow := catalogue{allowed: func(context.Context, model.Request) error { return nil }}
+	var fe model.FieldError
+	if err := allow.vote(context.Background(), req, rec); !errors.As(err, &fe) || fe.Code != model.CodeUnknownReference {
+		t.Errorf("a vote on no request: %v, want %s", err, model.CodeUnknownReference)
+	}
 }

@@ -128,6 +128,30 @@ func TestAMoveIsOneMoreRow(t *testing.T) {
 	}
 }
 
+// TestAReadRowIsOneMoreRow: a read-only row (a ReadOp) appended to operations has its route, which runs it in one snapshot with the object
+// posted and answers what its Run gives, as it is.
+//
+//testhygiene:serial writes moreRows, package state other tests share
+func TestAReadRowIsOneMoreRow(t *testing.T) {
+	moreRows.Set(func(r model.Resource) []operation {
+		if r.Name != "note" {
+			return nil
+		}
+		return []operation{attach(model.Operation{Name: "peek", ID: "peek_note", Method: http.MethodPost, Path: "/{id}/peek", Summary: "Peek note",
+			On: model.OnRecord, Needs: model.StateLive, Body: model.BodyRead, Result: model.ResultRecord, Success: 200, Read: &model.ReadOp{Name: "peek",
+				Run: func(_ context.Context, _ model.Reader, _ model.Request, _ func(model.Request) error, rec, body model.Record) (model.Record, error) {
+					return model.Record{"title": rec["title"], "asked": body["q"]}, nil
+				}}})}
+	})
+	t.Cleanup(moreRows.Reset)
+	h := policyServer(t, func(context.Context, model.Reader, model.Request) (model.Verdict, error) { return model.Allow(), nil })
+	var c model.Record
+	unmarshal(t, do(h, "POST", "/notes", `{"title":"t"}`).Body.Bytes(), &c)
+	if w := do(h, "POST", "/notes/"+c["id"].(string)+"/peek", `{"q":"x"}`); w.Code != 200 || !strings.Contains(w.Body.String(), `"asked":"x"`) || !strings.Contains(w.Body.String(), `"title":"t"`) {
+		t.Errorf("peek: %d %s, want the answer of its Run", w.Code, w.Body)
+	}
+}
+
 // TestTheTableIsBuiltOncePerHandler: the table of a resource is made when the Handler is, not for each record drawn, each
 // control, each item of a batch or each request.
 //

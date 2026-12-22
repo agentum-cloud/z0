@@ -19,11 +19,12 @@ import (
 // W5-OD (Replay.override_do_is_inner): the Do an override makes as the request's own actor and Via is the row's own operation, so its writes
 // ask no scope of the token; they are judged by their rows. A Do as any other actor or Via, Allowed, and a route that is no override stay checked.
 
-// Carrier has the action dispatch, which the plugin "post" owns and serves by an override; Packet is the resource its Do creates (R2).
+// Carrier has the action dispatch, which the plugin "post" owns and serves by an override; Packet is the resource its Do creates (R2). The
+// dispatch takes the label as its Input, so a cited Do's body is prepared and checked against the request (Tx.cited).
 type Carrier struct{ Schema }
 
 func (Carrier) Fields() []Field   { return []Field{String("label").MaxLen(10).Default("")} }
-func (Carrier) Actions() []Action { return []Action{Act("dispatch")} }
+func (Carrier) Actions() []Action { return []Action{Act("dispatch").Input("label")} }
 
 type Packet struct{ Schema }
 
