@@ -37,7 +37,7 @@ func sendRace(t *testing.T, w *flowWorld, run, node string) (string, error) {
 		if req.Method == "PATCH" && strings.HasPrefix(req.URL.Path, "/flow_steps/") {
 			b, _ := io.ReadAll(req.Body)
 			req.Body = io.NopCloser(bytes.NewReader(b))
-			if strings.Contains(string(b), fl.SendsKey) {
+			if strings.Contains(string(b), fl.FieldSends) {
 				once.Do(func() { held = true })
 			}
 		}
@@ -82,10 +82,10 @@ func sendRace(t *testing.T, w *flowWorld, run, node string) (string, error) {
 // stale fails the test unless the held write was refused bad_send, the drive read the rows again with no error, and node's row has the three sends.
 func stale(t *testing.T, w *flowWorld, run, node, answer string, err error) {
 	t.Helper()
-	if !strings.HasPrefix(answer, "422 ") || !strings.Contains(answer, `"code":"`+fl.BadSend+`"`) || err != nil {
+	if !strings.HasPrefix(answer, "422 ") || !strings.Contains(answer, `"code":"`+fl.CodeBadSend+`"`) || err != nil {
 		t.Fatalf("the held send: answered %s, the drive %v; want 422 bad_send, read again", answer, err)
 	}
-	if rows := w.stepRows(run, node); len(rows) != 1 || rows[0]["status"] != fl.StepCompleted || rows[0][fl.SendsKey] != float64(3) {
+	if rows := w.stepRows(run, node); len(rows) != 1 || rows[0]["status"] != fl.StepCompleted || rows[0][fl.FieldSends] != float64(3) {
 		t.Errorf("the rows of %s: %v; want one, completed, sent three times", node, rows)
 	}
 }
@@ -102,8 +102,8 @@ func TestSendRaceReadsAgain(t *testing.T) {
 		w.rows(fid)
 		run := w.start(fid, vid, "bob", "", "k1")
 		answer, err := sendRace(t, w, run, "a")
-		if r := w.run(run); r["status"] != fl.RunDone {
-			t.Fatalf("the run is %v (%v): %v", r["status"], r["why"], w.steps(run))
+		if r := w.run(run); r["status"] != fl.RunCompleted {
+			t.Fatalf("the run is %v (%v): %v", r["status"], r["incident_code"], w.steps(run))
 		}
 		stale(t, w, run, "a", answer, err)
 		if n := w.liveRefunds(1); n != 1 {
@@ -132,7 +132,7 @@ func TestSendRaceUndoReadsAgain(t *testing.T) {
 		}
 		answer, err := sendRace(t, w, run, "undo:a")
 		if r := w.run(run); r["status"] != fl.RunCompensated {
-			t.Fatalf("the run is %v (%v): %v", r["status"], r["why"], w.steps(run))
+			t.Fatalf("the run is %v (%v): %v", r["status"], r["incident_code"], w.steps(run))
 		}
 		stale(t, w, run, "undo:a", answer, err)
 		if n := w.liveRefunds(1); n != 0 {

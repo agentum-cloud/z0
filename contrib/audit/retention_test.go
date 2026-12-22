@@ -163,8 +163,8 @@ func TestEraseMasksTheInputOfTheApprovalsAndRunsThatNameIt(t *testing.T) {
 		{"00000000-0000-4000-8000-0000000000a1", id, `{"amount":"SECRET-RUN"}`},
 		{"00000000-0000-4000-8000-0000000000a2", other, `{"amount":"SECRET-OTHER-RUN"}`},
 	} {
-		exec(`INSERT INTO flow_runs (id, version, created_at, updated_at, input, record_id, one_per_record, status, try, planned, undoing)
-			VALUES ($1, 1, now(), now(), $2::jsonb, $3, false, 'done', 0, false, false)`, run.id, run.input, run.record)
+		exec(`INSERT INTO flow_runs (id, version, created_at, updated_at, input, record_id, one_run_per_record, status, try, planned, compensation_started)
+			VALUES ($1, 1, now(), now(), $2::jsonb, $3, false, 'completed', 0, false, false)`, run.id, run.input, run.record)
 	}
 	for _, a := range []string{named, unrelated} { // the trail of an approval request keeps its input values
 		exec(`INSERT INTO audits (id, version, created_at, updated_at, resource, record_id, record_version, op, changes)

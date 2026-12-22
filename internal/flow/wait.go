@@ -15,7 +15,8 @@ import (
 
 // waitHook is the Hook of flow_waits, written by the engine alone. A create registers the wait and judges `until` in the same transaction,
 // so a record approved before the run got there is seen at once, and one written meanwhile makes the database abort one side. A write that
-// follows is a settle: the Hook reads the record and the database's clock and ends the wait, or refuses (not_due) and nothing is written.
+// follows asks for its end (endWait): the Hook reads the record and the database's clock and ends the wait, or refuses (not_due) and nothing is
+// written.
 func waitHook(mayCreate hook, ops Ops, read ReadAs, timeout func(context.Context) time.Duration) hook {
 	refuse := engineOnly(mayCreate)
 	return func(ctx context.Context, req model.Request, rec map[string]any) error {
@@ -29,7 +30,7 @@ func waitHook(mayCreate hook, ops Ops, read ReadAs, timeout func(context.Context
 		case model.OpCreate:
 			return register(ctx, req, rec, ops, read, timeout)
 		case model.OpUpdate, model.OpPatch:
-			return settle(ctx, req, rec, ops, read)
+			return endWait(ctx, req, rec, ops, read)
 		case model.OpDelete:
 			return errNoDelete
 		}
@@ -41,24 +42,24 @@ func waitHook(mayCreate hook, ops Ops, read ReadAs, timeout func(context.Context
 // unique key of its (run, node, try) or hides it from the read of the other table (FlowDecide, "no row of either table is deleted").
 var errNoDelete = errors.New("a row of a step or a wait is a decision of its try: it is never deleted")
 
-// Decided is the code of a create of a step row or a wait refused because its (run, node, try) is decided already: a wait of that try that the row
+// CodeDecided is the code of a create of a step row or a wait refused because its (run, node, try) is decided already: a wait of that try that the row
 // is not the end of, or a step row under a wait. The driver reads the rows again.
-const Decided = "decided"
+const CodeDecided = "decided"
 
 // decidedKey is the (run, node, try) of the row rec.
 func decidedKey(rec map[string]any) []model.Cond {
 	return []model.Cond{model.CondEq("flow_run_id", versionlife.Str(rec, "flow_run_id")), model.CondEq("node", versionlife.Str(rec, "node")), model.CondEq("try", intOf(rec["try"]))}
 }
 
-// WaitEnd is the row of a step that the wait w, ended, ends in: matched is completed {"ok":{"outcome":"matched"}}, timeout is failed wait_timeout,
-// gone is failed with its ended_code (wait_record_gone when it has none); a wait that waits or was cancelled ends in none (ok is false). The driver
+// WaitEnd is the row of a step that the wait w, ended, ends in: matched is completed {"ok":{"outcome":"matched"}}, timed_out is failed
+// wait_timeout, gone is failed with its ended_code (wait_record_gone when it has none); a wait that waits or was cancelled ends in none (ok is false). The driver
 // makes that row, and the Hook of a step takes no other over a wait (overWait).
 func WaitEnd(w map[string]any) (status string, outcome map[string]any, ok bool) {
 	no := func(code string) map[string]any { return map[string]any{"no": map[string]any{"code": code}} }
 	switch versionlife.Str(w, "status") {
 	case WaitMatched:
 		return StepCompleted, map[string]any{"ok": map[string]any{"outcome": WaitMatched}}, true
-	case WaitTimeout:
+	case WaitTimedOut:
 		return StepFailed, no(IncidentWaitTimeout), true
 	case WaitGone:
 		return StepFailed, no(cmp.Or(versionlife.Str(w, "ended_code"), IncidentWaitRecordGone)), true
@@ -76,7 +77,7 @@ func noStep(ctx context.Context, rec map[string]any) error {
 	case err != nil:
 		return err
 	case len(rows) > 0:
-		return model.FieldError{Field: "/try", Code: Decided, Detail: "a row of the step of this try is there: the try is decided"}
+		return model.FieldError{Field: "/try", Code: CodeDecided, Detail: "a row of the step of this try is there: the try is decided"}
 	}
 	return nil
 }
@@ -94,7 +95,7 @@ func overWait(ctx context.Context, rec map[string]any) error {
 	if status, outcome, ok := WaitEnd(ws[0]); ok && rec["status"] == status && versionlife.SameJSON(rec["outcome"], outcome) {
 		return nil
 	}
-	return model.FieldError{Field: "/status", Code: Decided, Detail: "a wait of this try decides it: the row of its step is the end the wait came to"}
+	return model.FieldError{Field: "/status", Code: CodeDecided, Detail: "a wait of this try decides it: the row of its step is the end the wait came to"}
 }
 
 type holdKey struct{}
@@ -118,7 +119,7 @@ func cancelOf(req model.Request, rec map[string]any) error {
 	case req.Op != model.OpPatch && req.Op != model.OpUpdate, req.Old["status"] != WaitWaiting, rec["status"] != WaitCancelled, versionlife.Str(req.Old, "flow_run_id") != run:
 		return model.FieldError{Field: "/status", Code: "not_cancel", Detail: "a stop of a run cancels the waits of that run that are waiting, and changes nothing else"}
 	}
-	for _, k := range append([]string{"woken_by", "ended_code"}, settled...) {
+	for _, k := range append([]string{FieldWakeEventID, "ended_code"}, waitFixed...) {
 		if !versionlife.SameJSON(req.Old[k], rec[k]) {
 			return errors.New(k + ": a stop cancels a wait and changes nothing else")
 		}
@@ -126,16 +127,16 @@ func cancelOf(req model.Request, rec map[string]any) error {
 	return nil
 }
 
-// runOf is the run of a wait, which must be running: a wait is made and ended only for a run that goes on (a paused run settles nothing).
+// runOf is the run of a wait, which must be running: a wait is made and ended only for a run that goes on (a paused run ends no wait).
 func runOf(ctx context.Context, id string) (map[string]any, error) {
 	run, found, err := model.ReaderFrom(ctx).Get(ResRun, id)
 	switch {
 	case err != nil:
 		return nil, err
 	case !found:
-		return nil, model.FieldError{Field: "/flow_run_id", Code: "not_found", Detail: "no such run"}
+		return nil, model.FieldError{Field: "/flow_run_id", Code: model.CodeUnknownReference, Detail: "no such run"}
 	case versionlife.Str(run, "status") != RunRunning:
-		return nil, model.FieldError{Field: "/flow_run_id", Code: "not_running", Detail: "a wait is made and ended for a run that is running"}
+		return nil, model.FieldError{Field: "/flow_run_id", Code: CodeRunNotRunning, Detail: "a wait is made and ended for a run that is running"}
 	}
 	return run, nil
 }
@@ -148,7 +149,7 @@ func waitStep(ctx context.Context, run map[string]any, node string) (*WaitFor, e
 		return nil, err
 	}
 	if !found {
-		return nil, model.FieldError{Field: "/flow_run_id", Code: "not_found", Detail: "the version of the run is not there"}
+		return nil, model.FieldError{Field: "/flow_run_id", Code: model.CodeUnknownReference, Detail: "the version of the run is not there"}
 	}
 	steps, err := StepsOf(ver["definition"])
 	if err != nil {
@@ -180,12 +181,12 @@ func readTarget(ctx context.Context, run map[string]any, resource, id string, re
 }
 
 // register is the create of a wait: it takes the resource, the condition and the kind of deadline from the definition, reads the record as the
-// run's account, and ends in matched when `until` is TRUE now, else in timeout when its deadline is past already, else waiting with the deadline
+// run's account, and ends in matched when `until` is TRUE now, else in timed_out when its deadline is past already, else waiting with the deadline
 // the database's clock and the timeout or the instant give. A record
 // that is gone, or that the run may not read, is a refused create: the wait has no row and the driver ends the step in an incident.
 func register(ctx context.Context, req model.Request, rec map[string]any, ops Ops, read ReadAs, timeout func(context.Context) time.Duration) error {
-	if s := rec["status"]; s != nil && s != WaitWaiting || rec["woken_by"] != nil || rec["ended_code"] != nil {
-		return model.FieldError{Field: "/status", Code: "server_field", Detail: "a wait starts waiting"}
+	if s := rec["status"]; s != nil && s != WaitWaiting || rec[FieldWakeEventID] != nil || rec["ended_code"] != nil {
+		return model.FieldError{Field: "/status", Code: model.CodeGenerated, Detail: "a wait starts waiting"}
 	}
 	if err := noStep(ctx, rec); err != nil { // first: a decided try reads no record
 		return err
@@ -204,15 +205,15 @@ func register(ctx context.Context, req model.Request, rec map[string]any, ops Op
 		return err
 	}
 	rec["deadline"], rec["deadline_kind"] = model.TimeText(end), kind
-	id := versionlife.Str(rec, "target_id")
+	id := versionlife.Str(rec, "record_id")
 	target, gone, refused, err := readTarget(ctx, run, w.Resource, id, read)
 	switch {
 	case err != nil:
 		return err
 	case refused:
-		return model.FieldError{Field: "/target_id", Code: IncidentWaitReadRefused, Detail: "the run may not read the record it waits for"}
+		return model.FieldError{Field: "/record_id", Code: IncidentWaitReadRefused, Detail: "the run may not read the record it waits for"}
 	case gone:
-		return model.FieldError{Field: "/target_id", Code: IncidentWaitRecordGone, Detail: "the record waited for is not there"}
+		return model.FieldError{Field: "/record_id", Code: IncidentWaitRecordGone, Detail: "the record waited for is not there"}
 	}
 	t, err := ops.Until(w.Until, w.Resource, target, req.At)
 	if err != nil {
@@ -221,8 +222,8 @@ func register(ctx context.Context, req model.Request, rec map[string]any, ops Op
 	switch {
 	case t == model.TriTrue:
 		rec["status"] = WaitMatched
-	case !end.After(req.At): // a deadline already past, and the record does not meet `until`: the wait is made ended, and no settle is asked
-		rec["status"] = WaitTimeout
+	case !end.After(req.At): // a deadline already past, and the record does not meet `until`: the wait is made ended, and no end is asked for
+		rec["status"] = WaitTimedOut
 	}
 	return nil
 }
@@ -290,32 +291,32 @@ func instant(v any) time.Time {
 	return time.Time{}
 }
 
-// settled are the members of a wait that no write changes.
-var settled = []string{"flow_run_id", "node", "try", "resource", "target_id", "until", "deadline", "deadline_kind"}
+// waitFixed are the members of a wait that no write changes.
+var waitFixed = []string{"flow_run_id", "node", "try", "resource", "record_id", "until", "deadline", "deadline_kind"}
 
-// settle ends a wait that is waiting, on what the record and the database's clock say now, and nothing else: `until` TRUE is matched, whatever
-// the clock says (a late poll never turns a matched wait into a timeout, and the first exit is the only one); else past the deadline is timeout;
-// else the write is refused (not_due) and leaves the row as it is. A record that is gone, or that the run may not read, ends it as gone, and
+// endWait ends a wait that is waiting, on what the record and the database's clock say now, and nothing else: `until` TRUE is matched, whatever
+// the clock says (a late poll never turns a matched wait into one that timed out, and the first exit is the only one); else past the deadline is
+// timed_out; else the write is refused (not_due) and leaves the row as it is. A record that is gone, or that the run may not read, ends it as gone, and
 // ended_code says which of the two (wait_record_gone, wait_read_refused).
 // Law: FlowWait.settle_sound
-func settle(ctx context.Context, req model.Request, rec map[string]any, ops Ops, read ReadAs) error {
+func endWait(ctx context.Context, req model.Request, rec map[string]any, ops Ops, read ReadAs) error {
 	if req.Old["status"] != WaitWaiting {
-		return model.FieldError{Field: "/status", Code: "not_waiting", Detail: "a wait is settled from waiting only"}
+		return model.FieldError{Field: "/status", Code: CodeNotWaiting, Detail: "a wait is ended from waiting only"}
 	}
-	for _, k := range settled {
+	for _, k := range waitFixed {
 		if !versionlife.SameJSON(req.Old[k], rec[k]) {
 			return errors.New(k + ": a wait keeps it; only its end is written")
 		}
 	}
 	if rec["status"] != WaitWaiting {
-		return model.FieldError{Field: "/status", Code: "server_field", Detail: "the engine's hook ends a wait, a write does not"}
+		return model.FieldError{Field: "/status", Code: model.CodeGenerated, Detail: "the engine's hook ends a wait, a write does not"}
 	}
 	run, err := runOf(ctx, versionlife.Str(req.Old, "flow_run_id"))
 	if err != nil {
 		return err
 	}
 	resource := versionlife.Str(req.Old, "resource")
-	target, gone, refused, err := readTarget(ctx, run, resource, versionlife.Str(req.Old, "target_id"), read)
+	target, gone, refused, err := readTarget(ctx, run, resource, versionlife.Str(req.Old, "record_id"), read)
 	if err != nil {
 		return err
 	}
@@ -339,9 +340,9 @@ func settle(ctx context.Context, req model.Request, rec map[string]any, ops Ops,
 	case t == model.TriTrue:
 		rec["status"] = WaitMatched
 	case !req.At.Before(deadline):
-		rec["status"] = WaitTimeout
+		rec["status"] = WaitTimedOut
 	default:
-		return model.FieldError{Field: "/status", Code: WaitNotDue, Detail: "the record does not meet the condition and the deadline has not come"}
+		return model.FieldError{Field: "/status", Code: CodeNotDue, Detail: "the record does not meet the condition and the deadline has not come"}
 	}
 	return nil
 }

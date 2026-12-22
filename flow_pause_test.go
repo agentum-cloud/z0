@@ -82,7 +82,7 @@ func moveRows(t *testing.T) func() map[string]int {
 // hideWakes makes the lookup of the waits of a written record (the wake) find none, so that only the run's own poll settles a wait.
 func hideWakes(t *testing.T) {
 	tap(t, func(next http.Handler, wr http.ResponseWriter, r *http.Request) {
-		if r.Method == "GET" && r.URL.Path == "/flow_waits" && r.URL.Query().Get("target_id") != "" {
+		if r.Method == "GET" && r.URL.Path == "/flow_waits" && r.URL.Query().Get("record_id") != "" {
 			wr.Header().Set("Content-Type", "application/json")
 			_, _ = wr.Write([]byte(`{"items":[]}`))
 			return
@@ -114,7 +114,7 @@ func TestPauseWhileWaiting(t *testing.T) {
 		if r := w.run(run); r["paused_at"] != nil {
 			t.Errorf("resume keeps paused_at: %v", r["paused_at"])
 		}
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v %v", got, w.steps(run), w.waits(run))
 		}
 		if ws := w.waits(run); len(ws) != 1 || ws[0]["status"] != fl.WaitMatched || w.effects() != 1 {
@@ -182,7 +182,7 @@ func TestPauseVsSend(t *testing.T) {
 					t.Errorf("the step row: %v", rows)
 				}
 				w.mustMove(id, "resume")
-				w.until(id, fl.RunDone)
+				w.until(id, fl.RunCompleted)
 				if n := w.effects(); n != 1 {
 					t.Errorf("%d effects after resume", n)
 				}
@@ -258,7 +258,7 @@ func TestPauseVsSend(t *testing.T) {
 				t.Errorf("the step keeps %v, the ledger is %v", kept, made)
 			}
 			w.mustMove(run, "resume")
-			w.until(run, fl.RunDone)
+			w.until(run, fl.RunCompleted)
 			if n := ledgers(); n != 1 {
 				t.Errorf("%d ledgers after resume", n)
 			}
@@ -324,7 +324,7 @@ func TestResumePastDeadline(t *testing.T) {
 		approve bool
 		ends    string
 		wait    string
-	}{{"not approved", false, fl.RunIncident, fl.WaitTimeout}, {"approved while paused", true, fl.RunDone, fl.WaitMatched}} {
+	}{{"not approved", false, fl.RunIncident, fl.WaitTimedOut}, {"approved while paused", true, fl.RunCompleted, fl.WaitMatched}} {
 		t.Run(c.name, func(t *testing.T) {
 			onPostgres(t, func(t *testing.T, mk appMaker) {
 				quickPoll(t)
@@ -370,7 +370,7 @@ func TestResumeKeepsWaiting(t *testing.T) {
 		if ws := w.waits(run); len(ws) != 1 || ws[0]["deadline"] != d0 || ws[0]["status"] != fl.WaitWaiting || w.run(run)["status"] != fl.RunRunning {
 			t.Fatalf("after resume: the waits %v (deadline was %v), the run %v", ws, d0, w.run(run)["status"])
 		}
-		if got := w.ends(run); got != fl.RunIncident || w.waitStatus(run) != fl.WaitTimeout {
+		if got := w.ends(run); got != fl.RunIncident || w.waitStatus(run) != fl.WaitTimedOut {
 			t.Fatalf("%s, the wait %v", got, w.waits(run))
 		}
 		if d := time.Since(resumed); d >= p/2 {
@@ -396,7 +396,7 @@ func TestResumeWhileOwnRowLooks(t *testing.T) {
 		w.mustMove(run, "resume")
 		time.Sleep(200 * time.Millisecond)
 		w.pay(rec)
-		if got := w.ends(run); got != fl.RunDone || w.effects() != 1 {
+		if got := w.ends(run); got != fl.RunCompleted || w.effects() != 1 {
 			t.Fatalf("%s: %v %v, %d effects", got, w.steps(run), w.waits(run), w.effects())
 		}
 	})
@@ -471,7 +471,7 @@ func TestResumeDueDelay(t *testing.T) {
 			t.Fatalf("a paused run went on: %v %v", w.run(run)["status"], w.steps(run))
 		}
 		w.mustMove(run, "resume")
-		if got := w.ends(run); got != fl.RunDone || w.effects() != 1 {
+		if got := w.ends(run); got != fl.RunCompleted || w.effects() != 1 {
 			t.Fatalf("%s: %v, %d effects", got, w.steps(run), w.effects())
 		}
 	})
@@ -602,7 +602,7 @@ func TestPatchRowCannotWriteServerFields(t *testing.T) {
 		unchanged := func(status string) {
 			t.Helper()
 			r := w.run(run)
-			if r["status"] != status || r["try"] != float64(1) || r["planned"] != false || r["plan"] != nil || r["undoing"] != false || (r["paused_at"] != nil) != (status == fl.RunPaused) {
+			if r["status"] != status || r["try"] != float64(1) || r["planned"] != false || r["plan"] != nil || r["compensation_started"] != false || (r["paused_at"] != nil) != (status == fl.RunPaused) {
 				t.Errorf("the run is not what the engine made it: %v", r)
 			}
 		}
@@ -611,17 +611,17 @@ func TestPatchRowCannotWriteServerFields(t *testing.T) {
 			want              int
 		}{
 			{"pat", "PATCH", `{"status":"paused"}`, 403}, {"pat", "PATCH", `{"try":7}`, 422},
-			{"pat", "PATCH", `{"paused_at":"2000-01-01T00:00:00Z"}`, 422}, {"pat", "PATCH", `{"planned":true,"plan":["hold"]}`, 422}, {"pat", "PATCH", `{"undoing":true}`, 422},
+			{"pat", "PATCH", `{"paused_at":"2000-01-01T00:00:00Z"}`, 422}, {"pat", "PATCH", `{"planned":true,"plan":["hold"]}`, 422}, {"pat", "PATCH", `{"compensation_started":true}`, 422},
 			{"pat", "PUT", `{"status":"running","try":9}`, 422},
 			{"eve", "PATCH", `{"status":"paused","try":9}`, 400}, {"eve", "PATCH", `{"status":"paused","paused_at":"2000-01-01T00:00:00Z"}`, 400},
-			{"eve", "PATCH", `{"status":"paused","undoing":true}`, 400},
+			{"eve", "PATCH", `{"status":"paused","compensation_started":true}`, 400},
 		} {
 			if got := write(c.who, c.method, c.body); got != c.want {
 				t.Errorf("%s %s by %s: %d, want %d", c.method, c.body, c.who, got, c.want)
 			}
 		}
 		unchanged(fl.RunRunning)
-		if code, _, b := w.as("eve:person", "POST", path+"/pause", `{"paused_at":"2000-01-01T00:00:00Z","try":5,"undoing":true}`, "If-Match", w.etag(path)); code != 400 {
+		if code, _, b := w.as("eve:person", "POST", path+"/pause", `{"paused_at":"2000-01-01T00:00:00Z","try":5,"compensation_started":true}`, "If-Match", w.etag(path)); code != 400 {
 			t.Fatalf("pause with a body: %d %s", code, b)
 		}
 		unchanged(fl.RunRunning)
@@ -673,7 +673,7 @@ func TestPauseRefusedStates(t *testing.T) {
 		if got := w.ends(incident); got != fl.RunIncident {
 			t.Fatalf("%s: %v", got, w.steps(incident))
 		}
-		if got := w.ends(done); got != fl.RunDone {
+		if got := w.ends(done); got != fl.RunCompleted {
 			t.Fatalf("%s: %v", got, w.steps(done))
 		}
 		w.mustMove(paused, "pause")
@@ -811,7 +811,7 @@ func TestResumeKeepsTheRunsChain(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		quickOutbox(t)
-		for _, c := range []struct{ maker, mover, ends string }{{"ann:person", "ann:agent:bot", fl.RunDone}, {"ann:agent:bot", "ann:person", fl.RunIncident}} {
+		for _, c := range []struct{ maker, mover, ends string }{{"ann:person", "ann:agent:bot", fl.RunCompleted}, {"ann:agent:bot", "ann:person", fl.RunIncident}} {
 			w := newAuthWorld(t, mk)
 			pays := tapPays(t)
 			fid, _ := w.setUp(cbDef(cbWait, cbPay), noBotPays)

@@ -213,7 +213,7 @@ func TestWaitDeadlineCapped(t *testing.T) {
 func TestWaitDeadlinePast(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		for _, c := range []struct{ note, ends, wait string }{{"x", fl.RunIncident, fl.WaitTimeout}, {"ok", fl.RunDone, fl.WaitMatched}} {
+		for _, c := range []struct{ note, ends, wait string }{{"x", fl.RunIncident, fl.WaitTimedOut}, {"ok", fl.RunCompleted, fl.WaitMatched}} {
 			w := deadlineWorld(t, mk)
 			_, run, _ := w.promiseRun(promiseWait(`,"deadline":"$input.promised_at"`), `{"note":"`+c.note+`","promised_at":"`+fromNow(-time.Hour)+`"}`)
 			if got := w.ends(run); got != c.ends || w.waitStatus(run) != c.wait {
@@ -225,7 +225,7 @@ func TestWaitDeadlinePast(t *testing.T) {
 			if c.ends == fl.RunIncident && (codeOf(w.steps(run)["approval"]) != fl.IncidentWaitTimeout || w.effects() != 0) {
 				t.Errorf("the steps %v, %d effects", w.steps(run), w.effects())
 			}
-			if c.ends == fl.RunDone && w.effects() != 1 {
+			if c.ends == fl.RunCompleted && w.effects() != 1 {
 				t.Errorf("%d effects", w.effects())
 			}
 		}

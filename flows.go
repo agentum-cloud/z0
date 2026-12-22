@@ -21,10 +21,10 @@ func (flow) Fields() []Field {
 		String("name").MinLen(1).MaxLen(63).Unique().Filter(),
 		String("title").MaxLen(120).Optional(),
 		String("description").MaxLen(2000).Optional(),
-		Time(fl.ActivatedKey).Optional().HookSet().Comment("The instant of the latest activation; stamped by the activate action, never written by a client. No date at or before it makes a run of the flow."),
-		Time(fl.ScheduleStartKey).Optional().HookSet().Comment("The start of the flow's schedule: the activation that put a version with a schedule in force while none was. Kept across a handover to a version with one, cleared by one with none; never written by a client. No due instant at or before it makes a run."),
+		Time(fl.FieldActivatedAt).Optional().HookSet().Comment("The instant of the latest activation; stamped by the activate action, never written by a client. No date at or before it makes a run of the flow."),
+		Time(fl.FieldScheduleStartedAt).Optional().HookSet().Comment("The start of the flow's schedule: the activation that put a version with a schedule in force while none was. Kept across a handover to a version with one, cleared by one with none; never written by a client. No due instant at or before it makes a run."),
 		String("trigger_type").MaxLen(100).Optional().HookSet().Filter().Comment("The event the definition in force is triggered by, <resource>.<op|action>, or at:<resource> for an `at` trigger; copied from the version at each activation, never written by a client."),
-		Bool(fl.OneRunKey).Optional().Default(true).Comment("One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live."),
+		Bool(fl.FieldOneRunPerRecord).Optional().Default(true).Comment("One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live."),
 	}
 }
 
@@ -50,7 +50,7 @@ func (flowVersion) Fields() []Field {
 	return []Field{
 		JSON("definition").grammar(fl.DefinitionGrammar).Comment("The flow as data: trigger, steps. Its JSON Schema is the entry z0_flow_definition of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/flow.md."),
 		String("trigger_type").MaxLen(100).Optional().HookSet().Filter().Comment("The event the definition is triggered by, <resource>.<op|action>, or at:<resource> for an `at` trigger; written by the save, never by a client."),
-		JSON("warnings").Optional().HookSet().Comment("What the save says of the definition it kept, as {code, pointer, detail}; written by the save, never by a client."),
+		JSON("warnings").Optional().HookSet().Comment("What the save says of the definition it kept, as {field, code, detail}, field a JSON Pointer; written by the save, never by a client."),
 	}
 }
 
@@ -68,17 +68,17 @@ func (flowRun) Fields() []Field {
 		JSON("started_via").Optional().Immutable().Comment("The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine."),
 		String("trigger_key").MaxLen(255).Optional().Unique().Immutable().Comment("One run for each event, each due instant; written by the engine."),
 		String("record_id").MaxLen(36).Optional().Filter().Immutable().NotEdge().Comment("The record that started the run, empty for a schedule; written by the engine. Not an edge: the resource is the flow's trigger's, and the run outlives a delete of the record."),
-		Bool("one_per_record").Default(false).Immutable().Comment("Copied from the flow in the transaction that makes the run: one live run of the flow for the record."),
-		Enum("status").Values(fl.RunRunning, fl.RunPaused, fl.RunIncident, fl.RunCompensating, fl.RunDone, fl.RunCompensated, fl.RunTerminated).Default(fl.RunRunning).Filter(),
+		Bool(fl.FieldOneRunPerRecord).Default(false).Immutable().Comment("Copied from the flow in the transaction that makes the run: one live run of the flow for the record."),
+		Enum("status").Values(fl.RunRunning, fl.RunPaused, fl.RunIncident, fl.RunCompensating, fl.RunCompleted, fl.RunCompensated, fl.RunTerminated).Default(fl.RunRunning).Filter(),
 		String("node").MaxLen(100).Optional().Comment("The stepId the run is at."),
-		String("why").MaxLen(40).Optional().Comment("The code of the incident, empty unless the run is one; written by the engine."),
+		String(fl.FieldIncidentCode).MaxLen(40).Optional().Comment("The code of the incident, empty unless the run is one; written by the engine."),
 		Int("try").Min(1).Default(1).HookSet().Comment("The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry action."),
 		Time("paused_at").Optional().HookSet().Comment("The database time of the pause; empty when the run is not paused."),
 		Bool("planned").Default(false).Comment("True once the undo plan of a compensation is made; written by the engine."),
 		JSON("plan").Optional().HookSet().Comment("The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned."),
-		Bool("undoing").Default(false).HookSet().Comment("True once the compensate action was made: a run that began to compensate never goes forward again; written by the action."),
-		Time(fl.DueKey).Optional().Filter().Comment("The due instant of a schedule run (the one its trigger_key names); empty for any other run. Written by the Hook of the create."),
-		JSON(fl.SettledKey).Optional().Immutable().Comment(`The claim of the last settle: {"node", "landed", "outputs"}. Written by the settle action alone; the step row it names keeps what it says, who said it and when.`),
+		Bool(fl.FieldCompensationStarted).Default(false).HookSet().Comment("True once the compensate action was made: a run that began to compensate never goes forward again; written by the action."),
+		Time(fl.FieldDueAt).Optional().Filter().Comment("The due instant of a schedule run (the one its trigger_key names); empty for any other run. Written by the Hook of the create."),
+		JSON(fl.FieldSettlement).Optional().Immutable().Comment(`The claim of the last settle: {"node", "landed", "outputs"}. Written by the settle action alone; the step row it names keeps what it says, who said it and when.`),
 	}
 }
 
@@ -87,16 +87,16 @@ func (flowRun) Edges() []Edge {
 	return []Edge{To("flow", flow{}).Immutable().Optional(), To("flow_version", flowVersion{}).Immutable().Optional()} // a manual start gives one of them, the Hook both
 }
 
-// Actions are the ones a person makes of a run; done, compensated and the actions of the engine itself are its own writes. Settle changes no
+// Actions are the ones a person makes of a run; completed, compensated and the actions of the engine itself are its own writes. Settle changes no
 // status: it writes the step its claim names, and the run stays an incident.
 func (flowRun) Actions() []Action {
 	return []Action{
-		Act("retry").Sets("status", fl.RunRunning).From(fl.RunIncident),
-		Act("pause").Sets("status", fl.RunPaused).From(fl.RunRunning),
-		Act("resume").Sets("status", fl.RunRunning).From(fl.RunPaused),
-		Act("compensate").Sets("status", fl.RunCompensating).From(fl.RunRunning, fl.RunIncident, fl.RunPaused),
-		Act("terminate").Sets("status", fl.RunTerminated).From(fl.RunRunning, fl.RunIncident, fl.RunPaused),
-		Act(fl.ActionSettle).Input(fl.SettledKey),
+		Act(fl.ActionRetry).Sets("status", fl.RunRunning).From(fl.RunIncident),
+		Act(fl.ActionPause).Sets("status", fl.RunPaused).From(fl.RunRunning),
+		Act(fl.ActionResume).Sets("status", fl.RunRunning).From(fl.RunPaused),
+		Act(fl.ActionCompensate).Sets("status", fl.RunCompensating).From(fl.RunRunning, fl.RunIncident, fl.RunPaused),
+		Act(fl.ActionTerminate).Sets("status", fl.RunTerminated).From(fl.RunRunning, fl.RunIncident, fl.RunPaused),
+		Act(fl.ActionSettle).Input(fl.FieldSettlement),
 	}
 }
 
@@ -120,14 +120,14 @@ func (flowStep) Fields() []Field {
 		Enum("status").Values(fl.StepActive, fl.StepCompleted, fl.StepSkipped, fl.StepFailed, fl.StepCompensated).Default(fl.StepActive).Filter(),
 		JSON("outcome").Optional().Comment("The answer the step keeps, the refusal code a declared expect turned into a result included."),
 		String("if_match").MaxLen(255).Optional().Comment("The version of the record the call acts on, read before the send and written once with the step, so a resend is the same request."),
-		Time(fl.DecidedAtKey).Immutable().Comment("The instant the step was decided at, written once with the row: its when, its values, the rules' check of its call and its end read it as now, on every drive."),
-		Int(fl.SendsKey).Min(0).Optional().Comment("How many times the call of the step was sent under its key; each send is recorded, in a write of its own, before it leaves."),
-		Time(fl.SentAtKey).Optional().HookSet().Comment("The database's instant of the first send of the step; empty for a step never sent. Its key's window is counted from it."),
-		Time(fl.LastSentAtKey).Optional().HookSet().Comment("The database's instant of the latest send of the step: no request of it lands after this plus L, from which an unknown outcome may be settled."),
-		String(fl.SettledByKey).MaxLen(255).Optional().HookSet().Comment("Who settled the unknown outcome of the step (the actor of the settle of its run)."),
-		String(fl.SettledKindKey).MaxLen(40).Optional().HookSet().Comment("The kind of the principal that settled the step."),
-		String(fl.SettledViaKey).Optional().HookSet().Comment("The accounts the principal that settled the step acted through."),
-		Time(fl.SettledAtKey).Optional().HookSet().Comment("The database's instant of the settle of the step."),
+		Time(fl.FieldDecidedAt).Immutable().Comment("The instant the step was decided at, written once with the row: its when, its values, the rules' check of its call and its end read it as now, on every drive."),
+		Int(fl.FieldSends).Min(0).Optional().Comment("How many times the call of the step was sent under its key; each send is recorded, in a write of its own, before it leaves."),
+		Time(fl.FieldSentAt).Optional().HookSet().Comment("The database's instant of the first send of the step; empty for a step never sent. Its key's window is counted from it."),
+		Time(fl.FieldLastSentAt).Optional().HookSet().Comment("The database's instant of the latest send of the step: no request of it lands after this plus L, from which an unknown outcome may be settled."),
+		String(fl.FieldSettledBy).MaxLen(255).Optional().HookSet().Comment("Who settled the unknown outcome of the step (the actor of the settle of its run)."),
+		String(fl.FieldSettledKind).MaxLen(40).Optional().HookSet().Comment("The kind of the principal that settled the step."),
+		String(fl.FieldSettledVia).Optional().HookSet().Comment("The accounts the principal that settled the step acted through."),
+		Time(fl.FieldSettledAt).Optional().HookSet().Comment("The database's instant of the settle of the step."),
 	}
 }
 
@@ -146,13 +146,13 @@ func (flowWait) Fields() []Field {
 		String("node").MaxLen(100),
 		Int("try").Min(1),
 		String("resource").MaxLen(40).Comment("The resource of the record waited for."),
-		String("target_id").MaxLen(36).Filter().NotEdge().Comment("The record waited for, of the resource named in resource. Not an edge: the resource varies, and a wait ends gone when the record is deleted, never blocks its delete."),
+		String("record_id").MaxLen(36).Filter().NotEdge().Comment("The record waited for, of the resource named in resource. Not an edge: the resource varies, and a wait ends gone when the record is deleted, never blocks its delete."),
 		JSON("until").Comment("A copy of the condition, on the fields of the record."),
 		Time("deadline").Comment("The instant the wait ends, absolute whichever way the step declared it."),
 		Enum("deadline_kind").Values(fl.DeadlineDuration, fl.DeadlineInstant),
-		Time(fl.DecidedAtKey).Immutable().Comment("The instant the driver judged the wait step's when at: the wait is not judged again while this row stands, and the row of the step it ends in takes it."),
-		Enum("status").Values(fl.WaitWaiting, fl.WaitMatched, fl.WaitTimeout, fl.WaitCancelled, fl.WaitGone).Default(fl.WaitWaiting).Filter(),
-		String("woken_by").MaxLen(36).Optional().Comment("The event that woke the run, for the operator."),
+		Time(fl.FieldDecidedAt).Immutable().Comment("The instant the driver judged the wait step's when at: the wait is not judged again while this row stands, and the row of the step it ends in takes it."),
+		Enum("status").Values(fl.WaitWaiting, fl.WaitMatched, fl.WaitTimedOut, fl.WaitCancelled, fl.WaitGone).Default(fl.WaitWaiting).Filter(),
+		String(fl.FieldWakeEventID).MaxLen(36).Optional().Comment("The event that woke the run, for the operator."),
 		String("ended_code").MaxLen(40).Optional().Comment("Why a wait that ended gone did: wait_record_gone, or wait_read_refused when the record is there and the run may not read it; written by the Hook."),
 	}
 }
@@ -176,8 +176,8 @@ type flowScan struct{ Schema }
 // Fields lists the scan state.
 func (flowScan) Fields() []Field {
 	return []Field{
-		Time(fl.CursorKey).Optional().Comment("The instant the last scan of the version reached; written by the engine alone."),
-		Time(fl.ReachKey).Optional().Comment("The end of the latest scan of the version that began, written before the scan lists, never back; engine only."),
+		Time(fl.FieldScannedUntil).Optional().Comment("The instant the last scan of the version reached; written by the engine alone."),
+		Time(fl.FieldScanReach).Optional().Comment("The end of the latest scan of the version that began, written before the scan lists, never back; engine only."),
 	}
 }
 
@@ -199,8 +199,8 @@ func (flowTask) Immutable() bool { return true }
 // Fields lists the task.
 func (flowTask) Fields() []Field {
 	return []Field{
-		Time(fl.ScheduleStartKey).Comment("The start of the schedule that ended: the flow's schedule_started_at then."),
-		Time(fl.DueKey).Filter().Comment("The first due instant of the schedule that no run fired: the next after the later of its latest run and its start."),
+		Time(fl.FieldScheduleStartedAt).Comment("The start of the schedule that ended: the flow's schedule_started_at then."),
+		Time(fl.FieldDueAt).Filter().Comment("The first due instant of the schedule that no run fired: the next after the later of its latest run and its start."),
 	}
 }
 
@@ -208,4 +208,4 @@ func (flowTask) Fields() []Field {
 func (flowTask) Edges() []Edge { return []Edge{To("flow", flow{}).Immutable().Cascade()} }
 
 // Indexes: one task for each schedule of a flow (its start), however often the end is made again.
-func (flowTask) Indexes() []Index { return []Index{Unique("flow", fl.ScheduleStartKey)} }
+func (flowTask) Indexes() []Index { return []Index{Unique("flow", fl.FieldScheduleStartedAt)} }

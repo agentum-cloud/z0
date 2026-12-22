@@ -19,14 +19,14 @@ import (
 // of the node undo:x) is an undo call for x, which the plan of the run lists.
 func keyOf(s fl.Step) (key, node string) {
 	if x, ok := strings.CutPrefix(s.ID, fl.UndoPrefix); ok {
-		return fl.KeyUndo, x
+		return fl.KeyKindUndo, x
 	}
-	return fl.KeyForward, s.ID
+	return fl.KeyKindForward, s.ID
 }
 
 // callKey is the Idempotency-Key of the call of s at try: run:step:try for a step, run:step:undo:try for its undo.
 func callKey(run string, s fl.Step, try int) string {
-	if key, node := keyOf(s); key == fl.KeyUndo {
+	if key, node := keyOf(s); key == fl.KeyKindUndo {
 		return fmt.Sprintf("%s:%s:undo:%d", run, node, try)
 	}
 	return fmt.Sprintf("%s:%s:%d", run, s.ID, try)
@@ -54,13 +54,13 @@ func (r *Runner) undo(run map[string]any, tag string, def any, steps []fl.Step, 
 			}
 		}
 		code, m, _ := r.Do(r.Ctx, "PATCH", "/flow_runs/"+r.ID, map[string]any{"planned": true}, "If-Match", tag)
-		if code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "step_unknown") { // a step was sent since the rows were read: read them again
+		if code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.CodeStepUnknown) { // a step was sent since the rows were read: read them again
 			return true, nil
 		}
 		return r.bookkeeping(code)
 	}
 	if len(fl.PlanOf(run)) == 0 { // a plan of nothing is never `compensated`
-		return false, r.incident(tag, fl.WhyNothing, "")
+		return false, r.incident(tag, fl.IncidentNothingToUndo, "")
 	}
 	for _, id := range fl.PlanOf(run) {
 		forward := rows[id]
@@ -69,7 +69,7 @@ func (r *Runner) undo(run map[string]any, tag string, def any, steps []fl.Step, 
 		}
 		i := slices.IndexFunc(steps, func(s fl.Step) bool { return s.ID == id })
 		if i < 0 || steps[i].Undo == nil {
-			return false, r.incident(tag, fl.WhyUndo, id)
+			return false, r.incident(tag, fl.IncidentUndo, id)
 		}
 		u := steps[i].Undo
 		us := fl.Step{ID: fl.UndoPrefix + id, Operation: u.Operation, Parameters: u.Parameters, Body: u.Body}
@@ -79,16 +79,16 @@ func (r *Runner) undo(run map[string]any, tag string, def any, steps []fl.Step, 
 			return r.undone(forward)
 		case fl.StepFailed:
 			switch code := Str(outcomeOf(urow, "no"), "code"); {
-			case code == fl.OutcomeUnknown: // the undo may have landed: a person settles it, and a new try is never made over it
-				return false, r.incident(tag, fl.OutcomeUnknown, us.ID)
+			case code == fl.IncidentOutcomeUnknown: // the undo may have landed: a person settles it, and a new try is never made over it
+				return false, r.incident(tag, fl.IncidentOutcomeUnknown, us.ID)
 			case !remade(urow, tryOf(run)): // refused under this try: the run is an incident (a try that compensate made since is another)
-				return false, r.incident(tag, fl.WhyUndo, id)
+				return false, r.incident(tag, fl.IncidentUndo, id)
 			}
 			urow = nil
 		}
 		return r.call(run, tag, def, steps, us, urow, fl.ItemReading(steps[i], steps, rows, rd), StepInstant())
 	}
-	return false, r.Settle(tag, fl.RunCompensated, "", "")
+	return false, r.SetStatus(tag, fl.RunCompensated, "", "")
 }
 
 // undone marks the row of a step whose undo is completed: compensated.
@@ -103,10 +103,13 @@ func (r *Runner) undone(row map[string]any) (bool, error) {
 	return r.makeRowWrite(r.Do(r.Ctx, "PATCH", "/flow_steps/"+Str(row, "id"), map[string]any{"status": fl.StepCompensated}, "If-Match", tag))
 }
 
-// makeRowWrite is the answer of a write of a row as makeRow says it: the run does not run any longer (not_running), or what bookkeeping says.
+// makeRowWrite is the answer of a write of a row as makeRow says it: the run does not run any longer (run_not_running, run_not_compensating), or what
+// bookkeeping says.
 func (r *Runner) makeRowWrite(code int, m map[string]any, _ string) (bool, error) {
-	if code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "not_running") {
-		return false, nil
+	if code == http.StatusUnprocessableEntity {
+		if codes := faultCodes(m); slices.Contains(codes, fl.CodeRunNotRunning) || slices.Contains(codes, fl.CodeRunNotCompensating) {
+			return false, nil
+		}
 	}
 	return r.bookkeeping(code)
 }

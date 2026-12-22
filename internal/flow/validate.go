@@ -21,14 +21,15 @@ import (
 // The codes of the save check. Every fault is a model.FieldError whose Field is the JSON Pointer into the record ("/definition/steps/1/wait/until");
 // one answer holds every fault, not the first.
 const (
-	faultSyntax        = "syntax"
-	faultDuplicateKey  = "duplicate_key"
-	faultUnknownMember = "unknown_member"
-	faultSchema        = "schema"
-	faultTooLarge      = "too_large"
-	faultBadName       = "bad_name"
+	faultInvalidJSON   = condition.FaultInvalidJSON
+	faultDuplicateKey  = condition.FaultDuplicateKey
+	faultUnknownKey    = condition.FaultUnknownKey
+	faultWrongType     = condition.FaultWrongType // a member that is missing, empty or of the wrong JSON type
+	faultTooLarge      = condition.FaultTooLarge
+	faultBadName       = condition.FaultBadName
+	faultBadDuration   = condition.FaultBadDuration
+	faultSchema        = "schema" // a member that is allowed only with another one
 	faultDuplicateName = "duplicate_name"
-	faultBadDuration   = "bad_duration"
 	faultNotSupported  = "not_supported"
 )
 
@@ -49,7 +50,7 @@ var (
 	// callMembers are what a step that calls an operation has; a delay and a wait have none of them.
 	callMembers = []string{"operationId", "parameters", "requestBody", "outputs", "compensate", "expect"}
 	// Expectable are the refusals of a state that a step may list in expect: never a 401, a 403 or a 404.
-	Expectable = []string{"action_refused", "unique_conflict", "precondition_failed"}
+	Expectable = []string{model.CodeActionRefused, "unique_conflict", "precondition_failed"}
 )
 
 type checker struct {
@@ -85,16 +86,16 @@ func validate(def []byte, c *catalogue, now time.Time, decision func(string) (st
 	case len(def) > maxBytes:
 		v.fail(base, faultTooLarge, "at most 262144 bytes")
 	case !json.Valid(def):
-		v.fail(base, faultSyntax, "not one JSON value")
+		v.fail(base, faultInvalidJSON, "not one JSON value")
 	default:
 		dec := json.NewDecoder(bytes.NewReader(def))
 		dec.UseNumber()
 		if err := dec.Decode(&root); err != nil {
-			v.fail(base, faultSyntax, "not one JSON value")
+			v.fail(base, faultInvalidJSON, "not one JSON value")
 			break
 		}
 		if dups(json.NewDecoder(bytes.NewReader(def)), base, func(at string) { v.fail(at, faultDuplicateKey, "a member name appears once in an object") }) != nil {
-			v.fail(base, faultSyntax, "not one JSON value")
+			v.fail(base, faultInvalidJSON, "not one JSON value")
 			break
 		}
 		v.top(root)
@@ -170,12 +171,12 @@ func dups(dec *json.Decoder, at string, out func(string)) error {
 func (v *checker) object(at string, x any, allowed ...string) (map[string]any, bool) {
 	o, ok := x.(map[string]any)
 	if !ok {
-		v.fail(at, faultSchema, "allowed: an object of "+strings.Join(allowed, " "))
+		v.fail(at, faultWrongType, "allowed: an object of "+strings.Join(allowed, " "))
 		return nil, false
 	}
 	for _, k := range keys(o) {
 		if !slices.Contains(allowed, k) {
-			v.fail(at+"/"+model.PointerToken(k), faultUnknownMember, "allowed: "+strings.Join(allowed, " "))
+			v.fail(at+"/"+model.PointerToken(k), faultUnknownKey, "allowed: "+strings.Join(allowed, " "))
 		}
 	}
 	return o, true
@@ -186,7 +187,7 @@ func (v *checker) list(at string, x any, limit int) []any {
 	l, ok := x.([]any)
 	switch {
 	case !ok || len(l) == 0:
-		v.fail(at, faultSchema, "allowed: a list of 1 to "+strconv.Itoa(limit))
+		v.fail(at, faultWrongType, "allowed: a list of 1 to "+strconv.Itoa(limit))
 	case len(l) > limit:
 		v.fail(at, faultTooLarge, "allowed: at most "+strconv.Itoa(limit))
 		return l[:limit]
@@ -260,7 +261,7 @@ func (v *checker) trigger(at string, x any) {
 		for i, n := range v.list(at+"/fields", f, 64) {
 			name, _ := n.(string)
 			if fd, known := v.on.Field(name); !known || fd.Secret {
-				v.fail(at+"/fields/"+strconv.Itoa(i), "unknown_path", "allowed: a field of "+v.on.Name+" that is no Secret")
+				v.fail(at+"/fields/"+strconv.Itoa(i), condition.FaultUnknownPath, "allowed: a field of "+v.on.Name+" that is no Secret")
 			}
 		}
 	}
@@ -286,16 +287,16 @@ func (v *checker) at(at string, trigger map[string]any, x any) {
 		v.fail(at+"/at/resource", "module_resource", "a flow is never started by the engine's own resources")
 		known = false
 	default:
-		v.event, v.on, v.hasOn = KeyAt+name, res, true // the version stores at:<resource>; a write of a watched record leaves a row (flow_driver)
+		v.event, v.on, v.hasOn = TriggerPrefixAt+name, res, true // the version stores at:<resource>; a write of a watched record leaves a row (flow_driver)
 		v.slots["input"] = v.c.fieldsOf(name)
 		fname, _ := o["field"].(string)
 		switch f, found := res.Field(fname); {
 		case !found || f.Secret:
-			v.fail(at+"/at/field", "unknown_path", "allowed: a field of "+name+" that is no Secret")
+			v.fail(at+"/at/field", condition.FaultUnknownPath, "allowed: a field of "+name+" that is no Secret")
 		case f.Type != model.Time && f.Type != model.Date:
 			v.fail(at+"/at/field", "not_a_time", "allowed: a field of kind time or date")
 		case !f.Filter:
-			v.fail(at+"/at/field", "unindexed_read", "allowed: a field declared Filter(): the scan lists the records due in a range")
+			v.fail(at+"/at/field", condition.FaultUnindexedRead, "allowed: a field declared Filter(): the scan lists the records due in a range")
 		}
 	}
 	if s, has := o["offset"]; has {
@@ -370,7 +371,7 @@ func (v *checker) condFaults(at string, err error, flat bool) {
 	var ce *condition.Error
 	if !errors.As(err, &ce) {
 		if err != nil {
-			v.fail(at, faultSchema, "allowed: a condition")
+			v.fail(at, faultWrongType, "allowed: a condition")
 		}
 		return
 	}
@@ -425,7 +426,7 @@ func (v *checker) step(at string, x any, body bool) {
 	if _, sub := o["steps"]; sub && !each && !body {
 		v.fail(at+"/steps", faultSchema, "allowed: only with each")
 	}
-	if body { // wait, delay and each are told unknown_member, once
+	if body { // wait, delay and each are told unknown_key, once
 		delay, wait, each = false, false, false
 	}
 	var out []condition.Field
@@ -509,7 +510,7 @@ func (v *checker) each(at string, o map[string]any) []condition.Field {
 func (v *checker) filters(at string, x any, res model.Resource, sorts bool) {
 	p, isObject := x.(map[string]any)
 	if x != nil && !isObject {
-		v.fail(at, faultSchema, "allowed: an object of field: value")
+		v.fail(at, faultWrongType, "allowed: an object of field: value")
 	}
 	for _, k := range keys(p) {
 		pk := at + "/" + model.PointerToken(k)
@@ -519,9 +520,9 @@ func (v *checker) filters(at string, x any, res model.Resource, sorts bool) {
 		}
 		switch f, known := filtered(res, k); {
 		case !known || f.Secret:
-			v.fail(pk, "unknown_path", "allowed: a field of "+res.Name+" that is no Secret, or its range (_gt, _gte, _lt, _lte)")
+			v.fail(pk, condition.FaultUnknownPath, "allowed: a field of "+res.Name+" that is no Secret, or its range (_gt, _gte, _lt, _lte)")
 		case !f.Filter:
-			v.fail(pk, "unindexed_read", "allowed: a field declared Filter(): the list asks for the records that are equal to the value, or in its range")
+			v.fail(pk, condition.FaultUnindexedRead, "allowed: a field declared Filter(): the list asks for the records that are equal to the value, or in its range")
 		default:
 			v.value(pk, p[k], v.c.fieldsOf(res.Name), f.Name)
 		}
@@ -537,9 +538,9 @@ func (v *checker) sort(at string, x any, res model.Resource) {
 	keyed := slices.ContainsFunc(model.SortKeys(res), func(k model.SortKey) bool { return k.Name == name })
 	switch {
 	case f.Secret || !known && !keyed:
-		v.fail(at, "unknown_path", "allowed: a literal sort key of "+res.Name+" (a field declared Sort(), created_at or updated_at), with a - in front to sort downwards")
+		v.fail(at, condition.FaultUnknownPath, "allowed: a literal sort key of "+res.Name+" (a field declared Sort(), created_at or updated_at), with a - in front to sort downwards")
 	case !keyed:
-		v.fail(at, "unindexed_read", "allowed: a field declared Sort(): the list is sorted by an index")
+		v.fail(at, condition.FaultUnindexedRead, "allowed: a field declared Sort(): the list is sorted by an index")
 	}
 }
 
@@ -616,7 +617,7 @@ func (v *checker) call(at string, o map[string]any, kind calls) []condition.Fiel
 func (v *checker) listStep(at string, o map[string]any, op operation) []condition.Field {
 	for _, k := range []string{"requestBody", "outputs", "expect", "compensate"} {
 		if _, has := o[k]; has {
-			v.fail(at+"/"+k, faultUnknownMember, "a list step keeps the ids it lists: allowed: stepId when end operationId parameters")
+			v.fail(at+"/"+k, faultUnknownKey, "a list step keeps the ids it lists: allowed: stepId when end operationId parameters")
 		}
 	}
 	v.filters(at+"/parameters", o["parameters"], op.resource, true)
@@ -740,7 +741,7 @@ func (v *checker) parameters(at string, x any, op operation) {
 	need := strings.Contains(op.Path, "{id}")
 	p, has := x.(map[string]any)
 	if x != nil && !has {
-		v.fail(at+"/parameters", faultSchema, "allowed: an object of the path parameters")
+		v.fail(at+"/parameters", faultWrongType, "allowed: an object of the path parameters")
 		return
 	}
 	for _, k := range keys(p) {
@@ -765,7 +766,7 @@ func (v *checker) parameters(at string, x any, op operation) {
 func (v *checker) decisionID(at string, p map[string]any) {
 	name, _ := p["id"].(string)
 	if name == "" {
-		v.fail(at, faultSchema, "allowed: the name of a decision table")
+		v.fail(at, faultWrongType, "allowed: the name of a decision table")
 		return
 	}
 	if id, ok := v.decision(name); ok {
@@ -784,14 +785,14 @@ func (v *checker) body(at string, x any, op operation) {
 	case model.BodyCreate, model.BodyRecord, model.BodyPatch, model.BodyAction:
 	default:
 		if op.ID != EvaluateID {
-			v.fail(at, faultUnknownMember, op.ID+" takes no body")
+			v.fail(at, faultUnknownKey, op.ID+" takes no body")
 			return
 		}
 	}
 	allowed := []string{"record_id", "action", "inputs"}
 	b, ok := x.(map[string]any)
 	if !ok {
-		v.fail(at, faultSchema, "allowed: an object of field: value")
+		v.fail(at, faultWrongType, "allowed: an object of field: value")
 		return
 	}
 	for _, k := range keys(b) {
@@ -799,7 +800,7 @@ func (v *checker) body(at string, x any, op operation) {
 		if op.ID == EvaluateID {
 			switch {
 			case !slices.Contains(allowed, k):
-				v.fail(p, "unknown_path", "allowed: "+strings.Join(allowed, " "))
+				v.fail(p, condition.FaultUnknownPath, "allowed: "+strings.Join(allowed, " "))
 			case k == "inputs":
 				v.inputs(p, b[k])
 			default:
@@ -810,9 +811,9 @@ func (v *checker) body(at string, x any, op operation) {
 		f, known := op.resource.Field(k)
 		switch {
 		case !known || op.Action != nil && !slices.Contains(op.Action.Input, k) && (!op.Action.Any || op.Action.Field != k):
-			v.fail(p, "unknown_path", "no "+k+" in "+op.ID)
+			v.fail(p, condition.FaultUnknownPath, "no "+k+" in "+op.ID)
 		case f.Secret:
-			v.fail(p, "secret_field", "a flow never holds a secret")
+			v.fail(p, condition.FaultSecretField, "a flow never holds a secret")
 		case f.ServerSet(), f.Given() && op.Body == model.BodyCreate: // what a run refuses for every value; an update or a patch may repeat the stored value of a Generated, HookSet or Immutable field, which only the run can compare
 			v.fail(p, model.CodeGenerated, "no body writes "+k+": the database, the module or z0 gives it")
 		default: // a Strict field too: a create may name its Default, a patch or a replace its stored value or an action's edge (StrictFault), which only the run can compare
@@ -834,7 +835,7 @@ func evaluateFields(of []condition.Field) []condition.Field {
 func (v *checker) inputs(at string, x any) {
 	m, ok := x.(map[string]any)
 	if !ok {
-		v.fail(at, faultSchema, "allowed: an object of name: value")
+		v.fail(at, faultWrongType, "allowed: an object of name: value")
 		return
 	}
 	for _, k := range keys(m) {
@@ -893,12 +894,12 @@ func (v *checker) value(at string, val any, fields []condition.Field, field stri
 		case string, bool, json.Number:
 			val = lit
 		default:
-			v.fail(at, faultSchema, "allowed: a literal object, list or null is the value of a JSON field alone")
+			v.fail(at, faultWrongType, "allowed: a literal object, list or null is the value of a JSON field alone")
 			return
 		}
 	case bool, json.Number:
 	default:
-		v.fail(at, faultSchema, "allowed: a string, a number, a boolean, a reference, a term or {\"literal\": value}")
+		v.fail(at, faultWrongType, "allowed: a string, a number, a boolean, a reference, a term or {\"literal\": value}")
 		return
 	}
 	d := v.decl()
@@ -918,7 +919,7 @@ func (v *checker) value(at string, val any, fields []condition.Field, field stri
 func (v *checker) outputs(at string, x any, op operation) []condition.Field {
 	m, ok := x.(map[string]any)
 	if !ok {
-		v.fail(at, faultSchema, "allowed: an object of name: $response.body#/field")
+		v.fail(at, faultWrongType, "allowed: an object of name: $response.body#/field")
 		return nil
 	}
 	var out []condition.Field
@@ -940,9 +941,9 @@ func (v *checker) outputs(at string, x any, op operation) []condition.Field {
 			i := slices.IndexFunc(f, func(f condition.Field) bool { return f.Name == ref[1] })
 			switch {
 			case i < 0:
-				v.fail(p, "unknown_path", "no "+ref[1]+" in the answer of "+op.ID)
+				v.fail(p, condition.FaultUnknownPath, "no "+ref[1]+" in the answer of "+op.ID)
 			case f[i].Secret:
-				v.fail(p, "secret_field", "a flow never holds a secret")
+				v.fail(p, condition.FaultSecretField, "a flow never holds a secret")
 			default:
 				f[i].Name = name // the copy's
 				out = append(out, f[i])
@@ -987,7 +988,7 @@ func (v *checker) wait(at string, x any) {
 	}
 	switch u, has := o["until"]; {
 	case !has:
-		v.fail(at+"/until", faultSchema, "allowed: a condition on the fields of the record waited for (required)")
+		v.fail(at+"/until", faultWrongType, "allowed: a condition on the fields of the record waited for (required)")
 	case known:
 		if n, ok := v.cond(at+"/until", u, map[string][]condition.Field{condition.Subject: v.c.fieldsOf(waitedOn.Name)}); ok {
 			n.EachValue(func(val *condition.Value) {

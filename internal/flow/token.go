@@ -66,7 +66,7 @@ func TokenGuard(run, key, node, row string) TxGuard {
 			return ErrRunNotRunning
 		}
 		want := node
-		if key == KeyUndo {
+		if key == KeyKindUndo {
 			want = UndoPrefix + node
 		}
 		if versionlife.Str(s, "node") != want {
@@ -82,9 +82,9 @@ func TokenGuard(run, key, node, row string) TxGuard {
 func takes(r map[string]any, key, node string) bool {
 	status, planned := versionlife.Str(r, "status"), r["planned"] == true
 	switch key {
-	case KeyForward:
+	case KeyKindForward:
 		return status == RunRunning || status == RunCompensating && !planned
-	case KeyUndo:
+	case KeyKindUndo:
 		return status == RunCompensating && planned && slices.Contains(PlanOf(r), node)
 	}
 	return false

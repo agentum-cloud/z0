@@ -136,7 +136,7 @@ func TestARowTheStepExpects(t *testing.T) {
 		for name, want := range map[string]map[string]string{"before": {"before": fl.StepCompleted}, "send": {"send": fl.StepCompleted},
 			"two": {"two_locked": fl.StepSkipped, "two_frozen": fl.StepCompleted}} {
 			run := runs[name]
-			if ends[name] != fl.RunDone {
+			if ends[name] != fl.RunCompleted {
 				t.Errorf("%s: the run is %s: %v", name, ends[name], w.steps(run))
 				continue
 			}
@@ -145,7 +145,7 @@ func TestARowTheStepExpects(t *testing.T) {
 			if name == "two" {
 				row = "frozen"
 			}
-			if statusOf(w, run, "pay") != fl.StepFailed || no["code"] != fl.CallNotAllowed || no["row"] != row || no[fl.ExpectedKey] != true || no["status"] != float64(403) || len(no) != 4 { // no table, version or near
+			if statusOf(w, run, "pay") != fl.StepFailed || no["code"] != fl.IncidentNotAllowed || no["row"] != row || no[fl.ExpectedKey] != true || no["status"] != float64(403) || len(no) != 4 { // no table, version or near
 				t.Errorf("%s: the step keeps %v", name, no)
 			}
 			for node, st := range want {
@@ -171,7 +171,7 @@ func TestARowTheStepExpects(t *testing.T) {
 				t.Errorf("other_row: a later step ran: %v", w.steps(run))
 			}
 		}
-		if no := noOf(w, runs["hidden"], "pay"); no["code"] != fl.CallReadRefused {
+		if no := noOf(w, runs["hidden"], "pay"); no["code"] != fl.IncidentReadRefused {
 			t.Errorf("hidden: %v", no)
 		}
 		// expect changes no judgement: the same refusal with and without it, the mark alone apart (Law 4)
@@ -209,7 +209,7 @@ func TestAnOkEvaluateReadsNoRow(t *testing.T) {
 		fid, vid := w.flow("refund", defT(stepMk, check, branch("refused", "ne"), branch("answered", "eq")))
 		activate(t, w.app, "", Refund{}, shortPayDenied(fid))
 		run := w.startIn(map[string]any{"amount": 40}, fid, vid, "bob", "", "k40")
-		if s := w.ends(run); s != fl.RunDone {
+		if s := w.ends(run); s != fl.RunCompleted {
 			t.Fatalf("%s: %v", s, w.steps(run))
 		}
 		ok, _ := w.steps(run)["check"]["outcome"].(map[string]any)["ok"].(map[string]any)

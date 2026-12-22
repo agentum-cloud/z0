@@ -341,12 +341,12 @@ func TestCheckoutWithTaxAndLoyalty(t *testing.T) {
 	var status string
 	for time.Now().Before(deadline) {
 		_ = p.db.QueryRow(context.Background(), `SELECT status FROM flow_runs`).Scan(&status)
-		if status == "done" {
+		if status == "completed" {
 			break
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	if status != "done" {
+	if status != "completed" {
 		t.Fatalf("the flow run is %q, want done", status)
 	}
 	var paid string

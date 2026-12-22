@@ -60,7 +60,7 @@ func TestCase12SignAndRenew(t *testing.T) {
 	if c, out := cited(o.World, o.caller["esign"], "/signature_requests/"+env["id"].(string), "sign", "", ""); c != 200 {
 		t.Fatalf("the service signs: %d %v", c, out)
 	}
-	if got := o.Ends(run); got != "done" || o.Get(o.sam, path)["status"] != "signed" {
+	if got := o.Ends(run); got != "completed" || o.Get(o.sam, path)["status"] != "signed" {
 		t.Fatalf("the contract is not signed: %s", o.why(run))
 	}
 	if !waitFor(3*time.Minute, func() bool { return o.Get(o.sam, path)["renewal"] == "due" }) {

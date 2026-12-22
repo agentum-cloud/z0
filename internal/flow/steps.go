@@ -280,8 +280,8 @@ func stepHook(mayCreate hook, send func() Sending) hook {
 			return refuse(ctx, req, rec)
 		}
 		if o, _ := rec["outcome"].(map[string]any); req.Old == nil || req.Old["outcome"] == nil {
-			if no, _ := o["no"].(map[string]any); no["code"] == OutcomeUnknown { // only the clock of the database says so, in sent
-				return model.FieldError{Field: "/outcome", Code: "server_field", Detail: "an outcome is unknown when the database's clock says the key's window is over"}
+			if no, _ := o["no"].(map[string]any); no["code"] == IncidentOutcomeUnknown { // only the clock of the database says so, in sent
+				return model.FieldError{Field: "/outcome", Code: model.CodeGenerated, Detail: "an outcome is unknown when the database's clock says the key's window is over"}
 			}
 		}
 		switch req.Op {
@@ -290,13 +290,13 @@ func stepHook(mayCreate hook, send func() Sending) hook {
 			if !skipped && !endedAtCreate(rec) && (rec["status"] != StepActive || rec["outcome"] != nil) {
 				return model.FieldError{Field: "/status", Code: "bad_step", Detail: "a step starts active with no answer, skipped, the end of a wait, or a call refused before it was sent"}
 			}
-			if intOf(rec[SendsKey]) != 0 {
-				return model.FieldError{Field: "/" + SendsKey, Code: "server_field", Detail: "a step is made never sent: each send is recorded on its own, before it leaves"}
+			if intOf(rec[FieldSends]) != 0 {
+				return model.FieldError{Field: "/" + FieldSends, Code: model.CodeGenerated, Detail: "a step is made never sent: each send is recorded on its own, before it leaves"}
 			}
 			if err := overWait(ctx, rec); err != nil { // a wait of the try decides it: the row is its end or none
 				return err
 			}
-			// the row of a step is made when it may send: a run that does not run makes none (a stop that commits between the settle of a wait and the
+			// the row of a step is made when it may send: a run that does not run makes none (a stop that commits between the end of a wait and the
 			// row, or a pause, leaves the step unmade); the row of an undo is made for a step of the plan of a run that compensates
 			var err error
 			if step, undo := strings.CutPrefix(versionlife.Str(rec, "node"), UndoPrefix); undo {
@@ -323,7 +323,7 @@ func stepHook(mayCreate hook, send func() Sending) hook {
 			if o := req.Old["if_match"]; o != nil && !versionlife.SameJSON(o, rec["if_match"]) {
 				return model.FieldError{Field: "/if_match", Code: "answered", Detail: "the version a step sends is written once"}
 			}
-			if intOf(rec[SendsKey]) != intOf(req.Old[SendsKey]) {
+			if intOf(rec[FieldSends]) != intOf(req.Old[FieldSends]) {
 				return sent(ctx, req, rec, send())
 			}
 			if rec["status"] == StepCompleted {
@@ -366,19 +366,19 @@ func endedAtCreate(rec map[string]any) bool {
 	return false
 }
 
-// refusedBeforeSend says no is the outcome of a call refused before it was sent: its status and a code of CallRefusals (never NotLanded, a
-// person's settle), and for not_allowed the row of the target's table that refused, with the match's mark when the step expects it.
+// refusedBeforeSend says no is the outcome of a call refused before it was sent: its status and a code of CallRefusals (never IncidentNotLanded,
+// a person's settle), and for not_allowed the row of the target's table that refused, with the match's mark when the step expects it.
 func refusedBeforeSend(no map[string]any) bool {
 	code, _ := no["code"].(string)
 	row, hasRow := no["row"].(string)
 	mark, hasMark := no[ExpectedKey]
-	return len(no) == 2+btoi(hasRow)+btoi(hasMark) && no["status"] != nil && code != NotLanded && slices.Contains(CallRefusals, code) &&
-		(!hasRow || code == CallNotAllowed && row != "") && (!hasMark || mark == true && hasRow)
+	return len(no) == 2+btoi(hasRow)+btoi(hasMark) && no["status"] != nil && code != IncidentNotLanded && slices.Contains(CallRefusals, code) &&
+		(!hasRow || code == IncidentNotAllowed && row != "") && (!hasMark || mark == true && hasRow)
 }
 
 // delayOver refuses the end of a delay step before its time by the database's clock (the instant the step was made, plus the delay), and while its
-// run, as this transaction reads it, is not running: a timer that read the run running before a pause committed ends nothing (a paused run settles
-// nothing; it ends at resume). The answer of a call is no delay and is recorded whatever the run's state.
+// run, as this transaction reads it, is not running: a timer that read the run running before a pause committed ends nothing (a paused run ends no
+// wait and no delay; it ends at resume). The answer of a call is no delay and is recorded whatever the run's state.
 // Law: FlowMoves2.paused_sends_nothing
 func delayOver(ctx context.Context, req model.Request) error {
 	rd := model.ReaderFrom(ctx)
@@ -399,10 +399,10 @@ func delayOver(ctx context.Context, req model.Request) error {
 			continue
 		}
 		if versionlife.Str(run, "status") != RunRunning {
-			return model.FieldError{Field: "/status", Code: "not_running", Detail: "a delay ends for a run that is running"}
+			return model.FieldError{Field: "/status", Code: CodeRunNotRunning, Detail: "a delay ends for a run that is running"}
 		}
 		if made, ok := req.Old["created_at"].(time.Time); ok && req.At.Before(made.Add(s.Delay)) {
-			return model.FieldError{Field: "/status", Code: "not_due", Detail: "the delay is not over"}
+			return model.FieldError{Field: "/status", Code: CodeNotDue, Detail: "the delay is not over"}
 		}
 	}
 	return nil

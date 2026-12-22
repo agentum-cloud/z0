@@ -419,7 +419,7 @@ func TestAtManualStart(t *testing.T) {
 		if code, m := w.call("POST", "/flow_runs", `{"flow_version_id":"`+vid+`","record_id":"`+small+`"}`); code != 422 || !strings.Contains(toJSON(m["errors"]), "criteria_not_met") {
 			t.Errorf("criteria: %d %v", code, m)
 		}
-		if code, m := w.call("POST", "/flow_runs", `{"flow_id":"`+fid+`","record_id":"7c9e6679-7425-40de-944b-e07fc1f90ae7"}`); code != 422 || !strings.Contains(toJSON(m["errors"]), "not_found") {
+		if code, m := w.call("POST", "/flow_runs", `{"flow_id":"`+fid+`","record_id":"7c9e6679-7425-40de-944b-e07fc1f90ae7"}`); code != 422 || !strings.Contains(toJSON(m["errors"]), "unknown_reference") {
 			t.Errorf("no record: %d %v", code, m)
 		}
 	})
@@ -432,7 +432,7 @@ func TestAtRunChain(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		for _, c := range []struct{ name, rows, want string }{
 			{"direct", `[{"key":"direct","when":{"all":[{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}]},"then":{"effect":"allow"}}]`, fl.RunIncident},
-			{"flow", "", fl.RunDone},
+			{"flow", "", fl.RunCompleted},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				w := newAtWorld(t, mk)
@@ -454,7 +454,7 @@ func TestAtRunChain(t *testing.T) {
 				if run["started_by"] != nil && run["started_by"] != "" || run["started_via"] != nil || run["record_id"] != a {
 					t.Errorf("the run: %v", run)
 				}
-				if n := len(w.refunds()); (c.want == fl.RunDone) != (n == 1) {
+				if n := len(w.refunds()); (c.want == fl.RunCompleted) != (n == 1) {
 					t.Errorf("%d refunds", n)
 				}
 			})
@@ -481,7 +481,7 @@ func TestAtSaveRefusals(t *testing.T) {
 			{`{"at":{"resource":"receipt","field":"amount"}}`, tr + "/at/field not_a_time"},
 			{`{"at":{"resource":"receipt","field":"due_at","offset":"soon"}}`, tr + "/at/offset bad_duration"},
 			{`{"at":{"resource":"receipt","field":"due_at","offset":5}}`, tr + "/at/offset bad_duration"},
-			{`{"at":{"resource":"receipt","field":"due_at","extra":1}}`, tr + "/at/extra unknown_member"},
+			{`{"at":{"resource":"receipt","field":"due_at","extra":1}}`, tr + "/at/extra unknown_key"},
 			{`{"at":{"resource":"receipt","field":"due_at"},"fields":["amount"]}`, tr + "/fields schema"},
 			{`{"at":{"resource":"receipt","field":"due_at"},"type":"receipt.create"}`, tr + " one_of"},
 			{`{"at":{"resource":"receipt","field":"due_at"},"schedule":{"every":"1h"}}`, tr + " one_of"},

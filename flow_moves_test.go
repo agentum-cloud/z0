@@ -105,7 +105,7 @@ func TestRetryTryPlusOne(t *testing.T) {
 		if code := w.move(run, "retry"); code != 200 {
 			t.Fatalf("retry: %d", code)
 		}
-		eventually(t, "the run is done", func() bool { return w.run(run)["status"] == fl.RunDone })
+		eventually(t, "the run is done", func() bool { return w.run(run)["status"] == fl.RunCompleted })
 		rows := w.stepRows(run, "mk")
 		if len(rows) != 2 || rows[0]["try"] != float64(1) || rows[0]["status"] != fl.StepFailed || rows[1]["try"] != float64(2) || rows[1]["status"] != fl.StepCompleted {
 			t.Fatalf("the rows of the step: %v", rows)
@@ -119,8 +119,8 @@ func TestRetryTryPlusOne(t *testing.T) {
 		if w.run(run)["try"] != float64(2) {
 			t.Errorf("the run is at try %v", w.run(run)["try"])
 		}
-		if w.run(run)["undoing"] != false { // a retry of an incident that never compensated goes forward and leaves the mark alone
-			t.Errorf("the mark is %v", w.run(run)["undoing"])
+		if w.run(run)["compensation_started"] != false { // a retry of an incident that never compensated goes forward and leaves the mark alone
+			t.Errorf("the mark is %v", w.run(run)["compensation_started"])
 		}
 	})
 }
@@ -154,11 +154,11 @@ func TestRetryOfAnUnknownStepRefused(t *testing.T) {
 		w.rows(fid)
 		run := w.start(fid, vid, "bob", "", "k1")
 		w.until(run, fl.RunIncident)
-		if rows := w.stepRows(run, "mk"); len(rows) != 1 || rows[0]["status"] != fl.StepFailed || !strings.Contains(mustJSON(rows[0]["outcome"]), fl.OutcomeUnknown) {
+		if rows := w.stepRows(run, "mk"); len(rows) != 1 || rows[0]["status"] != fl.StepFailed || !strings.Contains(mustJSON(rows[0]["outcome"]), fl.IncidentOutcomeUnknown) {
 			t.Fatalf("the step is not unknown: %v", rows)
 		}
 		code, m := w.call("POST", "/flow_runs/"+run+"/retry", "", "If-Match", w.etag("/flow_runs/"+run))
-		if code != 422 || !strings.Contains(mustJSON(m), fl.OutcomeUnknown) {
+		if code != 422 || !strings.Contains(mustJSON(m), fl.IncidentOutcomeUnknown) {
 			t.Errorf("retry: %d %v", code, m)
 		}
 		time.Sleep(300 * time.Millisecond)
@@ -191,7 +191,7 @@ func TestRetryReadsBeforeTheNewTry(t *testing.T) {
 		if code := w.move(run, "retry"); code != 200 {
 			t.Fatalf("retry: %d", code)
 		}
-		eventually(t, "the run is done", func() bool { return w.run(run)["status"] == fl.RunDone })
+		eventually(t, "the run is done", func() bool { return w.run(run)["status"] == fl.RunCompleted })
 		rows := w.stepRows(run, "pay")
 		if len(rows) != 2 || rows[0]["if_match"] == rows[1]["if_match"] {
 			t.Fatalf("the rows keep the version of the record they read: %v", rows)
@@ -220,10 +220,10 @@ func TestRetryTimedOutWait(t *testing.T) {
 		}
 		eventually(t, "a second wait", func() bool { return len(w.waits(run)) == 2 })
 		w.pay(rec)
-		eventually(t, "the run is done", func() bool { return w.run(run)["status"] == fl.RunDone })
+		eventually(t, "the run is done", func() bool { return w.run(run)["status"] == fl.RunCompleted })
 		ws := w.waits(run)
 		slices.SortFunc(ws, func(a, b map[string]any) int { return int(a["try"].(float64)) - int(b["try"].(float64)) })
-		if len(ws) != 2 || ws[0]["status"] != fl.WaitTimeout || ws[1]["status"] != fl.WaitMatched || ws[1]["try"] != float64(2) {
+		if len(ws) != 2 || ws[0]["status"] != fl.WaitTimedOut || ws[1]["status"] != fl.WaitMatched || ws[1]["try"] != float64(2) {
 			t.Fatalf("the waits: %v", ws)
 		}
 		d1, _ := time.Parse(time.RFC3339Nano, first["deadline"].(string))
@@ -349,7 +349,7 @@ func TestTerminateWindows(t *testing.T) {
 // the row of the node there is, or one made here active at try 1, as the driver makes it before it sends (none when the run is not there).
 func runCtx(w *flowWorld, flow, run, key, node string) context.Context {
 	rowNode := node
-	if key == fl.KeyUndo {
+	if key == fl.KeyKindUndo {
 		rowNode = fl.UndoPrefix + node
 	}
 	var row string
@@ -495,7 +495,7 @@ func TestPanicOneRunNotOthers(t *testing.T) {
 		a, b := w.start(fid, vid, "bob", recA, "k1"), w.start(fid, vid, "bob", recB, "k2")
 		got := []string{w.ends(a), w.ends(b)}
 		slices.Sort(got)
-		if !slices.Equal(got, []string{fl.RunDone, fl.RunIncident}) || w.effects() != 1 {
+		if !slices.Equal(got, []string{fl.RunCompleted, fl.RunIncident}) || w.effects() != 1 {
 			t.Fatalf("the runs ended %v, %d effects", got, w.effects())
 		}
 	})
@@ -523,7 +523,7 @@ func TestAStepsCallCarriesTheRunsTokenKind(t *testing.T) {
 		fid, vid := w.flow("refund", defOf(mkStep))
 		w.rows(fid)
 		run := w.start(fid, vid, "bob", "", "k1")
-		w.until(run, fl.RunDone)
+		w.until(run, fl.RunCompleted)
 		mu.Lock()
 		defer mu.Unlock()
 		if got["token_kind"] != "run" || got["run_id"] != run || got["node"] != "mk" {
@@ -540,7 +540,7 @@ func TestARunCallOfAChainThatIsNoTextHasNoAuthority(t *testing.T) {
 		by string
 		ok bool
 	}{{"bob", true}, {"\xff", false}} {
-		_, auth := runCall(map[string]any{"id": "r", "flow_id": "f", "started_by": c.by}, fl.KeyForward, "mk", "")
+		_, auth := runCall(map[string]any{"id": "r", "flow_id": "f", "started_by": c.by}, fl.KeyKindForward, "mk", "")
 		if _, ok := auth.ctx(t.Context()); ok != c.ok {
 			t.Errorf("started by %q: the authority answers %v, want %v", c.by, ok, c.ok)
 		}

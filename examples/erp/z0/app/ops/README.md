@@ -92,12 +92,12 @@ Rows a test adds, the owner's ones because no seed may name the owners:
   an answer; it has no private-address dialer, since the owner may host a party on a private network.
 - **A short order gives its stock back by itself; an incident by compensation.** The hold expects the row that refuses it
   (`expect: [{"row": "out-of-stock"}]`, story 19.8), so an order with a line short of stock is no incident: the run deletes the order's
-  reservations (`short`), cancels the order (`void`) and ends `done`, with no person. A run that stops after its reservations for another
+  reservations (`short`), cancels the order (`void`) and ends `completed`, with no person. A run that stops after its reservations for another
   reason (a gateway that never answers, a link past the wait's cap) is an incident holding stock. `ops-order` declares the undos: each hold
   deletes its reservation, the intent expires (pending or sent), and the first step's undo cancels the order. No seed row lets a person
   compensate an `ops-order` run: the owner adds a row on `flow_run` for that, for an unpaid order (an intent not captured), as
   `TestCase17OwnerCompensates` does. Compensating a paid order strands it: the undo
-  stops at the captured intent (403), the run stays an incident that is `undoing` and never goes forward, the delivered order is never
+  stops at the captured intent (403), the run stays an incident with `compensation_started` and never goes forward, the delivered order is never
   invoiced or completed, and its reservation stays held (only the flow deletes one; `terminate` ends the run and releases nothing). A
   refund is not built.
 - **Available stock.** A staff move takes no reserved stock: `reserved-stock` refuses a move that is not a run's when it takes on hand below

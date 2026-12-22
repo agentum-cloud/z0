@@ -19,15 +19,15 @@ import (
 func TestAnEnginePatchNamingAHookSetFieldIsRefused(t *testing.T) {
 	t.Parallel()
 	rs := model.Link([]model.Resource{{Name: "job", Plural: "jobs", Fields: []model.Field{
-		{Name: "try", Type: model.Int, Optional: true, HookSet: true}, {Name: "undoing", Type: model.Bool, Optional: true, HookSet: true},
+		{Name: "try", Type: model.Int, Optional: true, HookSet: true}, {Name: "compensation_started", Type: model.Bool, Optional: true, HookSet: true},
 		{Name: "note", Type: model.String, Optional: true}}}})
 	st := testdb.NewStore(t, rs...)
-	seed := model.NewRecord(model.Record{"try": json.Number("1"), "undoing": false}, model.Stamp{})
+	seed := model.NewRecord(model.Record{"try": json.Number("1"), "compensation_started": false}, model.Stamp{})
 	id := seed["id"].(string)
 	if err := st.Do(t.Context(), func(tx model.Tx) error { return tx.Insert("job", seed) }); err != nil {
 		t.Fatal(err)
 	}
-	for _, body := range []string{`{"undoing":true}`, `{"try":7}`, `{"undoing":true,"try":2,"note":"x"}`} {
+	for _, body := range []string{`{"compensation_started":true}`, `{"try":7}`, `{"compensation_started":true,"try":2,"note":"x"}`} {
 		var patch model.Record
 		d := json.NewDecoder(strings.NewReader(body))
 		d.UseNumber()

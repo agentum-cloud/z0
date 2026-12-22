@@ -2070,6 +2070,11 @@ export interface components {
             readonly version?: number;
         };
         flow_run: {
+            /**
+             * @description True once the compensate action was made: a run that began to compensate never goes forward again; written by the action. Set by z0 or the module, never by a client.
+             * @default false
+             */
+            readonly compensation_started?: boolean;
             /** Format: date-time */
             readonly created_at: string;
             readonly created_by?: string;
@@ -2095,6 +2100,8 @@ export interface components {
             flow_version_id?: string;
             /** Format: uuid */
             readonly id: string;
+            /** @description The code of the incident, empty unless the run is one; written by the engine. */
+            incident_code?: string;
             /** @description The record that started the run, or the body of a manual start. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
             input?: unknown;
             /** @description The stepId the run is at. */
@@ -2103,7 +2110,7 @@ export interface components {
              * @description Copied from the flow in the transaction that makes the run: one live run of the flow for the record. Immutable: set on create, never changed.
              * @default false
              */
-            one_per_record?: boolean;
+            one_run_per_record?: boolean;
             /**
              * Format: date-time
              * @description The database time of the pause; empty when the run is not paused. Set by z0 or the module, never by a client.
@@ -2119,7 +2126,7 @@ export interface components {
             /** @description The record that started the run, empty for a schedule; written by the engine. Not an edge: the resource is the flow's trigger's, and the run outlives a delete of the record. Immutable: set on create, never changed. */
             record_id?: string;
             /** @description The claim of the last settle: {"node", "landed", "outputs"}. Written by the settle action alone; the step row it names keeps what it says, who said it and when. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
-            settled?: unknown;
+            settlement?: unknown;
             /** @description Who started the run; written by the engine. Immutable: set on create, never changed. */
             started_by?: string;
             /** @description The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
@@ -2128,7 +2135,7 @@ export interface components {
              * @default running
              * @enum {string}
              */
-            status?: "running" | "paused" | "incident" | "compensating" | "done" | "compensated" | "terminated";
+            status?: "running" | "paused" | "incident" | "compensating" | "completed" | "compensated" | "terminated";
             /** @description One run for each event, each due instant; written by the engine. Immutable: set on create, never changed. */
             trigger_key?: string;
             /**
@@ -2137,20 +2144,18 @@ export interface components {
              * @default 1
              */
             readonly try?: number;
-            /**
-             * @description True once the compensate action was made: a run that began to compensate never goes forward again; written by the action. Set by z0 or the module, never by a client.
-             * @default false
-             */
-            readonly undoing?: boolean;
             /** Format: date-time */
             readonly updated_at: string;
             readonly updated_by?: string;
             /** Format: int64 */
             readonly version: number;
-            /** @description The code of the incident, empty unless the run is one; written by the engine. */
-            why?: string;
         };
         flow_run_create: {
+            /**
+             * @description True once the compensate action was made: a run that began to compensate never goes forward again; written by the action. Set by z0 or the module, never by a client.
+             * @default false
+             */
+            readonly compensation_started?: boolean;
             /** Format: date-time */
             readonly created_at?: string;
             readonly created_by?: string;
@@ -2179,6 +2184,8 @@ export interface components {
              * @description optional: the id of the new record, a UUID version 4; a taken id (a deleted record keeps its id) answers 409
              */
             id?: string;
+            /** @description The code of the incident, empty unless the run is one; written by the engine. */
+            incident_code?: string;
             /** @description The record that started the run, or the body of a manual start. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
             input?: unknown;
             /** @description The stepId the run is at. */
@@ -2187,7 +2194,7 @@ export interface components {
              * @description Copied from the flow in the transaction that makes the run: one live run of the flow for the record. Immutable: set on create, never changed.
              * @default false
              */
-            one_per_record?: boolean;
+            one_run_per_record?: boolean;
             /**
              * Format: date-time
              * @description The database time of the pause; empty when the run is not paused. Set by z0 or the module, never by a client.
@@ -2203,7 +2210,7 @@ export interface components {
             /** @description The record that started the run, empty for a schedule; written by the engine. Not an edge: the resource is the flow's trigger's, and the run outlives a delete of the record. Immutable: set on create, never changed. */
             record_id?: string;
             /** @description The claim of the last settle: {"node", "landed", "outputs"}. Written by the settle action alone; the step row it names keeps what it says, who said it and when. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
-            settled?: unknown;
+            settlement?: unknown;
             /** @description Who started the run; written by the engine. Immutable: set on create, never changed. */
             started_by?: string;
             /** @description The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
@@ -2212,7 +2219,7 @@ export interface components {
              * @default running
              * @enum {string}
              */
-            status?: "running" | "paused" | "incident" | "compensating" | "done" | "compensated" | "terminated";
+            status?: "running" | "paused" | "incident" | "compensating" | "completed" | "compensated" | "terminated";
             /** @description One run for each event, each due instant; written by the engine. Immutable: set on create, never changed. */
             trigger_key?: string;
             /**
@@ -2221,20 +2228,15 @@ export interface components {
              * @default 1
              */
             readonly try?: number;
-            /**
-             * @description True once the compensate action was made: a run that began to compensate never goes forward again; written by the action. Set by z0 or the module, never by a client.
-             * @default false
-             */
-            readonly undoing?: boolean;
             /** Format: date-time */
             readonly updated_at?: string;
             readonly updated_by?: string;
             /** Format: int64 */
             readonly version?: number;
-            /** @description The code of the incident, empty unless the run is one; written by the engine. */
-            why?: string;
         };
         flow_run_patch: {
+            /** @description True once the compensate action was made: a run that began to compensate never goes forward again; written by the action. Set by z0 or the module, never by a client. */
+            readonly compensation_started?: boolean | null;
             /**
              * Format: date-time
              * @description The due instant of a schedule run (the one its trigger_key names); empty for any other run. Written by the Hook of the create.
@@ -2250,12 +2252,14 @@ export interface components {
              * @description Immutable: set on create, never changed.
              */
             flow_version_id?: string | null;
+            /** @description The code of the incident, empty unless the run is one; written by the engine. */
+            incident_code?: string | null;
             /** @description The record that started the run, or the body of a manual start. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
             input?: unknown;
             /** @description The stepId the run is at. */
             node?: string | null;
             /** @description Copied from the flow in the transaction that makes the run: one live run of the flow for the record. Immutable: set on create, never changed. */
-            one_per_record?: boolean | null;
+            one_run_per_record?: boolean | null;
             /**
              * Format: date-time
              * @description The database time of the pause; empty when the run is not paused. Set by z0 or the module, never by a client.
@@ -2268,13 +2272,13 @@ export interface components {
             /** @description The record that started the run, empty for a schedule; written by the engine. Not an edge: the resource is the flow's trigger's, and the run outlives a delete of the record. Immutable: set on create, never changed. */
             record_id?: string | null;
             /** @description The claim of the last settle: {"node", "landed", "outputs"}. Written by the settle action alone; the step row it names keeps what it says, who said it and when. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
-            settled?: unknown;
+            settlement?: unknown;
             /** @description Who started the run; written by the engine. Immutable: set on create, never changed. */
             started_by?: string | null;
             /** @description The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
             started_via?: unknown;
             /** @enum {string|null} */
-            status?: "running" | "paused" | "incident" | "compensating" | "done" | "compensated" | "terminated" | null;
+            status?: "running" | "paused" | "incident" | "compensating" | "completed" | "compensated" | "terminated" | null;
             /** @description One run for each event, each due instant; written by the engine. Immutable: set on create, never changed. */
             trigger_key?: string | null;
             /**
@@ -2282,12 +2286,13 @@ export interface components {
              * @description The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry action. Set by z0 or the module, never by a client.
              */
             readonly try?: number | null;
-            /** @description True once the compensate action was made: a run that began to compensate never goes forward again; written by the action. Set by z0 or the module, never by a client. */
-            readonly undoing?: boolean | null;
-            /** @description The code of the incident, empty unless the run is one; written by the engine. */
-            why?: string | null;
         };
         flow_run_replace: {
+            /**
+             * @description True once the compensate action was made: a run that began to compensate never goes forward again; written by the action. Set by z0 or the module, never by a client.
+             * @default false
+             */
+            readonly compensation_started?: boolean;
             /** Format: date-time */
             readonly created_at?: string;
             readonly created_by?: string;
@@ -2313,6 +2318,8 @@ export interface components {
             flow_version_id?: string;
             /** Format: uuid */
             readonly id?: string;
+            /** @description The code of the incident, empty unless the run is one; written by the engine. */
+            incident_code?: string;
             /** @description The record that started the run, or the body of a manual start. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
             input?: unknown;
             /** @description The stepId the run is at. */
@@ -2321,7 +2328,7 @@ export interface components {
              * @description Copied from the flow in the transaction that makes the run: one live run of the flow for the record. Immutable: set on create, never changed.
              * @default false
              */
-            one_per_record?: boolean;
+            one_run_per_record?: boolean;
             /**
              * Format: date-time
              * @description The database time of the pause; empty when the run is not paused. Set by z0 or the module, never by a client.
@@ -2337,7 +2344,7 @@ export interface components {
             /** @description The record that started the run, empty for a schedule; written by the engine. Not an edge: the resource is the flow's trigger's, and the run outlives a delete of the record. Immutable: set on create, never changed. */
             record_id?: string;
             /** @description The claim of the last settle: {"node", "landed", "outputs"}. Written by the settle action alone; the step row it names keeps what it says, who said it and when. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
-            settled?: unknown;
+            settlement?: unknown;
             /** @description Who started the run; written by the engine. Immutable: set on create, never changed. */
             started_by?: string;
             /** @description The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
@@ -2346,7 +2353,7 @@ export interface components {
              * @default running
              * @enum {string}
              */
-            status?: "running" | "paused" | "incident" | "compensating" | "done" | "compensated" | "terminated";
+            status?: "running" | "paused" | "incident" | "compensating" | "completed" | "compensated" | "terminated";
             /** @description One run for each event, each due instant; written by the engine. Immutable: set on create, never changed. */
             trigger_key?: string;
             /**
@@ -2355,18 +2362,11 @@ export interface components {
              * @default 1
              */
             readonly try?: number;
-            /**
-             * @description True once the compensate action was made: a run that began to compensate never goes forward again; written by the action. Set by z0 or the module, never by a client.
-             * @default false
-             */
-            readonly undoing?: boolean;
             /** Format: date-time */
             readonly updated_at?: string;
             readonly updated_by?: string;
             /** Format: int64 */
             readonly version?: number;
-            /** @description The code of the incident, empty unless the run is one; written by the engine. */
-            why?: string;
         };
         flow_scan: {
             /** Format: date-time */
@@ -2870,7 +2870,7 @@ export interface components {
             readonly updated_by?: string;
             /** Format: int64 */
             readonly version: number;
-            /** @description What the save says of the definition it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
+            /** @description What the save says of the definition it kept, as {field, code, detail}, field a JSON Pointer; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
             readonly warnings?: unknown;
         };
         flow_version_create: {
@@ -2901,7 +2901,7 @@ export interface components {
             readonly updated_by?: string;
             /** Format: int64 */
             readonly version?: number;
-            /** @description What the save says of the definition it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
+            /** @description What the save says of the definition it kept, as {field, code, detail}, field a JSON Pointer; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
             readonly warnings?: unknown;
         };
         flow_version_patch: {
@@ -2914,7 +2914,7 @@ export interface components {
             flow_id?: string | null;
             /** @description The event the definition is triggered by, <resource>.<op|action>, or at:<resource> for an `at` trigger; written by the save, never by a client. Set by z0 or the module, never by a client. */
             readonly trigger_type?: string | null;
-            /** @description What the save says of the definition it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
+            /** @description What the save says of the definition it kept, as {field, code, detail}, field a JSON Pointer; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
             readonly warnings?: unknown;
         };
         flow_version_replace: {
@@ -2942,7 +2942,7 @@ export interface components {
             readonly updated_by?: string;
             /** Format: int64 */
             readonly version?: number;
-            /** @description What the save says of the definition it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
+            /** @description What the save says of the definition it kept, as {field, code, detail}, field a JSON Pointer; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
             readonly warnings?: unknown;
         };
         flow_wait: {
@@ -2976,15 +2976,15 @@ export interface components {
             /** Format: uuid */
             readonly id: string;
             node?: string;
+            /** @description The record waited for, of the resource named in resource. Not an edge: the resource varies, and a wait ends gone when the record is deleted, never blocks its delete. */
+            record_id?: string;
             /** @description The resource of the record waited for. */
             resource?: string;
             /**
              * @default waiting
              * @enum {string}
              */
-            status?: "waiting" | "matched" | "timeout" | "cancelled" | "gone";
-            /** @description The record waited for, of the resource named in resource. Not an edge: the resource varies, and a wait ends gone when the record is deleted, never blocks its delete. */
-            target_id?: string;
+            status?: "waiting" | "matched" | "timed_out" | "cancelled" | "gone";
             /** Format: int64 */
             try?: number;
             /** @description A copy of the condition, on the fields of the record. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
@@ -2995,7 +2995,7 @@ export interface components {
             /** Format: int64 */
             readonly version: number;
             /** @description The event that woke the run, for the operator. */
-            woken_by?: string;
+            wake_event_id?: string;
         };
         flow_wait_create: {
             /** Format: date-time */
@@ -3031,15 +3031,15 @@ export interface components {
              */
             id?: string;
             node: string;
+            /** @description The record waited for, of the resource named in resource. Not an edge: the resource varies, and a wait ends gone when the record is deleted, never blocks its delete. */
+            record_id: string;
             /** @description The resource of the record waited for. */
             resource: string;
             /**
              * @default waiting
              * @enum {string}
              */
-            status?: "waiting" | "matched" | "timeout" | "cancelled" | "gone";
-            /** @description The record waited for, of the resource named in resource. Not an edge: the resource varies, and a wait ends gone when the record is deleted, never blocks its delete. */
-            target_id: string;
+            status?: "waiting" | "matched" | "timed_out" | "cancelled" | "gone";
             /** Format: int64 */
             try: number;
             /** @description A copy of the condition, on the fields of the record. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
@@ -3050,7 +3050,7 @@ export interface components {
             /** Format: int64 */
             readonly version?: number;
             /** @description The event that woke the run, for the operator. */
-            woken_by?: string;
+            wake_event_id?: string;
         };
         flow_wait_patch: {
             /**
@@ -3073,18 +3073,18 @@ export interface components {
              */
             flow_run_id?: string | null;
             node?: string | null;
+            /** @description The record waited for, of the resource named in resource. Not an edge: the resource varies, and a wait ends gone when the record is deleted, never blocks its delete. */
+            record_id?: string | null;
             /** @description The resource of the record waited for. */
             resource?: string | null;
             /** @enum {string|null} */
-            status?: "waiting" | "matched" | "timeout" | "cancelled" | "gone" | null;
-            /** @description The record waited for, of the resource named in resource. Not an edge: the resource varies, and a wait ends gone when the record is deleted, never blocks its delete. */
-            target_id?: string | null;
+            status?: "waiting" | "matched" | "timed_out" | "cancelled" | "gone" | null;
             /** Format: int64 */
             try?: number | null;
             /** @description A copy of the condition, on the fields of the record. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
             until?: unknown;
             /** @description The event that woke the run, for the operator. */
-            woken_by?: string | null;
+            wake_event_id?: string | null;
         };
         flow_wait_replace: {
             /** Format: date-time */
@@ -3117,15 +3117,15 @@ export interface components {
             /** Format: uuid */
             readonly id?: string;
             node: string;
+            /** @description The record waited for, of the resource named in resource. Not an edge: the resource varies, and a wait ends gone when the record is deleted, never blocks its delete. */
+            record_id: string;
             /** @description The resource of the record waited for. */
             resource: string;
             /**
              * @default waiting
              * @enum {string}
              */
-            status?: "waiting" | "matched" | "timeout" | "cancelled" | "gone";
-            /** @description The record waited for, of the resource named in resource. Not an edge: the resource varies, and a wait ends gone when the record is deleted, never blocks its delete. */
-            target_id: string;
+            status?: "waiting" | "matched" | "timed_out" | "cancelled" | "gone";
             /** Format: int64 */
             try: number;
             /** @description A copy of the condition, on the fields of the record. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
@@ -3136,7 +3136,7 @@ export interface components {
             /** Format: int64 */
             readonly version?: number;
             /** @description The event that woke the run, for the operator. */
-            woken_by?: string;
+            wake_event_id?: string;
         };
         order: {
             /**
@@ -6040,7 +6040,7 @@ export interface operations {
                         approval_request?: string;
                         body: {
                             /** @description The claim of the last settle: {"node", "landed", "outputs"}. Written by the settle action alone; the step row it names keeps what it says, who said it and when. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
-                            settled?: unknown;
+                            settlement?: unknown;
                         };
                         /** Format: uuid */
                         id: string;
@@ -8993,11 +8993,11 @@ export interface operations {
                 /** @description true: record_id is empty; false: it holds a value */
                 record_id_null?: boolean;
                 /** @description status equal to the value */
-                status?: "running" | "paused" | "incident" | "compensating" | "done" | "compensated" | "terminated";
+                status?: "running" | "paused" | "incident" | "compensating" | "completed" | "compensated" | "terminated";
                 /** @description status not equal to the value; a record whose status is empty is one */
-                status_ne?: "running" | "paused" | "incident" | "compensating" | "done" | "compensated" | "terminated";
+                status_ne?: "running" | "paused" | "incident" | "compensating" | "completed" | "compensated" | "terminated";
                 /** @description status equal to one of the values */
-                status_in?: ("running" | "paused" | "incident" | "compensating" | "done" | "compensated" | "terminated")[];
+                status_in?: ("running" | "paused" | "incident" | "compensating" | "completed" | "compensated" | "terminated")[];
                 /** @description due_at equal to the value */
                 due_at?: string;
                 /** @description due_at not equal to the value; a record whose due_at is empty is one */
@@ -10293,7 +10293,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @description The claim of the last settle: {"node", "landed", "outputs"}. Written by the settle action alone; the step row it names keeps what it says, who said it and when. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed. */
-                    settled?: unknown;
+                    settlement?: unknown;
                 };
             };
         };
@@ -13179,16 +13179,16 @@ export interface operations {
                 updated_at_lt?: string;
                 /** @description updated_at less than or equal to the value */
                 updated_at_lte?: string;
-                /** @description target_id equal to the value */
-                target_id?: string;
-                /** @description target_id not equal to the value; a record whose target_id is empty is one */
-                target_id_ne?: string;
+                /** @description record_id equal to the value */
+                record_id?: string;
+                /** @description record_id not equal to the value; a record whose record_id is empty is one */
+                record_id_ne?: string;
                 /** @description status equal to the value */
-                status?: "waiting" | "matched" | "timeout" | "cancelled" | "gone";
+                status?: "waiting" | "matched" | "timed_out" | "cancelled" | "gone";
                 /** @description status not equal to the value; a record whose status is empty is one */
-                status_ne?: "waiting" | "matched" | "timeout" | "cancelled" | "gone";
+                status_ne?: "waiting" | "matched" | "timed_out" | "cancelled" | "gone";
                 /** @description status equal to one of the values */
-                status_in?: ("waiting" | "matched" | "timeout" | "cancelled" | "gone")[];
+                status_in?: ("waiting" | "matched" | "timed_out" | "cancelled" | "gone")[];
                 /** @description flow_run_id equal to the value */
                 flow_run_id?: string;
                 /** @description flow_run_id not equal to the value; a record whose flow_run_id is empty is one */

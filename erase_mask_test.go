@@ -15,7 +15,7 @@ import (
 const (
 	insApproval = `INSERT INTO approval_requests (id, version, created_at, updated_at, operation, resource, record_id, input, authors, expires_at, status)
 		VALUES ($1, 1, now(), now(), 'delete', $2, $3, $4::jsonb, '[]', now() + interval '1 day', 'pending')`
-	insRun = `INSERT INTO flow_runs (id, version, created_at, updated_at, input, record_id, one_per_record, status, try, planned, undoing)
+	insRun = `INSERT INTO flow_runs (id, version, created_at, updated_at, input, record_id, one_run_per_record, status, try, planned, compensation_started)
 		VALUES ($1, 1, now(), now(), $2::jsonb, $3, false, $4, 0, false, false)`
 	maskedMembers = `{"amount": {"changed": true}}`
 )
@@ -69,7 +69,7 @@ func TestEraseMasksTheInputsThatNameItWithoutAudit(t *testing.T) {
 		{ids("b4"), other, `{"amount":"SECRET-R4"}`, `{"amount":"SECRET-R4"}`},
 	}
 	for _, r := range runs {
-		execSQL(t, pool, insRun, r.id, r.input, r.record, "done")
+		execSQL(t, pool, insRun, r.id, r.input, r.record, "completed")
 	}
 	if c, b := erase(t, ts.URL, "depts", d, `"2"`); c != 204 {
 		t.Fatalf("erase: %d %s", c, b)

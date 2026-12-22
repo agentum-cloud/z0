@@ -150,7 +150,7 @@ func TestCase17Paid(t *testing.T) {
 	if c, out := cited(s.World, s.caller["carrier"], "/shipments/"+ship["id"].(string), "deliver", "", ""); c != 200 {
 		t.Fatalf("the carrier delivers: %d %v", c, out)
 	}
-	if got := s.Ends(run); got != "done" {
+	if got := s.Ends(run); got != "completed" {
 		t.Fatalf("the order's run: %s", s.why(run))
 	}
 	if got := s.Get(s.eve, "/sales_orders/"+o); got["status"] != "completed" || got["total"] != "30.00" {
@@ -186,7 +186,7 @@ func TestCase17Paid(t *testing.T) {
 	big, run := s.order(8)
 	got := s.Ends(run)
 	hold := s.Steps(run)["reserve:0:hold"]
-	if got != "done" || erptest.Code(hold) != "not_allowed" || erptest.Row(hold) != "out-of-stock" {
+	if got != "completed" || erptest.Code(hold) != "not_allowed" || erptest.Row(hold) != "out-of-stock" {
 		t.Errorf("an order of 8 with 7 in stock: %s", s.why(run))
 	}
 	if n := len(s.Items(s.sam, "/reservations?sales_order_id="+big)); n != 0 {
@@ -216,7 +216,7 @@ func TestCase17ShortOrderReleased(t *testing.T) {
 	}
 	for range 3 { // the leak of the review's probe A (9 of 10 held) is closed by each run's own exit
 		o, run := short()
-		if got := s.Ends(run); got != "done" {
+		if got := s.Ends(run); got != "completed" {
 			t.Fatalf("a short order's run: %s", s.why(run))
 		}
 		if st := s.Get(s.eve, "/sales_orders/"+o)["status"]; st != "cancelled" {
@@ -273,7 +273,7 @@ func TestCase17RunInvoiceKept(t *testing.T) {
 	if c := s.Move(s.Owner(), "/flow_runs/"+run, "retry", ""); c != 200 {
 		t.Fatalf("the owner retries: %d", c)
 	}
-	s.Eventually("the run is done", func() bool { return s.Get(s.Owner(), "/flow_runs/"+run)["status"] == "done" })
+	s.Eventually("the run is done", func() bool { return s.Get(s.Owner(), "/flow_runs/"+run)["status"] == "completed" })
 	if got := s.Get(s.sam, "/invoices/"+id); got["status"] != "issued" || got["total"] != "30.00" {
 		t.Errorf("the run's invoice after the retry: %v", got)
 	}
@@ -296,7 +296,7 @@ func TestCase17ReservedStockKept(t *testing.T) {
 		t.Errorf("staff move the last held unit: %d %v", c, out)
 	}
 	s.pays(o)
-	if got := s.Ends(run); got != "done" {
+	if got := s.Ends(run); got != "completed" {
 		t.Fatalf("the order's run: %s", s.why(run))
 	}
 	if stored, summed := s.onHand(s.product, s.level); stored != 0 || summed != 0 {
@@ -326,7 +326,7 @@ func TestCase17UnpaidReleases(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the intent's expires_at: %v", in)
 	}
-	if !waitFor(2*time.Minute, func() bool { return s.Get(s.Owner(), "/flow_runs/"+run)["status"] != "running" }) || s.Ends(run) != "done" {
+	if !waitFor(2*time.Minute, func() bool { return s.Get(s.Owner(), "/flow_runs/"+run)["status"] != "running" }) || s.Ends(run) != "completed" {
 		t.Fatalf("the unpaid order's run: %s", s.why(run))
 	}
 	if ended := time.Now(); ended.Sub(expires) > 15*time.Second {
@@ -371,7 +371,7 @@ func TestCase17UnpaidReleases(t *testing.T) {
 	if c := s.Move(s.Owner(), "/flow_runs/"+run, "resume", ""); c != 200 {
 		t.Fatalf("the owner resumes the run: %d", c)
 	}
-	if s.Ends(run) != "done" {
+	if s.Ends(run) != "completed" {
 		t.Fatalf("the paused order's run: %s", s.why(run))
 	}
 	if st := s.Get(s.eve, "/sales_orders/"+o)["status"]; st != "cancelled" {

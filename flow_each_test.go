@@ -120,14 +120,14 @@ func TestEachOverTheBoundIsAnIncidentNeverAPrefix(t *testing.T) {
 		if got := w.ends(run); got != fl.RunIncident {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
-		if r := w.run(run); r["why"] != fl.IncidentEachTooMany || r["node"] != "e" {
-			t.Errorf("the incident is %v at %v", r["why"], r["node"])
+		if r := w.run(run); r["incident_code"] != fl.IncidentEachTooMany || r["node"] != "e" {
+			t.Errorf("the incident is %v at %v", r["incident_code"], r["node"])
 		}
 		if st := w.steps(run); len(st) != 1 || codeOf(st["e:items"]) != fl.IncidentEachTooMany || len(w.refunds()) != 0 {
 			t.Errorf("rows %v, %d refunds: no item runs on a list that is too long", st, len(w.refunds()))
 		}
 		run = w.eachRun(eachDef("fit", itemMk+","+itemPay), "k2")
-		if got := w.ends(run); got != fl.RunDone || len(w.refunds()) != 3 {
+		if got := w.ends(run); got != fl.RunCompleted || len(w.refunds()) != 3 {
 			t.Errorf("%s: %d refunds, rows %v", got, len(w.refunds()), w.steps(run))
 		}
 	})
@@ -156,7 +156,7 @@ func TestEachRunsOneItemAtATimeInOrder(t *testing.T) {
 		w := eachWorld(t, mk, "10")
 		w.eachRows("b", 10, 20, 30)
 		run := w.eachRun(eachDef("b", itemMk+","+itemPay), "k1")
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
 		var want []string
@@ -181,7 +181,7 @@ func TestEachOverARangeFilterIsSavedAndRuns(t *testing.T) {
 		w.eachRows("other", 20)
 		def := defOf(`{"stepId":"e","each":{"operationId":"list_each_rows","parameters":{"batch":"r","amount_gte":15,"amount_lt":30}},"steps":[` + itemMk + `]}`)
 		run := w.eachRun(def, "k1")
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
 		got := snapAmounts(w, run)
@@ -207,8 +207,8 @@ func TestEachItemsAreJudgedEachAtItsOwnSend(t *testing.T) {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
 		p := slices.Index(snapAmounts(w, run), 20)
-		if r := w.run(run); r["why"] != fl.CallNotAllowed || r["node"] != fmt.Sprintf("e:%d:pay", p) {
-			t.Errorf("the incident is %v at %v, item %d", r["why"], r["node"], p)
+		if r := w.run(run); r["incident_code"] != fl.IncidentNotAllowed || r["node"] != fmt.Sprintf("e:%d:pay", p) {
+			t.Errorf("the incident is %v at %v, item %d", r["incident_code"], r["node"], p)
 		}
 		if n := len(w.refunds()); n != p+1 {
 			t.Errorf("%d refunds, want %d: the items before the refused one and its own", n, p+1)
@@ -248,8 +248,8 @@ func TestEachRetryResumesAtTheFailedItem(t *testing.T) {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
 		p := slices.Index(snapAmounts(w, run), 20)
-		if r := w.run(run); r["why"] != "invalid_record" || r["node"] != fmt.Sprintf("e:%d:mk", p) || len(w.refunds()) != p {
-			t.Fatalf("incident %v at %v, %d refunds, item %d", r["why"], r["node"], len(w.refunds()), p)
+		if r := w.run(run); r["incident_code"] != "invalid_record" || r["node"] != fmt.Sprintf("e:%d:mk", p) || len(w.refunds()) != p {
+			t.Fatalf("incident %v at %v, %d refunds, item %d", r["incident_code"], r["node"], len(w.refunds()), p)
 		}
 		w.eachRows("b", 99) // made after the snapshot
 		mu.Lock()
@@ -258,7 +258,7 @@ func TestEachRetryResumesAtTheFailedItem(t *testing.T) {
 		if code, m := w.call("POST", "/flow_runs/"+run+"/retry", "", "If-Match", w.etag("/flow_runs/"+run)); code != 200 {
 			t.Fatalf("retry: %d %v", code, m)
 		}
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
 		var want []string
@@ -288,7 +288,7 @@ func TestEachJoinOutputsAreReadLater(t *testing.T) {
 		again := `{"stepId":"again","operationId":"pay_refund","parameters":{"id":"$steps.mk.rid"},"expect":["action_refused"]}`
 		sum := `{"stepId":"sum","when":{"field":"$steps.e.failed","eq":3},"operationId":"create_refund","requestBody":{"amount":"$steps.e.count"}}`
 		run := w.eachRun(eachDef("b", itemMk+","+itemPay+","+again, sum), "k1")
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
 		b, _ := json.Marshal(w.steps(run)["e"]["outcome"])
@@ -327,7 +327,7 @@ func TestEachTwoDeliveriesOneEffectPerItemSub(t *testing.T) {
 		}
 		wg.Wait()
 		_ = drive()
-		if got := w.ends(run); got != fl.RunDone || len(w.refunds()) != 3 {
+		if got := w.ends(run); got != fl.RunCompleted || len(w.refunds()) != 3 {
 			t.Fatalf("%s: %d refunds, rows %v", got, len(w.refunds()), w.steps(run))
 		}
 		for _, r := range w.refunds() {
@@ -376,7 +376,7 @@ func TestEachCancelledDeliveryThenRestartOneEffectPerItem(t *testing.T) {
 		if err := (&driver.Runner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.flow.Tapped(w.app.engineAPI), ID: run}).Drive(); err != nil {
 			t.Fatalf("the next delivery: %v", err)
 		}
-		if got := w.ends(run); got != fl.RunDone || len(w.refunds()) != 3 {
+		if got := w.ends(run); got != fl.RunCompleted || len(w.refunds()) != 3 {
 			t.Fatalf("%s: %d refunds, rows %v", got, len(w.refunds()), w.steps(run))
 		}
 		for _, r := range w.refunds() {
@@ -401,7 +401,7 @@ func TestEachBodyWhenSkipsAnItem(t *testing.T) {
 		w.eachRows("b", 10, 20, 30)
 		mkBig := `{"stepId":"mk","when":{"field":"$item.amount","gt":15},"operationId":"create_refund","requestBody":{"amount":"$item.amount","note":"$item.note"}}`
 		run := w.eachRun(eachDef("b", mkBig), "k1")
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
 		small := slices.Index(snapAmounts(w, run), 10)
@@ -429,8 +429,8 @@ func TestEachOverTheBytesOfAValueIsAnIncident(t *testing.T) {
 		if got := w.ends(run); got != fl.RunIncident {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
-		if r := w.run(run); r["why"] != fl.IncidentEachTooLarge || r["node"] != "e" {
-			t.Errorf("the incident is %v at %v", r["why"], r["node"])
+		if r := w.run(run); r["incident_code"] != fl.IncidentEachTooLarge || r["node"] != "e" {
+			t.Errorf("the incident is %v at %v", r["incident_code"], r["node"])
 		}
 		if st := w.steps(run); len(st) != 1 || codeOf(st["e:items"]) != fl.IncidentEachTooLarge || len(w.refunds()) != 0 {
 			t.Errorf("rows %v, %d refunds", st, len(w.refunds()))
@@ -459,8 +459,8 @@ func TestEachOverTheBytesOfThePlanIsAnIncident(t *testing.T) {
 		if got := w.ends(run); got != fl.RunIncident {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
-		if r := w.run(run); r["why"] != fl.IncidentEachTooLarge || r["node"] != e {
-			t.Errorf("the incident is %v at %v", r["why"], r["node"])
+		if r := w.run(run); r["incident_code"] != fl.IncidentEachTooLarge || r["node"] != e {
+			t.Errorf("the incident is %v at %v", r["incident_code"], r["node"])
 		}
 		if st := w.steps(run); len(st) != 1 || codeOf(st[e+":items"]) != fl.IncidentEachTooLarge || len(w.refunds()) != 0 {
 			t.Errorf("%d rows, %d refunds: no item runs on a list whose plan is too large", len(st), len(w.refunds()))
@@ -608,11 +608,14 @@ func TestPlanRefusedWhileAnItemIsUnknown(t *testing.T) {
 		w := eachWorld(t, mk, "10")
 		w.eachRows("b", 10)
 		run := w.eachRun(eachDef("b", itemMkU), "k1")
-		eventually(t, "the item is sent and unknown", func() bool { rows := w.stepRows(run, "e:0:mk"); return len(rows) == 1 && rows[0][fl.SentAtKey] != nil })
+		eventually(t, "the item is sent and unknown", func() bool {
+			rows := w.stepRows(run, "e:0:mk")
+			return len(rows) == 1 && rows[0][fl.FieldSentAt] != nil
+		})
 		if code := w.move(run, "compensate"); code != 422 { // an item sent with no answer refuses the move first (FlowSettle)
 			t.Fatalf("compensate: %d", code)
 		}
-		if _, err := w.pool.Exec(t.Context(), `UPDATE flow_runs SET status = 'compensating', undoing = true, try = 2 WHERE id = $1`, run); err != nil { // the move, past its Hook
+		if _, err := w.pool.Exec(t.Context(), `UPDATE flow_runs SET status = 'compensating', compensation_started = true, try = 2 WHERE id = $1`, run); err != nil { // the move, past its Hook
 			t.Fatal(err)
 		}
 		engine := w.app.carry(t.Context())
@@ -646,11 +649,11 @@ func TestEachRetryRefusedWhileAnItemIsUnknown(t *testing.T) {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
 		p := slices.Index(snapAmounts(w, run), 20)
-		if rows := w.stepRows(run, fmt.Sprintf("e:%d:mk", p)); len(rows) != 1 || rows[0]["status"] != fl.StepFailed || !strings.Contains(mustJSON(rows[0]["outcome"]), fl.OutcomeUnknown) {
+		if rows := w.stepRows(run, fmt.Sprintf("e:%d:mk", p)); len(rows) != 1 || rows[0]["status"] != fl.StepFailed || !strings.Contains(mustJSON(rows[0]["outcome"]), fl.IncidentOutcomeUnknown) {
 			t.Fatalf("the item is not unknown: %v", rows)
 		}
 		code, m := w.call("POST", "/flow_runs/"+run+"/retry", "", "If-Match", w.etag("/flow_runs/"+run))
-		if code != 422 || !strings.Contains(mustJSON(m), fl.OutcomeUnknown) {
+		if code != 422 || !strings.Contains(mustJSON(m), fl.IncidentOutcomeUnknown) {
 			t.Errorf("retry of a run with an unknown item: %d %v", code, m)
 		}
 		if code := w.move(run, "terminate"); code != 200 {

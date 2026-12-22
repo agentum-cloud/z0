@@ -296,7 +296,7 @@ func (f *fx) r17(variant string) {
 	runs := f.settle("r17", fid, 2)
 	status := ""
 	for _, r := range runs {
-		status += fmt.Sprintf("%v/%v ", r["status"], r["why"])
+		status += fmt.Sprintf("%v/%v ", r["status"], r["incident_code"])
 	}
 	f.notes = append(f.notes, "r17 "+variant+": runs "+status)
 	f.ok("r17", f.count(`SELECT count(*) FROM notes WHERE org_id = $1::uuid AND title = 'bx-flow'`, A) == 0, "a run started by B wrote a note in A (%s)", status)

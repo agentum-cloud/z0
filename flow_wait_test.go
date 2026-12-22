@@ -134,11 +134,11 @@ func TestMatchedAtRegistration(t *testing.T) {
 		rec := w.refund(`{"amount":100}`)
 		w.pay(rec)
 		_, run := w.waitOn(waitDef(paidUntil, "1h"), rec)
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v %v", got, w.steps(run), w.waits(run))
 		}
 		ws := w.waits(run)
-		if len(ws) != 1 || ws[0]["status"] != fl.WaitMatched || ws[0]["woken_by"] != nil || ws[0]["deadline_kind"] != fl.DeadlineDuration || ws[0]["version"] != float64(1) { // version 1: made matched, never settled
+		if len(ws) != 1 || ws[0]["status"] != fl.WaitMatched || ws[0]["wake_event_id"] != nil || ws[0]["deadline_kind"] != fl.DeadlineDuration || ws[0]["version"] != float64(1) { // version 1: made matched, never settled
 			t.Errorf("the wait: %v", ws)
 		}
 		st := w.steps(run)
@@ -167,11 +167,11 @@ func TestTimeoutIsIncidentNoSend(t *testing.T) {
 			t.Fatalf("%s: %v %v", got, w.steps(run), w.waits(run))
 		}
 		st := w.steps(run)
-		if w.waitStatus(run) != fl.WaitTimeout || st["approval"]["status"] != fl.StepFailed || codeOf(st["approval"]) != fl.IncidentWaitTimeout || st["mk"] != nil {
+		if w.waitStatus(run) != fl.WaitTimedOut || st["approval"]["status"] != fl.StepFailed || codeOf(st["approval"]) != fl.IncidentWaitTimeout || st["mk"] != nil {
 			t.Errorf("the wait %v, the steps %v", w.waits(run), st)
 		}
-		if r := w.run(run); r["why"] != fl.IncidentWaitTimeout || r["node"] != "approval" { // 18.38: the run says why
-			t.Errorf("the run says %v at %v", r["why"], r["node"])
+		if r := w.run(run); r["incident_code"] != fl.IncidentWaitTimeout || r["node"] != "approval" { // 18.38: the run says why
+			t.Errorf("the run says %v at %v", r["incident_code"], r["node"])
 		}
 		if n := len(w.refunds()); n != 1 {
 			t.Errorf("%d refunds", n)
@@ -186,7 +186,7 @@ func TestUntilIsJudgedOnWhatTheRunReads(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
-		for _, c := range []struct{ shown, ends string }{{`["amount","note"]`, fl.RunIncident}, {`["amount","note","status"]`, fl.RunDone}} {
+		for _, c := range []struct{ shown, ends string }{{`["amount","note"]`, fl.RunIncident}, {`["amount","note","status"]`, fl.RunCompleted}} {
 			w := newFlowWorld(t, mk)
 			fid, vid := w.flow("approve", waitDef(paidUntil, "1s"))
 			who := `{"field":"$actor.id","eq":"` + fid + `"}`
@@ -201,7 +201,7 @@ func TestUntilIsJudgedOnWhatTheRunReads(t *testing.T) {
 			if got := w.ends(run); got != c.ends {
 				t.Errorf("status shown to the flow %v: the run is %s, want %s: %v %v", c.shown, got, c.ends, w.steps(run), w.waits(run))
 			}
-			if c.ends == fl.RunIncident && (w.waitStatus(run) != fl.WaitTimeout || codeOf(w.steps(run)["approval"]) != fl.IncidentWaitTimeout) {
+			if c.ends == fl.RunIncident && (w.waitStatus(run) != fl.WaitTimedOut || codeOf(w.steps(run)["approval"]) != fl.IncidentWaitTimeout) {
 				t.Errorf("the wait %v, the steps %v", w.waits(run), w.steps(run))
 			}
 		}
@@ -233,7 +233,7 @@ func TestTimeoutOnlyIfNotTrue(t *testing.T) {
 		w = newFlowWorld(t, mk)
 		rec = w.refund(`{"amount":100}`)
 		_, run := w.waitOn(waitDef(paidUntil, "1s"), rec)
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v %v", got, w.steps(run), w.waits(run))
 		}
 		if w.waitStatus(run) != fl.WaitMatched || len(w.refunds()) != 2 {
@@ -277,7 +277,7 @@ func TestLevelNotEdge(t *testing.T) {
 			t.Fatalf("approved and taken back: the run %v, the wait %v, %d refunds", w.run(run)["status"], w.waits(run), len(w.refunds()))
 		}
 		w.patch(rec, `{"note":"ok"}`)
-		if got := w.ends(run); got != fl.RunDone || len(w.refunds()) != 2 {
+		if got := w.ends(run); got != fl.RunCompleted || len(w.refunds()) != 2 {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
 	})
@@ -337,7 +337,7 @@ func TestStepRowAfterMatch(t *testing.T) {
 		_, run := w.waitOn(waitDef(paidUntil, "1h"), rec)
 		waitUntil(t, time.Now().Add(2500*time.Millisecond)) // longer than the window of the key
 		w.pay(rec)
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
 		mu.Lock()
@@ -366,14 +366,14 @@ func TestWaitSurvivesRestart(t *testing.T) {
 			t.Fatalf("the second runner made rows: %v %v", w.waits(run), w.steps(run))
 		}
 		w.pay(rec)
-		if got := w.ends(run); got != fl.RunDone || len(w.refunds()) != 2 || len(w.waits(run)) != 1 {
+		if got := w.ends(run); got != fl.RunCompleted || len(w.refunds()) != 2 || len(w.waits(run)) != 1 {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
 	})
 }
 
 // TestPollSettlesWithinP: with no wake (the lookup of the waits of a written record answers none), the wait's own row looks again within P and
-// settles the wait: a poll settle leaves woken_by empty. The bound is half the least P an app may set, at every race scale, so a P that is not
+// ends the wait: an end by a poll leaves wake_event_id empty. The bound is half the least P an app may set, at every race scale, so a P that is not
 // the test's 300 ms (the setting's minimum of 10 s, or its default) fails.
 func TestPollSettlesWithinP(t *testing.T) {
 	t.Parallel()
@@ -381,7 +381,7 @@ func TestPollSettlesWithinP(t *testing.T) {
 		tuneOf(t).FlowWaitPoll.Set(300 * time.Millisecond)
 		t.Cleanup(func() { tuneOf(t).FlowWaitPoll.Set(0) })
 		tap(t, func(next http.Handler, wr http.ResponseWriter, r *http.Request) {
-			if r.Method == "GET" && r.URL.Path == "/flow_waits" && r.URL.Query().Get("target_id") != "" { // the wake's lookup
+			if r.Method == "GET" && r.URL.Path == "/flow_waits" && r.URL.Query().Get("record_id") != "" { // the wake's lookup
 				wr.Header().Set("Content-Type", "application/json")
 				_, _ = wr.Write([]byte(`{"items":[]}`))
 				return
@@ -394,13 +394,13 @@ func TestPollSettlesWithinP(t *testing.T) {
 		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
 		t0 := time.Now()
 		w.pay(rec)
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
 		if d := time.Since(t0); d > flowWaitPoll.Min/2 { // the wait's deadline is an hour
 			t.Errorf("settled after %v, P is 300ms", d)
 		}
-		if ws := w.waits(run); len(ws) != 1 || ws[0]["status"] != fl.WaitMatched || ws[0]["woken_by"] != nil {
+		if ws := w.waits(run); len(ws) != 1 || ws[0]["status"] != fl.WaitMatched || ws[0]["wake_event_id"] != nil {
 			t.Errorf("the wait: %v", ws)
 		}
 	})
@@ -447,10 +447,10 @@ func TestSettleOnlyFromWaiting(t *testing.T) {
 		rec := w.refund(`{"amount":100}`)
 		w.pay(rec)
 		_, run := w.waitOn(waitDef(paidUntil, "1h"), rec)
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s", got)
 		}
-		for _, body := range []string{`{"woken_by":null}`, `{"status":"timeout"}`} {
+		for _, body := range []string{`{"wake_event_id":null}`, `{"status":"timed_out"}`} {
 			if code, b := w.engineWait(run, "PATCH", body); code != 422 || !strings.Contains(b, "not_waiting") {
 				t.Errorf("%s: %d %s", body, code, b)
 			}
@@ -472,12 +472,12 @@ func TestLatePollAfterMatchKeepsMatched(t *testing.T) {
 		_, run := w.waitOn(waitDef(noteOK, "1s"), rec)
 		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
 		w.patch(rec, `{"note":"ok"}`)
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
 		w.patch(rec, `{"note":"x"}`)
 		waitUntil(t, w.deadlineOfWait(run).Add(100*time.Millisecond)) // past the deadline
-		if code, b := w.engineWait(run, "PATCH", `{"woken_by":null}`); code != 422 || !strings.Contains(b, "not_waiting") {
+		if code, b := w.engineWait(run, "PATCH", `{"wake_event_id":null}`); code != 422 || !strings.Contains(b, "not_waiting") {
 			t.Errorf("a late settle: %d %s", code, b)
 		}
 		if st := w.steps(run); w.waitStatus(run) != fl.WaitMatched || st["approval"]["status"] != fl.StepCompleted || len(w.refunds()) != 2 {
@@ -597,11 +597,11 @@ func (w *flowWorld) payQuiet(id string) int {
 	return r.StatusCode
 }
 
-// countLookups counts the waits lookups the wake makes for each record (GET /flow_waits with a target_id).
+// countLookups counts the waits lookups the wake makes for each record (GET /flow_waits with a record_id).
 func countLookups(t *testing.T, mu *sync.Mutex, got map[string]int, then func(next http.Handler, wr http.ResponseWriter, r *http.Request)) {
 	t.Helper()
 	tap(t, func(next http.Handler, wr http.ResponseWriter, r *http.Request) {
-		if id := r.URL.Query().Get("target_id"); r.Method == "GET" && r.URL.Path == "/flow_waits" && id != "" {
+		if id := r.URL.Query().Get("record_id"); r.Method == "GET" && r.URL.Path == "/flow_waits" && id != "" {
 			mu.Lock()
 			got[id]++
 			mu.Unlock()
@@ -645,7 +645,7 @@ func TestNoLostWake(t *testing.T) {
 		}
 		wg.Wait()
 		for i, run := range runs {
-			if got := w.ends(run); got != fl.RunDone {
+			if got := w.ends(run); got != fl.RunCompleted {
 				t.Fatalf("run %d is %s: %v %v", i, got, w.steps(run), w.waits(run))
 			}
 			if s := w.waitStatus(run); s != fl.WaitMatched {
@@ -683,7 +683,7 @@ func TestSettleOnce(t *testing.T) {
 		}
 		w.pay(rec)
 		wg.Wait()
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
 		ws := w.waits(run)
@@ -732,7 +732,7 @@ func TestCrashAfterSettle(t *testing.T) {
 		_, run := w.waitOn(waitDef(paidUntil, "1h"), rec)
 		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
 		w.pay(rec)
-		if got := w.ends(run); got != fl.RunDone || len(w.refunds()) != 2 || w.steps(run)["mk"]["status"] != fl.StepCompleted {
+		if got := w.ends(run); got != fl.RunCompleted || len(w.refunds()) != 2 || w.steps(run)["mk"]["status"] != fl.StepCompleted {
 			t.Fatalf("%s: %v, %d refunds", got, w.steps(run), len(w.refunds()))
 		}
 		mu.Lock()
@@ -765,7 +765,7 @@ func TestStaleWakeOnLaterWait(t *testing.T) {
 			}
 		}
 		w.patch(rec, `{"note":"two"}`)
-		if got := w.ends(run); got != fl.RunDone || len(w.refunds()) != 2 || len(w.steps(run)) != 3 {
+		if got := w.ends(run); got != fl.RunCompleted || len(w.refunds()) != 2 || len(w.steps(run)) != 3 {
 			t.Fatalf("%s: %v, %d refunds", got, w.steps(run), len(w.refunds()))
 		}
 	})
@@ -787,7 +787,7 @@ func TestWakeRetiredVersion(t *testing.T) {
 		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
 		w.activateVersion(v2) // v1 is retired
 		w.pay(rec)
-		if got := w.ends(run); got != fl.RunDone || len(w.refunds()) != 2 {
+		if got := w.ends(run); got != fl.RunCompleted || len(w.refunds()) != 2 {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
 		eventually(t, "the run of v2", func() bool { return len(w.runsOfVersion(v2)) == 1 })
@@ -809,10 +809,10 @@ func TestWakeByAnotherFlow(t *testing.T) {
 		run := w.startIn(map[string]any{"id": rec}, f1, v1, "bob", rec, "k1")
 		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
 		payer := w.startIn(nil, f2, v2, "bob", "", "k2")
-		if got := w.ends(payer); got != fl.RunDone {
+		if got := w.ends(payer); got != fl.RunCompleted {
 			t.Fatalf("the payer is %s: %v", got, w.steps(payer))
 		}
-		if got := w.ends(run); got != fl.RunDone || len(w.refunds()) != 2 {
+		if got := w.ends(run); got != fl.RunCompleted || len(w.refunds()) != 2 {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
 	})
@@ -888,7 +888,7 @@ func TestTriggerAndWakeOnce(t *testing.T) {
 		run := w.startIn(map[string]any{"id": rec}, f1, v1, "bob", rec, "k1")
 		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
 		w.patch(rec, `{"note":"ok"}`)
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("the woken run is %s: %v", got, w.steps(run))
 		}
 		eventually(t, "the started run", func() bool { return len(w.runsOfVersion(v2)) == 1 && len(w.refunds()) == 3 })
@@ -923,7 +923,7 @@ func TestEveryWriteLeavesWakeRow(t *testing.T) {
 		w.patch(rec, `{"note":"x"}`)
 		w.patch(rec, `{"note":"ok"}`)
 		close(open)
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
 		eventually(t, "three wake rows are delivered", func() bool { mu.Lock(); defer mu.Unlock(); return got[rec] == 3 }) // one for each write; a delivery that finds the wait over looks once and ends
@@ -947,13 +947,13 @@ func TestWakeSettleKeepsPollDeadline(t *testing.T) {
 		old := tuneOf(t).tuneOutbox.Load()
 		tune(t, func(r *outbox.Runner) { r.Poll = 20 * time.Millisecond })
 		t.Cleanup(func() { tuneOf(t).FlowWaitPoll.Set(0); tuneOf(t).tuneOutbox.Store(old) })
-		var judged atomic.Int32 // the status of the wake's settle (its woken_by is not null); 0 until it is answered
+		var judged atomic.Int32 // the status of the wake's write of the wait (its wake_event_id is not null); 0 until it is answered
 		tap(t, func(next http.Handler, wr http.ResponseWriter, r *http.Request) {
 			wake := false
 			if r.Method == "PATCH" && strings.HasPrefix(r.URL.Path, "/flow_waits/") {
 				b, _ := io.ReadAll(r.Body)
 				r.Body = io.NopCloser(bytes.NewReader(b))
-				wake = !strings.Contains(string(b), `"woken_by":null`)
+				wake = !strings.Contains(string(b), `"wake_event_id":null`)
 			}
 			next.ServeHTTP(wr, r)
 			if rec, ok := wr.(*httptest.ResponseRecorder); ok && wake {
@@ -971,7 +971,7 @@ func TestWakeSettleKeepsPollDeadline(t *testing.T) {
 			w.patch(rec, `{"note":"y"}`) // a wake, before the deadline, that settles nothing
 			eventually(t, "the wake is judged, or the wait ended before it", func() bool { return judged.Load() != 0 || w.waitStatus(run) != fl.WaitWaiting })
 			if code := judged.Load(); code != http.StatusUnprocessableEntity { // the wake came after the deadline: it may end the wait in timeout, nothing else
-				if s := w.waitStatus(run); code == http.StatusOK && s != fl.WaitTimeout {
+				if s := w.waitStatus(run); code == http.StatusOK && s != fl.WaitTimedOut {
 					t.Fatalf("a wake of a record that does not meet until ended the wait %s", s)
 				}
 				continue
@@ -979,7 +979,7 @@ func TestWakeSettleKeepsPollDeadline(t *testing.T) {
 			if ws := w.waits(run); len(ws) != 1 || ws[0]["status"] != fl.WaitWaiting || ws[0]["version"] != float64(1) {
 				t.Fatalf("the wake wrote to the wait: %v", ws)
 			}
-			if got := w.ends(run); got != fl.RunIncident || w.waitStatus(run) != fl.WaitTimeout {
+			if got := w.ends(run); got != fl.RunIncident || w.waitStatus(run) != fl.WaitTimedOut {
 				t.Fatalf("%s: %v", got, w.waits(run))
 			}
 			if d := time.Since(woke); d >= p/2 {

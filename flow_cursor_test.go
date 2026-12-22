@@ -89,7 +89,7 @@ func (w *flowWorld) activatedAt(vid string) time.Time {
 	w.t.Helper()
 	_, v := w.call("GET", "/flow_versions/"+vid, "")
 	_, f := w.call("GET", "/flows/"+driver.Str(v, "flow_id"), "")
-	at, err := time.Parse(time.RFC3339Nano, driver.Str(f, fl.ActivatedKey))
+	at, err := time.Parse(time.RFC3339Nano, driver.Str(f, fl.FieldActivatedAt))
 	if err != nil {
 		w.t.Fatalf("the flow of the version %s has no activated_at: %v", vid, f)
 	}
@@ -109,13 +109,13 @@ func TestActivatedAtIsTheActivation(t *testing.T) {
 		// the flow is a record of its own now: its updated_at is the instant of its latest write, which is the activation's or later
 		// (one clock, z0.At, in two fields: the activation writes both from the one request instant, so >= is right)
 		if upd, err := time.Parse(time.RFC3339Nano, driver.Str(f, "updated_at")); err != nil || upd.Before(w.activatedAt(v1)) {
-			t.Errorf("updated_at %v is before activated_at %v (%v)", f["updated_at"], f[fl.ActivatedKey], err)
+			t.Errorf("updated_at %v is before activated_at %v (%v)", f["updated_at"], f[fl.FieldActivatedAt], err)
 		}
 		if code, m := w.call("POST", "/flows", `{"name":"stamped","activated_at":"2020-01-01T00:00:00Z"}`); code != 400 || !strings.Contains(toJSON(m["errors"]), "generated") {
 			t.Fatalf("a flow written with an activated_at: %d %v, want 400 generated", code, m)
 		}
 		code, m := w.call("POST", "/flow_versions", `{"flow_id":"`+fid+`","definition":`+trigDef(`{"type":"refund.create"}`, "1h")+`}`)
-		if code != 201 || m[fl.ActivatedKey] != nil {
+		if code != 201 || m[fl.FieldActivatedAt] != nil {
 			t.Fatalf("a draft: %d %v", code, m)
 		}
 		v2 := driver.Str(m, "id")

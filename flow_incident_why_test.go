@@ -34,8 +34,8 @@ func refusedRow(t *testing.T, w *flowWorld, run, node, code string) {
 
 func says(t *testing.T, w *flowWorld, run, node, why string) {
 	t.Helper()
-	if r := w.run(run); r["status"] != fl.RunIncident || r["node"] != nilIfEmpty(node) || r["why"] != why {
-		t.Errorf("the run says %v at %v (status %v), want %s at %q", r["why"], r["node"], r["status"], why, node)
+	if r := w.run(run); r["status"] != fl.RunIncident || r["node"] != nilIfEmpty(node) || r["incident_code"] != why {
+		t.Errorf("the run says %v at %v (status %v), want %s at %q", r["incident_code"], r["node"], r["status"], why, node)
 	}
 }
 
@@ -58,8 +58,8 @@ func TestIncidentNotAllowedSaysWhy(t *testing.T) {
 		if got := w.ends(run); got != fl.RunIncident {
 			t.Fatalf("%s", got)
 		}
-		says(t, w, run, "mk", fl.CallNotAllowed)
-		refusedRow(t, w, run, "mk", fl.CallNotAllowed)
+		says(t, w, run, "mk", fl.IncidentNotAllowed)
+		refusedRow(t, w, run, "mk", fl.IncidentNotAllowed)
 		if n := len(w.refunds()); n != 0 {
 			t.Errorf("%d refunds were made", n)
 		}
@@ -67,13 +67,13 @@ func TestIncidentNotAllowedSaysWhy(t *testing.T) {
 		if code := w.move(run, "retry"); code != 200 {
 			t.Fatalf("retry: %d", code)
 		}
-		eventually(t, "the run is done", func() bool { return w.run(run)["status"] == fl.RunDone })
+		eventually(t, "the run is done", func() bool { return w.run(run)["status"] == fl.RunCompleted })
 		rows := w.stepRows(run, "mk")
 		if len(rows) != 2 || rows[0]["status"] != fl.StepFailed || rows[1]["try"] != float64(2) || rows[1]["status"] != fl.StepCompleted {
 			t.Errorf("the rows of the step: %v", rows)
 		}
-		if r := w.run(run); r["node"] != nil || r["why"] != nil {
-			t.Errorf("the retry left %v at %v", r["why"], r["node"])
+		if r := w.run(run); r["node"] != nil || r["incident_code"] != nil {
+			t.Errorf("the retry left %v at %v", r["incident_code"], r["node"])
 		}
 	})
 }
@@ -90,8 +90,8 @@ func TestIncidentReadRefusedSaysWhy(t *testing.T) {
 		if got := w.ends(run); got != fl.RunIncident {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
-		says(t, w, run, "pay", fl.CallReadRefused)
-		refusedRow(t, w, run, "pay", fl.CallReadRefused)
+		says(t, w, run, "pay", fl.IncidentReadRefused)
+		refusedRow(t, w, run, "pay", fl.IncidentReadRefused)
 		if _, m := w.call("GET", "/refunds/"+id, ""); m["status"] != "open" {
 			t.Errorf("the refund is %v", m["status"])
 		}
@@ -124,9 +124,9 @@ func TestIncidentOfTheEnginesOwnReasons(t *testing.T) {
 	pay := `{"stepId":"pay","operationId":"pay_refund","parameters":{"id":"$steps.hold.hid"}}`
 	fin := `{"stepId":"fin","operationId":"create_refund","requestBody":{"amount":3},"end":{"field":"$steps.hold.hs","eq":"open"}}`
 	for _, c := range []struct{ name, def, node, why string }{
-		{"when", defT(stepHold, look), "look", fl.WhyWhen},
-		{"value", defT(stepHold, pay), "pay", fl.WhyValue},
-		{"end", defT(stepHold, fin), "fin", fl.WhyEnd},
+		{"when", defT(stepHold, look), "look", fl.IncidentWhen},
+		{"value", defT(stepHold, pay), "pay", fl.IncidentValue},
+		{"end", defT(stepHold, fin), "fin", fl.IncidentEnd},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -160,7 +160,7 @@ func TestIncidentOfTheDriverHasNoNode(t *testing.T) {
 		if got := w.ends(run); got != fl.RunIncident {
 			t.Fatalf("%s", got)
 		}
-		says(t, w, run, "", fl.WhyDriver)
+		says(t, w, run, "", fl.IncidentDriver)
 	})
 }
 
@@ -194,12 +194,12 @@ func TestNoClientWritesWhyOrNode(t *testing.T) {
 		if got := w.ends(run); got != fl.RunIncident {
 			t.Fatalf("%s", got)
 		}
-		for _, body := range []string{`{"why":"mine"}`, `{"node":"elsewhere"}`} {
+		for _, body := range []string{`{"incident_code":"mine"}`, `{"node":"elsewhere"}`} {
 			if code, _ := w.call("PATCH", "/flow_runs/"+run, body, "If-Match", w.etag("/flow_runs/"+run), "Content-Type", "application/merge-patch+json"); code < 400 {
 				t.Errorf("patch %s: %d", body, code)
 			}
 		}
-		says(t, w, run, "mk", fl.CallNotAllowed)
+		says(t, w, run, "mk", fl.IncidentNotAllowed)
 	})
 }
 
@@ -217,7 +217,7 @@ func TestTerminateKeepsWhy(t *testing.T) {
 		if code := w.move(run, "terminate"); code != 200 {
 			t.Fatalf("terminate: %d", code)
 		}
-		if r := w.run(run); r["status"] != fl.RunTerminated || r["node"] != "mk" || r["why"] != fl.CallNotAllowed {
+		if r := w.run(run); r["status"] != fl.RunTerminated || r["node"] != "mk" || r["incident_code"] != fl.IncidentNotAllowed {
 			t.Errorf("the terminated run: %v", r)
 		}
 	})

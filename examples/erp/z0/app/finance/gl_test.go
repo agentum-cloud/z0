@@ -47,7 +47,7 @@ func TestCase06CloseAndLock(t *testing.T) {
 	}
 	b.ownerStarts("fiscal_period")
 	run := b.Start(b.FlowID("gl-close"), p)
-	if got := b.Ends(run); got != "done" {
+	if got := b.Ends(run); got != "completed" {
 		t.Fatalf("the close is %s: %v", got, b.Steps(run))
 	}
 	tasks := b.Items(b.sam, "/close_tasks?fiscal_period_id="+p)
@@ -70,7 +70,7 @@ func TestCase06CloseAndLock(t *testing.T) {
 		if c := b.Move(b.sam, "/close_tasks/"+id, "complete", ""); c != 200 {
 			t.Fatalf("complete %v: %d", x["name"], c)
 		}
-		if run := b.RunOn(lock, id); b.Ends(run) != "done" {
+		if run := b.RunOn(lock, id); b.Ends(run) != "completed" {
 			t.Fatalf("the run of gl-lock: %s", b.why(run))
 		}
 		if st := b.Get(b.sam, "/fiscal_periods/"+p)["status"]; st != "closing" {
@@ -89,7 +89,7 @@ func TestCase06CloseAndLock(t *testing.T) {
 		if codes[i] != 200 {
 			t.Fatalf("complete %v: %d", x["name"], codes[i])
 		}
-		if run := b.RunOn(lock, x["id"].(string)); b.Ends(run) != "done" {
+		if run := b.RunOn(lock, x["id"].(string)); b.Ends(run) != "completed" {
 			t.Fatalf("the run of gl-lock: %s", b.why(run))
 		}
 	}
@@ -99,7 +99,7 @@ func TestCase06CloseAndLock(t *testing.T) {
 	// a run on the locked period, as the late one of the race: refused before the send by not-closing, kept, done, and nothing changes
 	b.ownerStarts("close_task")
 	late := b.Start(lock, tasks[0]["id"].(string))
-	if got := b.Ends(late); got != "done" {
+	if got := b.Ends(late); got != "completed" {
 		t.Fatalf("a lock of the locked period: %s", b.why(late))
 	}
 	if st := b.Steps(late)["lock"]; st["status"] != "failed" || erptest.Code(st) != "not_allowed" || erptest.Row(st) != "not-closing" {

@@ -12,7 +12,7 @@ import (
 )
 
 // TestTheEndOfADelay (FlowMoves2 `paused_sends_nothing`): the end of a delay is refused before its time (not_due) and while its run, as the transaction
-// reads it, is not running (not_running): a driver that read the run running before a pause committed ends nothing. The answer of a call is no delay: it
+// reads it, is not running (run_not_running): a driver that read the run running before a pause committed ends nothing. The answer of a call is no delay: it
 // is recorded whatever the run's state. The root's TestResumeDueDelay meets the same race through the driver.
 func TestTheEndOfADelay(t *testing.T) {
 	t.Parallel()
@@ -23,8 +23,8 @@ func TestTheEndOfADelay(t *testing.T) {
 		code               string
 	}{
 		{"a running run, the delay over", RunRunning, "d", 2 * time.Second, ""},
-		{"a paused run, the delay over", RunPaused, "d", 2 * time.Second, "not_running"},
-		{"a run that compensates, the delay over", RunCompensating, "d", 2 * time.Second, "not_running"},
+		{"a paused run, the delay over", RunPaused, "d", 2 * time.Second, "run_not_running"},
+		{"a run that compensates, the delay over", RunCompensating, "d", 2 * time.Second, "run_not_running"},
 		{"a running run, the delay not over", RunRunning, "d", 500 * time.Millisecond, "not_due"},
 		{"a paused run, the answer of a call", RunPaused, "c", 0, ""},
 	} {

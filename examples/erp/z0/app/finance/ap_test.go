@@ -44,7 +44,7 @@ func (b *books) bill(code, amount string, vote bool) string {
 	if c, out := cited(b.World, b.kim, "/vendor_bills/"+id, "approve", "", r); c != 200 {
 		b.T.Fatalf("approve the bill: %d %v", c, out)
 	}
-	if run := b.Start(b.FlowID("ap-due"), id); b.Ends(run) != "done" || b.Get(b.sam, "/vendor_bills/"+id)["due"] != "yes" {
+	if run := b.Start(b.FlowID("ap-due"), id); b.Ends(run) != "completed" || b.Get(b.sam, "/vendor_bills/"+id)["due"] != "yes" {
 		b.T.Fatalf("the bill falls due: the run %s", b.why(run))
 	}
 	return id

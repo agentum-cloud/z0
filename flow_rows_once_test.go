@@ -35,7 +35,7 @@ func TestADeliveryListsTheStepsAConstantNumberOfTimes(t *testing.T) {
 			w.rows(fid)
 			w.quiet()
 			lists.Store(0)
-			if run := w.start(fid, vid, "ann", "", "k"+strconv.Itoa(n)); w.ends(run) != fl.RunDone {
+			if run := w.start(fid, vid, "ann", "", "k"+strconv.Itoa(n)); w.ends(run) != fl.RunCompleted {
 				t.Fatalf("%d steps: %v", n, w.steps(run))
 			}
 			w.quiet()

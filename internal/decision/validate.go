@@ -236,19 +236,16 @@ func refuseDate(f *faults, v *condition.Value, ptr string) {
 	}
 }
 
-// FaultUnindexedRead is a read of an input no index narrows: refused when it names the record judged (it runs once for each record), a
-// warning when it reads no record (it runs once a request).
-const FaultUnindexedRead = "unindexed_read"
-
-// A Warning is what a save says of a table it keeps: the shape of a fault, with its pointer. A version holds them in "warnings".
+// A Warning is what a save says of a table it keeps: the shape of a fault, its Field a JSON Pointer. A version holds them in "warnings".
 type Warning struct {
-	Code    string `json:"code"`
-	Pointer string `json:"pointer"`
-	Detail  string `json:"detail"`
+	Code   string `json:"code"`
+	Field  string `json:"field"`
+	Detail string `json:"detail"`
 }
 
 // checkReads finds the reads of the inputs (an aggregate or values; a path is narrowed by its walk) that no index narrows, by
-// [model.Resource.Narrowed], the function the store narrows the read by: a correlated one is a fault, another a warning. It also
+// [model.Resource.Narrowed], the function the store narrows the read by: a correlated one (it names the record judged, so it runs once for each
+// record) is a fault, another (it runs once a request) a warning, both [condition.FaultUnindexedRead]. It also
 // returns the inputs a List binds (RT89 Q1): a values or a path that names no record judged.
 func checkReads(f *faults, cat App, raw []byte, tp string) (warns []Warning, lists map[string]bool) {
 	if raw == nil {
@@ -282,10 +279,10 @@ func checkReads(f *faults, cat App, raw []byte, tp string) (warns []Warning, lis
 		p := fmt.Sprintf("%s/inputs/%d", tp, i)
 		detail := fmt.Sprintf("the read of %s by %s finds its records by no index: declare one, z0.Fields(%q) in Indexes() of %s", v.Resource, field, field, v.Resource)
 		if correlated[in.Name] {
-			f.add(p, FaultUnindexedRead, "%s; it names the record judged, so it would run once for each record", detail)
+			f.add(p, condition.FaultUnindexedRead, "%s; it names the record judged, so it would run once for each record", detail)
 			continue
 		}
-		warns = append(warns, Warning{FaultUnindexedRead, p, detail + "; it reads no record judged, so it runs once a request"})
+		warns = append(warns, Warning{condition.FaultUnindexedRead, p, detail + "; it reads no record judged, so it runs once a request"})
 	}
 	return warns, lists
 }
@@ -424,7 +421,7 @@ func checkRows(cat App, res model.Resource, t Table, lists map[string]bool) (war
 		}
 		if slices.Contains(acts, "get") || slices.Contains(acts, "list") {
 			for _, col := range cols {
-				warns = append(warns, Warning{FaultUnindexedRead, ptr, fmt.Sprintf("the row tests %s in a list that names no record judged, and %s leads no "+
+				warns = append(warns, Warning{condition.FaultUnindexedRead, ptr, fmt.Sprintf("the row tests %s in a list that names no record judged, and %s leads no "+
 					"index, so that branch of a list reads the table: declare one, z0.Fields(%q) in Indexes() of %s", col, col, col, t.Resource)})
 			}
 		}

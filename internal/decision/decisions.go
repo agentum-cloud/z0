@@ -79,7 +79,7 @@ func (j *Judge) spec() versionlife.Spec {
 			if len(t.Warnings) > 0 {
 				l := make([]any, len(t.Warnings))
 				for i, w := range t.Warnings {
-					l[i] = map[string]any{"code": w.Code, "pointer": w.Pointer, "detail": w.Detail}
+					l[i] = map[string]any{"code": w.Code, "field": w.Field, "detail": w.Detail}
 				}
 				ws = l
 			}
@@ -134,7 +134,7 @@ func saved(t DecisionTable, err error) (DecisionTable, error) {
 	var f faults
 	for _, w := range t.Warnings {
 		if w.Code == WarnHandlerUnknown {
-			f.add(w.Pointer, FaultUnknownName, "%s", w.Detail)
+			f.add(w.Field, FaultUnknownName, "%s", w.Detail)
 		}
 	}
 	return t, f.err()

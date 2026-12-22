@@ -47,7 +47,7 @@ func whys(t *testing.T) func() []string {
 	was := slog.Default()
 	slog.SetDefault(slog.New(recorder{func(r slog.Record) {
 		r.Attrs(func(a slog.Attr) bool {
-			if a.Key == "why" {
+			if a.Key == "incident_code" {
 				mu.Lock()
 				got = append(got, a.Value.String())
 				mu.Unlock()
@@ -94,7 +94,7 @@ func TestRefund50SkipsAndPays(t *testing.T) {
 		fid, vid := w.flow("refund", defT(stepMk, stepHold, stepExpire, stepPayMk))
 		w.rows(fid)
 		run := w.startIn(map[string]any{"amount": 50}, fid, vid, "bob", "", "k50")
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
 		for node, want := range map[string]string{"mk": fl.StepCompleted, "hold": fl.StepSkipped, "expire": fl.StepSkipped, "pay": fl.StepCompleted} {
@@ -106,7 +106,7 @@ func TestRefund50SkipsAndPays(t *testing.T) {
 			t.Errorf("paid %d of %d refunds, want 1 of 1", paid, all)
 		}
 		run = w.startIn(map[string]any{"amount": 150}, fid, vid, "bob", "", "k150")
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("150: %s: %v", got, w.steps(run))
 		}
 		for _, node := range []string{"mk", "hold", "expire", "pay"} {
@@ -138,7 +138,7 @@ func TestUndeterminedWhenIsIncident(t *testing.T) {
 		if statusOf(w, run, "hold") != fl.StepSkipped || w.steps(run)["look"] != nil || len(w.refunds()) != 0 {
 			t.Errorf("rows %v refunds %v", w.steps(run), w.refunds())
 		}
-		if g := got(); len(g) != 1 || g[0] != fl.WhyWhen {
+		if g := got(); len(g) != 1 || g[0] != fl.IncidentWhen {
 			t.Errorf("why %v", g)
 		}
 	})
@@ -162,7 +162,7 @@ func TestValueReadingSkippedIsIncident(t *testing.T) {
 		if w.steps(run)["pay"] != nil || len(w.refunds()) != 0 {
 			t.Errorf("rows %v refunds %v", w.steps(run), w.refunds())
 		}
-		if g := got(); len(g) != 1 || g[0] != fl.WhyValue {
+		if g := got(); len(g) != 1 || g[0] != fl.IncidentValue {
 			t.Errorf("why %v", g)
 		}
 	})
@@ -198,7 +198,7 @@ func TestEvaluateDenyEndIsDone(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w, fid, vid := evalWorld(t, mk)
 		run := w.startIn(map[string]any{"amount": 40}, fid, vid, "bob", "", "k40")
-		if s := w.ends(run); s != fl.RunDone {
+		if s := w.ends(run); s != fl.RunCompleted {
 			t.Fatalf("%s: %v", s, w.steps(run))
 		}
 		if statusOf(w, run, "pay") != "" || statusOf(w, run, "check") != fl.StepCompleted {
@@ -208,7 +208,7 @@ func TestEvaluateDenyEndIsDone(t *testing.T) {
 			t.Errorf("paid %d of %d", paid, all)
 		}
 		run = w.startIn(map[string]any{"amount": 500}, fid, vid, "bob", "", "k500")
-		if s := w.ends(run); s != fl.RunDone {
+		if s := w.ends(run); s != fl.RunCompleted {
 			t.Fatalf("500: %s: %v", s, w.steps(run))
 		}
 		if paid, _ := paidRefunds(w); paid != 1 || statusOf(w, run, "pay") != fl.StepCompleted {
@@ -223,7 +223,7 @@ func TestEvaluateStoresRowAndVersion(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w, fid, vid := evalWorld(t, mk)
 		run := w.startIn(map[string]any{"amount": 40}, fid, vid, "bob", "", "k40")
-		if s := w.ends(run); s != fl.RunDone {
+		if s := w.ends(run); s != fl.RunCompleted {
 			t.Fatalf("%s: %v", s, w.steps(run))
 		}
 		out, _ := w.steps(run)["check"]["outcome"].(map[string]any)
@@ -256,7 +256,7 @@ func TestEvaluateKeepsIdsOnly(t *testing.T) {
 		})
 		w, fid, vid := evalWorld(t, mk)
 		run := w.startIn(map[string]any{"amount": 40}, fid, vid, "bob", "", "k40")
-		if s := w.ends(run); s != fl.RunDone {
+		if s := w.ends(run); s != fl.RunCompleted {
 			t.Fatalf("%s: %v", s, w.steps(run))
 		}
 		out, _ := w.steps(run)["check"]["outcome"].(map[string]any)
@@ -287,7 +287,7 @@ func TestSkipIsOneWrite(t *testing.T) {
 		fid, vid := w.flow("refund", defT(stepHold))
 		w.rows(fid)
 		run := w.startIn(map[string]any{"amount": 50}, fid, vid, "bob", "", "k1")
-		if s := w.ends(run); s != fl.RunDone || statusOf(w, run, "hold") != fl.StepSkipped {
+		if s := w.ends(run); s != fl.RunCompleted || statusOf(w, run, "hold") != fl.StepSkipped {
 			t.Fatalf("%s: %v", s, w.steps(run))
 		}
 	})
@@ -356,7 +356,7 @@ func TestTwoRunnersOneAnswer(t *testing.T) {
 		if err := (&driver.Runner{Engine: w.app.flow, Ctx: ctx, API: api, ID: run}).Drive(); err != nil {
 			t.Fatal(err)
 		}
-		if s := w.ends(run); s != fl.RunDone || statusOf(w, run, "hold") != fl.StepCompleted || len(w.refunds()) != 1 {
+		if s := w.ends(run); s != fl.RunCompleted || statusOf(w, run, "hold") != fl.StepCompleted || len(w.refunds()) != 1 {
 			t.Errorf("%s: rows %v refunds %v", s, w.steps(run), w.refunds())
 		}
 	})
@@ -396,7 +396,7 @@ func TestExpectedConflictIsOutcome(t *testing.T) {
 		fid, vid := w.flow("escalate", againDef(`,"expect":["action_refused"]`))
 		w.rows(fid)
 		run := w.startIn(map[string]any{"amount": 1}, fid, vid, "bob", "", "k1")
-		if s := w.ends(run); s != fl.RunDone {
+		if s := w.ends(run); s != fl.RunCompleted {
 			t.Fatalf("%s: %v", s, w.steps(run))
 		}
 		b, _ := json.Marshal(w.steps(run)["again"]["outcome"])

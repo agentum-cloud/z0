@@ -57,7 +57,7 @@ func (w *flowWorld) cursorOf(fid string) (c time.Time) {
 	w.t.Helper()
 	eventually(w.t, "the cursor of the scan is set", func() bool {
 		var err error
-		c, err = time.Parse(time.RFC3339Nano, driver.Str(w.scanOf(fid), fl.CursorKey))
+		c, err = time.Parse(time.RFC3339Nano, driver.Str(w.scanOf(fid), fl.FieldScannedUntil))
 		return err == nil
 	})
 	return c
@@ -71,7 +71,7 @@ func (w *flowWorld) rewind(vid string, to time.Time) {
 	if !ok || !found {
 		w.t.Fatalf("the scan of the version %s cannot be read (found %v)", vid, found)
 	}
-	if code, _, b := r.Do(r.Ctx, "PATCH", "/flow_scans/"+driver.Str(row, "id"), map[string]any{fl.CursorKey: to.UTC().Format(time.RFC3339Nano)}, "If-Match", tag); code != 200 {
+	if code, _, b := r.Do(r.Ctx, "PATCH", "/flow_scans/"+driver.Str(row, "id"), map[string]any{fl.FieldScannedUntil: to.UTC().Format(time.RFC3339Nano)}, "If-Match", tag); code != 200 {
 		w.t.Fatalf("rewind: %d %v", code, b)
 	}
 }
@@ -94,7 +94,7 @@ func (w *flowWorld) fired(vid string) {
 func hourAfter(t time.Time) time.Time { return t.UTC().Truncate(time.Hour).Add(time.Hour) }
 
 func scheduleKey(fid string, due time.Time) string {
-	return fl.KeySchedule + fid + ":" + due.UTC().Format(time.RFC3339Nano)
+	return fl.TriggerPrefixSchedule + fid + ":" + due.UTC().Format(time.RFC3339Nano)
 }
 
 // keys are the trigger keys of the runs of the flow, sorted.
@@ -268,7 +268,7 @@ func TestActivateBetweenDuesOneRunEach(t *testing.T) {
 // startOf is the start of the flow's schedule (flows.schedule_started_at), nil when it has none.
 func (w *flowWorld) startOf(fid string) any {
 	_, f := w.call("GET", "/flows/"+fid, "")
-	return f[fl.ScheduleStartKey]
+	return f[fl.FieldScheduleStartedAt]
 }
 
 // startedAt sets the start of the flow's schedule to at, as if it had begun then and no runner had fired since (the engine alone writes it).
@@ -294,7 +294,7 @@ func TestAScheduleIsTheFlows(t *testing.T) {
 				w := newFlowWorld(t, mk)
 				fid, a, _ := w.scheduled("handover", hourly)
 				w.setNow(time.Now().Add(-4 * time.Hour)) // no delivery of the runner fires while the test moves the versions
-				if got := w.startOf(fid); got != driver.Str(w.callFlow(fid), fl.ActivatedKey) {
+				if got := w.startOf(fid); got != driver.Str(w.callFlow(fid), fl.FieldActivatedAt) {
 					t.Fatalf("the start %v is not the first activation", got)
 				}
 				began := time.Now().Add(-3 * time.Hour)
@@ -305,7 +305,7 @@ func TestAScheduleIsTheFlows(t *testing.T) {
 					t.Fatalf("after B the start is %v", w.startOf(fid))
 				}
 				w.activateVersion(a)
-				if got := w.startOf(fid); c.runs == 0 && got != driver.Str(w.callFlow(fid), fl.ActivatedKey) {
+				if got := w.startOf(fid); c.runs == 0 && got != driver.Str(w.callFlow(fid), fl.FieldActivatedAt) {
 					t.Fatalf("A over none: the start %v is not its activation", got)
 				}
 				now := time.Now()
@@ -375,8 +375,8 @@ func TestAnEndedScheduleLeavesItsTask(t *testing.T) {
 				if len(tasks) != 1 {
 					t.Fatalf("tasks %v, want one", tasks)
 				}
-				due, _ := time.Parse(time.RFC3339Nano, driver.Str(tasks[0], fl.DueKey))
-				start, _ := time.Parse(time.RFC3339Nano, driver.Str(tasks[0], fl.ScheduleStartKey))
+				due, _ := time.Parse(time.RFC3339Nano, driver.Str(tasks[0], fl.FieldDueAt))
+				start, _ := time.Parse(time.RFC3339Nano, driver.Str(tasks[0], fl.FieldScheduleStartedAt))
 				if !due.Equal(want) || !start.Equal(began.Truncate(time.Microsecond)) {
 					t.Fatalf("the task %v, want one naming %s of the schedule begun %s", tasks[0], want, began)
 				}
@@ -457,7 +457,7 @@ func TestScheduleRunHasNoStarter(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		for _, c := range []struct{ name, rows, want string }{
 			{"direct", `[{"key":"direct","when":{"all":[{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}]},"then":{"effect":"allow"}}]`, fl.RunIncident},
-			{"flow", "", fl.RunDone},
+			{"flow", "", fl.RunCompleted},
 		} {
 			t.Run(c.name, func(t *testing.T) {
 				w := newFlowWorld(t, mk)
@@ -479,7 +479,7 @@ func TestScheduleRunHasNoStarter(t *testing.T) {
 				if run["started_by"] != nil && run["started_by"] != "" || run["started_via"] != nil || run["record_id"] != nil {
 					t.Errorf("the run has a starter: %v", run)
 				}
-				if n := len(w.refunds()); (c.want == fl.RunDone) != (n == 1) {
+				if n := len(w.refunds()); (c.want == fl.RunCompleted) != (n == 1) {
 					t.Errorf("%d refunds", n)
 				}
 			})
@@ -578,7 +578,7 @@ func TestTheCursorIsTheEnginesAlone(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newAtWorld(t, mk)
 		const early = "2026-01-01T00:00:00Z"
-		for _, k := range []string{fl.CursorKey, fl.ReachKey} {
+		for _, k := range []string{fl.FieldScannedUntil, fl.FieldScanReach} {
 			if code, _ := w.call("POST", "/flows", `{"name":"mine-`+k+`","`+k+`":"`+early+`"}`); code != 422 && code != 400 {
 				t.Errorf("a flow made with %s: %d", k, code)
 			}
@@ -590,13 +590,13 @@ func TestTheCursorIsTheEnginesAlone(t *testing.T) {
 		}
 		row := w.scanOf(fid)
 		path := "/flow_scans/" + driver.Str(row, "id")
-		for _, k := range []string{fl.CursorKey, fl.ReachKey} {
+		for _, k := range []string{fl.FieldScannedUntil, fl.FieldScanReach} {
 			code, _, b := hdo(t, "PATCH", w.base+path, `{"`+k+`":"`+early+`"}`, "If-Match", w.etag(path), "Content-Type", "application/merge-patch+json")
 			if code < 400 || code >= 500 {
 				t.Errorf("a client wrote %s: %d %s", k, code, b)
 			}
 		}
-		if got := w.scanOf(fid); driver.Str(got, fl.CursorKey) != driver.Str(row, fl.CursorKey) || driver.Str(got, fl.ReachKey) != driver.Str(row, fl.ReachKey) {
+		if got := w.scanOf(fid); driver.Str(got, fl.FieldScannedUntil) != driver.Str(row, fl.FieldScannedUntil) || driver.Str(got, fl.FieldScanReach) != driver.Str(row, fl.FieldScanReach) {
 			t.Errorf("the scan row changed: %v, was %v", got, row)
 		}
 	})

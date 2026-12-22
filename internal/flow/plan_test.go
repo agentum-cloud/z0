@@ -48,7 +48,7 @@ func TestPlanRefusedWithNoVersion(t *testing.T) {
 	req := model.Request{Old: map[string]any{"id": "r", "status": RunCompensating, "flow_version_id": "v"}}
 	rec := map[string]any{"status": RunCompensating, "planned": true}
 	var fault model.FieldError
-	if err := planning(ctx, req, rec); !errors.As(err, &fault) || fault.Code != "not_found" || rec["plan"] != nil {
+	if err := planning(ctx, req, rec); !errors.As(err, &fault) || fault.Code != "unknown_reference" || rec["plan"] != nil {
 		t.Errorf("the plan of a run with no version: %v, plan %v", err, rec["plan"])
 	}
 }
@@ -94,8 +94,8 @@ func TestUndoTargets(t *testing.T) {
 		{"active", []map[string]any{row("a", StepActive)}, true},
 		{"completed", []map[string]any{row("a", StepCompleted)}, true},
 		{"compensated", []map[string]any{row("a", StepCompensated)}, true},
-		{"failed unknown", []map[string]any{row("a", StepFailed, OutcomeUnknown)}, true},
-		{"failed known", []map[string]any{row("a", StepFailed, CallNotAllowed)}, false},
+		{"failed unknown", []map[string]any{row("a", StepFailed, IncidentOutcomeUnknown)}, true},
+		{"failed known", []map[string]any{row("a", StepFailed, IncidentNotAllowed)}, false},
 		{"skipped", []map[string]any{row("a", StepSkipped)}, false},
 		{"no row", nil, false},
 		{"row of the undo only", []map[string]any{row(UndoPrefix+"a", StepCompleted)}, false},
@@ -119,7 +119,7 @@ func TestPlanIsASubsetOfTheTargets(t *testing.T) {
 		return s
 	}
 	def := map[string]any{"steps": []any{call("a", true), call("b", true), call("c", true), call("d", false)}}
-	rows := []map[string]any{row("a", StepCompleted), row("b", StepSkipped), row("c", StepFailed, CallNotAllowed), row("d", StepCompleted), row(UndoPrefix+"a", StepFailed, CallNotAllowed)}
+	rows := []map[string]any{row("a", StepCompleted), row("b", StepSkipped), row("c", StepFailed, IncidentNotAllowed), row("d", StepCompleted), row(UndoPrefix+"a", StepFailed, IncidentNotAllowed)}
 	ctx := model.WithHooked(context.Background(), &model.Hooked{Reader: &pageReader{version: map[string]any{"definition": def}, pages: [][]map[string]any{rows}}})
 	req := model.Request{Old: map[string]any{"id": "r", "status": RunCompensating, "flow_version_id": "v"}}
 	rec := map[string]any{"status": RunCompensating, "planned": true}

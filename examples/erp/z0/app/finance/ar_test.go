@@ -183,7 +183,7 @@ func TestCase05DunningByDueDate(t *testing.T) {
 	}
 	t.Logf("the reminder came %s after the invoice", time.Since(began))
 	fid := b.FlowID("ar-dunning")
-	if got := b.Ends(b.RunOn(fid, issued)); got != "done" {
+	if got := b.Ends(b.RunOn(fid, issued)); got != "completed" {
 		t.Errorf("the run of the reminder is %s", got)
 	}
 	if b.level(draft) != "0" || b.Count(`SELECT count(*) FROM flow_runs WHERE flow_id = $1 AND record_id = $2`, fid, draft) != 0 {

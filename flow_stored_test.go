@@ -47,7 +47,7 @@ func TestAFlowStepOfAnAccountWhoseGetHidesFieldsRunsAsTheRealRequest(t *testing.
 				fid, vid := w.flow("refund", defOf(fmt.Sprintf(c.step, id)))
 				activateTable(t, w.app, "", Refund{}, maskedRefunds(fid, c.shown, c.action, c.fields))
 				run := w.start(fid, vid, "bob", "", "k1")
-				if got := w.ends(run); got != fl.RunDone {
+				if got := w.ends(run); got != fl.RunCompleted {
 					t.Fatalf("%s: %v", got, w.steps(run))
 				}
 				if _, r := w.call("GET", "/refunds/"+id, ""); r[c.field] != c.want {

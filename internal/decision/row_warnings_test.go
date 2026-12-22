@@ -64,8 +64,8 @@ func TestTheRowWarnings(t *testing.T) {
 		if w := strings.Join(codes(got), ","); w != c.want {
 			t.Errorf("%s: warns %q, want %q", name, w, c.want)
 		}
-		if c.want != "" && len(got.Warnings) > 0 && got.Warnings[0].Pointer != "/rows/0/when" {
-			t.Errorf("%s: the pointer is %q", name, got.Warnings[0].Pointer)
+		if c.want != "" && len(got.Warnings) > 0 && got.Warnings[0].Field != "/rows/0/when" {
+			t.Errorf("%s: the pointer is %q", name, got.Warnings[0].Field)
 		}
 	}
 }
@@ -151,7 +151,7 @@ func TestARowThatReadsAFieldTheTableCanHideWarns(t *testing.T) {
 		var at []string
 		for _, w := range got.Warnings {
 			if w.Code == WarnReadsHidden {
-				at = append(at, w.Pointer)
+				at = append(at, w.Field)
 			}
 		}
 		if want := []string{c.want}; c.want == "" && at != nil || c.want != "" && !slices.Equal(at, want) {
@@ -248,7 +248,7 @@ func TestAWriteAllowedAfterTheDecidingStateWarns(t *testing.T) {
 		var at []string
 		for _, w := range got.Warnings {
 			if w.Code == WarnAfterDecided {
-				at = append(at, w.Pointer)
+				at = append(at, w.Field)
 				if !strings.Contains(w.Detail, "a write allowed after the deciding state") || !strings.Contains(w.Detail, "cancelled, paid") {
 					t.Errorf("%s: the detail %q", name, w.Detail)
 				}

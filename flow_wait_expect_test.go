@@ -45,11 +45,11 @@ func TestWaitTimeoutExpectedGoesOn(t *testing.T) {
 		w := newFlowWorld(t, mk)
 		rec := w.refund(`{"amount":100}`)
 		_, run := w.waitOn(waitExpectDef(paidUntil, "1s"), rec)
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v %v", got, w.steps(run), w.waits(run))
 		}
 		st := w.steps(run)
-		if w.waitStatus(run) != fl.WaitTimeout || st["approval"]["status"] != fl.StepFailed || codeOf(st["approval"]) != fl.IncidentWaitTimeout ||
+		if w.waitStatus(run) != fl.WaitTimedOut || st["approval"]["status"] != fl.StepFailed || codeOf(st["approval"]) != fl.IncidentWaitTimeout ||
 			st["late"]["status"] != fl.StepCompleted || st["fine"]["status"] != fl.StepSkipped {
 			t.Errorf("the wait %v, the steps %v", w.waits(run), st)
 		}
@@ -76,7 +76,7 @@ func TestWaitCodeEqualsWaitTimeout(t *testing.T) {
 		w := newFlowWorld(t, mk)
 		rec := w.refund(`{"amount":100}`)
 		_, run := w.waitOn(eqTimeoutDef("1s"), rec)
-		if got := w.ends(run); got != fl.RunDone || w.steps(run)["late_eq"]["status"] != fl.StepCompleted || !slices.Equal(w.amounts(), []float64{43, 100}) {
+		if got := w.ends(run); got != fl.RunCompleted || w.steps(run)["late_eq"]["status"] != fl.StepCompleted || !slices.Equal(w.amounts(), []float64{43, 100}) {
 			t.Errorf("after a timeout: the run is %s, the step late_eq %v, the refunds %v", got, w.steps(run)["late_eq"]["status"], w.amounts())
 		}
 	})
@@ -88,8 +88,8 @@ func TestWaitCodeEqualsWaitTimeout(t *testing.T) {
 		if got := w.ends(run); got != fl.RunIncident {
 			t.Fatalf("after a matched wait: %s, the steps %v", got, w.steps(run))
 		}
-		if r := w.run(run); r["why"] != fl.WhyWhen || r["node"] != "late_eq" || !slices.Equal(w.amounts(), []float64{100}) {
-			t.Errorf("the incident is %v at %v, the refunds %v: want when_unknown at late_eq and no refund", r["why"], r["node"], w.amounts())
+		if r := w.run(run); r["incident_code"] != fl.IncidentWhen || r["node"] != "late_eq" || !slices.Equal(w.amounts(), []float64{100}) {
+			t.Errorf("the incident is %v at %v, the refunds %v: want when_unknown at late_eq and no refund", r["incident_code"], r["node"], w.amounts())
 		}
 	})
 }
@@ -103,7 +103,7 @@ func TestWaitMatchedKeepsNoCode(t *testing.T) {
 		rec := w.refund(`{"amount":100}`)
 		w.pay(rec)
 		_, run := w.waitOn(waitExpectDef(paidUntil, "1h"), rec)
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v %v", got, w.steps(run), w.waits(run))
 		}
 		st := w.steps(run)
@@ -124,7 +124,7 @@ func TestWaitDeadlinePastExpected(t *testing.T) {
 		def := `{"trigger":{"type":"promise.create"},"steps":[{"stepId":"approval","expect":["wait_timeout"],"wait":{"record":{"resource":"promise","id":"$input.id"},"until":` +
 			noteOK + `,"deadline":"$input.promised_at"}},` + afterTimeout + `,` + afterMatched + `]}`
 		_, run, _ := w.promiseRun(def, `{"note":"x","promised_at":"`+fromNow(-time.Hour)+`"}`)
-		if got := w.ends(run); got != fl.RunDone || w.waitStatus(run) != fl.WaitTimeout {
+		if got := w.ends(run); got != fl.RunCompleted || w.waitStatus(run) != fl.WaitTimedOut {
 			t.Fatalf("the run is %s, the waits %v, the steps %v", got, w.waits(run), w.steps(run))
 		}
 		if st := w.steps(run); st["late"]["status"] != fl.StepCompleted || st["fine"]["status"] != fl.StepSkipped {

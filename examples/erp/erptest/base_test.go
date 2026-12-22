@@ -153,7 +153,7 @@ func TestProbeP1VerifiedAddressStartsOneRun(t *testing.T) {
 			}
 			w.Customer("ann")
 			ann := w.UserID("ann")
-			if run := w.RunOn(fid, ann); w.Ends(run) != "done" {
+			if run := w.RunOn(fid, ann); w.Ends(run) != "completed" {
 				t.Fatalf("ann's first run: %v", w.Steps(run))
 			}
 			// bob signs up and proves nothing; ann resets her password, which proves her address again
@@ -194,7 +194,7 @@ func TestProbeP2FlowDisablesAUser(t *testing.T) {
 	w.AddRows("user", flowRow("p2-disables", "p2-disable", "get", "disable")) // the owner's get of a user is the world's (Person)
 	w.Activate(ver)
 	run := w.Start(fid, w.UserID("vic"))
-	if got := w.Ends(run); got != "done" {
+	if got := w.Ends(run); got != "completed" {
 		t.Fatalf("the run is %s: %v", got, w.Steps(run))
 	}
 	if n := w.Count(`SELECT count(*) FROM users WHERE id = $1 AND disabled_at IS NOT NULL`, w.UserID("vic")); n != 1 {
@@ -222,7 +222,7 @@ func TestProbeP3OutputOfAList(t *testing.T) {
 	w.AddRows("customer", flowRow("p3-reads", "p3-first", "get", "list"), `{"key":"owner-starts","when":{"all":[{"field":"$actor.id","eq":"`+w.OwnerID()+`"},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}`)
 	w.Activate(ver)
 	run := w.Start(fid, two)
-	if got := w.Ends(run); got != "done" || !strings.Contains(ok(w.Steps(run)["read"]), `"Two"`) {
+	if got := w.Ends(run); got != "completed" || !strings.Contains(ok(w.Steps(run)["read"]), `"Two"`) {
 		t.Errorf("the run is %s: %v", got, w.Steps(run))
 	}
 }
@@ -244,7 +244,7 @@ func TestProbeP4EachByAnEdge(t *testing.T) {
 	w.AddRows("product", flowRow("p4-writes", "p4-each", "get", "list", "patch"))
 	w.Activate(ver)
 	run := w.Start(fid, v1)
-	if got := w.Ends(run); got != "done" {
+	if got := w.Ends(run); got != "completed" {
 		t.Fatalf("the run is %s: %v", got, w.Steps(run))
 	}
 	if off, on := w.Count(`SELECT count(*) FROM products WHERE vendor_id = $1 AND NOT active`, v1), w.Count(`SELECT count(*) FROM products WHERE vendor_id = $1 AND active`, v2); off != 2 || on != 1 {
@@ -287,7 +287,7 @@ func TestProbeP5InvitationJoinsByAddress(t *testing.T) {
 		if c, out, _ := w.Do("", "POST", "/auth/invitations/accept", `{"token":"`+token+`","client_id":"`+erptest.WebClient+`"}`); c != 204 {
 			t.Fatalf("the accept: %d %v", c, out)
 		}
-		if got := w.Ends(w.RunOn(fid, inv)); got != "done" {
+		if got := w.Ends(w.RunOn(fid, inv)); got != "completed" {
 			t.Fatalf("the run is %s", got)
 		}
 		if h, x := w.Get(s, "/customers/"+hire)["tier"], w.Get(s, "/customers/"+other)["tier"]; h != "gold" || x != "standard" {

@@ -244,7 +244,7 @@ func TestWakerNotPrincipal(t *testing.T) {
 		if code, _, b := w.approve("carol:person", rec, ""); code != 200 {
 			t.Fatalf("approve: %d %s", code, b)
 		}
-		if got := w.ends(run); got != fl.RunDone || len(w.remittances()) != 1 {
+		if got := w.ends(run); got != fl.RunCompleted || len(w.remittances()) != 1 {
 			t.Fatalf("%s: %v %v", got, w.steps(run), w.remittances())
 		}
 		mu.Lock()
@@ -302,7 +302,7 @@ func TestAgentCreatedPersonApprovedPaysOnce(t *testing.T) {
 		if code != 200 {
 			t.Fatalf("approve: %d %s", code, b)
 		}
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
 		if r := w.record("/chargebacks/" + rec); r["status"] != "paid" || r["approved_kind"] != string(KindPerson) {
@@ -348,7 +348,7 @@ func TestAgentSelfApprove403(t *testing.T) {
 		if code, _, b := w.approve("carol:person", rec, ""); code != 200 {
 			t.Fatalf("approve: %d %s", code, b)
 		}
-		if got := w.ends(run); got != fl.RunDone || pays.count() != 1 {
+		if got := w.ends(run); got != fl.RunCompleted || pays.count() != 1 {
 			t.Fatalf("%s: %v, %d sends", got, w.steps(run), pays.count())
 		}
 	})
@@ -382,11 +382,11 @@ func TestApprovedKindGenerated(t *testing.T) {
 		if got := w.ends(run); got != fl.RunIncident {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
-		if st := w.steps(run); st["approval"]["status"] != fl.StepCompleted || st["pay"]["status"] != fl.StepFailed || codeOf(st["pay"]) != fl.CallNotAllowed || pays.count() != 0 { // 18.38: the refused pay has a failed row
+		if st := w.steps(run); st["approval"]["status"] != fl.StepCompleted || st["pay"]["status"] != fl.StepFailed || codeOf(st["pay"]) != fl.IncidentNotAllowed || pays.count() != 0 { // 18.38: the refused pay has a failed row
 			t.Errorf("steps %v, %d sends", st, pays.count())
 		}
-		if r := w.run(run); r["node"] != "pay" || r["why"] != fl.CallNotAllowed {
-			t.Errorf("the run says %v at %v", r["why"], r["node"])
+		if r := w.run(run); r["node"] != "pay" || r["incident_code"] != fl.IncidentNotAllowed {
+			t.Errorf("the run says %v at %v", r["incident_code"], r["node"])
 		}
 		if r := w.record("/chargebacks/" + rec); r["status"] != "approved" {
 			t.Errorf("the agent's approval was paid: %v", r)
@@ -417,8 +417,8 @@ func TestHiddenRecordIncident(t *testing.T) {
 		if st := w.steps(run); w.waitStatus(run) != fl.WaitGone || codeOf(st["approval"]) != fl.IncidentWaitReadRefused || st["pay"] != nil || pays.count() != 0 {
 			t.Errorf("the wait %v, the steps %v, %d sends", w.waits(run), st, pays.count())
 		}
-		if r := w.run(run); r["node"] != "approval" || r["why"] != fl.IncidentWaitReadRefused { // 18.38
-			t.Errorf("the run says %v at %v", r["why"], r["node"])
+		if r := w.run(run); r["node"] != "approval" || r["incident_code"] != fl.IncidentWaitReadRefused { // 18.38
+			t.Errorf("the run says %v at %v", r["incident_code"], r["node"])
 		}
 	})
 }
@@ -443,8 +443,8 @@ func TestDeletedRecordIncident(t *testing.T) {
 		if st := w.steps(run); w.waitStatus(run) != fl.WaitGone || codeOf(st["approval"]) != fl.IncidentWaitRecordGone || st["pay"] != nil || pays.count() != 0 {
 			t.Errorf("the wait %v, the steps %v, %d sends", w.waits(run), st, pays.count())
 		}
-		if r := w.run(run); r["node"] != "approval" || r["why"] != fl.IncidentWaitRecordGone { // 18.38
-			t.Errorf("the run says %v at %v", r["why"], r["node"])
+		if r := w.run(run); r["node"] != "approval" || r["incident_code"] != fl.IncidentWaitRecordGone { // 18.38
+			t.Errorf("the run says %v at %v", r["incident_code"], r["node"])
 		}
 	})
 }
@@ -459,7 +459,7 @@ func TestAgentForPersonStaysInTheRunChain(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
-		for _, c := range []struct{ maker, ends string }{{"ann:agent:bot", fl.RunIncident}, {"ann:person", fl.RunDone}} {
+		for _, c := range []struct{ maker, ends string }{{"ann:agent:bot", fl.RunIncident}, {"ann:person", fl.RunCompleted}} {
 			w := newAuthWorld(t, mk)
 			pays := tapPays(t)
 			fid, _ := w.setUp(cbDef(cbWait, cbPay), noBotPays)
@@ -486,7 +486,7 @@ func TestFlowStartedByFlowCarriesTheChain(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
-		for _, c := range []struct{ maker, ends string }{{"ann:agent:bot", fl.RunIncident}, {"ann:person", fl.RunDone}} {
+		for _, c := range []struct{ maker, ends string }{{"ann:agent:bot", fl.RunIncident}, {"ann:person", fl.RunCompleted}} {
 			w := newAuthWorld(t, mk)
 			a, av := w.flow("a", `{"trigger":{"type":"chargeback.create"},"steps":[`+cbRemit1+`]}`)
 			b, bv := w.flow("b", `{"trigger":{"type":"remittance.create"},"steps":[{"stepId":"look","operationId":"get_chargeback","parameters":{"id":"$input.chargeback_id"}}]}`)
@@ -546,10 +546,10 @@ func TestFlowsThatStartEachOtherStopAtTheChainBound(t *testing.T) {
 			switch r["status"] {
 			case fl.RunIncident:
 				incidents++
-				if r["why"] != fl.WhyChain || r["node"] != nil { // 18.38: the bound, no step
-					t.Errorf("the run at the bound says %v at %v", r["why"], r["node"])
+				if r["incident_code"] != fl.IncidentChain || r["node"] != nil { // 18.38: the bound, no step
+					t.Errorf("the run at the bound says %v at %v", r["incident_code"], r["node"])
 				}
-			case fl.RunDone:
+			case fl.RunCompleted:
 				done++
 			}
 		}
@@ -585,7 +585,7 @@ func TestARunWithNoStarterIsNeverDirect(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
-		for _, c := range []struct{ name, cond, ends string }{{"direct", `,{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}`, fl.RunIncident}, {"any", ``, fl.RunDone}} {
+		for _, c := range []struct{ name, cond, ends string }{{"direct", `,{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}`, fl.RunIncident}, {"any", ``, fl.RunCompleted}} {
 			w := newAuthWorld(t, mk)
 			fid, vid := w.flow("a", cbDef(cbRemit1)) // the version is never put in force: the run is started by hand below
 			activate(w.t, w.app, "", Chargeback{}, chargebackRows(fid))
@@ -662,11 +662,11 @@ func TestRemovedOperationIncident(t *testing.T) {
 	if got := w2.ends(run); got != fl.RunIncident {
 		t.Fatalf("%s: %v", got, w2.steps(run))
 	}
-	if r := w2.record("/chargebacks/" + rec); r["status"] != "approved" || codeOf(w2.steps(run)["pay"]) != fl.CallOperationGone || w2.waitStatus(run) != fl.WaitMatched { // 18.38: a failed row, not none
+	if r := w2.record("/chargebacks/" + rec); r["status"] != "approved" || codeOf(w2.steps(run)["pay"]) != fl.IncidentOperationGone || w2.waitStatus(run) != fl.WaitMatched { // 18.38: a failed row, not none
 		t.Errorf("the chargeback %v, the steps %v, the wait %v", r, w2.steps(run), w2.waits(run))
 	}
-	if r := w2.run(run); r["node"] != "pay" || r["why"] != fl.CallOperationGone {
-		t.Errorf("the run says %v at %v", r["why"], r["node"])
+	if r := w2.run(run); r["node"] != "pay" || r["incident_code"] != fl.IncidentOperationGone {
+		t.Errorf("the run says %v at %v", r["incident_code"], r["node"])
 	}
 }
 
@@ -691,7 +691,7 @@ func TestRestartAndNewVersion(t *testing.T) {
 	if code, _, b := w2.approve("carol:person", rec, ""); code != 200 {
 		t.Fatalf("approve: %d %s", code, b)
 	}
-	if got := w2.ends(run); got != fl.RunDone {
+	if got := w2.ends(run); got != fl.RunCompleted {
 		t.Fatalf("%s: %v", got, w2.steps(run))
 	}
 	r := w2.run(run)
@@ -781,7 +781,7 @@ func (w *flowWorld) paidBy(fid string, pays *payCalls) bool {
 	}
 	got := w.ends(run)
 	paid := w.record("/chargebacks/" + rec)["status"] == "paid"
-	if (got == fl.RunDone) != paid || paid != (pays.count() == 1) {
+	if (got == fl.RunCompleted) != paid || paid != (pays.count() == 1) {
 		w.t.Fatalf("the run is %s, paid %v, %d sends: %v", got, paid, pays.count(), w.steps(run))
 	}
 	return paid

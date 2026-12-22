@@ -117,7 +117,7 @@ func TestAValueTermIsCheckedAtTheSave(t *testing.T) {
 		"a product into json":     {`{"meta":{"*":[{"ref":"$input.amount"},2]}}`, condition.FaultKindMismatch},
 		"a reference into json":   {`{"meta":"$input.amount"}`, condition.FaultKindMismatch},
 		"a scalar into json":      {`{"meta":5}`, condition.FaultKindMismatch},
-		"a literal object to int": {`{"amount":{"literal":{"a":1}}}`, faultSchema},
+		"a literal object to int": {`{"amount":{"literal":{"a":1}}}`, faultWrongType},
 		"a literal text to int":   {`{"amount":{"literal":"x"}}`, condition.FaultKindMismatch},
 		"a literal and more":      {`{"amount":{"literal":5,"x":1}}`, condition.FaultNotScalar},
 		"a text under *":          {`{"amount":{"*":[{"ref":"$input.note"},2]}}`, condition.FaultKindMismatch},
@@ -126,7 +126,7 @@ func TestAValueTermIsCheckedAtTheSave(t *testing.T) {
 		"values":                  {`{"amount":{"values":{"resource":"ticket","field":"amount"}}}`, condition.FaultNotScalar},
 		"a path":                  {`{"amount":{"path":{"resource":"ticket","edge":"id","from":"x"}}}`, condition.FaultNotScalar},
 		"a field of a record":     {`{"amount":{"ref":"$record.amount"}}`, condition.FaultBadReference},
-		"a null":                  {`{"amount":null}`, faultSchema},
+		"a null":                  {`{"amount":null}`, faultWrongType},
 	} {
 		def := `{"trigger":{"type":"refund_request.create"},"steps":[{"stepId":"s","operationId":"create_ticket","requestBody":` + x.body + `}]}`
 		_, _, errs := validate([]byte(def), c, time.Now(), none)
@@ -147,7 +147,7 @@ func TestAValueTermIsCheckedAtTheSave(t *testing.T) {
 func TestDecidedAtIsTheRowsInstant(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 19, 10, 0, 0, 123456000, time.UTC)
-	if got := DecidedAt(map[string]any{DecidedAtKey: model.TimeText(at)}); !got.Equal(at) {
+	if got := DecidedAt(map[string]any{FieldDecidedAt: model.TimeText(at)}); !got.Equal(at) {
 		t.Errorf("the instant %v, want %v", got, at)
 	}
 	if got := DecidedAt(map[string]any{}); !got.IsZero() {

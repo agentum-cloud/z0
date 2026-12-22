@@ -32,7 +32,7 @@ func PlanOf(run map[string]any) []string {
 // Law: FlowMoves.plan_has_target
 func planning(ctx context.Context, req model.Request, rec map[string]any) error {
 	if versionlife.Str(req.Old, "status") != RunCompensating || versionlife.Str(rec, "status") != RunCompensating {
-		return model.FieldError{Field: "/planned", Code: "not_compensating", Detail: "a plan is made for a run that compensates"}
+		return model.FieldError{Field: "/planned", Code: CodeRunNotCompensating, Detail: "a plan is made for a run that compensates"}
 	}
 	_, steps, rows, err := stepsAndRows(ctx, req.Old)
 	if err != nil {
@@ -48,9 +48,9 @@ func planning(ctx context.Context, req model.Request, rec map[string]any) error 
 		switch {
 		case strings.HasPrefix(node, UndoPrefix):
 		case status == StepActive && calls[node]:
-			return model.FieldError{Field: "/planned", Code: "step_unknown", Detail: "a step was sent and has no answer: it is resolved under its own key before the plan"}
+			return model.FieldError{Field: "/planned", Code: CodeStepUnknown, Detail: "a step was sent and has no answer: it is resolved under its own key before the plan"}
 		case status == StepFailed && unknownOutcome(r):
-			return model.FieldError{Field: "/planned", Code: OutcomeUnknown, Detail: "a step may have an effect that no read can find: a person looks at the target and settles the step (settle), or ends the run (terminate)"}
+			return model.FieldError{Field: "/planned", Code: IncidentOutcomeUnknown, Detail: "a step may have an effect that no read can find: a person looks at the target and settles the step (settle), or ends the run (terminate)"}
 		case status == StepCompleted:
 			done[node] = true
 		}
@@ -74,7 +74,7 @@ func stepsAndRows(ctx context.Context, run map[string]any) (any, []Step, []map[s
 	case err != nil:
 		return nil, nil, nil, err
 	case !found:
-		return nil, nil, nil, model.FieldError{Field: "/flow_version_id", Code: "not_found", Detail: "the version of the run is not there: no plan can be made"}
+		return nil, nil, nil, model.FieldError{Field: "/flow_version_id", Code: model.CodeUnknownReference, Detail: "the version of the run is not there: no plan can be made"}
 	}
 	steps, err := StepsOf(ver["definition"])
 	if err != nil {
@@ -134,7 +134,7 @@ func latestRows(rows []map[string]any) map[string]map[string]any {
 func unknownOutcome(row map[string]any) bool {
 	o, _ := row["outcome"].(map[string]any)
 	no, _ := o["no"].(map[string]any)
-	return no["code"] == OutcomeUnknown
+	return no["code"] == IncidentOutcomeUnknown
 }
 
 // openRow says a step row was sent and has no stored outcome, whatever its status: active with a send (its request may be in flight, or may have
@@ -143,7 +143,7 @@ func unknownOutcome(row map[string]any) bool {
 func openRow(row map[string]any) bool {
 	switch versionlife.Str(row, "status") {
 	case StepActive:
-		return !instant(row[SentAtKey]).IsZero()
+		return !instant(row[FieldSentAt]).IsZero()
 	case StepFailed:
 		return unknownOutcome(row)
 	}
@@ -152,7 +152,7 @@ func openRow(row map[string]any) bool {
 
 // openTry is the refusal of a move or a row that would open a node's next try while the node's latest row is open (openRow).
 func openTry(field string) error {
-	return model.FieldError{Field: field, Code: OutcomeUnknown, Detail: "a step was sent and has no stored outcome: a new try is sent under a new key and could make it twice; " +
+	return model.FieldError{Field: field, Code: IncidentOutcomeUnknown, Detail: "a step was sent and has no stored outcome: a new try is sent under a new key and could make it twice; " +
 		"wait for its answer, or, once the run is an incident, look at the target and settle the step (settle), or end the run (terminate)"}
 }
 
@@ -190,7 +190,7 @@ func nothingToUndo(ctx context.Context, run map[string]any) error {
 	if err != nil || len(undoTargets(steps, rows)) > 0 {
 		return err
 	}
-	return model.FieldError{Field: "/status", Code: "nothing_to_undo", Detail: "no step of this run that was sent declares compensate: nothing to undo; terminate ends the run"}
+	return model.FieldError{Field: "/status", Code: IncidentNothingToUndo, Detail: "no step of this run that was sent declares compensate: nothing to undo; terminate ends the run"}
 }
 
 // undoneStep says the step row may become compensated: its run compensates and has its plan, the step is in it, and the row of its undo is completed.
@@ -202,16 +202,16 @@ func undoneStep(ctx context.Context, step map[string]any) error {
 	case err != nil:
 		return err
 	case !found || versionlife.Str(run, "status") != RunCompensating:
-		return model.FieldError{Field: "/status", Code: "not_running", Detail: "a step is undone by a run that compensates"}
+		return model.FieldError{Field: "/status", Code: CodeRunNotCompensating, Detail: "a step is undone by a run that compensates"}
 	case run["planned"] != true || !slices.Contains(PlanOf(run), node):
-		return model.FieldError{Field: "/status", Code: "not_undone", Detail: "a step is compensated when it is in the plan of its run"}
+		return model.FieldError{Field: "/status", Code: CodeNotUndone, Detail: "a step is compensated when it is in the plan of its run"}
 	}
 	undone, err := rd.List(ResStep, 1, model.CondEq("flow_run_id", runID), model.CondEq("node", UndoPrefix+node), model.CondEq("status", StepCompleted))
 	if err != nil {
 		return err
 	}
 	if len(undone) == 0 {
-		return model.FieldError{Field: "/status", Code: "not_undone", Detail: "the undo of the step has no completed row"}
+		return model.FieldError{Field: "/status", Code: CodeNotUndone, Detail: "the undo of the step has no completed row"}
 	}
 	return nil
 }
@@ -223,9 +223,11 @@ func undoStep(ctx context.Context, runID, step string) error {
 	case err != nil:
 		return err
 	case !found:
-		return model.FieldError{Field: "/flow_run_id", Code: "not_found", Detail: "no such run"}
-	case versionlife.Str(run, "status") != RunCompensating || run["planned"] != true || !slices.Contains(PlanOf(run), step):
-		return model.FieldError{Field: "/flow_run_id", Code: "not_running", Detail: "an undo is made for a step of the plan of a run that compensates"}
+		return model.FieldError{Field: "/flow_run_id", Code: model.CodeUnknownReference, Detail: "no such run"}
+	case versionlife.Str(run, "status") != RunCompensating:
+		return model.FieldError{Field: "/flow_run_id", Code: CodeRunNotCompensating, Detail: "an undo is made for a run that compensates"}
+	case run["planned"] != true || !slices.Contains(PlanOf(run), step):
+		return model.FieldError{Field: "/flow_run_id", Code: CodeNotUndone, Detail: "an undo is made for a step of the plan of its run"}
 	}
 	return nil
 }

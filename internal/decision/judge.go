@@ -284,7 +284,7 @@ func (j *Judge) compiled(resource string, table any) *Plan {
 	}
 	for _, w := range t.Warnings { // a handler that left the code: its rows stay in force, said once, never refused (refused at save)
 		if w.Code == WarnHandlerUnknown {
-			slog.Warn("policy: "+w.Code+": "+resource, "pointer", w.Pointer, "detail", w.Detail)
+			slog.Warn("policy: "+w.Code+": "+resource, "field", w.Field, "detail", w.Detail)
 		}
 	}
 	if j.seen == nil {

@@ -159,17 +159,17 @@ CREATE TABLE "flow_runs" (
   "started_via" jsonb NULL,
   "trigger_key" text NULL,
   "record_id" text NULL,
-  "one_per_record" boolean NOT NULL,
+  "one_run_per_record" boolean NOT NULL,
   "status" text NOT NULL,
   "node" text NULL,
-  "why" text NULL,
+  "incident_code" text NULL,
   "try" bigint NOT NULL,
   "paused_at" timestamptz NULL,
   "planned" boolean NOT NULL,
   "plan" jsonb NULL,
-  "undoing" boolean NOT NULL,
+  "compensation_started" boolean NOT NULL,
   "due_at" timestamptz NULL,
-  "settled" jsonb NULL,
+  "settlement" jsonb NULL,
   "flow_id" uuid NULL,
   "flow_version_id" uuid NULL,
   PRIMARY KEY ("id")
@@ -177,7 +177,7 @@ CREATE TABLE "flow_runs" (
 
 CREATE UNIQUE INDEX "flow_runs_trigger_key_key" ON "flow_runs" ("trigger_key") WHERE (deleted_at IS NULL);
 
-CREATE UNIQUE INDEX "flow_runs_one_live_key" ON "flow_runs" ("flow_id", "record_id") WHERE ((deleted_at IS NULL) AND one_per_record AND (status = ANY (ARRAY['running'::text, 'paused'::text, 'incident'::text, 'compensating'::text])));
+CREATE UNIQUE INDEX "flow_runs_one_live_key" ON "flow_runs" ("flow_id", "record_id") WHERE ((deleted_at IS NULL) AND one_run_per_record AND (status = ANY (ARRAY['running'::text, 'paused'::text, 'incident'::text, 'compensating'::text])));
 
 CREATE INDEX "flow_runs_record_id_all_idx" ON "flow_runs" ("record_id");
 
@@ -249,13 +249,13 @@ CREATE TABLE "flow_waits" (
   "node" text NOT NULL,
   "try" bigint NOT NULL,
   "resource" text NOT NULL,
-  "target_id" text NOT NULL,
+  "record_id" text NOT NULL,
   "until" jsonb NOT NULL,
   "deadline" timestamptz NOT NULL,
   "deadline_kind" text NOT NULL,
   "decided_at" timestamptz NOT NULL,
   "status" text NOT NULL,
-  "woken_by" text NULL,
+  "wake_event_id" text NULL,
   "ended_code" text NULL,
   "flow_run_id" uuid NOT NULL,
   PRIMARY KEY ("id")
@@ -263,13 +263,13 @@ CREATE TABLE "flow_waits" (
 
 CREATE UNIQUE INDEX "flow_waits_flow_run_id_node_try_key" ON "flow_waits" ("flow_run_id", "node", "try") WHERE (deleted_at IS NULL);
 
-CREATE INDEX "flow_waits_waiting_idx" ON "flow_waits" ("resource", "target_id") WHERE (status = 'waiting'::text);
+CREATE INDEX "flow_waits_waiting_idx" ON "flow_waits" ("resource", "record_id") WHERE (status = 'waiting'::text);
 
 CREATE INDEX "flow_waits_created_at_id_idx" ON "flow_waits" ("created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "flow_waits_updated_at_id_idx" ON "flow_waits" ("updated_at", "id") WHERE (deleted_at IS NULL);
 
-CREATE INDEX "flow_waits_target_id_created_at_id_idx" ON "flow_waits" ("target_id", "created_at", "id") WHERE (deleted_at IS NULL);
+CREATE INDEX "flow_waits_record_id_created_at_id_idx" ON "flow_waits" ("record_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "flow_waits_status_created_at_id_idx" ON "flow_waits" ("status", "created_at", "id") WHERE (deleted_at IS NULL);
 

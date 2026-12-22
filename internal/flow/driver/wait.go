@@ -18,7 +18,7 @@ import (
 )
 
 // The wait step of the driver (docs/flow.md, "Waiting"). A wait has no row in flow_steps while it waits: its row in
-// flow_waits is its state, made and settled by the Hook of flow_waits (internal/flow/wait.go), which reads the record and the database's clock.
+// flow_waits is its state, made and ended by the Hook of flow_waits (internal/flow/wait.go), which reads the record and the database's clock.
 // The row of the step is made once, when the wait has ended: completed as matched, or failed with the code of the incident.
 
 // ChainOf is the chain of the run (its record, or what a start knows of it), the Via of its account (the root's principalOf): the accounts its starter acted
@@ -43,7 +43,7 @@ func (r *Runner) pollEvery() time.Duration {
 
 // nextLook is when the wait's own row looks at the wait w again: min(deadline, t0 + k·P), the first such instant after now, where t0 is the
 // instant the wait was made. Every due is an instant of the clock the Hook wrote the wait by (its created_at plus whole periods, or its
-// deadline); this instance's clock only picks k. A deadline this clock has passed while the Hook's had not (the settle said not yet) is looked at a
+// deadline); this instance's clock only picks k. A deadline this clock has passed while the Hook's had not (it said not yet) is looked at a
 // second later, never now.
 // Law: FlowWait.own_row_due
 func (r *Runner) nextLook(w map[string]any) time.Time {
@@ -92,7 +92,7 @@ func (r *Runner) waitRow(node string) (w map[string]any, tag string, ok bool) {
 	return r.Get("/flow_waits/" + Str(last, "id"))
 }
 
-// wait does a wait step: registers the wait, asks the Hook to settle it, or, once it has ended, makes the row of the step in the end it came to. Its
+// wait does a wait step: registers the wait, asks the Hook to end it, or, once it has ended, makes the row of the step in the end it came to. Its
 // `when` is judged when it registers, at the instant the wait row keeps, and never again while that row stands: a `when` that reads now and turns
 // FALSE in the middle of the wait never skips it (retried says the step's failed row of a lower try was made again: it is not judged then either).
 // Law: FlowSteps.when_kept_at_stored_instant
@@ -107,7 +107,7 @@ func (r *Runner) wait(tag string, def any, steps []fl.Step, s fl.Step, rd fl.Rea
 		if s.When != nil && !retried {
 			switch t, err := fl.Judge(s.When, at, r.Engine.Ops.FoldOf(def), r.Engine.Ops.Slots(def, steps, rd)); {
 			case err != nil || t == model.TriUnknown:
-				return false, r.incident(tag, fl.WhyWhen, s.ID) //mutant:equivalent negate-bool the run is an incident: a drive again reads it and stops
+				return false, r.incident(tag, fl.IncidentWhen, s.ID) //mutant:equivalent negate-bool the run is an incident: a drive again reads it and stops
 			case t == model.TriFalse:
 				return r.Skip(s, runTry, at)
 			}
@@ -116,14 +116,14 @@ func (r *Runner) wait(tag string, def any, steps []fl.Step, s fl.Step, rd fl.Rea
 	}
 	if Str(w, "status") == fl.WaitWaiting {
 		// One look, for a drive that comes while the wait waits (a resume after its deadline): never a RetryAt, since only the wait's own row
-		// looks at it again, and a settle leaves the row that drives the run on.
-		switch res, err := r.trySettle(w, wtag, ""); {
+		// looks at it again, and its end leaves the row that drives the run on.
+		switch res, err := r.tryEndWait(w, wtag, ""); {
 		case err != nil:
 			return false, err
 		case res == reread:
 			return true, nil
 		}
-		return false, nil // settled (its row drives on), not yet (its own row looks), or the run is not running (a move of a person drives it)
+		return false, nil // ended (its row drives on), not yet (its own row looks), or the run is not running (a move of a person drives it)
 	}
 	if status, outcome, ok := fl.WaitEnd(w); ok { // the one end the Hook of the step takes over this wait
 		return r.EndStep(s, tryOf(w), status, outcome, fl.DecidedAt(w))
@@ -149,12 +149,12 @@ func (r *Runner) Register(tag string, def any, steps []fl.Step, s fl.Step, rd fl
 	v, ok := fl.Value(s.Wait.ID, false, r.Engine.Ops.Env(def, steps, rd, at)) //mutant:equivalent negate-bool an id is a reference, read as stored: no number in it
 	target, _ := v.(string)
 	if !ok || target == "" { // a reference to a step that did not complete, or to a NULL: nothing to wait for
-		return false, r.incident(tag, fl.WhyValue, s.ID)
+		return false, r.incident(tag, fl.IncidentValue, s.ID)
 	}
 	body := map[string]any{
-		"flow_run_id": r.ID, "node": s.ID, "try": try, "resource": s.Wait.Resource, "target_id": target, "until": s.Wait.UntilRaw,
+		"flow_run_id": r.ID, "node": s.ID, "try": try, "resource": s.Wait.Resource, "record_id": target, "until": s.Wait.UntilRaw,
 		"deadline": wall().UTC().Format(time.RFC3339), "deadline_kind": fl.DeadlineDuration, // the Hook writes both from its own clock and the definition
-		fl.DecidedAtKey: model.TimeText(at), // the instant the `when` was judged at, never the Hook's clock
+		fl.FieldDecidedAt: model.TimeText(at), // the instant the `when` was judged at, never the Hook's clock
 	}
 	code, m, _ := r.Do(r.Ctx, "POST", "/flow_waits", body)
 	switch code {
@@ -172,38 +172,38 @@ func (r *Runner) Register(tag string, def any, steps []fl.Step, s fl.Step, rd fl
 				return r.EndStep(s, try, fl.StepFailed, NoCode(c), at)
 			}
 		}
-		if slices.Contains(codes, "not_running") {
+		if slices.Contains(codes, fl.CodeRunNotRunning) {
 			return false, nil
 		}
 	}
 	return r.bookkeeping(code)
 }
 
-type settleResult int
+type waitResult int
 
 const (
-	settled settleResult = iota // the Hook ended the wait
+	waitEnded waitResult = iota // the Hook ended the wait
 	notYet                      // the record does not meet `until` and the deadline has not come: nothing was written
 	reread                      // another runner was first
 	halted                      // the run is not running
 )
 
-// trySettle asks the Hook of the wait to end it, with the version of the row read; by is the id of the event that woke the run, empty for the poll.
-func (r *Runner) trySettle(w map[string]any, tag, by string) (settleResult, error) {
-	body := map[string]any{"woken_by": nil}
+// tryEndWait asks the Hook of the wait to end it, with the version of the row read; by is the id of the event that woke the run, empty for the poll.
+func (r *Runner) tryEndWait(w map[string]any, tag, by string) (waitResult, error) {
+	body := map[string]any{fl.FieldWakeEventID: nil}
 	if by != "" {
-		body["woken_by"] = by
+		body[fl.FieldWakeEventID] = by
 	}
 	code, m, _ := r.Do(r.Ctx, "PATCH", "/flow_waits/"+Str(w, "id"), body, "If-Match", tag)
 	codes := faultCodes(m)
 	switch {
 	case code == 200:
-		return settled, nil
-	case code == 412 || code == 409 || code == 422 && slices.Contains(codes, "not_waiting"):
+		return waitEnded, nil
+	case code == 412 || code == 409 || code == 422 && slices.Contains(codes, fl.CodeNotWaiting):
 		return reread, nil
-	case code == 422 && slices.Contains(codes, fl.WaitNotDue):
+	case code == 422 && slices.Contains(codes, fl.CodeNotDue):
 		return notYet, nil
-	case code == 422 && slices.Contains(codes, "not_running"):
+	case code == 422 && slices.Contains(codes, fl.CodeRunNotRunning):
 		return halted, nil
 	case code >= 400 && code < 500 && code != 408 && code != 429:
 		return halted, fmt.Errorf("flow: the wait %s was refused: %d", Str(w, "id"), code)
@@ -211,11 +211,11 @@ func (r *Runner) trySettle(w map[string]any, tag, by string) (settleResult, erro
 	return halted, r.later()
 }
 
-// Wake is the delivery of a write of a record some run waits for: it asks the Hook to settle each wait on the record, and nothing else. It never
-// asks to be delivered again and moves no row: a wait it does not end is its own row's to look at, and a settle leaves the row that drives the run.
+// Wake is the delivery of a write of a record some run waits for: it asks the Hook to end each wait on the record, and nothing else. It never
+// asks to be delivered again and moves no row: a wait it does not end is its own row's to look at, and an end leaves the row that drives the run.
 // Law: FlowWait.polled_by_own_registration
 func (r *Runner) Wake(ev model.Event) error {
-	page, _, ok := r.Get("/flow_waits?limit=200&status=" + fl.WaitWaiting + "&target_id=" + url.QueryEscape(ev.RecordID)) // an id is of one resource
+	page, _, ok := r.Get("/flow_waits?limit=200&status=" + fl.WaitWaiting + "&record_id=" + url.QueryEscape(ev.RecordID)) // an id is of one resource
 	if !ok {
 		return errors.New("flow: the waits for a record could not be read")
 	}
@@ -231,21 +231,21 @@ func (r *Runner) Wake(ev model.Event) error {
 			first = firstErr(first, errors.New("flow: a wait could not be read"))
 			continue
 		}
-		if _, err := r.trySettle(w, tag, ev.ID); err != nil {
+		if _, err := r.tryEndWait(w, tag, ev.ID); err != nil {
 			first = firstErr(first, err)
 		}
 	}
 	return first
 }
 
-// Poll is the delivery of the wait's own row (flowPollTag), which its create left when it ended waiting (ev.RecordID is the wait): it settles
+// Poll is the delivery of the wait's own row (flowPollTag), which its create left when it ended waiting (ev.RecordID is the wait): it ends
 // that wait alone and answers that wait's RetryAt or none, never a drive's. Not yet, it answers min(deadline, t0 + k·P); a wait no longer waiting
 // ends its row. A run that is not running (paused) is looked at as a waiting run is until the deadline, then once more, at deadline + P (this
 // clock's), and the row ends at that look if the run is still not running: a resume that lands while this clock is past the deadline and the
-// database's is not (its drive finds the wait not due, and leaves it to this row) is settled by that one look, at most P late. A resume after
-// the row ended reads the database's clock at or past the deadline, and its drive settles the wait. That rests on one assumption about the
-// world: this instance's clock and the database's are less than P apart. A settle refused for a reason no waiting mends (the run or its version gone, the node no wait) makes the run an incident, as
-// its own drive did before the wait had a row. A settle it makes leaves the row that drives the run (Match): this delivery drives nothing.
+// database's is not (its drive finds the wait not due, and leaves it to this row) is met by that one look, at most P late. A resume after
+// the row ended reads the database's clock at or past the deadline, and its drive ends the wait. That rests on one assumption about the
+// world: this instance's clock and the database's are less than P apart. An end refused for a reason no waiting mends (the run or its version gone, the node no wait) makes the run an incident, as
+// its own drive did before the wait had a row. An end it makes leaves the row that drives the run (Match): this delivery drives nothing.
 // Law: FlowWait.row_ends
 func (r *Runner) Poll(ev model.Event) error {
 	code, w, tag := r.Do(r.Ctx, "GET", "/flow_waits/"+url.PathEscape(ev.RecordID), nil)
@@ -259,15 +259,15 @@ func (r *Runner) Poll(ev model.Event) error {
 	if Str(w, "status") != fl.WaitWaiting {
 		return nil
 	}
-	res, err := r.trySettle(w, tag, "")
+	res, err := r.tryEndWait(w, tag, "")
 	var wait *outbox.WaitError
 	switch {
 	case errors.As(err, &wait):
 		return err
 	case err != nil:
-		slog.Warn("flow: the settle of a wait was refused", "wait", ev.RecordID, "error", err.Error())
-		return (&Runner{Engine: r.Engine, Ctx: r.Ctx, API: r.API, ID: Str(w, "flow_run_id")}).stuck(fl.WhyDriver, Str(w, "node"))
-	case res == reread: // another settle was first, or this one could not be serialized: read again
+		slog.Warn("flow: the end of a wait was refused", "wait", ev.RecordID, "error", err.Error())
+		return (&Runner{Engine: r.Engine, Ctx: r.Ctx, API: r.API, ID: Str(w, "flow_run_id")}).stuck(fl.IncidentDriver, Str(w, "node"))
+	case res == reread: // another end was first, or this one could not be serialized: read again
 		return r.later()
 	case res == halted: // the run is not running
 		d, err := time.Parse(time.RFC3339Nano, Str(w, "deadline"))

@@ -232,7 +232,7 @@ func TestOneLiveRunPerRecord(t *testing.T) {
 		if n := lines("a run of the flow is live"); n != 2 { // one for each flow
 			t.Errorf("%d log lines, want 2 (one for each flow)", n)
 		}
-		eventually(t, "the run of a is done", func() bool { runs := w.runsOf(a, 0); return len(runs) == 1 && runs[0]["status"] == fl.RunDone })
+		eventually(t, "the run of a is done", func() bool { runs := w.runsOf(a, 0); return len(runs) == 1 && runs[0]["status"] == fl.RunCompleted })
 		w.edit("PATCH", rec, `{"amount":10}`)
 		w.waitRuns(a, 2)
 	})
@@ -262,7 +262,7 @@ func TestManualStartRefusals(t *testing.T) {
 		activate(t, w.app, "", Refund{}, `[{"key":"hide","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"amount","gt":8000}]},"then":{"effect":"deny"}},`+refundRows(fid)[1:])
 		gone, nowhere := start(vid, hidden)
 		code, absent := start(vid, "7c9e6679-7425-40de-944b-e07fc1f90ae7")
-		if gone != 422 || code != 422 || !strings.Contains(toJSON(absent["errors"]), "not_found") || absent["code"] != "hook_refused" {
+		if gone != 422 || code != 422 || !strings.Contains(toJSON(absent["errors"]), "unknown_reference") || absent["code"] != "hook_refused" {
 			t.Errorf("a record that is not there: %d %v; unreadable: %d %v", code, absent, gone, nowhere)
 		}
 		for _, m := range []map[string]any{absent, nowhere} { // what differs by request only
@@ -277,7 +277,7 @@ func TestManualStartRefusals(t *testing.T) {
 		if code != 201 || m["record_id"] != big || m["started_by"] != "ann" {
 			t.Fatalf("a good start: %d %v", code, m)
 		}
-		if got := w.ends(m["id"].(string)); got != fl.RunDone {
+		if got := w.ends(m["id"].(string)); got != fl.RunCompleted {
 			t.Errorf("the run is %s", got)
 		}
 		activate(t, w.app, "", flowRun{}, `[{"key":"read","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}}]`)
@@ -423,7 +423,7 @@ func TestManualStartBody(t *testing.T) {
 		if code, m := start(`{"flow_id":"` + draft + `","record_id":"` + a[0] + `"}`); code != 422 || !strings.Contains(toJSON(m["errors"]), "not_active") {
 			t.Errorf("a flow with no version in force: %d %v", code, m)
 		}
-		if code, m := start(`{"flow_id":"7c9e6679-7425-40de-944b-e07fc1f90ae7","record_id":"` + a[0] + `"}`); code != 422 || !strings.Contains(toJSON(m["errors"]), "not_found") {
+		if code, m := start(`{"flow_id":"7c9e6679-7425-40de-944b-e07fc1f90ae7","record_id":"` + a[0] + `"}`); code != 422 || !strings.Contains(toJSON(m["errors"]), "unknown_reference") {
 			t.Errorf("a flow that is not there: %d %v", code, m)
 		}
 		if runs := append(w.runsOf(fid, 0), append(w.runsOf(other, 0), w.runsOf(draft, 0)...)...); len(runs) != 0 {
@@ -483,10 +483,10 @@ func TestOnePerRecordOfAnEngineRunIsTheFlows(t *testing.T) {
 		}{{"on", true, false}, {"off", false, true}} {
 			fid := w.make("/flows", `{"name":"`+c.name+`","one_run_per_record":`+strconv.FormatBool(c.flowOn)+`}`)
 			vid := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+trigDef(`{"type":"refund.update"}`, "1h")+`}`)
-			body := `{"flow_id":"` + fid + `","flow_version_id":"` + vid + `","started_by":"bob","trigger_key":"k-` + c.name + `","one_per_record":` + strconv.FormatBool(c.bodyOn) + `}`
+			body := `{"flow_id":"` + fid + `","flow_version_id":"` + vid + `","started_by":"bob","trigger_key":"k-` + c.name + `","one_run_per_record":` + strconv.FormatBool(c.bodyOn) + `}`
 			code, _, b := apiReq(w.app.carry(t.Context()), w.app.engineAPI, "POST", "/flow_runs", body)
 			var run struct {
-				One bool `json:"one_per_record"`
+				One bool `json:"one_run_per_record"`
 			}
 			if err := json.Unmarshal([]byte(b), &run); code != 201 || err != nil || run.One != c.flowOn {
 				t.Errorf("a flow with the option %v and a body that says %v: %d %s", c.flowOn, c.bodyOn, code, b)
@@ -510,7 +510,7 @@ func TestAVoteStartsTheFlowOfApprovalCreate(t *testing.T) {
 		if in, _ := run["input"].(map[string]any); run["record_id"] != vote || run["started_by"] != "ann" || in["id"] != vote || in["approval_request_id"] != req {
 			t.Fatalf("the run of the vote: %v", run)
 		}
-		if got := w.ends(run["id"].(string)); got != fl.RunDone {
+		if got := w.ends(run["id"].(string)); got != fl.RunCompleted {
 			t.Errorf("the run is %s", got)
 		}
 	})

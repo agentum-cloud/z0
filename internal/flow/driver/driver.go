@@ -207,15 +207,15 @@ const flowWakeTag = "wake"
 // flowPollTag marks the create of a wait that ended waiting: the wait's own row, keyed by the wait (run, node, try), which looks at it (Poll).
 const flowPollTag = "poll"
 
-// flowDriveTag marks a settle that moved a wait out of waiting to an end (matched, timeout, gone): flowDriveTag + the run, whose drive goes on
-// from the row the settle left in its own transaction, whichever delivery settled it.
+// flowDriveTag marks a write that moved a wait out of waiting to an end (matched, timed_out, gone): flowDriveTag + the run, whose drive goes on
+// from the row that write left in its own transaction, whichever delivery made it.
 const flowDriveTag = "drive:"
 
 // waitTags are the rows a write of a wait leaves: one poll row for a create that ends waiting (a create that ends at once leaves none), one drive
-// row for a settle to an end (the Hook of a wait takes a write from waiting only: a settle or a stop's cancel, which leaves none, as the move
+// row for a write that ends it (the Hook of a wait takes a write from waiting only: an end or a stop's cancel, which leaves none, as the move
 // drives the run). The drive row is a drive of the run at any time, which FlowWait.polled_by_own_registration allows (the drive inside a
 // delivery is arbitrary, its h₂ any); each step still has one outcome by FlowDecide's keys (FlowDecide.one_decision_per_try) and its
-// conditional settle (FlowDecide.two_drives_one_commits); and the settle and its drive row commit in one transaction:
+// conditional end (FlowDecide.two_drives_one_commits); and the end and its drive row commit in one transaction:
 // Law: Outbox.outbox_atomic_all
 func waitTags(r model.Request) []string {
 	_, _, ended := fl.WaitEnd(r.New)
@@ -243,7 +243,7 @@ func (e *Engine) waitedFor(ctx context.Context, r model.Request) bool {
 	if id == "" {
 		return false
 	}
-	ws, err := model.ReaderFrom(ctx).List(fl.ResWait, 1, model.CondEq("resource", r.Resource), model.CondEq("target_id", id), model.CondEq("status", fl.WaitWaiting))
+	ws, err := model.ReaderFrom(ctx).List(fl.ResWait, 1, model.CondEq("resource", r.Resource), model.CondEq("record_id", id), model.CondEq("status", fl.WaitWaiting))
 	if err != nil {
 		readFailed("flow: the waits for a write could not be read", err, "resource", r.Resource)
 	}
@@ -278,13 +278,13 @@ func (e *Engine) matchTriggers(ctx context.Context, r model.Request) []string {
 	}
 	// every flow of the type or with a date on the resource (the flows whose version in force has it, copied to the flow by its activation), a page
 	// at a time, oldest first
-	err := model.EachPage(model.ReaderFrom(ctx), fl.ResFlow, []model.Cond{model.CondIn("trigger_type", typ, fl.KeyAt+r.Resource)}, func(fs []map[string]any) (bool, error) {
+	err := model.EachPage(model.ReaderFrom(ctx), fl.ResFlow, []model.Cond{model.CondIn("trigger_type", typ, fl.TriggerPrefixAt+r.Resource)}, func(fs []map[string]any) (bool, error) {
 		pointers := make([]any, 0, len(fs))
 		activated := map[string]string{} // the activation of the flow of each version in force
 		for _, f := range fs {
 			if v := Str(f, "active_version_id"); v != "" {
 				pointers = append(pointers, v)
-				activated[v] = Str(f, fl.ActivatedKey)
+				activated[v] = Str(f, fl.FieldActivatedAt)
 			}
 		}
 		if len(pointers) == 0 {
@@ -373,7 +373,7 @@ func (r *Runner) Trigger(ev model.Event, vid, via string) error {
 		return r.later()
 	}
 	body := map[string]any{"flow_id": fid, "flow_version_id": vid, "started_by": ev.Actor, "record_id": ev.RecordID, "trigger_key": key,
-		"one_per_record": flow[fl.OneRunKey] != false, "input": r.Engine.Ops.Input(ev.Resource, rec)}
+		fl.FieldOneRunPerRecord: flow[fl.FieldOneRunPerRecord] != false, "input": r.Engine.Ops.Input(ev.Resource, rec)}
 	if via != "" {
 		body["started_via"] = fl.ViaList(via)
 	}
@@ -413,7 +413,7 @@ func Str(m map[string]any, k string) string { s, _ := m[k].(string); return s }
 // wall is the real clock of a run's waits and steps: a schedule test moves the engine's now, never this.
 func wall() time.Time { return time.Now() }
 
-// StepInstant is the instant a step is decided at, as its row keeps it (fl.DecidedAtKey, to the microsecond of the column): the drive that decides it
+// StepInstant is the instant a step is decided at, as its row keeps it (fl.FieldDecidedAt, to the microsecond of the column): the drive that decides it
 // reads the very instant every later drive reads back.
 func StepInstant() time.Time { return wall().Truncate(time.Microsecond) }
 
@@ -425,7 +425,7 @@ func (r *Runner) later() error {
 // contended says the answer of a create of a run is the contention of its write budget (a 409 coded contention: the create could not be serialized and
 // made nothing), which is made again, where every other 409 says the run is there (its trigger_key, or a live run of the flow for the record).
 func contended(code int, m map[string]any) bool {
-	return code == http.StatusConflict && m["code"] == "contention"
+	return code == http.StatusConflict && m["code"] == model.CodeContention
 }
 
 // Do is one call through api: the status, the answer and its ETag.
@@ -510,14 +510,14 @@ func (r *Runner) DriveSafe() (err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			slog.Error("flow: the driver panicked for a run", "run", r.ID, "panic_type", fmt.Sprintf("%T", p)) // the type, never the value: it may hold the app's data
-			err = r.stuck(fl.WhyDriver, "")
+			err = r.stuck(fl.IncidentDriver, "")
 		}
 	}()
 	if err = r.Drive(); err != nil {
 		var wait *outbox.WaitError
 		if !errors.As(err, &wait) {
 			slog.Warn("flow: the driver failed for a run", "run", r.ID, "error", err.Error())
-			err = r.stuck(fl.WhyDriver, "")
+			err = r.stuck(fl.IncidentDriver, "")
 		}
 	}
 	return err
@@ -582,7 +582,7 @@ func (r *Runner) Drive() error {
 			return nil // ended, paused or an incident: a move of a person wakes it again
 		}
 		if len(model.ViaIDs(ChainOf(run))) > fl.MaxChain { // flows that start one another with no end stop here
-			return r.incident(tag, fl.WhyChain, "")
+			return r.incident(tag, fl.IncidentChain, "")
 		}
 		ver, _, ok := r.Get("/flow_versions/" + Str(run, "flow_version_id"))
 		if !ok {
@@ -590,8 +590,8 @@ func (r *Runner) Drive() error {
 		}
 		steps, err := fl.StepsOf(ver["definition"])
 		if err != nil {
-			slog.Warn("flow: the run is an incident", "run", r.ID, "why", err.Error())
-			return r.Settle(tag, fl.RunIncident, "", fl.WhyDriver)
+			slog.Warn("flow: the run is an incident", "run", r.ID, "error", err.Error())
+			return r.SetStatus(tag, fl.RunIncident, "", fl.IncidentDriver)
 		}
 		if rows == nil || r.stale || len(r.wrote2xx) == 0 { // none written: the step went on from a row another drive wrote, read it
 			if rows, ok = r.rows(); !ok {
@@ -616,15 +616,15 @@ func (r *Runner) Drive() error {
 	return &outbox.WaitError{At: wall()}
 }
 
-// WhyText is why as the run keeps it: the first 40 bytes, cut at a rune and never in the middle of one.
-func WhyText(why string) string { return strings.ToValidUTF8(why[:min(len(why), 40)], "") }
+// IncidentCodeText is why as the run keeps it: the first 40 bytes, cut at a rune and never in the middle of one.
+func IncidentCodeText(why string) string { return strings.ToValidUTF8(why[:min(len(why), 40)], "") }
 
-// Settle moves the run to status, with the version of the run it read: a run a person moved meanwhile is read again. An incident also writes why
-// (the code, at most 40 characters) and the step it stopped at (none, for a fault of the driver).
-func (r *Runner) Settle(tag, status, node, why string) error {
+// SetStatus moves the run to status, with the version of the run it read: a run a person moved meanwhile is read again. An incident also writes why
+// as its incident_code (at most 40 characters) and the step it stopped at (none, for a fault of the driver).
+func (r *Runner) SetStatus(tag, status, node, why string) error {
 	body := map[string]any{"status": status}
 	if why != "" {
-		body["why"] = WhyText(why)
+		body[fl.FieldIncidentCode] = IncidentCodeText(why)
 		if node != "" {
 			body["node"] = node
 		}
@@ -632,7 +632,7 @@ func (r *Runner) Settle(tag, status, node, why string) error {
 	switch code, m, _ := r.Do(r.Ctx, "PATCH", "/flow_runs/"+r.ID, body, "If-Match", tag); {
 	case code == 200:
 		return nil
-	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "ended"): // a run that is over does not change: another runner or a stop was first
+	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.CodeEnded): // a run that is over does not change: another runner or a stop was first
 		return nil
 	case code == 412:
 		return &outbox.WaitError{At: wall()}
@@ -642,11 +642,11 @@ func (r *Runner) Settle(tag, status, node, why string) error {
 	return r.later()
 }
 
-// incident moves the run to incident for a reason (a code: fl.Why*, or the code of the step's refused call), writes it on the run with the step, and
+// incident moves the run to incident for a reason (a code: fl.Incident*, or the code of the step's refused call), writes it on the run with the step, and
 // says it in the log.
 func (r *Runner) incident(tag, why, step string) error {
-	slog.Warn("flow: the run is an incident", "run", r.ID, "why", why, "step", step)
-	return r.Settle(tag, fl.RunIncident, step, why)
+	slog.Warn("flow: the run is an incident", "run", r.ID, fl.FieldIncidentCode, why, "step", step)
+	return r.SetStatus(tag, fl.RunIncident, step, why)
 }
 
 // outcomeOf is the member of the outcome of a step row, "ok" or "no".
@@ -660,11 +660,11 @@ func outcomeOf(row map[string]any, k string) map[string]any {
 // run's incident), and never one whose outcome is unknown, whatever its try: its call may have landed, and the next try is sent under the next key.
 // Law: FlowSettle.move_needs_nothing_landed
 func remade(row map[string]any, try int) bool {
-	return tryOf(row) < try && Str(outcomeOf(row, "no"), "code") != fl.OutcomeUnknown
+	return tryOf(row) < try && Str(outcomeOf(row, "no"), "code") != fl.IncidentOutcomeUnknown
 }
 
 // advance does the next step of the run; it answers whether the rows changed so that they are read again. The steps go in order, each decided
-// once, at one instant its row keeps (fl.DecidedAtKey): a step that is over is read back and its `end` judged at that instant, so it gives the
+// once, at one instant its row keeps (fl.FieldDecidedAt): a step that is over is read back and its `end` judged at that instant, so it gives the
 // answer it gave whatever the clock of this drive; a step with no row is judged on `when` at a new instant (a row that exists is never judged
 // again), then called or delayed; a wait judges its `when` when it registers, and never while its row stands (wait).
 // Law: FlowSteps.redrive_extends
@@ -684,9 +684,9 @@ func (r *Runner) advance(run map[string]any, tag string, def any, steps []fl.Ste
 			}
 			switch t, err := fl.Judge(s.End, fl.DecidedAt(row), r.Engine.Ops.FoldOf(def), r.Engine.Ops.Slots(def, steps, rd)); {
 			case err != nil || t == model.TriUnknown:
-				return false, r.incident(tag, fl.WhyEnd, s.ID)
+				return false, r.incident(tag, fl.IncidentEnd, s.ID)
 			case t == model.TriTrue:
-				return false, r.Settle(tag, fl.RunDone, "", "")
+				return false, r.SetStatus(tag, fl.RunCompleted, "", "")
 			}
 			continue
 		}
@@ -696,7 +696,7 @@ func (r *Runner) advance(run map[string]any, tag string, def any, steps []fl.Ste
 		retried := false
 		if Str(row, "status") == fl.StepFailed { // a refusal the step kept and did not list, or the end of a wait: the run stops, the steps stay
 			if !remade(row, try) {
-				return false, r.incident(tag, cmp.Or(Str(outcomeOf(row, "no"), "code"), fl.WhyCall), s.ID)
+				return false, r.incident(tag, cmp.Or(Str(outcomeOf(row, "no"), "code"), fl.IncidentCall), s.ID)
 			}
 			row, retried = nil, true
 		}
@@ -707,7 +707,7 @@ func (r *Runner) advance(run map[string]any, tag string, def any, steps []fl.Ste
 		if s.When != nil && row == nil && !retried { // a row that is there decides: it was made when `when` was TRUE, and is never judged again
 			switch t, err := fl.Judge(s.When, at, r.Engine.Ops.FoldOf(def), r.Engine.Ops.Slots(def, steps, rd)); {
 			case err != nil || t == model.TriUnknown:
-				return false, r.incident(tag, fl.WhyWhen, s.ID)
+				return false, r.incident(tag, fl.IncidentWhen, s.ID)
 			case t == model.TriFalse:
 				return r.Skip(s, try, at)
 			}
@@ -717,7 +717,7 @@ func (r *Runner) advance(run map[string]any, tag string, def any, steps []fl.Ste
 		}
 		return r.call(run, tag, def, steps, s, row, rd, at)
 	}
-	return false, r.Settle(tag, fl.RunDone, "", "")
+	return false, r.SetStatus(tag, fl.RunCompleted, "", "")
 }
 
 // Skip makes the row of a step whose `when` is FALSE at at, already skipped: one write, so that no crash leaves an active row for a step that was
@@ -728,8 +728,8 @@ func (r *Runner) Skip(s fl.Step, try int, at time.Time) (bool, error) {
 	return r.MakeRow(b)
 }
 
-// MakeRow writes the row of a step. A run that no longer runs makes none (the Hook says not_running): the delivery is done, and a move that runs the
-// run again goes on from the rows there are. A row refused because an earlier try of the node was sent and has no stored outcome (the Hook says
+// MakeRow writes the row of a step. A run that no longer runs makes none (the Hook says run_not_running, or run_not_compensating or not_undone of an
+// undo): the delivery is done, and a move that runs the run again goes on from the rows there are. A row refused because an earlier try of the node was sent and has no stored outcome (the Hook says
 // outcome_unknown: that call may have landed) makes the run an incident outcome_unknown at the node, for a person to settle; the row is not made. A
 // row refused because another drive registered a wait of the try (decided) is no fault: the rows changed, and the next read follows the wait.
 // Law: FlowSettle.move_needs_nothing_landed
@@ -738,10 +738,12 @@ func (r *Runner) MakeRow(b map[string]any) (bool, error) {
 	switch {
 	case code == http.StatusCreated:
 		r.wrote = m
-	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.OutcomeUnknown):
-		return false, r.stuck(fl.OutcomeUnknown, Str(b, "node"))
+	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.IncidentOutcomeUnknown):
+		return false, r.stuck(fl.IncidentOutcomeUnknown, Str(b, "node"))
 	case overtaken(code, m): // a wait of the try decides it: read the rows again
 		return true, nil
+	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.CodeNotUndone): // an undo no plan of the run holds: none is made
+		return false, nil
 	}
 	return r.makeRowWrite(code, m, tag)
 }
@@ -750,7 +752,7 @@ func (r *Runner) MakeRow(b map[string]any) (bool, error) {
 // recorded since this drive read the row (bad_send). The Hook refuses before the version check would answer 412; the rows changed, which is no
 // fault: the driver reads them again.
 func overtaken(code int, m map[string]any) bool {
-	return code == http.StatusUnprocessableEntity && slices.ContainsFunc(faultCodes(m), func(c string) bool { return c == fl.Decided || c == fl.BadSend })
+	return code == http.StatusUnprocessableEntity && slices.ContainsFunc(faultCodes(m), func(c string) bool { return c == fl.CodeDecided || c == fl.CodeBadSend })
 }
 
 // bookkeeping says what an answer of the api to a write of a row means for the delivery: the rows changed (201, or 409 and 412 where another
@@ -765,9 +767,9 @@ func (r *Runner) bookkeeping(code int) (again bool, err error) {
 	return false, r.later()
 }
 
-// stepBody is the row of a step decided at the instant at, which the row keeps (fl.DecidedAtKey).
+// stepBody is the row of a step decided at the instant at, which the row keeps (fl.FieldDecidedAt).
 func stepBody(run string, s fl.Step, try int, ifMatch string, at time.Time) map[string]any {
-	b := map[string]any{"flow_run_id": run, "node": s.ID, "try": try, "status": fl.StepActive, fl.DecidedAtKey: model.TimeText(at)}
+	b := map[string]any{"flow_run_id": run, "node": s.ID, "try": try, "status": fl.StepActive, fl.FieldDecidedAt: model.TimeText(at)}
 	if ifMatch != "" {
 		b["if_match"] = ifMatch
 	}
@@ -784,7 +786,7 @@ func (r *Runner) delay(s fl.Step, row map[string]any, try int, at time.Time) (bo
 	if due := made.Add(s.Delay); wall().Before(due) {
 		return false, &outbox.WaitError{At: due}
 	}
-	return r.answer(row, "completed", map[string]any{"ok": map[string]any{}}, made.Add(s.Delay))
+	return r.answer(row, fl.StepCompleted, map[string]any{"ok": map[string]any{}}, made.Add(s.Delay))
 }
 
 // answer writes the answer of a step once, with the version of the row it reads now.
@@ -824,9 +826,9 @@ func (r *Runner) call(run map[string]any, tag string, def any, steps []fl.Step, 
 	op, res, found := r.Engine.Ops.Find(s.Operation)
 	if !found {
 		if row != nil { // made before: it may have been sent, so its row stays as it is
-			return false, r.incident(tag, fl.CallOperationGone, s.ID)
+			return false, r.incident(tag, fl.IncidentOperationGone, s.ID)
 		}
-		return r.refused(s, tryOf(run), http.StatusNotFound, fl.CallOperationGone, at, nil)
+		return r.refused(s, tryOf(run), http.StatusNotFound, fl.IncidentOperationGone, at, nil)
 	}
 	if r.Engine.Ops.ListOp(s.Operation) { // a list step: its row is made over, in one write, so a row that is there was read back (Kept)
 		return r.list(run, tag, def, steps, s, rd, at)
@@ -835,7 +837,7 @@ func (r *Runner) call(run map[string]any, tag string, def any, steps []fl.Step, 
 	for _, v := range []*map[string]any{&s.Parameters, &s.Body} { // a value that cannot be computed (it reads a step that did not complete) is never sent
 		bound, ok := r.Engine.Ops.Values(s.Operation, *v, env)
 		if !ok {
-			return false, r.incident(tag, fl.WhyValue, s.ID)
+			return false, r.incident(tag, fl.IncidentValue, s.ID)
 		}
 		*v = bound
 	}
@@ -855,7 +857,7 @@ func (r *Runner) call(run map[string]any, tag string, def any, steps []fl.Step, 
 					ifMatch = etag
 				}
 			case code >= 400 && code < 500 && code != 408 && code != 429: // the account may not read it, or it is gone: no row, no send
-				return r.refused(s, try, code, fl.CallReadRefused, at, nil)
+				return r.refused(s, try, code, fl.IncidentReadRefused, at, nil)
 			default:
 				return false, r.later()
 			}
@@ -864,7 +866,7 @@ func (r *Runner) call(run map[string]any, tag string, def any, steps []fl.Step, 
 		switch err := r.Engine.Host.MayCall(model.WithAsked(r.Ctx, judged), callRequest(op, res, id, s.Body, old), run, kind, node); {
 		case err == nil:
 		case errors.Is(err, model.ErrForbidden):
-			return r.refused(s, try, http.StatusForbidden, fl.CallNotAllowed, at, rowOf(s, res.Name, judged.Refusal))
+			return r.refused(s, try, http.StatusForbidden, fl.IncidentNotAllowed, at, rowOf(s, res.Name, judged.Refusal))
 		default:
 			return false, r.later()
 		}
@@ -890,9 +892,9 @@ func (r *Runner) Sent(row map[string]any) (map[string]any, bool, error) {
 	case cur["outcome"] != nil:
 		return nil, true, nil // another runner answered it
 	}
-	n, _ := cur[fl.SendsKey].(json.Number)
+	n, _ := cur[fl.FieldSends].(json.Number)
 	sends, _ := n.Int64()
-	code, m, _ := r.Do(r.Ctx, "PATCH", "/flow_steps/"+Str(row, "id"), map[string]any{fl.SendsKey: sends + 1}, "If-Match", tag)
+	code, m, _ := r.Do(r.Ctx, "PATCH", "/flow_steps/"+Str(row, "id"), map[string]any{fl.FieldSends: sends + 1}, "If-Match", tag)
 	switch {
 	case code == http.StatusOK && m["outcome"] != nil: // past the window: unknown, a person settles it
 		r.wrote = m
@@ -951,7 +953,7 @@ func rowOf(s fl.Step, target string, ref *model.Refusal) map[string]any {
 // keeps of the answer is its outputs and nothing else.
 // Law: FlowSettle.settle_before_landing_pays_twice
 func (r *Runner) send(as context.Context, op model.Operation, res model.Resource, s fl.Step, row map[string]any, id, ifMatch string, try int) (bool, error) {
-	last, _ := time.Parse(time.RFC3339Nano, Str(row, fl.LastSentAtKey))
+	last, _ := time.Parse(time.RFC3339Nano, Str(row, fl.FieldLastSentAt))
 	deadline := r.Engine.Tune.Sending().Deadline
 	ctx, cancel := context.WithTimeout(as, deadline)
 	defer cancel()
@@ -975,7 +977,7 @@ func (r *Runner) send(as context.Context, op model.Operation, res model.Resource
 	judged := new(model.Judged) // the refusal the api answers with as the engine made it, never read off the answer
 	code, m, _ := r.Do(model.WithAnswered(ctx, judged), op.Method, path, body, hdr...)
 	switch {
-	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "run_not_running"):
+	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.CodeRunNotRunning):
 		return false, nil // the run does not run: the send took no effect and nothing was kept; the step stays unknown and is sent again, under the same key, if a move runs the run
 	case code >= 200 && code < 300:
 		out := map[string]any{} // the rows of a step are read by people who may not read what the call made
@@ -990,7 +992,7 @@ func (r *Runner) send(as context.Context, op model.Operation, res model.Resource
 			}
 		}
 		return r.answer(row, fl.StepCompleted, map[string]any{"ok": out}, time.Time{})
-	case code >= 400 && code < 500 && code != 408 && code != 425 && code != 429 && (code != 409 || m["code"] != "contention"):
+	case code >= 400 && code < 500 && code != 408 && code != 425 && code != 429 && (code != 409 || m["code"] != model.CodeContention):
 		no := refusal(code, m)
 		if c := expected(s.Expect, code, m); c != "" { // a refusal the step lists is its outcome, under the code it listed
 			no["code"] = c
@@ -998,7 +1000,7 @@ func (r *Runner) send(as context.Context, op model.Operation, res model.Resource
 		if by := rowOf(s, res.Name, judged.Refusal); code == http.StatusForbidden && by != nil { // a refusal by a row of the target: kept as not_allowed when listed
 			maps.Copy(no, by)
 			if by[fl.ExpectedKey] == true {
-				no["code"] = fl.CallNotAllowed
+				no["code"] = fl.IncidentNotAllowed
 			}
 		}
 		return r.answer(row, fl.StepFailed, map[string]any{"no": no}, time.Time{}) // the next read sees it: a listed code goes on, any other ends the run

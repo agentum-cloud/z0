@@ -11,9 +11,9 @@ import (
 	"github.com/agentum-cloud/z0/internal/versionlife"
 )
 
-// noRecord is the refusal (422 hook_refused, fault not_found) of a record the starter may not read, or that is not there: the two are not told
-// apart. A Hook does not choose its status.
-var noRecord = model.FieldError{Field: "/record_id", Code: "not_found", Detail: "no such record"}
+// noRecord is the refusal (422 hook_refused, fault unknown_reference) of a record the starter may not read, or that is not there: the two are not
+// told apart. A Hook does not choose its status.
+var noRecord = model.FieldError{Field: "/record_id", Code: model.CodeUnknownReference, Detail: "no such record"}
 
 // ViaList is the ids of a chain as the value of a run's started_via.
 func ViaList(via string) []any {
@@ -53,7 +53,7 @@ func startByHand(ctx context.Context, req model.Request, rec map[string]any, may
 			return err
 		}
 		if !found {
-			return model.FieldError{Field: given, Code: "not_found", Detail: "no such flow"}
+			return model.FieldError{Field: given, Code: model.CodeUnknownReference, Detail: "no such flow"}
 		}
 		vid = versionlife.Str(f, "active_version_id")
 	}
@@ -73,18 +73,18 @@ func startByHand(ctx context.Context, req model.Request, rec map[string]any, may
 		found = versionlife.Str(f, "active_version_id") == vid
 	}
 	if !found {
-		return model.FieldError{Field: given, Code: "not_active", Detail: "a run is started from the version in force"}
+		return model.FieldError{Field: given, Code: CodeNotActive, Detail: "a run is started from the version in force"}
 	}
-	for _, k := range []string{"input", "started_by", "started_via", "trigger_key", "node", DueKey} {
+	for _, k := range []string{"input", "started_by", "started_via", "trigger_key", "node", FieldDueAt} {
 		if rec[k] != nil {
-			return model.FieldError{Field: "/" + k, Code: "server_field", Detail: "written by the engine"}
+			return model.FieldError{Field: "/" + k, Code: model.CodeGenerated, Detail: "written by the engine"}
 		}
 	}
 	if rec["planned"] == true {
-		return model.FieldError{Field: "/planned", Code: "server_field", Detail: "written by the engine"}
+		return model.FieldError{Field: "/planned", Code: model.CodeGenerated, Detail: "written by the engine"}
 	}
 	if s := versionlife.Str(rec, "status"); s != "" && s != RunRunning {
-		return model.FieldError{Field: "/status", Code: "server_field", Detail: "a run starts running"}
+		return model.FieldError{Field: "/status", Code: model.CodeGenerated, Detail: "a run starts running"}
 	}
 	trig, err := TriggerOf(ver["definition"])
 	if err != nil {
@@ -137,7 +137,7 @@ func startByHand(ctx context.Context, req model.Request, rec map[string]any, may
 	if via := model.ActorFrom(ctx).Via; via != "" { // the chain the starter acts through is the run's, before the starter
 		rec["started_via"] = ViaList(via)
 	}
-	rec["one_per_record"] = fl[OneRunKey] != false
+	rec[FieldOneRunPerRecord] = fl[FieldOneRunPerRecord] != false
 	rec["status"] = RunRunning
 	return nil
 }

@@ -48,7 +48,7 @@ func TestCase01QuoteFourEyes(t *testing.T) {
 	if c := o.Move(o.sam, "/quotes/"+low, "submit", ""); c != 200 {
 		t.Fatalf("submit the 5%% quote: %d", c)
 	}
-	if run := o.RunOn(o.FlowID("ops-quote"), low); o.Ends(run) != "done" || o.Get(o.sam, "/quotes/"+low)["status"] != "approved" {
+	if run := o.RunOn(o.FlowID("ops-quote"), low); o.Ends(run) != "completed" || o.Get(o.sam, "/quotes/"+low)["status"] != "approved" {
 		t.Fatalf("the 5%% quote is not approved by the flow: %s", o.why(run))
 	}
 	if c, out, _ := o.Do(o.sam, "POST", "/quote_lines", `{"quote_id":"`+low+`","product_id":"`+p+`","qty":1,"unit_price":"1.00"}`); c != 400 {
@@ -63,7 +63,7 @@ func TestCase01QuoteFourEyes(t *testing.T) {
 	if c := o.Move(o.sam, "/quotes/"+mid, "submit", ""); c != 200 {
 		t.Fatalf("submit the 15%% quote: %d", c)
 	}
-	if run := o.RunOn(o.FlowID("ops-quote"), mid); o.Ends(run) != "done" || o.Get(o.sam, "/quotes/"+mid)["status"] != "submitted" {
+	if run := o.RunOn(o.FlowID("ops-quote"), mid); o.Ends(run) != "completed" || o.Get(o.sam, "/quotes/"+mid)["status"] != "submitted" {
 		t.Fatalf("the flow approved a 15%% quote: %s", o.why(run))
 	}
 	if c, out := cited(o.World, o.kim, "/quotes/"+mid, "approve", "", ""); !erptest.Refused(c, out, "discount-over-10") {

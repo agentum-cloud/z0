@@ -148,7 +148,7 @@ func patch(w *erptest.World, tok, path, body string) (int, map[string]any) {
 func (b *books) why(run string) string {
 	b.T.Helper()
 	r := b.Get(b.Owner(), "/flow_runs/"+run)
-	s := fmt.Sprintf("%v at %v (%v):", r["status"], r["node"], r["why"])
+	s := fmt.Sprintf("%v at %v (%v):", r["status"], r["node"], r["incident_code"])
 	for n, st := range b.Steps(run) {
 		s += fmt.Sprintf(" %s=%v %v;", n, st["status"], st["outcome"])
 	}

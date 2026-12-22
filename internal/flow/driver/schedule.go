@@ -53,7 +53,7 @@ func (r *Runner) Fire(ev model.Event, vid string) error {
 	ev.RecordID = vid // from here the code reads the event as the version's: its id is the record
 	// The row is the one of the flow's latest activation, or it ends: a version put in force again has a newer row, and the old one (still alive,
 	// delivered late) would fire what fell due in the gap. The flow's own activated_at is the lower bound of every instant.
-	if act, err := time.Parse(time.RFC3339Nano, Str(flow, fl.ActivatedKey)); err == nil {
+	if act, err := time.Parse(time.RFC3339Nano, Str(flow, fl.FieldActivatedAt)); err == nil {
 		if act.After(ev.At) {
 			slog.Info("flow: a schedule row ended, its version was activated again", "version", ev.RecordID)
 			return nil
@@ -71,20 +71,20 @@ func (r *Runner) Fire(ev model.Event, vid string) error {
 	fid := Str(ver, "flow_id")
 	// the schedule is the flow's: no instant at or before its start is due, whichever version took force since (a window missed before a handover runs
 	// after it); one that has its run is refused by the create (due_passed), so no read of the runs is needed here
-	cursor, err := time.Parse(time.RFC3339Nano, Str(flow, fl.ScheduleStartKey))
+	cursor, err := time.Parse(time.RFC3339Nano, Str(flow, fl.FieldScheduleStartedAt))
 	if err != nil {
 		slog.Info("flow: a schedule ended, no version in force carries one", "flow", fid)
 		return nil
 	}
 	now := r.Engine.now()
 	if due, found := sched.Latest(cursor, now); found { // the last due instant of the window: a missed window runs once
-		body := map[string]any{"flow_id": fid, "flow_version_id": ev.RecordID, "trigger_key": fl.KeySchedule + fid + ":" + due.UTC().Format(time.RFC3339Nano)}
+		body := map[string]any{"flow_id": fid, "flow_version_id": ev.RecordID, "trigger_key": fl.TriggerPrefixSchedule + fid + ":" + due.UTC().Format(time.RFC3339Nano)}
 		switch code, m, _ := r.Do(r.Ctx, "POST", "/flow_runs", body); {
 		case contended(code, m): // the create could not be serialized in its budget: made again, the instant is not lost
 			return r.later()
 		case code == http.StatusCreated, code == http.StatusConflict: // 409: the run of this instant exists, another runner or row made it
-		case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "due_passed"): // this instant or a later one has its run: this one was computed before it
-		case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "not_active"): // retired between the read above and the create
+		case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.CodeDuePassed): // this instant or a later one has its run: this one was computed before it
+		case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.CodeNotActive): // retired between the read above and the create
 			slog.Info("flow: a schedule ended, its version is no longer in force", "version", ev.RecordID)
 			return nil
 		case code >= 400 && code < 500 && code != 408 && code != 429: // a refusal the next instant meets again: never an error while the version is in force

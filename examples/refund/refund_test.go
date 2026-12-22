@@ -34,7 +34,7 @@ func TestRefund50(t *testing.T) {
 	fid := w.refundFlow("72h")
 	req := w.make("clerk", "/refund_requests", `{"amount":50,"channel":"web"}`)
 	run := w.theRun(fid, 1)
-	if got := w.ends(run); got != "done" {
+	if got := w.ends(run); got != "completed" {
 		t.Fatalf("the run is %s: %v", got, w.steps(run))
 	}
 	st := w.steps(run)
@@ -66,7 +66,7 @@ func TestRefund150Approved(t *testing.T) {
 	if code := w.move("manager", "/refund_requests/"+req, "approve"); code != 200 {
 		t.Fatalf("the manager approves: %d", code)
 	}
-	if got := w.ends(run); got != "done" {
+	if got := w.ends(run); got != "completed" {
 		t.Fatalf("the run is %s: %v", got, w.steps(run))
 	}
 	pays := w.items("admin", "/payouts")
@@ -88,7 +88,7 @@ func TestRefund150Expires(t *testing.T) {
 		t.Fatalf("the run is %s: %v", got, w.steps(run))
 	}
 	st := w.steps(run)
-	if code(st["approval"]) != "wait_timeout" || st["pay"] != nil || w.waitStatus(run) != "timeout" {
+	if code(st["approval"]) != "wait_timeout" || st["pay"] != nil || w.waitStatus(run) != "timed_out" {
 		t.Errorf("the steps %v, the wait %s", st, w.waitStatus(run))
 	}
 	if n := len(w.items("admin", "/payouts")); n != 0 || w.get("clerk", "/refund_requests/"+req)["hold"] != "held" {

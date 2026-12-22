@@ -123,8 +123,19 @@ type DatabaseRefusal struct {
 func (e *DatabaseRefusal) Error() string { return "z0: the database refused the write: " + e.Msg }
 func (e *DatabaseRefusal) Unwrap() error { return e.Err }
 
+// The statuses of a flow run (package flow names them for the engine).
+const (
+	RunRunning      = "running"
+	RunPaused       = "paused"
+	RunIncident     = "incident"
+	RunCompensating = "compensating"
+	RunCompleted    = "completed"
+	RunCompensated  = "compensated"
+	RunTerminated   = "terminated"
+)
+
 // LiveRun are the statuses of a flow run that has not ended; an erase of a record a run of these names is refused (in_use). flow.LiveRun is this list.
-var LiveRun = []string{"running", "paused", "incident", "compensating"}
+var LiveRun = []string{RunRunning, RunPaused, RunIncident, RunCompensating}
 
 // ErrPreconditionFailed means an If-Match did not name the version of the record.
 var ErrPreconditionFailed = errors.New("z0: precondition failed")

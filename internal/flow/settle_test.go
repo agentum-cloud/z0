@@ -50,7 +50,7 @@ var t0 = time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
 // unknownRow is the row of node a at try 1 whose outcome is unknown, sent once at t0.
 func unknownRow() map[string]any {
 	return map[string]any{"id": "s1", "flow_run_id": "r", "node": "a", "try": json.Number("1"), "status": StepFailed,
-		"outcome": map[string]any{"no": map[string]any{"code": OutcomeUnknown}}, SendsKey: json.Number("1"), SentAtKey: t0, LastSentAtKey: t0}
+		"outcome": map[string]any{"no": map[string]any{"code": IncidentOutcomeUnknown}}, FieldSends: json.Number("1"), FieldSentAt: t0, FieldLastSentAt: t0}
 }
 
 // sentActive is unknownRow still active: sent at t0, its answer lost, no window passed (the run an incident for another reason).
@@ -82,7 +82,7 @@ func TestCompensateRefusedOverAnOpenRow(t *testing.T) {
 		ctx := model.WithHooked(context.Background(), &model.Hooked{Reader: &txReader{rows: rows}, Step: func(string, string, map[string]any) error { queued++; return nil }})
 		req := model.Request{Op: model.OpPatch, Action: ActionCompensate, Old: map[string]any{"id": "r", "status": RunIncident, "try": json.Number("2")}}
 		rec := map[string]any{"status": RunCompensating, "try": json.Number("2")}
-		if err := actionRun(ctx, req, rec, func() Sending { return Sending{} }, Ops{}, nil); codeOf(err) != OutcomeUnknown || queued != 0 || rec["try"] != json.Number("2") {
+		if err := actionRun(ctx, req, rec, func() Sending { return Sending{} }, Ops{}, nil); codeOf(err) != IncidentOutcomeUnknown || queued != 0 || rec["try"] != json.Number("2") {
 			t.Errorf("compensate over %v: %v, %d writes, try %v", rows[0]["node"], err, queued, rec["try"])
 		}
 	}
@@ -124,14 +124,14 @@ func TestSettleRun(t *testing.T) {
 		return map[string]any{"id": "s" + try, "node": "a", "try": json.Number(try), "status": StepCompleted, "outcome": map[string]any{"ok": map[string]any{}}}
 	}
 	unsent := unknownRow()
-	delete(unsent, SentAtKey)
-	delete(unsent, LastSentAtKey)
+	delete(unsent, FieldSentAt)
+	delete(unsent, FieldLastSentAt)
 	second := unknownRow()
 	second["id"], second["try"] = "s2", json.Number("2")
 	active := unknownRow() // sent, its answer lost, the run an incident for another reason: no window has passed
 	active["status"], active["outcome"] = StepActive, nil
 	resent := unknownRow() // sent again 30 seconds after its first send
-	resent["status"], resent["outcome"], resent[SendsKey], resent[LastSentAtKey] = StepActive, nil, json.Number("2"), t0.Add(30*time.Second)
+	resent["status"], resent["outcome"], resent[FieldSends], resent[FieldLastSentAt] = StepActive, nil, json.Number("2"), t0.Add(30*time.Second)
 	activeUnsent := row("a", StepActive)
 	for _, c := range []struct {
 		name   string
@@ -144,17 +144,17 @@ func TestSettleRun(t *testing.T) {
 		row    string         // the id of the row it writes
 	}{
 		{"not landed", RunIncident, map[string]any{"node": "a", "landed": false}, []map[string]any{unknownRow()}, t0.Add(landing), "",
-			map[string]any{"status": StepFailed, "outcome": map[string]any{"no": map[string]any{"code": NotLanded}}}, "s1"},
+			map[string]any{"status": StepFailed, "outcome": map[string]any{"no": map[string]any{"code": IncidentNotLanded}}}, "s1"},
 		{"landed", RunIncident, map[string]any{"node": "a", "landed": true, "outputs": map[string]any{"rid": "p1"}}, []map[string]any{unknownRow()}, t0.Add(landing), "",
 			map[string]any{"status": StepCompleted, "outcome": map[string]any{"ok": map[string]any{"rid": "p1"}, "no": nil}}, "s1"},
 		{"an active row sent", RunIncident, map[string]any{"node": "a", "landed": false}, []map[string]any{active}, t0.Add(landing), "",
-			map[string]any{"status": StepFailed, "outcome": map[string]any{"no": map[string]any{"code": NotLanded}}}, "s1"},
+			map[string]any{"status": StepFailed, "outcome": map[string]any{"no": map[string]any{"code": IncidentNotLanded}}}, "s1"},
 		{"sent again, past the first send + L", RunIncident, map[string]any{"node": "a", "landed": false}, []map[string]any{resent}, t0.Add(landing + time.Second), "in_flight", nil, ""},
 		{"sent again, past its last send + L", RunIncident, map[string]any{"node": "a", "landed": false}, []map[string]any{resent}, t0.Add(30*time.Second + landing), "",
-			map[string]any{"status": StepFailed, "outcome": map[string]any{"no": map[string]any{"code": NotLanded}}}, "s1"},
+			map[string]any{"status": StepFailed, "outcome": map[string]any{"no": map[string]any{"code": IncidentNotLanded}}}, "s1"},
 		{"an active row never sent", RunIncident, map[string]any{"node": "a", "landed": false}, []map[string]any{activeUnsent}, t0.Add(landing), "never_sent", nil, ""},
 		{"the latest try", RunIncident, map[string]any{"node": "a", "landed": false}, []map[string]any{completed("1"), second}, t0.Add(landing), "",
-			map[string]any{"status": StepFailed, "outcome": map[string]any{"no": map[string]any{"code": NotLanded}}}, "s2"},
+			map[string]any{"status": StepFailed, "outcome": map[string]any{"no": map[string]any{"code": IncidentNotLanded}}}, "s2"},
 		{"a run that runs", RunRunning, map[string]any{"node": "a", "landed": false}, []map[string]any{unknownRow()}, t0.Add(landing), "not_incident", nil, ""},
 		{"no claim", RunIncident, nil, []map[string]any{unknownRow()}, t0.Add(landing), "bad_claim", nil, ""},
 		{"no node", RunIncident, map[string]any{"landed": false}, []map[string]any{unknownRow()}, t0.Add(landing), "bad_claim", nil, ""},
@@ -168,14 +168,14 @@ func TestSettleRun(t *testing.T) {
 		{"outputs no object", RunIncident, map[string]any{"node": "a", "landed": true, "outputs": []any{"x"}}, []map[string]any{unknownRow()}, t0.Add(landing), "bad_claim", nil, ""},
 		{"no row", RunIncident, map[string]any{"node": "a", "landed": false}, nil, t0.Add(landing), "not_unknown", nil, ""},
 		{"answered", RunIncident, map[string]any{"node": "a", "landed": false}, []map[string]any{completed("1")}, t0.Add(landing), "not_unknown", nil, ""},
-		{"a known refusal", RunIncident, map[string]any{"node": "a", "landed": false}, []map[string]any{row("a", StepFailed, NotLanded)}, t0.Add(landing), "not_unknown", nil, ""},
+		{"a known refusal", RunIncident, map[string]any{"node": "a", "landed": false}, []map[string]any{row("a", StepFailed, IncidentNotLanded)}, t0.Add(landing), "not_unknown", nil, ""},
 		{"an older try unknown", RunIncident, map[string]any{"node": "a", "landed": false}, []map[string]any{unknownRow(), completed("2")}, t0.Add(landing), "not_unknown", nil, ""},
 		{"never sent", RunIncident, map[string]any{"node": "a", "landed": false}, []map[string]any{unsent}, t0.Add(landing), "never_sent", nil, ""},
 		{"in flight", RunIncident, map[string]any{"node": "a", "landed": false}, []map[string]any{unknownRow()}, t0.Add(landing - time.Nanosecond), "in_flight", nil, ""},
 	} {
 		ctx, q := settleCtx(settleDef, c.rows, c.now)
 		req := model.Request{Action: ActionSettle, Old: map[string]any{"id": "r", "status": c.status, "flow_version_id": "v", "try": json.Number("2"), "input": map[string]any{"pid": "p1"}}}
-		rec := map[string]any{SettledKey: c.claim}
+		rec := map[string]any{FieldSettlement: c.claim}
 		err := settleRun(ctx, req, rec, landing, settleOps, payouts)
 		if got := codeOf(err); got != c.code || c.code == "" && err != nil {
 			t.Errorf("%s: %v, want %q", c.name, err, c.code)
@@ -261,31 +261,31 @@ func TestNoNextTryOverAnOpenRow(t *testing.T) {
 		r := row("a", status, code...)
 		r["id"], r["try"] = "a"+try+status, json.Number(try)
 		if status != StepSkipped {
-			r[SentAtKey] = t0
+			r[FieldSentAt] = t0
 		}
 		return r
 	}
 	unsentActive := at("1", StepActive)
-	delete(unsentActive, SentAtKey)
+	delete(unsentActive, FieldSentAt)
 	for _, c := range []struct {
 		name string
 		rows []map[string]any
 		try  string
 		code string
 	}{
-		{"active, sent", []map[string]any{at("1", StepActive)}, "2", OutcomeUnknown},
-		{"unknown", []map[string]any{at("1", StepFailed, OutcomeUnknown)}, "2", OutcomeUnknown},
-		{"unknown, two tries down", []map[string]any{at("1", StepFailed, NotLanded), at("2", StepFailed, OutcomeUnknown)}, "4", OutcomeUnknown},
-		{"not landed", []map[string]any{at("1", StepFailed, NotLanded)}, "2", ""},
-		{"refused", []map[string]any{at("1", StepFailed, CallNotAllowed)}, "2", ""},
-		{"an older try unknown, settled since", []map[string]any{at("1", StepFailed, NotLanded), at("2", StepFailed, CallNotAllowed)}, "3", ""},
+		{"active, sent", []map[string]any{at("1", StepActive)}, "2", IncidentOutcomeUnknown},
+		{"unknown", []map[string]any{at("1", StepFailed, IncidentOutcomeUnknown)}, "2", IncidentOutcomeUnknown},
+		{"unknown, two tries down", []map[string]any{at("1", StepFailed, IncidentNotLanded), at("2", StepFailed, IncidentOutcomeUnknown)}, "4", IncidentOutcomeUnknown},
+		{"not landed", []map[string]any{at("1", StepFailed, IncidentNotLanded)}, "2", ""},
+		{"refused", []map[string]any{at("1", StepFailed, IncidentNotAllowed)}, "2", ""},
+		{"an older try unknown, settled since", []map[string]any{at("1", StepFailed, IncidentNotLanded), at("2", StepFailed, IncidentNotAllowed)}, "3", ""},
 		{"never sent", []map[string]any{unsentActive}, "2", ""},
 		{"the same try", []map[string]any{at("2", StepActive)}, "2", ""},
 		{"no row", nil, "1", ""},
 	} {
 		rd := &txReader{recs: map[string]map[string]any{"r": {"status": RunRunning}}, rows: c.rows, now: t0}
 		ctx := model.WithHooked(context.Background(), &model.Hooked{Reader: rd})
-		rec := map[string]any{"flow_run_id": "r", "node": "a", "try": json.Number(c.try), "status": StepActive, SendsKey: json.Number("0")}
+		rec := map[string]any{"flow_run_id": "r", "node": "a", "try": json.Number(c.try), "status": StepActive, FieldSends: json.Number("0")}
 		if err := h(ctx, model.Request{Op: model.OpCreate, Handler: HandlerName}, rec); codeOf(err) != c.code || c.code == "" && err != nil {
 			t.Errorf("%s: %v, want %q", c.name, err, c.code)
 		}
@@ -313,13 +313,13 @@ func TestSettledStep(t *testing.T) {
 		return r
 	}
 	notLanded := unknownRow()
-	notLanded["outcome"] = map[string]any{"no": map[string]any{"code": NotLanded}}
+	notLanded["outcome"] = map[string]any{"no": map[string]any{"code": IncidentNotLanded}}
 	other := unknownRow()
-	other["outcome"] = map[string]any{"no": map[string]any{"code": CallNotAllowed}}
+	other["outcome"] = map[string]any{"no": map[string]any{"code": IncidentNotAllowed}}
 	noOK := unknownRow()
 	noOK["status"] = StepCompleted
 	known := unknownRow()
-	known["outcome"] = map[string]any{"no": map[string]any{"code": NotLanded}}
+	known["outcome"] = map[string]any{"no": map[string]any{"code": IncidentNotLanded}}
 	active := row("a", StepActive)
 	active["flow_run_id"] = "r"
 	sentActive := unknownRow()
@@ -342,9 +342,9 @@ func TestSettledStep(t *testing.T) {
 		{"active", model.OpPatch, outer, active, landed(nil), "not_unknown"},
 		{"another code", model.OpPatch, outer, unknownRow(), other, "bad_claim"},
 		{"completed with no outputs", model.OpPatch, outer, unknownRow(), noOK, "bad_claim"},
-		{"the sends", model.OpPatch, outer, unknownRow(), landed(map[string]any{SendsKey: json.Number("2")}), "-"},
+		{"the sends", model.OpPatch, outer, unknownRow(), landed(map[string]any{FieldSends: json.Number("2")}), "-"},
 		{"the try", model.OpPatch, outer, unknownRow(), landed(map[string]any{"try": json.Number("3")}), "-"},
-		{"the last send", model.OpPatch, outer, unknownRow(), landed(map[string]any{LastSentAtKey: now}), "-"},
+		{"the last send", model.OpPatch, outer, unknownRow(), landed(map[string]any{FieldLastSentAt: now}), "-"},
 	} {
 		ctx := model.WithHooked(context.Background(), &model.Hooked{Reader: &txReader{now: now}})
 		req := model.Request{Op: c.op, Outer: c.outer, Old: c.old}
@@ -352,14 +352,14 @@ func TestSettledStep(t *testing.T) {
 		switch got := codeOf(err); {
 		case c.code == "" && err != nil, c.code == "-" && (err == nil || got != ""), c.code != "" && c.code != "-" && got != c.code:
 			t.Errorf("%s: %v, want %q", c.name, err, c.code)
-		case c.code == "" && (c.rec[SettledByKey] != "ann" || c.rec[SettledKindKey] != "person" || c.rec[SettledViaKey] != "bot" || c.rec[SettledAtKey] != model.TimeText(now)):
-			t.Errorf("%s: the row records %v %v %v %v", c.name, c.rec[SettledByKey], c.rec[SettledKindKey], c.rec[SettledViaKey], c.rec[SettledAtKey])
+		case c.code == "" && (c.rec[FieldSettledBy] != "ann" || c.rec[FieldSettledKind] != "person" || c.rec[FieldSettledVia] != "bot" || c.rec[FieldSettledAt] != model.TimeText(now)):
+			t.Errorf("%s: the row records %v %v %v %v", c.name, c.rec[FieldSettledBy], c.rec[FieldSettledKind], c.rec[FieldSettledVia], c.rec[FieldSettledAt])
 		}
 	}
 	rec := landed(nil) // a principal with no agent: no via
 	if err := settledStep(model.WithHooked(context.Background(), &model.Hooked{Reader: &txReader{now: now}}),
-		model.Request{Op: model.OpPatch, Outer: &model.Request{Action: ActionSettle, Actor: "ann", Old: map[string]any{"id": "r"}}, Old: unknownRow()}, rec); err != nil || rec[SettledViaKey] != nil || rec[SettledKindKey] != nil {
-		t.Errorf("no via, no kind: %v %v %v", err, rec[SettledViaKey], rec[SettledKindKey])
+		model.Request{Op: model.OpPatch, Outer: &model.Request{Action: ActionSettle, Actor: "ann", Old: map[string]any{"id": "r"}}, Old: unknownRow()}, rec); err != nil || rec[FieldSettledVia] != nil || rec[FieldSettledKind] != nil {
+		t.Errorf("no via, no kind: %v %v %v", err, rec[FieldSettledVia], rec[FieldSettledKind])
 	}
 }
 
@@ -369,9 +369,9 @@ func TestSent(t *testing.T) {
 	t.Parallel()
 	s := Sending{Window: time.Hour, Deadline: time.Minute} // L = 2 minutes
 	active := func(sends string, first time.Time) map[string]any {
-		r := map[string]any{"id": "s1", "node": "a", "try": json.Number("1"), "status": StepActive, SendsKey: json.Number(sends)}
+		r := map[string]any{"id": "s1", "node": "a", "try": json.Number("1"), "status": StepActive, FieldSends: json.Number(sends)}
 		if !first.IsZero() {
-			r[SentAtKey], r[LastSentAtKey] = first, first
+			r[FieldSentAt], r[FieldLastSentAt] = first, first
 		}
 		return r
 	}
@@ -380,7 +380,7 @@ func TestSent(t *testing.T) {
 		for k, v := range old {
 			r[k] = v
 		}
-		r[SendsKey] = json.Number(sends)
+		r[FieldSends] = json.Number(sends)
 		return r
 	}
 	edge := t0.Add(s.Window - s.Landing()) // now + L == sent_at + W: the key may be gone when a request of now lands
@@ -398,7 +398,7 @@ func TestSent(t *testing.T) {
 		{"past it", active("1", t0), "2", t0.Add(s.Window), "", true},
 		{"two sends at once", active("1", t0), "3", t0, "bad_send", false},
 		{"no send", active("1", t0), "1", t0, "bad_send", false},
-		{"of an answered step", map[string]any{"status": StepFailed, SendsKey: json.Number("1")}, "2", t0, "bad_send", false},
+		{"of an answered step", map[string]any{"status": StepFailed, FieldSends: json.Number("1")}, "2", t0, "bad_send", false},
 	} {
 		ctx := model.WithHooked(context.Background(), &model.Hooked{Reader: &txReader{now: c.now}})
 		rec := next(c.old, c.sends)
@@ -411,14 +411,14 @@ func TestSent(t *testing.T) {
 			continue
 		}
 		switch {
-		case c.unknown && (rec["status"] != StepFailed || !unknownOutcome(rec) || rec[SendsKey] != c.old[SendsKey] || rec[LastSentAtKey] != c.old[LastSentAtKey]):
+		case c.unknown && (rec["status"] != StepFailed || !unknownOutcome(rec) || rec[FieldSends] != c.old[FieldSends] || rec[FieldLastSentAt] != c.old[FieldLastSentAt]):
 			t.Errorf("%s: %v, want the step unknown and no send recorded", c.name, rec)
-		case !c.unknown && (rec["status"] != StepActive || rec["outcome"] != nil || rec[LastSentAtKey] != model.TimeText(c.now)):
+		case !c.unknown && (rec["status"] != StepActive || rec["outcome"] != nil || rec[FieldLastSentAt] != model.TimeText(c.now)):
 			t.Errorf("%s: %v, want the send recorded at %s", c.name, rec, c.now)
-		case !c.unknown && c.old[SentAtKey] == nil && rec[SentAtKey] != model.TimeText(c.now):
-			t.Errorf("%s: the first send is at %v", c.name, rec[SentAtKey])
-		case !c.unknown && c.old[SentAtKey] != nil && rec[SentAtKey] != c.old[SentAtKey]:
-			t.Errorf("%s: the first send moved to %v", c.name, rec[SentAtKey])
+		case !c.unknown && c.old[FieldSentAt] == nil && rec[FieldSentAt] != model.TimeText(c.now):
+			t.Errorf("%s: the first send is at %v", c.name, rec[FieldSentAt])
+		case !c.unknown && c.old[FieldSentAt] != nil && rec[FieldSentAt] != c.old[FieldSentAt]:
+			t.Errorf("%s: the first send moved to %v", c.name, rec[FieldSentAt])
 		}
 	}
 }
@@ -430,27 +430,27 @@ func TestStepHookUnknownIsTheClocks(t *testing.T) {
 	h := stepHook(func(context.Context, model.Request, map[string]any) error { return nil }, func() Sending { return Sending{Window: time.Hour, Deadline: time.Minute} })
 	rd := &txReader{recs: map[string]map[string]any{"r": {"status": RunRunning}}, now: t0}
 	ctx := model.WithHooked(context.Background(), &model.Hooked{Reader: rd})
-	unknown := map[string]any{"no": map[string]any{"code": OutcomeUnknown}}
-	old := map[string]any{"flow_run_id": "r", "node": "a", "try": json.Number("1"), "status": StepActive, SendsKey: json.Number("0")}
+	unknown := map[string]any{"no": map[string]any{"code": IncidentOutcomeUnknown}}
+	old := map[string]any{"flow_run_id": "r", "node": "a", "try": json.Number("1"), "status": StepActive, FieldSends: json.Number("0")}
 	for _, c := range []struct {
 		name string
 		req  model.Request
 		rec  map[string]any
 		code string
 	}{
-		{"an answer unknown", model.Request{Op: model.OpPatch, Old: old}, map[string]any{"flow_run_id": "r", "node": "a", "try": json.Number("1"), "status": StepFailed, "outcome": unknown}, "server_field"},
-		{"a row made unknown", model.Request{Op: model.OpCreate}, map[string]any{"flow_run_id": "r", "node": "a", "try": json.Number("1"), "status": StepFailed, "outcome": unknown}, "server_field"},
-		{"a row made sent", model.Request{Op: model.OpCreate}, map[string]any{"flow_run_id": "r", "node": "a", "try": json.Number("1"), "status": StepActive, SendsKey: json.Number("1")}, "server_field"},
-		{"a row made", model.Request{Op: model.OpCreate}, map[string]any{"flow_run_id": "r", "node": "a", "try": json.Number("1"), "status": StepActive, SendsKey: json.Number("0")}, ""},
-		{"a send", model.Request{Op: model.OpPatch, Old: old}, map[string]any{"flow_run_id": "r", "node": "a", "try": json.Number("1"), "status": StepActive, SendsKey: json.Number("1")}, ""},
-		{"two sends", model.Request{Op: model.OpPatch, Old: old}, map[string]any{"flow_run_id": "r", "node": "a", "try": json.Number("1"), "status": StepActive, SendsKey: json.Number("2")}, "bad_send"},
+		{"an answer unknown", model.Request{Op: model.OpPatch, Old: old}, map[string]any{"flow_run_id": "r", "node": "a", "try": json.Number("1"), "status": StepFailed, "outcome": unknown}, "generated"},
+		{"a row made unknown", model.Request{Op: model.OpCreate}, map[string]any{"flow_run_id": "r", "node": "a", "try": json.Number("1"), "status": StepFailed, "outcome": unknown}, "generated"},
+		{"a row made sent", model.Request{Op: model.OpCreate}, map[string]any{"flow_run_id": "r", "node": "a", "try": json.Number("1"), "status": StepActive, FieldSends: json.Number("1")}, "generated"},
+		{"a row made", model.Request{Op: model.OpCreate}, map[string]any{"flow_run_id": "r", "node": "a", "try": json.Number("1"), "status": StepActive, FieldSends: json.Number("0")}, ""},
+		{"a send", model.Request{Op: model.OpPatch, Old: old}, map[string]any{"flow_run_id": "r", "node": "a", "try": json.Number("1"), "status": StepActive, FieldSends: json.Number("1")}, ""},
+		{"two sends", model.Request{Op: model.OpPatch, Old: old}, map[string]any{"flow_run_id": "r", "node": "a", "try": json.Number("1"), "status": StepActive, FieldSends: json.Number("2")}, "bad_send"},
 	} {
 		c.req.Handler = HandlerName
 		if err := h(ctx, c.req, c.rec); codeOf(err) != c.code || c.code == "" && err != nil {
 			t.Errorf("%s: %v, want %q", c.name, err, c.code)
 		}
 	}
-	if rec := map[string]any{"flow_run_id": "r", "node": "a", "try": json.Number("1"), "status": StepActive, SendsKey: json.Number("1")}; h(ctx, model.Request{Op: model.OpPatch, Old: old, Handler: HandlerName}, rec) != nil || rec[SentAtKey] != model.TimeText(t0) {
+	if rec := map[string]any{"flow_run_id": "r", "node": "a", "try": json.Number("1"), "status": StepActive, FieldSends: json.Number("1")}; h(ctx, model.Request{Op: model.OpPatch, Old: old, Handler: HandlerName}, rec) != nil || rec[FieldSentAt] != model.TimeText(t0) {
 		t.Errorf("the send is not recorded: %v", rec)
 	}
 }
@@ -506,10 +506,10 @@ func TestEndedAtCreate(t *testing.T) {
 		{"a wait timed out", failed(map[string]any{"code": IncidentWaitTimeout}), true},
 		{"a wait with more", failed(map[string]any{"code": IncidentWaitTimeout, "status": 1}), false},
 		{"an each too long", failed(map[string]any{"code": IncidentEachTooMany}), true},
-		{"a call refused", failed(map[string]any{"code": CallNotAllowed, "status": 403}), true},
-		{"a call with no status", failed(map[string]any{"code": CallNotAllowed}), false},
-		{"not landed", failed(map[string]any{"code": NotLanded, "status": 422}), false},
-		{"unknown", failed(map[string]any{"code": OutcomeUnknown, "status": 422}), false},
+		{"a call refused", failed(map[string]any{"code": IncidentNotAllowed, "status": 403}), true},
+		{"a call with no status", failed(map[string]any{"code": IncidentNotAllowed}), false},
+		{"not landed", failed(map[string]any{"code": IncidentNotLanded, "status": 422}), false},
+		{"unknown", failed(map[string]any{"code": IncidentOutcomeUnknown, "status": 422}), false},
 		{"an each's snapshot", listed(map[string]any{"items": []any{}}), true},
 		{"a snapshot with more", listed(map[string]any{"items": []any{}, "first": nil}), false},
 		// 19.10: a list step, completed with its ids and its first in one write
@@ -547,15 +547,15 @@ func TestScheduleStart(t *testing.T) {
 		{"to none", "activate", "s1", "n", began, nil},
 		{"no activation", "", "s1", "s1", began, began},
 	} {
-		req := model.Request{Action: c.action, Old: map[string]any{"id": "f", "active_version_id": c.from, ScheduleStartKey: c.stamp}}
-		rec := map[string]any{"id": "f", "active_version_id": c.to, ActivatedKey: act, ScheduleStartKey: c.stamp}
-		if err := scheduleStart(ctx, req, rec); err != nil || rec[ScheduleStartKey] != c.want {
-			t.Errorf("%s: %v, the start %v, want %v", c.name, err, rec[ScheduleStartKey], c.want)
+		req := model.Request{Action: c.action, Old: map[string]any{"id": "f", "active_version_id": c.from, FieldScheduleStartedAt: c.stamp}}
+		rec := map[string]any{"id": "f", "active_version_id": c.to, FieldActivatedAt: act, FieldScheduleStartedAt: c.stamp}
+		if err := scheduleStart(ctx, req, rec); err != nil || rec[FieldScheduleStartedAt] != c.want {
+			t.Errorf("%s: %v, the start %v, want %v", c.name, err, rec[FieldScheduleStartedAt], c.want)
 		}
 	}
-	rec := map[string]any{"active_version_id": "s1", ActivatedKey: act} // a create that names a version is an activation
-	if err := scheduleStart(ctx, model.Request{}, rec); err != nil || rec[ScheduleStartKey] != act {
-		t.Errorf("an activation at create: %v %v", err, rec[ScheduleStartKey])
+	rec := map[string]any{"active_version_id": "s1", FieldActivatedAt: act} // a create that names a version is an activation
+	if err := scheduleStart(ctx, model.Request{}, rec); err != nil || rec[FieldScheduleStartedAt] != act {
+		t.Errorf("an activation at create: %v %v", err, rec[FieldScheduleStartedAt])
 	}
 }
 
@@ -565,16 +565,16 @@ func TestTheBoundsOfADue(t *testing.T) {
 	t.Parallel()
 	const fid = "f"
 	start := t0
-	f := map[string]any{ScheduleStartKey: model.TimeText(start), ActivatedKey: model.TimeText(start)}
+	f := map[string]any{FieldScheduleStartedAt: model.TimeText(start), FieldActivatedAt: model.TimeText(start)}
 	for _, c := range []struct {
 		name string
 		err  error
 		code string
 	}{
-		{"the start", afterStart(KeySchedule+fid+":"+model.TimeText(start), f), "before_start"},
-		{"after it", afterStart(KeySchedule+fid+":"+model.TimeText(start.Add(time.Microsecond)), f), ""},
-		{"no start", afterStart(KeySchedule+fid+":"+model.TimeText(start.Add(time.Hour)), map[string]any{}), "before_start"},
-		{"no instant", afterStart(KeySchedule+fid+":soon", f), "before_start"},
+		{"the start", afterStart(TriggerPrefixSchedule+fid+":"+model.TimeText(start), f), "before_start"},
+		{"after it", afterStart(TriggerPrefixSchedule+fid+":"+model.TimeText(start.Add(time.Microsecond)), f), ""},
+		{"no start", afterStart(TriggerPrefixSchedule+fid+":"+model.TimeText(start.Add(time.Hour)), map[string]any{}), "before_start"},
+		{"no instant", afterStart(TriggerPrefixSchedule+fid+":soon", f), "before_start"},
 		{"a date at the activation", afterActivation(AtKey(fid, "rec", start), f), "before_activation"},
 		{"a date after it", afterActivation(AtKey(fid, "rec", start.Add(time.Microsecond)), f), ""},
 		{"a date with no stamp", afterActivation(AtKey(fid, "rec", start), map[string]any{}), ""},
@@ -589,8 +589,8 @@ func TestTheBoundsOfADue(t *testing.T) {
 // settle's reading walks past it; an expected refusal of a sent call is kept as its code.
 func TestARefusedCallIsNeverKept(t *testing.T) {
 	t.Parallel()
-	row := map[string]any{"status": StepFailed, "outcome": map[string]any{"no": map[string]any{"status": 403, "code": CallNotAllowed}}}
-	if out, kept := Kept(Step{Expect: []string{CallNotAllowed}}, row); kept {
+	row := map[string]any{"status": StepFailed, "outcome": map[string]any{"no": map[string]any{"status": 403, "code": IncidentNotAllowed}}}
+	if out, kept := Kept(Step{Expect: []string{IncidentNotAllowed}}, row); kept {
 		t.Errorf("a refused call is kept: %v", out)
 	}
 	row["outcome"] = map[string]any{"no": map[string]any{"status": 409, "code": "unique_conflict"}}

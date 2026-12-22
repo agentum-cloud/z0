@@ -142,12 +142,12 @@ func Scheduled(def any) bool {
 	return has || hasAt
 }
 
-// KeyAt is the prefix of the trigger_key of a run a due date makes: at:<flow>:<record>:<due instant>.
-const KeyAt = "at:"
+// TriggerPrefixAt is the prefix of the trigger_key of a run a due date makes: at:<flow>:<record>:<due instant>.
+const TriggerPrefixAt = "at:"
 
 // AtKey is the trigger_key of the run of record rec of flow fid that comes due at due.
 func AtKey(fid, rec string, due time.Time) string {
-	return KeyAt + fid + ":" + rec + ":" + due.UTC().Format(time.RFC3339Nano)
+	return TriggerPrefixAt + fid + ":" + rec + ":" + due.UTC().Format(time.RFC3339Nano)
 }
 
 // cron is the five fields as sets of numbers (bit n set: n matches).

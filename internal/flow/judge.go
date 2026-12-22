@@ -17,37 +17,38 @@ import (
 	"github.com/agentum-cloud/z0/internal/versionlife"
 )
 
-// The reasons a run is an incident that its steps do not show (FlowSteps `Why`): a `when` that cannot be computed, a value that reads a step
-// that did not complete, an `end` that cannot be computed. The call is the step row's own `failed`.
+// The incident codes of a run that its steps do not show (FlowSteps `Why`): a `when` that cannot be computed, a value that reads a step that did not
+// complete, an `end` that cannot be computed. The call is the step row's own `failed`. Every code incident_code holds is an Incident constant, but
+// the code of a call that was sent and refused.
 const (
-	WhyWhen  = "when"
-	WhyValue = "value"
-	WhyCall  = "call"
-	WhyEnd   = "end"
-	// WhyChain: the run acts through more accounts than MaxChain (a flow that starts a flow that starts the first again, with no end).
-	WhyChain = "chain"
-	// WhyUndo: the undo of a step was refused: the compensation stops, and `compensate` again goes on with the plan.
-	WhyUndo = "undo"
-	// WhyNothing: the plan is empty (the step in flight was refused): there is nothing to undo, and the run is never `compensated`.
-	WhyNothing = "nothing_to_undo"
-	// WhyDriver: the driver itself failed for the run (a panic, a refusal of its own api, a definition it cannot read); no step is named.
-	WhyDriver = "driver"
+	IncidentWhen  = "when"
+	IncidentValue = "value"
+	IncidentCall  = "call"
+	IncidentEnd   = "end"
+	// IncidentChain: the run acts through more accounts than MaxChain (a flow that starts a flow that starts the first again, with no end).
+	IncidentChain = "chain"
+	// IncidentUndo: the undo of a step was refused: the compensation stops, and `compensate` again goes on with the plan.
+	IncidentUndo = "undo"
+	// IncidentNothingToUndo: the plan is empty (the step in flight was refused): there is nothing to undo, and the run is never `compensated`.
+	IncidentNothingToUndo = "nothing_to_undo"
+	// IncidentDriver: the driver itself failed for the run (a panic, a refusal of its own api, a definition it cannot read); no step is named.
+	IncidentDriver = "driver"
 )
 
-// The codes of a call refused before anything was sent: the failed row of the step keeps one as outcome.no.code, and the run's `why` is it.
+// The codes of a call refused before anything was sent: the failed row of the step keeps one as outcome.no.code, and the run's incident_code is it.
 const (
-	CallNotAllowed    = "not_allowed"    // the rules do not let the run's account make the call
-	CallReadRefused   = "read_refused"   // the account may not read the record the call acts on, or it is gone
-	CallOperationGone = "operation_gone" // the app no longer has the operation
+	IncidentNotAllowed    = "not_allowed"    // the rules do not let the run's account make the call
+	IncidentReadRefused   = "read_refused"   // the account may not read the record the call acts on, or it is gone
+	IncidentOperationGone = "operation_gone" // the app no longer has the operation
 )
 
-// NotLanded is the code of a step whose unknown outcome a person settled as not landed: a definite no, with no effect. `retry` sends it again
+// IncidentNotLanded is the code of a step whose unknown outcome a person settled as not landed: a definite no, with no effect. `retry` sends it again
 // under the next try's key, and no compensation undoes it.
-const NotLanded = "not_landed"
+const IncidentNotLanded = "not_landed"
 
-// CallRefusals are the codes of a call that made no effect, which no code of `expect` walks past: the three above and NotLanded. A refusal by a row
+// CallRefusals are the codes of a call that made no effect, which no code of `expect` walks past: the three above and IncidentNotLanded. A refusal by a row
 // the step lists ({"row": "<key>"}) is kept as not_allowed with that row and ExpectedKey.
-var CallRefusals = []string{CallNotAllowed, CallReadRefused, CallOperationGone, NotLanded}
+var CallRefusals = []string{IncidentNotAllowed, IncidentReadRefused, IncidentOperationGone, IncidentNotLanded}
 
 // ExpectedKey is the member of a step's outcome.no that the driver's match alone writes, true, when the step's own call was refused by a row its
 // `expect` lists ({"row": "<key>"}): the verdict it gave when it judged, which a drive after reads and never makes again.
@@ -93,7 +94,7 @@ func Kept(s Step, row map[string]any) (map[string]any, bool) {
 		no, _ := o["no"].(map[string]any)
 		code, key := versionlifeStr(no, "code"), versionlifeStr(no, "row")
 		switch {
-		case no[ExpectedKey] == true && code == CallNotAllowed && slices.Contains(s.ExpectRows, key):
+		case no[ExpectedKey] == true && code == IncidentNotAllowed && slices.Contains(s.ExpectRows, key):
 			return map[string]any{"code": code, "row": key}, true
 		case slices.Contains(s.Expect, code) && !slices.Contains(CallRefusals, code): // a call the rules refused is walked past by its row alone
 			return map[string]any{"code": code}, true
@@ -256,13 +257,13 @@ func (o Ops) Until(n *condition.Node, resource string, rec map[string]any, at ti
 // or a string that starts with $ is given as itself: any other object is a term (docs/flow.md, "Values").
 const LiteralKey = "literal"
 
-// DecidedAtKey is the field of a step row, and of a wait row, that holds the instant the step was decided at, written once with the row: its
+// FieldDecidedAt is the field of a step row, and of a wait row, that holds the instant the step was decided at, written once with the row: its
 // `when`, its values (their `now`), the rules' check of its call and its `end` read it on every drive, never a later clock.
 // Law: FlowSteps.redrive_extends
-const DecidedAtKey = "decided_at"
+const FieldDecidedAt = "decided_at"
 
-// DecidedAt is the instant a row of a step or a wait was decided at (DecidedAtKey).
-func DecidedAt(row map[string]any) time.Time { return instant(row[DecidedAtKey]) }
+// DecidedAt is the instant a row of a step or a wait was decided at (FieldDecidedAt).
+func DecidedAt(row map[string]any) time.Time { return instant(row[FieldDecidedAt]) }
 
 // Env is what a condition and a value of a step read at the instant at: the slots of the run as rd reads them (Slots), and the fold of def.
 func (o Ops) Env(def any, steps []Step, rd Reading, at time.Time) condition.Env {

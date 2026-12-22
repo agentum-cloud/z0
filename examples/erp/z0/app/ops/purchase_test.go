@@ -58,7 +58,7 @@ func TestCase02MatchByLine(t *testing.T) {
 	if c := o.Move(o.kim, "/requisitions/"+req, "approve", ""); c != 200 {
 		t.Fatalf("approve: %d", c)
 	}
-	if run := o.RunOn(o.FlowID("ops-po"), req); o.Ends(run) != "done" {
+	if run := o.RunOn(o.FlowID("ops-po"), req); o.Ends(run) != "completed" {
 		t.Fatalf("the purchase order: %s", o.why(run))
 	}
 	if s := o.Get(o.sam, "/requisitions/"+req)["status"]; s != "ordered" {

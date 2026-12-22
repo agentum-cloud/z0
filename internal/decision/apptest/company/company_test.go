@@ -143,7 +143,7 @@ func TestANullNoSiblingDecidesIsWarnedAtSave(t *testing.T) {
 		return ws
 	}
 	ws := nulls("document", read(t, "document-naive-share"))
-	if len(ws) != 1 || !strings.HasPrefix(ws[0].Pointer, "/inputs/5/value/count/where/") || !strings.Contains(ws[0].Detail, "user") {
+	if len(ws) != 1 || !strings.HasPrefix(ws[0].Field, "/inputs/5/value/count/where/") || !strings.Contains(ws[0].Detail, "user") {
 		t.Fatalf("the naive share: want one null_unguarded at /inputs/5/value/count/where/..., got %+v", ws)
 	}
 	if ws := nulls("document", read(t, "document")); len(ws) != 0 {
@@ -154,7 +154,7 @@ func TestANullNoSiblingDecidesIsWarnedAtSave(t *testing.T) {
 			`{"key":"all","then":{"effect":"allow"}},{"key":"r","when":` + when + `,"then":{"effect":"` + effect + `"}}]}`
 	}
 	agent := `{"field":"created_via","ne":{"ref":"$actor.id"}}`
-	if ws := nulls("document", table("deny", agent)); len(ws) != 1 || ws[0].Pointer != "/rows/1/when" {
+	if ws := nulls("document", table("deny", agent)); len(ws) != 1 || ws[0].Field != "/rows/1/when" {
 		t.Fatalf("a deny row on created_via: want one null_unguarded at /rows/1/when, got %+v", ws)
 	}
 	// an Optional field with a Default can still be NULL (a patch sets it null); only a field that is not Optional is never NULL
@@ -171,10 +171,10 @@ func TestANullNoSiblingDecidesIsWarnedAtSave(t *testing.T) {
 		}
 	}
 	// a not is opaque (18.20): what a sibling decides does not reach inside it, and what it decides inside does not come out
-	if ws := nulls("document", table("deny", `{"not":`+agent+`}`)); len(ws) != 1 || ws[0].Pointer != "/rows/1/when/not" {
+	if ws := nulls("document", table("deny", `{"not":`+agent+`}`)); len(ws) != 1 || ws[0].Field != "/rows/1/when/not" {
 		t.Fatalf("a deny row on not(created_via ne actor): want one null_unguarded at /rows/1/when/not, got %+v", ws)
 	}
-	if ws := nulls("document", table("deny", `{"all":[{"field":"created_via","ne":null},{"not":{"any":[`+agent+`]}}]}`)); len(ws) != 1 || ws[0].Pointer != "/rows/1/when/all/1/not/any/0" {
+	if ws := nulls("document", table("deny", `{"all":[{"field":"created_via","ne":null},{"not":{"any":[`+agent+`]}}]}`)); len(ws) != 1 || ws[0].Field != "/rows/1/when/all/1/not/any/0" {
 		t.Fatalf("an ne null sibling does not guard a not any[...]: want one null_unguarded at /rows/1/when/all/1/not/any/0, got %+v", ws)
 	}
 	if ws := nulls("document", table("deny", `{"not":{"any":[{"field":"created_via","eq":null},`+agent+`]}}`)); len(ws) != 0 {

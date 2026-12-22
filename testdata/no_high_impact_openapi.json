@@ -1698,6 +1698,12 @@
       "flow_run": {
         "additionalProperties": false,
         "properties": {
+          "compensation_started": {
+            "default": false,
+            "description": "True once the compensate action was made: a run that began to compensate never goes forward again; written by the action. Set by z0 or the module, never by a client.",
+            "readOnly": true,
+            "type": "boolean"
+          },
           "created_at": {
             "format": "date-time",
             "readOnly": true,
@@ -1744,6 +1750,11 @@
             "readOnly": true,
             "type": "string"
           },
+          "incident_code": {
+            "description": "The code of the incident, empty unless the run is one; written by the engine.",
+            "maxLength": 40,
+            "type": "string"
+          },
           "input": {
             "description": "The record that started the run, or the body of a manual start. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
             "x-z0-kind": "json"
@@ -1753,7 +1764,7 @@
             "maxLength": 100,
             "type": "string"
           },
-          "one_per_record": {
+          "one_run_per_record": {
             "default": false,
             "description": "Copied from the flow in the transaction that makes the run: one live run of the flow for the record. Immutable: set on create, never changed.",
             "type": "boolean"
@@ -1779,7 +1790,7 @@
             "maxLength": 36,
             "type": "string"
           },
-          "settled": {
+          "settlement": {
             "description": "The claim of the last settle: {\"node\", \"landed\", \"outputs\"}. Written by the settle action alone; the step row it names keeps what it says, who said it and when. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
             "x-z0-kind": "json"
           },
@@ -1799,7 +1810,7 @@
               "paused",
               "incident",
               "compensating",
-              "done",
+              "completed",
               "compensated",
               "terminated"
             ],
@@ -1819,12 +1830,6 @@
             "readOnly": true,
             "type": "integer"
           },
-          "undoing": {
-            "default": false,
-            "description": "True once the compensate action was made: a run that began to compensate never goes forward again; written by the action. Set by z0 or the module, never by a client.",
-            "readOnly": true,
-            "type": "boolean"
-          },
           "updated_at": {
             "format": "date-time",
             "readOnly": true,
@@ -1840,11 +1845,6 @@
             "minimum": 1,
             "readOnly": true,
             "type": "integer"
-          },
-          "why": {
-            "description": "The code of the incident, empty unless the run is one; written by the engine.",
-            "maxLength": 40,
-            "type": "string"
           }
         },
         "required": [
@@ -1858,6 +1858,12 @@
       "flow_run_create": {
         "additionalProperties": false,
         "properties": {
+          "compensation_started": {
+            "default": false,
+            "description": "True once the compensate action was made: a run that began to compensate never goes forward again; written by the action. Set by z0 or the module, never by a client.",
+            "readOnly": true,
+            "type": "boolean"
+          },
           "created_at": {
             "format": "date-time",
             "readOnly": true,
@@ -1905,6 +1911,11 @@
             "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
             "type": "string"
           },
+          "incident_code": {
+            "description": "The code of the incident, empty unless the run is one; written by the engine.",
+            "maxLength": 40,
+            "type": "string"
+          },
           "input": {
             "description": "The record that started the run, or the body of a manual start. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
             "x-z0-kind": "json"
@@ -1914,7 +1925,7 @@
             "maxLength": 100,
             "type": "string"
           },
-          "one_per_record": {
+          "one_run_per_record": {
             "default": false,
             "description": "Copied from the flow in the transaction that makes the run: one live run of the flow for the record. Immutable: set on create, never changed.",
             "type": "boolean"
@@ -1940,7 +1951,7 @@
             "maxLength": 36,
             "type": "string"
           },
-          "settled": {
+          "settlement": {
             "description": "The claim of the last settle: {\"node\", \"landed\", \"outputs\"}. Written by the settle action alone; the step row it names keeps what it says, who said it and when. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
             "x-z0-kind": "json"
           },
@@ -1960,7 +1971,7 @@
               "paused",
               "incident",
               "compensating",
-              "done",
+              "completed",
               "compensated",
               "terminated"
             ],
@@ -1980,12 +1991,6 @@
             "readOnly": true,
             "type": "integer"
           },
-          "undoing": {
-            "default": false,
-            "description": "True once the compensate action was made: a run that began to compensate never goes forward again; written by the action. Set by z0 or the module, never by a client.",
-            "readOnly": true,
-            "type": "boolean"
-          },
           "updated_at": {
             "format": "date-time",
             "readOnly": true,
@@ -2001,11 +2006,6 @@
             "minimum": 1,
             "readOnly": true,
             "type": "integer"
-          },
-          "why": {
-            "description": "The code of the incident, empty unless the run is one; written by the engine.",
-            "maxLength": 40,
-            "type": "string"
           }
         },
         "type": "object"
@@ -2013,6 +2013,14 @@
       "flow_run_patch": {
         "additionalProperties": false,
         "properties": {
+          "compensation_started": {
+            "description": "True once the compensate action was made: a run that began to compensate never goes forward again; written by the action. Set by z0 or the module, never by a client.",
+            "readOnly": true,
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "due_at": {
             "description": "The due instant of a schedule run (the one its trigger_key names); empty for any other run. Written by the Hook of the create.",
             "format": "date-time",
@@ -2037,6 +2045,14 @@
               "null"
             ]
           },
+          "incident_code": {
+            "description": "The code of the incident, empty unless the run is one; written by the engine.",
+            "maxLength": 40,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "input": {
             "description": "The record that started the run, or the body of a manual start. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
             "x-z0-kind": "json"
@@ -2049,7 +2065,7 @@
               "null"
             ]
           },
-          "one_per_record": {
+          "one_run_per_record": {
             "description": "Copied from the flow in the transaction that makes the run: one live run of the flow for the record. Immutable: set on create, never changed.",
             "type": [
               "boolean",
@@ -2085,7 +2101,7 @@
               "null"
             ]
           },
-          "settled": {
+          "settlement": {
             "description": "The claim of the last settle: {\"node\", \"landed\", \"outputs\"}. Written by the settle action alone; the step row it names keeps what it says, who said it and when. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
             "x-z0-kind": "json"
           },
@@ -2107,7 +2123,7 @@
               "paused",
               "incident",
               "compensating",
-              "done",
+              "completed",
               "compensated",
               "terminated",
               null
@@ -2135,22 +2151,6 @@
               "integer",
               "null"
             ]
-          },
-          "undoing": {
-            "description": "True once the compensate action was made: a run that began to compensate never goes forward again; written by the action. Set by z0 or the module, never by a client.",
-            "readOnly": true,
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
-          "why": {
-            "description": "The code of the incident, empty unless the run is one; written by the engine.",
-            "maxLength": 40,
-            "type": [
-              "string",
-              "null"
-            ]
           }
         },
         "type": "object"
@@ -2158,6 +2158,12 @@
       "flow_run_replace": {
         "additionalProperties": false,
         "properties": {
+          "compensation_started": {
+            "default": false,
+            "description": "True once the compensate action was made: a run that began to compensate never goes forward again; written by the action. Set by z0 or the module, never by a client.",
+            "readOnly": true,
+            "type": "boolean"
+          },
           "created_at": {
             "format": "date-time",
             "readOnly": true,
@@ -2204,6 +2210,11 @@
             "readOnly": true,
             "type": "string"
           },
+          "incident_code": {
+            "description": "The code of the incident, empty unless the run is one; written by the engine.",
+            "maxLength": 40,
+            "type": "string"
+          },
           "input": {
             "description": "The record that started the run, or the body of a manual start. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
             "x-z0-kind": "json"
@@ -2213,7 +2224,7 @@
             "maxLength": 100,
             "type": "string"
           },
-          "one_per_record": {
+          "one_run_per_record": {
             "default": false,
             "description": "Copied from the flow in the transaction that makes the run: one live run of the flow for the record. Immutable: set on create, never changed.",
             "type": "boolean"
@@ -2239,7 +2250,7 @@
             "maxLength": 36,
             "type": "string"
           },
-          "settled": {
+          "settlement": {
             "description": "The claim of the last settle: {\"node\", \"landed\", \"outputs\"}. Written by the settle action alone; the step row it names keeps what it says, who said it and when. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
             "x-z0-kind": "json"
           },
@@ -2259,7 +2270,7 @@
               "paused",
               "incident",
               "compensating",
-              "done",
+              "completed",
               "compensated",
               "terminated"
             ],
@@ -2279,12 +2290,6 @@
             "readOnly": true,
             "type": "integer"
           },
-          "undoing": {
-            "default": false,
-            "description": "True once the compensate action was made: a run that began to compensate never goes forward again; written by the action. Set by z0 or the module, never by a client.",
-            "readOnly": true,
-            "type": "boolean"
-          },
           "updated_at": {
             "format": "date-time",
             "readOnly": true,
@@ -2300,11 +2305,6 @@
             "minimum": 1,
             "readOnly": true,
             "type": "integer"
-          },
-          "why": {
-            "description": "The code of the incident, empty unless the run is one; written by the engine.",
-            "maxLength": 40,
-            "type": "string"
           }
         },
         "type": "object"
@@ -3429,7 +3429,7 @@
             "type": "integer"
           },
           "warnings": {
-            "description": "What the save says of the definition it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
+            "description": "What the save says of the definition it kept, as {field, code, detail}, field a JSON Pointer; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
             "readOnly": true,
             "x-z0-kind": "json"
           }
@@ -3510,7 +3510,7 @@
             "type": "integer"
           },
           "warnings": {
-            "description": "What the save says of the definition it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
+            "description": "What the save says of the definition it kept, as {field, code, detail}, field a JSON Pointer; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
             "readOnly": true,
             "x-z0-kind": "json"
           }
@@ -3546,7 +3546,7 @@
             ]
           },
           "warnings": {
-            "description": "What the save says of the definition it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
+            "description": "What the save says of the definition it kept, as {field, code, detail}, field a JSON Pointer; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
             "readOnly": true,
             "x-z0-kind": "json"
           }
@@ -3620,7 +3620,7 @@
             "type": "integer"
           },
           "warnings": {
-            "description": "What the save says of the definition it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
+            "description": "What the save says of the definition it kept, as {field, code, detail}, field a JSON Pointer; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
             "readOnly": true,
             "x-z0-kind": "json"
           }
@@ -3696,6 +3696,11 @@
             "maxLength": 100,
             "type": "string"
           },
+          "record_id": {
+            "description": "The record waited for, of the resource named in resource. Not an edge: the resource varies, and a wait ends gone when the record is deleted, never blocks its delete.",
+            "maxLength": 36,
+            "type": "string"
+          },
           "resource": {
             "description": "The resource of the record waited for.",
             "maxLength": 40,
@@ -3706,15 +3711,10 @@
             "enum": [
               "waiting",
               "matched",
-              "timeout",
+              "timed_out",
               "cancelled",
               "gone"
             ],
-            "type": "string"
-          },
-          "target_id": {
-            "description": "The record waited for, of the resource named in resource. Not an edge: the resource varies, and a wait ends gone when the record is deleted, never blocks its delete.",
-            "maxLength": 36,
             "type": "string"
           },
           "try": {
@@ -3743,7 +3743,7 @@
             "readOnly": true,
             "type": "integer"
           },
-          "woken_by": {
+          "wake_event_id": {
             "description": "The event that woke the run, for the operator.",
             "maxLength": 36,
             "type": "string"
@@ -3823,6 +3823,11 @@
             "maxLength": 100,
             "type": "string"
           },
+          "record_id": {
+            "description": "The record waited for, of the resource named in resource. Not an edge: the resource varies, and a wait ends gone when the record is deleted, never blocks its delete.",
+            "maxLength": 36,
+            "type": "string"
+          },
           "resource": {
             "description": "The resource of the record waited for.",
             "maxLength": 40,
@@ -3833,15 +3838,10 @@
             "enum": [
               "waiting",
               "matched",
-              "timeout",
+              "timed_out",
               "cancelled",
               "gone"
             ],
-            "type": "string"
-          },
-          "target_id": {
-            "description": "The record waited for, of the resource named in resource. Not an edge: the resource varies, and a wait ends gone when the record is deleted, never blocks its delete.",
-            "maxLength": 36,
             "type": "string"
           },
           "try": {
@@ -3870,7 +3870,7 @@
             "readOnly": true,
             "type": "integer"
           },
-          "woken_by": {
+          "wake_event_id": {
             "description": "The event that woke the run, for the operator.",
             "maxLength": 36,
             "type": "string"
@@ -3880,7 +3880,7 @@
           "node",
           "try",
           "resource",
-          "target_id",
+          "record_id",
           "until",
           "deadline",
           "deadline_kind",
@@ -3942,6 +3942,14 @@
               "null"
             ]
           },
+          "record_id": {
+            "description": "The record waited for, of the resource named in resource. Not an edge: the resource varies, and a wait ends gone when the record is deleted, never blocks its delete.",
+            "maxLength": 36,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "resource": {
             "description": "The resource of the record waited for.",
             "maxLength": 40,
@@ -3954,19 +3962,11 @@
             "enum": [
               "waiting",
               "matched",
-              "timeout",
+              "timed_out",
               "cancelled",
               "gone",
               null
             ],
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "target_id": {
-            "description": "The record waited for, of the resource named in resource. Not an edge: the resource varies, and a wait ends gone when the record is deleted, never blocks its delete.",
-            "maxLength": 36,
             "type": [
               "string",
               "null"
@@ -3985,7 +3985,7 @@
             "description": "A copy of the condition, on the fields of the record. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
             "x-z0-kind": "json"
           },
-          "woken_by": {
+          "wake_event_id": {
             "description": "The event that woke the run, for the operator.",
             "maxLength": 36,
             "type": [
@@ -4061,6 +4061,11 @@
             "maxLength": 100,
             "type": "string"
           },
+          "record_id": {
+            "description": "The record waited for, of the resource named in resource. Not an edge: the resource varies, and a wait ends gone when the record is deleted, never blocks its delete.",
+            "maxLength": 36,
+            "type": "string"
+          },
           "resource": {
             "description": "The resource of the record waited for.",
             "maxLength": 40,
@@ -4071,15 +4076,10 @@
             "enum": [
               "waiting",
               "matched",
-              "timeout",
+              "timed_out",
               "cancelled",
               "gone"
             ],
-            "type": "string"
-          },
-          "target_id": {
-            "description": "The record waited for, of the resource named in resource. Not an edge: the resource varies, and a wait ends gone when the record is deleted, never blocks its delete.",
-            "maxLength": 36,
             "type": "string"
           },
           "try": {
@@ -4108,7 +4108,7 @@
             "readOnly": true,
             "type": "integer"
           },
-          "woken_by": {
+          "wake_event_id": {
             "description": "The event that woke the run, for the operator.",
             "maxLength": 36,
             "type": "string"
@@ -4118,7 +4118,7 @@
           "node",
           "try",
           "resource",
-          "target_id",
+          "record_id",
           "until",
           "deadline",
           "deadline_kind",
@@ -9467,7 +9467,7 @@
                             "body": {
                               "additionalProperties": false,
                               "properties": {
-                                "settled": {
+                                "settlement": {
                                   "description": "The claim of the last settle: {\"node\", \"landed\", \"outputs\"}. Written by the settle action alone; the step row it names keeps what it says, who said it and when. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
                                   "x-z0-kind": "json"
                                 }
@@ -13367,7 +13367,7 @@
                 "paused",
                 "incident",
                 "compensating",
-                "done",
+                "completed",
                 "compensated",
                 "terminated"
               ],
@@ -13384,7 +13384,7 @@
                 "paused",
                 "incident",
                 "compensating",
-                "done",
+                "completed",
                 "compensated",
                 "terminated"
               ],
@@ -13403,7 +13403,7 @@
                   "paused",
                   "incident",
                   "compensating",
-                  "done",
+                  "completed",
                   "compensated",
                   "terminated"
                 ],
@@ -15521,7 +15521,7 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
-                  "settled": {
+                  "settlement": {
                     "description": "The claim of the last settle: {\"node\", \"landed\", \"outputs\"}. Written by the settle action alone; the step row it names keeps what it says, who said it and when. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
                     "x-z0-kind": "json"
                   }
@@ -20295,17 +20295,17 @@
             }
           },
           {
-            "description": "target_id equal to the value",
+            "description": "record_id equal to the value",
             "in": "query",
-            "name": "target_id",
+            "name": "record_id",
             "schema": {
               "type": "string"
             }
           },
           {
-            "description": "target_id not equal to the value; a record whose target_id is empty is one",
+            "description": "record_id not equal to the value; a record whose record_id is empty is one",
             "in": "query",
-            "name": "target_id_ne",
+            "name": "record_id_ne",
             "schema": {
               "type": "string"
             }
@@ -20318,7 +20318,7 @@
               "enum": [
                 "waiting",
                 "matched",
-                "timeout",
+                "timed_out",
                 "cancelled",
                 "gone"
               ],
@@ -20333,7 +20333,7 @@
               "enum": [
                 "waiting",
                 "matched",
-                "timeout",
+                "timed_out",
                 "cancelled",
                 "gone"
               ],
@@ -20350,7 +20350,7 @@
                 "enum": [
                   "waiting",
                   "matched",
-                  "timeout",
+                  "timed_out",
                   "cancelled",
                   "gone"
                 ],

@@ -26,7 +26,7 @@ func Spec(rs []model.Resource, allowed func(context.Context, model.Request) erro
 	return versionlife.Spec{
 		Check:  c.check,
 		Parent: ResFlow, Version: ResVersion, ParentKey: "flow_id", Pointer: "active_version_id",
-		Copy: []string{"trigger_type"}, Activated: ActivatedKey,
+		Copy: []string{"trigger_type"}, Activated: FieldActivatedAt,
 		MayCreate: func(ctx context.Context, req model.Request, rec map[string]any) error {
 			return versionlife.MayCreate(ctx, allowed, req, rec)
 		},
@@ -81,10 +81,10 @@ func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) err
 // guardOneRun refuses a change of one_run_per_record while a run of the flow is live: the option never turns on while a run that did not ask
 // for it is live, and never off under one that did.
 func guardOneRun(ctx context.Context, req model.Request, rec map[string]any) error {
-	if rec[OneRunKey] == nil { // optional in the schema so a create may leave it out; never stored empty
-		rec[OneRunKey] = true
+	if rec[FieldOneRunPerRecord] == nil { // optional in the schema so a create may leave it out; never stored empty
+		rec[FieldOneRunPerRecord] = true
 	}
-	if req.Old == nil || versionlife.SameJSON(req.Old[OneRunKey], rec[OneRunKey]) {
+	if req.Old == nil || versionlife.SameJSON(req.Old[FieldOneRunPerRecord], rec[FieldOneRunPerRecord]) {
 		return nil
 	}
 	live := make([]any, len(LiveRun))
@@ -96,12 +96,12 @@ func guardOneRun(ctx context.Context, req model.Request, rec map[string]any) err
 		return err
 	}
 	if len(runs) > 0 {
-		return model.FieldError{Field: "/" + OneRunKey, Code: "run_live", Detail: "a flow's option changes only while none of its runs is live"}
+		return model.FieldError{Field: "/" + FieldOneRunPerRecord, Code: "run_live", Detail: "a flow's option changes only while none of its runs is live"}
 	}
 	return nil
 }
 
-// scheduleStart keeps the start of the flow's schedule as an activation leaves it (ScheduleStartKey): a version that carries a `schedule` taking force
+// scheduleStart keeps the start of the flow's schedule as an activation leaves it (FieldScheduleStartedAt): a version that carries a `schedule` taking force
 // while the one it replaces carried none starts the schedule at the instant of the activation; a handover from a version that carries one keeps the
 // start, so a window the old row missed runs after it; a version that carries none ends the schedule, and this transaction leaves its task (endTask).
 // Law: Schedule.handover_runs_missed_once
@@ -129,13 +129,13 @@ func scheduleStart(ctx context.Context, req model.Request, rec map[string]any) e
 	switch {
 	case err != nil:
 		return err
-	case !now && was && req.Old[ScheduleStartKey] != nil:
-		rec[ScheduleStartKey] = nil
-		return endTask(ctx, versionlife.Str(req.Old, "id"), sched, instant(req.Old[ScheduleStartKey]))
+	case !now && was && req.Old[FieldScheduleStartedAt] != nil:
+		rec[FieldScheduleStartedAt] = nil
+		return endTask(ctx, versionlife.Str(req.Old, "id"), sched, instant(req.Old[FieldScheduleStartedAt]))
 	case !now:
-		rec[ScheduleStartKey] = nil
-	case !was || req.Old[ScheduleStartKey] == nil:
-		rec[ScheduleStartKey] = rec[ActivatedKey]
+		rec[FieldScheduleStartedAt] = nil
+	case !was || req.Old[FieldScheduleStartedAt] == nil:
+		rec[FieldScheduleStartedAt] = rec[FieldActivatedAt]
 	}
 	return nil
 }
@@ -149,13 +149,13 @@ func endTask(ctx context.Context, fid string, s Schedule, start time.Time) error
 		return nil
 	}
 	due, ok, err := firstNotFired(s, start, func(d time.Time) (bool, error) {
-		runs, err := model.ReaderFrom(ctx).List(ResRun, 1, model.CondEq("flow_id", fid), model.CondCmp(DueKey, model.Gte, model.TimeText(d)))
+		runs, err := model.ReaderFrom(ctx).List(ResRun, 1, model.CondEq("flow_id", fid), model.CondCmp(FieldDueAt, model.Gte, model.TimeText(d)))
 		return len(runs) > 0, err
 	})
 	if err != nil || !ok { // a sequence with no instant left has nothing to name
 		return err
 	}
-	return model.QueueCreateStep(ctx, ResTask, map[string]any{"flow_id": fid, ScheduleStartKey: model.TimeText(start), DueKey: model.TimeText(due)})
+	return model.QueueCreateStep(ctx, ResTask, map[string]any{"flow_id": fid, FieldScheduleStartedAt: model.TimeText(start), FieldDueAt: model.TimeText(due)})
 }
 
 // firstNotFired is the first due instant of s after start that no run of the schedule fired: the next one after the later of start and the latest
@@ -267,7 +267,7 @@ func scanHook(mayCreate hook) hook {
 
 // runServer are the fields of a run that no client writes, not even with a move: the move changes the status and nothing else (and the try, for
 // the moves that say so: actionRun). The fields only a create sets are Immutable in the schema.
-var runServer = []string{"node", "why", "planned", DueKey}
+var runServer = []string{"node", FieldIncidentCode, "planned", FieldDueAt}
 
 // intOf reads a stored whole number.
 func intOf(v any) int64 {
@@ -287,7 +287,7 @@ func intOf(v any) int64 {
 
 // ended says a status that no write leaves: the run is over.
 func ended(status string) bool {
-	return status == RunDone || status == RunCompensated || status == RunTerminated
+	return status == RunCompleted || status == RunCompensated || status == RunTerminated
 }
 
 // engineAction is the engine's own change of a run: no status leaves one that ended (a stop is final whoever writes after it), and the plan is
@@ -295,7 +295,7 @@ func ended(status string) bool {
 func engineAction(ctx context.Context, req model.Request, rec map[string]any) error {
 	from := versionlife.Str(req.Old, "status")
 	if ended(from) && rec["status"] != req.Old["status"] {
-		return model.FieldError{Field: "/status", Code: "ended", Detail: "a run that is over does not change"}
+		return model.FieldError{Field: "/status", Code: CodeEnded, Detail: "a run that is over does not change"}
 	}
 	switch {
 	case req.Action == ActionRetry:
@@ -303,7 +303,7 @@ func engineAction(ctx context.Context, req model.Request, rec map[string]any) er
 	case rec["planned"] == true && req.Old["planned"] != true: // the plan is made once, by the Hook, in the transaction that sets it
 		return planning(ctx, req, rec)
 	case rec["planned"] != req.Old["planned"]:
-		return model.FieldError{Field: "/planned", Code: "server_field", Detail: "the plan is made once and does not change"}
+		return model.FieldError{Field: "/planned", Code: model.CodeGenerated, Detail: "the plan is made once and does not change"}
 	}
 	return nil
 }
@@ -332,13 +332,13 @@ func actionRun(ctx context.Context, req model.Request, rec map[string]any, send 
 		if err := nothingToUndo(ctx, req.Old); err != nil { // before anything is written or cancelled: the run stays whole
 			return err
 		}
-		if req.Old["undoing"] != true || req.Old["planned"] == true { // an incident met while compensating, before the plan, goes on on the same try
+		if req.Old[FieldCompensationStarted] != true || req.Old["planned"] == true { // an incident met while compensating, before the plan, goes on on the same try
 			rec["try"] = next
 		}
-		rec["undoing"] = true
-		rec["node"], rec["why"] = nil, nil
+		rec[FieldCompensationStarted] = true
+		rec["node"], rec[FieldIncidentCode] = nil, nil
 		return cancelWaits(ctx, versionlife.Str(req.Old, "id"))
-	case "terminate":
+	case ActionTerminate:
 		return cancelWaits(ctx, versionlife.Str(req.Old, "id"))
 	}
 	return nil
@@ -347,16 +347,16 @@ func actionRun(ctx context.Context, req model.Request, rec map[string]any, send 
 // retryRun is the move retry, a person's or the engine's: refused to a run that began to compensate and while a step of it was sent and has no
 // stored outcome (noUnknownStep); it adds
 // one to the try (the rows the engine makes next are the next try; a step that is completed is never made again, so a step settled landed is not
-// sent again) and ends the incident (node and why).
+// sent again) and ends the incident (node and incident_code).
 func retryRun(ctx context.Context, req model.Request, rec map[string]any) error {
-	if req.Old["undoing"] == true || req.Old["planned"] == true {
+	if req.Old[FieldCompensationStarted] == true || req.Old["planned"] == true {
 		return model.FieldError{Field: "/status", Code: "compensating", Detail: "a run that began to compensate goes on by compensate, never forward"}
 	}
 	if err := noUnknownStep(ctx, req.Old); err != nil {
 		return err
 	}
 	rec["try"] = json.Number(strconv.FormatInt(intOf(req.Old["try"])+1, 10)) // a whole number in the Record form
-	rec["node"], rec["why"] = nil, nil                                       // the incident is over; terminate keeps them, the record of why the run ended
+	rec["node"], rec[FieldIncidentCode] = nil, nil                           // the incident is over; terminate keeps them, the record of why the run ended
 	return nil
 }
 
@@ -424,7 +424,7 @@ func refuseWrite(allowed func(context.Context, model.Request) error, refuse hook
 			return err
 		}
 		if from, to := versionlife.Str(req.Old, "status"), versionlife.Str(rec, "status"); from != to {
-			return model.FieldError{Field: "/status", Code: "action_refused", Detail: fmt.Sprintf("a run that is %s cannot become %s: pause needs a running run, resume a paused one", from, to)}
+			return model.FieldError{Field: "/status", Code: model.CodeActionRefused, Detail: fmt.Sprintf("a run that is %s cannot become %s: pause needs a running run, resume a paused one", from, to)}
 		}
 		return refuse(ctx, req, rec)
 	}
@@ -433,8 +433,8 @@ func refuseWrite(allowed func(context.Context, model.Request) error, refuse hook
 // dueHolds refuses the run of a due date whose record changed after the scan that made the key: the record is read in the transaction of the create, and
 // its field plus offset must still be the instant the key names (422 due_moved). A record that is gone has no due.
 func dueHolds(ctx context.Context, key, record string, ver map[string]any) error {
-	moved := model.FieldError{Field: "/trigger_key", Code: "due_moved", Detail: "the date of the record is no longer the instant of this run"}
-	parts := strings.SplitN(strings.TrimPrefix(key, KeyAt), ":", 3) // <flow>:<record>:<instant>: an id has no colon, an instant has
+	moved := model.FieldError{Field: "/trigger_key", Code: CodeDueMoved, Detail: "the date of the record is no longer the instant of this run"}
+	parts := strings.SplitN(strings.TrimPrefix(key, TriggerPrefixAt), ":", 3) // <flow>:<record>:<instant>: an id has no colon, an instant has
 	a, ok := AtOf(ver["definition"])
 	if !ok || len(parts) != 3 || parts[1] != record {
 		return moved
@@ -457,20 +457,20 @@ func dueHolds(ctx context.Context, key, record string, ver map[string]any) error
 // version activated again): the dates of a version are (activated_at, ...], the activation instant itself is not one.
 // Law: FlowAt.no_run_before_activation
 func afterActivation(key string, f map[string]any) error {
-	due, ok := KeyDue(key)
-	if at, err := time.Parse(time.RFC3339Nano, versionlife.Str(f, ActivatedKey)); ok && err == nil && !due.After(at) {
+	due, ok := DueOfKey(key)
+	if at, err := time.Parse(time.RFC3339Nano, versionlife.Str(f, FieldActivatedAt)); ok && err == nil && !due.After(at) {
 		return model.FieldError{Field: "/trigger_key", Code: "before_activation", Detail: "the due instant is not after the activation of the version in force"}
 	}
 	return nil
 }
 
-// afterStart refuses the run of a schedule's due instant at or before the start of the flow's schedule (ScheduleStartKey), or of a flow whose
+// afterStart refuses the run of a schedule's due instant at or before the start of the flow's schedule (FieldScheduleStartedAt), or of a flow whose
 // schedule has ended: a later activation starts a new schedule from its own instant and never fires what fell due before it. A handover keeps the
 // start, so the bound is never the activation of the version in force.
 // Law: Schedule.ended_task_names_first_not_fired
 func afterStart(key string, f map[string]any) error {
-	due, ok := KeyDue(key)
-	start, err := time.Parse(time.RFC3339Nano, versionlife.Str(f, ScheduleStartKey))
+	due, ok := DueOfKey(key)
+	start, err := time.Parse(time.RFC3339Nano, versionlife.Str(f, FieldScheduleStartedAt))
 	if !ok || err != nil || !due.After(start) {
 		return model.FieldError{Field: "/trigger_key", Code: "before_start", Detail: "the due instant is not after the start of the flow's schedule"}
 	}
@@ -487,14 +487,14 @@ func scheduleHolds(ctx context.Context, key string, rec map[string]any) error {
 	if !ok {
 		return model.FieldError{Field: "/trigger_key", Code: "bad_key", Detail: "a schedule key is schedule:<flow>:<instant>"}
 	}
-	later, err := model.ReaderFrom(ctx).List(ResRun, 1, model.CondEq("flow_id", versionlife.Str(rec, "flow_id")), model.CondCmp(DueKey, model.Gte, model.TimeText(due)))
+	later, err := model.ReaderFrom(ctx).List(ResRun, 1, model.CondEq("flow_id", versionlife.Str(rec, "flow_id")), model.CondCmp(FieldDueAt, model.Gte, model.TimeText(due)))
 	switch {
 	case err != nil:
 		return err
 	case len(later) > 0:
-		return model.FieldError{Field: "/trigger_key", Code: "due_passed", Detail: "a run of this due instant or a later one of the flow exists"}
+		return model.FieldError{Field: "/trigger_key", Code: CodeDuePassed, Detail: "a run of this due instant or a later one of the flow exists"}
 	}
-	rec[DueKey] = model.TimeText(due)
+	rec[FieldDueAt] = model.TimeText(due)
 	return nil
 }
 
@@ -517,19 +517,19 @@ func runHook(allowed func(context.Context, model.Request) error, mayCreate hook,
 			case err != nil:
 				return err
 			case !found:
-				return model.FieldError{Field: "/flow_id", Code: "not_found", Detail: "no such flow"}
+				return model.FieldError{Field: "/flow_id", Code: model.CodeUnknownReference, Detail: "no such flow"}
 			}
-			rec["one_per_record"] = f[OneRunKey] != false
+			rec[FieldOneRunPerRecord] = f[FieldOneRunPerRecord] != false
 			key := versionlife.Str(rec, "trigger_key")
-			if strings.HasPrefix(key, KeySchedule) || strings.HasPrefix(key, KeyAt) { // a due instant makes a run only for the version in force, as this transaction reads it (the pointer of the flow f)
+			if strings.HasPrefix(key, TriggerPrefixSchedule) || strings.HasPrefix(key, TriggerPrefixAt) { // a due instant makes a run only for the version in force, as this transaction reads it (the pointer of the flow f)
 				ver, found, err := model.ReaderFrom(ctx).Get(ResVersion, versionlife.Str(rec, "flow_version_id"))
 				switch {
 				case err != nil:
 					return err
 				case !found || versionlife.Str(f, "active_version_id") != versionlife.Str(rec, "flow_version_id"):
-					return model.FieldError{Field: "/flow_version_id", Code: "not_active", Detail: "a due instant makes a run only of the version in force"}
+					return model.FieldError{Field: "/flow_version_id", Code: CodeNotActive, Detail: "a due instant makes a run only of the version in force"}
 				}
-				if strings.HasPrefix(key, KeyAt) {
+				if strings.HasPrefix(key, TriggerPrefixAt) {
 					if err := afterActivation(key, f); err != nil {
 						return err
 					}

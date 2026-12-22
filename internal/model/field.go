@@ -662,5 +662,8 @@ const (
 // code and that of the fault of the field, so it is listed with the codes of the problem (problemCodes), not FieldCodes.
 const CodeUnknownReference = "unknown_reference"
 
+// CodeContention is the code of the answer of writes that kept clashing: nothing was written, and the flow driver sends it again.
+const CodeContention = "contention"
+
 // FieldCodes lists them, for the OpenAPI document.
 var FieldCodes = []string{CodeRequired, CodeWrongType, CodeUnknownField, CodeTooShort, codeTooLong, CodeNotInEnum, CodeTooSmall, CodeTooLarge, CodeForbidden, CodeInvalidID, CodeImmutable, CodeGenerated, CodeFileUnavailable, CodeTooDeep, CodeActionRefused, CodeUnknownOperation, CodeNoTarget, CodeNoInput, CodeInPast, CodeRequestClosed, CodeOneVote}

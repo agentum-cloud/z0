@@ -153,7 +153,7 @@ func (w *flowWorld) startIn(input map[string]any, flowID, version, starter, reco
 	if err := json.Unmarshal([]byte(b), &f); code != 200 || err != nil {
 		w.t.Fatalf("flow %s: %d %s", flowID, code, b)
 	}
-	in := map[string]any{"flow_id": flowID, "flow_version_id": version, "started_by": starter, "record_id": record, "trigger_key": key, "one_per_record": f.One}
+	in := map[string]any{"flow_id": flowID, "flow_version_id": version, "started_by": starter, "record_id": record, "trigger_key": key, "one_run_per_record": f.One}
 	if input != nil {
 		in["input"] = input
 	}
@@ -239,7 +239,7 @@ func TestARunActsAsItsFlowForItsStarter(t *testing.T) {
 		fid, vid := w.flow("refund", defOf(mkStep, payStep(pay)))
 		w.rows(fid)
 		run := w.start(fid, vid, "bob", "", "k1")
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v %v", got, w.run(run), w.steps(run))
 		}
 		mu.Lock()
@@ -252,7 +252,7 @@ func TestARunActsAsItsFlowForItsStarter(t *testing.T) {
 				continue
 			}
 			asked++
-			if p.Via != "bob" || p.Kind != KindService || len(p.Scopes) != 0 || p.CheckScopes || len(p.Claims) != 4 || p.Claims["token_kind"] != "run" || p.Claims["run_id"] != run || p.Claims["key"] != fl.KeyForward || p.Claims["node"] == "" ||
+			if p.Via != "bob" || p.Kind != KindService || len(p.Scopes) != 0 || p.CheckScopes || len(p.Claims) != 4 || p.Claims["token_kind"] != "run" || p.Claims["run_id"] != run || p.Claims["key"] != fl.KeyKindForward || p.Claims["node"] == "" ||
 				req.Handler != "" || req.At.IsZero() {
 				t.Fatalf("%+v handler %q", p, req.Handler)
 			}
@@ -278,7 +278,7 @@ func TestAFlowHoldsOnlyWhatARowNamesItFor(t *testing.T) {
 		if got := w.ends(run); got != fl.RunIncident {
 			t.Fatalf("%s", got)
 		}
-		if st := w.steps(run); len(st) != 1 || st["mk"]["status"] != fl.StepFailed || codeOf(st["mk"]) != fl.CallNotAllowed { // 18.38: it had no row
+		if st := w.steps(run); len(st) != 1 || st["mk"]["status"] != fl.StepFailed || codeOf(st["mk"]) != fl.IncidentNotAllowed { // 18.38: it had no row
 			t.Errorf("a step the rules refuse has one failed row: %v", st)
 		}
 		if n := len(w.refunds()); n != 0 {
@@ -299,7 +299,7 @@ func TestThePublisherPlaysNoPart(t *testing.T) {
 			t.Fatalf("ann (the publisher): %d", code)
 		}
 		run := w.start(fid, vid, "ann", "", "k1")
-		if got := w.ends(run); got != fl.RunDone || len(w.refunds()) != 1 {
+		if got := w.ends(run); got != fl.RunCompleted || len(w.refunds()) != 1 {
 			t.Fatalf("%s %v", got, w.refunds())
 		}
 	})
@@ -316,7 +316,7 @@ func TestTheGrantFollowsTheIdNotTheName(t *testing.T) {
 		if code, _, b := hdo(t, "PATCH", w.base+"/flows/"+fid, `{"name":"renamed"}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json"); code != 200 {
 			t.Fatalf("rename: %d %s", code, b)
 		}
-		if run := w.start(fid, vid, "ann", "", "k1"); w.ends(run) != fl.RunDone {
+		if run := w.start(fid, vid, "ann", "", "k1"); w.ends(run) != fl.RunCompleted {
 			t.Fatalf("renamed: %v", w.steps(run))
 		}
 		again, v2 := w.flow("refund", defOf(mkStep))
@@ -396,7 +396,7 @@ func TestUnknownOutcomeResendsSameKey(t *testing.T) {
 		fid, vid := w.flow("refund", defOf(mkStep))
 		w.rows(fid)
 		run := w.start(fid, vid, "bob", "", "k1")
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
 		mu.Lock()
@@ -429,7 +429,7 @@ func TestDelaySurvivesRestart(t *testing.T) {
 		if n := len(w.steps(run)); n != 1 || len(w.refunds()) != 0 {
 			t.Fatalf("the second runner made rows or refunds: %v %v", w.steps(run), w.refunds())
 		}
-		if got := w.ends(run); got != fl.RunDone || time.Since(t0) < delay || len(w.refunds()) != 1 {
+		if got := w.ends(run); got != fl.RunCompleted || time.Since(t0) < delay || len(w.refunds()) != 1 {
 			t.Fatalf("%s after %v: %v", got, time.Since(t0), w.refunds())
 		}
 	})
@@ -447,7 +447,7 @@ func TestOneRunPerRecordIsCopiedAndASecondTriggerIsSkipped(t *testing.T) {
 		activate := w.activateVersion
 		activate(v1)
 		first := w.start(fid, v1, "bob", rec, "k1")
-		if first == "" || w.run(first)["one_per_record"] != true {
+		if first == "" || w.run(first)["one_run_per_record"] != true {
 			t.Fatalf("the first run %q: %v", first, w.run(first))
 		}
 		if second := w.start(fid, v1, "bob", rec, "k2"); second != "" {
@@ -461,7 +461,7 @@ func TestOneRunPerRecordIsCopiedAndASecondTriggerIsSkipped(t *testing.T) {
 		many := w.make("/flows", `{"name":"many","one_run_per_record":false}`)
 		mv := w.make("/flow_versions", `{"flow_id":"`+many+`","definition":`+defOf(`{"stepId":"hold","delay":"1h"}`)+`}`)
 		a, b := w.start(many, mv, "bob", rec, "m1"), w.start(many, mv, "bob", rec, "m2")
-		if a == "" || b == "" || w.run(a)["one_per_record"] != false {
+		if a == "" || b == "" || w.run(a)["one_run_per_record"] != false {
 			t.Errorf("a flow that allows many: %q %q %v", a, b, w.run(a))
 		}
 	})
@@ -520,7 +520,7 @@ func TestAHooksWriteInAStepIsJudgedAsTheFlow(t *testing.T) {
 		seen = nil
 		mu.Unlock()
 		run := w.start(fid, vid, "bob", "", "k1")
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
 		mu.Lock()
@@ -616,11 +616,11 @@ func TestTheKeyWindowEndsInOutcomeUnknown(t *testing.T) {
 		if st["status"] != fl.StepFailed || !strings.Contains(string(b), `"code":"outcome_unknown"`) {
 			t.Fatalf("the step: %v", st)
 		}
-		first, err1 := time.Parse(time.RFC3339Nano, driver.Str(st, fl.SentAtKey))
-		last, err2 := time.Parse(time.RFC3339Nano, driver.Str(st, fl.LastSentAtKey))
+		first, err1 := time.Parse(time.RFC3339Nano, driver.Str(st, fl.FieldSentAt))
+		last, err2 := time.Parse(time.RFC3339Nano, driver.Str(st, fl.FieldLastSentAt))
 		mu.Lock()
 		defer mu.Unlock()
-		if len(keys) < 2 || st[fl.SendsKey] != float64(len(keys)) || err1 != nil || err2 != nil || !last.After(first) || last.Add(200*time.Millisecond).After(first.Add(2500*time.Millisecond)) {
+		if len(keys) < 2 || st[fl.FieldSends] != float64(len(keys)) || err1 != nil || err2 != nil || !last.After(first) || last.Add(200*time.Millisecond).After(first.Add(2500*time.Millisecond)) {
 			t.Errorf("the send was not repeated inside the window: %v; the row %v", keys, st)
 		}
 		for _, k := range keys {
@@ -646,21 +646,21 @@ func TestRetiredVersionFinishes(t *testing.T) {
 		move(v1)
 		run := w.start(fid, v1, "bob", "", "k1")
 		move(v2) // v1 is retired while its run waits
-		if got := w.ends(run); got != fl.RunDone || len(w.refunds()) != 1 {
+		if got := w.ends(run); got != fl.RunCompleted || len(w.refunds()) != 1 {
 			t.Fatalf("%s %v", got, w.steps(run))
 		}
 	})
 }
 
-// rwf-4: settle writes the why as driver.WhyText cuts it: a run moved to incident with a why that a 40-byte cut would split in a rune keeps it whole
-// or drops it, never as invalid text (a cut at settle, not in WhyText, would make U+FFFD of it).
-func TestSettleWritesTheWhyCutAtARune(t *testing.T) {
+// rwf-4: SetStatus writes the incident_code as driver.IncidentCodeText cuts it: a run moved to incident with a code that a 40-byte cut would split in
+// a rune keeps it whole or drops it, never as invalid text (a cut at the write, not in IncidentCodeText, would make U+FFFD of it).
+func TestSetStatusWritesTheIncidentCodeCutAtARune(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		tuneOf(t).FlowStopped.Store(true)
 		t.Cleanup(func() { tuneOf(t).FlowStopped.Store(false) })
 		w := newFlowWorld(t, mk)
-		fid, vid := w.flow("why", defOf(`{"stepId":"hold","delay":"1h"}`))
+		fid, vid := w.flow("incident_code", defOf(`{"stepId":"hold","delay":"1h"}`))
 		w.rows(fid)
 		run := w.start(fid, vid, "bob", "", "k1")
 		r := &driver.Runner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.engineAPI, ID: run}
@@ -668,17 +668,17 @@ func TestSettleWritesTheWhyCutAtARune(t *testing.T) {
 		if !ok {
 			t.Fatal("the run is not there")
 		}
-		if err := r.Settle(tag, fl.RunIncident, "", strings.Repeat("a", 39)+"đ"); err != nil {
-			t.Fatalf("settle: %v", err)
+		if err := r.SetStatus(tag, fl.RunIncident, "", strings.Repeat("a", 39)+"đ"); err != nil {
+			t.Fatalf("SetStatus: %v", err)
 		}
-		if got := w.run(run)["why"]; got != strings.Repeat("a", 39) {
-			t.Errorf("the why is %q, want the 39 letters", got)
+		if got := w.run(run)["incident_code"]; got != strings.Repeat("a", 39) {
+			t.Errorf("the incident_code is %q, want the 39 letters", got)
 		}
 	})
 }
 
-// W5-F F12 (558 L2): the why of a run is cut at 40 bytes, at a rune: a two-byte rune that the cut would split is dropped whole.
-func TestWhyIsCutAtARune(t *testing.T) {
+// W5-F F12 (558 L2): the incident_code of a run is cut at 40 bytes, at a rune: a two-byte rune that the cut would split is dropped whole.
+func TestIncidentCodeIsCutAtARune(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ in, want string }{
 		{"short", "short"},
@@ -686,8 +686,8 @@ func TestWhyIsCutAtARune(t *testing.T) {
 		{strings.Repeat("a", 39) + "đ", strings.Repeat("a", 39)},
 		{strings.Repeat("a", 38) + "đb", strings.Repeat("a", 38) + "đ"},
 	} {
-		if got := driver.WhyText(c.in); got != c.want || !utf8.ValidString(got) {
-			t.Errorf("WhyText(%q) = %q, want %q", c.in, got, c.want)
+		if got := driver.IncidentCodeText(c.in); got != c.want || !utf8.ValidString(got) {
+			t.Errorf("IncidentCodeText(%q) = %q, want %q", c.in, got, c.want)
 		}
 	}
 }

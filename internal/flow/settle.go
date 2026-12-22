@@ -22,7 +22,7 @@ import (
 // once, and only after the last send + L, when no request of the step can still land. Of a claim z0 takes the landed bit alone: the outputs it
 // stores are its own read, never the settler's.
 
-// settleRun is the move settle of a run that is an incident: the claim (the run's Input `settled`) names the node of the step (an item's node
+// settleRun is the move settle of a run that is an incident: the claim (the run's Input `settlement`) names the node of the step (an item's node
 // for a step of an each, undo:<step> for an undo), and the latest row of that node must be open (sent, no stored outcome: active with a send, or
 // failed outcome_unknown), and the database's clock at or after its last send + landing. Landed stores the outputs settledOutputs computes. The row
 // is written by a step of this move (settledStep), in its transaction; the run stays an incident, from which `retry` goes on (a step that landed is
@@ -32,7 +32,7 @@ func settleRun(ctx context.Context, req model.Request, rec map[string]any, landi
 	if versionlife.Str(req.Old, "status") != RunIncident {
 		return model.FieldError{Field: "/status", Code: "not_incident", Detail: "a step is settled while its run is an incident"}
 	}
-	c, _ := rec[SettledKey].(map[string]any)
+	c, _ := rec[FieldSettlement].(map[string]any)
 	node, _ := c["node"].(string)
 	landed, isBool := c["landed"].(bool)
 	outs, hasOuts := c["outputs"]
@@ -55,18 +55,18 @@ func settleRun(ctx context.Context, req model.Request, rec map[string]any, landi
 	row := latestRows(slices.DeleteFunc(rows, func(r map[string]any) bool { return versionlife.Str(r, "node") != node }))[node]
 	switch status := versionlife.Str(row, "status"); {
 	case status != StepActive && (status != StepFailed || !unknownOutcome(row)):
-		return model.FieldError{Field: "/" + SettledKey, Code: "not_unknown", Detail: "the step has no unknown outcome: it was answered, settled already, or is no step of the run"}
-	case instant(row[SentAtKey]).IsZero() || instant(row[LastSentAtKey]).IsZero():
-		return model.FieldError{Field: "/" + SettledKey, Code: "never_sent", Detail: "the step was never sent: nothing of it can have landed"}
+		return model.FieldError{Field: "/" + FieldSettlement, Code: "not_unknown", Detail: "the step has no unknown outcome: it was answered, settled already, or is no step of the run"}
+	case instant(row[FieldSentAt]).IsZero() || instant(row[FieldLastSentAt]).IsZero():
+		return model.FieldError{Field: "/" + FieldSettlement, Code: "never_sent", Detail: "the step was never sent: nothing of it can have landed"}
 	}
 	now, err := model.NowFrom(ctx)
 	if err != nil {
 		return err
 	}
-	if until := instant(row[LastSentAtKey]).Add(landing); now.Before(until) { // the LAST send: a request sent again may land until then
-		return model.FieldError{Field: "/" + SettledKey, Code: "in_flight", Detail: "a request of the step may still land until " + model.TimeText(until) + ": look at the target after it, then settle"}
+	if until := instant(row[FieldLastSentAt]).Add(landing); now.Before(until) { // the LAST send: a request sent again may land until then
+		return model.FieldError{Field: "/" + FieldSettlement, Code: "in_flight", Detail: "a request of the step may still land until " + model.TimeText(until) + ": look at the target after it, then settle"}
 	}
-	patch := map[string]any{"status": StepFailed, "outcome": map[string]any{"no": map[string]any{"code": NotLanded}}}
+	patch := map[string]any{"status": StepFailed, "outcome": map[string]any{"no": map[string]any{"code": IncidentNotLanded}}}
 	if landed {
 		m, err := settledOutputs(ctx, req.Old, node, outs, ops, read)
 		if err != nil {
@@ -79,7 +79,7 @@ func settleRun(ctx context.Context, req model.Request, rec map[string]any, landi
 
 // badClaim is the refusal of a claim z0 does not take.
 func badClaim(detail string) error {
-	return model.FieldError{Field: "/" + SettledKey, Code: "bad_claim", Detail: detail}
+	return model.FieldError{Field: "/" + FieldSettlement, Code: "bad_claim", Detail: detail}
 }
 
 // settledOutputs are the outputs a landed settle of node stores, given the claimed ones: z0's own read, never the claim's (FlowSettle).
@@ -210,7 +210,7 @@ func settledStep(ctx context.Context, req model.Request, rec map[string]any) err
 	ok, isOK := o["ok"].(map[string]any)
 	no, _ := o["no"].(map[string]any)
 	landed := rec["status"] == StepCompleted && len(o) == 1 && isOK && ok != nil
-	notLanded := rec["status"] == StepFailed && len(o) == 1 && len(no) == 1 && no["code"] == NotLanded
+	notLanded := rec["status"] == StepFailed && len(o) == 1 && len(no) == 1 && no["code"] == IncidentNotLanded
 	switch {
 	case outer.Action != ActionSettle || req.Op != model.OpPatch && req.Op != model.OpUpdate || versionlife.Str(req.Old, "flow_run_id") != versionlife.Str(outer.Old, "id"):
 		return model.FieldError{Field: "/status", Code: "not_settle", Detail: "a client writes a step only by the settle of its run"}
@@ -219,7 +219,7 @@ func settledStep(ctx context.Context, req model.Request, rec map[string]any) err
 	case !landed && !notLanded:
 		return model.FieldError{Field: "/outcome", Code: "bad_claim", Detail: "a settle makes the step completed with its outputs, or failed not_landed"}
 	}
-	for _, k := range []string{"flow_run_id", "node", "try", "if_match", SendsKey, SentAtKey, LastSentAtKey} {
+	for _, k := range []string{"flow_run_id", "node", "try", "if_match", FieldSends, FieldSentAt, FieldLastSentAt} {
 		if !versionlife.SameJSON(req.Old[k], rec[k]) {
 			return errors.New(k + ": a settle writes the outcome of a step and nothing else")
 		}
@@ -228,7 +228,7 @@ func settledStep(ctx context.Context, req model.Request, rec map[string]any) err
 	if err != nil {
 		return err
 	}
-	rec[SettledByKey], rec[SettledKindKey], rec[SettledViaKey], rec[SettledAtKey] = orNil(outer.Actor), orNil(string(outer.Kind)), orNil(outer.Via), model.TimeText(now)
+	rec[FieldSettledBy], rec[FieldSettledKind], rec[FieldSettledVia], rec[FieldSettledAt] = orNil(outer.Actor), orNil(string(outer.Kind)), orNil(outer.Via), model.TimeText(now)
 	return nil
 }
 
@@ -240,9 +240,9 @@ func orNil(s string) any {
 	return s
 }
 
-// BadSend is the code of a write that records a send other than the next one of an active step with no answer: for the driver, another drive
+// CodeBadSend is the code of a write that records a send other than the next one of an active step with no answer: for the driver, another drive
 // recorded a send since its read, and it reads the rows again.
-const BadSend = "bad_send"
+const CodeBadSend = "bad_send"
 
 // sent records one send of a step row before its request leaves, in a write the engine commits first, by the database's clock: sends goes up by
 // one, sent_at is the first send of the try and last_sent_at this one. A row sent before is sent again under its key only while now + L < sent_at +
@@ -250,20 +250,20 @@ const BadSend = "bad_send"
 // settles it). A row never sent is sent whatever the clock: nothing of it can have landed.
 // Law: FlowSettle.unsent_has_no_effect
 func sent(ctx context.Context, req model.Request, rec map[string]any, s Sending) error {
-	if intOf(rec[SendsKey]) != intOf(req.Old[SendsKey])+1 || req.Old["status"] != StepActive || rec["status"] != StepActive || rec["outcome"] != nil {
-		return model.FieldError{Field: "/" + SendsKey, Code: BadSend, Detail: "a send is recorded one at a time, of an active step with no answer"}
+	if intOf(rec[FieldSends]) != intOf(req.Old[FieldSends])+1 || req.Old["status"] != StepActive || rec["status"] != StepActive || rec["outcome"] != nil {
+		return model.FieldError{Field: "/" + FieldSends, Code: CodeBadSend, Detail: "a send is recorded one at a time, of an active step with no answer"}
 	}
 	now, err := model.NowFrom(ctx)
 	if err != nil {
 		return err
 	}
-	switch first := instant(req.Old[SentAtKey]); {
+	switch first := instant(req.Old[FieldSentAt]); {
 	case first.IsZero():
-		rec[SentAtKey] = model.TimeText(now)
+		rec[FieldSentAt] = model.TimeText(now)
 	case !now.Add(s.Landing()).Before(first.Add(s.Window)):
-		rec[SendsKey], rec["status"], rec["outcome"] = req.Old[SendsKey], StepFailed, map[string]any{"no": map[string]any{"code": OutcomeUnknown}}
+		rec[FieldSends], rec["status"], rec["outcome"] = req.Old[FieldSends], StepFailed, map[string]any{"no": map[string]any{"code": IncidentOutcomeUnknown}}
 		return nil
 	}
-	rec[LastSentAtKey] = model.TimeText(now)
+	rec[FieldLastSentAt] = model.TimeText(now)
 	return nil
 }

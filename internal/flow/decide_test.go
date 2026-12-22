@@ -26,7 +26,7 @@ func TestWaitEndIsTheOneMapping(t *testing.T) {
 		ok      bool
 	}{
 		{map[string]any{"status": WaitMatched}, StepCompleted, `{"ok":{"outcome":"matched"}}`, true},
-		{map[string]any{"status": WaitTimeout}, StepFailed, `{"no":{"code":"wait_timeout"}}`, true},
+		{map[string]any{"status": WaitTimedOut}, StepFailed, `{"no":{"code":"wait_timeout"}}`, true},
 		{map[string]any{"status": WaitGone, "ended_code": IncidentWaitReadRefused}, StepFailed, `{"no":{"code":"wait_read_refused"}}`, true},
 		{map[string]any{"status": WaitGone}, StepFailed, `{"no":{"code":"wait_record_gone"}}`, true},
 		{map[string]any{"status": WaitWaiting}, "", "null", false},
@@ -75,18 +75,18 @@ func TestStepOverAWaitIsItsEnd(t *testing.T) {
 		{"no wait, an active row", nil, active, ""},
 		{"no wait, a refused registration's end", nil, gone, ""},
 		{"matched, its end", map[string]any{"status": WaitMatched}, matched, ""},
-		{"matched, a skip", map[string]any{"status": WaitMatched}, skipped, Decided},
-		{"matched, an active row", map[string]any{"status": WaitMatched}, active, Decided},
-		{"matched, gone", map[string]any{"status": WaitMatched}, gone, Decided},
-		{"matched, timeout", map[string]any{"status": WaitMatched}, timeout, Decided},
-		{"timeout, its end", map[string]any{"status": WaitTimeout}, timeout, ""},
-		{"timeout, matched", map[string]any{"status": WaitTimeout}, matched, Decided},
+		{"matched, a skip", map[string]any{"status": WaitMatched}, skipped, CodeDecided},
+		{"matched, an active row", map[string]any{"status": WaitMatched}, active, CodeDecided},
+		{"matched, gone", map[string]any{"status": WaitMatched}, gone, CodeDecided},
+		{"matched, timeout", map[string]any{"status": WaitMatched}, timeout, CodeDecided},
+		{"timeout, its end", map[string]any{"status": WaitTimedOut}, timeout, ""},
+		{"timeout, matched", map[string]any{"status": WaitTimedOut}, matched, CodeDecided},
 		{"gone read refused, its end", map[string]any{"status": WaitGone, "ended_code": IncidentWaitReadRefused}, refused, ""},
-		{"gone read refused, gone", map[string]any{"status": WaitGone, "ended_code": IncidentWaitReadRefused}, gone, Decided},
+		{"gone read refused, gone", map[string]any{"status": WaitGone, "ended_code": IncidentWaitReadRefused}, gone, CodeDecided},
 		{"gone, no code, its end", map[string]any{"status": WaitGone}, gone, ""},
-		{"waiting, matched", map[string]any{"status": WaitWaiting}, matched, Decided},
-		{"waiting, a skip", map[string]any{"status": WaitWaiting}, skipped, Decided},
-		{"cancelled, a skip", map[string]any{"status": WaitCancelled}, skipped, Decided},
+		{"waiting, matched", map[string]any{"status": WaitWaiting}, matched, CodeDecided},
+		{"waiting, a skip", map[string]any{"status": WaitWaiting}, skipped, CodeDecided},
+		{"cancelled, a skip", map[string]any{"status": WaitCancelled}, skipped, CodeDecided},
 	} {
 		held := 0
 		err := h(decideCtx(c.wait, nil, &held), model.Request{Op: model.OpCreate, Handler: HandlerName}, c.rec)
@@ -102,11 +102,11 @@ func TestWaitOverAStepIsRefused(t *testing.T) {
 	t.Parallel()
 	h := waitHook(func(context.Context, model.Request, map[string]any) error { return nil }, Ops{}, nil, nil)
 	rec := func() map[string]any {
-		return map[string]any{"flow_run_id": "r", "node": "a", "try": json.Number("1"), "target_id": "x"}
+		return map[string]any{"flow_run_id": "r", "node": "a", "try": json.Number("1"), "record_id": "x"}
 	}
 	for _, r := range []map[string]any{row("a", StepSkipped), row("a", StepActive), row("a", StepFailed, IncidentWaitRecordGone), row("a", StepCompleted)} {
 		held := 0
-		if err := h(decideCtx(nil, []map[string]any{r}, &held), model.Request{Op: model.OpCreate, Handler: HandlerName}, rec()); codeOf(err) != Decided || held != 1 {
+		if err := h(decideCtx(nil, []map[string]any{r}, &held), model.Request{Op: model.OpCreate, Handler: HandlerName}, rec()); codeOf(err) != CodeDecided || held != 1 {
 			t.Errorf("over %v: %v, %d holds", r, err, held)
 		}
 	}

@@ -165,10 +165,10 @@ func TestARecordFieldOfAWhereAtomMakesTheReadCorrelated(t *testing.T) {
 		`{"name":"v","value":{"values":{"resource":"user","field":"email","where":{"field":"$record.name","eq":"x"}}}},`+
 		`{"name":"w","value":{"values":{"resource":"user","field":"email","where":{"field":"name","eq":"x"}}}},`+
 		`{"name":"m","value":{"values":{"resource":"user","field":"email","where":{"field":"email","in":{"ref":"$input.v"}}}}}]`), "")
-	if len(f) != 3 || f[0].Code != FaultUnindexedRead || f[0].Field != "/inputs/0" || f[1].Field != "/inputs/1" || f[2].Field != "/inputs/3" {
+	if len(f) != 3 || f[0].Code != condition.FaultUnindexedRead || f[0].Field != "/inputs/0" || f[1].Field != "/inputs/1" || f[2].Field != "/inputs/3" {
 		t.Errorf("the faults %v, want unindexed_read of the three correlated reads (m through v)", f)
 	}
-	if len(warns) != 1 || warns[0].Pointer != "/inputs/2" || lists["v"] || !lists["w"] || lists["m"] {
+	if len(warns) != 1 || warns[0].Field != "/inputs/2" || lists["v"] || !lists["w"] || lists["m"] {
 		t.Errorf("warns %v lists %v, want the uncorrelated read warned and listed alone", warns, lists)
 	}
 }

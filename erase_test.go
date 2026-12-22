@@ -132,7 +132,7 @@ func TestEraseUnderALiveRunIs409InUse(t *testing.T) {
 		engineApp(t, mk, []string{fl.HandlerName}, func(b string) { base = b; fid, vid = flowFixture(t, b, "keep") }, map[string]func(context.Context, http.Handler){
 			fl.HandlerName: func(ctx context.Context, api http.Handler) {
 				rec := erased(t, base, "wickets", `{"title":"w"}`)
-				c, _, b := apiReq(ctx, api, "POST", "/flow_runs", `{"flow_id":"`+fid+`","flow_version_id":"`+vid+`","record_id":"`+rec+`","one_per_record":true,"trigger_key":"k"}`)
+				c, _, b := apiReq(ctx, api, "POST", "/flow_runs", `{"flow_id":"`+fid+`","flow_version_id":"`+vid+`","record_id":"`+rec+`","one_run_per_record":true,"trigger_key":"k"}`)
 				if c != 201 {
 					t.Errorf("run: %d %s", c, b)
 					return
@@ -142,7 +142,7 @@ func TestEraseUnderALiveRunIs409InUse(t *testing.T) {
 				gotLive, b2 = erase(t, base, "wickets", rec, `"2"`)
 				codeLive, _ = problemOf(b2)
 				_, h, _ := apiReq(ctx, api, "GET", "/flow_runs/"+run, "")
-				if c, _, b := apiReq(ctx, api, "PATCH", "/flow_runs/"+run, `{"status":"`+fl.RunDone+`"}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json"); c != 200 {
+				if c, _, b := apiReq(ctx, api, "PATCH", "/flow_runs/"+run, `{"status":"`+fl.RunCompleted+`"}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json"); c != 200 {
 					t.Errorf("end the run: %d %s", c, b)
 				}
 				gotDone, _ = erase(t, base, "wickets", rec, `"2"`)

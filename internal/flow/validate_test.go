@@ -99,7 +99,7 @@ func TestAnEvaluatesRecordAndActionAreValues(t *testing.T) {
 		"a field that is none":    {`{"action":"$input.nope"}`, "unknown_path"},
 		"not a reference":         {`{"action":"$input"}`, "bad_expression"},
 		"a term of a bad kind":    {`{"action":{"*":[{"ref":"$input.amount"},2]}}`, condition.FaultKindMismatch},
-		"a literal object to one": {`{"action":{"literal":{"a":1}}}`, faultSchema},
+		"a literal object to one": {`{"action":{"literal":{"a":1}}}`, faultWrongType},
 	} {
 		def := `{"trigger":{"type":"refund_request.create"},"steps":[{"stepId":"e","operationId":"evaluate_decision","parameters":{"id":"x"},"requestBody":` + c.body + `}]}`
 		_, _, errs := validate([]byte(def), testCatalogue(), time.Now(), found)

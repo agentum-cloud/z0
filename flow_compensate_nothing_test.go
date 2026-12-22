@@ -37,7 +37,7 @@ func (w *flowWorld) compensate(run string) (int, string) {
 func (w *flowWorld) runKeys(run string) map[string]any {
 	r := w.run(run)
 	out := map[string]any{}
-	for _, k := range []string{"status", "try", "plan", "planned", "undoing", "node", "why"} {
+	for _, k := range []string{"status", "try", "plan", "planned", "compensation_started", "node", "incident_code"} {
 		out[k] = r[k]
 	}
 	return out
@@ -182,24 +182,24 @@ func TestCompensateEmptyPlanIsIncident(t *testing.T) {
 		// the send recorded, not the row alone: a row is made active and never sent, and an unsent active row is a target that compensate takes (undoTargets)
 		eventually(t, "the step is sent and unknown", func() bool {
 			rows := w.stepRows(run, "a")
-			return len(rows) == 1 && rows[0]["outcome"] == nil && rows[0][fl.SentAtKey] != nil
+			return len(rows) == 1 && rows[0]["outcome"] == nil && rows[0][fl.FieldSentAt] != nil
 		})
 		if code := w.move(run, "compensate"); code != 422 { // a step sent with no answer refuses the move first (FlowSettle)
 			t.Fatalf("compensate: %d", code)
 		}
 		w.sqlMove(run, fl.RunCompensating, 2) // the move, past its Hook: the driver's own resolution is the guard behind it
-		if _, err := w.pool.Exec(t.Context(), `UPDATE flow_runs SET undoing = true WHERE id = $1`, run); err != nil {
+		if _, err := w.pool.Exec(t.Context(), `UPDATE flow_runs SET compensation_started = true WHERE id = $1`, run); err != nil {
 			t.Fatal(err)
 		}
 		eventually(t, "the empty plan is an incident", func() bool {
 			_ = w.driveNow(run)
 			r := w.run(run)
-			return r["status"] == fl.RunIncident && r["why"] == fl.WhyNothing
+			return r["status"] == fl.RunIncident && r["incident_code"] == fl.IncidentNothingToUndo
 		})
 		time.Sleep(300 * time.Millisecond)
 		r := w.run(run)
-		if r["status"] != fl.RunIncident || r["undoing"] != true || r["planned"] != true || !reflect.DeepEqual(r["plan"], []any{}) {
-			t.Errorf("the run is %v, undoing %v, planned %v, plan %v", r["status"], r["undoing"], r["planned"], r["plan"])
+		if r["status"] != fl.RunIncident || r["compensation_started"] != true || r["planned"] != true || !reflect.DeepEqual(r["plan"], []any{}) {
+			t.Errorf("the run is %v, compensation_started %v, planned %v, plan %v", r["status"], r["compensation_started"], r["planned"], r["plan"])
 		}
 		if code, b := w.compensate(run); code != 422 || !strings.Contains(b, "nothing_to_undo") {
 			t.Errorf("compensate again: %d %s", code, b)

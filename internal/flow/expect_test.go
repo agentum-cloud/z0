@@ -33,14 +33,14 @@ func TestKeptReadsTheStoredVerdict(t *testing.T) {
 		no   map[string]any
 		want map[string]any
 	}{
-		{"kept, before the send", map[string]any{"status": 403, "code": CallNotAllowed, "row": "locked", ExpectedKey: true}, map[string]any{"code": CallNotAllowed, "row": "locked"}},
-		{"kept, the other row", map[string]any{"status": 403, "code": CallNotAllowed, "row": "frozen", ExpectedKey: true}, map[string]any{"code": CallNotAllowed, "row": "frozen"}},
-		{"stored with no mark (nested, other table)", map[string]any{"status": 403, "code": CallNotAllowed, "row": "locked"}, nil},
+		{"kept, before the send", map[string]any{"status": 403, "code": IncidentNotAllowed, "row": "locked", ExpectedKey: true}, map[string]any{"code": IncidentNotAllowed, "row": "locked"}},
+		{"kept, the other row", map[string]any{"status": 403, "code": IncidentNotAllowed, "row": "frozen", ExpectedKey: true}, map[string]any{"code": IncidentNotAllowed, "row": "frozen"}},
+		{"stored with no mark (nested, other table)", map[string]any{"status": 403, "code": IncidentNotAllowed, "row": "locked"}, nil},
 		{"the wire's code with the row, no mark", map[string]any{"status": 403, "code": "forbidden", "row": "locked"}, nil},
-		{"a mark on a row not listed", map[string]any{"status": 403, "code": CallNotAllowed, "row": "other", ExpectedKey: true}, nil},
-		{"a mark with another code", map[string]any{"status": 403, "code": CallReadRefused, "row": "locked", ExpectedKey: true}, nil},
-		{"a mark that is not true", map[string]any{"status": 403, "code": CallNotAllowed, "row": "locked", ExpectedKey: "yes"}, nil},
-		{"no row", map[string]any{"status": 403, "code": CallNotAllowed, ExpectedKey: true}, nil},
+		{"a mark on a row not listed", map[string]any{"status": 403, "code": IncidentNotAllowed, "row": "other", ExpectedKey: true}, nil},
+		{"a mark with another code", map[string]any{"status": 403, "code": IncidentReadRefused, "row": "locked", ExpectedKey: true}, nil},
+		{"a mark that is not true", map[string]any{"status": 403, "code": IncidentNotAllowed, "row": "locked", ExpectedKey: "yes"}, nil},
+		{"no row", map[string]any{"status": 403, "code": IncidentNotAllowed, ExpectedKey: true}, nil},
 	} {
 		out, kept := Kept(s, failed(c.no))
 		if kept != (c.want != nil) || c.want != nil && (out["code"] != c.want["code"] || out["row"] != c.want["row"] || len(out) != 2) {
@@ -51,7 +51,7 @@ func TestKeptReadsTheStoredVerdict(t *testing.T) {
 	if out, kept := Kept(Step{Expect: []string{"unique_conflict"}}, failed(map[string]any{"status": 409, "code": "unique_conflict"})); !kept || out["code"] != "unique_conflict" || out["row"] != nil {
 		t.Errorf("a code entry: %v %v", out, kept)
 	}
-	if out, kept := Kept(Step{Expect: []string{CallNotAllowed}}, failed(map[string]any{"status": 403, "code": CallNotAllowed, "row": "locked", ExpectedKey: true})); kept {
+	if out, kept := Kept(Step{Expect: []string{IncidentNotAllowed}}, failed(map[string]any{"status": 403, "code": IncidentNotAllowed, "row": "locked", ExpectedKey: true})); kept {
 		t.Errorf("a step that lists no row keeps a marked row: %v", out)
 	}
 	// the control: a re-drive that matched the stored row again (no resource, no mark to read) would keep a refusal the match did not
@@ -65,7 +65,7 @@ func TestKeptReadsTheStoredVerdict(t *testing.T) {
 		}
 		return false
 	}
-	if nested := failed(map[string]any{"status": 403, "code": CallNotAllowed, "row": "locked"}); !rematch(s, nested) {
+	if nested := failed(map[string]any{"status": 403, "code": IncidentNotAllowed, "row": "locked"}); !rematch(s, nested) {
 		t.Errorf("the control keeps nothing: the test shows no hazard")
 	}
 }
@@ -205,7 +205,7 @@ func TestAnUnreachableExpectWarns(t *testing.T) {
 		switch w, _ := slices.Concat(ws, []any{nil})[0].(map[string]any); {
 		case c.want == "" && set["warnings"] != nil:
 			t.Errorf("%s: warns %v", name, set["warnings"])
-		case c.want != "" && (len(ws) != 1 || w["code"] != WarnExpectUnreachable || w["pointer"] != c.want ||
+		case c.want != "" && (len(ws) != 1 || w["code"] != WarnExpectUnreachable || w["field"] != c.want ||
 			!strings.Contains(fmt.Sprint(w["detail"]), "judged as a patch")):
 			t.Errorf("%s: warns %v, want one expect_unreachable at %s", name, ws, c.want)
 		}

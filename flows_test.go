@@ -60,7 +60,7 @@ func TestASettlerFitsTheStepRow(t *testing.T) {
 		t.Fatalf("no field %s", name)
 		return 0
 	}
-	by, started, kind := width(flowStep{}.Fields(), fl.SettledByKey), width(flowRun{}.Fields(), "started_by"), width(flowStep{}.Fields(), fl.SettledKindKey)
+	by, started, kind := width(flowStep{}.Fields(), fl.FieldSettledBy), width(flowRun{}.Fields(), "started_by"), width(flowStep{}.Fields(), fl.FieldSettledKind)
 	if by != started || by != 255 || kind != 40 {
 		t.Errorf("settled_by %d, started_by %d, settled_kind %d; want 255, 255, 40", by, started, kind)
 	}
@@ -84,7 +84,7 @@ func TestFlowResourcesClosed(t *testing.T) {
 		"flow_versions": {nil, `{"flow_id":"` + id + `","definition":{}}`},
 		"flow_runs":     {[]string{"retry", "pause", "resume", "compensate", "terminate", "settle"}, `{"flow_id":"` + id + `","flow_version_id":"` + id + `"}`},
 		"flow_steps":    {nil, `{"flow_run_id":"` + id + `","node":"n","try":1,` + decidedNow + `}`},
-		"flow_waits":    {nil, `{"flow_run_id":"` + id + `","node":"w","try":1,"resource":"wicket","target_id":"` + id + `","until":{},"deadline":"2026-12-07T00:00:00Z","deadline_kind":"duration",` + decidedNow + `}`},
+		"flow_waits":    {nil, `{"flow_run_id":"` + id + `","node":"w","try":1,"resource":"wicket","record_id":"` + id + `","until":{},"deadline":"2026-12-07T00:00:00Z","deadline_kind":"duration",` + decidedNow + `}`},
 		"flow_scans":    {nil, `{"flow_version_id":"` + id + `"}`},
 		"flow_tasks":    {nil, `{"flow_id":"` + id + `","schedule_started_at":"2026-12-07T00:00:00Z","due_at":"2026-12-07T01:00:00Z"}`},
 	} {
@@ -205,7 +205,7 @@ func TestFlowRunsEngineOnly(t *testing.T) {
 			return map[string]string{
 				"flow_runs":  `{"flow_id":"` + fid + `","flow_version_id":"` + vid + `","trigger_key":"k-` + rid + `"}`,
 				"flow_steps": `{"flow_run_id":"` + rid + `","node":"n","try":1,` + decidedNow + `}`,
-				"flow_waits": `{"flow_run_id":"` + rid + `","node":"w","try":1,"resource":"wicket","target_id":"` + target + `","until":{"field":"title","eq":"x"},"deadline":"2026-12-07T00:00:00Z","deadline_kind":"duration",` + decidedNow + `}`,
+				"flow_waits": `{"flow_run_id":"` + rid + `","node":"w","try":1,"resource":"wicket","record_id":"` + target + `","until":{"field":"title","eq":"x"},"deadline":"2026-12-07T00:00:00Z","deadline_kind":"duration",` + decidedNow + `}`,
 			}
 		}
 		id := func(b string) string { var r struct{ ID string }; _ = json.Unmarshal([]byte(b), &r); return r.ID }
@@ -263,7 +263,7 @@ func TestFlowRunsEngineOnly(t *testing.T) {
 			code, _, _ := hdo(t, "PATCH", ts.URL+"/flow_runs/"+run, body, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json")
 			return code
 		}
-		if code := patch(`{"status":"done"}`); code < 400 || code >= 500 {
+		if code := patch(`{"status":"completed"}`); code < 400 || code >= 500 {
 			t.Errorf("a client ended a run: %d (no move leads there)", code)
 		}
 		if code := patch(`{"status":"paused","node":"x"}`); code < 400 || code >= 500 {
@@ -305,7 +305,7 @@ func TestOneLiveRunIndex(t *testing.T) {
 					if one {
 						flag = "true"
 					}
-					c, _, b := apiReq(ctx, api, "POST", "/flow_runs", `{"flow_id":"`+flow+`","flow_version_id":"`+version+`","record_id":"`+rec+`","one_per_record":`+flag+`,"trigger_key":"`+key+`"}`)
+					c, _, b := apiReq(ctx, api, "POST", "/flow_runs", `{"flow_id":"`+flow+`","flow_version_id":"`+version+`","record_id":"`+rec+`","one_run_per_record":`+flag+`,"trigger_key":"`+key+`"}`)
 					var r struct{ ID, Code string }
 					_ = json.Unmarshal([]byte(b), &r)
 					got[key] = http.StatusText(c)
@@ -332,7 +332,7 @@ func TestOneLiveRunIndex(t *testing.T) {
 				create("a3", fa, va, rec1, true) // a paused run is live
 				setStatus(first, fl.RunIncident)
 				create("a4", fa, va, rec1, true) // so is an incident
-				setStatus(first, fl.RunDone)
+				setStatus(first, fl.RunCompleted)
 				create("a5", fa, va, rec1, true) // a done run frees the slot
 				create("a6", fa, va, rec1, true) // and the new one holds it
 			},
@@ -371,7 +371,7 @@ func TestOnePerRecordDefault(t *testing.T) {
 				}
 				set("off, no run", false)
 				set("on again", true)
-				_, _, b = apiReq(ctx, api, "POST", "/flow_runs", `{"flow_id":"`+fid+`","flow_version_id":"`+vid+`","record_id":"7c9e6679-7425-40de-944b-e07fc1f90ae7","one_per_record":true,"trigger_key":"r1"}`)
+				_, _, b = apiReq(ctx, api, "POST", "/flow_runs", `{"flow_id":"`+fid+`","flow_version_id":"`+vid+`","record_id":"7c9e6679-7425-40de-944b-e07fc1f90ae7","one_run_per_record":true,"trigger_key":"r1"}`)
 				var r struct{ ID string }
 				_ = json.Unmarshal([]byte(b), &r)
 				for _, s := range []string{"", fl.RunPaused, fl.RunIncident} {
@@ -382,7 +382,7 @@ func TestOnePerRecordDefault(t *testing.T) {
 					set("off while "+s, false)
 				}
 				_, h, _ := apiReq(ctx, api, "GET", "/flow_runs/"+r.ID, "")
-				apiReq(ctx, api, "PATCH", "/flow_runs/"+r.ID, `{"status":"done"}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json")
+				apiReq(ctx, api, "PATCH", "/flow_runs/"+r.ID, `{"status":"completed"}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json")
 				set("off after done", false)
 			},
 		})

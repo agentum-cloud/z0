@@ -28,7 +28,7 @@ func (w *flowWorld) point(fid, vid string) {
 func (w *flowWorld) stampOf(fid string) time.Time {
 	w.t.Helper()
 	_, f := w.call("GET", "/flows/"+fid, "")
-	at, err := time.Parse(time.RFC3339Nano, driver.Str(f, fl.ActivatedKey))
+	at, err := time.Parse(time.RFC3339Nano, driver.Str(f, fl.FieldActivatedAt))
 	if err != nil {
 		w.t.Fatalf("the flow %s has no activated_at: %v", fid, f)
 	}

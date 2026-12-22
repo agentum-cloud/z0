@@ -217,7 +217,7 @@ func TestCompensateResolvesUnknownFirst(t *testing.T) {
 					t.Fatalf("compensate: %d", code)
 				}
 				w.sqlMove(run, fl.RunCompensating, 2) // the move, past its Hook: the driver's own resolution is the guard behind it
-				if _, err := w.pool.Exec(t.Context(), `UPDATE flow_runs SET undoing = true WHERE id = $1`, run); err != nil {
+				if _, err := w.pool.Exec(t.Context(), `UPDATE flow_runs SET compensation_started = true WHERE id = $1`, run); err != nil {
 					t.Fatal(err)
 				}
 				eventually(t, "the run is compensated", func() bool { _ = w.driveNow(run); return w.run(run)["status"] == fl.RunCompensated })
@@ -275,8 +275,8 @@ func TestRefusedUndoIsIncident(t *testing.T) {
 		if rows := w.stepRows(run, "undo:b"); len(rows) != 1 || rows[0]["status"] != fl.StepFailed || w.stepRows(run, "undo:a") != nil {
 			t.Fatalf("the refused undo: %v", rows)
 		}
-		if r := w.run(run); r["node"] != "b" || r["why"] != fl.WhyUndo { // 18.38
-			t.Errorf("the run says %v at %v", r["why"], r["node"])
+		if r := w.run(run); r["node"] != "b" || r["incident_code"] != fl.IncidentUndo { // 18.38
+			t.Errorf("the run says %v at %v", r["incident_code"], r["node"])
 		}
 		if code := w.move(run, "retry"); code < 400 || code >= 500 {
 			t.Errorf("retry after the plan: %d, want a refusal", code)
@@ -288,8 +288,8 @@ func TestRefusedUndoIsIncident(t *testing.T) {
 		w.until(run, fl.RunCompensated)
 		// F11: compensate clears the incident's node and why (mutant X: the `rec["node"], rec["why"] = nil, nil` of ActionCompensate removed in
 		// internal/flow/hooks.go actionRun, which leaves "b" and "undo" on the run it compensated)
-		if r := w.run(run); r["node"] != nil || r["why"] != nil {
-			t.Errorf("the compensated run still says %v at %v", r["why"], r["node"])
+		if r := w.run(run); r["node"] != nil || r["incident_code"] != nil {
+			t.Errorf("the compensated run still says %v at %v", r["incident_code"], r["node"])
 		}
 		var keys []string
 		for _, c := range calls() {
@@ -308,8 +308,8 @@ func TestRefusedUndoIsIncident(t *testing.T) {
 }
 
 // TestUndoTheRulesRefuseIsARefusedRowAndAnIncident (F13): the rules say no to the undo of a step (a deny row on the flow's delete of a refund): the
-// undo is refused before it is sent (no DELETE reaches the api), its row `undo:a` is failed with not_allowed, the run is an incident whose why is
-// WhyUndo at the step a, and what the step made is still there.
+// undo is refused before it is sent (no DELETE reaches the api), its row `undo:a` is failed with not_allowed, the run is an incident of the code
+// IncidentUndo at the step a, and what the step made is still there.
 func TestUndoTheRulesRefuseIsARefusedRowAndAnIncident(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -328,10 +328,10 @@ func TestUndoTheRulesRefuseIsARefusedRowAndAnIncident(t *testing.T) {
 		}
 		eventually(t, "the refused undo is the incident", func() bool {
 			r := w.run(run)
-			return r["status"] == fl.RunIncident && r["why"] == fl.WhyUndo
+			return r["status"] == fl.RunIncident && r["incident_code"] == fl.IncidentUndo
 		})
 		rows := w.stepRows(run, "undo:a")
-		if len(rows) != 1 || rows[0]["status"] != fl.StepFailed || codeOf(rows[0]) != fl.CallNotAllowed {
+		if len(rows) != 1 || rows[0]["status"] != fl.StepFailed || codeOf(rows[0]) != fl.IncidentNotAllowed {
 			t.Errorf("the row of the undo: %v, want one failed with not_allowed", rows)
 		}
 		if r := w.run(run); r["node"] != "a" {
@@ -365,7 +365,7 @@ func panicOnPlan(t *testing.T) {
 
 // TestCompensateResumesAnUndoingIncident: a run that began to compensate and became an incident before its plan was made is refused a retry
 // (`compensating`, as a planned one is) and goes on by compensate, on the same try: the record compensate makes is the one the old retry divert
-// made (status compensating; try, undoing, plan, planned and node kept), no step after the delay is made, and the run ends compensated, its one
+// made (status compensating; try, compensation_started, plan, planned and node kept), no step after the delay is made, and the run ends compensated, its one
 // completed step undone (18.42: compensate has a target, a step that declares compensate was sent).
 func TestCompensateResumesAnUndoingIncident(t *testing.T) {
 	t.Parallel()
@@ -381,18 +381,18 @@ func TestCompensateResumesAnUndoingIncident(t *testing.T) {
 		}
 		w.until(run, fl.RunIncident)
 		was := w.run(run)
-		if was["planned"] != false || was["undoing"] != true {
-			t.Fatalf("the run is not an undoing incident with no plan: %v", was)
+		if was["planned"] != false || was["compensation_started"] != true {
+			t.Fatalf("the run is not an incident of a compensation with no plan: %v", was)
 		}
 		code, m := w.call("POST", "/flow_runs/"+run+"/retry", "", "If-Match", w.etag("/flow_runs/"+run))
 		if code != 422 || !strings.Contains(toJSON(m["errors"]), `"code":"compensating"`) { // the Hook's refusal, as of a planned run
-			t.Fatalf("retry of an undoing incident: %d %v", code, m)
+			t.Fatalf("retry of an incident of a compensation: %d %v", code, m)
 		}
 		code, m = w.call("POST", "/flow_runs/"+run+"/compensate", "", "If-Match", w.etag("/flow_runs/"+run))
 		if code != 200 || m["status"] != fl.RunCompensating {
 			t.Fatalf("compensate: %d, the run is %v", code, m["status"])
 		}
-		for _, k := range []string{"try", "undoing", "plan", "planned", "node"} {
+		for _, k := range []string{"try", "compensation_started", "plan", "planned", "node"} {
 			if !reflect.DeepEqual(m[k], was[k]) {
 				t.Errorf("compensate changed %s: %v, the incident had %v", k, m[k], was[k])
 			}
@@ -414,15 +414,15 @@ func TestUndoingIsTheEnginesAlone(t *testing.T) {
 		w.rows(fid)
 		w.activateVersion(vid)
 		a, b := w.make("/refunds", `{"amount":7}`), w.make("/refunds", `{"amount":8}`)
-		code, m := w.call("POST", "/flow_runs", `{"flow_version_id":"`+vid+`","record_id":"`+a+`","undoing":true}`)
+		code, m := w.call("POST", "/flow_runs", `{"flow_version_id":"`+vid+`","record_id":"`+a+`","compensation_started":true}`)
 		if code != 400 || !strings.Contains(toJSON(m["errors"]), "generated") {
-			t.Fatalf("a manual start with undoing: %d %v", code, m)
+			t.Fatalf("a manual start with compensation_started: %d %v", code, m)
 		}
 		if runs := w.runsOf(fid, 0); len(runs) != 0 {
 			t.Fatalf("a refused start made a run: %v", runs)
 		}
 		code, m = w.call("POST", "/flow_runs", `{"flow_version_id":"`+vid+`","record_id":"`+b+`"}`)
-		if code != 201 || m["undoing"] != false {
+		if code != 201 || m["compensation_started"] != false {
 			t.Fatalf("a good start: %d %v", code, m)
 		}
 		run := m["id"].(string)
@@ -432,23 +432,23 @@ func TestUndoingIsTheEnginesAlone(t *testing.T) {
 			code, _, _ := hdo(t, "PATCH", w.base+path, body, "If-Match", w.etag(path), "Content-Type", "application/merge-patch+json")
 			return code
 		}
-		if code := merge(`{"undoing":true}`); code == 200 {
+		if code := merge(`{"compensation_started":true}`); code == 200 {
 			t.Errorf("a PATCH set the mark")
 		}
-		if code, _, _ := hdo(t, "POST", w.base+path+"/pause", `{"undoing":true}`, "If-Match", w.etag(path), "Content-Type", "application/json"); code == 200 && w.run(run)["undoing"] != false {
+		if code, _, _ := hdo(t, "POST", w.base+path+"/pause", `{"compensation_started":true}`, "If-Match", w.etag(path), "Content-Type", "application/json"); code == 200 && w.run(run)["compensation_started"] != false {
 			t.Errorf("another move set the mark")
 		}
-		if w.run(run)["undoing"] != false {
-			t.Fatalf("the mark is %v", w.run(run)["undoing"])
+		if w.run(run)["compensation_started"] != false {
+			t.Fatalf("the mark is %v", w.run(run)["compensation_started"])
 		}
 		if w.run(run)["status"] == fl.RunPaused {
 			w.mustMove(run, "resume")
 		}
-		if code := w.move(run, "compensate"); code != 200 || w.run(run)["undoing"] != true {
-			t.Fatalf("compensate: %d, the mark is %v", code, w.run(run)["undoing"])
+		if code := w.move(run, "compensate"); code != 200 || w.run(run)["compensation_started"] != true {
+			t.Fatalf("compensate: %d, the mark is %v", code, w.run(run)["compensation_started"])
 		}
-		if code := merge(`{"undoing":false}`); code == 200 || w.run(run)["undoing"] != true {
-			t.Errorf("the mark went back: %d %v", code, w.run(run)["undoing"])
+		if code := merge(`{"compensation_started":false}`); code == 200 || w.run(run)["compensation_started"] != true {
+			t.Errorf("the mark went back: %d %v", code, w.run(run)["compensation_started"])
 		}
 	})
 }
@@ -474,13 +474,13 @@ func TestCompensateRefusedWhileOutcomeUnknown(t *testing.T) {
 		w.rows(fid)
 		run := w.start(fid, vid, "bob", "", "k1")
 		w.until(run, fl.RunIncident)
-		if rows := w.stepRows(run, "a"); len(rows) != 1 || rows[0]["status"] != fl.StepFailed || !strings.Contains(mustJSON(rows[0]["outcome"]), fl.OutcomeUnknown) {
+		if rows := w.stepRows(run, "a"); len(rows) != 1 || rows[0]["status"] != fl.StepFailed || !strings.Contains(mustJSON(rows[0]["outcome"]), fl.IncidentOutcomeUnknown) {
 			t.Fatalf("the step is not unknown: %v", rows)
 		}
-		if code, m := w.call("POST", "/flow_runs/"+run+"/compensate", "", "If-Match", w.etag("/flow_runs/"+run)); code != 422 || !strings.Contains(mustJSON(m), fl.OutcomeUnknown) {
+		if code, m := w.call("POST", "/flow_runs/"+run+"/compensate", "", "If-Match", w.etag("/flow_runs/"+run)); code != 422 || !strings.Contains(mustJSON(m), fl.IncidentOutcomeUnknown) {
 			t.Fatalf("compensate: %d %v", code, m)
 		}
-		if r := w.run(run); r["status"] != fl.RunIncident || r["planned"] != false || r["try"] != float64(1) || r["undoing"] != false || w.liveRefunds(1) != 0 {
+		if r := w.run(run); r["status"] != fl.RunIncident || r["planned"] != false || r["try"] != float64(1) || r["compensation_started"] != false || w.liveRefunds(1) != 0 {
 			t.Errorf("the run is %v with its plan %v, try %v: a step that may have an effect was left out", r["status"], r["plan"], r["try"])
 		}
 		if code := w.move(run, "terminate"); code != 200 || w.run(run)["status"] != fl.RunTerminated {
@@ -647,11 +647,11 @@ func TestPlanRefusedWhileAStepIsUnknown(t *testing.T) {
 		fid, vid := w.flow("unknown", defOf(reserve("a", 1)))
 		w.rows(fid)
 		run := w.start(fid, vid, "bob", "", "k1")
-		eventually(t, "the step is sent and unknown", func() bool { rows := w.stepRows(run, "a"); return len(rows) == 1 && rows[0][fl.SentAtKey] != nil })
+		eventually(t, "the step is sent and unknown", func() bool { rows := w.stepRows(run, "a"); return len(rows) == 1 && rows[0][fl.FieldSentAt] != nil })
 		if code := w.move(run, "compensate"); code != 422 { // a step sent with no answer refuses the move first (FlowSettle)
 			t.Fatalf("compensate: %d", code)
 		}
-		if _, err := w.pool.Exec(t.Context(), `UPDATE flow_runs SET status = 'compensating', undoing = true, try = 2 WHERE id = $1`, run); err != nil { // the move, past its Hook
+		if _, err := w.pool.Exec(t.Context(), `UPDATE flow_runs SET status = 'compensating', compensation_started = true, try = 2 WHERE id = $1`, run); err != nil { // the move, past its Hook
 			t.Fatal(err)
 		}
 		engine := w.app.carry(t.Context())
@@ -805,7 +805,7 @@ func TestLateForwardAfterPlanRefused(t *testing.T) {
 			code, _, b := apiReq(runCtx(w, fid, run, key, node), w.app.engineAPI, "POST", "/refunds", `{"amount":41}`, "Idempotency-Key", idem)
 			return code, b
 		}
-		if code, b := send(live, fl.KeyUndo, "a", "undo-while-running"); code != 422 || !strings.Contains(b, "run_not_running") {
+		if code, b := send(live, fl.KeyKindUndo, "a", "undo-while-running"); code != 422 || !strings.Contains(b, "run_not_running") {
 			t.Fatalf("an undo key while the run runs: %d %s", code, b)
 		}
 		// a run that compensates with its plan, held at its first undo
@@ -819,7 +819,7 @@ func TestLateForwardAfterPlanRefused(t *testing.T) {
 		case <-time.After(pgtest.Patience):
 			t.Fatal("the undo was not sent")
 		}
-		for _, c := range []struct{ key, node string }{{fl.KeyForward, "zzz"}, {fl.KeyUndo, "zzz"}} { // the plan is made: no forward call, no undo of a step it has not
+		for _, c := range []struct{ key, node string }{{fl.KeyKindForward, "zzz"}, {fl.KeyKindUndo, "zzz"}} { // the plan is made: no forward call, no undo of a step it has not
 			if code, b := send(run, c.key, c.node, "late-"+c.key); code != 422 || !strings.Contains(b, "run_not_running") {
 				t.Errorf("%s of %s while the plan is made: %d %s", c.key, c.node, code, b)
 			}
@@ -828,10 +828,10 @@ func TestLateForwardAfterPlanRefused(t *testing.T) {
 			t.Errorf("a refused token made a refund: %v", w.refunds())
 		}
 		// nothing was kept under those keys: each, sent again under a token that takes it, is applied (the undo of the step of the plan; a forward call of the run that runs)
-		if code, b := send(run, fl.KeyUndo, "a", "undo-while-running"); code != 201 {
+		if code, b := send(run, fl.KeyKindUndo, "a", "undo-while-running"); code != 201 {
 			t.Errorf("the key of the refused undo under a token that takes it: %d %s", code, b)
 		}
-		if code, b := send(live, fl.KeyForward, "zzz", "late-"+fl.KeyForward); code != 201 {
+		if code, b := send(live, fl.KeyKindForward, "zzz", "late-"+fl.KeyKindForward); code != 201 {
 			t.Errorf("the key of the refused forward call under a token that takes it: %d %s", code, b)
 		}
 		close(release)

@@ -160,12 +160,12 @@ func TestInviteAcceptMakesAVerifiedUserOnce(t *testing.T) {
 	var run string
 	for range 200 { // the run's wait sees the state leave pending
 		_ = r.pool.QueryRow(context.Background(), `SELECT status FROM flow_runs ORDER BY created_at DESC LIMIT 1`).Scan(&run)
-		if run == "done" {
+		if run == "completed" {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	if run != "done" {
+	if run != "completed" {
 		t.Errorf("the run of the flow: %q", run)
 	}
 }

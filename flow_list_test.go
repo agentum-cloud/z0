@@ -79,7 +79,7 @@ func TestAListStepKeepsTheIdsOnlyInTheOrderOfItsSort(t *testing.T) {
 		w.listRows("other", 99)
 		in := `{"stepId":"in","when":{"field":"$steps.pick.ids","has":{"ref":"$steps.pick.first"}},"operationId":"create_refund","requestBody":{"amount":1}}`
 		run := w.eachRun(defOf(pickTop, gotRank, mkRank, in), "k1")
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
 		want := fmt.Sprintf(`{"ok":{"first":%q,"ids":[%q,%q,%q]}}`, ids[1], ids[1], ids[2], ids[0])
@@ -105,7 +105,7 @@ func TestAListStepReadsAsTheFlow(t *testing.T) {
 		activate(t, w.app, "", ListRow{}, `[{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}},`+
 			`{"key":"flow","when":{"all":[{"field":"$actor.id","eq":"`+fid+`"},{"field":"note","ne":"hidden"}]},"then":{"effect":"allow"}}]`)
 		run := w.start(fid, vid, "bob", "", "k1")
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
 		out := mustJSON(w.steps(run)["pick"]["outcome"])
@@ -127,14 +127,14 @@ func TestAListStepOverTheBoundIsAnIncidentNeverAPrefix(t *testing.T) {
 		if got := w.ends(run); got != fl.RunIncident {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
-		if r := w.run(run); r["why"] != fl.IncidentEachTooMany || r["node"] != "pick" {
-			t.Errorf("the incident is %v at %v", r["why"], r["node"])
+		if r := w.run(run); r["incident_code"] != fl.IncidentEachTooMany || r["node"] != "pick" {
+			t.Errorf("the incident is %v at %v", r["incident_code"], r["node"])
 		}
 		if st := w.steps(run); len(st) != 1 || codeOf(st["pick"]) != fl.IncidentEachTooMany || len(w.refunds()) != 0 {
 			t.Errorf("rows %v, %d refunds: nothing runs past a list that is too long", st, len(w.refunds()))
 		}
 		run = w.eachRun(defOf(strings.Replace(pickTop, `"b"`, `"fit"`, 1), gotRank, mkRank), "k2")
-		if got := w.ends(run); got != fl.RunDone || !slices.Equal(w.amounts(), []float64{2}) {
+		if got := w.ends(run); got != fl.RunCompleted || !slices.Equal(w.amounts(), []float64{2}) {
 			t.Errorf("%s: %v, rows %v", got, w.amounts(), w.steps(run))
 		}
 		var o struct{ Ok struct{ IDs []string } }
@@ -167,7 +167,7 @@ func TestAListStepIsOneSnapshot(t *testing.T) {
 			}
 		})
 		run := w.eachRun(defOf(pickTop), "k1")
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
 		var o struct{ Ok struct{ IDs []string } }
@@ -204,7 +204,7 @@ func TestARefusedListIsAnIncident(t *testing.T) {
 		for i, c := range []struct {
 			status int
 			why    string
-		}{{http.StatusForbidden, fl.CallNotAllowed}, {http.StatusNotFound, fl.CallReadRefused}} {
+		}{{http.StatusForbidden, fl.IncidentNotAllowed}, {http.StatusNotFound, fl.IncidentReadRefused}} {
 			mu.Lock()
 			status = c.status
 			mu.Unlock()
@@ -212,8 +212,8 @@ func TestARefusedListIsAnIncident(t *testing.T) {
 			if got := w.ends(run); got != fl.RunIncident {
 				t.Fatalf("%s: %v", got, w.steps(run))
 			}
-			if r := w.run(run); r["why"] != c.why || r["node"] != "pick" {
-				t.Errorf("a list refused %d: the incident is %v at %v, want %s", c.status, r["why"], r["node"], c.why)
+			if r := w.run(run); r["incident_code"] != c.why || r["node"] != "pick" {
+				t.Errorf("a list refused %d: the incident is %v at %v, want %s", c.status, r["incident_code"], r["node"], c.why)
 			}
 			if st := w.steps(run); len(st) != 1 || st["pick"]["status"] != fl.StepFailed || codeOf(st["pick"]) != c.why {
 				t.Errorf("a list refused %d: rows %v", c.status, st)
@@ -235,7 +235,7 @@ func TestAnEmptyListHasANullFirst(t *testing.T) {
 		some := `{"stepId":"some","when":{"field":"$steps.pick.first","ne":null},"operationId":"create_refund","requestBody":{"amount":1}}`
 		none := `{"stepId":"none","when":{"field":"$steps.pick.first","eq":null},"operationId":"create_refund","requestBody":{"amount":7}}`
 		run := w.eachRun(defOf(pickTop, some, none), "k1")
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
 		st := w.steps(run)
@@ -274,8 +274,8 @@ func TestAListStepIsNeverListedAgain(t *testing.T) {
 		if got := w.ends(run); got != fl.RunIncident {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
-		if r := w.run(run); r["why"] != "invalid_record" || r["node"] != "mk" {
-			t.Fatalf("incident %v at %v", r["why"], r["node"])
+		if r := w.run(run); r["incident_code"] != "invalid_record" || r["node"] != "mk" {
+			t.Fatalf("incident %v at %v", r["incident_code"], r["node"])
 		}
 		w.listRows("b", 50) // made after the list
 		mu.Lock()
@@ -284,7 +284,7 @@ func TestAListStepIsNeverListedAgain(t *testing.T) {
 		if code, m := w.call("POST", "/flow_runs/"+run+"/retry", "", "If-Match", w.etag("/flow_runs/"+run)); code != 200 {
 			t.Fatalf("retry: %d %v", code, m)
 		}
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
 		mu.Lock()

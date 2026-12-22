@@ -228,7 +228,7 @@ func TestAFlowStepThatCreatesADigestResourceMakesAPendingRecord(t *testing.T) {
 		w := worldOf(t, mk, []Interface{DoKey{}}, owned, withOpenFlowRules(), asAnnUnlessOwner)
 		fid, vid := w.flow("keys", defOf(`{"stepId":"mk","operationId":"create_do_key","requestBody":{"name":"fk"}}`))
 		run := w.start(fid, vid, "bob", "", "k1")
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v %v", got, w.run(run), w.steps(run))
 		}
 		var token, hint *string

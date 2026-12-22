@@ -76,7 +76,7 @@ func TestCase07HireInvitesAndLinks(t *testing.T) {
 	if c, out, _ := w.Do("", "POST", "/auth/invitations/accept", `{"token":"`+w.Mail.Code(t, email, "invite", seen)+`","client_id":"`+erptest.WebClient+`"}`); c != 204 {
 		t.Fatalf("Nora accepts: %d %v", c, out)
 	}
-	if w.Ends(run) != "done" {
+	if w.Ends(run) != "completed" {
 		t.Fatalf("the hire run: %v", w.Steps(run))
 	}
 	nora := w.Count(`SELECT count(*) FROM employees e JOIN users u ON u.id = e.user_id WHERE e.id = $1 AND u.email = $2`, emp, email)
@@ -182,7 +182,7 @@ func TestCase07AddressInAnotherCase(t *testing.T) {
 	if c, out := accept(w, token); c != 204 {
 		t.Fatalf("Leo accepts: %d %v", c, out)
 	}
-	if got := w.Ends(run); got != "done" {
+	if got := w.Ends(run); got != "completed" {
 		t.Fatalf("the hire run is %s: %v", got, w.Steps(run))
 	}
 	if n := w.Count(`SELECT count(*) FROM employees WHERE id = $1 AND user_id IS NOT NULL`, emp); n != 0 {
@@ -219,7 +219,7 @@ func TestCase08TerminateBeforeAccept(t *testing.T) {
 	if c, out := accept(w, noraToken); c != 204 {
 		t.Fatalf("Nora accepts while leaving: %d %v", c, out)
 	}
-	if got := w.Ends(noraRun); got == "done" || w.Steps(noraRun)["join:0:staff"] != nil {
+	if got := w.Ends(noraRun); got == "completed" || w.Steps(noraRun)["join:0:staff"] != nil {
 		t.Errorf("the hire run of a leaving employee is %s: %v, want it stopped at the link (hire-flow-links-a-hired)", got, w.Steps(noraRun))
 	}
 	if n := w.Count(`SELECT count(*) FROM employees WHERE id = $1 AND user_id IS NOT NULL`, nora); n != 0 {
@@ -229,7 +229,7 @@ func TestCase08TerminateBeforeAccept(t *testing.T) {
 		t.Errorf("the leaving employee is staff: %d", n)
 	}
 
-	if run := w.RunOn(w.FlowID("people-offboard"), olga); w.Ends(run) != "done" {
+	if run := w.RunOn(w.FlowID("people-offboard"), olga); w.Ends(run) != "completed" {
 		t.Fatalf("Olga's offboard run: %v", w.Steps(run))
 	}
 	kept, _ := w.Get(hr, "/employees/"+olga)["invitation_id"].(string)
@@ -245,12 +245,12 @@ func TestCase08TerminateBeforeAccept(t *testing.T) {
 	if n := w.Count(`SELECT count(*) FROM users WHERE email = $1`, erptest.Mail("olga")); n != 0 {
 		t.Errorf("Olga's accept made a user: %d", n)
 	}
-	if got := w.Ends(olgaRun); got != "done" || w.Steps(olgaRun)["answer"]["status"] != "completed" || w.Steps(olgaRun)["join"] != nil {
+	if got := w.Ends(olgaRun); got != "completed" || w.Steps(olgaRun)["answer"]["status"] != "completed" || w.Steps(olgaRun)["join"] != nil {
 		t.Errorf("Olga's hire run after the revoke is %s: %v, want done at the step answer", got, w.Steps(olgaRun))
 	}
 
 	// Nora's leaves_at passes: the user her accept made is disabled, though no employee links it
-	if run := w.RunOn(w.FlowID("people-offboard"), nora); w.Ends(run) != "done" || w.Steps(run)["stray:0:shut"]["status"] != "completed" {
+	if run := w.RunOn(w.FlowID("people-offboard"), nora); w.Ends(run) != "completed" || w.Steps(run)["stray:0:shut"]["status"] != "completed" {
 		t.Fatalf("Nora's offboard run: %v", w.Steps(run))
 	}
 	if n := w.Count(`SELECT count(*) FROM users WHERE email = $1 AND disabled_at IS NULL`, erptest.Mail("nora")); n != 0 {
@@ -272,7 +272,7 @@ func TestCase08TerminateOnLastDay(t *testing.T) {
 	if c, out := accept(w, token); c != 204 {
 		t.Fatalf("Leo accepts: %d %v", c, out)
 	}
-	if w.Ends(run) != "done" {
+	if w.Ends(run) != "completed" {
 		t.Fatalf("the hire run: %v", w.Steps(run))
 	}
 	leo := staffIn(w, "leo", "it")
@@ -311,7 +311,7 @@ func TestCase08TerminateOnLastDay(t *testing.T) {
 	if c, out := act(w, hr, hr, "/employees/"+emp, "terminate", `{"leaves_at":"`+in(3*time.Second)+`"}`); c != 200 {
 		t.Fatalf("HR terminates: %d %v", c, out)
 	}
-	if run := w.RunOn(w.FlowID("people-offboard"), emp); w.Ends(run) != "done" {
+	if run := w.RunOn(w.FlowID("people-offboard"), emp); w.Ends(run) != "completed" {
 		t.Fatalf("the offboard run: %v", w.Steps(run))
 	}
 	for name, tok := range creds {
@@ -353,7 +353,7 @@ func TestCase08OwnerInvitedIsNotOffboarded(t *testing.T) {
 	if c, out := accept(w, token); c != 204 {
 		t.Fatalf("the owner accepts: %d %v", c, out)
 	}
-	if got := w.Ends(run); got != "done" || w.Steps(run)["unmatched"]["status"] != "completed" {
+	if got := w.Ends(run); got != "completed" || w.Steps(run)["unmatched"]["status"] != "completed" {
 		t.Fatalf("the hire run of the owner's address is %s: %v, want done at the step unmatched", got, w.Steps(run))
 	}
 	if n := w.Count(`SELECT count(*) FROM employees WHERE id = $1 AND user_id IS NOT NULL`, emp); n != 0 {
@@ -363,7 +363,7 @@ func TestCase08OwnerInvitedIsNotOffboarded(t *testing.T) {
 		t.Fatalf("HR terminates: %d %v", c, out)
 	}
 	off := w.RunOn(w.FlowID("people-offboard"), emp)
-	if got, steps := w.Ends(off), w.Steps(off); got != "done" || steps["stray:0:shut"]["status"] != "skipped" || steps["left"]["status"] != "completed" {
+	if got, steps := w.Ends(off), w.Steps(off); got != "completed" || steps["stray:0:shut"]["status"] != "skipped" || steps["left"]["status"] != "completed" {
 		t.Errorf("the offboard run is %s: %v, want done with stray:0:shut skipped", got, steps)
 	}
 	if n := w.Count(`SELECT count(*) FROM users WHERE id = $1 AND disabled_at IS NULL`, w.OwnerID()); n != 1 {
@@ -401,7 +401,7 @@ func TestCase08OwnerLinksAnOlderAccount(t *testing.T) {
 		t.Fatalf("HR terminates: %d %v", c, out)
 	}
 	off := w.RunOn(w.FlowID("people-offboard"), emp)
-	if got, steps := w.Ends(off), w.Steps(off); got != "done" || steps["off"]["status"] != "completed" || steps["uninvite"]["status"] != "completed" {
+	if got, steps := w.Ends(off), w.Steps(off); got != "completed" || steps["off"]["status"] != "completed" || steps["uninvite"]["status"] != "completed" {
 		t.Fatalf("the offboard run is %s: %v", got, steps)
 	}
 	if c, _, _ := w.Do(leo, "GET", "/customers", ""); c != 401 {
@@ -411,7 +411,7 @@ func TestCase08OwnerLinksAnOlderAccount(t *testing.T) {
 		w.Count(`SELECT count(*) FROM group_members WHERE user_id = $1 AND deleted_at IS NULL`, w.UserID("leo")); n != 0 {
 		t.Errorf("Leo is still staff or in a group: %d", n)
 	}
-	if got := w.Ends(run); got != "done" || w.Steps(run)["answer"]["status"] != "completed" {
+	if got := w.Ends(run); got != "completed" || w.Steps(run)["answer"]["status"] != "completed" {
 		t.Errorf("the hire run after the revoke is %s: %v", got, w.Steps(run))
 	}
 }
@@ -435,7 +435,7 @@ func TestCase08HireKeepsTheOwnersLink(t *testing.T) {
 	if c, out := accept(w, token); c != 204 {
 		t.Fatalf("Leo accepts at the new address: %d %v", c, out)
 	}
-	if got := w.Ends(run); got == "done" || w.Steps(run)["join:0:staff"] != nil {
+	if got := w.Ends(run); got == "completed" || w.Steps(run)["join:0:staff"] != nil {
 		t.Errorf("the hire run of an employee the owner linked is %s: %v, want it stopped at the link (hire-flow-links-a-hired)", got, w.Steps(run))
 	}
 	if got := w.Get(hr, "/employees/"+emp)["user_id"]; got != w.UserID("leo") {
@@ -447,7 +447,7 @@ func TestCase08HireKeepsTheOwnersLink(t *testing.T) {
 	if c, out := act(w, hr, hr, "/employees/"+emp, "terminate", `{"leaves_at":"`+in(2*time.Second)+`"}`); c != 200 {
 		t.Fatalf("HR terminates: %d %v", c, out)
 	}
-	if off := w.RunOn(w.FlowID("people-offboard"), emp); w.Ends(off) != "done" || w.Steps(off)["off"]["status"] != "completed" {
+	if off := w.RunOn(w.FlowID("people-offboard"), emp); w.Ends(off) != "completed" || w.Steps(off)["off"]["status"] != "completed" {
 		t.Fatalf("the offboard run: %v", w.Steps(off))
 	}
 	if n := w.Count(`SELECT count(*) FROM users WHERE id = $1 AND disabled_at IS NULL`, w.UserID("leo")); n != 0 {
@@ -467,21 +467,21 @@ func TestCase08LinkedStaffNotStray(t *testing.T) {
 	if c, out := accept(w, tok1); c != 204 {
 		t.Fatalf("Leo accepts: %d %v", c, out)
 	}
-	if w.Ends(run1) != "done" {
+	if w.Ends(run1) != "completed" {
 		t.Fatalf("the first hire: %v", w.Steps(run1))
 	}
 	emp2, run2, tok2 := hireWaiting(w, hr, "Leo again", erptest.Mail("leo"))
 	if c, out := accept(w, tok2); c != 204 {
 		t.Fatalf("Leo accepts the second invitation: %d %v", c, out)
 	}
-	if got := w.Ends(run2); got != "done" {
+	if got := w.Ends(run2); got != "completed" {
 		t.Fatalf("the second hire is %s: %v", got, w.Steps(run2))
 	}
 	if c, out := act(w, hr, hr, "/employees/"+emp2, "terminate", `{"leaves_at":"`+in(2*time.Second)+`"}`); c != 200 {
 		t.Fatalf("HR terminates the second: %d %v", c, out)
 	}
 	off := w.RunOn(w.FlowID("people-offboard"), emp2)
-	if got, steps := w.Ends(off), w.Steps(off); got != "done" || steps["stray:0:shut"]["status"] != "skipped" {
+	if got, steps := w.Ends(off), w.Steps(off); got != "completed" || steps["stray:0:shut"]["status"] != "skipped" {
 		t.Errorf("the second offboard is %s: %v, want done with stray:0:shut skipped", got, steps)
 	}
 	if n := w.Count(`SELECT count(*) FROM users WHERE email = $1 AND disabled_at IS NULL`, erptest.Mail("leo")); n != 1 {
@@ -524,7 +524,7 @@ func TestCase13AccessExpires(t *testing.T) {
 		t.Errorf("the requester moves until after the approval: %d %v", c, out)
 	}
 	run1 := w.RunOn(fid, one)
-	if got := w.Ends(run1); got != "done" || w.Steps(run1)["revoke"]["status"] != "completed" {
+	if got := w.Ends(run1); got != "completed" || w.Steps(run1)["revoke"]["status"] != "completed" {
 		t.Fatalf("the first run is %s: %v", got, w.Steps(run1))
 	}
 	if ms := w.Items(sam, "/memberships"); len(ms) != 1 || ms[0]["status"] != "revoked" || ms[0]["team"] != "ops" {
@@ -543,7 +543,7 @@ func TestCase13AccessExpires(t *testing.T) {
 	if c := w.Move(it, "/memberships/"+mid, "revoke", ""); c != 200 {
 		t.Fatalf("IT revokes by hand: %d", c)
 	}
-	if got := w.Ends(run2); got != "done" || w.Steps(run2)["revoke"]["status"] != "skipped" {
+	if got := w.Ends(run2); got != "completed" || w.Steps(run2)["revoke"]["status"] != "skipped" {
 		t.Errorf("the second run is %s: %v", got, w.Steps(run2))
 	}
 }
@@ -560,7 +560,7 @@ func TestCase14OnboardingAfterVerify(t *testing.T) {
 	welcome := w.FlowID("people-welcome")
 	ws := map[string]string{}
 	for name, tok := range map[string]string{"cat": cat, "dan": dan} {
-		if run := w.RunOn(welcome, w.UserID(name)); w.Ends(run) != "done" {
+		if run := w.RunOn(welcome, w.UserID(name)); w.Ends(run) != "completed" {
 			t.Fatalf("%s's welcome run: %v", name, w.Steps(run))
 		}
 		own := w.Items(tok, "/workspaces")
@@ -693,7 +693,7 @@ func TestCase16MfaGroup(t *testing.T) {
 	}
 	fid := w.FlowID("people-mfa-nudge")
 	for name, notes := range map[string]int{"ann": 0, "bob": 2} {
-		if run := w.RunOn(fid, gm[name]); w.Ends(run) != "done" {
+		if run := w.RunOn(fid, gm[name]); w.Ends(run) != "completed" {
 			t.Fatalf("%s's nudge run: %v", name, w.Steps(run))
 		}
 		if n := w.Count(`SELECT count(*) FROM notifications WHERE user_id = $1`, w.UserID(name)); n != notes {

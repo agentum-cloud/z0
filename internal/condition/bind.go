@@ -20,6 +20,7 @@ const (
 	FaultKindMismatch  = "kind_mismatch"  // a value of another kind than the field it is compared with, or a comparison the field does not take
 	FaultSecretField   = "secret_field"   // a Secret field, tested or referenced
 	FaultScaleExceeded = "scale_exceeded" // a decimal with more fraction digits than the field's scale
+	FaultUnindexedRead = "unindexed_read" // a read no index narrows, of a table's input, a flow's list or a flow's date (the caller's to find)
 )
 
 // The slots a condition's references and tested fields are read from. A slot is a name: "trigger", "actor", "input", "request", and

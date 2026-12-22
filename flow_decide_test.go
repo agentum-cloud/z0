@@ -154,7 +154,7 @@ func (d *decideWorld) race(t *testing.T, run string, second, first drive) raced 
 // driver read as "the rows changed" (again, no error): the overlap the laws rest on happened, and the driver made no incident of it.
 func (g raced) refusedAfterRetry(t *testing.T) {
 	t.Helper()
-	if g.tries != 2 || !strings.HasPrefix(g.answer, "422 ") || !strings.Contains(g.answer, `"code":"`+fl.Decided+`"`) || !g.secondAgain || g.secondErr != nil {
+	if g.tries != 2 || !strings.HasPrefix(g.answer, "422 ") || !strings.Contains(g.answer, `"code":"`+fl.CodeDecided+`"`) || !g.secondAgain || g.secondErr != nil {
 		t.Fatalf("the held drive: %d tries, answered %s, the driver %v %v; want two tries, 422 decided, read again", g.tries, g.answer, g.secondAgain, g.secondErr)
 	}
 }
@@ -182,7 +182,7 @@ func TestDecideWaitFirstSkipRefused(t *testing.T) {
 		}
 		tuneOf(t).FlowStopped.Store(false)
 		d.w.pay(rec)
-		if got := d.w.ends(run); got != fl.RunDone {
+		if got := d.w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v %v", got, d.w.steps(run), d.w.waits(run))
 		}
 		if b, _ := json.Marshal(d.w.steps(run)["approval"]); !strings.Contains(string(b), `"outcome":{"ok":{"outcome":"matched"}}`) || !strings.Contains(string(b), `"status":"completed"`) || len(d.w.refunds()) != 2 {
@@ -212,7 +212,7 @@ func TestDecideSkipFirstWaitRefused(t *testing.T) {
 		if r, _ := d.runner(run, nil); r.DriveSafe() != nil {
 			t.Fatal("the drive after the race failed")
 		}
-		if got := d.w.ends(run); got != fl.RunDone || d.w.steps(run)["mk"]["status"] != fl.StepCompleted || len(d.w.refunds()) != 2 {
+		if got := d.w.ends(run); got != fl.RunCompleted || d.w.steps(run)["mk"]["status"] != fl.StepCompleted || len(d.w.refunds()) != 2 {
 			t.Fatalf("%s: %v, %d refunds", got, d.w.steps(run), len(d.w.refunds()))
 		}
 	})
@@ -243,7 +243,7 @@ func TestDecideWrongEndRefused(t *testing.T) {
 			t.Fatal("the drive after the race failed")
 		}
 		st := d.w.steps(run)
-		if got := d.w.ends(run); got != fl.RunDone || st["approval"]["status"] != fl.StepCompleted || st["mk"]["status"] != fl.StepCompleted {
+		if got := d.w.ends(run); got != fl.RunCompleted || st["approval"]["status"] != fl.StepCompleted || st["mk"]["status"] != fl.StepCompleted {
 			t.Fatalf("%s: %v", got, st)
 		}
 	})
@@ -338,7 +338,7 @@ func TestDecideNewTryRegisters(t *testing.T) {
 		if code, m := w.call("POST", "/flow_runs/"+run+"/retry", "", "If-Match", w.etag("/flow_runs/"+run)); code != 200 {
 			t.Fatalf("retry: %d %v", code, m)
 		}
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v %v", got, w.steps(run), w.waits(run))
 		}
 		byTry := func(rows []map[string]any) map[float64]string {
@@ -355,7 +355,7 @@ func TestDecideNewTryRegisters(t *testing.T) {
 		for _, x := range page["items"].([]any) {
 			rows = append(rows, x.(map[string]any))
 		}
-		if ws, st := byTry(w.waits(run)), byTry(rows); fmt.Sprint(ws) != "map[1:timeout  2:matched ]" || fmt.Sprint(st) != "map[1:failed wait_timeout 2:completed ]" {
+		if ws, st := byTry(w.waits(run)), byTry(rows); fmt.Sprint(ws) != "map[1:timed_out  2:matched ]" || fmt.Sprint(st) != "map[1:failed wait_timeout 2:completed ]" {
 			t.Errorf("the waits %v, the rows %v", ws, st)
 		}
 	})
@@ -370,7 +370,7 @@ func TestDecideNoRowDeleted(t *testing.T) {
 		rec := w.refund(`{"amount":100}`)
 		w.pay(rec)
 		_, run := w.waitOn(waitDef(paidUntil, "1h"), rec)
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s", got)
 		}
 		ctx := w.app.carry(t.Context())

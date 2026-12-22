@@ -36,7 +36,7 @@ func act(w *erptest.World, tok, reader, path, action, body string) (int, map[str
 func done(w *erptest.World, flow, record string) string {
 	w.T.Helper()
 	run := w.RunOn(w.FlowID(flow), record)
-	if s := w.Ends(run); s != "done" {
+	if s := w.Ends(run); s != "completed" {
 		w.T.Fatalf("the %s run of %s is %s: %v", flow, record, s, w.Steps(run))
 	}
 	return run

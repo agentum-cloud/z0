@@ -659,7 +659,7 @@ func TestAFlowStepNeverReadsASecret(t *testing.T) {
 		w.rows(fid)
 		activate(t, w.app, "", RefundRequest{}, refundRows(fid))
 		run := w.startIn(nil, fid, vid, "bob", "", "k1")
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("the run is %s: %v", got, w.steps(run))
 		}
 		w.quiet()

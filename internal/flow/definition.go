@@ -137,7 +137,7 @@ const WarnExpectUnreachable = "expect_unreachable"
 // [decision.Judge.Patchable] does; inForce is false when the resource has none in force. The root gives it; nil asks nothing.
 type Patchable func(ctx context.Context, resource, flowID string) (patch, inForce bool, err error)
 
-// warnings are what the save of a version of the flow flowID says of the definition root it keeps, as {code, pointer, detail}, the form of a
+// warnings are what the save of a version of the flow flowID says of the definition root it keeps, as {field, code, detail}, the form of a
 // decision version's; nil for none. expect_unreachable: a call step (one of an each's body too) of an action that lists action_refused in
 // expect, where no allow row of the table in force of the action's resource may judge a patch by a run of the flow (the flow's id, a
 // service). A call of an action on a record past its From is judged as a patch, so that table refuses it (a 403, an incident) before the From
@@ -174,7 +174,7 @@ func (c *catalogue) warnings(ctx context.Context, root any, flowID string, own b
 			case err != nil:
 				return err
 			case inForce && !patch:
-				out = append(out, map[string]any{"code": WarnExpectUnreachable, "pointer": p + "/expect", "detail": fmt.Sprintf("the step expects "+
+				out = append(out, map[string]any{"code": WarnExpectUnreachable, "field": p + "/expect", "detail": fmt.Sprintf("the step expects "+
 					"action_refused of %s, but no allow row of the table of %s may judge a patch by a run of this flow, and a call of %s on a "+
 					"record past its From is judged as a patch: the table refuses it (403) before the From check, so the run is an incident; expect "+
 					"the row that refuses it, {\"row\": \"<key>\"}, or drop the expect", op.ID, op.resource.Name, op.Action.Name)})

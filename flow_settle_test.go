@@ -74,7 +74,7 @@ func (w *flowWorld) unknownRun(name, def, node string) (run string, row map[stri
 	run = w.start(fid, vid, "bob", "", "k1")
 	w.until(run, fl.RunIncident)
 	rows := w.stepRows(run, node)
-	if len(rows) != 1 || codeOf(rows[0]) != fl.OutcomeUnknown || rows[0][fl.SendsKey] != float64(1) || rows[0][fl.SentAtKey] == nil || rows[0][fl.SentAtKey] != rows[0][fl.LastSentAtKey] {
+	if len(rows) != 1 || codeOf(rows[0]) != fl.IncidentOutcomeUnknown || rows[0][fl.FieldSends] != float64(1) || rows[0][fl.FieldSentAt] == nil || rows[0][fl.FieldSentAt] != rows[0][fl.FieldLastSentAt] {
 		w.t.Fatalf("the step is not unknown after one send: %v", rows)
 	}
 	return run, rows[0]
@@ -91,13 +91,13 @@ func settleWindows(t *testing.T) {
 // settle asks the settle of the run as ann with the claim.
 func (w *flowWorld) settle(run, claim string) (int, map[string]any) {
 	w.t.Helper()
-	return w.call("POST", "/flow_runs/"+run+"/settle", `{"settled":`+claim+`}`, "If-Match", w.etag("/flow_runs/"+run))
+	return w.call("POST", "/flow_runs/"+run+"/settle", `{"settlement":`+claim+`}`, "If-Match", w.etag("/flow_runs/"+run))
 }
 
 // landedAfter waits until no request of the row can land: its last send + L, on the database's clock, which is this host's.
 func landedAfter(t *testing.T, row map[string]any) {
 	t.Helper()
-	last, err := time.Parse(time.RFC3339Nano, driver.Str(row, fl.LastSentAtKey))
+	last, err := time.Parse(time.RFC3339Nano, driver.Str(row, fl.FieldLastSentAt))
 	if err != nil {
 		t.Fatalf("the row has no last send: %v", row)
 	}
@@ -135,7 +135,7 @@ func TestSettleNotLandedRetriesUnderTheNextKey(t *testing.T) {
 		if code, m := w.settle(run, `{"node":"mk","landed":false}`); code != 422 || !strings.Contains(mustJSON(m), "in_flight") {
 			t.Fatalf("a settle before the last send + L: %d %v", code, m)
 		}
-		if code, m := w.retry(run); code != 422 || !strings.Contains(mustJSON(m), fl.OutcomeUnknown) {
+		if code, m := w.retry(run); code != 422 || !strings.Contains(mustJSON(m), fl.IncidentOutcomeUnknown) {
 			t.Fatalf("retry of an unknown step: %d %v", code, m)
 		}
 		landedAfter(t, row)
@@ -143,17 +143,17 @@ func TestSettleNotLandedRetriesUnderTheNextKey(t *testing.T) {
 			t.Fatalf("settle: %d %v", code, m)
 		}
 		st := w.stepRows(run, "mk")[0]
-		if codeOf(st) != fl.NotLanded || st["status"] != fl.StepFailed || st[fl.SettledByKey] != "ann" || st[fl.SettledKindKey] != "person" || st[fl.SettledAtKey] == nil || w.run(run)["status"] != fl.RunIncident {
+		if codeOf(st) != fl.IncidentNotLanded || st["status"] != fl.StepFailed || st[fl.FieldSettledBy] != "ann" || st[fl.FieldSettledKind] != "person" || st[fl.FieldSettledAt] == nil || w.run(run)["status"] != fl.RunIncident {
 			t.Fatalf("the step %v, the run %v", st, w.run(run)["status"])
 		}
-		if code, m := w.settle(run, `{"node":"mk","landed":true}`); code != 422 || !strings.Contains(mustJSON(m), "not_unknown") || codeOf(w.stepRows(run, "mk")[0]) != fl.NotLanded {
+		if code, m := w.settle(run, `{"node":"mk","landed":true}`); code != 422 || !strings.Contains(mustJSON(m), "not_unknown") || codeOf(w.stepRows(run, "mk")[0]) != fl.IncidentNotLanded {
 			t.Fatalf("a second settle: %d %v", code, m)
 		}
 		allow()
 		if code, m := w.retry(run); code != 200 {
 			t.Fatalf("retry: %d %v", code, m)
 		}
-		w.until(run, fl.RunDone)
+		w.until(run, fl.RunCompleted)
 		if got, want := keys(), []string{run + ":mk:1", run + ":mk:2"}; !slices.Equal(got, want) || w.effects() != 1 {
 			t.Errorf("keys %v, want %v; %d effects", got, want, w.effects())
 		}
@@ -193,7 +193,7 @@ func TestSettleLandedReadsTheRecordAgain(t *testing.T) {
 		if st, ok := w.stepRows(run, "a")[0], w.okOf(run, "a"); st["status"] != fl.StepCompleted || ok["rid"] != rid || ok["st"] != "paid" {
 			t.Fatalf("the step %v keeps %v, want the refund as it is", st, ok)
 		}
-		w.until(run, fl.RunDone)
+		w.until(run, fl.RunCompleted)
 		if got := keys(); !slices.Equal(got, []string{run + ":a:1"}) || w.liveRefunds(41) != 1 || w.run(run)["try"] != float64(2) {
 			t.Errorf("pays %v, refunds %v, the run %v", got, w.refunds(), w.run(run))
 		}
@@ -227,7 +227,7 @@ func TestARetryNeverReopensASettledStep(t *testing.T) {
 		if code, m := w.retry(run); code != 200 {
 			t.Fatalf("retry: %d %v", code, m)
 		}
-		w.until(run, fl.RunDone)
+		w.until(run, fl.RunCompleted)
 		if got := keys(); !slices.Equal(got, []string{run + ":a:1"}) || w.liveRefunds(41) != 1 || len(w.stepRows(run, "a")) != 1 {
 			t.Errorf("pays %v, refunds %v, rows of a %v", got, w.refunds(), w.stepRows(run, "a"))
 		}
@@ -280,7 +280,7 @@ func TestASettleNeverSteersTheFlow(t *testing.T) {
 				t.Errorf("%s: %d %v", claim, code, m)
 			}
 		}
-		if _, v := w.call("GET", "/refunds/"+victim, ""); v["status"] != "open" || codeOf(w.stepRows(run, "a")[0]) != fl.OutcomeUnknown || w.run(run)["status"] != fl.RunIncident {
+		if _, v := w.call("GET", "/refunds/"+victim, ""); v["status"] != "open" || codeOf(w.stepRows(run, "a")[0]) != fl.IncidentOutcomeUnknown || w.run(run)["status"] != fl.RunIncident {
 			t.Errorf("the victim %v, the step %v, the run %v", v["status"], w.stepRows(run, "a"), w.run(run)["status"])
 		}
 	})
@@ -301,7 +301,7 @@ func TestSettleAnItem(t *testing.T) {
 		w.until(run, fl.RunIncident)
 		node := fl.ItemNode("e", 0, "mk")
 		rows := w.stepRows(run, node)
-		if len(rows) != 1 || codeOf(rows[0]) != fl.OutcomeUnknown {
+		if len(rows) != 1 || codeOf(rows[0]) != fl.IncidentOutcomeUnknown {
 			t.Fatalf("the item is not unknown: %v", rows)
 		}
 		landedAfter(t, rows[0])
@@ -312,7 +312,7 @@ func TestSettleAnItem(t *testing.T) {
 		if code, m := w.settle(run, `{"node":"`+node+`","landed":true}`); code != 200 {
 			t.Fatalf("settle: %d %v", code, m)
 		}
-		w.until(run, fl.RunDone)
+		w.until(run, fl.RunCompleted)
 		if got := keys(); !slices.Equal(got, []string{run + ":e:0:mk:1"}) || w.liveRefunds(20) != 1 || len(w.stepRows(run, node)) != 1 {
 			t.Errorf("keys %v, refunds %v, rows %v", got, w.refunds(), w.stepRows(run, node))
 		}
@@ -335,7 +335,7 @@ func undoUnknown(t *testing.T, mk appMaker, lands bool) (w *flowWorld, run strin
 	eventually(t, "the run holds", func() bool { return len(w.stepRows(run, "hold")) == 1 })
 	w.mustMove(run, "compensate")
 	w.until(run, fl.RunIncident)
-	if r, rows := w.run(run), w.stepRows(run, fl.UndoPrefix+"a"); r["why"] != fl.OutcomeUnknown || r["node"] != fl.UndoPrefix+"a" || len(rows) != 1 || codeOf(rows[0]) != fl.OutcomeUnknown {
+	if r, rows := w.run(run), w.stepRows(run, fl.UndoPrefix+"a"); r["incident_code"] != fl.IncidentOutcomeUnknown || r["node"] != fl.UndoPrefix+"a" || len(rows) != 1 || codeOf(rows[0]) != fl.IncidentOutcomeUnknown {
 		t.Fatalf("the run %v, the undo %v", r, rows)
 	}
 	return w, run, keys, allow
@@ -362,14 +362,14 @@ func TestAnUnknownUndoIsSettledLanded(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w, run, keys, allow := undoUnknown(t, mk, true)
-		if code, m := w.call("POST", "/flow_runs/"+run+"/compensate", "", "If-Match", w.etag("/flow_runs/"+run)); code != 422 || !strings.Contains(mustJSON(m), fl.OutcomeUnknown) {
+		if code, m := w.call("POST", "/flow_runs/"+run+"/compensate", "", "If-Match", w.etag("/flow_runs/"+run)); code != 422 || !strings.Contains(mustJSON(m), fl.IncidentOutcomeUnknown) {
 			t.Fatalf("compensate over an unknown undo: %d %v", code, m)
 		}
 		w.sqlMove(run, fl.RunCompensating, 3)
 		if err := w.driveNow(run); err != nil {
 			t.Fatal(err)
 		}
-		if r := w.run(run); r["status"] != fl.RunIncident || r["why"] != fl.OutcomeUnknown || len(w.stepRows(run, fl.UndoPrefix+"a")) != 1 {
+		if r := w.run(run); r["status"] != fl.RunIncident || r["incident_code"] != fl.IncidentOutcomeUnknown || len(w.stepRows(run, fl.UndoPrefix+"a")) != 1 {
 			t.Fatalf("the driver over an unknown undo: the run %v, the undo %v", r, w.stepRows(run, fl.UndoPrefix+"a"))
 		}
 		landedAfter(t, w.stepRows(run, fl.UndoPrefix+"a")[0])
@@ -444,40 +444,40 @@ func TestAMoveNeverReopensASentTry(t *testing.T) {
 		fid, vid := w.flow("inflight", defOf(mkStep))
 		w.rows(fid)
 		run := w.start(fid, vid, "bob", "", "k1")
-		eventually(t, "the step is sent", func() bool { rows := w.stepRows(run, "mk"); return len(rows) == 1 && rows[0][fl.SentAtKey] != nil })
+		eventually(t, "the step is sent", func() bool { rows := w.stepRows(run, "mk"); return len(rows) == 1 && rows[0][fl.FieldSentAt] != nil })
 		w.quiet()
 		engine := w.app.carry(t.Context())
 		_, h, _ := apiReq(engine, w.app.engineAPI, "GET", "/flow_runs/"+run, "")
-		if code, _, b := apiReq(engine, w.app.engineAPI, "PATCH", "/flow_runs/"+run, `{"status":"incident","why":"driver"}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json"); code != 200 {
+		if code, _, b := apiReq(engine, w.app.engineAPI, "PATCH", "/flow_runs/"+run, `{"status":"incident","incident_code":"driver"}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json"); code != 200 {
 			t.Fatalf("the driver's incident: %d %s", code, b)
 		}
 		row := w.stepRows(run, "mk")[0]
 		landedAfter(t, row) // past the window of its key too
 		for _, move := range []string{"retry", "compensate"} {
-			if code, m := w.call("POST", "/flow_runs/"+run+"/"+move, "", "If-Match", w.etag("/flow_runs/"+run)); code != 422 || !strings.Contains(mustJSON(m), fl.OutcomeUnknown) {
+			if code, m := w.call("POST", "/flow_runs/"+run+"/"+move, "", "If-Match", w.etag("/flow_runs/"+run)); code != 422 || !strings.Contains(mustJSON(m), fl.IncidentOutcomeUnknown) {
 				t.Errorf("%s over a step sent with no answer: %d %v", move, code, m)
 			}
 		}
 		w.sqlMove(run, fl.RunRunning, 2)
 		r := &driver.Runner{Engine: w.app.flow, Ctx: engine, API: w.app.engineAPI, ID: run}
-		if again, err := r.MakeRow(map[string]any{"flow_run_id": run, "node": "mk", "try": 2, "status": fl.StepActive, fl.DecidedAtKey: model.TimeText(time.Now())}); again || err != nil {
+		if again, err := r.MakeRow(map[string]any{"flow_run_id": run, "node": "mk", "try": 2, "status": fl.StepActive, fl.FieldDecidedAt: model.TimeText(time.Now())}); again || err != nil {
 			t.Fatalf("the row of try 2: %v %v", again, err)
 		}
-		if got, rows := w.run(run), w.stepRows(run, "mk"); got["status"] != fl.RunIncident || got["why"] != fl.OutcomeUnknown || got["node"] != "mk" || len(rows) != 1 || rows[0]["status"] != fl.StepActive {
+		if got, rows := w.run(run), w.stepRows(run, "mk"); got["status"] != fl.RunIncident || got["incident_code"] != fl.IncidentOutcomeUnknown || got["node"] != "mk" || len(rows) != 1 || rows[0]["status"] != fl.StepActive {
 			t.Fatalf("after the row of try 2 was refused: the run %v, the rows %v", got, rows)
 		}
 		w.sqlMove(run, fl.RunRunning, 2)
 		if err := w.driveNow(run); err != nil {
 			t.Fatal(err)
 		}
-		if got, rows := w.run(run), w.stepRows(run, "mk"); got["status"] != fl.RunIncident || got["why"] != fl.OutcomeUnknown || len(rows) != 1 || codeOf(rows[0]) != fl.OutcomeUnknown {
+		if got, rows := w.run(run), w.stepRows(run, "mk"); got["status"] != fl.RunIncident || got["incident_code"] != fl.IncidentOutcomeUnknown || len(rows) != 1 || codeOf(rows[0]) != fl.IncidentOutcomeUnknown {
 			t.Fatalf("the driver over the unknown row: the run %v, the rows %v", got, rows)
 		}
 		tuneOf(t).FlowStopped.Store(false)
 		if code, m := w.settle(run, `{"node":"mk","landed":true}`); code != 200 {
 			t.Fatalf("settle: %d %v", code, m)
 		}
-		w.until(run, fl.RunDone)
+		w.until(run, fl.RunCompleted)
 		mu.Lock()
 		defer mu.Unlock()
 		if !slices.Equal(keys, []string{run + ":mk:1"}) || w.effects() != 1 {
@@ -510,10 +510,10 @@ func TestATryFencesItsCall(t *testing.T) {
 		other := w.start(fid, driver.Str(w.run(run), "flow_version_id"), "bob", recB, "k2")
 		eventually(t, "the other run holds", func() bool { return len(w.stepRows(other, "hold")) == 1 })
 		rows := w.stepRows(run, "mk")
-		if len(rows) != 2 || codeOf(rows[0]) != fl.NotLanded || rows[1]["status"] != fl.StepCompleted {
+		if len(rows) != 2 || codeOf(rows[0]) != fl.IncidentNotLanded || rows[1]["status"] != fl.StepCompleted {
 			t.Fatalf("the rows of mk: %v", rows)
 		}
-		live := runCtx(w, fid, run, fl.KeyForward, "zz") // an active row made for the node zz of the run
+		live := runCtx(w, fid, run, fl.KeyKindForward, "zz") // an active row made for the node zz of the run
 		var zz string
 		_ = w.pool.QueryRow(t.Context(), `SELECT id::text FROM flow_steps WHERE flow_run_id = $1 AND node = 'zz'`, run).Scan(&zz)
 		send := func(ctx context.Context, key string) int {
@@ -529,7 +529,7 @@ func TestATryFencesItsCall(t *testing.T) {
 			{"another node's row", run, "yy", zz},
 			{"another run's row", other, "zz", zz},
 		} {
-			_, auth := runCall(map[string]any{"id": c.run, "flow_id": fid, "started_by": "bob"}, fl.KeyForward, c.node, c.row)
+			_, auth := runCall(map[string]any{"id": c.run, "flow_id": fid, "started_by": "bob"}, fl.KeyKindForward, c.node, c.row)
 			if code := send(WithAuthority(w.app.carry(t.Context()), auth), "stray-"+strconv.Itoa(i)); code != 422 {
 				t.Errorf("%s: %d, want 422 run_not_running", c.name, code)
 			}
@@ -627,12 +627,12 @@ func TestARowNeverSentIsSentAtResume(t *testing.T) {
 		mu.Unlock()
 		world.until(id, fl.RunPaused)
 		st := world.stepRows(id, "mk")
-		if len(st) != 1 || st[0]["status"] != fl.StepActive || st[0][fl.SendsKey] != nil || st[0][fl.SentAtKey] != nil {
+		if len(st) != 1 || st[0]["status"] != fl.StepActive || st[0][fl.FieldSends] != nil || st[0][fl.FieldSentAt] != nil {
 			t.Fatalf("the row of the paused step: %v", st)
 		}
 		waitUntil(t, time.Now().Add(500*time.Millisecond)) // longer than the window of the key
 		world.mustMove(id, "resume")
-		world.until(id, fl.RunDone)
+		world.until(id, fl.RunCompleted)
 		mu.Lock()
 		defer mu.Unlock()
 		if st := world.stepRows(id, "mk"); len(st) != 1 || st[0]["status"] != fl.StepCompleted || world.effects() != 1 || !slices.Equal(stamped, []bool{true}) {

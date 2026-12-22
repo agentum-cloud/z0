@@ -177,7 +177,7 @@ func TestCase18AssistantMode(t *testing.T) {
 	if c, out := act(w, kim, kim, "/agent_tasks/"+task, "accept", ""); c != 200 {
 		t.Fatalf("kim accepts: %d %v", c, out)
 	}
-	if s := w.Ends(run); s != "done" {
+	if s := w.Ends(run); s != "completed" {
 		t.Fatalf("the triage run is %s: %v", s, w.Steps(run))
 	}
 	if tk := w.Get(kim, "/tickets/"+plain); tk["category"] != "billing" || tk["updated_by"] != w.FlowID("agents-triage") {
@@ -209,7 +209,7 @@ func TestCase18StandingMode(t *testing.T) {
 		t.Errorf("a standing agent with no profile proposes: %d %v", c, out)
 	}
 	run := triage(t, w, bot, kim, plain, "technical")
-	if s := w.Ends(run); s != "done" || w.Get(kim, "/tickets/"+plain)["category"] != "technical" {
+	if s := w.Ends(run); s != "completed" || w.Get(kim, "/tickets/"+plain)["category"] != "technical" {
 		t.Errorf("the standing triage run is %s: %v", s, w.Steps(run))
 	}
 	vipTask := taskOf(w, kim, vip)
@@ -484,7 +484,7 @@ func (l *ledger) run(code, amount string) string {
 			l.T.Fatalf("kim approves %s: %d", p, c)
 		}
 	}
-	if r := l.Start(l.FlowID("ap-due"), bill); l.Ends(r) != "done" {
+	if r := l.Start(l.FlowID("ap-due"), bill); l.Ends(r) != "completed" {
 		l.T.Fatalf("the bill %s does not fall due: %v", code, l.Steps(r))
 	}
 	week := l.Make(l.Owner(), "/flow_runs", `{"flow_id":"`+l.FlowID("ap-weekly-run")+`"}`)

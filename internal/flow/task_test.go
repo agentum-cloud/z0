@@ -77,7 +77,7 @@ func TestEndTask(t *testing.T) {
 		start any
 		want  any // the task queued, nil for none
 	}{
-		{"no run", "2026-12-15T08:30:00Z", map[string]any{"flow_id": "f", ScheduleStartKey: "2026-12-15T08:30:00Z", DueKey: "2026-12-15T09:00:00Z"}},
+		{"no run", "2026-12-15T08:30:00Z", map[string]any{"flow_id": "f", FieldScheduleStartedAt: "2026-12-15T08:30:00Z", FieldDueAt: "2026-12-15T09:00:00Z"}},
 		{"no start", nil, nil},
 	} {
 		var queued []any
@@ -86,8 +86,8 @@ func TestEndTask(t *testing.T) {
 			queued = append(queued, res, rec)
 			return nil
 		}})
-		req := model.Request{Action: "activate", Old: map[string]any{"id": "f", "active_version_id": "s", ScheduleStartKey: c.start}}
-		rec := map[string]any{"id": "f", "active_version_id": "n", ScheduleStartKey: c.start}
+		req := model.Request{Action: "activate", Old: map[string]any{"id": "f", "active_version_id": "s", FieldScheduleStartedAt: c.start}}
+		rec := map[string]any{"id": "f", "active_version_id": "n", FieldScheduleStartedAt: c.start}
 		err := scheduleStart(ctx, req, rec)
 		switch {
 		case c.want == nil && (err != nil || queued != nil):
@@ -95,8 +95,8 @@ func TestEndTask(t *testing.T) {
 		case c.want != nil && (err != nil || len(queued) != 2 || queued[0] != ResTask || !jsonEq(queued[1], c.want)):
 			t.Errorf("%s: %v, queued %v, want %v", c.name, err, queued, c.want)
 		}
-		if rec[ScheduleStartKey] != nil {
-			t.Errorf("%s: the start %v is kept by an end", c.name, rec[ScheduleStartKey])
+		if rec[FieldScheduleStartedAt] != nil {
+			t.Errorf("%s: the start %v is kept by an end", c.name, rec[FieldScheduleStartedAt])
 		}
 	}
 	ctx := model.WithHooked(context.Background(), &model.Hooked{Reader: &txReader{}, StepCreate: func(string, map[string]any) error { t.Error("queued"); return nil }})
@@ -161,7 +161,7 @@ func TestOwnResource(t *testing.T) {
 func TestDrives(t *testing.T) {
 	t.Parallel()
 	claim := func(landed any) map[string]any {
-		return map[string]any{SettledKey: map[string]any{"node": "a", "landed": landed}}
+		return map[string]any{FieldSettlement: map[string]any{"node": "a", "landed": landed}}
 	}
 	for _, c := range []struct {
 		move string
@@ -185,7 +185,7 @@ func TestDrives(t *testing.T) {
 func TestRetryRun(t *testing.T) {
 	t.Parallel()
 	incident := func(m map[string]any) map[string]any {
-		r := map[string]any{"id": "r", "status": RunIncident, "try": json.Number("2"), "node": "a", "why": "x"}
+		r := map[string]any{"id": "r", "status": RunIncident, "try": json.Number("2"), "node": "a", "incident_code": "x"}
 		for k, v := range m {
 			r[k] = v
 		}
@@ -198,17 +198,17 @@ func TestRetryRun(t *testing.T) {
 		code string
 	}{
 		{"an incident", incident(nil), nil, ""},
-		{"a step unknown", incident(nil), []map[string]any{unknownRow()}, OutcomeUnknown},
-		{"a step sent, its answer lost", incident(nil), []map[string]any{sentActive()}, OutcomeUnknown},
-		{"an undo sent, its answer lost", incident(nil), []map[string]any{undoSent()}, OutcomeUnknown},
+		{"a step unknown", incident(nil), []map[string]any{unknownRow()}, IncidentOutcomeUnknown},
+		{"a step sent, its answer lost", incident(nil), []map[string]any{sentActive()}, IncidentOutcomeUnknown},
+		{"an undo sent, its answer lost", incident(nil), []map[string]any{undoSent()}, IncidentOutcomeUnknown},
 		{"an unknown step settled and retried since", incident(nil), []map[string]any{unknownRow(), retriedRow()}, ""},
-		{"compensating", incident(map[string]any{"undoing": true}), nil, "compensating"},
+		{"compensating", incident(map[string]any{"compensation_started": true}), nil, "compensating"},
 		{"planned", incident(map[string]any{"planned": true}), nil, "compensating"},
 	} {
 		for _, engine := range []bool{false, true} {
 			ctx := model.WithHooked(context.Background(), &model.Hooked{Reader: &txReader{rows: c.rows}})
 			req := model.Request{Op: model.OpPatch, Action: ActionRetry, Old: c.old}
-			rec := map[string]any{"status": RunRunning, "try": c.old["try"], "node": "a", "why": "x"}
+			rec := map[string]any{"status": RunRunning, "try": c.old["try"], "node": "a", "incident_code": "x"}
 			var err error
 			if engine {
 				err = engineAction(ctx, req, rec)
@@ -219,7 +219,7 @@ func TestRetryRun(t *testing.T) {
 				t.Errorf("%s (engine %v): %v, want %q", c.name, engine, err, c.code)
 				continue
 			}
-			if c.code == "" && (rec["try"] != json.Number("3") || rec["node"] != nil || rec["why"] != nil) {
+			if c.code == "" && (rec["try"] != json.Number("3") || rec["node"] != nil || rec["incident_code"] != nil) {
 				t.Errorf("%s (engine %v): %v", c.name, engine, rec)
 			}
 		}
@@ -260,16 +260,16 @@ func TestTokenGuardFencesTheRow(t *testing.T) {
 		name, run, key, node, row string
 		ok                        bool
 	}{
-		{"the active row", "r", KeyForward, "a", "s1", true},
-		{"an unknown or not landed try", "r", KeyForward, "a", "s2", false},
-		{"an answered try", "r", KeyForward, "a", "s3", false},
-		{"another run's row", "r", KeyForward, "a", "s4", false},
-		{"another node", "r", KeyForward, "b", "s1", false},
-		{"no row", "r", KeyForward, "a", "", false},
-		{"an undo's row", "c", KeyUndo, "a", "u1", true},
-		{"an undo with the step's row", "c", KeyUndo, "a", "u2", false},
-		{"a run not there", "x", KeyForward, "a", "s1", false},
-		{"a run that takes no such key", "r", KeyUndo, "a", "s1", false},
+		{"the active row", "r", KeyKindForward, "a", "s1", true},
+		{"an unknown or not landed try", "r", KeyKindForward, "a", "s2", false},
+		{"an answered try", "r", KeyKindForward, "a", "s3", false},
+		{"another run's row", "r", KeyKindForward, "a", "s4", false},
+		{"another node", "r", KeyKindForward, "b", "s1", false},
+		{"no row", "r", KeyKindForward, "a", "", false},
+		{"an undo's row", "c", KeyKindUndo, "a", "u1", true},
+		{"an undo with the step's row", "c", KeyKindUndo, "a", "u2", false},
+		{"a run not there", "x", KeyKindForward, "a", "s1", false},
+		{"a run that takes no such key", "r", KeyKindUndo, "a", "s1", false},
 	} {
 		if err := TokenGuard(c.run, c.key, c.node, c.row)(tx); (err == nil) != c.ok || err != nil && !errors.Is(err, ErrRunNotRunning) {
 			t.Errorf("%s: %v", c.name, err)

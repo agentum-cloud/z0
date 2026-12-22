@@ -218,11 +218,11 @@ func TestAnUnindexedReadIsRefusedOrWarnedAtSave(t *testing.T) {
 	one := func(v map[string]any) {
 		t.Helper()
 		ws, _ := v["warnings"].([]any)
-		if w, _ := ws[0].(map[string]any); len(ws) != 1 || w["code"] != "unindexed_read" || w["pointer"] != "/inputs/0" {
+		if w, _ := ws[0].(map[string]any); len(ws) != 1 || w["code"] != "unindexed_read" || w["field"] != "/inputs/0" {
 			t.Fatalf("want one unindexed_read warning at /inputs/0: %v", v["warnings"])
 		}
 	}
-	mine := `"warnings":[{"code":"mine","pointer":"","detail":""}],"table"`
+	mine := `"warnings":[{"code":"mine","field":"","detail":""}],"table"`
 	a.want(400, "POST", "/decision_versions", strings.Replace(versionOf(refunds, read("refund_approval", "3")), `"table"`, mine, 1), "generated") // warnings are the save's, never a client's
 	v := a.want(201, "POST", "/decision_versions", versionOf(refunds, read("refund_approval", "3")))
 	one(v)
@@ -270,7 +270,7 @@ func TestAnInOfAListOnAnUnindexedColumnIsWarnedAtSave(t *testing.T) {
 		if len(ws) != 1 {
 			t.Fatalf("%s: want one unindexed_read warning at /rows/0/when: %v", c.name, ws)
 		}
-		if w, _ := ws[0].(map[string]any); w["code"] != "unindexed_read" || w["pointer"] != "/rows/0/when" || !strings.Contains(w["detail"].(string), `z0.Fields("name")`) {
+		if w, _ := ws[0].(map[string]any); w["code"] != "unindexed_read" || w["field"] != "/rows/0/when" || !strings.Contains(w["detail"].(string), `z0.Fields("name")`) {
 			t.Errorf("%s: want one unindexed_read warning at /rows/0/when: %v", c.name, ws)
 		}
 	}

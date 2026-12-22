@@ -34,7 +34,7 @@ func (r *Runner) each(run map[string]any, tag string, def any, steps []fl.Step, 
 		if snap == nil && s.When != nil { // the snapshot is the row that is there: `when` is judged once, before it
 			switch t, err := fl.Judge(s.When, at, r.Engine.Ops.FoldOf(def), r.Engine.Ops.Slots(def, steps, rd)); {
 			case err != nil || t == model.TriUnknown:
-				return false, r.incident(tag, fl.WhyWhen, s.ID)
+				return false, r.incident(tag, fl.IncidentWhen, s.ID)
 			case t == model.TriFalse:
 				return r.Skip(s, try, at)
 			}
@@ -42,7 +42,7 @@ func (r *Runner) each(run map[string]any, tag string, def any, steps []fl.Step, 
 		return r.snapshot(run, tag, def, s, rd, steps, rows, at)
 	}
 	if Str(snap, "status") == fl.StepFailed { // the failure of this try: the run stops, the rows stay
-		return false, r.incident(tag, cmp.Or(Str(outcomeOf(snap, "no"), "code"), fl.WhyCall), s.ID)
+		return false, r.incident(tag, cmp.Or(Str(outcomeOf(snap, "no"), "code"), fl.IncidentCall), s.ID)
 	}
 	items, _ := outcomeOf(snap, "ok")["items"].([]any)
 	failed := 0
@@ -72,12 +72,12 @@ func (r *Runner) each(run map[string]any, tag string, def any, steps []fl.Step, 
 func (r *Runner) snapshot(run map[string]any, tag string, def any, s fl.Step, rd fl.Reading, steps []fl.Step, rows map[string]map[string]any, at time.Time) (bool, error) {
 	node, try := fl.Step{ID: fl.SnapshotNode(s.ID)}, tryOf(run)
 	if _, _, found := r.Engine.Ops.Find(s.Each.Operation); !found {
-		return r.refused(node, try, http.StatusNotFound, fl.CallOperationGone, at, nil)
+		return r.refused(node, try, http.StatusNotFound, fl.IncidentOperationGone, at, nil)
 	}
 	recs, most, code, ok := r.listed(run, s.Each.Operation, s.Each.Parameters, r.Engine.Ops.Env(def, steps, rd, at), node.ID)
 	switch {
 	case !ok:
-		return false, r.incident(tag, fl.WhyValue, s.ID) //mutant:equivalent negate-bool the run is an incident: a drive again reads it and stops
+		return false, r.incident(tag, fl.IncidentValue, s.ID) //mutant:equivalent negate-bool the run is an incident: a drive again reads it and stops
 	case code != http.StatusOK:
 		return r.unlisted(node, try, code, at)
 	}
@@ -122,7 +122,7 @@ func (r *Runner) listed(run map[string]any, operation string, params map[string]
 	if !ok {
 		return nil, 0, 0, false
 	}
-	as, end := r.Engine.Host.Snapshot(r.Engine.Host.AsCall(context.WithoutCancel(r.Ctx), run, fl.KeyForward, node, "")) // a list: no write, so no row to fence
+	as, end := r.Engine.Host.Snapshot(r.Engine.Host.AsCall(context.WithoutCancel(r.Ctx), run, fl.KeyKindForward, node, "")) // a list: no write, so no row to fence
 	defer end()
 	most = r.Engine.Host.EachMax(r.Ctx)
 	recs, code = r.listAll(as, "/"+res.Plural, q, most+1)
@@ -133,9 +133,9 @@ func (r *Runner) listed(run map[string]any, operation string, params map[string]
 // 403 and read_refused for the rest; anything else is asked again later.
 func (r *Runner) unlisted(node fl.Step, try, code int, at time.Time) (bool, error) {
 	if code >= 400 && code < 500 && code != 408 && code != 429 {
-		why := fl.CallReadRefused
+		why := fl.IncidentReadRefused
 		if code == http.StatusForbidden {
-			why = fl.CallNotAllowed
+			why = fl.IncidentNotAllowed
 		}
 		return r.refused(node, try, code, why, at, nil)
 	}
@@ -151,7 +151,7 @@ func (r *Runner) list(run map[string]any, tag string, def any, steps []fl.Step, 
 	recs, most, code, ok := r.listed(run, s.Operation, s.Parameters, r.Engine.Ops.Env(def, steps, rd, at), s.ID)
 	switch {
 	case !ok:
-		return false, r.incident(tag, fl.WhyValue, s.ID)
+		return false, r.incident(tag, fl.IncidentValue, s.ID)
 	case code != http.StatusOK:
 		return r.unlisted(s, try, code, at)
 	}
@@ -211,7 +211,7 @@ func (r *Runner) item(run map[string]any, tag string, def any, steps []fl.Step, 
 			retried := false
 			if Str(row, "status") == fl.StepFailed {
 				if !remade(row, try) {
-					return failed, false, r.incident(tag, cmp.Or(Str(outcomeOf(row, "no"), "code"), fl.WhyCall), sub.ID)
+					return failed, false, r.incident(tag, cmp.Or(Str(outcomeOf(row, "no"), "code"), fl.IncidentCall), sub.ID)
 				}
 				row, retried = nil, true
 			}
@@ -219,7 +219,7 @@ func (r *Runner) item(run map[string]any, tag string, def any, steps []fl.Step, 
 			if b.When != nil && row == nil && !retried {
 				switch t, err := fl.Judge(b.When, at, r.Engine.Ops.FoldOf(def), r.Engine.Ops.Slots(def, steps, rd)); {
 				case err != nil || t == model.TriUnknown:
-					return failed, false, r.incident(tag, fl.WhyWhen, sub.ID)
+					return failed, false, r.incident(tag, fl.IncidentWhen, sub.ID)
 				case t == model.TriFalse:
 					skip = true
 				}

@@ -93,7 +93,7 @@ func TestARowNamesTheFlowThatWroteARecord(t *testing.T) {
 			`{"key":"anyone","when":{"field":"$request.kind","in":["person","service"]},"then":{"effect":"allow"}}]`)
 		w.activateVersion(vid)
 		cb := w.chargeback("bob:person", 5)
-		if got := w.ends(w.theRun(fid)); got != fl.RunDone {
+		if got := w.ends(w.theRun(fid)); got != fl.RunCompleted {
 			t.Fatalf("the run: %s", got)
 		}
 		for _, who := range []string{"svc:service", "ann:person"} {

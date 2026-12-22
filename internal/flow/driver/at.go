@@ -31,7 +31,7 @@ import (
 
 // asFlow is the flow's account as a date's read is made, as a trigger's pre-read is: no run exists yet, so no run token, and the trigger key it will have.
 func (r *Runner) asFlow(fid string) context.Context {
-	return r.Engine.Host.AsFlow(context.WithoutCancel(r.Ctx), fid, "", fl.KeyAt+fid)
+	return r.Engine.Host.AsFlow(context.WithoutCancel(r.Ctx), fid, "", fl.TriggerPrefixAt+fid)
 }
 
 // readRefused is a status of a read that no waiting mends: the flow may not read, or the record is gone. A 409 is the contention of a page
@@ -51,7 +51,7 @@ func (r *Runner) scan(ev model.Event, ver map[string]any, a fl.At) error {
 		slog.Warn("flow: a date trigger ended, its definition names no resource or field", "version", vid)
 		return nil
 	}
-	cursor, ok := r.cursor(vid, fl.CursorKey, ev.At, true) // the first scan of a version starts at its activation: no date at or before it is due
+	cursor, ok := r.cursor(vid, fl.FieldScannedUntil, ev.At, true) // the first scan of a version starts at its activation: no date at or before it is due
 	if !ok {
 		return r.later()
 	}
@@ -63,7 +63,7 @@ func (r *Runner) scan(ev model.Event, ver map[string]any, a fl.At) error {
 	if now.After(from) {
 		// The reach first, committed before the first page: a write that commits after this pass lists has its row, and the row sees a reach at
 		// or past its due (a reach is never moved back). Law: FlowAt.due_attempted
-		if _, ok = r.cursor(vid, fl.ReachKey, now, false); !ok {
+		if _, ok = r.cursor(vid, fl.FieldScanReach, now, false); !ok {
 			return r.later()
 		}
 		bound := func(t time.Time) string {
@@ -100,7 +100,7 @@ func (r *Runner) scan(ev model.Event, ver map[string]any, a fl.At) error {
 				return r.later()
 			}
 		}
-		if _, ok = r.cursor(vid, fl.CursorKey, now, false); !ok {
+		if _, ok = r.cursor(vid, fl.FieldScannedUntil, now, false); !ok {
 			return r.later()
 		}
 	}
@@ -163,8 +163,8 @@ func (r *Runner) due(ev model.Event, vid string) error {
 	a, isAt := fl.AtOf(ver["definition"])
 	res, found := r.Engine.Ops.Resource(a.Resource)
 	trig, err := fl.TriggerOf(ver["definition"])
-	act, actErr := time.Parse(time.RFC3339Nano, Str(flow, fl.ActivatedKey))
-	reach, reachErr := time.Parse(time.RFC3339Nano, Str(scan, fl.ReachKey)) // no row, or no reach: no pass began yet
+	act, actErr := time.Parse(time.RFC3339Nano, Str(flow, fl.FieldActivatedAt))
+	reach, reachErr := time.Parse(time.RFC3339Nano, Str(scan, fl.FieldScanReach)) // no row, or no reach: no pass began yet
 	if !isAt || !found || err != nil || a.Resource != ev.Resource || Str(flow, "active_version_id") != vid || actErr != nil || reachErr != nil {
 		return nil // not the version in force, or no pass began yet: the first pass lists the record
 	}
@@ -232,10 +232,10 @@ func (r *Runner) startAt(vid, fid, key string, trig fl.Trigger, def any, a fl.At
 		if !strings.Contains(fmt.Sprint(m["errors"]), "trigger_key") {
 			slog.Info("flow: a date made no run, a run of the flow is live for the record", "flow", fid, "version", vid, "record", Str(rec, "id"))
 		}
-	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "not_active"):
+	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.CodeNotActive):
 		slog.Info("flow: a date trigger ended, its version is no longer in force", "version", vid)
 		return atEnded, nil
-	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), "due_moved"): // the date changed between the read and the create: the new date has its own row
+	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.CodeDueMoved): // the date changed between the read and the create: the new date has its own row
 	case code >= 400 && code < 500 && code != 408 && code != 429:
 		slog.Warn("flow: a date's run was refused", "flow", fid, "version", vid, "status", code)
 	default:

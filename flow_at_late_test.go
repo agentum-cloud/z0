@@ -175,7 +175,7 @@ func TestAtReachBeforeList(t *testing.T) {
 			if r.Method == http.MethodPatch {
 				b, _ := io.ReadAll(r.Body)
 				r.Body = io.NopCloser(bytes.NewReader(b))
-				for _, k := range []string{fl.ReachKey, fl.CursorKey} {
+				for _, k := range []string{fl.FieldScanReach, fl.FieldScannedUntil} {
 					if strings.Contains(string(b), k) {
 						what = "PATCH " + k
 					}
@@ -206,19 +206,19 @@ func TestAtReachBeforeList(t *testing.T) {
 		}
 		for _, code := range []int{http.StatusServiceUnavailable, http.StatusConflict} {
 			pass(t2, code)
-			if reach, cur := w.flowTime(fid, fl.ReachKey), w.flowTime(fid, fl.CursorKey); !reach.Equal(t2) || !cur.Equal(began) {
+			if reach, cur := w.flowTime(fid, fl.FieldScanReach), w.flowTime(fid, fl.FieldScannedUntil); !reach.Equal(t2) || !cur.Equal(began) {
 				t.Errorf("a page answered %d: the reach %s (want %s), the cursor %s (want %s)", code, reach, t2, cur, began)
 			}
 		}
 		pass(t1, 0) // a clock before the reach: the window (cursor, t1] is listed, the reach stays
-		if reach, cur := w.flowTime(fid, fl.ReachKey), w.flowTime(fid, fl.CursorKey); !reach.Equal(t2) || !cur.Equal(t1) {
+		if reach, cur := w.flowTime(fid, fl.FieldScanReach), w.flowTime(fid, fl.FieldScannedUntil); !reach.Equal(t2) || !cur.Equal(t1) {
 			t.Errorf("an earlier clock: the reach %s (want %s), the cursor %s (want %s)", reach, t2, cur, t1)
 		}
 		pass(t3, 0)
 		mu.Lock()
 		got := slices.Clone(seen)
 		mu.Unlock()
-		reach, first, last, cursor := slices.Index(got, "PATCH "+fl.ReachKey), slices.Index(got, "GET /receipts"), -1, slices.Index(got, "PATCH "+fl.CursorKey)
+		reach, first, last, cursor := slices.Index(got, "PATCH "+fl.FieldScanReach), slices.Index(got, "GET /receipts"), -1, slices.Index(got, "PATCH "+fl.FieldScannedUntil)
 		for i, s := range got {
 			if s == "GET /receipts" {
 				last = i
@@ -227,7 +227,7 @@ func TestAtReachBeforeList(t *testing.T) {
 		if reach < 0 || first < 0 || reach > first || cursor < last {
 			t.Errorf("the requests of a pass: %v, want the reach before the first page and the cursor after the last", got)
 		}
-		if r := w.flowTime(fid, fl.ReachKey); !r.Equal(t3) {
+		if r := w.flowTime(fid, fl.FieldScanReach); !r.Equal(t3) {
 			t.Errorf("the reach %s, want %s", r, t3)
 		}
 	})

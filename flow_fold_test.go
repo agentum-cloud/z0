@@ -38,7 +38,7 @@ func TestAFlowFoldsWithTheFoldOfTheApp(t *testing.T) {
 				return
 			}
 			run := w.waitRuns(fid, 1)[0]["id"].(string)
-			if got := w.ends(run); got != fl.RunDone || w.steps(run)["hold"]["status"] != "completed" {
+			if got := w.ends(run); got != fl.RunCompleted || w.steps(run)["hold"]["status"] != "completed" {
 				t.Errorf("the run is %s, its steps %v: the `when` must fold as the criteria do", got, w.steps(run))
 			}
 		})

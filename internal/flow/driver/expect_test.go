@@ -86,7 +86,7 @@ func TestTheMatchReadsTheJudgementNotTheWire(t *testing.T) {
 	if _, err := runner(asked, host).call(map[string]any{}, "", nil, []fl.Step{mk}, mk, nil, fl.Reading{}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if no := asked.no(t); no["code"] != fl.CallNotAllowed || no["row"] != "locked" || no[fl.ExpectedKey] != true {
+	if no := asked.no(t); no["code"] != fl.IncidentNotAllowed || no["row"] != "locked" || no[fl.ExpectedKey] != true {
 		t.Errorf("refused before the send: %v", no)
 	}
 	// the send: the answer's refusal, as made, through the context; the wire's row alone is never read
@@ -95,7 +95,7 @@ func TestTheMatchReadsTheJudgementNotTheWire(t *testing.T) {
 		hand   *model.Refusal
 		want   map[string]any
 	}{
-		"handed, a 403":      {http.StatusForbidden, own(), map[string]any{"code": fl.CallNotAllowed, "row": "locked", fl.ExpectedKey: true}},
+		"handed, a 403":      {http.StatusForbidden, own(), map[string]any{"code": fl.IncidentNotAllowed, "row": "locked", fl.ExpectedKey: true}},
 		"the wire alone":     {http.StatusForbidden, nil, map[string]any{"code": "forbidden"}},
 		"handed, not a 403":  {http.StatusNotFound, own(), map[string]any{"code": "forbidden"}},
 		"handed, not listed": {http.StatusForbidden, &model.Refusal{Resource: "refund", Top: true, Why: &model.Why{Row: "frozen", Code: model.CodeRefused}}, map[string]any{"code": "forbidden", "row": "frozen"}},
@@ -108,7 +108,7 @@ func TestTheMatchReadsTheJudgementNotTheWire(t *testing.T) {
 			w.WriteHeader(c.status)
 			_, _ = w.Write([]byte(`{"code":"forbidden","decision":"refund","row":"locked"}`))
 		}}
-		row := map[string]any{"id": "s1", fl.LastSentAtKey: time.Now().UTC().Format(time.RFC3339Nano)}
+		row := map[string]any{"id": "s1", fl.FieldLastSentAt: time.Now().UTC().Format(time.RFC3339Nano)}
 		op := model.Operation{Method: http.MethodPost, Path: "/{id}/pay", Body: model.BodyNone}
 		if _, err := runner(api, Host{}).send(t.Context(), op, model.Resource{Name: "refund", Plural: "refunds"}, pay, row, "r1", "", 1); err != nil {
 			t.Fatalf("%s: %v", name, err)
@@ -124,7 +124,7 @@ func TestTheMatchReadsTheJudgementNotTheWire(t *testing.T) {
 	if _, err := runner(gone, Host{}).snapshot(map[string]any{}, "", nil, e, fl.Reading{}, []fl.Step{e}, nil, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if no := gone.no(t); no["code"] != fl.CallOperationGone || no["row"] != nil {
+	if no := gone.no(t); no["code"] != fl.IncidentOperationGone || no["row"] != nil {
 		t.Errorf("an each over no list: %v", no)
 	}
 }

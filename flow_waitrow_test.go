@@ -99,7 +99,7 @@ func TestPolledByOwnRegistration(t *testing.T) {
 			t.Fatalf("%s: %v %v", got, w.steps(run), w.waits(run))
 		}
 		second := w.waitAt(run, "second")
-		if second["status"] != fl.WaitTimeout || codeOf(w.steps(run)["second"]) != fl.IncidentWaitTimeout || w.waitAt(run, "first")["status"] != fl.WaitMatched {
+		if second["status"] != fl.WaitTimedOut || codeOf(w.steps(run)["second"]) != fl.IncidentWaitTimeout || w.waitAt(run, "first")["status"] != fl.WaitMatched {
 			t.Fatalf("the waits %v, the steps %v", w.waits(run), w.steps(run))
 		}
 		if late := instantOf(t, second, "updated_at").Sub(instantOf(t, second, "deadline")); late > 10*time.Second*raceScale {
@@ -121,7 +121,7 @@ func TestTwoWaitsOwnDeadlines(t *testing.T) {
 		}
 		for _, node := range []string{"first", "second"} {
 			x := w.waitAt(run, node)
-			if late := instantOf(t, x, "updated_at").Sub(instantOf(t, x, "deadline")); x["status"] != fl.WaitTimeout || late < 0 || late > 10*time.Second*raceScale {
+			if late := instantOf(t, x, "updated_at").Sub(instantOf(t, x, "deadline")); x["status"] != fl.WaitTimedOut || late < 0 || late > 10*time.Second*raceScale {
 				t.Errorf("the wait %s ended %v %v after its deadline: P is five minutes", node, x["status"], late)
 			}
 		}
@@ -139,7 +139,7 @@ func TestRegWNoPollRow(t *testing.T) {
 		fid, vid := w.flow("approve", waitDef(paidUntil, "1h"))
 		w.rows(fid)
 		at := w.startIn(map[string]any{"id": paid}, fid, vid, "bob", paid, "k-"+paid)
-		if got := w.ends(at); got != fl.RunDone || w.waitStatus(at) != fl.WaitMatched {
+		if got := w.ends(at); got != fl.RunCompleted || w.waitStatus(at) != fl.WaitMatched {
 			t.Fatalf("%s: %v", got, w.waits(at))
 		}
 		if rows := w.pollRows(w.waits(at)[0]["id"].(string)); len(rows) != 0 {
@@ -193,7 +193,7 @@ func TestRowEnds(t *testing.T) {
 		_, run := w.waitOn(waitDef(paidUntil, "1h"), rec)
 		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
 		w.pay(rec)
-		if got := w.ends(run); got != fl.RunDone {
+		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v", got, w.steps(run))
 		}
 		id := w.waits(run)[0]["id"].(string)
@@ -241,7 +241,7 @@ func TestPollWhilePaused(t *testing.T) {
 			t.Fatalf("a paused run's wait was settled: %v", w.waits(run))
 		}
 		w.mustMove(run, "resume")
-		if got := w.ends(run); got != fl.RunIncident || w.waitStatus(run) != fl.WaitTimeout {
+		if got := w.ends(run); got != fl.RunIncident || w.waitStatus(run) != fl.WaitTimedOut {
 			t.Errorf("%s: %v", got, w.waits(run))
 		}
 	})
@@ -267,7 +267,7 @@ func TestPollSettlesAResumeInsideTheSkew(t *testing.T) {
 			if r.Method == http.MethodPatch && r.URL.Path == "/flow_waits/"+id && skewed.CompareAndSwap(true, false) {
 				rw.Header().Set("Content-Type", "application/problem+json")
 				rw.WriteHeader(http.StatusUnprocessableEntity)
-				_, _ = fmt.Fprintf(rw, `{"code":"invalid_record","errors":[{"field":"/status","code":%q}]}`, fl.WaitNotDue)
+				_, _ = fmt.Fprintf(rw, `{"code":"invalid_record","errors":[{"field":"/status","code":%q}]}`, fl.CodeNotDue)
 				return
 			}
 			next.ServeHTTP(rw, r)
@@ -278,7 +278,7 @@ func TestPollSettlesAResumeInsideTheSkew(t *testing.T) {
 		})
 		skewed.Store(true)
 		w.mustMove(run, "resume")
-		if got := w.ends(run); got != fl.RunIncident || w.waitStatus(run) != fl.WaitTimeout || skewed.Load() {
+		if got := w.ends(run); got != fl.RunIncident || w.waitStatus(run) != fl.WaitTimedOut || skewed.Load() {
 			t.Fatalf("%s: %v, the resume's drive met the clock behind: %v", got, w.waits(run), !skewed.Load())
 		}
 		if at := instantOf(t, w.waits(run)[0], "updated_at"); at.Before(last) {
@@ -308,7 +308,7 @@ func TestPollRefusedSettleIsIncident(t *testing.T) {
 			}
 			return err == nil
 		})
-		if r := w.run(run); r["status"] != fl.RunIncident || r["why"] != fl.WhyDriver || r["node"] != "approval" {
+		if r := w.run(run); r["status"] != fl.RunIncident || r["incident_code"] != fl.IncidentDriver || r["node"] != "approval" {
 			t.Errorf("the run: %v", r)
 		}
 	})
@@ -377,7 +377,7 @@ func TestDriveRowEachStepOnce(t *testing.T) {
 		w.patch(rec, `{"note":"two"}`)
 		settle("second")
 		drives()
-		if r := w.run(run); r["status"] != fl.RunDone {
+		if r := w.run(run); r["status"] != fl.RunCompleted {
 			t.Fatalf("the run: %v, the steps %v", r, w.steps(run))
 		}
 		var rows int

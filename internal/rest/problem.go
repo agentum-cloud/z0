@@ -40,7 +40,7 @@ const (
 	codeUniqueConflict     = "unique_conflict"                  // a value that a Unique field already has
 	codeReferenced         = "referenced"                       // a delete of a record that a live record names, an erase of one that any record names
 	codeInUse              = "in_use"                           // an erase of a record that a flow run still going works on
-	codeContention         = "contention"                       // writes that kept clashing; try again
+	codeContention         = model.CodeContention               // writes that kept clashing; try again
 	codeOutcomeUnknown     = "outcome_unknown"                  // a write whose COMMIT was lost: it may or may not have happened
 	codeTooManyParameters  = "too_many_parameters"              // a read whose statement would bind over 65,535 parameters (a scope and a filter together)
 	codeChainTooDeep       = "chain_too_deep"                   // a write that sets a self edge so that a chain would pass the K steps of a path (z0.policy.path_depth)

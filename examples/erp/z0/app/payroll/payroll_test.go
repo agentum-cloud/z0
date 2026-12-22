@@ -117,7 +117,7 @@ func TestCase09PayrollEach(t *testing.T) {
 	if c, out := p.approve(id, ""); c != 200 {
 		t.Fatalf("approve the run: %d %v", c, out)
 	}
-	if got := p.Ends(fr); got != "done" {
+	if got := p.Ends(fr); got != "completed" {
 		t.Fatalf("the run's flow is %s: %v", got, p.Steps(fr))
 	}
 	p.Eventually("the run is sent", func() bool { return p.Get(p.sam, "/payroll_runs/"+id)["status"] == "sent" })
@@ -134,8 +134,8 @@ func TestCase09EachCeiling(t *testing.T) {
 	p := newPay(t)
 	p.payees(1001, "3000.00")
 	id, fr := p.run("2026-11", "")
-	if got, run := p.Ends(fr), p.Get(p.Owner(), "/flow_runs/"+fr); got != "incident" || run["node"] != "slips" || run["why"] != "each_too_many" {
-		t.Fatalf("the run's flow is %s at %v: %v", got, run["node"], run["why"])
+	if got, run := p.Ends(fr), p.Get(p.Owner(), "/flow_runs/"+fr); got != "incident" || run["node"] != "slips" || run["incident_code"] != "each_too_many" {
+		t.Fatalf("the run's flow is %s at %v: %v", got, run["node"], run["incident_code"])
 	}
 	if n := p.Count(`SELECT count(*) FROM payslips WHERE payroll_run_id = $1`, id); n != 0 || p.Get(p.sam, "/payroll_runs/"+id)["status"] != "draft" {
 		t.Errorf("%d payslips made past the ceiling; the run is %v", n, p.Get(p.sam, "/payroll_runs/"+id)["status"])

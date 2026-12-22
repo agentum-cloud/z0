@@ -91,8 +91,8 @@ func (w *flowWorld) incidentAt(run, why, node string) {
 	if s := w.ends(run); s != fl.RunIncident {
 		w.t.Fatalf("%s: %v", s, w.steps(run))
 	}
-	if r := w.run(run); r["why"] != why || r["node"] != node || w.steps(run)[node] != nil {
-		w.t.Errorf("the incident %v %v, rows %v, want %s at %s with no row", r["why"], r["node"], w.steps(run), why, node)
+	if r := w.run(run); r["incident_code"] != why || r["node"] != node || w.steps(run)[node] != nil {
+		w.t.Errorf("the incident %v %v, rows %v, want %s at %s with no row", r["incident_code"], r["node"], w.steps(run), why, node)
 	}
 }
 
@@ -105,15 +105,15 @@ func TestAStepValueIsATerm(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := termWorld(t, mk)
 		done := w.runOf("order", map[string]any{"amount": 3}, priceStep, orderStep(product))
-		if s := w.ends(done); s != fl.RunDone {
+		if s := w.ends(done); s != fl.RunCompleted {
 			t.Fatalf("%s: %v", s, w.steps(done))
 		}
 		if os := w.bookings(); len(os) != 1 || os[0]["qty"] != float64(21) {
 			t.Fatalf("the orders %v, want one of 21", os)
 		}
 		skipped := `{"stepId":"p","when":{"field":"$input.amount","gt":100},"operationId":"create_refund","requestBody":{"amount":7},"outputs":{"price":"$response.body#/amount"}}`
-		w.incidentAt(w.runOf("skipped", map[string]any{"amount": 3}, skipped, orderStep(product)), fl.WhyValue, "o")
-		w.incidentAt(w.runOf("heads", map[string]any{"amount": 0}, orderStep(`{"/":[300,{"ref":"$input.amount"}]}`)), fl.WhyValue, "o")
+		w.incidentAt(w.runOf("skipped", map[string]any{"amount": 3}, skipped, orderStep(product)), fl.IncidentValue, "o")
+		w.incidentAt(w.runOf("heads", map[string]any{"amount": 0}, orderStep(`{"/":[300,{"ref":"$input.amount"}]}`)), fl.IncidentValue, "o")
 		if os := w.bookings(); len(os) != 1 {
 			t.Errorf("an incident sent an order: %v", os)
 		}
@@ -130,7 +130,7 @@ func TestATermOverAnEmptyFieldIsSentAsNull(t *testing.T) {
 		empty := `{"stepId":"p","operationId":"create_refund","requestBody":{"note":"empty"},"outputs":{"price":"$response.body#/amount"}}`
 		twice := `{"*":[{"ref":"$steps.p.price"},2]}`
 		run := w.runOf("null", map[string]any{"amount": 3}, empty, `{"stepId":"r","operationId":"create_refund","requestBody":{"note":"sent","amount":`+twice+`}}`)
-		if s := w.ends(run); s != fl.RunDone {
+		if s := w.ends(run); s != fl.RunCompleted {
 			t.Fatalf("%s: %v", s, w.steps(run))
 		}
 		var sent []map[string]any
@@ -162,7 +162,7 @@ func TestALiteralObjectIsSentAsItIs(t *testing.T) {
 			t.Errorf("an operator key in a JSON field: %d %v, want the term refused at its pointer", code, m)
 		}
 		run := w.runOf("literal", map[string]any{"amount": 3}, `{"stepId":"o","operationId":"create_booking","requestBody":{"qty":1,"meta":{"literal":{"ref":"x","*":[1,2]}}}}`)
-		if s := w.ends(run); s != fl.RunDone {
+		if s := w.ends(run); s != fl.RunCompleted {
 			t.Fatalf("%s: %v", s, w.steps(run))
 		}
 		if os := w.bookings(); len(os) != 1 || !reflect.DeepEqual(os[0]["meta"], map[string]any{"ref": "x", "*": []any{float64(1), float64(2)}}) {
@@ -197,7 +197,7 @@ func TestAResendCarriesTheBodyOfTheStepsInstant(t *testing.T) {
 		})
 		w := termWorld(t, mk)
 		run := w.runOf("due", map[string]any{"amount": 3}, `{"stepId":"o","operationId":"create_booking","requestBody":{"qty":1,"due":{"now":"24h"}}}`)
-		if s := w.ends(run); s != fl.RunDone {
+		if s := w.ends(run); s != fl.RunCompleted {
 			t.Fatalf("%s: %v", s, w.steps(run))
 		}
 		mu.Lock()
@@ -220,7 +220,7 @@ func TestAnEndReadBackKeepsItsAnswer(t *testing.T) {
 		fid, vid := w.flowOf("end", a, `{"stepId":"b","delay":"3s"}`, `{"stepId":"c","operationId":"create_refund","requestBody":{"amount":2}}`)
 		x := time.Now().Add(2 * time.Second) // after the set-up, which may take a while on a loaded machine
 		run := w.startIn(map[string]any{"amount": 3, "created_at": model.TimeText(x)}, fid, vid, "bob", "", "k1")
-		if s := w.ends(run); s != fl.RunDone {
+		if s := w.ends(run); s != fl.RunCompleted {
 			t.Fatalf("%s: %v", s, w.steps(run))
 		}
 		if statusOf(w, run, "c") != fl.StepCompleted || !w.decidedAt(run, "a").Before(x) || time.Now().Before(x) {
@@ -262,7 +262,7 @@ func TestTheRulesJudgeTheBodySent(t *testing.T) {
 		w.rows(fid)
 		activate(t, w.app, "", Booking{}, `[{"key":"flow","when":{"all":[{"field":"$actor.id","eq":"`+fid+`"},{"field":"due","gt":{"now":"23h"}}]},"then":{"effect":"allow"}}]`)
 		run := w.startIn(map[string]any{"amount": 3}, fid, vid, "bob", "", "k1")
-		if s := w.ends(run); s != fl.RunDone {
+		if s := w.ends(run); s != fl.RunCompleted {
 			t.Fatalf("%s: %v", s, w.steps(run))
 		}
 		mu.Lock()
@@ -287,8 +287,8 @@ func TestAWaitIsNotJudgedAgainWhileItWaits(t *testing.T) {
 		fid, vid := w.flowOf("wait", wait, mkStep)
 		x := time.Now().Add(3 * time.Second) // after the set-up, which may take a while on a loaded machine
 		run := w.startIn(map[string]any{"id": refund, "created_at": model.TimeText(x)}, fid, vid, "bob", refund, "k1")
-		if s := w.ends(run); s != fl.RunIncident || w.run(run)["why"] != fl.IncidentWaitTimeout || time.Now().Before(x) {
-			t.Fatalf("%s %v: %v", s, w.run(run)["why"], w.steps(run))
+		if s := w.ends(run); s != fl.RunIncident || w.run(run)["incident_code"] != fl.IncidentWaitTimeout || time.Now().Before(x) {
+			t.Fatalf("%s %v: %v", s, w.run(run)["incident_code"], w.steps(run))
 		}
 		ws := w.waits(run)
 		if len(ws) != 1 || !fl.DecidedAt(ws[0]).Before(x) || !fl.DecidedAt(ws[0]).Equal(w.decidedAt(run, "approval")) || w.steps(run)["mk"] != nil || w.liveRefunds(40) != 0 {
@@ -356,7 +356,7 @@ func TestAnUndoAndARetryReadTheirOwnInstant(t *testing.T) {
 		if code := w.move(retried, "retry"); code != 200 {
 			t.Fatalf("retry: %d", code)
 		}
-		w.until(retried, fl.RunDone)
+		w.until(retried, fl.RunCompleted)
 		mu.Lock()
 		defer mu.Unlock()
 		rows := w.stepRows(retried, "x")
@@ -383,7 +383,7 @@ func TestAnEachFilterIsAValue(t *testing.T) {
 		}
 		b1 := `{"concat":["b",{"ref":"$steps.p.note"}]}`
 		run := w.eachRun(defOf(noted(`,"note":"1"`), each(b1)), "k1")
-		if s := w.ends(run); s != fl.RunDone || !slices.Equal(snapAmounts(w, run), []int{5, 6}) {
+		if s := w.ends(run); s != fl.RunCompleted || !slices.Equal(snapAmounts(w, run), []int{5, 6}) {
 			t.Fatalf("%s: %v", s, w.steps(run))
 		}
 		skipped := `{"stepId":"q","when":{"field":"$steps.p.amount","gt":100},"operationId":"create_refund","requestBody":{"amount":2},"outputs":{"note":"$response.body#/note"}}`
@@ -392,8 +392,8 @@ func TestAnEachFilterIsAValue(t *testing.T) {
 			"skipped": defOf(noted(`,"note":"1"`), skipped, each(`{"concat":["b",{"ref":"$steps.q.note"}]}`)),
 		} {
 			run := w.eachRun(def, key)
-			if s := w.ends(run); s != fl.RunIncident || w.run(run)["why"] != fl.WhyValue || w.run(run)["node"] != "e" || w.steps(run)["e:items"] != nil {
-				t.Errorf("%s: %s %v at %v, rows %v", key, s, w.run(run)["why"], w.run(run)["node"], w.steps(run))
+			if s := w.ends(run); s != fl.RunIncident || w.run(run)["incident_code"] != fl.IncidentValue || w.run(run)["node"] != "e" || w.steps(run)["e:items"] != nil {
+				t.Errorf("%s: %s %v at %v, rows %v", key, s, w.run(run)["incident_code"], w.run(run)["node"], w.steps(run))
 			}
 		}
 	})
