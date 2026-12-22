@@ -17,7 +17,8 @@ import (
 // WithKeyEncryptionKey is the key encryption key (KEK) of the app: 32 bytes that seal every [FieldBuilder.Secret] value at rest (AES-256-GCM,
 // a fresh nonce for each write, bound to the resource, the field and the record id, so a value copied to another record or field does not
 // open there). previous are older keys of 32 bytes that only open: what one of them sealed is still read, and every write seals under
-// current. Rotate the key by deploying current and previous on every instance, then running `<app> rewrap` ([App.Rewrap]) until it reports
+// current. Rotate the key by deploying the new one as a previous key on every instance (a rolling deploy needs it: an instance that lacks
+// it cannot open what another sealed), then as current with the old one as previous, then running `<app> rewrap` ([App.Rewrap]) until it reports
 // 0 values left, then dropping previous (docs/schema.md, "Secret").
 //
 // The KEK is an option of the app and nothing else: in development the app reads it from its environment (an .env file kept out of git), in

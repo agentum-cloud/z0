@@ -5,8 +5,8 @@ are about the model; tests check the Go code. Cedar's second step, checking the 
 roadmap.
 
 An example. An order names a customer. The model says when a create, an update or a delete is accepted, and the theorem
-`Reference.reachable_inv` says that no sequence of accepted requests leaves an order that names a deleted customer. The Go code that makes
-those checks cites the theorem beside it, and tests run it on PostgreSQL. The proof cannot see a mistake in the Go or in the SQL; a test can.
+`Reference.reachable_inv` says that no sequence of accepted requests leaves a live order that names a deleted customer. The Go check that
+refuses the delete cites the theorem beside it, and tests run it on PostgreSQL. The proof cannot see a mistake in the Go or in the SQL; a test can.
 
 The proofs are in a repository of their own, z0-laws. It is private today, so a reader without access can read which law a piece of code
 cites and cannot check the proof.
@@ -41,16 +41,16 @@ These are the groups of the README of z0-laws, which lists every module.
 
 ## The law lines
 
-A comment of z0 cites a law in one form, the module and the theorem, on a line of its own:
+A Go comment of z0 cites a law in one form, the module and the theorem, on a line of its own:
 
 ```
 // Law: Reference.reachable_inv
 ```
 
 `TestLawLines` holds the form in the core and in the modules of `contrib/`: one theorem on a line, at most one such line in a comment. The
-comments of tests cite laws too, and may go on in prose after the name.
+comments of tests cite laws too, and may go on in prose after the name. The SQL files cite laws in `-- Law:` lines, which nothing checks yet.
 
-With a clone of z0-laws, check that the cited theorems exist:
+With a clone of z0-laws, check that the theorems these Go lines cite exist:
 
 ```
 bin/laws ../z0-laws

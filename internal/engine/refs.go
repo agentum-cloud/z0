@@ -212,6 +212,8 @@ func deletePrivate(ctx context.Context, tx model.Tx, kind model.Resource, in mod
 // checkNotNamed (check B) refuses to delete record id of r while a live record names it. A record of r that names itself is not
 // counted: it goes with the one deleted. Nor is a record a cascade of the chain has queued for delete (a diamond: a record that names
 // the deleted one and a record the cascade deletes first; the queued delete runs in this transaction, and a fault of it undoes all).
+//
+// Law: Reference.reachable_inv
 func checkNotNamed(ctx context.Context, tx model.Tx, r model.Resource, id string) error {
 	c, _ := ctx.Value(chainKey{}).(*chain)
 	for _, in := range r.Inbound {

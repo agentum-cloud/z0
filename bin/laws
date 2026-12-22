@@ -5,6 +5,7 @@
 # bin/laws DIR: checks the law citations of the Go code against DIR, a clone of z0-laws. Each line `// Law: Module.theorem` of a tracked Go
 # file must name one theorem of DIR/Z0laws/Module.lean, or of the namespace Z0laws.Module of another file there. It reads the text of both
 # sides and builds nothing: that the theorems hold is z0-laws' own `lake build` (docs/lean.md).
+# It does not read the `-- Law:` lines of the SQL files, nor a theorem a comment names in its prose.
 # A line that names none is printed `miss:` and the exit is 1. In a *_test.go file it is printed `test:` and does not fail: TestLawLines
 # does not hold the comments of tests to the form either. Exit 2: DIR is no clone of z0-laws.
 set -eu
@@ -22,12 +23,13 @@ lean && sub(/^(@\[[^]]*\] *)?(protected )?(theorem|lemma) +/, "") && match($0, /
 	name = substr($0, 1, RLENGTH)
 	known[file "." name] = known[space "." name] = 1
 }
-!lean && match($0, /(^|[ \t])\/\/ Law: /) {
+!lean && match($0, /(^|[ \t])\/\/ ?Law: /) {
 	lines++
 	rest = substr($0, RSTART + RLENGTH)
 	if (!match(rest, /^[A-Z][A-Za-z0-9]*\.[A-Za-z_][A-Za-z0-9_'"'"']*/)) { report("no Module.theorem after Law:"); next }
 	name = substr(rest, 1, RLENGTH)
 	if (substr(rest, RLENGTH + 1, 1) == ",") report("more than one name on the line")
+	if (substr(rest, RLENGTH + 1) ~ /^\.[A-Za-z_]/) report("text joined to the name")
 	if (!(name in known)) report(name " is no theorem")
 	else if (!(name in cited)) { cited[name] = 1; names++ }
 }

@@ -54,6 +54,10 @@ The program listens on `localhost:8080`. `PORT` changes the port, still on local
 A request is accepted when its `Host` is an IP address, `localhost`, or a name in `Z0_ALLOWED_HOSTS`. A deployment behind a proxy that
 forwards its public name (`api.example.com`) needs that name there (a comma list, exact names), or z0 answers 403 `invalid_host`.
 
+**z0 serves plain HTTP.** Tokens and passwords cross the network in clear unless a proxy in front of it ends TLS, so do not open the port to
+clients directly. With `contrib/identity` behind a proxy, set `Config.TrustedProxies`, or the limit on login attempts takes every client for one
+address ([identity.md](identity.md), "Behind a proxy").
+
 `GET /healthz` is the liveness probe. It does not ask the database. A middleware of yours that authenticates must let it through.
 
 ## Start and stop
@@ -61,8 +65,10 @@ forwards its public name (`api.example.com`) needs that name there (a comma list
 `serve` compares the database with the declarations before it listens, and does not start on a difference that would break a request
 ([schema.md](schema.md), section 5).
 
-SIGINT and SIGTERM stop it: it takes no new request, answers those in flight and exits 0. A request may last 30 seconds and the program
-waits up to 35, so give it more than that before you kill it.
+SIGINT and SIGTERM stop it: it takes no new request, cuts the open `/mcp` requests, answers the others in flight and exits 0. **Give it two
+minutes before you kill it.** It waits up to 35 seconds for the requests, then up to 30 for a file sweep and up to 30 for the outbox handlers
+that are running, then it leaves the registry of instances. A program killed before that leaves its message claimed until the lease ends, and
+the message is delivered a second time ([outbox.md](outbox.md)).
 
 ## Behind a pooler
 
@@ -87,10 +93,12 @@ An app that keeps a `Secret()` field, its own or a module's, needs a key of 32 b
 `WithKeyEncryptionKey`, never from a variable of z0's own. It does not start without one. The bullets under "Sealed at rest" in
 [schema.md](schema.md), "Secret", say which app needs one, what a wrong key does, and what a rename does. To rotate it:
 
-1. Deploy the new key as the current one and the old key as a previous one, on every instance.
-2. Run `<app> rewrap`, until it fails on nothing.
-3. Deploy without the old key.
-4. Keep the old key safe while anything sealed under it is left: the dead rows of the tables and every backup made before step 2 ("Old copies",
+1. Deploy the new key as a previous one, the old key still current, on every instance. An instance that lacks the new key fails on what is
+   sealed under it, so without this step a rolling deploy of step 2 fails writes. An app that stops all its instances first may skip it.
+2. Deploy the new key as the current one and the old key as a previous one, on every instance.
+3. Run `<app> rewrap`, until it fails on nothing.
+4. Deploy without the old key.
+5. Keep the old key safe while anything sealed under it is left: the dead rows of the tables and every backup made before step 3 ("Old copies",
    in the same section). Then destroy it.
 
 ## Migrations

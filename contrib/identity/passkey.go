@@ -26,8 +26,8 @@ import (
 // Passkeys. A passkey is a credential and a factor: a person registers one with their own fresh
 // login (begin_passkey, add_passkey: the WebAuthn Level 3 JSON forms, which SimpleWebAuthn's browser calls take and give unchanged), lists,
 // renames and deletes their own through the resource passkey, signs in with one alone (POST {Prefix}/login/passkey: a login of two factors, the
-// user verified on the authenticator) or answers a password login's second step with one. Every ceremony requires user verification (lead
-// ruling M-B), so every passkey login holds hwk and mfa. The verifier is the module's own (internal/webauthn, the standard library only).
+// user verified on the authenticator) or answers a password login's second step with one. Every ceremony requires user verification,
+// so every passkey login holds hwk and mfa. The verifier is the module's own (internal/webauthn, the standard library only).
 
 // Passkey is the resource of a person's passkeys (the table passkeys): what is shown of one. The credential itself (its id, its public key, its
 // counter, BE) is the Private row passkey_credential, shown to nobody. The module alone makes a passkey (add_passkey, z0.Handler.Only); its
