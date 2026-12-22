@@ -17,11 +17,11 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity/oidc"
 )
 
-// The nonce start_link draws is a challenge of the purpose link, bound to the login family that asked for it. It is spent by the action link only;
+// The nonce begin_link draws is a challenge of the purpose link, bound to the login family that asked for it. It is spent by the action link only;
 // otp/verify never judges it ([verifyBody] does not list it).
 const linkWhat = "the link could not be made" // the 503 text of the link routes
 
-// linkBody is the body of POST /users/{id}/link: the identity proof (the other provider's token, which holds the nonce start_link answered) and,
+// linkBody is the body of POST /users/{id}/link: the identity proof (the other provider's token, which holds the nonce begin_link answered) and,
 // when the login is not fresh, the current password.
 var linkBody = z0.Body{
 	z0.String("proof").MaxLen(jose.MaxForeignToken).Secret(),
@@ -32,7 +32,7 @@ var linkBody = z0.Body{
 // that was spent, expired or drawn for another login. It tells none of them from another.
 var linkBad = &factorNo{http.StatusUnauthorized, "invalid_proof", "the proof is not valid for this link"}
 
-// beginLink is the override of the action start_link of the user, POST /users/{id}/start_link (a person's own login, no Via): it draws the nonce
+// beginLink is the override of the action begin_link of the user, POST /users/{id}/begin_link (a person's own login, no Via): it draws the nonce
 // the identity proof must carry, keeps its digest in a challenge of purpose link bound to the caller's login family, and answers it once as
 // {challenge, expires_in}. The current password or a fresh login; the rows judge the action. 404 until [Identity.Linked] was called.
 func (m *Identity) beginLink(w http.ResponseWriter, r *http.Request) {
@@ -119,7 +119,7 @@ const proofMaxAgeMax = time.Hour
 // proof verifies token with the verifiers [Identity.Linked] kept, in turn: the first that accepts it gives the pair (the others are asked only when one
 // refuses). When none accepts, the answer is the verifier's outage if one had it, else a refusal. It reads what a link needs of the Principal: the pair
 // from the claims (not Actor: a mapper may rewrite it), the nonce, and this API's audience among the token's (Config.Resource, which a claim mapper
-// sets for an ID token). needNonce asks for the nonce of start_link (the action link); a door of the provider (signup, accept) passes false: it has no
+// sets for an ID token). needNonce asks for the nonce of begin_link (the action link); a door of the provider (signup, accept) passes false: it has no
 // account to draw a nonce for, the aud binds the proof to this API and the mailed code proves the address. A refusal wraps [z0.ErrInvalidToken]; any
 // other error is a verifier's outage.
 func (m *Identity) proof(ctx context.Context, verifiers []z0.Verifier, token string, needNonce bool) (pr proofOf, err error) {

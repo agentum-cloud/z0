@@ -121,7 +121,7 @@ func (m *Identity) otpVerify(w http.ResponseWriter, r *http.Request) {
 		right  bool
 	)
 	attempts := m.acct.otpAttempts.Get(r.Context())
-	// The writes of a proof are the module's own confirmed fact (its actions proof and change, made only by its handler, Handler.Confirms: no row),
+	// The writes of a proof are the module's own confirmed fact (its actions verify_email and confirm_email_change, made only by its handler, Handler.Confirms: no row),
 	// for the user the code is for: the user is read before the Do, from the challenge, and the Do judges the challenge again and refuses another
 	// user. A challenge that cannot be judged has no user: actor is a stranger's id, no challenge is judged for it and nothing is written.
 	// The read is a plain SELECT of the same statement as lockSQL ($1 to $4), NULL for a challenge that cannot be judged: it says nothing of who is known.
@@ -216,7 +216,7 @@ func (m *Identity) otpVerify(w http.ResponseWriter, r *http.Request) {
 }
 
 // win does what a right code is for, in the transaction that spent it. old is the address a change leaves, as it was stored. A verify of a user that came
-// through a client (users.signup_client) first asks the mode of that client again (the first read of the Do after the code was
+// through a client (users.signup_client_id) first asks the mode of that client again (the first read of the Do after the code was
 // judged): a client that is not open now admits no verify, the Do ends with [errDoorClosed] and nothing, the spent code included, is kept. A user made
 // another way (an administrator's, the owner's, a sign-up with no client while the provider was off) has no door, NULL, and its verify asks no client:
 // every sign-up through a client writes the door in its create, the column is immutable, and no other path writes it ([createUser]). A reset is of an
@@ -230,7 +230,7 @@ func (m *Identity) win(ctx context.Context, dtx z0.Tx, purpose, key, userID stri
 	var emailKey, client string
 	var v *time.Time
 	var canLogin bool
-	err = tx.QueryRow(ctx, `SELECT email, email_key, email_verified_at, identity.can_login(id), coalesce(signup_client, '') FROM users WHERE id = $1 AND deleted_at IS NULL`, userID).Scan(&old, &emailKey, &v, &canLogin, &client)
+	err = tx.QueryRow(ctx, `SELECT email, email_key, email_verified_at, identity.can_login(id), coalesce(signup_client_id, '') FROM users WHERE id = $1 AND deleted_at IS NULL`, userID).Scan(&old, &emailKey, &v, &canLogin, &client)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return outcomeRefused, "", nil
 	}
@@ -244,7 +244,7 @@ func (m *Identity) win(ctx context.Context, dtx z0.Tx, purpose, key, userID stri
 			return outcomeRefused, "", nil
 		}
 		// Law: Accounts.verify_reads_door
-		if client != "" { // the user came through a client (users.signup_client): the sign-up's own code, and a code sent again for that user
+		if client != "" { // the user came through a client (users.signup_client_id): the sign-up's own code, and a code sent again for that user
 			if open, e := admits(dtx, client, signupModeOpen); e != nil || !open {
 				return outcomeRefused, "", cmp.Or(e, errDoorClosed)
 			}

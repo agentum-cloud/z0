@@ -55,17 +55,17 @@ func TestTheIdleSettingDecidesEveryCheck(t *testing.T) {
 }
 
 // Notes (b) of the review: a second factor is enrolled only on a verified address. A person whose address is not verified (logged in by
-// AllowUnverifiedLogin) is refused enrol_factor with 403 verified_email_required and nothing is written; once verified, the same call enrols.
+// AllowUnverifiedLogin) is refused enrol_authenticator with 403 verified_email_required and nothing is written; once verified, the same call enrols.
 func TestEnrolFactorNeedsAVerifiedAddress(t *testing.T) {
 	t.Parallel()
 	r, id, tok := mfaUser(t, "ann@example.com")
 	r.sql(t, `UPDATE users SET email_verified_at = NULL WHERE id = $1`, id)
 	before := r.factorState(t)
-	if out := r.call(t, "POST", poPath(id, "enrol_factor"), tok, `{}`, 403, "verified_email_required"); out["secret"] != nil || out["uri"] != nil || r.factorState(t) != before {
+	if out := r.call(t, "POST", poPath(id, "enrol_authenticator"), tok, `{}`, 403, "verified_email_required"); out["secret"] != nil || out["uri"] != nil || r.factorState(t) != before {
 		t.Errorf("an unverified address enrolled: %v", out)
 	}
 	r.sql(t, `UPDATE users SET email_verified_at = now() WHERE id = $1`, id)
-	secretOf(t, r.call(t, "POST", poPath(id, "enrol_factor"), tok, `{}`, 201, ""))
+	secretOf(t, r.call(t, "POST", poPath(id, "enrol_authenticator"), tok, `{}`, 201, ""))
 }
 
 // Notes (b): the login of a person whose address is not verified, whom the rows of session let in only with a second factor, is 403

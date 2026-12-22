@@ -117,7 +117,7 @@ func (m *Identity) Resources() []z0.Interface {
 // app refuses naming the missing one; docs/identity.md "The rows the module needs"). A write of the module that goes through the
 // engine as the handler itself adds its Need here.
 func (m *Identity) needs() []z0.Need {
-	own := []z0.Need{{Resource: "api_key", Op: z0.OpDelete}, {Resource: "user", Op: z0.OpCreate}, {Resource: "session", Op: z0.OpCreate}, // a revoked key, the keys a password reset ends after its commit, the hourly prune of the keys that expired; the create of a user (its proof, change and factor are Confirms: no row); the record of each login
+	own := []z0.Need{{Resource: "api_key", Op: z0.OpDelete}, {Resource: "user", Op: z0.OpCreate}, {Resource: "session", Op: z0.OpCreate}, // a revoked key, the keys a password reset ends after its commit, the hourly prune of the keys that expired; the create of a user (its actions of userConfirms are Confirms: no row); the record of each login
 		{Resource: "session", Op: z0.OpDelete},                                                       // the hourly prune of the records whose family lapsed
 		{Resource: "user", Op: z0.OpGet},                                                             // check A of every write of the module that names a user (a session, a link, a consent, a machine client) reads the target as the module: the edge's target is read as itself
 		{Resource: "user", Op: userActionResetFactors},                                               // the override of an administrator's factor reset, after the rows judged the administrator (z0.Allowed)
@@ -142,9 +142,9 @@ func (m *Identity) needs() []z0.Need {
 // Plugin is what the application passes to z0.New or z0.Run next to its schemas, z0.Run(schema.All, m.Plugin()): the module's handler named
 // identity (the handle m keeps for its writes as itself), the routes (and the settings of the token lifetimes, and the lookup of the owners
 // the deploy declares: an address is its user, made unverified with no password when there is none), the first table of session and, for a provider,
-// the start. The person's own writes of a user are routes, overrides of the actions of the user (POST /users/{id}/change_password, change_email,
-// enrol_factor, confirm_factor, remove_factor, regenerate_recovery and end_other_sessions); the administrator's are core's POST /users/{id}/{action}, but
-// factor_reset, an override too. The paths of a person's sessions (GET /sessions, GET and DELETE
+// the start. The person's own writes of a user are routes, overrides of the actions of the user (POST /users/{id}/change_password,
+// request_email_change, enrol_authenticator, confirm_authenticator, remove_authenticator, regenerate_recovery_codes and end_other_sessions); the
+// administrator's are core's POST /users/{id}/{action}, but reset_factors, an override too. The paths of a person's sessions (GET /sessions, GET and DELETE
 // /sessions/{id}) are not listed here: they are the resource session's. The module's own routes, public or behind the token, are declared in
 // [Identity.routes]: each its operationId, its OpenAPI entry and its way of authenticating.
 func (m *Identity) Plugin() z0.Option { return m.plug }
@@ -161,7 +161,7 @@ func (m *Identity) plugin() z0.Plugin {
 	p := z0.Plugin{
 		Name:    handlerName,
 		Schemas: m.Resources(), // the plugin declares its resources: the maker of a seed record is the plugin that declares the resource (an app that lists a type of them, or embeds it, replaces it)
-		// Func deletes the open codes an administrator's disable, end_sessions or factor_reset ended, after its commit (useractions.go), and tells the
+		// Func deletes the open codes an administrator's disable, end_sessions or reset_factors ended, after its commit (useractions.go), and tells the
 		// person a passkey they deleted (passkey.go); Match gives it those. It also delivers the back-channel logouts (backchannel.go), whose rows the
 		// end of a session record writes itself (identity.session_ended): Resources names no session, so no engine write of one leaves a second
 		// row. A provider's handler has bclRunners deliveries at once, so a client that hangs holds one for a try's time limit and delays neither

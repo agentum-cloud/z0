@@ -17,7 +17,7 @@ import (
 
 // LoginIdentity is the resource of one link: the pair (issuer, subject) of a sign-in at another provider, bound to one account. One account is one
 // ID: an identity provider's sign-in acts as the account its link names, never as a string of its own ([Identity.Linked]). The link is made by the
-// person's own action link (POST /users/{id}/link, after start_link), with an account proof (a fresh login of the account, and the nonce start_link drew)
+// person's own action link (POST /users/{id}/link, after begin_link), with an account proof (a fresh login of the account, and the nonce begin_link drew)
 // and an identity proof (the provider's token holding that nonce and this API's audience); no path makes one from an address. It is Immutable and
 // no create is public: the module's own create is the only one (z0.Handler.Only). A link is judged as a grant of its user: it ends at a password
 // change or reset, a factor reset and the proof of an unverified address (the later of credentials_changed_at and factors_reset_at, [cutK]), is

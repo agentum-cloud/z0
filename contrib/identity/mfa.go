@@ -110,11 +110,11 @@ func (m *Identity) callerTell(w http.ResponseWriter, r *http.Request, c caller, 
 // The bodies of the four overrides of the second factor: the route's document and the handler's read are each one declaration. The code and
 // the passwords are Secret: no 400 and no log echoes them.
 var (
-	// enrolBody is the body of enrol_factor and regenerate_recovery: the current password, or none within a fresh login.
+	// enrolBody is the body of enrol_authenticator and regenerate_recovery_codes: the current password, or none within a fresh login.
 	enrolBody = z0.Body{z0.String("current").MaxLen(maxPassword).Optional().Secret()}
-	// confirmBody is the body of confirm_factor: the first code of the new authenticator.
+	// confirmBody is the body of confirm_authenticator: the first code of the new authenticator.
 	confirmBody = z0.Body{z0.String("code").MaxLen(64).Secret()}
-	// removeBody is the body of remove_factor: the current password (or a fresh login) and exactly one of a code or a recovery code.
+	// removeBody is the body of remove_authenticator: the current password (or a fresh login) and exactly one of a code or a recovery code.
 	removeBody = z0.Body{
 		z0.String("current").MaxLen(maxPassword).Optional().Secret(),
 		z0.String("code").MaxLen(64).Optional().Secret(),
@@ -141,7 +141,7 @@ func (m *Identity) totpIssuer() string {
 	return from
 }
 
-// mfaEnrol is the override of the action enrol_factor of the user, POST /users/{id}/enrol_factor (a person's own login, no Via, else 403 with nothing
+// mfaEnrol is the override of the action enrol_authenticator of the user, POST /users/{id}/enrol_authenticator (a person's own login, no Via, else 403 with nothing
 // written): it writes an unconfirmed factor (it replaces an older unconfirmed one) and answers its secret, once. The rows of the app judge the action;
 // the secret is sealed by core at the row's address (Tx.Seal) and is in no record, event or outbox row, and each call draws a new one. A user whose
 // address is not verified enrols nothing (403 verified_email_required).
@@ -215,7 +215,7 @@ func replaceRecovery(ctx context.Context, tx pgx.Tx, userID string, digests []st
 // pendingFactor writes the unconfirmed authenticator of the user, replacing an older unconfirmed one (or one the user's last mark cut), as the
 // module's handler: the secret sealed by core at the address of the row (a new id at each write, so a seal never opens at another row) and only
 // while the user can act, read in the statement. challenge is the enrolment's digest ("": NULL, the factor of POST
-// /users/{id}/enrol_factor). applied is false when the authenticator is on (identity.totp_on), or the user cannot act.
+// /users/{id}/enrol_authenticator). applied is false when the authenticator is on (identity.totp_on), or the user cannot act.
 func pendingFactor(dtx z0.Tx, user string, secret []byte, challenge string, at, until time.Time) (applied bool, err error) {
 	id := newUUID()
 	sealed, err := dtx.Seal("mfa", "secret", id, base64.StdEncoding.EncodeToString(secret))
@@ -241,7 +241,7 @@ const confirmSQL = `UPDATE mfa f SET last_step = $2, confirmed_at = $3 WHERE use
 
 // confirmFactor turns the unconfirmed authenticator of the user on with the step of the code that proved it (last_step too: that code is not
 // accepted again as a second step), stamped with the instant of the Do (confirmed_at, which the trigger folds into users.mfa_confirmed_at, the
-// one copy of "a factor is on"), writes the first recovery codes and makes the action confirm_factor. A confirm stamped at or below the user's cut
+// one copy of "a factor is on"), writes the first recovery codes and makes the action confirm_authenticator. A confirm stamped at or below the user's cut
 // F (a replica whose clock lags the enrolment's) is refused in its transaction, as a row made at or below it is. found is false when no
 // unconfirmed authenticator of the user is left.
 // Law: IdentityPredicates.factor_column_exact
@@ -387,7 +387,7 @@ func openSecret(dtx z0.Tx, id, sealed string) ([]byte, error) {
 	return base64.StdEncoding.DecodeString(s)
 }
 
-// mfaConfirm is the override of the action confirm_factor of the user, POST /users/{id}/confirm_factor (a person's own login, no Via): it proves the
+// mfaConfirm is the override of the action confirm_authenticator of the user, POST /users/{id}/confirm_authenticator (a person's own login, no Via): it proves the
 // unconfirmed factor with one of its codes, turns it on and answers the first recovery codes, once. The module's own confirmed fact: no row judges it.
 func (m *Identity) mfaConfirm(w http.ResponseWriter, r *http.Request) {
 	p, tokenID, ok := personOnSelf(w, r)
@@ -439,7 +439,7 @@ func (m *Identity) mfaConfirm(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"recovery_codes": shown})
 }
 
-// mfaRegenerate is the override of the action regenerate_recovery of the user, POST /users/{id}/regenerate_recovery (a person's own login, no Via): it
+// mfaRegenerate is the override of the action regenerate_recovery_codes of the user, POST /users/{id}/regenerate_recovery_codes (a person's own login, no Via): it
 // replaces the recovery codes, only from a login that used the second factor, and answers the new codes, once. The rows of the app judge the action.
 func (m *Identity) mfaRegenerate(w http.ResponseWriter, r *http.Request) {
 	p, tokenID, ok := personOnSelf(w, r)
@@ -477,7 +477,7 @@ func (m *Identity) mfaRegenerate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"recovery_codes": shown})
 }
 
-// mfaRemove is the override of the action remove_factor of the user, POST /users/{id}/remove_factor (a person's own login, no Via): it deletes the
+// mfaRemove is the override of the action remove_authenticator of the user, POST /users/{id}/remove_authenticator (a person's own login, no Via): it deletes the
 // factor and its codes, against a second factor judged as at a login. The module's own confirmed fact: no row judges it.
 func (m *Identity) mfaRemove(w http.ResponseWriter, r *http.Request) {
 	p, tokenID, ok := personOnSelf(w, r)

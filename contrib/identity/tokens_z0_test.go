@@ -147,11 +147,11 @@ func newTracedRig(t *testing.T, tr pgx.QueryTracer, edit func(*identity.Config),
 // /auth/password and /auth/email, then POST /auth/mfa/totp, /auth/mfa/totp/confirm, /auth/mfa/recovery and DELETE /auth/mfa.
 var ownRouteAction = map[string]string{
 	"POST /auth/password":         "change_password",
-	"POST /auth/email":            "change_email",
-	"POST /auth/mfa/totp":         "enrol_factor",
-	"POST /auth/mfa/totp/confirm": "confirm_factor",
-	"POST /auth/mfa/recovery":     "regenerate_recovery",
-	"DELETE /auth/mfa":            "remove_factor",
+	"POST /auth/email":            "request_email_change",
+	"POST /auth/mfa/totp":         "enrol_authenticator",
+	"POST /auth/mfa/totp/confirm": "confirm_authenticator",
+	"POST /auth/mfa/recovery":     "regenerate_recovery_codes",
+	"DELETE /auth/mfa":            "remove_authenticator",
 }
 
 // ownRoute is the SHIM of the tests written for the routes of ownRouteAction, before they became the overrides POST /users/{id}/<action> (G3 P2d

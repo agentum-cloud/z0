@@ -193,12 +193,12 @@ func TestAKeyOrAConnectorEndsNoSession(t *testing.T) {
 	a1 := s(first, "access_token")
 	_, second := r.do2(t, "ann@example.com")
 	key := s(r.mint(t, a1, `{"name":"k","kind":"agent","scopes":["notes:read","users:read"],"audience":["`+resource+`"]}`, 201), "key")
-	connector := clientToken(t, r, id, "app", "users:end_other_sessions", "users:change_password", "users:change_email")
+	connector := clientToken(t, r, id, "app", "users:end_other_sessions", "users:change_password", "users:request_email_change")
 	hash, otps := r.hashOf(t, id), r.count(t, `SELECT count(*) FROM otp`)
 	for _, a := range []struct{ action, body string }{
 		{"end_other_sessions", ""},
 		{"change_password", `{"new":"a brand new password"}`},
-		{"change_email", `{"email":"new@example.com"}`},
+		{"request_email_change", `{"email":"new@example.com"}`},
 	} {
 		path := func(user string) string { return "/users/" + user + "/" + a.action }
 		for name, tok := range map[string]string{"a key": key, "a connector token": connector} {

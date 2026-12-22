@@ -16,7 +16,7 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// callerWithAccessToken reads the caller of a person's own change (POST /users/{id}/change_password, change_email and end_other_sessions): an access token of
+// callerWithAccessToken reads the caller of a person's own change (POST /users/{id}/change_password, request_email_change and end_other_sessions): an access token of
 // the module. A key never changes a password or an address; a refresh token is no Principal at all. It answers 401 or 403 itself and returns
 // false then.
 func callerWithAccessToken(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID string, ok bool) {
@@ -266,13 +266,13 @@ func (m *Identity) changePassword(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// emailBody is the body of POST /users/{id}/change_email, read and documented as one declaration; [EmailKey] is the rule of the address.
+// emailBody is the body of POST /users/{id}/request_email_change, read and documented as one declaration; [EmailKey] is the rule of the address.
 var emailBody = z0.Body{
 	z0.String("email").MaxLen(maxEmail),
 	z0.String("current").MaxLen(maxPassword).Optional().Secret(),
 }
 
-// requestEmailChange is the override of the action change_email of the user, POST /users/{id}/change_email (an access token of the person's own
+// requestEmailChange is the override of the action request_email_change of the user, POST /users/{id}/request_email_change (an access token of the person's own
 // login): the current password or a fresh login, and the new address. It makes the action (the rows of the app judge it), sends a
 // verify code to the NEW address (the challenge keeps the family of the caller's session: it is judged only while that session lives) and answers 202 {challenge, expires_in} whether that address is free or taken (for a taken one the
 // challenge belongs to no user). The address changes when the code is verified at POST {Prefix}/otp/verify.

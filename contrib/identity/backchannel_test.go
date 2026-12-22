@@ -348,10 +348,10 @@ func TestARefreshAfterAMarkOrAReuseIsRefused(t *testing.T) {
 			return z0.Do(appCtx(w.m), z0.AsHandler(w.m.self), func(tx z0.Tx) error { _, err := w.m.resetFactorsOf(tx, w.ann); return err })
 		},
 		"a password reset": func(w *bclWorld) error {
-			return z0.Do(appCtx(w.m), z0.AsHandler(w.m.self), func(tx z0.Tx) error { return w.m.endCredentialsOf(tx, w.ann, "proof", nil, false) })
+			return z0.Do(appCtx(w.m), z0.AsHandler(w.m.self), func(tx z0.Tx) error { return w.m.endCredentialsOf(tx, w.ann, userActionVerifyEmail, nil, false) })
 		},
 		"end_credentials of a proof": func(w *bclWorld) error {
-			return z0.Do(appCtx(w.m), z0.AsHandler(w.m.self), func(tx z0.Tx) error { return w.m.endCredentialsOf(tx, w.ann, "proof", nil, true) })
+			return z0.Do(appCtx(w.m), z0.AsHandler(w.m.self), func(tx z0.Tx) error { return w.m.endCredentialsOf(tx, w.ann, userActionVerifyEmail, nil, true) })
 		},
 	}
 	for name, end := range ends {
@@ -470,10 +470,10 @@ func TestEveryEndOfASessionTellsEachListedClientOnce(t *testing.T) {
 			return z0.Do(appCtx(w.m), z0.AsHandler(w.m.self), func(tx z0.Tx) error { _, err := w.m.resetFactorsOf(tx, w.ann); return err })
 		}},
 		"a password reset": {end: func(w *bclWorld, _ *agent, _ string) error {
-			return z0.Do(appCtx(w.m), z0.AsHandler(w.m.self), func(tx z0.Tx) error { return w.m.endCredentialsOf(tx, w.ann, "proof", nil, false) })
+			return z0.Do(appCtx(w.m), z0.AsHandler(w.m.self), func(tx z0.Tx) error { return w.m.endCredentialsOf(tx, w.ann, userActionVerifyEmail, nil, false) })
 		}},
 		"end_credentials of a proof": {end: func(w *bclWorld, _ *agent, _ string) error {
-			return z0.Do(appCtx(w.m), z0.AsHandler(w.m.self), func(tx z0.Tx) error { return w.m.endCredentialsOf(tx, w.ann, "proof", nil, true) })
+			return z0.Do(appCtx(w.m), z0.AsHandler(w.m.self), func(tx z0.Tx) error { return w.m.endCredentialsOf(tx, w.ann, userActionVerifyEmail, nil, true) })
 		}},
 		"the user's delete": {
 			before: func(w *bclWorld) {

@@ -18,8 +18,8 @@ import (
 func TestAMarkEqualToTheStoredOneStillRises(t *testing.T) {
 	t.Parallel()
 	hook := identity.User{}.Hook()
-	for _, action := range []string{"end_sessions", "disable", "factor_reset"} {
-		mark := map[string]string{"end_sessions": "sessions_valid_after", "disable": "sessions_valid_after", "factor_reset": "factors_reset_at"}[action]
+	for _, action := range []string{"end_sessions", "disable", "reset_factors"} {
+		mark := map[string]string{"end_sessions": "sessions_valid_after", "disable": "sessions_valid_after", "reset_factors": "factors_reset_at"}[action]
 		for _, tc := range []struct {
 			name  string
 			old   time.Time

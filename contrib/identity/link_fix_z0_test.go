@@ -251,7 +251,7 @@ func (p *realIdP) idToken(aud, sub, nonce string) string {
 // I1, S1 and F4: two providers, each wrapped by Linked with the verifier oidc.New makes: both can be linked (a proof is taken when one of them
 // verifies it), the ID token of ANOTHER client of the same provider with the right nonce is 401 invalid_proof and no sign-in, and a linked ID token
 // is also a bearer of the API (the consequence of WithIDTokens), as a Linked Principal that is no module login: it reads the person's links and
-// makes no start_link.
+// makes no begin_link.
 func TestLinkThroughTheVerifiersOfTwoProviders(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
@@ -287,8 +287,8 @@ func TestLinkThroughTheVerifiersOfTwoProviders(t *testing.T) {
 	} else if items, _ := out["items"].([]any); len(items) != 1 {
 		t.Errorf("the linked ID token lists %d links, want 1", len(items))
 	}
-	if c, out, _ := r.do(t, "POST", "/users/"+ann+"/start_link", bearer, `{}`); c != 403 {
-		t.Errorf("start_link by an ID token: %d %v, want 403 (it is no module login)", c, out)
+	if c, out, _ := r.do(t, "POST", "/users/"+ann+"/begin_link", bearer, `{}`); c != 403 {
+		t.Errorf("begin_link by an ID token: %d %v, want 403 (it is no module login)", c, out)
 	}
 	bob, bobTk := r.user(t, "bob@example.com")
 	bobAccess := s(bobTk, "access_token")

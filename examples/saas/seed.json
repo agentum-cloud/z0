@@ -234,7 +234,7 @@
         ]}},
         {"key": "identity-resets-factors", "then": {"effect": "allow"}, "when": {"all": [
           {"field": "$request.handler", "eq": "identity"},
-          {"field": "$request.action", "eq": "factor_reset"}
+          {"field": "$request.action", "eq": "reset_factors"}
         ]}},
         {"key": "self", "then": {"effect": "allow"}, "when": {"all": [
           {"field": "$actor.present", "eq": true},

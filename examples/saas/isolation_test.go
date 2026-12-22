@@ -446,7 +446,7 @@ func (f *fx) r15() {
 
 // r18: the actions of user, by B's admin.
 func (f *fx) r18() {
-	for _, act := range []string{"disable", "enable", "factor_reset", "end_sessions"} {
+	for _, act := range []string{"disable", "enable", "reset_factors", "end_sessions"} {
 		a := f.req("aB", "POST", "/users/"+f.uid["aA"]+"/"+act, "{}")
 		f.same("r18", act+" of a user of A", a, f.req("aB", "POST", "/users/"+ghost+"/"+act, "{}"))
 		for name, id := range map[string]string{"A": f.uid["aA"], "co-member": f.uid["p"], "self": f.uid["aB"], "ghost": ghost} {
@@ -641,7 +641,7 @@ func TestEveryIsolationRowMatters(t *testing.T) {
 		{"widen docs/org-admin", widen("docs", "org-admin", "org_id"), []string{"r1", "r14"}},
 		{"widen positions/org-reads", widen("positions", "org-reads", "org_id"), []string{"r1"}},
 		{"widen members/admin-edits", widen("members", "admin-edits", "org_id"), []string{"r2"}},
-		{"open users disable", open("users", "user", "disable", "enable", "factor_reset", "end_sessions"), []string{"r18"}},
+		{"open users disable", open("users", "user", "disable", "enable", "reset_factors", "end_sessions"), []string{"r18"}},
 		{"open audits", open("audits-open", "audit", "get", "list"), []string{"r19"}},
 	}
 	covered := map[string]bool{}

@@ -77,14 +77,14 @@ func TestAnExpiredCodeOfAUserGoesAndTheNextMarkIsStillAboveEveryRowLeft(t *testi
 	}
 }
 
-// 961: the door a sign-up came through is on the user's row (users.signup_client), so the prune keeps no code for it: every expired code goes, of an
+// 961: the door a sign-up came through is on the user's row (users.signup_client_id), so the prune keeps no code for it: every expired code goes, of an
 // unverified user whose row holds a door as of any other, and the live one stays.
 func TestThePruneKeepsNoCodeForTheDoorOfAnUnverifiedUser(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, nil)
 	m := newModule(t, pool, nil)
 	unverified := signed(t, m, "ann@example.com", goodPassword, false)
-	exec(t, pool, `UPDATE users SET signup_client = 'm-door' WHERE id = $1`, unverified)
+	exec(t, pool, `UPDATE users SET signup_client_id = 'm-door' WHERE id = $1`, unverified)
 	older := putCode(t, pool, unverified, "ann@example.com", "now() - interval '3 hours'", "now() - interval '2 hours'")
 	newest := putCode(t, pool, unverified, "ann@example.com", "now() - interval '2 hours'", "now() - interval '1 hour'")
 	live := putCode(t, pool, unverified, "ann@example.com", "now()", "now() + interval '10 minutes'")
@@ -103,7 +103,7 @@ func TestThePruneKeepsNoCodeForTheDoorOfAnUnverifiedUser(t *testing.T) {
 			t.Errorf("%s: kept %v after the prune, want %v", what, got, c.kept)
 		}
 	}
-	if n := countWhere(t, pool, "users", "id = $1 AND signup_client = 'm-door'", unverified); n != 1 {
+	if n := countWhere(t, pool, "users", "id = $1 AND signup_client_id = 'm-door'", unverified); n != 1 {
 		t.Error("the prune of codes touched the door on the user's row")
 	}
 }

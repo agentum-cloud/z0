@@ -16,7 +16,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-// G5 P1, the link of an account to a sign-in at another provider (LoginIdentity, Identity.Linked, the actions start_link and link): "one account, one
+// G5 P1, the link of an account to a sign-in at another provider (LoginIdentity, Identity.Linked, the actions begin_link and link): "one account, one
 // ID" (Accounts.lean link_needs_both, link_functional, link_is_grant_aux, actor_of_account, unlinked_never_acts, credReset).
 
 // idp is the double of another provider: a z0.Verifier that knows the tokens it issued, with the claims of a verified ID token (iss, sub, nonce, iat)
@@ -80,12 +80,12 @@ func linkWorld(r *tokRig) (*idp, z0.Verifier) {
 	return d, r.m.Linked(d.verify)
 }
 
-// startLink is POST /users/{id}/start_link as access, and answers the nonce.
+// startLink is POST /users/{id}/begin_link as access, and answers the nonce.
 func (r *tokRig) startLink(t *testing.T, id, access string) string {
 	t.Helper()
-	c, out, _ := r.do(t, "POST", "/users/"+id+"/start_link", access, `{}`)
+	c, out, _ := r.do(t, "POST", "/users/"+id+"/begin_link", access, `{}`)
 	if c != 202 || s(out, "challenge") == "" {
-		t.Fatalf("start_link: %d %v, want 202 with a challenge", c, out)
+		t.Fatalf("begin_link: %d %v, want 202 with a challenge", c, out)
 	}
 	return s(out, "challenge")
 }
@@ -130,7 +130,7 @@ func TestLinkRefusesAProofThatIsNotBothOfTheirs(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
 	d, lv := linkWorld(r)
-	// The route's own throttle counts every start_link and link of a pair (address, email) and admits 5 in its window, refused or not (a lockout of
+	// The route's own throttle counts every begin_link and link of a pair (address, email) and admits 5 in its window, refused or not (a lockout of
 	// guesses is the module's design): each group below is a user of its own, so that none of them reaches it.
 	ann, annTk := r.user(t, "ann@example.com")
 	access := s(annTk, "access_token")
@@ -185,8 +185,8 @@ func TestLinkRefusesAProofThatIsNotBothOfTheirs(t *testing.T) {
 	fay, fayTk := r.user(t, "fay@example.com") // a user of its own (4 calls), for the throttle
 	fayAccess := s(fayTk, "access_token")
 	r.stale(t, fay)
-	if c, out, _ := r.do(t, "POST", "/users/"+fay+"/start_link", fayAccess, `{}`); c != 401 || s(out, "code") != "insufficient_user_authentication" {
-		t.Errorf("start_link of a stale login: %d %v, want the 401 step-up", c, out)
+	if c, out, _ := r.do(t, "POST", "/users/"+fay+"/begin_link", fayAccess, `{}`); c != 401 || s(out, "code") != "insufficient_user_authentication" {
+		t.Errorf("begin_link of a stale login: %d %v, want the 401 step-up", c, out)
 	}
 	n2 := r.startLinkWith(t, fay, fayAccess, `{"current":"correct horse battery"}`)
 	if c, out, _ := r.do(t, "POST", "/users/"+fay+"/link", fayAccess, `{"proof":"`+d.token(idpIssuer, "s3", n2)+`"}`); c != 401 || s(out, "code") != "insufficient_user_authentication" {
@@ -198,7 +198,7 @@ func TestLinkRefusesAProofThatIsNotBothOfTheirs(t *testing.T) {
 
 	// a key is no login: it makes no link and starts none
 	key := s(r.mint(t, s(bobTk, "access_token"), `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, 201), "key")
-	for _, path := range []string{"/start_link", "/link"} {
+	for _, path := range []string{"/begin_link", "/link"} {
 		if c, out, _ := r.do(t, "POST", "/users/"+bob+path, key, `{"proof":"x"}`); c != 403 {
 			t.Errorf("a key at %s: %d %v, want 403", path, c, out)
 		}
@@ -208,9 +208,9 @@ func TestLinkRefusesAProofThatIsNotBothOfTheirs(t *testing.T) {
 // startLinkWith is startLink with a body.
 func (r *tokRig) startLinkWith(t *testing.T, id, access, body string) string {
 	t.Helper()
-	c, out, _ := r.do(t, "POST", "/users/"+id+"/start_link", access, body)
+	c, out, _ := r.do(t, "POST", "/users/"+id+"/begin_link", access, body)
 	if c != 202 {
-		t.Fatalf("start_link %s: %d %v", body, c, out)
+		t.Fatalf("begin_link %s: %d %v", body, c, out)
 	}
 	return s(out, "challenge")
 }
@@ -454,8 +454,8 @@ func TestALinkAtAFactorResetAndTheMarksOfTheAccount(t *testing.T) {
 	if !actsAs(t, lv, d.token(idpIssuer, "s1", ""), o.ann) {
 		t.Error("a sign-in issued after the mark does not act: end_sessions is not a credential change")
 	}
-	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 204 {
-		t.Fatalf("factor_reset: %d", c)
+	if c := o.act(t, o.bobTok, o.ann, "reset_factors"); c != 204 {
+		t.Fatalf("reset_factors: %d", c)
 	}
 	if n := o.r.liveLinks(t, o.ann); n != 0 { // the reset's own transaction deleted it (RT99 a)
 		t.Errorf("%d live links at the 204 of the factor reset, want none", n)

@@ -14,14 +14,14 @@ import (
 // of the action does (the route of core and the Hook are tested in offboard_z0_test.go), and present a credential made BEFORE them. Review of 18.2d-3,
 // findings H1 and H4: laws whose code was right but whose tests stayed green when the code was removed.
 
-// Go test 5 (Lean L-b, end_sessions_ends_sessions, the browser family): the cookie of a login made before end_sessions, before factor_reset, and before
+// Go test 5 (Lean L-b, end_sessions_ends_sessions, the browser family): the cookie of a login made before end_sessions, before reset_factors, and before
 // a disable and an enable is no session at a route of the cookie (the consent page of the request, the account page). The control is the same cookie
 // before the mark. Mutation: `created_at > cutS` dropped from `browser` and `browserLive` (browser.go).
 func TestAMarkEndsTheCookieOfBefore(t *testing.T) {
 	t.Parallel()
 	for name, marks := range map[string][]string{
 		"end_sessions":        {`sessions_valid_after = now()`},
-		"factor_reset":        {`factors_reset_at = now()`},
+		"reset_factors":       {`factors_reset_at = now()`},
 		"disable then enable": {`disabled_at = now(), sessions_valid_after = now()`, `disabled_at = NULL`},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -58,7 +58,7 @@ func TestAMarkEndsTheCookieOfBefore(t *testing.T) {
 // of otp, dropped from issued_max (identity.sql).
 func TestTheFloorOfAMarkIsAboveTheFactorAndTheCodeOfAClockThatLeads(t *testing.T) {
 	t.Parallel()
-	t.Run("a factor and its recovery codes, before factor_reset", func(t *testing.T) {
+	t.Run("a factor and its recovery codes, before reset_factors", func(t *testing.T) {
 		t.Parallel()
 		m, pool, _ := pm(t)
 		uid := signed(t, m, "ann@example.com", goodPassword, true)

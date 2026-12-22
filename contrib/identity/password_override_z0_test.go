@@ -15,8 +15,8 @@ import (
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
-// G3 P2d: password and email are overrides of the actions change_password and change_email of the user (POST /users/{id}/change_password and
-// /change_email). Every test here calls the new path; none goes through the shim of tokRig.ownRoute.
+// G3 P2d: password and email are overrides of the actions change_password and request_email_change of the user (POST /users/{id}/change_password and
+// /request_email_change). Every test here calls the new path; none goes through the shim of tokRig.ownRoute.
 
 func poPath(id, action string) string { return "/users/" + id + "/" + action }
 
@@ -107,8 +107,8 @@ func TestThePasswordsOfAChangeAreInNoTrace(t *testing.T) {
 	step("change_password", `{"current":"`+wrong+`","new":"`+second+`"}`, 403) // a wrong current
 	step("change_password", `{"current":"`+first+`","new":"`+short+`"}`, 400)  // a new one that is too short
 	step("change_password", `{"current":"`+first+`","new":"`+second+`"}`, 204) // the current password
-	step("change_email", `{"email":"zq7-unique@example.com","current":"`+second+`"}`, 202)
-	step("change_email", `{"email":"zq7-unique-2@example.com","current":"`+wrong+`"}`, 403)
+	step("request_email_change", `{"email":"zq7-unique@example.com","current":"`+second+`"}`, 202)
+	step("request_email_change", `{"email":"zq7-unique-2@example.com","current":"`+wrong+`"}`, 403)
 	for _, secret := range []string{first, second, wrong, short} {
 		if strings.Contains(seen.String(), secret) {
 			t.Errorf("%s is in an answer", secret)
@@ -177,7 +177,7 @@ func TestARefusedChangeLeavesTheHashAndTheSessions(t *testing.T) {
 	other := s(tk, "access_token")
 	hash := r.hashOf(t, id)
 	events, otps := len(r.userRows(t)), r.count(t, `SELECT count(*) FROM otp`)
-	deny := `{"key":"no-account-changes","when":{"field":"$request.action","in":["change_password","change_email"]},"then":{"effect":"deny"}}`
+	deny := `{"key":"no-account-changes","when":{"field":"$request.action","in":["change_password","request_email_change"]},"then":{"effect":"deny"}}`
 	for _, c := range []struct {
 		name string
 		rows []string
@@ -186,7 +186,7 @@ func TestARefusedChangeLeavesTheHashAndTheSessions(t *testing.T) {
 		{"no row for the action", []string{ownUserRow, moduleWritesUser, moduleReadsUsers}},
 	} {
 		setTable(t, r.srv.URL, "user", rowsTable("", c.rows...))
-		for action, body := range map[string]string{"change_password": `{"current":"` + r.pw + `","new":"a brand new password"}`, "change_email": `{"email":"new@example.com","current":"` + r.pw + `"}`} {
+		for action, body := range map[string]string{"change_password": `{"current":"` + r.pw + `","new":"a brand new password"}`, "request_email_change": `{"email":"new@example.com","current":"` + r.pw + `"}`} {
 			r.sql(t, `DELETE FROM attempt`)
 			if code, out, _ := r.do(t, "POST", poPath(id, action), access, body); code != 403 || s(out, "code") != "forbidden" {
 				t.Errorf("%s, %s: %d %v", c.name, action, code, out)
@@ -224,9 +224,9 @@ func TestAnIdempotencyKeyIsRefusedByAPasswordChange(t *testing.T) {
 	id, tk := r.user(t, "ann@example.com")
 	hash := r.hashOf(t, id)
 	body := `{"current":"correct horse battery","new":"a brand new password"}`
-	for _, action := range []string{"change_password", "change_email"} {
+	for _, action := range []string{"change_password", "request_email_change"} {
 		b := body
-		if action == "change_email" {
+		if action == "request_email_change" {
 			b = `{"email":"new@example.com","current":"correct horse battery"}`
 		}
 		if c, out, _ := r.do(t, "POST", poPath(id, action), s(tk, "access_token"), b, "Idempotency-Key", "po-key-2"); c != 400 || s(out, "code") != "invalid_header" {

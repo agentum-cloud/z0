@@ -29,7 +29,7 @@ func matchOffboard(_ context.Context, r z0.Request) []string {
 }
 
 // collect is the Func of the module's handler: the delivery of a back-channel logout (deliverLogout), the notice of a removed passkey, and for an
-// action of an administrator on a user (disable, end_sessions or factor_reset), run after its commit
+// action of an administrator on a user (disable, end_sessions or reset_factors), run after its commit
 // (at least once). The action ended its credentials AT the commit, by the marks every verifier reads (sessions_valid_after, factors_reset_at), and the
 // trigger users_cut_tokens revoked the tokens (and so ended the records of their sessions) in the same transaction; a factor reset deleted the factor,
 // its codes, the keys, the grants and the links in it too ([Identity.resetFactorsOf]). This only deletes the open codes under the marks, read now, never
@@ -47,7 +47,7 @@ func (m *Identity) collect(ctx context.Context, _ http.Handler, e z0.Event) erro
 	})
 }
 
-// resetFactors is the override of the action factor_reset of the user, POST /users/{id}/factor_reset: an administrator's (the request's principal, its
+// resetFactors is the override of the action reset_factors of the user, POST /users/{id}/reset_factors: an administrator's (the request's principal, its
 // login claims included). One SERIALIZABLE Do of the module acting for the administrator (so the event and updated_by name them) asks the rows
 // first, as the administrator, the action itself (z0.Allowed in the module's own Do passes the claim: the rows judge the action as if no module
 // claimed it, as the principal the request's verifier gave, with its login: ModuleWrite.only_owner_asks). A refusal answers 404 when the rows do not let the administrator get the user either (as an unknown one,

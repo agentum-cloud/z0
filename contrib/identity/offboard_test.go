@@ -350,7 +350,7 @@ func TestAFactorResetWithNoPrincipalIs401(t *testing.T) {
 	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	w := httptest.NewRecorder()
-	m.resetFactors(w, httptest.NewRequest("POST", "/users/x/factor_reset", nil))
+	m.resetFactors(w, httptest.NewRequest("POST", "/users/x/reset_factors", nil))
 	if w.Code != 401 {
 		t.Errorf("a factor reset with no principal: %d, want 401", w.Code)
 	}

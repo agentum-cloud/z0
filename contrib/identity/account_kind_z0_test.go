@@ -127,8 +127,8 @@ func TestGK3EveryPersonPathRefusesANonPerson(t *testing.T) {
 	if c, out := o.r.prove(t, resetCh, "ann@example.com", "reset", resetCode, "a brand new password 1"); c != http.StatusUnauthorized {
 		t.Errorf("the right reset code: %d %v, want 401", c, out)
 	}
-	for action, body := range map[string]string{"change_password": `{"new":"a brand new password"}`, "change_email": `{"email":"new@example.com"}`,
-		"enrol_factor": `{}`, "confirm_factor": `{"code":"123456"}`, "regenerate_recovery": `{}`, "begin_passkey": `{}`, "start_link": `{}`,
+	for action, body := range map[string]string{"change_password": `{"new":"a brand new password"}`, "request_email_change": `{"email":"new@example.com"}`,
+		"enrol_authenticator": `{}`, "confirm_authenticator": `{"code":"123456"}`, "regenerate_recovery_codes": `{}`, "begin_passkey": `{}`, "begin_link": `{}`,
 		"link": `{"proof":"` + proof + `"}`} {
 		if c, out, _ := o.r.do(t, "POST", "/users/"+o.ann+"/"+action, o.annTok, body); c < 400 {
 			t.Errorf("%s with the login it held: %d %v", action, c, out)
@@ -161,7 +161,7 @@ func TestGK3EveryPersonPathRefusesANonPerson(t *testing.T) {
 
 // G-K3, the second steps and the passkeys: from a store where users who are no person hold a pending second step, a confirmed factor and its
 // recovery codes, an enrolment's challenge and its secret, a passkey and an open registration (each made while they were persons), the second
-// step, the enrolment and its confirm, the passkey sign-in, begin_passkey and add_passkey, confirm_factor and regenerate_recovery are refused,
+// step, the enrolment and its confirm, the passkey sign-in, begin_passkey and add_passkey, confirm_authenticator and regenerate_recovery_codes are refused,
 // and no login row, factor or passkey is written.
 func TestGK3TheSecondStepsAndAPasskeyRefuseANonPerson(t *testing.T) {
 	t.Parallel()
@@ -193,7 +193,7 @@ func TestGK3TheSecondStepsAndAPasskeyRefuseANonPerson(t *testing.T) {
 	if c, out := r.beginPasskey(t, carol, carolTok); c < 400 {
 		t.Errorf("begin_passkey: %d %v", c, out)
 	}
-	for action, body := range map[string]string{"confirm_factor": `{"code":"` + r.code(t, r.secret, 0) + `"}`, "regenerate_recovery": `{}`} {
+	for action, body := range map[string]string{"confirm_authenticator": `{"code":"` + r.code(t, r.secret, 0) + `"}`, "regenerate_recovery_codes": `{}`} {
 		if c, out, _ := r.do(t, "POST", "/users/"+r.id+"/"+action, r.login, body); c < 400 {
 			t.Errorf("%s with the login it held: %d %v", action, c, out)
 		}

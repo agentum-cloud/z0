@@ -199,7 +199,7 @@ func TestEachSignupThroughAClientKeepsItsDoorAndAnAdminsAccountVerifies(t *testi
 	door := func(email string) string {
 		t.Helper()
 		var c string
-		if err := r.pool.QueryRow(context.Background(), `SELECT coalesce(signup_client, '') FROM users WHERE email_key = $1`, email).Scan(&c); err != nil {
+		if err := r.pool.QueryRow(context.Background(), `SELECT coalesce(signup_client_id, '') FROM users WHERE email_key = $1`, email).Scan(&c); err != nil {
 			t.Fatal(err)
 		}
 		return c
@@ -240,7 +240,7 @@ func TestEachSignupThroughAClientKeepsItsDoorAndAnAdminsAccountVerifies(t *testi
 }
 
 // Law: Accounts.account_through_admitted_door
-// The door is on the user's row (users.signup_client), not on a code: the prune keeps no code for it, and a code sent again after the sign-up's own
+// The door is on the user's row (users.signup_client_id), not on a code: the prune keeps no code for it, and a code sent again after the sign-up's own
 // one expired and was pruned still asks the client's mode, so a client closed since the sign-up still refuses the verify (401).
 func TestAResendAfterThePruneStillAsksTheClient(t *testing.T) {
 	t.Parallel()
@@ -264,7 +264,7 @@ func TestAResendAfterThePruneStillAsksTheClient(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM otp WHERE email = '`+email+`'`); n != 0 {
 		t.Fatalf("%d codes of the address after the prune, want none kept", n)
 	}
-	if n := r.count(t, `SELECT count(*) FROM users WHERE email_key = '`+email+`' AND signup_client = 'm-pruned'`); n != 1 {
+	if n := r.count(t, `SELECT count(*) FROM users WHERE email_key = '`+email+`' AND signup_client_id = 'm-pruned'`); n != 1 {
 		t.Fatalf("the user's row does not hold the door the sign-up came through (%d)", n)
 	}
 	c, out, _ := r.do(t, "POST", "/auth/otp", "", jsonOf(map[string]string{"email": email, "purpose": "verify"}))
@@ -283,7 +283,7 @@ func TestAResendAfterThePruneStillAsksTheClient(t *testing.T) {
 // Law: Accounts.account_through_admitted_door
 // An administrator's end_sessions of an unverified user (collect deletes
 // the open codes under the mark) and the person's own change of password (AllowUnverifiedLogin: deleteOpenCodes) leave no code, and the door is
-// still on the user's row (users.signup_client): a code sent again asks the client's mode, and a client closed since the sign-up still refuses the
+// still on the user's row (users.signup_client_id): a code sent again asks the client's mode, and a client closed since the sign-up still refuses the
 // verify (401).
 func TestACutOrAPasswordChangeStillAsksTheClientOfTheSignup(t *testing.T) {
 	t.Parallel()
@@ -318,7 +318,7 @@ func TestACutOrAPasswordChangeStillAsksTheClientOfTheSignup(t *testing.T) {
 			if n := r.count(t, `SELECT count(*) FROM otp WHERE email = '`+email+`'`); n != 0 {
 				t.Fatalf("%d codes of the address after the %s, want none", n, cut)
 			}
-			if n := r.count(t, `SELECT count(*) FROM users WHERE id = '`+id+`' AND signup_client = 'm-cut'`); n != 1 {
+			if n := r.count(t, `SELECT count(*) FROM users WHERE id = '`+id+`' AND signup_client_id = 'm-cut'`); n != 1 {
 				t.Fatalf("the user's row does not hold the door after the %s (%d)", cut, n)
 			}
 			if c, out := r.patchClient(t, "m-cut", `{"signup":"open"}`); c != 200 { // the code is gone, the client open or not

@@ -78,7 +78,7 @@ func TestTheOverridesOfTheAccountCarryTheirActor(t *testing.T) {
 		t.Fatal(c, second)
 	}
 	for _, tc := range []struct{ action, table, token, body string }{
-		{"change_email", "otp", s(first, "access_token"), `{"email":"new@example.com"}`},
+		{"request_email_change", "otp", s(first, "access_token"), `{"email":"new@example.com"}`},
 		{"end_other_sessions", "token", s(second, "access_token"), `{}`}, // ends the first login
 		{"change_password", "password", s(second, "access_token"), `{"new":"a brand new password"}`},
 	} {

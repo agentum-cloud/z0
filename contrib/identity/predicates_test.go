@@ -944,7 +944,7 @@ func TestALaggingConfirmIsRefused(t *testing.T) {
 	m, pool, _ := pm(t)
 	ctx := context.Background()
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
-	// the reset stamped on the issuing clock, as the Hook of factor_reset stamps it (z0.At): a database clock that leads the host's put the mark above the
+	// the reset stamped on the issuing clock, as the Hook of reset_factors stamps it (z0.At): a database clock that leads the host's put the mark above the
 	// login's instant below, and the login made no step
 	exec(t, pool, `UPDATE users SET factors_reset_at = $2 WHERE id = $1`, uid, time.Now())
 	var reset time.Time
@@ -967,8 +967,8 @@ func TestALaggingConfirmIsRefused(t *testing.T) {
 	exec(t, pool, `INSERT INTO recovery (user_id, digest) VALUES ($1, encode(sha256('x'), 'hex'))`, uid)
 	var on, held bool
 	var left *int64
-	if err := pool.QueryRow(ctx, `SELECT identity.factor_on(id) AND mfa_confirmed_at IS NOT NULL, recovery_left, identity.holds_credential(id, 0) FROM users WHERE id = $1`, uid).Scan(&on, &left, &held); err != nil || !on || left == nil || *left != 1 || !held {
-		t.Fatalf("a confirm above the reset: on %v, recovery_left %v, holds %v, %v", on, left, held, err)
+	if err := pool.QueryRow(ctx, `SELECT identity.factor_on(id) AND mfa_confirmed_at IS NOT NULL, recovery_codes_left, identity.holds_credential(id, 0) FROM users WHERE id = $1`, uid).Scan(&on, &left, &held); err != nil || !on || left == nil || *left != 1 || !held {
+		t.Fatalf("a confirm above the reset: on %v, recovery_codes_left %v, holds %v, %v", on, left, held, err)
 	}
 	var challenge string
 	if err := m.serializable(ctx, false, func(tx pgx.Tx) (e error) {

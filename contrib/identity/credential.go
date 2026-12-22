@@ -13,18 +13,18 @@ import (
 )
 
 // The credential-write check. A write of a person's own credential (a passkey's create or delete,
-// enrol_factor, confirm_factor, remove_factor, regenerate_recovery, change_password) is held by ONE function, credCheck, whatever the rows of the
-// app say, inside the write's own transaction and at its commit: a client's token, an agent's, a key or another module never writes a person's
+// enrol_authenticator, confirm_authenticator, remove_authenticator, regenerate_recovery_codes, change_password) is held by ONE function, credCheck,
+// whatever the rows of the app say, inside the write's own transaction and at its commit: a client's token, an agent's, a key or another module never writes a person's
 // credential, and a login from before a factor does not add or remove one. Its conditions:
 //  1. a person acts with their own access token: no client's token, no Via, no key, no handler; the login row it presents is read in the write's
 //     transaction, live and the actor's;
 //  2. the user of the row the write names (read from that row: the passkey's user_id of a DELETE, the user row of an action) is the actor; an
-//     administrator removes a person's credentials only through factor_reset or end_sessions, judged by the rows;
+//     administrator removes a person's credentials only through reset_factors or end_sessions, judged by the rows;
 //  3. that login is fresh (reauthWindow, or the current password given), and, when a factor of the user's set is on (identity.factor_on: the
 //     authenticator and the passkeys), it used one (its amr holds mfa, read from the same login row);
 //  4. a delete never leaves the user without a way to sign in: the trigger passkeys_keep_signin, read after the delete in the same transaction
 //     (the passkey's DELETE is the one credential delete that removes a way in; the authenticator is a second factor only);
-//  5. the authenticator has no DELETE: remove_factor alone removes it, against its code;
+//  5. the authenticator has no DELETE: remove_authenticator alone removes it, against its code;
 //  6. a notice follows: the factor added or removed (PurposeFactorAdded in add_passkey's transaction, PurposeFactorRemoved after a passkey's
 //     DELETE, [Identity.collect]).
 

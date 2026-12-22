@@ -61,13 +61,13 @@ func tableOf(res, inputs string, rows ...string) string {
 
 // The shipped rows of the module's own writes (docs/identity.md "The rows the module needs"), by what they are called in these tests.
 var (
-	// moduleWritesUser is the module's create of a user (a sign-up, CreateUser, AddUser) and its factor reset (moduleResetsFactors). The actions proof,
-	// change and factor are the module's own confirmed facts (z0.Handler.Confirms): they need no row. The start refuses to run without these rows.
+	// moduleWritesUser is the module's create of a user (a sign-up, CreateUser) and its factor reset (moduleResetsFactors). The actions of
+	// userConfirms are the module's own confirmed facts (z0.Handler.Confirms): they need no row. The start refuses to run without these rows.
 	moduleWritesUser = identity.ShippedRow("user", "identity-writes-user") + "," + moduleResetsFactors
-	// moduleResetsFactors is the module's factor_reset, the administrator's override, which the rows judged first as the administrator (z0.Allowed).
+	// moduleResetsFactors is the module's reset_factors, the administrator's override, which the rows judged first as the administrator (z0.Allowed).
 	moduleResetsFactors = identity.ShippedRow("user", "identity-resets-factors")
 	// moduleEndsOthers admits the module's overrides on the caller's own record ($request.handler = identity): end_other_sessions, change_password,
-	// change_email, enrol_factor, regenerate_recovery and the link actions. An app without it gets 403 at the route.
+	// request_email_change, enrol_authenticator, regenerate_recovery_codes and the link actions. An app without it gets 403 at the route.
 	moduleEndsOthers = identity.ShippedRow("user", "identity-own-user")
 	// moduleReadsUsers is the module's get of a user: the link a door makes, a session, a consent and a machine client name their user, and the
 	// check of that reference asks the rows for the get.

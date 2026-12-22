@@ -17,13 +17,13 @@ CREATE TABLE "users" (
   "email_verified_at" timestamptz NULL,
   "disabled_at" timestamptz NULL,
   "mfa_confirmed_at" timestamptz NULL,
-  "recovery_left" bigint NULL,
-  "mfa_pending_until" timestamptz NULL,
-  "mfa_locked_until" timestamptz NULL,
+  "recovery_codes_left" bigint NULL,
+  "authenticator_confirm_until" timestamptz NULL,
+  "authenticator_locked_until" timestamptz NULL,
   "credentials_changed_at" timestamptz NULL,
   "sessions_valid_after" timestamptz NULL,
   "factors_reset_at" timestamptz NULL,
-  "signup_client" text NULL,
+  "signup_client_id" text NULL,
   PRIMARY KEY ("id")
 );
 
@@ -1369,19 +1369,19 @@ CREATE OR REPLACE TRIGGER users_cut_tokens AFTER UPDATE OF sessions_valid_after,
   EXECUTE FUNCTION identity.users_cut_tokens();
 
 CREATE OR REPLACE FUNCTION identity.mfa_summary(uid uuid) RETURNS void LANGUAGE sql AS $$
-  UPDATE public.users u SET mfa_confirmed_at = v.mfa_confirmed_at, recovery_left = v.recovery_left, mfa_pending_until = v.mfa_pending_until,
-      mfa_locked_until = v.mfa_locked_until
+  UPDATE public.users u SET mfa_confirmed_at = v.mfa_confirmed_at, recovery_codes_left = v.recovery_codes_left, authenticator_confirm_until = v.authenticator_confirm_until,
+      authenticator_locked_until = v.authenticator_locked_until
   FROM (
     SELECT
       identity.factor_copy(uid) AS mfa_confirmed_at,
-      CASE WHEN identity.totp_on(uid) THEN nullif((SELECT count(*) FROM public.recovery r WHERE r.user_id = uid AND r.used_at IS NULL AND r.deleted_at IS NULL), 0) END AS recovery_left,
-      CASE WHEN NOT identity.totp_on(uid) AND f.created_at > identity.cut('F', uid) THEN f.pending_until END AS mfa_pending_until,
-      CASE WHEN identity.totp_on(uid) THEN f.locked_until END AS mfa_locked_until
+      CASE WHEN identity.totp_on(uid) THEN nullif((SELECT count(*) FROM public.recovery r WHERE r.user_id = uid AND r.used_at IS NULL AND r.deleted_at IS NULL), 0) END AS recovery_codes_left,
+      CASE WHEN NOT identity.totp_on(uid) AND f.created_at > identity.cut('F', uid) THEN f.pending_until END AS authenticator_confirm_until,
+      CASE WHEN identity.totp_on(uid) THEN f.locked_until END AS authenticator_locked_until
     FROM public.users x LEFT JOIN public.mfa f ON f.user_id = x.id AND f.deleted_at IS NULL
     WHERE x.id = uid
   ) v
-  WHERE u.id = uid AND (u.mfa_confirmed_at, u.recovery_left, u.mfa_pending_until, u.mfa_locked_until)
-    IS DISTINCT FROM (v.mfa_confirmed_at, v.recovery_left, v.mfa_pending_until, v.mfa_locked_until)
+  WHERE u.id = uid AND (u.mfa_confirmed_at, u.recovery_codes_left, u.authenticator_confirm_until, u.authenticator_locked_until)
+    IS DISTINCT FROM (v.mfa_confirmed_at, v.recovery_codes_left, v.authenticator_confirm_until, v.authenticator_locked_until)
 $$;
 
 CREATE OR REPLACE FUNCTION identity.mfa_fields() RETURNS trigger LANGUAGE plpgsql AS $$

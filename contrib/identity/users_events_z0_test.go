@@ -178,7 +178,7 @@ func model(rec map[string]any, k string) int64 {
 	return -1
 }
 
-// A change of address: the person's request is one row (the action change_email, which the rows judged: it names the person and holds no
+// A change of address: the person's request is one row (the action request_email_change, which the rows judged: it names the person and holds no
 // address), and the code of the change is one more, a patch with the new address.
 func TestEmailChangeEvent(t *testing.T) {
 	t.Parallel()
@@ -202,9 +202,9 @@ func TestEmailChangeEvent(t *testing.T) {
 	}
 }
 
-// A factor confirmed by POST /users/{id}/confirm_factor: one row, the action confirm_factor, after which mfa_confirmed_at is set (the database's
+// A factor confirmed by POST /users/{id}/confirm_authenticator: one row, the action confirm_authenticator, after which mfa_confirmed_at is set (the database's
 // copy, written by the trigger of the factor's row in the same transaction); a factor only enrolled (not confirmed) leaves the one row of the action
-// enrol_factor (the person's own, judged by the rows), with no stamp.
+// enrol_authenticator (the person's own, judged by the rows), with no stamp.
 func TestMFAConfirmEvent(t *testing.T) {
 	t.Parallel()
 	ev := &userEvents{}
@@ -220,7 +220,7 @@ func TestMFAConfirmEvent(t *testing.T) {
 	r.call(t, "POST", "/auth/mfa/totp/confirm", access, `{"code":"`+r.code(t, secret, 0)+`"}`, 200, "")
 	r.newest(t, before+1, "patch", id, 4, "")
 	req := ev.last(t, z0.OpPatch)
-	if req.Action != "confirm_factor" || req.Actor != "" {
+	if req.Action != "confirm_authenticator" || req.Actor != "" {
 		t.Errorf("Match was given the action %q actor %q", req.Action, req.Actor)
 	}
 	var on bool // the one copy of "a factor is on" (F11): the column, read by identity.factor_on
@@ -229,7 +229,7 @@ func TestMFAConfirmEvent(t *testing.T) {
 	}
 }
 
-// A factor removed by POST /users/{id}/remove_factor: one row, the action remove_factor; the field is null (the database's copy, written again
+// A factor removed by POST /users/{id}/remove_authenticator: one row, the action remove_authenticator; the field is null (the database's copy, written again
 // when the factor's row went).
 func TestMFARemoveEvent(t *testing.T) {
 	t.Parallel()
@@ -241,9 +241,9 @@ func TestMFARemoveEvent(t *testing.T) {
 	r.sql(t, `UPDATE mfa SET last_step = 0`)
 	before := len(r.userRows(t))
 	r.remove(t, access, r.code(t, secret, 0), 204, "")
-	r.newest(t, before, "patch", id, 5, "") // the sign-up and its proof (2), the enrol_factor (3), the confirm (4)
+	r.newest(t, before, "patch", id, 5, "") // the sign-up and its proof (2), the enrol_authenticator (3), the confirm (4)
 	req := ev.last(t, z0.OpPatch)
-	if req.Action != "remove_factor" {
+	if req.Action != "remove_authenticator" {
 		t.Errorf("Match was given the action %q", req.Action)
 	}
 	if n := r.count(t, `SELECT count(*) FROM users WHERE mfa_confirmed_at IS NOT NULL`); n != 0 {
@@ -270,7 +270,7 @@ func TestForcedEnrolEvent(t *testing.T) {
 	secret := r.secretOf(t, ch)
 	r.confirmWith(t, ch, r.code(t, secret, 0), 200, "")
 	r.newest(t, before, "patch", id, 2, "")
-	if req := ev.last(t, z0.OpPatch); req.Action != "confirm_factor" || r.count(t, `SELECT count(*) FROM users WHERE mfa_confirmed_at IS NOT NULL`) != 1 {
+	if req := ev.last(t, z0.OpPatch); req.Action != "confirm_authenticator" || r.count(t, `SELECT count(*) FROM users WHERE mfa_confirmed_at IS NOT NULL`) != 1 {
 		t.Errorf("Match was given the action %q, or the copy is not set", req.Action)
 	}
 }

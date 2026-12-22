@@ -45,9 +45,9 @@ var memberPatches = map[string]string{
 	`{"email_verified_at":"2001-01-01T00:00:00Z"}`:                    "immutable",
 	`{"mfa_confirmed_at":null}`:                                       "generated",
 	`{"mfa_confirmed_at":"2001-01-01T00:00:00Z"}`:                     "generated",
-	`{"recovery_left":5}`:                                             "generated",
-	`{"mfa_pending_until":"2030-01-01T00:00:00Z"}`:                    "generated",
-	`{"mfa_locked_until":"2030-01-01T00:00:00Z"}`:                     "generated", // a null would repeat the stored one: a replace may repeat what a get showed
+	`{"recovery_codes_left":5}`:                                       "generated",
+	`{"authenticator_confirm_until":"2030-01-01T00:00:00Z"}`:          "generated",
+	`{"authenticator_locked_until":"2030-01-01T00:00:00Z"}`:           "generated", // a null would repeat the stored one: a replace may repeat what a get showed
 	`{"credentials_changed_at":null}`:                                 "immutable",
 	`{"credentials_changed_at":"2001-01-01T00:00:00Z"}`:               "immutable",
 	`{"email":"victim@example.com","email_key":"victim@example.com"}`: "immutable",
@@ -60,20 +60,20 @@ var memberPatches = map[string]string{
 // actionBodies are the module's actions (the three of a person's own writes: the administrator's four are judged by the rows, see offboard_z0_test.go) as a
 // request of the API would send them.
 var actionBodies = map[string]string{
-	"proof":  `{"email_verified_at":"2001-01-01T00:00:00Z","credentials_changed_at":"2001-01-01T00:00:00Z"}`,
-	"change": `{"email":"victim@example.com","email_key":"victim@example.com","email_verified_at":"2001-01-01T00:00:00Z"}`,
+	"verify_email":         `{"email_verified_at":"2001-01-01T00:00:00Z","credentials_changed_at":"2001-01-01T00:00:00Z"}`,
+	"confirm_email_change": `{"email":"victim@example.com","email_key":"victim@example.com","email_verified_at":"2001-01-01T00:00:00Z"}`,
 }
 
 // factorBodies are the two actions of the second factor that are the module's alone (Confirms) with the forged body of a request that names the
 // stamp: the actions take no input, so a request refuses it (400, 403 or 404 without a key), whoever sends it.
 var factorBodies = map[string]string{
-	"confirm_factor": `{"mfa_confirmed_at":"2001-01-01T00:00:00Z"}`,
-	"remove_factor":  `{"mfa_confirmed_at":null}`,
+	"confirm_authenticator": `{"mfa_confirmed_at":"2001-01-01T00:00:00Z"}`,
+	"remove_authenticator":  `{"mfa_confirmed_at":null}`,
 }
 
-// The Q7 stop test, as 18.8-PK made the copy the database's (IdentityPredicates.factor_on_set): the actions confirm_factor and remove_factor
+// The Q7 stop test, as 18.8-PK made the copy the database's (IdentityPredicates.factor_on_set): the actions confirm_authenticator and remove_authenticator
 // write no mfa_confirmed_at, with no input; the column follows the rows of the factors alone (a confirmed authenticator here), whatever action
-// is made (the control clear_on_remove_breaks: the old Hook cleared it on remove_factor while a factor was on).
+// is made (the control clear_on_remove_breaks: the old Hook cleared it on remove_authenticator while a factor was on).
 func TestTheFactorActionsLeaveTheCopyToTheRows(t *testing.T) {
 	t.Parallel()
 	r := newAppRig(t, nil, nil, nil)
@@ -87,20 +87,20 @@ func TestTheFactorActionsLeaveTheCopyToTheRows(t *testing.T) {
 		}
 		return null, fold
 	}
-	if err := r.m.ActUser(ctx, id, "confirm_factor", nil); err != nil {
+	if err := r.m.ActUser(ctx, id, "confirm_authenticator", nil); err != nil {
 		t.Fatal(err)
 	}
 	if null, fold := copyOf(); !null || !fold {
-		t.Errorf("confirm_factor with no authenticator: null %v, the fold %v", null, fold)
+		t.Errorf("confirm_authenticator with no authenticator: null %v, the fold %v", null, fold)
 	}
 	if _, err := r.pool.Exec(ctx, `INSERT INTO mfa (user_id, secret, confirmed_at) VALUES ($1, 'sealed', now())`, id); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.m.ActUser(ctx, id, "remove_factor", nil); err != nil {
+	if err := r.m.ActUser(ctx, id, "remove_authenticator", nil); err != nil {
 		t.Fatal(err)
 	}
 	if null, fold := copyOf(); null || !fold {
-		t.Errorf("remove_factor while an authenticator is on: null %v, the fold %v", null, fold)
+		t.Errorf("remove_authenticator while an authenticator is on: null %v, the fold %v", null, fold)
 	}
 }
 
@@ -123,7 +123,7 @@ func TestAPersonCannotSetMfaConfirmedAt(t *testing.T) {
 	}
 }
 
-// A person cannot prove their own address by the route: the action proof is the module's alone, so every row allowing it changes nothing.
+// A person cannot prove their own address by the route: the action verify_email is the module's alone, so every row allowing it changes nothing.
 func TestAPersonCannotProveTheirOwnAddressByTheRoute(t *testing.T) {
 	t.Parallel()
 	r := newAppRig(t, nil, nil, nil)
@@ -229,10 +229,10 @@ func TestEveryUserCreateNeedsTheHandlerMark(t *testing.T) {
 	}
 }
 
-// A person sees no control of proof or change on their own user, though the rows allow every write: the controls ask the same judge, which
+// A person sees no control of verify_email or confirm_email_change on their own user, though the rows allow every write: the controls ask the same judge, which
 // refuses a client's own question of an action the module confirms. The factor's actions are the module's own routes (overrides, served to a
 // person's own login): their controls are offered on the row's scope alone, never on that question (OverridePaths.mcp_as_rest), so the
-// person sees confirm_factor and remove_factor, the routes they call.
+// person sees confirm_authenticator and remove_authenticator, the routes they call.
 func TestAPersonSeesTheFactorRoutesButNoProofOrChangeControl(t *testing.T) {
 	t.Parallel()
 	r, id, access := guardRig(t)
@@ -241,12 +241,12 @@ func TestAPersonSeesTheFactorRoutesButNoProofOrChangeControl(t *testing.T) {
 	if c != 200 || !ok {
 		t.Fatalf("GET own: %d %v, want 200 with controls", c, out)
 	}
-	for _, a := range []string{"proof", "change"} {
+	for _, a := range []string{"verify_email", "confirm_email_change"} {
 		if _, ok := controls[a]; ok {
 			t.Errorf("a person sees the control %s", a)
 		}
 	}
-	for _, a := range []string{"confirm_factor", "remove_factor"} {
+	for _, a := range []string{"confirm_authenticator", "remove_authenticator"} {
 		if ctl, _ := controls[a].(map[string]any); ctl == nil || !strings.HasSuffix(ctl["href"].(string), "/users/"+id+"/"+a) {
 			t.Errorf("the person's own route %s has no control on their user: %v", a, controls[a])
 		}

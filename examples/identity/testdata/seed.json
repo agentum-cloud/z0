@@ -579,7 +579,7 @@
           "then": {"effect": "allow"},
           "when": {"all": [
             {"field": "$request.handler", "eq": "identity"},
-            {"field": "$request.action", "eq": "factor_reset"}
+            {"field": "$request.action", "eq": "reset_factors"}
           ]}
         },
         {
@@ -587,7 +587,7 @@
           "then": {"effect": "allow"},
           "when": {"all": [
             {"field": "$request.handler", "eq": "identity"},
-            {"field": "$request.action", "in": ["end_other_sessions", "change_password", "change_email", "enrol_factor", "regenerate_recovery", "start_link", "link", "begin_passkey", "add_passkey"]},
+            {"field": "$request.action", "in": ["end_other_sessions", "change_password", "request_email_change", "enrol_authenticator", "regenerate_recovery_codes", "begin_link", "link", "begin_passkey", "add_passkey"]},
             {"field": "id", "eq": {"ref": "$actor.id"}}
           ]}
         },
@@ -595,7 +595,7 @@
           "key": "admin-offboards",
           "then": {"effect": "allow"},
           "when": {"all": [
-            {"field": "$request.action", "in": ["end_sessions", "factor_reset", "disable", "enable"]},
+            {"field": "$request.action", "in": ["end_sessions", "reset_factors", "disable", "enable"]},
             {"field": "$request.kind", "eq": "person"},
             {"not": {"field": "$actor.via", "intersects": {"ref": "$actor.via"}}},
             {"field": "$request.token", "in": ["session", "access", "key", "oauth"]},

@@ -17,11 +17,11 @@ import (
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
-// G3 P2e: the second factor is four overrides of the user (POST /users/{id}/enrol_factor, confirm_factor, remove_factor, regenerate_recovery) and the
-// state is on the user (recovery_left, mfa_pending_until, mfa_locked_until, mfa_confirmed_at). Every test here calls the new paths; none goes through
+// G3 P2e: the second factor is four overrides of the user (POST /users/{id}/enrol_authenticator, confirm_authenticator, remove_authenticator, regenerate_recovery_codes) and the
+// state is on the user (recovery_codes_left, authenticator_confirm_until, authenticator_locked_until, mfa_confirmed_at). Every test here calls the new paths; none goes through
 // the shim of tokRig.ownRoute.
 
-// secretOf is the secret an enrol_factor answer carries.
+// secretOf is the secret an enrol_authenticator answer carries.
 func secretOf(t *testing.T, out map[string]any) []byte {
 	t.Helper()
 	secret, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(s(out, "secret"))
@@ -60,12 +60,12 @@ func TestOnlyAPersonSeesTheSecretOrTheCodes(t *testing.T) {
 	bobID, _ := r.user(t, "bob@example.com")
 	secret, _ := r.confirmed(t, tok)
 	key := s(r.mint(t, tok, mintBodyOf("agent"), 201), "key")
-	app := clientToken(t, r, id, "app", "users:enrol_factor", "users:confirm_factor", "users:remove_factor", "users:regenerate_recovery")
+	app := clientToken(t, r, id, "app", "users:enrol_authenticator", "users:confirm_authenticator", "users:remove_authenticator", "users:regenerate_recovery_codes")
 	bodies := map[string]string{
-		"enrol_factor":        `{}`,
-		"confirm_factor":      `{"code":"123456"}`,
-		"remove_factor":       `{"code":"` + r.code(t, secret, 0) + `"}`,
-		"regenerate_recovery": `{}`,
+		"enrol_authenticator":       `{}`,
+		"confirm_authenticator":     `{"code":"123456"}`,
+		"remove_authenticator":      `{"code":"` + r.code(t, secret, 0) + `"}`,
+		"regenerate_recovery_codes": `{}`,
 	}
 	before := r.factorState(t)
 	refused := func(name, token string, status int) {
@@ -96,7 +96,7 @@ func TestOnlyAPersonSeesTheSecretOrTheCodes(t *testing.T) {
 	}
 	// the control: the person's own login is not refused, so the refusals above are about the caller
 	r.sql(t, `UPDATE token SET amr = 'pwd otp mfa' WHERE kind = 'access' AND client_id IS NULL`)
-	if c, out, _ := r.do(t, "POST", poPath(id, "regenerate_recovery"), tok, `{}`); c != 200 || len(recoveryCodes(out)) != 10 {
+	if c, out, _ := r.do(t, "POST", poPath(id, "regenerate_recovery_codes"), tok, `{}`); c != 200 || len(recoveryCodes(out)) != 10 {
 		t.Fatalf("the person's own regenerate: %d %v", c, out)
 	}
 }
@@ -126,12 +126,12 @@ func TestTheSecretIsInNoTrace(t *testing.T) {
 		}
 		return out
 	}
-	first := secretOf(t, step("POST", poPath(id, "enrol_factor"), `{}`, 201))
-	second := secretOf(t, step("POST", poPath(id, "enrol_factor"), `{}`, 201)) // draws a new one, replaces the first
-	step("POST", poPath(id, "confirm_factor"), `{"code":"`+wrong+`"}`, 403)
-	codes := recoveryCodes(step("POST", poPath(id, "confirm_factor"), `{"code":"`+r.code(t, second, 0)+`"}`, 200))
+	first := secretOf(t, step("POST", poPath(id, "enrol_authenticator"), `{}`, 201))
+	second := secretOf(t, step("POST", poPath(id, "enrol_authenticator"), `{}`, 201)) // draws a new one, replaces the first
+	step("POST", poPath(id, "confirm_authenticator"), `{"code":"`+wrong+`"}`, 403)
+	codes := recoveryCodes(step("POST", poPath(id, "confirm_authenticator"), `{"code":"`+r.code(t, second, 0)+`"}`, 200))
 	step("GET", "/users/"+id, "", 200)
-	step("POST", poPath(id, "remove_factor"), `{"current":"`+current+`","code":"`+wrong2+`"}`, 403)
+	step("POST", poPath(id, "remove_authenticator"), `{"current":"`+current+`","code":"`+wrong2+`"}`, 403)
 	if len(codes) != 10 {
 		t.Fatalf("recovery codes: %v", codes)
 	}
@@ -168,19 +168,19 @@ func TestAConfirmWhoseTransactionFailsWritesNoRefusedEvent(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(old) })
 	const refused = "event=enrol outcome=refused"
-	secret := secretOf(t, r.call(t, "POST", poPath(id, "enrol_factor"), tok, `{}`, 201, ""))
-	r.call(t, "POST", poPath(id, "confirm_factor"), tok, `{"code":"Zq7wrongcode"}`, 403, "invalid_code")
+	secret := secretOf(t, r.call(t, "POST", poPath(id, "enrol_authenticator"), tok, `{}`, 201, ""))
+	r.call(t, "POST", poPath(id, "confirm_authenticator"), tok, `{"code":"Zq7wrongcode"}`, 403, "invalid_code")
 	if n := strings.Count(logs.String(), refused); n != 1 {
 		t.Fatalf("a wrong code wrote %d refused events, want 1: %s", n, logs)
 	}
 	r.sql(t, `CREATE FUNCTION zz_boom() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'boom'; END $$;
 		CREATE TRIGGER zz_mfa BEFORE UPDATE ON mfa FOR EACH ROW EXECUTE FUNCTION zz_boom()`)
-	r.call(t, "POST", poPath(id, "confirm_factor"), tok, `{"code":"`+r.code(t, secret, 0)+`"}`, 503, "")
+	r.call(t, "POST", poPath(id, "confirm_authenticator"), tok, `{"code":"`+r.code(t, secret, 0)+`"}`, 503, "")
 	if n := strings.Count(logs.String(), refused); n != 1 {
 		t.Errorf("a confirm whose transaction failed wrote a refused event: %d in all\n%s", n, logs)
 	}
 	r.sql(t, `DROP TRIGGER zz_mfa ON mfa`)
-	r.call(t, "POST", poPath(id, "confirm_factor"), tok, `{"code":"`+r.code(t, secret, 0)+`"}`, 200, "")
+	r.call(t, "POST", poPath(id, "confirm_authenticator"), tok, `{"code":"`+r.code(t, secret, 0)+`"}`, 200, "")
 }
 
 // Each enrolment draws a new secret and replaces the unconfirmed one: the first secret confirms nothing, the second confirms, and a factor that is
@@ -188,56 +188,56 @@ func TestAConfirmWhoseTransactionFailsWritesNoRefusedEvent(t *testing.T) {
 func TestTwoEnrolsDrawTwoSecrets(t *testing.T) {
 	t.Parallel()
 	r, id, tok := mfaUser(t, "ann@example.com")
-	first := secretOf(t, r.call(t, "POST", poPath(id, "enrol_factor"), tok, `{}`, 201, ""))
-	second := secretOf(t, r.call(t, "POST", poPath(id, "enrol_factor"), tok, `{}`, 201, ""))
+	first := secretOf(t, r.call(t, "POST", poPath(id, "enrol_authenticator"), tok, `{}`, 201, ""))
+	second := secretOf(t, r.call(t, "POST", poPath(id, "enrol_authenticator"), tok, `{}`, 201, ""))
 	if bytes.Equal(first, second) {
 		t.Fatal("two enrolments drew the same secret")
 	}
 	if n := r.count(t, `SELECT count(*) FROM mfa`); n != 1 {
 		t.Fatalf("%d factor rows, want the one the second enrolment replaced", n)
 	}
-	r.call(t, "POST", poPath(id, "confirm_factor"), tok, `{"code":"`+r.code(t, first, 0)+`"}`, 403, "invalid_code")
-	out := r.call(t, "POST", poPath(id, "confirm_factor"), tok, `{"code":"`+r.code(t, second, 0)+`"}`, 200, "")
+	r.call(t, "POST", poPath(id, "confirm_authenticator"), tok, `{"code":"`+r.code(t, first, 0)+`"}`, 403, "invalid_code")
+	out := r.call(t, "POST", poPath(id, "confirm_authenticator"), tok, `{"code":"`+r.code(t, second, 0)+`"}`, 200, "")
 	if n := len(recoveryCodes(out)); n != 10 {
 		t.Fatalf("the confirm answered %d recovery codes, want 10: %v", n, out)
 	}
 	before := r.factorState(t)
-	r.call(t, "POST", poPath(id, "enrol_factor"), tok, `{}`, 409, "mfa_enabled")
+	r.call(t, "POST", poPath(id, "enrol_authenticator"), tok, `{}`, 409, "mfa_enabled")
 	if r.factorState(t) != before {
 		t.Error("an enrolment against a factor that is on changed it")
 	}
 }
 
-// recovery_left, mfa_pending_until and mfa_confirmed_at follow the factor on the user: an enrolment shows an instant within confirm_ttl and no
+// recovery_codes_left, authenticator_confirm_until and mfa_confirmed_at follow the factor on the user: an enrolment shows an instant within confirm_ttl and no
 // count; the confirm shows ten codes and no pending instant; a use makes nine; a regenerate makes ten new ones and voids the old; a remove with a
 // recovery code empties all. (That no request writes a Generated field is memberPatches of users_guard_z0_test.go.)
 func TestRecoveryLeftFollowsConfirmUseRegenerateAndRemove(t *testing.T) {
 	t.Parallel()
 	r, id, tok := mfaUser(t, "ann@example.com")
 	user := func() map[string]any { return r.call(t, "GET", "/users/"+id, tok, "", 200, "") }
-	left := func() int { v, _ := user()["recovery_left"].(float64); return int(v) }
-	if out := user(); out["recovery_left"] != nil || s(out, "mfa_pending_until") != "" || s(out, "mfa_confirmed_at") != "" {
+	left := func() int { v, _ := user()["recovery_codes_left"].(float64); return int(v) }
+	if out := user(); out["recovery_codes_left"] != nil || s(out, "authenticator_confirm_until") != "" || s(out, "mfa_confirmed_at") != "" {
 		t.Fatalf("a user with no factor: %v", out)
 	}
-	secret := secretOf(t, r.call(t, "POST", poPath(id, "enrol_factor"), tok, `{}`, 201, ""))
+	secret := secretOf(t, r.call(t, "POST", poPath(id, "enrol_authenticator"), tok, `{}`, 201, ""))
 	out := user()
-	if until := instant(out, "mfa_pending_until"); !until.After(time.Now()) || until.After(time.Now().Add(11*time.Minute)) || out["recovery_left"] != nil {
-		t.Fatalf("a half-done enrolment: mfa_pending_until %q within the next 10 minutes, no codes: %v", s(out, "mfa_pending_until"), out)
+	if until := instant(out, "authenticator_confirm_until"); !until.After(time.Now()) || until.After(time.Now().Add(11*time.Minute)) || out["recovery_codes_left"] != nil {
+		t.Fatalf("a half-done enrolment: authenticator_confirm_until %q within the next 10 minutes, no codes: %v", s(out, "authenticator_confirm_until"), out)
 	}
-	codes := recoveryCodes(r.call(t, "POST", poPath(id, "confirm_factor"), tok, `{"code":"`+r.code(t, secret, 0)+`"}`, 200, ""))
-	if out := user(); len(codes) != 10 || left() != 10 || s(out, "mfa_pending_until") != "" || s(out, "mfa_confirmed_at") == "" {
-		t.Fatalf("after the confirm: %d codes, recovery_left %d: %v", len(codes), left(), out)
+	codes := recoveryCodes(r.call(t, "POST", poPath(id, "confirm_authenticator"), tok, `{"code":"`+r.code(t, secret, 0)+`"}`, 200, ""))
+	if out := user(); len(codes) != 10 || left() != 10 || s(out, "authenticator_confirm_until") != "" || s(out, "mfa_confirmed_at") == "" {
+		t.Fatalf("after the confirm: %d codes, recovery_codes_left %d: %v", len(codes), left(), out)
 	}
 	if !r.judge(t, id, "", codes[0]) || left() != 9 {
-		t.Fatalf("after a recovery code was used: recovery_left %d, want 9", left())
+		t.Fatalf("after a recovery code was used: recovery_codes_left %d, want 9", left())
 	}
 	r.sql(t, `UPDATE token SET amr = 'pwd otp mfa'`)
-	fresh := recoveryCodes(r.call(t, "POST", poPath(id, "regenerate_recovery"), tok, `{}`, 200, ""))
+	fresh := recoveryCodes(r.call(t, "POST", poPath(id, "regenerate_recovery_codes"), tok, `{}`, 200, ""))
 	if len(fresh) != 10 || left() != 10 || r.judge(t, id, "", codes[1]) || !r.judge(t, id, "", fresh[0]) || left() != 9 {
-		t.Fatalf("after a regenerate: %d new codes, recovery_left %d (the old code worked: %v)", len(fresh), left(), codes[1])
+		t.Fatalf("after a regenerate: %d new codes, recovery_codes_left %d (the old code worked: %v)", len(fresh), left(), codes[1])
 	}
-	r.call(t, "POST", poPath(id, "remove_factor"), tok, `{"recovery_code":"`+fresh[1]+`"}`, 204, "")
-	if out := user(); left() != 0 || s(out, "mfa_confirmed_at") != "" || out["recovery_left"] != nil {
+	r.call(t, "POST", poPath(id, "remove_authenticator"), tok, `{"recovery_code":"`+fresh[1]+`"}`, 204, "")
+	if out := user(); left() != 0 || s(out, "mfa_confirmed_at") != "" || out["recovery_codes_left"] != nil {
 		t.Fatalf("after the remove: %v", out)
 	}
 	if n := r.count(t, `SELECT count(*) FROM recovery`) + r.count(t, `SELECT count(*) FROM mfa`); n != 0 {

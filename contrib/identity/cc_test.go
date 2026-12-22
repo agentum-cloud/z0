@@ -94,7 +94,7 @@ func TestClientCredentialsIssuesOneAccessToken_Spec_RFC6749_4_4(t *testing.T) {
 			t.Errorf("amr %#v", p.Claims["amr"])
 		}
 		// the account of the machine user is not its own to change with it (a row with a client_id is no session, and makes no key)
-		for _, route := range [][2]string{{"POST", m.cfg.Prefix + "/keys"}, {"POST", "/users/" + actor + "/change_password"}, {"POST", "/users/" + actor + "/change_email"}} {
+		for _, route := range [][2]string{{"POST", m.cfg.Prefix + "/keys"}, {"POST", "/users/" + actor + "/change_password"}, {"POST", "/users/" + actor + "/request_email_change"}} {
 			req := httptest.NewRequest(route[0], route[1], strings.NewReader(`{}`))
 			req.Header.Set("Authorization", "Bearer "+tok)
 			req.Header.Set("Content-Type", "application/json")

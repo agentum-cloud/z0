@@ -7,7 +7,7 @@ A z0 app with users, through `contrib/identity` ([docs/identity.md](../../docs/i
   Each operation has its own scope (`notes:read`, `notes:list`, `notes:create`, `notes:update`, `notes:patch`, `notes:delete`), `z0.Scopes(resources())` lists
   them and `identity.WithScopes` takes that list; z0 holds a key or a client's token to the scope of the operation, so no row asks for it.
 - `identity.New`, then `z0.Run` with the module's `Options()` and `z0.WithAuth(resource, id.Verify, id.Issuer())`. `/auth/signup`, `/auth/login`,
-  `/auth/otp`, `/auth/otp/verify`, `/auth/token` and `/auth/revoke` are the module's routes, `POST /users/{id}/change_password` and `/users/{id}/change_email` its overrides of two actions of `user`; a key is core's `POST /api_keys`.
+  `/auth/otp`, `/auth/otp/verify`, `/auth/token` and `/auth/revoke` are the module's routes, `POST /users/{id}/change_password` and `/users/{id}/request_email_change` its overrides of two actions of `user`; a key is core's `POST /api_keys`.
 - The `mail` plugin (`contrib/mail`) with a transport function that sends the mail with `net/smtp` to a local Mailpit, so you read the codes in a web inbox with no account anywhere (`Z0_SMTP_ADDR=print` prints them to the terminal instead). A real server needs `smtp.PlainAuth` and TLS from your own configuration: the comment above `sender` says so.
 
 It is a module of its own (`replace` lines point at this checkout), so z0 itself imports no password library. There is no `.env`, and no secret in

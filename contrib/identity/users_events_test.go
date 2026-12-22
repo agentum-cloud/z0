@@ -18,7 +18,7 @@ import (
 func resetOf(t *testing.T, m *Identity, uid string) {
 	t.Helper()
 	ctx := appCtx(m)
-	err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error { return m.endCredentialsOf(tx, uid, "proof", nil, false) })
+	err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error { return m.endCredentialsOf(tx, uid, userActionVerifyEmail, nil, false) })
 	if err != nil {
 		t.Fatal(err)
 	}

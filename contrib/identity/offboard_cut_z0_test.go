@@ -12,16 +12,16 @@ import (
 
 // Review of 18.2d-3, findings H2, H3, M2 and L1: credentials of before a mark that no test presented, and the shipped row of the table of user.
 
-// Go test 5 (Lean L-b, the codes): a reset code asked for before end_sessions, before factor_reset, and before a disable and an enable is refused after
+// Go test 5 (Lean L-b, the codes): a reset code asked for before end_sessions, before reset_factors, and before a disable and an enable is refused after
 // them, with the module's collection unable to run (freeze: the code is still in the table, only the cut stops it); a code asked for after the mark works.
 // Mutation: `created_at > cutS` dropped from `judgeable` (verify.go).
 func TestAnOpenResetCodeOfBeforeTheMarkIsRefused(t *testing.T) {
 	t.Parallel()
-	for _, actions := range [][]string{{"end_sessions"}, {"factor_reset"}, {"disable", "enable"}} {
+	for _, actions := range [][]string{{"end_sessions"}, {"reset_factors"}, {"disable", "enable"}} {
 		t.Run(strings.Join(actions, "+"), func(t *testing.T) {
 			t.Parallel()
 			o := newOffboard(t)
-			if actions[0] == "factor_reset" {
+			if actions[0] == "reset_factors" {
 				o.r.confirmed(t, o.annTok)
 			}
 			ask := func() (challenge, code string) {
@@ -54,7 +54,7 @@ func TestAnOpenResetCodeOfBeforeTheMarkIsRefused(t *testing.T) {
 }
 
 // Go test 5 (Lean L-b, the enrolment challenge): the challenge of a login that the rows refuse until a factor is enrolled, made before a mark, opens no
-// step of the enrolment after it (the secret, the first code), whichever mark: end_sessions' and disable's, factor_reset's. The step before the mark
+// step of the enrolment after it (the secret, the first code), whichever mark: end_sessions' and disable's, reset_factors's. The step before the mark
 // is the control. Mutation: `created_at > cutS` dropped from the three reads of the enrol row (mfa_enrol.go: enrolUser, enrolSecret, confirmEnrol).
 func TestAnEnrolmentChallengeOfBeforeTheMarkOpensNoStep(t *testing.T) {
 	t.Parallel()

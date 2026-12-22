@@ -23,7 +23,7 @@ import (
 )
 
 // The four actions of an administrator on a user (z0-laws Offboard.lean, docs/identity.md "When someone leaves"): end_sessions, disable and enable,
-// made by core's route POST /users/{id}/{action} as the administrator, and factor_reset, the module's override at the same path (204), judged by the
+// made by core's route POST /users/{id}/{action} as the administrator, and reset_factors, the module's override at the same path (204), judged by the
 // rows of the table of user as the administrator, effective at the commit by the marks sessions_valid_after and factors_reset_at; the module's handler
 // only deletes the open codes after it. The people: ann leaves, bob is the administrator the rows name.
 
@@ -31,7 +31,7 @@ const annPassword = "correct horse battery"
 
 // offboardRow lets the person admin do the four actions on every user, and read one (the route reads the record for its ETag).
 func offboardRow(admin string) string {
-	return `{"key":"admin-offboards","when":{"all":[{"field":"$request.action","in":["end_sessions","factor_reset","disable","enable"]},` +
+	return `{"key":"admin-offboards","when":{"all":[{"field":"$request.action","in":["end_sessions","reset_factors","disable","enable"]},` +
 		`{"field":"$request.kind","eq":"person"},{"field":"$actor.id","eq":"` + admin + `"}]},"then":{"effect":"allow"}}`
 }
 
@@ -61,9 +61,9 @@ func (o *offboard) rows(t *testing.T, rows ...string) {
 	setTable(t, o.r.srv.URL, "user", rowsTable("", append([]string{ownUserRow, moduleWritesUser, moduleReadsUsers, moduleEndsOthers, adminReads(o.bob)}, rows...)...))
 }
 
-// acted is the status of an action that was made: factor_reset, the module's override, answers 204; core's route 200.
+// acted is the status of an action that was made: reset_factors, the module's override, answers 204; core's route 200.
 func acted(action string) int {
-	if action == "factor_reset" {
+	if action == "reset_factors" {
 		return http.StatusNoContent
 	}
 	return http.StatusOK
@@ -247,7 +247,7 @@ func TestAtTheCommitEveryFamilyOfItsCutIsRefused(t *testing.T) {
 	}{
 		{"disable", []string{"login", "key", "consent", "client token"}},
 		{"end_sessions", []string{"login", "consent", "client token"}},
-		{"factor_reset", []string{"login", "key", "consent", "client token"}},
+		{"reset_factors", []string{"login", "key", "consent", "client token"}},
 	} {
 		t.Run(c.action, func(t *testing.T) {
 			t.Parallel()
@@ -255,7 +255,7 @@ func TestAtTheCommitEveryFamilyOfItsCutIsRefused(t *testing.T) {
 			h := o.hold(t)
 			var secret []byte
 			var codes []string
-			if c.action == "factor_reset" {
+			if c.action == "reset_factors" {
 				secret, codes = o.r.confirmed(t, o.annTok)
 			}
 			o.freeze(t)
@@ -270,7 +270,7 @@ func TestAtTheCommitEveryFamilyOfItsCutIsRefused(t *testing.T) {
 			if n := o.r.count(t, `SELECT count(*) FROM token WHERE actor_id = '`+o.ann+`' AND deleted_at IS NULL AND kind = 'access'`); n == 0 {
 				t.Error("the collection ran: the test proves only the garbage")
 			}
-			if c.action == "factor_reset" {
+			if c.action == "reset_factors" {
 				if o.r.judge(t, o.ann, o.r.code(t, secret, 1), "") || o.r.judge(t, o.ann, "", codes[0]) {
 					t.Error("the factor or a recovery code of before is accepted")
 				}
@@ -320,7 +320,7 @@ func TestEnableRevivesNothingThatEnded(t *testing.T) {
 	}
 }
 
-// Go test 6 (the ruling of 2026-12-11, L1): the factor, its recovery codes and the password survive a disable and an enable; only factor_reset removes a factor.
+// Go test 6 (the ruling of 2026-12-11, L1): the factor, its recovery codes and the password survive a disable and an enable; only reset_factors removes a factor.
 func TestTheFactorAndThePasswordSurviveDisableAndEnable(t *testing.T) {
 	t.Parallel()
 	o := newOffboard(t)
@@ -358,8 +358,8 @@ func TestFactorResetIsACredentialChange(t *testing.T) {
 		t.Fatal("no recovery codes")
 	}
 	thaw := o.freezeCollect(t)
-	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 204 {
-		t.Fatalf("factor_reset: %d", c)
+	if c := o.act(t, o.bobTok, o.ann, "reset_factors"); c != 204 {
+		t.Fatalf("reset_factors: %d", c)
 	}
 	for _, q := range []string{`SELECT count(*) FROM mfa WHERE user_id = '` + o.ann + `'`, `SELECT count(*) FROM recovery WHERE user_id = '` + o.ann + `'`,
 		`SELECT count(*) FROM users WHERE id = '` + o.ann + `' AND mfa_confirmed_at IS NOT NULL`, `SELECT count(*) FROM api_keys WHERE actor_id = '` + o.ann + `' AND deleted_at IS NULL`,
@@ -393,8 +393,8 @@ func TestAFactorAfterTheResetWorksAndTheCollectionKeepsIt(t *testing.T) {
 	o := newOffboard(t)
 	secret, codes := o.r.confirmed(t, o.annTok)
 	thaw := o.freeze(t)
-	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 204 {
-		t.Fatalf("factor_reset: %d", c)
+	if c := o.act(t, o.bobTok, o.ann, "reset_factors"); c != 204 {
+		t.Fatalf("reset_factors: %d", c)
 	}
 	c, tk := o.r.login(t, "ann@example.com", annPassword) // the factor reads as none: the login is by the password alone
 	if c != 200 {
@@ -409,7 +409,7 @@ func TestAFactorAfterTheResetWorksAndTheCollectionKeepsIt(t *testing.T) {
 	}
 	thaw()
 	for range 2 { // the delivery, and again
-		if err := o.r.m.Collect(o.r.app.Context(context.Background()), o.ann, "factor_reset"); err != nil {
+		if err := o.r.m.Collect(o.r.app.Context(context.Background()), o.ann, "reset_factors"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -485,19 +485,19 @@ func TestTheCollectionIsIdempotentAndKeepsALaterLogin(t *testing.T) {
 }
 
 // Go tests 1 and 2 (M1): the rows judge the login's age and its methods. Under auth_age lte 300 a disable with an hour-old login is 403 and with a
-// fresh one 200; a row asking amr otp refuses factor_reset to a password-only login.
+// fresh one 200; a row asking amr otp refuses reset_factors to a password-only login.
 func TestAUserActionIsJudgedByTheAgeAndTheMethodsOfTheLogin(t *testing.T) {
 	t.Parallel()
 	o := newOffboard(t)
 	o.rows(t, `{"key":"admin-offboards","when":{"all":[{"field":"$request.action","in":["end_sessions","disable","enable"]},{"field":"$request.kind","eq":"person"},`+
 		`{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"$request.auth_age","lte":300},{"field":"$actor.id","eq":"`+o.bob+`"}]},"then":{"effect":"allow"}}`,
-		`{"key":"admin-resets-factors","when":{"all":[{"field":"$request.action","eq":"factor_reset"},{"field":"$request.amr","has":"otp"},{"field":"$actor.id","eq":"`+o.bob+`"}]},"then":{"effect":"allow"}}`)
+		`{"key":"admin-resets-factors","when":{"all":[{"field":"$request.action","eq":"reset_factors"},{"field":"$request.amr","has":"otp"},{"field":"$actor.id","eq":"`+o.bob+`"}]},"then":{"effect":"allow"}}`)
 	o.r.sql(t, `UPDATE token SET auth_time = now() - interval '1 hour' WHERE actor_id = $1 AND kind = 'access'`, o.bob)
 	if c := o.act(t, o.bobTok, o.ann, "disable"); c != 401 && c != 403 { // 401 is the step-up challenge of RFC 9470
 		t.Errorf("disable with a login an hour old: %d, want 401 or 403", c)
 	}
-	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 401 && c != 403 {
-		t.Errorf("factor_reset with a password-only login: %d, want 401 or 403", c)
+	if c := o.act(t, o.bobTok, o.ann, "reset_factors"); c != 401 && c != 403 {
+		t.Errorf("reset_factors with a password-only login: %d, want 401 or 403", c)
 	}
 	if n := o.r.count(t, `SELECT count(*) FROM users WHERE disabled_at IS NOT NULL OR factors_reset_at IS NOT NULL`); n != 0 {
 		t.Errorf("%d users marked by a refused action", n)
@@ -528,7 +528,7 @@ func TestAnAgentDoesTheActionByAKeyAndARowAndAScope(t *testing.T) {
 		t.Errorf("an agent with the scope and a row on its kind: %d, want 200", c)
 	}
 	o.rows(t) // the rows take the administrator away: the closed default
-	for _, action := range []string{"end_sessions", "factor_reset", "disable", "enable"} {
+	for _, action := range []string{"end_sessions", "reset_factors", "disable", "enable"} {
 		for who, tok := range map[string]string{"an agent the rows no longer name": agent, "bob under the closed default": o.bobTok} {
 			if c := o.act(t, tok, o.bob, action); c != 403 && c != 404 { // the engine hides a record its rows do not let the caller read
 				t.Errorf("%s makes %s: %d, want 403 or 404", who, action, c)
@@ -609,11 +609,11 @@ func TestTheEventsCarryTheAdministrator(t *testing.T) {
 	o := newOffboard(t)
 	o.r.confirmed(t, o.annTok)
 	o.freeze(t)
-	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 204 {
-		t.Fatalf("factor_reset: %d", c)
+	if c := o.act(t, o.bobTok, o.ann, "reset_factors"); c != 204 {
+		t.Fatalf("reset_factors: %d", c)
 	}
-	if n := o.r.count(t, `SELECT count(*) FROM z0_outbox WHERE resource = 'user' AND record_id = '`+o.ann+`' AND action = 'factor_reset' AND actor = '`+o.bob+`'`); n == 0 {
-		t.Error("the event of factor_reset does not carry the administrator")
+	if n := o.r.count(t, `SELECT count(*) FROM z0_outbox WHERE resource = 'user' AND record_id = '`+o.ann+`' AND action = 'reset_factors' AND actor = '`+o.bob+`'`); n == 0 {
+		t.Error("the event of reset_factors does not carry the administrator")
 	}
 	if n := o.r.count(t, `SELECT count(*) FROM users WHERE id = '`+o.ann+`' AND mfa_confirmed_at IS NULL AND updated_by = '`+o.bob+`'`); n != 1 {
 		t.Error("the write that clears mfa_confirmed_at is not the administrator's")
@@ -700,7 +700,7 @@ func TestWhatTheMarkCutPresentsIssuesNothing(t *testing.T) {
 	}
 }
 
-// REVIEW-NOTES point 2: factor_reset clears mfa_confirmed_at in its own write, so no reader of the field (a row of session, the owner check) sees a factor the
+// REVIEW-NOTES point 2: reset_factors clears mfa_confirmed_at in its own write, so no reader of the field (a row of session, the owner check) sees a factor the
 // reset ended between the commit and the collection; the collection cannot run here (freeze). Mutation: the clear dropped from the Hook of User.
 func TestAFactorResetClearsTheFactorMarkAtTheCommit(t *testing.T) {
 	t.Parallel()
@@ -710,11 +710,11 @@ func TestAFactorResetClearsTheFactorMarkAtTheCommit(t *testing.T) {
 	if n := o.r.count(t, `SELECT count(*) FROM users WHERE id = '`+o.ann+`' AND mfa_confirmed_at IS NOT NULL`); n != 1 {
 		t.Fatal("the factor mark is not set before: the test would prove nothing")
 	}
-	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 204 {
-		t.Fatalf("factor_reset: %d", c)
+	if c := o.act(t, o.bobTok, o.ann, "reset_factors"); c != 204 {
+		t.Fatalf("reset_factors: %d", c)
 	}
 	if n := o.r.count(t, `SELECT count(*) FROM users WHERE id = '`+o.ann+`' AND mfa_confirmed_at IS NULL AND factors_reset_at IS NOT NULL`); n != 1 {
-		t.Error("at the commit of factor_reset mfa_confirmed_at is still set")
+		t.Error("at the commit of reset_factors mfa_confirmed_at is still set")
 	}
 }
 
@@ -739,16 +739,16 @@ func (o *offboard) unreset(t *testing.T, keys, grants int) {
 func TestAStaleAdministratorsFactorResetIsAStepUp(t *testing.T) {
 	t.Parallel()
 	o := newOffboard(t)
-	o.rows(t, `{"key":"admin-resets","when":{"all":[{"field":"$request.action","eq":"factor_reset"},{"field":"$request.kind","eq":"person"},{"field":"$request.auth_age","lte":300},{"field":"$actor.id","eq":"`+o.bob+`"}]},"then":{"effect":"allow"}}`)
+	o.rows(t, `{"key":"admin-resets","when":{"all":[{"field":"$request.action","eq":"reset_factors"},{"field":"$request.kind","eq":"person"},{"field":"$request.auth_age","lte":300},{"field":"$actor.id","eq":"`+o.bob+`"}]},"then":{"effect":"allow"}}`)
 	o.r.confirmed(t, o.annTok)
 	o.r.sql(t, `UPDATE token SET auth_time = now() - interval '1 hour' WHERE actor_id = $1 AND kind = 'access'`, o.bob)
-	c, out, h := o.r.do(t, "POST", "/users/"+o.ann+"/factor_reset", o.bobTok, `{}`)
+	c, out, h := o.r.do(t, "POST", "/users/"+o.ann+"/reset_factors", o.bobTok, `{}`)
 	if c != 401 || out["max_age"] != float64(0) || !strings.Contains(h.Get("WWW-Authenticate"), `max_age="0"`) {
 		t.Errorf("a stale administrator's factor reset: %d %v %q, want the 401 step-up with max_age 0", c, out, h.Get("WWW-Authenticate"))
 	}
 	o.unreset(t, 0, 0)
 	_, tk := o.r.login(t, "bob@example.com", annPassword)
-	if c := o.act(t, s(tk, "access_token"), o.ann, "factor_reset"); c != 204 {
+	if c := o.act(t, s(tk, "access_token"), o.ann, "reset_factors"); c != 204 {
 		t.Errorf("a fresh administrator's factor reset: %d, want 204", c)
 	}
 }
@@ -760,27 +760,27 @@ func TestAStaleAdministratorsFactorResetIsAStepUp(t *testing.T) {
 func TestAnAdminRowThatNeedsMFAJudgesTheAdministratorsLogin(t *testing.T) {
 	t.Parallel()
 	o := newOffboard(t)
-	o.rows(t, `{"key":"admin-resets-mfa","when":{"all":[{"field":"$request.action","eq":"factor_reset"},{"field":"$request.amr","has":"mfa"},{"field":"$actor.id","eq":"`+o.bob+`"}]},"then":{"effect":"allow"}}`)
+	o.rows(t, `{"key":"admin-resets-mfa","when":{"all":[{"field":"$request.action","eq":"reset_factors"},{"field":"$request.amr","has":"mfa"},{"field":"$actor.id","eq":"`+o.bob+`"}]},"then":{"effect":"allow"}}`)
 	o.r.confirmed(t, o.annTok)
-	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 401 && c != 403 {
+	if c := o.act(t, o.bobTok, o.ann, "reset_factors"); c != 401 && c != 403 {
 		t.Errorf("an administrator whose login has no mfa: %d, want 401 or 403", c)
 	}
 	o.unreset(t, 0, 0)
 	o.r.sql(t, `UPDATE token SET amr = 'pwd otp mfa' WHERE actor_id = $1 AND kind = 'access'`, o.bob)
-	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 204 {
+	if c := o.act(t, o.bobTok, o.ann, "reset_factors"); c != 204 {
 		t.Errorf("an administrator whose login has mfa: %d, want 204", c)
 	}
 }
 
-// B' (18.7), the hole of shipping the handler's row alone: identity-resets-factors admits the module's write of factor_reset for whoever it acts for,
-// so the override first asks the rows of the action as the caller. An agent key of bob that holds users:read and users:factor_reset (core's override
+// B' (18.7), the hole of shipping the handler's row alone: identity-resets-factors admits the module's write of reset_factors for whoever it acts for,
+// so the override first asks the rows of the action as the caller. An agent key of bob that holds users:read and users:reset_factors (core's override
 // lets it through to the handler), with no row naming an agent, is refused and writes nothing. Mutation: the Allowed of the action dropped from factorReset.
 func TestAScopeHolderWithoutTheAdminRowCannotResetAFactor(t *testing.T) {
 	t.Parallel()
 	o := newOffboard(t)
 	o.r.confirmed(t, o.annTok)
-	key := s(o.r.mint(t, o.bobTok, `{"name":"k","kind":"agent","scopes":["users:read","users:factor_reset"],"audience":["`+resource+`"]}`, 201), "key")
-	if c, out := o.actBody(t, key, o.ann, "factor_reset", `{}`); c != 403 {
+	key := s(o.r.mint(t, o.bobTok, `{"name":"k","kind":"agent","scopes":["users:read","users:reset_factors"],"audience":["`+resource+`"]}`, 201), "key")
+	if c, out := o.actBody(t, key, o.ann, "reset_factors", `{}`); c != 403 {
 		t.Errorf("an agent with the scope and no row: %d %v, want 403", c, out)
 	}
 	o.unreset(t, 0, 0)
@@ -797,7 +797,7 @@ func TestARefusedDeleteFailsTheWholeFactorReset(t *testing.T) {
 	o.r.confirmed(t, o.annTok)
 	deny := `{"key":"no-module","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"},{"field":"actor_id","eq":"` + o.ann + `"}]},"then":{"effect":"deny"}}`
 	setTable(t, o.r.srv.URL, "oauth_grant", rowsTable(grantInputs, deny, ownGrants, moduleEndsGrants, moduleEndsCutGrants))
-	if c := o.act(t, o.bobTok, o.ann, "factor_reset"); c != 403 {
+	if c := o.act(t, o.bobTok, o.ann, "reset_factors"); c != 403 {
 		t.Errorf("a factor reset whose grant delete is refused: %d, want 403\n%s", c, out.String())
 	}
 	o.unreset(t, 1, 1)

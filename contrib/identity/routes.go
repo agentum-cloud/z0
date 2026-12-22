@@ -42,8 +42,8 @@ func (m *Identity) routes() []z0.Route {
 		Handler: http.HandlerFunc(m.changePassword),
 	}, {
 		Method:  http.MethodPost,
-		Path:    "/users/{id}/change_email",
-		ID:      "change_email_user",
+		Path:    "/users/{id}/request_email_change",
+		ID:      "request_email_change_user",
 		Summary: "Ask to change the caller's address: a code is sent to the new address, and it changes when the code is verified at otp/verify",
 		Status:  http.StatusAccepted,
 		Body:    emailBody,
@@ -51,8 +51,8 @@ func (m *Identity) routes() []z0.Route {
 		Handler: http.HandlerFunc(m.requestEmailChange),
 	}, {
 		Method:  http.MethodPost,
-		Path:    "/users/{id}/factor_reset",
-		ID:      "factor_reset_user",
+		Path:    "/users/{id}/reset_factors",
+		ID:      "reset_factors_user",
 		Summary: "An administrator removes the user's second factor and recovery codes: the user's keys, consents and links of before are deleted with them",
 		Status:  http.StatusNoContent,
 		Handler: http.HandlerFunc(m.resetFactors),
@@ -74,24 +74,24 @@ func (m *Identity) routes() []z0.Route {
 }
 
 // factorRoutes are the overrides of the second factor of a user, each on the caller's own record (a person's login, no Via): the answer of
-// enrol_factor holds the secret and the otpauth link, shown once; confirm_factor and regenerate_recovery answer the recovery codes, a list of
+// enrol_authenticator holds the secret and the otpauth link, shown once; confirm_authenticator and regenerate_recovery_codes answer the recovery codes, a list of
 // strings (z0.Strings: for an Answer only), once.
 func (m *Identity) factorRoutes() []z0.Route {
 	post := http.MethodPost
 	return []z0.Route{{
-		Method: post, Path: "/users/{id}/enrol_factor", ID: "enrol_factor_user", Status: http.StatusCreated,
+		Method: post, Path: "/users/{id}/enrol_authenticator", ID: "enrol_authenticator_user", Status: http.StatusCreated,
 		Summary: "Ask for a new authenticator: the secret and its otpauth link, shown once",
 		Body:    enrolBody, Answer: z0.Body{z0.String("secret"), z0.String("uri")}, Handler: http.HandlerFunc(m.mfaEnrol),
 	}, {
-		Method: post, Path: "/users/{id}/confirm_factor", ID: "confirm_factor_user",
+		Method: post, Path: "/users/{id}/confirm_authenticator", ID: "confirm_authenticator_user",
 		Summary: "Confirm the new authenticator with its first code: the recovery codes are answered once as recovery_codes",
 		Body:    confirmBody, Answer: z0.Body{z0.Strings("recovery_codes")}, Handler: http.HandlerFunc(m.mfaConfirm),
 	}, {
-		Method: post, Path: "/users/{id}/remove_factor", ID: "remove_factor_user", Status: http.StatusNoContent,
+		Method: post, Path: "/users/{id}/remove_authenticator", ID: "remove_authenticator_user", Status: http.StatusNoContent,
 		Summary: "Remove the second factor, against a code of the authenticator or a recovery code",
 		Body:    removeBody, Handler: http.HandlerFunc(m.mfaRemove),
 	}, {
-		Method: post, Path: "/users/{id}/regenerate_recovery", ID: "regenerate_recovery_user",
+		Method: post, Path: "/users/{id}/regenerate_recovery_codes", ID: "regenerate_recovery_codes_user",
 		Summary: "Make new recovery codes, the old ones void: they are answered once as recovery_codes, from a login that used the second factor",
 		Body:    enrolBody, Answer: z0.Body{z0.Strings("recovery_codes")}, Handler: http.HandlerFunc(m.mfaRegenerate),
 	}}
@@ -118,17 +118,17 @@ func (m *Identity) passkeyRoutes() []z0.Route {
 }
 
 // linkRoutes are the overrides of the link of a user to another provider's sign-in, each on the caller's own record (a person's login, no Via):
-// start_link answers the nonce the identity proof must carry, once; link verifies the proof and makes the login_identity. Both answer 404 until
+// begin_link answers the nonce the identity proof must carry, once; link verifies the proof and makes the login_identity. Both answer 404 until
 // [Identity.Linked] was called.
 func (m *Identity) linkRoutes() []z0.Route {
 	post := http.MethodPost
 	return []z0.Route{{
-		Method: post, Path: "/users/{id}/start_link", ID: "start_link_user", Status: http.StatusAccepted,
+		Method: post, Path: "/users/{id}/begin_link", ID: "begin_link_user", Status: http.StatusAccepted,
 		Summary: "Ask for the nonce of a link to another provider's sign-in: it is answered once as challenge, and the provider's token must carry it",
 		Body:    enrolBody, Answer: z0.Body{z0.String("challenge"), z0.Int("expires_in")}, Handler: http.HandlerFunc(m.beginLink),
 	}, {
 		Method: post, Path: "/users/{id}/link", ID: "link_user", Status: http.StatusCreated,
-		Summary: "Link another provider's sign-in to the caller's account: the provider's token (proof) holds the nonce of start_link and this API's audience",
+		Summary: "Link another provider's sign-in to the caller's account: the provider's token (proof) holds the nonce of begin_link and this API's audience",
 		Body:    linkBody, Answer: z0.Body{z0.String("link_id").NotEdge().Comment("The id of the login_identity the link made.")}, Handler: http.HandlerFunc(m.link),
 	}}
 }
@@ -156,9 +156,9 @@ func (m *Identity) signInRoutes() []z0.Route {
 		withBody(passkeyOptionsBody, public(post, p+"/login/passkey/options", "login_passkey_options", "The options of a sign-in with a passkey (WebAuthn PublicKeyCredentialRequestOptionsJSON), the same for everybody but the challenge; with the challenge of a login's second step, for that step", 0, m.passkeyOptions)),
 		public(post, p+"/login/passkey", "login_passkey", "Sign in with a passkey (WebAuthn AuthenticationResponseJSON), or, with the challenge of a login's second step, answer it", 0, m.passkeyLogin, "create_session"),
 		withBody(enrolChallengeBody, public(post, p+"/login/mfa/enrol", "login_mfa_enrol", "Set up the second factor a login is refused for: the secret of a new authenticator and its otpauth link", http.StatusCreated, m.loginEnrol)),
-		withBody(enrolConfirmBody, public(post, p+"/login/mfa/enrol/confirm", "login_mfa_enrol_confirm", "Confirm the new authenticator with its first code: the pair of the login and the recovery codes, shown once", 0, m.loginEnrolConfirm, "confirm_factor_user", "create_session")),
+		withBody(enrolConfirmBody, public(post, p+"/login/mfa/enrol/confirm", "login_mfa_enrol_confirm", "Confirm the new authenticator with its first code: the pair of the login and the recovery codes, shown once", 0, m.loginEnrolConfirm, "confirm_authenticator_user", "create_session")),
 		withBody(otpBody, public(post, p+"/otp", "otp", "Ask for a code by mail, to verify an address or to reset a password; the answer is the same for every address", http.StatusAccepted, m.otp)),
-		withBody(verifyBody, public(post, p+"/otp/verify", "otp_verify", "Prove an address with the code of a mail: verify an address, reset a password or complete a change of address", 0, m.otpVerify, "proof_user", "change_user")),
+		withBody(verifyBody, public(post, p+"/otp/verify", "otp_verify", "Prove an address with the code of a mail: verify an address, reset a password or complete a change of address", 0, m.otpVerify, "verify_email_user", "confirm_email_change_user")),
 		withBody(inviteBody, public(post, p+"/invitations/accept", "invitations_accept", "Accept an invitation with the token of its mail; no session is started", http.StatusNoContent, m.acceptInvitation, "accept_invitation")),
 	}
 }
@@ -195,7 +195,7 @@ func (m *Identity) pageRoutes() []z0.Route {
 		public(get, loginPath, "login_page", "The login page of an authorization request", 0, read(m.loginPage)),
 		public(post, loginPath, "login_submit", "The login form", 0, write(m.loginSubmit), "create_session"),
 		public(post, mfaPath, "mfa_submit", "The form of the second step of a login", 0, write(m.mfaSubmit), "create_session"),
-		public(post, mfaPath+"/enrol", "mfa_enrol_submit", "The form that turns on the second factor of a login", 0, write(m.enrolSubmit), "confirm_factor_user", "create_session"),
+		public(post, mfaPath+"/enrol", "mfa_enrol_submit", "The form that turns on the second factor of a login", 0, write(m.enrolSubmit), "confirm_authenticator_user", "create_session"),
 		public(post, loginPath+"/passkey", "login_passkey_submit", "The login page's sign-in with a passkey (the AuthenticationResponseJSON its script made)", 0, write(m.passkeySubmit(false)), "create_session"),
 		public(post, mfaPath+"/passkey", "mfa_passkey_submit", "The second step of a login answered with a passkey (the AuthenticationResponseJSON the page's script made)", 0, write(m.passkeySubmit(true)), "create_session"),
 		public(get, consentPath, "consent_page", "The consent page of an authorization request", 0, read(m.consentPage)),

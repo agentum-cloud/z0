@@ -70,7 +70,7 @@ func (c challenge) answer(w http.ResponseWriter) {
 // key, the new one or the one that held it; $3 whether it was made): the password row of a new user and a verify challenge for it, or, for a
 // taken key, nothing but a challenge with no user. A password row is made only when a password was given ($2 is not empty: a sign-up with an
 // identity proof has none), and the pair of the proof ($9 issuer, $10 subject, NULL for a password) is kept with the challenge of a new user only: the
-// pair is linked when its code is verified (the client the sign-up went through is on the user's row, signup_client, which the verify reads).
+// pair is linked when its code is verified (the client the sign-up went through is on the user's row, signup_client_id, which the verify reads).
 // It returns the address of the user $1 (the one a taken key's message is told to); no row when $1 is no user. A row that names the new user reads,
 // in the same statement, that the user can act; a challenge of a taken key names no user and reads nothing.
 const signupSQL = `
@@ -83,7 +83,7 @@ SELECT email FROM users WHERE id = $1::uuid`
 
 // otpSQL makes a challenge for an address, bound to the purpose: a user it is for (a live one: for a verify, an unverified one; for a
 // reset, any), or none, in the same one statement. It returns the user and the address to mail, NULL for none. It keeps no pair and no client: a
-// resend links nobody, and the verify of a user who signed up through a client asks that client's mode again from the user's row (signup_client).
+// resend links nobody, and the verify of a user who signed up through a client asks that client's mode again from the user's row (signup_client_id).
 const otpSQL = `
 WITH u AS (SELECT id, email FROM users WHERE email_key = $3 AND deleted_at IS NULL AND identity.can_login(id)
            AND ($4::text = 'reset' OR email_verified_at IS NULL))

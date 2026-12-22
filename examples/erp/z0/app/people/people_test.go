@@ -303,7 +303,7 @@ func TestCase08TerminateOnLastDay(t *testing.T) {
 	if c, out := w.PatchOut(hr, "/employees/"+emp, `{"leaves_at":"`+in(time.Second)+`"}`); !erptest.Refused(c, out, "default") {
 		t.Errorf("HR writes leaves_at by a patch: %d %v", c, out)
 	}
-	// Leo's address changes (identity's change_email, here by SQL): no invitation names his user's address now, so the offboard reaches him
+	// Leo's address changes (identity's request_email_change, here by SQL): no invitation names his user's address now, so the offboard reaches him
 	// through the link alone (people_hired)
 	if _, err := w.Pool.Exec(t.Context(), `UPDATE users SET email = 'leo.moved@example.com', email_key = 'leo.moved@example.com' WHERE id = $1`, w.UserID("leo")); err != nil {
 		t.Fatalf("Leo's new address: %v", err)
@@ -751,12 +751,12 @@ func act(w *erptest.World, tok, reader, path, action, body string) (int, map[str
 // enrol turns on a TOTP second factor for the person of tok, as an authenticator app would.
 func enrol(w *erptest.World, tok, uid string) {
 	w.T.Helper()
-	c, out, _ := w.Do(tok, "POST", "/users/"+uid+"/enrol_factor", `{}`)
+	c, out, _ := w.Do(tok, "POST", "/users/"+uid+"/enrol_authenticator", `{}`)
 	secret, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(fmt.Sprint(out["secret"]))
 	if c != 201 || err != nil {
 		w.T.Fatalf("enrol: %d %v %v", c, out, err)
 	}
-	if c, out, _ := w.Do(tok, "POST", "/users/"+uid+"/confirm_factor", `{"code":"`+totp(secret, time.Now())+`"}`); c != 200 {
+	if c, out, _ := w.Do(tok, "POST", "/users/"+uid+"/confirm_authenticator", `{"code":"`+totp(secret, time.Now())+`"}`); c != 200 {
 		w.T.Fatalf("confirm: %d %v", c, out)
 	}
 }

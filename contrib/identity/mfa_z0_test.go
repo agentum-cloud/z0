@@ -113,14 +113,14 @@ func instant(out map[string]any, field string) time.Time {
 func (r *tokRig) factor(t *testing.T, token, state string, left int) {
 	t.Helper()
 	out := r.call(t, "GET", "/users/"+r.tokenUser(t, token), token, "", 200, "")
-	got, n := "none", 0 // recovery_left is empty with no code
+	got, n := "none", 0 // recovery_codes_left is empty with no code
 	switch {
 	case s(out, "mfa_confirmed_at") != "":
 		got = "on"
-	case instant(out, "mfa_pending_until").After(time.Now()): // a past instant is not pending: the reader compares it with now
+	case instant(out, "authenticator_confirm_until").After(time.Now()): // a past instant is not pending: the reader compares it with now
 		got = "pending"
 	}
-	if v, ok := out["recovery_left"].(float64); ok {
+	if v, ok := out["recovery_codes_left"].(float64); ok {
 		n = int(v)
 	}
 	if got != state || n != left {
@@ -173,12 +173,12 @@ func TestMFAEnrollPendingUntilProven(t *testing.T) {
 	confirm("000000x", 403)
 	confirm(r.code(t, secret, 2), 403)
 	r.factor(t, tok, "pending", 0)
-	// a trigger cannot fire when time passes: the lapsed enrolment shows a PAST mfa_pending_until, which is not pending, and no row was rewritten for it
+	// a trigger cannot fire when time passes: the lapsed enrolment shows a PAST authenticator_confirm_until, which is not pending, and no row was rewritten for it
 	r.sql(t, `UPDATE mfa SET created_at = now() - interval '11 minutes', pending_until = now() - interval '1 minute'`)
 	confirm(r.code(t, secret, 0), 403)
 	out := r.call(t, "GET", "/users/"+r.tokenUser(t, tok), tok, "", 200, "")
-	if until := instant(out, "mfa_pending_until"); until.IsZero() || !until.Before(time.Now()) {
-		t.Fatalf("a lapsed enrolment shows mfa_pending_until %q, want a past instant", s(out, "mfa_pending_until"))
+	if until := instant(out, "authenticator_confirm_until"); until.IsZero() || !until.Before(time.Now()) {
+		t.Fatalf("a lapsed enrolment shows authenticator_confirm_until %q, want a past instant", s(out, "authenticator_confirm_until"))
 	}
 	r.factor(t, tok, "none", 0)
 	r.sql(t, `UPDATE mfa SET created_at = now() - interval '9 minutes', pending_until = now() + interval '1 minute'`)

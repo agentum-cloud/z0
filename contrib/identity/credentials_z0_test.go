@@ -406,13 +406,13 @@ func TestTheKeysTheModuleEndsLeaveOutboxRows(t *testing.T) {
 
 func digestOfToken(token string) []byte { d := sha256.Sum256([]byte(token)); return d[:] }
 
-// The module's proof of the user is its own confirmed fact (Handler.Confirms): a row that denies the actions proof, change and factor of every user
+// The module's proof of the user is its own confirmed fact (Handler.Confirms): a row that denies the confirmed actions (userConfirms) of every user
 // refuses nothing of it. The reset commits (200), the new password logs in, the old one does not, the keys stop and the user has its stamp, with
 // no row of the application for the proof at all.
 func TestADenyRowCannotRefuseTheModulesProofOfTheUser(t *testing.T) {
 	t.Parallel()
 	c := newCreds(t, 0, nil)
-	deny := `{"key":"no-facts","when":{"all":[{"field":"$request.action","in":["proof","change","confirm_factor","remove_factor"]}]},"then":{"effect":"deny"}}`
+	deny := `{"key":"no-facts","when":{"all":[{"field":"$request.action","in":["verify_email","confirm_email_change","confirm_authenticator","remove_authenticator"]}]},"then":{"effect":"deny"}}`
 	setTable(t, c.r.srv.URL, "user", rowsTable("", deny, ownUserRow, moduleWritesUser, moduleReadsUsers))
 	if code, body := c.reset(t, "a brand new password"); code != 200 {
 		t.Fatalf("the reset under a deny row for the proof: %d %v, want 200", code, body)

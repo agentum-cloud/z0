@@ -745,7 +745,7 @@ const rowsPerChunk = 1000
 // codesToPrune deletes the codes of a mail past their end, used or not, of a user or of none (a stranger's /otp, the sign-up or the change to a
 // taken address), whose address would otherwise stay for ever, out of reach of every erase: a hard delete, as the module's other deletes of a code.
 // No guess is judged against such a code (judgeable reads expires_at <= now(), the complement). No code is kept for the client of a sign-up: the
-// door a user came through is on the user's row (users.signup_client), so a verify asks the client's mode again whatever codes are left
+// door a user came through is on the user's row (users.signup_client_id), so a verify asks the client's mode again whatever codes are left
 // (Accounts.account_through_admitted_door). Two marks keep their own value (identity.mark_floor reads OLD for sessions_valid_after and
 // factors_reset_at, Offboard.raise), and the stamp of a credential change reads its own (credentialsStamp): a code gone from issued_max lowers none.
 const codesToPrune = `DELETE FROM otp o WHERE o.expires_at <= now()`

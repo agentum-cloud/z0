@@ -327,7 +327,7 @@ var writers = map[string]func(m *Identity, app *z0.App, uid string) func(context
 	},
 	"end_credentials": func(m *Identity, app *z0.App, uid string) func(context.Context) error {
 		return func(ctx context.Context) error {
-			return z0.Do(app.Context(ctx), z0.AsHandler(m.self), func(tx z0.Tx) error { return m.endCredentialsOf(tx, uid, "proof", nil, false) })
+			return z0.Do(app.Context(ctx), z0.AsHandler(m.self), func(tx z0.Tx) error { return m.endCredentialsOf(tx, uid, userActionVerifyEmail, nil, false) })
 		}
 	},
 	"the user's delete": func(m *Identity, app *z0.App, uid string) func(context.Context) error {

@@ -29,12 +29,12 @@ func (r *tokRig) setFailures(t *testing.T, n int) {
 	r.sql(t, `UPDATE mfa SET failures = $1::bigint, failed_at = now(), last_step = 0, locked_until = CASE WHEN $1::bigint >= 10 THEN now() + interval '1 hour' END`, n)
 }
 
-// locked is whether GET /users/{id} of the token's user shows the lock of the authenticator: mfa_locked_until (kept by the trigger of mfa)
+// locked is whether GET /users/{id} of the token's user shows the lock of the authenticator: authenticator_locked_until (kept by the trigger of mfa)
 // is an instant still to come. An instant that has passed stays in the field (no clock moves a row), so a client compares it with its now.
 func (r *tokRig) locked(t *testing.T, token string) bool {
 	t.Helper()
 	out := r.call(t, "GET", "/users/"+r.tokenUser(t, token), token, "", 200, "")
-	until, err := time.Parse(time.RFC3339Nano, s(out, "mfa_locked_until"))
+	until, err := time.Parse(time.RFC3339Nano, s(out, "authenticator_locked_until"))
 	return err == nil && until.After(time.Now())
 }
 
@@ -97,13 +97,13 @@ func TestAFutureFailedAtKeepsTheCount(t *testing.T) {
 	}
 }
 
-// remove asks POST /users/{id}/remove_factor (the shim of DELETE {Prefix}/mfa) with a TOTP code, past the throttle.
+// remove asks POST /users/{id}/remove_authenticator (the shim of DELETE {Prefix}/mfa) with a TOTP code, past the throttle.
 func (r *tokRig) remove(t *testing.T, token, code string, status int, answer string) {
 	t.Helper()
-	r.call(t, "POST", poPath(r.tokenUser(t, token), "remove_factor"), token, `{"code":"`+code+`"}`, status, answer)
+	r.call(t, "POST", poPath(r.tokenUser(t, token), "remove_authenticator"), token, `{"code":"`+code+`"}`, status, answer)
 }
 
-// A lock that ended shows a PAST mfa_locked_until (no clock moves a row, so the instant stays) and refuses nothing: the next attempt is judged, and a
+// A lock that ended shows a PAST authenticator_locked_until (no clock moves a row, so the instant stays) and refuses nothing: the next attempt is judged, and a
 // wrong code that does not reach the cap starts a new count and clears the instant; the right code then works.
 func TestALockThatEndedShowsAPastInstantAndRefusesNothing(t *testing.T) {
 	t.Parallel()
@@ -115,8 +115,8 @@ func TestALockThatEndedShowsAPastInstantAndRefusesNothing(t *testing.T) {
 	r.remove(t, r.login, r.code(t, r.secret, 0), 403, "factor_locked")
 	r.sql(t, `UPDATE mfa SET failed_at = now() - interval '61 minutes', locked_until = now() - interval '1 minute'`) // the lock ends an hour after failed_at
 	out := r.call(t, "GET", "/users/"+r.id, r.login, "", 200, "")
-	if until := instant(out, "mfa_locked_until"); until.IsZero() || !until.Before(time.Now()) {
-		t.Fatalf("a lock that ended shows mfa_locked_until %q, want a past instant", s(out, "mfa_locked_until"))
+	if until := instant(out, "authenticator_locked_until"); until.IsZero() || !until.Before(time.Now()) {
+		t.Fatalf("a lock that ended shows authenticator_locked_until %q, want a past instant", s(out, "authenticator_locked_until"))
 	}
 	if r.locked(t, r.login) {
 		t.Fatal("a lock that ended reads as locked")
@@ -125,8 +125,8 @@ func TestALockThatEndedShowsAPastInstantAndRefusesNothing(t *testing.T) {
 	if n := r.failures(t); n != 6 {                                   // 10 halved by the hour, and one more
 		t.Fatalf("a wrong code after the lock ended: %d failures, want 6", n)
 	}
-	if out := r.call(t, "GET", "/users/"+r.id, r.login, "", 200, ""); s(out, "mfa_locked_until") != "" {
-		t.Errorf("a new count below the cap left mfa_locked_until %q", s(out, "mfa_locked_until"))
+	if out := r.call(t, "GET", "/users/"+r.id, r.login, "", 200, ""); s(out, "authenticator_locked_until") != "" {
+		t.Errorf("a new count below the cap left authenticator_locked_until %q", s(out, "authenticator_locked_until"))
 	}
 	r.midStep(t)
 	r.remove(t, r.login, r.code(t, r.secret, 0), 204, "")
@@ -217,7 +217,7 @@ func TestMFALockoutAtTheCap(t *testing.T) {
 		t.Errorf("a locked code cost %d attempts of the challenge", n)
 	}
 	if !r.locked(t, r.login) {
-		t.Error("the update that reached the cap left no mfa_locked_until")
+		t.Error("the update that reached the cap left no authenticator_locked_until")
 	}
 	r.second(t, r.password(t), "recovery_code", strings.Repeat("A", 26), 401)
 	if n := r.failures(t); n != 10 {
@@ -308,7 +308,7 @@ func TestMFAMaxFailuresIsALiveSetting(t *testing.T) {
 	settle()
 	r.remove(t, tok, r.code(t, secret, 3), 403, "invalid_code") // two failures are under the raised cap: the wrong code is judged, and its count reaches it
 	if !r.locked(t, tok) {
-		t.Fatal("the wrong code that reached the cap of 3 left no mfa_locked_until")
+		t.Fatal("the wrong code that reached the cap of 3 left no authenticator_locked_until")
 	}
 	r.remove(t, tok, r.code(t, secret, 0), 403, "factor_locked")
 }

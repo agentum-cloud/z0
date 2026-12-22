@@ -164,7 +164,7 @@ func TestE2E(t *testing.T) {
 	do := func(method, path, token, ctype, body string) (int, string, http.Header) {
 		t.Helper()
 		// SHIM: the steps below were written for POST /auth/password and /auth/email, the routes before they became the overrides POST
-		// /users/{id}/change_password and change_email. The old path is mapped to the new one, the id read from the token's own row (a key and
+		// /users/{id}/change_password and request_email_change. The old path is mapped to the new one, the id read from the token's own row (a key and
 		// an unknown token have none: the nil uuid, which the route answers 403 or 404 as the step wants).
 		if action, ok := strings.CutPrefix(path, "/auth/"); ok && method == "POST" && (action == "password" || action == "email") {
 			sum := sha256.Sum256([]byte(token))

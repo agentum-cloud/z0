@@ -54,7 +54,7 @@ func resetTo(m *Identity, uid, password string) error {
 		return err
 	}
 	return z0.Do(appCtx(m), z0.AsHandler(m.self), func(tx z0.Tx) error {
-		if e := m.endCredentialsOf(tx, uid, "proof", nil, false); e != nil {
+		if e := m.endCredentialsOf(tx, uid, userActionVerifyEmail, nil, false); e != nil {
 			return e
 		}
 		return wrote(tx.SQL().Exec(tx.Context(), setPassword, uid, hash))

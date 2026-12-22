@@ -36,7 +36,7 @@ and are no longer exported, so an app cannot wire half of a module. The options 
   claims a module puts in a `Principal` are never judged; a `Do` off a request records none, so a row that reads the login refuses. Its refusal
   is answered by `z0.WriteInsufficientScope` (the 403
   `insufficient_scope`, or the 401 step-up of a login too old) or by the module. Anywhere else (another context, a Hook, another principal) an
-  action of `Only` stays refused to every question (z0-laws `ModuleWrite.only_owner_asks`; identity's `factor_reset` is the example).
+  action of `Only` stays refused to every question (z0-laws `ModuleWrite.only_owner_asks`; identity's `reset_factors` is the example).
   **REST and MCP reach the override alike.** The
   document of the record offers the action's control to a token that holds the action's scope (and to one z0 does not check), never to a
   visitor, and never by the question of the rows (the `Only` claim refuses a client's own question): MCP's `run` runs the route in process, with

@@ -157,7 +157,7 @@ func (r *tokRig) copyIsTheFold(t *testing.T, id string) bool {
 
 // PK-1: ONE function, factor_copy, is the newest confirmation of the live factors, and users.mfa_confirmed_at holds it: with a TOTP and a passkey,
 // removing either leaves the factor on, the column the other's stamp; removing both leaves NULL (IdentityPredicates.factor_on_set; the control
-// clear_on_remove_breaks is the old Hook, which cleared the column on remove_factor whatever else was on).
+// clear_on_remove_breaks is the old Hook, which cleared the column on remove_authenticator whatever else was on).
 func TestTheFactorCopyIsTheNewestLiveFactor(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
@@ -827,14 +827,14 @@ func TestPasskeyOptionsAreCountedPerAddress(t *testing.T) {
 }
 
 // 18.8-PK review L2: the route-level refusals of the credential-write check. While a factor is on, a login of one factor (the password login
-// from before the passkey, fresh) deletes no passkey and changes no credential: change_password, remove_factor and enrol_factor answer 403
+// from before the passkey, fresh) deletes no passkey and changes no credential: change_password, remove_authenticator and enrol_authenticator answer 403
 // mfa_login_required, the passkey's DELETE (core's route, refused by the Hook) 422 hook_refused; a login of two factors older than reauthWindow
 // deletes no passkey (the 401 step-up, read from the session record). The passkey stays.
 func TestTheCredentialCheckRefusesAtTheRoutes(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
 	id, onePwd, a, pk := passkeyUser(t, r, "ann@example.com")
-	for name, body := range map[string]string{"change_password": `{"new":"another correct horse"}`, "remove_factor": `{"code":"123456"}`, "enrol_factor": `{}`} {
+	for name, body := range map[string]string{"change_password": `{"new":"another correct horse"}`, "remove_authenticator": `{"code":"123456"}`, "enrol_authenticator": `{}`} {
 		if c, out, _ := r.do(t, "POST", "/users/"+id+"/"+name, onePwd, body); c != 403 || !strings.Contains(jsonAny(out), "mfa_login_required") {
 			t.Errorf("%s from a login of one factor: %d %v, want 403 mfa_login_required", name, c, out)
 		}
