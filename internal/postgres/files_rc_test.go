@@ -296,7 +296,7 @@ func sqlLiterals(t *testing.T, dir, table string) map[string]string {
 				return true
 			}
 			sum, isSum := e.(*ast.BinaryExpr)
-			if lit, isLit := e.(*ast.BasicLit); !(isLit && lit.Kind == token.STRING) && !(isSum && sum.Op == token.ADD) {
+			if lit, isLit := e.(*ast.BasicLit); (!isLit || lit.Kind != token.STRING) && (!isSum || sum.Op != token.ADD) {
 				return true
 			}
 			if s := folded(e); strings.Contains(s, table) && strings.Contains(s, " ") {

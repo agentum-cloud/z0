@@ -20,6 +20,27 @@ import (
 
 type obj = map[string]any
 
+// unanswered is the problem codes a service of rs cannot answer with.
+func unanswered(rs []model.Resource, bearer bool) []string {
+	var omit []string
+	none := func(has func(model.Resource) bool, codes ...string) {
+		if !slices.ContainsFunc(rs, has) {
+			omit = append(omit, codes...)
+		}
+	}
+	none(func(r model.Resource) bool { return len(r.Inbound) > 0 }, model.CodeReferenced, model.CodeUnknownReference)
+	none(func(r model.Resource) bool {
+		return slices.ContainsFunc(r.Fields, func(f model.Field) bool { return f.Type == model.Ref && f.Target == r.Name })
+	}, model.CodeChainTooDeep)
+	if !bearer {
+		omit = append(omit, model.CodeUnauthorized, model.CodeInsufficientUserAuthentication)
+	}
+	none(func(r model.Resource) bool { return r.Hook != nil }, model.CodeHookRefused)
+	none(func(r model.Resource) bool { return len(r.Actions) > 0 }, model.CodeActionRefused)
+	none(model.Resource.OnOutbox, model.CodeStale)
+	return omit
+}
+
 // OpenAPI returns the OpenAPI 3.1 document of rs as indented JSON. The output
 // is deterministic: encoding/json sorts map keys. Its operations are those of
 // the operations table.
@@ -32,22 +53,7 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 		return nil, err
 	}
 	rs = model.Link(rs)
-	edges := slices.ContainsFunc(rs, func(r model.Resource) bool { return len(r.Inbound) > 0 })
-	var omit []string // the codes the service cannot answer with
-	if !edges {
-		omit = append(omit, model.CodeReferenced, model.CodeUnknownReference)
-	}
-	if !slices.ContainsFunc(rs, func(r model.Resource) bool {
-		return slices.ContainsFunc(r.Fields, func(f model.Field) bool { return f.Type == model.Ref && f.Target == r.Name })
-	}) {
-		omit = append(omit, model.CodeChainTooDeep)
-	}
-	if !cfg.bearer {
-		omit = append(omit, model.CodeUnauthorized, model.CodeInsufficientUserAuthentication)
-	}
-	if !slices.ContainsFunc(rs, func(r model.Resource) bool { return r.Hook != nil }) {
-		omit = append(omit, model.CodeHookRefused)
-	}
+	omit := unanswered(rs, cfg.bearer)
 	fieldCodes := model.FieldCodes
 	for code, has := range map[string]func(model.Resource, model.Field) bool{
 		model.CodeImmutable: func(r model.Resource, f model.Field) bool { // an Immutable field, or the Input of an action r.Only gives (onlyFault)
@@ -67,12 +73,6 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 	}
 	if !model.HasFile(rs) {
 		fieldCodes = slices.DeleteFunc(slices.Clone(fieldCodes), func(c string) bool { return c == model.CodeFileUnavailable })
-	}
-	if !slices.ContainsFunc(rs, func(r model.Resource) bool { return len(r.Actions) > 0 }) {
-		omit = append(omit, model.CodeActionRefused)
-	}
-	if !slices.ContainsFunc(rs, model.Resource.OnOutbox) {
-		omit = append(omit, model.CodeStale)
 	}
 	paths, schemas := obj{}, obj{}
 	for _, r := range rs {
