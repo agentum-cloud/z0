@@ -28,17 +28,6 @@ import (
 // finding, never skipped. The known ceiling: the values of an Enum are read in the method Fields of the resource alone (a helper that makes
 // a field for it is not followed), and the activate and regenerate that core adds to a resource with a Digest are not declared, so not seen.
 
-// pendingNames are the findings a story still renames. An entry that no longer applies fails the test: take it out with the rename.
-var pendingNames = []string{
-	"contrib/identity.Invitation: the Enum state is to be called status",
-	"contrib/mail.Mail: the Enum state is to be called status",
-	"examples/erp/z0/app/ops.PaymentIntent: the action sent has the name of a value of status",
-	"examples/erp/z0/app/ops.Shipment: the action sent has the name of a value of status",
-	"examples/erp/z0/app/ops.SignatureRequest: the action sent has the name of a value of status",
-	"examples/erp/z0/app/people.OnboardingTask: the action done has the name of a value of status",
-	"examples/saas/z0/schema.Member: the Enum state is to be called status",
-}
-
 // sourceImporter checks the packages of the repository from their source, each once, and answers any other import with an empty package: the
 // constants and the builders of z0 are all the gate reads.
 type sourceImporter struct {
@@ -234,14 +223,7 @@ func TestAnActionIsNoValueAndNoEnumIsCalledState(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, f := range found {
-		if !slices.Contains(pendingNames, f) {
-			t.Error(f)
-		}
-	}
-	for _, p := range pendingNames {
-		if !slices.Contains(found, p) {
-			t.Errorf("no longer found, take it out of pendingNames: %s", p)
-		}
+		t.Error(f)
 	}
 }
 
