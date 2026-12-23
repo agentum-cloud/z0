@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"maps"
@@ -17,6 +18,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -576,5 +578,19 @@ func TestTheToolInputsAndTheEnvelopeAreSpeltLiterally(t *testing.T) {
 				t.Errorf("the answer of %s lacks %q: %s", what, k, text)
 			}
 		}
+	}
+}
+
+// A tool call refused for scopes is the JSON-RPC error -32010 of docs/mcp.md, where the server can answer 403.
+func TestAScopeRefusalIsTheErrorOfTheDocs(t *testing.T) {
+	t.Parallel()
+	ctx, held := WithStepUp(context.Background())
+	call := stepUp(func(ctx context.Context, _ string, _ mcp.Request) (mcp.Result, error) {
+		hop(ctx, 403, `Bearer error="insufficient_scope", scope="a:b"`)
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: `{}`}}}, nil
+	})
+	var e *jsonrpc.Error
+	if _, err := call(ctx, "tools/call", nil); !errors.As(err, &e) || e.Code != -32010 || held.Challenge() == "" {
+		t.Errorf("the call: %v, the challenge %q", err, held.Challenge())
 	}
 }
