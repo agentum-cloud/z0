@@ -99,7 +99,7 @@ func SQL(rs []z0.Interface, off ...string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	system, err := z0.ConditionFields(bare{})
+	system, err := z0.Columns(bare{})
 	if err != nil {
 		return "", err
 	}
@@ -124,7 +124,7 @@ func SQL(rs []z0.Interface, off ...string) (string, error) {
 		if name == "audit" || slices.Contains(off, name) {
 			continue
 		}
-		fs, err := z0.ConditionFields(s)
+		fs, err := z0.Columns(s)
 		if err != nil {
 			return "", err
 		}

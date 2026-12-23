@@ -49,7 +49,7 @@ var clockExceptions = map[string]clockException{
 	"`database_refused`":                                    {"a RAISE of class Z0 keeps its code", 7},
 	"`z0_writers`":                                          {"decision_versions drops its column z0_writers", 7},
 	"Any, All":                                              {"z0.Exists is gone: another resource is read by an aggregate", 7},
-	"Action, Act, Action.Sets, Actions(), Action.Target":    {"the move became Action", 7},
+	"Action, Act, Action.Sets, Actions()":                   {"the move became Action", 7},
 	"Request.Action":                                        {"Request.Move became Request.Action", 7},
 	"Event.Action":                                          {"Event.Move became Event.Action", 7},
 	"Scopes, Principal.CheckScopes":                         {"z0.HoldsScope is gone with the Go rules", 7},
@@ -63,28 +63,32 @@ var clockExceptions = map[string]clockException{
 
 // renamed maps the name of a row now to its name at a tag, so that the row keeps that name's clock.
 var renamed = map[string]string{
-	"Any, All": "Any, All, Exists",
-	"Action, Act, Action.Sets, Actions(), Action.Target": "Move, MoveTo, MoveAny, Moves()",
-	"Request.Action":                "Request.Move",
-	"Event.Action":                  "Event.Move",
-	"Scopes, Principal.CheckScopes": "Scopes, HoldsScope, Principal.CheckScopes",
-	"Strict, the method of FieldBuilder and of EdgeBuilder": "Strict, the method of FieldBuilder",
-	"WithAnonymous, Request.Anonymous":                      "WithAnonymous, the schema method Public() []Op, Request.Anonymous",
-	"WithPlugin":                                            "WithHandler",
-	"ParseKind, NarrowKind":                                 "KindSystem, ParseKind",
-	"Comment of an action and of a schema":                  "Comment of a move and of a schema",
-	"Condition.Check, Condition.Bind, Decl, Env, Env.Inputs, Slot, SubjectSlot, ResourceSlot":                         "Condition.Check, Condition.Bind, Decl, Env, Slot, Mode, ModeFlow, ModeScope, SubjectSlot, ExistsSlot",
-	"Setting, Setting.Committed, AnySetting, Plugin.Settings, CheckSetting":                                           "Setting, AnySetting, WithSettings, CheckSetting",
-	"File, MaxSize, Accept, Storage, Plugin.Storage":                                                                  "File, MaxSize, Accept, Storage, WithStorage",
-	"Plugin.SettingsResource, LookupSetting, DeclaredSettings, SettingInfo":                                           "WithSettingsResource, LookupSetting, DeclaredSettings, SettingInfo",
-	"`z0_files`, `z0_file_chunks`, `z0_file_chunks_file_id_fkey`, `z0_files_status_created_at_idx`, `z0_files_check`": "`z0_files`, `z0_file_chunks`, `z0_file_chunks_file_id_fkey`, `z0_files_state_created_at_idx`",
+	"Any, All":                            "Any, All, Exists",
+	"Action, Act, Action.Sets, Actions()": "Move, MoveTo, MoveAny, Moves()",
+	"Columns":                             "ConditionFields",
+	"The inputs of a table":               "Input, ParseInputs",
+	"Request.Action":                      "Request.Move",
+	"Event.Action":                        "Event.Move",
+	"Scopes, Principal.CheckScopes":       "Scopes, HoldsScope, Principal.CheckScopes",
+	"Strict, the method of FieldBuilder and of EdgeBuilder":                 "Strict, the method of FieldBuilder",
+	"WithAnonymous, Request.Anonymous":                                      "WithAnonymous, the schema method Public() []Op, Request.Anonymous",
+	"WithPlugin":                                                            "WithHandler",
+	"ParseKind, NarrowKind":                                                 "KindSystem, ParseKind",
+	"Comment of an action and of a schema":                                  "Comment of a move and of a schema",
+	"Setting, Setting.Committed, AnySetting, Plugin.Settings, CheckSetting": "Setting, AnySetting, WithSettings, CheckSetting",
+	"File, MaxSize, Accept, Storage, Plugin.Storage":                        "File, MaxSize, Accept, Storage, WithStorage",
+	"Plugin.SettingsResource, LookupSetting, SettingInfo":                   "WithSettingsResource, LookupSetting, DeclaredSettings, SettingInfo",
+	"`z0_files`, `z0_file_chunks`, `z0_file_chunks_file_id_fkey`, `z0_files_status_created_at_idx`, `z0_files_check`":                                                                                                        "`z0_files`, `z0_file_chunks`, `z0_file_chunks_file_id_fkey`, `z0_files_state_created_at_idx`",
 	"FormField (with its members Strict, Precision, Scale, Accept, MaxSize, Label, Title, List, MinItems, MaxItems), and the Operation members Label, Description, Group, Fields, Query, InputSchema, OutputSchema, Outputs": "FormField, and the Operation members Label, Description, Group, Fields, InputSchema, OutputSchema, Outputs",
 }
 
-// deleted lists the rows Experimental at the newest tag whose surface is gone (its CHANGELOG line says so).
+// deleted lists the rows Experimental at the newest tag whose surface is gone (its CHANGELOG line says so). A row that lost one of its names is
+// here under the text it had at that tag: renamed gives the row without the name its older one, so the clock goes on.
 var deleted = []string{
 	"`settings force` `-reason`", "`Z0_STORE`", "`z0_operator_log`", "`z0.http` `z0.db`",
 	"WithPrincipal", "WithUnsafeOpenAccess", "WithPublic", "WithDocs",
+	"Condition, ParseCondition, ConditionError", "Condition.Check, Condition.Bind, Decl, Env, Env.Inputs, Slot, SubjectSlot, ResourceSlot", "Match",
+	"Action, Act, Action.Sets, Actions(), Action.Target", "Plugin.SettingsResource, LookupSetting, DeclaredSettings, SettingInfo",
 }
 
 var (
@@ -244,7 +248,7 @@ func TestTheExceptionsAreTheOnesTheOwnerSet(t *testing.T) {
 		"`database_refused`":                                    7,
 		"`z0_writers`":                                          7,
 		"Any, All":                                              7,
-		"Action, Act, Action.Sets, Actions(), Action.Target":    7,
+		"Action, Act, Action.Sets, Actions()":                   7,
 		"Request.Action":                                        7,
 		"Event.Action":                                          7,
 		"Scopes, Principal.CheckScopes":                         7,

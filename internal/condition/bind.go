@@ -135,6 +135,7 @@ func checking(decl map[string][]Field) walker {
 // offset, and the result holds only constants. A NULL stays NULL, an atom on $request or $actor folds to TRUE, FALSE or NULL, and all
 // and any simplify the way Kleene's logic does. It is called for every judgement and its result is never kept. A fault is an error of
 // the run, never a false.
+// Law: Conditions.bind_preserves
 func (n Node) Bind(env Env) (model.Cond, error) {
 	if env.At.IsZero() {
 		return model.Cond{}, errors.New("condition: the environment has no instant")

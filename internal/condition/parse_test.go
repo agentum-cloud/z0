@@ -69,6 +69,7 @@ func TestParseTable(t *testing.T) {
 		{"duplicate nested", `{"all":[{"field":"a","eq":1,"eq":2}]}`, []pc{{"/all/0/eq", FaultDuplicateKey}}},
 		{"duplicate in ref", `{"field":"a","eq":{"ref":"$a.b","ref":"$a.c"}}`, []pc{{"/eq/ref", FaultDuplicateKey}}},
 		{"two operators", `{"field":"a","eq":1,"gt":2}`, []pc{{"", FaultTwoOperators}}},
+		{"a duplicate and two operators", `{"field":"a","eq":1,"eq":2,"gt":3}`, []pc{{"/eq", FaultDuplicateKey}, {"", FaultTwoOperators}}},
 		{"operator and group", `{"field":"a","eq":1,"all":[]}`, []pc{{"", FaultTwoOperators}}},
 		{"no operator", `{"field":"a"}`, []pc{{"", FaultMissingOp}}},
 		{"no field", `{"eq":1}`, []pc{{"", FaultMissingField}}},

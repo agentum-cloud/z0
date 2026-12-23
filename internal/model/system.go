@@ -51,27 +51,6 @@ var SystemFields = []systemField{
 	systemOf("deleted_by", String, true),
 }
 
-// SystemFormFault is the name of the first system field of rec that holds a value of another shape than the Record form of its column
-// (text for the id, the stamps and the times, a json.Number for the version), "" when none does. A field that is absent or nil is no fault.
-func SystemFormFault(rec Record) string {
-	for _, sf := range SystemFields {
-		v := rec[sf.Name]
-		if v == nil {
-			continue
-		}
-		t := String
-		if sf.Name == "version" {
-			t = Int
-		} else if strings.HasSuffix(sf.Name, "_at") {
-			t = Time
-		}
-		if Forbidden(t, v) != "" || !Types[t].Check(v) {
-			return sf.Name
-		}
-	}
-	return ""
-}
-
 // IsStamp says whether name is a system field z0 fills from the principal and a where may name: a text that, like an id, can be asked
 // to be in a list.
 func IsStamp(name string) bool {

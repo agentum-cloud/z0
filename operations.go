@@ -21,8 +21,6 @@ const (
 	EffectRead       Effect = Effect(model.EffectRead)       // it changes nothing
 	EffectWrite      Effect = Effect(model.EffectWrite)      // it changes records of the application
 	EffectHighImpact Effect = Effect(model.EffectHighImpact) // an action declared HighImpact: it pays, deletes or sends outside
-	EffectExternal   Effect = Effect(model.EffectExternal)   // reserved: a call that leaves the transaction and needs an idempotency key; the flow module and adapters set it
-	EffectPure       Effect = Effect(model.EffectPure)       // reserved: no authority, no write, no outside call, no clock, the same output for the same input; the flow module sets it
 )
 
 // Result is what an [Operation] answers with on success.
@@ -47,6 +45,30 @@ var results = [...]Result{model.ResultNone: ResultNone, model.ResultRecord: Resu
 func ResourceName(s Interface) string {
 	r, _, _ := resourceOf(s) // its errors are those of the declaration, which New reports
 	return r.Name
+}
+
+// Columns lists the columns of s: those z0 adds to every table (id, version, created_at, updated_at, created_by, updated_by, created_kind and
+// created_via; the two of a delete are left out), then the declared fields and the edges (customer_id, its Target the resource it points to),
+// and last the Secrets, each marked Secret, so that code that copies the columns of a record (an audit trigger) leaves them out. The error
+// is that of a schema [New] would refuse by its type or a builder.
+//
+// Experimental: see docs/stability.md.
+func Columns(s Interface) ([]FieldInfo, error) {
+	r, _, err := resourceOf(s)
+	if err != nil {
+		return nil, err
+	}
+	var out []FieldInfo
+	for _, v := range r.Vocabulary() {
+		f, _ := r.Field(v.Name) // the zero Field for a system column, which has no scale
+		out = append(out, FieldInfo{Name: v.Name, Kind: v.Kind, Enum: len(v.Enum) > 0, Scale: f.Scale, Target: f.Target})
+	}
+	for _, f := range r.Fields {
+		if f.Secret {
+			out = append(out, FieldInfo{Name: f.Name, Kind: model.Types[f.Type].Name, Secret: true})
+		}
+	}
+	return out, nil
 }
 
 // Operation is one thing the API can do, read as data: the same row the routes, the OpenAPI description and the hypermedia controls

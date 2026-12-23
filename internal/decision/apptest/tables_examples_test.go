@@ -12,12 +12,8 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/internal/decision"
+	"github.com/agentum-cloud/z0/internal/model"
 )
-
-// tableRecord is the record type of z0.Match: the example rows test the system column created_by, and a type needs a field.
-type tableRecord struct{ z0.Schema }
-
-func (tableRecord) Fields() []z0.Field { return []z0.Field{z0.String("note").Optional()} }
 
 // A tableCase is one question to an example table. "kind" is "" for a visitor; "move" is the operation or the move; a record is needed only
 // when a row tests it.
@@ -30,7 +26,7 @@ type tableCase struct {
 	record               map[string]any
 }
 
-func (c tableCase) answer(t *testing.T, p *decision.Plan) bool {
+func (c tableCase) answer(t *testing.T, p *decision.Plan, res model.Resource) bool {
 	t.Helper()
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	req := z0.Request{Resource: c.resource, At: at, Kind: z0.Kind(c.kind), Actor: "ann", Via: c.via, Handler: c.handler}
@@ -54,7 +50,7 @@ func (c tableCase) answer(t *testing.T, p *decision.Plan) bool {
 	if c.record == nil {
 		t.Fatalf("%+v: the answer depends on a record and the case has none", c)
 	}
-	ok, err = z0.Match(tableRecord{}, f, c.record)
+	ok, err = model.HoldsOn(res, nil, c.record)(f)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +144,7 @@ func TestExampleTables(t *testing.T) {
 				t.Fatalf("%s: no table of %s", name, c.resource)
 			}
 			asked[c.resource] = true
-			if got := p.Closed == "" && c.answer(t, p); got != c.allow {
+			if got := p.Closed == "" && c.answer(t, p, cat.Resources[c.resource]); got != c.allow {
 				t.Errorf("%s case %d %+v: allowed %v", name, i, c, got)
 			}
 		}

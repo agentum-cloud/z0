@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -29,9 +28,6 @@ func (Ovr) Hook() Hook {
 	return func(ctx context.Context, req Request, rec map[string]any) error {
 		if _, ok := LookupSetting(ctx, rec["key"].(string)); !ok && req.Op == OpCreate {
 			return errors.New("no such setting")
-		}
-		if req.Op == OpCreate && !slices.ContainsFunc(DeclaredSettings(ctx), func(i SettingInfo) bool { return i.Key == rec["key"] }) {
-			return errors.New("the key is not among the declared settings")
 		}
 		return nil
 	}

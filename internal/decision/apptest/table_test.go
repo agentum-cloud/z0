@@ -22,10 +22,6 @@ func tableCatalogue() decision.App {
 	return decision.AppOf(model.Link([]model.Resource{refund, approval}))
 }
 
-type refundSchema struct{ z0.Schema }
-
-func (refundSchema) Fields() []z0.Field { return []z0.Field{z0.Int("amount")} }
-
 func table(inputs, rows string) string {
 	if inputs != "" {
 		inputs = `"inputs":` + inputs + `,`
@@ -77,7 +73,7 @@ func TestPrioSpec(t *testing.T) {
 		}
 		got := ok && all
 		if ok && !all {
-			if got, err = z0.Match(refundSchema{}, f, map[string]any{"amount": json.Number(x.amount)}); err != nil {
+			if got, err = model.HoldsOn(cat.Resources["refund"], nil, model.Record{"amount": json.Number(x.amount)})(f); err != nil {
 				t.Fatal(err)
 			}
 		}

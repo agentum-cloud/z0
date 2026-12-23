@@ -2,6 +2,22 @@
 
 All notable changes of z0 are here, in the layout of [Keep a Changelog](https://keepachangelog.com/). Versions follow semantic versioning from v1.0.0; before it, a Promised item of [docs/stability.md](docs/stability.md) changes only in a minor release, listed under Breaking, and never in a patch. Every release lists Breaking, Added, Changed, Fixed and Database, and a section with nothing in it is left out.
 
+## Unreleased (v0.6.0)
+
+### Breaking
+
+- A condition is data and has no Go name any more (all Experimental). It is the `when` of a row of a permission table or of a flow, and z0 reads, checks and judges it ([docs/policy-reference.md](docs/policy-reference.md), "Conditions as data"). The grammar, the answers and the fault codes are the same. What does the job of each name now:
+  - `z0.Condition` (`MarshalJSON`), `z0.ParseCondition`: the `when` of a row, written as JSON in a table (`z0.WithSeed`, or a create of a `decision_version`) or in a flow version.
+  - `z0.ConditionError`: the `errors` of the answer that refuses the save, each with its JSON Pointer and its code; at the start, the error of the seed.
+  - `Condition.Check`, `z0.Decl`, `z0.SubjectSlot`, `z0.ResourceSlot`: the save of the table or the flow, which checks every condition against the schemas of the app.
+  - `Condition.Bind`, `z0.Env`, `z0.Slot`: z0 binds the rows of the table in force at every request, and the conditions of a flow at every judgement.
+  - `z0.Input`, `z0.ParseInputs`: the `inputs` of a table.
+  - `z0.Match`: a row of the table of the resource; `z0.Allowed` asks the table from Go. A Hook that reads records gives its filters to `Reader.List`.
+- `z0.ConditionFields(s)` is renamed `z0.Columns(s)` (Experimental): the same list, the columns of a schema with each Secret marked. Upgrading means renaming the call.
+- `z0.DeclaredSettings(ctx)` is gone (Experimental): `z0.LookupSetting(ctx, key)` answers for one key, and the member `x-z0-settings` of `/openapi.json` lists every setting.
+- `z0.EffectExternal` and `z0.EffectPure` are gone (Experimental): nothing ever set them. `Operation.Effect` is `read`, `write` or `high_impact`.
+- `Action.Target()` is gone (Experimental): the row of the action in `z0.Operations` has its `Name`, its field (`Sets`) and the value it leaves there (`To`).
+
 ## v0.5.1 - 2026-12-24
 
 ### Fixed

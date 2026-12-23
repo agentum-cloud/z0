@@ -119,6 +119,40 @@ func TestMatches(t *testing.T) {
 	}
 }
 
+// A filter is judged on a record in hand as the resource scopes it: a decimal by its number, a NULL satisfies nothing, an Any of none is
+// false and an All of none true. A filter that reads an aggregate of a resource the record's does not know, or names no field, is refused.
+func TestHoldsOnJudgesARecordInHand(t *testing.T) {
+	t.Parallel()
+	order := Resource{Name: "order", Plural: "orders", Fields: []Field{{Name: "region", Type: String}, {Name: "amount", Type: Decimal, Precision: 10, Scale: 2, Optional: true}}}
+	holds := HoldsOn(order, nil, Record{"region": "x", "amount": "12.50"})
+	for name, c := range map[string]struct {
+		c    Cond
+		want bool
+	}{
+		"equal":               {CondEq("region", "x"), true},
+		"not equal":           {CondEq("region", "y"), false},
+		"gt of the same":      {CondCmp("amount", Gt, "12.5"), false},
+		"gte of the same":     {CondCmp("amount", Gte, "12.5"), true},
+		"an Any":              {CondAny(CondEq("region", "y"), CondCmp("amount", Gt, "12")), true},
+		"an All":              {CondAll(CondEq("region", "x"), CondCmp("amount", Gt, "13")), false},
+		"an Any of none":      {CondAny(), false},
+		"an All of none":      {CondAll(), true},
+		"more trailing zeros": {CondEq("amount", "12.500"), true},
+	} {
+		if ok, err := holds(c.c); err != nil || ok != c.want {
+			t.Errorf("%s: %v (%v), want %v", name, ok, err, c.want)
+		}
+	}
+	if ok, err := HoldsOn(order, nil, Record{"region": "x"})(CondEq("amount", "1")); err != nil || ok {
+		t.Errorf("a NULL amount: %v %v", ok, err)
+	}
+	for name, c := range map[string]Cond{"an aggregate": condExists("order", "", CondEq("region", "x")), "an unknown field": CondEq("nope", "x")} {
+		if ok, err := holds(c); err == nil || ok {
+			t.Errorf("%s: %v %v, want an error", name, ok, err)
+		}
+	}
+}
+
 func TestADecisionIsADenialUntilAllowed(t *testing.T) {
 	t.Parallel()
 	if (Verdict{}).Allowed || Deny().Allowed || !Allow().Allowed {

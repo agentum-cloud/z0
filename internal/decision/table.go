@@ -28,7 +28,7 @@ type Table struct {
 // condition reads.
 type Row struct {
 	Key       string
-	When      json.RawMessage // a [z0.Condition], canonical
+	When      json.RawMessage // a condition (internal/condition), canonical
 	Then      Then
 	Anonymous bool
 }

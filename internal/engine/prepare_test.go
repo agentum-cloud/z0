@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -67,6 +68,32 @@ func TestPrepare(t *testing.T) {
 				t.Errorf("msg %q", inv.Msg)
 			}
 		})
+	}
+}
+
+// A value that is not in the Record form of its field's type is one wrong_type at the field, whatever its shape, and never a panic: a record
+// with one is not stored, so a condition never judges it.
+func TestCheckRefusesAValueOfAnotherShape(t *testing.T) {
+	t.Parallel()
+	typed := model.Resource{Name: "typed", Fields: []model.Field{
+		{Name: "s", Type: model.String, Optional: true}, {Name: "amount", Type: model.Decimal, Precision: 10, Scale: 2, Optional: true}, {Name: "n", Type: model.Int, Optional: true},
+		{Name: "at", Type: model.Time, Optional: true}, {Name: "b", Type: model.Bool, Optional: true}, {Name: "d", Type: model.Date, Optional: true},
+	}}
+	for _, rec := range []model.Record{
+		{"amount": 1.5}, {"amount": "abc"}, {"amount": []any{"1"}}, {"amount": true},
+		{"n": 1}, {"n": float64(1)}, {"n": "1"}, {"n": 1.5},
+		{"at": time.Now()}, {"at": "yesterday"}, {"at": 5},
+		{"s": []any{"x"}}, {"s": 5}, {"s": map[string]any{}},
+		{"b": "true"}, {"b": 1},
+		{"d": 5}, {"d": "2026-13-45"},
+	} {
+		inv, ok := errors.AsType[*Invalid](Check(typed, rec))
+		if !ok || len(inv.Errs) != 1 || inv.Errs[0].Code != model.CodeWrongType || rec[strings.TrimPrefix(inv.Errs[0].Field, "/")] == nil {
+			t.Errorf("%v: %+v, want one wrong_type at the field", rec, inv)
+		}
+	}
+	if err := Check(typed, model.Record{"s": "x", "amount": "1.50", "n": json.Number("7"), "at": "2026-12-01T00:00:00Z", "b": true, "d": "2026-12-01"}); err != nil {
+		t.Errorf("a record in the Record form: %v", err)
 	}
 }
 

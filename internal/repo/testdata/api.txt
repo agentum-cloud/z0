@@ -16,8 +16,6 @@ func (m Action) Input(fields ...string) Action
 
 func (m Action) Sets(field string, to ...string) Action
 
-func (m Action) Target() (name, field, to string)
-
 func All(fs ...Filter) Filter
 
 func Allowed(ctx context.Context, req Request, p Principal) error
@@ -81,31 +79,15 @@ func CheckSetting(ctx context.Context, key string, raw json.RawMessage) error
 
 func Code(err error) string
 
+func Columns(s Interface) ([]FieldInfo, error)
+
 type Cond struct {
 	// contains filtered or unexported fields
 }
 
-type Condition struct {
-	// contains filtered or unexported fields
-}
-
-func (c Condition) Bind(env Env) (Filter, error)
-
-func (c Condition) Check(d Decl, inputs ...Input) error
-
-func (c Condition) MarshalJSON() ([]byte, error)
-
-type ConditionError = condition.Error
-
-func ConditionFields(s Interface) ([]FieldInfo, error)
-
 func Date(name string) *FieldBuilder
 
 func Decimal(name string, precision, scale int) *FieldBuilder
-
-type Decl map[string][]FieldInfo
-
-func DeclaredSettings(ctx context.Context) []SettingInfo
 
 func DigestOf(value string) string
 
@@ -143,20 +125,11 @@ const (
 	EffectRead       Effect = Effect(model.EffectRead)
 	EffectWrite      Effect = Effect(model.EffectWrite)
 	EffectHighImpact Effect = Effect(model.EffectHighImpact)
-	EffectExternal   Effect = Effect(model.EffectExternal)
-	EffectPure       Effect = Effect(model.EffectPure)
 )
 
 func Email(name string) *FieldBuilder
 
 func Enum(name string) *FieldBuilder
-
-type Env struct {
-	At    time.Time
-	Slots map[string]Slot
-
-	Inputs []Input
-}
 
 func Eq(field string, v any) Filter
 
@@ -371,8 +344,6 @@ func (x Index) WhereIn(field string, values ...string) Index
 
 func (x Index) WhereNull(field string) Index
 
-type Input = condition.Input
-
 func InsufficientScope(scopes ...string) error
 
 func Int(name string) *FieldBuilder
@@ -396,8 +367,6 @@ const (
 )
 
 func LookupSetting(ctx context.Context, key string) (SettingInfo, bool)
-
-func Match(s Interface, f Filter, rec map[string]any) (bool, error)
 
 func NarrowKind(k, ceiling Kind) Kind
 
@@ -457,10 +426,6 @@ type Operation struct {
 func Operations(schemas []Interface, opts ...Option) ([]Operation, error)
 
 type Option func(*config)
-
-func ParseCondition(data []byte) (Condition, error)
-
-func ParseInputs(data []byte) ([]Input, error)
 
 func ParseKind(s string) Kind
 
@@ -551,8 +516,6 @@ type Request struct {
 
 func ResourceName(s Interface) string
 
-func ResourceSlot(resource string) string
-
 type Result string
 
 const (
@@ -619,12 +582,6 @@ func (s *Setting[T]) Committed(ctx context.Context) (T, error)
 
 func (s *Setting[T]) Get(ctx context.Context) T
 
-type Slot struct {
-	Fields  []FieldInfo
-	Rec     map[string]any
-	Skipped bool
-}
-
 func StepUp(maxAge int) error
 
 type Storage interface {
@@ -638,8 +595,6 @@ type Storage interface {
 func String(name string) *FieldBuilder
 
 func Strings(name string) *FieldBuilder
-
-const SubjectSlot = condition.Subject
 
 func Text(name string) *FieldBuilder
 

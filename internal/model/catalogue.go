@@ -154,7 +154,7 @@ type Operation struct {
 	Field      string  // for an upload: the File field it is for
 	Inline     bool    // for the read of a File field: the open, which shows the bytes inline (and only a raster), not the download
 
-	Effect Effect   // what it does to the world: read, write, high_impact (an action that carries HighImpact) or external (reserved)
+	Effect Effect   // what it does to the world: read, write or high_impact (an action that carries HighImpact)
 	From   []string // for an action: the values of its field it can start from (empty for an action from any value)
 	To     string   // for an action: the value it ends in ("" for an action that takes it from the body)
 	Scope  string   // the scope name a token needs for it ("orders:approve"), "" for batch, which needs those of its operations
@@ -168,8 +168,6 @@ const (
 	EffectRead       Effect = "read"        // it changes nothing
 	EffectWrite      Effect = "write"       // it changes records of the application, and a restore can take it back
 	EffectHighImpact Effect = "high_impact" // an action declared HighImpact, or a delete (and its erase) the schema lists in HighImpact()
-	EffectExternal   Effect = "external"    // reserved: a call that leaves the transaction and needs an idempotency key; no declaration sets it yet
-	EffectPure       Effect = "pure"        // reserved: no authority, no write, no outside call, no clock, the same output for the same input; no declaration sets it yet
 )
 
 // Key is the name of the operation among all resources: "order.update".

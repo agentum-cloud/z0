@@ -341,7 +341,7 @@ func SQL(schemas []z0.Interface) (string, error) {
 		if z0.ResourceName(s) == "token" { // by the resource's name, as the provider's mark below: an app's own embedding of Token is the same table
 			continue // the family whose live tokens session_settle reads
 		}
-		fs, _ := z0.ConditionFields(s) // a schema New refuses is reported there
+		fs, _ := z0.Columns(s) // a schema New refuses is reported there
 		for _, f := range fs {
 			if f.Target == "session" {
 				return "", fmt.Errorf("identity: the edge %s.%s names a session, which identity ends outside the reference check (session_settle, once its family has no live token): a session is never the target of an edge", z0.ResourceName(s), f.Name)

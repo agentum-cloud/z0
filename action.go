@@ -31,9 +31,6 @@ type Action struct {
 	bad string // what is wrong with the Comment, "" for nothing: reported when the schema is read
 }
 
-// Target is the name of the action, its Enum field and the value it leaves there, "" for an action that [Action.Sets] with no value, whose body gives it, and field "" for an action with no Sets (Experimental).
-func (m Action) Target() (name, field, to string) { return m.m.Name, m.m.Field, m.m.To }
-
 // Act is the action name; [Action.Sets] says what it changes.
 func Act(name string) Action { return Action{m: model.Action{Name: name}} }
 

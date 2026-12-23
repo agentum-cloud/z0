@@ -372,13 +372,13 @@ func TestSecretIsSealedAtRest(t *testing.T) {
 	if p, _, err := testKeys.Open("kist", "pin", id, again); err != nil || string(p) != `"`+pinV+`"` {
 		t.Errorf("after a patch of another field the pin opens to %q %v", p, err)
 	}
-	decls := DeclaredSettings(a.Context(t.Context()))
+	decls := settingsFrom(a.Context(t.Context())).decls
 	if len(decls) == 0 {
 		t.Fatal("the app's context lists no setting: the check below would see nothing")
 	}
-	for _, s := range decls {
-		if k := strings.ToLower(s.Key); strings.Contains(k, "kek") || strings.Contains(k, "encryption") || strings.Contains(k, "seal") {
-			t.Errorf("the setting %s names the key encryption key: it is an option of the app, never a setting", s.Key)
+	for key := range decls {
+		if k := strings.ToLower(key); strings.Contains(k, "kek") || strings.Contains(k, "encryption") || strings.Contains(k, "seal") {
+			t.Errorf("the setting %s names the key encryption key: it is an option of the app, never a setting", key)
 		}
 	}
 	var tables []string

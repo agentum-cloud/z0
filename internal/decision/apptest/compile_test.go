@@ -412,7 +412,7 @@ func TestCompileEvalReadsTheRecordFormAndRefusesTheRest(t *testing.T) {
 			t.Fatalf("%s: deny doc %+v, allow doc %+v %v %v", name, a, b, err, err2)
 		}
 	}
-	// a value of another shape is no record of the store: an error and no answer, as z0.Match gives
+	// a value of another shape is no record of the store: an error and no answer
 	for _, v := range []any{uint16(9), float64(9), math.NaN(), "nine", true, []any{}, struct{}{}} {
 		rec := map[string]any{"amount": v}
 		a, err := onTable(deny).Eval(cat, nil, req, decision.Credential{}, rec)

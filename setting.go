@@ -760,7 +760,8 @@ type SettingInfo struct {
 }
 
 // LookupSetting is the declaration of key (a qualifier, "@q", is cut), false when the app declares none. It needs the context of a
-// request of the app (the Hook's or the Rule's).
+// request of the app (the Hook's or the Rule's). A module that stores values decides who sees a row by the declaration NOW, never by a copy
+// kept in the row.
 func LookupSetting(ctx context.Context, key string) (SettingInfo, bool) {
 	snap := settingsFrom(ctx)
 	if snap == nil {
@@ -770,19 +771,4 @@ func LookupSetting(ctx context.Context, key string) (SettingInfo, bool) {
 	d, ok := snap.decls[base]
 	_, pinned := snap.pin[base]
 	return SettingInfo{Key: d.key, Live: d.live, Redacted: d.redacted, Pinned: pinned}, ok
-}
-
-// DeclaredSettings lists the declarations of this release (keys without qualifier), in no order; nil outside a request of the app. A module
-// that stores values decides who sees a row by the declaration NOW, never by a copy kept in the row.
-func DeclaredSettings(ctx context.Context) []SettingInfo {
-	snap := settingsFrom(ctx)
-	if snap == nil {
-		return nil
-	}
-	out := make([]SettingInfo, 0, len(snap.decls))
-	for _, d := range snap.decls {
-		_, pinned := snap.pin[d.key]
-		out = append(out, SettingInfo{Key: d.key, Live: d.live, Redacted: d.redacted, Pinned: pinned})
-	}
-	return out
 }
