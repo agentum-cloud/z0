@@ -110,11 +110,9 @@ func TestTheErrorsOfARowAreTheCodesOfItsOutcomes(t *testing.T) {
 		}
 	}
 	// only an action of the outbox answers these two as its own code, so its rows list them, and the batch of an app that has it
-	refused := func(o Operation) bool {
-		return slices.Contains(o.Errors, CodeActionRefused) && slices.Contains(o.Errors, CodeStale)
-	}
 	for _, o := range append(Catalogue(view), BatchOperation([]Resource{r, view})) {
-		if want := o.Action != nil || o.Body == BodyBatch; refused(o) != want {
+		want := o.Action != nil || o.Body == BodyBatch
+		if slices.Contains(o.Errors, CodeActionRefused) != want || slices.Contains(o.Errors, CodeStale) != want {
 			t.Errorf("%s: Errors %v, want action_refused and stale listed: %v", o.Name, o.Errors, want)
 		}
 	}
