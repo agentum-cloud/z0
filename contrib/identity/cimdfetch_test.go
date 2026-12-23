@@ -88,7 +88,7 @@ func TestCacheControl(t *testing.T) {
 func docServer(t *testing.T, h http.HandlerFunc) (*fetcher, string) {
 	t.Helper()
 	srv := httptest.NewTLSServer(h)
-	t.Cleanup(srv.Close)
+	AtEnd(t, srv.Close)
 	pool := x509.NewCertPool()
 	pool.AddCert(srv.Certificate())
 	f := &fetcher{

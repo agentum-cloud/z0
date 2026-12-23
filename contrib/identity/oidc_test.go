@@ -578,7 +578,7 @@ func userinfoApp(t *testing.T, m *Identity, pool *pgxpool.Pool) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(app.Close)
+	AtEnd(t, app.Close)
 	return app
 }
 

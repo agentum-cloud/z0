@@ -77,9 +77,9 @@ func (d *deployRig) launch(t *testing.T) (*tokRig, error) {
 	if err != nil {
 		return nil, err
 	}
-	t.Cleanup(app.Close)
+	identity.AtEnd(t, app.Close)
 	r := &tokRig{pool: d.pool, m: d.m, app: app, srv: httptest.NewServer(app)}
-	t.Cleanup(r.srv.Close)
+	identity.AtEnd(t, r.srv.Close)
 	return r, nil
 }
 

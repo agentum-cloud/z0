@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/identity/oidc"
 )
 
@@ -44,7 +45,7 @@ func newECIdP(t *testing.T, client string) *ecIdP {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(jwks)
 	}))
-	t.Cleanup(p.srv.Close)
+	identity.AtEnd(t, p.srv.Close)
 	p.verify, err = oidc.New(context.Background(), p.srv.URL, oidc.WithJWKS(p.srv.URL+"/jwks"), oidc.WithIDTokens(), oidc.WithAudience(client), oidc.WithLoginClient(client),
 		oidc.WithClaims(func(_ map[string]any, pr z0.Principal) (z0.Principal, error) {
 			pr.Audience = []string{resource}

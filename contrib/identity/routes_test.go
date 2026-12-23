@@ -33,7 +33,7 @@ func TestAPrefixOnTheKeysPathIsAStartError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New with the Prefix /api_keys: %v", err)
 	}
-	t.Cleanup(m.Close)
+	AtEnd(t, m.Close)
 	verify := noTokens
 	app, err := NewApp(m.Resources(), m.Plugin(), z0.WithPool(pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"), shippedFor(m, nil))
 	if app != nil {

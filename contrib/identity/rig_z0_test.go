@@ -163,7 +163,7 @@ func buildRig(t *testing.T, sp rigSpec) *tokRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(m.Close)
+	identity.AtEnd(t, m.Close)
 	if sp.module != nil {
 		sp.module(m)
 	}
@@ -198,7 +198,7 @@ func buildRig(t *testing.T, sp rigSpec) *tokRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	identity.AtEnd(t, a.Close)
 	r.app = a
 	if cfg.Issuer != "" { // the start makes the first key of each algorithm active; one left next waits on a clock that is not the database's
 		if n := r.count(t, `SELECT count(*) FROM signing_keys WHERE status <> 'active'`); n != 0 || r.count(t, `SELECT count(*) FROM signing_keys`) == 0 {
@@ -206,6 +206,6 @@ func buildRig(t *testing.T, sp rigSpec) *tokRig {
 		}
 	}
 	r.srv = httptest.NewServer(a)
-	t.Cleanup(r.srv.Close)
+	identity.AtEnd(t, r.srv.Close)
 	return r
 }

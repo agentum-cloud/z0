@@ -91,8 +91,8 @@ func TestTheStartMakesTheFirstKeyThroughTheEngine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(m.Close)
-	t.Cleanup(func() { closeServed(m) })
+	AtEnd(t, m.Close)
+	AtEnd(t, func() { closeServed(m) })
 	if n := keysWhere(t, pool, "true"); n != 0 {
 		t.Fatalf("New made %d keys: the start of the app makes the first one", n)
 	}
@@ -139,8 +139,8 @@ func TestTheFirstKeySignsAtOnceWithTheHostClockAhead(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(m.Close)
-			t.Cleanup(func() { closeServed(m) })
+			AtEnd(t, m.Close)
+			AtEnd(t, func() { closeServed(m) })
 			servedWith(m, z0.WithSeed([]byte(grantSeed)))
 			if n := keysWhere(t, pool, "status = 'active'"); n != 2 || keysWhere(t, pool, "true") != 2 {
 				t.Fatalf("%d active keys of 2 after the start with the host %s ahead: a first key waits on the host's clock", n, lead)
@@ -163,8 +163,8 @@ func TestARetiredKeysEndIsTheDatabasesClock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(m.Close)
-	t.Cleanup(func() { closeServed(m) })
+	AtEnd(t, m.Close)
+	AtEnd(t, func() { closeServed(m) })
 	servedWith(m, z0.WithSeed([]byte(grantSeed)))
 	if _, err := m.addNextKey(appCtx(m), "RS256"); err != nil {
 		t.Fatal(err)
@@ -211,8 +211,8 @@ func TestTheModuleDrawsItsKeyBeforeTheTransaction(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(m.Close)
-		t.Cleanup(func() { closeServed(m) })
+		AtEnd(t, m.Close)
+		AtEnd(t, func() { closeServed(m) })
 		servedWith(m, z0.WithSeed([]byte(grantSeed)))
 		return m
 	}
@@ -240,7 +240,7 @@ func hostAhead(t *testing.T, pool *pgxpool.Pool, lead string) *pgxpool.Pool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(lagged.Close)
+	AtEnd(t, lagged.Close)
 	return lagged
 }
 
@@ -304,7 +304,7 @@ func TestReplicasStartingTogetherMakeOneActiveKeyThroughTheEngine(t *testing.T) 
 					defer wg.Done()
 					m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"})
 					if err == nil {
-						t.Cleanup(m.Close)
+						AtEnd(t, m.Close)
 						var app *z0.App
 						if app, err = startApp(m); err == nil {
 							apps <- app
@@ -364,7 +364,7 @@ func TestFirstKeyStartSurvivesSlowDeadlocks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(m.Close)
+	AtEnd(t, m.Close)
 	app, err := startApp(m)
 	if err != nil {
 		t.Fatalf("the start after two deadlocks of 1.1 s each: %v", err)
@@ -396,12 +396,12 @@ func TestAnAlgorithmAddedLaterStartsWithItsNextKeyPublishedAndUnsigned(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(late.Close)
+	AtEnd(t, late.Close)
 	app, err := startApp(late)
 	if err != nil {
 		t.Fatalf("the start with an algorithm added later failed: %v", err)
 	}
-	t.Cleanup(app.Close)
+	AtEnd(t, app.Close)
 	if n := keysWhere(t, pool, "alg = 'ES256' AND status = 'next'"); n != 1 {
 		t.Fatalf("%d next keys of the new algorithm after the start", n)
 	}
@@ -459,13 +459,13 @@ func TestTheStartRotatesTheNextKeyAReplicaLeft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(left.Close)
+	AtEnd(t, left.Close)
 	verify := noTokens
 	noStart, err := NewApp(left.Resources(), append(left.options(), z0.WithPool(pool), z0.WithAuth(left.cfg.Resource, verify, "https://idp.example"))...) // no start: the replica stopped
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(noStart.Close)
+	AtEnd(t, noStart.Close)
 	kid, err := left.AddNextKey(noStart.Context(context.Background()), "RS256") // the create of the first key, and nothing after it
 	if err != nil {
 		t.Fatal(err)
@@ -475,7 +475,7 @@ func TestTheStartRotatesTheNextKeyAReplicaLeft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(m.Close)
+	AtEnd(t, m.Close)
 	app, err := startApp(m)
 	if err != nil {
 		t.Fatal(err)

@@ -250,7 +250,7 @@ func raceApp(t *testing.T, m *Identity) (*z0.App, http.Handler) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(app.Close)
+	AtEnd(t, app.Close)
 	return app, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Host = "localhost"
 		app.ServeHTTP(w, r)

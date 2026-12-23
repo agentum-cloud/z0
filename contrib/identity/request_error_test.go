@@ -66,7 +66,7 @@ func TestARequestURIIsNeverFetched_Spec_OIDC_Core_6_1_and_6_2(t *testing.T) {
 	t.Parallel()
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
-	t.Cleanup(srv.Close)
+	AtEnd(t, srv.Close)
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	static := newClient(t, pool, nil)

@@ -38,7 +38,7 @@ func reuseAppWith(t *testing.T, rows func(second cfx) string, edit func(*Identit
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(app.Close)
+	AtEnd(t, app.Close)
 	through = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Host = "localhost"
 		app.ServeHTTP(w, r)

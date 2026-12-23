@@ -184,7 +184,7 @@ func TestAnEdgeToATokenIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(m.Close)
+	identity.AtEnd(t, m.Close)
 	if _, err := identity.NewApp(append(m.Resources(), TokenPointer{}), m.Plugin(), z0.WithPool(pool)); err == nil || !strings.Contains(err.Error(), "Private") {
 		t.Errorf("an edge to token: %v, want a refusal that names a Private resource", err)
 	}
@@ -314,7 +314,7 @@ func TestADroppedOrEditedRuleOfTheModuleRefusesTheStart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(m.Close)
+		identity.AtEnd(t, m.Close)
 		app, err := identity.NewApp(m.Resources(), m.Plugin(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), z0.WithSeed([]byte(identity.ShippedSeed(m, nil, nil))))
 		if err == nil {
 			app.Close()

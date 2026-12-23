@@ -59,7 +59,7 @@ func TestSessionNoTableRefusesLogin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(m.Close)
+	identity.AtEnd(t, m.Close)
 	app, err := identity.NewApp(m.Resources(), append(m.OptionsWithoutSeed(), z0.WithPool(pool), z0.WithSeed([]byte(`[`+tableOf("api_key", "", moduleEndsKeys)+`,`+tableOf("user", "", moduleWritesUser, moduleReadsUsers)+`]`)), z0.WithAuth(resource, verify, "https://idp.example"))...)
 	if err == nil {
 		app.Close()

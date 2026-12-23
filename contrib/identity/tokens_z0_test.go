@@ -734,9 +734,9 @@ func TestStoredReuseGraceAboveTheCap(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(app.Close)
+			identity.AtEnd(t, app.Close)
 			r.srv = httptest.NewServer(app)
-			t.Cleanup(r.srv.Close)
+			identity.AtEnd(t, r.srv.Close)
 			// the grace is an authenticated confidential client's: a family of a client of the operator, made by hand (no code flow here)
 			uid, _ := r.user(t, "ann@example.com")
 			cid, secret, err := identity.AddClient(ctx, r.pool, identity.ClientSpec{Name: "conf", RedirectURIs: []string{"https://app.example.com/cb"}, Scopes: []string{"notes:read", "offline_access"}, Ceiling: "person", Method: "client_secret_post"})
@@ -793,9 +793,9 @@ func TestMintRefusesForeignClaims(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(app.Close)
+	identity.AtEnd(t, app.Close)
 	srv := httptest.NewServer(app)
-	t.Cleanup(srv.Close)
+	identity.AtEnd(t, srv.Close)
 	r.srv = srv
 	c, out, _ := r.do(t, "POST", "/api_keys", "idp-jwt", oldKeyBody(`{"name":"pwn","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`))
 	if c != 422 || out["code"] != "database_refused" { // the trigger finds the token's actor is not the key's

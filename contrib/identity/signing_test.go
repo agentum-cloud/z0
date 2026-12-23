@@ -60,8 +60,8 @@ func provider(t *testing.T, pool *pgxpool.Pool, issuer string, opts ...Option) *
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(m.Close)
-	t.Cleanup(func() { closeServed(m) }) // before m.Close and the pool's cleanup
+	AtEnd(t, m.Close)
+	AtEnd(t, func() { closeServed(m) }) // before m.Close and the pool's cleanup
 	poolModules.Store(pool, m)
 	firstKeys(t, m) // New makes no key: the start of an app does (signing_start_test.go)
 	return m
@@ -95,7 +95,7 @@ func TestProviderRefusesToStartWithoutAKeyEncryptionKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the module with no key encryption key of its own: %v", err)
 	}
-	t.Cleanup(m.Close)
+	AtEnd(t, m.Close)
 	if app, err := z0.New(m.Resources(), m.Plugin(), z0.WithPool(pool), shippedFor(m, nil)); err == nil || !strings.Contains(err.Error(), "private_enc") || !strings.Contains(err.Error(), "WithKeyEncryptionKey") {
 		if app != nil {
 			app.Close()
@@ -400,7 +400,7 @@ func TestProviderRefusesToStartOnADatabaseWithoutTheKeyTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(m.Close)
+	AtEnd(t, m.Close)
 	if app, err := startApp(m); err == nil || !strings.Contains(err.Error(), "signing_keys_alg_status_key") {
 		if app != nil {
 			app.Close()

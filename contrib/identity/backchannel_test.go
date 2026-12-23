@@ -110,7 +110,7 @@ func newBCL(t *testing.T) *bclWorld {
 		}
 		w.WriteHeader(int(rp.status.Load()))
 	}))
-	t.Cleanup(rp.srv.Close)
+	AtEnd(t, rp.srv.Close)
 	certs := x509.NewCertPool()
 	certs.AddCert(rp.srv.Certificate())
 	_, port, _ := net.SplitHostPort(rp.srv.Listener.Addr().String())

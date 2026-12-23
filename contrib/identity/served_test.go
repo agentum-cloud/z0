@@ -60,6 +60,7 @@ type servedApp struct {
 // closeServed ends the app served made for m, if it made one: its outbox runner (every app with decision tables has the flow engine's) must
 // not poll the pool of the test after the test has closed it. The helpers that make a module register it, after the pool's own cleanup.
 func closeServed(m *Identity) {
+	poolModules.CompareAndDelete(m.pool, m)
 	if s, ok := servedApps.LoadAndDelete(m); ok {
 		s.(servedApp).app.Close()
 	}

@@ -34,7 +34,7 @@ func ownedGrantApp(t *testing.T, m *Identity) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(app.Close)
+	AtEnd(t, app.Close)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host == "example.com" {
 			r.Host = "localhost"

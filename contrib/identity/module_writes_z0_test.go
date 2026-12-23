@@ -34,7 +34,7 @@ func rowsApp(t *testing.T, pool *pgxpool.Pool, userRows, clientRows []string) *z
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(app.Close)
+	AtEnd(t, app.Close)
 	return app
 }
 
@@ -104,7 +104,7 @@ func TestARegistrantIsRefusedEachWideningFieldUnderTheShippedRows(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(app.Close)
+	AtEnd(t, app.Close)
 	ctx := app.Context(context.Background())
 	values := map[string]map[string]any{
 		"trusted":        {"trusted": true},
@@ -223,7 +223,7 @@ func TestAnAppWithNoRowsOnOAuthClientIsClosed(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(app.Close)
+			AtEnd(t, app.Close)
 			for _, p := range []z0.Principal{{Actor: adminActor, Kind: z0.KindPerson}, {Actor: "00000000-0000-4000-8000-0000000000a1", Kind: z0.KindAgent, Via: "k"}} {
 				err := z0.Do(app.Context(context.Background()), z0.As(p), func(tx z0.Tx) error { _, e := tx.Create("oauth_client", registrantBody(nil)); return e })
 				if !errors.Is(err, z0.ErrForbidden) {
@@ -250,7 +250,7 @@ func TestAPersonNamedCliCreatesNoClientUnderTheShippedRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(app.Close)
+	AtEnd(t, app.Close)
 	create := func(actor string) error {
 		return z0.Do(app.Context(context.Background()), z0.As(z0.Principal{Actor: actor, Kind: z0.KindPerson}), func(tx z0.Tx) error {
 			_, e := tx.Create("oauth_client", map[string]any{"name": "c", "redirect_uris": []any{cb}, "allowed_scopes": "a", "kind_ceiling": "agent", "token_endpoint_auth_method": authNone, "pkce_required": true, "trusted": false, "signup_mode": signupModeClosed})

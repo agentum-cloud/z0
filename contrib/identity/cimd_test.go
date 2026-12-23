@@ -84,7 +84,7 @@ func docRigOf(t *testing.T, m *Identity, pool *pgxpool.Pool, enabled bool, app .
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(body))
 	}))
-	t.Cleanup(srv.Close)
+	AtEnd(t, srv.Close)
 	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
 	pl := x509.NewCertPool()
 	pl.AddCert(srv.Certificate())

@@ -35,8 +35,8 @@ func tokModule(t *testing.T, pool *pgxpool.Pool, opts ...Option) *Identity {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(m.Close)
-	t.Cleanup(func() { closeServed(m) })
+	AtEnd(t, m.Close)
+	AtEnd(t, func() { closeServed(m) })
 	return m
 }
 

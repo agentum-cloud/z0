@@ -115,6 +115,13 @@ func adminURL() string {
 	return "postgres://z0:z0@127.0.0.1:5464/postgres?sslmode=disable"
 }
 
+// AtEnd is t.Cleanup for an f that holds an app, a module, a server or a pool: it lets go of f once it has run. testing keeps the cleanups of
+// a parallel test that is over until the last parallel test is over, and with them the app of every one: 13 GB of them killed a machine of 16.
+func AtEnd(t testing.TB, f func()) {
+	t.Helper()
+	t.Cleanup(func() { f(); f = nil })
+}
+
 // newDB lends a database of pgtest's pool with the tables of the widest app of the tests and the module's SQL file (testdata/schema.sql: what
 // `ddl` prints for a provider with the mail plugin, the module's identity.sql last) and the statements extra (the tables of a test's app), and
 // returns a pool on it.
@@ -143,7 +150,7 @@ func newDBWith(t *testing.T, tr pgx.QueryTracer, edit func(*pgxpool.Config), ext
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	AtEnd(t, pool.Close)
 	return pool
 }
 
@@ -157,8 +164,8 @@ func newModule(t *testing.T, pool *pgxpool.Pool, edit func(*Config)) *Identity {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(m.Close)
-	t.Cleanup(func() { closeServed(m) }) // before m.Close and the pool's cleanup
+	AtEnd(t, m.Close)
+	AtEnd(t, func() { closeServed(m) }) // before m.Close and the pool's cleanup
 	poolModules.Store(pool, m)
 	if rec, ok := pool.Config().ConnConfig.Tracer.(*recorder); ok { // a test that counts statements counts the module's, not the start of the app a write needs
 		warm(t, m)
