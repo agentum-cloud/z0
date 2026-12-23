@@ -174,8 +174,20 @@ func TestAJSONFieldInTheSurfaces(t *testing.T) {
 		t.Errorf("Info kind %q", k)
 	}
 	do := jsonApp(t)
-	if c, b := do("GET", "/openapi.json", ""); c != 200 || !strings.Contains(strings.ReplaceAll(b, " ", ""), `"x-z0-kind":"json"`) {
-		t.Errorf("openapi: %d, no x-z0-kind json in %.200s", c, b)
+	// the field of this table, not any place of the document: the grammar of a stored definition carries the same mark
+	var doc struct {
+		Components struct {
+			Schemas map[string]struct {
+				Properties map[string]map[string]any
+			}
+		}
+	}
+	c, b := do("GET", "/openapi.json", "")
+	if err := json.Unmarshal([]byte(b), &doc); c != 200 || err != nil {
+		t.Fatalf("openapi: %d, %v", c, err)
+	}
+	if f := doc.Components.Schemas["sheet"].Properties["data"]; f["x-z0-kind"] != "json" {
+		t.Errorf("openapi: the field data has no x-z0-kind json: %v", f)
 	}
 	if c, b := do("GET", "/catalogue.json", ""); c != 200 || !strings.Contains(strings.ReplaceAll(b, " ", ""), `"kind":"json"`) {
 		t.Errorf("catalogue: %d, no field of kind json in %.300s", c, b)
