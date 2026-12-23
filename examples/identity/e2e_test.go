@@ -172,7 +172,7 @@ func TestE2E(t *testing.T) {
 			if err := db.QueryRow(ctx, `SELECT coalesce((SELECT actor_id::text FROM token WHERE digest = $1), '00000000-0000-0000-0000-000000000000')`, hex.EncodeToString(sum[:])).Scan(&id); err != nil {
 				t.Fatal(err)
 			}
-			path = "/users/" + id + "/change_" + action
+			path = "/users/" + id + "/" + map[string]string{"password": "change_password", "email": "request_email_change"}[action]
 		}
 		req, _ := http.NewRequest(method, base+path, strings.NewReader(body))
 		if ctype == "" {

@@ -237,7 +237,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
   | code of a definition | `syntax`, `unknown_member`, `schema` | `invalid_json`, `unknown_key`, `wrong_type`, as a condition's; `schema` stays for a member allowed only with another one |
   | `flow_versions.warnings`, `decision_versions.warnings` | `pointer` | `field`, as a fault's |
 
-- The names of `contrib/identity` (Experimental, Changed; [docs/identity.md](docs/identity.md), [docs/stability.md](docs/stability.md)): an action is a verb, a state a participle in a field `status`, a digest says so, and one idea has one word. There is no alias: a policy table, a flow or a seed that names an old action, field or value is refused at its save and at the start, and an override of an old setting key is in force nowhere, so write new versions of your tables and set the keys again. No answer changes but the codes below and the mail of an address change, which now has the purpose `change` (it was `verify`: a deploy's mail template needs a text for `change`).
+- The names of `contrib/identity` (Experimental, Changed; [docs/identity.md](docs/identity.md), [docs/stability.md](docs/stability.md)): an action is a verb, a state a participle in a field `status`, a digest says so, and one idea has one word. There is no alias: a policy table, a flow or a seed that names an old action, field or value is refused at its save and at the start, and an override of an old setting key is in force nowhere, so write new versions of your tables and set the keys again. A flow already stored is not checked again: one that names an old action or field starts and never fires, or its run becomes an incident, so write a new version of it, and activate `identity_invitation`, which is seeded beside your `identity_invite` and is not in force until you do. A session keeps the old scope names until its person signs in again. No answer changes but the codes below and the mail of an address change, which now has the purpose `change` (it was `verify`: a deploy's mail template needs a text for `change`).
 
   | What | Before | Now |
   |---|---|---|
@@ -249,9 +249,11 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
   | Field and value of `oauth_client` | `signup`: `invitation` | `signup_mode`: `invitation_only` |
   | Field of `api_key`, of `signing_key` | `minted_by_family`, `retire_at` | `minted_by_session`, `published_until` |
   | Member of the answer of `POST /users/{id}/link` | `link_id` | `login_identity_id` |
-  | Codes | `factor_enabled`, `factor_not_enabled`, `factor_locked`, `mfa_enrollment_required` | `authenticator_enabled` (`factor_enabled` stays at `/login/mfa/enrol`, where a passkey counts), `authenticator_not_enabled`, `authenticator_locked`, `mfa_enrolment_required` |
+  | Codes | `mfa_enabled`, `mfa_not_enabled`, `factor_locked`, `mfa_enrollment_required` | `authenticator_enabled` (at `/login/mfa/enrol`, where a passkey counts too, `factor_enabled`), `authenticator_not_enabled`, `authenticator_locked`, `mfa_enrolment_required` |
   | Codes that are core's now | `conflict`, `unsupported_media_type`, `invalid_token`, `access_denied` (it stays where OAuth asks for it) | `unique_conflict`, `unsupported_media`, `unauthorized`, `forbidden` |
   | Purpose of a notice, page and page text | `factor_locked`, `mfa_enroll`, `enroll_button` | `authenticator_locked`, `mfa_enrol`, `enrol_button` |
+  | Go constants | `PurposeLinked`, `PurposeFactorLocked` | `PurposeLoginLinked`, `PurposeAuthenticatorLocked`; new: `PurposeChange`, `PurposeInvite` |
+  | `kind` of the log event `reauth` | `mfa-enroll` | `mfa-enrol` |
   | Settings | `identity.mfa.pending_ttl`, `identity.mfa.pending_attempts`, `identity.keys.*`, `identity.invite.ttl` | `identity.mfa.login_ttl`, `identity.mfa.login_max_failures`, `identity.signing_key.*`, `identity.invitation.ttl` |
   | | `identity.client_metadata.stale_limit`, `identity.token.address_rate`, `max_per_address` of `client_metadata` and `registration` | `identity.client_metadata.stale_ttl`, `identity.token.ip_rate`, `max_per_ip` |
   | Flow and event of an invitation | `identity_invite`, `invite` | `identity_invitation`, `invitation` |
