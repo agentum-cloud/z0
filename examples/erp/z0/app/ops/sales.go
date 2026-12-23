@@ -133,7 +133,7 @@ func (PaymentIntent) Edges() []z0.Edge { return []z0.Edge{z0.To("sales_order", S
 // Actions of a payment intent.
 func (PaymentIntent) Actions() []z0.Action {
 	return []z0.Action{
-		z0.Act("sent").Sets("status", "sent").From("pending").Input("ref", "expires_at"),
+		z0.Act("mark_sent").Sets("status", "sent").From("pending").Input("ref", "expires_at"),
 		z0.Act("capture").Sets("status", "captured").From("sent"),
 		z0.Act("expire").Sets("status", "expired").From("pending", "sent"),
 	}
@@ -156,7 +156,7 @@ func (Shipment) Edges() []z0.Edge { return []z0.Edge{z0.To("sales_order", SalesO
 // Actions of a shipment.
 func (Shipment) Actions() []z0.Action {
 	return []z0.Action{
-		z0.Act("sent").Sets("status", "sent").From("pending").Input("ref"),
+		z0.Act("mark_sent").Sets("status", "sent").From("pending").Input("ref"),
 		z0.Act("deliver").Sets("status", "delivered").From("sent"),
 	}
 }

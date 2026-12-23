@@ -10,7 +10,7 @@ suspended or its sponsor is not staff and enabled.
 
 | Case | Test | Verdict | Flows | How |
 |---|---|---|---|---|
-| 10 SLA and escalation | TestCase10Escalation | runs | support-sla, support-escalate | `ticket.create` gives the priority and `respond_by` from the ticket's tier (gold, vip: p1 in 1 h; standard: p3 in 8 h), as `when` branches. The tier is the customer's: a create whose `customer_tier` is not its customer's tier is 403 `tier-is-the-customers`. An `at` flow on `respond_by` (criteria `status eq new`) escalates a ticket nobody answered; an answered one has no run. |
+| 10 SLA and escalation | TestCase10Escalation | runs | support-sla, support-escalate | `ticket.create` gives the priority and `respond_due_at` from the ticket's tier (gold, vip: p1 in 1 h; standard: p3 in 8 h), as `when` branches. The tier is the customer's: a create whose `customer_tier` is not its customer's tier is 403 `tier-is-the-customers`. An `at` flow on `respond_due_at` (criteria `status eq new`) escalates a ticket nobody answered; an answered one has no run. |
 | 11 Score and nurture | TestCase11ScoreAndNurture | runs | support-lead-intake, support-nurture | `score` is `GeneratedAs` (min(size, 50) + min(budget, 50)), so no body sets it. 60 or more qualifies at once; less schedules `follow_up_at` in 24 h. At that instant an `at` flow (criteria `status eq new`) drafts and sends the day-1 mail; a lead a person contacted first gets none. |
 | 15 Segment | TestCase15Segment | runs | support-lead-intake | `email_domain` is `GeneratedAs` (`split_part` of the address). An `each` over `list_free_mail_domains` by that domain counts the match; the segment is then b2c (a free-mail domain), enterprise (size over 50) or b2b, written once by `classify` (row `intake-classifies-once`, `$old.segment eq null`). |
 | 15 Round robin | TestCase15RoundRobinSkew | runs | support-lead-assign | `lead.create` lists the sales reps sorted by `last_assigned_at` (a list step, ids only), stamps the first with the run's instant (the rep's `assign`, `{"now":"0s"}`, `expect` `precondition_failed`) and gives it the lead (the lead's `assign`). A new rep starts at 1970, so it sorts first. One sign-up after another splits evenly; twenty at once are all given, with a skew the test logs. There is no argmin and no lock. |
@@ -23,8 +23,8 @@ loses an update under the same race and never catches up: its rep looks less loa
 burst.
 
 Controls, each tried and refused in the tests:
-- `priority`, `respond_by`, `category`, `segment`, `status` and `follow_up_at` are Strict: no create or patch writes them.
-- Staff move `respond_by` nearer only (deny `sooner-only`: the new value after `$old.respond_by`, or empty).
+- `priority`, `respond_due_at`, `category`, `segment`, `status` and `follow_up_at` are Strict: no create or patch writes them.
+- Staff move `respond_due_at` nearer only (deny `sooner-only`: the new value after `$old.respond_due_at`, or empty).
 - A VIP customer's ticket is categorized by a person in person only (deny `vip-in-person`: any `$actor.via` or a token outside the direct
   list); case 18's flow run, which carries its agent in `$actor.via`, stops there (agents' README).
 - A lead's address is the creator's own unless they are staff (deny `own-address`: a count of the actor's `user` row with that email); a

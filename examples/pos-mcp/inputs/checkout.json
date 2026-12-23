@@ -2,8 +2,8 @@
   "trigger": {"type": "sale.submit"},
   "steps": [
     {
-      "stepId": "mark_paid",
-      "operationId": "mark_paid_sale",
+      "stepId": "pay",
+      "operationId": "pay_sale",
       "parameters": {"id": "$input.id"}
     },
     {

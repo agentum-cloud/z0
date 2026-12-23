@@ -50,14 +50,14 @@
   {"name":"gateway","value":{"count":{"resource":"party_connection","where":{"all":[{"field":"party","eq":"gateway"},{"field":"caller","eq":{"ref":"$actor.id"}}]}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"order","when":{"all":[{"field":"$actor.id","eq":{"flow":"ops-order"}},{"field":"$request.action","in":["create","get","expire"]}]},"then":{"effect":"allow"}},
- {"key":"send","when":{"all":[{"field":"$request.handler","eq":"ops"},{"field":"$request.action","in":["get","sent"]}]},"then":{"effect":"allow"}},
+ {"key":"send","when":{"all":[{"field":"$request.handler","eq":"ops"},{"field":"$request.action","in":["get","mark_sent"]}]},"then":{"effect":"allow"}},
  {"key":"link-expired","when":{"all":[{"field":"$request.action","eq":"capture"},{"field":"expires_at","lte":{"now":"0s"}}]},"then":{"effect":"deny"}},
  {"key":"gateway-captures","when":{"all":[{"field":"$request.action","in":["get","capture"]},{"field":"$input.gateway","gte":1}]},"then":{"effect":"allow"}}]}},
 {"name":"shipment","resource":"shipment","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},
   {"name":"carrier","value":{"count":{"resource":"party_connection","where":{"all":[{"field":"party","eq":"carrier"},{"field":"caller","eq":{"ref":"$actor.id"}}]}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"order","when":{"all":[{"field":"$actor.id","eq":{"flow":"ops-order"}},{"field":"$request.action","in":["create","get"]}]},"then":{"effect":"allow"}},
- {"key":"send","when":{"all":[{"field":"$request.handler","eq":"ops"},{"field":"$request.action","in":["get","sent"]}]},"then":{"effect":"allow"}},
+ {"key":"send","when":{"all":[{"field":"$request.handler","eq":"ops"},{"field":"$request.action","in":["get","mark_sent"]}]},"then":{"effect":"allow"}},
  {"key":"carrier-delivers","when":{"all":[{"field":"$request.action","in":["get","deliver"]},{"field":"$input.carrier","gte":1}]},"then":{"effect":"allow"}}]}},
 {"name":"party_connection","resource":"party_connection","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"send","when":{"all":[{"field":"$request.handler","eq":"ops"},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}]}},
@@ -132,7 +132,7 @@
   {"name":"esign","value":{"count":{"resource":"party_connection","where":{"all":[{"field":"party","eq":"esign"},{"field":"caller","eq":{"ref":"$actor.id"}}]}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"contract","when":{"all":[{"field":"$actor.id","eq":{"flow":"ops-contract"}},{"field":"$request.action","in":["create","get"]}]},"then":{"effect":"allow"}},
- {"key":"send","when":{"all":[{"field":"$request.handler","eq":"ops"},{"field":"$request.action","in":["get","sent"]}]},"then":{"effect":"allow"}},
+ {"key":"send","when":{"all":[{"field":"$request.handler","eq":"ops"},{"field":"$request.action","in":["get","mark_sent"]}]},"then":{"effect":"allow"}},
  {"key":"esign-signs","when":{"all":[{"field":"$request.action","in":["get","sign"]},{"field":"$input.esign","gte":1}]},"then":{"effect":"allow"}}]}},
 {"name":"ops-quote","definition":{"trigger":{"type":"quote.submit"},"steps":[
  {"stepId":"approve","when":{"field":"$input.discount_pct","lte":10},"operationId":"approve_quote","parameters":{"id":"$input.id"}}]}},
@@ -141,7 +141,7 @@
  {"stepId":"lines","each":{"operationId":"list_requisition_lines","parameters":{"requisition_id":"$input.id"}},"steps":[
   {"stepId":"line","operationId":"create_purchase_order_line","requestBody":{"purchase_order_id":"$steps.po.id","product_id":"$item.product_id","qty":"$item.qty","unit_price":"$item.unit_price"}}]},
  {"stepId":"ordered","operationId":"order_requisition","parameters":{"id":"$input.id"}}]}},
-{"name":"ops-reorder","definition":{"trigger":{"type":"stock_level.patch","criteria":{"all":[{"field":"$old.on_hand","gt":{"ref":"$input.reorder_at"}},{"field":"$new.on_hand","lte":{"ref":"$input.reorder_at"}}]}},"steps":[
+{"name":"ops-reorder","definition":{"trigger":{"type":"stock_level.patch","criteria":{"all":[{"field":"$old.on_hand","gt":{"ref":"$input.reorder_point"}},{"field":"$new.on_hand","lte":{"ref":"$input.reorder_point"}}]}},"steps":[
  {"stepId":"reorder","operationId":"create_reorder","requestBody":{"stock_level_id":"$input.id","qty":"$input.reorder_qty"}}]}},
 {"name":"ops-order","definition":{"trigger":{"type":"sales_order.place"},"steps":[
  {"stepId":"order","operationId":"get_sales_order","parameters":{"id":"$input.id"},"compensate":{"operationId":"cancel_sales_order","parameters":{"id":"$input.id"}}},

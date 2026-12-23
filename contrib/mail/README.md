@@ -10,7 +10,7 @@ z0.Run(schemas, mailPlugin, z0.WithSeed(seed) /* the two rows below */)
 
 ## The resource
 
-`mail` has `purpose` (what the message is for: the Transport renders by it), `ref` (the record it is about), `to` (one address: no name, list, quote, bracket or line break, so a header built from it holds no other, and no leading hyphen, so a command line is never given an option), `locale`, `expires_in` (seconds, from the create, at most a year; a writer with no end leaves it out, and 0 or less is a code run out), `code` (a **Secret**) and `state`. A create always starts at `queued`. Only the handler named `mail` patches or deletes a row (`Only`); every other write of one is a 403 whatever the rows say.
+`mail` has `purpose` (what the message is for: the Transport renders by it), `record_id` (the record it is about), `to` (one address: no name, list, quote, bracket or line break, so a header built from it holds no other, and no leading hyphen, so a command line is never given an option), `locale`, `expires_in` (seconds, from the create, at most a year; a writer with no end leaves it out, and 0 or less is a code run out), `code` (a **Secret**) and `status`. A create always starts at `queued`. Only the handler named `mail` patches or deletes a row (`Only`); every other write of one is a 403 whatever the rows say.
 
 ## The rows the app writes
 

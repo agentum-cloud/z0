@@ -37,12 +37,12 @@ func (Org) Hook() z0.Hook {
 		if req.Op != z0.OpCreate {
 			return nil
 		}
-		_, err := z0.WriterFrom(ctx).Create("member", map[string]any{"org_id": rec["id"], "user_id": req.Actor, "seat": "admin", "state": "active"})
+		_, err := z0.WriterFrom(ctx).Create("member", map[string]any{"org_id": rec["id"], "user_id": req.Actor, "seat": "admin", "status": "active"})
 		return err
 	}
 }
 
-// Member seats a person in an org: invited by an address, then active when the person claims it, then removed.
+// Member seats a person in an org: invited by an address, then active when the person accepts, then removed.
 type Member struct{ z0.Schema }
 
 // Fields lists the fields of a member. The key of the address is the Hook's, the one identity matches a login by.
@@ -50,10 +50,10 @@ func (Member) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("email").MaxLen(254).Optional().Immutable(),
 		z0.Email("email_key").MaxLen(254).Optional().HookSet().Filter(), // an Email, as identity's addresses are: the invitee row compares it with user.email_key
-		// person is user_id as text: created_by is a string, and a row cannot compare it with a ref (finding F1), so "the docs of my reports" reads it.
-		z0.String("person").MaxLen(36).Optional().HookSet(),
+		// actor_id is user_id as text: created_by is a string, and a row cannot compare it with a ref (finding F1), so "the docs of my reports" reads it.
+		z0.String("actor_id").MaxLen(36).Optional().HookSet(),
 		z0.Enum("seat").Values("admin", "member").Default("member").Optional(),
-		z0.Enum("state").Values("invited", "active", "removed").Default("invited").Optional(),
+		z0.Enum("status").Values("invited", "active", "removed").Default("invited").Optional(),
 		z0.Bool("leads").Default(false).Optional(),
 		z0.Decimal("salary", 12, 2).Optional(),
 	}
@@ -75,15 +75,15 @@ func (Member) Indexes() []z0.Index {
 	return []z0.Index{z0.Unique("org", "email_key"), z0.Unique("org", "user")}
 }
 
-// Actions: claim is the invitee's, remove is the admin's.
+// Actions: accept is the invitee's, remove is the admin's.
 func (Member) Actions() []z0.Action {
 	return []z0.Action{
-		z0.Act("claim").Sets("state", "active").From("invited"),
-		z0.Act("remove").Sets("state", "removed").From("invited", "active"),
+		z0.Act("accept").Sets("status", "active").From("invited"),
+		z0.Act("remove").Sets("status", "removed").From("invited", "active"),
 	}
 }
 
-// Hook keeps the key of the address and seats the one who claims.
+// Hook keeps the key of the address and seats the one who accepts.
 func (Member) Hook() z0.Hook {
 	return func(_ context.Context, req z0.Request, rec map[string]any) error {
 		if req.Op == z0.OpDelete || req.Op == z0.OpRestore {
@@ -96,10 +96,10 @@ func (Member) Hook() z0.Hook {
 			}
 			rec["email_key"] = key
 		}
-		if req.Action == "claim" {
+		if req.Action == "accept" {
 			rec["user_id"] = req.Actor
 		}
-		rec["person"] = rec["user_id"]
+		rec["actor_id"] = rec["user_id"]
 		return nil
 	}
 }

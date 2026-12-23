@@ -15,7 +15,7 @@ import (
 func (o *world) level(sku string, at, qty int) (product, level string) {
 	o.T.Helper()
 	product = o.product(sku, "10.00")
-	return product, o.Make(o.sam, "/stock_levels", `{"product_id":"`+product+`","reorder_at":`+strconv.Itoa(at)+`,"reorder_qty":`+strconv.Itoa(qty)+`}`)
+	return product, o.Make(o.sam, "/stock_levels", `{"product_id":"`+product+`","reorder_point":`+strconv.Itoa(at)+`,"reorder_qty":`+strconv.Itoa(qty)+`}`)
 }
 
 // move moves qty of the product as tok and answers the status and the answer.

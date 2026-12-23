@@ -128,14 +128,14 @@ func (g *rig) write(rec map[string]any) string {
 }
 
 func msg(to string) map[string]any {
-	return map[string]any{"to": to, "purpose": "verify", "ref": "r1", "code": secret, "expires_in": json.Number("600")}
+	return map[string]any{"to": to, "purpose": "verify", "record_id": "r1", "code": secret, "expires_in": json.Number("600")}
 }
 
-// row is the raw row: state, code (NULL: "").
-func (g *rig) row(id string) (state, code string) {
+// row is the raw row: status, code (NULL: "").
+func (g *rig) row(id string) (status, code string) {
 	g.t.Helper()
 	var c *string
-	if err := g.pool.QueryRow(context.Background(), `SELECT state, code FROM mails WHERE id = $1`, id).Scan(&state, &c); err != nil {
+	if err := g.pool.QueryRow(context.Background(), `SELECT status, code FROM mails WHERE id = $1`, id).Scan(&status, &c); err != nil {
 		g.t.Fatal(err)
 	}
 	if c != nil {
@@ -144,7 +144,7 @@ func (g *rig) row(id string) (state, code string) {
 	return
 }
 
-// ends waits for the row to leave queued: the state it ends in.
+// ends waits for the row to leave queued: the status it ends in.
 func (g *rig) ends(id string) string {
 	g.t.Helper()
 	for end := time.Now().Add(pgtest.Patience); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
@@ -230,12 +230,12 @@ func TestACreateIsDeliveredOnce(t *testing.T) {
 	g := newRig(t, rowMail, rowWriter)
 	id := g.write(msg("a@example.com"))
 	if s := g.ends(id); s != "sent" {
-		t.Fatalf("state %s", s)
+		t.Fatalf("status %s", s)
 	}
 	if _, code := g.row(id); code != "" {
 		t.Fatalf("code %q", code)
 	}
-	want := mail.Message{ID: id, To: "a@example.com", Purpose: "verify", Ref: "r1", Code: secret}
+	want := mail.Message{ID: id, To: "a@example.com", Purpose: "verify", RecordID: "r1", Code: secret}
 	if g.sink.count() != 1 {
 		t.Fatalf("the Transport got %+v", g.sink.got)
 	}
@@ -312,14 +312,14 @@ func TestOnlyTheHandlerChangesARow(t *testing.T) {
 	g := newRig(t, rowMail, rowWriter, rowAlice)
 	id := g.write(msg("c@example.com"))
 	g.ends(id)
-	if c, b := g.as("alice", "PATCH", "/mails/"+id, `{"state":"queued"}`); c != 403 {
+	if c, b := g.as("alice", "PATCH", "/mails/"+id, `{"status":"queued"}`); c != 403 {
 		t.Fatalf("PATCH: %d %s", c, b)
 	}
 	if c, _ := g.as("alice", "DELETE", "/mails/"+id, ""); c != 403 {
 		t.Fatalf("DELETE: %d", c)
 	}
-	c, b := g.as("alice", "POST", "/mails", `{"to":"d@example.com","purpose":"x","state":"sent"}`)
-	if c != 201 || !strings.Contains(b, `"state":"queued"`) && !strings.Contains(b, `"state": "queued"`) {
+	c, b := g.as("alice", "POST", "/mails", `{"to":"d@example.com","purpose":"x","status":"sent"}`)
+	if c != 201 || !strings.Contains(b, `"status":"queued"`) && !strings.Contains(b, `"status": "queued"`) {
 		t.Fatalf("a forged create: %d %s", c, b)
 	}
 	if c, _ := g.as("bob", "POST", "/mails", `{"to":"d@example.com","purpose":"x"}`); c != 403 {
@@ -418,7 +418,7 @@ func TestOffDropsAndWipes(t *testing.T) {
 	g := newRig(t, rowMail, rowWriter)
 	id := g.write(msg("f@example.com"))
 	if s := g.ends(id); s != "dropped" {
-		t.Fatalf("state %s", s)
+		t.Fatalf("status %s", s)
 	}
 	if _, code := g.row(id); code != "" || g.sink.count() != 0 {
 		t.Fatalf("code %q, %d sends", code, g.sink.count())

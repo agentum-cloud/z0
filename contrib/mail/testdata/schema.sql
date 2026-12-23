@@ -470,12 +470,12 @@ CREATE TABLE "mails" (
   "deleted_at" timestamptz NULL,
   "deleted_by" text NULL,
   "purpose" text NOT NULL,
-  "ref" text NULL,
+  "record_id" text NULL,
   "to" text NOT NULL,
   "locale" text NULL,
   "expires_in" bigint NULL,
   "code" text NULL,
-  "state" text NOT NULL,
+  "status" text NOT NULL,
   PRIMARY KEY ("id")
 );
 
@@ -485,4 +485,4 @@ CREATE INDEX "mails_updated_at_id_idx" ON "mails" ("updated_at", "id") WHERE (de
 
 CREATE INDEX "mails_purpose_created_at_id_idx" ON "mails" ("purpose", "created_at", "id") WHERE (deleted_at IS NULL);
 
-CREATE INDEX "mails_state_created_at_id_idx" ON "mails" ("state", "created_at", "id") WHERE (deleted_at IS NULL);
+CREATE INDEX "mails_status_created_at_id_idx" ON "mails" ("status", "created_at", "id") WHERE (deleted_at IS NULL);

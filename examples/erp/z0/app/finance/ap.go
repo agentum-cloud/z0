@@ -74,7 +74,7 @@ func (PaymentRun) Actions() []z0.Action {
 	}
 }
 
-// Payment pays one bill in a run; the handler finance sends a released one to the bank and confirms it with the bank's reference.
+// Payment pays one bill in a run; the handler finance sends a released one to the bank and marks it sent with the bank's reference.
 type Payment struct{ z0.Schema }
 
 // Fields of a payment.
@@ -82,7 +82,7 @@ func (Payment) Fields() []z0.Field {
 	return []z0.Field{
 		z0.Decimal("amount", 14, 2),
 		z0.Enum("status").Values("draft", "released", "sent").Default("draft").Strict().Filter(),
-		z0.String("bank_ref").MaxLen(64).Optional().Comment("The bank's reference of the transfer, given by confirm."),
+		z0.String("bank_ref").MaxLen(64).Optional().Comment("The bank's reference of the transfer, given by mark_sent."),
 	}
 }
 
@@ -91,11 +91,11 @@ func (Payment) Edges() []z0.Edge {
 	return []z0.Edge{z0.To("payment_run", PaymentRun{}), z0.To("vendor_bill", VendorBill{}).Unique()}
 }
 
-// Actions of a payment: release (the run's flow), confirm (the bank's handler).
+// Actions of a payment: release (the run's flow), mark_sent (the bank's handler).
 func (Payment) Actions() []z0.Action {
 	return []z0.Action{
 		z0.Act("release").Sets("status", "released").From("draft"),
-		z0.Act("confirm").Sets("status", "sent").From("released").Input("bank_ref"),
+		z0.Act("mark_sent").Sets("status", "sent").From("released").Input("bank_ref"),
 	}
 }
 

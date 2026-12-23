@@ -11,10 +11,10 @@
  {"key":"hr-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.hr","gte":1}]},"then":{"effect":"allow"}},
  {"key":"own-read","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"user_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},
  {"key":"hr-creates","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"},{"field":"$input.hr","gte":1}]},"then":{"effect":"allow"}},
- {"key":"hr-edits-until-leaving","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$request.kind","eq":"person"},{"field":"$old.status","in":["offer","hired"]},{"field":"$input.hr","gte":1}]},"then":{"effect":"allow","fields":["name","start_date","department_id"]}},
- {"key":"hr-hires-and-terminates","when":{"all":[{"field":"$request.action","in":["hire","terminate"]},{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"$input.hr","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"hr-edits-until-leaving","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$request.kind","eq":"person"},{"field":"$old.status","in":["offer","hired"]},{"field":"$input.hr","gte":1}]},"then":{"effect":"allow","fields":["name","starts_on","department_id"]}},
+ {"key":"hr-hires-and-gives-notice","when":{"all":[{"field":"$request.action","in":["hire","give_notice"]},{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"$input.hr","gte":1}]},"then":{"effect":"allow"}},
  {"key":"hire-flow-reads","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}},
- {"key":"hire-flow-keeps-the-invitation","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"invited"},{"field":"$old.invitation_id","eq":null}]},"then":{"effect":"allow"}},
+ {"key":"hire-flow-keeps-the-invitation","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"record_invitation"},{"field":"$old.invitation_id","eq":null}]},"then":{"effect":"allow"}},
  {"key":"hire-flow-links-a-hired","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"link"},{"field":"$old.status","eq":"hired"},{"field":"$old.user_id","eq":null}]},"then":{"effect":"allow"}},
  {"key":"offboard-flow","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-offboard"}},{"field":"$request.action","in":["get","list","leave"]}]},"then":{"effect":"allow"}},
  {"key":"it-reads-names","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.it","gte":1}]},"then":{"effect":"allow","fields":["name","email","status"]}}]}},
@@ -23,9 +23,9 @@
  "outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
  {"key":"hr-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.hr","gte":1}]},"then":{"effect":"allow"}},
  {"key":"hr-moves-an-open-due","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$request.kind","eq":"person"},{"field":"$old.status","eq":"open"},{"field":"$input.hr","gte":1}]},"then":{"effect":"allow","fields":["due_at"]}},
- {"key":"hr-closes","when":{"all":[{"field":"$request.action","eq":"done"},{"field":"$request.kind","eq":"person"},{"field":"$input.hr","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"hr-closes","when":{"all":[{"field":"$request.action","eq":"complete"},{"field":"$request.kind","eq":"person"},{"field":"$input.hr","gte":1}]},"then":{"effect":"allow"}},
  {"key":"hire-flow-opens","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},
- {"key":"late-flow","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-onboarding-late"}},{"field":"$request.action","in":["get","list","escalate"]}]},"then":{"effect":"allow"}}]}},
+ {"key":"late-flow","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-onboarding-late"}},{"field":"$request.action","in":["get","list","mark_late"]}]},"then":{"effect":"allow"}}]}},
 {"name":"it_ticket","resource":"it_ticket","table":{"hit":"PRIORITY","inputs":[
   {"name":"it","value":{"count":{"resource":"group_member","where":{"all":[{"field":"user_id","eq":{"ref":"$actor.id"}},{"field":"team","eq":"it"}]}}}}],
  "outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
@@ -45,11 +45,11 @@
   {"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},
   {"name":"it","value":{"count":{"resource":"group_member","where":{"all":[{"field":"user_id","eq":{"ref":"$actor.id"}},{"field":"team","eq":"it"}]}}}}],
  "outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
- {"key":"at-most-90-days","when":{"all":[{"field":"$request.action","in":["create","update","patch"]},{"field":"until","gt":{"now":"2160h"}}]},"then":{"effect":"deny"}},
+ {"key":"at-most-90-days","when":{"all":[{"field":"$request.action","in":["create","update","patch"]},{"field":"ends_at","gt":{"now":"2160h"}}]},"then":{"effect":"deny"}},
  {"key":"own-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"created_by","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},
  {"key":"it-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.it","gte":1}]},"then":{"effect":"allow"}},
  {"key":"staff-ask-for-themselves","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"},{"field":"user_id","eq":{"ref":"$actor.id"}},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
- {"key":"own-edits-while-new","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$request.kind","eq":"person"},{"field":"created_by","eq":{"ref":"$actor.id"}},{"field":"$old.status","eq":"new"}]},"then":{"effect":"allow","fields":["team","until","reason"]}},
+ {"key":"own-edits-while-new","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$request.kind","eq":"person"},{"field":"created_by","eq":{"ref":"$actor.id"}},{"field":"$old.status","eq":"new"}]},"then":{"effect":"allow","fields":["team","ends_at","reason"]}},
  {"key":"it-decides-not-own","when":{"all":[{"field":"$request.action","in":["approve","reject"]},{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"created_by","ne":{"ref":"$actor.id"}},{"field":"$input.it","gte":1}]},"then":{"effect":"allow"}},
  {"key":"access-flow-reads","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-access"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}]}},
 {"name":"membership","resource":"membership","table":{"hit":"PRIORITY","inputs":[
@@ -89,7 +89,7 @@
  {"key":"mfa-group","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"},{"field":"$input.mfa_group","gte":1},{"field":"$request.amr","lacks":"mfa"}]},"then":{"effect":"deny"}}]}},
 {"name":"people-hire","definition":{"trigger":{"type":"employee.hire"},"steps":[
  {"stepId":"invite","operationId":"create_invitation","requestBody":{"email":"$input.email"},"outputs":{"id":"$response.body#/id"}},
- {"stepId":"keep","operationId":"invited_employee","parameters":{"id":"$input.id"},"requestBody":{"invitation_id":"$steps.invite.id"}},
+ {"stepId":"keep","operationId":"record_invitation_employee","parameters":{"id":"$input.id"},"requestBody":{"invitation_id":"$steps.invite.id"}},
  {"stepId":"laptop","operationId":"create_it_ticket","requestBody":{"employee_id":"$input.id","item":"laptop"}},
  {"stepId":"checklist","operationId":"create_onboarding_task","requestBody":{"employee_id":"$input.id","title":"First week checklist","due_at":{"now":"72h"}}},
  {"stepId":"welcome","operationId":"create_notification","requestBody":{"employee_id":"$input.id","text":"Welcome aboard"}},
@@ -101,7 +101,7 @@
  {"stepId":"linked","operationId":"get_employee","parameters":{"id":"$input.id"},"outputs":{"user_id":"$response.body#/user_id"}},
  {"stepId":"unmatched","when":{"field":"$steps.linked.user_id","eq":null},"operationId":"create_notification","requestBody":{"employee_id":"$input.id","text":"No user has this address, or its user existed before the invitation: the hire is not linked"}}]}},
 {"name":"people-onboarding-late","definition":{"trigger":{"at":{"resource":"onboarding_task","field":"due_at"},"criteria":{"field":"$input.status","eq":"open"}},"steps":[
- {"stepId":"late","operationId":"escalate_onboarding_task","parameters":{"id":"$input.id"}}]}},
+ {"stepId":"late","operationId":"mark_late_onboarding_task","parameters":{"id":"$input.id"}}]}},
 {"name":"people-offboard","definition":{"trigger":{"at":{"resource":"employee","field":"leaves_at"},"criteria":{"field":"$input.status","eq":"leaving"}},"steps":[
  {"stepId":"off","when":{"field":"$input.user_id","ne":null},"operationId":"disable_user","parameters":{"id":"$input.user_id"}},
  {"stepId":"unstaff","when":{"field":"$input.user_id","ne":null},"each":{"operationId":"list_staff_members","parameters":{"user_id":"$input.user_id"}},
@@ -117,7 +117,7 @@
  {"stepId":"left","operationId":"leave_employee","parameters":{"id":"$input.id"}}]}},
 {"name":"people-access","definition":{"trigger":{"type":"access_request.approve"},"steps":[
  {"stepId":"grant","operationId":"create_membership","requestBody":{"team":"$input.team","user_id":"$input.user_id","access_request_id":"$input.id"},"outputs":{"mid":"$response.body#/id"}},
- {"stepId":"term","wait":{"record":{"resource":"membership","id":"$steps.grant.mid"},"until":{"field":"status","eq":"revoked"},"deadline":"$input.until"},"expect":["wait_timeout"]},
+ {"stepId":"term","wait":{"record":{"resource":"membership","id":"$steps.grant.mid"},"until":{"field":"status","eq":"revoked"},"deadline":"$input.ends_at"},"expect":["wait_timeout"]},
  {"stepId":"revoke","when":{"field":"$steps.term.code","ne":null},"operationId":"revoke_membership","parameters":{"id":"$steps.grant.mid"}}]}},
 {"name":"people-welcome","definition":{"trigger":{"type":"user.verify_email","criteria":{"all":[{"field":"$old.email_verified_at","eq":null},{"field":"$new.email_verified_at","ne":null},{"field":"$new.credentials_changed_at","eq":null}]}},"steps":[
  {"stepId":"workspace","operationId":"create_workspace","requestBody":{"user_id":"$input.id","name":"My workspace","trial_ends_at":{"now":"336h"}}},
@@ -126,9 +126,9 @@
  {"stepId":"nudge","operationId":"create_notification","requestBody":{"user_id":"$input.user_id","text":"Your trial ends in 11 days"}}]}},
 {"name":"people-trial-end","definition":{"trigger":{"at":{"resource":"workspace","field":"trial_ends_at"},"criteria":{"field":"$input.status","eq":"trial"}},"steps":[
  {"stepId":"end","operationId":"expire_workspace","parameters":{"id":"$input.id"}}]}},
-{"name":"people-mfa-nudge","definition":{"trigger":{"type":"group_member.create","criteria":{"all":[{"field":"$input.team","eq":"mfa-required"},{"field":"$input.enrol_by","ne":null}]}},"steps":[
+{"name":"people-mfa-nudge","definition":{"trigger":{"type":"group_member.create","criteria":{"all":[{"field":"$input.team","eq":"mfa-required"},{"field":"$input.enrol_due_at","ne":null}]}},"steps":[
  {"stepId":"user","operationId":"get_user","parameters":{"id":"$input.user_id"},"outputs":{"mfa":"$response.body#/mfa_confirmed_at"},"end":{"field":"$steps.user.mfa","ne":null}},
  {"stepId":"first","operationId":"create_notification","requestBody":{"user_id":"$input.user_id","text":"Your group signs in with a second factor: enrol one"}},
- {"stepId":"wait","wait":{"record":{"resource":"user","id":"$input.user_id"},"until":{"field":"mfa_confirmed_at","ne":null},"deadline":"$input.enrol_by"},"expect":["wait_timeout"]},
+ {"stepId":"wait","wait":{"record":{"resource":"user","id":"$input.user_id"},"until":{"field":"mfa_confirmed_at","ne":null},"deadline":"$input.enrol_due_at"},"expect":["wait_timeout"]},
  {"stepId":"again","when":{"field":"$steps.wait.code","ne":null},"operationId":"create_notification","requestBody":{"user_id":"$input.user_id","text":"Reminder: enrol a second factor"}}]}}
 ]

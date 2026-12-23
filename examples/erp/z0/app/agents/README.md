@@ -70,7 +70,7 @@ run). Measures it cost:
 - An `any` in an aggregate's `where` that names the record judged is refused at save (`unindexed_read`), so the run's own payments cannot
   be summed with the earlier ones in one input.
 - A list input (`values`) on the right of `in` inside an aggregate's `where` works (`agents_spent`, `agents_sponsor_staff`).
-- A deny row that reads `agents_active` with no kind atom refused finance's handler (its `confirm` of a payment re-reads the run, and the
+- A deny row that reads `agents_active` with no kind atom refused finance's handler (its `mark_sent` of a payment re-reads the run, and the
   input cannot be computed for it: a NULL denies), so `agents-unsponsored` asks `kind eq agent`.
 - The votes are core's `approval` rows, which the tests add (finance's N5): since 19.4 a seed `extend` entry could give the staff's rows, a
   follow-up; rows that name the owners stay the tests', since no seed names the owners.

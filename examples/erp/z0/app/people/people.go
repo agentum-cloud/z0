@@ -22,25 +22,25 @@ func (Department) Fields() []z0.Field {
 }
 
 // Employee is a person the company hires. HR makes the record (an offer) and hires it, which starts the hire flow: it invites the address and,
-// once the person accepts, links the user (the action link, the flow's alone) and makes them staff. HR terminates it with the instant access
+// once the person accepts, links the user (the action link, the flow's alone) and makes them staff. HR gives notice with the instant access
 // ends, at which the offboard flow disables the user.
 type Employee struct{ z0.Schema }
 
-// Fields of an employee. leaves_at is set by terminate alone (Strict), the date the offboard flow runs at.
+// Fields of an employee. leaves_at is set by give_notice alone (Strict), the date the offboard flow runs at.
 func (Employee) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("name").MaxLen(200).Title(),
 		// z0.Email, the kind contrib/identity gives its addresses: the hire flow copies it to invitation.email and finds the user by user.email,
 		// and core's kind rule refuses an Email against a String.
 		z0.Email("email").MaxLen(254).Filter().Immutable().Comment("The address the hire flow invites, and finds the user by."),
-		z0.Date("start_date").Optional(),
+		z0.Date("starts_on").Optional(),
 		z0.Enum("status").Values("offer", "hired", "leaving", "left").Default("offer").Strict().Filter(),
-		z0.Time("leaves_at").Optional().Strict().Filter().Comment("When the person's access ends: set by terminate, read by the offboard flow."),
+		z0.Time("leaves_at").Optional().Strict().Filter().Comment("When the person's access ends: set by give_notice, read by the offboard flow."),
 	}
 }
 
 // Edges: the department, the user who is the employee (Strict: the action link alone sets it, so no HR write points the offboard flow at
-// another person's account), and the invitation the hire flow made (Strict: the action invited alone sets it, the one the offboard flow revokes).
+// another person's account), and the invitation the hire flow made (Strict: the action record_invitation alone sets it, the one the offboard flow revokes).
 func (Employee) Edges() []z0.Edge {
 	return []z0.Edge{
 		z0.To("department", Department{}).Optional(),
@@ -53,15 +53,15 @@ func (Employee) Edges() []z0.Edge {
 func (Employee) Actions() []z0.Action {
 	return []z0.Action{
 		z0.Act("hire").Sets("status", "hired").From("offer").Comment("Hire: the flow people-hire invites the address and opens the onboarding."),
-		z0.Act("invited").Input("invitation_id").Comment("Keep the invitation the hire flow made, once: the offboard flow revokes that one and no other."),
-		// HighImpact like terminate: the link chooses whose account the offboard flow disables.
+		z0.Act("record_invitation").Input("invitation_id").Comment("Keep the invitation the hire flow made, once: the offboard flow revokes that one and no other."),
+		// HighImpact like give_notice: the link chooses whose account the offboard flow disables.
 		z0.Act("link").Input("user_id").HighImpact().Comment("Join the user who accepted the invitation to the employee."),
-		z0.Act("terminate").Sets("status", "leaving").From("hired").Input("leaves_at").HighImpact().Comment("End the employment: at leaves_at the flow people-offboard disables the user."),
+		z0.Act("give_notice").Sets("status", "leaving").From("hired").Input("leaves_at").HighImpact().Comment("End the employment: at leaves_at the flow people-offboard disables the user."),
 		z0.Act("leave").Sets("status", "left").From("leaving").Comment("The offboard flow's mark that the person is gone."),
 	}
 }
 
-// OnboardingTask is a checklist item of a new employee, due by a date: the flow people-onboarding-late escalates it when the date passes.
+// OnboardingTask is a checklist item of a new employee, due by a date: the flow people-onboarding-late marks it late when the date passes.
 type OnboardingTask struct{ z0.Schema }
 
 // Fields of an onboarding task.
@@ -78,7 +78,7 @@ func (OnboardingTask) Edges() []z0.Edge { return []z0.Edge{z0.To("employee", Emp
 
 // Actions of an onboarding task.
 func (OnboardingTask) Actions() []z0.Action {
-	return []z0.Action{z0.Act("done").Sets("status", "done").From("open", "late"), z0.Act("escalate").Sets("status", "late").From("open")}
+	return []z0.Action{z0.Act("complete").Sets("status", "done").From("open", "late"), z0.Act("mark_late").Sets("status", "late").From("open")}
 }
 
 // ItTicket is a request to IT for a new employee (a laptop).
@@ -98,14 +98,14 @@ func (ItTicket) Actions() []z0.Action {
 }
 
 // AccessRequest is a staff member's request for access to a team until an instant; IT approves it (not the requester), and the flow
-// people-access gives the membership and takes it back at until.
+// people-access gives the membership and takes it back at ends_at.
 type AccessRequest struct{ z0.Schema }
 
 // Fields of an access request.
 func (AccessRequest) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("team").MaxLen(50).Filter(),
-		z0.Time("until").Comment("When the access ends; at most 90 days ahead (a row)."),
+		z0.Time("ends_at").Comment("When the access ends; at most 90 days ahead (a row)."),
 		z0.String("reason").MaxLen(500).Optional(),
 		z0.Enum("status").Values("new", "approved", "rejected").Default("new").Strict().Filter(),
 	}
@@ -148,7 +148,7 @@ type GroupMember struct{ z0.Schema }
 func (GroupMember) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("team").MaxLen(50).Filter().Immutable(),
-		z0.Time("enrol_by").Optional().Comment("For mfa-required: when the reminder goes to a member with no second factor yet."),
+		z0.Time("enrol_due_at").Optional().Comment("For mfa-required: when the reminder goes to a member with no second factor yet."),
 	}
 }
 

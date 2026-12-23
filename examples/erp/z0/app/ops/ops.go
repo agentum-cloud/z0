@@ -118,7 +118,7 @@ func send(ctx context.Context, h z0.Handler, e z0.Event) error {
 		if a.ExpiresAt != "" {
 			in["expires_at"] = a.ExpiresAt
 		}
-		_, err = tx.Action(e.Resource, e.RecordID, "sent", in)
+		_, err = tx.Action(e.Resource, e.RecordID, "mark_sent", in)
 		return err
 	})
 }

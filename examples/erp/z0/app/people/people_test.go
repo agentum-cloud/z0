@@ -59,8 +59,8 @@ func code(out map[string]any) string { c, _ := out["code"].(string); return c }
 
 // TestCase07HireInvitesAndLinks: HR makes an employee and hires them; the flow people-hire invites the address, opens the laptop ticket for IT
 // and the first-week checklist due in 72 hours, leaves a note, and waits; the person accepts through erp-web, and the same run links their user
-// to the employee and makes them staff. A checklist still open at its due is escalated by the flow people-onboarding-late. Only HR writes an
-// employee, only the hire flow links its user, and an escalated task's due stays where it was.
+// to the employee and makes them staff. A checklist still open at its due is marked late by the flow people-onboarding-late. Only HR writes an
+// employee, only the hire flow links its user, and a late task's due stays where it was.
 func TestCase07HireInvitesAndLinks(t *testing.T) {
 	t.Parallel()
 	w := world(t)
@@ -104,8 +104,8 @@ func TestCase07HireInvitesAndLinks(t *testing.T) {
 	if c, out, _ := w.Do(eve, "POST", "/employees", `{"name":"X","email":"x@example.com"}`); !erptest.Refused(c, out, "default") {
 		t.Errorf("a customer makes an employee: %d %v", c, out)
 	}
-	if c, out := act(w, sam, hr, "/employees/"+emp, "terminate", `{"leaves_at":"`+in(time.Hour)+`"}`); c != 404 {
-		t.Errorf("a staff member not in HR terminates: %d %v", c, out)
+	if c, out := act(w, sam, hr, "/employees/"+emp, "give_notice", `{"leaves_at":"`+in(time.Hour)+`"}`); c != 404 {
+		t.Errorf("a staff member not in HR gives notice: %d %v", c, out)
 	}
 	if c, out, _ := w.Do(hr, "POST", "/employees", `{"name":"X","email":"x@example.com","user_id":"`+w.UserID("sam")+`"}`); c != 400 {
 		t.Errorf("HR names the user of a new employee: %d %v", c, out)
@@ -120,7 +120,7 @@ func TestCase07HireInvitesAndLinks(t *testing.T) {
 	if kept == "" {
 		t.Errorf("the hire flow kept no invitation on the employee (hire-flow-keeps-the-invitation)")
 	}
-	if c, out := w.MoveOut(hr, "/employees/"+emp, "invited", `{"invitation_id":"`+kept+`"}`); !erptest.Refused(c, out, "default") {
+	if c, out := w.MoveOut(hr, "/employees/"+emp, "record_invitation", `{"invitation_id":"`+kept+`"}`); !erptest.Refused(c, out, "default") {
 		t.Errorf("HR sets the invitation the offboard revokes: %d %v", c, out)
 	}
 
@@ -132,14 +132,14 @@ func TestCase07HireInvitesAndLinks(t *testing.T) {
 		t.Errorf("a staff member gets a customer's user: %d %v, want 200 with no email", c, out)
 	}
 
-	// the checklist is late: HR moves its due a few seconds ahead, and the date flow escalates it
+	// the checklist is late: HR moves its due a few seconds ahead, and the date flow marks it late
 	task, _ := tasks[0]["id"].(string)
 	if c := w.Patch(hr, "/onboarding_tasks/"+task, `{"due_at":"`+in(2*time.Second)+`"}`); c != 200 {
 		t.Fatalf("HR moves the due: %d", c)
 	}
-	w.Eventually("the late checklist is escalated", func() bool { return status(w, hr, "/onboarding_tasks/"+task) == "late" })
+	w.Eventually("the checklist is marked late", func() bool { return status(w, hr, "/onboarding_tasks/"+task) == "late" })
 	if c, out := w.PatchOut(hr, "/onboarding_tasks/"+task, `{"due_at":"`+in(240*time.Hour)+`"}`); !erptest.Refused(c, out, "default") {
-		t.Errorf("HR moves the due of an escalated task: %d %v", c, out)
+		t.Errorf("HR moves the due of a late task: %d %v", c, out)
 	}
 
 	t.Run("payroll", func(t *testing.T) {
@@ -198,12 +198,12 @@ func TestCase07AddressInAnotherCase(t *testing.T) {
 	}
 }
 
-// TestCase08TerminateBeforeAccept: HR terminates two hires whose runs still wait for the accept. Nora accepts before her leaves_at: the hire
+// TestCase08NoticeBeforeAccept: HR gives notice on two hires whose runs still wait for the accept. Nora accepts before her leaves_at: the hire
 // flow's link asks $old.status eq hired (row hire-flow-links-a-hired), so it is refused, the run stops at the link, and Nora is neither linked
 // nor staff; at her leaves_at the offboard flow disables the user her accept made (step stray, row people-offboard of user). Olga's leaves_at
 // passes first: the offboard flow revokes the invitation the hire flow kept on her employee (row hire-flow-keeps-the-invitation) and no other
 // invitation to her address, her accept is refused, and her hire run ends at once (step answer), not at its timeout.
-func TestCase08TerminateBeforeAccept(t *testing.T) {
+func TestCase08NoticeBeforeAccept(t *testing.T) {
 	t.Parallel()
 	w := world(t)
 	hr := staffIn(w, "hana", "hr")
@@ -211,8 +211,8 @@ func TestCase08TerminateBeforeAccept(t *testing.T) {
 	olga, olgaRun, olgaToken := hireWaiting(w, hr, "Olga", erptest.Mail("olga"))
 	other := w.Make(w.Owner(), "/invitations", `{"email":"`+erptest.Mail("olga")+`"}`) // another invitation to Olga's address, not the hire's
 	for emp, end := range map[string]time.Duration{nora: 5 * time.Second, olga: 2 * time.Second} {
-		if c, out := act(w, hr, hr, "/employees/"+emp, "terminate", `{"leaves_at":"`+in(end)+`"}`); c != 200 {
-			t.Fatalf("HR terminates: %d %v", c, out)
+		if c, out := act(w, hr, hr, "/employees/"+emp, "give_notice", `{"leaves_at":"`+in(end)+`"}`); c != 200 {
+			t.Fatalf("HR gives notice: %d %v", c, out)
 		}
 	}
 
@@ -258,11 +258,11 @@ func TestCase08TerminateBeforeAccept(t *testing.T) {
 	}
 }
 
-// TestCase08TerminateOnLastDay: HR hires a person and terminates them with the instant their access ends; at that instant the flow people-offboard
+// TestCase08NoticeOnLastDay: HR hires a person and gives them notice with the instant their access ends; at that instant the flow people-offboard
 // disables the user, ends their staff_member (so nothing of the master stays theirs, even after an enable) and marks the employee left. From
-// then the person's login, their API key and the token of the agent they consented to are all refused. Only HR terminates, leaves_at moves by
-// terminate alone, and a left employee is not edited.
-func TestCase08TerminateOnLastDay(t *testing.T) {
+// then the person's login, their API key and the token of the agent they consented to are all refused. Only HR gives notice, leaves_at moves by
+// give_notice alone, and a left employee is not edited.
+func TestCase08NoticeOnLastDay(t *testing.T) {
 	t.Parallel()
 	w := world(t)
 	hr, it, sam := staffIn(w, "hana", "hr"), staffIn(w, "ivan", "it"), w.Person("sam")
@@ -281,7 +281,7 @@ func TestCase08TerminateOnLastDay(t *testing.T) {
 	}
 	consent := w.Consent("leo", "customers:list customers:read")
 	// Leo is in IT and has access to ops: the offboard ends both, so an enable later gives back no power of a group
-	ask := w.Make(leo, "/access_requests", `{"team":"ops","until":"`+in(time.Hour)+`","user_id":"`+w.UserID("leo")+`"}`)
+	ask := w.Make(leo, "/access_requests", `{"team":"ops","ends_at":"`+in(time.Hour)+`","user_id":"`+w.UserID("leo")+`"}`)
 	if c := w.Move(it, "/access_requests/"+ask, "approve", ""); c != 200 {
 		t.Fatalf("IT approves Leo's access: %d", c)
 	}
@@ -297,8 +297,8 @@ func TestCase08TerminateOnLastDay(t *testing.T) {
 			t.Fatalf("Leo's %s before the end: %d", name, c)
 		}
 	}
-	if c, out := act(w, sam, hr, "/employees/"+emp, "terminate", `{"leaves_at":"`+in(time.Hour)+`"}`); c != 404 {
-		t.Errorf("a staff member not in HR terminates: %d %v", c, out)
+	if c, out := act(w, sam, hr, "/employees/"+emp, "give_notice", `{"leaves_at":"`+in(time.Hour)+`"}`); c != 404 {
+		t.Errorf("a staff member not in HR gives notice: %d %v", c, out)
 	}
 	if c, out := w.PatchOut(hr, "/employees/"+emp, `{"leaves_at":"`+in(time.Second)+`"}`); !erptest.Refused(c, out, "default") {
 		t.Errorf("HR writes leaves_at by a patch: %d %v", c, out)
@@ -308,8 +308,8 @@ func TestCase08TerminateOnLastDay(t *testing.T) {
 	if _, err := w.Pool.Exec(t.Context(), `UPDATE users SET email = 'leo.moved@example.com', email_key = 'leo.moved@example.com' WHERE id = $1`, w.UserID("leo")); err != nil {
 		t.Fatalf("Leo's new address: %v", err)
 	}
-	if c, out := act(w, hr, hr, "/employees/"+emp, "terminate", `{"leaves_at":"`+in(3*time.Second)+`"}`); c != 200 {
-		t.Fatalf("HR terminates: %d %v", c, out)
+	if c, out := act(w, hr, hr, "/employees/"+emp, "give_notice", `{"leaves_at":"`+in(3*time.Second)+`"}`); c != 200 {
+		t.Fatalf("HR gives notice: %d %v", c, out)
 	}
 	if run := w.RunOn(w.FlowID("people-offboard"), emp); w.Ends(run) != "completed" {
 		t.Fatalf("the offboard run: %v", w.Steps(run))
@@ -334,14 +334,14 @@ func TestCase08TerminateOnLastDay(t *testing.T) {
 	if c, out := w.PatchOut(hr, "/employees/"+emp, `{"name":"Someone else"}`); !erptest.Refused(c, out, "default") {
 		t.Errorf("HR edits a left employee: %d %v", c, out)
 	}
-	if c, out := w.MoveOut(hr, "/employees/"+emp, "terminate", `{"leaves_at":"`+in(time.Hour)+`"}`); !erptest.Refused(c, out, "default") {
-		t.Errorf("HR terminates a left employee again: %d %v", c, out)
+	if c, out := w.MoveOut(hr, "/employees/"+emp, "give_notice", `{"leaves_at":"`+in(time.Hour)+`"}`); !erptest.Refused(c, out, "default") {
+		t.Errorf("HR gives a left employee notice again: %d %v", c, out)
 	}
 }
 
 // TestCase08OwnerInvitedIsNotOffboarded (round table 107, adversary H1): HR makes an employee with the owner's address and hires it, the hire
 // flow invites the address, and the owner accepts. The owner's user existed before the invitation, so the hire's join (users made after it)
-// links nobody and leaves HR the unmatched note. HR terminates: at leaves_at the offboard's step stray finds the owner's user by the address,
+// links nobody and leaves HR the unmatched note. HR gives notice: at leaves_at the offboard's step stray finds the owner's user by the address,
 // and its shut skips a user made before this employee's own invitation (19.12 L1; the row people-offboard of user would refuse it too, since
 // no employee links that user and no invitation of people-hire predates it). The run marks the employee left, and the owner is enabled and
 // still signs in.
@@ -359,8 +359,8 @@ func TestCase08OwnerInvitedIsNotOffboarded(t *testing.T) {
 	if n := w.Count(`SELECT count(*) FROM employees WHERE id = $1 AND user_id IS NOT NULL`, emp); n != 0 {
 		t.Errorf("the hire linked the owner's user: %d", n)
 	}
-	if c, out := act(w, hr, hr, "/employees/"+emp, "terminate", `{"leaves_at":"`+in(2*time.Second)+`"}`); c != 200 {
-		t.Fatalf("HR terminates: %d %v", c, out)
+	if c, out := act(w, hr, hr, "/employees/"+emp, "give_notice", `{"leaves_at":"`+in(2*time.Second)+`"}`); c != 200 {
+		t.Fatalf("HR gives notice: %d %v", c, out)
 	}
 	off := w.RunOn(w.FlowID("people-offboard"), emp)
 	if got, steps := w.Ends(off), w.Steps(off); got != "completed" || steps["stray:0:shut"]["status"] != "skipped" || steps["left"]["status"] != "completed" {
@@ -388,7 +388,7 @@ func TestCase08OwnerLinksAnOlderAccount(t *testing.T) {
 	if c, out := w.MoveOut(hr, "/employees/"+emp, "link", link); !erptest.Refused(c, out, "default") {
 		t.Errorf("HR links an older account: %d %v", c, out)
 	}
-	// A link chooses whose account the offboard disables: its control is high impact, as terminate's is, so an AI host asks first.
+	// A link chooses whose account the offboard disables: its control is high impact, as give_notice's is, so an AI host asks first.
 	_, doc, _ := w.Do(w.Owner(), "GET", "/employees/"+emp, "", "Accept", "application/vnd.z0+json")
 	ctl, _ := doc["_controls"].(map[string]any)
 	if l, _ := ctl["link"].(map[string]any); l["high_impact"] != true {
@@ -397,8 +397,8 @@ func TestCase08OwnerLinksAnOlderAccount(t *testing.T) {
 	if c, out := w.MoveOut(w.Owner(), "/employees/"+emp, "link", link); c != 200 {
 		t.Fatalf("the owner links Leo's account: %d %v", c, out)
 	}
-	if c, out := act(w, hr, hr, "/employees/"+emp, "terminate", `{"leaves_at":"`+in(2*time.Second)+`"}`); c != 200 {
-		t.Fatalf("HR terminates: %d %v", c, out)
+	if c, out := act(w, hr, hr, "/employees/"+emp, "give_notice", `{"leaves_at":"`+in(2*time.Second)+`"}`); c != 200 {
+		t.Fatalf("HR gives notice: %d %v", c, out)
 	}
 	off := w.RunOn(w.FlowID("people-offboard"), emp)
 	if got, steps := w.Ends(off), w.Steps(off); got != "completed" || steps["off"]["status"] != "completed" || steps["uninvite"]["status"] != "completed" {
@@ -444,8 +444,8 @@ func TestCase08HireKeepsTheOwnersLink(t *testing.T) {
 	if n := w.Count(`SELECT count(*) FROM staff_members s JOIN users u ON u.id = s.user_id WHERE u.email = $1 AND s.deleted_at IS NULL`, second); n != 0 {
 		t.Errorf("the user of the new address is staff: %d", n)
 	}
-	if c, out := act(w, hr, hr, "/employees/"+emp, "terminate", `{"leaves_at":"`+in(2*time.Second)+`"}`); c != 200 {
-		t.Fatalf("HR terminates: %d %v", c, out)
+	if c, out := act(w, hr, hr, "/employees/"+emp, "give_notice", `{"leaves_at":"`+in(2*time.Second)+`"}`); c != 200 {
+		t.Fatalf("HR gives notice: %d %v", c, out)
 	}
 	if off := w.RunOn(w.FlowID("people-offboard"), emp); w.Ends(off) != "completed" || w.Steps(off)["off"]["status"] != "completed" {
 		t.Fatalf("the offboard run: %v", w.Steps(off))
@@ -456,7 +456,7 @@ func TestCase08HireKeepsTheOwnersLink(t *testing.T) {
 }
 
 // TestCase08LinkedStaffNotStray (19.12 L2): Leo is hired and linked. HR makes a second employee with Leo's address and hires it, Leo accepts
-// that invitation too, and HR terminates the second employee. Its offboard's step stray finds Leo by the address, and the row people-offboard
+// that invitation too, and HR gives the second employee notice. Its offboard's step stray finds Leo by the address, and the row people-offboard
 // of user admits him (people_hired counts any employee), so the shut's when alone (a user made after this employee's own invitation) keeps
 // him enabled.
 func TestCase08LinkedStaffNotStray(t *testing.T) {
@@ -477,8 +477,8 @@ func TestCase08LinkedStaffNotStray(t *testing.T) {
 	if got := w.Ends(run2); got != "completed" {
 		t.Fatalf("the second hire is %s: %v", got, w.Steps(run2))
 	}
-	if c, out := act(w, hr, hr, "/employees/"+emp2, "terminate", `{"leaves_at":"`+in(2*time.Second)+`"}`); c != 200 {
-		t.Fatalf("HR terminates the second: %d %v", c, out)
+	if c, out := act(w, hr, hr, "/employees/"+emp2, "give_notice", `{"leaves_at":"`+in(2*time.Second)+`"}`); c != 200 {
+		t.Fatalf("HR gives notice on the second: %d %v", c, out)
 	}
 	off := w.RunOn(w.FlowID("people-offboard"), emp2)
 	if got, steps := w.Ends(off), w.Steps(off); got != "completed" || steps["stray:0:shut"]["status"] != "skipped" {
@@ -490,7 +490,7 @@ func TestCase08LinkedStaffNotStray(t *testing.T) {
 }
 
 // TestCase13AccessExpires (the port of examples/refund's scenario 13): IT approves a staff member's access request, the flow people-access
-// gives the membership and revokes it at until; a membership IT revoked by hand meanwhile ends the wait, so the flow revokes nothing. Only IT
+// gives the membership and revokes it at ends_at; a membership IT revoked by hand meanwhile ends the wait, so the flow revokes nothing. Only IT
 // approves, never their own request, the request is at most 90 days and stays as it was approved, and nobody makes a membership by hand.
 func TestCase13AccessExpires(t *testing.T) {
 	t.Parallel()
@@ -498,7 +498,7 @@ func TestCase13AccessExpires(t *testing.T) {
 	it, sam, bob := staffIn(w, "ivan", "it"), w.Person("sam"), w.Person("bob")
 	fid := w.FlowID("people-access")
 	ask := func(name string, until time.Duration) string {
-		return `{"team":"ops","until":"` + in(until) + `","user_id":"` + w.UserID(name) + `"}`
+		return `{"team":"ops","ends_at":"` + in(until) + `","user_id":"` + w.UserID(name) + `"}`
 	}
 	if c, out, _ := w.Do(sam, "POST", "/access_requests", ask("sam", 2200*time.Hour)); !erptest.Refused(c, out, "at-most-90-days") {
 		t.Errorf("a request longer than 90 days: %d %v", c, out)
@@ -520,15 +520,15 @@ func TestCase13AccessExpires(t *testing.T) {
 	if c, out := act(w, it, it, "/access_requests/"+one, "approve", ""); c != 200 {
 		t.Fatalf("IT approves: %d %v", c, out)
 	}
-	if c, out := w.PatchOut(sam, "/access_requests/"+one, `{"until":"`+in(1000*time.Hour)+`"}`); !erptest.Refused(c, out, "default") {
-		t.Errorf("the requester moves until after the approval: %d %v", c, out)
+	if c, out := w.PatchOut(sam, "/access_requests/"+one, `{"ends_at":"`+in(1000*time.Hour)+`"}`); !erptest.Refused(c, out, "default") {
+		t.Errorf("the requester moves ends_at after the approval: %d %v", c, out)
 	}
 	run1 := w.RunOn(fid, one)
 	if got := w.Ends(run1); got != "completed" || w.Steps(run1)["revoke"]["status"] != "completed" {
 		t.Fatalf("the first run is %s: %v", got, w.Steps(run1))
 	}
 	if ms := w.Items(sam, "/memberships"); len(ms) != 1 || ms[0]["status"] != "revoked" || ms[0]["team"] != "ops" {
-		t.Fatalf("Sam's membership after until: %v", ms)
+		t.Fatalf("Sam's membership after ends_at: %v", ms)
 	}
 	two := w.Make(sam, "/access_requests", ask("sam", time.Hour))
 	if c := w.Move(it, "/access_requests/"+two, "approve", ""); c != 200 {
@@ -668,7 +668,7 @@ func TestCase14OnboardingAfterVerify(t *testing.T) {
 // TestCase16MfaGroup (the port of examples/refund's scenario 16): the group mfa-required is data, a deny row of the table of session counting
 // the person's group_member; a member with no second factor is sent to enrol one at the login (401 mfa_enrolment_required), a member with one
 // gets the second step, anyone else signs in, and a member IT removes signs in again. The flow people-mfa-nudge tells a member who has no
-// factor and reminds them once at enrol_by if they still have none: never one who enrolled. Only IT adds and removes members.
+// factor and reminds them once at enrol_due_at if they still have none: never one who enrolled. Only IT adds and removes members.
 func TestCase16MfaGroup(t *testing.T) {
 	t.Parallel()
 	w := world(t)
@@ -684,7 +684,7 @@ func TestCase16MfaGroup(t *testing.T) {
 	}
 	gm := map[string]string{}
 	for _, name := range []string{"ann", "bob"} {
-		gm[name] = w.Make(it, "/group_members", `{"team":"mfa-required","user_id":"`+w.UserID(name)+`","enrol_by":"`+in(3*time.Second)+`"}`)
+		gm[name] = w.Make(it, "/group_members", `{"team":"mfa-required","user_id":"`+w.UserID(name)+`","enrol_due_at":"`+in(3*time.Second)+`"}`)
 	}
 	for name, want := range map[string][2]any{"ann": {401, "mfa_required"}, "bob": {401, "mfa_enrolment_required"}, "cid": {200, ""}} {
 		if c, cd := login(name); c != want[0] || cd != want[1] {

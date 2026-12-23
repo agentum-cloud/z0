@@ -73,14 +73,14 @@ func TestCase10Escalation(t *testing.T) {
 	}{silent: {"p1", time.Hour}, answered: {"p1", time.Hour}, plain: {"p3", 8 * time.Hour}} {
 		done(w, "support-sla", id)
 		tk := w.Get(kim, "/tickets/"+id)
-		if d := until(tk["respond_by"]); tk["priority"] != want.prio || d < want.in-time.Minute || d > want.in {
-			t.Errorf("the SLA of %s: %v by %v, want %s in %v", id, tk["priority"], tk["respond_by"], want.prio, want.in)
+		if d := until(tk["respond_due_at"]); tk["priority"] != want.prio || d < want.in-time.Minute || d > want.in {
+			t.Errorf("the SLA of %s: %v by %v, want %s in %v", id, tk["priority"], tk["respond_due_at"], want.prio, want.in)
 		}
 	}
-	if c, out := act(w, kim, kim, "/tickets/"+plain, "prioritize", `{"priority":"p3","respond_by":"`+in(24*time.Hour)+`"}`); !erptest.Refused(c, out, "sooner-only") {
+	if c, out := act(w, kim, kim, "/tickets/"+plain, "prioritize", `{"priority":"p3","respond_due_at":"`+in(24*time.Hour)+`"}`); !erptest.Refused(c, out, "sooner-only") {
 		t.Errorf("staff push an answer-by later: %d %v", c, out)
 	}
-	if c, out := w.PatchOut(kim, "/tickets/"+plain, `{"priority":"p3","respond_by":"`+in(24*time.Hour)+`"}`); !erptest.Refused(c, out, "default") {
+	if c, out := w.PatchOut(kim, "/tickets/"+plain, `{"priority":"p3","respond_due_at":"`+in(24*time.Hour)+`"}`); !erptest.Refused(c, out, "default") {
 		t.Errorf("staff patch the SLA: %d %v", c, out)
 	}
 	if c, _ := act(w, kim, kim, "/tickets/"+answered, "reply", ""); c != 200 {
@@ -88,7 +88,7 @@ func TestCase10Escalation(t *testing.T) {
 	}
 	// both answer-by instants come within seconds; the answered one first, so the scan that escalates the silent one has passed it
 	for id, d := range map[string]time.Duration{answered: time.Second, silent: 3 * time.Second} {
-		if c, out := act(w, kim, kim, "/tickets/"+id, "prioritize", `{"priority":"p1","respond_by":"`+in(d)+`"}`); c != 200 {
+		if c, out := act(w, kim, kim, "/tickets/"+id, "prioritize", `{"priority":"p1","respond_due_at":"`+in(d)+`"}`); c != 200 {
 			t.Fatalf("staff bring the answer-by nearer: %d %v", c, out)
 		}
 	}

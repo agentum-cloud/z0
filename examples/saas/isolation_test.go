@@ -217,7 +217,7 @@ func (f *fx) r2() {
 		f.is("r2", k.path+" control", f.req(ctl(k.path), "PATCH", "/"+k.path+"/"+f.id["B."+k.key], k.patch), 200)
 		calls := [][3]string{{"PUT", "", k.patch}, {"PATCH", "", k.patch}, {"DELETE", "", ""}, {"POST", "/restore", ""}}
 		if k.path == "members" {
-			calls = append(calls, [3]string{"POST", "/claim", "{}"}, [3]string{"POST", "/remove", "{}"})
+			calls = append(calls, [3]string{"POST", "/accept", "{}"}, [3]string{"POST", "/remove", "{}"})
 		}
 		for _, who := range []string{"aB", "mB"} {
 			for _, c := range calls {
@@ -303,7 +303,7 @@ func (f *fx) r6() {
 	B := f.id["B.org"]
 	f.is("r6", "first-seat: a person makes an org", f.req("aB", "POST", "/orgs", `{"name":"Org B2"}`), 201)
 	f.ok("r6", len(f.titles("hB", "/docs")) >= 4 && slices.Contains(f.titles("hB", "/docs"), "bx-plan-3"), "the head sees below: %v", f.titles("hB", "/docs"))
-	seat := fmt.Sprintf(`{"org_id":%q,"user_id":%q,"seat":"admin","state":"active"}`, B, f.uid["aB"])
+	seat := fmt.Sprintf(`{"org_id":%q,"user_id":%q,"seat":"admin","status":"active"}`, B, f.uid["aB"])
 	r := f.req("aB", "POST", "/members/"+f.id["B.aseat"]+"/remove", "{}")
 	f.ok("r6", r.code == 403 && strings.Contains(r.body, "keep-one-admin"), "the only admin leaves: %d %.150s", r.code, r.body)
 	f.blind("r6", func() string {

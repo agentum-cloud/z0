@@ -23,7 +23,7 @@ import (
 )
 
 // Plugin is the finance module's plugin: its SQL and the handler named finance, which sends a released payment, or a released payroll run, to
-// the bank whose address the record bank_connection holds, and confirms it with the bank's reference. The bank deduplicates by the key it is
+// the bank whose address the record bank_connection holds, and marks it sent with the bank's reference. The bank deduplicates by the key it is
 // given (the record's id), so a delivery that comes again sends nothing twice.
 func Plugin() z0.Option {
 	var h z0.Handler
@@ -54,8 +54,8 @@ type Transfer struct {
 	Lines  int    `json:"lines"`
 }
 
-// send reads the released record and the bank's address in one Do, posts the transfer outside any transaction, and confirms the record with
-// the bank's reference in a second Do. A record that is no longer released (a redelivery after the confirm) sends nothing.
+// send reads the released record and the bank's address in one Do, posts the transfer outside any transaction, and marks the record sent with
+// the bank's reference in a second Do. A record that is no longer released (a redelivery after the mark) sends nothing.
 func send(ctx context.Context, h z0.Handler, e z0.Event) error {
 	as := z0.AsHandler(h)
 	var t Transfer
@@ -94,7 +94,7 @@ func send(ctx context.Context, h z0.Handler, e z0.Event) error {
 		if err != nil || !ok || rec["status"] != "released" {
 			return err
 		}
-		if _, err = tx.Action(e.Resource, e.RecordID, "confirm", map[string]any{"bank_ref": ref}); err == nil && e.Resource == "payment" {
+		if _, err = tx.Action(e.Resource, e.RecordID, "mark_sent", map[string]any{"bank_ref": ref}); err == nil && e.Resource == "payment" {
 			_, err = tx.Action("vendor_bill", fmt.Sprint(rec["vendor_bill_id"]), "pay", nil)
 		}
 		return err

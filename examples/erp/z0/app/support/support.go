@@ -23,7 +23,7 @@ func (Ticket) Fields() []z0.Field {
 		z0.String("subject").MaxLen(200).Title(),
 		z0.Enum("customer_tier").Values("standard", "gold", "vip").Immutable().Filter(),
 		z0.Enum("priority").Values("p1", "p2", "p3").Optional().Strict().Filter(),
-		z0.Time("respond_by").Optional().Strict().Filter().Comment("When the ticket must be answered: set by prioritize, read by the flow support-escalate."),
+		z0.Time("respond_due_at").Optional().Strict().Filter().Comment("When the ticket must be answered: set by prioritize, read by the flow support-escalate."),
 		z0.Enum("category").Values("billing", "technical", "legal", "refund", "other").Optional().Strict().Filter(),
 		z0.Enum("status").Values("new", "replied", "escalated").Default("new").Strict().Filter(),
 	}
@@ -35,7 +35,7 @@ func (Ticket) Edges() []z0.Edge { return []z0.Edge{z0.To("customer", master.Cust
 // Actions of a ticket.
 func (Ticket) Actions() []z0.Action {
 	return []z0.Action{
-		z0.Act("prioritize").Input("priority", "respond_by").Comment("Set the priority and the answer-by instant: the SLA flow, or staff bringing it nearer."),
+		z0.Act("prioritize").Input("priority", "respond_due_at").Comment("Set the priority and the answer-by instant: the SLA flow, or staff bringing it nearer."),
 		z0.Act("categorize").Input("category").Comment("Set the category: staff in person, or the triage flow once a person accepted an agent's proposal."),
 		z0.Act("reply").Sets("status", "replied").From("new"),
 		z0.Act("escalate").Sets("status", "escalated").From("new"),

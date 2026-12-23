@@ -52,7 +52,7 @@ type StockLevel struct{ z0.Schema }
 func (StockLevel) Fields() []z0.Field {
 	return []z0.Field{
 		z0.Int("on_hand").Generated().Comment("The sum of the product's live moves, kept by the database."),
-		z0.Int("reorder_at").Min(0).Comment("The reorder point: a move that takes on hand from above it to it or below reorders."),
+		z0.Int("reorder_point").Min(0).Comment("A move that takes on hand from above it to it or below reorders."),
 		z0.Int("reorder_qty").Min(1),
 		z0.String("last_move").MaxLen(36).Optional().Comment("The last move, set by its Hook."),
 	}

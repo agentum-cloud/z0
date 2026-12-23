@@ -155,7 +155,7 @@
         "when": {
           "all": [
             {"field": "$actor.id", "eq": "@flow"},
-            {"field": "$request.action", "in": ["get", "mark_paid"]}
+            {"field": "$request.action", "in": ["get", "pay"]}
           ]
         },
         "then": {"effect": "allow"}

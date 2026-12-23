@@ -84,7 +84,7 @@ func inviteMail(mail func(ctx context.Context, to, member string) error) z0.Opti
 	h, opt := z0.WithPlugin(z0.Plugin{Name: "invite_mail", Handler: z0.Handler{
 		Resources: []string{"member"},
 		Match: func(_ context.Context, r z0.Request) []string {
-			if r.Op == z0.OpCreate && r.New != nil && r.New["state"] == "invited" {
+			if r.Op == z0.OpCreate && r.New != nil && r.New["status"] == "invited" {
 				return []string{"invited"}
 			}
 			return nil

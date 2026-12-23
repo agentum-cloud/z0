@@ -147,7 +147,7 @@ func (Invitation) send(ctx context.Context, req z0.Request, rec map[string]any) 
 	token := randomID(32) // per attempt: a retried Hook draws again and the digest and the mail are one commit
 	rec["sent_at"], rec["token_digest"] = at.UTC().Format(time.RFC3339Nano), inviteDigest(token)
 	_, err := z0.WriterFrom(ctx).Create("mail", map[string]any{
-		"to": rec["email"], "purpose": PurposeInvite, "ref": rec["id"], "code": token,
+		"to": rec["email"], "purpose": PurposeInvite, "record_id": rec["id"], "code": token,
 		"expires_in": json.Number(strconv.FormatInt(int64(end.Sub(at)/time.Second), 10)),
 	})
 	return err

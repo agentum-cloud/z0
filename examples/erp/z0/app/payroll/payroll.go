@@ -30,7 +30,7 @@ func (PayrollRun) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("period").MaxLen(7).Unique().Filter().Comment("The month paid, 2026-12."),
 		z0.Enum("status").Values("draft", "computed", "approved", "released", "sent").Default("draft").Strict().Filter(),
-		z0.String("bank_ref").MaxLen(64).Optional().Comment("The bank's reference of the transfer, given by confirm."),
+		z0.String("bank_ref").MaxLen(64).Optional().Comment("The bank's reference of the transfer, given by mark_sent."),
 	}
 }
 
@@ -50,7 +50,7 @@ func (PayrollRun) Actions() []z0.Action {
 		z0.Act("compute").Sets("status", "computed").From("draft"),
 		z0.Act("approve").Sets("status", "approved").From("computed"),
 		z0.Act("release").Sets("status", "released").From("approved"),
-		z0.Act("confirm").Sets("status", "sent").From("released").Input("bank_ref"),
+		z0.Act("mark_sent").Sets("status", "sent").From("released").Input("bank_ref"),
 	}
 }
 

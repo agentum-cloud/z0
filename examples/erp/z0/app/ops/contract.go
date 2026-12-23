@@ -58,7 +58,7 @@ func (SignatureRequest) Edges() []z0.Edge { return []z0.Edge{z0.To("contract", C
 // Actions of a signature request.
 func (SignatureRequest) Actions() []z0.Action {
 	return []z0.Action{
-		z0.Act("sent").Sets("status", "sent").From("pending").Input("ref"),
+		z0.Act("mark_sent").Sets("status", "sent").From("pending").Input("ref"),
 		z0.Act("sign").Sets("status", "signed").From("sent"),
 	}
 }

@@ -74,7 +74,7 @@ func (r *invRig) invite(t *testing.T, email string) (id, token string) {
 	for m.Purpose == "verify" { // the sign-ups of the test's own users
 		m = r.mails.next(t)
 	}
-	if m.To != email || m.Purpose != "invite" || m.Ref != s(out, "id") || len(m.Code) != 43 || m.ExpiresIn <= 0 {
+	if m.To != email || m.Purpose != "invite" || m.RecordID != s(out, "id") || len(m.Code) != 43 || m.ExpiresIn <= 0 {
 		t.Fatalf("the Transport got %+v", m)
 	}
 	return s(out, "id"), m.Code

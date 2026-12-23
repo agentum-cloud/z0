@@ -146,7 +146,7 @@ func leaky(l *leak) func(*world) z0.Option {
 		h, opt := z0.WithPlugin(z0.Plugin{Name: "leaky", Handler: z0.Handler{
 			Resources: []string{"member"},
 			Match: func(_ context.Context, r z0.Request) []string {
-				if r.Op == z0.OpCreate && r.New != nil && r.New["state"] == "invited" {
+				if r.Op == z0.OpCreate && r.New != nil && r.New["status"] == "invited" {
 					return []string{"invited"}
 				}
 				return nil
@@ -263,7 +263,7 @@ func (f *fx) count(q string, args ...any) int {
 	return n
 }
 
-const starterInOrg = `{"name":"starter_in_org","value":{"count":{"resource":"member","where":{"all":[{"field":"org_id","eq":{"ref":"$record.org_id"}},{"field":"state","eq":"active"},{"field":"person","ne":null},{"field":"person","in":{"ref":"$actor.via"}}]}}}}`
+const starterInOrg = `{"name":"starter_in_org","value":{"count":{"resource":"member","where":{"all":[{"field":"org_id","eq":{"ref":"$record.org_id"}},{"field":"status","eq":"active"},{"field":"actor_id","ne":null},{"field":"actor_id","in":{"ref":"$actor.via"}}]}}}}`
 
 // r17: a flow that makes a note of every doc. The account of the flow reads the doc and creates the note only where the starter is an active member
 // of the org of the record (the input starter_in_org); a run started by B writes only in B. variant "" is the flow as shipped; "literal" is a flow

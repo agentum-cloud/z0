@@ -6,8 +6,8 @@
       "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
       "default": {"effect": "deny"},
       "inputs": [
-        {"name": "my_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "state", "eq": "active"}]}}}},
-        {"name": "my_admin_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "state", "eq": "active"}, {"field": "seat", "eq": "admin"}]}}}}
+        {"name": "my_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "status", "eq": "active"}]}}}},
+        {"name": "my_admin_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "status", "eq": "active"}, {"field": "seat", "eq": "admin"}]}}}}
       ],
       "rows": [
         {"key": "create", "then": {"effect": "allow"}, "when": {"all": [{"field": "$actor.present", "eq": true}, {"field": "$request.action", "in": ["create"]}]}},
@@ -24,24 +24,24 @@
       "outputs": [{"name": "effect", "values": ["deny", "allow"]}, {"name": "fields", "type": "list"}],
       "default": {"effect": "deny"},
       "inputs": [
-        {"name": "my_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "state", "eq": "active"}]}}}},
-        {"name": "my_admin_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "state", "eq": "active"}, {"field": "seat", "eq": "admin"}]}}}},
+        {"name": "my_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "status", "eq": "active"}]}}}},
+        {"name": "my_admin_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "status", "eq": "active"}, {"field": "seat", "eq": "admin"}]}}}},
         {"name": "org_members", "value": {"count": {"resource": "member", "where": {"field": "org_id", "eq": {"ref": "$record.org_id"}}}}},
         {"name": "org_mine", "value": {"count": {"resource": "org", "where": {"all": [{"field": "id", "eq": {"ref": "$record.org_id"}}, {"field": "created_by", "eq": {"ref": "$actor.id"}}]}}}},
         {"name": "invitee", "value": {"count": {"resource": "user", "where": {"all": [{"field": "id", "eq": {"ref": "$actor.id"}}, {"field": "email_key", "eq": {"ref": "$record.email_key"}}, {"field": "email_verified_at", "ne": null}]}}}},
         {"name": "same_department", "value": {"count": {"resource": "department", "where": {"all": [{"field": "id", "eq": {"ref": "$record.department_id"}}, {"field": "org_id", "eq": {"ref": "$record.org_id"}}]}}}},
         {"name": "same_position", "value": {"count": {"resource": "position", "where": {"all": [{"field": "id", "eq": {"ref": "$record.position_id"}}, {"field": "org_id", "eq": {"ref": "$record.org_id"}}]}}}},
         {"name": "same_manager", "value": {"count": {"resource": "member", "where": {"all": [{"field": "id", "eq": {"ref": "$record.manager_id"}}, {"field": "org_id", "eq": {"ref": "$record.org_id"}}]}}}},
-        {"name": "admins", "value": {"count": {"resource": "member", "where": {"all": [{"field": "org_id", "eq": {"ref": "$record.org_id"}}, {"field": "seat", "eq": "admin"}, {"field": "state", "eq": "active"}]}}}}
+        {"name": "admins", "value": {"count": {"resource": "member", "where": {"all": [{"field": "org_id", "eq": {"ref": "$record.org_id"}}, {"field": "seat", "eq": "admin"}, {"field": "status", "eq": "active"}]}}}}
       ],
       "rows": [
-        {"key": "same-org-department", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "in": ["create", "update", "patch", "claim"]}, {"field": "department_id", "ne": null}, {"field": "$input.same_department", "eq": 0}]}},
-        {"key": "same-org-position", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "in": ["create", "update", "patch", "claim"]}, {"field": "position_id", "ne": null}, {"field": "$input.same_position", "eq": 0}]}},
-        {"key": "same-org-manager", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "in": ["create", "update", "patch", "claim"]}, {"field": "manager_id", "ne": null}, {"field": "$input.same_manager", "eq": 0}]}},
+        {"key": "same-org-department", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "in": ["create", "update", "patch", "accept"]}, {"field": "department_id", "ne": null}, {"field": "$input.same_department", "eq": 0}]}},
+        {"key": "same-org-position", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "in": ["create", "update", "patch", "accept"]}, {"field": "position_id", "ne": null}, {"field": "$input.same_position", "eq": 0}]}},
+        {"key": "same-org-manager", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "in": ["create", "update", "patch", "accept"]}, {"field": "manager_id", "ne": null}, {"field": "$input.same_manager", "eq": 0}]}},
         {"key": "keep-one-admin", "then": {"effect": "deny"}, "when": {"all": [
           {"field": "$request.action", "in": ["remove", "patch"]},
           {"field": "$old.seat", "eq": "admin"},
-          {"field": "$old.state", "eq": "active"},
+          {"field": "$old.status", "eq": "active"},
           {"field": "$input.admins", "lt": 2}
         ]}},
         {"key": "first-seat", "then": {"effect": "allow"}, "when": {"all": [
@@ -57,9 +57,9 @@
           {"field": "$request.action", "in": ["create"]},
           {"field": "org_id", "in": {"ref": "$input.my_admin_orgs"}},
           {"field": "user_id", "eq": null},
-          {"field": "state", "eq": "invited"}
+          {"field": "status", "eq": "invited"}
         ]}},
-        {"key": "org-reads", "then": {"effect": "allow", "fields": ["org_id", "user_id", "department_id", "position_id", "manager_id", "email", "email_key", "seat", "state", "leads"]}, "when": {"all": [
+        {"key": "org-reads", "then": {"effect": "allow", "fields": ["org_id", "user_id", "department_id", "position_id", "manager_id", "email", "email_key", "seat", "status", "leads"]}, "when": {"all": [
           {"field": "$actor.present", "eq": true},
           {"field": "$request.action", "in": ["get", "list"]},
           {"field": "org_id", "in": {"ref": "$input.my_orgs"}}
@@ -72,14 +72,14 @@
         {"key": "invitee", "then": {"effect": "allow"}, "when": {"all": [
           {"field": "$actor.present", "eq": true},
           {"field": "$request.action", "in": ["get", "list"]},
-          {"field": "state", "eq": "invited"},
+          {"field": "status", "eq": "invited"},
           {"field": "$input.invitee", "gte": 1}
         ]}},
-        {"key": "invitee-claims", "then": {"effect": "allow"}, "when": {"all": [
+        {"key": "invitee-accepts", "then": {"effect": "allow"}, "when": {"all": [
           {"field": "$actor.present", "eq": true},
-          {"field": "$request.action", "in": ["claim", "patch"]},
-          {"field": "$old.state", "eq": "invited"},
-          {"field": "$new.state", "eq": "active"},
+          {"field": "$request.action", "in": ["accept", "patch"]},
+          {"field": "$old.status", "eq": "invited"},
+          {"field": "$new.status", "eq": "active"},
           {"field": "$new.user_id", "eq": {"ref": "$actor.id"}},
           {"field": "$new.seat", "eq": {"ref": "$old.seat"}},
           {"field": "$new.leads", "eq": false},
@@ -99,8 +99,8 @@
       "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
       "default": {"effect": "deny"},
       "inputs": [
-        {"name": "my_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "state", "eq": "active"}]}}}},
-        {"name": "my_admin_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "state", "eq": "active"}, {"field": "seat", "eq": "admin"}]}}}},
+        {"name": "my_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "status", "eq": "active"}]}}}},
+        {"name": "my_admin_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "status", "eq": "active"}, {"field": "seat", "eq": "admin"}]}}}},
         {"name": "same_parent", "value": {"count": {"resource": "department", "where": {"all": [{"field": "id", "eq": {"ref": "$record.parent_id"}}, {"field": "org_id", "eq": {"ref": "$record.org_id"}}]}}}}
       ],
       "rows": [
@@ -129,8 +129,8 @@
       "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
       "default": {"effect": "deny"},
       "inputs": [
-        {"name": "my_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "state", "eq": "active"}]}}}},
-        {"name": "my_admin_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "state", "eq": "active"}, {"field": "seat", "eq": "admin"}]}}}},
+        {"name": "my_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "status", "eq": "active"}]}}}},
+        {"name": "my_admin_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "status", "eq": "active"}, {"field": "seat", "eq": "admin"}]}}}},
         {"name": "same_department", "value": {"count": {"resource": "department", "where": {"all": [{"field": "id", "eq": {"ref": "$record.department_id"}}, {"field": "org_id", "eq": {"ref": "$record.org_id"}}]}}}}
       ],
       "rows": [
@@ -158,13 +158,13 @@
       "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
       "default": {"effect": "deny"},
       "inputs": [
-        {"name": "my_admin_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "state", "eq": "active"}, {"field": "seat", "eq": "admin"}]}}}},
-        {"name": "my_depts", "value": {"values": {"resource": "member", "field": "department_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "state", "eq": "active"}]}}}},
-        {"name": "led", "value": {"values": {"resource": "member", "field": "department_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "state", "eq": "active"}, {"field": "leads", "eq": true}]}}}},
+        {"name": "my_admin_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "status", "eq": "active"}, {"field": "seat", "eq": "admin"}]}}}},
+        {"name": "my_depts", "value": {"values": {"resource": "member", "field": "department_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "status", "eq": "active"}]}}}},
+        {"name": "led", "value": {"values": {"resource": "member", "field": "department_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "status", "eq": "active"}, {"field": "leads", "eq": true}]}}}},
         {"name": "below", "value": {"path": {"resource": "department", "edge": "parent_id", "from": {"ref": "$input.led"}, "down": true}}},
-        {"name": "me", "value": {"values": {"resource": "member", "field": "id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "state", "eq": "active"}]}}}},
+        {"name": "me", "value": {"values": {"resource": "member", "field": "id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "status", "eq": "active"}]}}}},
         {"name": "reports", "value": {"path": {"resource": "member", "edge": "manager_id", "from": {"ref": "$input.me"}, "down": true}}},
-        {"name": "report_users", "value": {"values": {"resource": "member", "field": "person", "where": {"all": [{"field": "person", "ne": null}, {"field": "id", "in": {"ref": "$input.reports"}}]}}}},
+        {"name": "report_users", "value": {"values": {"resource": "member", "field": "actor_id", "where": {"all": [{"field": "actor_id", "ne": null}, {"field": "id", "in": {"ref": "$input.reports"}}]}}}},
         {"name": "same_department", "value": {"count": {"resource": "department", "where": {"all": [{"field": "id", "eq": {"ref": "$record.department_id"}}, {"field": "org_id", "eq": {"ref": "$record.org_id"}}]}}}}
       ],
       "rows": [
@@ -202,7 +202,7 @@
       "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
       "default": {"effect": "deny"},
       "inputs": [
-        {"name": "my_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "state", "eq": "active"}]}}}}
+        {"name": "my_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "status", "eq": "active"}]}}}}
       ],
       "rows": [
         {"key": "org-reads", "then": {"effect": "allow"}, "when": {"all": [
@@ -220,8 +220,8 @@
       "outputs": [{"name": "effect", "values": ["deny", "allow"]}, {"name": "fields", "type": "list"}],
       "default": {"effect": "deny"},
       "inputs": [
-        {"name": "my_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "state", "eq": "active"}]}}}},
-        {"name": "shared", "value": {"count": {"resource": "member", "where": {"all": [{"field": "user_id", "eq": {"ref": "$record.id"}}, {"field": "state", "eq": "active"}, {"field": "org_id", "in": {"ref": "$input.my_orgs"}}]}}}}
+        {"name": "my_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "status", "eq": "active"}]}}}},
+        {"name": "shared", "value": {"count": {"resource": "member", "where": {"all": [{"field": "user_id", "eq": {"ref": "$record.id"}}, {"field": "status", "eq": "active"}, {"field": "org_id", "in": {"ref": "$input.my_orgs"}}]}}}}
       ],
       "rows": [
         {"key": "identity-writes-user", "then": {"effect": "allow"}, "when": {"all": [

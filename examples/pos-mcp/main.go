@@ -54,7 +54,7 @@ func (Sale) Edges() []z0.Edge { return []z0.Edge{z0.To("customer", Customer{}).O
 func (Sale) Actions() []z0.Action {
 	return []z0.Action{
 		z0.Act("submit").Sets("status", "submitted").From("draft"),
-		z0.Act("mark_paid").Sets("status", "paid").From("submitted"),
+		z0.Act("pay").Sets("status", "paid").From("submitted"),
 	}
 }
 
