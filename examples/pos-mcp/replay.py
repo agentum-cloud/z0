@@ -45,14 +45,13 @@ def create(process, path, body):
     return tool(process, "run", href=path, control="create", input=body)["document"]
 
 
-def activate(process, path):
-    record = tool(process, "open", href=path)
-    tool(process, "run", href=path, control="activate", version=record["etag"])
+def activate(process, path, version_id):
+    # A version is immutable: the decision or the flow it belongs to is what activates it.
+    parent = tool(process, "open", href=path)
+    tool(process, "run", href=path, control="activate", input={"active_version_id": version_id}, version=parent["etag"])
 
 
 def publish(binary):
-    # A fresh UUID lets the installer grant only this flow's identity before it creates the flow.
-    flow_id = str(uuid4())
     with subprocess.Popen(
         [binary, "mcp"], env={**os.environ, "Z0_ACTOR": OWNER},
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8",
@@ -64,17 +63,17 @@ def publish(binary):
         call_mcp(process, "notifications/initialized")
         tools = call_mcp(process, "tools/list")["tools"]
         assert {"open", "run"} <= {item["name"] for item in tools}
+        # z0 draws the id of a flow, so the flow comes first: the policies grant that one identity.
+        flow_id = create(process, "/flows", {"name": "pos-checkout"})["id"]
         specs = json.loads((INPUTS / "policies.json").read_text().replace('"@flow"', json.dumps(flow_id)))
         for resource, table in specs.items():
             decision = create(process, "/decisions", {"name": "pos-" + resource, "resource": resource})
             version = create(process, "/decision_versions", {"decision_id": decision["id"], "table": table})
-            activate(process, "/decision_versions/" + version["id"])
+            activate(process, "/decisions/" + decision["id"], version["id"])
             print(f"MCP activated policy: {resource}", flush=True)
-        flow = create(process, "/flows", {"id": flow_id, "name": "pos-checkout"})
-        assert flow["id"] == flow_id
         definition = json.loads((INPUTS / "checkout.json").read_text())
         version = create(process, "/flow_versions", {"flow_id": flow_id, "definition": definition})
-        activate(process, "/flow_versions/" + version["id"])
+        activate(process, "/flows/" + flow_id, version["id"])
         print(f"MCP activated checkout flow: {flow_id}", flush=True)
         process.stdin.close()
 

@@ -77,7 +77,7 @@ func (b *books) paid(bill string) map[string]any {
 
 // TestCase04BillApprovalAndWeeklyRun: a bill is approved in person by a staff member who wrote none of it and whose vendor is approved; the
 // weekly run (a cron, checked at the save) pays the approved bills that are due: one payment each, a run that a staff member approves in
-// person, then each payment released to the bank and confirmed, and the bill paid. Over the weekly limit the approve needs a cited approval
+// person, then each payment released to the bank and marked sent, and the bill paid. Over the weekly limit the approve needs a cited approval
 // request with a second person's vote (the person makes the cited write, the run waits on the state: D107 b).
 func TestCase04BillApprovalAndWeeklyRun(t *testing.T) {
 	t.Parallel()

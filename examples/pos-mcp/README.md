@@ -21,7 +21,7 @@ In a second terminal with `DATABASE_URL` set to the same fresh database, run the
 python3 examples/pos-mcp/replay.py /tmp/z0-pos-mcp
 ```
 
-The client opens the app's built-in MCP server over stdio with `Z0_ACTOR=pos-owner`. It uses `open` and `run` to create and activate the app's [policy tables](inputs/policies.json), then uses the same tools to create and activate the [checkout flow](inputs/checkout.json). Each install chooses a fresh flow UUID so the policies can grant that identity before creating the flow. The input files describe MCP payloads. The running app reads its active versions from PostgreSQL.
+The client opens the app's built-in MCP server over stdio with `Z0_ACTOR=pos-owner`. It uses `open` and `run` to create and activate the app's [policy tables](inputs/policies.json), then uses the same tools to create and activate the [checkout flow](inputs/checkout.json). z0 draws the id of a flow, so the client creates the flow first, and the policies grant that identity before the flow is activated. The input files describe MCP payloads. The running app reads its active versions from PostgreSQL.
 
 The REST test uses the loopback demo policies for an unauthenticated cashier. The owner identity is available to the stdio client from the local operating system account. This setup is for a local trial.
 
