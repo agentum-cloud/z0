@@ -383,8 +383,10 @@ func TestStringsCompareAsBytes(t *testing.T) {
 func TestAnInWithAReferenceNeedsAClosedField(t *testing.T) {
 	t.Parallel()
 	d := decl(env(map[string]any{"status": "open"}, nil, nil))
+	d[Subject] = append(d[Subject], FieldsOf(model.Resource{Fields: []model.Field{{Name: "origin", Type: model.String, Enum: []string{"web"}}}})...)
 	for doc, ok := range map[string]bool{
 		`{"field":"status","in":["done",{"ref":"$actor.status"}]}`:  true,
+		`{"field":"origin","in":["web",{"ref":"$actor.status"}]}`:   true, // an Enum of one value
 		`{"field":"region","in":["north",{"ref":"$actor.region"}]}`: false,
 	} {
 		n, err := ParseNode([]byte(doc))
