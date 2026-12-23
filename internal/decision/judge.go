@@ -67,7 +67,7 @@ func (a App) ScopeNames() []string {
 type Options struct {
 	Seed         [][]byte // the documents of WithSeed, in the order given
 	LoginMethods []string
-	Handlers     []string // the names of the app's handlers (WithHandler), set at assembly
+	Handlers     []string // the names of the app's handlers (z0.Plugin.Handler), set at assembly
 	// Needs is the check of the handlers' Needs on a resource, asked in the transaction of the activation of a table of it (ctx is the Hook's,
 	// with the table being activated in force for its rule): an error refuses the activation. Nil asks nothing.
 	Needs func(ctx context.Context, resource string) error

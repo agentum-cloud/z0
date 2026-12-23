@@ -70,7 +70,7 @@ func TestACheckRefusesAWrongOptionEverywhere(t *testing.T) {
 		opt        Option
 	}{
 		{"nil middleware", "WithMiddleware is given a nil function", WithMiddleware(nil)},
-		{"handler of no resource", `WithHandler names "nope", which is no resource of the app`, withHandler(Handler{Name: "ok", Func: nop, Resources: []string{"nope"}})},
+		{"handler of no resource", `Plugin.Handler names "nope", which is no resource of the app`, withHandler(Handler{Name: "ok", Func: nop, Resources: []string{"nope"}})},
 	} {
 		if _, err := pgNew(t, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), c.opt)...); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: New: %v", c.name, err)

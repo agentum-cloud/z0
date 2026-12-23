@@ -27,7 +27,7 @@ var (
 )
 
 // problem answers with application/problem+json, the shape z0 uses: status, title, code, detail. It is a copy of internal/rest's writer: the
-// module cannot import an internal package (and z0 has no public Problem type).
+// module uses the public API of z0 alone, never an internal package (and z0 has no public Problem type).
 func problem(w http.ResponseWriter, status int, code, detail string, retry time.Duration) {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.Header().Set("Cache-Control", "no-store")

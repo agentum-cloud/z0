@@ -23,7 +23,7 @@ its type: record `fmt.Sprintf("%T", p)` and a fixed message, because the value m
 the tree: a package below `internal/rest`, `internal/mcp` or `internal/explorer` reads records through the engine, never with `model.Tx`'s
 `Get` or `List` (they skip the scope of the policy); a `time.Now` is written only at the places of the table of the analyzer, each with its reason
 (a request takes its instant from `model.AtFrom`); the SQLSTATE of a retry (`40001`, `40P01`) is written only in `internal/postgres`, and everything
-else runs a write by `z0.Serializable`. `layers` also keeps a module of `contrib/` to the root package, `storagetest`, `lifecycle` and its own
+else runs a write by `z0.Serializable`. `layers` also keeps a module of `contrib/` to the root package, `storagetest` and its own
 packages. `testhygiene` reports a `t.Setenv` (which stops a test from being
 parallel) and a `time.Sleep` of a second or more in a test; a use the code under test needs by design carries `//testhygiene:ok <reason>`.
 It also reports a top-level test that does not call `t.Parallel()`: `go test` runs such tests first, one at a time. A test that shares the

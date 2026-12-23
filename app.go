@@ -54,7 +54,7 @@ type App struct {
 	peers        map[string]model.Resource // the resources as the engine serves them, for Allowed
 	flow         *driver.Engine            // the driver of the flow runs, nil where no permission table is wired
 	engineAPI    http.Handler              // the api of its handler: what starts a run
-	marks        map[string]*handlerMark   // WithHandler: the registrations AsHandler accepts, by name
+	marks        map[string]*handlerMark   // Plugin.Handler: the registrations AsHandler accepts, by name
 	scopeNames   map[string]bool           // the catalogue of the automatic scope check, nil without WithAuth: what Allowed and As check a Principal against, as a request does
 	tune         *tuning                   // the test seams of the app (the config's)
 }
@@ -262,7 +262,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 		ph := c.pages.build(pageAPI(api))
 		if ph == nil {
 			closeStore()
-			return nil, wrongSetup(errors.New("WithPages: the function made no handler"))
+			return nil, wrongSetup(errors.New("Plugin.Pages: the function made no handler"))
 		}
 		inner := h
 		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -287,7 +287,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	}
 	owners, err := ownerSet(getenv, c)
 	if err == nil {
-		err = a.start(ctx, c, owners, rs, stderr) // the owners, the rows of the modules and the WithStart functions, before anything serves or delivers
+		err = a.start(ctx, c, owners, rs, stderr) // the owners, the rows of the modules and the Start of each plugin, before anything serves or delivers
 	}
 	if err != nil {
 		stop()

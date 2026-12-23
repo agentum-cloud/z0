@@ -39,7 +39,7 @@ func TestAPluginIsOneHandler(t *testing.T) {
 		"z0 prefix": {plug("z0_x")},
 		"upper":     {plug("Ab")},
 	} {
-		if code, _, e := ddlOf([]Interface{Scrap{}}, opts...); code != 2 || !strings.Contains(e, "WithHandler") {
+		if code, _, e := ddlOf([]Interface{Scrap{}}, opts...); code != 2 || !strings.Contains(e, "Plugin.Handler") {
 			t.Errorf("%s: ddl exits %d: %q, want 2", name, code, e)
 		}
 	}

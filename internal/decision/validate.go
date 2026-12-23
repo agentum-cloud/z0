@@ -768,7 +768,7 @@ func checkAtom(f *faults, cat App, res model.Resource, a condition.Node, ptr str
 		domain = TokenKinds
 	case "$request.scopes":
 		domain = cat.ScopeNames()
-	case "$request.amr": // the methods a module declared (WithLoginMethods); with none an open string: core names no method of a login
+	case "$request.amr": // the methods a module declared (z0.Plugin.LoginMethods); with none an open string: core names no method of a login
 		domain = cat.LoginMethods
 	}
 	if domain == nil && field != "$request.scopes" {

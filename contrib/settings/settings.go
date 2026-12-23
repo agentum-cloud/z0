@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package settings stores the overrides of the settings an administrator edits (see docs/settings.md): one resource, Setting, that
-// core reads live (z0.WithSettingsResource). It is an ordinary resource, so REST, hypermedia, MCP, the Rule, versions and the outbox come
+// core reads live (z0.Plugin.SettingsResource). It is an ordinary resource, so REST, hypermedia, MCP, the Rule, versions and the outbox come
 // with it; the module holds a Hook and no SQL. Who may write a key, and whether a change of it needs an approval_request, are rows of the
 // policy (docs/policy.md, "Approvals"); who writes which key is a row on the field base and who reads a Redacted value is a row on the
 // field redacted, which core stamps at the start and the Hook at each write (docs/settings.md).

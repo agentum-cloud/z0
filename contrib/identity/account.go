@@ -49,7 +49,7 @@ func callerOnSelf(w http.ResponseWriter, r *http.Request) (p z0.Principal, token
 }
 
 // personOnSelf is [callerOnSelf] for the overrides of the second factor: the caller is a person's own login with no Via (the predicate of
-// model.Actor.Persons, internal/model/digest.go:111, which a contrib cannot import: callerWithAccessToken has refused a key, a client's token and
+// model.Actor.Persons, internal/model/digest.go:111, which a contrib module does not import, by z0's own rule: callerWithAccessToken has refused a key, a client's token and
 // a token that is no access token), else 403 with nothing written and nothing answered: the secret and the codes are a person's alone.
 func personOnSelf(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID string, ok bool) {
 	if p, tokenID, ok = callerOnSelf(w, r); !ok {

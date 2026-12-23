@@ -11,8 +11,8 @@ import (
 	dec "github.com/agentum-cloud/z0/internal/decision"
 )
 
-// WithLoginMethods gives the judge the methods a $request.amr cell may name: the union over the modules that declare, and a name that is not one
-// word of at most 255 bytes is a setup error, as for a scope of WithDecisionTables.
+// Plugin.LoginMethods gives the judge the methods a $request.amr cell may name: the union over the modules that declare, and a name that is not one
+// word of at most 255 bytes is a setup error.
 func TestWithLoginMethods(t *testing.T) {
 	t.Parallel()
 	var c config
@@ -28,7 +28,7 @@ func TestWithLoginMethods(t *testing.T) {
 	for name, bad := range map[string]string{"empty": "", "two words": "mfa otp", "a tab": "mfa\t", "long": strings.Repeat("a", 256)} {
 		var c config
 		plugLoginMethods(bad)(&c)
-		if err := c.check(nil); err == nil || !strings.Contains(err.Error(), "WithLoginMethods") {
+		if err := c.check(nil); err == nil || !strings.Contains(err.Error(), "Plugin.LoginMethods") {
 			t.Errorf("%s: %v", name, err)
 		}
 		if len(c.decisions.LoginMethods) != 0 {

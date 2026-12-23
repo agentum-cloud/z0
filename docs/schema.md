@@ -494,7 +494,7 @@ token row): its module writes it with its own SQL (`Tx.SQL()` of `z0.Do`), and t
   child of the same parent is still deleted one record at a time, with its own Hook, judgement, audit row and outbox row. With no live
   child, nothing is asked.
 - No write of it leaves an audit row, a version of a parent or an outbox row: contrib/audit has no trigger on its table, a handler with
-  empty `Resources` does not cover it, and `WithHandler` refuses one that names it. A `keep_for@<name>` setting is refused (only a parent's
+  empty `Resources` does not cover it, and the start refuses a `Plugin.Handler` that names it. A `keep_for@<name>` setting is refused (only a parent's
   cascade deletes a record of it); `erase_after@<name>` erases its deleted records.
 - The module's insert, and its update of an edge column, reads in its own statement that each parent it names is live, as core's check of
   an edge does: `INSERT INTO <table> (...) SELECT ... WHERE EXISTS (SELECT 1 FROM <parents> WHERE id = $1 AND deleted_at IS NULL)`.
@@ -751,7 +751,7 @@ Without `WithAuth` there is no authentication and `/mcp` is as open as the API; 
 
 - A middleware that wraps the `http.ResponseWriter` should give it an `Unwrap() http.ResponseWriter` method, so `http.NewResponseController` reaches `Flush` and the answer of `/mcp` is not held back.
 - A `Cache-Control` that a middleware sets before the answer of a record is kept; z0 sets `private, no-cache` only when there is none.
-- A panic inside z0's own handler (the API, with the rule or the `WithPlugin` function it calls) answers 500 `internal_error`, and the log has one line with the type of the value, never the value. A panic in a hook answers 422 `hook_refused` (section on hooks). The `Func` of a `WithHandler` or a plugin's `Handler` runs from the outbox, not in a request: its panic goes back to the message as an error, kept in `last_error` ([outbox.md](outbox.md)), and no HTTP answer carries it. A middleware outside z0 and the handler of a public `Route` are `net/http`'s: a panic there drops the connection, and z0 logs the type only.
+- A panic inside z0's own handler (the API, with the rule or the `WithPlugin` function it calls) answers 500 `internal_error`, and the log has one line with the type of the value, never the value. A panic in a hook answers 422 `hook_refused` (section on hooks). The `Func` of a plugin's `Handler` runs from the outbox, not in a request: its panic goes back to the message as an error, kept in `last_error` ([outbox.md](outbox.md)), and no HTTP answer carries it. A middleware outside z0 and the handler of a public `Route` are `net/http`'s: a panic there drops the connection, and z0 logs the type only.
 - An authentication middleware also guards `/healthz`: let that path through, or the probe of the orchestrator fails; so are the paths of the public `Route`s, which carry no token.
 
 ```

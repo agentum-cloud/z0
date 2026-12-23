@@ -527,7 +527,7 @@ func th(name string, f func(context.Context, http.Handler, Event) error, resourc
 	return Handler{Name: name, Func: f, Resources: resources}
 }
 
-// withHandler is the Option of WithHandler, for a test that has no use for the Handler it returns.
+// withHandler is the Option of a plugin with the Handler h alone, for a test that has no use for the Handler it returns.
 func withHandler(h Handler) Option {
 	_, o := plugHandler(h)
 	return o
@@ -562,7 +562,7 @@ func TestWithHandlerNameIsRefused(t *testing.T) {
 		ctx, stop := context.WithTimeout(context.Background(), pgtest.Patience)
 		code := run(ctx, nil, pgEnv(t, []Interface{Order{}}), nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opts...)...)
 		stop()
-		if code != 2 || !strings.Contains(e.String(), "WithHandler") {
+		if code != 2 || !strings.Contains(e.String(), "Plugin.Handler") {
 			t.Errorf("%s: Run exits %d: %q", name, code, e.String())
 		}
 	}
@@ -602,7 +602,7 @@ func TestAFunclessHandlerIsOnlyAnAuthority(t *testing.T) {
 	var o, e syncBuffer
 	ctx, stop := context.WithTimeout(context.Background(), pgtest.Patience)
 	defer stop()
-	if code := run(ctx, nil, pgEnv(t, []Interface{Order{}}), nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), withHandler(th("h14", nil, "order")))...); code != 2 || !strings.Contains(e.String(), "WithHandler") {
+	if code := run(ctx, nil, pgEnv(t, []Interface{Order{}}), nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), withHandler(th("h14", nil, "order")))...); code != 2 || !strings.Contains(e.String(), "Plugin.Handler") {
 		t.Errorf("a Func-less Handler that declares Resources: Run exits %d: %q", code, e.String())
 	}
 }

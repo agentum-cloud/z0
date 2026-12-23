@@ -221,7 +221,7 @@ func (m *Identity) serializableWithin(ctx context.Context, budget time.Duration,
 }
 
 // The methods of a login the handler writes into the amr of its tokens (RFC 8176): the ONE list. The writers use these names and options() declares
-// them to core (z0.WithLoginMethods), so a row of a permission table that names another method is refused at save.
+// them to core (z0.Plugin.LoginMethods), so a row of a permission table that names another method is refused at save.
 const (
 	amrPassword = "pwd"   // the password
 	amrEmail    = "email" // a code mailed to the address

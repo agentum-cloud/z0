@@ -68,7 +68,7 @@ func (c config) settingsResFault(rs []model.Resource) error {
 	}
 	r, ok := c.settingsResource(rs)
 	if !ok {
-		return fmt.Errorf("WithSettingsResource: the app has no resource %q", c.settingsRes)
+		return fmt.Errorf("Plugin.SettingsResource: the app has no resource %q", c.settingsRes)
 	}
 	var errs []error
 	for _, w := range []struct {
@@ -79,15 +79,15 @@ func (c config) settingsResFault(rs []model.Resource) error {
 		f, ok := r.Field(w.name)
 		switch {
 		case !ok || f.Type != model.String:
-			errs = append(errs, fmt.Errorf("WithSettingsResource: %q needs a String field %q", c.settingsRes, w.name))
+			errs = append(errs, fmt.Errorf("Plugin.SettingsResource: %q needs a String field %q", c.settingsRes, w.name))
 		case w.unique && !f.Unique:
-			errs = append(errs, fmt.Errorf("WithSettingsResource: the field %q of %q must be Unique", w.name, c.settingsRes))
+			errs = append(errs, fmt.Errorf("Plugin.SettingsResource: the field %q of %q must be Unique", w.name, c.settingsRes))
 		case w.enum && !slices.Contains(f.Enum, settingStatusActive):
-			errs = append(errs, fmt.Errorf("WithSettingsResource: the field %q of %q must be an Enum with the value active", w.name, c.settingsRes))
+			errs = append(errs, fmt.Errorf("Plugin.SettingsResource: the field %q of %q must be an Enum with the value active", w.name, c.settingsRes))
 		}
 	}
 	if len(c.settings) > maxSettingKeys {
-		errs = append(errs, fmt.Errorf("WithSettingsResource: %d settings are declared, at most %d: the table is reloaded every second", len(c.settings), maxSettingKeys))
+		errs = append(errs, fmt.Errorf("Plugin.SettingsResource: %d settings are declared, at most %d: the table is reloaded every second", len(c.settings), maxSettingKeys))
 	}
 	return errors.Join(errs...)
 }

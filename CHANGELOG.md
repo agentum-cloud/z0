@@ -2,6 +2,12 @@
 
 All notable changes of z0 are here, in the layout of [Keep a Changelog](https://keepachangelog.com/). Versions follow semantic versioning from v1.0.0; before it, a Promised item of [docs/stability.md](docs/stability.md) changes only in a minor release, listed under Breaking, and never in a patch. Every release lists Breaking, Added, Changed, Fixed and Database, and a section with nothing in it is left out.
 
+## v0.5.1 (unreleased)
+
+### Fixed
+
+- An error of the start, and the log line of a setting that is not registered, name the field of `z0.Plugin` to change (`Plugin.Handler`, `Plugin.Pages`, `Plugin.Routes`, `Plugin.Settings`, `Plugin.SettingsResource`, `Plugin.LoginMethods`, `Plugin.OwnerResolve`); they named options that are gone (`WithHandler`, `WithPages` and the others).
+
 ## v0.5.0 - 2026-12-23
 
 ### Added

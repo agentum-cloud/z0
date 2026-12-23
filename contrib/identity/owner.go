@@ -15,7 +15,7 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// ownerKey is the key an owner of the declaration ([z0.WithOwnerLookup]: Z0_OWNER, `<app> init --owner`) is stored and compared by: an address
+// ownerKey is the key an owner of the declaration (the OwnerKey of [z0.Plugin]: Z0_OWNER, `<app> init --owner`) is stored and compared by: an address
 // (it holds an "@") by its match key ([EmailKey]), a UUID by its canonical lower-case form, anything else as given (the actor id of another
 // verifier). So the set is keyed by the addresses, never by the ids they resolve to: a recreated account does not make an old set new.
 func ownerKey(owner string) (string, error) {
@@ -54,7 +54,7 @@ const ownerQuery = `
 SELECT u.id::text, NOT identity.can_act(u.id), NOT u.person, u.email_verified_at IS NULL, identity.holds_credential(u.id, $2)
 FROM users u WHERE u.deleted_at IS NULL AND `
 
-// resolveOwner is the resolve of [z0.WithOwnerLookup]: the id of the user key names, in the declaration's transaction, run only for a set
+// resolveOwner is the OwnerResolve of [z0.Plugin]: the id of the user key names, in the declaration's transaction, run only for a set
 // never declared. An address no user has makes the user, unverified and with no password, through the engine as the module's handler (its
 // create is the module's alone, judged by the rows in force and leaving its event): the person proves the address with an email code. A
 // disabled user is refused, so is a user who is not a person (G-O5: an owner signs in), and so is one whose address is unverified while it holds a credential (a stranger who signed up with the

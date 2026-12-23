@@ -62,7 +62,7 @@ var ErrInvalidToken = errors.New("invalid token")
 // Kind is what kind of caller a [Principal] is (Experimental). z0 only ever lowers a kind: a person ranks above an agent, an agent above
 // a service, a service above unknown. A row of a permission table reads it as $request.kind and decides who may do what; z0 knows only the kind the token
 // declares: it cannot tell a person from an AI client that holds the person's own token. No request is z0 itself: a handler's write-back
-// without [WithPrincipal] is a service with no actor, which a row tells by $request.handler.
+// without [WithAuthority] has no actor and the kind unknown, and a row tells it by $request.handler.
 type Kind = model.Kind
 
 const (
@@ -138,8 +138,8 @@ type authConfig struct {
 	issuers  []string
 	anon     bool            // WithAnonymous: a request with no Authorization header is a visitor (not on /mcp)
 	scopes   []string        // WithResourceScopes: what every 401 asks for and the metadata lists
-	pages    *pagesConfig    // WithPages: the prefix under which the session cookie is read, nil when none
-	names    map[string]bool // the catalogue: every scope name z0 derives, plus the ones WithDecisionTables names; set once by assemble
+	pages    *pagesConfig    // Plugin.Pages: the prefix under which the session cookie is read, nil when none
+	names    map[string]bool // the catalogue: every scope name z0 derives, plus the ones the schemas and the routes declare; set once by assemble
 }
 
 // checks is THE trigger of the automatic check of scopes: the verifier asked for it (CheckScopes), or the token
@@ -404,7 +404,7 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 		}
 		// The visitor is decided by the absence of the header and nothing else: another scheme, an empty value and a malformed one
 		// are refused below, never let in. The request keeps no Authorization header, so the cache rule is set on the way out.
-		// Under the prefix of WithPages there is no visitor and every answer is no-store; a path that is not clean never reaches the pages.
+		// Under the prefix of Plugin.Pages there is no visitor and every answer is no-store; a path that is not clean never reaches the pages.
 		headers, page := r.Header.Values("Authorization"), a.pages.under(r.URL.Path)
 		w = &cacheWriter{ResponseWriter: w, private: len(headers) > 0, page: page}
 		if page && !cleanPage(r.URL.Path) {
@@ -467,7 +467,7 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 type cacheWriter struct {
 	http.ResponseWriter
 	private, sent bool
-	page          bool // under the prefix of WithPages: the identity may ride in the cookie, so every answer is no-store, Vary: Cookie, and refuses framing
+	page          bool // under the prefix of Plugin.Pages: the identity may ride in the cookie, so every answer is no-store, Vary: Cookie, and refuses framing
 }
 
 func (c *cacheWriter) fix(code int) {

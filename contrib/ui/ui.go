@@ -43,7 +43,7 @@ type UI struct {
 type Option func(*UI)
 
 // WithSession says how a browser proves who it is under the prefix (required): the cookie, the [z0.Verifier] that admits it and the path of
-// the login that a browser with no session is sent to. See [z0.WithPages]; the login is a public [z0.Route] the application serves (an
+// the login that a browser with no session is sent to. See the Pages of [z0.Plugin]; the login is a public [z0.Route] the application serves (an
 // identity module gives the session, and the login, that go with it).
 func WithSession(s z0.Session) Option { return func(u *UI) { u.session = s } }
 
@@ -58,7 +58,7 @@ func WithLogout(href string) Option { return func(u *UI) { u.logout = href } }
 // New makes the interface of the application whose resources are schemas (the list given to z0.New or z0.Run). It checks what it is given and
 // reads the embedded bundle, and does nothing else: no file is read from the disk, nothing is opened, no request is made. It fails, naming
 // each fault, for a missing session, a prefix that is not a clean path, a prefix that meets the place of the files of the bundle, a nil
-// schema and two schemas of one name. Whether the prefix meets a resource or a path of z0 is for z0.New to refuse, as it does for [z0.WithPages].
+// schema and two schemas of one name. Whether the prefix meets a resource or a path of z0 is for z0.New to refuse, as it does for the PagesPrefix of any [z0.Plugin].
 func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
 	u := &UI{prefix: defaultPrefix}
 	u.setLanguages(defaultLanguage)
@@ -137,7 +137,7 @@ func (u *UI) language(r *http.Request) string {
 }
 
 // cleanPrefix says p is a path that starts with "/", is not "/", does not end with "/", is clean and is made of segments of the characters of
-// RFC 3986 pchar with no escape: the prefix z0.WithPages takes, and the same text in the config and in the URL the browser asks.
+// RFC 3986 pchar with no escape: the prefix z0.Plugin.PagesPrefix takes, and the same text in the config and in the URL the browser asks.
 func cleanPrefix(p string) bool {
 	if !strings.HasPrefix(p, "/") || p == "/" || strings.HasSuffix(p, "/") || path.Clean(p) != p {
 		return false

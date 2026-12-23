@@ -62,9 +62,9 @@ type Request struct {
 	Via string
 	// Kind is the kind of the principal that makes the request (Actor.Kind): unknown when there is none.
 	Kind Kind
-	// Handler is the Name of the handler that makes the request: for a call made through the api handed to a handler (WithHandler; a /batch or
+	// Handler is the Name of the handler that makes the request: for a call made through the api handed to a handler (z0.Handler; a /batch or
 	// an MCP call made through that api too), the engine's own bookkeeping, and for a write a handler makes as itself (z0.Do with z0.AsHandler
-	// of the handle z0.WithHandler returned). It is "" for a request that reaches the app from the network, for a hook's Writer (its Outer
+	// of the handle z0.WithPlugin returned). It is "" for a request that reaches the app from the network, for a hook's Writer (its Outer
 	// carries it) and for Allowed, and nothing a caller supplies sets it.
 	Handler string
 	// Approval is the id of the approval_request the request cites (the header Approval-Request): "" for none, and for every write a Hook makes

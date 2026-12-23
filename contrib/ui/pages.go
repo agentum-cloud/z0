@@ -52,7 +52,7 @@ func newPageTemplate(html string) (pageTemplate, error) {
 	return p, nil
 }
 
-// pages is the handler [z0.WithPages] is given, with api, the handler of the API as the person of the session. One handler with a path
+// pages is the Pages of [z0.Plugin]: the handler of the pages, with api, the handler of the API as the person of the session. One handler with a path
 // switch (a mux would meet "/app/{rest...}" and "/app/api/" as a clash): the API under prefix/api, and under prefix every other path is the
 // page, which the bundle's own router draws.
 func (u *UI) pages(api http.Handler) http.Handler {

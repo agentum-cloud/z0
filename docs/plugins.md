@@ -1,9 +1,8 @@
 # Plugins
 
-A plugin is how a module gives an app its resources, routes, settings and handler. `z0.WithPlugin(z0.Plugin{...})` is the one option for it: the
-options a module used to be given one by one (`WithHandler`, `WithStart`, `WithPages`, `WithStorage`, `WithSettings`, `WithSettingsResource`, `WithLoginMethods`, `WithOwnerLookup`) are fields of `Plugin`
-and are no longer exported, so an app cannot wire half of a module. The options of the app itself (`WithAuth`, `WithPool`, `WithSeed`,
-`WithMiddleware`, `WithBasePath` and the others) stay.
+A plugin is how a module gives an app its resources, routes, settings and handler. `z0.WithPlugin(z0.Plugin{...})` is the one option for it:
+each thing a module brings is a field of `Plugin`, so an app cannot wire half of a module. The other options (`WithAuth`, `WithPool`, `WithSeed`,
+`WithMiddleware`, `WithBasePath` and the rest) are the app's own.
 
 `z0.Plugin` has these fields; a field left empty brings nothing:
 

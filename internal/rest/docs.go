@@ -41,38 +41,38 @@ func mergeDocs(doc obj, docs []Docs) error {
 	for _, d := range docs {
 		for p, item := range d.Paths {
 			if _, taken := paths[p]; taken {
-				errs = append(errs, fmt.Errorf("WithDocs: path %q is a path of z0 or is given twice", p))
+				errs = append(errs, fmt.Errorf("Plugin.Routes: path %q is a path of z0 or is given twice", p))
 				continue
 			}
 			for _, m := range slices.Sorted(maps.Keys(item)) {
 				if !slices.Contains(httpMethods, m) {
 					if !slices.Contains(pathItemMembers, m) && !strings.HasPrefix(m, "x-") {
-						errs = append(errs, fmt.Errorf("WithDocs: path %q: member %q is no operation (a lower case method) and no summary, description, parameters, servers or x- member of a path item", p, m))
+						errs = append(errs, fmt.Errorf("Plugin.Routes: path %q: member %q is no operation (a lower case method) and no summary, description, parameters, servers or x- member of a path item", p, m))
 					}
 					continue
 				}
 				op, ok := item[m].(obj)
 				switch s, has := op["security"]; {
 				case !ok:
-					errs = append(errs, fmt.Errorf("WithDocs: %s %q is not an operation", m, p))
+					errs = append(errs, fmt.Errorf("Plugin.Routes: %s %q is not an operation", m, p))
 				case !has:
 					op["security"] = []any{}
 				case isBearer(s) && doc["security"] == nil: // an app with no token: no operation of the document asks one
 					op["security"] = []any{}
 				case isBearer(s):
 				case !isEmptyList(s):
-					errs = append(errs, fmt.Errorf("WithDocs: %s %q states a security requirement: a public route states security: []", m, p))
+					errs = append(errs, fmt.Errorf("Plugin.Routes: %s %q states a security requirement: a public route states security: []", m, p))
 				}
 			}
 			paths[p] = item
 		}
 		for name, s := range d.Schemas {
 			if !schemaName.MatchString(name) {
-				errs = append(errs, fmt.Errorf("WithDocs: schema name %q is not made of letters, digits, . - and _", name))
+				errs = append(errs, fmt.Errorf("Plugin.Routes: schema name %q is not made of letters, digits, . - and _", name))
 				continue
 			}
 			if _, taken := schemas[name]; taken {
-				errs = append(errs, fmt.Errorf("WithDocs: schema %q is a schema of z0 or is given twice", name))
+				errs = append(errs, fmt.Errorf("Plugin.Routes: schema %q is a schema of z0 or is given twice", name))
 				continue
 			}
 			schemas[name] = s
@@ -81,7 +81,7 @@ func mergeDocs(doc obj, docs []Docs) error {
 		for _, t := range d.Tags {
 			name := t["name"].(string)
 			if seen[name] {
-				errs = append(errs, fmt.Errorf("WithDocs: tag %q is given twice", name))
+				errs = append(errs, fmt.Errorf("Plugin.Routes: tag %q is given twice", name))
 				continue
 			}
 			seen[name] = true
@@ -131,11 +131,11 @@ func refs(v any, where string, schemas obj) []error {
 			if _, isObj := v[k].(obj); k == "$ref" && !isObj {
 				s, ok := v[k].(string)
 				if !ok {
-					errs = append(errs, fmt.Errorf("WithDocs: %s: a $ref is not a string", where))
+					errs = append(errs, fmt.Errorf("Plugin.Routes: %s: a $ref is not a string", where))
 					continue
 				}
 				if name, ok := strings.CutPrefix(s, schemaRef); !ok || !has(schemas, name) {
-					errs = append(errs, fmt.Errorf("WithDocs: %s: $ref %q is no schema of the document (give it, or use one z0 generates)", where, s))
+					errs = append(errs, fmt.Errorf("Plugin.Routes: %s: $ref %q is no schema of the document (give it, or use one z0 generates)", where, s))
 				}
 				continue
 			}

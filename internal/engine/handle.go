@@ -90,7 +90,7 @@ func (h *Handle) Allowed(ctx context.Context, req model.Request) error {
 // Admitted asks the rule of resource whether it admits an op of the actor and the mark ctx carries, with no record in hand: nil when some row
 // does (whatever it asks of the record), a *model.Refusal when none does (Undecided: no row says anything of the request) or a row denies. op
 // is a write operation or the name of a move of the resource, which the rows ask as a patch that is that move. It is the start's check that
-// the app wrote the rows of a module (z0.WithHandler); an error of the database is returned as it is. A Do's only.
+// the app wrote the rows of a module (z0.Handler.Needs); an error of the database is returned as it is. A Do's only.
 func (h *Handle) Admitted(resource string, op model.Op) error {
 	return admitted(h.ctx, &reader{tx: h.tx, peers: h.peers}, resource, op)
 }

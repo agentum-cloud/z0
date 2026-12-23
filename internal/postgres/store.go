@@ -312,7 +312,7 @@ func (s *Store) View(ctx context.Context, fn func(tx model.Tx) error) error {
 	var err error
 	h, held := ctx.Value(snapshotKey{}).(*snapshot)
 	if held && SerialRead(ctx) { // its answer counts only once its transaction commits, and the end of a snapshot tells no one that it did not
-		return errors.New("postgres: a read is asked under WithSnapshot and WithSerialRead together: take one")
+		return errors.New("postgres: a read is asked under postgres.WithSnapshot and postgres.WithSerialRead together: take one")
 	}
 	if held && h.tx == nil { // the first read under WithSnapshot begins the transaction its end ends
 		h.tx, err = s.pool.BeginTx(ctx, opts)

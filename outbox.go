@@ -59,7 +59,7 @@ type Handler struct {
 	// Name identifies the handler: required, unique among the handlers of the app, and of the form [a-z][a-z0-9_]* with at most 40
 	// characters, never z0 and never beginning with z0_ (core's). It is in the log line of a failing delivery, and it is the <Name> of a step key, Event.ID:<Name>:<step>.
 	Name string
-	// Func is called once per [Event] of Resources, at least once: see [WithHandler]. A nil Func makes the handler a name only: it then has no Resources, Match, Runners, Lease or Attempts, or it is refused.
+	// Func is called once per [Event] of Resources, at least once: see [Plugin].Handler. A nil Func makes the handler a name only: it then has no Resources, Match, Runners, Lease or Attempts, or it is refused.
 	Func func(ctx context.Context, api http.Handler, e Event) error
 	// Resources are the resources whose writes this handler is for; every resource when empty.
 	Resources []string
@@ -123,7 +123,7 @@ type Handler struct {
 	// Only that is not in Confirms (an admin's disable, an invite) is judged by the rows, so list it in Needs for the start check of its row.
 	Confirms []Need
 
-	mark *handlerMark // the registration, set in the Handler [WithHandler] returns: what AsHandler accepts
+	mark *handlerMark // the registration, set in the Handler [WithPlugin] returns: what AsHandler accepts
 }
 
 // maxRunners and the bounds of a Handler's Lease and Attempts. A delivery in flight costs a goroutine and what its Func holds (a few KB, about
@@ -144,7 +144,7 @@ func RetryAt(t time.Time) error { return &outbox.WaitError{At: t} }
 var handlerName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
 
 // reservedName is the names of core's own handlers (z0_flow, ...): an app's rows copied from a seed must not pass to a handler of the app
-// that takes the same name. Only core's own registration (newConfig) may take one; every WithHandler of one is refused.
+// that takes the same name. Only core's own registration (newConfig) may take one; a plugin of that Name is refused.
 var reservedName = regexp.MustCompile(`^z0_`)
 
 // isWrite says op is a write operation.
@@ -157,13 +157,13 @@ func isWrite(op Op) bool {
 func namedWrite(rs []model.Resource, h, member string, n Need, reads bool) error {
 	i := slices.IndexFunc(rs, func(r model.Resource) bool { return r.Name == n.Resource })
 	if i < 0 {
-		return fmt.Errorf("WithHandler %q: the %s names %q, which is no resource of the app", h, member, n.Resource)
+		return fmt.Errorf("Plugin.Handler %q: the %s names %q, which is no resource of the app", h, member, n.Resource)
 	}
 	if isWrite(n.Op) || reads && n.Op == OpGet {
 		return nil
 	}
 	if _, ok := rs[i].ActionByName(string(n.Op)); !ok {
-		return fmt.Errorf("WithHandler %q: the %s of %q names %q, which is neither a write operation nor an action of the resource", h, member, n.Resource, n.Op)
+		return fmt.Errorf("Plugin.Handler %q: the %s of %q names %q, which is neither a write operation nor an action of the resource", h, member, n.Resource, n.Op)
 	}
 	return nil
 }
@@ -178,15 +178,15 @@ func (c config) handlerFault(rs []model.Resource) error {
 		for _, n := range h.Only {
 			errs = append(errs, namedWrite(rs, h.Name, "Only", n, false))
 			if slices.ContainsFunc(rs, func(r model.Resource) bool { return r.Name == n.Resource && r.Private }) { // and so a Confirms, which is in Only
-				errs = append(errs, fmt.Errorf("WithHandler %q: the Only %s of %q: the resource is Private, so no request writes it and its parents' cascade judges its delete by the rows alone: no handler claims it", h.Name, n.Op, n.Resource))
+				errs = append(errs, fmt.Errorf("Plugin.Handler %q: the Only %s of %q: the resource is Private, so no request writes it and its parents' cascade judges its delete by the rows alone: no handler claims it", h.Name, n.Op, n.Resource))
 			}
 		}
 		for _, n := range h.Confirms { // an action (Only's entry is checked above to name one), never a write operation, and an entry of this handler's own Only
 			switch {
 			case isWrite(n.Op):
-				errs = append(errs, fmt.Errorf("WithHandler %q: the Confirms of %q names the write operation %q: name an action", h.Name, n.Resource, n.Op))
+				errs = append(errs, fmt.Errorf("Plugin.Handler %q: the Confirms of %q names the write operation %q: name an action", h.Name, n.Resource, n.Op))
 			case !slices.Contains(h.Only, n):
-				errs = append(errs, fmt.Errorf("WithHandler %q: the Confirms %q of %q is not in its Only: a handler confirms only an action it owns", h.Name, n.Op, n.Resource))
+				errs = append(errs, fmt.Errorf("Plugin.Handler %q: the Confirms %q of %q is not in its Only: a handler confirms only an action it owns", h.Name, n.Op, n.Resource))
 			}
 		}
 	}
@@ -196,9 +196,9 @@ func (c config) handlerFault(rs []model.Resource) error {
 	for _, cl := range claims {
 		if o, ok := owner[cl.Need]; ok && o != cl.owner {
 			if o == model.CoreOwner { // core's entry is the resource's, not a handler's to take
-				errs = append(errs, fmt.Errorf("WithHandler %q: the Only %s of %q is core's: only the route of the activate of a key makes a key active, and no handler claims it", cl.owner, cl.Op, cl.Resource))
+				errs = append(errs, fmt.Errorf("Plugin.Handler %q: the Only %s of %q is core's: only the route of the activate of a key makes a key active, and no handler claims it", cl.owner, cl.Op, cl.Resource))
 			} else {
-				errs = append(errs, fmt.Errorf("WithHandler %q: the Only %s of %q is %q's already: one entry has one owner", cl.owner, cl.Op, cl.Resource, o))
+				errs = append(errs, fmt.Errorf("Plugin.Handler %q: the Only %s of %q is %q's already: one entry has one owner", cl.owner, cl.Op, cl.Resource, o))
 			}
 		}
 		owner[cl.Need] = cl.owner
@@ -206,9 +206,9 @@ func (c config) handlerFault(rs []model.Resource) error {
 	for _, cl := range claims { // every action is a patch to the engine: the owner of {res, patch} would refuse any other owner of an action of res
 		if o, ok := owner[Need{cl.Resource, OpPatch}]; ok && !isWrite(cl.Op) && o != cl.owner {
 			if cl.owner == model.CoreOwner {
-				errs = append(errs, fmt.Errorf("WithHandler %q: the Only patch of %q covers every action of the resource, and its action %s is core's: only the route of the activate of a key makes a key active", o, cl.Resource, cl.Op))
+				errs = append(errs, fmt.Errorf("Plugin.Handler %q: the Only patch of %q covers every action of the resource, and its action %s is core's: only the route of the activate of a key makes a key active", o, cl.Resource, cl.Op))
 			} else {
-				errs = append(errs, fmt.Errorf("WithHandler %q: the Only patch of %q covers every action of the resource, and its action %s is %q's", o, cl.Resource, cl.Op, cl.owner))
+				errs = append(errs, fmt.Errorf("Plugin.Handler %q: the Only patch of %q covers every action of the resource, and its action %s is %q's", o, cl.Resource, cl.Op, cl.owner))
 			}
 		}
 	}
@@ -232,42 +232,42 @@ func (c config) handlerFault(rs []model.Resource) error {
 					if o == model.CoreOwner {
 						errs = append(errs, fmt.Errorf("resource %q: the action %s changes %s as the action %s does: only the route of the activate of a key makes a key active", r.Name, m2.Name, m.Field, m.Name))
 					} else {
-						errs = append(errs, fmt.Errorf("WithHandler %q: the Only action %s of %q changes %s as the action %s, which is not its own, does: give both to one handler", o, m.Name, r.Name, m.Field, m2.Name))
+						errs = append(errs, fmt.Errorf("Plugin.Handler %q: the Only action %s of %q changes %s as the action %s, which is not its own, does: give both to one handler", o, m.Name, r.Name, m.Field, m2.Name))
 					}
 				case slices.ContainsFunc(m2.Input, func(f string) bool { return slices.Contains(m.Input, f) }):
 					if o == model.CoreOwner {
 						errs = append(errs, fmt.Errorf("resource %q: the action %s shares an Input with the action %s, which only the route of the activate of a key makes: give it other fields", r.Name, m2.Name, m.Name))
 					} else {
-						errs = append(errs, fmt.Errorf("WithHandler %q: the Only action %s of %q shares an Input with the action %s, which is not its own: give both to one handler", o, m.Name, r.Name, m2.Name))
+						errs = append(errs, fmt.Errorf("Plugin.Handler %q: the Only action %s of %q shares an Input with the action %s, which is not its own: give both to one handler", o, m.Name, r.Name, m2.Name))
 					}
 				}
 			}
 			f, _ := r.Field(m.Field)
 			if d, _ := model.DefaultValue(f).(string); m.Field != "" && !m.Any && m.To == d && owner[Need{r.Name, OpCreate}] != o {
-				errs = append(errs, fmt.Errorf("WithHandler %q: the Only action %s of %q leads %s to its Default %q, where a create starts: claim {%q, create} in Only too", o, m.Name, r.Name, m.Field, d, r.Name))
+				errs = append(errs, fmt.Errorf("Plugin.Handler %q: the Only action %s of %q leads %s to its Default %q, where a create starts: claim {%q, create} in Only too", o, m.Name, r.Name, m.Field, d, r.Name))
 			}
 		}
 	}
 	for i, h := range c.marks {
 		switch {
 		case h.Name == "":
-			errs = append(errs, fmt.Errorf("WithHandler: the Name of handler %d is required", i+1))
+			errs = append(errs, fmt.Errorf("Plugin.Handler: the Name of handler %d is required", i+1))
 		case !handlerName.MatchString(h.Name):
-			errs = append(errs, fmt.Errorf("WithHandler: the Name %q of handler %d must match [a-z][a-z0-9_]* and have at most 40 characters", h.Name, i+1))
+			errs = append(errs, fmt.Errorf("Plugin.Handler: the Name %q of handler %d must match [a-z][a-z0-9_]* and have at most 40 characters", h.Name, i+1))
 		case reservedName.MatchString(h.Name) && !h.ours: // z0_flow, the engine's, is made by newConfig
-			errs = append(errs, fmt.Errorf("WithHandler: the Name %q begins with z0_, which only core registers: take another", h.Name))
+			errs = append(errs, fmt.Errorf("Plugin.Handler: the Name %q begins with z0_, which only core registers: take another", h.Name))
 		case h.Name == "z0": // the name of core itself: a plugin may not be it
-			errs = append(errs, fmt.Errorf("WithHandler: the Name %q is core's: take another", h.Name))
+			errs = append(errs, fmt.Errorf("Plugin.Handler: the Name %q is core's: take another", h.Name))
 		case seen[h.Name]:
-			errs = append(errs, fmt.Errorf("WithHandler: the Name %q is given to two handlers", h.Name))
+			errs = append(errs, fmt.Errorf("Plugin.Handler: the Name %q is given to two handlers", h.Name))
 		case h.Func == nil && (len(h.Resources) > 0 || h.Match != nil || h.Runners != 0 || h.Lease != 0 || h.Attempts != 0):
-			errs = append(errs, fmt.Errorf("WithHandler: handler %q has no Func, so no outbox to give it Resources, Match, Runners, Lease or Attempts", h.Name))
+			errs = append(errs, fmt.Errorf("Plugin.Handler: handler %q has no Func, so no outbox to give it Resources, Match, Runners, Lease or Attempts", h.Name))
 		case h.Runners < 0 || h.Runners > maxRunners:
-			errs = append(errs, fmt.Errorf("WithHandler: the Runners %d of handler %q must be from 0 (one) to %d", h.Runners, h.Name, maxRunners))
+			errs = append(errs, fmt.Errorf("Plugin.Handler: the Runners %d of handler %q must be from 0 (one) to %d", h.Runners, h.Name, maxRunners))
 		case h.Lease != 0 && (h.Lease < minLease || h.Lease > maxLease):
-			errs = append(errs, fmt.Errorf("WithHandler: the Lease %s of handler %q must be 0 (60 seconds) or from %s to %s", h.Lease, h.Name, minLease, maxLease))
+			errs = append(errs, fmt.Errorf("Plugin.Handler: the Lease %s of handler %q must be 0 (60 seconds) or from %s to %s", h.Lease, h.Name, minLease, maxLease))
 		case h.Attempts < 0 || h.Attempts > maxAttempts:
-			errs = append(errs, fmt.Errorf("WithHandler: Attempts %d of handler %q must be 1 to %d (0 means %d)", h.Attempts, h.Name, maxAttempts, outbox.MaxAttempts))
+			errs = append(errs, fmt.Errorf("Plugin.Handler: Attempts %d of handler %q must be 1 to %d (0 means %d)", h.Attempts, h.Name, maxAttempts, outbox.MaxAttempts))
 		}
 		seen[h.Name] = true
 		for _, n := range h.Needs {
@@ -283,7 +283,7 @@ func (c config) coreOnlyFaults() (errs []error) {
 	for _, h := range c.marks {
 		for _, n := range h.Only {
 			if isCoreSchema(n.Resource) {
-				errs = append(errs, fmt.Errorf("WithHandler %q: the Only %s of %q: the resource %q is core's: no handler claims its actions", h.Name, n.Op, n.Resource, n.Resource))
+				errs = append(errs, fmt.Errorf("Plugin.Handler %q: the Only %s of %q: the resource %q is core's: no handler claims its actions", h.Name, n.Op, n.Resource, n.Resource))
 			}
 		}
 	}

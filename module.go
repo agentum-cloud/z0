@@ -132,7 +132,7 @@ func startCtx(ctx context.Context) context.Context {
 }
 
 // start runs what the options ask of the start: the declaration of owners, then the check of the rows of each handler's Needs, then the
-// WithStart functions. ctx is the app's. The declaration is the first committed step: a start refused after it keeps the row and the
+// Start of each plugin. ctx is the app's. The declaration is the first committed step: a start refused after it keeps the row and the
 // hand-over, and the redeploy of the same set writes nothing.
 func (a *App) start(ctx context.Context, c config, owners []string, rs []model.Resource, stderr io.Writer) error {
 	_, names, err := declare(ctx, a, c, owners, stderr) // every resource no table in force rules is closed

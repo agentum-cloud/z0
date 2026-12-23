@@ -100,7 +100,7 @@ func plugLoginMethods(names ...string) Option {
 	return func(c *config) {
 		for _, n := range names {
 			if n == "" || len(n) > 255 || strings.ContainsFunc(n, unicode.IsSpace) {
-				c.decisionsErr = errors.Join(c.decisionsErr, fmt.Errorf("WithLoginMethods: %q is not a method name (one word of at most 255 bytes)", n))
+				c.decisionsErr = errors.Join(c.decisionsErr, fmt.Errorf("Plugin.LoginMethods: %q is not a method name (one word of at most 255 bytes)", n))
 				continue
 			}
 			c.decisions.LoginMethods = append(c.decisions.LoginMethods, n)
@@ -131,7 +131,7 @@ func WithSeed(data []byte) Option {
 	}
 }
 
-// ownerLookup is what WithOwnerLookup gives: the module's handler, the key of an owner and its resolve.
+// ownerLookup is what a plugin's OwnerKey and OwnerResolve give: the plugin's handler, the key of an owner and its resolve.
 type ownerLookup struct {
 	h       Handler
 	key     func(owner string) (string, error)
@@ -148,7 +148,7 @@ func ownerSet(getenv func(string) string, c config) ([]string, error) {
 	return ownerKeys(c, strings.Split(getenv("Z0_OWNER"), ",")) // OwnerSet drops the empty ids: an unset variable declares nobody
 }
 
-// ownerKeys is the stored form of a set (dec.OwnerSet) of the keys WithOwnerLookup makes of ids (the ids as given without one).
+// ownerKeys is the stored form of a set (dec.OwnerSet) of the keys Plugin.OwnerKey makes of ids (the ids as given without one).
 func ownerKeys(c config, ids []string) ([]string, error) {
 	ids = dec.OwnerSet(ids)
 	if c.ownerLookup == nil {
@@ -167,7 +167,7 @@ func ownerKeys(c config, ids []string) ([]string, error) {
 
 // declare is the owner declaration of the start and of `init --owner`, in one SERIALIZABLE transaction of a's store, run again on 40001 (the
 // loser of two starts of one set then finds the winner's row and writes nothing): the set owners, written once (dec.Judge.Declare, which
-// resolves a new set through WithOwnerLookup's resolve, as its handler, in the same transaction), then the compile of every table in force,
+// resolves a new set through Plugin.OwnerResolve, as the plugin's handler, in the same transaction), then the compile of every table in force,
 // which names the resources none rules. A set declared before that is not the last one is a warning.
 func declare(ctx context.Context, a *App, c config, owners []string, stderr io.Writer) (inserted bool, closed []string, err error) {
 	ctx = model.WithRequestID(model.WithAt(a.carry(ctx)), model.NewID())
@@ -175,11 +175,8 @@ func declare(ctx context.Context, a *App, c config, owners []string, stderr io.W
 	err = a.store.(*postgres.Store).DoRaw(ctx, postgres.RunOptions{}, func(raw pgx.Tx, tx model.Tx) (err error) {
 		var resolve func(context.Context, string) (string, error)
 		if l := c.ownerLookup; l != nil {
-			if _, ok := AsHandler(l.h).ctx(ctx); !ok {
-				return wrongSetup(errors.New("WithOwnerLookup: the Handler is not one this app registered (z0.WithHandler)"))
-			}
 			resolve = func(rctx context.Context, key string) (id string, err error) { // rctx carries the shipped-table mode of the rules
-				actx, _ := AsHandler(l.h).ctx(rctx)
+				actx, _ := AsHandler(l.h).ctx(rctx) // always the app's own: WithPlugin registers l.h in the option that gives the lookup, and check refuses a second handler of its Name
 				err = inTx(actx, a.peers, raw, tx, nil, func(t Tx) (e error) { id, e = l.resolve(t, key); return e })
 				return id, err
 			}

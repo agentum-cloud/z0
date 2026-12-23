@@ -32,31 +32,31 @@ type config struct {
 	noMCP          bool
 	pool           *pgxpool.Pool
 	mw             []func(http.Handler) http.Handler // WithMiddleware, first given first; a nil one is refused by openStore
-	handlers       []Handler                         // WithHandler, in the order given; checked by openStore
+	handlers       []Handler                         // Plugin.Handler, in the order given; checked by openStore
 	auth           *authConfig                       // WithAuth; checked by openStore
 	auths          int                               // how many WithAuth options were given: more than one is refused
 	resScopes      []string                          // WithResourceScopes; checked by config.check
 	resScopesGiven int
 	routes         []routeDecl  // Plugin.Routes, in the order given: checked by routeFault, served by publicSet, bearerTable and the overrides
 	anon           bool         // WithAnonymous
-	pages          *pagesConfig // WithPages; checked by config.check
+	pages          *pagesConfig // Plugin.Pages; checked by config.check
 	pagesGiven     int
-	settings       []AnySetting                  // WithSettings; checked by config.check
+	settings       []AnySetting                  // Plugin.Settings; checked by config.check
 	settingSrc     settingSource                 // where the stored values come from: none until a module gives one
-	settingsRes    string                        // WithSettingsResource: the resource that holds the overrides
+	settingsRes    string                        // Plugin.SettingsResource: the resource that holds the overrides
 	pins           pinSet                        // Z0_SETTINGS, read and checked by assemble
 	storage        Storage                       // Plugin.Storage; nil for the default of the store
 	storages       int                           // how many plugins gave one (a second is refused)
-	decisions      dec.Options                   // WithSeed, WithLoginMethods
+	decisions      dec.Options                   // WithSeed, Plugin.LoginMethods
 	judge          *dec.Judge                    // core's judge, set at assembly
 	flow           *driver.Engine                // the driver of the runs, set by newConfig; its catalogue is set at assembly
-	decisionsErr   error                         // a login method WithLoginMethods refuses
-	marks          []*handlerMark                // WithHandler, in the order given: the name and the needs of each; checked by config.check
-	starts         []func(context.Context) error // WithStart, in the order given
+	decisionsErr   error                         // a login method Plugin.LoginMethods refuses
+	marks          []*handlerMark                // Plugin.Handler, in the order given: the name and the needs of each; checked by config.check
+	starts         []func(context.Context) error // Plugin.Start, in the order given
 	prunes         []pruneJob                    // Plugin.Prune, in the order given
 	seedMakers     map[string][]Handler          // the Handlers of the plugins that declare each resource in their Schemas, by name: a seed record is made as its one
 
-	// ownerLookup is what WithOwnerLookup gives the declaration (nil: an owner is an actor id as given), and ownerLookups how many were
+	// ownerLookup is what Plugin.OwnerKey and Plugin.OwnerResolve give the declaration (nil: an owner is an actor id as given), and ownerLookups how many were
 	// given (a second is refused)
 	ownerLookup  *ownerLookup
 	ownerLookups int
@@ -331,7 +331,7 @@ func (c config) check(rs []model.Resource) error {
 		func() error { return c.seedRecordFault(rs) },
 		func() error {
 			if c.ownerLookups > 1 {
-				return errors.New("WithOwnerLookup is given more than once: one module turns the owner of init into an id")
+				return errors.New("Plugin.OwnerResolve is given more than once: one module turns the owner of init into an id")
 			}
 			return nil
 		},

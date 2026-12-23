@@ -52,7 +52,7 @@ func TestAHandlerNamingNoResourceIsRefused(t *testing.T) {
 	for _, names := range [][]string{{"nope"}, {"order", "nope"}, {"orders"}} { // the plural is no name either
 		opt := withHandler(th("h2", nop, names...))
 		a, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opt)...)
-		if err == nil || exitCode(err) != 2 || !strings.Contains(err.Error(), "WithHandler") {
+		if err == nil || exitCode(err) != 2 || !strings.Contains(err.Error(), "Plugin.Handler") {
 			if a != nil {
 				a.Close()
 			}
@@ -62,7 +62,7 @@ func TestAHandlerNamingNoResourceIsRefused(t *testing.T) {
 		ctx, stop := context.WithTimeout(context.Background(), pgtest.Patience) // a Run that accepts the setup serves until then
 		code := run(ctx, nil, pgEnv(t, []Interface{Order{}}), nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opt)...)
 		stop()
-		if code != 2 || !strings.Contains(e.String(), "WithHandler") {
+		if code != 2 || !strings.Contains(e.String(), "Plugin.Handler") {
 			t.Errorf("%v: Run exits %d: %q", names, code, e.String())
 		}
 	}

@@ -206,10 +206,10 @@ func EnableOutbox(rs []Resource, hs []OutboxHandler) ([]Resource, error) {
 		for _, n := range h.Resources {
 			i := slices.IndexFunc(out, func(r Resource) bool { return r.Name == n })
 			if i < 0 {
-				return nil, fmt.Errorf("WithHandler names %q, which is no resource of the app", n)
+				return nil, fmt.Errorf("Plugin.Handler names %q, which is no resource of the app", n)
 			}
 			if out[i].Private {
-				return nil, fmt.Errorf("WithHandler names %q, which is Private: no write of it leaves an outbox row", n)
+				return nil, fmt.Errorf("Plugin.Handler names %q, which is Private: no write of it leaves an outbox row", n)
 			}
 		}
 	}

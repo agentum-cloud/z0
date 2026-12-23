@@ -48,7 +48,7 @@ func codeHandler(plugin string, h http.Handler) http.Handler {
 	})
 }
 
-// pagesConfig is what WithPages gave.
+// pagesConfig is what Plugin.Pages gave.
 type pagesConfig struct {
 	prefix  string
 	build   func(api http.Handler) http.Handler
@@ -63,7 +63,7 @@ func plugPages(prefix string, pages func(api http.Handler) http.Handler, s Sessi
 	}
 }
 
-// pagesFault is the declaration error of WithPages, nil when it was not given or is right.
+// pagesFault is the declaration error of Plugin.Pages, nil when it was not given or is right.
 func (c config) pagesFault(rs []model.Resource) error {
 	if c.pagesGiven == 0 {
 		return nil
@@ -71,16 +71,16 @@ func (c config) pagesFault(rs []model.Resource) error {
 	p := c.pages
 	switch {
 	case c.pagesGiven > 1:
-		return errors.New("WithPages is given twice")
+		return errors.New("Plugin.Pages is given twice")
 	case c.auths == 0:
-		return errors.New("WithPages needs WithAuth: a page is reached as the person of a session")
+		return errors.New("Plugin.Pages needs WithAuth: a page is reached as the person of a session")
 	case p.build == nil || p.session.Verify == nil:
-		return errors.New("WithPages needs a function that makes the pages and a Session with a Verify")
+		return errors.New("Plugin.Pages needs a function that makes the pages and a Session with a Verify")
 	case !strings.HasPrefix(p.session.Cookie, "__Host-") || len(p.session.Cookie) == len("__Host-") ||
 		strings.IndexFunc(p.session.Cookie, func(r rune) bool { return r <= ' ' || r >= 0x7f || strings.ContainsRune(`()<>@,;:\"/[]?={}`, r) }) >= 0:
-		return fmt.Errorf("WithPages: the session cookie %q must be a cookie name that starts with __Host-", p.session.Cookie)
+		return fmt.Errorf("Plugin.Pages: the session cookie %q must be a cookie name that starts with __Host-", p.session.Cookie)
 	case !strings.HasPrefix(p.prefix, "/") || p.prefix == "/" || strings.HasSuffix(p.prefix, "/") || path.Clean(p.prefix) != p.prefix || strings.ContainsAny(p.prefix, "?#%"):
-		return fmt.Errorf("WithPages: the prefix %q must be a clean path with no ?, # or %%, start with / and not end with one, and not be /", p.prefix)
+		return fmt.Errorf("Plugin.Pages: the prefix %q must be a clean path with no ?, # or %%, start with / and not end with one, and not be /", p.prefix)
 	}
 	reserved := []string{"/openapi.json", "/catalogue.json", "/mcp", "/batch", "/healthz", "/_explorer", "/.well-known"}
 	for _, r := range rs {
@@ -89,11 +89,11 @@ func (c config) pagesFault(rs []model.Resource) error {
 	reserved = append(reserved, c.routePaths()...)
 	for _, r := range reserved {
 		if r == p.prefix || strings.HasPrefix(r, p.prefix+"/") || strings.HasPrefix(p.prefix, r+"/") {
-			return fmt.Errorf("WithPages: the prefix %q is equal to, under or over %q, which z0 or another option serves", p.prefix, r)
+			return fmt.Errorf("Plugin.Pages: the prefix %q is equal to, under or over %q, which z0 or another option serves", p.prefix, r)
 		}
 	}
 	if _, ok := c.publicSet().at(p.session.Login); !ok {
-		return fmt.Errorf("WithPages: the Login %q is not a public Route", p.session.Login)
+		return fmt.Errorf("Plugin.Pages: the Login %q is not a public Route", p.session.Login)
 	}
 	return nil
 }
@@ -115,7 +115,7 @@ type pageKey struct{}
 // pageMark is in the context of a request that authenticate passed to the pages: the one thing that routes a request to them.
 type pageMark struct{ readOnly bool }
 
-// pageAPI is api as a page gets it (see WithPages): the context of the page, never Internal and never a handler's, no /mcp, reads only when the
+// pageAPI is api as a page gets it (see Plugin.Pages): the context of the page, never Internal and never a handler's, no /mcp, reads only when the
 // page was reached by GET or HEAD. The mark is taken from the method authenticate saw, so a middleware that changes the method of the request
 // does not turn a read into a write.
 func pageAPI(api http.Handler) http.Handler {
@@ -207,7 +207,7 @@ func (a authConfig) pass(r *http.Request, ctx context.Context, page bool) *http.
 	return r
 }
 
-// pageSession answers a request under the prefix of WithPages that has no Authorization header: the session cookie, when it may be read,
+// pageSession answers a request under the prefix of Plugin.Pages that has no Authorization header: the session cookie, when it may be read,
 // goes through the admission of the Session; with no credential a navigating GET is sent to the login and anything else is refused. There is
 // no visitor here, WithAnonymous or not.
 func (a authConfig) pageSession(w http.ResponseWriter, r *http.Request, next http.Handler, meta string, refuse func(status int, param, detail string)) {

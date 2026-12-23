@@ -45,7 +45,7 @@ const authMarker = "<meta name=\"z0-auth\" content=\"bearer\">\n"
 
 var authHTML = bytes.Replace(pageHTML, []byte("<head>\n"), []byte("<head>\n"+authMarker), 1)
 
-// Page serves the page; WithExplorer of the root mounts it.
+// Page serves the page; the root mounts it, unless the app gives z0.WithoutExplorer.
 func Page(w http.ResponseWriter, _ *http.Request) { serve(w, pageHTML) }
 
 // AuthPage serves the page of a service with WithAuth: the same page and the marker that shows its token field.

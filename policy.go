@@ -137,7 +137,7 @@ var ErrAsRule = model.ErrAsRule
 var ErrLastOwner = model.ErrLastOwner
 
 // InsufficientScope is the error a [Hook] returns when the token lacks the scopes named: with WithAuth, the client can then ask
-// the authorization server for them (the step-up of the MCP authorization). It refuses like [Deny] everywhere: nothing is
+// the authorization server for them (the step-up of the MCP authorization). It refuses like a deny row everywhere: nothing is
 // written and nothing changes. Only the answer differs, and only for a record the actor can get, for a create, a get and a list:
 // 403 with the code insufficient_scope, a scope member (the scopes, separated by spaces) and the header WWW-Authenticate: Bearer
 // error="insufficient_scope", scope="...", resource_metadata="..." (the body only without WithAuth). Name every scope the
@@ -168,7 +168,7 @@ const ScopeListPattern = model.ScopeChars + `+(?: ` + model.ScopeChars + `+)*`
 
 // StepUp is the error a [Hook] returns when the request needs a login at most maxAge seconds old (negative: any age): the answer is the
 // 401 insufficient_user_authentication of RFC 9470 with max_age, and the client signs in again and repeats the request. It refuses
-// like [Deny] everywhere (nothing is written), but the rows come first: a record the actor cannot get stays 404, a request a row
+// like a deny row everywhere (nothing is written), but the rows come first: a record the actor cannot get stays 404, a request a row
 // refuses is 403, and only a request the rows allow is answered with the 401 (the order is 404, 403, 401). Freshness is the Hook's to
 // read, from [PrincipalFrom]. Experimental.
 func StepUp(maxAge int) error { return &model.StepUpError{MaxAge: maxAge} }

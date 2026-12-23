@@ -338,7 +338,7 @@ func (s *Setting[T]) Get(ctx context.Context) T {
 	d, ok := snap.decls[s.Key]
 	if !ok || d.id != any(s) {
 		if err := snap.unregistered(ctx, s.Key, any(s), s.declFault); err != nil {
-			panic(err) // the declaration the start would refuse: a programming error, as at WithSettings
+			panic(err) // the declaration the start would refuse: a programming error, as at Plugin.Settings
 		}
 		return s.Default
 	}
@@ -553,7 +553,7 @@ func (c config) settingsFault() error {
 	var errs []error
 	for _, s := range c.settings {
 		if s == nil || reflect.ValueOf(s).IsNil() {
-			errs = append(errs, errors.New("WithSettings is given a nil setting"))
+			errs = append(errs, errors.New("Plugin.Settings is given a nil setting"))
 			continue
 		}
 		d := s.decl()
@@ -724,7 +724,7 @@ func (n *settingSnap) value(key string, live bool) (any, bool) {
 	return v, ok
 }
 
-// unregistered answers for a Get of a setting that is not registered with WithSettings: its declFault, checked once (id is the Setting,
+// unregistered answers for a Get of a setting that is not registered with Plugin.Settings: its declFault, checked once (id is the Setting,
 // fault its check), and one log line for the first Get of it.
 func (n *settingSnap) unregistered(ctx context.Context, key string, id any, fault func() error) error {
 	n.mu.Lock()
@@ -735,7 +735,7 @@ func (n *settingSnap) unregistered(ctx context.Context, key string, id any, faul
 	}
 	n.mu.Unlock()
 	if !seen && err == nil {
-		slog.WarnContext(ctx, "z0: the setting is not registered with WithSettings: its default is used", "key", key)
+		slog.WarnContext(ctx, "z0: the setting is not registered with Plugin.Settings: its default is used", "key", key)
 	}
 	return err
 }
