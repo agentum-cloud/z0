@@ -56,7 +56,7 @@ func deleteClientAsPerson(t *testing.T, m *Identity, uid, clientID string) error
 	return z0.Do(appCtx(m), z0.As(z0.Principal{Actor: uid, Kind: z0.KindPerson}), func(tx z0.Tx) error {
 		_, err := tx.Delete("oauth_client", id)
 		return err
-	})
+	}, z0.RetryFor(pgtest.Patience)) // a delete of a thousand grants takes seconds under -race, past the two of RetryBudget: a false 40001 of its first try would be final
 }
 
 // deleteRig is a provider with ann and bob, each with a consent to one client (and tokens of it), and an app whose rows of oauth_grant are rows (ahead of
@@ -254,10 +254,10 @@ func TestAClientWithMoreGrantsThanOneDeleteEndsIsRefusedUntilTheyAreEnded(t *tes
 // Serial, and the subtests one after another: the delete reads and writes what the rig's own transactions just read and wrote (the policy tables,
 // the grants, the tokens). Under the load of a gate, PostgreSQL's snapshot xmin is held back by the transactions of other databases, so those
 // committed rig transactions still count as concurrent and, summarized once the cluster holds too many, end the delete with a 40001 ("identification
-// as a pivot, with conflict out to old committed transaction"): a false positive of SSI, which z0 answers by running the write again. Three such
-// deletes in parallel with the package made each first try last 5 to 12 s, past the 2 s budget, and the one 40001 was final (ErrTimeout).
+// as a pivot, with conflict out to old committed transaction"): a false positive of SSI, which z0 answers by running the write again, here for
+// pgtest.Patience (deleteClientAsPerson), for the first try alone lasts longer than RetryBudget.
 //
-//testhygiene:serial one delete of a thousand grants at a time: its first try must fit RetryBudget, so that a false 40001 is run again
+//testhygiene:serial one delete of a thousand grants at a time: three in parallel made each try last 5 to 12 s
 func TestAClientWithExactlyTheCapOfGrantsIsRefusedWithTheReferencedError(t *testing.T) {
 	for _, tc := range []struct{ more, live int }{{997, 999}, {998, 1000}, {999, 1001}} {
 		t.Run(fmt.Sprint(tc.live), func(t *testing.T) {

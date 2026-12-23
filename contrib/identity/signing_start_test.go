@@ -180,7 +180,8 @@ func TestARetiredKeysEndIsTheDatabasesClock(t *testing.T) {
 // The private key of the module's own create is drawn before its transaction (nightly N1): no draw runs while a transaction of the module holds a
 // lock on signing_keys or signing_horizon (the start's reads under its advisory lock, AddNextKey's sight of the max-age), so a slow draw of an RSA
 // key (up to a second, longer on a starved CPU) holds no transaction open past the idle-in-transaction bound. The start draws one key, AddNextKey
-// one, and a restart that finds the key active draws none.
+// one, and a restart that finds the key active draws none. A SIReadLock is not counted: a committed SERIALIZABLE transaction keeps its own for as
+// long as one that began before its end is open anywhere on the server, another database included.
 //
 //testhygiene:serial drawKey is the process's
 func TestTheModuleDrawsItsKeyBeforeTheTransaction(t *testing.T) {
@@ -194,7 +195,7 @@ func TestTheModuleDrawsItsKeyBeforeTheTransaction(t *testing.T) {
 			var held int
 			if err := p.QueryRow(context.Background(), `SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
 				WHERE l.pid <> pg_backend_pid() AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database())
-				AND c.relname IN ('signing_keys', 'signing_horizon')`).Scan(&held); err != nil || held != 0 {
+				AND c.relname IN ('signing_keys', 'signing_horizon') AND l.mode <> 'SIReadLock'`).Scan(&held); err != nil || held != 0 {
 				inside.Add(1)
 			}
 		}

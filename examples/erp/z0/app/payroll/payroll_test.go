@@ -109,6 +109,14 @@ func TestCase09PayrollEach(t *testing.T) {
 	made := time.Since(began)
 	began = time.Now()
 	id, fr := p.run("2026-11", "")
+	// a thousand steps take half a minute under -race on a quiet machine, so the wait is for each further payslip, not for all of them
+	for n := 0; n < 1000; {
+		p.Eventually("a further payslip is made", func() bool {
+			was := n
+			n = p.Count(`SELECT count(*) FROM payslips WHERE payroll_run_id = $1`, id)
+			return n > was
+		})
+	}
 	p.computed(id)
 	took := time.Since(began)
 	if n := p.Count(`SELECT count(*) FROM payslips WHERE payroll_run_id = $1 AND tax = 600.00 AND net = 2400.00`, id); n != 1000 {
