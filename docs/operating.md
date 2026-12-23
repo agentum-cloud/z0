@@ -87,6 +87,15 @@ a pooler in transaction mode is fine (`TestThroughPgBouncer` and `TestStoreThrou
 - **When the connection is lost while a write is being committed**, the write may or may not have happened. z0 does not run it again: it
   answers 503 `outcome_unknown`. Read the record, or send the request again with the same `Idempotency-Key`.
 
+## Other programs on the same PostgreSQL server
+
+**A SERIALIZABLE transaction left open anywhere on the server, in another database too, can make z0's writes fail.** PostgreSQL remembers
+each finished SERIALIZABLE transaction until all those that ran beside it have ended, in one table for the whole server whose size follows
+`max_connections`. When it is full, PostgreSQL sums the old ones up and cancels transactions that conflict with nothing (`40001`, "Canceled
+on identification as a pivot"). z0 runs them again for two seconds, then answers 409 `contention` or 503 `timeout`, until the long one ends.
+So another program that needs SERIALIZABLE keeps its transactions short (`transaction_timeout` on its role), and a long report runs
+`READ ONLY DEFERRABLE`. READ COMMITTED transactions do not do this, however long.
+
 ## The key encryption key
 
 An app that keeps a `Secret()` field, its own or a module's, needs a key of 32 bytes, which it gets from the option
