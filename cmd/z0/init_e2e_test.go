@@ -123,7 +123,7 @@ func newShop(t *testing.T, dir string) (gocmd func(args ...string)) {
 		}
 	}
 	// z0 is this checkout by the replace above; what else tidy asks for (the go.mod files of the tests of z0's dependencies) may not be in a
-	// new machine's module cache, so the proxy stays on.
+	// new machine's module cache, so the proxy is on for the first tidy, and off after it: an app of init that imports a module z0 does not have fails.
 	goEnv := append(os.Environ(), "GOFLAGS=")
 	gocmd = func(args ...string) {
 		t.Helper()
@@ -134,6 +134,7 @@ func newShop(t *testing.T, dir string) (gocmd func(args ...string)) {
 		}
 	}
 	gocmd("mod", "tidy")
+	goEnv = append(goEnv, "GOPROXY=off")
 	if err := os.Remove(filepath.Join(dir, "stub.go")); err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +211,7 @@ const anInvoice = `{"number":"A-1","issued":"2026-01-02","amount":"10.00"}`
 
 // TestInitThenStartIsClosed: the app as init wrote it, started with no owner declared and DEV_LOGIN not set, refuses every request: the name
 // of a trial user opens nothing. The first start puts the table of policy/seed.json in force, says that nobody owns the tables, and with
-// the trial login on, nobody reads or changes them (an owner comes with init --owner). It needs the module cache and a PostgreSQL.
+// the trial login on, nobody reads or changes them (an owner comes with init --owner). It needs a PostgreSQL, and the network when the module cache is empty.
 func TestInitThenStartIsClosed(t *testing.T) {
 	t.Parallel()
 	dir, exe := builtInit(t)
@@ -246,7 +247,7 @@ func TestInitThenStartIsClosed(t *testing.T) {
 
 // TestInitOwnerThenStartServes: after the app's own `init --owner ann` (the actor id as given: the generated app has no user module), the
 // trial login lets ann create an invoice and list it, and manage the tables; bob, the other user, reaches neither her invoice nor the
-// tables. A request a proxy forwarded and an unknown token are refused. It needs the module cache and a PostgreSQL.
+// tables. A request a proxy forwarded and an unknown token are refused. It needs a PostgreSQL, and the network when the module cache is empty.
 func TestInitOwnerThenStartServes(t *testing.T) {
 	t.Parallel()
 	dir, exe := builtInit(t)

@@ -21,8 +21,9 @@ import (
 // Plugin is what a plugin brings to an app, given to [WithPlugin] (Experimental). Fields may be added: build it with field names. A field
 // left empty brings nothing.
 type Plugin struct {
-	// Name is the plugin's: the Name of its handler, so the rules of [Handler].Name hold, and `z0` is refused. It is also the first word of
-	// every key of Settings.
+	// Name is the plugin's, and the Name of its handler, whatever Handler.Name says. A Name that is empty, not of the form [a-z][a-z0-9_]* with
+	// at most 40 characters, `z0`, beginning with z0_ (reserved for core's own handlers, such as the flow engine's z0_flow) or given to two
+	// plugins is refused, by [New] and by [Run] (exit 2). It is also the first word of every key of Settings.
 	Name string
 	// Schemas are the plugin's resources. They join the app's list, after the app's own and before core's, so the app lists only its own. An
 	// app type that embeds one of them replaces it, and so does the same type in the app's list. The replacement keeps the plugin's name (the
@@ -53,9 +54,7 @@ type Plugin struct {
 	// the order given, with the same [Event]. It is delivered when all of them return nil. When one fails (an error, a panic) the others
 	// still run, and the event is delivered again to all of them, so every handler must do each step of its effect once per event. Two
 	// handlers that write back for one event would collide on the Idempotency-Key unless each keys its steps by Event.ID, its Name and the
-	// step. A Name that is empty, not of the form [a-z][a-z0-9_]* with at most 40 characters, beginning with z0_ (reserved for core's own
-	// handlers, such as the flow engine's z0_flow) or given to two handlers is refused, by [New] and by [Run] (exit 2); the Name is in the
-	// log line of a failing delivery.
+	// step. The Name is in the log line of a failing delivery.
 	//
 	// WithPlugin returns the Handler too, with its registration: the handle of [AsHandler], which lets code that holds it act as the handler
 	// with [Do] (a handler's own authority; keep it in the package that registers the handler). Such a request has no actor, the kind

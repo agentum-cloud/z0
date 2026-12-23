@@ -107,7 +107,7 @@ func (o *offboard) freeze(t *testing.T) (thaw func()) {
 			o.r.sql(t, `ALTER TABLE users ENABLE TRIGGER users_cut_tokens`)
 		})
 	}
-	t.Cleanup(thaw)
+	identity.AtEnd(t, thaw)
 	return thaw
 }
 
@@ -124,7 +124,7 @@ func (o *offboard) freezeCollect(t *testing.T) (thaw func()) {
 			o.r.sql(t, `DROP FUNCTION identity.freeze_gc()`)
 		})
 	}
-	t.Cleanup(thaw)
+	identity.AtEnd(t, thaw)
 	return thaw
 }
 

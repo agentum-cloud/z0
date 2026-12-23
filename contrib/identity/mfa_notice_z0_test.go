@@ -128,7 +128,7 @@ func TestAFactorResetCleanupCommitsWhenItsNoticeFails(t *testing.T) {
 func (r *tokRig) crashAtCommit(t *testing.T) (undo func()) {
 	t.Helper()
 	r.sql(t, `CREATE FUNCTION crash_at_commit() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RAISE EXCEPTION 'a crash before the commit'; END$$`)
-	t.Cleanup(func() { r.sql(t, `DROP FUNCTION crash_at_commit() CASCADE`) })
+	identity.AtEnd(t, func() { r.sql(t, `DROP FUNCTION crash_at_commit() CASCADE`) })
 	r.sql(t, `CREATE CONSTRAINT TRIGGER crash_at_commit AFTER INSERT ON mails DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION crash_at_commit()`)
 	return func() { r.sql(t, `DROP TRIGGER crash_at_commit ON mails`) }
 }
