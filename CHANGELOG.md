@@ -2,7 +2,7 @@
 
 All notable changes of z0 are here, in the layout of [Keep a Changelog](https://keepachangelog.com/). Versions follow semantic versioning from v1.0.0; before it, a Promised item of [docs/stability.md](docs/stability.md) changes only in a minor release, listed under Breaking, and never in a patch. Every release lists Breaking, Added, Changed, Fixed and Database, and a section with nothing in it is left out.
 
-## Unreleased (v0.6.0)
+## v0.6.0 (unreleased)
 
 ### Breaking
 
@@ -22,6 +22,15 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 - The TypeScript client of the API is a package of its own, `@z0/sdk` (`contrib/ui/web/packages/sdk`), with no React; `@z0/ui` depends on it and re-exports it. It is not published.
 - An app outside this repository installs `@z0/sdk` from an archive (`pnpm pack`) and runs it in Node with no DOM types; its [README](contrib/ui/web/packages/sdk/README.md) has a small client, compiled and run by the tests.
+
+### Changed
+
+- Nine rows of [docs/stability.md](docs/stability.md) are Promised, each for what its row says now: none of them changed since v0.4.0, and from here one changes only in a minor release, under Breaking.
+  - An operator's: `Z0_ALLOW_NO_SIGN_IN` and `Z0_TRUSTED_ORIGINS`.
+  - A client's: the batch member `dry_run`, the OpenAPI member `x-z0-high-impact`, the value of a File field in an answer, the headers of a file answer, and the request header `Content-Disposition` of an upload.
+  - An app's: the field type `z0.JSON`, and the sweep of the files nobody holds.
+- The other nineteen Experimental rows of v0.4.0 stay Experimental until v0.8.0 at the latest: v0.5.0 changed each, or what it follows, and each row says how.
+- The waiting time of a deprecation (two minor releases and six months) is for Promised items alone: an Experimental one may be changed or removed in any minor release, with a line here.
 
 ## v0.5.1 - 2026-12-24
 

@@ -142,7 +142,7 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   stay incidents, and `expect` takes no other code on a wait.
 - **`delay`**: a duration written as in Go (`72h`). **`when`**: false skips the step, not computable is an incident. **`end`**: true ends
   the run, `completed`. A condition may use the built-in functions of [policy](policy-reference.md#conditions-as-data), `date` too (computed when the
-  condition is judged, so over literals, `ref`s and `now`). `fold` in a flow is the default fold, not the app's `WithSearchFold`.
+  condition is judged, so over literals, `ref`s and `now`). `fold` in a flow is the fold of the app (`WithSearchFold`, else z0's default), as in a table.
 - **`expect`**: the refusals by state that a step treats as a result: `action_refused`, `unique_conflict`,
   `precondition_failed`. The step is `failed` with that code, a later `when` reads it, and the run goes on. Any other refusal is an incident.
   A `wait` lists `wait_timeout` the same way (see **`wait`** above).

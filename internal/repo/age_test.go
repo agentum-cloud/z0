@@ -29,7 +29,8 @@ type clockException struct {
 	Close  int
 }
 
-// The resets of v0.5.0: each row changed in the making of v0.5.0 (the CHANGELOG line its row names) and closes at v0.7.0.
+// The resets of v0.5.0: each row changed in the making of v0.5.0 (the CHANGELOG line its row names) and closes at v0.7.0. The resets of v0.6.0,
+// after them, are the rows of v0.4.0 that v0.5.0 changed and no reset of v0.5.0 named; they close at v0.8.0.
 var clockExceptions = map[string]clockException{
 	"`Z0_TOKEN`": {"a verifier's run claims are dropped; the token follows the principal", 7},
 	"WithAuth Verifier Principal PrincipalFrom ErrInvalidToken": {"WithActor drops the old token's principal; the run claims are dropped", 7},
@@ -59,6 +60,26 @@ var clockExceptions = map[string]clockException{
 	"Writers, the optional method of a schema":              {"follows z0_writers and Request.Writers, whose clocks were reset", 7},
 	"The authentication in OpenAPI and the explorer":        {"follows the authentication API, whose clock was reset", 7},
 	"WithPlugin":                                            {"WithHandler is the field Handler of Plugin; Handler.Match takes a context", 7},
+
+	"Comment of an action and of a schema":                                  {"Move became Action, whose own clock was reset", 8},
+	"FieldError":                                                            {"a Hook may name a declared field the body left out", 8},
+	"File, MaxSize, Accept, Storage, Plugin.Storage":                        {"WithStorage is the field Storage of Plugin", 8},
+	"Handler.Match, Event.Tags":                                             {"Match takes a context and reads in the transaction", 8},
+	"Kind, Principal.Kind, Request.Kind, Request.Via":                       {"KindSystem is gone, z0's own work is unknown", 8},
+	"Operations, Operation, Effect":                                         {"Op, Result and Sets are new; EffectExternal and EffectPure are gone", 8},
+	"ParseKind, NarrowKind":                                                 {"KindSystem is gone, NarrowKind is new", 8},
+	"Plugin.SettingsResource, LookupSetting, SettingInfo":                   {"SettingInfo lost Scope and HighImpact; DeclaredSettings is gone", 8},
+	"RetryAt, Event.Attempt":                                                {"follows Handler and Event, whose clocks were reset at v0.5.0", 8},
+	"Setting, Setting.Committed, AnySetting, Plugin.Settings, CheckSetting": {"Setting lost Scope and HighImpact; WithSettings is the field Settings of Plugin", 8},
+	"The download and open controls and catalogue rows of a File field":     {"follows the two routes and Operations", 8},
+	"The download and open routes of a File field (GET and HEAD, under the record's id and the field)": {"each route has a scope of its own; a row admits a visitor", 8},
+	"The fault codes of a condition":                  {"four codes are gone", 8},
+	"The schema method HighImpact() []z0.Op":          {"it marks the erase too", 8},
+	"The settings member of the OpenAPI document":     {"a declaration lost scope and high_impact", 8},
+	"The upload route, POST /{plural}/{field}/upload": {"the upload has a scope of its own", 8},
+	"`GET /catalogue.json`":                           {"the compact view and the link of the entry are new", 8},
+	"`z0_files`, `z0_file_chunks`, `z0_file_chunks_file_id_fkey`, `z0_files_status_created_at_idx`, `z0_files_check`":                                                                                                        {"the column state is status", 8},
+	"FormField (with its members Strict, Precision, Scale, Accept, MaxSize, Label, Title, List, MinItems, MaxItems), and the Operation members Label, Description, Group, Fields, Query, InputSchema, OutputSchema, Outputs": {"Query, List, MinItems and MaxItems are new", 8},
 }
 
 // renamed maps the name of a row now to its name at a tag, so that the row keeps that name's clock.
@@ -258,6 +279,26 @@ func TestTheExceptionsAreTheOnesTheOwnerSet(t *testing.T) {
 		"Writers, the optional method of a schema":              7,
 		"The authentication in OpenAPI and the explorer":        7,
 		"WithPlugin":                                            7,
+
+		"Comment of an action and of a schema":                                  8,
+		"FieldError":                                                            8,
+		"File, MaxSize, Accept, Storage, Plugin.Storage":                        8,
+		"Handler.Match, Event.Tags":                                             8,
+		"Kind, Principal.Kind, Request.Kind, Request.Via":                       8,
+		"Operations, Operation, Effect":                                         8,
+		"ParseKind, NarrowKind":                                                 8,
+		"Plugin.SettingsResource, LookupSetting, SettingInfo":                   8,
+		"RetryAt, Event.Attempt":                                                8,
+		"Setting, Setting.Committed, AnySetting, Plugin.Settings, CheckSetting": 8,
+		"The download and open controls and catalogue rows of a File field":     8,
+		"The download and open routes of a File field (GET and HEAD, under the record's id and the field)": 8,
+		"The fault codes of a condition":                  8,
+		"The schema method HighImpact() []z0.Op":          8,
+		"The settings member of the OpenAPI document":     8,
+		"The upload route, POST /{plural}/{field}/upload": 8,
+		"`GET /catalogue.json`":                           8,
+		"`z0_files`, `z0_file_chunks`, `z0_file_chunks_file_id_fkey`, `z0_files_status_created_at_idx`, `z0_files_check`":                                                                                                        8,
+		"FormField (with its members Strict, Precision, Scale, Accept, MaxSize, Label, Title, List, MinItems, MaxItems), and the Operation members Label, Description, Group, Fields, Query, InputSchema, OutputSchema, Outputs": 8,
 	}
 	got := map[string]int{}
 	for r, ex := range clockExceptions {

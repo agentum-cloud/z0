@@ -178,8 +178,8 @@ func answered(ops []z0.Operation, name string) (map[string]json.RawMessage, erro
 	return schema.Properties, err
 }
 
-// bare is a resource of one field nobody names: its condition fields, less that one, are the columns z0 keeps itself, and what its get
-// answers is those columns and that one.
+// bare is a resource of one field nobody names: its columns, less that one, are the columns z0 keeps itself, and what its get answers is
+// those columns and that one.
 type bare struct{ z0.Schema }
 
 func (bare) Fields() []z0.Field { return []z0.Field{z0.String("nobody_names_this_field")} }

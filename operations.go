@@ -49,8 +49,9 @@ func ResourceName(s Interface) string {
 
 // Columns lists the columns of s: those z0 adds to every table (id, version, created_at, updated_at, created_by, updated_by, created_kind and
 // created_via; the two of a delete are left out), then the declared fields and the edges (customer_id, its Target the resource it points to),
-// and last the Secrets, each marked Secret, so that code that copies the columns of a record (an audit trigger) leaves them out. The error
-// is that of a schema [New] would refuse by its type or a builder.
+// and last the Secrets, each marked Secret, so that code that copies the columns of a record (an audit trigger) leaves them out. A schema with
+// Writers() also lists writers, the name a condition reads, which is no column: the column is z0_writers. The error is that of a schema [New]
+// would refuse by its type or a builder.
 //
 // Experimental: see docs/stability.md.
 func Columns(s Interface) ([]FieldInfo, error) {
