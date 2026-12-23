@@ -11,7 +11,7 @@ This file is written by `bin/licenses`; `bin/licenses -check` fails when it is o
 | Module | Version | License |
 |---|---|---|
 | ariga.io/atlas | v1.4.0 | Apache-2.0 |
-| github.com/agentum-cloud/z0 | v0.4.0 | Apache-2.0 |
+| github.com/agentum-cloud/z0 | v0.5.0 | Apache-2.0 |
 | github.com/agext/levenshtein | v1.2.1 | Apache-2.0 |
 | github.com/apparentlymart/go-textseg/v13 | v13.0.0 | MIT (its table generators Apache-2.0) |
 | github.com/apparentlymart/go-textseg/v15 | v15.0.0 | MIT (its table generators Apache-2.0) |
