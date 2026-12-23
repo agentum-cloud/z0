@@ -12,7 +12,7 @@ func FieldsOf(r model.Resource) []Field {
 	var out []Field
 	for _, v := range r.Vocabulary() {
 		f, _ := r.Field(v.Name) // the zero Field for a system column, which has no scale
-		out = append(out, Field{Name: v.Name, Kind: v.Kind, Enum: len(v.Enum) > 0, Scale: f.Scale, Target: f.Target})
+		out = append(out, Field{Name: v.Name, Kind: v.Kind, Enum: len(v.Enum) > 0, Values: v.Enum, Scale: f.Scale, Target: f.Target})
 	}
 	for _, f := range r.Fields {
 		if f.Secret {

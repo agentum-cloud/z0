@@ -164,6 +164,36 @@ func TestAnEachsFiltersAndAPathIdAreValues(t *testing.T) {
 	}
 }
 
+// TestAValueTheEnumDoesNotHaveIsRefused: a save refuses it in the criteria, a when, an until, a filter and a value the flow gives, each at its pointer:
+// the flow would wait for ever, never start or be refused at run.
+func TestAValueTheEnumDoesNotHaveIsRefused(t *testing.T) {
+	t.Parallel()
+	status := []model.Field{{Name: "status", Type: model.String, Enum: []string{"new", "paid"}, Filter: true}}
+	c := newCatalogue([]model.Resource{{Name: "order", Plural: "orders", Fields: status}, {Name: "bill", Plural: "bills", Fields: status}}, nil)
+	const own = `{"stepId":"g","operationId":"get_order","parameters":{"id":"$input.id"}}`
+	for name, x := range map[string]struct{ criteria, step, at string }{
+		"the criteria": {`{"field":"$input.status","eq":"%s"}`, own, "/trigger/criteria/eq"},
+		"a when":       {"", `{"stepId":"g","when":{"field":"$input.status","in":["new","%s"]},"operationId":"get_order","parameters":{"id":"$input.id"}}`, "/steps/0/when/in"},
+		"an until":     {"", `{"stepId":"w","wait":{"record":{"resource":"order","id":"$input.id"},"until":{"field":"status","eq":"%s"},"timeout":"1h"}}`, "/steps/0/wait/until/eq"},
+		"a value":      {"", `{"stepId":"p","operationId":"create_bill","requestBody":{"status":"%s"}}`, "/steps/0/requestBody/status"},
+		"a filter": {"", `{"stepId":"e","each":{"operationId":"list_orders","parameters":{"status":"%s"}},"steps":[{"stepId":"g","operationId":"get_order","parameters":{"id":"$item.id"}}]}`,
+			"/steps/0/each/parameters/status"},
+	} {
+		trigger := `"type":"order.create"`
+		if x.criteria != "" {
+			trigger += `,"criteria":` + x.criteria
+		}
+		def := `{"trigger":{` + trigger + `},"steps":[` + x.step + `]}`
+		if _, _, errs := validate([]byte(strings.Replace(def, "%s", "paid", 1)), c, time.Now(), none); len(errs) > 0 {
+			t.Errorf("%s: a value of the Enum: %v", name, errs)
+		}
+		_, _, errs := validate([]byte(strings.Replace(def, "%s", "payed", 1)), c, time.Now(), none)
+		if len(errs) != 1 || errs[0].Code != condition.FaultBadValue || errs[0].Field != base+x.at {
+			t.Errorf("%s: %+v, want %s at %s", name, errs, condition.FaultBadValue, base+x.at)
+		}
+	}
+}
+
 // TestOutputOfATable: a step that asks a table keeps one of the outputs it computed, `$response.body#/outputs/<name>`; a call of a record has no such
 // path.
 func TestOutputOfATable(t *testing.T) {

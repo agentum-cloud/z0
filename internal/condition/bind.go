@@ -19,6 +19,7 @@ const (
 	FaultUnknownPath   = "unknown_path"   // a field, slot, step or resource the declaration does not have
 	FaultKindMismatch  = "kind_mismatch"  // a value of another kind than the field it is compared with, or a comparison the field does not take
 	FaultSecretField   = "secret_field"   // a Secret field, tested or referenced
+	FaultBadValue      = "bad_value"      // a text that is no value of the Enum field it is compared with
 	FaultScaleExceeded = "scale_exceeded" // a decimal with more fraction digits than the field's scale
 	FaultUnindexedRead = "unindexed_read" // a read no index narrows, of a table's input, a flow's list or a flow's date (the caller's to find)
 )
@@ -48,6 +49,7 @@ type Field struct {
 	Name, Kind string
 	Secret     bool
 	Enum       bool
+	Values     []string // the values of an Enum field, when the caller knows them
 	Scale      int
 	Target     string
 	text       bool // the argument of a function of a text: an Email is read as its text (takes)
@@ -192,6 +194,9 @@ func (w *walker) node(n Node, ctx string) model.Cond {
 	if ctx == Subject && w.slots[Subject].Rec != nil && w.hasRecord() && !strings.HasPrefix(n.Field, "$") { // the record in hand: its field is $record.f, a constant
 		n.Field = "$" + RecordSlot + "." + n.Field
 	}
+	if w.check {
+		w.domain(n, ctx)
+	}
 	if op, ok := w.setEquality(n); ok {
 		n.Op = op
 	}
@@ -199,6 +204,39 @@ func (w *walker) node(n Node, ctx string) model.Cond {
 		return w.exprAtom(n, ctx)
 	}
 	return w.atom(n, ctx)
+}
+
+// domain refuses a text of the atom n that is no value of the Enum field it tests, in a list and in a set too: the atom would match nothing
+// without a word, and a deny row on it would never fire. A check asks it (a save), never the bind of what is stored.
+func (w *walker) domain(n Node, ctx string) {
+	slot, field := ctx, n.Field
+	if rest, bound := strings.CutPrefix(n.Field, "$"); bound {
+		i := strings.LastIndex(rest, ".") // $slot.f, or $steps.<id>.<output>
+		slot, field = rest[:max(i, 0)], rest[i+1:]
+		if slot == RecordSlot && !w.hasRecord() {
+			slot = Subject
+		}
+	}
+	f, _ := find(w.slots[slot].Fields, field)
+	if len(f.Values) == 0 {
+		return
+	}
+	var texts func(v Value)
+	texts = func(v Value) {
+		if v.Kind == Literal && v.Str && !slices.Contains(f.Values, v.Text) {
+			w.f.add(FaultBadValue, "%q is no value of %s (%s)", cut(v.Text, maxTokenLen), cut(n.Field, maxTokenLen), strings.Join(f.Values, ", "))
+		}
+		if v.Kind == SetVal && v.Fn != "size" {
+			for _, a := range v.Args {
+				texts(a)
+			}
+		}
+	}
+	w.f.push(gram(n.Op))
+	defer w.f.pop()
+	for _, v := range n.Vals {
+		texts(v)
+	}
 }
 
 // setEquality says an eq or a ne compares two sets, and gives SetEq or SetNe: its right side is a set value (a set is no scalar), or its
@@ -532,7 +570,7 @@ func (w *walker) parse(text string, fld Field, t model.Type) (any, bool, bool) {
 	return r, false, true
 }
 
-// record is parse for a literal an author wrote: a decimal over the scale of the field is refused too.
+// record is parse for a literal an author wrote: a decimal over the scale of the field is refused.
 func (w *walker) record(text string, fld Field, t model.Type) (any, bool, bool) {
 	r, null, ok := w.parse(text, fld, t)
 	if ok && t == model.Decimal && fraction(text) > fld.Scale {

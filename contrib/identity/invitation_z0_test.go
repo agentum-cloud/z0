@@ -128,7 +128,7 @@ func (r *invRig) users(t *testing.T, email string) int {
 
 // Law: Invite.invite_once
 // Law: Invite.accept_no_role. The token of the mail makes the verified user once: 204, no session, no password, no token;
-// the second use of it is the one 401; the invitation is accepted and its digest gone; the flow's run ended done.
+// the second use of it is the one 401; the invitation is accepted and its digest gone; the flow's run ended completed.
 func TestInviteAcceptMakesAVerifiedUserOnce(t *testing.T) {
 	t.Parallel()
 	r := newInviteRig(t, true)

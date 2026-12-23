@@ -31,7 +31,7 @@ var orders = model.Resource{Name: "order", Fields: []model.Field{
 func fieldsOf(r model.Resource) []Field {
 	var out []Field
 	for _, f := range r.Fields {
-		out = append(out, Field{Name: f.Name, Kind: model.Types[f.Type].Name, Secret: f.Secret, Enum: f.Enum != nil, Scale: f.Scale, Target: f.Target})
+		out = append(out, Field{Name: f.Name, Kind: model.Types[f.Type].Name, Secret: f.Secret, Enum: f.Enum != nil, Values: f.Enum, Scale: f.Scale, Target: f.Target})
 	}
 	return out
 }
@@ -389,6 +389,58 @@ func TestStringsCompareAsBytes(t *testing.T) {
 
 // A hostile condition is refused at the parse, before Check or Bind see it; a document that parses is bounded, so a check of the
 // largest one stays small.
+// TestCheckRefusesAValueTheEnumDoesNotHave: a save refuses it wherever an atom stands, in the where of an aggregate too, since the atom would match
+// nothing without a word; the bind of what is stored does not (an Enum that lost a value makes it match nothing).
+func TestCheckRefusesAValueTheEnumDoesNotHave(t *testing.T) {
+	t.Parallel()
+	e := env(map[string]any{"status": "open"}, nil, nil)
+	d := decl(e)
+	d[ResourceSlot("order")] = fieldsOf(orders)
+	bad := func(err error) bool {
+		var ce *Error
+		return errors.As(err, &ce) && len(ce.Faults) == 1 && ce.Faults[0].Code == FaultBadValue
+	}
+	for doc, ok := range map[string]bool{
+		`{"field":"status","eq":"done"}`:                      true,
+		`{"field":"status","eq":"gone"}`:                      false,
+		`{"field":"status","in":["open","gone"]}`:             false,
+		`{"not":{"field":"$actor.status","eq":"gone"}}`:       false,
+		`{"field":"region","eq":"gone"}`:                      true,
+		`{"field":"status","eq":{"ref":"$actor.status"}}`:     true,
+		`{"any":[{"field":"status","ne":"gone"}]}`:            false,
+		`{"field":"status","intersects":{"set":["gone"]}}`:    false,
+		`{"field":"$actor.status","subset":{"set":["done"]}}`: true,
+	} {
+		n, err := ParseNode([]byte(doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := n.Check(d); ok && err != nil || !ok && !bad(err) {
+			t.Errorf("%s: %v, want ok %v", doc, err, ok)
+		}
+		if _, err := n.Bind(e); err != nil {
+			t.Errorf("%s: the bind: %v", doc, err)
+		}
+	}
+	probe, err := ParseNode([]byte(`{"field":"count","gt":0}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for where, ok := range map[string]bool{
+		`{"field":"status","eq":"done"}`:         true,
+		`{"field":"status","eq":"gone"}`:         false,
+		`{"field":"$record.status","ne":"gone"}`: false,
+	} {
+		in, err := ParseInputs([]byte(`[{"name":"n","value":{"count":{"resource":"order","where":` + where + `}}}]`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := probe.Check(d, in...); ok && err != nil || !ok && !bad(err) {
+			t.Errorf("a count where %s: %v, want ok %v", where, err, ok)
+		}
+	}
+}
+
 func TestCheckAndBindOfTheLargestCondition(t *testing.T) {
 	t.Parallel()
 	var subs []string

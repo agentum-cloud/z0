@@ -199,7 +199,7 @@ func TestCase17Paid(t *testing.T) {
 
 // TestCase17ShortOrderReleased (H1): an order with a line short of stock is refused that line's hold by the row out-of-stock, which the hold
 // expects, while another line's stock may be held. Three such orders would hold 9 of the 10 in stock for orders that never go on. Each run
-// takes its own exit with no person: it deletes the order's reservations and cancels the order, and ends done, so the stock is as it was and
+// takes its own exit with no person: it deletes the order's reservations and cancels the order, and ends completed, so the stock is as it was and
 // can be ordered again whole.
 func TestCase17ShortOrderReleased(t *testing.T) {
 	t.Parallel()

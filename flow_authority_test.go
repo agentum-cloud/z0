@@ -726,12 +726,18 @@ func (w *flowWorld) saveChargebackRows(rows string) (int, string) {
 // saveRows is saveChargebackRows of the table of any resource that has one.
 func (w *flowWorld) saveRows(resource, rows string) (int, string) {
 	w.t.Helper()
+	return w.saveTable(resource, tableOf(rows))
+}
+
+// saveTable saves table as a new version of the decision of resource, as the owner of the tables.
+func (w *flowWorld) saveTable(resource string, doc map[string]any) (int, string) {
+	w.t.Helper()
 	_, _, b := w.as(tableOwnerActor, "GET", "/decisions?resource="+resource, "")
 	var ds struct{ Items []struct{ ID string } }
 	if err := json.Unmarshal([]byte(b), &ds); err != nil || len(ds.Items) != 1 {
 		w.t.Fatalf("the decision of %s: %s", resource, b)
 	}
-	table, _ := json.Marshal(tableOf(rows))
+	table, _ := json.Marshal(doc)
 	code, _, b := w.as(tableOwnerActor, "POST", "/decision_versions", `{"decision_id":"`+ds.Items[0].ID+`","table":`+string(table)+`}`)
 	return code, b
 }

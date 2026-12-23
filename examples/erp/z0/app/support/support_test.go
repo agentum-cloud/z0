@@ -32,7 +32,7 @@ func act(w *erptest.World, tok, reader, path, action, body string) (int, map[str
 	return c, out
 }
 
-// done waits for the run of the flow on the record and fails unless it ends done.
+// done waits for the run of the flow on the record and fails unless it ends completed.
 func done(w *erptest.World, flow, record string) string {
 	w.T.Helper()
 	run := w.RunOn(w.FlowID(flow), record)

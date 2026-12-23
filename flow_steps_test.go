@@ -174,7 +174,7 @@ func shortPayDenied(grant string) string {
 	return "[" + deny + "," + refundRows(grant)[1:]
 }
 
-// evalWorld is a world whose flow asks the table of the refunds before it pays ("chờ đủ phiếu"): the run ends done, quietly, when the table says deny.
+// evalWorld is a world whose flow asks the table of the refunds before it pays ("chờ đủ phiếu"): the run ends completed, quietly, when the table says deny.
 func evalWorld(t *testing.T, mk appMaker) (w *flowWorld, flowID, version string) {
 	t.Helper()
 	w = newFlowWorld(t, mk, withOpenFlowRules("decision"))

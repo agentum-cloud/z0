@@ -190,7 +190,7 @@ func TestARowTheStepExpects(t *testing.T) {
 
 // TestAnOkEvaluateReadsNoRow (19.8 FIX M1, FlowExpect `lift`: an ok answer's code and row are empty): a table asked with `expect` answers deny
 // by its row short, and the step completes; a later step reads its row as NULL, not the answering row (which the step row keeps), so the
-// branch of a refusal does not run and the run ends done.
+// branch of a refusal does not run and the run ends completed.
 func TestAnOkEvaluateReadsNoRow(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {

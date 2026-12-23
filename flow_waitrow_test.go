@@ -249,7 +249,7 @@ func TestPollWhilePaused(t *testing.T) {
 
 // TestPollSettlesAResumeInsideTheSkew (deferred group E, 1107; Lean FlowMoves2.resume_times_out, which needs the wait's own row still
 // pending): the row of a paused run's wait, past its deadline, is due once more at deadline + P. A resume lands in between while the database's
-// clock is still before the deadline (made so: the resume's drive is answered wait_not_due, as that clock would answer it), and its drive
+// clock is still before the deadline (made so: the resume's drive is answered not_due, as that clock would answer it), and its drive
 // leaves the wait to the row: the row's one look settles it, timeout and the incident wait_timeout, at deadline + P and not before.
 func TestPollSettlesAResumeInsideTheSkew(t *testing.T) {
 	t.Parallel()
