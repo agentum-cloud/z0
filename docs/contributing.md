@@ -1,5 +1,7 @@
 # Checking a change
 
+How to propose a change is [CONTRIBUTING.md](../CONTRIBUTING.md). This page says what each check does.
+
 `bin/check` is the gate: formatting, vet, golangci-lint, deadcode, the licences, the race tests of every module and the
 security scanners. It prints the name of each step and its seconds, and the total at the end. The tests of the root and of each module run two at a time
 (`Z0_FAST_JOBS=n` sets n, `Z0_FAST_JOBS=1` runs them one after the other). `bin/check --pkg <dir>` checks one
@@ -43,8 +45,18 @@ tests), then builds the app twice into two temporary folders and compares them b
 build with the committed `contrib/ui/dist` and checks `contrib/ui/dist.hash` (a source change needs `pnpm run build` and a commit of both), then
 checks that every production dependency is under MIT, ISC, Apache-2.0, BSD-2-Clause, BSD-3-Clause or 0BSD. The full `bin/check` runs it
 as a step (after the licences) when `contrib/ui/web/node_modules` exists. A machine that never ran `pnpm install --frozen-lockfile` in that
-folder skips it and the gate prints `web: skipped (no contrib/ui/web/node_modules)`. The merge gate (`tools/pregate` of the hub harness)
-installs the lockfile and sets `Z0_WEB=1`, which makes a missing `node_modules` a failure, not a skip.
+folder skips it and the gate prints `web: skipped (no contrib/ui/web/node_modules)`. CI installs
+the lockfile and sets `Z0_WEB=1`, which makes a missing `node_modules` a failure, not a skip.
+
+## The tools
+
+`bin/check` needs the Go of `go.mod`, Docker for the servers of `compose.yaml`, and two programs, at the versions CI installs
+(`.github/workflows/check.yml`); the scanners below are two more, and Node with pnpm only for the browser package:
+
+```sh
+go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
+go install golang.org/x/tools/cmd/deadcode@v0.52.0
+```
 
 ## The scanners
 
