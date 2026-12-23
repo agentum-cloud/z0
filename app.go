@@ -565,7 +565,7 @@ func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, err
 		return nil, err
 	}
 	ropts = append(ropts, c.overrideOptions(rs)...)
-	if slices.ContainsFunc(rs, func(r model.Resource) bool { return r.Name == model.ResOutboxMessage }) {
+	if slices.ContainsFunc(rs, func(r model.Resource) bool { return r.Name == model.ResOutboxMessage }) { //mutant:equivalent cmp-flip outboxOverrides makes none for an app without the resource
 		pg, ok := store.(*postgres.Store) // its statements (Requeue, Discard) are the PostgreSQL store's
 		if !ok {
 			return nil, fmt.Errorf("the outbox needs the PostgreSQL store, not %T", store)
