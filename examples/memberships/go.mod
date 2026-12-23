@@ -3,7 +3,7 @@ module github.com/agentum-cloud/z0/examples/memberships
 go 1.27.5
 
 require (
-	github.com/agentum-cloud/z0 v0.4.0
+	github.com/agentum-cloud/z0 v0.5.0
 	github.com/jackc/pgx/v5 v5.13.0
 )
 
