@@ -124,8 +124,7 @@ when the principal's `token_kind` is a login kind and no agent or flow acts for 
 ## Two issuers
 
 `New` is one issuer. For two, make two verifiers and give `z0.WithAuth` a function of your own that tries the first and, on an error that wraps
-`z0.ErrInvalidToken`, the second (any other error is an outage: return it). The `sub` of two providers is not told apart by a prefix any more
-(`WithActorPrefix` is gone): wrap each verifier with identity's `Linked` (`id.Linked(idp)`), which looks the pair (`iss`, `sub`) up in the
+`z0.ErrInvalidToken`, the second (any other error is an outage: return it). The `sub` of two providers is not told apart by itself: wrap each verifier with identity's `Linked` (`id.Linked(idp)`), which looks the pair (`iss`, `sub`) up in the
 links of the accounts and acts as the account's id, so two providers never meet in `created_by`, and a pair with no link is `z0.ErrInvalidToken`.
 The module keeps every verifier given to `Linked` for the proofs of a link ("Sign-in through another provider" in `docs/identity.md`) and accepts a proof when one
 of them verifies it, so a person can link a pair of each provider. Pass every issuer to `WithAuth`, which lists them in its metadata document.

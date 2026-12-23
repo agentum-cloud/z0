@@ -19,8 +19,7 @@ import (
 )
 
 // Plugin is what a plugin brings to an app, given to [WithPlugin] (Experimental). Fields may be added: build it with field names. A field
-// left empty brings nothing. Each of the others is the argument of one option a module used to be given, with the option's rules and the texts
-// of its faults.
+// left empty brings nothing.
 type Plugin struct {
 	// Name is the plugin's: the Name of its handler, so the rules of [Handler].Name hold, and `z0` is refused. It is also the first word of
 	// every key of Settings.

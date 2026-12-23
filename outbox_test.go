@@ -562,7 +562,7 @@ func TestWithHandlerNameIsRefused(t *testing.T) {
 		ctx, stop := context.WithTimeout(context.Background(), pgtest.Patience)
 		code := run(ctx, nil, pgEnv(t, []Interface{Order{}}), nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opts...)...)
 		stop()
-		if code != 2 || !strings.Contains(e.String(), "Plugin.Handler") {
+		if code != 2 || !strings.Contains(e.String(), "Plugin.Name") {
 			t.Errorf("%s: Run exits %d: %q", name, code, e.String())
 		}
 	}
@@ -574,11 +574,11 @@ func TestWithHandlerNameIsRefused(t *testing.T) {
 		a.Close()
 	}
 	_, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), withHandler(Handler{Func: nop}))...)
-	if err == nil || !strings.Contains(err.Error(), "of handler 1 is required") {
+	if err == nil || !strings.Contains(err.Error(), "of plugin 1 is required") {
 		t.Errorf("an empty Name: %v", err)
 	}
 	_, err = pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), withHandler(Handler{}))...)
-	if err == nil || !strings.Contains(err.Error(), "handler 1") {
+	if err == nil || !strings.Contains(err.Error(), "plugin 1") {
 		t.Errorf("a Handler with no Name and no Func names its position: %v", err)
 	}
 }

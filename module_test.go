@@ -257,8 +257,8 @@ func TestAModuleNameIsRefusedWhenItWouldBeAmbiguous(t *testing.T) {
 		opts []Option
 		want string
 	}{
-		"twice":   {[]Option{o1, o2}, "given to two handlers"},
-		"handler": {[]Option{o1, h}, "given to two handlers"},
+		"twice":   {[]Option{o1, o2}, "given to two plugins"},
+		"handler": {[]Option{o1, h}, "given to two plugins"},
 		"bad":     {[]Option{bad}, "must match"},
 		"no res":  {[]Option{noRes}, "no resource of the app"},
 		"no op":   {[]Option{noOp}, "neither a write operation nor an action"},
@@ -302,7 +302,7 @@ func TestOneNameForAFuncAndAFunclessHandlerIsRefused(t *testing.T) {
 	_, noFunc := plugHandler(Handler{Name: "app_mod"})
 	for name, opts := range map[string][]Option{"func first": {withFunc, noFunc}, "func last": {noFunc, withFunc}} {
 		_, err := pgNew(t, []Interface{ModNote{}}, opts...)
-		if err == nil || !strings.Contains(err.Error(), "given to two handlers") {
+		if err == nil || !strings.Contains(err.Error(), "given to two plugins") {
 			t.Errorf("%s: New answered %v, want a refusal", name, err)
 		}
 	}

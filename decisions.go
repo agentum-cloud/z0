@@ -186,10 +186,7 @@ func declare(ctx context.Context, a *App, c config, owners []string, stderr io.W
 			if len(hs) != 1 { // check has refused it
 				return wrongSetup(fmt.Errorf("no one plugin of the app declares the resource %q", resource))
 			}
-			actx, ok := AsHandler(hs[0]).ctx(rctx)
-			if !ok {
-				return wrongSetup(fmt.Errorf("the Handler of the plugin that declares %q is not one this app registered", resource))
-			}
+			actx, _ := AsHandler(hs[0]).ctx(rctx) // always the app's own, as the lookup's above
 			return inTx(actx, a.peers, raw, tx, nil, func(t Tx) error { _, err := t.Create(resource, rec); return err })
 		}
 		if inserted, last, err = c.judge.Declare(ctx, tx, owners, a.peers, resolve, makeRecord); err != nil {

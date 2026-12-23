@@ -6,7 +6,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Fixed
 
-- An error of the start, and the log line of a setting that is not registered, name the field of `z0.Plugin` to change (`Plugin.Handler`, `Plugin.Pages`, `Plugin.Routes`, `Plugin.Settings`, `Plugin.SettingsResource`, `Plugin.LoginMethods`, `Plugin.OwnerResolve`); they named options that are gone (`WithHandler`, `WithPages` and the others).
+- An error of the start, and the log line of a setting that is not registered, name the field of `z0.Plugin` to change (`Plugin.Name`, `Plugin.Handler`, `Plugin.Pages`, `Plugin.Routes`, `Plugin.Settings`, `Plugin.SettingsResource`, `Plugin.LoginMethods`, `Plugin.OwnerResolve`); they named options that are gone (`WithHandler`, `WithPages` and the others).
 
 ## v0.5.0 - 2026-12-23
 

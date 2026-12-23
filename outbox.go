@@ -251,15 +251,15 @@ func (c config) handlerFault(rs []model.Resource) error {
 	for i, h := range c.marks {
 		switch {
 		case h.Name == "":
-			errs = append(errs, fmt.Errorf("Plugin.Handler: the Name of handler %d is required", i+1))
+			errs = append(errs, fmt.Errorf("Plugin.Name: the Name of plugin %d is required", i+1))
 		case !handlerName.MatchString(h.Name):
-			errs = append(errs, fmt.Errorf("Plugin.Handler: the Name %q of handler %d must match [a-z][a-z0-9_]* and have at most 40 characters", h.Name, i+1))
+			errs = append(errs, fmt.Errorf("Plugin.Name: %q of plugin %d must match [a-z][a-z0-9_]* and have at most 40 characters", h.Name, i+1))
 		case reservedName.MatchString(h.Name) && !h.ours: // z0_flow, the engine's, is made by newConfig
-			errs = append(errs, fmt.Errorf("Plugin.Handler: the Name %q begins with z0_, which only core registers: take another", h.Name))
+			errs = append(errs, fmt.Errorf("Plugin.Name: %q begins with z0_, which only core registers: take another", h.Name))
 		case h.Name == "z0": // the name of core itself: a plugin may not be it
-			errs = append(errs, fmt.Errorf("Plugin.Handler: the Name %q is core's: take another", h.Name))
+			errs = append(errs, fmt.Errorf("Plugin.Name: %q is core's: take another", h.Name))
 		case seen[h.Name]:
-			errs = append(errs, fmt.Errorf("Plugin.Handler: the Name %q is given to two handlers", h.Name))
+			errs = append(errs, fmt.Errorf("Plugin.Name: %q is given to two plugins", h.Name))
 		case h.Func == nil && (len(h.Resources) > 0 || h.Match != nil || h.Runners != 0 || h.Lease != 0 || h.Attempts != 0):
 			errs = append(errs, fmt.Errorf("Plugin.Handler: handler %q has no Func, so no outbox to give it Resources, Match, Runners, Lease or Attempts", h.Name))
 		case h.Runners < 0 || h.Runners > maxRunners:
