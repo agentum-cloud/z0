@@ -40,7 +40,7 @@ func TestAnOldNameOfTheFlowEngineIsRefused(t *testing.T) {
 				table["inputs"] = json.RawMessage(`[{"name":"n","value":{"count":{"resource":"` + c.resource + `","where":{"field":"status","eq":"` + status + `"}}}}]`)
 				return w.saveTable("flow_run", table)
 			}
-			if code, b := save(c.old); code != 422 || !strings.Contains(b, `"bad_value"`) || !strings.Contains(b, "/inputs/0/value") {
+			if code, b := save(c.old); code != 422 || !strings.Contains(b, "bad_value at /inputs/0/value/count/where/eq") {
 				t.Errorf("a count of %s with status %s: %d %s", c.resource, c.old, code, b)
 			}
 			if code, b := save(c.now); code != 201 {
