@@ -11,6 +11,8 @@ stability pin, the Go API golden, the OpenAPI golden, the three DDL goldens and 
 then `z0vet` over every module of the tree (each `go.mod`), a few seconds and no PostgreSQL.
 A red preflight stops the gate before the race tests start; a renamed test fails it too, because each of the eight must pass.
 `bin/check --preflight` runs only that step.
+`bin/check --static` is the gate without its tests, and `bin/check --tests <job>...` the tests of the jobs named (`root`, a module, or `rest`): CI runs
+the gate in those parts, each on a machine of its own.
 `z0vet` is the vet tool of this repository (`internal/z0vet`, a module of its own, so that z0's `go.mod` does not take `golang.org/x/tools`):
 analyzers that every module is checked with, as `go vet -vettool`, in seconds and with no PostgreSQL. `layers` is the layer rule of
 `TestLayers` (the same table, `internal/layerrule`) with the position of the import. `txonly` reports a write, a `Begin` or a `BeginTx` that is not in a transaction of z0's own (`z0.Serializable`, which chooses the level of its case) on a pool or a connection (a plain

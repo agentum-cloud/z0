@@ -9,6 +9,9 @@
 #   bin/check                  the full gate: every static step, every test with -race, every module. The gate of every merge.
 #                              The tests run as jobs: the root and each module, two at a time by default (Z0_FAST_JOBS=n sets n;
 #                              Z0_FAST_JOBS=1 runs them one after the other).
+#   bin/check --static         the full gate without its tests: every static step and bin/scan. With --tests of every job it is the full gate, in
+#   bin/check --tests <job>... parts that CI runs on machines of their own. A job is root, a module (contrib/identity), or rest: every one that
+#                              has no machine of its own (root, contrib/identity, examples/erp and examples/saas have one).
 #   bin/check --preflight      only the preflight: the eight cheap tests that fail first (the layer rule, the stability pin, the Go API golden,
 #                              the OpenAPI and DDL goldens, identity's SQL file in the migrations of examples/identity), and z0vet over every module (the analyzers of
 #                              internal/z0vet: layers, txonly, panicvalue, shape, parshared, testhygiene, wrote, clock, claims), no PostgreSQL, no queue. The full
@@ -42,18 +45,21 @@ export Z0_REQUIRE_S3=1
 export Z0_REQUIRE_MAIL=1
 # PgBouncer in transaction mode in front of that PostgreSQL (compose.yaml); Z0_TEST_PGBOUNCER overrides its address.
 export Z0_TEST_PGBOUNCER="${Z0_TEST_PGBOUNCER:-127.0.0.1:6432}"
-compile=0 preflight=0 web=0 pkg= run=0
+compile=0 preflight=0 web=0 pkg= run=0 static=0 tests=
 case "${1:-}" in
 "") ;;
 --compile) compile=1 ;;
 --preflight) preflight=1 ;;
+--static) static=1 ;;
+--tests) shift; tests="$*"; [ -n "$tests" ] || { echo "usage: bin/check --tests <job>..."; exit 2; } ;;
 --web) web=1 ;;
 --pkg) pkg=${2:-}; [ -n "$pkg" ] || { echo "usage: bin/check --pkg <dir>"; exit 2; } ;;
 --run) run=1; shift ;;
-*) echo "usage: bin/check [--preflight | --compile | --web | --pkg <dir> | --run <dir>... <TestName>...]"; exit 2 ;;
+*) echo "usage: bin/check [--static | --tests <job>... | --preflight | --compile | --web | --pkg <dir> | --run <dir>... <TestName>...]"; exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
 Z0_FAST_JOBS=${Z0_FAST_JOBS:-2}
+export Z0_TEST_TIMEOUT="${Z0_TEST_TIMEOUT:-40m}" # of the tests of one package; a slower machine, as CI is, gives them more
 # the Go build cache fills the disk it is on, and a full disk shows as many different failures: stop when under 20 GiB are free (--web builds no Go)
 if [ "$web" = 0 ]; then
 	free=$(df -k "$(go env GOCACHE)" | awk 'NR==2 {print int($4/1048576)}')
@@ -201,6 +207,7 @@ if [ "$compile" = 1 ]; then
 	exit 0
 fi
 
+if [ -z "$tests" ]; then # the static steps
 step "gofmt";         test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
 step "go vet";        go vet ./...
 step "golangci-lint"; golangci-lint run ./...
@@ -220,6 +227,7 @@ for m in $tmods examples/oidc-keycloak; do
 done
 # the identity example: its end-to-end test (build tag e2e, about 3 s against the PostgreSQL of the gate) runs with it
 step "examples/identity (vet, lint)"; (cd examples/identity && go vet ./... && go vet -tags e2e ./... && golangci-lint run ./... && golangci-lint run --build-tags e2e ./...)
+fi
 # the tests, last: every static step above has passed
 # Z0_FAST_JOBS=n (default 2): the tests of the root and of the modules run n at a time (they are independent: each module is its own build,
 # and the tests make a database of their own), each log is printed in order with its seconds and its CPU (user and sys of its go test,
@@ -227,20 +235,30 @@ step "examples/identity (vet, lint)"; (cd examples/identity && go vet ./... && g
 # gate alone after the short ones.
 # -timeout 40m: the slowest package under -race, contrib/identity, took 939 s alone and passed bin/check's old
 # 20-minute -timeout in the nightlies of 2026-12-18 and 19 (1202 s, 1203 s); 40 minutes is twice the old timeout and 2.5 times that run.
+if [ "$static" = 0 ]; then
 d=$(mktemp -d)
 # shellcheck disable=SC2086
 jobs="root contrib/identity examples/erp examples/saas $(printf '%s\n' $tmods | grep -vx -e contrib/identity -e examples/erp -e examples/saas) examples/identity"
+# --tests: the jobs named, of that list
+if [ -n "$tests" ]; then
+	own=" root contrib/identity examples/erp examples/saas " all=$jobs jobs=
+	for t in $tests; do
+		case " $(echo $all) " in *" $t "*) jobs="$jobs $t"; continue ;; esac
+		[ "$t" = rest ] || { echo "bin/check --tests: no job $t (rest, $(echo $all))"; exit 2; }
+		for j in $all; do case $own in *" $j "*) ;; *) jobs="$jobs $j" ;; esac; done
+	done
+fi
 step "tests, $Z0_FAST_JOBS at a time"
 # shellcheck disable=SC2016
 printf '%s\n' $jobs | xargs -P "$Z0_FAST_JOBS" -I{} sh -c '
 	d=$1 j=$2; n=$(echo "$j" | tr / _); s=$(date +%s)
 	case $j in
-	root) cmd="go test -race -count=1 -timeout 40m ./..." ;;
+	root) cmd="go test -race -count=1 -timeout $Z0_TEST_TIMEOUT ./..." ;;
 	examples/identity) cd "$j"; cmd="go test -tags e2e -count=1 ." ;;
 	# the ERP app, one package at a time (as the merge gate runs it): its packages in parallel under -race starve the start of each
 	# app until PostgreSQL ends an idle transaction (25P03), and slow contrib/identity beside it (the nightly of 2026-12-21)
-	examples/erp) cd "$j"; cmd="go test -race -count=1 -p 1 -timeout 40m ./..." ;;
-	*) cd "$j"; cmd="go test -race -count=1 -timeout 40m ./..." ;;
+	examples/erp) cd "$j"; cmd="go test -race -count=1 -p 1 -timeout $Z0_TEST_TIMEOUT ./..." ;;
+	*) cd "$j"; cmd="go test -race -count=1 -timeout $Z0_TEST_TIMEOUT ./..." ;;
 	esac
 	if $cmd >"$d/$n.log" 2>&1; then r=ok; else r=FAIL; fi
 	times >"$d/$n.cpu" # its second line: user and sys of the children of this shell, the go test
@@ -252,7 +270,9 @@ for j in $jobs; do
 	case $(cat "$d/$n.res") in ok*) ;; *) failed=1 ;; esac
 done
 [ "$failed" = 0 ] || { echo "bin/check: a test failed"; exit 1; }
+fi
+if [ -n "$tests" ]; then step ""; echo "bin/check --tests: ok"; exit 0; fi
 # gosec and govulncheck on every module of the tree (every go.mod); a scanner that did not really scan fails
 # (bin/scan says how, and how to install them)
 step "bin/scan"; bin/scan
-echo "bin/check: ok"
+if [ "$static" = 1 ]; then echo "bin/check --static: ok"; else echo "bin/check: ok"; fi
