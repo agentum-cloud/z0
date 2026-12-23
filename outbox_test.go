@@ -577,6 +577,10 @@ func TestWithHandlerNameIsRefused(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "of plugin 1 is required") {
 		t.Errorf("an empty Name: %v", err)
 	}
+	_, err = pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), withHandler(Handler{Name: "a", Func: nop}), withHandler(Handler{Name: "Ab", Func: nop}))...)
+	if err == nil || !strings.Contains(err.Error(), `"Ab" of plugin 2 must match`) {
+		t.Errorf("a Name of a wrong form says which plugin has it: %v", err)
+	}
 	_, err = pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), withHandler(Handler{}))...)
 	if err == nil || !strings.Contains(err.Error(), "plugin 1") {
 		t.Errorf("a Handler with no Name and no Func names its position: %v", err)
