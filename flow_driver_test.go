@@ -90,20 +90,16 @@ func worldOf(t *testing.T, mk appMaker, schemas []Interface, opts ...Option) *fl
 // quiet waits until the outbox holds no row that is due, due within two polls, or claimed: every delivery that was started has ended and made what it
 // makes, and a delivery that met a transient (its retry is due in one poll) is not at rest, so a test that says "nothing was made" says it of a
 // world at rest, not of one that has not got to it yet. A test that waits for a retry due later than two polls waits on its condition or drives the clock.
+//
+// The look a waiting wait's own row takes every P is rest: it is due at its created_at plus whole periods, where a retry is due one poll after it failed.
+// (To count it as due within two polls made quiet pass only while the runner's rounds and the looks were out of step, seconds later or never.)
 func (w *flowWorld) quiet() {
 	w.t.Helper()
-	poll := w.app.tune.poll()
-	window := 2 * poll
-	if p := w.app.tune.waitPoll(); p > 0 { // a waiting wait's own row is due every P (quickPoll): that look is rest, a retry is due in one poll
-		if poll > p/2 { // the cap p/2 holds only then: a retry due in one poll would be rest too, and a "nothing was made" test would pass falsely
-			w.t.Fatalf("quiet: flowPoll %v is slower than half the wait poll %v: a retry cannot be told from a waiting run's look", poll, p)
-		}
-		window = min(window, p/2)
-	}
-	secs := window.Seconds()
+	window, look := (2 * w.app.tune.poll()).Seconds(), w.app.tune.waitPoll().Microseconds()
 	eventually(w.t, "the outbox has no row due or claimed", func() bool {
 		var n int
-		err := w.pool.QueryRow(w.t.Context(), `SELECT count(*) FROM z0_outbox WHERE status = 'claimed' OR (status = 'pending' AND due_at <= now() + make_interval(secs => $1))`, secs).Scan(&n)
+		err := w.pool.QueryRow(w.t.Context(), `SELECT count(*) FROM z0_outbox WHERE status = 'claimed' OR (status = 'pending' AND due_at <= now() + make_interval(secs => $1)
+			AND NOT coalesce('poll' = ANY(tags) AND attempts = 0 AND due_at > now() AND (extract(epoch FROM due_at - created_at) * 1000000)::bigint % nullif($2::bigint, 0) = 0, false))`, window, look).Scan(&n)
 		return err == nil && n == 0
 	})
 }
