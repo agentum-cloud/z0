@@ -16,6 +16,7 @@ import (
 // TestAuthTheAPIDescribesItsAuthentication: with WithAuth the OpenAPI document needs a token like everything else and says what
 // the token is; the explorer page is public and carries the marker that shows its token field. Without WithAuth neither says a word.
 func TestAuthTheAPIDescribesItsAuthentication(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, nil, []Interface{Order{}})
 	if w := f.do("GET", "/openapi.json"); w.Code != 401 || !strings.Contains(w.Header().Get("WWW-Authenticate"), `resource_metadata="`+authMeta+`"`) {
 		t.Errorf("/openapi.json with no token: %d %v", w.Code, w.Header())
@@ -45,7 +46,7 @@ func TestAuthTheAPIDescribesItsAuthentication(t *testing.T) {
 		t.Errorf("explorer with WithAuth: %d, no marker", p.Code)
 	}
 
-	plain, err := newApp(context.Background(), resourcesOf(t, Bare{}), envOf(), io.Discard, newConfig([]Option{InMemory(), WithUnsafeOpenAccess()}))
+	plain, err := newApp(context.Background(), resourcesOf(t, Bare{}), envOf(), io.Discard, newConfig([]Option{withOpenRules(), pgStore(t, []Interface{Bare{}}, withOpenRules())}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +62,7 @@ func TestAuthTheAPIDescribesItsAuthentication(t *testing.T) {
 	}
 }
 
-// Bare has no Policy: an app of it needs WithUnsafeOpenAccess, and its OpenAPI document has no 403 and no word of a token.
+// Bare has no Policy: the assembly closes it.
 type Bare struct{ Schema }
 
 func (Bare) Fields() []Field { return []Field{String("n").MaxLen(10)} }

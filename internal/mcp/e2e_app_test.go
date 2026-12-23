@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 var (
@@ -23,7 +25,7 @@ var (
 
 // TestMain removes the directory of the application's binary after the tests.
 func TestMain(m *testing.M) {
-	code := m.Run()
+	code := pgtest.Run(m) // the databases of pgtest's pool are dropped at the end
 	if appDir != "" {
 		_ = os.RemoveAll(appDir)
 	}
@@ -51,18 +53,13 @@ func buildApp(t *testing.T) {
 }
 
 // startApp runs the application at a free port, under basePath when it is not empty, on the PostgreSQL
-// database dbURL or, when that is empty, on a memory store, and returns its URL.
+// database dbURL, and returns its URL.
 func startApp(t *testing.T, basePath, dbURL string) string {
 	t.Helper()
 	buildApp(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(ctx, appBinary)
-	cmd.Env = append(os.Environ(), "PORT=0", "E2E_BASE_PATH="+basePath, "DATABASE_URL=", "Z0_STORE=")
-	if dbURL == "" {
-		cmd.Env = append(cmd.Env, "Z0_STORE=memory")
-	} else {
-		cmd.Env = append(cmd.Env, "DATABASE_URL="+dbURL)
-	}
+	cmd.Env = append(os.Environ(), "PORT=0", "E2E_BASE_PATH="+basePath, "DATABASE_URL="+dbURL)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +81,7 @@ func startApp(t *testing.T, basePath, dbURL string) string {
 			t.Fatalf("no port in %q", l)
 		}
 		return "http://127.0.0.1:" + l[i+1:]
-	case <-time.After(20 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("the application did not start")
 		return ""
 	}

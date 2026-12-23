@@ -12,6 +12,7 @@ import (
 
 // the upload shows its request body in OpenAPI: the raw bytes, under each type the field accepts
 func TestOpenAPIShowsTheBodyOfAnUpload(t *testing.T) {
+	t.Parallel()
 	r := model.Resource{Name: "photo", Plural: "photos", Fields: []model.Field{
 		{Name: "image", Type: model.File, MaxSize: 1 << 10, Accept: []string{"image/jpeg", "image/png"}, Generated: true, Optional: true},
 	}}

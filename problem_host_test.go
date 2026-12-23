@@ -15,6 +15,7 @@ import (
 // The Host and Origin check answers before the router, so the table of problem codes is compared with it here: the code and the status
 // the server answers are the row's.
 func TestTheProblemTableHasTheHostAndOriginRows(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, nil, []Interface{Memo{}})
 	table := map[string]rest.Problem{}
 	for _, p := range rest.ProblemTable() {

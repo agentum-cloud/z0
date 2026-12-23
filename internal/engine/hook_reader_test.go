@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/engine"
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // brokenTx fails every Get of the peer, as a database that asks for the transaction to be run again does.
@@ -28,6 +28,7 @@ func (brokenTx) Get(resource, id string) (model.Record, bool, error) {
 // An error of the Reader a hook reads through is the database's: the write returns it as it is, whatever the hook did with it, so the Store
 // may run the transaction again. It is not a 422.
 func TestAnErrorOfTheReaderOfAHookIsTheDatabasesWhateverTheHookDid(t *testing.T) {
+	t.Parallel()
 	for name, swallow := range map[string]bool{"returned": false, "swallowed": true} {
 		t.Run(name, func(t *testing.T) {
 			thing := model.Resource{Name: "thing", Plural: "things", Fields: []model.Field{{Name: "n", Type: model.String, Optional: true}}}
@@ -40,7 +41,7 @@ func TestAnErrorOfTheReaderOfAHookIsTheDatabasesWhateverTheHookDid(t *testing.T)
 			}
 			peer := model.Resource{Name: "peer", Plural: "peers", Fields: []model.Field{{Name: "n", Type: model.String, Optional: true}}}
 			rs := model.Link([]model.Resource{thing, peer})
-			err := memstore.New(rs...).Do(t.Context(), func(tx model.Tx) error {
+			err := testdb.NewStore(t, rs...).Do(t.Context(), func(tx model.Tx) error {
 				_, err := engine.OpCreate(t.Context(), brokenTx{tx}, rs[0], model.Record{}, model.Stamp{})
 				return err
 			})
@@ -79,8 +80,9 @@ func (a abortTx) List(resource string, q model.Query) ([]model.Record, error) {
 
 // A 40001 that the Reader of a hook meets aborts the transaction, so the engine must return it as it is on every write that has a
 // stored record (an update, a patch, a delete, a restore): answering the record a refusal hides would read the aborted transaction and
-// return 25P02 in its place, which the Store does not retry.
+// return 25P02 in its place and hide the cause from the answer and the log (the retry itself is decided by postgres.Run).
 func TestADatabaseErrorOfTheHookReaderIsNotHiddenByTheAbortItCaused(t *testing.T) {
+	t.Parallel()
 	for _, op := range []string{"update", "patch", "delete", "restore"} {
 		t.Run(op, func(t *testing.T) {
 			arm := false
@@ -94,7 +96,7 @@ func TestADatabaseErrorOfTheHookReaderIsNotHiddenByTheAbortItCaused(t *testing.T
 			}
 			peer := model.Resource{Name: "peer", Plural: "peers", Fields: []model.Field{{Name: "n", Type: model.String, Optional: true}}}
 			rs := model.Link([]model.Resource{thing, peer})
-			st := memstore.New(rs...)
+			st := testdb.NewStore(t, rs...)
 			var id string
 			if err := st.Do(t.Context(), func(tx model.Tx) error {
 				rec, err := engine.OpCreate(t.Context(), tx, rs[0], model.Record{}, model.Stamp{})
@@ -115,7 +117,7 @@ func TestADatabaseErrorOfTheHookReaderIsNotHiddenByTheAbortItCaused(t *testing.T
 				var err error
 				switch op {
 				case "update":
-					_, _, err = engine.OpUpdate(t.Context(), tx, rs[0], id, model.Record{"n": "x"}, model.Stamp{}, 0)
+					_, _, err = engine.OpUpdate(t.Context(), tx, rs[0], id, model.Record{"n": "x"}, engine.NamesOf(model.Record{"n": "x"}), model.Stamp{}, 0)
 				case "patch":
 					_, _, err = engine.OpPatch(t.Context(), tx, rs[0], id, model.Record{"n": "x"}, model.Stamp{}, 0)
 				case "delete":

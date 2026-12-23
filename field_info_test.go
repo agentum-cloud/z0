@@ -9,6 +9,7 @@ import (
 
 // A module that copies the columns of a record asks each Field its name, its kind and whether it is Secret.
 func TestAFieldSaysItsNameItsKindAndWhetherItIsSecret(t *testing.T) {
+	t.Parallel()
 	var want = map[string]FieldInfo{}
 	var fields []Field
 	for _, f := range []struct {

@@ -1,0 +1,172 @@
+[
+  {
+    "name": "owner-only-customer",
+    "resource": "customer",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "default": {
+        "effect": "deny"
+      },
+      "rows": [
+        {
+          "key": "own",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "field": "created_by",
+            "eq": {
+              "ref": "$actor.id"
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "orders",
+    "resource": "order",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "default": {
+        "effect": "deny"
+      },
+      "rows": [
+        {
+          "key": "four-eyes",
+          "then": {
+            "effect": "deny"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "eq": "pay"
+              },
+              {
+                "field": "$request.writers",
+                "intersects": {
+                  "set": [
+                    {
+                      "ref": "$actor.id"
+                    },
+                    {
+                      "ref": "$actor.via"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "key": "paid-stays",
+          "then": {
+            "effect": "deny"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "update",
+                  "patch",
+                  "delete"
+                ]
+              },
+              {
+                "field": "$old.status",
+                "ne": "new"
+              }
+            ]
+          }
+        },
+        {
+          "key": "own",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "field": "created_by",
+            "eq": {
+              "ref": "$actor.id"
+            }
+          }
+        },
+        {
+          "key": "persons-read-and-pay",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "get",
+                  "list",
+                  "pay"
+                ]
+              },
+              {
+                "field": "$request.kind",
+                "eq": "person"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "owner-only-product",
+    "resource": "product",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "default": {
+        "effect": "deny"
+      },
+      "rows": [
+        {
+          "key": "own",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "field": "created_by",
+            "eq": {
+              "ref": "$actor.id"
+            }
+          }
+        }
+      ]
+    }
+  }
+]

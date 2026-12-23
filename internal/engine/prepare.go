@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 	"strconv"
 
@@ -55,6 +54,11 @@ func Prepare(r model.Resource, rec model.Record, patch bool) error {
 
 // prepare is Prepare, with the fields that skip says (when it is not nil) left out of the check.
 func prepare(r model.Resource, rec model.Record, patch bool, skip func(model.Field) bool) error {
+	if _, ok := r.DigestField(); ok { // the window of a pending key is measured on created_at: a client cannot name it (any other resource drops a system field)
+		if _, named := rec["created_at"]; named {
+			return newInvalid([]FieldError{{Field: "/created_at", Code: model.CodeGenerated, Detail: `field "created_at" is made by z0 and cannot be written`}})
+		}
+	}
 	model.StripSystem(rec)
 	normalize(r, rec)
 	if patch {
@@ -102,11 +106,20 @@ func normalize(r model.Resource, rec model.Record) {
 // PrepareCreate is Prepare for a create, which may carry the id the client chose:
 // a UUID version 4 in lower case (model.ClientID), else the fault /id
 // invalid_id, listed with the other faults of the record. A good id stays in rec;
-// StampCreate uses it.
-func PrepareCreate(r model.Resource, rec model.Record) error {
+// StampCreate uses it. The resource of an actor (model.Resource.Actor) takes none from a client: only an own write (a Do's) may name its id.
+func PrepareCreate(r model.Resource, rec model.Record, own bool) error {
 	chosen, has := rec["id"]
 	id, ok := model.ClientID(chosen)
-	err := Prepare(r, rec, false)
+	detail := `field "id" must be a UUID version 4 in lower case`
+	// Law: Accounts.actor_tags_disjoint
+	if ok && r.Actor && !own {
+		ok, detail = false, `field "id" cannot be written: z0 draws the id of a `+r.Name+`, which becomes an actor`
+	}
+	named := checkGenerated(r, nil, rec)                                                          // the client's body, before prepare puts the defaults in
+	err := prepare(r, rec, false, func(f model.Field) bool { return f.HookSet || f.ServerSet() }) // the hook gives these their value: checked after it; z0 makes a digest and its hint (checkGenerated refuses a body that names them)
+	if err == nil {
+		err = named // the other faults of the body come first, as they did when this ran in OpCreate
+	}
 	if !has {
 		return err
 	}
@@ -114,7 +127,7 @@ func PrepareCreate(r model.Resource, rec model.Record) error {
 		rec["id"] = id
 		return err
 	}
-	faults := []FieldError{{Field: "/id", Code: model.CodeInvalidID, Detail: `field "id" must be a UUID version 4 in lower case`}}
+	faults := []FieldError{{Field: "/id", Code: model.CodeInvalidID, Detail: detail}}
 	if inv, isInv := errors.AsType[*Invalid](err); isInv {
 		faults = append(faults, inv.Errs...)
 	} else if err != nil {
@@ -123,12 +136,33 @@ func PrepareCreate(r model.Resource, rec model.Record) error {
 	return newInvalid(faults)
 }
 
-// checkImmutable is the fault of a write that gives an Immutable field of r another value than old has (none is the same as none).
-// It runs on the record the engine ends with, after the hook, so a body, a merge and a hook are all held to it.
-func checkImmutable(r model.Resource, old, rec model.Record) error {
+// PrepareBody prepares the body of an operation row of kind kind the way the engine expects it (the one place REST's routes, /batch and
+// the approval request's Hook share); the error is an *Invalid. named is a replace's (PrepareReplace), which OpUpdate takes; nil for the
+// other kinds, whose Op takes the names from the body itself.
+func PrepareBody(r model.Resource, kind model.BodyKind, rec model.Record) (named Names, err error) {
+	switch kind {
+	case model.BodyCreate:
+		return nil, PrepareCreate(r, rec, false)
+	case model.BodyPatch, model.BodyAction:
+		return nil, Prepare(r, rec, true) // a patch is checked after it is merged
+	}
+	return PrepareReplace(r, rec)
+}
+
+// checkImmutable judges two kinds of field: it is the fault of a write that gives an Immutable field of r (code immutable), or a Strict
+// field no action sets (StrictIn, code action_refused), other than open another value than old has (SameValue over the field's type;
+// none is the same as none). open is the Input of the action the route names (namedInput), never a derived one's. checkActions asks it on
+// the record the engine ends with, after the hook, the rule and the version, so a body, a merge, a hook and a Hook's own write are all
+// held to it, and a caller the rule refuses learns nothing of the stored value. effectFault asks it of its view too.
+// Law: Actions.strict_any_by_action
+func checkImmutable(r model.Resource, old, rec model.Record, open []string) error {
 	var errs []FieldError
 	for _, f := range r.Fields {
-		if f.Immutable && !sameValue(f, old[f.Name], rec[f.Name]) {
+		switch strict := r.StrictIn(f); {
+		case !f.Immutable && !strict, slices.Contains(open, f.Name), model.SameValue(f, old[f.Name], rec[f.Name]):
+		case strict:
+			errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeActionRefused, Detail: fmt.Sprintf("field %q is Strict: only an action whose Input holds it changes it, by its route", f.Name)})
+		default:
 			errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeImmutable, Detail: fmt.Sprintf("field %q cannot be changed after the record is created", f.Name)})
 		}
 	}
@@ -138,13 +172,19 @@ func checkImmutable(r model.Resource, old, rec model.Record) error {
 	return newInvalid(errs)
 }
 
-// checkGenerated is the fault of a body that names a Generated field of r: on a create (old nil) with any value, else with a value
-// other than old's (a replace may repeat what a get showed). The body is the client's: the engine has not stamped it.
+// checkGenerated is the fault of a body that names a Generated or HookSet field of r: on a create (old nil) with any value, else with
+// a value other than old's (a replace may repeat what a get showed). The body is the client's: PrepareCreate asks it before the defaults go in,
+// checkActions (its guard) after the rule and the version (a replace and a patch ask madeFaults first, and a field the caller's mask hides is
+// outside the write), and the activate and the regenerate, whose body names no such field, with old nil.
 func checkGenerated(r model.Resource, old, body model.Record) error {
-	var errs []FieldError
+	errs := madeFaults(r, body)
 	for _, f := range r.Fields {
-		if v, named := body[f.Name]; f.Generated && named && (old == nil || !sameValue(f, old[f.Name], v)) {
-			errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeGenerated, Detail: fmt.Sprintf("field %q is set by the database and cannot be written", f.Name)})
+		if v, named := body[f.Name]; (f.Generated || f.HookSet) && !f.ServerSet() && named && (old == nil || !model.SameValue(f, old[f.Name], v)) {
+			who := "the database"
+			if f.HookSet {
+				who = "the module"
+			}
+			errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeGenerated, Detail: fmt.Sprintf("field %q is set by %s and cannot be written", f.Name, who)})
 		}
 	}
 	if len(errs) == 0 {
@@ -153,29 +193,61 @@ func checkGenerated(r model.Resource, old, body model.Record) error {
 	return newInvalid(errs)
 }
 
-// sameValue says a and b, both of the type of f and checked, are one value: by the order of the type when it has one (so Int
-// -0 is 0), else as they are. None is the same as none and nothing else.
-func sameValue(f model.Field, a, b any) bool {
-	if c := model.Types[f.Type].Compare; c != nil && a != nil && b != nil {
-		return c(a, b) == 0
+// madeFaults are the faults of a body that names a field z0 makes (a digest and its hint, Field.ServerSet): refused with any value, a repeat
+// of the stored one included. They read no stored value, so a replace and a patch ask them first, before the merge and the Hook.
+func madeFaults(r model.Resource, body model.Record) (errs []FieldError) {
+	for _, f := range r.Fields {
+		if _, named := body[f.Name]; named && f.ServerSet() {
+			errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeGenerated, Detail: fmt.Sprintf("field %q is made by z0 and shown once, in the answer of POST /%s", f.Name, r.Plural)})
+		}
 	}
-	return reflect.DeepEqual(a, b)
+	return errs
 }
 
 // PrepareReplace is Prepare for a replace (PUT): a Secret field the body leaves out is not required, as the client cannot read it
-// back; OpUpdate keeps the stored value. A Secret sent as null is removed (refused when required).
-func PrepareReplace(r model.Resource, rec model.Record) error {
-	return prepare(r, rec, false, func(f model.Field) bool { _, sent := rec[f.Name]; return f.Secret && !sent })
+// back; OpUpdate keeps the stored value. A Secret sent as null is removed (refused when required). A guarded field (one a guard reads the
+// stored value of: Strict, Immutable, HookSet, Generated, a moved Enum, a File...) is left to OpUpdate as the body has it, with no Default and
+// no Check: whether the caller's mask hides it decides whether it is outside the write (refused when named, kept as stored) or takes the
+// body's value or its Default, and only OpUpdate knows the caller. Any other Default goes into rec, which is the record the write makes and
+// the input an approval request holds. named is the set of the fields the client's body names, taken before the Defaults: the set check A
+// asks the token for (OpUpdate), as a Default is no member the client named (the rows still judge its value).
+// Law: MaskWrite.put_of_get_keeps
+func PrepareReplace(r model.Resource, rec model.Record) (named Names, err error) {
+	named = Names{}
+	empty := map[string]bool{} // the guarded members the body leaves out (false) or sends as null (true)
+	for _, f := range r.Fields {
+		v, sent := rec[f.Name]
+		if sent {
+			named[f.Name] = struct{}{}
+		}
+		if guarded(r, f) && v == nil {
+			empty[f.Name] = sent
+		}
+	}
+	err = prepare(r, rec, false, func(f model.Field) bool {
+		_, sent := rec[f.Name] // prepare calls skip after it has put the Defaults into rec, so sent is always true for a field that has a Default
+		return guarded(r, f) || f.Secret && !sent || f.ServerSet()
+	})
+	for name, sent := range empty {
+		if sent {
+			rec[name] = nil
+		} else {
+			delete(rec, name)
+		}
+	}
+	return named, err
 }
 
-// keepSecrets is rec with each Secret field it leaves out, and each Generated field, set as old has it.
-func keepSecrets(r model.Resource, old, rec model.Record) model.Record {
+// keepSecrets is rec with each Secret or HookSet field it leaves out, and each Generated field and each field outside the caller's write
+// (outsideOf), set as old has it.
+func keepSecrets(r model.Resource, old, rec model.Record, outside map[string]bool) model.Record {
 	for _, f := range r.Fields {
-		if _, sent := rec[f.Name]; f.Secret && !sent || f.Generated {
+		kept := f.Generated || outside[f.Name]
+		if _, sent := rec[f.Name]; (f.Secret || f.HookSet || f.ServerSet()) && !sent || kept {
 			if v, ok := old[f.Name]; ok {
 				rec[f.Name] = v
-			} else if f.Generated {
-				delete(rec, f.Name) // none stored: a null the client repeated goes
+			} else if kept {
+				delete(rec, f.Name) // none stored: what the body held goes
 			}
 		}
 	}
@@ -207,10 +279,10 @@ func check(r model.Resource, rec model.Record, skip func(model.Field) bool) erro
 			}
 		case f.Type == model.JSON:
 			for _, jf := range model.JSONFaults(v) {
-				errs = append(errs, FieldError{Field: "/" + f.Name + jf.Pointer, Code: jf.Code, Detail: fmt.Sprintf("field %q: %s", f.Name, jf.Detail)})
+				errs = append(errs, FieldError{Field: "/" + f.Name + jf.Field, Code: jf.Code, Detail: fmt.Sprintf("field %q: %s", f.Name, jf.Detail)})
 			}
 		case model.Forbidden(f.Type, v) != "":
-			add(f.Name, model.CodeForbidden, "field %q contains %s", f.Name, model.Forbidden(f.Type, v))
+			add(f.Name, model.CodeForbiddenCharacter, "field %q contains %s", f.Name, model.Forbidden(f.Type, v))
 		case !model.Types[f.Type].Check(v):
 			add(f.Name, model.CodeWrongType, "field %q must be %s", f.Name, model.Types[f.Type].Form)
 		default:

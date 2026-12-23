@@ -21,12 +21,22 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
-// quick makes every runner poll fast, from here on in the test binary (tests do not run in parallel).
-func quick(*config) {
-	tuneOutbox = func(r *outbox.Runner) { r.Poll = 5 * time.Millisecond }
+// quick makes every runner of the app poll fast: it sets the runner hook of the app's tuning (the test's, when withTuning came first, as every
+// maker of the tests gives it; else one of the app's own), from here on in the test.
+func quick(c *config) {
+	if c.tune == nil {
+		c.tune = new(tuning)
+	}
+	f := func(r *outbox.Runner) { r.Poll = 5 * time.Millisecond }
+	c.tune.tuneOutbox.Store(&f)
 }
+
+// tune sets what the runner hook of t's tuning adjusts in each runner an app of t starts from here on; a test keeps tuneOf(t).tuneOutbox.Load()
+// and puts it back.
+func tune(t testing.TB, f func(*outbox.Runner)) { tuneOf(t).tuneOutbox.Store(&f) }
 
 // sink is a handler that keeps what it got.
 type sink struct {
@@ -45,10 +55,28 @@ func (s *sink) handle(ctx context.Context, _ http.Handler, e Event) error {
 	return nil
 }
 
+// waitN is the n events the handler gets: PostgreSQL delivers the events of one due instant in no set order, so a test finds them by content.
+func (s *sink) waitN(t *testing.T, n int) []Event {
+	t.Helper()
+	var es []Event
+	for deadline := time.Now().Add(pgtest.Patience); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		s.mu.Lock()
+		es = append([]Event(nil), s.events...)
+		s.mu.Unlock()
+		if len(es) >= n {
+			break
+		}
+	}
+	if len(es) != n {
+		t.Fatalf("%d events, want %d", len(es), n)
+	}
+	return es
+}
+
 func (s *sink) ops(t *testing.T, want ...string) []Event {
 	t.Helper()
 	var got []string
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(pgtest.Patience); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		s.mu.Lock()
 		got = got[:0]
 		for _, e := range s.events {
@@ -68,8 +96,9 @@ func (s *sink) ops(t *testing.T, want ...string) []Event {
 }
 
 func TestAHandlerGetsOneEventPerWriteAndNoActor(t *testing.T) {
+	t.Parallel()
 	s := &sink{}
-	_, ts := memoryApp(t, []Interface{Order{}}, WithHandler(th("h1", s.handle)), quick)
+	_, ts := postgresApp(t, []Interface{Order{}}, withHandler(th("h1", s.handle)), quick)
 	c, b := send(t, "POST", ts.URL+"/orders", `{"number":"A1"}`, "")
 	if c != 201 {
 		t.Fatalf("create: %d %s", c, b)
@@ -91,28 +120,31 @@ func TestAHandlerGetsOneEventPerWriteAndNoActor(t *testing.T) {
 	}
 }
 
-func TestWithoutAHandlerThereIsNoOutboxTable(t *testing.T) {
+// The outbox and the owner declarations are core's tables, in every app's DDL (core's flow handler is always registered, and a table is
+// always in force); a handler of the app adds no table.
+func TestTheOutboxAndOwnerTablesAreInEveryDDL(t *testing.T) {
+	t.Parallel()
 	code, out, _ := do(t, envOf(), []Interface{Order{}}, "ddl")
-	if code != 0 || strings.Contains(out, "z0_outbox") {
-		t.Fatalf("ddl without a handler: %d, has the outbox: %t", code, strings.Contains(out, "z0_outbox"))
+	for _, want := range []string{`CREATE TABLE "z0_outbox"`, "z0_outbox_due_idx", `CREATE TABLE "z0_outbox_instances"`, `CREATE TABLE "z0_owner"`} {
+		if code != 0 || !strings.Contains(out, want) {
+			t.Errorf("ddl without a handler of the app: %d, no %q", code, want)
+		}
 	}
 	var o, e syncBuffer
-	h := WithHandler(th("h2", func(context.Context, http.Handler, Event) error { return nil }))
-	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &o, &e, []Interface{Order{}}, h); code != 0 || !strings.Contains(o.String(), `CREATE TABLE "z0_outbox"`) || !strings.Contains(o.String(), "z0_outbox_due_idx") {
-		t.Fatalf("ddl with a handler: %d %s", code, e.String())
-	}
-	if !strings.HasPrefix(o.String(), out) {
-		t.Error("the DDL with a handler does not start with the DDL without")
+	h := withHandler(th("h2", func(context.Context, http.Handler, Event) error { return nil }))
+	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &o, &e, []Interface{Order{}}, h); code != 0 || o.String() != out {
+		t.Errorf("ddl with a handler of the app: %d %s, equal to the DDL without: %t", code, e.String(), o.String() == out)
 	}
 }
 
 func TestCloseWaitsForTheHandlerInFlightButNotLonger(t *testing.T) {
-	in, release := make(chan struct{}), make(chan struct{})
+	t.Parallel()
+	// in holds one: a handler that starts before the test waits on it is not lost (unbuffered, the send was dropped and both waited forever)
+	in, release := make(chan struct{}, 1), make(chan struct{})
 	defer close(release)
-	old := handlerGrace
-	handlerGrace = 100 * time.Millisecond
-	defer func() { handlerGrace = old }()
-	a, ts := memoryApp(t, []Interface{Order{}}, quick, WithHandler(th("h3", func(ctx context.Context, _ http.Handler, e Event) error {
+	tuneOf(t).handlerGrace.Set(100 * time.Millisecond)
+	defer tuneOf(t).handlerGrace.Set(0)
+	a, ts := postgresApp(t, []Interface{Order{}}, quick, withHandler(th("h3", func(ctx context.Context, _ http.Handler, e Event) error {
 		select {
 		case in <- struct{}{}:
 		default:
@@ -126,41 +158,57 @@ func TestCloseWaitsForTheHandlerInFlightButNotLonger(t *testing.T) {
 	<-in
 	t0 := time.Now()
 	a.Close()
-	if d := time.Since(t0); d < 90*time.Millisecond || d > 5*time.Second {
+	if d := time.Since(t0); d < 90*time.Millisecond || d > 5*time.Second*raceScale { // the handler is released only after Close returns
 		t.Errorf("Close took %v with the handler in flight", d)
 	}
 }
 
 func TestServeOnADatabaseWithoutTheOutboxTableRefusesWhenAHandlerIsRegistered(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t) // the test drops a table
 	u := applied(t)
-	h := WithHandler(th("h4", func(context.Context, http.Handler, Event) error { return nil }))
+	h := withHandler(th("h4", func(context.Context, http.Handler, Event) error { return nil }))
 	var o, e syncBuffer
-	code := run(context.Background(), nil, envOf("DATABASE_URL", u), nil, &o, &e, []Interface{Order{}}, h)
+	exec(t, u, "DROP TABLE z0_outbox CASCADE") // (the view outbox_messages goes with it) // the seeded DDL has it: core's own handler of the flow runs needs it where tables are wired
+	code := run(context.Background(), nil, envOf("DATABASE_URL", u), nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), h)...)
 	if code != 1 || !strings.Contains(e.String(), `table "z0_outbox" is missing`) || !strings.Contains(e.String(), "ddl") {
 		t.Fatalf("%d %s", code, e.String())
 	}
 }
 
+// Instances must 1: the registry of the instances is core's beside the outbox, and the start check refuses a database without it.
+func TestServeOnADatabaseWithoutTheRegistryOfTheInstancesRefuses(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t) // the test drops a table
+	u := applied(t)
+	var o, e syncBuffer
+	exec(t, u, "DROP TABLE z0_outbox_instances")
+	code := run(context.Background(), nil, envOf("DATABASE_URL", u), nil, &o, &e, []Interface{Order{}}, allowAllSeed([]Interface{Order{}})...)
+	if code != 1 || !strings.Contains(e.String(), `table "z0_outbox_instances" is missing`) {
+		t.Fatalf("%d %s", code, e.String())
+	}
+}
+
 func TestTwoAppsOnOneDatabaseDeliverEachEventOnce(t *testing.T) {
+	t.Parallel()
 	u := scratch(t)
 	var o, e syncBuffer
-	nop := WithHandler(th("h5", func(context.Context, http.Handler, Event) error { return nil }))
-	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &o, &e, []Interface{Order{}}, nop); code != 0 {
+	nop := withHandler(th("h5", func(context.Context, http.Handler, Event) error { return nil }))
+	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), nop)...); code != 0 {
 		t.Fatal(e.String())
 	}
 	exec(t, u, o.String())
 	var mu sync.Mutex
 	seen := map[string]int{}
-	h := WithHandler(th("h6", func(_ context.Context, _ http.Handler, ev Event) error {
+	h := withHandler(th("h6", func(_ context.Context, _ http.Handler, ev Event) error {
 		mu.Lock()
 		seen[ev.ID]++
 		mu.Unlock()
 		return nil
 	}))
-	t.Setenv("DATABASE_URL", u)
 	var urls []string
 	for range 2 {
-		a, err := New([]Interface{Order{}}, h, quick)
+		a, err := newEnv(envOf("DATABASE_URL", u), []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), h, quick)...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -174,7 +222,7 @@ func TestTwoAppsOnOneDatabaseDeliverEachEventOnce(t *testing.T) {
 			t.Fatalf("%d %s", c, b)
 		}
 	}
-	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(pgtest.Patience); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		mu.Lock()
 		n := len(seen)
 		mu.Unlock()
@@ -197,27 +245,27 @@ func TestTwoAppsOnOneDatabaseDeliverEachEventOnce(t *testing.T) {
 // A runner that dies holding a message (here: one whose handler never returns) is recovered by the lease: another app delivers the same
 // message, with the same id.
 func TestAMessageHeldByAStuckRunnerIsDeliveredAgainAfterTheLease(t *testing.T) {
+	t.Parallel()
 	u := scratch(t)
 	var o, e syncBuffer
-	nop := WithHandler(th("h7", func(context.Context, http.Handler, Event) error { return nil }))
-	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &o, &e, []Interface{Order{}}, nop); code != 0 {
+	nop := withHandler(th("h7", func(context.Context, http.Handler, Event) error { return nil }))
+	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), nop)...); code != 0 {
 		t.Fatal(e.String())
 	}
 	exec(t, u, o.String())
-	old := handlerGrace
-	handlerGrace = 100 * time.Millisecond
-	defer func() { handlerGrace = old }()
-	t.Setenv("DATABASE_URL", u)
-	oldTune := tuneOutbox
-	tuneOutbox = func(r *outbox.Runner) { r.Poll, r.Lease = 5*time.Millisecond, 400*time.Millisecond }
-	defer func() { tuneOutbox = oldTune }()
+	tuneOf(t).handlerGrace.Set(100 * time.Millisecond)
+	defer tuneOf(t).handlerGrace.Set(0)
+	oldTune := tuneOf(t).tuneOutbox.Load()
+	tune(t, func(r *outbox.Runner) { r.Poll, r.Lease = 5*time.Millisecond, 400*time.Millisecond })
+	defer tuneOf(t).tuneOutbox.Store(oldTune)
 	in, release := make(chan string, 1), make(chan struct{})
 	defer close(release)
-	a, err := New([]Interface{Order{}}, WithHandler(th("h8", func(_ context.Context, _ http.Handler, ev Event) error {
+	a, err := newEnv(envOf("DATABASE_URL", u), []Interface{Order{}}, append([]Option{withTuning(tuneOf(t))}, append(allowAllSeed([]Interface{Order{}}), withHandler(th("h8", func(_ context.Context, _ http.Handler, ev Event) error {
 		in <- ev.ID
-		<-release // the runner "dies": its handler never ends
+		<-release
 		return nil
-	})))
+	})))...)...)
+
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +277,7 @@ func TestAMessageHeldByAStuckRunnerIsDeliveredAgainAfterTheLease(t *testing.T) {
 	}
 	first := <-in
 	got := make(chan string, 1)
-	b, err := New([]Interface{Order{}}, WithHandler(th("h8", func(_ context.Context, _ http.Handler, ev Event) error { got <- ev.ID; return nil }))) // the same handler: the row is its
+	b, err := newEnv(envOf("DATABASE_URL", u), []Interface{Order{}}, append([]Option{withTuning(tuneOf(t))}, append(allowAllSeed([]Interface{Order{}}), withHandler(th("h8", func(_ context.Context, _ http.Handler, ev Event) error { got <- ev.ID; return nil })))...)...) // the same handler: the row is its
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,18 +287,19 @@ func TestAMessageHeldByAStuckRunnerIsDeliveredAgainAfterTheLease(t *testing.T) {
 		if id != first {
 			t.Errorf("redelivered as %s, first delivery %s", id, first)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("the message was not delivered again after its lease")
 	}
 }
 
-func TestMigrateDiffAndCheckKnowTheOutboxOnlyWithAHandler(t *testing.T) {
+func TestMigrateDiffAndCheckKnowTheOutboxWithOrWithoutAHandler(t *testing.T) {
+	t.Parallel()
 	g := envOf("Z0_DEV_DATABASE_URL", scratch(t))
 	dir := t.TempDir() + "/migrations"
-	h := WithHandler(th("h10", func(context.Context, http.Handler, Event) error { return nil }))
+	h := withHandler(th("h10", func(context.Context, http.Handler, Event) error { return nil }))
 	mig := func(opts []Option, args ...string) (int, string) {
 		var o, e syncBuffer
-		code := run(context.Background(), append([]string{"migrate"}, args...), g, nil, &o, &e, []Interface{Order{}}, opts...)
+		code := run(context.Background(), append([]string{"migrate"}, args...), g, nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opts...)...)
 		return code, o.String() + e.String()
 	}
 	if code, out := mig([]Option{h}, "diff", "-dir", dir, "a_create"); code != 0 {
@@ -259,40 +308,19 @@ func TestMigrateDiffAndCheckKnowTheOutboxOnlyWithAHandler(t *testing.T) {
 	if code, out := mig([]Option{h}, "check", "-dir", dir); code != 0 {
 		t.Errorf("check with the handler: %d %s", code, out)
 	}
-	if code, out := mig(nil, "check", "-dir", dir); code != 1 || !strings.Contains(out, "z0_outbox") {
-		t.Errorf("check without the handler: %d %s", code, out)
+	var o, e syncBuffer // core's flow handler is in every app: the outbox is every app's, so a check with none of the app's own handlers agrees
+	if code := run(context.Background(), []string{"migrate", "check", "-dir", dir}, g, nil, &o, &e, []Interface{Order{}}, allowAllSeed([]Interface{Order{}})...); code != 0 {
+		t.Errorf("check without a handler of the app: %d %s %s", code, o.String(), e.String())
 	}
 	if code, out := mig([]Option{h}, "lint", "-dir", dir); code != 0 {
 		t.Errorf("lint: %d %s", code, out)
 	}
 }
 
-// A nil WithHandler is refused by New and by Run (exit 2), also beside a good one, never silently dropped.
-func TestWithHandlerNilIsRefused(t *testing.T) {
-	nop := func(context.Context, http.Handler, Event) error { return nil }
-	for name, opts := range map[string][]Option{
-		"nil":          {WithHandler(th("h11", nil))},
-		"nil after ok": {WithHandler(th("h12", nop)), WithHandler(th("h13", nil))},
-	} {
-		if a, err := New([]Interface{Order{}}, append([]Option{InMemory()}, opts...)...); err == nil || exitCode(err) != 2 {
-			if a != nil {
-				a.Close()
-			}
-			t.Errorf("%s: New: %v", name, err)
-		}
-		var o, e syncBuffer
-		ctx, stop := context.WithTimeout(context.Background(), 5*time.Second) // a Run that accepts the setup serves until then
-		code := run(ctx, nil, envOf("Z0_STORE", "memory"), nil, &o, &e, []Interface{Order{}}, opts...)
-		stop()
-		if code != 2 || !strings.Contains(e.String(), "WithHandler") {
-			t.Errorf("%s: Run exits %d: %q", name, code, e.String())
-		}
-	}
-}
-
 // Event, Request and Principal are not comparable, so adding a slice or a map member to one is no Breaking change: a test that
 // fails if one becomes comparable (docs/outbox.md, docs/stability.md).
 func TestTheValueTypesOfTheAPIAreNotComparable(t *testing.T) {
+	t.Parallel()
 	for _, v := range []any{Event{}, Request{}, Principal{}} {
 		if reflect.TypeOf(v).Comparable() {
 			t.Errorf("%T is comparable: a later slice or map member would be a Breaking change", v)
@@ -327,15 +355,16 @@ func (o *order) wait(t *testing.T, n int) []string {
 		defer o.mu.Unlock()
 		return append([]string(nil), o.calls...)
 	}
-	for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline) && len(snapshot()) < n; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(pgtest.Patience); time.Now().Before(deadline) && len(snapshot()) < n; time.Sleep(10 * time.Millisecond) {
 	}
 	return snapshot()
 }
 
 // Several handlers each see every event once when all succeed, one after another in the order given.
 func TestSeveralHandlersEachSeeEveryEventOnceInOrder(t *testing.T) {
+	t.Parallel()
 	var o order
-	_, ts := memoryApp(t, []Interface{Order{}}, WithHandler(th("h14", o.handler("a", nil))), WithHandler(th("h15", o.handler("b", nil))), WithHandler(th("h16", o.handler("c", nil))), quick)
+	_, ts := postgresApp(t, []Interface{Order{}}, withHandler(th("h14", o.handler("a", nil))), withHandler(th("h15", o.handler("b", nil))), withHandler(th("h16", o.handler("c", nil))), quick)
 	for i := range 3 {
 		if c, b := send(t, "POST", ts.URL+"/orders", `{"number":"A`+string(rune('1'+i))+`"}`, ""); c != 201 {
 			t.Fatalf("create: %d %s", c, b)
@@ -352,6 +381,7 @@ func TestSeveralHandlersEachSeeEveryEventOnceInOrder(t *testing.T) {
 
 // A failing handler is called again and its sibling is not, whichever of them fails: each has its own row; a panic is a failure.
 func TestAFailingHandlerIsCalledAgainAndItsSiblingIsNot(t *testing.T) {
+	t.Parallel()
 	failures := map[string]func(int) error{
 		"error": func(n int) error {
 			if n == 1 {
@@ -374,7 +404,7 @@ func TestAFailingHandlerIsCalledAgainAndItsSiblingIsNot(t *testing.T) {
 				if second { // the first succeeds and the second fails: still both again
 					a, b = o.handler("a", nil), o.handler("b", fail)
 				}
-				_, ts := memoryApp(t, []Interface{Order{}}, WithHandler(th("h17", a)), WithHandler(th("h18", b)), quick)
+				_, ts := postgresApp(t, []Interface{Order{}}, withHandler(th("h17", a)), withHandler(th("h18", b)), quick)
 				if c, b := send(t, "POST", ts.URL+"/orders", `{"number":"A1"}`, ""); c != 201 {
 					t.Fatalf("create: %d %s", c, b)
 				}
@@ -396,20 +426,22 @@ func TestAFailingHandlerIsCalledAgainAndItsSiblingIsNot(t *testing.T) {
 
 // A message whose handler keeps failing does not stop the handlers from getting the messages that follow it.
 func TestAFailingMessageDoesNotStopTheNextOnes(t *testing.T) {
+	t.Parallel()
 	var o order
 	bad := func(n int) error { return errors.New("always") }
 	var seen sync.Map
-	_, ts := memoryApp(t, []Interface{Order{}, Note{}}, WithHandler(th("h19", o.handler("a", bad), "order")), WithHandler(th("h20", func(_ context.Context, _ http.Handler, e Event) error {
+	_, ts := postgresApp(t, []Interface{Order{}, Note{}}, withHandler(th("h19", o.handler("a", bad), "order")), withHandler(th("h20", func(_ context.Context, _ http.Handler, e Event) error {
 		seen.Store(e.Resource, true)
 		return nil
-	}, "note")), quick)
+	}, "note")),
+		quick)
 	if c, b := send(t, "POST", ts.URL+"/orders", `{"number":"A1"}`, ""); c != 201 {
 		t.Fatalf("create: %d %s", c, b)
 	}
 	if c, b := send(t, "POST", ts.URL+"/notes", `{"body":"x"}`, ""); c != 201 {
 		t.Fatalf("note: %d %s", c, b)
 	}
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(pgtest.Patience); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if _, ok := seen.Load("note"); ok {
 			return
 		}
@@ -419,8 +451,9 @@ func TestAFailingMessageDoesNotStopTheNextOnes(t *testing.T) {
 
 // A handler is for its own resources, and the outbox holds the events of all of them: the events of a resource nobody named are not made.
 func TestSeveralHandlersGetTheEventsOfTheirOwnResources(t *testing.T) {
+	t.Parallel()
 	var o order
-	_, ts := memoryApp(t, []Interface{Order{}, Note{}}, WithHandler(th("h21", o.handler("a", nil), "order")), WithHandler(th("h22", o.handler("b", nil), "note")), WithHandler(th("h23", o.handler("all", nil))), quick)
+	_, ts := postgresApp(t, []Interface{Order{}, Note{}}, withHandler(th("h21", o.handler("a", nil), "order")), withHandler(th("h22", o.handler("b", nil), "note")), withHandler(th("h23", o.handler("all", nil))), quick)
 	if c, b := send(t, "POST", ts.URL+"/notes", `{"body":"x"}`, ""); c != 201 {
 		t.Fatalf("note: %d %s", c, b)
 	}
@@ -438,15 +471,16 @@ func TestSeveralHandlersGetTheEventsOfTheirOwnResources(t *testing.T) {
 
 // With handlers for named resources only, the others leave no event.
 func TestTheOutboxHoldsTheEventsOfTheNamedResourcesOfAllHandlers(t *testing.T) {
+	t.Parallel()
 	c := config{}
-	for _, o := range []Option{WithHandler(th("h24", nopHandler, "order")), WithHandler(th("h25", nopHandler, "note"))} {
+	for _, o := range []Option{withHandler(th("h24", nopHandler, "order")), withHandler(th("h25", nopHandler, "note"))} {
 		o(&c)
 	}
 	want := []model.OutboxHandler{{Name: "h24", Resources: []string{"order"}}, {Name: "h25", Resources: []string{"note"}}}
 	if got := c.outboxHandlers(); !slices.EqualFunc(got, want, func(a, b model.OutboxHandler) bool { return a.Name == b.Name && slices.Equal(a.Resources, b.Resources) }) {
 		t.Errorf("handlers %v, want %v", got, want)
 	}
-	WithHandler(th("h26", nopHandler))(&c)
+	withHandler(th("h26", nopHandler))(&c)
 	if got := c.outboxHandlers(); len(got) != 3 || len(got[2].Resources) != 0 {
 		t.Errorf("a handler for every resource: %v", got)
 	}
@@ -456,12 +490,12 @@ func nopHandler(context.Context, http.Handler, Event) error { return nil }
 
 // Close waits for the handler in flight of any of them.
 func TestCloseWaitsForEveryHandlerInFlight(t *testing.T) {
+	t.Parallel()
 	in, release := make(chan struct{}, 1), make(chan struct{})
-	old := handlerGrace
-	handlerGrace = 5 * time.Second
-	defer func() { handlerGrace = old }()
+	tuneOf(t).handlerGrace.Set(5 * time.Second)
+	defer tuneOf(t).handlerGrace.Set(0)
 	var second atomic.Bool
-	a, ts := memoryApp(t, []Interface{Order{}}, quick, WithHandler(th("h27", nopHandler)), WithHandler(th("h28", func(context.Context, http.Handler, Event) error {
+	a, ts := postgresApp(t, []Interface{Order{}}, quick, withHandler(th("h27", nopHandler)), withHandler(th("h28", func(context.Context, http.Handler, Event) error {
 		in <- struct{}{}
 		<-release
 		second.Store(true)
@@ -478,13 +512,30 @@ func TestCloseWaitsForEveryHandlerInFlight(t *testing.T) {
 	}
 }
 
-// th is a Handler of a test: name, function, and the resources it is for.
+// th is a Handler of a test: name, function, and the resources it is for. A handler for every resource does not see the events of the
+// start's seeds (the decision tables put in force): the test counts its own events.
 func th(name string, f func(context.Context, http.Handler, Event) error, resources ...string) Handler {
+	if f != nil && len(resources) == 0 {
+		inner := f
+		f = func(ctx context.Context, api http.Handler, e Event) error {
+			if strings.HasPrefix(e.Resource, "decision") {
+				return nil
+			}
+			return inner(ctx, api, e)
+		}
+	}
 	return Handler{Name: name, Func: f, Resources: resources}
+}
+
+// withHandler is the Option of WithHandler, for a test that has no use for the Handler it returns.
+func withHandler(h Handler) Option {
+	_, o := plugHandler(h)
+	return o
 }
 
 // A Name that is empty, not of the form [a-z][a-z0-9_]* with at most 40 characters, or given twice is refused by New and by Run (exit 2).
 func TestWithHandlerNameIsRefused(t *testing.T) {
+	t.Parallel()
 	nop := func(context.Context, http.Handler, Event) error { return nil }
 	for name, hs := range map[string][]Handler{
 		"empty":     {{Func: nop}},
@@ -499,51 +550,72 @@ func TestWithHandlerNameIsRefused(t *testing.T) {
 	} {
 		opts := []Option{}
 		for _, h := range hs {
-			opts = append(opts, WithHandler(h))
+			opts = append(opts, withHandler(h))
 		}
-		if a, err := New([]Interface{Order{}}, append([]Option{InMemory()}, opts...)...); err == nil || exitCode(err) != 2 {
+		if a, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opts...)...); err == nil || exitCode(err) != 2 {
 			if a != nil {
 				a.Close()
 			}
 			t.Errorf("%s: New: %v", name, err)
 		}
 		var o, e syncBuffer
-		ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
-		code := run(ctx, nil, envOf("Z0_STORE", "memory"), nil, &o, &e, []Interface{Order{}}, opts...)
+		ctx, stop := context.WithTimeout(context.Background(), pgtest.Patience)
+		code := run(ctx, nil, pgEnv(t, []Interface{Order{}}), nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opts...)...)
 		stop()
 		if code != 2 || !strings.Contains(e.String(), "WithHandler") {
 			t.Errorf("%s: Run exits %d: %q", name, code, e.String())
 		}
 	}
 	for _, n := range []string{"a", "a_1", "a" + strings.Repeat("b", 39)} { // one character, digit and underscore, 40 characters
-		a, err := New([]Interface{Order{}}, InMemory(), WithHandler(Handler{Name: n, Func: nop}))
+		a, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), withHandler(Handler{Name: n, Func: nop}))...)
 		if err != nil {
 			t.Fatalf("the Name %q: %v", n, err)
 		}
 		a.Close()
 	}
-	_, err := New([]Interface{Order{}}, InMemory(), WithHandler(Handler{Func: nop}))
+	_, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), withHandler(Handler{Func: nop}))...)
 	if err == nil || !strings.Contains(err.Error(), "of handler 1 is required") {
 		t.Errorf("an empty Name: %v", err)
 	}
-	_, err = New([]Interface{Order{}}, InMemory(), WithHandler(Handler{Name: "mail"}))
-	if err == nil || !strings.Contains(err.Error(), `"mail"`) {
-		t.Errorf("a nil Func names its handler: %v", err)
-	}
-	_, err = New([]Interface{Order{}}, InMemory(), WithHandler(Handler{}))
+	_, err = pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), withHandler(Handler{}))...)
 	if err == nil || !strings.Contains(err.Error(), "handler 1") {
-		t.Errorf("a nil Func without a Name names its position: %v", err)
+		t.Errorf("a Handler with no Name and no Func names its position: %v", err)
+	}
+}
+
+// A nil Func is no refusal: it is a Func-less Handler, only an authority, a mark with no outbox (TestAHandlerWithNoFuncHasNoOutbox), alone or
+// beside a good one. What it declares for an outbox is refused (TestAFunclessHandlerWithAnOutboxMemberIsRefused), and Run exits 2 for that.
+func TestAFunclessHandlerIsOnlyAnAuthority(t *testing.T) {
+	t.Parallel()
+	nop := func(context.Context, http.Handler, Event) error { return nil }
+	for name, opts := range map[string][]Option{
+		"nil":          {withHandler(th("h11", nil))},
+		"nil after ok": {withHandler(th("h12", nop)), withHandler(th("h13", nil))},
+	} {
+		a, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opts...)...)
+		if err != nil {
+			t.Errorf("%s: New: %v", name, err)
+			continue
+		}
+		a.Close()
+	}
+	var o, e syncBuffer
+	ctx, stop := context.WithTimeout(context.Background(), pgtest.Patience)
+	defer stop()
+	if code := run(ctx, nil, pgEnv(t, []Interface{Order{}}), nil, &o, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), withHandler(th("h14", nil, "order")))...); code != 2 || !strings.Contains(e.String(), "WithHandler") {
+		t.Errorf("a Func-less Handler that declares Resources: Run exits %d: %q", code, e.String())
 	}
 }
 
 // The error of a failing delivery, which the runner logs, names the handler, for an error and for a panic.
 func TestAFailingHandlerIsNamedInItsError(t *testing.T) {
+	t.Parallel()
 	for what, f := range map[string]func(context.Context, http.Handler, Event) error{
 		"error": func(context.Context, http.Handler, Event) error { return errors.New("boom") },
 		"panic": func(context.Context, http.Handler, Event) error { panic("boom") },
 	} {
 		err := callHandler(context.Background(), Handler{Name: "charge", Func: f}, nil, Event{})
-		if err == nil || !strings.Contains(err.Error(), "handler charge:") || !strings.Contains(err.Error(), "boom") {
+		if err == nil || !strings.Contains(err.Error(), "handler charge:") || (what == "error" && !strings.Contains(err.Error(), "boom")) { // a panic names its type, not its value: TestAHandlerPanicNamesTheTypeNotTheValue
 			t.Errorf("%s: %v", what, err)
 		}
 	}

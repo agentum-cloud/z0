@@ -15,6 +15,7 @@ import (
 // TestTheControlNamesOfTheRunTagExist: every control name the description of run lists is a control of a document of a
 // running service (the entry, a collection, a record, a deleted record), so a stale word of the tag fails here.
 func TestTheControlNamesOfTheRunTagExist(t *testing.T) {
+	t.Parallel()
 	f, _ := reflect.TypeFor[z0mcp.RunIn]().FieldByName("Control")
 	tag := f.Tag.Get("jsonschema")
 	list := regexp.MustCompile(`in that document: ([a-z, ]+);`).FindStringSubmatch(tag)
@@ -24,7 +25,7 @@ func TestTheControlNamesOfTheRunTagExist(t *testing.T) {
 	}
 	want := append(strings.Split(list[1], ", "), entry[1])
 
-	a := start(t, startApp(t, "", ""), "")
+	a := start(t, startApp(t, "", newPostgres(t)), "")
 	have := map[string]bool{}
 	note := func(d map[string]any) {
 		for name := range controls(d) {

@@ -1,0 +1,17 @@
+#!/bin/sh
+# Copyright 2026 Agentum Cloud, LLC
+# SPDX-License-Identifier: Apache-2.0
+
+# bin/dco <range>: every commit of the range (main..HEAD) but a merge carries a Signed-off-by line with the email of its author
+# (CONTRIBUTING.md, "Sign your commits off"). It names those that do not, exit 1.
+set -eu
+[ $# = 1 ] || { echo "usage: bin/dco <range>" >&2; exit 2; }
+commits=$(git rev-list --no-merges "$1") bad=0
+for c in $commits; do
+	email=$(git show -s --format=%ae "$c")
+	git show -s --format='%(trailers:key=Signed-off-by,valueonly)' "$c" | grep -qiF "<$email>" && continue
+	echo "no Signed-off-by of its author ($email): $(git show -s --format='%h %s' "$c")"
+	bad=1
+done
+[ "$bad" = 0 ] || { echo "bin/dco: sign them off: git rebase --signoff <base>"; exit 1; }
+echo "bin/dco: ok"

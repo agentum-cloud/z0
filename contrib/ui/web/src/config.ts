@@ -1,0 +1,203 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// The page config: one JSON document the Go handler writes into `<script type="application/json" id="z0-ui">`. It is read once at boot
+// and checked field by field, so a config the bundle does not understand stops here with the name of the field, not later in a screen.
+
+/** The version of the config this bundle reads; a page with another version is refused. */
+export const PROTOCOL = 1
+
+export interface GroupConfig {
+  label: string
+  members: string[]
+}
+
+export interface LinesConfig {
+  edge: string
+  columns: string[]
+}
+
+export interface ResourceConfig {
+  columns: string[]
+  groups: GroupConfig[]
+  lines: LinesConfig[]
+  widgets: Record<string, string>
+  hidden: boolean
+}
+
+export interface LinkConfig {
+  path: string
+  label: string
+}
+
+export interface MenuConfig {
+  group: string
+  links: LinkConfig[]
+}
+
+export interface PageConfig {
+  path: string
+  title: string
+  need: { resource: string; action: string }
+  component: string
+}
+
+export interface SlotConfig {
+  name: string
+  components: string[]
+}
+
+export interface UIConfig {
+  version: number
+  prefix: string
+  api: string
+  /** A path of the application that a plain GET opens to sign out; absent when the application gave none. */
+  logout?: string
+  assets: string[]
+  resources: Record<string, ResourceConfig>
+  menus: MenuConfig[]
+  pages: PageConfig[]
+  slots: SlotConfig[]
+  labels: Record<string, string>
+}
+
+/** The config is not what this bundle reads; `at` names the field. */
+export class ConfigError extends Error {
+  constructor(
+    readonly at: string,
+    expected: string,
+  ) {
+    super(`the page config is not readable at ${at}: expected ${expected}`)
+    this.name = 'ConfigError'
+  }
+}
+
+/** A map keyed by names the document chose: with no prototype, so `constructor` or `toString` is absent unless the document has it. */
+function table<T>(entries: Iterable<readonly [string, T]>): Record<string, T> {
+  const map = Object.create(null) as Record<string, T>
+  for (const [key, entry] of entries) map[key] = entry
+  return map
+}
+
+function object(value: unknown, at: string): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new ConfigError(at, 'an object')
+  return table(Object.entries(value))
+}
+
+function list<T>(value: unknown, at: string, item: (element: unknown, at: string) => T): T[] {
+  if (!Array.isArray(value)) throw new ConfigError(at, 'an array')
+  return (value as unknown[]).map((element, i) => item(element, `${at}[${String(i)}]`))
+}
+
+function text(value: unknown, at: string): string {
+  if (typeof value !== 'string') throw new ConfigError(at, 'a string')
+  return value
+}
+
+function flag(value: unknown, at: string): boolean {
+  if (typeof value !== 'boolean') throw new ConfigError(at, 'a boolean')
+  return value
+}
+
+/** Slash-separated segments of the characters of a URL path segment (RFC 3986 pchar, no escape), the first `/` leading: no scheme, no host. */
+const APP_PATH = /^\/[\w\-.~!$&'()*+,;=:@/]+$/
+
+/**
+ * A path of this application, the same text the Go side takes (`cleanPrefix`): it starts with `/`, is not `/`, has no empty segment (so no
+ * `//host` and no trailing `/`) and no `.` or `..` segment. The prefix and the address of the sign-out page are such paths, never a scheme
+ * or another host (`javascript:`, `//evil`).
+ */
+export function isAppPath(value: string): boolean {
+  return APP_PATH.test(value) && value.slice(1).split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..')
+}
+
+function texts(value: unknown, at: string): string[] {
+  return list(value, at, text)
+}
+
+function textMap(value: unknown, at: string): Record<string, string> {
+  return table(Object.entries(object(value, at)).map(([key, entry]) => [key, text(entry, `${at}.${key}`)] as const))
+}
+
+function group(value: unknown, at: string): GroupConfig {
+  const o = object(value, at)
+  return { label: text(o['label'], `${at}.label`), members: texts(o['members'], `${at}.members`) }
+}
+
+function lines(value: unknown, at: string): LinesConfig {
+  const o = object(value, at)
+  return { edge: text(o['edge'], `${at}.edge`), columns: texts(o['columns'], `${at}.columns`) }
+}
+
+function resource(value: unknown, at: string): ResourceConfig {
+  const o = object(value, at)
+  return {
+    columns: texts(o['columns'], `${at}.columns`),
+    groups: list(o['groups'], `${at}.groups`, group),
+    lines: list(o['lines'], `${at}.lines`, lines),
+    widgets: textMap(o['widgets'], `${at}.widgets`),
+    hidden: flag(o['hidden'], `${at}.hidden`),
+  }
+}
+
+function link(value: unknown, at: string): LinkConfig {
+  const o = object(value, at)
+  return { path: text(o['path'], `${at}.path`), label: text(o['label'], `${at}.label`) }
+}
+
+function menu(value: unknown, at: string): MenuConfig {
+  const o = object(value, at)
+  return { group: text(o['group'], `${at}.group`), links: list(o['links'], `${at}.links`, link) }
+}
+
+function page(value: unknown, at: string): PageConfig {
+  const o = object(value, at)
+  const need = object(o['need'], `${at}.need`)
+  return {
+    path: text(o['path'], `${at}.path`),
+    title: text(o['title'], `${at}.title`),
+    need: { resource: text(need['resource'], `${at}.need.resource`), action: text(need['action'], `${at}.need.action`) },
+    component: text(o['component'], `${at}.component`),
+  }
+}
+
+function slot(value: unknown, at: string): SlotConfig {
+  const o = object(value, at)
+  return { name: text(o['name'], `${at}.name`), components: texts(o['components'], `${at}.components`) }
+}
+
+/** Reads and checks the config document; throws a `ConfigError` naming the first field that is not what the bundle reads. */
+export function parseConfig(source: string): UIConfig {
+  let value: unknown
+  try {
+    value = JSON.parse(source)
+  } catch {
+    throw new ConfigError('the document', 'JSON')
+  }
+  const o = object(value, 'the document')
+  const version = o['version']
+  if (version !== PROTOCOL) throw new ConfigError('version', String(PROTOCOL))
+  const logout = o['logout']
+  if (logout !== undefined && !(typeof logout === 'string' && isAppPath(logout))) throw new ConfigError('logout', 'a path of the application')
+  const prefix = text(o['prefix'], 'prefix')
+  if (!isAppPath(prefix)) throw new ConfigError('prefix', 'a clean path of the application')
+  return {
+    version,
+    prefix,
+    api: text(o['api'], 'api'),
+    ...(logout === undefined ? {} : { logout }),
+    assets: texts(o['assets'], 'assets'),
+    resources: table(Object.entries(object(o['resources'], 'resources')).map(([name, entry]) => [name, resource(entry, `resources.${name}`)] as const)),
+    menus: list(o['menus'], 'menus', menu),
+    pages: list(o['pages'], 'pages', page),
+    slots: list(o['slots'], 'slots', slot),
+    labels: textMap(o['labels'], 'labels'),
+  }
+}
+
+/** The config the Go handler wrote into the page. */
+export function readConfig(doc: Document): UIConfig {
+  const element = doc.getElementById('z0-ui')
+  if (element === null) throw new ConfigError('the element #z0-ui', 'present')
+  return parseConfig(element.textContent)
+}

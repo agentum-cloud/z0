@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/engine"
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // failOnce fails the first Insert of a line as a 40001 does.
@@ -30,6 +30,7 @@ func (f failOnce) Insert(resource string, rec model.Record) error {
 // A write the database asks to run again builds its queue anew: the run that fails leaves nothing, the second stores the head and its
 // one line, once.
 func TestAWriteRunAgainAfterA40001WritesItsLineOnce(t *testing.T) {
+	t.Parallel()
 	head := model.Resource{Name: "head", Plural: "heads", Fields: []model.Field{{Name: "n", Type: model.String, Optional: true}}}
 	head.Hook = func(ctx context.Context, _ model.Request, rec map[string]any) error {
 		_, err := model.WriterFrom(ctx).Create("line", map[string]any{"n": "a"})
@@ -37,7 +38,7 @@ func TestAWriteRunAgainAfterA40001WritesItsLineOnce(t *testing.T) {
 	}
 	line := model.Resource{Name: "line", Plural: "lines", Fields: []model.Field{{Name: "n", Type: model.String, Optional: true}}}
 	rs := model.Link([]model.Resource{head, line})
-	st := memstore.New(rs...)
+	st := testdb.NewStore(t, rs...)
 	failed := false
 	run := func() error {
 		return st.Do(t.Context(), func(tx model.Tx) error {
@@ -53,7 +54,7 @@ func TestAWriteRunAgainAfterA40001WritesItsLineOnce(t *testing.T) {
 	}
 	_ = st.Do(t.Context(), func(tx model.Tx) error {
 		for _, name := range []string{"head", "line"} {
-			if got, _ := tx.List(name, model.Query{Limit: 10}); len(got) != 1 {
+			if got, _ := tx.List(name, model.Query{SortField: "created_at", SortType: model.Time, Limit: 10}); len(got) != 1 {
 				t.Errorf("%d %ss stored, want 1", len(got), name)
 			}
 		}

@@ -1,0 +1,327 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// factorOf writes a factor of the user, confirmed or not, with the recovery codes given.
+func factorOf(t *testing.T, m *Identity, pool *pgxpool.Pool, uid string, confirmed bool, recovery ...string) (secret []byte) {
+	t.Helper()
+	secret = make([]byte, totpBytes)
+	_, _ = rand.Read(secret)
+	id := newUUID()
+	sealed, err := SealAsCore("mfa", "secret", id, base64.StdEncoding.EncodeToString(secret)) // as Tx.Seal seals it at the row's address
+	if err != nil {
+		t.Fatal(err)
+	}
+	// a confirmed one carries its confirmation, which the trigger folds into the one copy of "a factor is on" (factor_copy)
+	exec(t, pool, `INSERT INTO mfa (id, user_id, secret, confirmed_at) VALUES ($1, $2, $3, CASE WHEN $4 THEN now() END)`, id, uid, sealed, confirmed)
+	for _, c := range recovery {
+		exec(t, pool, `INSERT INTO recovery (user_id, digest) VALUES ($1, $2)`, uid, z0.DigestOf(c))
+	}
+	return secret
+}
+
+func totpNow(t *testing.T, pool *pgxpool.Pool, secret []byte) string {
+	t.Helper()
+	var step uint64
+	if err := pool.QueryRow(context.Background(), `SELECT `+totpStepSQL).Scan(&step); err != nil {
+		t.Fatal(err)
+	}
+	return hotp(secret, step, totpDigits)
+}
+
+// T8, T10: the login page of the provider gives no session and no code to an enrolled user before the second step; the session and the ID
+// token then say what was done.
+func TestMFALoginPageAsksTheSecondStep(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := pm(t)
+	servedWith(m) // first app: it carries the shipped table the consent question meets
+	uid := signed(t, m, "ann@example.com", goodPassword, true)
+	recovery := strings.Repeat("B", recoveryChars)
+	secret := factorOf(t, m, pool, uid, true, recovery)
+	c := oidcClient(t, pool, nil)
+	field := regexp.MustCompile(`name="challenge" value="(z0mf_[^"]+)"`)
+	for _, code := range []string{totpNow(t, pool, secret), recovery} {
+		a := newAgent(t, m)
+		v, chal := pkce()
+		id := reqID(a.do("GET", authz(c, chal, "scope", "openid email"), nil))
+		before := countWhere(t, pool, "token", `kind = 'browser'`)
+		w := a.login(id, "ann@example.com", goodPassword)
+		ch := field.FindStringSubmatch(w.Body.String())
+		if w.Code != 200 || ch == nil || a.cookies[cookieSession] != "" || !strings.Contains(w.Body.String(), `id="code"`) {
+			t.Fatalf("the password at the page: %d %s %v", w.Code, w.Body.String(), a.cookies)
+		}
+		if n := countWhere(t, pool, "token", `kind = 'browser'`); n != before {
+			t.Fatalf("a password alone made a browser session: %d, were %d", n, before)
+		}
+		form := func(code, csrf string) url.Values {
+			return url.Values{"request": {id}, "csrf": {csrf}, "challenge": {ch[1]}, "code": {code}}
+		}
+		if w = a.do("POST", "/mfa", form(code, "x")); w.Code != 400 || a.cookies[cookieSession] != "" {
+			t.Fatalf("without the CSRF token: %d", w.Code)
+		}
+		if w = a.do("POST", "/mfa", form("000", a.cookies[cookieCSRF])); w.Code != 401 || !strings.Contains(w.Body.String(), `id="error"`) || a.cookies[cookieSession] != "" {
+			t.Fatalf("a wrong code: %d %s", w.Code, w.Body.String())
+		}
+		if w = a.do("POST", "/mfa", form(code, a.cookies[cookieCSRF])); w.Code != 303 || a.cookies[cookieSession] == "" {
+			t.Fatalf("the second step: %d %s", w.Code, w.Body.String())
+		}
+		var amr string
+		if err := pool.QueryRow(context.Background(), `SELECT amr FROM token WHERE digest = $1 AND kind = 'browser'`, z0.DigestOf(a.cookies[cookieSession])).Scan(&amr); err != nil || amr != "pwd otp mfa" {
+			t.Fatalf("the session's amr: %v %v", amr, err)
+		}
+		if w = a.do("GET", w.Header().Get("Location"), nil); w.Code == 200 {
+			w = consentSees(t, m, a, a.consentForm(id, "approve"))
+		}
+		u, _ := url.Parse(w.Header().Get("Location"))
+		st, out, _ := a.token(exchange(u.Query().Get("code"), v, c))
+		if st != 200 {
+			t.Fatalf("token: %d %v (the last answer before it: %d %v %s)", st, out, w.Code, w.Header(), w.Body)
+		}
+		_, cl := claimsOf(t, out["id_token"].(string))
+		if got, _ := cl["amr"].([]any); !slices.Equal(got, []any{"pwd", "otp", "mfa"}) {
+			t.Errorf("the ID token's amr: %v", cl["amr"])
+		}
+	}
+}
+
+// consentSees posts the consent through served(m), which carries the table of oauth_grant. The question it puts to the rules meets the amr and the instant of
+// the browser session, with the types [Identity.Verify] gives them (contrib/policy reads no other).
+func consentSees(t *testing.T, m *Identity, a *agent, form url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+	var seen map[string]any
+	double, spied := m.allowed, m.spy.Load()
+	m.allowed = func(ctx context.Context, req z0.Request, who z0.Principal) error { // the questions about the grants keep the claims they are put with
+		if req.Resource == "oauth_grant" {
+			seen = who.Claims
+		}
+		return double(ctx, req, who)
+	}
+	m.Spy(func(_ z0.Request, who z0.Principal) { seen = who.Claims }) // the consent's write, whose row is its question
+	defer func() { m.allowed = double; m.spy.Store(spied) }()
+	asked := func(method, path, body string) *httptest.ResponseRecorder {
+		seen = nil
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Host = "localhost"
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		for k, v := range a.cookies {
+			req.AddCookie(&http.Cookie{Name: k, Value: v})
+		}
+		w := httptest.NewRecorder()
+		served(m).ServeHTTP(w, req)
+		amr, _ := seen["amr"].([]string)
+		at, ok := seen["auth_time"].(int64)
+		if !slices.Equal(amr, []string{"pwd", "otp", "mfa"}) || !ok || time.Since(time.Unix(at, 0)).Abs() > time.Minute {
+			t.Fatalf("the question of %s %s saw %#v (%d %s)", method, path, seen, w.Code, w.Body.String())
+		}
+		return w
+	}
+	w := asked("POST", "/consent", form.Encode())
+	asked("GET", accountPath, "") // the person's own grants are asked with the same claims
+	return w
+}
+
+var mfaPage = regexp.MustCompile(`name="request" value="([^"]+)".*name="challenge" value="(z0mf_[^"]+)"`)
+
+// stepped answers the second-step page w with the current code of secret and follows the request to its code ("" when none came).
+func (a *agent) stepped(t *testing.T, pool *pgxpool.Pool, w *httptest.ResponseRecorder, secret []byte) string {
+	t.Helper()
+	f := mfaPage.FindStringSubmatch(w.Body.String())
+	if w.Code != 200 || f == nil {
+		t.Fatalf("no second step: %d %s", w.Code, w.Body)
+	}
+	if w = a.do("POST", "/mfa", url.Values{"request": {f[1]}, "csrf": {a.cookies[cookieCSRF]}, "challenge": {f[2]}, "code": {totpNow(t, pool, secret)}}); w.Code != 303 {
+		t.Fatalf("the second step: %d %s", w.Code, w.Body)
+	}
+	if w = a.do("GET", w.Header().Get("Location"), nil); w.Code == 200 {
+		w = a.do("POST", "/consent", a.consentForm(f[1], "approve"))
+	}
+	u, _ := url.Parse(w.Header().Get("Location"))
+	return u.Query().Get("code")
+}
+
+// RFC 9470 5 and 7, OIDC Core 3.1.2.1 and 2: under openid, acr_values holding the multi-factor URI makes a password session of a user with a
+// factor take the second step, and the ID token says acr; a user with no factor, and values the server cannot meet, are voluntary:
+// the code, and a password login says no acr.
+func TestACRValuesAskTheSecondStep_Spec_RFC9470_5(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := pm(t)
+	uid := signed(t, m, "ann@example.com", goodPassword, true)
+	c := oidcClient(t, pool, nil)
+	a := newAgent(t, m)
+	v, chal := pkce()
+	code, w := a.code(c, "ann@example.com", chal, "scope", "openid")
+	st, out, _ := a.token(exchange(code, v, c))
+	if st != 200 {
+		t.Fatalf("token %d %v %d", st, out, w.Code)
+	}
+	if _, cl := claimsOf(t, out["id_token"].(string)); cl["acr"] != nil {
+		t.Errorf("a password login says acr: %v", cl)
+	}
+	// a user with no factor cannot meet the multi-factor URI, and values the server does not know it never meets: under openid each is voluntary,
+	// never an error (OIDC Core 3.1.2.1 and 15.1; the OIDF test OIDCCEnsureRequestWithAcrValuesSucceeds sends "1 2")
+	for _, acr := range []string{acrMFA, "urn:example:loa:high", "1 2"} {
+		v, chal := pkce()
+		code, w := a.code(c, "ann@example.com", chal, "scope", "openid", "acr_values", acr)
+		st, out, _ := a.token(exchange(code, v, c))
+		if st != 200 {
+			t.Fatalf("acr_values %q: token %d %v %d %v", acr, st, out, w.Code, w.Header())
+		}
+		if _, cl := claimsOf(t, out["id_token"].(string)); cl["acr"] != nil {
+			t.Errorf("acr_values %q of a password login says acr: %v", acr, cl)
+		}
+	}
+	secret := factorOf(t, m, pool, uid, true) // the session was made before the factor: its amr is pwd
+	v, chal = pkce()
+	code = a.stepped(t, pool, a.do("GET", authz(c, chal, "scope", "openid", "acr_values", "urn:example:loa:high "+acrMFA), nil), secret)
+	if st, out, _ = a.token(exchange(code, v, c)); st != 200 {
+		t.Fatalf("token %d %v", st, out)
+	}
+	if _, cl := claimsOf(t, out["id_token"].(string)); cl["acr"] != acrMFA || !slices.Contains(cl["amr"].([]any), any("mfa")) {
+		t.Errorf("the ID token of the second step: %v", cl)
+	}
+}
+
+// RFC 9470 4: acr_values and max_age are OAuth parameters, read on a request without the scope openid too: the multi-factor URI makes a
+// password session of a user with a factor take the second step, and max_age 0 sends a signed-in user to the login page.
+func TestACRValuesAndMaxAgeWithoutOpenID_Spec_RFC9470_4(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := pm(t)
+	uid := signed(t, m, "ann@example.com", goodPassword, true)
+	c := oidcClient(t, pool, nil)
+	a := newAgent(t, m)
+	_, chal := pkce()
+	if code, w := a.code(c, "ann@example.com", chal); code == "" {
+		t.Fatalf("no code: %d %v", w.Code, w.Header())
+	}
+	secret := factorOf(t, m, pool, uid, true) // the session's amr is pwd
+	_, chal = pkce()
+	if code := a.stepped(t, pool, a.do("GET", authz(c, chal, "acr_values", acrMFA), nil), secret); code == "" {
+		t.Fatal("no code after the second step")
+	}
+	_, chal = pkce()
+	if w := a.do("GET", authz(c, chal, "max_age", "0"), nil); !strings.HasPrefix(w.Header().Get("Location"), "/login") {
+		t.Errorf("max_age 0 without openid: %d %v", w.Code, w.Header())
+	}
+}
+
+// pendingFor makes n pending rows of the user, as n right passwords would.
+func pendingFor(t *testing.T, m *Identity, uid string, n int) (chs []string) {
+	t.Helper()
+	for range n {
+		var ch string
+		if err := m.serializable(context.Background(), false, func(tx pgx.Tx) (e error) {
+			ch, e = m.pendingStep(context.Background(), tx, uid, []string{"pwd"}, time.Minute)
+			return e
+		}); err != nil || ch == "" {
+			t.Fatal(ch, err)
+		}
+		chs = append(chs, ch)
+	}
+	return chs
+}
+
+// T3, T14 at once: one right code over many challenges is one login, and one challenge with many codes is one login that spends one code.
+func TestMFASecondStepAtOnce(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := pm(t)
+	m.thrSet.attempts.Default = 1000 // the throttle is not what this test looks at
+	uid := signed(t, m, "ann@example.com", goodPassword, true)
+	var recovery []string
+	for _, c := range "ABCDEFGHIJ" {
+		recovery = append(recovery, strings.Repeat(string(c), recoveryChars))
+	}
+	secret := factorOf(t, m, pool, uid, true, recovery...)
+	served(m) // the app first, once: the goroutines would race to make it (publicApp)
+	logins := func(n int, body func(i int) map[string]string) (ok int32) {
+		var won atomic.Int32
+		var wg sync.WaitGroup
+		for i := range n {
+			wg.Go(func() {
+				if c, _, _ := post(m, "/auth/login/mfa", "192.0.2.1:1", body(i)); c == 200 {
+					won.Add(1)
+				}
+			})
+		}
+		wg.Wait()
+		return won.Load()
+	}
+	access := func() int { return countWhere(t, pool, "token", `kind = 'access'`) }
+
+	chs, code := pendingFor(t, m, uid, 100), totpNow(t, pool, secret)
+	if won := logins(len(chs), func(i int) map[string]string { return map[string]string{"challenge": chs[i], "code": code} }); won != 1 || access() != 1 {
+		t.Fatalf("one code over 100 challenges: %d logins, %d access tokens", won, access())
+	}
+	one := pendingFor(t, m, uid, 1)[0]
+	if won := logins(len(recovery), func(i int) map[string]string {
+		return map[string]string{"challenge": one, "recovery_code": recovery[i]}
+	}); won != 1 || access() != 2 {
+		t.Fatalf("one challenge, ten codes: %d logins, %d access tokens", won, access())
+	}
+	if n := countWhere(t, pool, "recovery", `used_at IS NOT NULL`); n != 1 {
+		t.Fatalf("%d codes spent by one login", n)
+	}
+}
+
+// T13: logins that run while a factor is confirmed issue a pair or ask the second step; none that starts after the confirm gets a pair.
+func TestMFAConfirmAgainstLogins(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := pm(t)
+	uid := signed(t, m, "ann@example.com", goodPassword, true)
+	factorOf(t, m, pool, uid, false)
+	served(m) // the app first, once: the goroutines would race to make it (appCtx)
+	hash := storedHash(t, pool, uid)
+	var confirmed atomic.Bool
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Go(func() {
+			for range 20 {
+				after := confirmed.Load()
+				p, err := m.loginPair(appCtx(m), uid, hash, "pwd")
+				var step pendingLogin
+				switch {
+				case errors.As(err, &step) && p.access == "":
+				case errors.Is(err, errContention):
+				case err != nil:
+					t.Error(err)
+				case after:
+					t.Error("a pair for a login that started after the factor was confirmed")
+				}
+			}
+		})
+	}
+	if err := m.serializable(context.Background(), false, func(tx pgx.Tx) error {
+		_, e := tx.Exec(context.Background(), `UPDATE mfa SET confirmed_at = now() WHERE user_id = $1`, uid) // its trigger writes the copy in this transaction
+		return e
+	}); err != nil {
+		t.Fatal(err)
+	}
+	confirmed.Store(true)
+	wg.Wait()
+	var step pendingLogin
+	if p, err := m.loginPair(appCtx(m), uid, hash, "pwd"); !errors.As(err, &step) || p.access != "" {
+		t.Fatal(p, err)
+	}
+}

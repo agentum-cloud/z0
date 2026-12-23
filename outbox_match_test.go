@@ -23,12 +23,12 @@ func (Quote) Fields() []Field {
 	return []Field{Enum("status").Values("draft", "sent", "paid").Default("draft"), String("pin").Secret().Optional()}
 }
 func (Quote) Writers() bool { return true }
-func (Quote) Moves() []Move {
-	return []Move{MoveTo("send", "status", "sent").From("draft"), MoveTo("pay", "status", "paid").From("sent")}
+func (Quote) Actions() []Action {
+	return []Action{Act("send").Sets("status", "sent").From("draft"), Act("pay").Sets("status", "paid").From("sent")}
 }
 func (Quote) Hook() Hook {
 	return func(ctx context.Context, req Request, rec map[string]any) error {
-		if req.Move != "send" {
+		if req.Action != "send" {
 			return nil
 		}
 		_, err := WriterFrom(ctx).Create("quote_line", map[string]any{"memo": "sent", "quote_id": rec["id"]})
@@ -71,34 +71,38 @@ func (s *matchSeen) all() []Request {
 // A Match is given the write's own request: the Move of a move, the Old and New records without their Secret, and for a write a hook
 // made through the Writer the request of the outer write, copied for each call so that a Match that changes it changes nothing for
 // the next. Event.Tags reaches the handler's Func, and the Func's own copy is not the stored row.
+//
+//testhygiene:serial writes lineHooked, package state other tests share
 func TestAMatchSeesTheMoveTheOuterWriteAndNoSecret(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var quotes, lines, after matchSeen
 		qs, ls := &sink{}, &sink{}
 		tagOf := func(r Request) []string {
-			if r.Move == "" {
+			if r.Action == "" {
 				return nil // a create: no row
 			}
-			return []string{"move:" + r.Move}
+			return []string{"move:" + r.Action}
 		}
 		verify := func(context.Context, string) (Principal, error) { // an actor, so Quote keeps writers
 			return Principal{Actor: "alice", Audience: []string{"http://127.0.0.1"}}, nil
 		}
 		_, ts := mk(t, []Interface{Quote{}, QuoteLine{}},
 			WithAuth("http://127.0.0.1", verify, "https://idp.example.com"),
-			WithHandler(Handler{Name: "q", Func: qs.handle, Resources: []string{"quote"}, Match: func(r Request) []string { quotes.add(r); return tagOf(r) }}),
-			WithHandler(Handler{Name: "lines", Func: ls.handle, Resources: []string{"quote_line"}, Match: func(r Request) []string {
+			withHandler(Handler{Name: "q", Func: qs.handle, Resources: []string{"quote"}, Match: func(_ context.Context, r Request) []string { quotes.add(r); return tagOf(r) }}),
+			withHandler(Handler{Name: "lines", Func: ls.handle, Resources: []string{"quote_line"}, Match: func(_ context.Context, r Request) []string {
 				lines.add(r)
-				if r.Outer != nil { // a Match that changes what it was given...
-					r.Outer.Old["status"], r.Outer.Move = "mangled", "mangled"
+				if r.Outer != nil {
+					r.Outer.Old["status"], r.Outer.Action = "mangled", "mangled"
 				}
-				r.New["memo"] = "mangled" // ...its own record too
+				r.New["memo"] = "mangled"
 				return []string{"line"}
 			}}),
-			WithHandler(Handler{Name: "after", Func: ls.handle, Resources: []string{"quote_line"}, Match: func(r Request) []string { // ...changes nothing for the next
+
+			withHandler(Handler{Name: "after", Func: ls.handle, Resources: []string{"quote_line"}, Match: func(_ context.Context, r Request) []string {
 				after.add(r)
 				return []string{"x"}
 			}}),
+
 			quick)
 		send := func(method, path, body string, h ...string) (int, http.Header, string) {
 			return hdo(t, method, ts.URL+path, body, append(h, "Authorization", "Bearer t")...)
@@ -114,7 +118,7 @@ func TestAMatchSeesTheMoveTheOuterWriteAndNoSecret(t *testing.T) {
 			}
 		}
 		qr := quotes.all()
-		if len(qr) != 3 || qr[0].Move != "" || qr[1].Move != "send" || qr[2].Move != "pay" || qr[0].Old != nil || qr[1].Old["status"] != "draft" || qr[1].New["status"] != "sent" {
+		if len(qr) != 3 || qr[0].Action != "" || qr[1].Action != "send" || qr[2].Action != "pay" || qr[0].Old != nil || qr[1].Old["status"] != "draft" || qr[1].New["status"] != "sent" {
 			t.Fatalf("the quote's Match saw %+v", qr)
 		}
 		for i, r := range qr {
@@ -126,10 +130,10 @@ func TestAMatchSeesTheMoveTheOuterWriteAndNoSecret(t *testing.T) {
 			}
 		}
 		lr, ar := lines.all(), after.all()
-		if len(lr) != 1 || len(ar) != 1 || lr[0].Op != OpCreate || lr[0].Move != "" || lr[0].Outer == nil || lr[0].Outer.Resource != "quote" || ar[0].Outer == nil {
+		if len(lr) != 1 || len(ar) != 1 || lr[0].Op != OpCreate || lr[0].Action != "" || lr[0].Outer == nil || lr[0].Outer.Resource != "quote" || ar[0].Outer == nil {
 			t.Fatalf("the line's Matches saw %+v and %+v", lr, ar)
 		}
-		if ar[0].Outer.Move != "send" || ar[0].Outer.Old["status"] != "draft" {
+		if ar[0].Outer.Action != "send" || ar[0].Outer.Old["status"] != "draft" {
 			t.Errorf("the Outer of the next Match is %+v: the change of the one before reached it", ar[0].Outer)
 		}
 		if _, has := ar[0].Outer.Old["pin"]; has {
@@ -179,17 +183,20 @@ func TestAMatchSeesTheMoveTheOuterWriteAndNoSecret(t *testing.T) {
 
 // A handler without a Match and one with it, on one resource: a write the Match selects leaves a row of each and one it does not
 // select a row of the first only; each row is delivered once, with its tags or none.
+//
+//testhygiene:serial writes lineHooked, package state other tests share
 func TestAHandlerWithAMatchAndOneWithoutAreEachDeliveredOnce(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		all, sent := &sink{}, &sink{}
 		_, ts := mk(t, []Interface{Quote{}, QuoteLine{}},
-			WithHandler(Handler{Name: "all", Func: all.handle, Resources: []string{"quote"}}),
-			WithHandler(Handler{Name: "sent", Func: sent.handle, Resources: []string{"quote"}, Match: func(r Request) []string {
+			withHandler(Handler{Name: "all", Func: all.handle, Resources: []string{"quote"}}),
+			withHandler(Handler{Name: "sent", Func: sent.handle, Resources: []string{"quote"}, Match: func(_ context.Context, r Request) []string {
 				if r.New["status"] == "sent" {
 					return []string{"sent"}
 				}
 				return nil
 			}}),
+
 			quick)
 		c, _, b := hdo(t, "POST", ts.URL+"/quotes", `{}`)
 		var o struct{ ID string }
@@ -206,8 +213,8 @@ func TestAHandlerWithAMatchAndOneWithoutAreEachDeliveredOnce(t *testing.T) {
 		time.Sleep(150 * time.Millisecond)          // a delivery that repeats would show by now
 		all.ops(t, "create", "patch", "patch")
 		sent.ops(t, "patch")
-		if a[0].Tags != nil || a[1].Tags != nil || !slices.Equal(s[0].Tags, []string{"sent"}) || s[0].Move != "send" {
-			t.Errorf("the tags of the handler without a Match: %v %v, of the one with it: %v (move %q)", a[0].Tags, a[1].Tags, s[0].Tags, s[0].Move)
+		if a[0].Tags != nil || a[1].Tags != nil || !slices.Equal(s[0].Tags, []string{"sent"}) || s[0].Action != "send" {
+			t.Errorf("the tags of the handler without a Match: %v %v, of the one with it: %v (move %q)", a[0].Tags, a[1].Tags, s[0].Tags, s[0].Action)
 		}
 	})
 }

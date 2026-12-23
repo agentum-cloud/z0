@@ -8,9 +8,13 @@ import "slices"
 // The vocabulary of the rules of a resource: the actions a policy row names and the fields a Where accepts, read from the code that
 // checks them, never from a second list.
 
-// Actions are the names a policy row may use for an operation of r: the name of every catalogue row, and "read" for a get and a
-// list together.
-func (r Resource) Actions() []string {
+// ActionVocab are the names a policy row may use for an operation of r: the name of every catalogue row, and "read" for a get and a
+// list together. A Private resource has no operation: its rows name the delete its parents' cascade judges and the erase of retention, and
+// nothing else (no read: none of its records is ever shown).
+func (r Resource) ActionVocab() []string {
+	if r.Private {
+		return []string{string(OpDelete), string(OpErase)}
+	}
 	var out []string
 	for _, o := range Catalogue(r) {
 		out = append(out, o.Name)
@@ -18,7 +22,8 @@ func (r Resource) Actions() []string {
 	return append(out, "read")
 }
 
-// FieldVocab is a field a Where of r accepts, and the comparisons it takes. Query says the list's query string takes it too.
+// FieldVocab is a field a Where of r accepts, and the comparisons it takes. Query says the list's query string takes it too (never for a
+// Private resource, which has no list).
 type FieldVocab struct {
 	Name  string   `json:"name"`
 	Kind  string   `json:"kind"`
@@ -27,10 +32,40 @@ type FieldVocab struct {
 	Query bool     `json:"query,omitempty"`
 }
 
+// vocab is the vocabulary of a resource built once, by [Link]: it depends on the fields alone (never on the policy, the data or the
+// time), so the judge, which asks it for every question of every record of a page, does not rebuild it. fields is the slice it was built
+// from: a resource whose Fields were replaced or grown since Link has no valid cache and builds it again.
+type vocab struct {
+	fields []Field
+	list   []FieldVocab
+}
+
+func (r Resource) cached() ([]FieldVocab, bool) {
+	c := r.vocab
+	if c == nil || len(c.fields) != len(r.Fields) || len(r.Fields) > 0 && &c.fields[0] != &r.Fields[0] {
+		return nil, false
+	}
+	return c.list, true
+}
+
 // Vocabulary lists the fields a Where of r accepts (every declared field but a Secret, and the system columns), each with the
-// comparisons [Resource.fieldCmp] allows.
+// comparisons [Resource.fieldCmp] allows. A resource that [Link] made answers from the list it built then; the answer is the
+// caller's own copy, so nothing a caller changes reaches the next one.
 func (r Resource) Vocabulary() []FieldVocab {
-	names := []string{"id", "created_at", "updated_at", "created_by", "updated_by"}
+	list, ok := r.cached()
+	if !ok {
+		return r.buildVocabulary()
+	}
+	out := make([]FieldVocab, len(list))
+	for i, v := range list {
+		v.Cmps, v.Enum = slices.Clone(v.Cmps), slices.Clone(v.Enum)
+		out[i] = v
+	}
+	return out
+}
+
+func (r Resource) buildVocabulary() []FieldVocab {
+	names := []string{"id", "version", "created_at", "updated_at", "created_by", "updated_by", "created_kind", "created_via"}
 	for _, f := range r.Fields {
 		names = append(names, f.Name)
 	}
@@ -39,7 +74,7 @@ func (r Resource) Vocabulary() []FieldVocab {
 	for _, name := range names {
 		v := FieldVocab{Name: name, Cmps: []string{}}
 		for _, op := range cmpOrder {
-			if t, _, err := r.fieldCmp(name, op); err == nil {
+			if t, err := r.fieldCmp(name, op); err == nil {
 				v.Kind = Types[t].Name
 				v.Cmps = append(v.Cmps, string(op))
 			}
@@ -52,34 +87,14 @@ func (r Resource) Vocabulary() []FieldVocab {
 		if f, ok := r.Field(name); ok {
 			v.Enum = slices.Clone(f.Enum)
 		}
-		v.Query = slices.ContainsFunc(params, func(p Param) bool { return p.Field == name })
+		v.Query = !r.Private && slices.ContainsFunc(params, func(p Param) bool { return p.Field == name }) // a Private resource has no list to query
 		out = append(out, v)
+	}
+	if _, declared := r.Field(WritersName); r.Writers && !declared { // a set, read by a row in the where of an aggregate: no filter or sort takes it
+		out = append(out, FieldVocab{Name: WritersName, Kind: "[]" + Types[String].Name, Cmps: []string{}})
 	}
 	return out
 }
 
 // cmpOrder is the order the catalogue lists the comparisons in: every key of [Cmps], once (a test holds it to that).
 var cmpOrder = []Cmp{Eq, In, Gt, Gte, Lt, Lte}
-
-// ScopeImplication is what holding Scope gives beyond itself.
-type ScopeImplication struct {
-	Scope   string   `json:"scope"`
-	Gives   []string `json:"gives"`              // the other scope names it counts as: the read of the resource
-	OwnRead bool     `json:"own_read,omitempty"` // it reads only the records its actor created
-}
-
-// Implications says, for each scope name of r, what it gives beyond itself, by asking [HoldsScope] and [Resource.CheckScopes].
-func (r Resource) Implications() []ScopeImplication {
-	var out []ScopeImplication
-	for _, s := range r.ScopeNames() {
-		im := ScopeImplication{Scope: s, Gives: []string{}}
-		for _, want := range r.ScopeNames() {
-			if want != s && HoldsScope([]string{s}, want) {
-				im.Gives = append(im.Gives, want)
-			}
-		}
-		_, im.OwnRead = r.CheckScopes([]string{s}, Request{Op: OpList})
-		out = append(out, im)
-	}
-	return out
-}

@@ -6,9 +6,7 @@ package settings_test
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -16,11 +14,12 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/contrib/settings"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // An MCP client reads a setting and patches it with the version it read: the overrides are an ordinary resource.
 func TestMCPPatchesASetting(t *testing.T) {
+	t.Parallel()
 	g := newRig(t)
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(context.Background(),
 		&mcp.StreamableClientTransport{Endpoint: g.ts.URL + "/mcp", HTTPClient: &http.Client{Transport: bearer{"admin"}}}, nil)
@@ -56,6 +55,7 @@ func TestMCPPatchesASetting(t *testing.T) {
 
 // The outbox handler on settings receives each change with its ids and metadata, and no value of a Redacted setting.
 func TestTheChangeEventNamesTheChange(t *testing.T) {
+	t.Parallel()
 	g := newRig(t)
 	if code, body := do(t, g.ts.URL, "admin", "PATCH", "/settings/"+g.idSecret, `{"value":"\"a\""}`, "If-Match", `"1.z0"`); code != 200 {
 		t.Fatalf("patch: %d %s", code, body)
@@ -65,7 +65,7 @@ func TestTheChangeEventNamesTheChange(t *testing.T) {
 		var e z0.Event
 		select {
 		case e = <-g.events:
-		case <-time.After(5 * time.Second):
+		case <-time.After(pgtest.Patience):
 			t.Fatalf("no event: %v", got)
 		}
 		b, _ := json.Marshal(e)
@@ -79,83 +79,68 @@ func TestTheChangeEventNamesTheChange(t *testing.T) {
 	}
 }
 
-// A client cannot make a proposal an override in force: status is kept by the module, on create and on patch.
+// A client cannot take an override out of force: status is HookSet, so a body that names another value is the 400 generated, on patch.
 func TestAClientCannotSetStatusByPatch(t *testing.T) {
+	t.Parallel()
 	h := newHI(t)
 	id := str(h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","value":"50"}`), "id")
-	h.call("ann", "PATCH", "/settings/"+id, `{"status":"active"}`)
-	h.call("ann", "PATCH", "/settings/"+id, `{"status":"active","value":"60"}`)
+	h.must(400, "ann", "PATCH", "/settings/"+id, `{"status":"inactive"}`)
+	h.must(400, "ann", "PATCH", "/settings/"+id, `{"status":"inactive","value":"60"}`)
 	_, m := h.call("ann", "GET", "/settings/"+id, "")
-	if str(m, "status") != "inactive" || m["value"] != nil {
-		t.Fatalf("a client put a proposal in force: %v", m)
+	if str(m, "status") != "active" || str(m, "value") != "50" {
+		t.Fatalf("a client took the override out of force: %v", m)
 	}
-	if got := h.probe(); got != "10 5 false" {
-		t.Fatalf("the probe says %q, want the default", got)
-	}
+	h.waitProbe("50 5")
 }
 
 // A restore brings an override back held to the bounds of the release that restores it.
 func TestRestoreIsHeldToTheBoundsOfNow(t *testing.T) {
-	newPG(t)
-	a, probeA := release(t, 100)
+	t.Parallel()
+	db := newPG(t)
+	a := release(t, db, 100)
 	id := str(a.must(201, "ann", "POST", "/settings", `{"key":"shop.api.page","value":"40"}`), "id")
 	a.must(204, "ann", "DELETE", "/settings/"+id, ``)
-	waitPG(t, probeA, "20 5 10")
-	n, _ := release(t, 30) // 40 is outside its bounds
-	etag := `"2.z0"`       // created at version 1, deleted at 2
+	a.waitProbe("20 5 10")
+	n := release(t, db, 30) // 40 is outside its bounds
+	etag := `"2.z0"`        // created at version 1, deleted at 2
 	if c, m := n.call("ann", "POST", "/settings/"+id+"/restore", ``, etag); c != 422 {
 		t.Fatalf("a restore of an override outside the bounds: %d %v", c, m)
 	}
-	if c, m := releaseHighPage(t).call("ann", "POST", "/settings/"+id+"/restore", ``, etag); c != 422 || !strings.Contains(fmt.Sprint(m), "proposal_required") {
-		t.Fatalf("a restore of an override whose key is now high impact: %d %v", c, m)
+	a.must(200, "ann", "POST", "/settings/"+id+"/restore", ``, etag)
+	a.waitProbe("40 5 10")
+}
+
+// A row the start of a narrower release stamped out_of_bounds, then deleted, is restored held to the
+// bounds of the release that restores it, as an active row is: 422 on the narrow release, 200 on the wide one, where it is in force at
+// once. A restore's hook only refuses, so the row keeps out_of_bounds until a start stamps it again: active at the next wide start.
+func TestRestoreOfAnOutOfBoundsRowIsHeldToTheBoundsOfNow(t *testing.T) {
+	t.Parallel()
+	db := newPG(t)
+	a := release(t, db, 100)
+	id := str(a.must(201, "ann", "POST", "/settings", `{"key":"shop.api.page","value":"40"}`), "id")
+	n := release(t, db, 30) // 40 is outside its bounds: its start stamps the row out_of_bounds
+	status := func(h hi) string {
+		_, m := h.call("ann", "GET", "/settings/"+id, "")
+		return str(m, "status")
+	}
+	if s := status(n); s != "out_of_bounds" {
+		t.Fatalf("after the narrow start: %s, want out_of_bounds", s)
+	}
+	a.must(204, "ann", "DELETE", "/settings/"+id, ``)
+	a.waitProbe("20 5 10")
+	etag := `"3.z0"` // created at version 1, stamped at 2, deleted at 3
+	if c, m := n.call("ann", "POST", "/settings/"+id+"/restore", ``, etag); c != 422 {
+		t.Fatalf("a restore of an out_of_bounds override outside the bounds: %d %v", c, m)
 	}
 	a.must(200, "ann", "POST", "/settings/"+id+"/restore", ``, etag)
-	waitPG(t, probeA, "40 5 10")
-}
-
-// A reset by a proposal of a low-impact key removes the override: the row keeps no value (the default is never written).
-func TestAResetByProposalWritesNoDefault(t *testing.T) {
-	h := newHI(t)
-	id := str(h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.fixed","value":"9"}`), "id")
-	h.must(200, "ann", "PATCH", "/settings/"+id, `{"proposal":"reset"}`)
-	if _, m := h.call("ann", "GET", "/settings/"+id, ""); m["value"] != nil || str(m, "status") != "inactive" || str(m, "proposal") != "none" {
-		t.Fatalf("a reset left %v", m)
+	a.waitProbe("40 5 10")
+	if got := n.probe(); got != "20 5 10" {
+		t.Errorf("the narrow release after the restore: %s, want its default", got)
 	}
-}
-
-// A reader without reveal is served while a release declares at most 60 open settings, and refused (fails closed) beyond.
-func TestTheScopeOfAReaderHoldsSixtyOpenSettings(t *testing.T) {
-	for n, want := range map[int]int{50: 200, 61: 403} {
-		var decl []z0.AnySetting
-		for i := 0; i < n; i++ {
-			decl = append(decl, &z0.Setting[int]{Key: fmt.Sprintf("shop.many.k%d", i), Default: 1, Min: 0, Max: 9})
-		}
-		app, err := z0.New([]z0.Interface{settings.Setting{}}, append(settings.Options(), z0.WithSettings(decl...), z0.InMemory(), z0.WithAuth(aud, verifyAll, "https://idp.test"))...)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ts := httptest.NewServer(app)
-		if code, body := do(t, ts.URL, "reader", "GET", "/settings", ""); code != want {
-			t.Errorf("%d open settings: %d %s", n, code, body)
-		}
-		if code, body := do(t, ts.URL, "reveal", "GET", "/settings", ""); code != 200 {
-			t.Errorf("%d open settings, a reveal reader: %d %s", n, code, body)
-		}
-		ts.Close()
-		app.Close()
+	if s := status(a); s != "out_of_bounds" {
+		t.Errorf("after the restore: %s, want the status kept until a start", s)
 	}
-}
-
-// releaseHighPage is a release that declares shop.api.page high impact (it was low impact when an override was stored and deleted).
-func releaseHighPage(t *testing.T) hi {
-	t.Helper()
-	page := &z0.Setting[int]{Key: "shop.api.page", Default: 20, Min: 1, Max: 100, Live: true, HighImpact: true}
-	app, err := z0.New([]z0.Interface{settings.Setting{}}, append(settings.Options(), z0.WithSettings(page), z0.WithAuth(aud, verifyHI, "https://idp.test"))...)
-	if err != nil {
-		t.Fatal(err)
+	if s := status(release(t, db, 100)); s != "active" {
+		t.Errorf("after the next wide start: %s, want active", s)
 	}
-	t.Cleanup(app.Close)
-	ts := httptest.NewServer(app)
-	t.Cleanup(ts.Close)
-	return hi{t, ts.URL}
 }

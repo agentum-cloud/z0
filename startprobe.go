@@ -18,37 +18,37 @@ import (
 // in a container. It is the deployment's decision, so it is not an option of the code.
 const allowNoSignIn = "Z0_ALLOW_NO_SIGN_IN"
 
-// unshownText is what a start message says of a rule that failed or panicked for the request with no user.
-const unshownText = "the rule could not be shown to deny a request with no user"
-
 // openResource is a resource some rule lets a request with no user do something on, with the operations (and moves) it names.
 type openResource struct {
 	plural, name string
-	ruled        bool // false: no rule at all (WithUnsafeOpenAccess)
 	ops          []string
-	unshown      bool // a rule failed or panicked for a request with no user: it could not be shown to deny it
 }
 
-// openResources asks the rule of every resource, once, in one read-only transaction of the store, whether a request with no user may do
+// openResources asks the table of every resource, once, in one read-only transaction of the store, whether a request with no user may do
 // anything (engine.NoUserOps). Under WithAuth it asks nothing: the verifier must name an actor (an empty one is a 500, never let in), so
 // a rule never sees such a request, and a visitor (WithAnonymous) is the gate of its own.
-func (a *App) openResources(ctx context.Context, rs []model.Resource, c config) ([]openResource, error) {
+func (a *App) openResources(ctx context.Context, rs []model.Resource, c config) (open []openResource, err error) {
 	if c.auth != nil {
 		return nil, nil
 	}
-	var open []openResource
+	defer func() { // a panic of the judge on a table at start is a refusal to start, not a crash (the type only: never a value of the app)
+		if p := recover(); p != nil {
+			open, err = nil, fmt.Errorf("the start probe: a table panicked the judge (%T): the start cannot say whether a request with no user is let in", p)
+		}
+	}()
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	now := time.Now()
-	err := a.store.View(ctx, func(tx model.Tx) error {
+	err = a.store.View(ctx, func(tx model.Tx) error {
 		memo := engine.NewMemo()
 		for _, r := range rs {
-			ops, unshown, err := engine.NoUserOps(ctx, tx, r, now, memo)
+			r = a.peers[r.Name] // the resource as the engine serves it: the judge is its one rule, and it reads its peers
+			ops, err := engine.NoUserOps(ctx, tx, r, now, memo)
 			if err != nil {
 				return err // the database or the clock, not a rule: the start cannot say, so it fails
 			}
 			if len(ops) > 0 {
-				open = append(open, openResource{plural: r.Plural, name: r.Name, ruled: r.Policy != nil, ops: ops, unshown: unshown})
+				open = append(open, openResource{plural: r.Plural, name: r.Name, ops: ops})
 			}
 		}
 		return nil
@@ -61,15 +61,7 @@ func described(open []openResource) (plurals, rules string) {
 	var ps, rs []string
 	for _, o := range open {
 		ps = append(ps, o.plural)
-		if o.ruled {
-			r := fmt.Sprintf("rule of %s: %s", o.name, strings.Join(o.ops, ", "))
-			if o.unshown {
-				r += " (" + unshownText + ")"
-			}
-			rs = append(rs, r)
-		} else {
-			rs = append(rs, fmt.Sprintf("%s, no rule: %s", openAccessName, strings.Join(o.ops, ", ")))
-		}
+		rs = append(rs, fmt.Sprintf("rule of %s: %s", o.name, strings.Join(o.ops, ", ")))
 	}
 	return strings.Join(ps, ", "), strings.Join(rs, "; ")
 }
@@ -90,6 +82,6 @@ func noSignIn(open []openResource, addr, ack string) (text string, refuse bool) 
 		return fmt.Sprintf("z0: warning: %s=1: %s are open to anyone who reaches %s\n", allowNoSignIn, plurals, addr), false
 	}
 	return fmt.Sprintf("z0: %s let a request with no user in (%s), and z0 would listen on %s.\n"+
-		"  fix: add a login (WithAuth, docs/auth.md; contrib/identity) and make the rule refuse a request with no user (z0 init's Owned: set devNoLogin false)\n"+
+		"  fix: add a login (WithAuth, docs/auth.md; contrib/identity) and make a table refuse a request with no user (docs/policy.md)\n"+
 		"  for a trial only: %s=1\n", plurals, rules, addr, allowNoSignIn), true
 }

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -108,6 +109,7 @@ func scenario(t *testing.T, cs *mcp.ClientSession, wantPrefix string) {
 
 // The entry offers the batch as a control, and run does it like any other.
 func TestMCPRunsTheBatchOfTheEntry(t *testing.T) {
+	t.Parallel()
 	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}}))
 	t.Cleanup(ts.Close)
 	cs := mcpSession(t, ts.URL+"/mcp")
@@ -119,6 +121,7 @@ func TestMCPRunsTheBatchOfTheEntry(t *testing.T) {
 }
 
 func TestMCPOpensAndRunsOverHTTP(t *testing.T) {
+	t.Parallel()
 	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}}))
 	t.Cleanup(ts.Close)
 	cs := mcpSession(t, ts.URL+"/mcp")
@@ -130,6 +133,7 @@ func TestMCPOpensAndRunsOverHTTP(t *testing.T) {
 
 // /mcp keeps no session, so a GET has no stream to open and no message to wait for: it answers 405 (docs/mcp.md).
 func TestMCPKeepsNoSessionSoAGetIs405(t *testing.T) {
+	t.Parallel()
 	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}}))
 	t.Cleanup(ts.Close)
 	if code, _ := send(t, "GET", ts.URL+"/mcp", "", "", "Accept", "text/event-stream"); code != 405 {
@@ -138,6 +142,7 @@ func TestMCPKeepsNoSessionSoAGetIs405(t *testing.T) {
 }
 
 func TestMCPUnderABasePathBehindAProxy(t *testing.T) {
+	t.Parallel()
 	mux := http.NewServeMux()
 	mux.Handle("/api/", http.StripPrefix("/api", handlerFor(t, []Interface{Order{}}, WithBasePath("/api"))))
 	ts := httptest.NewServer(mux)
@@ -146,6 +151,7 @@ func TestMCPUnderABasePathBehindAProxy(t *testing.T) {
 }
 
 func TestTheDocumentsDoNotListMCPAndWithoutMCPRemovesIt(t *testing.T) {
+	t.Parallel()
 	h := handlerFor(t, []Interface{Order{}})
 	if w := call(h, "GET", "/", ""); w.Code != 200 || strings.Contains(w.Body.String(), "mcp") {
 		t.Errorf("the entry names mcp: %d %s", w.Code, w.Body)
@@ -171,6 +177,7 @@ func TestTheDocumentsDoNotListMCPAndWithoutMCPRemovesIt(t *testing.T) {
 }
 
 func TestMCPRefusesAHostileHrefInTheProcess(t *testing.T) {
+	t.Parallel()
 	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}}, WithBasePath("/api")))
 	t.Cleanup(ts.Close)
 	cs := mcpSession(t, ts.URL+"/mcp")
@@ -196,9 +203,9 @@ func mcpCommandRunOf(t *testing.T, rs []Interface, in string, want int, getenv f
 	defer cancel()
 	pr, pw := io.Pipe()
 	done := make(chan int, 1)
-	go func() { done <- run(ctx, []string{"mcp"}, getenv, pr, &o, &e, rs) }()
+	go func() { done <- run(ctx, []string{"mcp"}, getenv, pr, &o, &e, rs, allowAllSeed(rs)...) }()
 	go func() { _, _ = io.WriteString(pw, in) }() // run may end without reading
-	for deadline := time.Now().Add(10 * time.Second); want > 0 && strings.Count(o.String(), "\n") < want && time.Now().Before(deadline); {
+	for deadline := time.Now().Add(pgtest.Patience); want > 0 && strings.Count(o.String(), "\n") < want && time.Now().Before(deadline); {
 		select {
 		case code = <-done:
 			return o.String(), e.String(), code
@@ -211,10 +218,11 @@ func mcpCommandRunOf(t *testing.T, rs []Interface, in string, want int, getenv f
 }
 
 func TestTheMcpCommandAnswersOnStdio(t *testing.T) {
+	t.Parallel()
 	in := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}` + "\n" +
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"open","arguments":{}}}` + "\n"
-	out, errs, code := mcpCommandRun(t, in, 2, envOf("Z0_STORE", "memory"))
+	out, errs, code := mcpCommandRun(t, in, 2, pgEnv(t, []Interface{Order{}}))
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errs)
 	}
@@ -234,13 +242,12 @@ func TestTheMcpCommandAnswersOnStdio(t *testing.T) {
 }
 
 func TestTheMcpCommandHasTheStoreRulesOfServe(t *testing.T) {
-	for _, env := range [][]string{nil, {"Z0_STORE", "memory", "DATABASE_URL", "postgres://x"}} {
-		out, errs, code := mcpCommandRun(t, "", 0, envOf(env...))
-		if code != 2 || out != "" || !strings.Contains(errs, "z0:") {
-			t.Errorf("%v: exit %d, stdout %q, stderr %q", env, code, out, errs)
-		}
+	t.Parallel()
+	out, errs, code := mcpCommandRun(t, "", 0, envOf())
+	if code != 2 || out != "" || !strings.Contains(errs, "z0:") {
+		t.Errorf("no store: exit %d, stdout %q, stderr %q", code, out, errs)
 	}
-	if code, _, _ := do(t, envOf("Z0_STORE", "memory"), []Interface{Order{}}, "mcp", "extra"); code != 2 {
+	if code, _, _ := do(t, pgEnv(t, []Interface{Order{}}), []Interface{Order{}}, "mcp", "extra"); code != 2 {
 		t.Errorf("an argument: exit %d", code)
 	}
 	if _, _, errs := do(t, envOf(), nil, "bogus"); !strings.Contains(errs, "mcp") {
@@ -248,6 +255,7 @@ func TestTheMcpCommandHasTheStoreRulesOfServe(t *testing.T) {
 	}
 }
 
+//testhygiene:serial it measures the heap of the process
 func TestMCPNumbersWritesAndSessions(t *testing.T) {
 	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}}))
 	t.Cleanup(ts.Close)

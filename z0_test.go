@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/migrate"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 var update = flag.Bool("update", false, "rewrite testdata golden files")
@@ -44,7 +44,7 @@ func handlerFor(t *testing.T, schemas []Interface, opts ...Option) http.Handler 
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := newHandler(rs, memstore.New(rs...), newConfig(opts))
+	h, err := newHandler(rs, testdb.NewStore(t, rs...), newConfig(opts))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,6 +62,7 @@ func call(h http.Handler, method, path, body string) *httptest.ResponseRecorder 
 }
 
 func TestPostThenGet(t *testing.T) {
+	t.Parallel()
 	h := handlerFor(t, []Interface{Order{}})
 	w := call(h, "POST", "/orders", `{"number":"A1"}`)
 	if w.Code != 201 {
@@ -77,6 +78,7 @@ func TestPostThenGet(t *testing.T) {
 }
 
 func TestOpenAPIIsServed(t *testing.T) {
+	t.Parallel()
 	w := call(handlerFor(t, []Interface{Order{}}), "GET", "/openapi.json", "")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "/orders") {
 		t.Fatalf("%d %s", w.Code, w.Body)
@@ -84,6 +86,7 @@ func TestOpenAPIIsServed(t *testing.T) {
 }
 
 func TestTheExplorerIsOnUnlessRemoved(t *testing.T) {
+	t.Parallel()
 	on := call(handlerFor(t, []Interface{Order{}}), "GET", "/_explorer", "")
 	if on.Code != 200 || !strings.HasPrefix(on.Header().Get("Content-Type"), "text/html") {
 		t.Fatalf("%d %q", on.Code, on.Header().Get("Content-Type"))
@@ -94,6 +97,7 @@ func TestTheExplorerIsOnUnlessRemoved(t *testing.T) {
 }
 
 func TestWithBasePath(t *testing.T) {
+	t.Parallel()
 	h := handlerFor(t, []Interface{Order{}}, WithBasePath("/api"))
 	w := call(h, "GET", "/", "")
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "/api/orders") {
@@ -103,6 +107,7 @@ func TestWithBasePath(t *testing.T) {
 
 // What the DDL of the tests' schema is.
 func TestDDLGolden(t *testing.T) {
+	t.Parallel()
 	rs, err := resources([]Interface{Order{}})
 	if err != nil {
 		t.Fatal(err)
@@ -139,6 +144,7 @@ type bareEnum struct{ Schema }
 func (bareEnum) Fields() []Field { return []Field{Enum("a")} }
 
 func TestABadSchemaIsRefusedByName(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		schema Interface
 		want   string
@@ -230,6 +236,7 @@ func (News) Fields() []Field           { return []Field{String("a")} }
 
 // A name or a plural is a table: a library upgrade must not rename one.
 func TestNamesAndPluralsAreFixed(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		schema       Interface
 		name, plural string
@@ -253,6 +260,7 @@ func TestNamesAndPluralsAreFixed(t *testing.T) {
 // A type name that snake reads only by a guess (a run of three capitals or more and one lower-case letter) is refused, with the
 // spelling that reads without one (and the table it gives).
 func TestAnAmbiguousTypeNameIsRefused(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		schema Interface
 		want   string
@@ -284,6 +292,7 @@ func (Octopus) Fields() []Field { return []Field{String("a")} }
 func (Octopus) Plural() string  { return "octopodes" }
 
 func TestPluralCanBeOverridden(t *testing.T) {
+	t.Parallel()
 	if r, _, err := resourceOf(Octopus{}); err != nil || r.Plural != "octopodes" {
 		t.Errorf("%q %v", r.Plural, err)
 	}
@@ -305,29 +314,31 @@ func (s *safeBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return 
 func env(kv map[string]string) func(string) string { return func(k string) string { return kv[k] } }
 
 func TestRunExitCodes(t *testing.T) {
+	t.Parallel()
 	var out, errb bytes.Buffer
 	ctx := context.Background()
-	if c := run(ctx, []string{"migrate"}, env(nil), nil, &out, &errb, []Interface{Order{}}); c != 2 {
+	if c := run(ctx, []string{"migrate"}, env(nil), nil, &out, &errb, []Interface{Order{}}, allowAllSeed([]Interface{Order{}})...); c != 2 {
 		t.Errorf("an unknown command: %d", c)
 	}
-	if c := run(ctx, nil, env(map[string]string{"Z0_STORE": "memory"}), nil, &out, &errb, nil); c != 1 {
+	if c := run(ctx, nil, pgEnv(t, nil), nil, &out, &errb, nil, allowAllSeed(nil)...); c != 1 {
 		t.Errorf("an empty list: %d", c)
 	}
-	if c := run(ctx, nil, env(map[string]string{"Z0_STORE": "memory"}), nil, &out, &errb, []Interface{nilField{}}); c != 1 {
+	if c := run(ctx, nil, pgEnv(t, []Interface{nilField{}}), nil, &out, &errb, []Interface{nilField{}}, allowAllSeed([]Interface{nilField{}})...); c != 1 {
 		t.Errorf("a bad schema: %d", c)
 	}
 	errb.Reset()
-	if c := run(ctx, nil, env(nil), nil, &out, &errb, []Interface{Order{}}); c != 2 || !strings.Contains(errb.String(), "Z0_STORE=memory") {
+	if c := run(ctx, nil, env(nil), nil, &out, &errb, []Interface{Order{}}, allowAllSeed([]Interface{Order{}})...); c != 2 || !strings.Contains(errb.String(), "no store: set DATABASE_URL") {
 		t.Errorf("no store: %d %q", c, errb.String())
 	}
 }
 
 func TestRunServesAndStopsCleanly(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	var out, errb safeBuffer
 	code := make(chan int, 1)
 	go func() {
-		code <- run(ctx, []string{"serve"}, env(map[string]string{"Z0_STORE": "memory", "PORT": "0"}), nil, &out, &errb, []Interface{Order{}})
+		code <- run(ctx, []string{"serve"}, pgEnv(t, []Interface{Order{}}, "PORT", "0"), nil, &out, &errb, []Interface{Order{}}, allowAllSeed([]Interface{Order{}})...)
 	}()
 	for !strings.Contains(out.String(), "serving on") {
 		select {
@@ -351,11 +362,12 @@ func (kindSchema) Fields() []Field {
 
 // A Default and the Values of an Enum written as e and an accent are held and shown as one letter.
 func TestEnumAndDefaultAreNFC(t *testing.T) {
+	t.Parallel()
 	rs, err := resources([]Interface{kindSchema{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := newHandler(rs, memstore.New(rs...), newConfig(nil))
+	h, err := newHandler(rs, testdb.NewStore(t, rs...), newConfig(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -382,6 +394,7 @@ func (Bounded) Fields() []Field {
 
 // The limits a field declares are the limits of a write: a value on the bound passes, one past it answers 400 and names the field.
 func TestMinLenMaxLenMinAndMaxBoundAWrite(t *testing.T) {
+	t.Parallel()
 	h := handlerFor(t, []Interface{Bounded{}})
 	for name, c := range map[string]struct {
 		body  string

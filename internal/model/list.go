@@ -98,7 +98,8 @@ type Param struct {
 }
 
 // FilterParams lists the filter parameters of r in a fixed order: id_in, created_at and
-// updated_at ranges, then, for each field with Filter, name, its ranges, and _in for a Ref or an Enum.
+// updated_at ranges, then, for each field with Filter, name, _ne, _null for an Optional field (its Type is Bool: the value says
+// empty or not), _prefix for a Search field, _in for a Ref or an Enum, and its ranges.
 // OpenAPI, Validate and the handler all read it.
 func FilterParams(r Resource) []Param {
 	ps := []Param{{Name: "id_in", Field: "id", Type: Ref, Op: In}}
@@ -111,7 +112,14 @@ func FilterParams(r Resource) []Param {
 		if !f.Filter {
 			continue
 		}
-		ps = append(ps, Param{Name: f.Name, Field: f.Name, Type: f.Type, Op: Eq, Enum: f.Enum})
+		ps = append(ps, Param{Name: f.Name, Field: f.Name, Type: f.Type, Op: Eq, Enum: f.Enum},
+			Param{Name: f.Name + "_ne", Field: f.Name, Type: f.Type, Op: Ne, Enum: f.Enum})
+		if f.Optional { // a required field is never empty: ?name_null= is no parameter of it, as _in is none of an Int
+			ps = append(ps, Param{Name: f.Name + "_null", Field: f.Name, Type: Bool, Op: IsNull})
+		}
+		if f.Search {
+			ps = append(ps, Param{Name: PrefixParam(f.Name), Field: f.Name, Type: String, Op: Prefix})
+		}
 		if Cmps[In].Allows(f.Type, f.Enum != nil, false) {
 			ps = append(ps, Param{Name: f.Name + "_in", Field: f.Name, Type: f.Type, Op: In, Enum: f.Enum})
 		}
@@ -122,6 +130,42 @@ func FilterParams(r Resource) []Param {
 		}
 	}
 	return ps
+}
+
+// Where is the filter p asks with the value v (ParamValue's; a []any for a list): the comparison p.Op of the field, but for two. _ne is
+// "not equal to the value", an empty field included: SQL's IS DISTINCT FROM, written as an Any of IsNull and Ne (Ne alone is NULL on an
+// empty field, and a list of ANDed filters could never ask for it), so _ne=v&_null=false is "holds a value other than v". The Any carries
+// the Field, which the field mask of a read reads (engine.maskQuery). _null=true is IsNull, _null=false NotNull.
+func (p Param) Where(v any) Where {
+	switch p.Op {
+	case Ne:
+		return Where{Field: p.Field, Cmp: Any, Sub: []Where{{Field: p.Field, Type: p.Type, Cmp: IsNull}, {Field: p.Field, Type: p.Type, Cmp: Ne, Value: v}}}
+	case IsNull:
+		if v == false {
+			return Where{Field: p.Field, Type: p.Type, Cmp: NotNull}
+		}
+		return Where{Field: p.Field, Type: p.Type, Cmp: IsNull}
+	}
+	return Where{Field: p.Field, Type: p.Type, Cmp: p.Op, Value: v}
+}
+
+// PrefixParam is the name of the filter parameter that finds a record by the first letters of the Search field name.
+// Law: Prefix.prefix_noninterference
+func PrefixParam(name string) string { return name + "_prefix" }
+
+// TitleSearch is the Title field of r and the prefix parameter that finds a record of r by its first letters: "" for both when r has no
+// Title field, and "" for the parameter when its Title does not declare Search.
+func TitleSearch(r Resource) (title, param string) {
+	for _, f := range r.Fields {
+		if !f.Title {
+			continue
+		}
+		if f.Search {
+			return f.Name, PrefixParam(f.Name)
+		}
+		return f.Name, ""
+	}
+	return "", ""
 }
 
 // ExpandNames are the names ?expand= may take on r: its to-one edges (a Ref field is one), in the order of the declaration.

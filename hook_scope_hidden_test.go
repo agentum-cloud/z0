@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 func headersWithoutTheClock(h http.Header) string {
@@ -26,7 +28,8 @@ func headersWithoutTheClock(h http.Header) string {
 // Disclosure: the full answer (status, headers but Date, body with the id masked) of a hook scope refusal on a record the actor
 // cannot get equals the one of an absent id, for put, patch, a move, delete, restore.
 func TestAHiddenHookScopeRefusalIsTheAnswerOfAnAbsentIdByteForByte(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Coffer{}})
 		const alice, bob = "n-alice|", "n-bob|"
 		mk1 := func(tok, owner, mode string) string {
@@ -73,7 +76,8 @@ func TestAHiddenHookScopeRefusalIsTheAnswerOfAnAbsentIdByteForByte(t *testing.T)
 
 // Without WithAuth: the body has the scope member and no header.
 func TestAHookScopeRefusalWithoutWithAuthHasNoChallengeHeader(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		_, ts := mk(t, []Interface{Coffer{}})
 		req, _ := http.NewRequest("POST", ts.URL+"/coffers", strings.NewReader(`{"owner":"x","mode":"create:scope"}`))
 		req.Header.Set("Content-Type", "application/json")
@@ -92,7 +96,8 @@ func TestAHookScopeRefusalWithoutWithAuthHasNoChallengeHeader(t *testing.T) {
 
 // A batch: the errors item of a create refused for scopes.
 func TestAHookScopeRefusalOfABatchCreateNamesItsItem(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Coffer{}})
 		c, h, b := f.call("n-alice|", "POST", "/batch", `{"operations":[{"resource":"coffers","op":"create","body":{"owner":"n-alice"}},{"resource":"coffers","op":"create","body":{"owner":"n-alice","mode":"create:scope"}}]}`)
 		wantScope(t, "batch create", c, h, b, "coffers:update")
@@ -116,11 +121,15 @@ func (Ajar) Hook() Hook {
 	}
 }
 func TestTheHookOfAClosedResourceAsksForScopesOnACreate(t *testing.T) {
-	f := newScoped(t, memoryApp, []Interface{Coffer{}, Ajar{}})
+	t.Parallel()
+	f := newScoped(t, postgresApp, []Interface{Coffer{}, Ajar{}})
 	c, h, b := f.call("n-alice|", "POST", "/ajars", `{"text":"no"}`)
-	t.Logf("closed create, hook scope: %d %s %s", c, h.Get("WWW-Authenticate"), b)
+	wantScope(t, "closed create, hook asks", c, h, b, "opens:x")
+	// the hook passes: the closed resource's own refusal stands, a plain 403 that asks for no scope
 	c, _, b = f.call("n-alice|", "POST", "/ajars", `{"text":"yes"}`)
-	t.Logf("closed create, hook ok: %d %s", c, b)
+	if code, scope := problemOf(b); c != 403 || code != "forbidden" || scope != "" {
+		t.Errorf("closed create, hook ok: %d %s, want the plain 403 forbidden", c, b)
+	}
 }
 
 // The retry: a hook whose Reader met a real 40001 and that asks for scopes anyway; the write is run again (second attempt allowed).
@@ -162,7 +171,12 @@ type TurnLog struct{ Schema }
 func (TurnLog) Fields() []Field { return []Field{String("text").MaxLen(20)} }
 
 func TestAHookScopeRefusalAfterARealSerializationFailureIsRetried(t *testing.T) {
-	url := writerServer(t, true, Turnstile{}, TurnLog{})
+	t.Parallel()
+	// the Turnstile hook reads package globals; this is their only test, so each run makes them new (a second run closed the closed channels)
+	r18Attempts.Store(0)
+	r18Wait, r18Ready = make(chan struct{}), make(chan struct{})
+	r18ReaderErr.Store("")
+	url := writerServer(t, Turnstile{}, TurnLog{})
 	batch := func(tag string) (int, string) {
 		c, _, b := saleCall(t, "POST", url+"/batch", "", fmt.Sprintf(`{"operations":[{"resource":"turn_logs","op":"create","body":{"text":"%s"}},{"resource":"turnstiles","op":"create","body":{"text":"%s"}}]}`, tag, tag))
 		return c, b
@@ -173,7 +187,7 @@ func TestAHookScopeRefusalAfterARealSerializationFailureIsRetried(t *testing.T) 
 	wg.Go(func() { c1, b1 = batch("t1") })
 	select {
 	case <-r18Ready:
-	case <-time.After(10 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("t1 never reached its hook")
 	}
 	c2, b2 := batch("t2")
@@ -181,7 +195,7 @@ func TestAHookScopeRefusalAfterARealSerializationFailureIsRetried(t *testing.T) 
 	wg.Wait()
 	t.Logf("t2: %d %s", c2, b2)
 	t.Logf("t1: %d %s; attempts %d; reader error %v", c1, b1, r18Attempts.Load(), r18ReaderErr.Load())
-	if r18ReaderErr.Load() == nil {
+	if v, _ := r18ReaderErr.Load().(string); v == "" {
 		t.Skip("no 40001 met by the reader")
 	}
 	if c1 != 200 || r18Attempts.Load() != 2 {

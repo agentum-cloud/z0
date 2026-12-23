@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // rowCount is a FileStore that counts the rows that are live: from NewFile until DropFile.
@@ -74,16 +74,16 @@ func uploadServer(t *testing.T) (*httptest.Server, *rowCount) {
 	t.Helper()
 	avatar := model.Resource{Name: "avatar", Plural: "avatars", Fields: []model.Field{
 		{Name: "photo", Type: model.File, MaxSize: 1000, Accept: []string{"image/png"}, Optional: true},
-	}, Policy: func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }}
+	}, Judge: func(context.Context, model.Reader, model.Request) (model.Verdict, error) { return model.Allow(), nil }}
 	rs := model.Link([]model.Resource{avatar})
-	st := memstore.New(rs...)
+	st := testdb.NewStore(t, rs...)
 	rows := &rowCount{FileStore: st.(model.FileStore), live: map[string]bool{}}
 	h, err := Handler(rs, st, WithFiles(st.(model.FileStore).DefaultStorage(), rows))
 	if err != nil {
 		t.Fatal(err)
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(uploadAnswer)) // the deadline limits (cli.go) sets at the start of a request
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(uploadAnswer.Get())) // the deadline limits (cli.go) sets at the start of a request
 		h.ServeHTTP(w, r.WithContext(model.WithActor(r.Context(), model.Actor{ID: "ann"})))
 	}))
 	t.Cleanup(srv.Close)
@@ -92,10 +92,12 @@ func uploadServer(t *testing.T) (*httptest.Server, *rowCount) {
 
 // An upload that stalls longer than the idle time, or that trickles past the time the whole upload has, is cut with a 400 and leaves
 // no row; one that stays under both finishes.
+//
+//testhygiene:serial writes uploadAnswer, package state other tests share; writes uploadIdle, package state other tests share; writes uploadRate, package state other tests share
 func TestUploadDeadlines(t *testing.T) {
-	idle, rate := uploadIdle, uploadRate
-	t.Cleanup(func() { uploadIdle, uploadRate = idle, rate })
-	uploadIdle, uploadRate = 300*time.Millisecond, 1000 // the whole upload has 0.3 s and MaxSize/1000 s: 1.3 s here
+	t.Cleanup(func() { uploadIdle.Reset(); uploadRate.Reset() })
+	uploadIdle.Set(300 * time.Millisecond)
+	uploadRate.Set(1000) // the whole upload has 0.3 s and MaxSize/1000 s: 1.3 s here
 
 	srv, rows := uploadServer(t)
 	if got := postTrickle(t, srv.URL, 1, 10, 900*time.Millisecond); got != 400 {
@@ -117,10 +119,12 @@ func TestUploadDeadlines(t *testing.T) {
 
 // The answer of a refused upload is written even when the body took longer than the time the answer is given: a 413 or a 400 found late
 // reaches the client, not a broken connection.
+//
+//testhygiene:serial writes uploadAnswer, package state other tests share; writes uploadIdle, package state other tests share
 func TestALateRefusalIsAnswered(t *testing.T) {
-	idle, answer := uploadIdle, uploadAnswer
-	t.Cleanup(func() { uploadIdle, uploadAnswer = idle, answer })
-	uploadIdle, uploadAnswer = 600*time.Millisecond, 200*time.Millisecond
+	t.Cleanup(func() { uploadIdle.Reset(); uploadAnswer.Reset() })
+	uploadIdle.Set(600 * time.Millisecond)
+	uploadAnswer.Set(200 * time.Millisecond)
 	srv, rows := uploadServer(t)
 
 	if got := postTrickle(t, srv.URL, 1, 500, 400*time.Millisecond); got != 413 { // 1100 bytes, the last 500 after the answer time

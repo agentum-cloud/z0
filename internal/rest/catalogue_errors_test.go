@@ -12,20 +12,22 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/engine"
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // The Errors of the catalogue are what the server answers: every code of a row is a problem code, and a probe per operation and code
 // makes the server answer it, or shows the row names a code it never sends. Codes every request can meet (unauthorized,
 // insufficient_scope, body_too_large, not_acceptable, invalid_host, invalid_origin, internal_error, no_such_path, method_not_allowed)
-// and the field codes of invalid_record (move_refused ...) are not listed by any row.
+// and the field codes of invalid_record (action_refused ...) are not listed by any row.
 
 func TestEveryCatalogueErrorIsAProblemCode(t *testing.T) {
+	t.Parallel()
 	rows := append(model.Catalogue(order), model.BatchOperation(newPbWorld(t).rs))
-	rows = append(rows, model.Catalogue(model.Resource{Name: "job", Plural: "jobs", Moves: []model.Move{{Name: "go", Field: "s", To: "x"}}})...)
+	rows = append(rows, model.Catalogue(model.Resource{Name: "job", Plural: "jobs", Actions: []model.Action{{Name: "go", Field: "s", To: "x"}}})...)
 	for _, o := range rows {
 		for _, c := range o.Errors {
 			if !slices.Contains(problemCodes, c) {
@@ -36,12 +38,12 @@ func TestEveryCatalogueErrorIsAProblemCode(t *testing.T) {
 }
 
 type pbWorld struct {
-	t                   *testing.T
-	fail                error
-	refuse, deny, scope atomic.Bool
-	ids                 map[string][]string
-	rs                  []model.Resource
-	serve               func(method, path, body string, hdr map[string]string) *httptest.ResponseRecorder
+	t                          *testing.T
+	fail, failRead             error
+	refuse, deny, scope, table atomic.Bool
+	ids                        map[string][]string
+	rs                         []model.Resource
+	serve                      func(method, path, body string, hdr map[string]string) *httptest.ResponseRecorder
 }
 
 type pbStore struct {
@@ -56,15 +58,25 @@ func (s pbStore) Do(ctx context.Context, f func(model.Tx) error) error {
 	return s.Store.Do(ctx, f)
 }
 
+func (s pbStore) View(ctx context.Context, f func(model.Tx) error) error {
+	if s.w.failRead != nil {
+		return s.w.failRead
+	}
+	return s.Store.View(ctx, f)
+}
+
 func newPbWorld(t *testing.T) *pbWorld {
 	t.Helper()
 	w := &pbWorld{t: t, ids: map[string][]string{}}
-	rule := func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+	rule := func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 		if w.deny.Load() && req.Op == model.OpDelete {
 			return model.Deny(), nil
 		}
+		if w.table.Load() && req.Op == model.OpDelete {
+			return model.Refuse("deals-access", "default", "undetermined", ""), nil
+		}
 		if w.scope.Load() && req.Op == model.OpDelete {
-			return model.Decision{}, &model.ScopeError{Scopes: []string{"admin"}}
+			return model.Verdict{}, &model.ScopeError{Scopes: []string{"admin"}}
 		}
 		return model.Allow(), nil
 	}
@@ -75,17 +87,17 @@ func newPbWorld(t *testing.T) *pbWorld {
 		return nil
 	}
 	rs := []model.Resource{
-		{Name: "client", Plural: "clients", Policy: rule, Hook: hook, Fields: []model.Field{{Name: "name", Type: model.String, Unique: true, MaxLength: 50}}},
-		{Name: "deal", Plural: "deals", Policy: rule, Hook: hook, Fields: []model.Field{
+		{Name: "client", Plural: "clients", Judge: rule, Hook: hook, Fields: []model.Field{{Name: "name", Type: model.String, Unique: true, MaxLength: 50}}},
+		{Name: "deal", Plural: "deals", Judge: rule, Hook: hook, Fields: []model.Field{
 			{Name: "client_id", Type: model.Ref, Target: "client"},
 			{Name: "status", Type: model.String, Enum: []string{"new", "paid", "closed"}, Default: "new", Strict: true},
 			{Name: "note", Type: model.String, Optional: true}},
-			Moves: []model.Move{{Name: "pay", Field: "status", To: "paid", From: []string{"new"}, Input: []string{"note"}}, // a move with a body, and one without
+			Actions: []model.Action{{Name: "pay", Field: "status", To: "paid", From: []string{"new"}, Input: []string{"note"}}, // a move with a body, and one without
 				{Name: "close", Field: "status", To: "closed", From: []string{"new"}}}},
-		{Name: "tag", Plural: "tags", Policy: rule, Fields: []model.Field{{Name: "label", Type: model.String, MaxLength: 50}}}, // no Hook, no edge
+		{Name: "tag", Plural: "tags", Judge: rule, Fields: []model.Field{{Name: "label", Type: model.String, MaxLength: 50}}}, // no Hook, no edge
 	}
 	w.rs = model.Link(rs)
-	h, err := Handler(rs, pbStore{memstore.New(rs...), w})
+	h, err := Handler(rs, pbStore{testdb.NewStore(t, rs...), w})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,19 +109,41 @@ func newPbWorld(t *testing.T) *pbWorld {
 		w.make("deal", fmt.Sprintf(`{"client_id":%q,"note":"r%d"}`, w.ids["client"][0], i))
 		w.make("tag", fmt.Sprintf(`{"label":"r%d"}`, i))
 	}
+	del := func(path string) {
+		if r := w.setup("DELETE", path, "", map[string]string{"If-Match": `"1"`}); r.Code/100 != 2 {
+			t.Fatalf("setup %s: %d %s", path, r.Code, r.Body)
+		}
+	}
 	for i := 2; i < 4; i++ {
-		w.serve("DELETE", "/deals/"+w.ids["deal"][i], "", map[string]string{"If-Match": `"1"`})
-		w.serve("DELETE", "/tags/"+w.ids["tag"][i], "", map[string]string{"If-Match": `"1"`})
+		del("/deals/" + w.ids["deal"][i])
+		del("/tags/" + w.ids["tag"][i])
 	}
 	for i := 4; i < 6; i++ { // two clients no deal names, deleted, for the restores of a client
-		id := w.make("client", fmt.Sprintf(`{"name":"r%d"}`, i))
-		w.serve("DELETE", "/clients/"+id, "", map[string]string{"If-Match": `"1"`})
+		del("/clients/" + w.make("client", fmt.Sprintf(`{"name":"r%d"}`, i)))
 	}
 	return w
 }
 
+// setup is serve for a write that only prepares a probe (not the answer the probe is about): a write that lost its retries to load (409
+// "contention", 503 "timeout") rolled back whole, so it is sent again, for a minute. A 503 "outcome_unknown" (the write may have happened)
+// or any other answer is returned as it is.
+func (w *pbWorld) setup(method, path, body string, hdr map[string]string) *httptest.ResponseRecorder {
+	r := w.serve(method, path, body, hdr)
+	for end := time.Now().Add(time.Minute); lostRetries(r) && time.Now().Before(end); {
+		r = w.serve(method, path, body, hdr)
+	}
+	return r
+}
+
+// lostRetries is the answer of a write that rolled back whole by the code of its problem.
+func lostRetries(r *httptest.ResponseRecorder) bool {
+	var p struct{ Code string }
+	_ = json.Unmarshal(r.Body.Bytes(), &p)
+	return r.Code == 503 && p.Code == "timeout" || r.Code == 409 && p.Code == "contention"
+}
+
 func (w *pbWorld) make(res, body string) string {
-	r := w.serve("POST", "/"+res+"s", body, nil)
+	r := w.setup("POST", "/"+res+"s", body, nil)
 	var rec map[string]any
 	if err := json.Unmarshal(r.Body.Bytes(), &rec); err != nil || r.Code != 201 {
 		w.t.Fatalf("setup %s: %d %s", res, r.Code, r.Body)
@@ -169,7 +203,7 @@ func (w *pbWorld) good(res string, row model.Operation, v int) pbReq {
 		q.body = body("u")
 	case model.BodyPatch:
 		q.body = body("p")
-	case model.BodyMove:
+	case model.BodyAction:
 		q.body = `{"note":"m"}`
 	}
 	if row.Version {
@@ -200,16 +234,25 @@ func (w *pbWorld) probe(res string, row model.Operation, code string) *httptest.
 			q.hdr["Idempotency-Key"] = "a b"
 		}
 	case "key_reused":
+		q = w.good(res, row, 1) // the first record of a client is named by a deal, so a delete of it answers 409 and keeps no key
 		q.hdr["Idempotency-Key"] = "k1"
 		if first := w.run(q); first.Code >= 300 {
 			w.t.Fatalf("%s %s: the first request answered %d %s", res, row.Name, first.Code, first.Body)
 		}
-		q = w.good(res, row, 1)
+		q = w.good(res, row, 0)
 		q.hdr["Idempotency-Key"] = "k1"
 	case "contention":
 		w.fail = model.ErrContention
 	case "outcome_unknown":
 		w.fail = model.ErrOutcomeUnknown
+	case "timeout":
+		if row.Method == "GET" {
+			w.failRead = model.ErrTimeout
+		} else { // a write whose first try outlasted the budget
+			w.fail = fmt.Errorf("%w: %w", model.ErrTimeout, model.ErrContention)
+		}
+	case "too_many_parameters":
+		w.failRead = &model.TooManyParameters{N: model.MaxParameters + 1}
 	case "database_refused":
 		w.fail = &model.DatabaseRefusal{Msg: "no"}
 	case "hook_refused":
@@ -219,9 +262,17 @@ func (w *pbWorld) probe(res string, row model.Operation, code string) *httptest.
 	case "invalid_query":
 		q.path += map[string]string{"list": "?limit=zzz", "get": "?expand=zzz"}[row.Name]
 	case "referenced":
+		if row.Name == "erase" { // a deleted client that a deleted deal still names
+			c := w.make("client", `{"name":"named"}`)
+			d := w.make("deal", fmt.Sprintf(`{"client_id":%q,"note":"x"}`, c))
+			w.serve("DELETE", "/deals/"+d, "", map[string]string{"If-Match": `"1"`})
+			w.serve("DELETE", "/clients/"+c, "", map[string]string{"If-Match": `"1"`})
+			q.path, q.id = "/clients/"+c+"/erase", c
+			break
+		}
 		q.path = "/clients/" + w.ids["client"][0]
 	case "invalid_record":
-		if row.Move != nil && row.Body == model.BodyNone { // the second step from the same state
+		if row.Action != nil && row.Body == model.BodyNone { // the second step from the same state
 			q.hdr["If-Match"] = w.run(q).Header().Get("ETag")
 		} else {
 			q.body = `{"bogus":1}`
@@ -251,26 +302,33 @@ func (w *pbWorld) probe(res string, row model.Operation, code string) *httptest.
 }
 
 func TestTheServerAnswersTheCodesOfARowAndOnlyThose(t *testing.T) {
+	t.Parallel()
 	candidates := []string{"invalid_body", "unsupported_media", "precondition_required", "precondition_failed", "invalid_header", "key_reused", "contention",
-		"outcome_unknown", "database_refused", "hook_refused", "not_found", "invalid_query", "referenced", "invalid_record", "unknown_reference", "unique_conflict"}
+		"outcome_unknown", "timeout", "too_many_parameters", "database_refused", "hook_refused", "not_found", "invalid_query", "referenced", "invalid_record", "unknown_reference", "unique_conflict"}
 	for _, res := range []string{"client", "deal", "tag"} {
 		for _, row := range model.Catalogue(newPbWorld(t).resource(res)) {
 			for _, code := range candidates {
 				listed := slices.Contains(row.Errors, code)
-				w := newPbWorld(t)
-				var r *httptest.ResponseRecorder
-				if possible(res, row, code) {
-					r = w.probe(res, row, code)
-				}
-				if r == nil {
+				if !possible(res, row, code) {
 					if listed {
 						t.Errorf("%s.%s lists %s, and no request of it can make the server answer it", res, row.Name, code)
 					}
 					continue
 				}
-				if got := slices.Contains(answered(r), code); got != listed {
-					t.Errorf("%s.%s: the probe for %s answered %d %v, the row lists %v", res, row.Name, code, r.Code, answered(r), row.Errors)
-				}
+				// one subtest, so one database, for each probe: its pool and its database go when the subtest ends (some 500 of them
+				// kept to the end of one test overrun the connections of the server)
+				t.Run(res+"."+row.Name+"."+code, func(t *testing.T) {
+					r := newPbWorld(t).probe(res, row, code)
+					if r == nil {
+						if listed {
+							t.Errorf("%s.%s lists %s, and no request of it can make the server answer it", res, row.Name, code)
+						}
+						return
+					}
+					if got := slices.Contains(answered(r), code); got != listed {
+						t.Errorf("%s.%s: the probe for %s answered %d %v, the row lists %v", res, row.Name, code, r.Code, answered(r), row.Errors)
+					}
+				})
 			}
 		}
 	}
@@ -289,6 +347,10 @@ func possible(res string, row model.Operation, code string) bool {
 		return row.Idempotent
 	case "contention", "outcome_unknown", "database_refused":
 		return row.Writes
+	case "timeout":
+		return row.Method == "GET" || row.Writes
+	case "too_many_parameters":
+		return row.Method == "GET"
 	case "hook_refused":
 		return row.Hooked
 	case "not_found":
@@ -296,9 +358,9 @@ func possible(res string, row model.Operation, code string) bool {
 	case "invalid_query":
 		return row.Name == "list" || row.Name == "get"
 	case "referenced":
-		return row.Name == "delete" && res == "client"
+		return (row.Name == "delete" || row.Name == "erase") && res == "client"
 	case "invalid_record":
-		return row.Body != model.BodyNone || row.Move != nil
+		return row.Body != model.BodyNone || row.Action != nil
 	case "unknown_reference":
 		return res == "deal" && (row.Body == model.BodyCreate || row.Body == model.BodyRecord || row.Body == model.BodyPatch)
 	case "unique_conflict":
@@ -313,6 +375,7 @@ func (w *pbWorld) resource(name string) model.Resource {
 
 // The batch lists the union of the codes of its operations, and each is answered by a probe of POST /batch.
 func TestTheServerAnswersTheCodesOfTheBatchAndOnlyThose(t *testing.T) {
+	t.Parallel()
 	op := func(s string) string { return `{"operations":[` + s + `]}` }
 	del := func(w *pbWorld, res, id, rest string) string {
 		return op(`{"resource":"` + res + `","op":"delete","id":"` + id + `"` + rest + `}`)
@@ -354,8 +417,16 @@ func TestTheServerAnswersTheCodesOfTheBatchAndOnlyThose(t *testing.T) {
 			w.deny.Store(true)
 			return del(w, "deals", w.ids["deal"][0], `,"if_match":1`), nil
 		},
+		"undetermined": func(w *pbWorld) (string, map[string]string) {
+			w.table.Store(true)
+			return del(w, "deals", w.ids["deal"][0], `,"if_match":1`), nil
+		},
 		"contention": func(w *pbWorld) (string, map[string]string) {
 			w.fail = model.ErrContention
+			return create("clients", `{"name":"c"}`), nil
+		},
+		"timeout": func(w *pbWorld) (string, map[string]string) {
+			w.fail = fmt.Errorf("%w: %w", model.ErrTimeout, model.ErrContention)
 			return create("clients", `{"name":"c"}`), nil
 		},
 		"outcome_unknown": func(w *pbWorld) (string, map[string]string) {
@@ -384,13 +455,13 @@ func TestTheServerAnswersTheCodesOfTheBatchAndOnlyThose(t *testing.T) {
 			t.Errorf("the probe for %s answered %d %s", code, r.Code, r.Body)
 		}
 		for _, c := range got {
-			if slices.Contains(problemCodes, c) && !slices.Contains(listed, c) { // the other codes are the field codes of an operation at fault
+			if c != model.CodeActionRefused && slices.Contains(problemCodes, c) && !slices.Contains(listed, c) { // the other codes are the field codes of an operation at fault, action_refused too (an answer's own code only of an outbox action, and this world has no outbox)
 				t.Errorf("the probe for %s answered %q, which the batch does not list (%v)", code, c, listed)
 			}
 		}
 	}
 	for _, c := range listed {
-		if _, ok := probes[c]; !ok {
+		if _, ok := probes[c]; !ok && c != "approval_refused" { // this world has no approval_request: TestSecondUseRefused (root) answers it for two items of a batch
 			t.Errorf("the batch lists %s, and no probe makes the server answer it", c)
 		}
 	}

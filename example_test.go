@@ -17,12 +17,10 @@ import (
 // Invoice is a resource: a type that embeds z0.Schema and lists its fields.
 type Invoice struct{ z0.Schema }
 
-// Policy lets a user read and change the invoices they created.
-func (Invoice) Policy() z0.Rule {
-	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		return z0.Allow(z0.Eq("created_by", req.Actor)), nil
-	}
-}
+// invoiceSeed is the permission table of the invoices: a user reads and changes the invoices they created, and nothing else is allowed.
+// An app writes its tables as data, through its API or a seed like this one (docs/policy.md).
+const invoiceSeed = `[{"name":"invoice","resource":"invoice","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],
+"default":{"effect":"deny"},"rows":[{"key":"own","when":{"field":"created_by","eq":{"ref":"$actor.id"}},"then":{"effect":"allow"}}]}}]`
 
 // Fields lists the fields of an invoice.
 func (Invoice) Fields() []z0.Field {
@@ -42,7 +40,9 @@ func ExampleSchema() {
 
 // New returns an http.Handler: mount it on your own server, behind your own authentication, which names the actor.
 func ExampleNew() {
-	app, err := z0.New([]z0.Interface{Invoice{}}, z0.InMemory())
+	store, drop := z0.PoolFor([]z0.Interface{Invoice{}}, z0.WithSeed([]byte(invoiceSeed))) // your own database: z0.WithPool(pool)
+	defer drop()
+	app, err := z0.New([]z0.Interface{Invoice{}}, store, z0.WithSeed([]byte(invoiceSeed)))
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -79,7 +79,9 @@ func ExampleWithAuth() {
 		}
 		return z0.Principal{}, z0.ErrInvalidToken
 	}
-	app, err := z0.New([]z0.Interface{Invoice{}}, z0.InMemory(), z0.WithAuth(api, verify, "https://idp.example.com"))
+	store, drop := z0.PoolFor([]z0.Interface{Invoice{}}, z0.WithSeed([]byte(invoiceSeed)))
+	defer drop()
+	app, err := z0.New([]z0.Interface{Invoice{}}, store, z0.WithSeed([]byte(invoiceSeed)), z0.WithAuth(api, verify, "https://idp.example.com"))
 	if err != nil {
 		fmt.Println(err)
 		return

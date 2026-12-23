@@ -8,6 +8,7 @@ package migrate
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"ariga.io/atlas/sql/migrate"
@@ -19,7 +20,8 @@ import (
 
 // Realm is the database of rs as Atlas sees it: the schema "public" with one
 // table per resource (model.Resource.Table) and the table of the
-// Idempotency-Keys, then the extra tables (the outbox of an app with a handler). It is what the diff, the check and
+// Idempotency-Keys, then the extra tables (the outbox of an app with a handler) and the marks of the folds of an app that declares one
+// (model.FoldsTable). It is what the diff, the check and
 // the DDL start from.
 func Realm(rs []model.Resource, extra ...model.Table) (*schema.Realm, error) {
 	if err := model.ValidateAll(rs); err != nil {
@@ -28,6 +30,9 @@ func Realm(rs []model.Resource, extra ...model.Table) (*schema.Realm, error) {
 	s := schema.New("public")
 	byName := map[string]*schema.Table{}
 	all := append(append(model.Tables(rs), model.KeysTable), extra...)
+	if model.HasFold(rs) {
+		all = append(all, model.FoldsTable)
+	}
 	for _, mt := range all {
 		t, err := table(mt)
 		if err != nil {
@@ -64,6 +69,12 @@ func table(mt model.Table) (*schema.Table, error) {
 			return nil, err
 		}
 		cols[c.Name] = schema.NewColumn(c.Name).SetType(typ).SetNull(c.Null)
+		if d := mt.Defaults[c.Name]; d != "" {
+			cols[c.Name].SetDefault(&schema.RawExpr{X: d})
+		}
+		if x := mt.Generated[c.Name]; x != "" { // Atlas writes STORED (PostgreSQL 18's default is VIRTUAL, so never by hand)
+			cols[c.Name].AddAttrs(&schema.GeneratedExpr{Expr: x, Type: "STORED"})
+		}
 		t.AddColumns(cols[c.Name])
 	}
 	pk := schema.NewPrimaryKey()
@@ -72,9 +83,26 @@ func table(mt model.Table) (*schema.Table, error) {
 	}
 	t.SetPrimaryKey(pk)
 	for _, ix := range mt.Indexes {
-		i := schema.NewIndex(ix.Name).SetUnique(ix.Unique)
+		i := schema.NewIndex(ix.Name).SetUnique(ix.Unique && !ix.Exclude)
 		for _, name := range ix.Columns {
 			i.AddColumns(cols[name])
+		}
+		if ix.Ops != "" { // the operator class of the one column: text_pattern_ops, for LIKE 'text%'
+			for _, p := range i.Parts {
+				p.AddAttrs(&postgres.IndexOpClass{Name: ix.Ops})
+			}
+		}
+		if ix.Contains { // USING gin (col jsonb_path_ops): col @> value
+			i.AddAttrs(&postgres.IndexType{T: "GIN"})
+			for _, p := range i.Parts {
+				p.AddAttrs(&postgres.IndexOpClass{Name: "jsonb_path_ops"})
+			}
+		}
+		if ix.Exclude { // EXCLUDE USING btree (a WITH =, b WITH =): the constraint that can be deferred
+			i.AddAttrs(postgres.ExcludeConstraint(ix.Name))
+			for _, p := range i.Parts {
+				p.AddAttrs(&postgres.Operator{Name: "="})
+			}
 		}
 		if ix.Live {
 			i.AddAttrs(&postgres.IndexPredicate{P: "(" + model.LiveSQL + ")"})
@@ -85,9 +113,51 @@ func table(mt model.Table) (*schema.Table, error) {
 		t.AddIndexes(i)
 	}
 	for _, c := range mt.Checks {
-		t.AddChecks(schema.NewCheck().SetName(mt.Name + "_check").SetExpr(c))
+		t.AddChecks(schema.NewCheck().SetName(c.Name).SetExpr(c.Expr))
 	}
 	return t, nil
+}
+
+// isExclude says the index is an exclusion constraint (what a deferred unique tuple is).
+func isExclude(i *schema.Index) bool {
+	for _, a := range i.Attrs {
+		if c, ok := a.(*postgres.Constraint); ok && c.IsExclude() {
+			return true
+		}
+	}
+	return false
+}
+
+// deferred is what Atlas does not write: it plans EXCLUDE ... WHERE (...) with no DEFERRABLE (package mode has no field for it), and
+// the predicate is the last thing of the clause, so the words follow it. Every exclusion z0 builds is a deferred unique tuple. Only the
+// plan has it: the realm that a drift or a diff compares is the declaration, where the database's own text has none.
+const deferred = " DEFERRABLE INITIALLY DEFERRED"
+
+func deferExclusions(changes []schema.Change) {
+	fix := func(i *schema.Index) {
+		if !isExclude(i) {
+			return
+		}
+		for _, a := range i.Attrs {
+			if p, ok := a.(*postgres.IndexPredicate); ok && !strings.HasSuffix(p.P, deferred) {
+				p.P += deferred
+			}
+		}
+	}
+	for _, c := range changes {
+		switch c := c.(type) {
+		case *schema.AddTable:
+			for _, i := range c.T.Indexes {
+				fix(i)
+			}
+		case *schema.ModifyTable:
+			for _, m := range c.Changes {
+				if a, ok := m.(*schema.AddIndex); ok {
+					fix(a.I)
+				}
+			}
+		}
+	}
 }
 
 // DDL returns the statements that create the tables of rs in an empty
@@ -95,7 +165,8 @@ func table(mt model.Table) (*schema.Table, error) {
 // run with a migration tool; z0 never executes it.
 //
 // ponytail: only the first version of the tables (the change of a declaration is a diff against the database, made by the
-// migration commands, not by DDL). No CHECK for the semantic types, whose one home is Go; add them when something else writes the table.
+// migration commands, not by DDL). No CHECK for the semantic types, whose one home is Go; an app may declare one (z0.Check). The text of
+// a generated expression and a CHECK is z0's, not PostgreSQL's print of it: the diff and the drift check read the print (normalize).
 func DDL(rs []model.Resource, extra ...model.Table) (string, error) {
 	realm, err := Realm(rs, extra...)
 	if err != nil {
@@ -106,6 +177,7 @@ func DDL(rs []model.Resource, extra ...model.Table) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	deferExclusions(changes)
 	plan, err := postgres.DefaultPlan.PlanChanges(context.Background(), "", changes, func(o *migrate.PlanOptions) { // no "public". prefix, tables indented
 		no := ""
 		o.SchemaQualifier, o.Indent = &no, "  "
@@ -117,6 +189,11 @@ func DDL(rs []model.Resource, extra ...model.Table) (string, error) {
 	b.WriteString("-- generated by z0\n")
 	for _, c := range plan.Changes {
 		b.WriteString("\n" + c.Cmd + ";\n")
+	}
+	if slices.ContainsFunc(extra, func(t model.Table) bool { return t.Name == model.OutboxTable.Name }) { // the view of the outbox: Atlas plans tables only
+		for _, c := range outboxRaw() {
+			b.WriteString("\n" + c.Cmd + ";\n")
+		}
 	}
 	return b.String(), nil
 }

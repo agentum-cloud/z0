@@ -1,0 +1,75 @@
+[
+{"name":"agent_profile","resource":"agent_profile","table":{"hit":"PRIORITY","inputs":[
+  {"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},
+  {"name":"sponsor_staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$record.sponsor_id"}}}}},
+  {"name":"suspended","value":{"count":{"resource":"agent_profile","where":{"all":[{"field":"user_id","eq":{"ref":"$actor.id"}},{"field":"status","eq":"suspended"}]}}}}],
+ "outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
+ {"key":"own-reads","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"user_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},
+ {"key":"agent-suspended","when":{"all":[{"field":"$request.kind","eq":"agent"},{"field":"$input.suspended","gte":1}]},"then":{"effect":"deny"}},
+ {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"person"},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"sponsor-sets-mode","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"sponsor_id","eq":{"ref":"$actor.id"}},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow","fields":["mode"]}},
+ {"key":"sponsor-suspends-and-resumes","when":{"all":[{"field":"$request.action","in":["suspend","resume"]},{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"sponsor_id","eq":{"ref":"$actor.id"}},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"sponsor-is-staff","when":{"all":[{"field":"$request.action","in":["create","update","patch","resume"]},{"field":"$input.sponsor_staff","lt":1}]},"then":{"effect":"deny"}},
+ {"key":"sponsor-gone","when":{"all":[{"field":"$actor.id","eq":{"flow":"agents-sponsor-gone"}},{"field":"$request.action","in":["get","list","suspend"]}]},"then":{"effect":"allow"}},
+ {"key":"tell","when":{"all":[{"field":"$actor.id","eq":{"flow":"agents-tell-sponsor"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}]}},
+{"name":"agent_task","resource":"agent_task","table":{"hit":"PRIORITY","inputs":[
+  {"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},
+  {"name":"active","value":{"count":{"resource":"agent_profile","where":{"all":[{"field":"user_id","eq":{"ref":"$actor.id"}},{"field":"status","eq":"active"}]}}}},
+  {"name":"suspended","value":{"count":{"resource":"agent_profile","where":{"all":[{"field":"user_id","eq":{"ref":"$actor.id"}},{"field":"status","eq":"suspended"}]}}}},
+  {"name":"sponsors","value":{"values":{"resource":"agent_profile","field":"sponsor_id","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},
+  {"name":"sponsor_staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","in":{"ref":"$input.sponsors"}}}}},
+  {"name":"sponsor_enabled","value":{"count":{"resource":"user","where":{"all":[{"field":"id","in":{"ref":"$input.sponsors"}},{"field":"disabled_at","eq":null}]}}}}],
+ "outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
+ {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"agent-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"agent"},{"field":"$input.active","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"assistant-proposes","when":{"all":[{"field":"$request.action","eq":"propose"},{"field":"$request.kind","eq":"agent"},{"field":"$actor.via","has":"erp-assistant"},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"standing-proposes","when":{"all":[{"field":"$request.action","eq":"propose"},{"field":"$request.kind","eq":"agent"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$input.active","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"agent-suspended","when":{"all":[{"field":"$request.kind","eq":"agent"},{"field":"$input.suspended","gte":1}]},"then":{"effect":"deny"}},
+ {"key":"agent-unsponsored","when":{"all":[{"field":"$request.kind","eq":"agent"},{"field":"$input.active","gte":1},{"any":[{"field":"$input.sponsor_staff","lt":1},{"field":"$input.sponsor_enabled","lt":1}]}]},"then":{"effect":"deny"}},
+ {"key":"staff-decides","when":{"all":[{"field":"$request.action","in":["accept","reject"]},{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"four-eyes","when":{"all":[{"field":"$request.action","in":["accept","reject"]},{"field":"$request.writers","intersects":{"set":[{"ref":"$actor.id"},{"ref":"$actor.via"}]}}]},"then":{"effect":"deny"}},
+ {"key":"task","when":{"all":[{"field":"$actor.id","eq":{"flow":"agents-task"}},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},
+ {"key":"triage","when":{"all":[{"field":"$actor.id","eq":{"flow":"agents-triage"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}]}},
+{"name":"outbound_message","resource":"outbound_message","table":{"hit":"PRIORITY","inputs":[
+  {"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},
+  {"name":"suspended","value":{"count":{"resource":"agent_profile","where":{"all":[{"field":"user_id","eq":{"ref":"$actor.id"}},{"field":"status","eq":"suspended"}]}}}},
+  {"name":"own_profile","value":{"count":{"resource":"agent_profile","where":{"all":[{"field":"id","eq":{"ref":"$record.agent_profile_id"}},{"field":"user_id","eq":{"ref":"$actor.id"}},{"field":"status","eq":"active"}]}}}},
+  {"name":"auto","value":{"count":{"resource":"agent_profile","where":{"all":[{"field":"user_id","eq":{"ref":"$actor.id"}},{"field":"status","eq":"active"},{"field":"mode","eq":"auto"}]}}}},
+  {"name":"cap","value":{"max":{"resource":"agent_profile","field":"daily_cap","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},
+  {"name":"sent","value":{"count":{"resource":"outbound_message","where":{"all":[{"field":"updated_by","eq":{"ref":"$actor.id"}},{"field":"status","eq":"sent"},{"field":"updated_at","gte":{"now":"-24h"}}]}}}},
+  {"name":"active","value":{"count":{"resource":"agent_profile","where":{"all":[{"field":"user_id","eq":{"ref":"$actor.id"}},{"field":"status","eq":"active"}]}}}},
+  {"name":"sponsors","value":{"values":{"resource":"agent_profile","field":"sponsor_id","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},
+  {"name":"sponsor_staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","in":{"ref":"$input.sponsors"}}}}},
+  {"name":"sponsor_enabled","value":{"count":{"resource":"user","where":{"all":[{"field":"id","in":{"ref":"$input.sponsors"}},{"field":"disabled_at","eq":null}]}}}}],
+ "outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
+ {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"agent-reads-own","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"agent"},{"field":"created_by","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},
+ {"key":"staff-drafts","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"person"},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"assistant-drafts","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"agent"},{"field":"$actor.via","has":"erp-assistant"},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"standing-drafts","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","eq":"agent"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$input.own_profile","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"agent-suspended","when":{"all":[{"field":"$request.kind","eq":"agent"},{"field":"$input.suspended","gte":1}]},"then":{"effect":"deny"}},
+ {"key":"agent-unsponsored","when":{"all":[{"field":"$request.kind","eq":"agent"},{"field":"$input.active","gte":1},{"any":[{"field":"$input.sponsor_staff","lt":1},{"field":"$input.sponsor_enabled","lt":1}]}]},"then":{"effect":"deny"}},
+ {"key":"profile-is-own","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"agent_profile_id","ne":null},{"field":"$input.own_profile","lt":1}]},"then":{"effect":"deny"}},
+ {"key":"person-sends","when":{"all":[{"field":"$request.action","eq":"send"},{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"agent-sends-own","when":{"all":[{"field":"$request.action","eq":"send"},{"field":"$request.kind","eq":"agent"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"created_by","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},
+ {"key":"not-in-auto","when":{"all":[{"field":"$request.action","eq":"send"},{"field":"$request.kind","eq":"agent"},{"field":"$input.auto","lt":1}]},"then":{"effect":"deny"}},
+ {"key":"over-daily-cap","when":{"all":[{"field":"$request.action","eq":"send"},{"field":"$request.kind","eq":"agent"},{"field":"$input.sent","gte":{"ref":"$input.cap"}}]},"then":{"effect":"deny"}},
+ {"key":"nurture","when":{"all":[{"field":"$actor.id","eq":{"flow":"support-nurture"}},{"field":"$request.action","in":["create","get","send"]}]},"then":{"effect":"allow"}},
+ {"key":"tell","when":{"all":[{"field":"$actor.id","eq":{"flow":"agents-tell-sponsor"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}]}},
+{"name":"agent_notice","resource":"agent_notice","table":{"hit":"PRIORITY","inputs":[
+  {"name":"sponsor","value":{"count":{"resource":"agent_profile","where":{"all":[{"field":"id","eq":{"ref":"$record.agent_profile_id"}},{"field":"sponsor_id","eq":{"ref":"$actor.id"}}]}}}}],
+ "outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
+ {"key":"sponsor-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"person"},{"field":"$input.sponsor","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"tell","when":{"all":[{"field":"$actor.id","eq":{"flow":"agents-tell-sponsor"}},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}]}},
+{"name":"agents-task","definition":{"trigger":{"type":"ticket.create"},"steps":[
+ {"stepId":"task","operationId":"create_agent_task","requestBody":{"ticket_id":"$input.id"}}]}},
+{"name":"agents-triage","definition":{"trigger":{"type":"agent_task.propose"},"steps":[
+ {"stepId":"decided","wait":{"record":{"resource":"agent_task","id":"$input.id"},"until":{"field":"status","ne":"proposed"},"timeout":"72h"},"expect":["wait_timeout"],"end":{"field":"$steps.decided.code","ne":null}},
+ {"stepId":"look","operationId":"get_agent_task","parameters":{"id":"$input.id"},"outputs":{"status":"$response.body#/status"},"end":{"field":"$steps.look.status","ne":"accepted"}},
+ {"stepId":"apply","operationId":"categorize_ticket","parameters":{"id":"$input.ticket_id"},"requestBody":{"category":"$input.proposal_category"}}]}},
+{"name":"agents-tell-sponsor","definition":{"trigger":{"type":"outbound_message.create","criteria":{"field":"$input.agent_profile_id","ne":null}},"steps":[
+ {"stepId":"tell","operationId":"create_agent_notice","requestBody":{"agent_profile_id":"$input.agent_profile_id","outbound_message_id":"$input.id","text":"Your agent drafted a message"}}]}},
+{"name":"agents-sponsor-gone","definition":{"trigger":{"type":"user.disable"},"steps":[
+ {"stepId":"agents","each":{"operationId":"list_agent_profiles","parameters":{"sponsor_id":"$input.id","status":"active"}},"steps":[
+  {"stepId":"suspend","operationId":"suspend_agent_profile","parameters":{"id":"$item.id"}}]}]}}
+]

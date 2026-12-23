@@ -1,5 +1,5 @@
-# The databases the tests of this repository use: PostgreSQL 18 on 127.0.0.1:5464 and PgBouncer (transaction pooling) on 127.0.0.1:6432,
-# both user and password z0. Start them with: docker compose up -d
+# The servers the tests of this repository use, on localhost: PostgreSQL 18 (:5464) and PgBouncer in transaction mode (:6432), both user and
+# password z0, an S3 server (:9464) and a mail server (:1025, its inbox :8025). Start them with: docker compose up -d
 services:
   postgres:
     image: postgres:18.7
@@ -9,9 +9,12 @@ services:
       POSTGRES_DB: postgres
     ports:
       - "127.0.0.1:5464:5432"
-    command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "max_connections=300"]
+    # max_pred_locks_per_transaction: the SIRead lock table is shared by every database of the server, and a committed SERIALIZABLE transaction
+    # keeps its locks until the oldest one ends, so the parallel test databases fill the default (SQLSTATE 53200).
+    command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "max_connections=300",
+              "-c", "max_pred_locks_per_transaction=1024"]
   pgbouncer:
-    image: ghcr.io/cloudnative-pg/pgbouncer:1.26.1@sha256:3164c7e929c05deef00175c0bb81f3446a59f7254715b43a865ec8cdb83f869e
+    image: ghcr.io/cloudnative-pg/pgbouncer:1.26.2@sha256:8f0205cc5aa3d5ee98a28183f41459a4d47cf83c7fa1a9b93ee19734d5c3e18d
     command: ["/etc/pgbouncer/pgbouncer.ini"]
     volumes:
       - ./internal/testdb/pgbouncer/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro
@@ -20,3 +23,20 @@ services:
       - "127.0.0.1:6432:6432"
     depends_on:
       - postgres
+  # Versity Gateway over a POSIX directory, the S3 server of the tests of contrib/storage-s3 (Z0_TEST_S3, default
+  # http://127.0.0.1:9464): test credentials only, bin/check exports Z0_REQUIRE_S3=1 so a missing server fails the gate. Each test
+  # makes a bucket of its own and empties it. (MinIO's image no longer pulls from the public registry.)
+  s3:
+    image: versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
+    command: ["--access", "z0test", "--secret", "z0test-secret", "--port", ":9000", "posix", "/data"]
+    tmpfs:
+      - /data
+    ports:
+      - "127.0.0.1:9464:9000"
+  # Mailpit, the SMTP server and inbox of the mail test of examples/identity (Z0_TEST_SMTP and Z0_TEST_MAILPIT override): it accepts any sender and
+  # keeps mail in memory. bin/check exports Z0_REQUIRE_MAIL=1 so a missing one fails the gate.
+  mailpit:
+    image: axllent/mailpit:v1.33.0@sha256:9b3a463be15354c0f0eba91697d80e3e0d8a5623ef0e627cacc836bc17fd5231
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"

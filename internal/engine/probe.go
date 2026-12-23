@@ -24,34 +24,48 @@ type Offers func(resource string, rec model.Record) []model.Op
 
 type deniedKey struct{ resource, id string } // id "" is the collection
 
-// Denied holds the operations the rule denies now, among those a document offers.
-type Denied map[deniedKey]map[model.Op]bool
+// Denied holds the operations the rule denies now, among those a document offers, and the fields the patch of a record offered may
+// change.
+type Denied struct {
+	ops      map[deniedKey]map[model.Op]bool
+	writable map[deniedKey][]string
+}
 
 // Has says whether op of record id of resource (id "": the collection) is left out of the document.
-func (d Denied) Has(resource, id string, op model.Op) bool { return d[deniedKey{resource, id}][op] }
+// Law: Controls.absent_exact_iff
+func (d Denied) Has(resource, id string, op model.Op) bool { return d.ops[deniedKey{resource, id}][op] }
 
-// prober is the probe of one read: its memo and its single panic log live as long as the read's View, never longer, and never
-// in a write (a /batch item must see the writes before it).
+// Writable is the `writable` member of the patch control of record id of resource: the names of the fields the person may change, in
+// the order of the schema (never nil: the empty list says none is offered), and false when the control has no member (nothing limits
+// a field, or the rule did not say). It is a hint: the write is judged anew.
+// Law: Writable.writable_covers
+func (d Denied) Writable(resource, id string) ([]string, bool) {
+	w, ok := d.writable[deniedKey{resource, id}]
+	return w, ok
+}
+
+// prober is the probe of one read: its memo lives as long as the read's View, never longer, and never in a write (a /batch item must
+// see the writes before it).
 type prober struct {
-	tx       model.Tx
-	offers   Offers
-	memo     *memo
-	panicked bool
-	denied   Denied
+	tx     model.Tx
+	offers Offers
+	memo   *memo
+	denied Denied
 }
 
 // newProber returns the probe of a read, nil when offers is nil. Every method of a nil *prober does nothing.
+// Law: Layers.layers_conjoin
 func newProber(tx model.Tx, offers Offers) *prober {
 	if offers == nil {
 		return nil
 	}
-	return &prober{tx: tx, offers: offers, memo: &memo{gets: map[[2]string]getAnswer{}, lists: map[string][]map[string]any{}}, denied: Denied{}}
+	return &prober{tx: tx, offers: offers, memo: newMemo(), denied: Denied{ops: map[deniedKey]map[model.Op]bool{}, writable: map[deniedKey][]string{}}}
 }
 
-// result is the probe's answer; nil *prober answers nil, which denies nothing.
+// result is the probe's answer; nil *prober answers none, which denies nothing.
 func (p *prober) result() Denied {
 	if p == nil {
-		return nil
+		return Denied{}
 	}
 	return p.denied
 }
@@ -103,16 +117,19 @@ func (p *prober) collection(ctx context.Context, r model.Resource) error {
 
 func (p *prober) ops(ctx context.Context, r model.Resource, id string, old model.Record) error {
 	for _, op := range p.offers(r.Name, old) {
-		denied, err := p.denies(ctx, r, op, old)
+		denied, writable, err := p.denies(ctx, r, op, old)
 		if err != nil {
 			return err
 		}
+		k := deniedKey{r.Name, id}
 		if denied {
-			k := deniedKey{r.Name, id}
-			if p.denied[k] == nil {
-				p.denied[k] = map[model.Op]bool{}
+			if p.denied.ops[k] == nil {
+				p.denied.ops[k] = map[model.Op]bool{}
 			}
-			p.denied[k][op] = true
+			p.denied.ops[k][op] = true
+		}
+		if writable != nil {
+			p.denied.writable[k] = writable
 		}
 	}
 	return nil
@@ -120,22 +137,44 @@ func (p *prober) ops(ctx context.Context, r model.Resource, id string, old model
 
 // denies asks the rule of r about op as the write would, with these shapes: an update and a patch with New equal to Old (the
 // write that changes nothing: a real record, never nil), a create with New nil, a delete and a restore as the rule sees them. Only
-// a Deny, or a scope that leaves the record out, says yes. An error of the rule, a panic, an InsufficientScope and a token that lacks the scope (the check of `Principal.CheckScopes`) say no: the
-// control stays, so that a client that sends the request gets the 403 that carries the step-up. An error of the database is the
-// read's error.
-func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old model.Record) (bool, error) {
+// a Deny, or a scope that leaves the record out, says yes (for a patch not when a row could not be judged: no verdict, the control
+// stays and offers no field). An error of the rule, an InsufficientScope, a token that lacks the scope (the check of `Principal.CheckScopes`) and a refusal a stronger login lifts (Why.StepUp) say no: the
+// control stays, so that a client that sends the request gets the 403 or the 401 that carries the step-up. An error of the database is the
+// read's error. For a patch the same ask also gives writable, the `writable` member of its control (see [Denied.Writable]): the fields
+// a patch body may name that the person may change, from the one evaluation of the rule: no extra rule call, and at most one read per
+// distinct limiting-row or mask condition that reads data, per record; the empty list, never none, when the control
+// stays and no verdict came (an error of the rule, a missing scope, a step-up, a row no row decided); nil for every other operation, when
+// the rule says nothing of fields, and when nothing limits a field and the mask hides nothing on the record.
+func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old model.Record) (denied bool, writable []string, err error) {
 	var rec model.Record
+	ctx = model.WithProbe(ctx) // the refusal hides the control and is sent to no one: no row nearest is named
+	if op == model.OpPatch {
+		ctx = model.WithWritesAsked(ctx)
+	}
 	if op == model.OpUpdate || op == model.OpPatch {
 		rec = old
 	}
-	rd := &reader{tx: p.tx, peers: r.Peers, memo: p.memo, panicked: &p.panicked}
+	rd := &reader{tx: p.tx, peers: r.Peers, memo: p.memo}
 	// ponytail: an Exists of the scope is one read of the transaction for each record of a page, shared by its controls (memoTx);
 	// judge a page as one SQL (id IN (page) AND scope) when a measure shows it.
 	req := request(ctx, r, op)
-	if m, ok := r.MoveByName(string(op)); ok && old != nil { // a move is asked as the write would: a patch that makes it, its input left out
-		req.Op, req.Move = model.OpPatch, m.Name
+	if d, digest := r.DigestField(); digest && IsCoreMove(r, string(op)) && old != nil {
+		// the activate of a Digest resource is for a chain of persons, on a pending record in its window; the regenerate, on an active one: the
+		// write is 403 or not found for any other
+		activate := string(op) == model.ActionActivate
+		if !model.ActorFrom(ctx).Persons() || (old[d.Name] == nil) != activate || activate && !model.InWindow(old, req.At) {
+			return true, nil, nil
+		}
+		id, _ := old["id"].(string)
+		ctx = withCore(ctx, r, id, string(op)) // asked as core's action, as OpActivate and OpRegenerate ask it
+		if _, declared := r.ActionByName(string(op)); !declared {
+			req.Op, req.Action, rec = model.OpPatch, string(op), maps.Clone(old) // no field to derive it from: asked as the write asks it, a patch that is the action
+		}
+	}
+	if m, ok := r.ActionByName(string(op)); ok && old != nil { // an action is asked as the write would: a patch that makes it, its input left out
+		req.Op, req.Action = model.OpPatch, m.Name
 		rec = maps.Clone(old)
-		if !m.Any {
+		if !m.Any && m.Field != "" {
 			rec[m.Field] = m.To
 		}
 		for _, in := range m.Input {
@@ -144,9 +183,51 @@ func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old 
 	}
 	in, err := admits(ctx, rd, r, req, old, rec)
 	if ref, refused := errors.AsType[*model.Refusal](err); refused {
-		return ref.Cause == nil && len(ref.Scopes) == 0, nil // a denial; a rule that failed has a cause, a token that lacks a scope its scopes
+		// a denial; a rule that failed has a cause, a token that lacks a scope its scopes, a refusal a stronger login lifts its step-up
+		denied = ref.Cause == nil && len(ref.Scopes) == 0 && (ref.Why == nil || !ref.Why.StepUp)
+		if op == model.OpPatch && denied && ref.Why != nil && ref.Why.Code == model.CodeUndetermined {
+			denied = false // a row no row decided (a deny or an allow row the record cannot be judged by): no verdict, so the control of a patch stays
+		}
+		if !denied && op == model.OpPatch {
+			writable = []string{} // the control stays and nothing was judged: it offers no field, and the server judges on submit
+		}
+		return denied, writable, nil
 	}
-	return !in && err == nil, err
+	if err != nil || !in {
+		return !in && err == nil, nil, err
+	}
+	if op == model.OpPatch {
+		writable, err = writableOf(r, rd, rec)
+	}
+	return false, writable, err
+}
+
+// writableOf is the `writable` member of the patch control of rec, which the rule allowed: nil (no member) when the rule said nothing of
+// fields, or when a true allow row of the patch and one of the get list no fields and the mask hides no field a patch may name on rec;
+// else the fields a patch body may name (model.Field.Patchable), in the order of the schema, that a true allow row of the patch gives and
+// the get shows (rd.mask, the mask of the same decision). A condition core cannot test lists nothing. The conditions are the ones the
+// rule's single evaluation made: no extra rule call, and at most one read per distinct condition that reads data, for the record (one AskOnce serves
+// all its conditions).
+func writableOf(r model.Resource, rd *reader, rec model.Record) ([]string, error) {
+	w := rd.writes
+	if w == nil {
+		return nil, nil
+	}
+	tx := model.AskOnce(rd.readTx()) // one record: every condition asks the same Tx, so a read (a list, an aggregate) is made once
+	on := model.HoldsOn(r, tx, rec)
+	holds := func(c model.Cond) (bool, error) { // a condition core cannot test lists nothing (it is a hint)
+		if _, err := r.Scope([]model.Cond{c}); err != nil {
+			return false, nil
+		}
+		return on(c)
+	}
+	var names []string // the fields a patch body may name (model.Field.Patchable)
+	for _, f := range r.Fields {
+		if f.Patchable() {
+			names = append(names, f.Name)
+		}
+	}
+	return w.Names(names, rd.mask, holds)
 }
 
 // Probe is the probe of the document of a write's answer: it reads the record id of r, in any state, in a View of s and says

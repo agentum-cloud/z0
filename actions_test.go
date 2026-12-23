@@ -23,13 +23,11 @@ var journalSeen struct {
 	ops []string
 }
 
-func (Journal) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		journalSeen.Lock()
-		defer journalSeen.Unlock()
-		journalSeen.ops = append(journalSeen.ops, string(req.Op))
-		return Allow(), nil
-	}
+// journalSpy writes down the operation of each request the rule of Journal is asked (spyOf); the allow-all row answers.
+func journalSpy(_ context.Context, req Request) {
+	journalSeen.Lock()
+	defer journalSeen.Unlock()
+	journalSeen.ops = append(journalSeen.ops, string(req.Op))
 }
 
 // seenSince returns the operations the rule was asked about since the last call.
@@ -43,9 +41,10 @@ func seenSince() []string {
 // TestTheActionStringsAreFixed: the seven action strings are spelled as docs/stability.md says, on every surface they show on:
 // the Go constants, the Request.Op a rule sees through a real write, the Event.Op a handler gets, the op of a batch and the names
 // of the hypermedia controls. A change of the spelling of one fails here. The outbox op column of a stored row is pinned on the
-// PostgreSQL and the memory store by storetest (emissionOfTheOps), and the act of a Casbin file by contrib/casbin
-// (TestTheActionsAreTheActsOfAPolicyFile). "An unknown action is denied" has no test here: a rule is never asked one (the set is
+// PostgreSQL by the suite of internal/postgres (emissionOfTheOps). "An unknown action is denied" has no test here: a rule is never asked one (the set is
 // these seven) and a batch with an unknown op answers 400 invalid_operation before any rule.
+//
+//testhygiene:serial writes journalSeen, package state other tests share
 func TestTheActionStringsAreFixed(t *testing.T) {
 	seven := []string{"get", "list", "create", "update", "patch", "delete", "restore"}
 	for i, a := range []model.Op{model.OpGet, model.OpList, model.OpCreate, model.OpUpdate, model.OpPatch, model.OpDelete, model.OpRestore} {
@@ -60,7 +59,7 @@ func TestTheActionStringsAreFixed(t *testing.T) {
 	}
 
 	s := &sink{}
-	_, ts := memoryApp(t, []Interface{Journal{}}, WithHandler(th("h1", s.handle)), quick)
+	_, ts := postgresApp(t, []Interface{Journal{}}, withHandler(th("h1", s.handle)), quick)
 	url := ts.URL + "/journals"
 	seenSince()
 	// a real write of each operation: the rule is asked with that string (it may be asked about get too, to see the record)
@@ -75,7 +74,7 @@ func TestTheActionStringsAreFixed(t *testing.T) {
 		if c/100 != 2 {
 			t.Fatalf("%s: %d %s", op, c, b)
 		}
-		if got := seenSince(); !slices.Contains(got, op) || slices.ContainsFunc(got, func(s string) bool { return !slices.Contains(seven, s) }) {
+		if got := seenSince(); !slices.Contains(got, op) || slices.ContainsFunc(got, func(s string) bool { return !slices.Contains(seven, s) && s != "erase" }) { // the rule is asked about an erase too (erase_test.go)
 			t.Errorf("%s: the rule was asked about %v", op, got)
 		}
 		return b
@@ -91,7 +90,7 @@ func TestTheActionStringsAreFixed(t *testing.T) {
 		t.Errorf("a live record offers the controls %v", got)
 	}
 	step("delete", "DELETE", id, "", "3")
-	if got := controlNamesOf(t, url+id+"?include_deleted=true"); !slices.Equal(got, []string{"restore"}) {
+	if got := controlNamesOf(t, url+id+"?include_deleted=true"); !slices.Equal(got, []string{"erase", "restore"}) {
 		t.Errorf("a deleted record offers the controls %v", got)
 	}
 	step("restore", "POST", id+"/restore", "", "4")

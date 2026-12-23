@@ -12,6 +12,7 @@ import (
 // TestEveryTypeAcceptsASample catches a Type constant that has no entry in
 // types, and an entry whose check rejects a valid value.
 func TestEveryTypeAcceptsASample(t *testing.T) {
+	t.Parallel()
 	samples := map[Type]any{
 		String:  "a",
 		Int:     json.Number("1"),
@@ -29,6 +30,7 @@ func TestEveryTypeAcceptsASample(t *testing.T) {
 		IP:      "10.0.0.1",
 		CIDR:    "10.0.0.0/8",
 		JSON:    map[string]any{"a": []any{json.Number("1")}},
+		Strings: []any{"a", "b\nc"},
 	}
 	if len(Types) != int(TypeCount) {
 		t.Errorf("%d entries in types for %d constants", len(Types), TypeCount)
@@ -49,8 +51,37 @@ func TestEveryTypeAcceptsASample(t *testing.T) {
 	}
 }
 
+// TestStringsIsAListOfTextsAndStoredNowhere: Strings takes an array of texts and nothing else, and a stored resource that has one is
+// refused (an Unstored one, which no table holds, may: it is the shape of a route's Answer).
+func TestStringsIsAListOfTextsAndStoredNowhere(t *testing.T) {
+	t.Parallel()
+	check := Types[Strings].Check
+	for name, v := range map[string]any{"a list": []any{"a", "b"}, "an empty list": []any{}, "a text": "a", "a number in it": []any{json.Number("1")}, "a null in it": []any{nil}, "a NUL": []any{"a\x00"}, "an object": map[string]any{}} {
+		if got := check(v); got != (name == "a list" || name == "an empty list") {
+			t.Errorf("%s: Check says %v", name, got)
+		}
+	}
+	if Types[Strings].Schema["type"] != "array" {
+		t.Errorf("the schema is %v, want an array", Types[Strings].Schema)
+	}
+	f := Field{Name: "codes", Type: Strings}
+	r := Resource{Name: "codeset", Plural: "codesets", Fields: []Field{f}}
+	if err := r.Validate(); err == nil || !strings.Contains(err.Error(), "for a route's Answer") {
+		t.Errorf("a stored resource with a Strings field: %v, want it refused, naming the Answer", err)
+	}
+	r.Unstored = true
+	if err := r.Validate(); err != nil {
+		t.Errorf("an unstored resource with a Strings field: %v", err)
+	}
+	f.MaxLength = 5
+	if err := (Resource{Name: "codeset", Plural: "codesets", Unstored: true, Fields: []Field{f}}).Validate(); err == nil {
+		t.Errorf("a Strings field with a MaxLength is refused: it is no text")
+	}
+}
+
 // TestTheLimitsOfTheTextTypes: the schema and the check give the same longest value.
 func TestTheLimitsOfTheTextTypes(t *testing.T) {
+	t.Parallel()
 	for ty, limit := range map[Type]int{Email: MaxEmail, URL: MaxURL, Domain: MaxDomain} {
 		info := Types[ty]
 		if info.Schema["maxLength"] != limit {
@@ -78,6 +109,7 @@ func TestTheLimitsOfTheTextTypes(t *testing.T) {
 
 // TestAnIdIsTheCanonicalForm: the path /orders/{id} takes 8-4-4-4-12 hex digits and nothing the uuid package also reads.
 func TestAnIdIsTheCanonicalForm(t *testing.T) {
+	t.Parallel()
 	const id = "0190a1b2-c3d4-4e5f-8a6b-7c8d9e0f1a2b"
 	for _, s := range []string{id, strings.ToUpper(id)} {
 		if CanonicalID(s) != id {
@@ -97,6 +129,7 @@ func TestAnIdIsTheCanonicalForm(t *testing.T) {
 // TestATypeIsOneRow: the name, and the refusal of a bidirectional override, come from the row of Types, so a new
 // Type needs no other list: every type has its own name, and every text type (a string whose row is not Strict) refuses U+202E.
 func TestATypeIsOneRow(t *testing.T) {
+	t.Parallel()
 	names := map[string]Type{}
 	for ty := range TypeCount {
 		name := Types[ty].Name
@@ -116,6 +149,7 @@ func TestATypeIsOneRow(t *testing.T) {
 
 // TestADecimalIsExact: a Decimal is held to its precision and scale and compared as a number, not as text or a float.
 func TestADecimalIsExact(t *testing.T) {
+	t.Parallel()
 	f := Field{Name: "p", Type: Decimal, Precision: 10, Scale: 2}
 	for _, c := range []struct {
 		in, canonical string
@@ -156,6 +190,7 @@ func TestADecimalIsExact(t *testing.T) {
 }
 
 func TestTheNetworkTypesAndDatesAreStrict(t *testing.T) {
+	t.Parallel()
 	for ty, c := range map[Type]struct{ good, bad []string }{
 		IP:   {[]string{"10.0.0.1", "::1", "::ffff:1.2.3.4", "2001:DB8::1"}, []string{"10.0.0.1/8", "fe80::1%eth0", "1.2.3", "", "10.0.0.1 "}},
 		CIDR: {[]string{"10.0.0.0/8", "2001:db8::/32", "0.0.0.0/0"}, []string{"10.0.0.1/8", "10.0.0.0", "10.0.0.0/33", "2001:db8::1/32"}},

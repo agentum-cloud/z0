@@ -19,6 +19,7 @@ var ledgerBlock = regexp.MustCompile("(?s)```sql\n(CREATE SCHEMA ledger;.*?)```"
 // The trigger and the table with a CHECK of docs/schema.md ("Rules in the database"), as a hand-written file after the migration of
 // the resource, leave Check, Diff and Lint clean.
 func TestTheRefusalRulesOfTheDocSurviveTheMigrations(t *testing.T) {
+	t.Parallel()
 	doc, err := os.ReadFile("../../docs/schema.md")
 	if err != nil {
 		t.Fatal(err)

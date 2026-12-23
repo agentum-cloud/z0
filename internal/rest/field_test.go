@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 var ticket = model.Resource{
@@ -29,7 +29,7 @@ var ticket = model.Resource{
 
 func ticketServer(t *testing.T) http.Handler {
 	t.Helper()
-	h, err := Handler([]model.Resource{ticket}, memstore.New(ticket))
+	h, err := Handler([]model.Resource{ticket}, testdb.NewStore(t, ticket))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,6 +37,7 @@ func ticketServer(t *testing.T) http.Handler {
 }
 
 func TestDefaultsAndLimitsOfAWrite(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	w := do(h, "POST", "/tickets", `{"title":"abc"}`)
 	for _, want := range []string{`"status":"open"`, `"priority":3`, `"done":false`} {
@@ -60,7 +61,7 @@ func TestDefaultsAndLimitsOfAWrite(t *testing.T) {
 		`{"title":"abc","reporter":"` + strings.Repeat("a", 25) + `@example.com"}`: "have at most 30 characters",
 	} {
 		w := do(h, "POST", "/tickets", body)
-		if w.Code != 400 || !strings.Contains(w.Body.String(), why) || codeOf(t, w) != codeInvalidRecord {
+		if w.Code != 400 || !strings.Contains(w.Body.String(), why) || codeOf(t, w) != model.CodeInvalidRecord {
 			t.Errorf("%s: %d %s, want 400 saying %q", body, w.Code, w.Body, why)
 		}
 	}
@@ -82,6 +83,7 @@ func TestDefaultsAndLimitsOfAWrite(t *testing.T) {
 }
 
 func TestDefaultsOnUpdateAndPatch(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	var rec model.Record
 	unmarshal(t, do(h, "POST", "/tickets", `{"title":"abc","status":"closed","priority":5}`).Body.Bytes(), &rec)
@@ -115,6 +117,7 @@ func TestDefaultsOnUpdateAndPatch(t *testing.T) {
 }
 
 func TestTheSpecSaysWhatTheFieldDeclares(t *testing.T) {
+	t.Parallel()
 	raw, err := OpenAPI([]model.Resource{ticket})
 	if err != nil {
 		t.Fatal(err)

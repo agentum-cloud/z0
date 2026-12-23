@@ -15,13 +15,14 @@ import (
 // A unique index is found by its columns and its predicate, never by its name: a renamed one passes, and one that is
 // missing, or not partial, or over other columns, is a missing unique index, which blocks.
 func TestAUniqueIndexIsFoundByItsColumnsAndPredicateNotItsName(t *testing.T) {
+	t.Parallel()
 	rs := []model.Resource{{Name: "pair", Plural: "pairs", Fields: []model.Field{
 		{Name: "code", Type: model.String, MaxLength: 20, Unique: true},
 		{Name: "a", Type: model.String, MaxLength: 20},
 		{Name: "b", Type: model.String, MaxLength: 20},
-	}, Uniques: [][]string{{"a", "b"}}}}
+	}, Uniques: []model.Unique{{Names: []string{"a", "b"}}}}}
 	for _, c := range []struct {
-		name, index string // a declared unique index, the single one and the tuple (6.4)
+		name, index string // a declared unique index, the single one and the tuple
 		cols        string
 	}{{"single", "pairs_code_key", "code"}, {"tuple", "pairs_a_b_key", "a, b"}} {
 		for _, k := range []struct {
@@ -71,6 +72,7 @@ func TestAUniqueIndexIsFoundByItsColumnsAndPredicateNotItsName(t *testing.T) {
 // A unique index that PostgreSQL keeps but does not enforce (a CREATE UNIQUE INDEX CONCURRENTLY that failed on duplicates leaves
 // one, invalid) is no index: the declared one is missing, under the declared name and under another.
 func TestAnInvalidUniqueIndexIsAMissingOne(t *testing.T) {
+	t.Parallel()
 	rs := []model.Resource{{Name: "pair", Plural: "pairs", Fields: []model.Field{{Name: "code", Type: model.String, MaxLength: 20, Unique: true}}}}
 	for _, name := range []string{"pairs_code_key", "anything_else"} {
 		t.Run(name, func(t *testing.T) {
@@ -98,9 +100,10 @@ func TestAnInvalidUniqueIndexIsAMissingOne(t *testing.T) {
 
 // A tuple is a set: an index over (b, a) is the declared (a, b), and a second copy of an index is still said to be not declared.
 func TestATupleIndexInAnotherOrderPassesAndACopyIsNotDeclared(t *testing.T) {
+	t.Parallel()
 	rs := []model.Resource{{Name: "pair", Plural: "pairs", Fields: []model.Field{
 		{Name: "a", Type: model.String, MaxLength: 20}, {Name: "b", Type: model.String, MaxLength: 20},
-	}, Uniques: [][]string{{"a", "b"}}}}
+	}, Uniques: []model.Unique{{Names: []string{"a", "b"}}}}}
 	db, u := scratch(t)
 	ddl, err := migrate.DDL(rs)
 	if err != nil {

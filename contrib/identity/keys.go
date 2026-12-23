@@ -5,262 +5,161 @@ package identity
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"net/http"
-	"slices"
-	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
-
-	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0"
 )
 
-// APIKey is the resource of the keys (z0k_...) a user minted: the table api_keys. A user lists, reads, renames and deletes their own
-// keys through the API; nobody creates one there (only POST {Prefix}/keys does, which shows the key once), changes its scopes or
-// audiences, or restores a deleted one: a deleted key stays revoked. The key itself and its digest are in no column (the digest is in
-// identity.key_digest). scopes and audience are lists separated by spaces, as OAuth writes scope.
-type APIKey struct{ z0.Schema }
+// APIKey is the resource of the keys (z0k_...) a user minted: the table api_keys. Core's own create and activate make a key (POST /api_keys,
+// POST /api_keys/{id}/activate), judged by the rows of the application and by the Hook below; a user lists, reads, renames and deletes their own keys
+// through the same API, and nobody changes a key's scopes or audiences, or restores a deleted one: a deleted key stays revoked. The key is a
+// Digest field of core: z0 draws it, answers it once and keeps only its SHA-256 in the column digest (the verifier looks a presented key up by
+// it); `prefix` is its hint, the first ten characters, made by core with the key. A key a person makes is `active` at once; one made for an
+// agent or a service by no person is `pending`, with no key, until a person runs the action `activate` and is shown the key then, within 24
+// hours; which person may is the rows' on api_keys:activate (an administrator, for a key an agent or a service minted), but never another
+// person for a key a person made: that key acts as its minter, who alone is shown it (the Hook). scopes and audience are lists separated by spaces, as OAuth writes scope; the scopes are within the minter's login (the trigger
+// api_keys_minter_check holds them to its token's list, which is the module's whole list: WithScopes).
+type APIKey struct {
+	z0.Schema
+	ttl *z0.Setting[time.Duration] // identity.api_key.max_ttl (Identity.Resources gives it the module's setting; a hand-listed APIKey has the default)
+}
 
-// Fields: the member `actor` is the id of the user the key acts as.
+// Actor: the id of a key is the Via of an agent's token, so a create names none.
+func (APIKey) Actor() bool { return true }
+
+// Edges: actor is the user the key acts as (the column actor_id): the minter, set by the Hook (whatever the body names). A delete of the user
+// deletes its keys, each judged by the rows of api_key. The edge is Optional only because a body is checked for required fields before the
+// Hook fills it: every key the API makes has one, and the trigger api_keys_minter_check refuses a key whose actor is not its minter's.
+func (APIKey) Edges() []z0.Edge {
+	return []z0.Edge{z0.To("actor", User{}).Optional().Immutable().Cascade()}
+}
+
+// Fields: the members minted_by_session and minted_by_token are the Hook's, as the edge actor is.
 func (APIKey) Fields() []z0.Field {
 	return []z0.Field{
-		z0.String("name").MaxLen(100).Comment("What the key is for."),
-		z0.String("actor").MaxLen(255).Filter().Comment("The id of the user the key acts as."),
-		z0.String("prefix").MaxLen(10).Comment("The first characters of the key, to tell keys apart."),
-		z0.String("scopes").MaxLen(2000).Comment("The scopes of the key, separated by spaces."),
-		z0.String("audience").MaxLen(2000).Comment("The addresses the key is for, separated by spaces."),
-		z0.Time("expires_at").Optional().Comment("When the key stops working; none: it does not expire."),
-		z0.Time("last_used_at").Optional().Comment("The last use, to the minute."),
-		z0.String("minted_by_family").MaxLen(36).Optional().Comment("The family of tokens the key was made from; informational, revoking the family does not revoke the key."),
+		z0.String("name").MinLen(1).MaxLen(100).Comment("What the key is for."),
+		z0.String("prefix").HintOf("digest", 10).Comment("The first characters of the key, to tell keys apart; none while the key is pending."),
+		z0.String("scopes").MinLen(1).MaxLen(2000).Pattern(z0.ScopeListPattern).Immutable().Comment("The scopes of the key, separated by spaces: within the minter's."),
+		z0.String("audience").MinLen(1).MaxLen(2000).Pattern(z0.ScopeListPattern).Immutable().Comment("The addresses the key is for, separated by spaces: within the minter's."),
+		z0.Time("expires_at").Optional().Immutable().Comment("When the key stops working; none: the longest life the setting identity.api_key.max_ttl gives, or no end when that is 0."),
+		z0.Time("last_used_at").Generated().Comment("The last use, to the minute: usage tracking written by the verifier, so a use changes no version and no ETag."),
+		z0.String("minted_by_session").MaxLen(36).Optional().Immutable().HookSet().Comment("The id of the session (the family of tokens) the key was made from; informational, revoking the session does not revoke the key."), //mutant:equivalent const-swap a UUID the Hook sets is 36 characters: no longer value reaches the bound
+		z0.Enum("kind").Values(string(z0.KindAgent), string(z0.KindService)).Optional().Immutable().Comment("What holds the key, declared at its mint: agent or service; none for a key made before the kind existed."),
+		z0.Enum("status").Values(apiKeyStatusPending, apiKeyStatusActive).Default(apiKeyStatusPending).Strict().Comment("pending: made, not yet activated by a person, no key exists; active: the key works. Moves by activate alone."),
+		z0.String("digest").Digest(prefixKey).Comment("The SHA-256 of the key, in hex: the key itself is shown once and kept nowhere."),
+		z0.String("minted_by_token").HookSet().Comment("The id of the minter's access token row at the mint, which a trigger finds live or refuses the key, then empties: always empty here. An id is no credential (a token is found by the digest of its value), so the field is no Secret."),
 	}
 }
 
-// frozen are the members only the module writes.
-var frozen = []string{"actor", "prefix", "scopes", "audience", "expires_at", "last_used_at", "minted_by_family"}
-
-// Policy lets an actor get and list their own keys, and (holding the scope identity:keys) rename or delete one of them; everything
-// else is refused. A key that has only notes:read cannot change its owner's other keys.
-func (APIKey) Policy() z0.Rule {
-	return func(ctx context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		if req.Actor == "" {
-			return z0.Deny(), nil
-		}
-		own := z0.Eq("actor", req.Actor)
-		switch req.Op {
-		case z0.OpGet, z0.OpList:
-			return z0.Allow(own), nil
-		case z0.OpUpdate, z0.OpPatch, z0.OpDelete:
-			if p, ok := z0.PrincipalFrom(ctx); !ok || !slices.Contains(p.Scopes, keysScope) {
-				return z0.Decision{}, z0.InsufficientScope(keysScope)
-			}
-			if req.Op == z0.OpDelete {
-				return z0.Allow(own), nil
-			}
-			for _, f := range frozen {
-				if req.Old[f] != req.New[f] {
-					return z0.Deny(), nil
-				}
-			}
-			return z0.Allow(own), nil
-		}
-		return z0.Deny(), nil // create, restore
-	}
-}
-
+// The status of a key.
 const (
-	kindAgent   = "agent" // the kinds a key may have: a person logs in and does not hold a key
-	kindService = "service"
-	maxKeys     = 100              // live keys of one user
-	keyLogin    = 10 * time.Minute // a key is minted only by a token whose login (auth_time) is this recent
+	apiKeyStatusPending = "pending"
+	apiKeyStatusActive  = "active"
 )
 
-// bearerRoutes serves the routes that need a token (POST {Prefix}/keys, /password and /email) behind WithAuth: they cannot be public.
-func (m *Module) bearerRoutes(next http.Handler) http.Handler {
-	routes := map[string]http.HandlerFunc{m.cfg.Prefix + "/keys": m.mint, m.cfg.Prefix + "/password": m.changePassword, m.cfg.Prefix + "/email": m.changeEmail}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h, ok := routes[r.URL.Path]
+// apiKeyActionActivate is the one action of a key.
+const apiKeyActionActivate = "activate"
+
+// Actions: the one step of a key's life, the person's activate of a pending key. A person's own create does it in the same write.
+func (APIKey) Actions() []z0.Action {
+	return []z0.Action{z0.Act(apiKeyActionActivate).Sets("status", apiKeyStatusActive).From(apiKeyStatusPending)}
+}
+
+// Most a key lists: the scopes and the addresses (the verifier reads them for each request).
+const (
+	maxKeyScopes   = 32
+	maxKeyAudience = 8
+)
+
+// NoRestore: a deleted key stays revoked, whoever rules the keys.
+func (APIKey) NoRestore() bool { return true }
+
+// Hook is the gate of the mint, for a create and for the activate of a key (the route's, or the person's create that ends active), kept in code
+// whatever the rows say. The caller is an access token: no module Do (req.Handler), no key, no client's token and no agent behind it (ErrAsRule:
+// 403, after the rows). A create is a person's, or a minter's own kind (an agent's key for an agent, a service's for a service): a person's
+// login older than reauthWindow is the 401 step-up (z0.StepUp, held until the rows allow); a non-person has no login to be fresh and is asked
+// for none, and its key ends pending, with no key shown. An activate is a person's alone (core refuses any other kind) and is asked for the same
+// fresh login; which person may activate the key of an agent or a service, its actor or an administrator, is the rows' on api_keys:activate,
+// closed by default. The one rule the Hook holds on whose key it is: a key a person made (created_kind person) acts as that person, so only its
+// actor activates it (ErrAsRule), whatever the rows say: its secret is shown to that person only, and a four-eyes approval of it is core's
+// approval, after which the person activates. A create gets the actor, the minter's token and family from the caller, and the end of its life from
+// the setting; the trigger api_keys_minter_check keeps the scopes and the audience within the token's, in the write's transaction. Hook
+// never sees the key: core makes it after.
+func (k APIKey) Hook() z0.Hook {
+	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
 		switch {
-		case !ok:
-			next.ServeHTTP(w, r)
-		case r.Method != http.MethodPost:
-			w.Header().Set("Allow", "POST")
-			problem(w, http.StatusMethodNotAllowed, "method_not_allowed", "this path takes POST", 0)
-		default:
-			h(w, r)
+		case req.Op != z0.OpCreate && req.Action != apiKeyActionActivate:
+			return nil
 		}
-	})
+		p, ok := z0.PrincipalFrom(ctx)
+		tokenID, _ := p.Claims["token_id"].(string)
+		if req.Handler != "" || !ok || p.Claims["token_kind"] != tokenKindAccess || tokenID == "" || fromClient(p) || p.Via != "" {
+			return z0.ErrAsRule
+		}
+		person := p.Kind == z0.KindPerson // an activate is a person's alone: core refuses any other before the Hook (OpActivate)
+		if req.Op != z0.OpCreate && req.Old["created_kind"] == string(z0.KindPerson) && req.Old["actor_id"] != p.Actor {
+			return z0.ErrAsRule // the key acts as a person and its secret is shown to that person only; an approver approves, the person activates
+		}
+		kind, _ := rec["kind"].(string)
+		if req.Op == z0.OpCreate && !person && kind != string(p.Kind) {
+			return z0.ErrAsRule // a minter that is not a person makes a key of its own kind only, and it ends pending
+		}
+		if person && !freshLogin(p, req.At) { // a non-person has no login to be fresh: its key waits for a person's fresh activate
+			return z0.StepUp(int(reauthWindow.Seconds()))
+		}
+		rec["minted_by_token"] = tokenID // the trigger finds the token live in this write
+		if req.Op != z0.OpCreate {
+			return nil
+		}
+		return k.mint(ctx, p, rec, kind)
+	}
 }
 
-type mintBody struct {
-	Name      string     `json:"name"`
-	Scopes    []string   `json:"scopes"`
-	Audience  []string   `json:"audience"`
-	ExpiresAt *time.Time `json:"expires_at"`
-	Kind      string     `json:"kind"` // "agent" or "service", required: the person who mints says what holds the key
-}
-
-func insufficient(w http.ResponseWriter, scope string) {
-	w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope", scope="`+scope+`"`)
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusForbidden)
-	_ = json.NewEncoder(w).Encode(map[string]any{"status": 403, "title": "Forbidden", "code": "insufficient_scope", "scope": scope,
-		"detail": "the token lacks what the key would carry"})
-}
-
-// mint makes a key for the caller. The caller is a person's ACCESS token with the scope identity:keys: a key never mints a key (an agent that
-// could would raise itself). The key has the kind the body says, agent or service. The actor
-// is the caller's: the body has no owner, and a member the route does not know is refused. The key's scopes and audiences are
-// within the caller's (403 for more, 400 `invalid_record` for a scope the module does not have). The key is in the answer once.
-func (m *Module) mint(w http.ResponseWriter, r *http.Request) {
-	p, ok := z0.PrincipalFrom(r.Context())
-	tokenID, _ := p.Claims["token_id"].(string)
+// mint fills a create (the caller passed Hook's gate) and refuses what the columns do not: a key with no kind, too long a list, an end not in
+// the future or later than the longest life.
+func (k APIKey) mint(ctx context.Context, p z0.Principal, rec map[string]any, kind string) error {
+	if kind == "" {
+		return z0.FieldError{Field: "/kind", Code: "required", Detail: "kind is required: agent or service, never person"}
+	}
+	if rec["actor_id"] != nil { // the edge is no HookSet field (an edge has none): the Hook closes it to the client itself
+		return z0.FieldError{Field: "/actor_id", Code: "generated", Detail: "the actor of a key is its minter: set by the module, never by a client"}
+	}
+	var errs []error
+	if s, _ := rec["scopes"].(string); len(strings.Fields(s)) > maxKeyScopes {
+		errs = append(errs, z0.FieldError{Field: "/scopes", Code: "too_many", Detail: "a key has at most 32 scopes"})
+	}
+	if a, _ := rec["audience"].(string); len(strings.Fields(a)) > maxKeyAudience {
+		errs = append(errs, z0.FieldError{Field: "/audience", Code: "too_many", Detail: "a key has at most 8 addresses"})
+	}
+	ttl := k.ttl
+	if ttl == nil {
+		ttl = newMaxKeyTTL(90 * day)
+	}
+	// the verifier compares expires_at with now(): the end and the judging of a body's end are on that clock
+	now, err := z0.NowFrom(ctx) // outside a Hook an error: a mint never stamps from another clock
+	if err != nil {
+		return err
+	}
+	longest := ttl.Get(ctx)
+	end, set := instantOf(rec["expires_at"])
 	switch {
-	case !ok:
-		problem(w, http.StatusUnauthorized, "unauthorized", "a token is needed", 0)
-		return
-	case p.Claims["token_kind"] != "access" || tokenID == "" || p.Kind != z0.KindPerson:
-		problem(w, http.StatusForbidden, "forbidden", "only a person's access token makes a key", 0)
-		return
-	case !slices.Contains(p.Scopes, keysScope):
-		insufficient(w, keysScope)
-		return
+	case rec["expires_at"] == nil:
+		if longest > 0 {
+			rec["expires_at"] = now.Add(longest).UTC().Format(time.RFC3339Nano)
+		}
+	case !set || !end.After(now):
+		errs = append(errs, z0.FieldError{Field: "/expires_at", Code: "invalid", Detail: "expires_at must be in the future"})
+	case longest > 0 && end.After(now.Add(longest)):
+		errs = append(errs, z0.FieldError{Field: "/expires_at", Code: "too_late", Detail: "expires_at is later than the longest life of a key (" + longest.String() + ")"})
 	}
-	var b mintBody
-	if !decode(w, r, &b, "name, kind, scopes, audience and expires_at") {
-		return
+	if len(errs) > 0 {
+		return errors.Join(errs...)
 	}
-	if msg := m.checkMint(b); msg != "" {
-		problem(w, http.StatusBadRequest, "invalid_record", msg, 0)
-		return
+	rec["actor_id"] = p.Actor
+	if sid, _ := p.Claims["sid"].(string); sid != "" {
+		rec["minted_by_session"] = sid
 	}
-	if m.opt.maxKey > 0 && b.ExpiresAt == nil { // WithMaxKeyTTL: a key with no end gets the longest one
-		end := time.Now().Add(m.opt.maxKey)
-		b.ExpiresAt = &end
-	}
-	res, ref, err := m.mintKey(r.Context(), tokenID, p.Actor, b)
-	switch {
-	case err != nil:
-		busy(w, "a key could not be made", err)
-	case ref != nil && ref.scope != "":
-		insufficient(w, ref.scope)
-	case ref != nil:
-		if ref.code == "login_required" {
-			w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_user_authentication", max_age="`+strconv.Itoa(int(keyLogin.Seconds()))+`"`)
-		}
-		problem(w, ref.status, ref.code, ref.detail, 0)
-	default:
-		// A reference relative to the request URL, with as many "../" as the Prefix has segments: right behind a proxy that removes a
-		// base path (WithBasePath) or under http.StripPrefix, which the module cannot see.
-		w.Header().Set("Location", strings.Repeat("../", strings.Count(m.cfg.Prefix, "/"))+"api_keys/"+res.id)
-		writeJSON(w, http.StatusCreated, map[string]any{"id": res.id, "key": res.key, "prefix": res.key[:10], "name": b.Name,
-			"kind": b.Kind, "scopes": b.Scopes, "audience": b.Audience, "expires_at": b.ExpiresAt, "created_at": res.created})
-	}
-}
-
-type minted struct {
-	id, key string
-	created time.Time
-}
-
-// refusal is an answer that is not an error of the server; scope is set for a 403 that names a scope.
-type refusal struct {
-	status       int
-	code, detail string
-	scope        string
-}
-
-// mintKey makes the key in ONE transaction that also reads the minter (the access token with id tokenID, which must be the caller's own:
-// a claim of a Principal another verifier made is trusted only when the row it names has the same actor): a revoke, a reset or a
-// disabling that commits first is seen, and one that commits after it makes this transaction run again and see it.
-func (m *Module) mintKey(ctx context.Context, tokenID, caller string, b mintBody) (out minted, ref *refusal, err error) {
-	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
-		out, ref = minted{}, nil
-		var actor, family string
-		var fresh bool
-		var scopes, aud []string
-		e := tx.QueryRow(ctx, `SELECT t.actor::text, t.scopes, t.audience, t.family::text, t.auth_time > now() - $2::float8 * interval '1 second'
-			FROM identity.token t JOIN users u ON u.id = t.actor
-			WHERE t.id = $1 AND t.kind = 'access' AND t.actor::text = $3 AND t.revoked_at IS NULL AND t.expires_at > now() AND u.disabled_at IS NULL AND u.deleted_at IS NULL`,
-			tokenID, keyLogin.Seconds(), caller).Scan(&actor, &scopes, &aud, &family, &fresh)
-		if errors.Is(e, pgx.ErrNoRows) {
-			ref = &refusal{status: http.StatusUnauthorized, code: "invalid_token", detail: "the token is no longer valid"}
-			return nil
-		}
-		if e != nil {
-			return e
-		}
-		if !slices.Contains(scopes, keysScope) {
-			ref = &refusal{scope: keysScope}
-			return nil
-		}
-		if !fresh { // a refresh copies auth_time and never makes it fresh: a stolen session cannot mint a key that outlives it
-			ref = &refusal{status: http.StatusForbidden, code: "login_required", detail: "a key needs a login within the last 10 minutes: log in again"}
-			return nil
-		}
-		for _, s := range b.Scopes {
-			if !slices.Contains(scopes, s) {
-				ref = &refusal{scope: s}
-				return nil
-			}
-		}
-		for _, a := range b.Audience {
-			if !slices.Contains(aud, a) {
-				ref = &refusal{status: http.StatusForbidden, code: "forbidden", detail: "the key would be for an audience the token is not for"}
-				return nil
-			}
-		}
-		var n int
-		if e = tx.QueryRow(ctx, `SELECT count(*) FROM api_keys WHERE actor = $1 AND deleted_at IS NULL`, actor).Scan(&n); e != nil {
-			return e
-		}
-		if n >= maxKeys {
-			ref = &refusal{status: http.StatusConflict, code: "key_limit", detail: "the user has too many keys: delete one"}
-			return nil
-		}
-		key, digest, e := newToken(prefixKey)
-		if e != nil {
-			return e
-		}
-		out.key = key
-		return tx.QueryRow(ctx, `WITH k AS (
-			INSERT INTO api_keys (id, version, created_at, updated_at, created_by, updated_by, name, actor, prefix, scopes, audience, expires_at, minted_by_family)
-			VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, $2, $1, $3, $4, $5, $6, $8) RETURNING id, created_at)
-			, d AS (INSERT INTO identity.key_digest (digest, key_id, kind) SELECT $7, id, $9 FROM k)
-			SELECT id::text, created_at FROM k`,
-			actor, b.Name, key[:10], strings.Join(b.Scopes, " "), strings.Join(b.Audience, " "), b.ExpiresAt, digest, family, b.Kind).Scan(&out.id, &out.created)
-	})
-	return out, ref, err
-}
-
-// checkMint returns what is wrong with the body, "" when nothing.
-func (m *Module) checkMint(b mintBody) string {
-	switch {
-	case b.Kind != kindAgent && b.Kind != kindService:
-		return "kind (at /kind) is required: agent or service, never person"
-	case b.Name == "" || utf8.RuneCountInString(b.Name) > 100 || strings.IndexFunc(b.Name, unicode.IsControl) >= 0:
-		return "name must be 1 to 100 characters, with no control character"
-	case len(b.Scopes) == 0 || len(b.Scopes) > 32 || len(b.Audience) == 0 || len(b.Audience) > 8:
-		return "scopes (1 to 32) and audience (1 to 8) are required"
-	case b.ExpiresAt != nil && !b.ExpiresAt.After(time.Now()):
-		return "expires_at must be in the future"
-	case b.ExpiresAt != nil && m.opt.maxKey > 0 && b.ExpiresAt.After(time.Now().Add(m.opt.maxKey)):
-		return "expires_at is later than the longest life of a key (" + m.opt.maxKey.String() + ")"
-	}
-	for _, s := range b.Scopes {
-		if !validScope(s) || !slices.Contains(m.opt.scopes, s) {
-			return "unknown scope"
-		}
-	}
-	for _, a := range b.Audience {
-		if !validScope(a) { // an address: the same characters as a scope, no space
-			return "audience holds an address that is not valid"
-		}
-	}
-	return ""
+	return nil
 }

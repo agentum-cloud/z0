@@ -13,7 +13,8 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
-	"github.com/agentum-cloud/z0/internal/storetest"
+	"github.com/agentum-cloud/z0/internal/testdb"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // TestRowsOfTheFirstReleaseBehaveAsDocumented: testdata/outbox-v0.1.0.sql holds a row of z0_outbox in each status, as v0.1.0
@@ -21,7 +22,9 @@ import (
 // of docs/outbox.md "Upgrading from v0.3.0" (testdata/upgrade-v0.3.0.sql, the same text: internal/repo checks it), on a table in the shape of v0.3.0; after it the store must claim, retry, bury,
 // deliver and purge them as the page says.
 func TestRowsOfTheFirstReleaseBehaveAsDocumented(t *testing.T) {
-	db := newDB(t, storetest.Resources())
+	t.Parallel()
+	pgtest.Own(t) // the test puts the first release's view back
+	db := newDB(t, Resources())
 	const indexdef = `SELECT indexdef FROM pg_indexes WHERE indexname = 'z0_outbox_due_idx'`
 	var want string
 	if err := db.QueryRow(t.Context(), indexdef).Scan(&want); err != nil {
@@ -38,8 +41,8 @@ func TestRowsOfTheFirstReleaseBehaveAsDocumented(t *testing.T) {
 		t.Fatal(err)
 	}
 	// the table as v0.3.0 made it: key (id), no handler column, the index on (due_at, id)
-	if _, err := db.Exec(t.Context(), `DROP INDEX z0_outbox_due_idx;
-		ALTER TABLE z0_outbox DROP CONSTRAINT z0_outbox_pkey, DROP COLUMN handler, DROP COLUMN tags, ADD PRIMARY KEY (id);
+	if _, err := db.Exec(t.Context(), `DROP VIEW outbox_messages; DROP INDEX z0_outbox_due_idx;
+		ALTER TABLE z0_outbox DROP CONSTRAINT z0_outbox_pkey, DROP COLUMN handler, DROP COLUMN tags, DROP COLUMN message_id, ADD PRIMARY KEY (id);
 		CREATE INDEX z0_outbox_due_idx ON z0_outbox (due_at, id) WHERE (status = ANY (ARRAY['pending'::text, 'claimed'::text]))`); err != nil {
 		t.Fatal(err)
 	}
@@ -78,6 +81,7 @@ func TestRowsOfTheFirstReleaseBehaveAsDocumented(t *testing.T) {
 	}
 
 	s := newStoreOver(t, db)
+	testdb.Runs(t, s, "h")
 	const pending, expired, running, delivered, dead = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002",
 		"00000000-0000-4000-8000-000000000003", "00000000-0000-4000-8000-000000000004", "00000000-0000-4000-8000-000000000005"
 	at := func(h, m int) time.Time { return time.Date(2026, 11, 28, h, m, 0, 0, time.UTC) }
@@ -101,7 +105,7 @@ func TestRowsOfTheFirstReleaseBehaveAsDocumented(t *testing.T) {
 	claim := func(at time.Time) (m model.Message, ok bool) {
 		t.Helper()
 		do(func(tx model.Tx) {
-			if m, ok, err = tx.Claim("r1", "h", at, time.Minute); err != nil {
+			if m, ok, err = testdb.Claim(tx, "r1", "h", at, time.Minute); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -144,7 +148,7 @@ func TestRowsOfTheFirstReleaseBehaveAsDocumented(t *testing.T) {
 	}
 	// retry, bury and done of the holder; a late success delivers a dead message
 	do(func(tx model.Tx) {
-		if ok, err := tx.Retry(pending, "h", "r1", now.Add(3*time.Hour), "later"); !ok || err != nil {
+		if ok, err := tx.Fail(pending, "h", "r1", now.Add(3*time.Hour), "later"); !ok || err != nil {
 			t.Fatalf("retry: %v %v", ok, err)
 		}
 		if ok, err := tx.Bury(expired, "h", "r1", "gave up"); !ok || err != nil {
@@ -170,8 +174,14 @@ func TestRowsOfTheFirstReleaseBehaveAsDocumented(t *testing.T) {
 			t.Errorf("purge: %d %v, want the 1 delivered", n, err)
 		}
 	})
-	// the documented SQL that runs a dead message again (docs/outbox.md)
-	if _, err := db.Exec(t.Context(), `UPDATE z0_outbox SET status = 'pending', attempts = 0, due_at = $1, claimed_by = NULL, claimed_until = NULL WHERE id = $2 AND handler = 'h'`, at(10, 0), expired); err != nil {
+	// the action of docs/outbox.md that runs a dead message again (Store.Requeue), on a row the upgrade gave its message_id
+	var judged postgres.OutboxJudged
+	var due time.Time
+	if err := db.QueryRow(t.Context(), `SELECT message_id::text, status, attempts, last_error, due_at, revision FROM z0_outbox WHERE id = $1::uuid AND handler = 'h'`, expired).Scan(&judged.MessageID, &judged.Status, &judged.Attempts, &judged.LastError, &due, &judged.Revision); err != nil {
+		t.Fatal(err)
+	}
+	judged.Due = model.TimeText(due)
+	if err := s.(*postgres.Store).Requeue(t.Context(), judged); err != nil {
 		t.Fatal(err)
 	}
 	if m, ok := claim(now.Add(time.Hour)); !ok || m.ID != expired || m.Attempts != 1 {
@@ -181,9 +191,10 @@ func TestRowsOfTheFirstReleaseBehaveAsDocumented(t *testing.T) {
 
 // An empty list of tags is stored as NULL, as docs/outbox.md says: a read cannot tell, so the column is asked.
 func TestAnEmptyListOfTagsIsStoredAsNULL(t *testing.T) {
-	s := newStore(t, storetest.Resources()).(*postgres.Store)
+	t.Parallel()
+	s := newStore(t, Resources()).(*postgres.Store)
 	m := model.Message{Handler: "h", Event: model.Event{ID: model.NewID(), Resource: "order", RecordID: model.NewID(), Op: model.OpCreate, Version: 1, At: time.Now(), Tags: []string{}}}
-	if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.Enqueue(m) }); err != nil {
+	if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.EnqueueAll([]model.Message{m}) }); err != nil {
 		t.Fatal(err)
 	}
 	var null bool

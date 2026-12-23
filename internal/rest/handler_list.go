@@ -24,7 +24,7 @@ func (h resourceHandler) parseQuery(req *http.Request) (model.Query, string, err
 	// broken filter into no filter at all
 	vals, err := url.ParseQuery(req.URL.RawQuery)
 	if err != nil {
-		return q, "", fmt.Errorf("the query string is malformed: %v", err)
+		return q, "", fmt.Errorf("the query string is malformed: %w", err)
 	}
 	names := make([]string, 0, len(vals))
 	for n := range vals {
@@ -67,6 +67,20 @@ func (h resourceHandler) parseQuery(req *http.Request) (model.Query, string, err
 			if !ok {
 				return q, "", fmt.Errorf("unknown query parameter %q", name)
 			}
+			if p.Op == model.Prefix { // the typed text, folded as the stored values are; text that folds to nothing is no filter
+				if len(v) > model.MaxPrefixBytes {
+					return q, "", fmt.Errorf("query parameter %q is longer than %d bytes", name, model.MaxPrefixBytes)
+				}
+				x, why := paramValue(p, v)
+				if why != "" {
+					return q, "", fmt.Errorf("query parameter %q: %q %s", name, v, why)
+				}
+				fold := h.r.FoldOf()
+				if text := fold(x.(string)); text != "" {
+					q.Filters = append(q.Filters, model.Where{Field: p.Field, Type: p.Type, Cmp: model.Prefix, Value: text, Fold: fold})
+				}
+				continue
+			}
 			var val any
 			if model.Cmps[p.Op].List {
 				items := strings.Split(v, ",")
@@ -92,7 +106,7 @@ func (h resourceHandler) parseQuery(req *http.Request) (model.Query, string, err
 				}
 				val = x
 			}
-			q.Filters = append(q.Filters, model.Where{Field: p.Field, Type: p.Type, Cmp: p.Op, Value: val})
+			q.Filters = append(q.Filters, p.Where(val))
 		}
 	}
 	return q, cursor, nil // engine.List is the one decoder of the cursor: it alone knows the filters of the rule

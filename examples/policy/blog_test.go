@@ -22,20 +22,14 @@ func (Post) Fields() []z0.Field {
 	}
 }
 
-// Public is the schema's key: a visitor may get and list posts, nothing else. The app's key is z0.WithAnonymous().
-func (Post) Public() []z0.Op { return []z0.Op{z0.OpGet, z0.OpList} }
-
-func (Post) Policy() z0.Rule {
-	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		switch {
-		case req.Anonymous:
-			return z0.Allow(z0.Eq("status", "published")), nil
-		case req.Op == z0.OpGet || req.Op == z0.OpList:
-			return z0.Allow(z0.Any(z0.Eq("status", "published"), z0.Eq("author", req.Actor))), nil
-		}
-		return z0.Allow(z0.Eq("author", req.Actor)), nil
-	}
-}
+// postSeed is the table of the posts: a visitor (the app's key is z0.WithAnonymous(), z0.WithSeed([]byte(postSeed))) may get and list the published ones, nothing else
+// (a visitor's read is admitted only by a row marked "anonymous": true); a signed-in user reads the published posts and their
+// own drafts, and writes only their own.
+const postSeed = `[{"name":"posts","resource":"post","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],
+"default":{"effect":"deny"},"rows":[
+{"key":"visitor-published","anonymous":true,"when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","in":["get","list"]},{"field":"status","eq":"published"}]},"then":{"effect":"allow"}},
+{"key":"published","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","in":["get","list"]},{"field":"status","eq":"published"}]},"then":{"effect":"allow"}},
+{"key":"own","when":{"all":[{"field":"$actor.present","eq":true},{"field":"author","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}]}}]`
 
 // A visitor (no Authorization header) reads the published posts and nothing else; a token is never a visitor.
 func Example_visitor() {
@@ -52,7 +46,13 @@ func Example_visitor() {
 		}
 		return z0.Principal{}, z0.ErrInvalidToken
 	}
-	app, err := z0.New([]z0.Interface{Post{}}, z0.InMemory(), z0.WithAuth(api, verify, "https://idp.example.com"), z0.WithAnonymous())
+	pg, drop, err := pgOption("testdata/blog_schema.sql")
+	defer drop()
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	app, err := z0.New([]z0.Interface{Post{}}, pg, z0.WithAuth(api, verify, "https://idp.example.com"), z0.WithAnonymous(), z0.WithSeed([]byte(postSeed)))
 	if err != nil {
 		fmt.Println(err)
 		return

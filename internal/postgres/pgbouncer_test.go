@@ -18,21 +18,26 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
-	"github.com/agentum-cloud/z0/internal/storetest"
+	"github.com/agentum-cloud/z0/internal/testdb"
+	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// These tests serve a database through PgBouncer in transaction mode (compose.yaml: 1.21 or later, max_prepared_statements above 0).
+// These tests serve a database through PgBouncer in transaction mode (compose.yaml: 1.26.2 or later, max_prepared_statements above 0).
 // The database is made on the PostgreSQL behind it and reached under its own name; Z0_TEST_PGBOUNCER names the pooler.
 const defaultPooler = "127.0.0.1:6432"
+
+// pingBudget bounds the first ping of a pooler: the start's own budget (app.go, 30 s), because the gate's load makes a connect through
+// the pooler take longer than the few seconds a quiet machine needs.
+const pingBudget = 30 * time.Second
 
 // poolOf opens a pool of the database of direct, at addr when it is not empty (a pooler), configured as the server configures its own
 // (postgres.Config), after change has altered the configuration.
 func poolOf(t *testing.T, direct *pgxpool.Pool, addr string, change func(*pgxpool.Config)) *pgxpool.Pool {
 	t.Helper()
-	u, err := url.Parse(testDSN())
+	u, err := url.Parse(pgtest.DSN())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +60,7 @@ func poolOf(t *testing.T, direct *pgxpool.Pool, addr string, change func(*pgxpoo
 	return pool
 }
 
-// pooled is poolOf at the pooler, which ends the test (or skips it) when none answers.
+// pooled is poolOf at the pooler, which ends the test when none answers.
 func pooled(t *testing.T, direct *pgxpool.Pool) *pgxpool.Pool {
 	t.Helper()
 	addr := os.Getenv("Z0_TEST_PGBOUNCER")
@@ -63,16 +68,17 @@ func pooled(t *testing.T, direct *pgxpool.Pool) *pgxpool.Pool {
 		addr = defaultPooler
 	}
 	pool := poolOf(t, direct, addr, nil)
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), pingBudget)
 	defer cancel()
 	if err := pool.Ping(ctx); err != nil {
-		storetest.NoPooler(t, addr, err)
+		testdb.NoPooler(t, addr, err)
 	}
 	return pool
 }
 
 // TestStoreThroughPgBouncer runs the tests of every Store, and of the API over it, with the database behind the pooler.
 func TestStoreThroughPgBouncer(t *testing.T) {
+	t.Parallel()
 	mk := func(t *testing.T, rs []model.Resource) model.Store {
 		s, err := postgres.New(context.Background(), pooled(t, newDB(t, rs)), rs, model.OutboxTable)
 		if err != nil {
@@ -80,15 +86,17 @@ func TestStoreThroughPgBouncer(t *testing.T) {
 		}
 		return s
 	}
-	storetest.Run(t, mk)
-	storetest.RunAPI(t, mk)
-	storetest.RunOutbox(t, mk)
-	storetest.RunRunner(t, mk)
+	Run(t, mk)
+	RunAPI(t, mk)
+	RunOutbox(t, mk)
+	RunRunner(t, mk)
 }
 
 func TestThroughPgBouncer(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	rs := storetest.Resources()
+	rs := Resources()
+	pgtest.Own(t) // the test adds a table
 	direct := newDB(t, rs)
 	pool := pooled(t, direct)
 	s, err := postgres.New(ctx, pool, rs)
@@ -187,7 +195,8 @@ func (c commitDropper) Write(b []byte) (int, error) {
 // TestALostCommitIsOutcomeUnknown: a connection that drops after COMMIT was sent leaves a write that may be done, so it is not run again
 // and the API answers 503 outcome_unknown; the same, through the pooler.
 func TestALostCommitIsOutcomeUnknown(t *testing.T) {
-	rs := storetest.Resources()
+	t.Parallel()
+	rs := Resources()
 	direct := newDB(t, rs)
 	pooler := os.Getenv("Z0_TEST_PGBOUNCER")
 	if pooler == "" {
@@ -203,11 +212,11 @@ func TestALostCommitIsOutcomeUnknown(t *testing.T) {
 					return commitDropper{Conn: c, armed: &armed}, err
 				}
 			})
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), pingBudget)
 			defer cancel()
 			if err := pool.Ping(ctx); err != nil {
 				if addr != "" {
-					storetest.NoPooler(t, addr, err)
+					testdb.NoPooler(t, addr, err)
 				}
 				t.Fatal(err)
 			}
@@ -223,7 +232,7 @@ func TestALostCommitIsOutcomeUnknown(t *testing.T) {
 			if !errors.Is(err, model.ErrOutcomeUnknown) || commits.Load() != 1 {
 				t.Fatalf("a lost COMMIT is ErrOutcomeUnknown and the transaction is not run again: %v after %d runs", err, commits.Load())
 			}
-			code, body, err := storetest.Post(rs, s, "/orders", `{"number":"lost"}`)
+			code, body, err := Post(rs, s, "/orders", `{"number":"lost"}`)
 			if err != nil || code != http.StatusServiceUnavailable || !strings.Contains(body, "outcome_unknown") {
 				t.Fatalf("POST answers %d %s (%v), want 503 outcome_unknown", code, body, err)
 			}
@@ -234,7 +243,8 @@ func TestALostCommitIsOutcomeUnknown(t *testing.T) {
 // TestAKilledBackendAtCommitIsOutcomeUnknown: the backend dies after the transaction's last statement and before COMMIT (a restart, a
 // fail-over); the client hears a FATAL from the server or from the pooler, not silence, and the write is still not run again.
 func TestAKilledBackendAtCommitIsOutcomeUnknown(t *testing.T) {
-	rs := storetest.Resources()
+	t.Parallel()
+	rs := Resources()
 	direct := newDB(t, rs)
 	pooler := os.Getenv("Z0_TEST_PGBOUNCER")
 	if pooler == "" {
@@ -243,11 +253,11 @@ func TestAKilledBackendAtCommitIsOutcomeUnknown(t *testing.T) {
 	for name, addr := range map[string]string{"direct": "", "pooler": pooler} {
 		t.Run(name, func(t *testing.T) {
 			pool := poolOf(t, direct, addr, nil)
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), pingBudget)
 			defer cancel()
 			if err := pool.Ping(ctx); err != nil {
 				if addr != "" {
-					storetest.NoPooler(t, addr, err)
+					testdb.NoPooler(t, addr, err)
 				}
 				t.Fatal(err)
 			}
@@ -286,7 +296,8 @@ func TestAKilledBackendAtCommitIsOutcomeUnknown(t *testing.T) {
 // TestAContextDoneBeforeCommitIsNotOutcomeUnknown: COMMIT was never sent, so the write is not done and the caller is told the
 // request ended, not that the outcome is unknown.
 func TestAContextDoneBeforeCommitIsNotOutcomeUnknown(t *testing.T) {
-	rs := storetest.Resources()
+	t.Parallel()
+	rs := Resources()
 	pool := poolOf(t, newDB(t, rs), "", nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -303,9 +314,11 @@ func TestAContextDoneBeforeCommitIsNotOutcomeUnknown(t *testing.T) {
 // TestAnErrorAtCommitThatIsNoLostConnectionIsFinal: a deferred foreign key fails at COMMIT with a PgError of its own; it is returned
 // as it is, not as an unknown outcome, and the transaction is not run again.
 func TestAnErrorAtCommitThatIsNoLostConnectionIsFinal(t *testing.T) {
-	rs := storetest.Resources()
+	t.Parallel()
+	rs := Resources()
+	pgtest.Own(t) // the test adds tables
 	direct := newDB(t, rs)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), pgtest.Patience)
 	defer cancel()
 	if _, err := direct.Exec(ctx, "CREATE TABLE tc_p (id int PRIMARY KEY); CREATE TABLE tc_c (p int REFERENCES tc_p DEFERRABLE INITIALLY DEFERRED)"); err != nil {
 		t.Fatal(err)

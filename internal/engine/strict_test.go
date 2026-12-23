@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/engine"
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // strictApp is a resource whose status is Strict: new, paid, shipped, cancelled, and "hold", a state a record may hold in the store
@@ -28,7 +28,7 @@ func newStrict(t *testing.T, mutate func(*model.Resource)) *strictApp {
 	r := model.Resource{Name: "job", Plural: "jobs", Fields: []model.Field{
 		{Name: "status", Type: model.String, Enum: []string{"new", "paid", "shipped", "cancelled"}, Default: "new", Strict: true},
 		{Name: "note", Type: model.String, Optional: true},
-	}, Moves: []model.Move{
+	}, Actions: []model.Action{
 		{Name: "pay", Field: "status", To: "paid", From: []string{"new"}},
 		{Name: "ship", Field: "status", To: "shipped", From: []string{"paid"}},
 		{Name: "cancel", Field: "status", To: "cancelled", From: []string{"new", "paid"}},
@@ -37,7 +37,9 @@ func newStrict(t *testing.T, mutate func(*model.Resource)) *strictApp {
 		mutate(&r)
 	}
 	a := &strictApp{t: t, r: model.Link([]model.Resource{r})[0]}
-	a.store = memstore.New(a.r)
+	if a.r.Validate() == nil { // PostgreSQL refuses an invalid declaration at the DDL: the store of one that Validate refuses is not made
+		a.store = testdb.NewStore(t, a.r)
+	}
 	a.r.Hook = func(_ context.Context, _ model.Request, rec map[string]any) error {
 		if a.hook != nil {
 			a.hook(rec)
@@ -71,14 +73,14 @@ func (a *strictApp) status(id string) string {
 	return s
 }
 
-// refused says the error is the 400 of a move_refused on /status.
+// refused says the error is the 400 of a action_refused on /status.
 func refused(err error) bool {
 	inv, ok := errors.AsType[*engine.Invalid](err)
-	return ok && len(inv.Errs) == 1 && inv.Errs[0].Field == "/status" && inv.Errs[0].Code == model.CodeMoveRefused
+	return ok && len(inv.Errs) == 1 && inv.Errs[0].Field == "/status" && inv.Errs[0].Code == model.CodeActionRefused
 }
 
 func (a *strictApp) create(body model.Record) error {
-	if err := engine.PrepareCreate(a.r, body); err != nil {
+	if err := engine.PrepareCreate(a.r, body, false); err != nil {
 		return err
 	}
 	return a.store.Do(a.t.Context(), func(tx model.Tx) error {
@@ -98,22 +100,24 @@ func (a *strictApp) patch(id string, body model.Record) error {
 }
 
 func (a *strictApp) put(id string, body model.Record) error {
-	if err := engine.PrepareReplace(a.r, body); err != nil {
+	named, err := engine.PrepareReplace(a.r, body)
+	if err != nil {
 		return err
 	}
 	return a.store.Do(a.t.Context(), func(tx model.Tx) error {
-		_, _, err := engine.OpUpdate(a.t.Context(), tx, a.r, id, body, model.Stamp{}, 0)
+		_, _, err := engine.OpUpdate(a.t.Context(), tx, a.r, id, body, named, model.Stamp{}, 0)
 		return err
 	})
 }
 
 func TestAStrictFieldIsDeclaredWithADefaultAndAMove(t *testing.T) {
+	t.Parallel()
 	for name, mutate := range map[string]func(*model.Resource){
-		"no default":  func(r *model.Resource) { r.Fields[0].Default = nil },
-		"no move":     func(r *model.Resource) { r.Moves = nil },
-		"optional":    func(r *model.Resource) { r.Fields[0].Optional = true },
-		"immutable":   func(r *model.Resource) { r.Fields[0].Immutable = true },
-		"not an enum": func(r *model.Resource) { r.Fields[1].Strict = true },
+		"no default":                  func(r *model.Resource) { r.Fields[0].Default = nil },
+		"no move":                     func(r *model.Resource) { r.Actions = nil },
+		"optional":                    func(r *model.Resource) { r.Fields[0].Optional = true },
+		"immutable":                   func(r *model.Resource) { r.Fields[0].Immutable = true },
+		"no action sets or inputs it": func(r *model.Resource) { r.Fields[1].Strict = true },
 	} {
 		r := newStrict(t, mutate).r
 		if r.Validate() == nil {
@@ -126,9 +130,10 @@ func TestAStrictFieldIsDeclaredWithADefaultAndAMove(t *testing.T) {
 }
 
 func TestAStrictRecordStartsAtTheDefault(t *testing.T) {
+	t.Parallel()
 	a := newStrict(t, nil)
 	if err := a.create(model.Record{"status": "paid"}); !refused(err) {
-		t.Errorf("a create at paid: %v, want move_refused", err)
+		t.Errorf("a create at paid: %v, want action_refused", err)
 	}
 	if err := a.create(model.Record{}); err != nil { // the Default is given
 		t.Errorf("a create at the Default: %v", err)
@@ -136,23 +141,24 @@ func TestAStrictRecordStartsAtTheDefault(t *testing.T) {
 }
 
 func TestAStrictFieldChangesOnlyByAnEdge(t *testing.T) {
+	t.Parallel()
 	a := newStrict(t, nil)
 	id := a.seed("new")
 	if err := a.patch(id, model.Record{"status": "shipped"}); !refused(err) {
-		t.Errorf("new to shipped: %v, want move_refused", err)
+		t.Errorf("new to shipped: %v, want action_refused", err)
 	}
 	if err := a.patch(id, model.Record{"status": "paid", "note": "x"}); err != nil {
 		t.Errorf("new to paid: %v", err)
 	}
 	if err := a.patch(id, model.Record{"status": "new"}); !refused(err) { // back to the Default is no edge of a live state
-		t.Errorf("paid to new: %v, want move_refused", err)
+		t.Errorf("paid to new: %v, want action_refused", err)
 	}
 	if err := a.patch(id, model.Record{"note": "y"}); err != nil || a.status(id) != "paid" {
 		t.Errorf("a patch that leaves the status alone: %v, %s", err, a.status(id))
 	}
 	// a PUT that leaves the field out sets the Default: no step from paid
 	if err := a.put(id, model.Record{"note": "z"}); !refused(err) || a.status(id) != "paid" {
-		t.Errorf("a PUT without status on a paid record: %v, %s, want move_refused", err, a.status(id))
+		t.Errorf("a PUT without status on a paid record: %v, %s, want action_refused", err, a.status(id))
 	}
 	if err := a.put(id, model.Record{"status": "paid", "note": "z"}); err != nil {
 		t.Errorf("a PUT that keeps the status: %v", err)
@@ -168,22 +174,24 @@ func TestAStrictFieldChangesOnlyByAnEdge(t *testing.T) {
 }
 
 func TestAHookThatMovesAStrictFieldIsHeldToTheEdges(t *testing.T) {
+	t.Parallel()
 	a := newStrict(t, nil)
 	id := a.seed("new")
 	a.hook = func(rec model.Record) { rec["status"] = "shipped" }
 	if err := a.patch(id, model.Record{"note": "x"}); !refused(err) {
-		t.Errorf("a hook that ships a new job: %v, want move_refused", err)
+		t.Errorf("a hook that ships a new job: %v, want action_refused", err)
 	}
 	if err := a.create(model.Record{}); !refused(err) {
-		t.Errorf("a hook that creates a shipped job: %v, want move_refused", err)
+		t.Errorf("a hook that creates a shipped job: %v, want action_refused", err)
 	}
 }
 
 func TestARemovedStateMayGoBackToTheDefaultAndNowhereElse(t *testing.T) {
+	t.Parallel()
 	a := newStrict(t, nil)
 	id := a.seed("hold")
 	if err := a.patch(id, model.Record{"status": "paid"}); !refused(err) {
-		t.Errorf("hold to paid: %v, want move_refused", err)
+		t.Errorf("hold to paid: %v, want action_refused", err)
 	}
 	if err := a.patch(id, model.Record{"note": "x"}); err == nil { // the stored value is no state of the Enum any more: the record is stuck
 		t.Errorf("a patch of a record in a removed state that leaves the state alone was accepted")
@@ -194,6 +202,7 @@ func TestARemovedStateMayGoBackToTheDefaultAndNowhereElse(t *testing.T) {
 }
 
 func TestADeleteAndARestoreKeepAStrictValue(t *testing.T) {
+	t.Parallel()
 	a := newStrict(t, nil)
 	id := a.seed("hold")
 	if err := a.store.Do(t.Context(), func(tx model.Tx) error {
@@ -218,8 +227,9 @@ func TestADeleteAndARestoreKeepAStrictValue(t *testing.T) {
 }
 
 func TestAMoveAnyIsALegalStepOfAStrictField(t *testing.T) {
+	t.Parallel()
 	a := newStrict(t, func(r *model.Resource) {
-		r.Moves = append(r.Moves, model.Move{Name: "reopen", Field: "status", Any: true})
+		r.Actions = append(r.Actions, model.Action{Name: "reopen", Field: "status", Any: true})
 	})
 	id := a.seed("shipped")
 	if err := a.patch(id, model.Record{"status": "new"}); err != nil {
@@ -228,8 +238,9 @@ func TestAMoveAnyIsALegalStepOfAStrictField(t *testing.T) {
 }
 
 // Two writes of one paid record that carry no version: one ships it, one cancels it. The store serializes them, and the second is
-// judged on the state the first left (a retry reruns it): it is refused with move_refused, never a second move.
+// judged on the state the first left (a retry reruns it): it is refused with action_refused, never a second move.
 func TestTwoRacingStrictWritesWithoutAVersionHaveOneWinner(t *testing.T) {
+	t.Parallel()
 	for range 20 {
 		a := newStrict(t, nil)
 		id := a.seed("paid")

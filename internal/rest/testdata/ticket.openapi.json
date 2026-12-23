@@ -1,5 +1,16 @@
 {
   "components": {
+    "parameters": {
+      "ApprovalRequest": {
+        "description": "the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400",
+        "in": "header",
+        "name": "Approval-Request",
+        "schema": {
+          "format": "uuid",
+          "type": "string"
+        }
+      }
+    },
     "schemas": {
       "problem": {
         "properties": {
@@ -18,17 +29,29 @@
               "invalid_batch",
               "invalid_operation",
               "not_found",
+              "forbidden",
+              "undetermined",
+              "insufficient_scope",
               "precondition_failed",
               "precondition_required",
               "unique_conflict",
+              "in_use",
+              "approval_refused",
+              "last_owner",
               "contention",
               "outcome_unknown",
+              "timeout",
+              "too_many_parameters",
               "key_reused",
               "invalid_host",
               "invalid_origin",
               "database_refused",
               "internal_error"
             ],
+            "type": "string"
+          },
+          "decision": {
+            "description": "with the code forbidden or undetermined, when a decision table refused: the name of the decision table that refused",
             "type": "string"
           },
           "detail": {
@@ -51,6 +74,12 @@
                     "too_large",
                     "forbidden_character",
                     "invalid_id",
+                    "unknown_operation",
+                    "no_target",
+                    "no_input",
+                    "in_past",
+                    "request_closed",
+                    "one_vote",
                     "no_such_path",
                     "method_not_allowed",
                     "invalid_query",
@@ -63,11 +92,19 @@
                     "invalid_batch",
                     "invalid_operation",
                     "not_found",
+                    "forbidden",
+                    "undetermined",
+                    "insufficient_scope",
                     "precondition_failed",
                     "precondition_required",
                     "unique_conflict",
+                    "in_use",
+                    "approval_refused",
+                    "last_owner",
                     "contention",
                     "outcome_unknown",
+                    "timeout",
+                    "too_many_parameters",
                     "key_reused",
                     "invalid_host",
                     "invalid_origin",
@@ -100,6 +137,37 @@
             },
             "type": "array"
           },
+          "near": {
+            "description": "with the code forbidden or undetermined, when a decision table refused and the caller may read what it names: the allow row nearest to letting the request through; failed are JSON Pointers (RFC 6901) into the table of the version, one for each top-level condition of the row that is false or unknown; no value is ever sent",
+            "properties": {
+              "failed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "row": {
+                "type": "string"
+              },
+              "version_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "row",
+              "version_id",
+              "failed"
+            ],
+            "type": "object"
+          },
+          "row": {
+            "description": "with the code forbidden or undetermined, when a decision table refused: the key of its row that refused, or default",
+            "type": "string"
+          },
+          "scope": {
+            "description": "with the code insufficient_scope: the scopes the token lacks, separated by spaces; a service with WithAuth also names them in its challenge header",
+            "type": "string"
+          },
           "status": {
             "type": "integer"
           },
@@ -123,6 +191,14 @@
             "type": "string"
           },
           "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
             "readOnly": true,
             "type": "string"
           },
@@ -194,7 +270,10 @@
           }
         },
         "required": [
-          "title"
+          "id",
+          "version",
+          "created_at",
+          "updated_at"
         ],
         "type": "object"
       },
@@ -207,6 +286,14 @@
             "type": "string"
           },
           "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
             "readOnly": true,
             "type": "string"
           },
@@ -341,6 +428,98 @@
         },
         "type": "object"
       },
+      "ticket_replace": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_kind": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_via": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "deleted_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "done": {
+            "default": false,
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "readOnly": true,
+            "type": "string"
+          },
+          "points": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "priority": {
+            "default": 3,
+            "format": "int64",
+            "maximum": 5,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "reporter": {
+            "description": "kept in lower case",
+            "format": "email",
+            "maxLength": 30,
+            "type": "string"
+          },
+          "status": {
+            "default": "open",
+            "enum": [
+              "open",
+              "closed"
+            ],
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 20,
+            "minLength": 3,
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "readOnly": true,
+            "type": "string"
+          },
+          "updated_by": {
+            "readOnly": true,
+            "type": "string"
+          },
+          "version": {
+            "format": "int64",
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "readOnly": true,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "type": "object"
+      },
       "z0_document": {
         "description": "a z0 Hypermedia document (docs/hypermedia.md): the members of a record, then _links, _fields and _controls",
         "properties": {
@@ -441,6 +620,11 @@
                         {
                           "additionalProperties": false,
                           "properties": {
+                            "approval_request": {
+                              "description": "the approval_request this operation is the one run of (the header Approval-Request of the same write)",
+                              "format": "uuid",
+                              "type": "string"
+                            },
                             "body": {
                               "$ref": "#/components/schemas/ticket_create"
                             },
@@ -461,8 +645,13 @@
                         {
                           "additionalProperties": false,
                           "properties": {
+                            "approval_request": {
+                              "description": "the approval_request this operation is the one run of (the header Approval-Request of the same write)",
+                              "format": "uuid",
+                              "type": "string"
+                            },
                             "body": {
-                              "$ref": "#/components/schemas/ticket"
+                              "$ref": "#/components/schemas/ticket_replace"
                             },
                             "id": {
                               "format": "uuid",
@@ -492,6 +681,11 @@
                         {
                           "additionalProperties": false,
                           "properties": {
+                            "approval_request": {
+                              "description": "the approval_request this operation is the one run of (the header Approval-Request of the same write)",
+                              "format": "uuid",
+                              "type": "string"
+                            },
                             "body": {
                               "$ref": "#/components/schemas/ticket_patch"
                             },
@@ -523,6 +717,11 @@
                         {
                           "additionalProperties": false,
                           "properties": {
+                            "approval_request": {
+                              "description": "the approval_request this operation is the one run of (the header Approval-Request of the same write)",
+                              "format": "uuid",
+                              "type": "string"
+                            },
                             "id": {
                               "format": "uuid",
                               "type": "string"
@@ -550,6 +749,11 @@
                         {
                           "additionalProperties": false,
                           "properties": {
+                            "approval_request": {
+                              "description": "the approval_request this operation is the one run of (the header Approval-Request of the same write)",
+                              "format": "uuid",
+                              "type": "string"
+                            },
                             "id": {
                               "format": "uuid",
                               "type": "string"
@@ -561,6 +765,38 @@
                             },
                             "op": {
                               "const": "restore"
+                            },
+                            "resource": {
+                              "const": "tickets"
+                            }
+                          },
+                          "required": [
+                            "resource",
+                            "op",
+                            "id",
+                            "if_match"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "approval_request": {
+                              "description": "the approval_request this operation is the one run of (the header Approval-Request of the same write)",
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "id": {
+                              "format": "uuid",
+                              "type": "string"
+                            },
+                            "if_match": {
+                              "description": "the version of the record the operation expects; if it has changed the batch fails with 412",
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "op": {
+                              "const": "erase"
                             },
                             "resource": {
                               "const": "tickets"
@@ -607,6 +843,7 @@
                             "enum": [
                               "create",
                               "delete",
+                              "erase",
                               "patch",
                               "restore",
                               "update"
@@ -660,6 +897,16 @@
               }
             },
             "description": "the request or an operation is not valid; errors lists the operations at fault, and nothing was done"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
           },
           "404": {
             "content": {
@@ -882,6 +1129,26 @@
             }
           },
           {
+            "description": "status not equal to the value; a record whose status is empty is one",
+            "in": "query",
+            "name": "status_ne",
+            "schema": {
+              "enum": [
+                "open",
+                "closed"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "true: status is empty; false: it holds a value",
+            "in": "query",
+            "name": "status_null",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
             "description": "status equal to one of the values",
             "explode": false,
             "in": "query",
@@ -950,6 +1217,16 @@
             },
             "description": "invalid parameter"
           },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
+          },
           "default": {
             "content": {
               "application/problem+json": {
@@ -966,6 +1243,9 @@
       "post": {
         "operationId": "create_ticket",
         "parameters": [
+          {
+            "$ref": "#/components/parameters/ApprovalRequest"
+          },
           {
             "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
             "in": "header",
@@ -1033,6 +1313,16 @@
             },
             "description": "invalid"
           },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
+          },
           "409": {
             "content": {
               "application/problem+json": {
@@ -1041,7 +1331,7 @@
                 }
               }
             },
-            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
+            "description": "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id); or the record kept changing; try again"
           },
           "413": {
             "content": {
@@ -1099,6 +1389,19 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ApprovalRequest"
+          },
+          {
+            "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -1125,6 +1428,16 @@
             },
             "description": "the If-Match header cannot be used"
           },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
+          },
           "404": {
             "content": {
               "application/problem+json": {
@@ -1144,6 +1457,16 @@
               }
             },
             "description": "the record changed since the If-Match version"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the Idempotency-Key was used with a different request"
           },
           "428": {
             "content": {
@@ -1194,6 +1517,16 @@
               }
             }
           },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
+          },
           "404": {
             "content": {
               "application/problem+json": {
@@ -1238,6 +1571,9 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ApprovalRequest"
           },
           {
             "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
@@ -1304,6 +1640,16 @@
               }
             },
             "description": "invalid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
           },
           "404": {
             "content": {
@@ -1399,13 +1745,26 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ApprovalRequest"
+          },
+          {
+            "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ticket"
+                "$ref": "#/components/schemas/ticket_replace"
               }
             }
           },
@@ -1432,6 +1791,12 @@
                 "schema": {
                   "type": "string"
                 }
+              },
+              "Idempotent-Replayed": {
+                "description": "true when this is the answer kept under the Idempotency-Key",
+                "schema": {
+                  "type": "string"
+                }
               }
             }
           },
@@ -1444,6 +1809,16 @@
               }
             },
             "description": "invalid"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
           },
           "404": {
             "content": {
@@ -1485,6 +1860,16 @@
             },
             "description": "the Content-Type is not JSON"
           },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the Idempotency-Key was used with a different request"
+          },
           "428": {
             "content": {
               "application/problem+json": {
@@ -1509,6 +1894,131 @@
         "summary": "Update ticket"
       }
     },
+    "/tickets/{id}/erase": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "erase_ticket",
+        "parameters": [
+          {
+            "description": "the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/ApprovalRequest"
+          },
+          {
+            "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "erased"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the If-Match header cannot be used"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "not found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a flow run that is still going works on it"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the record changed since the If-Match version"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "the Idempotency-Key was used with a different request"
+          },
+          "428": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "there is no If-Match, or it is *"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "any other error"
+          }
+        },
+        "summary": "remove a deleted record for good; its files are released and its history keeps the field names, who and when"
+      }
+    },
     "/tickets/{id}/restore": {
       "parameters": [
         {
@@ -1531,6 +2041,9 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "$ref": "#/components/parameters/ApprovalRequest"
           },
           {
             "description": "a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice",
@@ -1582,6 +2095,16 @@
               }
             },
             "description": "the If-Match header cannot be used"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/problem"
+                }
+              }
+            },
+            "description": "a policy refused the request"
           },
           "404": {
             "content": {

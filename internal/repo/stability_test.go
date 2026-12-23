@@ -45,7 +45,9 @@ var goFiles = sync.OnceValues(func() ([]goFile, error) {
 		}
 		fset := token.NewFileSet()
 		f, err := parser.ParseFile(fset, path, nil, 0)
-		out = append(out, goFile{filepath.ToSlash(path), strings.HasSuffix(path, "_test.go"), fset, f})
+		// internal/testdb and pgtest are test support: their literals (the name of a scratch database) are not surfaces
+		slash := filepath.ToSlash(path)
+		out = append(out, goFile{slash, strings.HasSuffix(path, "_test.go") || strings.Contains(slash, "internal/testdb/") || strings.HasPrefix(slash, "../../pgtest/"), fset, f})
 		return err
 	})
 	return out, err
@@ -151,6 +153,8 @@ func surfaces(t *testing.T) map[string]string {
 					if arg(0) != "" {
 						add("flag", "-"+arg(0))
 					}
+				case name == "Var" && (strings.HasPrefix(call, "f.") || strings.HasPrefix(call, "fs.")) && len(n.Args) > 1: // a flag of a type of its own
+					add("flag", "-"+arg(1))
 				case headerCall.MatchString(call) || held[strings.TrimSuffix(call, "."+name)] && slices.Contains([]string{"Set", "Get", "Add", "Values", "Del"}, name):
 					add("header", arg(0))
 				}
@@ -186,7 +190,7 @@ func surfaces(t *testing.T) map[string]string {
 						add("action", v)
 					case typeName(n.Type) == "Cmp" && v != "eq":
 						add("suffix", "_"+v)
-					case id.Name == "futureOps": // reserved, not yet in use
+					case id.Name == "opSuffixes": // the suffixes a filtered field may not end in
 						for _, e := range n.Values[i].(*ast.CompositeLit).Elts {
 							add("suffix", str(e))
 						}
@@ -217,6 +221,7 @@ var (
 // TestStabilityIsComplete: every surface of the code has a row of docs/stability.md and every backticked surface of a row is in the
 // code; a row has a tier and four cells, and a Promised or Experimental row names tests that exist ("no test, no promise").
 func TestStabilityIsComplete(t *testing.T) {
+	t.Parallel()
 	found, rowTokens := surfaces(t), map[string]bool{}
 	funcs := map[string]bool{}
 	for _, g := range files(t) {

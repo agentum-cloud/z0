@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// The states of a file row. A file is written pending, the bytes land only while it is pending, and it is stored once every
+// The statuses of a file row. A file is written pending, the bytes land only while it is pending, and it is stored once every
 // chunk committed; a doomed one is what the sweep removes.
 const (
 	FilePending = "pending"
@@ -34,12 +34,12 @@ var FilesTable = Table{
 	Name: "z0_files",
 	Columns: []Column{
 		{"id", "uuid", false}, {"name", "text", false}, {"content_type", "text", false}, {"size", "bigint", false}, {"sha256", "text", false},
-		{"created_by", "text", false}, {"created_at", "timestamptz", false}, {"state", "text", false},
+		{"created_by", "text", false}, {"created_at", "timestamptz", false}, {"status", "text", false},
 		{"owner_resource", "text", true}, {"owner_id", "uuid", true}, {"owner_field", "text", true}, {"released_at", "timestamptz", true},
 	},
 	PrimaryKey: []string{"id"},
-	Indexes:    []Index{{Name: "z0_files_state_created_at_idx", Columns: []string{"state", "created_at"}}},
-	Checks:     []string{"(state = ANY (ARRAY['pending'::text, 'stored'::text, 'doomed'::text]))"},
+	Indexes:    []Index{{Name: "z0_files_status_created_at_idx", Columns: []string{"status", "created_at"}}},
+	Checks:     []Check{{"z0_files_check", "(status = ANY (ARRAY['" + FilePending + "'::text, '" + FileStored + "'::text, '" + FileDoomed + "'::text]))"}},
 }
 
 // FileChunksTable holds the bytes of the PostgreSQL storage, one row per chunk of ChunkSize. A chunk never outlives its file row.
@@ -77,6 +77,8 @@ func (f Field) fileFault() error {
 		return fmt.Errorf("a File needs Accept: the media types it takes, such as image/png")
 	case f.Filter || f.Unique || f.Sort || f.Default != nil || f.Secret:
 		return fmt.Errorf("a File field cannot be Filter, Sort, Unique or Secret or have a Default")
+	case f.Title:
+		return errTitleType
 	}
 	for _, t := range f.Accept {
 		mt, params, err := mime.ParseMediaType(t)
@@ -154,6 +156,7 @@ func MaxFileField(rs []Resource) (n int64) {
 // SweepFiles removes the files nobody holds: it dooms first, then deletes only the ids the doom returned. The bytes go first (a
 // doomed row is unclaimable and unreadable, so nothing can want them), then the row: a failed Delete leaves the doomed row, and the
 // next run tries it again. It returns how many rows it deleted; maxSize is the largest MaxSize of a File field.
+// Law: Files.sweep_never_deletes_attached
 func SweepFiles(ctx context.Context, rows FileStore, st Storage, now time.Time, maxSize int64) (int, error) {
 	ids, err := rows.DoomFiles(ctx, now.Add(-PendingTTL(maxSize)), now.Add(-FileTTL), SweepLimit)
 	if err != nil {

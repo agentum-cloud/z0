@@ -160,19 +160,35 @@ func controls(d map[string]any) map[string]any {
 	return c
 }
 
-// stores are what the scenario runs on: a memory store, and PostgreSQL when one answers. Each returns the
-// DATABASE_URL of the application, empty for memory.
-var stores = []struct {
-	name string
-	make func(t *testing.T) string
-}{
-	{"memory", func(*testing.T) string { return "" }},
-	{"postgres", newPostgres},
+func TestAModelThatKnowsOnlyTheEntry(t *testing.T) {
+	t.Parallel()
+	knowsOnlyTheEntry(t, newPostgres(t))
 }
 
-func TestAModelThatKnowsOnlyTheEntry(t *testing.T) {
-	for _, s := range stores {
-		t.Run(s.name, func(t *testing.T) { knowsOnlyTheEntry(t, s.make(t)) })
+// TestARunSentAgainWithItsKeyWritesOnce: the second patch under one key, with the version the first one was made on, answers what
+// the first answered and writes nothing.
+func TestARunSentAgainWithItsKeyWritesOnce(t *testing.T) {
+	t.Parallel()
+	a := start(t, startApp(t, "", newPostgres(t)), "")
+	var tickets string
+	for _, it := range a.open("").Document["_links"].(map[string]any)["item"].([]any) {
+		if m := it.(map[string]any); m["name"] == "ticket" {
+			tickets = m["href"].(string)
+		}
+	}
+	made, isErr := a.run(tickets, "create", bodyFor(a.open(tickets).Document["_fields"].([]any), "once"), nil)
+	if isErr {
+		t.Fatalf("create: %d %v", made.Status, made.Document)
+	}
+	self := hrefOf(made.Document, "self")
+	args := map[string]any{"href": self, "control": "patch", "version": made.ETag, "key": "p1", "input": map[string]any{"title": "once"}}
+	first, firstErr := a.call("run", args)
+	again, againErr := a.call("run", args)
+	if firstErr || againErr || again.Status != 200 || again.ETag != first.ETag {
+		t.Errorf("a patch sent twice with one key: %d %s, then %d %s %v", first.Status, first.ETag, again.Status, again.ETag, again.Document)
+	}
+	if now := a.open(self); now.ETag != first.ETag {
+		t.Errorf("the record was written again: %s, want %s", now.ETag, first.ETag)
 	}
 }
 
@@ -237,7 +253,7 @@ func knowsOnlyTheEntry(t *testing.T, dbURL string) {
 	if isErr || gone.Status != 200 || gone.Document["deleted_at"] == nil || hrefOf(gone.Document, "self") != self {
 		t.Fatalf("delete: %d %v", gone.Status, gone.Document)
 	}
-	if c := controls(gone.Document); len(c) != 1 || c["restore"] == nil {
+	if c := controls(gone.Document); len(c) != 2 || c["restore"] == nil || c["erase"] == nil {
 		t.Errorf("a deleted record offers %v", c)
 	}
 	deleted := a.open(self)
@@ -274,9 +290,8 @@ func knowsOnlyTheEntry(t *testing.T, dbURL string) {
 // TestBehindAPrefix: the service is mounted under /api, as the library's handler is behind
 // http.StripPrefix, and the program's address rule keeps to it.
 func TestBehindAPrefix(t *testing.T) {
-	for _, s := range stores {
-		t.Run(s.name, func(t *testing.T) { behindAPrefix(t, s.make(t)) })
-	}
+	t.Parallel()
+	behindAPrefix(t, newPostgres(t))
 }
 
 func behindAPrefix(t *testing.T, dbURL string) {

@@ -16,11 +16,12 @@ import (
 const someID = "00000000-0000-4000-8000-000000000000"
 
 func TestOperationsTableIsConsistent(t *testing.T) {
+	t.Parallel()
 	for _, r := range []model.Resource{order, product, {Name: "thing", Plural: "things"}} {
 		names, ids, routes := map[string]bool{}, map[string]bool{}, map[string]bool{}
 		ops := operations(r)
-		if len(ops) != 7 {
-			t.Errorf("%s has %d operations, want 7", r.Name, len(ops))
+		if len(ops) != 8 {
+			t.Errorf("%s has %d operations, want 8", r.Name, len(ops))
 		}
 		for _, op := range ops {
 			route := op.Method + " " + op.Path
@@ -53,14 +54,15 @@ func TestOperationsTableIsConsistent(t *testing.T) {
 // TestTheTableSaysWhatEachOperationNeeds pins the meaning of the states, which the
 // controls of a hypermedia answer will be made from.
 func TestTheTableSaysWhatEachOperationNeeds(t *testing.T) {
+	t.Parallel()
 	want := map[string]struct {
 		needs      model.RecState
 		version    bool
 		idempotent bool
 	}{
 		"list": {model.StateAny, false, false}, "create": {model.StateAny, false, true}, "get": {model.StateLive, false, false},
-		"update": {model.StateLive, true, false}, "patch": {model.StateLive, true, true}, "delete": {model.StateLive, true, false},
-		"restore": {model.StateDeleted, true, true},
+		"update": {model.StateLive, true, true}, "patch": {model.StateLive, true, true}, "delete": {model.StateLive, true, true},
+		"restore": {model.StateDeleted, true, true}, "erase": {model.StateDeleted, true, true},
 	}
 	for _, op := range operations(order) {
 		w, ok := want[op.Name]
@@ -77,6 +79,7 @@ func TestTheTableSaysWhatEachOperationNeeds(t *testing.T) {
 // TestTheHandlerServesTheTable: every row is a route that is there, and a method the
 // table does not give for a path is refused by the router.
 func TestTheHandlerServesTheTable(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	known := map[string]map[string]bool{} // path to the methods of the table
 	for _, op := range operations(order) {
@@ -111,6 +114,7 @@ func TestTheHandlerServesTheTable(t *testing.T) {
 // TestTheSpecIsTheTable: the document has exactly the operations of the table, with
 // the headers and answers the row says.
 func TestTheSpecIsTheTable(t *testing.T) {
+	t.Parallel()
 	for _, r := range []model.Resource{order, product} {
 		raw, err := OpenAPI([]model.Resource{r})
 		if err != nil {
@@ -166,11 +170,26 @@ func TestTheSpecIsTheTable(t *testing.T) {
 				t.Errorf("%s: 415, 412 or 422 do not follow from its row", op.Key(r))
 			}
 			for _, oc := range op.Outcomes {
-				applies := oc.When == model.Always || oc.When == model.IfUnique && len(r.UniqueIndexes()) > 0 || oc.When == model.IfNotUnique && len(r.UniqueIndexes()) == 0
+				applies := oc.When == model.Always || oc.When == model.IfUnique && len(r.UniqueIndexes()) > 0
 				if applies && o.Responses[strconv.Itoa(oc.Status)] == nil {
 					t.Errorf("%s: the outcome %d is not in the spec", op.Key(r), oc.Status)
 				}
 			}
+		}
+	}
+}
+
+// TestARowRunsByItsOpNotItsName: attach reads the row's Op, so what a row is called does not say what runs it.
+func TestARowRunsByItsOpNotItsName(t *testing.T) {
+	t.Parallel()
+	for _, op := range []model.Op{model.OpCreate, model.OpUpdate, model.OpPatch, model.OpDelete, model.OpRestore} {
+		if attach(model.Operation{Name: "other", Op: op}).run == nil {
+			t.Errorf("a row of op %s has no run", op)
+		}
+	}
+	for _, op := range []model.Op{model.OpList, model.OpGet} {
+		if attach(model.Operation{Name: "other", Op: op}).serve == nil {
+			t.Errorf("a row of op %s has no serve", op)
 		}
 	}
 }

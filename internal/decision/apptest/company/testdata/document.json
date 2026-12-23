@@ -1,0 +1,14 @@
+{"hit": "PRIORITY",
+ "inputs": [
+  {"name": "employed", "value": {"count": {"resource": "membership", "where": {"field": "user", "eq": {"ref": "$actor.id"}}}}},
+  {"name": "member", "value": {"count": {"resource": "membership", "where": {"all": [{"field": "user", "eq": {"ref": "$actor.id"}}, {"field": "department_id", "eq": {"ref": "$record.department_id"}}]}}}},
+  {"name": "up", "value": {"path": {"resource": "department", "edge": "parent_id", "from": {"ref": "$record.department_id"}}}},
+  {"name": "over", "value": {"count": {"resource": "membership", "where": {"all": [{"field": "user", "eq": {"ref": "$actor.id"}}, {"field": "role", "eq": "manager"}, {"field": "department_id", "in": {"ref": "$input.up"}}]}}}},
+  {"name": "mine", "value": {"values": {"resource": "membership", "field": "department_id", "where": {"field": "user", "eq": {"ref": "$actor.id"}}}}},
+  {"name": "shared", "value": {"count": {"resource": "share", "where": {"all": [{"field": "document_id", "eq": {"ref": "$record.id"}}, {"any": [{"all": [{"field": "user", "ne": null}, {"field": "user", "eq": {"ref": "$actor.id"}}]}, {"all": [{"field": "department_id", "ne": null}, {"field": "department_id", "in": {"ref": "$input.mine"}}]}]}]}}}}],
+ "outputs": [{"name": "effect", "values": ["deny", "allow"]}, {"name": "fields", "type": "list"}],
+ "default": {"effect": "deny"},
+ "rows": [
+  {"key": "owning-department", "when": {"all": [{"field": "$request.action", "in": ["get", "list", "create", "update", "patch"]}, {"field": "$input.member", "gte": 1}]}, "then": {"effect": "allow"}},
+  {"key": "managers-above-read", "when": {"all": [{"field": "$request.action", "in": ["get", "list"]}, {"field": "$input.over", "gte": 1}]}, "then": {"effect": "allow"}},
+  {"key": "shared-read", "when": {"all": [{"field": "$request.action", "in": ["get", "list"]}, {"field": "$input.shared", "gte": 1}, {"field": "$input.employed", "gte": 1}]}, "then": {"effect": "allow"}}]}

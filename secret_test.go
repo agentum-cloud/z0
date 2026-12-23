@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
@@ -38,39 +37,37 @@ const (
 	totp = "T0TP-key-77"
 )
 
-// secretApp serves the schemas over a memory store ("memory") or over a PostgreSQL database of its own ("postgres": the test is
-// skipped when none answers), and returns the store, which the test can read raw.
-func secretApp(t *testing.T, backend string, schemas ...Interface) (url string, store model.Store) {
+// secretApp serves the schemas over a PostgreSQL database of its own (the test is skipped when none answers), and returns the store,
+// which the test can read raw.
+func secretApp(t *testing.T, schemas ...Interface) (url string, store model.Store) {
 	t.Helper()
-	return appOver(t, backend, nil, schemas...)
+	return appOver(t, nil, schemas...)
 }
 
 // appOver is secretApp with a handler around the API, which a test uses to say who acts.
-func appOver(t *testing.T, backend string, wrap func(http.Handler) http.Handler, schemas ...Interface) (url string, store model.Store) {
+func appOver(t *testing.T, wrap func(http.Handler) http.Handler, schemas ...Interface) (url string, store model.Store) {
 	t.Helper()
+	if seed := allowAllSeed(schemas); seed != nil { // rules as rows: the app New makes, its tables in force
+		return seededOver(t, wrap, schemas, seed)
+	}
 	rs, err := resources(schemas)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if backend == "postgres" {
-		pool, err := pgxpool.New(t.Context(), scratch(t))
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(pool.Close)
-		ddl, err := migrate.DDL(rs)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := pool.Exec(t.Context(), ddl); err != nil {
-			t.Fatal(err)
-		}
-		if store, err = postgres.New(t.Context(), pool, rs); err != nil {
-			t.Fatal(err)
-		}
-	} else {
-		store = memstore.New(rs...)
+	ddl, err := migrate.DDL(rs)
+	if err != nil {
+		t.Fatal(err)
 	}
+	pool, err := pgxpool.New(t.Context(), fromDDL(t, ddl))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	pg, err := postgres.New(t.Context(), pool, rs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pg.Keys, store = testKeys, pg
 	h, err := newHandler(rs, store, newConfig(nil))
 	if err != nil {
 		t.Fatal(err)
@@ -83,20 +80,40 @@ func appOver(t *testing.T, backend string, wrap func(http.Handler) http.Handler,
 	return ts.URL, store
 }
 
-// onEachStore runs f on the memory store and on PostgreSQL: what the stores keep, give back to a rule and cut by size is the
-// store's, so a test that only the memory store ran would say nothing of the other.
-func onEachStore(t *testing.T, f func(t *testing.T, app func(...Interface) (string, model.Store))) {
-	for _, backend := range []string{"memory", "postgres"} {
-		t.Run(backend, func(t *testing.T) {
-			f(t, func(schemas ...Interface) (string, model.Store) { return secretApp(t, backend, schemas...) })
-		})
+// seededOver is appOver for schemas whose tables are seeded: New serves them, so the judge answers with the rows of seed.
+func seededOver(t *testing.T, wrap func(http.Handler) http.Handler, schemas []Interface, seed []Option) (string, model.Store) {
+	t.Helper()
+	pool, err := pgxpool.New(t.Context(), fromDDL(t, seededDDL(t, schemas)))
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(pool.Close)
+	a, err := New(schemas, append(seed, WithPool(pool))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	var h http.Handler = a
+	if wrap != nil {
+		h = wrap(h)
+	}
+	ts := httptest.NewServer(h)
+	t.Cleanup(ts.Close)
+	return ts.URL, a.store
 }
 
-// storedRows are the raw rows of a resource, newest first.
+// onEachStore runs f on PostgreSQL: what the store keeps, gives back to a rule and cuts by size is the store's.
+func onEachStore(t *testing.T, f func(t *testing.T, app func(...Interface) (string, model.Store))) {
+	t.Run("postgres", func(t *testing.T) {
+		f(t, func(schemas ...Interface) (string, model.Store) { return secretApp(t, schemas...) })
+	})
+}
+
+// storedRows are the raw rows of a resource, newest first, read as a write reads them: its Secret values opened (a read-only transaction
+// neither selects nor opens them).
 func storedRows(t *testing.T, store model.Store, resource string) (recs []model.Record) {
 	t.Helper()
-	err := store.View(t.Context(), func(tx model.Tx) (err error) {
+	err := store.Do(t.Context(), func(tx model.Tx) (err error) {
 		recs, err = tx.List(resource, model.Query{SortField: "created_at", SortType: model.Time, Desc: true, Limit: 100})
 		return err
 	})
@@ -108,6 +125,7 @@ func storedRows(t *testing.T, store model.Store, resource string) (recs []model.
 
 // Every output path of the API, MCP included, is read after a write of the Secret; none may hold it, and the stored row must.
 func TestSecretNeverLeaves(t *testing.T) {
+	t.Parallel()
 	onEachStore(t, func(t *testing.T, app func(...Interface) (string, model.Store)) {
 		u, store := app(Locker{}, Visit{}, Spare{})
 		hyper := "application/vnd.z0+json"
@@ -130,7 +148,7 @@ func TestSecretNeverLeaves(t *testing.T) {
 		code, body = send(t, "POST", u+"/lockers", `{"name":"a","pin":"`+pin+`","totp":"`+totp+`"}`, "", "Idempotency-Key", "k1")
 		clean("POST replayed", code, body, 201)
 		_ = store.View(t.Context(), func(tx model.Tx) error {
-			k, ok, err := tx.LoadKey("", "k1", time.Time{})
+			k, ok, err := tx.LoadKey(model.ViaSep, "k1", time.Time{})
 			if !ok || strings.Contains(string(k.Value), pin) || strings.Contains(string(k.Value), totp) {
 				t.Errorf("the kept answer (found %v) holds the secret: %s", ok, k.Value)
 			}
@@ -232,6 +250,7 @@ func TestSecretNeverLeaves(t *testing.T) {
 
 // A PUT that leaves the Secret out keeps it, in a single update and in a batch; a null removes it, or is a 400 when it is required.
 func TestSecretPutKeepsAnAbsentSecret(t *testing.T) {
+	t.Parallel()
 	onEachStore(t, func(t *testing.T, app func(...Interface) (string, model.Store)) {
 		u, store := app(Locker{}, Spare{})
 		_, body := send(t, "POST", u+"/lockers", `{"name":"a","pin":"`+pin+`"}`, "")
@@ -292,16 +311,17 @@ func (Cellar) Hook() Hook {
 		return nil
 	}
 }
-func (Cellar) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		seenByRule = append(seenByRule, string(req.Op)+":"+str(req.New["pin"])+":"+str(req.Old["pin"]))
-		return Allow(), nil
-	}
+
+// cellarSpy records what Cellar's allow-all table is asked.
+func cellarSpy(_ context.Context, req Request) {
+	seenByRule = append(seenByRule, string(req.Op)+":"+str(req.New["pin"])+":"+str(req.Old["pin"]))
 }
 
 func str(v any) string { s, _ := v.(string); return s }
 
 // A Hook and a Rule see the Secret (rec, Old, New) though no answer holds it.
+//
+//testhygiene:serial writes seenByHook, package state other tests share; writes seenByRule, package state other tests share
 func TestSecretIsSeenByHooksAndRules(t *testing.T) {
 	onEachStore(t, func(t *testing.T, app func(...Interface) (string, model.Store)) {
 		seenByHook, seenByRule = nil, nil
@@ -324,6 +344,7 @@ func TestSecretIsSeenByHooksAndRules(t *testing.T) {
 // A stored Secret that breaks a limit raised later (the stores differ only in the Secret) must not change the answer of a PATCH
 // that leaves it out: a 400 on /pin would say how long the stored value is.
 func TestSecretPatchChecksOnlyWhatItSends(t *testing.T) {
+	t.Parallel()
 	onEachStore(t, func(t *testing.T, app func(...Interface) (string, model.Store)) {
 		answer := func(schema Interface, resource, stored string) (int, string) {
 			u, store := app(schema)
@@ -385,30 +406,16 @@ func (bad7) Fields() []Field { return []Field{String("a").Secret().Immutable()} 
 
 // A Secret that an index, a filter, a sort, an enum, a default, a conflict or an edge would show is refused when the schema is read.
 func TestSecretRefusals(t *testing.T) {
+	t.Parallel()
 	for _, s := range []Interface{bad1{}, bad2{}, bad3{}, bad4{}, bad5{}, bad6{}, bad7{}} {
 		_, err := resources([]Interface{s, Locker{}})
 		if err == nil || !strings.Contains(err.Error(), "Secret") {
 			t.Errorf("%T: %v, want a refusal that names Secret", s, err)
 		}
 	}
-	code, _, errs := do(t, envOf("Z0_STORE", "memory"), []Interface{bad1{}})
+	code, _, errs := do(t, pgEnv(t, []Interface{bad1{}}), []Interface{bad1{}})
 	if code != 1 || !strings.Contains(errs, "Secret") { // a declaration error is exit 1 (docs/schema.md)
 		t.Errorf("a Secret that is Filter: exit %d %q, want 1", code, errs)
-	}
-}
-
-// Cabinet's rule scopes on its Secret: refused (a refusal, never a list filtered by the secret, whose value the cursor would bind).
-type Cabinet struct{ Schema }
-
-func (Cabinet) Fields() []Field { return []Field{String("pin").Secret()} }
-func (Cabinet) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(Eq("pin", pin)), nil }
-}
-
-func TestSecretScopeIsRefused(t *testing.T) {
-	h := handlerFor(t, []Interface{Cabinet{}})
-	if w := call(h, "GET", "/cabinets", ""); w.Code != 403 {
-		t.Errorf("a list scoped on a Secret: %d %s, want 403", w.Code, w.Body)
 	}
 }
 
@@ -426,6 +433,7 @@ func (Dock) Edges() []Edge   { return []Edge{To("crate", Crate{})} }
 // that is deleted makes the engine weigh what it read) nor the weight of the embedded targets may count it. The stores differ only
 // in the size of the Secrets.
 func TestSecretSizeDoesNotChangeAnExpandedPage(t *testing.T) {
+	t.Parallel()
 	onEachStore(t, func(t *testing.T, app func(...Interface) (string, model.Store)) {
 		page := func(secret string) string {
 			u, store := app(Crate{}, Dock{})
@@ -480,6 +488,7 @@ func (Shrink) Hook() Hook {
 // What a Hook makes of a Secret is checked, though the Secret a write left alone is not: a Hook that sets a value its field refuses
 // is a 400, on a create and on a patch.
 func TestSecretAHookThatSetsAnInvalidSecretIsRefused(t *testing.T) {
+	t.Parallel()
 	onEachStore(t, func(t *testing.T, app func(...Interface) (string, model.Store)) {
 		u, _ := app(Shrink{})
 		if c, b := send(t, "POST", u+"/shrinks", `{"name":"shrink","pin":"long-enough"}`, ""); c != 400 || !strings.Contains(b, "/pin") {

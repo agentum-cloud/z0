@@ -11,6 +11,7 @@ import (
 
 // The model is the lowest layer: it knows nothing of HTTP.
 func TestModelImportsNoHTTP(t *testing.T) {
+	t.Parallel()
 	p, err := build.ImportDir(".", 0)
 	if err != nil {
 		t.Fatal(err)

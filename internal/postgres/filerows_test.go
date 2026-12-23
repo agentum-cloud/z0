@@ -9,12 +9,12 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
-	"github.com/agentum-cloud/z0/internal/storetest"
 )
 
 // A claim writes the owner of the row of z0_files, a release clears it and sets released_at, and neither touches a byte.
 func TestAClaimAndAReleaseWriteTheRowOfTheFile(t *testing.T) {
-	db := newDB(t, storetest.Resources())
+	t.Parallel()
+	db := newDB(t, Resources())
 	s := newStoreOver(t, db)
 	ctx := t.Context()
 	files := s.(model.FileStore)
@@ -78,9 +78,9 @@ func TestAClaimAndAReleaseWriteTheRowOfTheFile(t *testing.T) {
 		t.Fatalf("after a release: %v %v %v %v", res, rid, field, rel)
 	}
 	bytesKept("after a release")
-	var state string
-	if err := db.QueryRow(ctx, `SELECT state FROM z0_files WHERE id = $1`, id).Scan(&state); err != nil || state != model.FileStored {
-		t.Fatalf("a release changed the state: %q %v", state, err)
+	var status string
+	if err := db.QueryRow(ctx, `SELECT status FROM z0_files WHERE id = $1`, id).Scan(&status); err != nil || status != model.FileStored {
+		t.Fatalf("a release changed the status: %q %v", status, err)
 	}
 	if !claim("ann") { // claimable again; the claim clears released_at
 		t.Fatal("a released file is not claimable")

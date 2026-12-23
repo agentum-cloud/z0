@@ -13,10 +13,11 @@ import (
 	"testing"
 )
 
-// The README table and the doc comment of Run name every command of the table of commands.go, so a command cannot be added in one
+// The table of docs/operating.md and the doc comment of Run name every command of the table of commands.go, so a command cannot be added in one
 // place only.
 func TestCommandListIsTheSameEverywhere(t *testing.T) {
-	readme, err := os.ReadFile("README.md")
+	t.Parallel()
+	operating, err := os.ReadFile("docs/operating.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,8 +33,8 @@ func TestCommandListIsTheSameEverywhere(t *testing.T) {
 	}
 	for _, c := range commands {
 		name := words(c.use)
-		if !strings.Contains(string(readme), "| `"+c.use+"` |") {
-			t.Errorf("README.md has no table row for `%s`", c.use)
+		if !strings.Contains(string(operating), "| `"+c.use+"` |") {
+			t.Errorf("docs/operating.md has no table row for `%s`", c.use)
 		}
 		if !strings.Contains(strings.Join(strings.Fields(doc), " "), strings.Join(name, " ")) {
 			t.Errorf("the doc comment of Run does not name the command %q", strings.Join(name, " "))
@@ -43,6 +44,8 @@ func TestCommandListIsTheSameEverywhere(t *testing.T) {
 
 // run and migrateCommand dispatch only what the table lists: a command whose row is gone is unknown (exit 2 and the usage), and a
 // word that no row has never was one.
+//
+//testhygiene:serial writes commands, package state other tests share
 func TestOnlyTheTableDispatches(t *testing.T) {
 	for _, w := range [][]string{{"bogus"}, {"migrate"}, {"migrate", "bogus"}, {"hash"}, {}} {
 		if known(w...) {
@@ -61,6 +64,8 @@ func TestOnlyTheTableDispatches(t *testing.T) {
 }
 
 // A row of the table with no dispatch is refused, not served: only serve is the fall-through. That holds for a migrate row as well.
+//
+//testhygiene:serial writes commands, package state other tests share
 func TestARowWithoutDispatchIsRefused(t *testing.T) {
 	all := commands
 	t.Cleanup(func() { commands = all })

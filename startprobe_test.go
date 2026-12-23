@@ -14,26 +14,21 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
-// The resources of the start probe tests: each one has a rule that answers a request with no user in its own way.
+// The resources of the start probe tests: the table of each answers a request with no user in its own way (rowsOf, s32_r2_helpers_test.go).
 type (
-	ProbeOpen   struct{ Schema } // lets everyone in, as the rule of z0 init does while devNoLogin is true
+	ProbeOpen   struct{ Schema } // lets everyone in, as the table of z0 init does while devNoLogin is true
 	ProbeClosed struct{ Schema } // refuses a request with no user
 	ProbeGet    struct{ Schema } // lets only a get in
-	ProbeMove   struct{ Schema } // lets only the move pay in
-	ProbeErr    struct{ Schema } // fails
-	ProbePanic  struct{ Schema } // panics
-	ProbeNarrow struct{ Schema } // allows a scope that matches no record at run time (created_by is the empty actor)
-	ProbeBare   struct{ Schema } // no rule at all
-	ProbeSaw    struct{ Schema } // notes a request that has no user and is not a visitor
-	ProbeReads  struct{ Schema } // reads, ignores the error, then allows
+	ProbeNarrow struct{ Schema } // allows a scope that matches no record at run time
+	ProbeBare   struct{ Schema } // no table at all
+	ProbeSaw    struct{ Schema } // its spy notes a request that has no user and is not a visitor; its table refuses every request
+	ProbeReads  struct{ Schema } // its table reads the other records of the resource, then allows
 	ProbeRecord struct{ Schema } // allows a create by the record's name, then refuses a request with no user
-	ProbeAssert struct{ Schema } // the same, reading the name with a type assertion that panics when there is no record
-	ProbeSystem struct{ Schema } // lets only the system in
-	ProbeFile   struct{ Schema } // has a File field and lets only a create in: the upload asks the rule for a create, so the probe names it
+	ProbeFile   struct{ Schema } // has a File field and lets only a create in: the upload asks the table for a create, so the probe names it
 )
 
 var probeSaw atomic.Bool
@@ -43,144 +38,65 @@ func probeFields() []Field { return []Field{String("name").MaxLen(20).Optional()
 func (ProbeOpen) Fields() []Field   { return probeFields() }
 func (ProbeClosed) Fields() []Field { return probeFields() }
 func (ProbeGet) Fields() []Field    { return probeFields() }
-func (ProbeErr) Fields() []Field    { return probeFields() }
-func (ProbePanic) Fields() []Field  { return probeFields() }
 func (ProbeNarrow) Fields() []Field { return probeFields() }
 func (ProbeBare) Fields() []Field   { return probeFields() }
 func (ProbeSaw) Fields() []Field    { return probeFields() }
 func (ProbeReads) Fields() []Field  { return probeFields() }
 func (ProbeRecord) Fields() []Field { return probeFields() }
-func (ProbeAssert) Fields() []Field { return probeFields() }
-func (ProbeSystem) Fields() []Field { return probeFields() }
-func (ProbeMove) Fields() []Field {
-	return []Field{Enum("status").Values("new", "paid").Default("new")}
-}
-func (ProbeMove) Moves() []Move { return []Move{MoveTo("pay", "status", "paid").From("new")} }
 
 func (ProbeFile) Fields() []Field {
 	return []Field{File("doc").Optional().MaxSize(1 << 10).Accept("image/png")}
 }
-func (ProbeFile) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Op == OpCreate {
-			return Allow(), nil
-		}
-		return Deny(), nil
-	}
-}
-func (ProbeOpen) Policy() Rule { return allowAll }
-func (ProbeSystem) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Kind == KindSystem {
-			return Allow(), nil
-		}
-		return Deny(), nil
-	}
-}
-func (ProbeClosed) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Actor == "" {
-			return Deny(), nil
-		}
-		return Allow(), nil
-	}
-}
-func (ProbeGet) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Op == OpGet {
-			return Allow(), nil
-		}
-		return Deny(), nil
-	}
-}
-func (ProbeMove) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Move == "pay" {
-			return Allow(), nil
-		}
-		return Deny(), nil
-	}
-}
-func (ProbeErr) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Decision{}, errors.New("rule failed") }
-}
-func (ProbePanic) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { panic("rule panicked") }
-}
-func (ProbeNarrow) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		return Allow(Eq("created_by", req.Actor)), nil
-	}
-}
-func (ProbeSaw) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Actor == "" && !req.Anonymous {
-			probeSaw.Store(true)
-		}
-		return Deny(), nil
-	}
+
+// probeRowOnAction allows the requests whose action is action.
+func probeRowOnAction(action string) string {
+	return `[{"key":"` + action + `","when":{"field":"$request.action","eq":"` + action + `"},"then":{"effect":"allow"}}]`
 }
 
-func (ProbeReads) Policy() Rule {
-	return func(_ context.Context, r Reader, _ Request) (Decision, error) {
-		_, _ = r.List("probe_reads", 1) // an error of the database is ignored: the probe must not take the answer for a refusal
-		return Allow(), nil
-	}
-}
-func (ProbeRecord) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Op == OpCreate && req.New["name"] == "pub" {
-			return Allow(), nil
-		}
-		if req.Actor == "" {
-			return Deny(), nil
-		}
-		return Allow(), nil
-	}
-}
-func (ProbeAssert) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Op == OpCreate && req.New["name"].(string) == "pub" {
-			return Allow(), nil
-		}
-		if req.Actor == "" {
-			return Deny(), nil
-		}
-		return Allow(), nil
-	}
+const (
+	probeSignedInRow = `{"key":"signed-in","when":{"field":"$actor.present","eq":true},"then":{"effect":"allow"}}`
+	probeClosed      = `[` + probeSignedInRow + `]`
+	// probeRefuse refuses every request.
+	probeRefuse = `[{"key":"none","when":{"field":"$request.action","ne":null},"then":{"effect":"deny"}}]`
+	// probeNarrow allows a scope that no record has now (and a create of no record).
+	probeNarrow = `[{"key":"never","when":{"field":"name","eq":"never"},"then":{"effect":"allow"}}]`
+	// probeRecord allows a create by the record's name, then every request with a user.
+	probeRecord = `[{"key":"pub-create","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"name","eq":"pub"}]},"then":{"effect":"allow"}},` +
+		probeSignedInRow + `]`
+	// probeReadsInputs count the records of the resource: the table reads the store (one input, as an aggregate does).
+	probeReadsInputs = `[{"name":"n","value":{"count":{"resource":"probe_reads","where":{"field":"name","ne":null}}}}]`
+	probeReadsRows   = `[{"key":"counted","when":{"field":"$input.n","gte":0},"then":{"effect":"allow"}}]`
+)
+
+// probeReadsSeed is the seed of the table of ProbeReads.
+func probeReadsSeed() []Option {
+	return seedInputsTables(inputsTable{ProbeReads{}, probeReadsInputs, probeReadsRows})
 }
 
-// probeEnv is the environment of a serve on the memory store, or on a PostgreSQL database of its own with the tables of schemas.
-func probeEnv(t *testing.T, pg bool, schemas []Interface, kv ...string) func(string) string {
+// probeEnv is the environment of a serve on a PostgreSQL database of its own with the tables of schemas.
+func probeEnv(t *testing.T, schemas []Interface, kv ...string) func(string) string {
 	t.Helper()
-	if !pg {
-		return envOf(append([]string{"Z0_STORE", "memory"}, kv...)...)
-	}
 	url := scratch(t)
-	ddl, err := migrate.DDL(resourcesOf(t, schemas...))
-	if err != nil {
-		t.Fatal(err)
-	}
-	exec(t, url, ddl)
+	exec(t, url, seededDDL(t, schemas))
 	return envOf(append([]string{"DATABASE_URL", url}, kv...)...)
 }
 
-// serveOf runs serve until it prints "serving on" (then stops it) or ends by itself.
+// serveOf runs serve until it prints "serving on" (then stops it) or ends by itself; errs is without core's closed note (serveNote).
 func serveOf(t *testing.T, getenv func(string) string, schemas []Interface, opts ...Option) (code int, out, errs string) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var o, e syncBuffer
 	done := make(chan int, 1)
-	go func() { done <- run(ctx, nil, getenv, nil, &o, &e, schemas, opts...) }()
-	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	go func() { done <- run(ctx, nil, getenv, nil, &o, &e, schemas, append(allowAllSeed(schemas), opts...)...) }()
+	for deadline := time.Now().Add(pgtest.Patience); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if strings.Contains(o.String(), "serving on") {
 			cancel()
-			return <-done, o.String(), quiet(e.String())
+			return <-done, o.String(), strings.TrimPrefix(quiet(e.String()), serveNote)
 		}
 		select {
 		case c := <-done:
-			return c, o.String(), quiet(e.String())
+			return c, o.String(), strings.TrimPrefix(quiet(e.String()), serveNote)
 		default:
 		}
 	}
@@ -213,95 +129,76 @@ func freePort(t *testing.T) string {
 func plural(t *testing.T, s Interface) string { return resourcesOf(t, s)[0].Plural }
 
 // A rule that lets a request with no user in decides the start: loopback warns, outside loopback refuses before a port is bound, the
-// acknowledgement lets it listen with a warning, and only the value 1 is one. On both stores.
+// acknowledgement lets it listen with a warning, and only the value 1 is one.
 func TestStartProbeDecidesBeforeAnythingIsBound(t *testing.T) {
-	for _, pg := range []bool{false, true} {
-		name := map[bool]string{false: "memory", true: "postgres"}[pg]
-		t.Run(name, func(t *testing.T) {
-			schemas := []Interface{ProbeOpen{}}
-			p := plural(t, ProbeOpen{})
-			port := freePort(t)
-			off := "0.0.0.0:" + port
+	t.Parallel()
+	schemas := []Interface{ProbeOpen{}}
+	p := plural(t, ProbeOpen{})
+	port := freePort(t)
+	off := "0.0.0.0:" + port
 
-			code, out, errs := serveOf(t, probeEnv(t, pg, schemas, "Z0_LISTEN", "127.0.0.1:0"), schemas)
-			want := "z0: warning: " + p + " let a request with no user in (rule of probe_open: get, list, create, update, patch, delete, restore); fine on this machine, refused outside it\n"
-			if code != 0 || !strings.Contains(out, "serving on") || errs != want {
-				t.Errorf("loopback: %d %q %q", code, out, errs)
-			}
+	code, out, errs := serveOf(t, probeEnv(t, schemas, "Z0_LISTEN", "127.0.0.1:0"), schemas)
+	want := "z0: warning: " + p + " let a request with no user in (rule of probe_open: get, list, create, update, patch, delete, restore, erase); fine on this machine, refused outside it\n"
+	if code != 0 || !strings.Contains(out, "serving on") || errs != want {
+		t.Errorf("loopback: %d %q %q", code, out, errs)
+	}
 
-			code, out, errs = serveOf(t, probeEnv(t, pg, schemas, "Z0_LISTEN", off), schemas)
-			refusal, _ := noSignIn([]openResource{{plural: p, name: "probe_open", ruled: true, ops: []string{"get", "list", "create", "update", "patch", "delete", "restore"}}}, off, "")
-			if code != 2 || out != "" || errs != refusal {
-				t.Errorf("outside loopback: %d %q %q", code, out, errs)
-			}
-			ln, err := net.Listen("tcp", off) // nothing was bound
-			if err != nil {
-				t.Errorf("the refusal left the port bound: %v", err)
-			} else {
-				_ = ln.Close()
-			}
+	code, out, errs = serveOf(t, probeEnv(t, schemas, "Z0_LISTEN", off), schemas)
+	refusal, _ := noSignIn([]openResource{{plural: p, name: "probe_open", ops: []string{"get", "list", "create", "update", "patch", "delete", "restore", "erase"}}}, off, "")
+	if code != 2 || out != "" || errs != refusal {
+		t.Errorf("outside loopback: %d %q %q", code, out, errs)
+	}
+	ln, err := net.Listen("tcp", off) // nothing was bound
+	if err != nil {
+		t.Errorf("the refusal left the port bound: %v", err)
+	} else {
+		_ = ln.Close()
+	}
 
-			code, out, errs = serveOf(t, probeEnv(t, pg, schemas, "Z0_LISTEN", off, "Z0_ALLOW_NO_SIGN_IN", "1"), schemas)
-			if code != 0 || !strings.Contains(out, "serving on") || errs != "z0: warning: Z0_ALLOW_NO_SIGN_IN=1: "+p+" are open to anyone who reaches "+off+"\n" {
-				t.Errorf("acknowledged: %d %q %q", code, out, errs)
-			}
+	code, out, errs = serveOf(t, probeEnv(t, schemas, "Z0_LISTEN", off, "Z0_ALLOW_NO_SIGN_IN", "1"), schemas)
+	if code != 0 || !strings.Contains(out, "serving on") || errs != "z0: warning: Z0_ALLOW_NO_SIGN_IN=1: "+p+" are open to anyone who reaches "+off+"\n" {
+		t.Errorf("acknowledged: %d %q %q", code, out, errs)
+	}
 
-			for _, v := range []string{"yes", "0", "true", " 1"} {
-				code, out, errs = serveOf(t, probeEnv(t, pg, schemas, "Z0_LISTEN", off, "Z0_ALLOW_NO_SIGN_IN", v), schemas)
-				if code != 2 || out != "" || !strings.Contains(errs, "Z0_ALLOW_NO_SIGN_IN=") {
-					t.Errorf("value %q: %d %q %q", v, code, out, errs)
-				}
-			}
-		})
+	for _, v := range []string{"yes", "0", "true", " 1"} {
+		code, out, errs = serveOf(t, probeEnv(t, schemas, "Z0_LISTEN", off, "Z0_ALLOW_NO_SIGN_IN", v), schemas)
+		if code != 2 || out != "" || !strings.Contains(errs, "Z0_ALLOW_NO_SIGN_IN=") {
+			t.Errorf("value %q: %d %q %q", v, code, out, errs)
+		}
 	}
 }
 
 // A closed app (the rule of z0 init with devNoLogin false) listens anywhere with nothing said, with the acknowledgement or without.
 func TestStartProbeClosedAppListensAnywhereInSilence(t *testing.T) {
-	for _, pg := range []bool{false, true} {
-		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
-			schemas := []Interface{ProbeClosed{}}
-			for _, kv := range [][]string{{"Z0_LISTEN", "0.0.0.0:0"}, {"Z0_LISTEN", "127.0.0.1:0"}, {"Z0_LISTEN", "0.0.0.0:0", "Z0_ALLOW_NO_SIGN_IN", "1"}} {
-				code, out, errs := serveOf(t, probeEnv(t, pg, schemas, kv...), schemas)
-				if code != 0 || !strings.Contains(out, "serving on") || errs != "" {
-					t.Errorf("%v: %d %q %q", kv, code, out, errs)
-				}
-			}
-		})
-	}
-}
-
-// The probe asks as a request with no user and an unknown kind, never as the system: a rule that lets only the system in is closed, and
-// serve listens anywhere in silence (the system never arrives over the network).
-func TestStartProbeNeverAsksAsTheSystem(t *testing.T) {
-	schemas := []Interface{ProbeSystem{}}
-	for _, kv := range [][]string{{"Z0_LISTEN", "0.0.0.0:0"}, {"Z0_LISTEN", "127.0.0.1:0"}} {
-		code, out, errs := serveOf(t, probeEnv(t, false, schemas, kv...), schemas)
+	t.Parallel()
+	schemas := []Interface{ProbeClosed{}}
+	for _, kv := range [][]string{{"Z0_LISTEN", "0.0.0.0:0"}, {"Z0_LISTEN", "127.0.0.1:0"}, {"Z0_LISTEN", "0.0.0.0:0", "Z0_ALLOW_NO_SIGN_IN", "1"}} {
+		code, out, errs := serveOf(t, probeEnv(t, schemas, kv...), schemas)
 		if code != 0 || !strings.Contains(out, "serving on") || errs != "" {
 			t.Errorf("%v: %d %q %q", kv, code, out, errs)
 		}
 	}
 }
 
-// The probe asks the rule what a request would: any Allow, even a narrowed one, is open and names the operation; an error or a panic is
-// open too, and says the rule could not be shown to deny; only a refusal is closed, and a resource with no rule in an app that has some.
-func TestStartProbeReadsTheRuleAsARequestWould(t *testing.T) {
+// The probe asks the table what a request would: any allow, even a narrowed one, is open and names the operation; only a refusal is
+// closed, and a resource with no table in an app that has some.
+func TestStartProbeReadsTheTableAsARequestWould(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		schemas []Interface
-		want    string // what the loopback warning names, "" for closed
+		opts    []Option // the seed, when a schema has no table of rowsOf
+		want    string   // what the loopback warning names, "" for closed
 	}{
-		{"only get", []Interface{ProbeGet{}}, "(rule of probe_get: get)"},
-		{"only a move", []Interface{ProbeMove{}}, "(rule of probe_move: pay)"},
-		{"a File field, only a create", []Interface{ProbeFile{}}, "(rule of probe_file: create)"},
-		{"a narrowed allow", []Interface{ProbeNarrow{}}, "(rule of probe_narrow: get, list"},
-		{"an error", []Interface{ProbeErr{}}, "(rule of probe_err: get, list, create, update, patch, delete, restore (" + unshownText + "))"},
-		{"a panic", []Interface{ProbePanic{}}, "(rule of probe_panic: get, list, create, update, patch, delete, restore (" + unshownText + "))"},
-		{"no user refused", []Interface{ProbeClosed{}}, ""},
-		{"one open, one without a rule", []Interface{ProbeGet{}, ProbeBare{}}, "(rule of probe_get: get)"},
+		{"only get", []Interface{ProbeGet{}}, nil, "(rule of probe_get: get)"},
+		{"a File field, only a create", []Interface{ProbeFile{}}, nil, "(rule of probe_file: create)"},
+		{"a narrowed allow", []Interface{ProbeNarrow{}}, nil, "(rule of probe_narrow: get, list"},
+		{"no user refused", []Interface{ProbeClosed{}}, nil, ""},
+		{"one open, one without a table", []Interface{ProbeGet{}, ProbeBare{}}, seedTables(table{ProbeGet{}, probeRowOnAction("get")}), "(rule of probe_get: get)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			code, out, errs := serveOf(t, envOf("Z0_STORE", "memory", "Z0_LISTEN", "127.0.0.1:0"), tc.schemas)
+			t.Parallel()
+			code, out, errs := serveOf(t, envOf("DATABASE_URL", pgDB(t, tc.schemas, append(allowAllSeed(tc.schemas), tc.opts...)...), "Z0_LISTEN", "127.0.0.1:0"), tc.schemas, tc.opts...)
 			if code != 0 || !strings.Contains(out, "serving on") {
 				t.Fatalf("%d %q %q", code, out, errs)
 			}
@@ -318,17 +215,10 @@ func TestStartProbeReadsTheRuleAsARequestWould(t *testing.T) {
 	}
 }
 
-// WithUnsafeOpenAccess opens everything, so it is open off loopback too.
-func TestStartProbeCountsWithUnsafeOpenAccessOpen(t *testing.T) {
-	code, out, errs := serveOf(t, envOf("Z0_STORE", "memory", "Z0_LISTEN", "0.0.0.0:"+freePort(t)), []Interface{ProbeBare{}}, WithUnsafeOpenAccess())
-	if code != 2 || out != "" || !strings.Contains(errs, plural(t, ProbeBare{})+" let a request with no user in") || !strings.Contains(errs, openAccessName) {
-		t.Errorf("%d %q %q", code, out, errs)
-	}
-}
-
 // Under WithAuth no request reaches a rule with no user: the verifier must name an actor (an empty one is a 500), a missing token is a
 // 401 and a visitor is Anonymous. So the probe asks nothing, and an open rule starts anywhere.
 func TestStartProbeSkipsAnAppWithAuthBecauseNoUserNeverReachesARule(t *testing.T) {
+	t.Parallel()
 	verify := func(context.Context, string) (Principal, error) { return Principal{Audience: restAud}, nil } // accepted, with no actor
 	f := newAuth(t, verify, []Interface{ProbeSaw{}})
 	p := plural(t, ProbeSaw{})
@@ -342,7 +232,7 @@ func TestStartProbeSkipsAnAppWithAuthBecauseNoUserNeverReachesARule(t *testing.T
 		t.Error("a rule was asked for a request with no user under WithAuth")
 	}
 	auth := WithAuth(authRes, func(context.Context, string) (Principal, error) { return Principal{Actor: "a", Audience: restAud}, nil }, "https://idp.example.com")
-	code, out, errs := serveOf(t, envOf("Z0_STORE", "memory", "Z0_LISTEN", "0.0.0.0:0"), []Interface{ProbeOpen{}}, auth)
+	code, out, errs := serveOf(t, pgEnv(t, []Interface{ProbeOpen{}}, "Z0_LISTEN", "0.0.0.0:0"), []Interface{ProbeOpen{}}, auth)
 	if code != 0 || !strings.Contains(out, "serving on") || strings.Contains(errs, "no user") {
 		t.Errorf("WithAuth, open rule, outside loopback: %d %q %q", code, out, errs)
 	}
@@ -350,18 +240,19 @@ func TestStartProbeSkipsAnAppWithAuthBecauseNoUserNeverReachesARule(t *testing.T
 
 // New and the stdio mcp command never probe: an embedding program has its own server, and stdio has no port.
 func TestStartProbeIsNotRunByNewNorByStdioMCP(t *testing.T) {
+	t.Parallel()
 	var ne syncBuffer
-	a, err := newApp(context.Background(), resourcesOf(t, ProbeOpen{}), envOf("Z0_STORE", "memory"), &ne, newConfig([]Option{InMemory()}))
+	a, err := newApp(context.Background(), resourcesOf(t, ProbeOpen{}), envOf(), &ne, newConfig(append(allowAllSeed([]Interface{ProbeOpen{}}), pgStore(t, []Interface{ProbeOpen{}}, allowAllSeed([]Interface{ProbeOpen{}})...))))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	if ne.String() != "" {
-		t.Errorf("New printed: %q", ne.String())
+	if ne.String() != coreNote {
+		t.Errorf("New printed more than core's closed note: %q", ne.String())
 	}
 	for env, want := range map[string]int{"": 1, "alice": 0} {
 		var o, e syncBuffer
-		run(context.Background(), []string{"mcp"}, envOf("Z0_STORE", "memory", "Z0_ACTOR", env, "Z0_LISTEN", "0.0.0.0:0"), strings.NewReader(""), &o, &e, []Interface{ProbeOpen{}})
+		run(context.Background(), []string{"mcp"}, pgEnv(t, []Interface{ProbeOpen{}}, "Z0_ACTOR", env, "Z0_LISTEN", "0.0.0.0:0"), strings.NewReader(""), &o, &e, []Interface{ProbeOpen{}}, allowAllSeed([]Interface{ProbeOpen{}})...)
 		if got := strings.Count(e.String(), "records you create have no owner; set Z0_ACTOR"); got != want || strings.Contains(e.String(), "let a request with no user in") || o.String() != "" {
 			t.Errorf("Z0_ACTOR %q: %d times: %q %q", env, got, e.String(), o.String())
 		}
@@ -381,8 +272,10 @@ func (s *countingStore) View(ctx context.Context, fn func(model.Tx) error) error
 
 // The probe opens one read-only transaction for every resource, and does not write.
 func TestStartProbeUsesOneReadOnlyTransaction(t *testing.T) {
-	rs := resourcesOf(t, ProbeOpen{}, ProbeGet{}, ProbeMove{})
-	a, err := newApp(context.Background(), rs, envOf("Z0_STORE", "memory"), os.Stderr, newConfig([]Option{InMemory()}))
+	t.Parallel()
+	schemas := []Interface{ProbeOpen{}, ProbeGet{}, ProbeFile{}}
+	rs := resourcesOf(t, schemas...)
+	a, err := newApp(context.Background(), rs, envOf(), os.Stderr, newConfig(append(allowAllSeed(schemas), pgStore(t, schemas, allowAllSeed(schemas)...))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -397,7 +290,8 @@ func TestStartProbeUsesOneReadOnlyTransaction(t *testing.T) {
 
 // The texts of the docs are the ones the program prints.
 func TestStartProbeTextsAreTheOnesInTheDocs(t *testing.T) {
-	open := []openResource{{plural: "invoices", name: "invoice", ruled: true, ops: []string{"get", "list", "create"}}}
+	t.Parallel()
+	open := []openResource{{plural: "invoices", name: "invoice", ops: []string{"get", "list", "create"}}}
 	doc, err := os.ReadFile("docs/auth.md")
 	if err != nil {
 		t.Fatal(err)
@@ -419,6 +313,9 @@ func (failingTx) Get(string, string) (model.Record, bool, error) {
 func (failingTx) List(string, model.Query) ([]model.Record, error) {
 	return nil, errors.New("db down")
 }
+func (failingTx) Aggregate(string, model.Agg, string, []model.Where) (string, bool, error) {
+	return "", false, errors.New("db down")
+}
 
 type failingStore struct{ model.Store }
 
@@ -426,11 +323,12 @@ func (s failingStore) View(ctx context.Context, fn func(model.Tx) error) error {
 	return s.Store.View(ctx, func(tx model.Tx) error { return fn(failingTx{tx}) })
 }
 
-// An error of the database during the probe is not a refusal: a rule that ignores the failed read and allows must not make the app
-// look closed. The probe returns the error, and serve (fail(1, err)) exits with it.
+// An error of the database during the probe is not a refusal: a table that reads the store must not make the app look closed when the
+// read fails. The probe returns the error, and serve (fail(1, err)) exits with it.
 func TestStartProbeFailsOnAnErrorOfTheDatabase(t *testing.T) {
+	t.Parallel()
 	rs := resourcesOf(t, ProbeReads{})
-	a, err := newApp(context.Background(), rs, envOf("Z0_STORE", "memory"), os.Stderr, newConfig([]Option{InMemory()}))
+	a, err := newApp(context.Background(), rs, envOf(), os.Stderr, newConfig(append(probeReadsSeed(), pgStore(t, []Interface{ProbeReads{}}, probeReadsSeed()...))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -445,22 +343,35 @@ func TestStartProbeFailsOnAnErrorOfTheDatabase(t *testing.T) {
 	}
 }
 
-// The limit of the probe: it asks with no record. A rule that lets a request with no user in only for some record is not seen when it
-// compares (ProbeRecord starts anywhere, and a create with the name "pub" is let in); one that cannot answer without a record (a type
-// assertion on it panics) is refused outside loopback, unless acknowledged.
-func TestStartProbeAsksWithNoRecord(t *testing.T) {
+// A panic of the judge during the probe is a refusal to start, which serve answers with exit 1, not a crash.
+func TestStartProbeTurnsAPanicIntoARefusalToStart(t *testing.T) {
+	t.Parallel()
+	rs := resourcesOf(t, ProbeReads{})
+	a, err := newApp(context.Background(), rs, envOf(), os.Stderr, newConfig(append(probeReadsSeed(), pgStore(t, []Interface{ProbeReads{}}, probeReadsSeed()...))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	for name, p := range a.peers {
+		p.Judge = func(context.Context, model.Reader, model.Request) (model.Verdict, error) {
+			panic("a secret of the app")
+		}
+		a.peers[name] = p
+	}
+	open, err := a.openResources(context.Background(), rs, newConfig(nil))
+	if err == nil || !strings.Contains(err.Error(), "panicked") || strings.Contains(err.Error(), "a secret of the app") || open != nil {
+		t.Errorf("a judge that panics: %d open, %v", len(open), err)
+	}
+}
+
+// The probe asks with no record, so a row on the record reads as the scope it is: ProbeRecord's create narrowed to the name "pub" is let
+// in (an allow counts even when it narrows), and the row for a signed-in user is not.
+func TestStartProbeSeesARowOnTheRecordAsAScope(t *testing.T) {
+	t.Parallel()
 	off := "0.0.0.0:" + freePort(t)
 	schemas := []Interface{ProbeRecord{}}
-	if code, out, errs := serveOf(t, envOf("Z0_STORE", "memory", "Z0_LISTEN", off), schemas); code != 0 || !strings.Contains(out, "serving on") || errs != "" {
-		t.Errorf("a rule that compares the record: %d %q %q", code, out, errs)
-	}
-	schemas = []Interface{ProbeAssert{}}
-	code, out, errs := serveOf(t, envOf("Z0_STORE", "memory", "Z0_LISTEN", off), schemas)
-	if code != 2 || out != "" || !strings.Contains(errs, "(rule of probe_assert: create ("+unshownText+"))") {
-		t.Errorf("a rule that asserts on the record: %d %q %q", code, out, errs)
-	}
-	code, out, _ = serveOf(t, envOf("Z0_STORE", "memory", "Z0_LISTEN", off, "Z0_ALLOW_NO_SIGN_IN", "1"), schemas)
-	if code != 0 || !strings.Contains(out, "serving on") {
-		t.Errorf("acknowledged: %d %q", code, out)
+	code, out, errs := serveOf(t, pgEnv(t, schemas, "Z0_LISTEN", off), schemas)
+	if code != 2 || out != "" || !strings.Contains(errs, "(rule of probe_record: create)") {
+		t.Errorf("a table that allows a create by the record: %d %q %q", code, out, errs)
 	}
 }

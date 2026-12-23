@@ -1,0 +1,91 @@
+[
+  {
+    "name": "confirm-mfa-invoice",
+    "resource": "invoice",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "default": {
+        "effect": "deny"
+      },
+      "rows": [
+        {
+          "key": "pay-needs-mfa",
+          "then": {
+            "effect": "deny"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "pay"
+                ]
+              },
+              {
+                "field": "$request.amr",
+                "lacks": "mfa"
+              }
+            ]
+          }
+        },
+        {
+          "key": "read",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "get",
+                  "list"
+                ]
+              },
+              {
+                "field": "$request.kind",
+                "eq": "person"
+              }
+            ]
+          }
+        },
+        {
+          "key": "pay",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "eq": "pay"
+              },
+              {
+                "field": "$request.kind",
+                "eq": "person"
+              },
+              {"not": {"field": "$actor.via", "intersects": {"ref": "$actor.via"}}}, {"field": "$request.token", "in": ["session", "access", "key", "oauth"]},
+              {
+                "field": "$request.amr",
+                "has": "mfa"
+              },
+              {
+                "field": "$request.auth_age",
+                "lte": 600
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+]

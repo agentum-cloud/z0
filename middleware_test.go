@@ -65,7 +65,7 @@ func mcpSessionAs(t *testing.T, url, user string) *mcp.ClientSession {
 
 func newMiddlewareApp(t *testing.T, opts ...Option) *App {
 	t.Helper()
-	a, err := New([]Interface{Order{}}, append([]Option{InMemory()}, opts...)...)
+	a, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,6 +74,7 @@ func newMiddlewareApp(t *testing.T, opts ...Option) *App {
 }
 
 func TestWithMiddlewareRunsInsideTheGuardAndTheDeadline(t *testing.T) {
+	t.Parallel()
 	tr := &trail{}
 	a := newMiddlewareApp(t, WithMiddleware(stampUser(tr, "mw")))
 	bad := httptest.NewRequest("GET", "http://evil.example/orders", nil)
@@ -95,6 +96,7 @@ func TestWithMiddlewareRunsInsideTheGuardAndTheDeadline(t *testing.T) {
 }
 
 func TestTwoMiddlewaresTheFirstGivenIsOutermost(t *testing.T) {
+	t.Parallel()
 	tr := &trail{}
 	a := newMiddlewareApp(t, WithMiddleware(stampUser(tr, "outer")), WithMiddleware(stampUser(tr, "inner")))
 	a.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "http://localhost/orders", nil))
@@ -104,16 +106,18 @@ func TestTwoMiddlewaresTheFirstGivenIsOutermost(t *testing.T) {
 }
 
 func TestWithMiddlewareNilIsRefused(t *testing.T) {
-	if _, err := New([]Interface{Order{}}, InMemory(), WithMiddleware(nil)); err == nil || exitCode(err) != 2 {
+	t.Parallel()
+	if _, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), WithMiddleware(nil))...); err == nil || exitCode(err) != 2 {
 		t.Errorf("New: %v", err)
 	}
 	var e strings.Builder
-	if code := run(context.Background(), []string{"serve"}, envOf("Z0_STORE", "memory"), strings.NewReader(""), io.Discard, &e, []Interface{Order{}}, WithMiddleware(nil)); code != 2 || !strings.Contains(e.String(), "WithMiddleware") {
+	if code := run(context.Background(), []string{"serve"}, pgEnv(t, []Interface{Order{}}), strings.NewReader(""), io.Discard, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), WithMiddleware(nil))...); code != 2 || !strings.Contains(e.String(), "WithMiddleware") {
 		t.Errorf("Run: exit %d %s", code, e.String())
 	}
 }
 
 func TestTheMiddlewareActorStampsCreatedByOverRestAndMcpOnce(t *testing.T) {
+	t.Parallel()
 	tr := &trail{}
 	a := newMiddlewareApp(t, WithMiddleware(stampUser(tr, "mw")))
 	ts := httptest.NewServer(a)
@@ -149,15 +153,16 @@ func TestTheMiddlewareActorStampsCreatedByOverRestAndMcpOnce(t *testing.T) {
 }
 
 func TestTheMcpCommandActsAsZ0Actor(t *testing.T) {
+	t.Parallel()
 	in := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}` + "\n" +
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"run","arguments":{"href":"/orders","control":"create","input":{"number":"A1"}}}}` + "\n"
-	out, errs, code := mcpCommandRun(t, in, 2, envOf("Z0_STORE", "memory", "Z0_ACTOR", "ann"))
+	out, errs, code := mcpCommandRun(t, in, 2, pgEnv(t, []Interface{Order{}}, "Z0_ACTOR", "ann"))
 	if code != 0 || !strings.Contains(out, `created_by\":\"ann`) {
 		t.Fatalf("exit %d %s: %s", code, errs, out)
 	}
 	for _, bad := range []string{"a\x00b", "a\xffb"} {
-		if _, errs, code := mcpCommandRun(t, "", 0, envOf("Z0_STORE", "memory", "Z0_ACTOR", bad)); code != 2 || !strings.Contains(errs, "Z0_ACTOR") {
+		if _, errs, code := mcpCommandRun(t, "", 0, pgEnv(t, []Interface{Order{}}, "Z0_ACTOR", bad)); code != 2 || !strings.Contains(errs, "Z0_ACTOR") {
 			t.Errorf("%q: exit %d %s", bad, code, errs)
 		}
 	}

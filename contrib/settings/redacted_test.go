@@ -6,15 +6,14 @@ package settings_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/contrib/settings"
 )
 
 // secret is the value of the Redacted setting no reader without settings:reveal may learn, by any surface.
@@ -24,11 +23,11 @@ var hosts = &z0.Setting[string]{Key: "shop.net.hosts", Default: "a", OneOf: []st
 
 var scopes = map[string][]string{
 	"none":    nil,
-	"reader":  {"settings:read"},
-	"updater": {"settings:update"},
-	"upread":  {"settings:read", "settings:update"},
-	"reveal":  {"settings:read", "settings:reveal"},
-	"admin":   {"settings:read", "settings:update", "settings:reveal"},
+	"reader":  {"settings:read", "settings:list"},
+	"updater": {"settings:update", "settings:patch"},
+	"upread":  writeScopes,
+	"reveal":  {"settings:read", "settings:list"}, // the actor "reveal" is the one a table may name (pg_test.go: revealRows)
+	"admin":   slices.Clone(writeScopes),
 }
 
 func verifyAll(_ context.Context, tok string) (z0.Principal, error) {
@@ -79,10 +78,11 @@ func do(t *testing.T, url, tok, method, path, body string, hdr ...string) (int, 
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
+	db := newPG(t)
 	ev := make(chan z0.Event, 16)
-	app, err := z0.New([]z0.Interface{settings.Setting{}}, append(settings.Options(),
-		z0.WithSettings(maxPage, hosts), z0.InMemory(), z0.WithAuth(aud, verifyAll, "https://idp.test"),
-		z0.WithHandler(z0.Handler{Name: "seen", Resources: []string{"setting"}, Func: func(_ context.Context, _ http.Handler, e z0.Event) error { ev <- e; return nil }}))...)
+	app, err := z0.New([]z0.Interface{}, append(testOptions(), db.opt(t), kek,
+		withSettings(maxPage, hosts), z0.WithAuth(aud, verifyAll, "https://idp.test"),
+		withHandler(z0.Handler{Name: "seen", Resources: []string{"setting"}, Func: func(_ context.Context, _ http.Handler, e z0.Event) error { ev <- e; return nil }}))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,79 +107,8 @@ func newRig(t *testing.T) *rig {
 	return g
 }
 
-func TestARedactedValueReachesNoReaderWithoutReveal(t *testing.T) {
-	g := newRig(t)
-	for _, tok := range []string{"", "none", "updater"} { // a visitor, a token with no scope, a writer who may not read
-		for _, p := range []string{"/settings", "/settings/" + g.idOpen, "/settings/" + g.idSecret, "/settings?key=shop.net.hosts"} {
-			if code, body := do(t, g.ts.URL, tok, "GET", p, ""); code != 401 && code != 403 || strings.Contains(body, secret) {
-				t.Errorf("%q reads %s: %d %s", tok, p, code, body)
-			}
-		}
-	}
-	for _, tok := range []string{"reader", "upread"} { // may read, may not reveal
-		if code, body := do(t, g.ts.URL, tok, "GET", "/settings/"+g.idSecret, ""); code != 404 || strings.Contains(body, secret) {
-			t.Errorf("%s gets the redacted row: %d %s", tok, code, body)
-		}
-		if code, body := do(t, g.ts.URL, tok, "GET", "/settings/"+g.idOpen, ""); code != 200 {
-			t.Errorf("%s gets the open row: %d %s", tok, code, body)
-		}
-		code, body := do(t, g.ts.URL, tok, "GET", "/settings", "")
-		if code != 200 || strings.Contains(body, secret) || strings.Contains(body, "shop.net.hosts") || !strings.Contains(body, "shop.api.max_page") {
-			t.Errorf("%s lists: %d %s", tok, code, body)
-		}
-		for _, q := range []string{"?key=shop.net.hosts", "?redacted=true", "?value=" + secret, "?sort=value", "?expand=value"} { // a filter or sort cannot reach it
-			if code, body := do(t, g.ts.URL, tok, "GET", "/settings"+q, ""); strings.Contains(body, secret) || code == 200 && strings.Contains(body, "shop.net.hosts") {
-				t.Errorf("%s filters %s: %d %s", tok, q, code, body)
-			}
-		}
-		// /batch: the answer of a write holds the value, so the write itself is refused
-		bt := `{"operations":[{"resource":"settings","op":"create","body":{"key":"shop.net.hosts@eu","value":"\"` + secret + `\""}}]}`
-		if code, body := do(t, g.ts.URL, tok, "POST", "/batch", bt, "Idempotency-Key", "k-"+tok); code < 400 || strings.Contains(body, secret) {
-			t.Errorf("%s batch-writes a redacted key: %d %s", tok, code, body)
-		}
-		if tok == "reader" { // a reader may not write even an open setting
-			if code, body := do(t, g.ts.URL, tok, "POST", "/settings", `{"key":"shop.api.max_page@eu","value":"9"}`); code != 403 {
-				t.Errorf("reader writes: %d %s", code, body)
-			}
-		}
-		if code, body := do(t, g.ts.URL, tok, "PATCH", "/settings/"+g.idSecret, `{"value":"\"a\""}`); code < 400 || strings.Contains(body, secret) {
-			t.Errorf("%s patches the redacted row: %d %s", tok, code, body)
-		}
-	}
-	for _, tok := range []string{"reveal", "admin"} {
-		code, body := do(t, g.ts.URL, tok, "GET", "/settings/"+g.idSecret, "")
-		if code != 200 || !strings.Contains(body, secret) {
-			t.Errorf("%s gets the redacted row: %d %s", tok, code, body)
-		}
-		if code, body := do(t, g.ts.URL, tok, "GET", "/settings?key=shop.net.hosts", ""); code != 200 || !strings.Contains(body, secret) {
-			t.Errorf("%s filters to it: %d %s", tok, code, body)
-		}
-	}
-}
-
-func TestARedactedValueReachesNoMCPReaderWithoutReveal(t *testing.T) {
-	g := newRig(t)
-	for tok, wantSecret := range map[string]bool{"reader": false, "upread": false, "reveal": true, "admin": true} {
-		cl := &http.Client{Transport: bearer{tok}}
-		cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(context.Background(), &mcp.StreamableClientTransport{Endpoint: g.ts.URL + "/mcp", HTTPClient: cl}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, href := range []string{"/settings", "/settings/" + g.idSecret, "/settings?key=shop.net.hosts"} {
-			res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "open", Arguments: map[string]any{"href": href}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			text := res.Content[0].(*mcp.TextContent).Text
-			if got := strings.Contains(text, secret); got != wantSecret {
-				t.Errorf("%s opens %s: secret shown %v: %s", tok, href, got, text)
-			}
-		}
-		_ = cs.Close()
-	}
-}
-
 func TestTheChangeEventCarriesNoValue(t *testing.T) {
+	t.Parallel()
 	g := newRig(t)
 	e := <-g.events // the create of the first row; Event has ids and metadata only (Resource, RecordID, Op, Version, Actor, Move, RequestID)
 	if b, _ := json.Marshal(e); strings.Contains(string(b), secret) || e.Resource != "setting" {
@@ -192,8 +121,48 @@ func TestTheChangeEventCarriesNoValue(t *testing.T) {
 	}
 }
 
+// Who reads a Redacted value is one deny row on redacted and the actor, which the owner chooses: ann reveals, bob gets the 404 of an absent id
+// and no entry in a list, and a create of such a key by bob is refused whatever its value.
+func TestRevealIsARowOnTheActor(t *testing.T) {
+	t.Parallel()
+	h := scoped(t, table(
+		`{"key":"hide","when":{"all":[{"field":"redacted","eq":true},{"field":"$actor.id","ne":"ann"}]},"then":{"effect":"deny"}}`,
+		`{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`), maxPage, hosts)
+	ann, bob := "ann"+fullScopes, "bob"+fullScopes
+	sid := str(h.must(201, ann, "POST", "/settings", `{"key":"shop.net.hosts","value":"\"`+secret+`\""}`), "id")
+	oid := str(h.must(201, bob, "POST", "/settings", `{"key":"shop.api.max_page","value":"7"}`), "id")
+	if v := str(h.must(200, ann, "GET", "/settings/"+sid, ""), "value"); !strings.Contains(v, secret) {
+		t.Errorf("ann does not read the value: %q", v)
+	}
+	h.must(404, bob, "GET", "/settings/"+sid, "")
+	if c, m := h.call(bob, "POST", "/settings", `{"key":"shop.net.hosts@eu","value":"\"a\""}`); c != 403 && c != 404 {
+		t.Errorf("bob creates a Redacted key: %d %v", c, m)
+	}
+	for tok, want := range map[string]int{ann: 2, bob: 1} {
+		items, _ := h.must(200, tok, "GET", "/settings", "")["items"].([]any)
+		if len(items) != want || strings.Contains(fmt.Sprint(items), secret) != (want == 2) {
+			t.Errorf("%s lists %d entries, want %d: %v", strings.SplitN(tok, ".", 2)[0], len(items), want, items)
+		}
+	}
+	h.must(200, bob, "GET", "/settings/"+oid, "")
+}
+
+// A table that names settings:reveal, which the module no longer declares, is refused at the start: no row of a policy reads a scope the
+// catalogue lacks, so a table left over from before cannot silently stop hiding a value.
+func TestATableNamingSettingsRevealIsRefusedAtStart(t *testing.T) {
+	t.Parallel()
+	_, err := z0.New([]z0.Interface{}, append(table(
+		`{"key":"hide","when":{"all":[{"field":"redacted","eq":true},{"field":"$request.scopes","lacks":"settings:reveal"}]},"then":{"effect":"deny"}}`,
+		`{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`),
+		newPG(t).opt(t), kek, withSettings(hosts), z0.WithAuth(aud, verifyAll, "https://idp.test"))...)
+	if err == nil || !strings.Contains(err.Error(), "settings:reveal") {
+		t.Fatalf("a table naming settings:reveal starts: %v", err)
+	}
+}
+
 // With the module registered, /openapi.json lists the Redacted key but none of its bounds, enum or default, and holds its OneOf value nowhere.
 func TestTheDocumentOfARedactedKeyHoldsNoBound(t *testing.T) {
+	t.Parallel()
 	g := newRig(t)
 	code, body := do(t, g.ts.URL, "admin", "GET", "/openapi.json", "")
 	if code != 200 || strings.Contains(body, secret) {

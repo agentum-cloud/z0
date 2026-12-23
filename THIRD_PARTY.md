@@ -30,10 +30,10 @@ This file is written by `bin/licenses`; `bin/licenses -check` fails when it is o
 | github.com/yosida95/uritemplate/v3 | v3.0.2 | BSD-3-Clause |
 | github.com/zclconf/go-cty | v1.14.4 | MIT |
 | github.com/zclconf/go-cty-yaml | v1.1.0 | Apache-2.0 |
-| golang.org/x/net | v0.62.0 | BSD-3-Clause |
+| golang.org/x/net | v0.64.0 | BSD-3-Clause |
 | golang.org/x/oauth2 | v0.35.0 | BSD-3-Clause |
 | golang.org/x/sync | v0.25.0 | BSD-3-Clause |
-| golang.org/x/sys | v0.49.0 | BSD-3-Clause |
+| golang.org/x/sys | v0.50.0 | BSD-3-Clause |
 | golang.org/x/text | v0.44.0 | BSD-3-Clause |
 | golang.org/x/time | v0.15.0 | BSD-3-Clause |
 | gopkg.in/yaml.v3 | v3.0.1 | MIT and Apache-2.0 |

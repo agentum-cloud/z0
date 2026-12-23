@@ -1,0 +1,325 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/agentum-cloud/z0/internal/migrate"
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// Plugin is what a plugin brings to an app, given to [WithPlugin] (Experimental). Fields may be added: build it with field names. A field
+// left empty brings nothing. Each of the others is the argument of one option a module used to be given, with the option's rules and the texts
+// of its faults.
+type Plugin struct {
+	// Name is the plugin's: the Name of its handler, so the rules of [Handler].Name hold, and `z0` is refused. It is also the first word of
+	// every key of Settings.
+	Name string
+	// Schemas are the plugin's resources. They join the app's list, after the app's own and before core's, so the app lists only its own. An
+	// app type that embeds one of them replaces it, and so does the same type in the app's list. The replacement keeps the plugin's name (the
+	// type's name, so its resource's): the plugin's code finds the resource by that name and stays its owner. An app type of another name that
+	// embeds one is refused at the start, exit 2, naming the app's type and the plugin's. The plugin that declares a
+	// resource here is the maker of its seed records (see [WithSeed]) and the owner of its sealed Secrets: no other plugin is, whatever its
+	// Handler's Needs. A plugin lists its own types only: one that depends on another plugin's type does not list it, and a resource that two
+	// different plugins list (one plugin that lists a type twice is one owner) is refused at the start, exit 2, naming the resource and both.
+	Schemas []Interface
+	// Seed is the first permission tables of the plugin, as [WithSeed] takes them, and the first records of the plugin's own Schemas
+	// ({"name", "resource", "record"}: made once at the first install as the plugin's Handler).
+	Seed []byte
+	// Handler is the plugin's handler; its Name is Name. A plugin that needs no handler leaves it empty: the plugin is then only the
+	// authority of its Name. A Handler with a Func makes every successful write of Handler.Resources (of every resource when none is named)
+	// leave an [Event] in the outbox, in the transaction of the write, and delivers each to it from the running App (see [New], [Run]) at
+	// least once: the Handler must do each step of its effect once per [Event.ID], under its own key (Event.ID:<Name>:<step>). A name that is
+	// no resource of the app is refused, by [New] and by [Run] (exit 2). With no Func nothing changes: no table, no message, no runner. With
+	// one the database needs the table z0_outbox, which the output of ddl and migrate diff then hold (docs/outbox.md).
+	//
+	// The api of the Func is the handler of the App's own API, without the Host check, the deadline and the [WithMiddleware] functions of
+	// requests from outside. The Handler writes back through it as a request like any other, as [AsHandler](h) (no actor, the kind unknown,
+	// and [Request.Handler] = Name, as a [Do] of that authority) unless its context carries another with
+	// [WithAuthority]; the actor the context carried is never used, and the policy decides what that may do. Give the write-back the
+	// Idempotency-Key of its step, Event.ID:<Name>:<step>: then it is made once however often the event is delivered; the key is kept under
+	// an owner of the handler's own, apart from every client's.
+	//
+	// Several plugins' handlers may react to one write. An event goes to every handler whose resources include its own, one after another in
+	// the order given, with the same [Event]. It is delivered when all of them return nil. When one fails (an error, a panic) the others
+	// still run, and the event is delivered again to all of them, so every handler must do each step of its effect once per event. Two
+	// handlers that write back for one event would collide on the Idempotency-Key unless each keys its steps by Event.ID, its Name and the
+	// step. A Name that is empty, not of the form [a-z][a-z0-9_]* with at most 40 characters, beginning with z0_ (reserved for core's own
+	// handlers, such as the flow engine's z0_flow) or given to two handlers is refused, by [New] and by [Run] (exit 2); the Name is in the
+	// log line of a failing delivery.
+	//
+	// WithPlugin returns the Handler too, with its registration: the handle of [AsHandler], which lets code that holds it act as the handler
+	// with [Do] (a handler's own authority; keep it in the package that registers the handler). Such a request has no actor, the kind
+	// unknown and [Request].Handler = Name, so a row on $request.handler = Name admits it and no row on a kind does;
+	// a request from the network never carries the mark. A write the rows refuse fails the [Do] with [ErrForbidden] and is logged with the
+	// handler, the resource and the operation. A Handler with no Func has no outbox, no table and no runner (and no Resources, Match,
+	// Runners, Lease or Attempts): it is only this authority. A Need of a Handler names a resource of the app and a write operation or the
+	// name of an action the resource declares.
+	Handler Handler
+	// Routes are the routes the plugin serves itself, each declared with its operationId, its way of authenticating and its OpenAPI entry
+	// (Experimental): the one way to mount an http.Handler (see [Route]).
+	Routes []Route
+	// Settings register the plugin's settings (Experimental); every key begins with Name and a dot. A bad declaration or a key given twice, by
+	// one plugin or two, is refused by [New] and by [Run] (exit 2). Without a settings module every [Setting.Get] answers its default.
+	Settings []AnySetting
+	// SettingsResource says the resource named SettingsResource (its name or its plural) holds the overrides of the settings (Experimental):
+	// a String `key` that is Unique, a String `value` (the JSON text of the value) and an Enum `status` with `active`. Core reads the rows
+	// whose status is active, as itself with no rule, at the start and again every second, so a change of a Live setting applies on every
+	// instance within a second. Core writes the resource only, when it has a Bool `redacted`, at each start to stamp it on every row (whether
+	// the key is Redacted or not declared now); a module that stores the values for the API does the rest (contrib/settings).
+	SettingsResource string
+	// LoginMethods declare the methods of a login that the plugin writes into the amr of its tokens (Experimental): the values a
+	// `$request.amr` cell of a permission table may name. A table whose cell names another (`$request.amr has "mfa "`, a typo) is refused at
+	// save, as one that names a scope no operation names is, and a version in force that names one closes its resource at the next start.
+	// Given by several plugins the names are the union. While no plugin declares any, the cell is an open string: an app whose tokens come
+	// from an outside issuer alone (contrib/oidc) has methods of that issuer's own. A name is one word of at most 255 bytes.
+	LoginMethods []string
+	// Pages serves the pages of a user interface under PagesPrefix, such as "/app", as the people of [WithAuth] (Experimental). It adds one
+	// way to carry an identity: under the prefix, and only there, a request with no Authorization header is read by its session cookie
+	// (Session), which goes through the same admission as a bearer token (the audience of the service, the kind of the principal lowered to a
+	// person at most), so the page sees the [Principal] the API would. The API, /mcp and every path outside the prefix take a bearer token
+	// only and never read the cookie, and what runs there sees none; a plugin path alone gets the request as the browser sent it, for a
+	// login and a logout.
+	//
+	// Pages is called once, with api, the handler of the API: it serves a request made in this process, without the Host check, the deadline
+	// and the [WithMiddleware] functions, with the context of the page's own request as it is: the principal and its actor, the kind lowered
+	// as for a bearer, and never a handler's name ([Request.Handler] is empty). The page makes the calls of the person who opened it and no
+	// others. api refuses /mcp, and, for a page reached by GET or HEAD, every call that is not a read: a page reached from another site by a
+	// link therefore never writes. The handler Pages returns runs inside the [WithMiddleware] chain and sees no Authorization header and no
+	// session cookie.
+	//
+	// The cookie is read only when the request is from the same origin: Sec-Fetch-Site is same-origin or none, or the method is GET or HEAD
+	// and Sec-Fetch-Mode is navigate and Sec-Fetch-Dest is document (one line each: a frame of another site never gets the session).
+	// Z0_TRUSTED_ORIGINS does not widen it. Two cookies of its name, or a value that is no token, are no credential. An Authorization header
+	// of any scheme under the prefix is the API's: a 401 or a 400, never a fall back to the cookie. A request with no credential, even with
+	// [WithAnonymous] (a visitor never reaches a page), is answered 303 to Login?return=<path> when it is a navigating GET or HEAD, else
+	// 401. A path under the prefix that is not clean ("/app/../orders") is 404. Every answer under the prefix is Cache-Control: no-store with
+	// Vary: Cookie, Authorization, and refuses to be framed: z0 adds a Content-Security-Policy header with frame-ancestors 'none' (beside the
+	// policy of the page, never over it) and sets X-Frame-Options: DENY.
+	//
+	// New and Run refuse (exit 2) a Session (any of its fields) with no Pages and no PagesPrefix, a second plugin with Pages, no [WithAuth], a nil Pages or Session.Verify, a cookie whose name does not
+	// start with "__Host-", a prefix that is not a clean path starting with "/" and not ending with one, or that is equal to, under or over
+	// a resource, a name of z0 or a plugin path, and a Login that is not a public path.
+	Pages       func(api http.Handler) http.Handler
+	PagesPrefix string
+	Session     Session
+	// OwnerKey and OwnerResolve give the declaration of owners (Z0_OWNER, `<app> init --owner`) the users of the plugin (Experimental).
+	// OwnerKey turns each owner as written into the key the set is stored and compared by (contrib/identity: an address in its normal form),
+	// before the set is written; an error refuses the start (exit 2). OwnerResolve turns a key into the actor id the decision tables name,
+	// after the set is written and only when it is new, in the declaration's transaction, writing as the plugin's Handler (contrib/identity:
+	// finds the user of the address, or makes it unverified with no password); an error, or no id, rolls the declaration back. Without them
+	// an owner is the actor id as given (the sub of an IdP's token). Given by two plugins is refused (exit 2).
+	OwnerKey     func(owner string) (string, error)
+	OwnerResolve func(tx Tx, key string) (id string, err error)
+	// Storage keeps the bytes of the files in it instead of the default (Experimental).
+	Storage Storage
+	// Start runs once after the store is open and the seeds are in force, and before the app serves or delivers a message (Experimental).
+	// Its context is [App.Context]'s, so it may call [Do], and it carries the start's retry budget (a minute, not a request's 2 s): a module
+	// must not keep it for work after the start, which would get the minute too. Each transaction under it is the app's background work: at most
+	// ten minutes long (transaction_timeout, docs/schema.md "Operations: the timeouts of the role"), so a backfill longer than that is done in
+	// several transactions. An error stops the start: New and Run return it. Given by several plugins, in
+	// the order given. The start checks of the Needs of the handlers run first.
+	Start func(ctx context.Context) error
+	// SQL is the plugin's one SQL file (Experimental): the functions and triggers its rules need where a Hook cannot hold them (a rule that its
+	// own raw SQL, or a cascade, must obey too), made of the app's schemas (its own and every plugin's, the list the app serves). Each
+	// function is CREATE OR REPLACE FUNCTION name(...) ... AS $$body$$, one name each (no overload); each trigger is CREATE OR REPLACE TRIGGER
+	// name ... ON table ... EXECUTE FUNCTION f(). `<app> migrate diff` writes it into the app's next migration, after the tables, whenever the
+	// directory lacks it as it is now (each migration that holds it carries the mark of its digest), `migrate check` fails while one does,
+	// `<app> ddl` prints it after the tables, and the start refuses a database where a function it makes is missing, made twice or has
+	// another body (pg_proc.prosrc), or a trigger it makes is missing, disabled or calls another function, naming it; Z0_SCHEMA_CHECK=warn
+	// does not waive it. A RAISE of it names an SQLSTATE of the class Z0 of its own (USING ERRCODE = 'Z0xyy'): core answers it as a refusal
+	// of the database, 422 database_refused with its message, and a module reads the code on its own SQL's error. One code is core's: Z0O01, a
+	// write that would leave the owner set in force with no live member, answered as [ErrLastOwner] (409 last_owner).
+	SQL func(schemas []Interface) (string, error)
+	// Prune is the plugin's hourly job (Experimental): the loop that purges the Idempotency-Keys calls it every hour, on every instance of the
+	// app, after that purge and the pass of retention, with the context of [App.Context] (so it may call [Do]) and no deadline. It deletes what a
+	// window has made useless, the windows being the plugin's own settings; it must be safe to run on every instance at once and again, and
+	// to stop when ctx ends. An error is one line on stderr naming the plugin, and the next hour runs it again. Nothing calls it from a cron:
+	// there is no other caller.
+	Prune func(ctx context.Context) error
+}
+
+// WithPlugin adds a plugin to the app (Experimental). It registers the plugin's Handler under its Name as [Plugin].Handler says and returns it
+// too: the handle of [AsHandler], to keep in the package that writes as the plugin. A plugin is the one way for a module to give an app
+// its resources, routes, settings and handler; the app writes z0.Run(schema.All, x.Plugin()). Give a Plugin to one app: its handle acts in
+// every app it is given to.
+func WithPlugin(p Plugin) (Handler, Option) {
+	p.Handler.Name = p.Name
+	h, register := registerHandler(p.Handler, false)
+	return h, func(c *config) {
+		register(c)
+		c.pluginSchemas = append(c.pluginSchemas, p.Schemas...)
+		for _, s := range p.Settings {
+			if s == nil || reflect.ValueOf(s).IsNil() { // settingsFault says it
+				continue
+			}
+			if key := s.decl().key; !strings.HasPrefix(key, p.Name+".") {
+				c.pluginErrs = errors.Join(c.pluginErrs, fmt.Errorf("WithPlugin %q: the setting %q must begin with %q", p.Name, key, p.Name+"."))
+			}
+		}
+		opts := []Option{WithSeed(p.Seed), plugSettings(p.Settings...), plugLoginMethods(p.LoginMethods...), plugRoutes(p.Name, p.Routes)}
+		if p.Pages != nil || p.PagesPrefix != "" {
+			opts = append(opts, plugPages(p.PagesPrefix, pagesIn(p.Name, p.Pages), p.Session), func(c *config) { c.pages.code = p.Name })
+		} else if p.Session.Verify != nil || p.Session.Cookie != "" || p.Session.Login != "" {
+			c.pluginErrs = errors.Join(c.pluginErrs, fmt.Errorf("WithPlugin %q: Session is given with no Pages and no PagesPrefix: it would be ignored", p.Name))
+		}
+		if p.SettingsResource != "" {
+			opts = append(opts, plugSettingsResource(p.SettingsResource))
+		}
+		if p.OwnerKey != nil || p.OwnerResolve != nil {
+			if p.OwnerKey == nil || p.OwnerResolve == nil {
+				c.pluginErrs = errors.Join(c.pluginErrs, fmt.Errorf("WithPlugin %q: OwnerKey and OwnerResolve are given together or not at all", p.Name))
+			} else {
+				opts = append(opts, plugOwnerLookup(h, p.OwnerKey, p.OwnerResolve))
+			}
+		}
+		if p.Storage != nil {
+			opts = append(opts, plugStorage(codeStorage{p.Storage, p.Name}))
+		}
+		if p.Start != nil {
+			opts = append(opts, plugStart(func(ctx context.Context) error { return p.Start(model.WithCode(ctx, p.Name)) }))
+		}
+		if p.Prune != nil {
+			opts = append(opts, plugPrune(p.Name, p.Prune))
+		}
+		if p.SQL != nil {
+			c.sqlOf = append(c.sqlOf, pluginSQL{p.Name, p.SQL})
+		}
+		for _, s := range p.Schemas { // a seed record of a resource is made as the plugin that declares it (WithSeed), and as no other
+			if r, _, _ := resourceOf(s); r.Name != "" {
+				if c.seedMakers == nil {
+					c.seedMakers = map[string][]Handler{}
+				}
+				if !slices.ContainsFunc(c.seedMakers[r.Name], func(m Handler) bool { return m.Name == h.Name }) { // plugins compare by name: one that lists a type twice is one owner
+					c.seedMakers[r.Name] = append(c.seedMakers[r.Name], h)
+				}
+			}
+		}
+		for _, o := range opts {
+			o(c)
+		}
+	}
+}
+
+// resources is [resources] of the app's schemas joined with those of the plugins (schemaList), then core's.
+func (c config) resources(app []Interface) ([]model.Resource, error) {
+	if err := errors.Join(c.ownerFault(), c.renameFault(app)); err != nil {
+		return nil, wrongSetup(err)
+	}
+	all := c.schemaList(app)
+	if len(all) > 0 && len(c.handlers) > 0 { // the outbox, and the view of it, exist only with a handler (config.extra); no schema at all is still refused by resources
+		all = append(all, outboxMessage{})
+	}
+	return resources(all)
+}
+
+// ownerFault is the fault of a resource that two different plugins list in their Schemas, whether or not it has a Secret field: a resource has
+// one owner, the code that opens its sealed Secrets and makes its seed records. It names each such resource and its plugins, in the order
+// the plugins were given. Plugins are compared by name (seedMakers keeps one entry for a plugin that lists a type twice).
+// Law: Sealed.one_owner
+func (c config) ownerFault() error {
+	var errs []error
+	for _, name := range slices.Sorted(maps.Keys(c.seedMakers)) {
+		if hs := c.seedMakers[name]; len(hs) > 1 {
+			names := make([]string, len(hs))
+			for i, h := range hs {
+				names[i] = strconv.Quote(h.Name)
+			}
+			errs = append(errs, fmt.Errorf("the resource %q is listed in Schemas by %d plugins, %s: a resource has one owner, the plugin that declares it (a plugin lists its own types only)", name, len(hs), strings.Join(names, " and ")))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// renameFault is the fault of an app type that embeds a plugin's type (so replaces it, schemaList) under another resource name: a replacement
+// keeps the plugin type's name, so the plugin's code finds its resource by that name and the owners, kept by name (seedMakers), stay its plugin.
+// It names the app's type, the plugin's type (each without the * of a pointer), their resources and the plugin, once each. A type that gives no
+// resource is [resources]' to refuse.
+// Law: Sealed.one_owner
+func (c config) renameFault(app []Interface) error {
+	var msgs []string
+	for _, a := range app {
+		ar, _, _ := resourceOf(a)
+		for _, s := range c.pluginSchemas {
+			pr, _, _ := resourceOf(s)
+			at, pt := elem(reflect.TypeOf(a)), elem(reflect.TypeOf(s))
+			if pr.Name == "" || ar.Name == "" || ar.Name == pr.Name || !embeds(at, pt, map[reflect.Type]bool{}) {
+				continue
+			}
+			msg := fmt.Sprintf("the app's type %v (resource %q) embeds the type %v (resource %q) of the plugin %q under another name: a type that replaces a plugin's keeps its name, so the plugin's code still finds the resource and owns it; name it %s",
+				at, ar.Name, pt, pr.Name, c.seedMakers[pr.Name][0].Name, pt.Name())
+			if !slices.Contains(msgs, msg) { // a plugin that lists the type twice
+				msgs = append(msgs, msg)
+			}
+		}
+	}
+	errs := make([]error, len(msgs))
+	for i, m := range msgs {
+		errs[i] = errors.New(m)
+	}
+	return errors.Join(errs...)
+}
+
+// schemaList is the app's schemas joined with those of the plugins: the app's, then the plugins' in the order given. A plugin's schema is left
+// out when the app lists the same type, or a type of the app embeds it (identity's User that an app extends): the app's type is the resource,
+// under the plugin type's name (renameFault).
+func (c config) schemaList(app []Interface) []Interface {
+	all := slices.Clone(app)
+	for _, s := range c.pluginSchemas {
+		if !slices.ContainsFunc(app, func(a Interface) bool {
+			return reflect.TypeOf(a) == reflect.TypeOf(s) || embeds(reflect.TypeOf(a), reflect.TypeOf(s), map[reflect.Type]bool{})
+		}) {
+			all = append(all, s)
+		}
+	}
+	return all
+}
+
+// pluginSQL is the Plugin.SQL of the plugin named name.
+type pluginSQL struct {
+	name string
+	of   func([]Interface) (string, error)
+}
+
+// bindSQL makes the SQL file of each plugin of the app (Plugin.SQL) of its schema list and keeps it in c.sql, for migrate, ddl and the start: a
+// file that fails, or that ParseSQL refuses, is the plugin's fault and refuses the app.
+func (c *config) bindSQL(app []Interface) error {
+	list := c.schemaList(app)
+	c.sql = nil
+	for _, p := range c.sqlOf {
+		text, err := p.of(list)
+		if err == nil {
+			_, err = migrate.ParseSQL(text)
+		}
+		if err != nil {
+			return fmt.Errorf("the SQL of the plugin %s: %w", p.name, err)
+		}
+		c.sql = append(c.sql, migrate.Raw{Name: p.name, Text: text})
+	}
+	return nil
+}
+
+// embeds says whether struct type a has t as an embedded field, at any depth.
+func embeds(a, t reflect.Type, seen map[reflect.Type]bool) bool {
+	a, t = elem(a), elem(t)
+	if a == nil || a.Kind() != reflect.Struct || seen[a] {
+		return false
+	}
+	seen[a] = true
+	for i := range a.NumField() {
+		if f := a.Field(i); f.Anonymous && (f.Type == t || f.Type == reflect.PointerTo(t) || embeds(f.Type, t, seen)) {
+			return true
+		}
+	}
+	return false
+}

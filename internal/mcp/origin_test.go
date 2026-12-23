@@ -6,6 +6,7 @@ package mcp
 import "testing"
 
 func TestTheAddressRule(t *testing.T) {
+	t.Parallel()
 	root, err := NewBase("http://LocalHost:80")
 	if err != nil {
 		t.Fatal(err)
@@ -62,6 +63,7 @@ func TestTheAddressRule(t *testing.T) {
 }
 
 func TestTheBaseIsChecked(t *testing.T) {
+	t.Parallel()
 	for _, bad := range []string{"", "ftp://h/", "http://u:p@h/", "http://h/?q=1", "http://h/#f", "http:///x", "/relative", "h:80"} {
 		if _, err := NewBase(bad); err == nil {
 			t.Errorf("%q should be refused", bad)

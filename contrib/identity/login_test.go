@@ -24,16 +24,17 @@ func TestLoginRequiresAVerifiedEmail(t *testing.T) {
 	if wc != 401 || uc != 401 || nc != 401 || ubody != wbody || nbody != wbody || !strings.Contains(wbody, "invalid_credentials") {
 		t.Fatalf("wrong %d %s; unverified %d %s; unknown %d %s", wc, wbody, uc, ubody, nc, nbody)
 	}
-	if c, body, _ := post(m, "/auth/login", "192.0.2.4:1", cr("verified@example.com", goodPassword)); c != 200 || !strings.Contains(body, "t-"+id) {
-		t.Errorf("verified: %d %s", c, body)
+	if c, body, _ := post(m, "/auth/login", "192.0.2.4:1", cr("verified@example.com", goodPassword)); c != 200 || !strings.Contains(body, "z0at_") {
+		t.Errorf("verified %s: %d %s", id, c, body)
 	}
 }
 
 func TestLoginOfAnUnverifiedUserWhenAllowed(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), func(c *Config) { c.AllowUnverifiedLogin = true })
 	id := signed(t, m, "unverified@example.com", goodPassword, false)
-	if c, body, _ := post(m, "/auth/login", "192.0.2.1:1", cr("unverified@example.com", goodPassword)); c != 200 || !strings.Contains(body, "t-"+id) {
-		t.Errorf("%d %s", c, body)
+	if c, body, _ := post(m, "/auth/login", "192.0.2.1:1", cr("unverified@example.com", goodPassword)); c != 200 || !strings.Contains(body, "z0at_") {
+		t.Errorf("%s: %d %s", id, c, body)
 	}
 }
 
@@ -51,27 +52,28 @@ func TestSignupLeavesAnUnverifiedUser(t *testing.T) {
 	if c, _, _ := post(m, "/auth/login", "192.0.2.2:1", cr("new@example.com", goodPassword)); c != 401 {
 		t.Errorf("login before verification: %d", c)
 	}
-	if changed, err := m.MarkVerified(context.Background(), a.ID, false); err != nil || !changed {
+	if changed, err := m.MarkVerified(appCtx(m), a.ID, false); err != nil || !changed {
 		t.Fatalf("markVerified: %v %v", changed, err)
 	}
 	// the password set before the proof may be a stranger's: it is gone, the owner sets one of their own
 	if c, _, _ := post(m, "/auth/login", "192.0.2.3:1", cr("new@example.com", goodPassword)); c != 401 {
 		t.Errorf("login with a password set before verification: %d", c)
 	}
-	if changed, err := m.MarkVerified(context.Background(), a.ID, false); err != nil || changed {
+	if changed, err := m.MarkVerified(appCtx(m), a.ID, false); err != nil || changed {
 		t.Errorf("markVerified twice: %v %v", changed, err)
 	}
 	var version int
-	if err := m.pool.QueryRow(context.Background(), `SELECT version FROM users WHERE id = $1`, a.ID).Scan(&version); err != nil || version != 2 {
+	if err := m.pool.QueryRow(context.Background(), `SELECT version FROM users WHERE id = $1`, a.ID).Scan(&version); err != nil || version != 2 { // the proof and the stamp of credentials_changed_at are ONE patch of the person (a record is written once in a Do)
 		t.Errorf("version after markVerified: %d %v", version, err)
 	}
 }
 
 // A user the application makes has no password: no login, whatever the password, until a reset sets one.
 func TestCreateUserVerifiedOption(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
-	ctx := context.Background()
-	u, err := m.CreateUser(ctx, "ann@example.com", Verified(true))
+	ctx := appCtx(m) // CreateUser writes through z0.Do: the context of the app
+	u, err := m.CreateUser(ctx, "ann@example.com", true)
 	if err != nil || u.EmailVerifiedAt == nil {
 		t.Fatalf("%+v %v", u, err)
 	}
@@ -82,7 +84,7 @@ func TestCreateUserVerifiedOption(t *testing.T) {
 	if c, _, _ := post(m, "/auth/login", "192.0.2.1:1", cr("ann@example.com", goodPassword)); c != 401 {
 		t.Errorf("a user with no password logged in: %d", c)
 	}
-	if u, _ := m.CreateUser(ctx, "bob@example.com"); u.EmailVerifiedAt != nil {
+	if u, _ := m.CreateUser(ctx, "bob@example.com", false); u.EmailVerifiedAt != nil {
 		t.Errorf("unverified by default: %+v", u)
 	}
 }

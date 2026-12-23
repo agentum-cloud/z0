@@ -16,6 +16,7 @@ import (
 // TestBearerOpenAPI: the document of a service behind a bearer token is the golden; one without is the one it was (the other goldens
 // and the check below that it holds none of these words).
 func TestBearerOpenAPI(t *testing.T) {
+	t.Parallel()
 	got, err := OpenAPI([]model.Resource{order}, WithBearer())
 	if err != nil {
 		t.Fatal(err)
@@ -54,7 +55,7 @@ func TestBearerOpenAPI(t *testing.T) {
 	if _, ok := doc.Components.Responses["Unauthorized"]["headers"].(map[string]any)["WWW-Authenticate"]; !ok {
 		t.Errorf("the Unauthorized response has no WWW-Authenticate: %v", doc.Components.Responses)
 	}
-	if !slices.Contains(doc.Components.Schemas.Problem.Properties.Code.Enum, codeUnauthorized) {
+	if !slices.Contains(doc.Components.Schemas.Problem.Properties.Code.Enum, model.CodeUnauthorized) {
 		t.Error("unauthorized is not in the code enum")
 	}
 	ops := 0
@@ -85,6 +86,7 @@ func TestBearerOpenAPI(t *testing.T) {
 
 // TestBearerOpenAPIDescribesTheScopeChallenge: with a bearer token and a policy the WWW-Authenticate header of every 403 is in the document too; a service with no policy lists neither the code nor the member.
 func TestBearerOpenAPIDescribesTheScopeChallenge(t *testing.T) {
+	t.Parallel()
 	got, err := OpenAPI(policyApp(noDelete), WithBearer())
 	if err != nil {
 		t.Fatal(err)
@@ -103,7 +105,7 @@ func TestBearerOpenAPIDescribesTheScopeChallenge(t *testing.T) {
 		Paths map[string]map[string]any
 	}
 	unmarshal(t, got, &doc)
-	if !slices.Contains(doc.Components.Schemas.Problem.Properties.Code.Enum, codeInsufficientScope) || doc.Components.Schemas.Problem.Properties.Scope == nil {
+	if !slices.Contains(doc.Components.Schemas.Problem.Properties.Code.Enum, model.CodeInsufficientScope) || doc.Components.Schemas.Problem.Properties.Scope == nil {
 		t.Errorf("the problem schema has no insufficient_scope or no scope member")
 	}
 	n403 := 0
@@ -124,10 +126,7 @@ func TestBearerOpenAPIDescribesTheScopeChallenge(t *testing.T) {
 	}
 	// a policy without a bearer token: the code and the member are the document's (the body says them), the header is not
 	g, _ := OpenAPI(policyApp(noDelete))
-	if !strings.Contains(string(g), `"`+codeInsufficientScope+`"`) || !strings.Contains(string(g), `"scope": {`) || strings.Contains(string(g), "WWW-Authenticate") {
+	if !strings.Contains(string(g), `"`+model.CodeInsufficientScope+`"`) || !strings.Contains(string(g), `"scope": {`) || strings.Contains(string(g), "WWW-Authenticate") {
 		t.Error("a policy without WithAuth must list insufficient_scope and the scope member, and no WWW-Authenticate")
-	}
-	if g, _ := OpenAPI([]model.Resource{order}, WithBearer()); strings.Contains(string(g), codeInsufficientScope) {
-		t.Error("a service with no policy names insufficient_scope")
 	}
 }

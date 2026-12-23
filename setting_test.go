@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 type fakeSource struct {
@@ -59,39 +61,40 @@ func logs(t *testing.T) *bytes.Buffer {
 
 // Each wrong declaration refuses the start: New says why and every command exits 2.
 func TestAWrongSettingRefusesTheStart(t *testing.T) {
+	t.Parallel()
 	dup := &Setting[int]{Key: "t.api.max_page", Default: 1, Min: 1, Max: 2}
 	for _, c := range []struct {
 		name, want string
 		opt        Option
 	}{
-		{"key of two words", "three words", WithSettings(&Setting[bool]{Key: "t.on"})},
-		{"key in upper case", "three words", WithSettings(&Setting[bool]{Key: "t.api.On"})},
-		{"key too long", "at most 100", WithSettings(&Setting[bool]{Key: "t.api." + strings.Repeat("a", 100)})},
-		{"key of four words", "three words", WithSettings(&Setting[bool]{Key: "t.api.on.x"})},
-		{"qualified key", "three words", WithSettings(&Setting[bool]{Key: "t.api.on@q"})},
-		{"core's word", "z0 is core's", WithSettings(&Setting[bool]{Key: "z0.api.on"})},
-		{"default under Min", "the default 0 is outside 1 to 100", WithSettings(&Setting[int]{Key: "t.api.n", Min: 1, Max: 100})},
-		{"default over Max", "the default 101 is outside", WithSettings(&Setting[int]{Key: "t.api.n", Default: 101, Min: 1, Max: 100})},
-		{"no bounds", "Min below Max", WithSettings(&Setting[int]{Key: "t.api.n"})},
-		{"Min equals Max", "Min below Max", WithSettings(&Setting[int]{Key: "t.api.n", Min: 3, Max: 3, Default: 3})},
-		{"number with OneOf", "not OneOf", WithSettings(&Setting[int]{Key: "t.api.n", Default: 1, Min: 1, Max: 2, OneOf: []int{1}})},
-		{"string without OneOf", "needs OneOf", WithSettings(&Setting[string]{Key: "t.api.s"})},
-		{"string default outside OneOf", `the default "c" is not in OneOf`, WithSettings(&Setting[string]{Key: "t.api.s", Default: "c", OneOf: []string{"a"}})},
-		{"string with Min", "not Min and Max", WithSettings(&Setting[string]{Key: "t.api.s", Default: "a", OneOf: []string{"a"}, Min: "a"})},
-		{"bool with Max", "no Min, Max or OneOf", WithSettings(&Setting[bool]{Key: "t.api.b", Max: true})},
-		{"duration under a millisecond", "whole milliseconds", WithSettings(&Setting[time.Duration]{Key: "t.api.d", Default: time.Second, Min: time.Millisecond / 2, Max: time.Minute})},
-		{"nil setting", "nil setting", WithSettings(nil)},
-		{"nil pointer", "nil setting", WithSettings((*Setting[int])(nil))},
-		{"key twice", `"t.api.max_page" is declared twice`, WithSettings(sMax, dup)},
-		{"same setting twice", "declared twice", WithSettings(sMax, sMax)},
+		{"key of two words", "three words", plugSettings(&Setting[bool]{Key: "t.on"})},
+		{"key in upper case", "three words", plugSettings(&Setting[bool]{Key: "t.api.On"})},
+		{"key too long", "at most 100", plugSettings(&Setting[bool]{Key: "t.api." + strings.Repeat("a", 100)})},
+		{"key of four words", "three words", plugSettings(&Setting[bool]{Key: "t.api.on.x"})},
+		{"qualified key", "three words", plugSettings(&Setting[bool]{Key: "t.api.on@q"})},
+		{"core's word", "z0 is core's", plugSettings(&Setting[bool]{Key: "z0.api.on"})},
+		{"default under Min", "the default 0 is outside 1 to 100", plugSettings(&Setting[int]{Key: "t.api.n", Min: 1, Max: 100})},
+		{"default over Max", "the default 101 is outside", plugSettings(&Setting[int]{Key: "t.api.n", Default: 101, Min: 1, Max: 100})},
+		{"no bounds", "Min below Max", plugSettings(&Setting[int]{Key: "t.api.n"})},
+		{"Min equals Max", "Min below Max", plugSettings(&Setting[int]{Key: "t.api.n", Min: 3, Max: 3, Default: 3})},
+		{"number with OneOf", "not OneOf", plugSettings(&Setting[int]{Key: "t.api.n", Default: 1, Min: 1, Max: 2, OneOf: []int{1}})},
+		{"string without OneOf", "needs OneOf", plugSettings(&Setting[string]{Key: "t.api.s"})},
+		{"string default outside OneOf", `the default "c" is not in OneOf`, plugSettings(&Setting[string]{Key: "t.api.s", Default: "c", OneOf: []string{"a"}})},
+		{"string with Min", "not Min and Max", plugSettings(&Setting[string]{Key: "t.api.s", Default: "a", OneOf: []string{"a"}, Min: "a"})},
+		{"bool with Max", "no Min, Max or OneOf", plugSettings(&Setting[bool]{Key: "t.api.b", Max: true})},
+		{"duration under a millisecond", "whole milliseconds", plugSettings(&Setting[time.Duration]{Key: "t.api.d", Default: time.Second, Min: time.Millisecond / 2, Max: time.Minute})},
+		{"nil setting", "nil setting", plugSettings(nil)},
+		{"nil pointer", "nil setting", plugSettings((*Setting[int])(nil))},
+		{"key twice", `"t.api.max_page" is declared twice`, plugSettings(sMax, dup)},
+		{"same setting twice", "declared twice", plugSettings(sMax, sMax)},
 	} {
-		if _, err := New([]Interface{Memo{}}, InMemory(), c.opt); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, err := pgNew(t, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), c.opt)...); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: New: %v", c.name, err)
 		}
 		for _, cmd := range [][]string{{"ddl"}, {"serve"}} {
 			var o, e syncBuffer
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			code := run(ctx, cmd, envOf("Z0_STORE", "memory"), strings.NewReader(""), &o, &e, []Interface{Memo{}}, c.opt)
+			ctx, cancel := context.WithTimeout(context.Background(), pgtest.Patience)
+			code := run(ctx, cmd, pgEnv(t, []Interface{Memo{}}), strings.NewReader(""), &o, &e, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), c.opt)...)
 			cancel()
 			if code != 2 || !strings.Contains(e.String(), c.want) {
 				t.Errorf("%s: %v: exit %d: %s", c.name, cmd, code, e.String())
@@ -102,16 +105,18 @@ func TestAWrongSettingRefusesTheStart(t *testing.T) {
 
 // Two modules that declare one key are refused, in two WithSettings calls as in one.
 func TestAKeyOfTwoModulesIsRefused(t *testing.T) {
+	t.Parallel()
 	dup := &Setting[int]{Key: "t.api.max_page", Default: 1, Min: 1, Max: 2}
-	_, err := New([]Interface{Memo{}}, InMemory(), WithSettings(sMax), WithSettings(dup))
+	_, err := pgNew(t, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), plugSettings(sMax), plugSettings(dup))...)
 	if err == nil || !strings.Contains(err.Error(), "declared twice") || exitCode(err) != 2 {
 		t.Fatalf("%v", err)
 	}
-	if _, err := New([]Interface{Memo{}}, InMemory(), WithSettings(sMax, sDur, sOn, sTag, sFix)); err != nil {
+	if _, err := pgNew(t, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), plugSettings(sMax, sDur, sOn, sTag, sFix))...); err != nil {
 		t.Fatalf("right declarations are refused: %v", err)
 	}
 }
 
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestGetWithoutASnapshotIsTheDefault(t *testing.T) {
 	b := logs(t)
 	ctx := context.Background()
@@ -124,6 +129,7 @@ func TestGetWithoutASnapshotIsTheDefault(t *testing.T) {
 }
 
 func TestGetAnswersAStoredValueWithinTheBounds(t *testing.T) {
+	t.Parallel()
 	ctx := snapOf(t, map[string]string{"t.api.max_page": "7", "t.api.wait": "1500", "t.api.on": "false", "t.api.mode": `"b"`}, sMax, sDur, sOn, sTag)
 	if sMax.Get(ctx) != 7 || sDur.Get(ctx) != 1500*time.Millisecond || sOn.Get(ctx) || sTag.Get(ctx) != "b" {
 		t.Fatalf("%v %v %v %v", sMax.Get(ctx), sDur.Get(ctx), sOn.Get(ctx), sTag.Get(ctx))
@@ -134,6 +140,8 @@ func TestGetAnswersAStoredValueWithinTheBounds(t *testing.T) {
 }
 
 // The bounds are the declaration of now: a value stored under a wider one is ignored once, with one line for the key and value.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestGetIgnoresAValueOutsideTheBoundsOfNow(t *testing.T) {
 	b := logs(t)
 	narrow := &Setting[int]{Key: "t.api.max_page", Default: 20, Min: 1, Max: 30, Live: true}
@@ -148,6 +156,7 @@ func TestGetIgnoresAValueOutsideTheBoundsOfNow(t *testing.T) {
 	}
 }
 
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestGetIgnoresAValueThatDoesNotDecode(t *testing.T) {
 	logs(t)
 	for _, c := range []struct {
@@ -186,6 +195,7 @@ func TestGetIgnoresAValueThatDoesNotDecode(t *testing.T) {
 
 // A setting that is not Live keeps the value read at the start when the values are swapped; a Live one follows.
 func TestARestartSettingKeepsTheStartValue(t *testing.T) {
+	t.Parallel()
 	ds := []settingDecl{sFix.decl(), sMax.decl()}
 	n, err := newSettingSnap(context.Background(), ds, fakeSource{m: map[string]json.RawMessage{"t.api.fixed": json.RawMessage("3"), "t.api.max_page": json.RawMessage("3")}})
 	if err != nil {
@@ -203,6 +213,8 @@ func TestARestartSettingKeepsTheStartValue(t *testing.T) {
 }
 
 // A Setting not given to WithSettings, or another Setting with a registered key, answers its default and logs once.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestASettingNotRegisteredAnswersItsDefault(t *testing.T) {
 	b := logs(t)
 	other := &Setting[int]{Key: "t.api.max_page", Default: 9, Min: 1, Max: 100, Live: true}
@@ -218,6 +230,7 @@ func TestASettingNotRegisteredAnswersItsDefault(t *testing.T) {
 // A Setting not given to WithSettings is held to the same declaration rules at its first Get: an invalid one panics with the text the
 // start would refuse it with, a valid one answers its default.
 func TestAnInvalidUnregisteredSettingPanicsAtGet(t *testing.T) {
+	t.Parallel()
 	ctx := snapOf(t, nil, sMax)
 	bad := &Setting[int]{Key: "t.api.unreg", Default: 5, Min: 9, Max: 9}
 	want := bad.declFault().Error()
@@ -237,6 +250,7 @@ func TestAnInvalidUnregisteredSettingPanicsAtGet(t *testing.T) {
 }
 
 func TestAnUnreadableStoreRefusesTheStart(t *testing.T) {
+	t.Parallel()
 	_, err := newSettingSnap(context.Background(), nil, fakeSource{err: errors.New("down")})
 	if err == nil || !strings.Contains(err.Error(), "reading the settings: down") {
 		t.Fatalf("%v", err)
@@ -245,6 +259,7 @@ func TestAnUnreadableStoreRefusesTheStart(t *testing.T) {
 
 // CheckSetting points at /value and names the bound.
 func TestCheckSettingPointsAtTheValue(t *testing.T) {
+	t.Parallel()
 	ctx := snapOf(t, nil, sMax, sDur, sOn, sTag)
 	for _, c := range []struct{ key, raw, want string }{
 		{"t.api.max_page", "101", "/value: must be at most 100"},
@@ -277,12 +292,14 @@ func TestCheckSettingPointsAtTheValue(t *testing.T) {
 
 // A qualified key is read by agentum-erp; Get reads only the unqualified key.
 func TestGetReadsOnlyTheUnqualifiedKey(t *testing.T) {
+	t.Parallel()
 	ctx := snapOf(t, map[string]string{"t.api.max_page@acme": "7"}, sMax)
 	if sMax.Get(ctx) != 50 {
 		t.Fatal("Get read a qualified key")
 	}
 }
 
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestTheLogOfARedactedSettingHoldsNeitherItsValueNorItsBound(t *testing.T) {
 	b := logs(t)
 	narrow := &Setting[string]{Key: "t.api.hosts", Default: "a", OneOf: []string{"a"}, Redacted: true, Live: true}
@@ -296,6 +313,7 @@ func TestTheLogOfARedactedSettingHoldsNeitherItsValueNorItsBound(t *testing.T) {
 }
 
 func TestTheRefusalOfARedactedSettingNamesNeitherTheValueNorTheAllowedOnes(t *testing.T) {
+	t.Parallel()
 	hosts := &Setting[string]{Key: "t.api.hosts", Default: "internal.example", OneOf: []string{"internal.example", "b.example"}, Redacted: true, Live: true}
 	port := &Setting[int]{Key: "t.api.port", Default: 7431, Min: 7000, Max: 7999, Redacted: true, Live: true}
 	ctx := snapOf(t, nil, hosts, port)
@@ -322,6 +340,8 @@ func TestTheRefusalOfARedactedSettingNamesNeitherTheValueNorTheAllowedOnes(t *te
 }
 
 // Get is a map read and a type assertion: no allocation, whatever the kind and whether the value is stored, refused, restart or not registered.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log; testing.AllocsPerRun panics while a parallel test runs
 func TestGetAllocatesNothing(t *testing.T) {
 	logs(t)
 	other := &Setting[int]{Key: "t.api.max_page", Default: 9, Min: 1, Max: 100}
@@ -355,6 +375,8 @@ func BenchmarkGet(b *testing.B) {
 }
 
 // A bad value is logged once for a key and value however many swaps carry it, and the line holds at most 64 bytes of it.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestARefusedValueIsLoggedOnceAndCut(t *testing.T) {
 	b := logs(t)
 	big := `"` + strings.Repeat("x", 1<<20) + `"`
@@ -376,6 +398,7 @@ func TestARefusedValueIsLoggedOnceAndCut(t *testing.T) {
 
 // cut keeps whole characters: a value of two-byte characters cut inside one backs off to the character before.
 func TestCutKeepsWholeCharacters(t *testing.T) {
+	t.Parallel()
 	if got, want := cut(strings.Repeat("é", 40), 63), strings.Repeat("é", 31)+"..."; got != want {
 		t.Fatalf("%q, want %q", got, want)
 	}

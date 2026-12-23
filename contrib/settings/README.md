@@ -4,18 +4,20 @@ A module of its own (`github.com/agentum-cloud/z0/contrib/settings`): z0 core de
 stores the overrides. Experimental until a tag. [docs/settings.md](../../docs/settings.md) is the guide; this file holds the details.
 
 ```go
-z0.Run(append(schema.All, settings.Setting{}), append(settings.Options(), z0.WithSettings(mySettings...))...)
+_, mine := z0.WithPlugin(z0.Plugin{Name: "shop", Settings: mySettings}) // every key begins "shop."
+z0.Run(schema.All, settings.Plugin(), mine)
 ```
 
-`settings.Setting` is an ordinary resource named `settings` (so REST, hypermedia, MCP, the Rule, versions and the outbox come with it), and
-`settings.Options()` makes core read it (`z0.WithSettingsResource("settings")`) and registers `settings.ConfirmSeparatePerson`. The module has a
-Hook and a Rule and no SQL: it needs no migration of its own, only the table of the resource that `migrate diff` makes.
+`settings.Setting` is an ordinary resource named `settings` (so REST, hypermedia, MCP, the permission table, versions and the outbox come with it), and
+`settings.Plugin()` makes core read it (`Plugin.SettingsResource: "settings"`). The module has a
+Hook and no table of its own and no SQL: it needs no migration of its own, only the table of the resource that `migrate diff` makes.
 
 ## Behaviour
 
-- A set of a low-impact key is in force at once, held to the bounds of the release that serves it. Reset removes the override and never writes the default.
-- A write of a `HighImpact` key is a proposal beside the value in force; a person confirms (`PATCH {"proposal":"none","proposed_value":...}`) or rejects it. Only a person confirms or rejects (never an agent, a service or an unknown kind); with `settings.confirm.separate_person` on, a proposer does not confirm, but may always withdraw (reject) their own proposal.
-- Scopes: `settings:read` reads, `settings:update` writes (or the `Scope` of the declaration), `settings:reveal` shows and writes a `Redacted` value. A reader without reveal does not see the row at all, and a caller who lacks a scope of a write gets the 403 `insufficient_scope` naming `settings:update` and `settings:reveal` for every key and value (the 404 of an absent id for a record the caller may not read), under any Policy. An app with its own Policy decides who reads and who confirms.
+- A direct write is in force at once, held to the bounds of the release that serves it, unless a row of the policy refuses it for a key that needs approval. Reset removes the override and never writes the default.
+- A change that needs approval is an ordinary PATCH that cites an `approval_request` (header `Approval-Request`), which core's approval resources judge (docs/policy-reference.md, "Approvals"); which keys need it, how many votes it counts and who may vote are rows of the policy in force (`examples/settings-approval`). An app with no table for the resource has it closed.
+- The rows judge who reads and writes; `redacted` on every row, stamped by core at each start from the declarations now and by the module at each write, is what the hide row reads (docs/settings.md): a policy without that row shows a Redacted value to every reader it allows. To let someone write Redacted keys, narrow the deny row's condition: an allow row cannot override a deny. Upgrading an existing table: add the column by hand with its default, `ALTER TABLE settings ADD COLUMN redacted boolean NOT NULL DEFAULT true` (`migrate diff` writes it without one, which a table with rows refuses); the next start stamps the rows. A complete app: `examples/settings-approval`.
+- Scopes: the Catalogue's (`settings:read`, `:list`, `:create`, `:update`, `:patch`, `:delete`, `:restore`, `:erase`), one for each operation, none for a key or a Redacted value. Who reads, who writes which key and who reveals a `Redacted` value are rows of the policy (`examples/settings-approval/policy/seed.json`); the Hook asks the rows about a write first and refuses as they do, with the same 403 for every key and value.
 - What the module does not do: docs/settings.md, "What the module does not do".
 
 ## Tests

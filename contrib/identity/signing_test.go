@@ -1,0 +1,458 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity/internal/jose"
+	"github.com/agentum-cloud/z0/pgtest"
+)
+
+// The first key of every database of the tests is the one key of the run, for each algorithm: an RSA key of 3072 bits takes about a second
+// to draw, and every provider of these tests starts with one. A database's later keys are drawn fresh, so no two keys of one database share a
+// kid (two databases share the first: nothing reads a key across databases).
+func init() {
+	first := map[string]func() (*jose.Private, error){jose.RS256: sync.OnceValues(func() (*jose.Private, error) { return jose.Generate(jose.RS256) }),
+		jose.ES256: sync.OnceValues(func() (*jose.Private, error) { return jose.Generate(jose.ES256) })}
+	var mu sync.Mutex
+	drawn := map[string]bool{} // database and algorithm
+	draw := func(pool *pgxpool.Pool, alg string) (*jose.Private, error) {
+		db := pool.Config().ConnConfig.Database
+		mu.Lock()
+		again := drawn[db+" "+alg]
+		drawn[db+" "+alg] = true
+		mu.Unlock()
+		if f, ok := first[alg]; ok && !again {
+			return f()
+		}
+		return jose.Generate(alg)
+	}
+	drawKey.Store(&draw)
+}
+
+func kek(t *testing.T) []byte {
+	t.Helper()
+	k := make([]byte, 32)
+	if _, err := rand.Read(k); err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+// provider starts the module with the provider on, over pool, with a key encryption key of its own (the second factors') unless opts bring one.
+func provider(t *testing.T, pool *pgxpool.Pool, issuer string, opts ...Option) *Identity {
+	t.Helper()
+	m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: issuer}, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	t.Cleanup(func() { closeServed(m) }) // before m.Close and the pool's cleanup
+	poolModules.Store(pool, m)
+	firstKeys(t, m) // New makes no key: the start of an app does (signing_start_test.go)
+	return m
+}
+
+func get(m *Identity, path string, hdr ...string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest("GET", path, nil)
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
+	w := httptest.NewRecorder()
+	served(m).ServeHTTP(w, req) // as deployed: the module's own writes go through the engine, which needs the app's context
+	return w
+}
+
+func keysWhere(t *testing.T, pool *pgxpool.Pool, where string) (n int) {
+	t.Helper()
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM signing_keys WHERE `+where).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// The private signing keys are sealed by core with the app's key encryption key: the module needs none of its own for them, and the app of a
+// provider refuses to start without the app's, naming the field, and writes no key.
+// Law: Sealed.no_kek_fails_closed
+func TestProviderRefusesToStartWithoutAKeyEncryptionKey(t *testing.T) {
+	t.Parallel()
+	pool := newDB(t, nil)
+	m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"})
+	if err != nil {
+		t.Fatalf("the module with no key encryption key of its own: %v", err)
+	}
+	t.Cleanup(m.Close)
+	if app, err := z0.New(m.Resources(), m.Plugin(), z0.WithPool(pool), shippedFor(m, nil)); err == nil || !strings.Contains(err.Error(), "private_enc") || !strings.Contains(err.Error(), "WithKeyEncryptionKey") {
+		if app != nil {
+			app.Close()
+		}
+		t.Errorf("the app of a provider with no key encryption key: %v", err)
+	}
+	if n := keysWhere(t, pool, "true"); n != 0 {
+		t.Errorf("a refused start left %d keys", n)
+	}
+	// without an issuer there is no provider: no key is made, and the module starts as before
+	off := newModule(t, pool, nil)
+	if n := keysWhere(t, pool, "true"); n != 0 || len(publicRoutes(off)) != 12 { // with the two of a passkey's sign-in
+
+		t.Errorf("provider off: %d keys, %d public routes", n, len(publicRoutes(off)))
+	}
+}
+
+func TestIssuerIsCheckedAtStart(t *testing.T) {
+	t.Parallel()
+	for issuer, ok := range map[string]bool{
+		"https://id.example.com": true, "https://example.com/auth": true, "http://localhost:8080": true, "http://127.0.0.1": true,
+		"http://id.example.com": false, "https://id.example.com/": false, "https://id.example.com?x=1": false, "https://id.example.com/#f": false,
+		"https://": false, "id.example.com": false, "ftp://id.example.com": false, "https://u@id.example.com": false, "https://id.example.com/a//b": false,
+		"https://id.example.com/{x}": false, "https://id.example.com/%2e": false, "https://id.example.com/a?": false,
+	} {
+		if err := checkIssuer(issuer); (err == nil) != ok {
+			t.Errorf("%q: %v", issuer, err)
+		}
+	}
+}
+
+// The two replicas, twenty replicas and slow deadlocks of the start: signing_start_test.go.
+
+// A key row cannot be edited into another kid, and never goes back; its seal is core's (TestThePrivateKeyIsSealedByCoreAndNoPersonReadsIt).
+func TestAKeyRowIsNeverEditedIntoAnother(t *testing.T) {
+	t.Parallel()
+	pool := newDB(t, nil)
+	provider(t, pool, "https://id.example.com")
+	for _, sql := range []string{`UPDATE signing_keys SET kid = 'x'`, `UPDATE signing_keys SET private_enc = 'x', kid = 'y'`, `UPDATE signing_keys SET private_enc = 'x', public_jwk = '{}'`, `UPDATE signing_keys SET status = 'next'`, `UPDATE signing_keys SET status = 'retired'`} {
+		if _, err := pool.Exec(context.Background(), sql); err == nil {
+			t.Errorf("%s was accepted", sql)
+		}
+	}
+}
+
+func TestTheJWKSListsPublicKeysOnlyAndIsCacheable(t *testing.T) {
+	t.Parallel()
+	pool := newDB(t, nil)
+	m := provider(t, pool, "https://id.example.com", WithSigningAlgorithms("RS256", "ES256"), WithJWKSMaxAge(0), WithRetiredKeyWindow(time.Hour))
+	w := get(m, "/.well-known/jwks.json")
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "public, max-age=0" || w.Header().Get("ETag") == "" {
+		t.Fatalf("%d %v", w.Code, w.Header())
+	}
+	etag := w.Header().Get("ETag")
+	if w2 := get(m, "/.well-known/jwks.json", "If-None-Match", etag); w2.Code != 304 {
+		t.Errorf("If-None-Match: %d", w2.Code)
+	}
+	noPrivate := func(label string) {
+		t.Helper()
+		var d struct{ Keys []map[string]any }
+		body := get(m, "/.well-known/jwks.json").Body.Bytes()
+		if err := json.Unmarshal(body, &d); err != nil || len(d.Keys) == 0 {
+			t.Fatalf("%s: %s %v", label, body, err)
+		}
+		for _, k := range d.Keys {
+			for _, member := range []string{"d", "p", "q", "dp", "dq", "qi", "k", "oth"} {
+				if _, ok := k[member]; ok {
+					t.Errorf("%s: private member %s", label, member)
+				}
+			}
+		}
+		if _, err := jose.ParseJWKS(body); err != nil {
+			t.Errorf("%s: the document is not a JWKS a verifier reads: %v", label, err)
+		}
+	}
+	noPrivate("start")
+	for _, alg := range []string{"RS256", "ES256"} {
+		if _, err := m.AddNextKey(appCtx(m), alg); err != nil {
+			t.Fatal(err)
+		}
+		noPrivate("next " + alg)
+		if _, err := m.Rotate(appCtx(m), alg); err != nil {
+			t.Fatal(err)
+		}
+		noPrivate("rotated " + alg)
+	}
+	if n := keysWhere(t, pool, "status = 'retired'"); n != 2 {
+		t.Errorf("%d retired", n)
+	}
+}
+
+func TestANextKeyIsPublishedBeforeItSignsAndOnlyOneAtATime(t *testing.T) {
+	t.Parallel()
+	pool := newDB(t, nil)
+	m := provider(t, pool, "https://id.example.com") // the default 10 minutes
+	ctx := appCtx(m)                                 // the module's own write of a key needs the app's context
+	if _, err := m.Rotate(ctx, "RS256"); !errors.Is(err, ErrNoNextKey) {
+		t.Fatalf("no next key: %v", err)
+	}
+	next, err := m.AddNextKey(ctx, "RS256")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.AddNextKey(ctx, "RS256"); !errors.Is(err, ErrNextKeyExists) {
+		t.Errorf("a second next key: %v", err)
+	}
+	if _, err := m.AddNextKey(ctx, "ES256"); err == nil {
+		t.Error("a key of an algorithm the module does not sign with")
+	}
+	if !strings.Contains(get(m, "/.well-known/jwks.json").Body.String(), next) {
+		t.Error("the next key is not in the JWKS")
+	}
+	if _, err := m.Rotate(ctx, "RS256"); !errors.Is(err, ErrKeyNotPublished) {
+		t.Errorf("rotating before the key was published long enough: %v", err)
+	}
+	tok, err := m.Sign(ctx, []byte(`{"sub":"u"}`), "at+jwt")
+	if err != nil || strings.Contains(tok, next) {
+		t.Fatal("a next key signed", err)
+	}
+	if n := keysWhere(t, pool, "status = 'active'"); n != 1 {
+		t.Errorf("%d active", n)
+	}
+}
+
+func TestARotationUnderASigningLoopNeverSignsWithAKeyThatWasNotPublished(t *testing.T) {
+	t.Parallel()
+	pool := newDB(t, nil)
+	m := provider(t, pool, "https://id.example.com", WithJWKSMaxAge(150*time.Millisecond), WithRetiredKeyWindow(time.Hour))
+	ctx := appCtx(m)
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	published := map[string]bool{} // every kid a JWKS fetched before the signing listed
+	type signed struct{ tok string }
+	var tokens []signed
+	var failure error
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				keys, err := m.Keys(ctx)
+				if err != nil {
+					mu.Lock()
+					failure = err
+					mu.Unlock()
+					return
+				}
+				mu.Lock()
+				for _, k := range keys {
+					published[k.KID] = true
+				}
+				mu.Unlock()
+				tok, err := m.Sign(ctx, []byte(`{"sub":"u"}`), "at+jwt")
+				mu.Lock()
+				if err != nil {
+					failure = err
+				} else {
+					tokens = append(tokens, signed{tok})
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+	for range 3 {
+		if _, err := m.AddNextKey(ctx, "RS256"); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(200 * time.Millisecond)
+		if _, err := m.Rotate(ctx, "RS256"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	close(stop)
+	wg.Wait()
+	if failure != nil {
+		t.Fatal(failure)
+	}
+	keys, _ := m.Keys(ctx)
+	set, err := jose.NewSet(keys...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	used := map[string]bool{}
+	for _, s := range tokens {
+		h, _, err := set.Verify(s.tok, "RS256")
+		if err != nil {
+			t.Fatalf("a token the JWKS cannot verify: %v", err)
+		}
+		var hdr struct{ KID string }
+		_ = json.Unmarshal(h, &hdr)
+		used[hdr.KID] = true
+	}
+	if len(used) < 2 {
+		t.Fatalf("the loop signed with %d keys: the rotation was not exercised", len(used))
+	}
+	for kid := range used {
+		if !published[kid] {
+			t.Errorf("signed with %s, never seen in a JWKS before", kid)
+		}
+	}
+}
+
+func TestARetiredKeyLeavesTheJWKSOnlyAfterItsWindow(t *testing.T) {
+	t.Parallel()
+	pool := newDB(t, nil)
+	m := provider(t, pool, "https://id.example.com", WithJWKSMaxAge(0), WithRetiredKeyWindow(1200*time.Millisecond))
+	ctx := appCtx(m)
+	var old string
+	_ = pool.QueryRow(ctx, `SELECT kid FROM signing_keys WHERE status = 'active'`).Scan(&old)
+	tok, _ := m.Sign(ctx, []byte(`{}`), "at+jwt")
+	if _, err := m.AddNextKey(ctx, "RS256"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Rotate(ctx, "RS256"); err != nil {
+		t.Fatal(err)
+	}
+	in := func() bool { return strings.Contains(get(m, "/.well-known/jwks.json").Body.String(), old) }
+	keys, _ := m.Keys(ctx)
+	if set, _ := jose.NewSet(keys...); !in() {
+		t.Fatal("the retired key left at once")
+	} else if _, _, err := set.Verify(tok, "RS256"); err != nil {
+		t.Errorf("what the retired key signed no longer verifies in its window: %v", err)
+	}
+	for end := time.Now().Add(pgtest.Patience); in() && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	}
+	if in() {
+		t.Error("the retired key is still listed after its window")
+	}
+	if n := keysWhere(t, pool, "status = 'retired'"); n != 1 {
+		t.Errorf("the row is kept for the record: %d", n)
+	}
+}
+
+func TestSignWithoutAnActiveKeyRefuses(t *testing.T) {
+	t.Parallel()
+	pool := newDB(t, nil)
+	m := provider(t, pool, "https://id.example.com")
+	if _, err := pool.Exec(context.Background(), `UPDATE signing_keys SET status = 'retired', published_until = now()`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Sign(context.Background(), []byte(`{}`), "at+jwt"); !errors.Is(err, ErrNoSigningKey) {
+		t.Errorf("%v", err)
+	}
+	off := newModule(t, pool, nil)
+	if _, err := off.Sign(context.Background(), []byte(`{}`), "at+jwt"); err == nil {
+		t.Error("a module without the provider signed")
+	}
+}
+
+func TestTheSigningKeyResourceAcceptsNoWriteFromTheAPI(t *testing.T) {
+	t.Parallel()
+	h := SigningKey{}.Hook()
+	for _, op := range []z0.Op{z0.OpCreate, z0.OpUpdate, z0.OpPatch, z0.OpDelete, z0.OpRestore} {
+		if h(context.Background(), z0.Request{Op: op}, map[string]any{}) == nil {
+			t.Errorf("%v accepted", op)
+		}
+	}
+}
+
+func TestAddUserMakesAVerifiedUserWhoLogsIn(t *testing.T) {
+	t.Parallel()
+	pool := newDB(t, nil)
+	m := newModule(t, pool, nil)
+	ctx := context.Background()
+	operatorReady(pool)
+	a, err := AddUser(ctx, pool, "Boss@Example.com", goodPassword)
+	if err != nil || a.ID == "" {
+		t.Fatalf("%v", err)
+	}
+	if code, body, _ := post(m, "/auth/login", "203.0.113.9:1", cr("boss@example.com", goodPassword)); code != http.StatusOK {
+		t.Fatalf("the first user cannot log in: %d %s", code, body)
+	}
+	for name, f := range map[string]func() error{
+		"taken":    func() error { _, err := AddUser(ctx, pool, "boss@example.com", goodPassword); return err },
+		"short":    func() error { _, err := AddUser(ctx, pool, "b@example.com", "short"); return err },
+		"long":     func() error { _, err := AddUser(ctx, pool, "b@example.com", strings.Repeat("a", 1025)); return err },
+		"bad mail": func() error { _, err := AddUser(ctx, pool, "not-an-address", goodPassword); return err },
+	} {
+		want := map[string]error{"taken": ErrEmailTaken, "short": ErrInvalidPassword, "long": ErrInvalidPassword, "bad mail": ErrInvalidEmail}[name]
+		if err := f(); !errors.Is(err, want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// A provider's app refuses its start on a database whose keys have no deferred tuple of one live key per algorithm and status (the declared
+// exclusion of SigningKey, the unique index core's check cannot waive), naming it; a module without the provider declares no key resource.
+func TestProviderRefusesToStartOnADatabaseWithoutTheKeyTable(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t) // the test drops a constraint
+	pool := newDB(t, nil)
+	if _, err := pool.Exec(context.Background(), `ALTER TABLE signing_keys DROP CONSTRAINT signing_keys_alg_status_key`); err != nil {
+		t.Fatal(err)
+	}
+	m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	if app, err := startApp(m); err == nil || !strings.Contains(err.Error(), "signing_keys_alg_status_key") {
+		if app != nil {
+			app.Close()
+		}
+		t.Errorf("the start without the key's constraint: %v", err)
+	}
+	for _, r := range newModule(t, pool, nil).Resources() {
+		if n := z0.ResourceName(r); n == "signing_key" || n == "signing_horizon" {
+			t.Errorf("a module without the provider lists %s", n)
+		}
+	}
+}
+
+// An app whose key encryption key is another one than the one that sealed the keys refuses its start (the module's start reads the keys through
+// core first, which opens none) and writes no key, not even one of a second algorithm; the right key still starts it.
+// Law: Sealed.dump_opens_nothing
+func TestAWrongKeyEncryptionKeyRefusesTheStartAndWritesNoKey(t *testing.T) {
+	t.Parallel()
+	pool := newDB(t, nil)
+	first := provider(t, pool, "https://id.example.com")
+	if _, err := first.AddNextKey(appCtx(first), "RS256"); err != nil {
+		t.Fatal(err)
+	}
+	before := keysWhere(t, pool, "true")
+	start := func(k []byte, opts ...Option) error {
+		m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}, opts...)
+		if err != nil {
+			return err
+		}
+		defer m.Close()
+		app, err := z0.New(m.Resources(), m.Plugin(), z0.WithPool(pool), z0.WithKeyEncryptionKey(k), z0.WithAuth(m.cfg.Resource, noTokens, "https://idp.example"))
+		if err == nil {
+			app.Close()
+		}
+		return err
+	}
+	if err := start(kek(t)); err == nil || !strings.Contains(err.Error(), "does not open") {
+		t.Fatalf("an app with another key encryption key started: %v", err)
+	}
+	if n := keysWhere(t, pool, "true"); n != before {
+		t.Errorf("%d rows, were %d", n, before)
+	}
+	if err := start(kek(t), WithSigningAlgorithms("RS256", "ES256")); err == nil {
+		t.Fatal("started with another key")
+	}
+	if n := keysWhere(t, pool, "alg = 'ES256'"); n != 0 {
+		t.Errorf("a refused start made %d ES256 keys", n)
+	}
+	if err := start(AppKEK); err != nil {
+		t.Fatalf("the right key cannot start the app after a refused start: %v", err)
+	}
+	if _, err := first.Sign(context.Background(), []byte(`{}`), "at+jwt"); err != nil {
+		t.Error(err)
+	}
+}

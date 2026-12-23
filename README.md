@@ -1,21 +1,43 @@
 # z0
 
-z0 is a Go library for business applications on PostgreSQL. You declare resources and their fields as Go types, and z0
-serves them as an HTTP API with its OpenAPI 3.1 description, hypermedia, an explorer page and an MCP server.
-Status: pre-release, not published; the API may change. License: Apache-2.0 (see LICENSE and NOTICE).
+**One rule for people and AI agents, checked inside the database transaction.**
 
-Quickstart, in an empty directory (the five steps of [docs/schema.md](docs/schema.md)):
-```
+z0 is a Go framework for business applications on PostgreSQL. You describe your data as Go types. z0 serves the web API, its
+documentation, a page to try it, and tools for AI agents. You write once who may do what, and every request meets that rule,
+whoever sends it.
+
+Before v1.0.0 the API may change ([docs/stability.md](docs/stability.md) says what is promised). License: [Apache-2.0](LICENSE). To report a
+security problem, see [SECURITY.md](SECURITY.md); to contribute, [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Try it
+
+With Go 1.27, PostgreSQL 18 and its `psql`, in an empty directory:
+
+```sh
+mkdir shop && cd shop
 go mod init example.com/shop
 go get -tool github.com/agentum-cloud/z0/cmd/z0
 go tool z0 init
+go mod tidy
 go generate ./...
-Z0_STORE=memory go run .
+createdb shop  # PostgreSQL 18 or later
+export DATABASE_URL=postgres://localhost/shop
+go run . ddl | psql "$DATABASE_URL"
+go run . init --owner ann  # puts the first tables in force; ann may change them
+DEV_LOGIN=1 go run .  # open http://localhost:8080/_explorer and give the token ann
 ```
-`go tool z0 init` writes `main.go`, one resource and the owner rule it embeds. The files of `examples/orders` below show what a larger application
-looks like (in `main.go` the schema package is imported under the name of your own module).
 
-A resource embeds `z0.Schema` (`z0/schema/order.go`):
+Open `/invoices` and create an invoice. Then give the token `bob`: he does not see it. That rule is a row of `policy/seed.json`.
+`z0 init` wrote it, with `main.go`, one resource, `AGENTS.md` (the way to z0's guide for an AI agent) and `dev.go`, a trial login.
+
+**The trial login has no password.** It is for your own machine, off unless `DEV_LOGIN=1`. Never put a proxy or a tunnel in front of
+it, and delete it before you serve anyone.
+
+## The bug you won't ship
+
+Alice writes an order; somebody else must pay it. You hide her button, but the API still takes the request, and so does her AI
+agent. In z0 you declare the order:
+
 ```go
 // Package schema declares the resources of the orders application.
 package schema
@@ -25,16 +47,14 @@ import "github.com/agentum-cloud/z0"
 // Order is one order of a customer.
 type Order struct {
 	z0.Schema
-	Owned
 }
 
 // Fields lists the fields of an order.
 func (Order) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("number").MaxLen(100).Unique().Filter(),
-		z0.Enum("status").Values("new", "paid", "shipped").Default("new").Optional().Filter(),
+		z0.Enum("status").Values("new", "paid", "shipped").Default("new").Strict().Filter(),
 		z0.Int("total").Min(0).Optional().Filter(),
-		z0.Bool("paid").Optional().Filter(),
 		z0.Time("placed_at").Optional().Filter(),
 		z0.Email("contact").Optional(),
 		z0.Phone("phone").Optional(),
@@ -45,51 +65,59 @@ func (Order) Fields() []z0.Field {
 
 // Edges lists what an order names: its customer, which must be live when the order is written.
 func (Order) Edges() []z0.Edge { return []z0.Edge{z0.To("customer", Customer{})} }
+
+// Actions lists the steps of an order, the only ways its Strict status changes: pay moves a new order to paid (POST /orders/{id}/pay, or
+// a PATCH that makes the same step), ship a paid one to shipped. An order starts new.
+func (Order) Actions() []z0.Action {
+	return []z0.Action{
+		z0.Act("pay").Sets("status", "paid").From("new"),
+		z0.Act("ship").Sets("status", "shipped").From("paid"),
+	}
+}
+
+// Writers keeps who wrote an order, and the agent each acted through, so a row of the policy can read them ($request.writers).
+func (Order) Writers() bool { return true }
 ```
 
-An app with no `Policy` on any resource does not start: z0 does not know who may read or change what. `go tool z0 init` writes the
-rule `Owned` (`z0/schema/owned.go`), which a resource embeds, as `Order` does above: a signed-in user reads and changes only the
-records they created. While `devNoLogin` is true, a request with no user is allowed too, so the quickstart runs with no login;
-set it to false when you add one (`docs/identity.md`):
+`Strict` lets the status change only by a named step, and `Writers` keeps who wrote the order. The rule is one row of a table. It
+refuses `pay` when the caller (`$actor.id`), or an agent they act through (`$actor.via`), is among those who wrote the order:
 
-```go
-package schema
+```json
+{"key": "four-eyes", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "eq": "pay"},
+  {"field": "$request.writers", "intersects": {"set": [{"ref": "$actor.id"}, {"ref": "$actor.via"}]}}]}}
+```
 
-import (
-	"context"
+Alice is no longer offered `pay`. The route, a `PATCH` of the status and her agent are refused. Bob pays. This is the answer to
+Alice, to Bob with an old copy of the order, and to Bob without naming his copy:
 
-	"github.com/agentum-cloud/z0"
-)
-
-// Owned is a rule to embed in a resource: type Invoice struct{ z0.Schema; Owned }.
-// A signed-in user reads and changes only the records they created.
-type Owned struct{}
-
-// devNoLogin allows every request that has no user: right only while you try z0 locally with no login.
-// It also lets through a request your own middleware passes without z0.WithActor and anything behind a proxy on
-// localhost. It refuses the system (z0.KindSystem): a handler's write-back and the mcp command without Z0_ACTOR.
-// A handler that writes back must be allowed in your own rule: if req.Kind == z0.KindSystem { ... }.
-// Set it to false when you add a login (docs/identity.md). Records created while it is true have no owner,
-// so after that no user sees them.
-const devNoLogin = true
-
-// Policy lets a user reach the records they created.
-func (Owned) Policy() z0.Rule {
-	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		if req.Actor == "" {
-			if devNoLogin && !req.Anonymous && req.Kind != z0.KindSystem {
-				return z0.Allow(), nil
-			}
-			return z0.Deny(), nil
-		}
-		return z0.Allow(z0.Eq("created_by", req.Actor)), nil
-	}
+```text
+403 {
+  "code": "forbidden",
+  "decision": "orders",
+  "detail": "a policy refused the request",
+  "row": "four-eyes",
+  "status": 403,
+  "title": "Forbidden"
+}
+412 {
+  "code": "precondition_failed",
+  "detail": "the record changed since the If-Match version; fetch it again",
+  "status": 412,
+  "title": "Precondition Failed"
+}
+428 {
+  "code": "precondition_required",
+  "detail": "a write needs If-Match with the ETag of the record (read it first; * is not accepted)",
+  "status": 428,
+  "title": "Precondition Required"
 }
 ```
 
-The `go:generate` directive in `main.go` (below) writes the list.
+The write reads the table in its own transaction (steps that all happen, or none). If the table changes meanwhile, the write follows
+the one it read; the next write meets the new one. Who may change the table can remove the row, unless
+[a second person must approve](docs/policy.md#approvals).
 
-`go generate ./...` lists every such type in `z0/schema/schemas_gen.go` (the example has two more types, `Customer` and `Product`; an order names its customer by an edge, `z0.To`):
+<details><summary>Two more files of this app</summary>
 
 ```go
 // Code generated by z0; DO NOT EDIT.
@@ -102,66 +130,110 @@ import "github.com/agentum-cloud/z0"
 var All = []z0.Interface{Customer{}, Order{}, Product{}}
 ```
 
-`main.go` hands the list to `z0.Run`:
-
 ```go
-// Command orders serves the resources of its schema package.
+// Command orders serves the resources of its schema package. Who may do what is data: policy/seed.json, put in force at the first start.
 package main
 
 import (
+	"fmt"
+	"log"
+	"os"
+
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/examples/orders/z0/schema"
 )
 
 //go:generate go tool z0 generate ./z0/schema
 
-func main() { z0.Run(schema.All) }
+func main() {
+	schemas, _, err := engine() // the resources and the three of the policy
+	if err != nil {
+		log.Fatal(err)
+	}
+	opts, err := options(os.Getenv)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "orders:", err)
+		os.Exit(2)
+	}
+	z0.Run(schemas, opts...)
+}
+
+// engine is the resources and the options of the policy: the first start puts the tables of policy/seed.json in force, beside those of the
+// decisions themselves, which the owners manage.
+func engine() ([]z0.Interface, []z0.Option, error) {
+	seed, err := os.ReadFile("policy/seed.json")
+	if err != nil {
+		return nil, nil, err
+	}
+	return schema.All, []z0.Option{z0.WithSeed(seed)}, nil
+}
+
+// options is the engine (the first start puts policy/seed.json in force) and, only when ORDERS_DEV_LOGIN is set, the trial login of dev.go.
+// It reads the environment through getenv (os.Getenv in main), so a test gives it its own.
+func options(getenv func(string) string) ([]z0.Option, error) {
+	_, opts, err := engine()
+	if err != nil {
+		return nil, err
+	}
+	if getenv("ORDERS_DEV_LOGIN") == "" {
+		return opts, nil // no login: a request with no user is refused (put z0.WithAuth here in a real application)
+	}
+	login, err := trialLogin(getenv("Z0_LISTEN"))
+	if err != nil {
+		return nil, err
+	}
+	return append(opts, login...), nil
+}
 ```
 
-Run it with `Z0_STORE=memory go run .` (records in memory, for development only: no trigger runs on it), or on a PostgreSQL whose tables you made from
-`go run . ddl` with `DATABASE_URL=postgres://... go run .` (in a clone of z0, the same example is `go run ./examples/orders`). It listens on `localhost:8080`; `PORT` changes the port and `Z0_LISTEN=host:port` the address, and refuses to listen outside loopback while some rule lets a request with no user in (docs/auth.md, "A rule that lets a request with no user in"). A `Host` that is an IP address or `localhost` is accepted on every address; a deployment behind a proxy that forwards its public name (`api.example.com`) needs that name in `Z0_ALLOWED_HOSTS` (comma list, exact names), else z0 answers 403 `invalid_host`. To serve z0 from a program of your own, `z0.New(schema.All)` returns an `http.Handler`; `z0.WithMiddleware(mw)` puts your authentication in front of every path, and `Z0_ACTOR` names the actor of the `mcp` command. A middleware that wraps the `ResponseWriter` should give it an `Unwrap() http.ResponseWriter` method, so `http.NewResponseController` reaches `Flush` and the answer of `/mcp` is not held back, and one that authenticates must let `/healthz` through. See `docs/schema.md`, section 3.
+</details>
 
-### Behind a pooler
+[examples/orders](examples/orders/README.md) says how to run it.
 
-z0 keeps no session state (no session-level setting, no advisory lock, no `LISTEN`, no `PREPARE` of its own), so a pooler in transaction mode
-is fine. Check five things:
+## What works today
 
-- PgBouncer 1.21 or later, with `max_prepared_statements` above 0: pgx names its prepared statements. For an older PgBouncer
-  put `default_query_exec_mode=cache_describe` in `DATABASE_URL`.
-- `max_client_conn` at least the pool size (`pool_max_conns` in the URL, by default the number of CPUs, at least 4) plus 8, for each
-  process that connects.
-- `Z0_DEV_DATABASE_URL`, the scratch database of `migrate`, connects to PostgreSQL directly, never through the pooler.
-- A request that ends cancels its statement and keeps the connection.
-  A pool you build yourself and give to `WithPool` lacks the cancel-request watcher z0 sets on its own pool, so a cancelled request
-  closes its connection instead of keeping it (it works behind PgBouncer; the doc of `WithPool` says the same).
-- When the connection is lost while a write is being committed, the write may or may not have happened: z0 does not run it again
-  and answers 503 `outcome_unknown`. Read the record, or send the request again with the same `Idempotency-Key`.
+**Available**: a change is announced. **Experimental**: works, may change in a minor release. **Roadmap**: not built. A test
+fails when its row stops being true.
 
-Two things to know. A resource added without running `go generate` is not served, and nothing says so at start: only
-`go tool z0 generate -check ./z0/schema` notices, so run it in CI (it writes nothing and exits 1 when `schemas_gen.go` is stale).
-Renaming a type or a field is, to the migration, a drop and an add, which loses the data: add the new field as `Optional()`
-first, copy the data, then remove the old one.
+| What you get | Status | Test |
+|---|---|---|
+| [An API from your types](docs/schema.md): filters, pages, batches, OpenAPI | Available | TestListFiltersAndSort, TestBatchDoesEveryOperationInOrder, TestTheOpenAPINamesOfOneResource |
+| [One rule on every path](docs/policy.md), read in the write's transaction | Available | TestAPolicyIsNotBypassedByBatchOrMCP, TestAWriteRacingAnActivationIsJudgedByTheTableItReads |
+| [Closed until a table opens it](docs/policy.md#closed-by-default) | Available | TestAnAppWithNoRuleOpensNothing |
+| [Tools for AI agents (MCP)](docs/mcp.md) | Available | TestTheToolsAndWhatTheyTellAHost |
+| [A browser explorer](docs/hypermedia.md), not an admin panel; its page may change | Available | TestTheRootLinksTheExplorerAndOpenAPIAndSendsABrowserToTheExplorer |
+| [An old copy never overwrites; a request sent twice counts once](docs/lifecycle.md) | Available | TestETagAndIfMatch, TestIdempotentCreateReplays |
+| [Who made and last changed a record](docs/hypermedia.md#4-system-fields) | Available | TestSystemFields |
+| [Secrets in no answer](docs/schema.md#secret) | Available | TestSecretNeverLeaves |
+| [Secrets encrypted in the database](docs/schema.md#secret) | Experimental | TestSecretIsSealedAtRest |
+| [Migrations planned from your types](docs/operating.md#migrations) | Available | TestMigrateDiffThenCheckThenLint |
+| [Answers list the actions you may take](docs/hypermedia.md) | Experimental | TestARuleThatDeniesAMoveRefusesItAndHidesItsControl |
+| [A status changes by named steps](docs/lifecycle.md) | Experimental | TestAStrictFieldOverREST, TestTwoRacingMovesHaveOneWinner |
+| [An agent's write counts as its person's](docs/policy-reference.md#separation-of-duties-the-writers-of-a-record) | Experimental | TestNobodyPaysTheirOwnOrder, TestTheAgentOfTheCreatorIsRefusedToo |
+| [Approval by a second person](docs/policy.md#approvals) | Experimental | TestFourEyesActivation, TestSecondUseRefused |
+| [High-impact actions are marked](docs/mcp.md) | Experimental | TestAHighImpactRowIsMarkedOnEverySurface |
+| [Your code after a save, again if it fails](docs/outbox.md) | Experimental | TestAHandlerGetsOneEventPerWriteAndNoActor, TestAFailingHandlerIsCalledAgainAndItsSiblingIsNot |
+| [Flows that wait, undo and run on schedule](docs/flow.md) | Experimental | TestWaitSurvivesRestart, TestCompensateReverseOrder, TestMissedWindowRunsOnce |
+| [A history of changes](docs/audit.md) | Experimental | TestEveryOperationLeavesOneRow |
+| [Settings within limits](docs/settings.md) | Experimental | TestAWriteIsHeldToTheBoundsAndInForceAtOnce |
+| [A list of every operation](docs/schema.md#the-catalogue) | Experimental | TestTheCatalogueRouteServesTheOperationsInOrder |
+| [Files in PostgreSQL or S3](docs/schema.md#files) | Experimental | TestFilesContract, TestAppFilesInTheBucket |
+| [Sign-in by your identity provider](docs/auth.md) | Experimental | TestAuthTheVerifierCannotLetARequestThroughByFailing, TestDiscovery |
+| [Or by z0](docs/identity.md): passwords, passkeys, codes, API keys, OAuth provider | Experimental | TestLoginRequiresAVerifiedEmail, TestEveryPasskeyCeremonyRequiresUserVerification, TestMFAStepOnce, TestAKeyIsNeverWiderThanItsMinterAndNeverHoldsTheOldKeysScope, TestACodeIsIssuedOnceADenialConsumesAndAnExpiredOrSignedOutRequestIsGone |
+| [Admin UI](docs/roadmap.md) | Roadmap | none |
 
-| Command | Does |
-|---|---|
-| `[serve]` | serves the API, `/openapi.json`, `/_explorer` and `/mcp` (the default) |
-| `ddl` | prints the `CREATE TABLE` and `CREATE INDEX` statements |
-| `mcp` | serves MCP on stdin and stdout |
-| `migrate diff NAME` | writes the migration that reaches the declarations |
-| `migrate lint` | analyzes the migrations |
-| `migrate check` | fails when the migrations do not reach the declarations |
-| `migrate hash` | writes `atlas.sum` for the migration files, after you added one by hand |
-| `settings force KEY VALUE` | sets one setting as the operator, audited (`-reason TEXT` is required; a VALUE of `-` is read from stdin) |
+## How we know it holds
 
-To work on z0, start the test databases with `docker compose up -d` (PostgreSQL 18 on 127.0.0.1:5464 and PgBouncer in
-transaction mode on 127.0.0.1:6432, user and password z0, see `compose.yaml`), then run `bin/check`. Set `Z0_TEST_PG` or
-`Z0_TEST_PGBOUNCER` to use others; `bin/check` fails when either is down, a plain `go test` skips the tests that need them.
+[Every promise](docs/stability.md) names its test (TestStabilityIsComplete). z0 calls no address of its own (TestNoTelemetry).
+[What it does not protect](docs/threat-model.md) is written down, and so is [what is proved](docs/lean.md):
 
-`bin/check` is the gate of every merge: every static step and every test, fresh (`-count=1`: Go's test cache does not see a
-changed PostgreSQL, the clock or code that a test compiles through the `go` command). While you work,
-`bin/check --fast [<base>]` (default `origin/develop`) runs the same static steps but only the tests of the packages changed
-since the base, the packages that import them, the packages whose tests read the tree or run `go`, and the modules that
-import a changed package, and says which it skipped. It ends "partial" on purpose: it never replaces `bin/check`.
+> Like Cedar, z0 models its core rules in Lean 4 and proves them with machine-checked proofs, using only Lean's standard axioms. The
+> proofs are about the model; tests check the Go code. Cedar's second step, checking the real code against the model on random inputs, is
+> on our roadmap.
 
-Documents: [docs/schema.md](docs/schema.md), [docs/hypermedia.md](docs/hypermedia.md), [docs/mcp.md](docs/mcp.md), [docs/policy.md](docs/policy.md), [docs/outbox.md](docs/outbox.md), [docs/lifecycle.md](docs/lifecycle.md) (how status, moves, controls, anonymous reads, the retry and the outbox fit), [docs/relations.md](docs/relations.md), [docs/auth.md](docs/auth.md), [docs/identity.md](docs/identity.md) (users, login and API keys),
-[THIRD_PARTY.md](THIRD_PARTY.md).
+## Next
+
+- [Roadmap](docs/roadmap.md): what comes, what does not, and the four conditions of 1.0.
+- Reference: [operating](docs/operating.md), [plugins](docs/plugins.md), [relations](docs/relations.md),
+  [who is who](docs/who-is-who.md), [evaluating](docs/evaluating.md), [ui](docs/ui.md), [third party](THIRD_PARTY.md).
+- [Report a security problem](SECURITY.md), [contribute](CONTRIBUTING.md), [how a change is checked](docs/contributing.md).

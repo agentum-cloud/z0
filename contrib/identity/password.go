@@ -4,16 +4,21 @@
 package identity
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	_ "embed" // passwords.txt
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -37,12 +42,44 @@ const (
 	minKey     = 16
 	maxKey     = 64
 
-	minPassword = 8
+	minPassword = 8    // characters of a new password (ASVS V6.2.1)
 	maxPassword = 1024 // bytes (Django CVE-2013-1443: an unbounded password is a CPU lever)
+	maxEmail    = 254  // characters of an address: the one bound of the column, the key and every body
 
 	hashSlots = 8
 	hashWait  = time.Second
 )
+
+// commonPasswords is one password a line, in lower case (passwords.NOTICE.txt says where they are from).
+//
+//go:embed passwords.txt
+var commonPasswords string
+
+// passwordRuleFmt is the one text of the rule of a new password, with its floor (characters) and its ceiling (bytes); passwordSizeRule is the
+// text of a password presented to be matched, which only has the two sizes.
+const (
+	passwordRuleFmt = "the password must be at least %d characters, at most %d bytes, not a common one, and not the part of the address before the @ or the host of the site"
+	passwordSizeFmt = "the password must be %d to %d bytes"
+)
+
+var (
+	passwordRule     = fmt.Sprintf(passwordRuleFmt, minPassword, maxPassword) // the floor; the rule of the day is [Identity.passwordRule]
+	passwordSizeRule = fmt.Sprintf(passwordSizeFmt, minPassword, maxPassword)
+)
+
+// passwordSized bounds a password that is presented: nothing outside it matches a stored one. A stored password is not judged by the rules
+// of a new one, or a rule added later would lock its owner out.
+func passwordSized(p string) bool { return len(p) >= minPassword && len(p) <= maxPassword }
+
+// passwordOK is the floor of [Identity.passwordOK] (ASVS V6.2.1, V6.2.4) with no setting and no word of a context: only tests use it (AddUser of
+// export_test.go, the list's own test); the doors (sign-up, change, reset) call the method.
+// ponytail: one linear scan of 30 KB, far under the argon2 hash that follows it.
+func passwordOK(p string) bool { return passwordAtLeast(p, minPassword) }
+
+// passwordAtLeast is passwordOK with a floor of its own.
+func passwordAtLeast(p string, floor int) bool {
+	return utf8.RuneCountInString(p) >= floor && len(p) <= maxPassword && !strings.Contains("\n"+commonPasswords, "\n"+strings.ToLower(p)+"\n")
+}
 
 var errBadHash = errors.New("identity: the stored hash is not an argon2id PHC string within the limits")
 
@@ -112,6 +149,8 @@ type hasher struct {
 	slots  chan struct{}
 	active atomic.Int32
 	peak   atomic.Int32
+	// waiting counts the callers blocked in acquire: a test that holds every slot reads it to know a request is at the wait.
+	waiting atomic.Int32
 }
 
 func newHasher() *hasher { return &hasher{slots: make(chan struct{}, hashSlots)} }
@@ -119,11 +158,15 @@ func newHasher() *hasher { return &hasher{slots: make(chan struct{}, hashSlots)}
 func (h *hasher) acquire(ctx context.Context) error {
 	t := time.NewTimer(hashWait)
 	defer t.Stop()
+	h.waiting.Add(1)
 	select {
 	case h.slots <- struct{}{}:
+		h.waiting.Add(-1)
 	case <-t.C:
+		h.waiting.Add(-1)
 		return errBusy
 	case <-ctx.Done():
+		h.waiting.Add(-1)
 		return ctx.Err()
 	}
 	n := h.active.Add(1)
@@ -144,9 +187,7 @@ func (h *hasher) make(ctx context.Context, password string) (string, error) {
 	}
 	defer h.release()
 	salt := make([]byte, saltLen)
-	if _, err := rand.Read(salt); err != nil {
-		return "", err
-	}
+	_, _ = rand.Read(salt) // never fails (Go 1.24)
 	return encode(phc{argonMemory, argonTime, argonThreads, salt, argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, keyLen)}), nil
 }
 
@@ -161,7 +202,32 @@ func (h *hasher) check(ctx context.Context, password, stored string) (ok, rehash
 		return false, false, err
 	}
 	defer h.release()
-	got := argon2.IDKey([]byte(password), p.salt, p.t, p.m, p.p, uint32(len(p.key)))
+	got := argon2.IDKey([]byte(password), p.salt, p.t, p.m, p.p, uint32(len(p.key))) // #nosec G115 -- parsePHC bounds len(p.key) to maxKey
 	ok = subtle.ConstantTimeCompare(got, p.key) == 1
 	return ok, ok && !p.current(), nil
+}
+
+// passwordOK says p may become the password of the user of the address email under identity.password.min_length: long enough, not a common
+// one, and none of [Identity.contextWords]. An email of "" (not known yet) leaves out the address's word only.
+func (m *Identity) passwordOK(ctx context.Context, p, email string) bool {
+	return passwordAtLeast(p, m.acct.passwordMin.Get(ctx)) && !slices.ContainsFunc(m.contextWords(email), func(w string) bool { return strings.EqualFold(p, w) })
+}
+
+// contextWords are the words of its context a new password may not be, compared after case folding (ASVS V6.1.2 and V6.2.11): the local part of
+// the user's address and the host of the module's address (the issuer; without the provider, Config.Resource, as for the passkey party). The list is
+// these two, fixed and written in docs/identity.md ("Security notes"); it is not a setting.
+func (m *Identity) contextWords(email string) []string {
+	var words []string
+	if at := strings.LastIndexByte(email, '@'); at > 0 {
+		words = append(words, email[:at])
+	}
+	if u, err := url.Parse(cmp.Or(m.cfg.Issuer, m.cfg.Resource)); err == nil && u.Hostname() != "" {
+		words = append(words, u.Hostname())
+	}
+	return words
+}
+
+// passwordRule is the refusal text of passwordOK.
+func (m *Identity) passwordRule(ctx context.Context) string {
+	return fmt.Sprintf(passwordRuleFmt, m.acct.passwordMin.Get(ctx), maxPassword)
 }

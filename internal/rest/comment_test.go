@@ -7,8 +7,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // noted has a Comment on a text and on an email (a type that describes itself too), and a field with none.
@@ -23,6 +23,7 @@ var noted = model.Resource{
 }
 
 func TestACommentIsTheDescriptionInOpenAPIAndTheForms(t *testing.T) {
+	t.Parallel()
 	raw, err := OpenAPI([]model.Resource{noted})
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +51,7 @@ func TestACommentIsTheDescriptionInOpenAPIAndTheForms(t *testing.T) {
 		}
 	}
 
-	h, err := Handler([]model.Resource{noted}, memstore.New(noted))
+	h, err := Handler([]model.Resource{noted}, testdb.NewStore(t, noted))
 	if err != nil {
 		t.Fatal(err)
 	}

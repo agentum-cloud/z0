@@ -6,23 +6,25 @@ package engine_test
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/engine"
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // The bump of a whole is a write of its row and nothing else: its rule and its hook are not asked, no message of the whole is
 // enqueued (the part's message says what was written), and the writers of the whole are those of the parts' writes. The hook of a
 // resource that keeps writers sees them as req.Writers and finds no member of that name in the record, on every write.
 func TestTheBumpOfAWholeIsNotAWriteOfIt(t *testing.T) {
+	t.Parallel()
 	var asked, hooked int
 	var hookWriters [][]model.Author
 	var leaked []string
 	whole := model.Resource{Name: "whole", Plural: "wholes", Writers: true, Fields: []model.Field{{Name: "text", Type: model.String, MaxLength: 20, Optional: true}},
-		Policy: func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+		Judge: func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 			if req.Op != model.OpGet { // the part's create reads the whole through its get scope: that is no write of it
 				asked++
 			}
@@ -39,12 +41,13 @@ func TestTheBumpOfAWholeIsNotAWriteOfIt(t *testing.T) {
 			return nil
 		}}
 	part := model.Resource{Name: "part", Plural: "parts", Fields: []model.Field{{Name: "whole_id", Type: model.Ref, Target: "whole", Part: true, Optional: true}},
-		Policy: func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }}
+		Judge: func(context.Context, model.Reader, model.Request) (model.Verdict, error) { return model.Allow(), nil }}
 	rs, err := model.EnableOutbox([]model.Resource{whole, part}, []model.OutboxHandler{{Name: "h"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := memstore.New(rs...)
+	s := testdb.NewStore(t, rs...)
+	testdb.Runs(t, s, "h")
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	do := func(actor string, fn func(ctx context.Context, tx model.Tx, by model.Stamp) error) {
 		t.Helper()
@@ -80,7 +83,7 @@ func TestTheBumpOfAWholeIsNotAWriteOfIt(t *testing.T) {
 		var m model.Message
 		var ok bool
 		if err := s.Do(t.Context(), func(tx model.Tx) (err error) {
-			m, ok, err = tx.Claim("r", "h", at.AddDate(10, 0, 0), time.Minute)
+			m, ok, err = testdb.Claim(tx, "r", "h", at.AddDate(10, 0, 0), time.Minute)
 			return err
 		}); err != nil {
 			t.Fatal(err)
@@ -90,6 +93,7 @@ func TestTheBumpOfAWholeIsNotAWriteOfIt(t *testing.T) {
 		}
 		msgs = append(msgs, m)
 	}
+	slices.SortFunc(msgs, func(a, b model.Message) int { return strings.Compare(b.Resource, a.Resource) }) // rows of one due instant are claimed in no defined order
 	if len(msgs) != 2 || msgs[0].Resource != "whole" || msgs[0].Version != 1 || msgs[1].Resource != "part" {
 		t.Fatalf("the messages are the whole's create and the part's create, got %+v", msgs)
 	}
@@ -107,7 +111,7 @@ func TestTheBumpOfAWholeIsNotAWriteOfIt(t *testing.T) {
 	id := w["id"].(string)
 	v := ifm(id)
 	do("dan", func(ctx context.Context, tx model.Tx, by model.Stamp) error {
-		_, _, err := engine.OpUpdate(ctx, tx, rs[0], id, model.Record{"text": "b"}, by, v)
+		_, _, err := engine.OpUpdate(ctx, tx, rs[0], id, model.Record{"text": "b"}, engine.NamesOf(model.Record{"text": "b"}), by, v)
 		return err
 	})
 	v = ifm(id)
@@ -165,19 +169,20 @@ func actors(ws []model.Author) []string {
 // A chain of parts (order, line, option) is bumped from the bottom to the top, each once, with the writer in every set; two resources that
 // are parts of each other end the walk at the record that was written, and two edges that name one record bump it once.
 func TestAChainOfPartsIsBumpedOnceAndACycleEnds(t *testing.T) {
-	allow := func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }
+	t.Parallel()
+	allow := func(context.Context, model.Reader, model.Request) (model.Verdict, error) { return model.Allow(), nil }
 	ref := func(name, target string) model.Field {
 		return model.Field{Name: name, Type: model.Ref, Target: target, Part: true, Optional: true}
 	}
 	rs := model.Link([]model.Resource{
-		{Name: "order", Plural: "orders", Writers: true, Policy: allow, Fields: []model.Field{{Name: "n", Type: model.Int, Optional: true}}},
-		{Name: "line", Plural: "lines", Writers: true, Policy: allow, Fields: []model.Field{ref("order_id", "order"), ref("order2_id", "order")}},
-		{Name: "opt", Plural: "opts", Policy: allow, Fields: []model.Field{ref("line_id", "line")}},
+		{Name: "order", Plural: "orders", Writers: true, Judge: allow, Fields: []model.Field{{Name: "n", Type: model.Int, Optional: true}}},
+		{Name: "line", Plural: "lines", Writers: true, Judge: allow, Fields: []model.Field{ref("order_id", "order"), {Name: "order2_id", Type: model.Ref, Target: "order", Part: true, Optional: true, Inverse: "lines2"}}},
+		{Name: "opt", Plural: "opts", Judge: allow, Fields: []model.Field{ref("line_id", "line")}},
 		// a and b are parts of each other
-		{Name: "ca", Plural: "cas", Writers: true, Policy: allow, Fields: []model.Field{ref("cb_id", "cb")}},
-		{Name: "cb", Plural: "cbs", Writers: true, Policy: allow, Fields: []model.Field{ref("ca_id", "ca")}},
+		{Name: "ca", Plural: "cas", Writers: true, Judge: allow, Fields: []model.Field{ref("cb_id", "cb")}},
+		{Name: "cb", Plural: "cbs", Writers: true, Judge: allow, Fields: []model.Field{ref("ca_id", "ca")}},
 	})
-	s := memstore.New(rs...)
+	s := testdb.NewStore(t, rs...)
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	do := func(actor, via string, fn func(ctx context.Context, tx model.Tx, by model.Stamp) error) {
 		t.Helper()

@@ -166,7 +166,7 @@ func TestPreHijackIsCleared(t *testing.T) {
 		if c, _ := r.prove(t, chM, "bob@example.com", "verify", codeM, ""); c != 401 {
 			t.Errorf("allow=%v: the stranger's challenge completes after the proof: %d", allow, c)
 		}
-		if n := r.count(t, `SELECT count(*) FROM identity.otp WHERE used_at IS NULL AND user_id IS NOT NULL`); n != 0 {
+		if n := r.count(t, `SELECT count(*) FROM otp WHERE used_at IS NULL AND user_id IS NOT NULL`); n != 0 {
 			t.Errorf("allow=%v: %d open challenges left", allow, n)
 		}
 	}
@@ -201,8 +201,8 @@ func TestChangeOfAddress(t *testing.T) {
 		t.Errorf("the old address is told: %+v", m)
 	}
 	var typed, key string
-	if err := r.pool.QueryRow(context.Background(), `SELECT email, email_key FROM users WHERE id = $1`, id).Scan(&typed, &key); err != nil || typed != "New.Typed@Example.com" || key != "new.typed@example.com" {
-		t.Errorf("the address as typed %q, its key %q %v", typed, key, err)
+	if err := r.pool.QueryRow(context.Background(), `SELECT email, email_key FROM users WHERE id = $1`, id).Scan(&typed, &key); err != nil || typed != "new.typed@example.com" || key != "new.typed@example.com" { // core's Email keeps the address in lower case
+		t.Errorf("the address %q, its key %q %v", typed, key, err)
 	}
 	if got := r.userID(t, "new.typed@example.com"); got != id {
 		t.Errorf("the address of another user changed: %s", got)
@@ -305,7 +305,7 @@ func TestChangeNeedsItsSession(t *testing.T) {
 	if c, _ := r.prove(t, ch, "new@example.com", "change", code, ""); c != 401 {
 		t.Errorf("a change of a revoked session: %d", c)
 	}
-	if n := r.count(t, `SELECT attempts FROM identity.otp WHERE purpose = 'change' AND used_at IS NULL`); n != 0 {
+	if n := r.count(t, `SELECT attempts FROM otp WHERE purpose = 'change' AND used_at IS NULL`); n != 0 {
 		t.Errorf("a dead challenge judged a guess: %d", n)
 	}
 	if n := r.count(t, `SELECT count(*) FROM users WHERE email_key = 'new@example.com'`); n != 0 {

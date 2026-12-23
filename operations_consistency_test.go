@@ -14,12 +14,13 @@ import (
 // included), the MCP server has the two tools that run any control (no tool per operation to drift), and every control of a record and of
 // a collection names an operation of the catalogue.
 func TestTheCatalogueIsWhatTheSurfacesServe(t *testing.T) {
+	t.Parallel()
 	schemas := []Interface{Purchase{}}
 	ops, err := Operations(schemas)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, ts := memoryApp(t, schemas)
+	_, ts := postgresApp(t, schemas)
 
 	var ids, names []string
 	for _, o := range ops {

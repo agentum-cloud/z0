@@ -12,8 +12,8 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/engine"
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // archiveRow is a row that exists only in these tests: POST /{id}/archive, on a live record, with If-Match and an
@@ -25,7 +25,7 @@ func archiveRow() operation {
 			Needs: model.StateLive, Writes: true, Result: model.ResultRecord, Success: 200, SuccessMsg: "archived", Version: true, Idempotent: true,
 			Outcomes: []model.Outcome{{Status: 404, Text: model.TextNotFound, When: model.Always}},
 		},
-		run: func(ctx context.Context, tx model.Tx, r model.Resource, id string, _ model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+		run: func(ctx context.Context, tx model.Tx, r model.Resource, id string, _ model.Record, _ engine.Names, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 			return engine.OpPatch(ctx, tx, r, id, model.Record{"title": "archived"}, by, ifMatch)
 		},
 	}
@@ -34,24 +34,26 @@ func archiveRow() operation {
 // TestAMoveIsOneMoreRow is the guard of the table: a row appended to operations, and nothing else, has its route and a
 // handler that runs, its control in the hypermedia document, its path and operationId in OpenAPI, its place in /batch and in
 // the batch enum, its Idempotency-Key replay, and is refused by a Rule that denies what it does.
+//
+//testhygiene:serial writes moreRows, package state other tests share
 func TestAMoveIsOneMoreRow(t *testing.T) {
-	moreRows = func(r model.Resource) []operation {
+	moreRows.Set(func(r model.Resource) []operation {
 		if r.Name != "note" {
 			return nil
 		}
 		return []operation{archiveRow()}
-	}
-	t.Cleanup(func() { moreRows = nil })
+	})
+	t.Cleanup(moreRows.Reset)
 
 	denyPatch := false
-	rule := func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+	rule := func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 		if denyPatch && req.Op == model.OpPatch { // what the row's run does
 			return model.Deny(), nil
 		}
 		return model.Allow(), nil
 	}
 	rs := policyApp(rule)
-	h, err := Handler(rs, memstore.New(rs...))
+	h, err := Handler(rs, testdb.NewStore(t, rs...))
 	if err != nil {
 		t.Fatal(err) // a row with no handler used to panic here
 	}
@@ -126,15 +128,41 @@ func TestAMoveIsOneMoreRow(t *testing.T) {
 	}
 }
 
+// TestAReadRowIsOneMoreRow: a read-only row (a ReadOp) appended to operations has its route, which runs it in one snapshot with the object
+// posted and answers what its Run gives, as it is.
+//
+//testhygiene:serial writes moreRows, package state other tests share
+func TestAReadRowIsOneMoreRow(t *testing.T) {
+	moreRows.Set(func(r model.Resource) []operation {
+		if r.Name != "note" {
+			return nil
+		}
+		return []operation{attach(model.Operation{Name: "peek", ID: "peek_note", Method: http.MethodPost, Path: "/{id}/peek", Summary: "Peek note",
+			On: model.OnRecord, Needs: model.StateLive, Body: model.BodyRead, Result: model.ResultRecord, Success: 200, Read: &model.ReadOp{Name: "peek",
+				Run: func(_ context.Context, _ model.Reader, _ model.Request, _ func(model.Request) error, rec, body model.Record) (model.Record, error) {
+					return model.Record{"title": rec["title"], "asked": body["q"]}, nil
+				}}})}
+	})
+	t.Cleanup(moreRows.Reset)
+	h := policyServer(t, func(context.Context, model.Reader, model.Request) (model.Verdict, error) { return model.Allow(), nil })
+	var c model.Record
+	unmarshal(t, do(h, "POST", "/notes", `{"title":"t"}`).Body.Bytes(), &c)
+	if w := do(h, "POST", "/notes/"+c["id"].(string)+"/peek", `{"q":"x"}`); w.Code != 200 || !strings.Contains(w.Body.String(), `"asked":"x"`) || !strings.Contains(w.Body.String(), `"title":"t"`) {
+		t.Errorf("peek: %d %s, want the answer of its Run", w.Code, w.Body)
+	}
+}
+
 // TestTheTableIsBuiltOncePerHandler: the table of a resource is made when the Handler is, not for each record drawn, each
 // control, each item of a batch or each request.
+//
+//testhygiene:serial writes moreRows, package state other tests share
 func TestTheTableIsBuiltOncePerHandler(t *testing.T) {
 	built := 0
-	moreRows = func(model.Resource) []operation { built++; return nil }
-	t.Cleanup(func() { moreRows = nil })
-	rs := policyApp(func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil })
-	rs[1].Policy = rs[0].Policy
-	h, err := Handler(rs, memstore.New(rs...))
+	moreRows.Set(func(model.Resource) []operation { built++; return nil })
+	t.Cleanup(moreRows.Reset)
+	rs := policyApp(func(context.Context, model.Reader, model.Request) (model.Verdict, error) { return model.Allow(), nil })
+	rs[1].Judge = rs[0].Judge
+	h, err := Handler(rs, testdb.NewStore(t, rs...))
 	if err != nil {
 		t.Fatal(err)
 	}

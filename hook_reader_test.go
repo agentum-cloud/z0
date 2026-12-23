@@ -7,14 +7,15 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -43,42 +44,29 @@ type CartLine struct{ Schema }
 func (CartLine) Fields() []Field { return []Field{String("sku").MaxLen(20)} }
 func (CartLine) Edges() []Edge   { return []Edge{To("cart", Cart{})} }
 
-// cartServer serves Cart and CartLine on the memory store or on PostgreSQL.
-func cartServer(t *testing.T, pg bool) (string, *pgxpool.Pool) {
+// cartServer serves Cart and CartLine on PostgreSQL.
+func cartServer(t *testing.T) (string, *pgxpool.Pool) {
 	t.Helper()
-	var h http.Handler
-	var pool *pgxpool.Pool
-	if pg {
-		rs, err := resources([]Interface{Cart{}, CartLine{}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		pool, err = pgxpool.New(t.Context(), scratch(t))
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(pool.Close)
-		ddl, err := migrate.DDL(rs)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := pool.Exec(t.Context(), ddl); err != nil {
-			t.Fatal(err)
-		}
-		store, err := postgres.New(t.Context(), pool, rs)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if h, err = newHandler(rs, store, newConfig(nil)); err != nil {
-			t.Fatal(err)
-		}
-	} else {
-		a, err := New([]Interface{Cart{}, CartLine{}}, InMemory())
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { a.Close() })
-		h = a
+	rs, err := resources([]Interface{Cart{}, CartLine{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ddl, err := migrate.DDL(rs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := pgxpool.New(t.Context(), fromDDL(t, ddl))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	store, err := postgres.New(t.Context(), pool, rs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := newHandler(rs, store, newConfig(nil))
+	if err != nil {
+		t.Fatal(err)
 	}
 	ts := httptest.NewServer(h)
 	t.Cleanup(ts.Close)
@@ -88,35 +76,43 @@ func cartServer(t *testing.T, pg bool) (string, *pgxpool.Pool) {
 // A hook reads: a cart with no lines is refused (422 with the author's text) and one with a line is not, and a /batch item reads what
 // the item before it wrote, in the same transaction.
 func TestAHookReadsInTheTransactionOfTheWrite(t *testing.T) {
-	for _, pg := range []bool{false, true} {
-		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
-			url, _ := cartServer(t, pg)
-			_, tag, b := saleCall(t, "POST", url+"/carts", "", `{}`)
-			id := idOf(t, b)
-			if c, _, b := saleCall(t, "PATCH", url+"/carts/"+id, tag, `{"state":"submitted"}`); c != 422 || !strings.Contains(b, "hook_refused") || !strings.Contains(b, "a cart with no lines cannot be submitted") {
-				t.Fatalf("submit with no line: %d %s, want 422 hook_refused with the text", c, b)
-			}
-			batch := `{"operations":[{"resource":"cart_lines","op":"create","body":{"sku":"A","cart_id":"` + id + `"}},` +
-				`{"resource":"carts","op":"patch","id":"` + id + `","if_match":1,"body":{"state":"submitted"}}]}`
-			if c, _, b := saleCall(t, "POST", url+"/batch", "", batch); c != 200 || !strings.Contains(b, `"submitted"`) {
-				t.Errorf("batch of a line then the submit: %d %s, want 200: the item sees the line the one before wrote", c, b)
-			}
-		})
+	t.Parallel()
+	url, _ := cartServer(t)
+	_, tag, b := saleCall(t, "POST", url+"/carts", "", `{}`)
+	id := idOf(t, b)
+	if c, _, b := saleCall(t, "PATCH", url+"/carts/"+id, tag, `{"state":"submitted"}`); c != 422 || !strings.Contains(b, "hook_refused") || !strings.Contains(b, "a cart with no lines cannot be submitted") {
+		t.Fatalf("submit with no line: %d %s, want 422 hook_refused with the text", c, b)
+	}
+	batch := `{"operations":[{"resource":"cart_lines","op":"create","body":{"sku":"A","cart_id":"` + id + `"}},` +
+		`{"resource":"carts","op":"patch","id":"` + id + `","if_match":1,"body":{"state":"submitted"}}]}`
+	if c, _, b := saleCall(t, "POST", url+"/batch", "", batch); c != 200 || !strings.Contains(b, `"submitted"`) {
+		t.Errorf("batch of a line then the submit: %d %s, want 200: the item sees the line the one before wrote", c, b)
 	}
 }
 
 type Spy struct{ Schema }
 
-var spied Reader
+var (
+	spied      Reader
+	spiedCtx   context.Context
+	spiedNow   time.Time
+	spiedClock error
+)
 
 func (Spy) Fields() []Field { return []Field{String("name").MaxLen(20)} }
 func (Spy) Hook() Hook {
-	return func(ctx context.Context, _ Request, _ map[string]any) error { spied = ReaderFrom(ctx); return nil }
+	return func(ctx context.Context, _ Request, _ map[string]any) error {
+		spied, spiedCtx = ReaderFrom(ctx), ctx
+		spiedNow, spiedClock = NowFrom(ctx)
+		return nil
+	}
 }
 
-// A Reader a hook keeps answers an error after the hook has returned, and the Reader of a context that is no hook's answers one.
+// A Reader a hook keeps answers an error after the hook has returned, and the Reader of a context that is no hook's answers one. The
+// database's clock (NowFrom) is the same: the transaction's inside the call, an error after it and outside a hook.
 func TestTheReaderOfAHookIsValidOnlyInsideTheCall(t *testing.T) {
-	a, err := New([]Interface{Spy{}}, InMemory())
+	t.Parallel()
+	a, err := pgNew(t, []Interface{Spy{}}, allowAllSeed([]Interface{Spy{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,6 +129,15 @@ func TestTheReaderOfAHookIsValidOnlyInsideTheCall(t *testing.T) {
 	if _, err := ReaderFrom(context.Background()).List("spy", 1); err == nil {
 		t.Error("the Reader of a plain context answered")
 	}
+	if spiedClock != nil || spiedNow.IsZero() || time.Since(spiedNow).Abs() > time.Minute {
+		t.Errorf("NowFrom inside the hook = %v %v, want the transaction's clock", spiedNow, spiedClock)
+	}
+	if _, err := NowFrom(spiedCtx); err == nil {
+		t.Error("NowFrom of a kept context answered after the hook returned")
+	}
+	if _, err := NowFrom(context.Background()); err == nil {
+		t.Error("NowFrom of a plain context answered")
+	}
 }
 
 type logSink struct {
@@ -146,8 +151,11 @@ func (l *logSink) String() string              { l.mu.Lock(); defer l.mu.Unlock(
 // On PostgreSQL, an error of the Reader of a hook (here the table of the lines is gone: 42P01, which aborts the transaction) is answered
 // as the database's, a 500 whose logged cause is the error itself and not "current transaction is aborted", for a create, an update, a
 // patch and a delete: the engine does not read the aborted transaction to decide what to answer.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestADatabaseErrorOfTheHookReaderKeepsItsCauseOnPostgreSQL(t *testing.T) {
-	url, pool := cartServer(t, true)
+	pgtest.Own(t) // the test drops a table
+	url, pool := cartServer(t)
 	_, tag, b := saleCall(t, "POST", url+"/carts", "", `{}`)
 	id := idOf(t, b)
 	if _, err := pool.Exec(t.Context(), `DROP TABLE cart_lines`); err != nil {

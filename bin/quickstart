@@ -1,0 +1,84 @@
+#!/bin/sh
+# Copyright 2026 Agentum Cloud, LLC
+# SPDX-License-Identifier: Apache-2.0
+
+# bin/quickstart: runs the quickstart as a reader does, in a clean golang:1.27 container beside a postgres:18 of its own: every line of the
+# first sh block of docs/schema.md, word for word, then what the reader does in the explorer: opens the page, creates an invoice as ann and
+# lists it. The first step that fails ends it, exit 1.
+#
+#   bin/quickstart [<commit>]   runs the quickstart of <commit> (default HEAD). `go get` finds that commit where it asks for
+#                               github.com/agentum-cloud/z0, so what is not committed is not tested. It downloads images and modules.
+#   bin/quickstart --test       prints the steps of the working tree and starts nothing.
+#
+# It publishes no port and makes no network: the app's container shares the network of its postgres, so localhost is the same for both. When
+# it ends, fails or is interrupted it removes the containers that carry the label of this run, and no other.
+set -eu
+cd "$(dirname "$0")/.."
+usage() { echo "usage: bin/quickstart [<commit> | --test]" >&2; exit 2; }
+[ $# -le 1 ] || usage
+case "${1:-}" in
+--test) sha= ;;
+-*) usage ;;
+*) sha=$(git rev-parse --verify "${1:-HEAD}^{commit}") ;;
+esac
+doc() { if [ -n "$sha" ]; then git show "$sha:docs/schema.md"; else cat docs/schema.md; fi; }
+block=$(doc | awk '/^```sh$/ { on = 1; next } on && /^```$/ { exit } on')
+steps=$(printf '%s\n' "$block" | sed '$d')
+serve=$(printf '%s\n' "$block" | tail -n 1) # the last line serves until it is stopped
+[ -n "$steps" ] || { echo "bin/quickstart: docs/schema.md has no sh block" >&2; exit 1; }
+if [ -z "$sha" ]; then
+	printf '%s\n' "$block" "GET /_explorer" "POST /invoices as ann" "GET /invoices as ann"
+	exit 0
+fi
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/tmp.XXXXXX")
+label=z0.quickstart=$(basename "$tmp")
+clean() {
+	ids=$(docker ps -aq --filter "label=$label")
+	# shellcheck disable=SC2086 # one word per container
+	[ -z "$ids" ] || docker rm -fv $ids >/dev/null
+	rm -rf "$tmp"
+}
+trap clean EXIT
+trap 'exit 130' INT TERM HUP
+
+# a repository that holds the commit alone, with no tag: the latest version `go get` finds is the commit
+git init -q --bare -b main "$tmp/z0.git"
+git push -q --no-verify "$tmp/z0.git" "$sha:refs/heads/main"
+printf '%s\n' "$steps" >"$tmp/steps.sh"
+printf '%s\n' "$serve" >"$tmp/serve.sh"
+cat >"$tmp/run.sh" <<'EOF'
+set -euo pipefail
+fail() { echo "quickstart: $*" >&2; exit 1; }
+{ apt-get update && apt-get install -y postgresql-client; } >/tmp/apt.log 2>&1 || { tail -n 20 /tmp/apt.log; fail "no psql"; }
+git config --global url.file:///q/z0.git.insteadOf https://github.com/agentum-cloud/z0
+git config --global --add safe.directory '*'
+for _ in $(seq 60); do pg_isready -q && break; sleep 1; done
+pg_isready -q || fail "PostgreSQL does not answer"
+echo '\set ON_ERROR_STOP on' >~/.psqlrc # psql reading a pipe exits 0 after a failed statement
+cd "$(mktemp -d)"
+set -v
+. /q/steps.sh
+set +v
+grep -q "github.com/agentum-cloud/z0 v.*-${SHA:0:12}" go.mod || fail "go get did not take ${SHA:0:12}: $(grep agentum-cloud go.mod)"
+cat /q/serve.sh
+. /q/serve.sh &
+url=http://localhost:8080
+for _ in $(seq 120); do curl -fsS -o /dev/null "$url/healthz" 2>/dev/null && break; sleep 1; done
+page=$(curl -fsS "$url/_explorer")
+[[ $page == *'name="z0-auth"'* ]] || fail "the explorer asks for no token"
+echo "GET /_explorer: 200, it asks for a token"
+api() { curl -sS --fail-with-body -H "Authorization: Bearer ann" -H "Accept: application/vnd.z0+json" "$@"; }
+api -H "Content-Type: application/json" -d '{"number":"QS-1","issued":"2026-01-02","amount":"10.00"}' "$url/invoices" >/tmp/made || fail "POST /invoices as ann: $(cat /tmp/made)"
+echo "POST /invoices as ann: created"
+api "$url/invoices" >/tmp/list || fail "GET /invoices as ann: $(cat /tmp/list)"
+grep -q QS-1 /tmp/list || fail "ann does not see her invoice: $(cat /tmp/list)"
+echo "GET /invoices as ann: QS-1 is there"
+EOF
+
+echo "bin/quickstart: $sha"
+pg=$(docker run -d --label "$label" -e POSTGRES_PASSWORD=z0 postgres:18)
+docker run --rm --label "$label" --network "container:$pg" -v "$tmp:/q:ro" -e "SHA=$sha" -e 'GOPRIVATE=github.com/agentum-cloud/*' \
+	-e PGHOST=localhost -e PGUSER=postgres -e PGPASSWORD=z0 golang:1.27 bash /q/run.sh &
+wait $! # in the background, so that an interrupt ends the run at once
+echo "bin/quickstart: ok"

@@ -8,15 +8,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // TestAPageStopsAtItsByteBudget: ten records of 1 MiB asked for in one page of 200 come in pages of fewer
 // than 8 MiB, and following next gives every record once.
 func TestAPageStopsAtItsByteBudget(t *testing.T) {
+	t.Parallel()
 	note := model.Resource{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "body", Type: model.Text}}}
-	h, err := Handler([]model.Resource{note}, memstore.New(note))
+	h, err := Handler([]model.Resource{note}, testdb.NewStore(t, note))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,6 +59,7 @@ func TestAPageStopsAtItsByteBudget(t *testing.T) {
 
 // A record over the budget is a page of its own.
 func TestPageLenKeepsOneRecord(t *testing.T) {
+	t.Parallel()
 	big := model.Record{"b": strings.Repeat("x", model.PageBytes+1)}
 	if n := model.PageLen([]model.Record{big, big}); n != 1 {
 		t.Errorf("PageLen = %d, want 1", n)

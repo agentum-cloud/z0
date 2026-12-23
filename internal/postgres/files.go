@@ -17,9 +17,13 @@ import (
 )
 
 // The bytes of a file are chunks of model.ChunkSize in z0_file_chunks, never a column of a record. A chunk is inserted only while the
-// file row is pending (one statement), so a row the sweep doomed gets no more bytes, and the key of the chunks is the file id.
+// file row is pending (one statement), so a row the sweep doomed gets no more bytes, and the key of the chunks is the file id. The statement
+// runs at READ COMMITTED and holds the file row FOR SHARE: a doom of the row waits for the chunk's commit (and the wipe after it deletes the
+// chunk), and a chunk that waited for a doom reads the row again at its latest version, finds it doomed and writes nothing. Without the lock
+// the EXISTS reads the row at the statement's snapshot, pending, and the bytes land after the wipe.
+// Law: Files.stale_put_outlives_wipe
 const (
-	chunkInsert = `INSERT INTO z0_file_chunks (file_id, seq, data) SELECT $1, $2, $3 WHERE EXISTS (SELECT 1 FROM z0_files WHERE id = $1 AND state = 'pending')`
+	chunkInsert = `INSERT INTO z0_file_chunks (file_id, seq, data) SELECT $1, $2, $3 WHERE EXISTS (SELECT 1 FROM z0_files WHERE id = $1 AND status = '` + model.FilePending + `' FOR SHARE)`
 	chunkSizes  = `SELECT octet_length(data) FROM z0_file_chunks WHERE file_id = $1 ORDER BY seq`
 	chunkRead   = `SELECT data FROM z0_file_chunks WHERE file_id = $1 AND seq = $2`
 	fileExists  = `SELECT EXISTS (SELECT 1 FROM z0_files WHERE id = $1)`
@@ -31,8 +35,9 @@ type Files struct{ s *Store }
 // Files returns the storage of s; the file tables must exist (the app has a File field).
 func (s *Store) Files() *Files { return &Files{s} }
 
-// Put streams r into chunks, one SERIALIZABLE transaction each: the body is never read inside a transaction, and a rerun of a chunk's
-// transaction writes the bytes it already holds, never reads r again. The file row must be pending.
+// Put streams r into chunks, one READ COMMITTED transaction each (chunkInsert: a 1 GiB file is 4096 of them, and a chunk decides by its own
+// file row alone, which it locks): the body is never read inside a transaction, and a rerun of a chunk's transaction writes the bytes it already
+// holds, never reads r again. The file row must be pending.
 func (f *Files) Put(ctx context.Context, id string, r io.Reader) (int64, string, error) {
 	h, buf, total := sha256.New(), make([]byte, model.ChunkSize), int64(0)
 	for seq := int32(0); ; seq++ {
@@ -42,7 +47,7 @@ func (f *Files) Put(ctx context.Context, id string, r io.Reader) (int64, string,
 		}
 		if n > 0 {
 			chunk := buf[:n]
-			if err := f.s.run(ctx, func(tx pgx.Tx) error {
+			if err := f.s.readCommitted(ctx, func(tx pgx.Tx) error {
 				ct, err := tx.Exec(ctx, chunkInsert, id, seq, chunk)
 				if err == nil && ct.RowsAffected() == 0 {
 					err = model.ErrFileNotPending
@@ -97,9 +102,10 @@ func (f *Files) Open(ctx context.Context, id string) (io.ReadSeekCloser, error) 
 	return c, rows.Err()
 }
 
-// Delete removes the chunks of the file; the row is the sweep's. It is no error when there are none.
+// Delete removes the chunks of the file; the row is the sweep's. It is no error when there are none. One statement at READ COMMITTED: the sweep
+// calls it only after the doom committed, and no chunk of a doomed row is in flight then (each held the row FOR SHARE, so the doom waited for it).
 func (f *Files) Delete(ctx context.Context, id string) error {
-	return f.s.run(ctx, func(tx pgx.Tx) error {
+	return f.s.readCommitted(ctx, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `DELETE FROM z0_file_chunks WHERE file_id = $1`, id)
 		return err
 	})

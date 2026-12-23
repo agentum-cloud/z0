@@ -5,7 +5,6 @@ import "github.com/agentum-cloud/z0"
 // Customer is one customer; the orders name it.
 type Customer struct {
 	z0.Schema
-	Owned
 }
 
 // Fields lists the fields of a customer.

@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"eq\":1,\"gt\":2}")

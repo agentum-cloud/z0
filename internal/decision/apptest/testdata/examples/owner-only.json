@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "tables": [
+    {
+      "default": {
+        "effect": "deny"
+      },
+      "hit": "PRIORITY",
+      "key": "owner-only-order",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "resource": "order",
+      "rows": [
+        {
+          "key": "own",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "field": "created_by",
+            "eq": {
+              "ref": "$actor.id"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

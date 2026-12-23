@@ -6,6 +6,7 @@ package condition
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,41 +17,49 @@ import (
 // The codes of the checks and of the binder, after the parse codes. None of their details holds a value of a record.
 const (
 	FaultUnknownPath   = "unknown_path"   // a field, slot, step or resource the declaration does not have
-	FaultStepNotRun    = "step_not_run"   // a reference to a step that did not run
 	FaultKindMismatch  = "kind_mismatch"  // a value of another kind than the field it is compared with, or a comparison the field does not take
 	FaultSecretField   = "secret_field"   // a Secret field, tested or referenced
-	FaultExistsInFlow  = "exists_in_flow" // an exists where only the record in hand is judged
+	FaultBadValue      = "bad_value"      // a text that is no value of the Enum field it is compared with
 	FaultScaleExceeded = "scale_exceeded" // a decimal with more fraction digits than the field's scale
-)
-
-// Mode is where a condition is judged: in a flow, which has the record and its environment and no transaction to ask, or in a scope,
-// where an exists is a read of the transaction.
-type Mode uint8
-
-const (
-	ModeFlow  Mode = iota // the zero Mode: the one that refuses an exists
-	ModeScope             // a scope of a rule or a grant
+	FaultUnindexedRead = "unindexed_read" // a read no index narrows, of a table's input, a flow's list or a flow's date (the caller's to find)
 )
 
 // The slots a condition's references and tested fields are read from. A slot is a name: "trigger", "actor", "input", "request", and
 // "steps.<name>" for a step. Subject is the slot of the record the atoms test (a flow's trigger, the resource of a scope); no reference
-// reads it. The fields of the resource of an exists are the slot ExistsSlot(resource).
+// reads it. A bind whose Subject has a Rec holds the record in hand, which the slot record declares: an atom's field f is read as
+// $record.f, a constant. The fields of the resource of an aggregate are the slot ResourceSlot(resource).
 const Subject = "subject"
 
-// ExistsSlot is the slot that declares the fields of the resource an exists asks.
-func ExistsSlot(resource string) string { return "resource." + resource }
+// actorSlot is the slot of the principal ("$actor.id"), and noRecordID the nil UUID, the id of no record.
+const (
+	actorSlot  = "actor"
+	noRecordID = "00000000-0000-0000-0000-000000000000"
+)
 
-// Field is what the checks need of a field: its name, the name of its kind as the API gives it, whether it is Secret or an Enum, and
-// the digits after the point of a Decimal.
+// RecordSlot is the name a reference gives to the record judged ("$record.team_id") in the where of an aggregate. A bind that declares the
+// slot reads the value from it; one that does not gets the correlated expression.
+const RecordSlot = "record"
+
+// ResourceSlot is the slot that declares the fields of the resource an aggregate asks.
+func ResourceSlot(resource string) string { return "resource." + resource }
+
+// Field is what the checks need of a field: its name, the name of its kind as the API gives it, whether it is Secret or an Enum,
+// the digits after the point of a Decimal, and the resource an edge names (which a path walks).
 type Field struct {
 	Name, Kind string
 	Secret     bool
 	Enum       bool
+	Values     []string // the values of an Enum field, when the caller knows them
 	Scale      int
+	Target     string
+	text       bool // the argument of a function of a text: an Email is read as its text (takes)
 }
 
-// Slot is one slot given to Bind: the fields declared now, and the record of the run (nil when only declared), unless the step did not
-// run.
+// takes says a value of kind is read where f is wanted: it fits f's kind, or f is the text of a function and kind an Email.
+func (f Field) takes(kind string) bool { return fits(f.Kind, kind) || f.text && kind == emailKind }
+
+// Slot is one slot given to Bind: the fields declared now, and the record of the run (nil when only declared). A step that did not run
+// has Skipped, or no slot at all: a reference to it is undetermined, a NULL.
 type Slot struct {
 	Fields  []Field
 	Rec     map[string]any
@@ -60,8 +69,14 @@ type Slot struct {
 // Env is the environment of one judgement: At is its one instant.
 type Env struct {
 	At    time.Time
-	Mode  Mode
 	Slots map[string]Slot
+	// Inputs are the named values "$input.x" reads, in order; a declared slot "input" (a flow's) is read instead.
+	Inputs []Input
+	// Worst keeps an all or an any whose members are NULLs only as a group, where a bind folds it to one NULL: a fact left NULL by a count
+	// at save is an open atom of some request, so the save's tree is never smaller than a request's. Only the save's count sets it.
+	Worst bool
+	// Fold is the app's text fold, which the function fold runs; nil is model.DefaultFold.
+	Fold model.TextFold
 }
 
 var typeOfKind = func() map[string]model.Type {
@@ -81,7 +96,8 @@ func system(name string) (Field, bool) {
 		return Field{Name: name, Kind: model.Types[model.Ref].Name}, true
 	case "created_at", "updated_at":
 		return Field{Name: name, Kind: model.Types[model.Time].Name}, true
-	case "created_by", "updated_by":
+	}
+	if model.IsStamp(name) {
 		return Field{Name: name, Kind: model.Types[model.String].Name}, true
 	}
 	return Field{}, false
@@ -97,26 +113,34 @@ func find(fs []Field, name string) (Field, bool) {
 }
 
 // Check says whether the condition can be judged against the declaration: every field and reference exists, a reference has the kind of
-// the field it is compared with, no Secret is read or tested, the comparison suits the field, and in ModeFlow there is no exists. It
-// reads no record.
-func (n Node) Check(decl map[string][]Field, mode Mode) error {
-	slots := make(map[string]Slot, len(decl))
-	for k, v := range decl {
-		slots[k] = Slot{Fields: v}
-	}
-	w := walker{slots: slots, mode: mode, check: true}
+// the field it is compared with, no Secret is read or tested, and the comparison suits the field. It
+// reads no record. inputs are the named values the condition may read, checked too.
+func (n Node) Check(decl map[string][]Field, inputs ...Input) error {
+	w := checking(decl)
+	w.define(inputs)
 	w.node(n, Subject)
 	return w.f.err()
 }
 
+// checking is a walker that reads no record: the slots decl declares.
+func checking(decl map[string][]Field) walker {
+	slots := make(map[string]Slot, len(decl))
+	for k, v := range decl {
+		slots[k] = Slot{Fields: v}
+	}
+	return walker{slots: slots, check: true}
+}
+
 // Bind turns the condition into a filter of the one evaluator: every reference is read from the environment, every now is At plus its
-// offset, and the result holds only constants. It is called for every judgement and its result is never kept. A fault is an error of
+// offset, and the result holds only constants. A NULL stays NULL, an atom on $request or $actor folds to TRUE, FALSE or NULL, and all
+// and any simplify the way Kleene's logic does. It is called for every judgement and its result is never kept. A fault is an error of
 // the run, never a false.
 func (n Node) Bind(env Env) (model.Cond, error) {
 	if env.At.IsZero() {
 		return model.Cond{}, errors.New("condition: the environment has no instant")
 	}
-	w := walker{slots: env.Slots, mode: env.Mode, at: env.At}
+	w := walker{slots: env.Slots, at: env.At, worst: env.Worst, fold: env.Fold}
+	w.define(env.Inputs)
 	c := w.node(n, Subject)
 	if err := w.f.err(); err != nil {
 		return model.Cond{}, err
@@ -128,12 +152,23 @@ func (n Node) Bind(env Env) (model.Cond, error) {
 type walker struct {
 	f     faults
 	slots map[string]Slot
-	mode  Mode
 	check bool
+	worst bool // Env.Worst
 	at    time.Time
+	fold  model.TextFold // Env.Fold
+
+	declared map[string]bool    // the names of the inputs
+	bound    map[string]operand // the inputs read so far
+	inInput  bool               // the value of an input is read: $record is the record judged
+	inAgg    bool               // inside the where of an aggregate
+	rowSlot  string             // inAgg: the slot of the resource the where tests, which {"ref": "$row.f"} and a bare field read
 }
 
-var never = model.CondAny() // no record satisfies an Any of none: a NULL binds to it
+// RowSlot is the name a reference gives to the record a where tests ("$row.created_by"), in a set of an aggregate's where.
+const RowSlot = "row"
+
+// writersKind is the kind of the set of writers a resource that keeps them lists (model.WritersName).
+var writersKind = "[]" + model.Types[model.String].Name
 
 // node judges one node of the condition whose atoms test the fields of slot ctx.
 func (w *walker) node(n Node, ctx string) model.Cond {
@@ -142,14 +177,91 @@ func (w *walker) node(n Node, ctx string) model.Cond {
 		w.f.push(string(n.Op))
 		subs := w.subs(n.Subs, ctx)
 		w.f.pop()
-		if n.Op == model.Any {
-			return model.CondAny(subs...)
+		c := model.Fold(n.Op, subs...)
+		if t, ok := model.ConstOf(c); w.worst && ok && t == model.TriUnknown { // NULLs and units only: the NULLs stay a group
+			nulls := slices.DeleteFunc(subs, func(s model.Cond) bool { v, _ := model.ConstOf(s); return v != model.TriUnknown })
+			if n.Op == model.All {
+				return model.CondAll(nulls...)
+			}
+			return model.CondAny(nulls...)
 		}
-		return model.CondAll(subs...)
-	case model.Exists:
-		return w.exists(n)
+		return c
+	case model.Not:
+		w.f.push("not")
+		defer w.f.pop()
+		return model.CondNot(w.node(n.Subs[0], ctx))
+	}
+	if ctx == Subject && w.slots[Subject].Rec != nil && w.hasRecord() && !strings.HasPrefix(n.Field, "$") { // the record in hand: its field is $record.f, a constant
+		n.Field = "$" + RecordSlot + "." + n.Field
+	}
+	if w.check {
+		w.domain(n, ctx)
+	}
+	if op, ok := w.setEquality(n); ok {
+		n.Op = op
+	}
+	if w.open(n) {
+		return w.exprAtom(n, ctx)
 	}
 	return w.atom(n, ctx)
+}
+
+// domain refuses a text of the atom n that is no value of the Enum field it tests, in a list and in a set too: the atom would match nothing
+// without a word, and a deny row on it would never fire. A check asks it (a save, and the load of a stored
+// table: one whose Enum lost the value closes its resource); a bind does not, so in a stored flow the atom matches nothing.
+func (w *walker) domain(n Node, ctx string) {
+	slot, field := ctx, n.Field
+	if rest, bound := strings.CutPrefix(n.Field, "$"); bound {
+		i := strings.LastIndex(rest, ".") // $slot.f, or $steps.<id>.<output>
+		slot, field = rest[:max(i, 0)], rest[i+1:]
+		if slot == RecordSlot && !w.hasRecord() {
+			slot = Subject
+		}
+	}
+	f, _ := find(w.slots[slot].Fields, field)
+	if len(f.Values) == 0 {
+		return
+	}
+	var texts func(v Value)
+	texts = func(v Value) {
+		if v.Kind == Literal && v.Str && !slices.Contains(f.Values, v.Text) {
+			w.f.add(FaultBadValue, "%q is no value of %s (%s)", cut(v.Text, maxTokenLen), cut(n.Field, maxTokenLen), strings.Join(f.Values, ", "))
+		}
+		if v.Kind == SetVal && v.Fn != "size" {
+			for _, a := range v.Args {
+				texts(a)
+			}
+		}
+	}
+	w.f.push(gram(n.Op))
+	defer w.f.pop()
+	for _, v := range n.Vals {
+		texts(v)
+	}
+}
+
+// setEquality says an eq or a ne compares two sets, and gives SetEq or SetNe: its right side is a set value (a set is no scalar), or its
+// left is a set slot ($actor.via, $request.writers) and it is not the null test.
+func (w *walker) setEquality(n Node) (model.Cmp, bool) {
+	if (n.Op != model.Eq && n.Op != model.Ne) || len(n.Vals) != 1 || n.Vals[0].Kind == Nil {
+		return "", false
+	}
+	set := n.Vals[0].Kind == SetVal && n.Vals[0].Fn != "size"
+	if rest, bound := strings.CutPrefix(n.Field, "$"); bound && !set {
+		slot, field, _ := strings.Cut(rest, ".")
+		if step, out, two := strings.Cut(field, "."); slot == "steps" && two {
+			slot, field = slot+"."+step, out
+		}
+		f, _ := find(w.slots[slot].Fields, field)
+		set = strings.HasPrefix(f.Kind, "[]")
+	}
+	if !set {
+		return "", false
+	}
+	if n.Op == model.Eq {
+		return model.SetEq, true
+	}
+	return model.SetNe, true
 }
 
 func (w *walker) subs(ns []Node, ctx string) []model.Cond {
@@ -162,58 +274,162 @@ func (w *walker) subs(ns []Node, ctx string) []model.Cond {
 	return out
 }
 
-func (w *walker) exists(n Node) model.Cond {
-	w.f.push("exists")
-	defer w.f.pop()
-	if w.mode != ModeScope {
-		w.f.add(FaultExistsInFlow, "an exists reads a transaction: it is a condition of a scope, not of a flow")
-		return never
-	}
-	slot := ExistsSlot(n.Resource)
-	s, ok := w.slots[slot]
-	if !ok {
-		w.f.push("resource")
-		w.f.add(FaultUnknownPath, "the resource %q is not declared", cut(n.Resource, maxTokenLen))
-		w.f.pop()
-		return never
-	}
-	if f, ok := find(s.Fields, n.Field); !ok || f.Kind != model.Types[model.Ref].Name {
-		w.f.push("field")
-		w.f.add(FaultKindMismatch, "%q is not a field of %s that holds a reference", cut(n.Field, maxTokenLen), cut(n.Resource, maxTokenLen))
-		w.f.pop()
-		return never
-	}
-	w.f.push("where")
-	subs := w.subs(n.Subs, slot)
-	w.f.pop()
-	return model.CondExists(n.Resource, n.Field, subs...)
-}
-
-// atom judges the field of an atom and its values.
+// atom judges the field of an atom and its values. A record's field gives a comparison, which keeps NULL as NULL; $request.f and
+// $actor.f are bound as the values are, so the atom folds to TRUE, FALSE or NULL.
 func (w *walker) atom(n Node, ctx string) model.Cond {
-	fld, ok := w.tested(n.Field, ctx)
+	bound := strings.HasPrefix(n.Field, "$")
+	var fld Field
+	var left any
+	var ok bool
+	if bound {
+		fld, left, ok = w.left(n.Field)
+	} else {
+		fld, ok = w.tested(n.Field, ctx)
+	}
 	if !ok {
 		w.values(n, Field{}) // the references are still checked, so one document reports every fault
-		return never
+		return model.Cond{}
 	}
-	t := typeOfKind[fld.Kind]
-	if !w.allows(n.Op, fld, t) {
-		return never
+	elem, set := strings.CutPrefix(fld.Kind, "[]")
+	t := typeOfKind[elem]
+	isNil := len(n.Vals) == 1 && n.Vals[0].Kind == Nil
+	if !w.allows(n.Op, fld, t, set, bound, isNil, computed(n)) {
+		return model.Cond{}
 	}
+	if isNil {
+		switch {
+		case bound:
+			return model.CondTri(tri((left == nil) == (n.Op == model.Eq)))
+		case n.Op == model.Eq:
+			return model.CondCmp(n.Field, model.IsNull, nil)
+		}
+		return model.CondCmp(n.Field, model.NotNull, nil)
+	}
+	fld.Kind = elem
 	vals, null := w.values(n, fld)
 	switch {
-	case n.Op == model.In:
-		if len(vals) == 0 { // every value was NULL, which matches nothing
-			return never
+	case w.check:
+		return model.Cond{}
+	case n.Op == has || n.Op == lacks:
+		return model.CondTri(inSet(n.Op, t, left, vals))
+	case len(vals) == 0: // NULL, or a list of NULLs only: the answer is NULL whatever the field holds
+		return model.CondTri(model.TriUnknown)
+	case isList(n.Op) && null:
+		vals = append(vals, nil)
+	}
+	if bound {
+		w := model.Where{Field: "left", Type: t, Cmp: n.Op, Value: vals[0]}
+		if isList(n.Op) {
+			w.Value = vals
 		}
+		v, _ := model.Eval(nil, w, model.Record{"left": left}) // a comparison reads no transaction and every Op here is one: no error
+		return model.CondTri(v)
+	}
+	switch n.Op {
+	case model.In:
 		return model.CondIn(n.Field, vals...)
-	case null || len(vals) == 0:
-		return never
-	case n.Op == model.Eq:
+	case model.NotIn:
+		return model.CondNotIn(n.Field, vals...)
+	case model.Eq:
 		return model.CondEq(n.Field, vals[0])
 	}
 	return model.CondCmp(n.Field, n.Op, vals[0])
 }
+
+func tri(b bool) model.Tri {
+	if b {
+		return model.TriTrue
+	}
+	return model.TriFalse
+}
+
+// inSet is has or lacks of the set left, a []any or nil for NULL, and the value of vals, none for NULL: has is the Kleene OR of the
+// equalities with the members (FALSE for an empty set, whatever the value), lacks is its negation.
+func inSet(op model.Cmp, t model.Type, left any, vals []any) model.Tri {
+	set, ok := left.([]any)
+	if !ok || len(set) > 0 && len(vals) == 0 {
+		return model.TriUnknown
+	}
+	found := slices.ContainsFunc(set, func(x any) bool { return model.Compare(t, x, vals[0]) == 0 })
+	return tri(found == (op == has))
+}
+
+// left reads the field of an atom that is $slot.f: its declaration and, in a bind, its value (nil for NULL, a []any for a set).
+func (w *walker) left(name string) (Field, any, bool) {
+	w.f.push("field")
+	defer w.f.pop()
+	slot, field, _ := strings.Cut(name[1:], ".")
+	if step, out, two := strings.Cut(field, "."); slot == "steps" && two { // $steps.<id>.<output>: the slot of the step
+		slot, field = slot+"."+step, out
+	}
+	s, found := w.slots[slot]
+	if !found {
+		w.f.add(FaultUnknownPath, "the slot %q is not declared", slot)
+		return Field{}, nil, false
+	}
+	fld, ok := find(s.Fields, field)
+	elem, set := strings.CutPrefix(fld.Kind, "[]")
+	t := typeOfKind[elem]
+	switch {
+	case !ok:
+		w.f.add(FaultUnknownPath, "%q is not a field of %q", cut(field, maxTokenLen), slot)
+		return Field{}, nil, false
+	case fld.Kind == writersKind && field == model.WritersName && slot != "request": // the writers of a record are read by a where of an aggregate only
+		w.f.add(FaultKindMismatch, "%q of %q is read in the where of an aggregate only", cut(field, maxTokenLen), slot)
+		return Field{}, nil, false
+	case fld.Secret:
+		w.f.add(FaultSecretField, "%q of %q is Secret: no condition reads it", cut(field, maxTokenLen), slot)
+		return Field{}, nil, false
+	case !knownKind(elem) || t == model.JSON || t == model.File:
+		w.f.add(FaultKindMismatch, "no comparison reads %q, a %s field", cut(field, maxTokenLen), cut(fld.Kind, maxTokenLen))
+		return Field{}, nil, false
+	}
+	raw := s.Rec[field]
+	if w.check || raw == nil || s.Skipped { // a step that did not run: undetermined, like a NULL field
+		return fld, nil, true
+	}
+	value := func(x any) (any, bool) {
+		if s, ok := x.(string); ok && t == model.String { // a stored text, read as it is: a chain holds ViaSep, which no client write can plant (model.ChainSet)
+			return s, true
+		}
+		text, ok := scalar(t, x)
+		if !ok {
+			w.f.add(FaultKindMismatch, "the value of %q is not a %s", cut(field, maxTokenLen), fld.Kind)
+			return nil, false
+		}
+		v, _, ok := w.parse(text, fld, t)
+		return v, ok
+	}
+	if !set {
+		v, ok := value(raw)
+		return fld, v, ok
+	}
+	var in []any
+	switch x := raw.(type) {
+	case []any:
+		in = x
+	case []string:
+		for _, v := range x {
+			in = append(in, v)
+		}
+	default:
+		w.f.add(FaultKindMismatch, "the value of %q is not a %s", cut(field, maxTokenLen), fld.Kind)
+		return Field{}, nil, false
+	}
+	out := make([]any, 0, len(in)) // never nil: an empty set is not NULL
+	for _, x := range in {
+		v, ok := value(x)
+		if !ok {
+			return Field{}, nil, false
+		}
+		out = append(out, v)
+	}
+	return fld, out, true
+}
+
+// hasRecord says whether the env declares the slot "record": a caller that holds the record in hand gives its values there, and $record.g is then
+// an ordinary reference, a constant of the bind. Otherwise it is the correlated atom a store reads.
+func (w *walker) hasRecord() bool { _, ok := w.slots[RecordSlot]; return ok }
 
 // tested finds the field an atom tests in slot ctx; a Secret, or none, is a fault.
 func (w *walker) tested(name, ctx string) (Field, bool) {
@@ -221,7 +437,7 @@ func (w *walker) tested(name, ctx string) (Field, bool) {
 	defer w.f.pop()
 	s, ok := w.slots[ctx]
 	if !ok && ctx != Subject {
-		w.f.add(FaultUnknownPath, "the resource of this exists is not declared")
+		w.f.add(FaultUnknownPath, "the resource of this aggregate is not declared")
 		return Field{}, false
 	}
 	fld, ok := find(s.Fields, name)
@@ -240,15 +456,30 @@ func (w *walker) tested(name, ctx string) (Field, bool) {
 	return Field{}, false
 }
 
-// allows says whether the operator suits the field: the one table of the catalogue.
-func (w *walker) allows(op model.Cmp, f Field, t model.Type) bool {
-	w.f.push(string(op))
+// allows says whether the operator suits the field: the one table of the catalogue. fld is a set, or bound, for a $slot.f, and isNil is
+// the null of an eq or a ne, which every field takes. A list of a bound field is not a list of a Store: every kind takes it. A list of
+// literals takes a plain string or an Email too (each literal is read as its normal form, see record), as an any of eq does; a list that holds a reference, a null or any computed value, or a list
+// input, does not (notLiteral): such a member can be NULL, and x IN (..NULL..) is three-valued.
+func (w *walker) allows(op model.Cmp, f Field, t model.Type, set, bound, isNil, notLiteral bool) bool {
+	w.f.push(gram(op))
 	defer w.f.pop()
-	stamp := f.Name == "created_by" || f.Name == "updated_by"
+	stamp := model.IsStamp(f.Name)
+	base, _ := op.Base()
 	switch {
-	case !model.Cmps[op].Allows(t, f.Enum, stamp):
-		w.f.add(FaultKindMismatch, "in takes only an id, a reference, an enum, created_by or updated_by, not %q", cut(f.Name, maxTokenLen))
-	case op != model.Eq && op != model.In && !model.Types[t].Ordered:
+	case isNil:
+		return true
+	case op.IsSetCmp(): // a set, or a text read as a chain of ids split by ViaSep (created_via)
+		if set || f.Kind == model.Types[model.String].Name {
+			return true
+		}
+		w.f.add(FaultKindMismatch, "%s of two sets reads a set or a text that holds a chain of ids, not %q", gram(op), cut(f.Name, maxTokenLen))
+	case set != (op == has || op == lacks):
+		w.f.add(FaultKindMismatch, "has and lacks read a set, and a set takes no other comparison: %q", cut(f.Name, maxTokenLen))
+	case set:
+		return true
+	case !bound && !model.Cmps[base].Allows(t, f.Enum, stamp) && (notLiteral || t != model.String && t != model.Email):
+		w.f.add(FaultKindMismatch, "in and not_in take only an id, a reference, an enum, a string, an email, created_by, updated_by, created_kind or created_via, not %q", cut(f.Name, maxTokenLen))
+	case base != model.Eq && base != model.In && !model.Types[t].Ordered:
 		w.f.add(FaultKindMismatch, "only an int, a time, a date and a decimal have an order, not %q", cut(f.Name, maxTokenLen))
 	default:
 		return true
@@ -256,17 +487,17 @@ func (w *walker) allows(op model.Cmp, f Field, t model.Type) bool {
 	return false
 }
 
-// values reads the values of an atom as the Record form of the field fld (a zero fld only checks the references); null says a
-// single value was NULL. The NULL of an in list is dropped.
+// values reads the values of an atom as the Record form of the field fld (a zero fld only checks the references); null says one of
+// them was NULL, which is not in out.
 func (w *walker) values(n Node, fld Field) (out []any, null bool) {
 	w.f.push(string(n.Op))
 	defer w.f.pop()
 	for i, v := range n.Vals {
-		if n.Op == model.In {
+		if isList(n.Op) {
 			w.f.pushIdx(i)
 		}
 		x, isNull, ok := w.value(v, fld)
-		if n.Op == model.In {
+		if isList(n.Op) {
 			w.f.pop()
 		}
 		switch {
@@ -330,18 +561,24 @@ func (w *walker) literal(v Value, fld Field, t model.Type) (any, bool, bool) {
 	return w.record(v.Text, fld, t)
 }
 
-// record turns text into the Record form of t, refusing what is not a value of it and a decimal over the scale.
-func (w *walker) record(text string, fld Field, t model.Type) (any, bool, bool) {
+// parse turns text into the Record form of t, refusing what is not a value of it.
+func (w *walker) parse(text string, fld Field, t model.Type) (any, bool, bool) {
 	r, ok := model.ParamValue(t, text)
 	if !ok {
 		w.f.add(FaultKindMismatch, "the value is not a %s, the kind of %q", fld.Kind, cut(fld.Name, maxTokenLen))
 		return nil, false, false
 	}
-	if t == model.Decimal && fraction(text) > fld.Scale {
+	return r, false, true
+}
+
+// record is parse for a literal an author wrote: a decimal over the scale of the field is refused.
+func (w *walker) record(text string, fld Field, t model.Type) (any, bool, bool) {
+	r, null, ok := w.parse(text, fld, t)
+	if ok && t == model.Decimal && fraction(text) > fld.Scale {
 		w.f.add(FaultScaleExceeded, "the value has more than %d digits after the point of %q", fld.Scale, cut(fld.Name, maxTokenLen))
 		return nil, false, false
 	}
-	return r, false, true
+	return r, null, ok
 }
 
 // fraction is the number of digits after the point of a decimal without its trailing zeros: 1.50 and 1.5 are one value.
@@ -355,6 +592,10 @@ func (w *walker) ref(v Value, fld Field, t model.Type, typed bool) (any, bool, b
 	w.f.push("ref")
 	defer w.f.pop()
 	key := v.Slot
+	if v.Slot == RecordSlot && !w.hasRecord() {
+		w.f.add(FaultBadReference, "%s.f is the value of a comparison (eq, gt, gte, lt, lte) in the where of an aggregate, and nothing else", "$"+RecordSlot)
+		return nil, false, false
+	}
 	if v.Slot == "steps" {
 		key = "steps." + v.Step
 	}
@@ -363,11 +604,11 @@ func (w *walker) ref(v Value, fld Field, t model.Type, typed bool) (any, bool, b
 		w.f.add(FaultUnknownPath, "the slot %q is not declared", cut(key, maxTokenLen))
 		return nil, false, false
 	}
-	if !w.check && (!found || s.Skipped) {
-		w.f.add(FaultStepNotRun, "the step %q did not run", cut(v.Step, maxTokenLen))
-		return nil, false, false
+	if !w.check && !found { // a step that never ran has no declaration to check: its value is NULL
+		return nil, true, true
 	}
 	rf, ok := find(s.Fields, v.Field)
+	actorID := v.Slot == actorSlot && v.Field == "id" && fld.Kind == "ref" // the id of the actor may name a record: record.id eq $actor.id
 	switch {
 	case !ok:
 		w.f.add(FaultUnknownPath, "%q is not a field of %q", cut(v.Field, maxTokenLen), cut(key, maxTokenLen))
@@ -377,14 +618,14 @@ func (w *walker) ref(v Value, fld Field, t model.Type, typed bool) (any, bool, b
 		return nil, false, false
 	case !typed:
 		return nil, false, false
-	case rf.Kind != fld.Kind:
+	case rf.Kind != fld.Kind && (!actorID || rf.Kind != "string") && (!fld.text || rf.Kind != emailKind):
 		w.f.add(FaultKindMismatch, "%q is a %s and %q a %s", cut(v.Field, maxTokenLen), rf.Kind, cut(fld.Name, maxTokenLen), fld.Kind)
 		return nil, false, false
 	case w.check:
 		return nil, false, true
 	}
 	raw := s.Rec[v.Field]
-	if raw == nil {
+	if raw == nil || s.Skipped { // a step that did not run: undetermined, like a NULL field
 		return nil, true, true
 	}
 	text, ok := scalar(t, raw)
@@ -397,7 +638,16 @@ func (w *walker) ref(v Value, fld Field, t model.Type, typed bool) (any, bool, b
 		w.f.add(code, "the value of %q is not a %s", cut(v.Field, maxTokenLen), fld.Kind)
 		return nil, false, false
 	}
-	return w.record(text, fld, t)
+	// An actor id that is a UUID is read as a reference is written, in lower case, so a deny row holds in any case of it.
+	// ponytail: one that is no UUID binds to the nil UUID, which no record holds (a record id is a UUID v4 and a reference has a foreign
+	// key). Not a NULL: a deny row on "the actor is not the owner" has to fire.
+	if actorID {
+		if text = model.CanonicalID(text); text == "" {
+			text = noRecordID
+		}
+	}
+	// read, not written by an author: the number is compared as it is, so no scale of the tested field refuses it
+	return w.parse(text, fld, t)
 }
 
 // scalar is the text of a record value of type t, or false when it is not one.
@@ -417,4 +667,10 @@ func scalar(t model.Type, v any) (string, bool) {
 		return x, t != model.Int && t != model.Bool
 	}
 	return "", false
+}
+
+// computed says a list operator of n has a member that is not a literal: a reference, a null, a computed value or a list input.
+// $actor.via is none: it binds to string literals, never NULL.
+func computed(n Node) bool {
+	return isList(n.Op) && slices.ContainsFunc(n.Vals, func(v Value) bool { return v.Kind != Literal && !isVia(v) })
 }

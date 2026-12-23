@@ -4,13 +4,13 @@
 package identity
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
 )
 
 func TestEmailKey(t *testing.T) {
+	t.Parallel()
 	good := map[string]string{
 		"Ann@Example.COM":        "ann@example.com",
 		"a.b+tag@sub.example.io": "a.b+tag@sub.example.io",
@@ -30,10 +30,13 @@ func TestEmailKey(t *testing.T) {
 		"ip":                 "ann@127.0.0.1",
 		"space":              "ann @example.com",
 		"leading dot":        ".ann@example.com",
+		"leading hyphen":     "-ann@example.com", // the pattern of mail.to refuses it, so the key must too: no change of such a user could carry a notice
 		"double dot":         "a..b@example.com",
 		"quote":              `"ann"@example.com`,
 		"hyphen label":       "ann@-example.com",
 		"empty label":        "ann@example..com",
+		"hyphens 3 and 4":    "ann@ab--cd.example.com", // core's Email refuses it (IDNA): the key refuses it first
+		"bad punycode":       "ann@xn--a.example.com",
 		"long local":         strings.Repeat("a", 65) + "@example.com",
 		"long":               "a@" + strings.Repeat("b.", 130) + "com",
 		"bidi override":      "ann\u202e@example.com",
@@ -63,16 +66,17 @@ func TestEmailKey(t *testing.T) {
 }
 
 func TestCreateUser(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
-	ctx := context.Background()
-	u, err := m.CreateUser(ctx, "Ann@Example.com")
-	if err != nil || u.ID == "" || u.EmailKey != "ann@example.com" || u.Email != "Ann@Example.com" {
+	ctx := appCtx(m) // CreateUser writes through z0.Do: the context of the app
+	u, err := m.CreateUser(ctx, "Ann@Example.com", false)
+	if err != nil || u.ID == "" || u.EmailKey != "ann@example.com" || u.Email != "ann@example.com" { // core's Email keeps the address in lower case
 		t.Fatalf("CreateUser: %+v %v", u, err)
 	}
-	if _, err := m.CreateUser(ctx, "ann@EXAMPLE.com"); !errors.Is(err, ErrEmailTaken) {
+	if _, err := m.CreateUser(ctx, "ann@EXAMPLE.com", false); !errors.Is(err, ErrEmailTaken) {
 		t.Errorf("a taken key: %v", err)
 	}
-	if _, err := m.CreateUser(ctx, "ann\u202e@example.com"); !errors.Is(err, ErrInvalidEmail) {
+	if _, err := m.CreateUser(ctx, "ann\u202e@example.com", false); !errors.Is(err, ErrInvalidEmail) {
 		t.Errorf("a bidi control: %v", err)
 	}
 	a, _, ok, err := m.account(ctx, "ann@example.com")
@@ -81,5 +85,25 @@ func TestCreateUser(t *testing.T) {
 	}
 	if v := u.ID[14]; v != '4' {
 		t.Errorf("the id %s is not a UUID v4", u.ID)
+	}
+}
+
+// TestCreateUserVerifiedBool: the verified flag is a plain bool; true stores email_verified_at, false leaves it NULL.
+func TestCreateUserVerifiedBool(t *testing.T) {
+	t.Parallel()
+	m := newModule(t, newDB(t, nil), nil)
+	ctx := appCtx(m) // CreateUser writes through z0.Do: the context of the app
+	for _, c := range []struct {
+		email    string
+		verified bool
+	}{{"yes@example.com", true}, {"no@example.com", false}} {
+		u, err := m.CreateUser(ctx, c.email, c.verified)
+		if err != nil || (u.EmailVerifiedAt != nil) != c.verified {
+			t.Fatalf("CreateUser(%s, %v): %+v %v", c.email, c.verified, u, err)
+		}
+		a, _, ok, err := m.account(ctx, c.email)
+		if err != nil || !ok || (a.EmailVerifiedAt != nil) != c.verified {
+			t.Errorf("stored %s: %+v %v %v", c.email, a, ok, err)
+		}
 	}
 }

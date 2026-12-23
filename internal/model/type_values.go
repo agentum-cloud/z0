@@ -144,6 +144,13 @@ func decimalRule(f Field, s string) (code, why string) {
 	case len(whole) > f.Precision-f.Scale:
 		return CodeWrongType, "have at most " + strconv.Itoa(f.Precision-f.Scale) + " digits before the point"
 	}
+	x, _ := new(big.Rat).SetString(s) // exact: never a float
+	switch {
+	case f.Min != nil && x.Cmp(new(big.Rat).SetInt64(*f.Min)) < 0:
+		return CodeTooSmall, fmt.Sprintf("be at least %d", *f.Min)
+	case f.Max != nil && x.Cmp(new(big.Rat).SetInt64(*f.Max)) > 0:
+		return CodeTooLarge, fmt.Sprintf("be at most %d", *f.Max)
+	}
 	return "", ""
 }
 
@@ -155,7 +162,8 @@ func decimalShape(f Field) map[string]any {
 	if f.Scale > 0 {
 		pat += `(\.[0-9]{1,` + strconv.Itoa(f.Scale) + `})?`
 	}
-	return map[string]any{"pattern": pat + "$", "description": fmt.Sprintf("a decimal with at most %d digits, %d after the point; written with exactly %d", f.Precision, f.Scale, f.Scale)}
+	return map[string]any{"pattern": pat + "$", "x-z0-precision": f.Precision, "x-z0-scale": f.Scale,
+		"description": fmt.Sprintf("a decimal with at most %d digits, %d after the point; written with exactly %d", f.Precision, f.Scale, f.Scale)}
 }
 
 // IP and CIDR: net/netip. A value with a zone is no IP, and a CIDR with host bits set is refused the way

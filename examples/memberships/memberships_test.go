@@ -9,16 +9,15 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/examples/memberships/z0/schema"
-	"github.com/agentum-cloud/z0/internal/storetest"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // TestMain lets the test binary print the DDL of the app: the database of a PostgreSQL test is made from it, as a team makes theirs.
@@ -36,11 +35,11 @@ func scratch(t *testing.T) string {
 	if dsn == "" {
 		dsn = "postgres://z0:z0@127.0.0.1:5464/postgres"
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), pgtest.Patience)
 	defer cancel()
 	admin, err := pgx.Connect(ctx, dsn)
 	if err != nil {
-		storetest.NoPostgres(t, dsn, err)
+		t.Fatalf("no PostgreSQL: %v", err)
 	}
 	var b [6]byte
 	_, _ = rand.Read(b[:])
@@ -89,7 +88,7 @@ func postgres(t *testing.T) z0.Option {
 
 const resource = "https://api.example.com"
 
-// api is an app (memory store) with the rules of the example. do sends a request as an actor, "" being nobody. An api with tokens
+// api is an app with the rules of the example. do sends a request as an actor, "" being nobody. An api with tokens
 // takes the actor as the bearer token, which the verifier turns into a Principal: that is where an agent acts Via.
 type api struct {
 	t      *testing.T
@@ -99,7 +98,12 @@ type api struct {
 
 func newAPI(t *testing.T, store z0.Option, opts ...z0.Option) api {
 	t.Helper()
-	app, err := z0.New(schema.All, append([]z0.Option{store}, opts...)...) // no WithUnsafeOpenAccess: the closed start passes
+	schemas, engineOpts, err := engine()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the policy of the example is policy/seed.json, put in force at the first start
+	app, err := z0.New(schemas, slices.Concat([]z0.Option{store}, engineOpts, opts)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,23 +160,25 @@ func (a api) status(actor, method, path, body string, want int) {
 	}
 }
 
+// refused is a write the table refuses on a record the actor can get: 403 that names the decision and the winning row
+// (docs/policy-engine-draft.md §4); no row allows it, so the row is the default.
+func (a api) refused(actor, method, path, body string) {
+	a.t.Helper()
+	code, out := a.do(actor, method, path, body)
+	if code != 403 || !strings.Contains(out, `"decision":"team-doc"`) || !strings.Contains(out, `"row":"default"`) {
+		a.t.Errorf("%s %s as %q: %d %s, want 403 by the default row of team-doc", method, path, actor, code, out)
+	}
+}
+
 // world: mona manages team A; ann is a member of A and of B; bob is a member of A; dee is a member of B only; cy is in no team.
 type world struct {
 	api
 	teamA, teamB, docA, docB, annOnA string
 }
 
-// eachWorld runs f on the memory store and on PostgreSQL (skipped when none answers), each with a world of its own.
+// eachWorld runs f on PostgreSQL (skipped when none answers) with a world of its own.
 func eachWorld(t *testing.T, f func(t *testing.T, w world), opts ...z0.Option) {
-	for _, name := range []string{"memory", "postgres"} {
-		t.Run(name, func(t *testing.T) {
-			store := z0.InMemory()
-			if name == "postgres" {
-				store = postgres(t)
-			}
-			f(t, newWorld(t, store, opts...))
-		})
-	}
+	f(t, newWorld(t, postgres(t), opts...))
 }
 
 func newWorld(t *testing.T, store z0.Option, opts ...z0.Option) world {
@@ -191,6 +197,7 @@ func newWorld(t *testing.T, store z0.Option, opts ...z0.Option) world {
 }
 
 func TestAMemberReadsAndWritesTheDocsOfHerTeams(t *testing.T) {
+	t.Parallel()
 	eachWorld(t, func(t *testing.T, w world) {
 		if code, body := w.do("ann", "GET", "/docs", ""); code != 200 || strings.Count(body, `"title"`) != 2 {
 			t.Errorf("ann is a member of A and B and lists both docs: %d %s", code, body)
@@ -205,13 +212,14 @@ func TestAMemberReadsAndWritesTheDocsOfHerTeams(t *testing.T) {
 }
 
 func TestANonMemberSeesNothing(t *testing.T) {
+	t.Parallel()
 	eachWorld(t, func(t *testing.T, w world) {
 		for _, who := range []string{"cy", "mona"} { // cy has no membership; mona is no member of B
 			doc := w.docA
 			if who == "mona" {
 				doc = w.docB
 			}
-			w.status(who, "GET", "/docs/"+doc, "", map[bool]int{true: 403, false: 404}[who == "cy"])
+			w.status(who, "GET", "/docs/"+doc, "", 404)
 		}
 		if code, body := w.do("dee", "GET", "/docs", ""); code != 200 || strings.Contains(body, `"title":"a"`) {
 			t.Errorf("dee lists only the docs of B: %d %s", code, body)
@@ -222,10 +230,12 @@ func TestANonMemberSeesNothing(t *testing.T) {
 }
 
 func TestOnlyAManagerDeletes(t *testing.T) {
+	t.Parallel()
 	eachWorld(t, func(t *testing.T, w world) {
-		w.status("bob", "DELETE", "/docs/"+w.docA, "", 403) // a member of A, no manager anywhere
-		w.status("ann", "DELETE", "/docs/"+w.docA, "", 403)
-		w.status("mona", "DELETE", "/docs/"+w.docB, "", 404) // manages A only
+		w.refused("bob", "DELETE", "/docs/"+w.docA, "") // a member of A, no manager anywhere: reads the doc, may not delete it
+		w.refused("ann", "DELETE", "/docs/"+w.docA, "")
+		w.status("mona", "GET", "/docs/"+w.docB, "", 404)    // manages A only: the doc of B is not there for her
+		w.status("mona", "DELETE", "/docs/"+w.docB, "", 404) // and not for her delete either
 		w.status("mona", "DELETE", "/docs/"+w.docA, "", 204)
 		w.status("mona", "GET", "/docs/"+w.docA, "", 404)
 	})
@@ -233,32 +243,38 @@ func TestOnlyAManagerDeletes(t *testing.T) {
 
 // A member cannot undo the delete of a manager: the restore of a doc is the manager's, like its delete.
 func TestOnlyAManagerRestores(t *testing.T) {
+	t.Parallel()
 	eachWorld(t, func(t *testing.T, w world) {
 		w.status("mona", "DELETE", "/docs/"+w.docA, "", 204)
 		restore := `{"operations":[{"resource":"docs","op":"restore","id":"` + w.docA + `","if_match":2}]}`
-		w.status("bob", "POST", "/batch", restore, 403)
+		w.refused("bob", "POST", "/batch", restore)
+		w.status("dee", "POST", "/batch", restore, 404) // dee cannot get a doc of A
 		w.status("mona", "POST", "/batch", restore, 200)
 		w.status("bob", "GET", "/docs/"+w.docA, "", 200)
 	})
 }
 
-// The rule reads at most 200 memberships, the oldest first: a manager of 202 teams acts in the first 200, and a team past them is refused
-// (the rule fails closed, never open).
-func TestPastTwoHundredMembershipsTheTeamIsRefused(t *testing.T) {
+// A team is its id, not its name: a member of another team that is called "A" too sees nothing of the docs of this one, in a list, a get, a
+// filter or an order; and a patch that moves a doc to another team is judged on both teams.
+func TestAMemberOfAnotherTeamOfTheSameNameSeesNothingAndNoWriteMovesADocAcrossTeams(t *testing.T) {
+	t.Parallel()
 	eachWorld(t, func(t *testing.T, w world) {
-		var teams []string
-		for i := range 202 {
-			team := w.create("admin", "/teams", fmt.Sprintf(`{"name":"t%d"}`, i))
-			w.create("admin", "/memberships", `{"user":"zed","team_id":"`+team+`","role":"manager"}`)
-			teams = append(teams, team)
+		other := w.create("admin", "/teams", `{"name":"A"}`)
+		w.create("admin", "/memberships", `{"user":"zed","team_id":"`+other+`"}`)
+		w.status("zed", "GET", "/docs/"+w.docA, "", 404)
+		for _, q := range []string{"", "?team_id=" + w.teamA, "?sort=created_at", "?sort=-created_at"} {
+			if code, body := w.do("zed", "GET", "/docs"+q, ""); code != 200 || strings.Contains(body, `"title"`) {
+				t.Errorf("zed lists the docs of another team through %q: %d %s", q, code, body)
+			}
 		}
-		for i, want := range map[int]int{0: 201, 199: 201, 200: 403, 201: 403} {
-			w.status("zed", "POST", "/docs", `{"title":"x","team_id":"`+teams[i]+`"}`, want)
-		}
+		w.status("bob", "PATCH", "/docs/"+w.docA, `{"team_id":"`+w.teamB+`"}`, 403) // the new team is not bob's
+		w.status("ann", "PATCH", "/docs/"+w.docA, `{"team_id":"`+w.teamB+`"}`, 200) // ann is in both
+		w.status("bob", "GET", "/docs/"+w.docA, "", 404)                            // and the doc is no longer bob's
 	})
 }
 
 func TestALeaverIsRefusedAtOnce(t *testing.T) {
+	t.Parallel()
 	eachWorld(t, func(t *testing.T, w world) {
 		w.status("bob", "GET", "/docs/"+w.docA, "", 200)
 		w.status("admin", "PATCH", "/memberships/"+w.annOnA, `{"active":false}`, 200)
@@ -271,11 +287,12 @@ func TestALeaverIsRefusedAtOnce(t *testing.T) {
 		if id := w.create("admin", "/memberships", `{"user":"eve","team_id":"`+w.teamA+`","active":false}`); id == "" {
 			t.Fatal("no id")
 		}
-		w.status("eve", "GET", "/docs/"+w.docA, "", 403) // an inactive membership is none
+		w.status("eve", "GET", "/docs/"+w.docA, "", 404) // an inactive membership is none
 	})
 }
 
 func TestAnAgentActingForAMemberIsAllowedAsTheMember(t *testing.T) {
+	t.Parallel()
 	verify := func(_ context.Context, token string) (z0.Principal, error) {
 		if person, ok := strings.CutSuffix(token, "-agent"); ok { // a key of kind agent: Actor is the person, Via the agent
 			return z0.Principal{Actor: person, Via: token, Kind: z0.KindAgent, Audience: []string{resource}}, nil
@@ -286,14 +303,15 @@ func TestAnAgentActingForAMemberIsAllowedAsTheMember(t *testing.T) {
 		for _, who := range []string{"ann", "ann-agent"} {
 			w.status(who, "GET", "/docs/"+w.docB, "", 200)
 			w.status(who, "PATCH", "/docs/"+w.docB, `{"title":"b2"}`, 200)
-			w.status(who, "DELETE", "/docs/"+w.docB, "", 403)
+			w.refused(who, "DELETE", "/docs/"+w.docB, "")
 		}
-		w.status("cy-agent", "GET", "/docs/"+w.docB, "", 403) // an agent has the rights of its person, and cy has none
+		w.status("cy-agent", "GET", "/docs/"+w.docB, "", 404) // an agent has the rights of its person, and cy has none
 		w.status("", "GET", "/docs", "", 401)
 	}, z0.WithAuth(resource, verify, "https://idp.example.com"))
 }
 
 func TestTheEmptyActorIsRefused(t *testing.T) {
+	t.Parallel()
 	eachWorld(t, func(t *testing.T, w world) {
 		w.status("", "GET", "/docs", "", 403)
 		w.status("", "GET", "/docs/"+w.docA, "", 403)
@@ -304,14 +322,23 @@ func TestTheEmptyActorIsRefused(t *testing.T) {
 	})
 }
 
-// The dev login: the header names a user of the demo, any other name is refused, and a caller that is not on this machine is refused.
-func TestTheDevLoginServesOnlyThisMachine(t *testing.T) {
-	a := newAPI(t, z0.InMemory(), z0.WithMiddleware(devLogin))
-	do := func(remote, user string) int {
+// The trial login (MEMBERSHIPS_DEV_LOGIN): the bearer token names a user of the demo, any other name is refused, and a caller that is not on this
+// machine, or that a proxy forwarded, is refused.
+func TestTheTrialLoginServesOnlyThisMachine(t *testing.T) {
+	t.Parallel()
+	login, err := trialLogin("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := newAPI(t, postgres(t), login...)
+	do := func(remote, user string, hdr ...string) int {
 		req := httptest.NewRequest("GET", "/memberships", nil)
 		req.Host, req.RemoteAddr = "localhost", remote
 		if user != "" {
-			req.Header.Set("X-Dev-User", user)
+			req.Header.Set("Authorization", "Bearer "+user)
+		}
+		for i := 0; i+1 < len(hdr); i += 2 {
+			req.Header.Set(hdr[i], hdr[i+1])
 		}
 		w := httptest.NewRecorder()
 		a.app.ServeHTTP(w, req)
@@ -319,13 +346,17 @@ func TestTheDevLoginServesOnlyThisMachine(t *testing.T) {
 	}
 	for _, c := range []struct {
 		remote, user string
+		hdr          []string
 		want         int
 	}{
-		{"127.0.0.1:5000", "admin", 200}, {"[::1]:5000", "admin", 200}, {"127.0.0.1:5000", "mona", 403}, {"127.0.0.1:5000", "", 403},
-		{"127.0.0.1:5000", "eve", 401}, {"192.0.2.1:5000", "admin", 403},
+		{"127.0.0.1:5000", "admin", nil, 200}, {"[::1]:5000", "admin", nil, 200}, {"127.0.0.1:5000", "mona", nil, 403}, {"127.0.0.1:5000", "", nil, 401},
+		{"127.0.0.1:5000", "eve", nil, 401}, {"192.0.2.1:5000", "admin", nil, 403}, {"127.0.0.1:5000", "admin", []string{"X-Forwarded-For", "192.0.2.1"}, 403},
 	} {
-		if got := do(c.remote, c.user); got != c.want {
-			t.Errorf("%s as %q: %d, want %d", c.remote, c.user, got, c.want)
+		if got := do(c.remote, c.user, c.hdr...); got != c.want {
+			t.Errorf("%s as %q %v: %d, want %d", c.remote, c.user, c.hdr, got, c.want)
 		}
+	}
+	if _, err := trialLogin("0.0.0.0:8080"); err == nil {
+		t.Error("the trial login starts on a public address")
 	}
 }

@@ -30,7 +30,8 @@ func (Pinned) Hook() Hook {
 
 // The hook of a delete refuses in REST, in /batch and in the MCP run tool, with its text, and the record stays.
 func TestAHookRefusesADeleteInRESTBatchAndMCP(t *testing.T) {
-	a, err := New([]Interface{Pinned{}}, InMemory())
+	t.Parallel()
+	a, err := pgNew(t, []Interface{Pinned{}}, allowAllSeed([]Interface{Pinned{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +53,7 @@ func TestAHookRefusesADeleteInRESTBatchAndMCP(t *testing.T) {
 	if out, _ := tool(t, cs, "run", map[string]any{"href": "/pinneds/" + id, "control": "delete", "version": 1}); !strings.Contains(out, `"status":422`) || !strings.Contains(out, text) {
 		t.Errorf("mcp delete: %s, want 422 with the text", out)
 	}
-	// the probe runs no Hook: the document still offers the delete the hook refuses (docs/policy.md: the offer is no promise)
+	// the probe runs no Hook: the document still offers the delete the hook refuses (docs/policy-reference.md: the offer is no promise)
 	req, _ := http.NewRequest("GET", ts.URL+"/pinneds/"+id, nil)
 	req.Header.Set("Accept", "application/vnd.z0+json")
 	res, err := http.DefaultClient.Do(req)

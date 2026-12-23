@@ -23,12 +23,12 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// The limits of an upload, variables so that a test can shrink them. A read that waits longer than uploadIdle fails, and the whole
+// The limits of an upload, seams so that a test can shrink them. A read that waits longer than uploadIdle fails, and the whole
 // upload has uploadIdle plus MaxSize at uploadRate: a client that sends 1 byte a second is cut, one that goes at the rate is not.
 var (
-	uploadIdle         = 30 * time.Second
-	uploadRate   int64 = model.UploadFloorRate // bytes a second
-	uploadAnswer       = 60 * time.Second
+	uploadIdle   = seam[time.Duration]{def: 30 * time.Second}
+	uploadRate   = seam[int64]{def: model.UploadFloorRate} // bytes a second
+	uploadAnswer = seam[time.Duration]{def: 60 * time.Second}
 )
 
 // markup are the declared types under which a body that looks like HTML or XML is accepted: a browser that opens such a file runs it.
@@ -51,28 +51,25 @@ func (h resourceHandler) upload(w http.ResponseWriter, req *http.Request, name s
 	a := model.ActorFrom(req.Context())
 	switch {
 	case a.Anonymous:
-		unauthenticated(w, req)
+		Unauthenticated(w, req)
 		return
 	case a.ID == "":
-		problem(w, http.StatusForbidden, codeForbidden, textForbidden)
+		problem(w, http.StatusForbidden, model.CodeForbidden, textForbidden)
 		return
 	}
-	ops := []model.Op{model.OpCreate, model.OpUpdate} // the operations the upload may stand for: with a token's scopes, those it holds
-	if held, ok := model.ScopeCheckFrom(req.Context()); ok {
-		ops = slices.DeleteFunc(ops, func(op model.Op) bool { return !slices.Contains(held, h.r.Plural+":"+string(op)) })
-		if len(ops) == 0 {
-			h.forbidden(w, req, &model.Refusal{Resource: h.r.Name, Scopes: []string{h.r.Plural + ":" + string(model.OpCreate)}})
-			return
-		}
+	ctx, err := engine.AsOperation(req.Context(), h.r, h.r.ScopeName("", "upload_"+name)) // the token holds the scope of the upload, which is its own
+	if err != nil {
+		h.forbidden(w, req, err)
+		return
 	}
-	if err := engine.MayUpload(req.Context(), h.store, h.r, ops); err != nil { // the rule of the resource, for an operation the token holds, before a row or a byte
+	if err := engine.MayUpload(ctx, h.store, h.r, []model.Op{model.OpCreate, model.OpUpdate}); err != nil { // the rule of the resource, for a create or an update, before a row or a byte
 		h.fail(w, req, err)
 		return
 	}
 	f, _ := h.r.Field(name)
 	mt, _, err := mime.ParseMediaType(req.Header.Get("Content-Type"))
 	if err != nil || !slices.Contains(f.Accept, mt) {
-		problem(w, http.StatusUnsupportedMediaType, codeUnsupportedMedia, "this file takes only the media types "+strings.Join(f.Accept, ", "))
+		problem(w, http.StatusUnsupportedMediaType, model.CodeUnsupportedMedia, "this file takes only the media types "+strings.Join(f.Accept, ", "))
 		return
 	}
 	if req.ContentLength > f.MaxSize {
@@ -81,23 +78,24 @@ func (h resourceHandler) upload(w http.ResponseWriter, req *http.Request, name s
 	}
 	rc := http.NewResponseController(w)
 	now := time.Now()
-	limit := uploadIdle + time.Duration(f.MaxSize/uploadRate)*time.Second
-	body := bufio.NewReader(http.MaxBytesReader(w, deadlineReader{rc, req.Body, uploadIdle, now.Add(limit)}, f.MaxSize))
+	idle, answer := uploadIdle.Get(), uploadAnswer.Get()
+	limit := idle + time.Duration(f.MaxSize/uploadRate.Get())*time.Second
+	body := bufio.NewReader(http.MaxBytesReader(w, deadlineReader{rc, req.Body, idle, now.Add(limit)}, f.MaxSize))
 	head, err := body.Peek(512)
-	_ = rc.SetWriteDeadline(time.Now().Add(uploadAnswer)) // the answer, whatever it is, may come long after the server's own write deadline began
+	_ = rc.SetWriteDeadline(time.Now().Add(answer)) // the answer, whatever it is, may come long after the server's own write deadline began
 	if _, big := errors.AsType[*http.MaxBytesError](err); big {
 		tooLarge(w, f)
 		return
 	} else if err != nil && !errors.Is(err, io.EOF) {
-		problem(w, http.StatusBadRequest, codeInvalidBody, "the body could not be read")
+		problem(w, http.StatusBadRequest, model.CodeInvalidBody, "the body could not be read")
 		return
 	}
 	if sniffed := http.DetectContentType(head); (strings.HasPrefix(sniffed, "text/html") || strings.HasPrefix(sniffed, "text/xml")) && !slices.Contains(markup, mt) {
-		problem(w, http.StatusUnsupportedMediaType, codeUnsupportedMedia, "the body is HTML or XML, which this file's media type does not say")
+		problem(w, http.StatusUnsupportedMediaType, model.CodeUnsupportedMedia, "the body is HTML or XML, which this file's media type does not say")
 		return
 	}
 	id, fname := model.NewID(), uploadName(req.Header.Get("Content-Disposition"))
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), limit+uploadAnswer)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(req.Context()), limit+answer)
 	defer cancel()
 	if err := h.files.rows.NewFile(ctx, model.FileRow{ID: id, Name: fname, ContentType: mt, CreatedBy: a.ID, CreatedAt: model.AtFrom(req.Context())}); err != nil {
 		h.fail(w, req, err)
@@ -107,7 +105,7 @@ func (h resourceHandler) upload(w http.ResponseWriter, req *http.Request, name s
 	if err == nil {
 		err = h.files.rows.StoreFile(ctx, id, size, sum)
 	}
-	_ = rc.SetWriteDeadline(time.Now().Add(uploadAnswer)) // a 413 or a 400 found late in the body is answered too
+	_ = rc.SetWriteDeadline(time.Now().Add(answer)) // a 413 or a 400 found late in the body is answered too
 	if err != nil {
 		h.undo(req, id)
 		if _, big := errors.AsType[*http.MaxBytesError](err); big {
@@ -115,7 +113,7 @@ func (h resourceHandler) upload(w http.ResponseWriter, req *http.Request, name s
 		} else if errors.Is(err, model.ErrFileNotPending) || ctx.Err() != nil {
 			h.fail(w, req, err)
 		} else if isRead(err) {
-			problem(w, http.StatusBadRequest, codeInvalidBody, "the upload was cut or too slow")
+			problem(w, http.StatusBadRequest, model.CodeInvalidBody, "the upload was cut or too slow")
 		} else {
 			h.fail(w, req, err)
 		}
@@ -131,7 +129,7 @@ func isRead(err error) bool {
 }
 
 func tooLarge(w http.ResponseWriter, f model.Field) {
-	problem(w, http.StatusRequestEntityTooLarge, codeBodyTooLarge, "this file takes at most "+strconv.FormatInt(f.MaxSize, 10)+" bytes")
+	problem(w, http.StatusRequestEntityTooLarge, model.CodeBodyTooLarge, "this file takes at most "+strconv.FormatInt(f.MaxSize, 10)+" bytes")
 }
 
 // undo takes the row and the bytes of a failed upload away, whatever the client did to its request.

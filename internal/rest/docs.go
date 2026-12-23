@@ -4,7 +4,6 @@
 package rest
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -13,12 +12,12 @@ import (
 	"strings"
 )
 
-// Docs is a parsed OpenAPI fragment of the routes a module serves itself (see ParseDocs, WithDocs).
+// Docs is an OpenAPI fragment of the routes a module serves itself (see WithDocs).
 type Docs struct {
 	Paths   map[string]obj
 	Schemas obj
 	Tags    []obj
-	Extra   map[string]any // the top-level members z0 itself adds to the document (x-z0-settings); ParseDocs never fills it, so no member of a fragment collides
+	Extra   map[string]any // the top-level members z0 itself adds to the document (x-z0-settings); no member of a route's fragment collides
 }
 
 var httpMethods = []string{"get", "put", "post", "delete", "options", "head", "patch", "trace"}
@@ -29,51 +28,6 @@ var pathItemMembers = []string{"summary", "description", "parameters", "servers"
 var schemaName = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 
 const schemaRef = "#/components/schemas/"
-
-// ParseDocs reads a fragment {"paths": {...}, "components": {"schemas": {...}}, "tags": [...]}, every member optional and no other.
-func ParseDocs(raw []byte) (Docs, error) {
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &top); err != nil && strings.Contains(err.Error(), "max depth") {
-		return Docs{}, errors.New("WithDocs: the fragment is too deeply nested")
-	} else if err != nil || top == nil {
-		return Docs{}, errors.New("WithDocs: the fragment is not a JSON object")
-	}
-	var d Docs
-	var errs []error
-	for _, k := range slices.Sorted(maps.Keys(top)) {
-		var err error
-		switch k {
-		case "paths":
-			err = json.Unmarshal(top[k], &d.Paths)
-		case "tags":
-			err = json.Unmarshal(top[k], &d.Tags)
-		case "components":
-			var c map[string]json.RawMessage
-			if err = json.Unmarshal(top[k], &c); err != nil {
-				break
-			}
-			for _, ck := range slices.Sorted(maps.Keys(c)) {
-				if ck != "schemas" {
-					errs = append(errs, fmt.Errorf("WithDocs: components.%s: only components.schemas may be given", ck))
-				}
-			}
-			if c["schemas"] != nil {
-				err = json.Unmarshal(c["schemas"], &d.Schemas)
-			}
-		default:
-			errs = append(errs, fmt.Errorf("WithDocs: member %q: only paths, components and tags may be given", k))
-		}
-		if err != nil {
-			errs = append(errs, fmt.Errorf("WithDocs: %s is not of the shape OpenAPI gives it: %v", k, err))
-		}
-	}
-	for _, t := range d.Tags {
-		if name, _ := t["name"].(string); name == "" {
-			errs = append(errs, errors.New("WithDocs: a tag has no name"))
-		}
-	}
-	return d, errors.Join(errs...)
-}
 
 // mergeDocs puts the fragments in doc (paths, schemas, tags are those z0 generated). A public route must not need the bearer token of
 // the document: an operation that states no security gets security: [], one that states a requirement is refused. A path or a schema
@@ -103,6 +57,9 @@ func mergeDocs(doc obj, docs []Docs) error {
 					errs = append(errs, fmt.Errorf("WithDocs: %s %q is not an operation", m, p))
 				case !has:
 					op["security"] = []any{}
+				case isBearer(s) && doc["security"] == nil: // an app with no token: no operation of the document asks one
+					op["security"] = []any{}
+				case isBearer(s):
 				case !isEmptyList(s):
 					errs = append(errs, fmt.Errorf("WithDocs: %s %q states a security requirement: a public route states security: []", m, p))
 				}
@@ -148,6 +105,17 @@ func mergeDocs(doc obj, docs []Docs) error {
 		doc["tags"] = tags
 	}
 	return nil
+}
+
+// isBearer says v is the requirement of the bearer token, with or without scope names: [{"bearer": [...]}].
+func isBearer(v any) bool {
+	l, _ := v.([]any)
+	if len(l) != 1 {
+		return false
+	}
+	o, ok := l[0].(obj)
+	_, names := o["bearer"].([]any)
+	return ok && len(o) == 1 && names
 }
 
 func has(m obj, k string) bool { _, ok := m[k]; return ok }

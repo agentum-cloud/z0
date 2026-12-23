@@ -5,9 +5,7 @@ package postgres_test
 
 import (
 	"context"
-	"crypto/rand"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -15,98 +13,71 @@ import (
 	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
-	"github.com/agentum-cloud/z0/internal/storetest"
+	"github.com/agentum-cloud/z0/internal/testdb"
+	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// defaultDSN is a PostgreSQL 18 on the local machine (user and password z0, port 5464); Z0_TEST_PG overrides it.
-const defaultDSN = "postgres://z0:z0@127.0.0.1:5464/postgres"
-
-func testDSN() string {
-	if dsn := os.Getenv("Z0_TEST_PG"); dsn != "" {
-		return dsn
-	}
-	return defaultDSN
-}
-
-// newDB makes a database of its own for one test and drops it afterwards.
-// The tests are skipped when no PostgreSQL answers.
-func newDB(t testing.TB, rs []model.Resource) *pgxpool.Pool {
-	t.Helper()
-	dsn := testDSN()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	admin, err := pgxpool.New(ctx, dsn)
-	if err == nil {
-		err = admin.Ping(ctx)
-	}
-	if err != nil {
-		storetest.NoPostgres(t, dsn, err)
-	}
-	t.Cleanup(admin.Close)
-
-	var b [6]byte
-	rand.Read(b[:])
-	name := fmt.Sprintf("z0_test_%x", b)
-	if _, err := admin.Exec(context.Background(), "CREATE DATABASE "+name); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _, _ = admin.Exec(context.Background(), "DROP DATABASE "+name+" WITH (FORCE)") })
-
-	cfg, err := pgxpool.ParseConfig(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.ConnConfig.Database = name
-	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-
-	ddl, err := migrate.DDL(rs, model.OutboxTable, model.FilesTable, model.FileChunksTable)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(context.Background(), ddl); err != nil {
-		t.Fatal(err)
-	}
-	return pool
-}
+// newDB is testdb.NewDB for a slice of Resources.
+func newDB(t testing.TB, rs []model.Resource) *pgxpool.Pool { return testdb.NewDB(t, rs...) }
 
 func newStore(t *testing.T, rs []model.Resource) model.Store {
 	return newStoreOver(t, newDB(t, rs), rs...)
 }
 
-// newStoreOver is the Store over a database that newDB made (the Resources of storetest when none are given).
+// newStoreOver is the Store over a database that newDB made (the Resources of the suite when none are given).
 func newStoreOver(t *testing.T, db *pgxpool.Pool, rs ...model.Resource) model.Store {
 	if len(rs) == 0 {
-		rs = storetest.Resources()
+		rs = Resources()
 	}
-	s, err := postgres.New(context.Background(), db, rs, model.OutboxTable)
+	s, err := postgres.New(context.Background(), db, rs, model.OutboxTable, model.OutboxInstancesTable)
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.Keys = sealKeys
 	return s
 }
 
-func TestStore(t *testing.T)          { storetest.Run(t, newStore) }
-func TestStoreOutbox(t *testing.T)    { storetest.RunOutbox(t, newStore) }
-func TestStoreFiles(t *testing.T)     { storetest.RunFiles(t, newStore) }
-func TestStoreFileClaim(t *testing.T) { storetest.RunFileClaim(t, newStore) }
-func TestStoreFileServe(t *testing.T) { storetest.RunFileServe(t, newStore) }
-func TestStoreFileSweep(t *testing.T) { storetest.RunFileSweep(t, newStore) }
+// sealKeys are the key encryption keys of a Store of the tests that writes a Secret.
+var sealKeys, _ = model.NewKeys([]byte("0123456789abcdef0123456789abcdef"))
+
+func TestStore(t *testing.T) {
+	t.Parallel()
+	Run(t, newStore)
+}
+func TestStoreOutbox(t *testing.T) {
+	t.Parallel()
+	RunOutbox(t, newStore)
+}
+func TestStoreFiles(t *testing.T) {
+	t.Parallel()
+	RunFiles(t, newStore)
+}
+func TestStoreFileClaim(t *testing.T) {
+	t.Parallel()
+	RunFileClaim(t, newStore)
+}
+func TestStoreFileServe(t *testing.T) {
+	t.Parallel()
+	RunFileServe(t, newStore)
+}
+func TestStoreFileSweep(t *testing.T) {
+	t.Parallel()
+	RunFileSweep(t, newStore)
+}
 
 // claim_exclusive costs a runner no waiting: while one runner holds a claim that is not committed yet, another claims a different
 // message at once, instead of waiting for the first (FOR UPDATE SKIP LOCKED; plain FOR UPDATE would make it wait, or retry).
 func TestAClaimDoesNotWaitForARunnerThatHasNotCommitted(t *testing.T) {
-	s := newStore(t, storetest.Resources())
+	t.Parallel()
+	s := newStore(t, Resources())
+	testdb.Runs(t, s, "h")
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 	if err := s.Do(t.Context(), func(tx model.Tx) error {
 		for i := range 2 {
-			if err := tx.Enqueue(model.Message{ID: model.NewID(), Handler: "h", Resource: "order", RecordID: model.NewID(), Op: "create", Version: 1, At: at.Add(time.Duration(i))}); err != nil {
+			if err := tx.EnqueueAll([]model.Message{model.Message{ID: model.NewID(), Handler: "h", Resource: "order", RecordID: model.NewID(), Op: "create", Version: 1, At: at.Add(time.Duration(i))}}); err != nil {
 				return err
 			}
 		}
@@ -117,7 +88,7 @@ func TestAClaimDoesNotWaitForARunnerThatHasNotCommitted(t *testing.T) {
 	holding, release, done := make(chan string, 8), make(chan struct{}), make(chan error) // a transaction PostgreSQL cannot serialize runs again: its sends must not block
 	go func() {
 		done <- s.Do(t.Context(), func(tx model.Tx) error {
-			m, ok, err := tx.Claim("a", "h", at, time.Minute)
+			m, ok, err := testdb.Claim(tx, "a", "h", at, time.Minute)
 			if err != nil || !ok {
 				return fmt.Errorf("first claim: %v %v", ok, err)
 			}
@@ -130,7 +101,7 @@ func TestAClaimDoesNotWaitForARunnerThatHasNotCommitted(t *testing.T) {
 	got := make(chan model.Message, 8)
 	go func() {
 		_ = s.Do(t.Context(), func(tx model.Tx) error {
-			m, ok, err := tx.Claim("b", "h", at, time.Minute)
+			m, ok, err := testdb.Claim(tx, "b", "h", at, time.Minute)
 			if err != nil || !ok {
 				m = model.Message{}
 			}
@@ -143,7 +114,7 @@ func TestAClaimDoesNotWaitForARunnerThatHasNotCommitted(t *testing.T) {
 		if m.ID == "" || m.ID == first {
 			t.Errorf("the second runner got %q, the first holds %q", m.ID, first)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Error("the second claim waited for the first runner's uncommitted claim")
 	}
 	close(release)
@@ -151,13 +122,46 @@ func TestAClaimDoesNotWaitForARunnerThatHasNotCommitted(t *testing.T) {
 		t.Fatal(err)
 	}
 }
-func TestStoreRunner(t *testing.T)    { storetest.RunRunner(t, newStore) }
-func TestStoreAPI(t *testing.T)       { storetest.RunAPI(t, newStore) }
-func TestStorePolicyAPI(t *testing.T) { storetest.RunPolicyAPI(t, newStore) }
+func TestStoreRunner(t *testing.T) {
+	t.Parallel()
+	RunRunner(t, newStore)
+}
+func TestStoreAPI(t *testing.T) {
+	t.Parallel()
+	RunAPI(t, newStore)
+}
 
-// TestWritesRunAtSerializable pins the project rule: every write transaction is SERIALIZABLE.
-func TestWritesRunAtSerializable(t *testing.T) {
-	s, err := postgres.New(context.Background(), newDB(t, storetest.Resources()), storetest.Resources())
+//testhygiene:serial slog.SetDefault: it reads the process log
+func TestStorePolicyAPI(t *testing.T) { RunPolicyAPI(t, newStore) }
+
+// The whole API holds when every write runs twice, as after a 40001: a write closure that keeps state across runs breaks only here.
+func TestStoreRunsAgain(t *testing.T) {
+	t.Parallel()
+	RunAPI(t, func(t *testing.T, rs []model.Resource) model.Store { return Rerun(newStore(t, rs)) })
+}
+
+func TestCreatedKindVia(t *testing.T) {
+	t.Parallel()
+	RunCreatedKindVia(t, newStore)
+}
+func TestMatchReadsInTx(t *testing.T) {
+	t.Parallel()
+	MatchReadsInTx(t, newStore)
+}
+func TestMatchReaderIsReadOnly(t *testing.T) {
+	t.Parallel()
+	MatchReaderIsReadOnly(t, newStore)
+}
+func TestMatchRerunsOnRetry(t *testing.T) {
+	t.Parallel()
+	MatchRerunsOnRetry(t, newStore)
+}
+
+// TestRunBeginsAtSerializableByDefault pins the default of Run and of Store.Do: with no option the transaction is SERIALIZABLE. A case that chooses
+// another level says so in its RunOptions (ReadOnly, ReadCommitted) and has its own test (TestRunLevelsAreTheOptions).
+func TestRunBeginsAtSerializableByDefault(t *testing.T) {
+	t.Parallel()
+	s, err := postgres.New(context.Background(), newDB(t, Resources()), Resources())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,8 +175,9 @@ func TestWritesRunAtSerializable(t *testing.T) {
 }
 
 func TestNewNeedsTheTables(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil) // a database without the tables
-	if _, err := postgres.New(context.Background(), pool, storetest.Resources()); err == nil || !strings.Contains(err.Error(), "does not exist") {
+	if _, err := postgres.New(context.Background(), pool, Resources()); err == nil || !strings.Contains(err.Error(), "does not exist") {
 		t.Fatalf("New on a database without tables: %v", err)
 	}
 }
@@ -181,7 +186,8 @@ func TestNewNeedsTheTables(t *testing.T) {
 // serialization is run again while the time budget lasts (retry_test.go has the end of it), a
 // unique violation is run again once.
 func TestRetryRules(t *testing.T) {
-	s, err := postgres.New(context.Background(), newDB(t, storetest.Resources()), storetest.Resources())
+	t.Parallel()
+	s, err := postgres.New(context.Background(), newDB(t, Resources()), Resources())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,6 +225,7 @@ func TestRetryRules(t *testing.T) {
 // The columns the Store writes are the columns of the Realm that migrate.DDL
 // plans: both come from model.Resource.Columns, and this shows it.
 func TestTheStoreWritesTheColumnsOfTheRealm(t *testing.T) {
+	t.Parallel()
 	rs := []model.Resource{{Name: "order", Plural: "orders", Fields: []model.Field{
 		{Name: "number", Type: model.String, MaxLength: 100, Unique: true},
 		{Name: "total", Type: model.Int, Optional: true, Filter: true},

@@ -5,6 +5,7 @@ package rest
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -149,6 +150,7 @@ func bodyFor(fields []any, salt string, only func(map[string]any) bool) string {
 }
 
 func TestAClientThatKnowsOnlyTheEntry(t *testing.T) {
+	t.Parallel()
 	w := &walker{t: t, h: twoResources(t), seen: map[string]bool{"/": true}}
 
 	// the entry, and the resource by its name
@@ -222,8 +224,21 @@ func TestAClientThatKnowsOnlyTheEntry(t *testing.T) {
 		t.Fatalf("restore: %d %s", rec.Code, rec.Body)
 	}
 
-	// an update from the fields of the record
-	rec, replaced := w.run(back, "update", bodyFor(fields, "replaced", func(f map[string]any) bool { return f["required"] == true }))
+	// an update from the record it got, as a form starts: the form's required fields get new values, the other writable fields keep theirs
+	rf := back["_fields"].([]any)
+	body := map[string]any{}
+	for _, f := range rf {
+		if name := f.(map[string]any)["name"].(string); f.(map[string]any)["readOnly"] != true && back[name] != nil {
+			body[name] = back[name]
+		}
+	}
+	var changed map[string]any
+	if err := json.Unmarshal([]byte(bodyFor(rf, "replaced", func(f map[string]any) bool { return f["required"] == true })), &changed); err != nil {
+		t.Fatal(err)
+	}
+	maps.Copy(body, changed)
+	b, _ := json.Marshal(body)
+	rec, replaced := w.run(back, "update", string(b))
 	if rec.Code != 200 || replaced["title"] != "replaced" && !strings.HasPrefix(replaced["title"].(string), "replaced") {
 		t.Fatalf("update: %d %s", rec.Code, rec.Body)
 	}

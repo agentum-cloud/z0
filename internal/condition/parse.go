@@ -1,8 +1,8 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Package condition is a condition written as data: a tree of z0's own filter nodes (Eq, In, Gt, Gte, Lt, Lte, Any, All, Exists) in
-// JSON, whose values may be references to a run and offsets of an instant. It parses and writes that JSON; a later step turns a
+// Package condition is a condition written as data: a tree of z0's own filter nodes (Eq, In, Gt, Gte, Lt, Lte, Any, All) in
+// JSON, whose values may be references to a run, offsets of an instant, arithmetic, and named inputs that read an aggregate of another resource. It parses and writes that JSON; a later step turns a
 // condition into an ordinary filter, which the engine's one evaluator judges.
 //
 // A document is read in bounded steps: its size is checked before any decoding, its raw nesting and the members of an object are
@@ -18,19 +18,22 @@ import (
 	"io"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// The bounds of a document. A condition's tree is cut off at the depth, node and Exists counts of a scope (model.MaxScopeDepth,
-// MaxScopeNodes, MaxScopeExists: a condition that passes them is one Resource.Scope accepts); a list holds at most MaxIn values, so a
-// tree binds at most 64 x 200 = 12,800 parameters, under the 65,535 of one PostgreSQL statement.
+// The bounds of a document. A condition's tree is cut off at the depth and node counts of a scope (model.MaxScopeDepth,
+// MaxScopeNodes; the aggregates are bounded when the scope is built, model.MaxScopeAggregates: a condition that passes them is one
+// Resource.Scope accepts, which counts an aggregate or a list written several times once); a list holds at most MaxIn values, so a
+// tree is bounded by cost (MaxScopeNodes is not a parameter count; the store counts the parameters of a statement before it sends it).
 const (
 	MaxBytes      = 256 << 10 // the most bytes of a document, checked before any decoding
 	MaxRawDepth   = 40        // the most levels of arrays and objects of a document, the top one counted
 	MaxMembers    = 16        // the most members of one object read: z0's grammar has at most four
-	MaxArray      = 256       // the most elements of a list read: an in holds 200, a group 64
+	MaxArray      = 256       // the most elements of a list read: an in holds 200, a group 64; the rows of a table read by Read only by MaxBytes
 	MaxStringLen  = 1024      // the most bytes of a string value or a name
 	MaxNumberLen  = 1000      // the most bytes of a number as written (numeric holds 1,000 digits)
-	maxFaults     = 100       // faults one document reports
+	MaxFaults     = 100       // faults one document reports
 	maxPointerLen = 1024      // the most bytes of a pointer in a fault
 	maxTokenLen   = 256       // the most bytes of one member name in a pointer
 )
@@ -78,28 +81,26 @@ func (e *Error) MarshalJSON() ([]byte, error) {
 
 // The codes of a parse fault.
 const (
-	FaultInvalidJSON    = "invalid_json"        // not one JSON value, or not UTF-8, or data after it
-	FaultTooLarge       = "too_large"           // more bytes than MaxBytes, a longer string or number than allowed
-	FaultTooDeep        = "too_deep"            // nested deeper than a scope (groups) or than MaxRawDepth (raw JSON)
-	FaultTooManyNodes   = "too_many_nodes"      // more conditions than a scope holds
-	FaultTooManyExists  = "too_many_exists"     // more exists nodes than a scope holds
-	FaultTooManyMembers = "too_many_members"    // an object of more than MaxMembers members
-	FaultDuplicateKey   = "duplicate_key"       // one member name twice in one object
-	FaultUnknownKey     = "unknown_key"         // a member the grammar does not have
-	FaultTwoOperators   = "two_operators"       // a node with more than one operator, group or exists
-	FaultMissingOp      = "missing_operator"    // a node with none
-	FaultMissingField   = "missing_field"       // an atom without its field, or an exists without its resource or field
-	FaultNotRefused     = "not_refused"         // `not` in any spelling: a condition says what is allowed, never what is not
-	FaultEmptyGroup     = "empty_group"         // an all, an any or an exists where with no member
-	FaultEmptyList      = "empty_list"          // an in with no value
-	FaultListTooLong    = "list_too_long"       // an in of more than MaxIn values
-	FaultWrongType      = "wrong_type"          // a member of the wrong JSON type
-	FaultNotScalar      = "value_not_scalar"    // a value that is an object (not a ref or a now), a list or null
-	FaultBadReference   = "bad_reference"       // a reference that is not $slot.field or $steps.name.field
-	FaultBadDuration    = "bad_duration"        // a now offset that is not a fixed duration of h, m and s
-	FaultCalendarUnit   = "calendar_unit"       // a now offset with a day, a week, a month or a year
-	FaultBadName        = "bad_name"            // a field, resource, slot or step name that is not an identifier
-	FaultForbidden      = "forbidden_character" // a string with a NUL character
+	FaultInvalidJSON        = "invalid_json"        // not one JSON value, or not UTF-8, or data after it
+	FaultTooLarge           = "too_large"           // more bytes than MaxBytes, a longer string or number than allowed
+	FaultTooDeep            = "too_deep"            // nested deeper than a scope (groups) or than MaxRawDepth (raw JSON)
+	FaultTooManyNodes       = "too_many_nodes"      // more conditions than a scope holds
+	FaultTooManyMembers     = "too_many_members"    // an object of more than MaxMembers members
+	FaultDuplicateKey       = "duplicate_key"       // one member name twice in one object
+	FaultUnknownKey         = "unknown_key"         // a member the grammar does not have
+	FaultTwoOperators       = "two_operators"       // a node with more than one operator or group
+	FaultMissingOp          = "missing_operator"    // a node with none
+	FaultMissingField       = "missing_field"       // an atom without its field, or an aggregate without its resource or field
+	FaultEmptyGroup         = "empty_group"         // an all or an any with no member
+	FaultEmptyList          = "empty_list"          // an in with no value
+	FaultListTooLong        = "list_too_long"       // an in of more than MaxIn values
+	FaultWrongType          = "wrong_type"          // a member of the wrong JSON type
+	FaultNotScalar          = "value_not_scalar"    // a value that is an object (not a ref or a now), a list or null
+	FaultBadReference       = "bad_reference"       // a reference that is not $slot.field or $steps.name.field
+	FaultBadDuration        = "bad_duration"        // a now offset that is not a fixed duration of h, m and s
+	FaultCalendarUnit       = "calendar_unit"       // a now offset with a day, a week, a month or a year
+	FaultBadName            = "bad_name"            // a field, resource, slot or step name that is not an identifier
+	FaultForbiddenCharacter = "forbidden_character" // a string with a NUL character
 )
 
 // seg is one step of a path: a member name or an array index.
@@ -111,16 +112,16 @@ type seg struct {
 
 // faults collects the faults of one document; path is the position being read, kept as segments and written out only by add.
 type faults struct {
-	list []Fault
-	path []seg
+	list  []Fault
+	path  []seg
+	table bool // read by Read: the top "rows" list is bounded by MaxBytes only
+	saved bool // read by ReadSaved: MaxBytes was measured when the document was saved
 }
 
 func (f *faults) push(name string) { f.path = append(f.path, seg{name: name, key: true}) }
 func (f *faults) pushIdx(i int)    { f.path = append(f.path, seg{idx: i}) }
 func (f *faults) pop()             { f.path = f.path[:len(f.path)-1] }
-func (f *faults) full() bool       { return len(f.list) >= maxFaults }
-
-var pointerEscape = strings.NewReplacer("~", "~0", "/", "~1")
+func (f *faults) full() bool       { return len(f.list) >= MaxFaults }
 
 // pointer writes the pointer of the path and extra (a member name below it, "" for none), cut to maxPointerLen at a character boundary.
 func (f *faults) pointer(extra string, hasExtra bool) string {
@@ -128,7 +129,7 @@ func (f *faults) pointer(extra string, hasExtra bool) string {
 	w := func(s seg) {
 		b.WriteByte('/')
 		if s.key {
-			b.WriteString(pointerEscape.Replace(cut(s.name, maxTokenLen)))
+			b.WriteString(model.PointerToken(cut(s.name, maxTokenLen)))
 		} else {
 			fmt.Fprint(&b, s.idx)
 		}
@@ -184,83 +185,105 @@ func quote(s string) string {
 	return string(b)
 }
 
-type kind uint8
+// JSONKind is the kind of a JSON value Read gives.
+type JSONKind uint8
 
 const (
-	kNull kind = iota
-	kBool
-	kNum
-	kStr
-	kObj
-	kArr
+	NullValue JSONKind = iota
+	BoolValue
+	NumberValue
+	StringValue
+	ObjectValue
+	ArrayValue
 )
 
-// jv is a JSON value as read: its members in document order.
-type jv struct {
-	k   kind
-	s   string // a string, or a number as written
-	b   bool
-	mem []member
-	arr []jv
+// JSON is a JSON value as read: its members in document order.
+type JSON struct {
+	Kind    JSONKind
+	Str     string // a string, or a number as written
+	Bool    bool
+	Members []Member
+	Elems   []JSON
 }
 
-type member struct {
-	name string
-	v    jv
+// Member is one member of an object, as written.
+type Member struct {
+	Name  string
+	Value JSON
 }
 
-func (k kind) String() string {
+func (k JSONKind) String() string {
 	return [...]string{"null", "a boolean", "a number", "a string", "an object", "a list"}[k]
+}
+
+// Read reads one JSON document of data under the bounds of a condition (MaxBytes, MaxRawDepth, MaxMembers, MaxArray, MaxStringLen,
+// MaxNumberLen), the one reader of a document of z0 (a condition, a decision table): a tree with the members in document order. The
+// "rows" of the top object are bounded by MaxBytes alone: a permission table has no row limit (a value table counts its own). A
+// repeated member is a fault at the second, whose value is skipped, and the reading goes on; ok is false for a document that is not
+// JSON or passes a bound, and then there is no tree.
+func Read(data []byte) (v JSON, fs []Fault, ok bool) {
+	f := faults{table: true}
+	v, ok = readDoc(data, &f)
+	return v, f.list, ok
+}
+
+// ReadSaved is Read of a stored document, which its save measured against MaxBytes: the bytes are not measured again, since the same
+// document encoded again may be longer (Go's encoder writes <, >, &, U+2028 and U+2029 in six bytes, and PostgreSQL's jsonb writes 1e5 as
+// 100000). Every other bound holds.
+func ReadSaved(data []byte) (v JSON, fs []Fault, ok bool) {
+	f := faults{table: true, saved: true}
+	v, ok = readDoc(data, &f)
+	return v, f.list, ok
 }
 
 // readDoc reads one JSON value of data into a tree. A repeated member name is a fault at the second (its value is skipped, the first
 // stays); a document that is not JSON, or passes a bound, is one fault and no tree.
-func readDoc(data []byte, f *faults) (jv, bool) {
-	if len(data) > MaxBytes {
+func readDoc(data []byte, f *faults) (JSON, bool) {
+	if len(data) > MaxBytes && !f.saved {
 		f.add(FaultTooLarge, "the condition is larger than %d bytes", MaxBytes)
-		return jv{}, false
+		return JSON{}, false
 	}
 	d := jsontext.NewDecoder(bytes.NewReader(data), jsontext.AllowDuplicateNames(true))
 	v, ok := readValue(d, f, 1)
 	if !ok {
-		return jv{}, false
+		return JSON{}, false
 	}
 	if _, err := d.ReadToken(); !errors.Is(err, io.EOF) {
 		f.add(FaultInvalidJSON, "the condition is not one JSON value")
-		return jv{}, false
+		return JSON{}, false
 	}
 	return v, true
 }
 
-func readValue(d *jsontext.Decoder, f *faults, depth int) (jv, bool) {
+func readValue(d *jsontext.Decoder, f *faults, depth int) (JSON, bool) {
 	tok, err := d.ReadToken()
 	if err != nil {
 		f.add(FaultInvalidJSON, "the condition is not valid JSON")
-		return jv{}, false
+		return JSON{}, false
 	}
 	switch tok.Kind() {
 	case 'n':
-		return jv{k: kNull}, true
+		return JSON{Kind: NullValue}, true
 	case 't', 'f':
-		return jv{k: kBool, b: tok.Bool()}, true
+		return JSON{Kind: BoolValue, Bool: tok.Bool()}, true
 	case '"':
 		s := tok.String()
 		if len(s) > MaxStringLen {
 			f.add(FaultTooLarge, "a string is longer than %d bytes", MaxStringLen)
-			return jv{k: kStr}, true
+			return JSON{Kind: StringValue}, true
 		}
-		return jv{k: kStr, s: s}, true
+		return JSON{Kind: StringValue, Str: s}, true
 	case '0':
 		s := tok.String()
 		if len(s) > MaxNumberLen {
 			f.add(FaultTooLarge, "a number is longer than %d bytes", MaxNumberLen)
-			return jv{k: kNum, s: "0"}, true
+			return JSON{Kind: NumberValue, Str: "0"}, true
 		}
-		return jv{k: kNum, s: s}, true
+		return JSON{Kind: NumberValue, Str: s}, true
 	case '{', '[':
 		if depth >= MaxRawDepth {
 			f.add(FaultTooDeep, "the condition nests deeper than %d levels", MaxRawDepth)
-			return jv{}, false
+			return JSON{}, false
 		}
 		if tok.Kind() == '{' {
 			return readObject(d, f, depth)
@@ -268,22 +291,22 @@ func readValue(d *jsontext.Decoder, f *faults, depth int) (jv, bool) {
 		return readArray(d, f, depth)
 	}
 	f.add(FaultInvalidJSON, "the condition is not valid JSON")
-	return jv{}, false
+	return JSON{}, false
 }
 
-func readObject(d *jsontext.Decoder, f *faults, depth int) (jv, bool) {
-	out := jv{k: kObj}
+func readObject(d *jsontext.Decoder, f *faults, depth int) (JSON, bool) {
+	out := JSON{Kind: ObjectValue}
 	over := false
 	for d.PeekKind() != '}' {
 		nt, err := d.ReadToken()
 		if err != nil || nt.Kind() != '"' {
 			f.add(FaultInvalidJSON, "the condition is not valid JSON")
-			return jv{}, false
+			return JSON{}, false
 		}
 		name := nt.String()
 		dup := false
-		for _, m := range out.mem {
-			if m.name == name {
+		for _, m := range out.Members {
+			if m.Name == name {
 				dup = true
 				break
 			}
@@ -291,19 +314,19 @@ func readObject(d *jsontext.Decoder, f *faults, depth int) (jv, bool) {
 		switch {
 		case dup:
 			f.addAt(name, FaultDuplicateKey, "the member %q is given twice", cut(name, maxTokenLen))
-		case len(out.mem) >= MaxMembers:
+		case len(out.Members) >= MaxMembers:
 			if !over {
 				f.add(FaultTooManyMembers, "an object has more than %d members", MaxMembers)
 				over = true
 			}
 		}
 		if over || f.full() { // the document is refused: no more of it is read
-			return jv{}, false
+			return JSON{}, false
 		}
-		if dup || len(out.mem) >= MaxMembers {
+		if dup || len(out.Members) >= MaxMembers {
 			if err := d.SkipValue(); err != nil {
 				f.add(FaultInvalidJSON, "the condition is not valid JSON")
-				return jv{}, false
+				return JSON{}, false
 			}
 			continue
 		}
@@ -311,28 +334,29 @@ func readObject(d *jsontext.Decoder, f *faults, depth int) (jv, bool) {
 		v, ok := readValue(d, f, depth+1)
 		f.pop()
 		if !ok {
-			return jv{}, false
+			return JSON{}, false
 		}
-		out.mem = append(out.mem, member{name, v})
+		out.Members = append(out.Members, Member{name, v})
 	}
 	_, _ = d.ReadToken() // the }
 	return out, true
 }
 
-func readArray(d *jsontext.Decoder, f *faults, depth int) (jv, bool) {
-	out := jv{k: kArr}
+func readArray(d *jsontext.Decoder, f *faults, depth int) (JSON, bool) {
+	out := JSON{Kind: ArrayValue}
+	rows := f.table && len(f.path) == 1 && f.path[0].key && f.path[0].name == "rows"
 	for d.PeekKind() != ']' {
-		if len(out.arr) >= MaxArray {
+		if len(out.Elems) >= MaxArray && !rows {
 			f.add(FaultListTooLong, "a list has more than %d members", MaxArray)
-			return jv{}, false // refused: no more of it is read
+			return JSON{}, false // refused: no more of it is read
 		}
-		f.pushIdx(len(out.arr))
+		f.pushIdx(len(out.Elems))
 		v, ok := readValue(d, f, depth+1)
 		f.pop()
 		if !ok {
-			return jv{}, false
+			return JSON{}, false
 		}
-		out.arr = append(out.arr, v)
+		out.Elems = append(out.Elems, v)
 	}
 	_, _ = d.ReadToken() // the ]
 	return out, true

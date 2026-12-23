@@ -71,6 +71,7 @@ func handWritten(t *testing.T, hand string) (diff string, lint []migrate.Diagnos
 // and a PostgreSQL generated column (the one an audit or a total uses) that replaces the column z0 declares. Check, a second Diff and
 // the start check (Drift) find nothing to change (so no DROP DEFAULT and no DROP EXPRESSION is ever written), and Lint only the DROP COLUMN of the author's own file.
 func TestWhatTheAuthorGivesAGeneratedColumnSurvivesTheMigrations(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		hand  string
 		lints int // Lint flags the DROP COLUMN of the generated column's own file, which is the author's
@@ -91,6 +92,7 @@ ALTER TABLE sales ADD COLUMN total bigint GENERATED ALWAYS AS (qty * 2) STORED;`
 
 // The column of a field that is not Generated is still held to its declaration: a default the author adds to it is a change.
 func TestADefaultOnAFieldThatIsNotGeneratedIsStillADifference(t *testing.T) {
+	t.Parallel()
 	diff, _, drift, check := handWritten(t, `ALTER TABLE sales ALTER COLUMN qty SET DEFAULT 5;`)
 	if check == nil || !strings.Contains(diff, "DROP DEFAULT") || len(drift) == 0 {
 		t.Errorf("Check: %v; Diff wrote %q; Drift %v, want a difference", check, diff, drift)

@@ -5,7 +5,6 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"maps"
 	"slices"
 
@@ -17,14 +16,11 @@ import (
 // refused write leaves no claim. A claim that does not change a row is one answer, whatever the reason (the file is another's, held,
 // pending, doomed or absent): the client cannot tell them apart. It runs after the Rule and the Hook accepted the record. A delete keeps
 // the claim (a restore brings the file back) and a restore changes no field.
+// Law: Files.one_owner
 func claimFiles(ctx context.Context, tx model.Tx, r model.Resource, old, rec model.Record, by model.Stamp) error {
 	fields := r.FileFields()
 	if len(fields) == 0 {
 		return nil
-	}
-	ft, ok := tx.(model.FileTx)
-	if !ok {
-		return errors.New("z0: the store keeps no files")
 	}
 	id, _ := rec["id"].(string)
 	actor := model.ActorFrom(ctx).ID
@@ -36,14 +32,14 @@ func claimFiles(ctx context.Context, tx model.Tx, r model.Resource, old, rec mod
 			continue
 		}
 		if was != "" {
-			if err := ft.ReleaseFile(was, r.Name, id, f.Name, by.At); err != nil {
+			if err := tx.ReleaseFile(was, r.Name, id, f.Name, by.At); err != nil {
 				return err
 			}
 		}
 		if now == "" {
 			continue
 		}
-		claimed, err := ft.ClaimFile(now, actor, r.Name, id, f.Name, f.Accept, f.MaxSize)
+		claimed, err := tx.ClaimFile(now, actor, r.Name, id, f.Name, f.Accept, f.MaxSize)
 		if err != nil {
 			return err
 		}
@@ -65,10 +61,6 @@ func withFileMeta(tx model.Tx, r model.Resource, recs []model.Record) error {
 	if len(fields) == 0 || len(recs) == 0 {
 		return nil
 	}
-	ft, ok := tx.(model.FileTx)
-	if !ok {
-		return errors.New("z0: the store keeps no files")
-	}
 	var ids []string
 	for _, rec := range recs {
 		for _, f := range fields {
@@ -80,7 +72,7 @@ func withFileMeta(tx model.Tx, r model.Resource, recs []model.Record) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	meta, err := ft.FileMeta(ids)
+	meta, err := tx.FileMeta(ids)
 	if err != nil {
 		return err
 	}
@@ -101,7 +93,7 @@ func withFileMeta(tx model.Tx, r model.Resource, recs []model.Record) error {
 			}
 		}
 		if out != nil {
-			recs[i] = out
+			recs[i] = out // #nosec G602 -- i ranges over recs
 		}
 	}
 	return nil

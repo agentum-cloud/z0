@@ -16,6 +16,7 @@ import (
 // The store stops reading at model.PageBytes: it weighs a row without its Secret fields, so the length of a page and its next
 // cursor do not depend on the size of a Secret (two stores that differ only in it give the same page).
 func TestThePageDoesNotDependOnTheSizeOfASecret(t *testing.T) {
+	t.Parallel()
 	vault := model.Link([]model.Resource{{Name: "vault", Plural: "vaults", Fields: []model.Field{
 		{Name: "memo", Type: model.Text}, {Name: "pin", Type: model.Text, Secret: true}}}})
 	page := func(secret string) (n int, bound string) {
@@ -23,6 +24,7 @@ func TestThePageDoesNotDependOnTheSizeOfASecret(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		store.Keys = sealKeys
 		memo := strings.Repeat("m", 25<<10)
 		for i := range 210 {
 			rec := model.StampCreate(model.Record{"id": fmt.Sprintf("00000000-0000-4000-8000-%012d", i), "memo": memo, "pin": secret}, model.Stamp{})
@@ -40,7 +42,10 @@ func TestThePageDoesNotDependOnTheSizeOfASecret(t *testing.T) {
 			}
 		}
 		n = model.PageLen(recs)
-		return n, model.EncodeCursor("created_at", false, nil, recs[n-1])
+		if bound, err = model.EncodeCursor("created_at", false, nil, recs[n-1]); err != nil {
+			t.Fatal(err)
+		}
+		return n, bound
 	}
 	small, smallNext := page("x")
 	big, bigNext := page(strings.Repeat("s", 25<<10))

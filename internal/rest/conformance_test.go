@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // These tests hold the code to docs/hypermedia.md, so that the text and what z0 sends are
@@ -95,14 +95,21 @@ func firstJSON(t *testing.T, s string) []byte {
 func sorted(s []string) []string { slices.Sort(s); return s }
 
 func TestTheTextNamesTheFieldMembersAndTheTypes(t *testing.T) {
+	t.Parallel()
 	text := spec(t)
 	var members []string
 	for _, r := range tableRows(section(t, text, "## 5. Fields")[:strings.Index(section(t, text, "## 5. Fields"), "### 5.1")]) {
 		members = append(members, ticks(r[0])...) // a row may name two: `minLength`, `maxLength`
 	}
 	emitted := map[string]bool{}
-	for _, r := range []model.Resource{ticket, noted, sealed} { // noted has a Comment, sealed an Immutable field
-		for _, f := range model.FieldDocs(r, nil) {
+	meant := model.Resource{Name: "meant", Plural: "meants", Fields: []model.Field{ // the meaning members: strict, label, title, a decimal, a file
+		{Name: "status", Type: model.String, Strict: true, Label: "Status"},
+		{Name: "name", Type: model.String, Title: true},
+		{Name: "amount", Type: model.Decimal, Precision: 12, Scale: 2},
+		{Name: "scan", Type: model.File, Accept: []string{"image/png"}, MaxSize: 100},
+	}}
+	for _, r := range []model.Resource{ticket, noted, sealed, meant} { // noted has a Comment, sealed an Immutable field
+		for _, f := range model.FieldDocs(r, nil, model.ReplaceSchema(r)) {
 			for k := range f {
 				emitted[k] = true
 			}
@@ -129,6 +136,7 @@ func TestTheTextNamesTheFieldMembersAndTheTypes(t *testing.T) {
 }
 
 func TestTheTextNamesTheControls(t *testing.T) {
+	t.Parallel()
 	text := spec(t)
 	want := map[string][3]any{} // name: method, on, needs
 	for _, r := range tableRows(section(t, text, "## 6. Controls")[:strings.Index(section(t, text, "## 6. Controls"), "### 6.1")]) {
@@ -166,7 +174,7 @@ func highTicketServer(t *testing.T) http.Handler {
 	t.Helper()
 	hi := ticket
 	hi.HighImpact = []model.Op{model.OpDelete}
-	h, err := Handler([]model.Resource{hi}, memstore.New(hi))
+	h, err := Handler([]model.Resource{hi}, testdb.NewStore(t, hi))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,6 +182,7 @@ func highTicketServer(t *testing.T) http.Handler {
 }
 
 func TestEveryMemberTheDocumentsHaveIsInTheText(t *testing.T) {
+	t.Parallel()
 	text := spec(t)
 	h := twoResources(t)
 	id := createTicket(t, h, `{"title":"abc"}`)
@@ -227,6 +236,7 @@ func TestEveryMemberTheDocumentsHaveIsInTheText(t *testing.T) {
 }
 
 func TestTheTextListsTheCodesAndTheSystemFields(t *testing.T) {
+	t.Parallel()
 	text := spec(t)
 	errs := section(t, text, "## 7. Errors")
 	known := map[string]bool{}
@@ -260,6 +270,7 @@ func TestTheTextListsTheCodesAndTheSystemFields(t *testing.T) {
 // TestTheExamplesOfTheTextAreWhatZ0Sends: the entry, a record and a problem of the text are
 // compared with real answers, with the id and the times of the example put in place.
 func TestTheExamplesOfTheTextAreWhatZ0Sends(t *testing.T) {
+	t.Parallel()
 	text := spec(t)
 	same := func(name string, got, want []byte) {
 		t.Helper()
@@ -293,6 +304,7 @@ func TestTheExamplesOfTheTextAreWhatZ0Sends(t *testing.T) {
 }
 
 func TestTheTextStaysShort(t *testing.T) {
+	t.Parallel()
 	if n := len(strings.Fields(spec(t))); n > 3500 {
 		t.Errorf("the specification has %d words; a document stays under 3,500", n)
 	}

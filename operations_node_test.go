@@ -4,7 +4,6 @@
 package z0
 
 import (
-	"context"
 	"encoding/json"
 	"reflect"
 	"strings"
@@ -17,14 +16,11 @@ import (
 type Docket struct{ Schema }
 
 func (Docket) Comment() string { return "a case file" }
-func (Docket) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-}
 func (Docket) Fields() []Field {
 	return []Field{Enum("state").Values("open", "closed").Default("open"), String("title").MaxLen(20)}
 }
-func (Docket) Moves() []Move {
-	return []Move{MoveTo("close", "state", "closed").From("open").Comment("close the case file")}
+func (Docket) Actions() []Action {
+	return []Action{Act("close").Sets("state", "closed").From("open").Comment("close the case file")}
 }
 
 func nodeOps(t *testing.T, schemas ...Interface) map[string]Operation {
@@ -60,8 +56,9 @@ func validates(t *testing.T, schema json.RawMessage, body string) bool {
 // TestANodeIsDrawnFromTheCatalogueRow: the label is the OpenAPI summary, the ports are ok and error, the group the resource, and the
 // description a move's or a resource's Comment.
 func TestANodeIsDrawnFromTheCatalogueRow(t *testing.T) {
+	t.Parallel()
 	ops := nodeOps(t, Purchase{}, Docket{})
-	_, ts := memoryApp(t, []Interface{Purchase{}, Docket{}})
+	_, ts := postgresApp(t, []Interface{Purchase{}, Docket{}})
 	_, _, doc := hdo(t, "GET", ts.URL+"/openapi.json", "")
 	var api struct {
 		Paths map[string]map[string]json.RawMessage
@@ -102,8 +99,9 @@ func TestANodeIsDrawnFromTheCatalogueRow(t *testing.T) {
 
 // TestAnInputSchemaIsWhatTheRouteAccepts: the schema of a body accepts a body the route answers 2xx to and refuses one it answers 400 to.
 func TestAnInputSchemaIsWhatTheRouteAccepts(t *testing.T) {
+	t.Parallel()
 	ops := nodeOps(t, Purchase{}, Docket{})
-	_, ts := memoryApp(t, []Interface{Docket{}})
+	_, ts := postgresApp(t, []Interface{Docket{}})
 	good, bad := `{"state":"open","title":"x"}`, `{"state":"open","title":"x","extra":1}`
 	if s, _, b := hdo(t, "POST", ts.URL+"/dockets", good); s != 201 || !validates(t, ops["create_docket"].InputSchema, good) {
 		t.Errorf("good create: %d %s", s, b)
@@ -123,15 +121,16 @@ func TestAnInputSchemaIsWhatTheRouteAccepts(t *testing.T) {
 	if ops["get_purchase"].InputSchema != nil || ops["pay_purchase"].InputSchema != nil || ops["list_purchases"].OutputSchema == nil {
 		t.Error("a read and a move with no input take no body; a list answers a page")
 	}
-	if strings.Contains(string(ops["list_purchases"].OutputSchema), "$ref") || strings.Contains(string(ops["batch"].InputSchema), "$ref") {
-		t.Error("a $ref is left in a schema")
+	if strings.Contains(string(ops["list_purchases"].OutputSchema), "$ref") || strings.Contains(string(ops["batch"].InputSchema), "#/components/") {
+		t.Error("a $ref is left in a schema") // a grammar's entries are the row's own $defs (TestACoreJSONFieldCarriesItsGrammar)
 	}
 }
 
 // TestTheFormIsTheFieldsOfTheHypermedia: Fields of a write is the _fields of the document, and of a move the _fields of its control.
 func TestTheFormIsTheFieldsOfTheHypermedia(t *testing.T) {
+	t.Parallel()
 	ops := nodeOps(t, Purchase{})
-	_, ts := memoryApp(t, []Interface{Purchase{}})
+	_, ts := postgresApp(t, []Interface{Purchase{}})
 	_, _, b := hdo(t, "POST", ts.URL+"/purchases", `{}`)
 	var o struct{ ID string }
 	_ = json.Unmarshal([]byte(b), &o)
@@ -178,11 +177,12 @@ func (EmptyNote) Comment() string { return " " }
 type LongMove struct{ Schema }
 
 func (LongMove) Fields() []Field { return []Field{Enum("s").Values("a", "b")} }
-func (LongMove) Moves() []Move {
-	return []Move{MoveTo("finish", "s", "b").From("a").Comment(strings.Repeat("x", 501))}
+func (LongMove) Actions() []Action {
+	return []Action{Act("finish").Sets("s", "b").From("a").Comment(strings.Repeat("x", 501))}
 }
 
 func TestACommentOnAMoveOrASchemaHasBounds(t *testing.T) {
+	t.Parallel()
 	for _, s := range []Interface{EmptyNote{}, LongMove{}} {
 		if _, err := Operations([]Interface{s}); err == nil || !strings.Contains(err.Error(), "Comment") {
 			t.Errorf("%T: %v", s, err)

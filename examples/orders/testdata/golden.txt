@@ -1,0 +1,242 @@
+ann create customer for customers: 201
+bob create customer for customers: 201
+bot create customer for customers: 201
+svc create customer for customers: 201
+unk create customer for customers: 201
+visitor create customer for customers: 401
+ann create customers: 201
+bob create customers: 201
+bot create customers: 201
+svc create customers: 201
+unk create customers: 201
+visitor create customers: 401
+bob create customers naming ann's customer: 201
+ann list customers: c-ann,cus-ann
+ann get customers of ann: 200
+ann patch customers of ann: 200
+ann get customers of bob: 404
+ann patch customers of bob: 404
+ann get customers of bot: 404
+ann patch customers of bot: 404
+bob list customers: c-bob,cus-bob,cus-x
+bob get customers of ann: 404
+bob patch customers of ann: 404
+bob get customers of bob: 200
+bob patch customers of bob: 200
+bob get customers of bot: 404
+bob patch customers of bot: 404
+bot list customers: c-bot,cus-bot
+bot get customers of ann: 404
+bot patch customers of ann: 404
+bot get customers of bob: 404
+bot patch customers of bob: 404
+bot get customers of bot: 200
+bot patch customers of bot: 200
+svc list customers: c-svc,cus-svc
+svc get customers of ann: 404
+svc patch customers of ann: 404
+svc get customers of bob: 404
+svc patch customers of bob: 404
+svc get customers of bot: 404
+svc patch customers of bot: 404
+unk list customers: c-unk,cus-unk
+unk get customers of ann: 404
+unk patch customers of ann: 404
+unk get customers of bob: 404
+unk patch customers of bob: 404
+unk get customers of bot: 404
+unk patch customers of bot: 404
+visitor list customers: 401
+visitor get customers of ann: 401
+visitor patch customers of ann: 401
+visitor get customers of bob: 401
+visitor patch customers of bob: 401
+visitor get customers of bot: 401
+visitor patch customers of bot: 401
+bob delete customers of ann: 404
+bob restore customers of ann: 404
+bob delete customers of bob: 204
+bob restore customers of bob: 412
+bot delete customers of ann: 404
+bot restore customers of ann: 404
+bot delete customers of bob: 404
+bot restore customers of bob: 404
+svc delete customers of ann: 404
+svc restore customers of ann: 404
+svc delete customers of bob: 404
+svc restore customers of bob: 404
+unk delete customers of ann: 404
+unk restore customers of ann: 404
+unk delete customers of bob: 404
+unk restore customers of bob: 404
+visitor delete customers of ann: 401
+visitor restore customers of ann: 401
+visitor delete customers of bob: 401
+visitor restore customers of bob: 401
+ann delete customers of ann: 204
+ann restore customers of ann: 412
+ann delete customers of bob: 404
+ann restore customers of bob: 404
+ann create customer for products: 201
+bob create customer for products: 201
+bot create customer for products: 201
+svc create customer for products: 201
+unk create customer for products: 201
+visitor create customer for products: 401
+ann create products: 201
+bob create products: 201
+bot create products: 201
+svc create products: 201
+unk create products: 201
+visitor create products: 401
+bob create products naming ann's customer: 201
+ann list products: pro-ann
+ann get products of ann: 200
+ann patch products of ann: 200
+ann get products of bob: 404
+ann patch products of bob: 404
+ann get products of bot: 404
+ann patch products of bot: 404
+bob list products: pro-bob,pro-x
+bob get products of ann: 404
+bob patch products of ann: 404
+bob get products of bob: 200
+bob patch products of bob: 200
+bob get products of bot: 404
+bob patch products of bot: 404
+bot list products: pro-bot
+bot get products of ann: 404
+bot patch products of ann: 404
+bot get products of bob: 404
+bot patch products of bob: 404
+bot get products of bot: 200
+bot patch products of bot: 200
+svc list products: pro-svc
+svc get products of ann: 404
+svc patch products of ann: 404
+svc get products of bob: 404
+svc patch products of bob: 404
+svc get products of bot: 404
+svc patch products of bot: 404
+unk list products: pro-unk
+unk get products of ann: 404
+unk patch products of ann: 404
+unk get products of bob: 404
+unk patch products of bob: 404
+unk get products of bot: 404
+unk patch products of bot: 404
+visitor list products: 401
+visitor get products of ann: 401
+visitor patch products of ann: 401
+visitor get products of bob: 401
+visitor patch products of bob: 401
+visitor get products of bot: 401
+visitor patch products of bot: 401
+bob delete products of ann: 404
+bob restore products of ann: 404
+bob delete products of bob: 204
+bob restore products of bob: 412
+bot delete products of ann: 404
+bot restore products of ann: 404
+bot delete products of bob: 404
+bot restore products of bob: 404
+svc delete products of ann: 404
+svc restore products of ann: 404
+svc delete products of bob: 404
+svc restore products of bob: 404
+unk delete products of ann: 404
+unk restore products of ann: 404
+unk delete products of bob: 404
+unk restore products of bob: 404
+visitor delete products of ann: 401
+visitor restore products of ann: 401
+visitor delete products of bob: 401
+visitor restore products of bob: 401
+ann delete products of ann: 204
+ann restore products of ann: 412
+ann delete products of bob: 404
+ann restore products of bob: 404
+ann create customer for orders: 201
+bob create customer for orders: 201
+bot create customer for orders: 201
+svc create customer for orders: 201
+unk create customer for orders: 201
+visitor create customer for orders: 401
+ann create orders: 201
+bob create orders: 201
+bot create orders: 201
+svc create orders: 201
+unk create orders: 201
+visitor create orders: 401
+bob create orders naming ann's customer: 400
+ann list orders: ord-ann,ord-bob,ord-bot,ord-svc,ord-unk
+ann get orders of ann: 200
+ann patch orders of ann: 200
+ann get orders of bob: 200
+ann patch orders of bob: 403
+ann get orders of bot: 200
+ann patch orders of bot: 403
+bob list orders: ord-ann,ord-bob,ord-bot,ord-svc,ord-unk
+bob get orders of ann: 200
+bob patch orders of ann: 403
+bob get orders of bob: 200
+bob patch orders of bob: 200
+bob get orders of bot: 200
+bob patch orders of bot: 403
+bot list orders: ord-bot
+bot get orders of ann: 404
+bot patch orders of ann: 404
+bot get orders of bob: 404
+bot patch orders of bob: 404
+bot get orders of bot: 200
+bot patch orders of bot: 200
+svc list orders: ord-svc
+svc get orders of ann: 404
+svc patch orders of ann: 404
+svc get orders of bob: 404
+svc patch orders of bob: 404
+svc get orders of bot: 404
+svc patch orders of bot: 404
+unk list orders: ord-unk
+unk get orders of ann: 404
+unk patch orders of ann: 404
+unk get orders of bob: 404
+unk patch orders of bob: 404
+unk get orders of bot: 404
+unk patch orders of bot: 404
+visitor list orders: 401
+visitor get orders of ann: 401
+visitor patch orders of ann: 401
+visitor get orders of bob: 401
+visitor patch orders of bob: 401
+visitor get orders of bot: 401
+visitor patch orders of bot: 401
+bob delete orders of ann: 403
+bob restore orders of ann: 403
+bob delete orders of bob: 204
+bob restore orders of bob: 412
+bot delete orders of ann: 404
+bot restore orders of ann: 404
+bot delete orders of bob: 404
+bot restore orders of bob: 404
+svc delete orders of ann: 404
+svc restore orders of ann: 404
+svc delete orders of bob: 404
+svc restore orders of bob: 404
+unk delete orders of ann: 404
+unk restore orders of ann: 404
+unk delete orders of bob: 404
+unk restore orders of bob: 404
+visitor delete orders of ann: 401
+visitor restore orders of ann: 401
+visitor delete orders of bob: 401
+visitor restore orders of bob: 401
+ann delete orders of ann: 204
+ann restore orders of ann: 412
+ann delete orders of bob: 404
+ann restore orders of bob: 403
+bot pay orders of bot: 403
+svc pay orders of bot: 404
+unk pay orders of bot: 404
+visitor pay orders of bot: 401
+bob pay orders of bot: 200

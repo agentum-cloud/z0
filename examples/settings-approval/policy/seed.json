@@ -1,0 +1,106 @@
+[
+ {
+  "name": "settings-access",
+  "resource": "setting",
+  "table": {
+   "hit": "PRIORITY",
+   "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+   "default": {"effect": "deny"},
+   "inputs": [
+    {"name": "votes", "value": {"count": {"resource": "approval", "where": {"all": [
+     {"field": "approval_request_id", "eq": {"ref": "$request.approval_request"}},
+     {"field": "verdict", "eq": "approve"},
+     {"field": "by_author", "eq": false}
+    ]}}}}
+   ],
+   "rows": [
+    {"key": "hide", "then": {"effect": "deny"}, "when": {"all": [
+     {"field": "redacted", "eq": true},
+     {"field": "$actor.id", "ne": "carol"}
+    ]}},
+    {"key": "needs-approval", "then": {"effect": "deny"}, "when": {"all": [
+     {"field": "$request.action", "in": ["create", "update", "patch", "delete", "restore"]},
+     {"field": "base", "in": ["shop.api.page", "shop.api.burst", "z0.data.keep_for", "z0.data.erase_after"]},
+     {"any": [
+      {"field": "$request.approval_request", "eq": null},
+      {"field": "$input.votes", "lt": 1}
+     ]}
+    ]}},
+    {"key": "read", "then": {"effect": "allow"}, "when": {"all": [
+     {"field": "$request.action", "in": ["get"]},
+     {"field": "$request.scopes", "has": "settings:read"}
+    ]}},
+    {"key": "list", "then": {"effect": "allow"}, "when": {"all": [
+     {"field": "$request.action", "in": ["list"]},
+     {"field": "$request.scopes", "has": "settings:list"}
+    ]}},
+    {"key": "write", "then": {"effect": "allow"}, "when": {"all": [
+     {"field": "$request.action", "in": ["create", "update", "patch", "delete", "restore"]},
+     {"field": "$request.scopes", "has": "settings:update"}
+    ]}}
+   ]
+  }
+ },
+ {
+  "name": "approval-requests-access",
+  "resource": "approval_request",
+  "table": {
+   "hit": "PRIORITY",
+   "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+   "default": {"effect": "deny"},
+   "rows": [
+    {"key": "read", "then": {"effect": "allow"}, "when": {"all": [
+     {"field": "$request.action", "in": ["get"]},
+     {"field": "$request.scopes", "has": "approval_requests:read"}
+    ]}},
+    {"key": "list", "then": {"effect": "allow"}, "when": {"all": [
+     {"field": "$request.action", "in": ["list"]},
+     {"field": "$request.scopes", "has": "approval_requests:list"}
+    ]}},
+    {"key": "ask", "then": {"effect": "allow"}, "when": {"all": [
+     {"field": "$request.action", "in": ["create"]},
+     {"field": "$request.scopes", "has": "approval_requests:create"}
+    ]}},
+    {"key": "cancel-own", "then": {"effect": "allow"}, "when": {"all": [
+     {"field": "$request.action", "in": ["cancel"]},
+     {"field": "created_by", "eq": {"ref": "$actor.id"}}
+    ]}}
+   ]
+  }
+ },
+ {
+  "name": "approvals-access",
+  "resource": "approval",
+  "table": {
+   "hit": "PRIORITY",
+   "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+   "default": {"effect": "deny"},
+   "rows": [
+    {"key": "approve-person-only", "then": {"effect": "deny"}, "when": {"all": [
+     {"field": "$request.action", "in": ["create"]},
+     {"any": [
+      {"field": "$request.kind", "ne": "person"},
+      {"field": "$actor.via", "intersects": {"ref": "$actor.via"}},
+      {"field": "$request.token", "not_in": ["session", "access", "key", "oauth"]}
+     ]}
+    ]}},
+    {"key": "read", "then": {"effect": "allow"}, "when": {"all": [
+     {"field": "$request.action", "in": ["get"]},
+     {"field": "$request.scopes", "has": "approvals:read"}
+    ]}},
+    {"key": "list", "then": {"effect": "allow"}, "when": {"all": [
+     {"field": "$request.action", "in": ["list"]},
+     {"field": "$request.scopes", "has": "approvals:list"}
+    ]}},
+    {"key": "vote", "then": {"effect": "allow"}, "when": {"all": [
+     {"field": "$request.action", "in": ["create"]},
+     {"field": "$request.scopes", "has": "approvals:create"}
+    ]}},
+    {"key": "withdraw-own-only", "then": {"effect": "allow"}, "when": {"all": [
+     {"field": "$request.action", "in": ["delete"]},
+     {"field": "created_by", "eq": {"ref": "$actor.id"}}
+    ]}}
+   ]
+  }
+ }
+]

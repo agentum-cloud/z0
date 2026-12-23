@@ -32,6 +32,10 @@ func (Sheet) Hook() Hook {
 			return FieldError{Field: "/data/nothing/here", Code: "bad", Detail: "points at nothing"}
 		case "empty":
 			return FieldError{Code: "bad", Detail: "no pointer"}
+		case "undeclared":
+			return FieldError{Field: "/nothing", Code: "bad", Detail: "no such member"}
+		case "absent":
+			return FieldError{Field: "/data", Code: "required", Detail: "data is required"}
 		case "huge": // a hook that returns a 5 MB detail and 100,000 errors
 			code, detail := strings.Repeat("c", 1000), strings.Repeat("é", 2_500_000) // shared by every error: 5 MB once
 			errs := make([]error, 100000)
@@ -48,7 +52,7 @@ func (Sheet) Hook() Hook {
 
 func jsonApp(t *testing.T) (do func(method, path, body string) (int, string)) {
 	t.Helper()
-	a, err := New([]Interface{Sheet{}}, InMemory(), WithUnsafeOpenAccess())
+	a, err := pgNew(t, []Interface{Sheet{}}, append(allowAllSeed([]Interface{Sheet{}}), withOpenRules())...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,6 +72,7 @@ func jsonApp(t *testing.T) (do func(method, path, body string) (int, string)) {
 }
 
 func TestAJSONFieldKeepsItsValueExactlyAndSorted(t *testing.T) {
+	t.Parallel()
 	do := jsonApp(t)
 	c, b := do("POST", "/sheets", `{"name":"a","data":{"z":[1e2,12.50,-0,1234567890123456789012345678901234567890],"a":{"y":true,"b":null,"x":"é<"}}}`)
 	if c != 201 || !strings.Contains(b, `"data":{"a":{"b":null,"x":"é\u003c","y":true},"z":[100,12.50,0,1234567890123456789012345678901234567890]}`) {
@@ -84,6 +89,7 @@ func TestAJSONFieldKeepsItsValueExactlyAndSorted(t *testing.T) {
 }
 
 func TestAJSONFieldRefusesWhatIsNotOneValue(t *testing.T) {
+	t.Parallel()
 	do := jsonApp(t)
 	c, b := do("POST", "/sheets", `{"name":"d","data":{"a":{"b":1,"b":2}}}`)
 	if c != 400 || !strings.Contains(b, `"invalid_body"`) || !strings.Contains(b, "/data/a") {
@@ -107,6 +113,7 @@ func TestAJSONFieldRefusesWhatIsNotOneValue(t *testing.T) {
 }
 
 func TestAHookPointsAtTheMemberItRefuses(t *testing.T) {
+	t.Parallel()
 	do := jsonApp(t)
 	body := func(name string) string {
 		return `{"name":"` + name + `","data":{"items":[{},{},{"qty":0},{},{},{"sku":""}]}}`
@@ -117,10 +124,14 @@ func TestAHookPointsAtTheMemberItRefuses(t *testing.T) {
 			t.Errorf("two errors: %d %s, want %s", c, b, want)
 		}
 	}
-	for _, name := range []string{"lost", "empty"} {
+	for _, name := range []string{"lost", "empty", "undeclared"} {
 		if c, b := do("POST", "/sheets", body(name)); c != 500 {
 			t.Errorf("%s: %d %s, want 500", name, c, b)
 		}
+	}
+	// a member the resource declares is a member, though the body left it out: a 422 that names it, never a 500
+	if c, b := do("POST", "/sheets", `{"name":"absent"}`); c != 422 || !strings.Contains(b, `"field":"/data"`) || !strings.Contains(b, `"code":"required"`) {
+		t.Errorf("a declared member absent from the body: %d %s, want 422 naming /data", c, b)
 	}
 	if c, b := do("POST", "/sheets", body("plain")); c != 422 || !strings.Contains(b, "plainly refused") || strings.Contains(b, `"errors"`) {
 		t.Errorf("plain error: %d %s", c, b)
@@ -133,7 +144,8 @@ func TestAHookPointsAtTheMemberItRefuses(t *testing.T) {
 
 // Through the MCP run tool a JSON value keeps its digits, and a repeated member name inside it is refused as on REST.
 func TestAJSONFieldThroughMCP(t *testing.T) {
-	a, err := New([]Interface{Sheet{}}, InMemory(), WithUnsafeOpenAccess())
+	t.Parallel()
+	a, err := pgNew(t, []Interface{Sheet{}}, append(allowAllSeed([]Interface{Sheet{}}), withOpenRules())...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,6 +168,7 @@ func TestAJSONFieldThroughMCP(t *testing.T) {
 	}
 }
 
+//testhygiene:serial writes jsonBadField, package state other tests share
 func TestAJSONFieldInTheSurfaces(t *testing.T) {
 	if k := JSON("d").Info().Kind; k != "json" {
 		t.Errorf("Info kind %q", k)
@@ -176,13 +189,13 @@ func TestAJSONFieldInTheSurfaces(t *testing.T) {
 		func() *FieldBuilder { return JSON("d").Values("a") },
 	} {
 		jsonBadField = build()
-		if _, err := New([]Interface{jsonBad{}}, InMemory(), WithUnsafeOpenAccess()); err == nil {
+		if _, err := pgNew(t, []Interface{jsonBad{}}, append(allowAllSeed([]Interface{jsonBad{}}), withOpenRules())...); err == nil {
 			t.Errorf("the start must refuse a JSON field with this option")
 		}
 	}
 	for _, ok := range []*FieldBuilder{JSON("d").Optional().Immutable().Comment("c"), JSON("d").Secret().Comment("c")} {
 		jsonBadField = ok
-		if _, err := New([]Interface{jsonBad{}}, InMemory(), WithUnsafeOpenAccess()); err != nil {
+		if _, err := pgNew(t, []Interface{jsonBad{}}, append(allowAllSeed([]Interface{jsonBad{}}), withOpenRules())...); err != nil {
 			t.Errorf("Optional, Immutable, Secret and Comment are allowed: %v", err)
 		}
 	}
@@ -195,6 +208,7 @@ type jsonBad struct{ Schema }
 func (jsonBad) Fields() []Field { return []Field{jsonBadField} }
 
 func TestAHooksFieldErrorsAreCutBeforeTheClientSeesThem(t *testing.T) {
+	t.Parallel()
 	do := jsonApp(t)
 	c, b := do("POST", "/sheets", `{"name":"huge","data":{}}`)
 	if c != 422 || len(b) > 20*(64+512+200)+1000 || strings.Count(b, `"field":"/data"`) != 20 || !strings.Contains(b, "…") {

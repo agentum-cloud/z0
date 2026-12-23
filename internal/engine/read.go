@@ -24,12 +24,18 @@ func Get(ctx context.Context, s model.Store, r model.Resource, id string, withDe
 }
 
 // GetExpand is Get with the targets of the edges, read in the same transaction (see embed), and with the probe of offers (see
-// Offers) on the record and its targets, before a Secret is hidden.
+// Offers) on the record and its targets, masked as a get shows them, before a Secret is hidden.
 func GetExpand(ctx context.Context, s model.Store, r model.Resource, id string, withDeleted bool, edges []model.Field, offers Offers) (rec model.Record, ok bool, emb Embedded, err error) {
 	err = s.View(ctx, func(tx model.Tx) (err error) {
-		if rec, ok, err = get(ctx, tx, r, id, withDeleted); err != nil || !ok {
+		var shown map[string]model.Cond
+		if rec, ok, shown, err = getMask(ctx, tx, r, id, withDeleted); err != nil || !ok {
 			return err
 		}
+		one := []model.Record{rec}
+		if err = mask(tx, r, one, shown); err != nil { // before the probe, which reads the masked record as a list's does (a control tells no hidden value), and before embed: a masked edge expands nothing
+			return err
+		}
+		rec = one[0]
 		p := newProber(tx, offers)
 		if err = p.records(ctx, r, []model.Record{rec}, false); err != nil {
 			return err
@@ -44,16 +50,67 @@ func GetExpand(ctx context.Context, s model.Store, r model.Resource, id string, 
 	return
 }
 
-// get is Get in the transaction tx. It is also what "the actor can get this record" means to a write that is refused (see target).
+// get is Get in the transaction tx, for what "the actor can get this record" means to a write that is refused (see target): ctx says under
+// which scope the read is made (readUnder: the write's own, or the token's checked get).
 func get(ctx context.Context, tx model.Tx, r model.Resource, id string, withDeleted bool) (rec model.Record, ok bool, err error) {
+	rec, ok, _, err = getMask(ctx, tx, r, id, withDeleted)
+	return rec, ok, err
+}
+
+// getAs is the get of a client of the principal ctx carries, asked inside a hook (model.Getter): the record as that client's get shows it, masked
+// and with no Secret. A record the rule refuses is not found, as for a client. An error of the database is the transaction's, for it to run again.
+func getAs(ctx context.Context, rd *reader, resource, id string) (map[string]any, bool, error) {
+	r, ok := rd.peers[resource]
+	if !ok || r.Judge == nil {
+		return nil, false, nil
+	}
+	rec, ok, shown, err := getMask(withoutChain(ctx), rd.tx, r, id, false)
+	if _, refused := errors.AsType[*model.Refusal](err); refused {
+		return nil, false, nil
+	}
+	if err != nil || !ok {
+		rd.fail(err)
+		return nil, false, err
+	}
+	one := []model.Record{rec}
+	if err = mask(rd.tx, r, one, shown); err == nil {
+		rec, err = answer(rd.tx, r, one[0])
+	}
+	if err != nil {
+		rd.fail(err)
+		return nil, false, err
+	}
+	return rec, true, nil
+}
+
+// getDeletedAs is getAs for a record live or deleted, the way target judges a restore and an erase (a get that includes deleted records),
+// and returns the record as stored: its existence for the principal is what it answers, its fields are core's own to read (a version).
+func getDeletedAs(ctx context.Context, rd *reader, resource, id string) (map[string]any, bool, error) {
+	r, ok := rd.peers[resource]
+	if !ok || r.Judge == nil {
+		return nil, false, nil
+	}
+	rec, ok, _, err := getMask(withoutChain(ctx), rd.tx, r, id, true)
+	if _, refused := errors.AsType[*model.Refusal](err); refused {
+		return nil, false, nil
+	}
+	if err != nil || !ok {
+		rd.fail(err)
+		return nil, false, err
+	}
+	return rec, true, nil
+}
+
+// getMask is get and the field mask of the decision that let the record be read.
+func getMask(ctx context.Context, tx model.Tx, r model.Resource, id string, withDeleted bool) (rec model.Record, ok bool, shown map[string]model.Cond, err error) {
 	req := request(ctx, r, model.OpGet)
-	sc, err := scope(ctx, tx, r, req)
+	sc, shown, err := scopeMask(ctx, tx, r, req)
 	var refusal error
 	if _, refused := errors.AsType[*model.Refusal](err); refused && withDeleted {
 		refusal, err = err, nil
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, false, nil, err
 	}
 	if withDeleted {
 		rec, ok, err = tx.Get(r.Name, id)
@@ -61,42 +118,42 @@ func get(ctx context.Context, tx model.Tx, r model.Resource, id string, withDele
 		rec, ok, err = GetLive(tx, r.Name, id)
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, false, nil, err
 	}
 	if ok && !model.IsLive(rec) {
 		req.IncludeDeleted = true
-		sc, err = scope(ctx, tx, r, req)
+		sc, shown, err = scopeMask(ctx, tx, r, req)
 		if _, refused := errors.AsType[*model.Refusal](err); refused {
 			if refusal != nil {
-				return nil, false, refusal
+				return nil, false, nil, refusal
 			}
-			return nil, false, nil
+			return nil, false, nil, nil
 		}
 		if err != nil {
-			return nil, false, err
+			return nil, false, nil, err
 		}
 		if refusal != nil {
 			in, err := model.Matches(tx, sc, rec)
 			if err != nil {
-				return nil, false, err
+				return nil, false, nil, err
 			}
 			if !in {
-				return nil, false, refusal
+				return nil, false, nil, refusal
 			}
 		}
 	} else if refusal != nil {
-		return nil, false, refusal
+		return nil, false, nil, refusal
 	}
 	if ok {
 		in, err := model.Matches(tx, sc, rec)
 		if err != nil {
-			return nil, false, err
+			return nil, false, nil, err
 		}
 		if !in {
 			rec, ok = nil, false
 		}
 	}
-	return rec, ok, nil
+	return rec, ok, shown, nil
 }
 
 // InvalidCursor is a cursor List cannot continue from.
@@ -117,14 +174,18 @@ func ListExpand(ctx context.Context, s model.Store, r model.Resource, q model.Qu
 	err = s.View(ctx, func(tx model.Tx) (err error) {
 		req := request(ctx, r, model.OpList)
 		req.IncludeDeleted = q.IncludeDeleted
-		sc, err := scope(ctx, tx, r, req)
+		sc, shown, err := scopeMask(ctx, tx, r, req)
 		if err != nil {
 			return err
 		}
+		maskQuery(r, &q, shown) // the client's filters and the sort only: the scope reads the record as stored
 		q.Filters = slices.Concat(q.Filters, sc)
 		bound = q.Filters
 		if cursor != "" {
 			pos, err := model.DecodeCursor(cursor, q.SortField, q.SortType, q.Desc, q.Filters)
+			if err == nil && pos.Value == nil && q.SortMask == nil { // a NULL position is issued only where the sort field is masked
+				err = errors.New("cursor is not valid")
+			}
 			if err != nil {
 				return &InvalidCursor{err}
 			}
@@ -134,7 +195,8 @@ func ListExpand(ctx context.Context, s model.Store, r model.Resource, q model.Qu
 		if recs, err = tx.List(r.Name, q); err != nil {
 			return err
 		}
-		defer func() { // after embed and the probe, which read the records as stored
+		// the store masked the records (Query.Mask): what a get of each shows, the hidden values never read
+		defer func() { // after embed and the probe
 			model.HideAll(r, recs)
 			if err == nil {
 				err = withFileMeta(tx, r, recs)
@@ -151,7 +213,10 @@ func ListExpand(ctx context.Context, s model.Store, r model.Resource, q model.Qu
 		if len(edges) > 0 {
 			emb, err = embed(ctx, tx, r, page, edges, p)
 		}
-		emb.Denied = p.result()
+		emb.Denied, emb.Hidden = p.result(), neverShown(r, shown)
+		if err == nil && offers != nil { // the document draws a search control: the choices of its Ref filters
+			emb.Picks, err = picks(ctx, tx, r)
+		}
 		return err
 	})
 	return

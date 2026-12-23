@@ -13,7 +13,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,6 +22,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 const (
@@ -36,23 +36,10 @@ var (
 	bothAud = []string{authRes, authRes + "/mcp"}
 )
 
-// Memo has a rule that reads the principal: read to see, write to change, and nobody without a principal.
+// Memo has rows (memoRows) that read the principal: read to see (memos:read), write to change (memos:create), and nobody without one.
 type Memo struct{ Schema }
 
 func (Memo) Fields() []Field { return []Field{String("text").MaxLen(50)} }
-func (Memo) Policy() Rule {
-	return func(ctx context.Context, _ Reader, req Request) (Decision, error) {
-		p, ok := PrincipalFrom(ctx)
-		need := "write"
-		if req.Op == OpGet || req.Op == OpList {
-			need = "read"
-		}
-		if !ok || !slices.Contains(p.Scopes, need) || p.Actor != req.Actor {
-			return Deny(), nil
-		}
-		return Allow(), nil
-	}
-}
 
 // verifier is the verifier of the tests: the token names what it answers. calls counts its calls.
 func verifier(calls *atomic.Int32) Verifier {
@@ -60,13 +47,13 @@ func verifier(calls *atomic.Int32) Verifier {
 		calls.Add(1)
 		switch tok {
 		case "rest":
-			return Principal{Actor: "ann", Scopes: []string{"read", "write"}, Audience: restAud}, nil
+			return Principal{Actor: "ann", Scopes: memoScopes, Audience: restAud}, nil
 		case "mcp":
-			return Principal{Actor: "ann", Scopes: []string{"read", "write"}, Audience: mcpAud}, nil
+			return Principal{Actor: "ann", Scopes: memoScopes, Audience: mcpAud}, nil
 		case "both":
-			return Principal{Actor: "ann", Scopes: []string{"read", "write"}, Audience: bothAud}, nil
+			return Principal{Actor: "ann", Scopes: memoScopes, Audience: bothAud}, nil
 		case "readonly":
-			return Principal{Actor: "rob", Scopes: []string{"read"}, Audience: bothAud}, nil
+			return Principal{Actor: "rob", Scopes: []string{"memos:read", "memos:list"}, Audience: bothAud}, nil
 		case "slash":
 			return Principal{Actor: "ann", Audience: []string{authRes + "/", authRes + "/mcp/"}}, nil
 		case "prefix":
@@ -144,7 +131,8 @@ func newAuthAt(t *testing.T, resource string, v Verifier, schemas []Interface, o
 	if v == nil {
 		v = verifier(f.calls)
 	}
-	c := newConfig(append([]Option{InMemory(), WithAuth(resource, v, "https://idp.example.com"), f.seen.inner()}, opts...))
+	all := append(append([]Option{WithAuth(resource, v, "https://idp.example.com"), f.seen.inner()}, allowAllSeed(schemas)...), opts...)
+	c := newConfig(append(all, pgStore(t, schemas, all...)))
 	a, err := newApp(context.Background(), resourcesOf(t, schemas...), envOf(), io.Discard, c)
 	if err != nil {
 		t.Fatal(err)
@@ -168,6 +156,7 @@ func (f *authFixture) do(method, target string, hdr ...string) *httptest.Respons
 func bearerOf(tok string) []string { return []string{"Authorization", "Bearer " + tok} }
 
 func TestAuthPublicPathsAreExactAndAskNoOne(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, nil, []Interface{Order{}})
 	for _, c := range []struct {
 		method, path string
@@ -209,6 +198,7 @@ func TestAuthPublicPathsAreExactAndAskNoOne(t *testing.T) {
 }
 
 func TestAuthTheHeaderMatrix(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, nil, []Interface{Order{}})
 	long := strings.Repeat("a", 8192)
 	for _, c := range []struct {
@@ -271,6 +261,7 @@ func TestAuthTheHeaderMatrix(t *testing.T) {
 }
 
 func TestAuthTheAnswersAreProblemsThatNoCacheKeeps(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, nil, []Interface{Order{}})
 	for _, c := range []struct {
 		hdr  []string
@@ -313,6 +304,7 @@ func TestAuthTheAnswersAreProblemsThatNoCacheKeeps(t *testing.T) {
 }
 
 func TestAuthTheAudienceIsThePathsOwn(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, nil, []Interface{Order{}})
 	for _, c := range []struct {
 		tok, path string
@@ -337,8 +329,9 @@ func TestAuthTheAudienceIsThePathsOwn(t *testing.T) {
 }
 
 func TestAuthTheVerifierCannotLetARequestThroughByFailing(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, nil, []Interface{Order{}})
-	f.app.timeout = 100 * time.Millisecond
+	f.app.timeout = 500 * time.Millisecond
 	for _, tok := range []string{"down", "panic", "wait", "noactor", "badactor", "nulactor", "wrapped", "nope"} {
 		w := f.do("GET", "/orders", bearerOf(tok)...)
 		want := map[string]int{"down": 503, "wait": 503, "panic": 500, "noactor": 500, "badactor": 500, "nulactor": 500, "wrapped": 401, "nope": 401}[tok]
@@ -352,7 +345,7 @@ func TestAuthTheVerifierCannotLetARequestThroughByFailing(t *testing.T) {
 		<-release
 		return Principal{Actor: "x", Audience: restAud}, nil
 	}, []Interface{Order{}})
-	g.app.timeout = 50 * time.Millisecond
+	g.app.timeout = 250 * time.Millisecond
 	if w := g.do("GET", "/orders", bearerOf("slow")...); w.Code != 503 {
 		t.Errorf("a verifier that blocks: %d %s", w.Code, w.Body)
 	}
@@ -374,6 +367,7 @@ func (l *logBuffer) Write(p []byte) (int, error) {
 }
 func (l *logBuffer) String() string { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
 
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestAuthTheTokenIsInNoLogLineAndNoAnswer(t *testing.T) {
 	var log logBuffer
 	old := slog.Default()
@@ -395,12 +389,13 @@ func TestAuthTheTokenIsInNoLogLineAndNoAnswer(t *testing.T) {
 			t.Errorf("%s: the answer holds the token: %v %s", how, w.Header(), w.Body)
 		}
 	}
-	if s := log.String(); strings.Contains(s, tok) || strings.Count(s, "[token]") != 2 || strings.Count(s, "level=ERROR") != 3 {
+	if s := log.String(); strings.Contains(s, tok) || strings.Count(s, "[token]") != 1 || strings.Count(s, "level=ERROR") != 3 { // only the verifier's error held the token: a panic's line names its type
 		t.Errorf("the log:\n%s", s)
 	}
 }
 
 func TestAuthTheHandlerSeesTheActorThePrincipalAndNoAuthorization(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, nil, []Interface{Order{}})
 	w := f.do("GET", "/echo", "Authorization", "Bearer rest", "X-Keep", "1", "Cookie", "a=b")
 	if w.Code != 200 || strings.Contains(strings.ToLower(w.Body.String()), "authorization") || !strings.Contains(w.Body.String(), `"X-Keep":["1"]`) {
@@ -421,6 +416,7 @@ func TestAuthTheHandlerSeesTheActorThePrincipalAndNoAuthorization(t *testing.T) 
 }
 
 func TestAuthTheMetadataComesFromTheResourceNotTheHost(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ resource, base string }{{authRes, ""}, {authRes + "/api", "/api"}} {
 		f := newAuthAt(t, c.resource, nil, []Interface{Order{}})
 		for suffix, want := range map[string]string{"": c.resource, "/mcp": c.resource + "/mcp"} {
@@ -479,6 +475,7 @@ func TestAuthTheMetadataComesFromTheResourceNotTheHost(t *testing.T) {
 }
 
 func TestAuthNewRefusesWhatIsNotRight(t *testing.T) {
+	t.Parallel()
 	ok := func(context.Context, string) (Principal, error) { return Principal{}, nil }
 	idp := "https://idp.example.com"
 	for _, c := range []struct {
@@ -510,17 +507,17 @@ func TestAuthNewRefusesWhatIsNotRight(t *testing.T) {
 		{"http port 80", []Option{WithAuth("http://localhost:80", ok, idp)}, "canonical"},
 		{"twice", []Option{WithAuth(authRes, ok, idp), WithAuth(authRes, ok, idp)}, "twice"},
 	} {
-		_, err := New([]Interface{Order{}}, append([]Option{InMemory()}, c.opts...)...)
+		_, err := pgNew(t, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), c.opts...)...)
 		if err == nil || !strings.Contains(err.Error(), c.want) || exitCode(err) != 2 {
 			t.Errorf("%s: %v", c.name, err)
 		}
 		var e syncBuffer
-		if code := run(context.Background(), []string{"serve"}, envOf("Z0_STORE", "memory"), strings.NewReader(""), io.Discard, &e, []Interface{Order{}}, c.opts...); code != 2 {
+		if code := run(context.Background(), []string{"serve"}, pgEnv(t, []Interface{Order{}}), strings.NewReader(""), io.Discard, &e, []Interface{Order{}}, append(allowAllSeed([]Interface{Order{}}), c.opts...)...); code != 2 {
 			t.Errorf("%s: Run exits %d: %s", c.name, code, e.String())
 		}
 	}
 	for _, good := range []string{authRes, "https://api.example.com/base", "https://api.example.com:8443", "http://localhost:8080", "http://127.0.0.1:8080", "http://[::1]:8080"} {
-		a, err := newApp(context.Background(), resourcesOf(t, Order{}), envOf(), io.Discard, newConfig([]Option{InMemory(), WithAuth(good, ok, idp, "https://tenant.example.com/", "http://localhost:9000")}))
+		a, err := newApp(context.Background(), resourcesOf(t, Order{}), envOf(), io.Discard, newConfig([]Option{WithAuth(good, ok, idp, "https://tenant.example.com/", "http://localhost:9000"), pgStore(t, []Interface{Order{}}, WithAuth(good, ok, idp, "https://tenant.example.com/", "http://localhost:9000"))}))
 		if err != nil {
 			t.Errorf("%s: %v", good, err)
 			continue
@@ -530,15 +527,18 @@ func TestAuthNewRefusesWhatIsNotRight(t *testing.T) {
 }
 
 func TestAuthWithAPolicyWarnsNothing(t *testing.T) {
+	t.Parallel()
 	var e syncBuffer
 	ok := func(context.Context, string) (Principal, error) { return Principal{}, nil }
-	a, err := newApp(context.Background(), resourcesOf(t, Memo{}), envOf("Z0_STORE", "memory"), &e, newConfig([]Option{InMemory(), WithAuth(authRes, ok, "https://idp.example.com")}))
+	a, err := newApp(context.Background(), resourcesOf(t, Memo{}), envOf(), &e,
+		newConfig(append([]Option{WithAuth(authRes, ok, "https://idp.example.com"), pgStore(t, []Interface{Memo{}}, append([]Option{WithAuth(authRes, ok, "https://idp.example.com")}, allowAllSeed([]Interface{Memo{}})...)...)}, allowAllSeed([]Interface{Memo{}})...)))
+
 	if err != nil {
 		t.Fatal(err)
 	}
 	a.Close()
-	if e.String() != "" {
-		t.Errorf("a warning with a policy: %q", e.String())
+	if e.String() != coreNote {
+		t.Errorf("a warning with a policy, beyond core's closed note: %q", e.String())
 	}
 }
 
@@ -563,13 +563,14 @@ func (b bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func mcpWithToken(ts *httptest.Server, token string) (*mcp.ClientSession, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), pgtest.Patience)
 	defer cancel()
 	return mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(ctx,
 		&mcp.StreamableClientTransport{Endpoint: ts.URL + "/mcp", HTTPClient: &http.Client{Transport: bearerTransport{token}}}, nil)
 }
 
 func TestAuthMCPCarriesTheCallersActorAndPrincipalToTheRules(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, nil, []Interface{Memo{}})
 	ts := httptest.NewServer(f.app)
 	t.Cleanup(ts.Close)
@@ -621,6 +622,7 @@ func TestAuthMCPCarriesTheCallersActorAndPrincipalToTheRules(t *testing.T) {
 
 // MCP keeps no session: the principal of every request is the one of its own token, never one kept from an earlier request.
 func TestAuthMCPIsStatelessSoNoSessionOutlivesAToken(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, nil, []Interface{Memo{}})
 	ts := httptest.NewServer(f.app)
 	t.Cleanup(ts.Close)
@@ -642,7 +644,7 @@ func TestAuthMCPIsStatelessSoNoSessionOutlivesAToken(t *testing.T) {
 func authStdio(t *testing.T, in string, env []string, opts ...Option) (out, errs string, code int) {
 	t.Helper()
 	var o, e syncBuffer
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), pgtest.Patience)
 	defer cancel()
 	ctx2, stop := context.WithCancel(ctx)
 	defer stop()
@@ -651,10 +653,10 @@ func authStdio(t *testing.T, in string, env []string, opts ...Option) (out, errs
 	var calls atomic.Int32
 	opts = append([]Option{WithAuth(authRes, verifier(&calls), "https://idp.example.com")}, opts...)
 	go func() {
-		done <- run(ctx2, []string{"mcp"}, envOf(append([]string{"Z0_STORE", "memory"}, env...)...), pr, &o, &e, []Interface{Memo{}}, opts...)
+		done <- run(ctx2, []string{"mcp"}, pgEnv(t, []Interface{Memo{}}, env...), pr, &o, &e, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), opts...)...)
 	}()
 	go func() { _, _ = io.WriteString(pw, in) }()
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
+	for deadline := time.Now().Add(pgtest.Patience); time.Now().Before(deadline); {
 		select {
 		case code = <-done:
 			return o.String(), e.String(), code
@@ -670,6 +672,7 @@ func authStdio(t *testing.T, in string, env []string, opts ...Option) (out, errs
 }
 
 func TestAuthStdioVerifiesZ0TokenOnceAndActsAsItsActor(t *testing.T) {
+	t.Parallel()
 	in := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}` + "\n" +
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"run","arguments":{"href":"/memos","control":"create","input":{"text":"hi"}}}}` + "\n"
@@ -701,12 +704,13 @@ func TestAuthStdioVerifiesZ0TokenOnceAndActsAsItsActor(t *testing.T) {
 	}
 	// Without WithAuth Z0_TOKEN is not read, and Z0_ACTOR keeps its meaning.
 	orders := strings.Replace(strings.Replace(in, "/memos", "/orders", 1), `{"text":"hi"}`, `{"number":"A1"}`, 1)
-	if out, errs, code := mcpCommandRun(t, orders, 2, envOf("Z0_STORE", "memory", "Z0_TOKEN", "x y\n", "Z0_ACTOR", "bob")); code != 0 || !strings.Contains(out, `created_by\":\"bob`) {
+	if out, errs, code := mcpCommandRun(t, orders, 2, pgEnv(t, []Interface{Order{}}, "Z0_TOKEN", "x y\n", "Z0_ACTOR", "bob")); code != 0 || !strings.Contains(out, `created_by\":\"bob`) {
 		t.Errorf("without WithAuth: exit %d %s: %s", code, errs, out)
 	}
 }
 
 func TestAuthConcurrentRequests(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, nil, []Interface{Order{}})
 	var wg sync.WaitGroup
 	for i := range 40 {
@@ -730,13 +734,14 @@ func TestAuthConcurrentRequests(t *testing.T) {
 
 // The verifier of WithAuth runs app code before any handler: it reads the stored value of a setting, over HTTP and over stdio.
 func TestTheTokenVerifierReadsTheSnapshotOfTheApp(t *testing.T) {
+	t.Parallel()
 	var got atomic.Int32
 	base := verifier(&atomic.Int32{})
 	v := func(ctx context.Context, tok string) (Principal, error) {
 		got.Store(int32(sMax.Get(ctx)))
 		return base(ctx, tok)
 	}
-	opts := []Option{WithSettings(sMax), withSource(map[string]string{"t.api.max_page": "7"})}
+	opts := []Option{plugSettings(sMax), withSource(map[string]string{"t.api.max_page": "7"})}
 	f := newAuth(t, v, []Interface{Order{}}, opts...)
 	f.do("GET", "/orders", bearerOf("rest")...)
 	if got.Load() != 7 {
@@ -744,9 +749,25 @@ func TestTheTokenVerifierReadsTheSnapshotOfTheApp(t *testing.T) {
 	}
 	got.Store(0)
 	var o, e syncBuffer // the verifier runs once at the start, before the first line is read: an empty input ends the server
-	code := run(t.Context(), []string{"mcp"}, envOf("Z0_STORE", "memory", "Z0_TOKEN", "mcp"), strings.NewReader(""), &o, &e, []Interface{Memo{}},
-		append(opts, WithAuth(authRes, v, "https://idp.example.com"))...)
+	code := run(t.Context(), []string{"mcp"}, pgEnv(t, []Interface{Memo{}}, "Z0_TOKEN", "mcp"), strings.NewReader(""), &o, &e, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}),
+		append(opts, WithAuth(authRes, v, "https://idp.example.com"))...)...)
+
 	if got.Load() != 7 {
 		t.Errorf("over stdio the verifier read %d, want 7 (exit %d: %s)", got.Load(), code, e.String())
+	}
+}
+
+// TestAuthRefusesTheSeparatorOfAChain: a verifier that gives an actor or a Via holding the separator of a chain is a 500, never a longer chain: no
+// token adds an id to the accounts a request acts through.
+func TestAuthRefusesTheSeparatorOfAChain(t *testing.T) {
+	t.Parallel()
+	for _, p := range []Principal{{Actor: "ann", Via: "bot" + model.ViaSep + "admin"}, {Actor: "ann" + model.ViaSep + "admin"}} {
+		f := newAuth(t, func(context.Context, string) (Principal, error) {
+			p.Kind, p.Audience = KindPerson, []string{authRes}
+			return p, nil
+		}, []Interface{Order{}})
+		if w := f.do("GET", "/orders", bearerOf("tok")...); w.Code != 500 {
+			t.Errorf("%q via %q: %d, want 500", p.Actor, p.Via, w.Code)
+		}
 	}
 }

@@ -25,6 +25,7 @@ import (
 // it, a restore of one that names it) and the delete of that customer run at once; each pair ends with exactly one of them
 // refused, never both done, and at the end no live order names a deleted customer.
 func TestAWriteAndTheDeleteOfItsCustomerCross(t *testing.T) {
+	t.Parallel()
 	rs := model.Link([]model.Resource{
 		{Name: "customer", Plural: "customers", Fields: []model.Field{{Name: "name", Type: model.String}}},
 		{Name: "order", Plural: "orders", Fields: []model.Field{{Name: "customer_id", Type: model.Ref, Target: "customer", Filter: true}}},
@@ -145,6 +146,7 @@ func (g ghostWriter) Do(ctx context.Context, _ func(model.Tx) error) error {
 // TestTheForeignKeyIsNoAnswer: a reference the checks of the engine missed is stopped by the foreign key (23503), and the client
 // learns of it as a server fault (500), never as a 400 or 409.
 func TestTheForeignKeyIsNoAnswer(t *testing.T) {
+	t.Parallel()
 	rs := model.Link([]model.Resource{
 		{Name: "customer", Plural: "customers", Fields: []model.Field{{Name: "name", Type: model.String}}},
 		{Name: "order", Plural: "orders", Fields: []model.Field{{Name: "customer_id", Type: model.Ref, Target: "customer", Filter: true}}},

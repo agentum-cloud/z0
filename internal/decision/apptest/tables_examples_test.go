@@ -1,0 +1,159 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package apptest
+
+import (
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/decision"
+)
+
+// tableRecord is the record type of z0.Match: the example rows test the system column created_by, and a type needs a field.
+type tableRecord struct{ z0.Schema }
+
+func (tableRecord) Fields() []z0.Field { return []z0.Field{z0.String("note").Optional()} }
+
+// A tableCase is one question to an example table. "kind" is "" for a visitor; "move" is the operation or the move; a record is needed only
+// when a row tests it.
+type tableCase struct {
+	resource, move, kind string
+	allow                bool
+	via, handler         string
+	scopes, amr          string
+	age                  time.Duration // since the login
+	record               map[string]any
+}
+
+func (c tableCase) answer(t *testing.T, p *decision.Plan) bool {
+	t.Helper()
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	req := z0.Request{Resource: c.resource, At: at, Kind: z0.Kind(c.kind), Actor: "ann", Via: c.via, Handler: c.handler}
+	if c.kind == "" {
+		req.Actor, req.Anonymous = "", true
+	}
+	switch c.move {
+	case "get", "list", "create", "update", "patch", "delete", "restore":
+		req.Op = z0.Op(c.move)
+	default:
+		req.Action = c.move
+	}
+	cr := decision.Credential{Held: c.kind != "", Kind: "access", Scopes: strings.Fields(c.scopes), AMR: strings.Fields(c.amr), AuthTime: at.Add(-c.age)}
+	f, all, ok, _, err := p.Scope(req, cr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok || all {
+		return ok
+	}
+	if c.record == nil {
+		t.Fatalf("%+v: the answer depends on a record and the case has none", c)
+	}
+	ok, err = z0.Match(tableRecord{}, f, c.record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ok
+}
+
+// TestExampleTables judges the documented example tables of testdata/tables (the tables of the old example documents, rows unchanged): each
+// passes the save check of its resource and answers its cases.
+func TestExampleTables(t *testing.T) {
+	t.Parallel()
+	cat := exampleCatalogue("order")
+	cat.Resources["invoice"] = resourceOf("invoice", []string{"pay"})
+
+	mine, theirs := map[string]any{"created_by": "ann"}, map[string]any{"created_by": "bob"}
+	for name, cases := range map[string][]tableCase{
+		"closed": {
+			{resource: "order", move: "get", kind: "person"},
+			{resource: "order", move: "create", kind: "person"},
+		},
+		"owner-only": {
+			{resource: "order", move: "get", kind: "person", record: mine, allow: true},
+			{resource: "order", move: "get", kind: "person", record: theirs},
+			{resource: "order", move: "delete", kind: "agent", record: theirs},
+		},
+		"public-read": {
+			{resource: "order", move: "get", allow: true},
+			{resource: "order", move: "list", allow: true},
+			{resource: "order", move: "create", kind: "person"},
+			{resource: "order", move: "delete"},
+		},
+		"confirm-mfa": {
+			{resource: "invoice", move: "get", kind: "person", allow: true},
+			{resource: "invoice", move: "get", kind: "agent"},
+			{resource: "invoice", move: "pay", kind: "person", amr: "pwd mfa", age: 600 * time.Second, allow: true},
+			{resource: "invoice", move: "pay", kind: "person", amr: "pwd", age: time.Second},
+			{resource: "invoice", move: "pay", kind: "person", amr: "mfa", age: 601 * time.Second},
+			{resource: "invoice", move: "pay", kind: "agent", amr: "mfa"},
+			{resource: "invoice", move: "pay", kind: "person", via: "bot", amr: "mfa"},
+		},
+		"flow-approval": {
+			{resource: "flow_version", move: "create", kind: "agent", allow: true},
+			{resource: "flow_version", move: "delete", kind: "person", allow: true},
+			{resource: "flow_version", move: "get", kind: "service"},
+			{resource: "flow", move: "activate", kind: "person", allow: true},
+			{resource: "flow", move: "activate", kind: "agent"},
+			{resource: "flow", move: "activate", kind: "person", via: "bot"}, // the agent behind the token: not acting for themselves
+			{resource: "flow", move: "create", kind: "agent", allow: true},
+			{resource: "flow", move: "get", kind: "service"},
+			{resource: "flow_run", move: "get", kind: "person", allow: true},
+			{resource: "flow_run", move: "create", kind: "person"},
+			{resource: "flow_run", move: "create", kind: "service", handler: "z0_flow", allow: true},
+			{resource: "flow_run", move: "create", kind: "service", handler: "other"},
+			{resource: "flow_run", move: "delete", kind: "service", handler: "z0_flow"},
+			{resource: "flow_run", move: "terminate", kind: "person", allow: true},
+			{resource: "flow_run", move: "terminate", kind: "agent"},
+			{resource: "flow_run", move: "retry", kind: "person", via: "bot"},
+			{resource: "flow_step", move: "patch", kind: "service", handler: "z0_flow", allow: true},
+			{resource: "flow_step", move: "patch", kind: "person"},
+			{resource: "flow_wait", move: "list", kind: "person", allow: true},
+			{resource: "flow_wait", move: "create", kind: "person"},
+			{resource: "flow_wait", move: "update", kind: "service", handler: "z0_flow", allow: true},
+		},
+	} {
+		raw, err := os.ReadFile("testdata/tables/" + name + ".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var entries []struct {
+			Name, Resource string
+			Table          json.RawMessage
+		}
+		if err := json.Unmarshal(raw, &entries); err != nil {
+			t.Fatal(err)
+		}
+		plans := map[string]*decision.Plan{}
+		for _, e := range entries {
+			tb, err := decision.CheckDecisionTable(cat, e.Resource, e.Table)
+			if err != nil {
+				t.Fatalf("%s %s: %v", name, e.Name, err)
+			}
+			p := decision.Compile(cat, cat.Resources[e.Resource], tb.Table)
+			if p.Closed != "" && len(tb.Rows) > 0 {
+				t.Fatalf("%s %s: closed: %s", name, e.Name, p.Closed)
+			}
+			plans[e.Resource] = p
+		}
+		asked := map[string]bool{}
+		for i, c := range cases {
+			p := plans[c.resource]
+			if p == nil {
+				t.Fatalf("%s: no table of %s", name, c.resource)
+			}
+			asked[c.resource] = true
+			if got := p.Closed == "" && c.answer(t, p); got != c.allow {
+				t.Errorf("%s case %d %+v: allowed %v", name, i, c, got)
+			}
+		}
+		if len(asked) != len(plans) {
+			t.Errorf("%s: %d tables, cases ask %d", name, len(plans), len(asked))
+		}
+	}
+}

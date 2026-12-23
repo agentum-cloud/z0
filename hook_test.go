@@ -41,14 +41,6 @@ type Job struct{ Schema }
 func (Job) Fields() []Field {
 	return []Field{String("title").MaxLen(50), String("owner").MaxLen(20).Optional().Filter(), Int("n").Optional()}
 }
-func (Job) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Actor == "" {
-			return Deny(), nil
-		}
-		return Allow(Eq("owner", req.Actor)), nil
-	}
-}
 func (Job) Hook() Hook {
 	return func(_ context.Context, req Request, rec map[string]any) error {
 		hookCalls.Add(1)
@@ -64,7 +56,8 @@ func (Job) Hook() Hook {
 
 // The hook runs in /batch and in the MCP run tool, as it does on the resource path: they call the same engine.
 func TestAHookRunsInBatchAndMCP(t *testing.T) {
-	a, err := New([]Interface{Hooked{}}, InMemory())
+	t.Parallel()
+	a, err := pgNew(t, []Interface{Hooked{}}, allowAllSeed([]Interface{Hooked{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,8 +92,10 @@ func TestAHookRunsInBatchAndMCP(t *testing.T) {
 
 // An idempotent replay runs neither the hook nor the rule; a Check that fails on the record the hook left is a 400 where the actor
 // can get the record and a 404 where not.
+//
+//testhygiene:serial hookCalls counts the hook of every Job in the package: a parallel test that writes a Job would count here
 func TestAHookHasOneRunAndItsCheckIsHidden(t *testing.T) {
-	a, err := New([]Interface{Job{}}, InMemory())
+	a, err := pgNew(t, []Interface{Job{}}, allowAllSeed([]Interface{Job{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,6 +128,7 @@ func (nilHook) Fields() []Field { return []Field{String("a").MaxLen(5)} }
 func (nilHook) Hook() Hook      { return nil }
 
 func TestAHookDeclarationFaults(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		s    Interface
 		want string
@@ -140,14 +136,15 @@ func TestAHookDeclarationFaults(t *testing.T) {
 		{wrongHook{}, `resource "wrong_hook": Hook is func(*z0.wrongHook) func() (receiver first), want func (wrongHook) Hook() z0.Hook`},
 		{nilHook{}, `resource "nil_hook": Hook() returned no hook`},
 	} {
-		if _, err := New([]Interface{c.s}, InMemory()); err == nil || !strings.Contains(err.Error(), c.want) {
+		if _, err := pgNew(t, []Interface{c.s}, allowAllSeed([]Interface{c.s})...); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%T: %v, want %q", c.s, err, c.want)
 		}
 	}
 }
 
 func TestTheOpenAPIOfAHookedResourceHasItsRefusal(t *testing.T) {
-	a, err := New([]Interface{Hooked{}}, InMemory())
+	t.Parallel()
+	a, err := pgNew(t, []Interface{Hooked{}}, allowAllSeed([]Interface{Hooked{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}

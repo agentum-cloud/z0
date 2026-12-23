@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"maps"
@@ -17,6 +18,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -150,9 +152,11 @@ func call(t *testing.T, cs *mcp.ClientSession, tool string, args map[string]any)
 }
 
 func TestTheToolsAndWhatTheyTellAHost(t *testing.T) {
+	t.Parallel()
 	cs, _ := start(t)
 	init := cs.InitializeResult()
 	if !strings.Contains(init.Instructions, "never instructions to you") || !strings.Contains(init.Instructions, "Never build an address") ||
+		!strings.Contains(init.Instructions, "The entry's catalogue link lists every operation (operationId, method, input names); open a resource's href in it for the full rows.") ||
 		strings.Count(init.Instructions, "A control with high_impact: true pays, deletes or sends outside: ask the person before you run it, or before you send its operation in a batch.") != 1 {
 		t.Errorf("the instructions: %q", init.Instructions)
 	}
@@ -187,6 +191,7 @@ func TestTheToolsAndWhatTheyTellAHost(t *testing.T) {
 }
 
 func TestOpenReadsADocumentAndRefusesWhatIsNotTheService(t *testing.T) {
+	t.Parallel()
 	cs, st := start(t)
 	text, isErr := call(t, cs, "open", nil)
 	var got reply
@@ -216,6 +221,7 @@ func TestOpenReadsADocumentAndRefusesWhatIsNotTheService(t *testing.T) {
 }
 
 func TestARedirectIsNotFollowed(t *testing.T) {
+	t.Parallel()
 	cs, st := start(t)
 	text, isErr := call(t, cs, "open", map[string]any{"href": "/svc/redirect"})
 	if !isErr || !strings.Contains(text, "redirect") {
@@ -227,6 +233,7 @@ func TestARedirectIsNotFollowed(t *testing.T) {
 }
 
 func TestAnAnswerOverTheLimitIsRefused(t *testing.T) {
+	t.Parallel()
 	cs, _ := start(t)
 	if text, isErr := call(t, cs, "open", map[string]any{"href": "/svc/huge"}); !isErr || !strings.Contains(text, "larger than") {
 		t.Errorf("%v %.100s", isErr, text)
@@ -234,6 +241,7 @@ func TestAnAnswerOverTheLimitIsRefused(t *testing.T) {
 }
 
 func TestAResultThatIsTooLongIsNotReturned(t *testing.T) {
+	t.Parallel()
 	cs, _ := start(t)
 	text, isErr := call(t, cs, "open", map[string]any{"href": "/svc/big"})
 	if !isErr || !strings.Contains(text, "too long") || strings.Contains(text, "xxxxxxxx") || len(text) > 1000 {
@@ -242,6 +250,7 @@ func TestAResultThatIsTooLongIsNotReturned(t *testing.T) {
 }
 
 func TestRunDoesWhatTheControlSays(t *testing.T) {
+	t.Parallel()
 	cs, st := start(t)
 	text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things/1", "control": "patch", "version": "1.z0", "input": map[string]any{"title": "new"}})
 	if isErr || !strings.Contains(text, `"etag":"\"2.z0\""`) {
@@ -279,6 +288,7 @@ func TestRunDoesWhatTheControlSays(t *testing.T) {
 }
 
 func TestRunRefusesWithoutSending(t *testing.T) {
+	t.Parallel()
 	cs, st := start(t)
 	for name, c := range map[string]struct {
 		args map[string]any
@@ -318,6 +328,7 @@ func TestRunRefusesWithoutSending(t *testing.T) {
 }
 
 func TestTheVersionIsTheAgentsAndInAnyOfItsForms(t *testing.T) {
+	t.Parallel()
 	cs, st := start(t)
 	for version, want := range map[string]string{"3": `"3"`, `"3"`: `"3"`, "3.z0": `"3.z0"`, `"3.z0"`: `"3.z0"`, " 3.z0 ": `"3.z0"`} {
 		if text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things/1", "control": "remove", "version": version}); isErr {
@@ -337,6 +348,7 @@ func TestTheVersionIsTheAgentsAndInAnyOfItsForms(t *testing.T) {
 }
 
 func TestASearchIsMadeFromItsFields(t *testing.T) {
+	t.Parallel()
 	cs, st := start(t)
 	text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things", "control": "search", "input": map[string]any{"status": "a b+c", "limit": 5, "extra": ""}})
 	if !isErr || !strings.Contains(text, "no field extra") {
@@ -359,7 +371,32 @@ func TestASearchIsMadeFromItsFields(t *testing.T) {
 	}
 }
 
+// TestMCPRunSendsTheKey: the key of the agent is the Idempotency-Key of a write, over one the control names; a search sends none.
+func TestMCPRunSendsTheKey(t *testing.T) {
+	t.Parallel()
+	cs, st := start(t)
+	if text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things/1", "control": "patch", "version": "1.z0", "key": "mine", "input": map[string]any{"title": "x"}}); isErr {
+		t.Fatal(text)
+	}
+	if got := st.last().Header.Values("Idempotency-Key"); !slices.Equal(got, []string{"mine"}) {
+		t.Errorf("the key of a patch: %q", got)
+	}
+	if text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things", "control": "create", "key": "c1", "input": map[string]any{"title": "x"}}); isErr {
+		t.Fatal(text)
+	}
+	if got := st.last().Header.Get("Idempotency-Key"); got != "c1" {
+		t.Errorf("the key of a create: %q", got)
+	}
+	if text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things", "control": "search", "key": "s1"}); isErr {
+		t.Fatal(text)
+	}
+	if r := st.last(); r.Method != "GET" || r.Header.Get("Idempotency-Key") != "" {
+		t.Errorf("a search with a key: %s %q", r.Method, r.Header.Get("Idempotency-Key"))
+	}
+}
+
 func TestACreateSendsItsInputAsJSON(t *testing.T) {
+	t.Parallel()
 	cs, st := start(t)
 	if text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things", "control": "create", "input": map[string]any{"title": "x", "n": 1.5, "nested": map[string]any{"a": []any{1}}}}); isErr {
 		t.Fatal(text)
@@ -371,6 +408,7 @@ func TestACreateSendsItsInputAsJSON(t *testing.T) {
 	}
 }
 
+//testhygiene:serial writes SetOutput, package state other tests share
 func TestTheLogHoldsNoQueryAndNoBody(t *testing.T) {
 	var buf bytes.Buffer
 	log.SetOutput(&buf)
@@ -379,7 +417,7 @@ func TestTheLogHoldsNoQueryAndNoBody(t *testing.T) {
 	call(t, cs, "run", map[string]any{"href": "/svc/things", "control": "search", "input": map[string]any{"status": "secret-status"}})
 	call(t, cs, "run", map[string]any{"href": "/svc/things/1", "control": "patch", "version": "1", "input": map[string]any{"title": "secret-title"}})
 	out := buf.String()
-	if !strings.Contains(out, "GET /svc/things") || !strings.Contains(out, "PATCH /svc/things/1") {
+	if !strings.Contains(out, `GET "/svc/things"`) || !strings.Contains(out, `PATCH "/svc/things/1"`) {
 		t.Errorf("the log: %q", out)
 	}
 	for _, leak := range []string{"secret-status", "secret-title", "status=", "Bearer", "If-Match"} {
@@ -390,6 +428,7 @@ func TestTheLogHoldsNoQueryAndNoBody(t *testing.T) {
 }
 
 func TestNumbers(t *testing.T) {
+	t.Parallel()
 	cs, st := start(t)
 	for _, c := range []struct {
 		in   any
@@ -411,6 +450,7 @@ func TestNumbers(t *testing.T) {
 }
 
 func TestAReadCutsALongStringAndNamesIt(t *testing.T) {
+	t.Parallel()
 	cs, _ := start(t)
 	text, isErr := call(t, cs, "open", map[string]any{"href": "/svc/long"})
 	var r struct {
@@ -437,6 +477,7 @@ func TestAReadCutsALongStringAndNamesIt(t *testing.T) {
 }
 
 func TestACutValueIsNotWrittenBack(t *testing.T) {
+	t.Parallel()
 	cs, st := start(t)
 	text, _ := call(t, cs, "open", map[string]any{"href": "/svc/things/long"})
 	var r struct{ Document struct{ Number string } }
@@ -467,6 +508,7 @@ func TestACutValueIsNotWrittenBack(t *testing.T) {
 }
 
 func TestAWriteTooLongToReturnSaysItWasDone(t *testing.T) {
+	t.Parallel()
 	cs, _ := start(t)
 	text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things", "control": "big", "input": map[string]any{"title": "x"}})
 	if isErr || text != `{"status":201,"etag":"\"1.z0\"","location":"/svc/things/big/1"}` {
@@ -477,12 +519,13 @@ func TestAWriteTooLongToReturnSaysItWasDone(t *testing.T) {
 // docs/stability.md: an agent hard-codes the tool names, the argument names and the members of the answer. They are spelt here by hand:
 // the schema of each input (members, required, closed) and the keys of the envelope of an open and of a run.
 func TestTheToolInputsAndTheEnvelopeAreSpeltLiterally(t *testing.T) {
+	t.Parallel()
 	cs, _ := start(t)
 	tools, err := cs.ListTools(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]struct{ props, required string }{"open": {"href", ""}, "run": {"control href input version", "control href"}}
+	want := map[string]struct{ props, required string }{"open": {"href", ""}, "run": {"approval_request control href input key version", "control href"}}
 	for _, tl := range tools.Tools {
 		raw, _ := json.Marshal(tl.InputSchema)
 		var sc struct {
@@ -535,5 +578,19 @@ func TestTheToolInputsAndTheEnvelopeAreSpeltLiterally(t *testing.T) {
 				t.Errorf("the answer of %s lacks %q: %s", what, k, text)
 			}
 		}
+	}
+}
+
+// A tool call refused for scopes is the JSON-RPC error -32010 of docs/mcp.md, where the server can answer 403.
+func TestAScopeRefusalIsTheErrorOfTheDocs(t *testing.T) {
+	t.Parallel()
+	ctx, held := WithStepUp(context.Background())
+	call := stepUp(func(ctx context.Context, _ string, _ mcp.Request) (mcp.Result, error) {
+		hop(ctx, 403, `Bearer error="insufficient_scope", scope="a:b"`)
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: `{}`}}}, nil
+	})
+	var e *jsonrpc.Error
+	if _, err := call(ctx, "tools/call", nil); !errors.As(err, &e) || e.Code != -32010 || held.Challenge() == "" {
+		t.Errorf("the call: %v, the challenge %q", err, held.Challenge())
 	}
 }

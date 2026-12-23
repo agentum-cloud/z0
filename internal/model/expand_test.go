@@ -12,6 +12,7 @@ import (
 // expand is a name of the list grammar: a field named so cannot be a filter (the parameter would be two things), and a
 // field that is no filter makes no parameter, so it may have the name.
 func TestExpandIsReservedInTheQueryGrammar(t *testing.T) {
+	t.Parallel()
 	r := func(filter bool) Resource {
 		return Resource{Name: "doc", Plural: "docs", Fields: []Field{{Name: "expand", Type: String, MaxLength: 20, Filter: filter}}}
 	}
@@ -24,6 +25,7 @@ func TestExpandIsReservedInTheQueryGrammar(t *testing.T) {
 }
 
 func TestExpandNamesAreTheRefFields(t *testing.T) {
+	t.Parallel()
 	r := Resource{Fields: []Field{{Name: "total", Type: Int}, {Name: "customer_id", Type: Ref, Target: "customer"}, {Name: "payer_id", Type: Ref, Target: "customer"}}}
 	if got := ExpandNames(r); !slices.Equal(got, []string{"customer", "payer"}) {
 		t.Errorf("ExpandNames = %v", got)
@@ -32,6 +34,7 @@ func TestExpandNamesAreTheRefFields(t *testing.T) {
 
 // A page weighs its records and what is embedded in them: the cut is the first record over the bound, and a page has one record at least.
 func TestPageLenOfCountsWhatItIsGiven(t *testing.T) {
+	t.Parallel()
 	size := func(i int) int { return []int{PageBytes / 3, PageBytes / 3, PageBytes / 3, PageBytes / 3, 1}[i] }
 	if n := PageLenOf(5, size); n != 3 {
 		t.Errorf("PageLenOf = %d, want 3", n)

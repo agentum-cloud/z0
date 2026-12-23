@@ -1,0 +1,130 @@
+# Operating an app
+
+For whoever deploys and runs a program built with `z0.Run`. The full text of each command, flag and variable is in [schema.md](schema.md),
+sections 3 and 5; what is promised not to change is in [stability.md](stability.md), section 1.
+
+## Before the first start
+
+1. A PostgreSQL whose tables you made: z0 never runs DDL ([schema.md](schema.md), section 5).
+2. `DATABASE_URL`, and `Z0_LISTEN` when clients are not on the same machine.
+3. `Z0_ALLOWED_HOSTS`, when clients use a name (below).
+4. The key encryption key, when the app needs one (below).
+5. The first decision tables: until a table names a resource, the resource is closed ([policy.md](policy.md), "Closed by default" and "The
+   first policy").
+6. Time limits on the database role: the start warns about each one that is unbounded ([schema.md](schema.md), "Operations: the timeouts of
+   the role").
+
+## The commands
+
+`<app>` is your program, `go run .` or the binary you built.
+
+| Command | Does |
+|---|---|
+| `[serve]` | serves the API, `/openapi.json`, `/_explorer` and `/mcp` (the default) |
+| `ddl` | prints the `CREATE TABLE` and `CREATE INDEX` statements |
+| `mcp` | serves MCP on stdin and stdout |
+| `migrate diff NAME` | writes the migration that reaches the declarations |
+| `migrate down NAME` | writes the SQL that goes back over the last migrations (`-n N`; `-allow-destructive` for one that loses data), never applied by z0 |
+| `migrate lint` | analyzes the migrations |
+| `migrate check` | fails when the migrations do not reach the declarations |
+| `migrate hash` | writes `atlas.sum` for the migration files, after you added one by hand |
+| `rewrap` | seals every Secret value again under the current key encryption key, after a rotation; fails while a value opens under no key given |
+| `init --owner OWNER` | declares the owner (an email address or an id) as the start does, once per owner set: their decision tables go in force; a set already declared writes nothing |
+
+A script reads the exit code: 0 done, 1 failed or found something, 2 refused before any contact because the command line or the environment
+is wrong ([stability.md](stability.md), "Exit codes 0, 1, 2" and "Output streams").
+
+## The environment
+
+The variables are in the table of [schema.md](schema.md), section 3, and each has its row in [stability.md](stability.md), section 1. Four
+are described elsewhere:
+
+| Variable | Read |
+|---|---|
+| `Z0_OWNER` | the owners of the decision tables, declared at the start: its row in [stability.md](stability.md) |
+| `Z0_ALLOW_NO_SIGN_IN` | [auth.md](auth.md), "A table that lets a request with no user in" |
+| `Z0_TRUSTED_ORIGINS` | the front ends of another origin that may write: [schema.md](schema.md), section 3 |
+| `Z0_SETTINGS` | [settings.md](settings.md), "Pinning a value at the deploy" |
+
+## The address and the host names
+
+The program listens on `localhost:8080`. `PORT` changes the port, still on localhost; `Z0_LISTEN=host:port` gives the whole address, and
+`Z0_LISTEN=:8080` is every interface. Outside loopback the start is refused while some table lets a request with no user in.
+
+A request is accepted when its `Host` is an IP address, `localhost`, or a name in `Z0_ALLOWED_HOSTS`. A deployment behind a proxy that
+forwards its public name (`api.example.com`) needs that name there (a comma list, exact names), or z0 answers 403 `invalid_host`.
+
+**z0 serves plain HTTP.** Tokens and passwords cross the network in clear unless a proxy in front of it ends TLS, so do not open the port to
+clients directly. With `contrib/identity` behind a proxy, set `Config.TrustedProxies`, or the limit on login attempts takes every client for one
+address ([identity.md](identity.md), "Behind a proxy").
+
+`GET /healthz` is the liveness probe. It does not ask the database. A middleware of yours that authenticates must let it through.
+
+## Start and stop
+
+`serve` compares the database with the declarations before it listens, and does not start on a difference that would break a request
+([schema.md](schema.md), section 5).
+
+SIGINT and SIGTERM stop it: it takes no new request, cuts the open `/mcp` requests, answers the others in flight and exits 0. **Give it two
+minutes before you kill it.** It waits up to 35 seconds for the requests, then up to 30 for a file sweep and up to 30 for the outbox handlers
+that are running, then it leaves the registry of instances. A program killed before that leaves its message claimed until the lease ends, and
+the message is delivered a second time ([outbox.md](outbox.md)).
+
+## Behind a pooler
+
+z0 keeps no state in a database session: no session-level setting, no session-level advisory lock, no `LISTEN`, no `PREPARE` of its own. So
+a pooler in transaction mode is fine (`TestThroughPgBouncer` and `TestStoreThroughPgBouncer` run the store behind one). Check five things:
+
+- **PgBouncer 1.26.2 or later, with `max_prepared_statements` above 0**: pgx names its prepared statements. Earlier versions have
+  vulnerabilities on the paths z0 uses. In transaction mode a client could run SQL as another user (CVE-2026-145683), and with prepared
+  statements on, an out-of-memory error could free the data of one twice (CVE-2026-145681). Both are in
+  [PgBouncer's changelog](https://www.pgbouncer.org/changelog.html), under 1.26.2.
+- **`max_client_conn` above the sum of the pools** of the processes that connect: `pool_max_conns` in the URL, by default the number of CPUs
+  and at least 4. Leave room beyond it: a cancelled request opens one more connection for a moment, to send its cancel.
+- **`Z0_DEV_DATABASE_URL`**, the scratch database of `migrate`, connects to PostgreSQL directly, never through the pooler.
+- **A request that ends cancels its statement and keeps the connection.** A pool you build yourself and give to `WithPool` lacks what does
+  this, so there a cancelled request closes its connection. It still works.
+- **When the connection is lost while a write is being committed**, the write may or may not have happened. z0 does not run it again: it
+  answers 503 `outcome_unknown`. Read the record, or send the request again with the same `Idempotency-Key`.
+
+## Other programs on the same PostgreSQL server
+
+**A SERIALIZABLE transaction left open anywhere on the server, in another database too, can make z0's writes fail.** PostgreSQL remembers
+each finished SERIALIZABLE transaction until all those that ran beside it have ended, in one table for the whole server whose size follows
+`max_connections`. When it is full, PostgreSQL sums the old ones up and cancels transactions that conflict with nothing (`40001`, "Canceled
+on identification as a pivot"). z0 runs them again for two seconds, then answers 409 `contention` or 503 `timeout`, until the long one ends.
+So another program that needs SERIALIZABLE keeps its transactions short (`transaction_timeout` on its role), and a long report runs
+`READ ONLY DEFERRABLE`. READ COMMITTED transactions do not do this, however long.
+
+## The key encryption key
+
+An app that keeps a `Secret()` field, its own or a module's, needs a key of 32 bytes, which it gets from the option
+`WithKeyEncryptionKey`, never from a variable of z0's own. It does not start without one. The bullets under "Sealed at rest" in
+[schema.md](schema.md), "Secret", say which app needs one, what a wrong key does, and what a rename does. To rotate it:
+
+1. Deploy the new key as a previous one, the old key still current, on every instance. An instance that lacks the new key fails on what is
+   sealed under it, so without this step a rolling deploy of step 2 fails writes. An app that stops all its instances first may skip it.
+2. Deploy the new key as the current one and the old key as a previous one, on every instance.
+3. Run `<app> rewrap`, until it fails on nothing.
+4. Deploy without the old key.
+5. Keep the old key safe while anything sealed under it is left: the dead rows of the tables and every backup made before step 3 ("Old copies",
+   in the same section). Then destroy it.
+
+## Migrations
+
+`migrate diff` writes the files and your own tool applies them; `migrate down` writes the way back and never applies it
+([schema.md](schema.md), section 5). Three checks for CI:
+
+- `go tool z0 generate -check ./z0/schema` exits 1 when `schemas_gen.go` is out of date. A resource added without `go generate` is not
+  served, and nothing says so at the start.
+- `<app> migrate check` exits 1 when the files do not reach the declarations.
+- `<app> migrate lint` exits 1 when a file loses data or may fail on the data there.
+
+Renaming a type or a field is, to the migration, a drop and an add, which loses the data. Add the new field as `Optional()` first, copy the
+data, then remove the old one.
+
+## The test databases of z0 itself
+
+To work on z0, start them with `docker compose up -d` (`compose.yaml`: PostgreSQL 18 on 127.0.0.1:5464 and PgBouncer in transaction mode on
+127.0.0.1:6432, user and password z0). `Z0_TEST_PG` and `Z0_TEST_PGBOUNCER` name others. A test that needs one fails when it is down. The
+gate, `bin/check`, is described in [contributing.md](contributing.md).

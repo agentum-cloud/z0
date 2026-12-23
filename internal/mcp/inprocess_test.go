@@ -18,6 +18,7 @@ import (
 // TestInProcessCallsTheHandlerLikeAProxyAndKeepsEveryRule runs the rules of the address, of the redirects and of the headers over a handler
 // that sees paths without the base path.
 func TestInProcessCallsTheHandlerLikeAProxyAndKeepsEveryRule(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var paths []string
 	var auth []string
@@ -97,6 +98,7 @@ func TestInProcessCallsTheHandlerLikeAProxyAndKeepsEveryRule(t *testing.T) {
 	}
 }
 
+//testhygiene:serial writes SetOutput, package state other tests share
 func TestAPanickingHandlerAnswers500AndTheProcessLives(t *testing.T) {
 	log.SetOutput(io.Discard)
 	h := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom") })
@@ -120,6 +122,37 @@ func TestAPanickingHandlerAnswers500AndTheProcessLives(t *testing.T) {
 	}
 }
 
+// The log line of a panicking handler names the type of the value, never the value: it may hold the app's data (a token, a record).
+//
+//testhygiene:serial writes SetOutput, package state other tests share
+func TestAPanickingHandlerIsLoggedByTypeNotByValue(t *testing.T) {
+	var out strings.Builder
+	old := log.Writer()
+	log.SetOutput(&out)
+	t.Cleanup(func() { log.SetOutput(old) })
+	h := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("tok-SECRET-4711") })
+	srv, err := New(InProcessURL+"/svc/", InProcess(h))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ct, sc := mcp.NewInMemoryTransports()
+	if _, err := srv.Connect(context.Background(), sc, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(context.Background(), ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	if _, isErr := call(t, cs, "open", nil); !isErr {
+		t.Fatal("the panic did not answer an error")
+	}
+	if got := out.String(); strings.Contains(got, "tok-SECRET-4711") || !strings.Contains(got, "string") {
+		t.Errorf("the log of the panic: %s", got)
+	}
+}
+
+//testhygiene:serial writes SetOutput, package state other tests share
 func TestAHandlerThatPanicsAfterWritingAnswersACleanProblem(t *testing.T) {
 	log.SetOutput(io.Discard)
 	h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -144,5 +177,37 @@ func TestAHandlerThatPanicsAfterWritingAnswersACleanProblem(t *testing.T) {
 	text, isErr := call(t, cs, "open", nil)
 	if !isErr || !strings.Contains(text, `"status":500`) || strings.Contains(text, "half") {
 		t.Fatalf("%v %s", isErr, text)
+	}
+}
+
+// A request run in process carries the address of the MCP request's caller (RemoteAddr and X-Forwarded-For, whatever the request
+// set), as the REST route would see it; with no caller over HTTP (stdio) it carries the fixed local address.
+func TestInProcessCarriesTheCallersAddress(t *testing.T) {
+	t.Parallel()
+	var addr, fwd string
+	rt := inProcess{h: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		addr, fwd = r.RemoteAddr, strings.Join(r.Header.Values("X-Forwarded-For"), ",")
+	})}
+	caller, _ := http.NewRequest("POST", "http://z0.local/mcp", nil)
+	caller.RemoteAddr = "10.0.0.1:5000"
+	caller.Header.Add("X-Forwarded-For", "198.51.100.7")
+	caller.Header.Add("X-Forwarded-For", "10.0.0.9")
+	for name, c := range map[string]struct {
+		ctx       context.Context
+		addr, fwd string
+	}{
+		"a caller over HTTP": {WithClient(context.Background(), caller), "10.0.0.1:5000", "198.51.100.7,10.0.0.9"},
+		"stdio":              {context.Background(), localAddr, ""},
+	} {
+		req, _ := http.NewRequestWithContext(c.ctx, "GET", "http://z0.local/x", nil)
+		req.Header.Set("X-Forwarded-For", "203.0.113.1") // what a control may set is never the caller's
+		res, err := rt.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if addr != c.addr || fwd != c.fwd {
+			t.Errorf("%s: the handler saw %q and X-Forwarded-For %q, want %q and %q", name, addr, fwd, c.addr, c.fwd)
+		}
 	}
 }

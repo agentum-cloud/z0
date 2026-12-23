@@ -5,16 +5,12 @@ package migrate_test
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	amigrate "ariga.io/atlas/sql/migrate"
 	"ariga.io/atlas/sql/postgres"
@@ -23,51 +19,23 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
-	"github.com/agentum-cloud/z0/internal/storetest"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
-// scratch makes a database of its own on the PostgreSQL of Z0_TEST_PG (the test
-// is skipped when none answers), drops it with the test, and returns a handle
-// and its URL.
+// scratch is pgtest.Scratch with a database/sql handle: it returns the handle and the URL of a database of its own.
 func scratch(t *testing.T) (*sql.DB, string) {
 	t.Helper()
-	dsn := os.Getenv("Z0_TEST_PG")
-	if dsn == "" {
-		dsn = "postgres://z0:z0@127.0.0.1:5464/postgres"
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	open := func(u string) (*sql.DB, error) {
-		cfg, err := pgx.ParseConfig(u)
-		if err != nil {
-			return nil, err
-		}
-		d := stdlib.OpenDB(*cfg)
-		return d, d.PingContext(ctx)
-	}
-	admin, err := open(dsn)
-	if err != nil {
-		storetest.NoPostgres(t, dsn, err)
-	}
-	t.Cleanup(func() { _ = admin.Close() })
-	var b [6]byte
-	_, _ = rand.Read(b[:])
-	name := fmt.Sprintf("z0_test_%x", b)
-	if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+name); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _, _ = admin.Exec("DROP DATABASE " + name + " WITH (FORCE)") })
-	u, err := url.Parse(dsn)
+	u := pgtest.Scratch(t, "")
+	cfg, err := pgx.ParseConfig(u)
 	if err != nil {
 		t.Fatal(err)
 	}
-	u.Path = "/" + name
-	db, err := open(u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := stdlib.OpenDB(*cfg)
 	t.Cleanup(func() { _ = db.Close() })
-	return db, u.String()
+	if err := db.PingContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return db, u
 }
 
 // sameAsRealm has Atlas inspect db and expects no difference to the Realm of rs.
@@ -115,6 +83,7 @@ func sqlFiles(t *testing.T, dir string) []string {
 }
 
 func TestDiffThenCheck(t *testing.T) {
+	t.Parallel()
 	_, devURL := scratch(t)
 	cfg := migrate.Config{Dir: filepath.Join(t.TempDir(), "migrations"), DevURL: devURL}
 	ctx := context.Background()
@@ -151,6 +120,7 @@ func TestDiffThenCheck(t *testing.T) {
 }
 
 func TestDiffWritesOnlyTheChange(t *testing.T) {
+	t.Parallel()
 	_, devURL := scratch(t)
 	cfg := migrate.Config{Dir: filepath.Join(t.TempDir(), "migrations"), DevURL: devURL}
 	ctx := context.Background()
@@ -180,6 +150,7 @@ func TestDiffWritesOnlyTheChange(t *testing.T) {
 }
 
 func TestCheckRefusesAHandEditedFile(t *testing.T) {
+	t.Parallel()
 	_, devURL := scratch(t)
 	cfg := migrate.Config{Dir: filepath.Join(t.TempDir(), "migrations"), DevURL: devURL}
 	ctx := context.Background()
@@ -216,6 +187,7 @@ func tables(t *testing.T, db *sql.DB) []string {
 }
 
 func TestTheDevelopmentDatabaseIsRefusedWhenItHoldsATable(t *testing.T) {
+	t.Parallel()
 	db, devURL := scratch(t)
 	if _, err := db.Exec(`CREATE TABLE mine (a int)`); err != nil {
 		t.Fatal(err)
@@ -234,6 +206,7 @@ func TestTheDevelopmentDatabaseIsRefusedWhenItHoldsATable(t *testing.T) {
 }
 
 func TestABrokenFileNamesItselfAndLeavesTheDatabaseClean(t *testing.T) {
+	t.Parallel()
 	db, devURL := scratch(t)
 	dir := t.TempDir()
 	cfg := migrate.Config{Dir: dir, DevURL: devURL}
@@ -262,7 +235,98 @@ func TestABrokenFileNamesItselfAndLeavesTheDatabaseClean(t *testing.T) {
 	}
 }
 
+// fillRow inserts one row into table, each NOT NULL column given a value of its type: a table that has rows.
+func fillRow(t *testing.T, db *sql.DB, table string) {
+	t.Helper()
+	rows, err := db.Query(`SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1 AND is_nullable = 'NO'`, table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var cols, vals []string
+	for rows.Next() {
+		var c, typ string
+		if err := rows.Scan(&c, &typ); err != nil {
+			t.Fatal(err)
+		}
+		v := "'1'"
+		switch typ {
+		case "uuid":
+			v = "gen_random_uuid()"
+		case "timestamp with time zone":
+			v = "now()"
+		case "jsonb":
+			v = "'{}'"
+		}
+		cols, vals = append(cols, `"`+c+`"`), append(vals, v)
+	}
+	if _, err := db.Exec(`INSERT INTO "` + table + `" (` + strings.Join(cols, ", ") + `) VALUES (` + strings.Join(vals, ", ") + `)`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A NOT NULL field with a Default, added to a table that has rows, is added filled with the Default, which is then dropped, so the
+// table holds the Realm (no default at rest); a NOT NULL field with no Default is still refused by a table with rows.
+func TestARequiredFieldWithADefaultIsAddedToATableWithRows(t *testing.T) {
+	t.Parallel()
+	_, devURL := scratch(t)
+	cfg := migrate.Config{Dir: filepath.Join(t.TempDir(), "migrations"), DevURL: devURL}
+	ctx := context.Background()
+	if _, err := migrate.Diff(ctx, cfg, fixture, "a_orders"); err != nil {
+		t.Fatal(err)
+	}
+	more := func(fs ...model.Field) []model.Resource {
+		rs := slices.Clone(fixture)
+		rs[1].Fields = append(slices.Clone(rs[1].Fields), fs...)
+		return rs
+	}
+	defaults := more(
+		model.Field{Name: "kind", Type: model.String, MaxLength: 20, Default: "it's"},
+		model.Field{Name: "stock", Type: model.Int, Default: 7},
+		model.Field{Name: "open", Type: model.Bool, Default: true},
+	)
+	file, err := migrate.Diff(ctx, cfg, defaults, "b_defaults")
+	if err != nil || file == "" {
+		t.Fatalf("%q, %v", file, err)
+	}
+	text, _ := os.ReadFile(filepath.Join(cfg.Dir, file))
+	if !strings.Contains(string(text), `DEFAULT 'it''s'`) || strings.Count(string(text), "DROP DEFAULT") != 3 {
+		t.Errorf("the columns are not added with their default, then dropped:\n%s", text)
+	}
+	if err := migrate.Check(ctx, cfg, defaults); err != nil {
+		t.Error(err)
+	}
+	other, _ := scratch(t)
+	files := sqlFiles(t, cfg.Dir)
+	first, _ := os.ReadFile(files[0])
+	if _, err := other.ExecContext(ctx, string(first)); err != nil {
+		t.Fatal(err)
+	}
+	fillRow(t, other, "products")
+	if _, err := other.ExecContext(ctx, string(text)); err != nil {
+		t.Fatalf("a table with a row: %v", err)
+	}
+	var kind string
+	var stock int
+	var open bool
+	if err := other.QueryRowContext(ctx, `SELECT kind, stock, open FROM products`).Scan(&kind, &stock, &open); err != nil || kind != "it's" || stock != 7 || !open {
+		t.Errorf("the row that was there: %q %d %v, %v", kind, stock, open, err)
+	}
+	sameAsRealm(t, other, defaults)
+
+	required := more(append(slices.Clone(defaults[1].Fields[2:]), model.Field{Name: "must", Type: model.String, MaxLength: 20})...) // the three, and one required field with no Default
+	file, err = migrate.Diff(ctx, cfg, required, "c_required")
+	if err != nil || file == "" {
+		t.Fatalf("%q, %v", file, err)
+	}
+	text, _ = os.ReadFile(filepath.Join(cfg.Dir, file))
+	if _, err := other.ExecContext(ctx, string(text)); err == nil || strings.Contains(string(text), "DEFAULT") {
+		t.Errorf("a required field with no Default was added to a table with rows:\n%s", text)
+	}
+}
+
 func TestAnIndexOnAnExistingTableIsBuiltConcurrently(t *testing.T) {
+	t.Parallel()
 	_, devURL := scratch(t)
 	cfg := migrate.Config{Dir: filepath.Join(t.TempDir(), "migrations"), DevURL: devURL}
 	ctx := context.Background()

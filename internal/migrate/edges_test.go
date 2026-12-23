@@ -24,6 +24,7 @@ var edges = model.Link([]model.Resource{
 // TestTheDDLHasTheForeignKey: the golden file holds the key and the index of the column, the DDL runs on PostgreSQL, and the
 // database it makes has no difference to the Realm.
 func TestTheDDLHasTheForeignKey(t *testing.T) {
+	t.Parallel()
 	ddl, err := migrate.DDL(edges)
 	if err != nil {
 		t.Fatal(err)
@@ -67,6 +68,7 @@ func TestTheDDLHasTheForeignKey(t *testing.T) {
 // says so before it is run); an Optional edge is a nullable one, which they take. Once the rows are filled with live customers,
 // the declaration may become required, and Drift names what the database still lacks.
 func TestAReferenceAddedToATableWithRows(t *testing.T) {
+	t.Parallel()
 	customers := model.Resource{Name: "customer", Plural: "customers", Fields: []model.Field{{Name: "name", Type: model.String, MaxLength: 100}}}
 	before := []model.Resource{customers, {Name: "order", Plural: "orders", Fields: []model.Field{{Name: "number", Type: model.String, MaxLength: 100}}}}
 	withEdge := func(optional bool) []model.Resource {

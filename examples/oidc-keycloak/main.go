@@ -1,19 +1,24 @@
-// Command oidc-keycloak is a z0 app whose tokens come from Keycloak: the orders of a tenant, read and written by the users of that
+// Command oidc-keycloak is a z0 app whose tokens come from Keycloak: the orders of a tenant, read and written by the members of that
 // tenant, each operation needing its scope.
 package main
 
 import (
 	"context"
+	_ "embed"
 	"log"
 	"os"
-	"slices"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/contrib/oidc"
+	"github.com/agentum-cloud/z0/contrib/identity/oidc"
 )
 
-// Order is an order of one organisation. The token says which (the claim org_id) and what its holder may do (the scopes).
+// Order is an order of one organisation. Who may read and write it is the table of seed.json: a member of its org (a Membership)
+// whose token holds orders:read for a get, orders:list for a list and the name of each write (orders:create, orders:patch, ...) for it: the
+// check of the token is z0's, one name for each operation. The rows also test orders:read and orders:write, the name Scopes() declares.
 type Order struct{ z0.Schema }
+
+// Scopes declares orders:write, which no operation of the resource names, so a row of seed.json may test it.
+func (Order) Scopes() []string { return []string{"orders:write"} }
 
 // Fields lists the fields of an order.
 func (Order) Fields() []z0.Field {
@@ -23,24 +28,28 @@ func (Order) Fields() []z0.Field {
 	}
 }
 
-// Policy is the rule of Order: no token, no org_id claim, no access; orders:read for a get and a list, orders:write for the rest
-// (a token short of it is a 403 that names the scope, so the client asks the IdP for it); every operation is scoped to the org of the
-// token, so a create of another org's order is refused like a read of one.
-func (Order) Policy() z0.Rule {
-	return func(ctx context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		p, ok := z0.PrincipalFrom(ctx) // none on stdio: deny
-		org, _ := p.Claims["org_id"].(string)
-		if !ok || org == "" {
-			return z0.Deny(), nil
-		}
-		need := "orders:write"
-		if req.Op == z0.OpGet || req.Op == z0.OpList {
-			need = "orders:read"
-		}
-		if !slices.Contains(p.Scopes, need) {
-			return z0.Decision{}, z0.InsufficientScope(need)
-		}
-		return z0.Allow(z0.Eq("org", org)), nil
+// Membership says that the user user_id (the sub of their token) belongs to the org. The app writes it, through its API; copying a
+// claim of the IdP into it is the app's job, no row reads a claim.
+type Membership struct{ z0.Schema }
+
+// Fields lists the fields of a membership.
+func (Membership) Fields() []z0.Field {
+	return []z0.Field{
+		z0.String("user_id").MaxLen(100).Filter().NotEdge().Comment("The sub of the user's token at Keycloak. Not an edge: the id of an account in another system, which this app holds no table of."),
+		z0.String("org").MaxLen(100).Filter(),
+	}
+}
+
+//go:embed seed.json
+var seed []byte
+
+// schemas and options are the whole app; main adds the verifier of Keycloak.
+var schemas = []z0.Interface{Order{}, Membership{}}
+
+func options(verify z0.Verifier, resource, issuer string) []z0.Option {
+	return []z0.Option{
+		z0.WithAuth(resource, verify, issuer),
+		z0.WithSeed(seed),
 	}
 }
 
@@ -50,14 +59,11 @@ func main() {
 	if os.Getenv("Z0_LISTEN") == "" && os.Getenv("PORT") == "" {
 		_ = os.Setenv("Z0_LISTEN", "127.0.0.1:8181") // not 8080: another program often holds it
 	}
-	if os.Getenv("DATABASE_URL") == "" && os.Getenv("Z0_STORE") == "" {
-		_ = os.Setenv("Z0_STORE", "memory")
-	}
 	verify, err := oidc.New(context.Background(), issuer) // reads <issuer>/.well-known/openid-configuration: Keycloak must be up
 	if err != nil {
 		log.Fatal(err)
 	}
-	z0.Run([]z0.Interface{Order{}}, z0.WithAuth(resource, verify, issuer))
+	z0.Run(schemas, options(verify, resource, issuer)...)
 }
 
 func env(name, def string) string {

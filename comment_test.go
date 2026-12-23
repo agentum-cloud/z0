@@ -14,6 +14,7 @@ var commentText string // resources makes its own value of the type, so the text
 
 func (commentFault) Fields() []Field { return []Field{String("title").Comment(commentText)} }
 
+//testhygiene:serial writes commentText, package state other tests share
 func TestACommentIsOneTo500Characters(t *testing.T) {
 	for _, tc := range []struct{ text, want string }{
 		{"", "the Comment is empty"}, {" \t\n", "the Comment is empty"},

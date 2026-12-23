@@ -15,6 +15,7 @@ import (
 // TestACursorOfAnotherShapeIsInvalidQuery: a cursor is opaque and not promised across releases (docs/hypermedia.md), so its bytes
 // are not pinned; what is, is that one this version did not make answers 400 invalid_query, never a 5xx and never a page.
 func TestACursorOfAnotherShapeIsInvalidQuery(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	for _, n := range []string{"A", "B", "C"} {
 		do(h, "POST", "/orders", `{"number":"`+n+`","total":1}`)

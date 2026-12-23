@@ -15,22 +15,23 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
-	"github.com/agentum-cloud/z0/internal/storetest"
+	"github.com/agentum-cloud/z0/pgtest"
+	"github.com/agentum-cloud/z0/storagetest"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// fileRow writes a file row in the given state and returns its id (a UUID v4).
-func fileRow(t *testing.T, db *pgxpool.Pool, state string) string {
+// fileRow writes a file row in the given status and returns its id (a UUID v4).
+func fileRow(t *testing.T, db *pgxpool.Pool, status string) string {
 	t.Helper()
 	id := model.NewID()
-	if _, err := db.Exec(t.Context(), `INSERT INTO z0_files (id, name, content_type, size, sha256, created_by, created_at, state) VALUES ($1, 'f', 'image/png', 0, '', 'a', now(), $2)`, id, state); err != nil {
+	if _, err := db.Exec(t.Context(), `INSERT INTO z0_files (id, name, content_type, size, sha256, created_by, created_at, status) VALUES ($1, 'f', 'image/png', 0, '', 'a', now(), $2)`, id, status); err != nil {
 		t.Fatal(err)
 	}
 	return id
 }
 
 func filesOver(t *testing.T) (*postgres.Files, *pgxpool.Pool) {
-	db := newDB(t, storetest.Resources())
+	db := newDB(t, Resources())
 	s := newStoreOver(t, db).(*postgres.Store)
 	return s.Files(), db
 }
@@ -51,67 +52,18 @@ func chunks(t *testing.T, db *pgxpool.Pool, id string) (n int) {
 	return n
 }
 
-// the bytes of 0, 1, one chunk, a chunk and one byte and 20 MiB go in and come out the same, with their sha256 and their size
-func TestFilesRoundTrip(t *testing.T) {
-	f, db := filesOver(t)
-	for _, size := range []int{0, 1, model.ChunkSize, model.ChunkSize + 1, 20 << 20} {
-		id := fileRow(t, db, model.FilePending)
-		body := random(size)
-		n, sum, err := f.Put(t.Context(), id, bytes.NewReader(body))
-		want := sha256.Sum256(body)
-		if err != nil || n != int64(size) || sum != hex.EncodeToString(want[:]) {
-			t.Fatalf("size %d: Put = %d %s %v", size, n, sum, err)
-		}
-		r, err := f.Open(t.Context(), id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := io.ReadAll(r)
-		if err != nil || !bytes.Equal(got, body) {
-			t.Fatalf("size %d: read back %d bytes, %v", size, len(got), err)
-		}
-		_ = r.Close()
-	}
-}
-
-// Open seeks across chunks: a read that starts in the middle of one chunk and ends in the next, one from the end, one past it
-func TestFilesOpenSeeks(t *testing.T) {
-	f, db := filesOver(t)
-	id := fileRow(t, db, model.FilePending)
-	body := random(2*model.ChunkSize + 100)
-	if _, _, err := f.Put(t.Context(), id, bytes.NewReader(body)); err != nil {
-		t.Fatal(err)
-	}
-	r, err := f.Open(t.Context(), id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = r.Close() }()
-	at := int64(model.ChunkSize - 10)
-	if pos, err := r.Seek(at, io.SeekStart); err != nil || pos != at {
-		t.Fatalf("Seek = %d %v", pos, err)
-	}
-	got := make([]byte, 30)
-	if _, err := io.ReadFull(r, got); err != nil || !bytes.Equal(got, body[at:at+30]) {
-		t.Fatalf("read across a chunk boundary: %v", err)
-	}
-	if pos, _ := r.Seek(-5, io.SeekEnd); pos != int64(len(body))-5 {
-		t.Fatalf("Seek from the end = %d", pos)
-	}
-	tail, _ := io.ReadAll(r)
-	if !bytes.Equal(tail, body[len(body)-5:]) {
-		t.Fatal("the last five bytes differ")
-	}
-	if _, err := r.Seek(int64(len(body))+9, io.SeekStart); err != nil {
-		t.Fatal(err)
-	}
-	if n, err := r.Read(got); n != 0 || err != io.EOF {
-		t.Fatalf("a read past the end = %d %v", n, err)
-	}
+// every Storage adapter passes the contract of z0/storagetest; here each new id comes with a pending row, as the core makes it
+func TestFilesContract(t *testing.T) {
+	t.Parallel()
+	storagetest.Run(t, func(t *testing.T) (storagetest.Storage, func() string) {
+		f, db := filesOver(t)
+		return f, func() string { return fileRow(t, db, model.FilePending) }
+	})
 }
 
 // bytes land only while the row is pending: a chunk after the row is doomed writes nothing, and nor does one for a row that is not there
 func TestFilesNoBytesAfterPending(t *testing.T) {
+	t.Parallel()
 	f, db := filesOver(t)
 	id := fileRow(t, db, model.FileDoomed)
 	if _, _, err := f.Put(t.Context(), id, bytes.NewReader([]byte("x"))); !errors.Is(err, model.ErrFileNotPending) {
@@ -131,6 +83,7 @@ func TestFilesNoBytesAfterPending(t *testing.T) {
 
 // the chunks of a file go with its row (ON DELETE CASCADE)
 func TestFilesCascade(t *testing.T) {
+	t.Parallel()
 	f, db := filesOver(t)
 	id := fileRow(t, db, model.FilePending)
 	if _, _, err := f.Put(t.Context(), id, bytes.NewReader(random(model.ChunkSize+5))); err != nil {
@@ -149,6 +102,7 @@ func TestFilesCascade(t *testing.T) {
 
 // Delete removes the bytes and says nothing of a file that has none; Open of a file with no row is fs.ErrNotExist
 func TestFilesDeleteAndOpenMissing(t *testing.T) {
+	t.Parallel()
 	f, db := filesOver(t)
 	id := fileRow(t, db, model.FilePending)
 	if _, _, err := f.Put(t.Context(), id, bytes.NewReader(random(10))); err != nil {
@@ -168,6 +122,8 @@ func TestFilesDeleteAndOpenMissing(t *testing.T) {
 // a chunk's transaction that PostgreSQL could not serialize (40001) is run again with the bytes it holds: the body is read once, and the
 // stored bytes are the sent ones
 func TestFilesRerunWritesTheSameBytes(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t) // the test adds a trigger
 	f, db := filesOver(t)
 	for _, q := range []string{
 		`CREATE SEQUENCE hit`,

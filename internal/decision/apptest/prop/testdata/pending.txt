@@ -1,0 +1,2 @@
+# The leaks the property tests know develop still has, one per line: "twins <field> <kind>" (twinPending) or "paths <op>" (pathPending).
+# This file only shrinks: a change adds no line to it (TestPendingOnlyShrinks holds the two lists inside it).

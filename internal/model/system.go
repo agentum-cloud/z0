@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 	"uuid"
 )
@@ -43,9 +44,42 @@ var SystemFields = []systemField{
 	systemOf("created_at", Time, false),
 	systemOf("updated_at", Time, false),
 	systemOf("created_by", String, true),
+	systemOf("created_kind", String, true), // the kind of the principal that created the record, and the agent it created it through:
+	systemOf("created_via", String, true),  // set once, so a rule can tell a record an agent made from one its person made
 	systemOf("updated_by", String, true),
 	systemOf("deleted_at", Time, true),
 	systemOf("deleted_by", String, true),
+}
+
+// SystemFormFault is the name of the first system field of rec that holds a value of another shape than the Record form of its column
+// (text for the id, the stamps and the times, a json.Number for the version), "" when none does. A field that is absent or nil is no fault.
+func SystemFormFault(rec Record) string {
+	for _, sf := range SystemFields {
+		v := rec[sf.Name]
+		if v == nil {
+			continue
+		}
+		t := String
+		if sf.Name == "version" {
+			t = Int
+		} else if strings.HasSuffix(sf.Name, "_at") {
+			t = Time
+		}
+		if Forbidden(t, v) != "" || !Types[t].Check(v) {
+			return sf.Name
+		}
+	}
+	return ""
+}
+
+// IsStamp says whether name is a system field z0 fills from the principal and a where may name: a text that, like an id, can be asked
+// to be in a list.
+func IsStamp(name string) bool {
+	switch name {
+	case "created_by", "updated_by", "created_kind", "created_via":
+		return true
+	}
+	return false
 }
 
 // WritersField is the column of a resource that keeps its writers (Resource.Writers): a jsonb that may be NULL, which is the empty
@@ -105,6 +139,30 @@ func WritersOf(rec Record) []Author {
 	return nil
 }
 
+// WritersName is how a rule names the set of writers of a resource that keeps them, in the where of an aggregate only.
+const WritersName = "writers"
+
+// WriterIDs is the writers of rec as a set of ids: each actor and each id of each chain, an empty id dropped;
+// nil, the NULL set, when rec keeps none. The SQL twin is postgres rowWriters.
+func WriterIDs(rec Record) []any {
+	ws := WritersOf(rec)
+	if ws == nil {
+		return nil
+	}
+	out := []any{}
+	for _, w := range ws {
+		for _, id := range append([]string{w.Actor}, ViaIDs(w.Via)...) {
+			if id != "" {
+				out = append(out, id)
+			}
+		}
+	}
+	return out
+}
+
+// ChainColumn says name is a system column that holds a chain and is NULL for a direct write: a rule reads it as the empty chain, never NULL.
+func ChainColumn(name string) bool { return name == "created_via" }
+
 // WithWriter sets in rec the writers of old and w, kept once and in the order of the first write; an anonymous write (an Actor of "")
 // adds none. It never changes the slice old holds.
 func WithWriter(rec, old Record, w Author) {
@@ -119,12 +177,18 @@ func WithWriter(rec, old Record, w Author) {
 	rec[WritersField] = writersValue(set)
 }
 
+// IsSystem says name is a key z0 sets itself, which no write changes by choosing: a system field or the set of writers.
+func IsSystem(name string) bool {
+	return name == WritersField || slices.ContainsFunc(SystemFields, func(s systemField) bool { return s.Name == name })
+}
+
 // StripSystem removes the system fields a client sent; they are read-only. The set of writers goes with them.
 func StripSystem(rec Record) {
-	for _, f := range SystemFields {
-		delete(rec, f.Name)
+	for k := range rec {
+		if IsSystem(k) {
+			delete(rec, k)
+		}
 	}
-	delete(rec, WritersField)
 }
 
 // StampBump is old as the write of a Part child leaves it: one version more and updated_* set. It changes nothing else.
@@ -139,6 +203,31 @@ func StampBump(old Record, by Stamp) Record {
 type Stamp struct {
 	At time.Time
 	By string // "" when the request has no actor
+	// Kind and Via are the principal's, kept by a create only (created_kind, created_via); "" is unknown and no agent.
+	Kind Kind
+	Via  string
+}
+
+// ViaSep separates the ids of a chain kept in a Via: the whole chain of accounts a request acts through (an agent for a person, a flow for the
+// agent that started it) is one string, and $actor.via reads each id of it. A verifier's Via never holds it (the admission of a token refuses
+// one that does), so only code of z0 makes a chain.
+const ViaSep = "\x1e" // the record separator: the engine keeps its keys under another ("\x1f"), which a client's actor may hold
+
+// Chain is the Via that holds the ids of every part, in order, each of which may itself be a chain; an empty part adds nothing.
+func Chain(parts ...string) string {
+	var ids []string
+	for _, p := range parts {
+		ids = append(ids, ViaIDs(p)...)
+	}
+	return strings.Join(ids, ViaSep)
+}
+
+// ViaIDs are the ids of the chain in via, none for "".
+func ViaIDs(via string) []string {
+	if via == "" {
+		return nil
+	}
+	return strings.Split(via, ViaSep)
 }
 
 type actorKey struct{}
@@ -157,6 +246,19 @@ type Actor struct {
 	Anonymous bool
 	// Kind is what z0 knows of the caller: the kind of the principal, narrowed where z0 carries it. The zero value is unknown.
 	Kind Kind
+	// Token is what the verified token of the request says beyond the actor; nil when the request has no token. A new Actor has none.
+	Token *Token
+	// Handler is the mark of the engine's own bookkeeping: the name of the handler whose write this is (z0.AsHandler, the api of a handler), "" for
+	// every other request. Only code of z0 sets it: no header, token or caller outside the process can.
+	Handler string
+}
+
+// Token is the part of a verified token a request keeps: its scopes, audience and claims, and whether z0 checks the scopes against the names of
+// the schema (Check). The pointer keeps Actor comparable.
+type Token struct {
+	Scopes, Audience []string
+	Claims           map[string]any
+	Check            bool
 }
 
 // WithActor returns a context that names who is acting. Authentication
@@ -169,6 +271,44 @@ func WithActor(ctx context.Context, a Actor) context.Context {
 func ActorFrom(ctx context.Context) Actor {
 	a, _ := ctx.Value(actorKey{}).(Actor)
 	return a
+}
+
+// InternalFrom is the name of the handler whose mark the requests under ctx carry (Actor.Handler), "" for any other request.
+func InternalFrom(ctx context.Context) string { return ActorFrom(ctx).Handler }
+
+// Unmarked is ctx with the handler mark of its actor cleared: a question, a network request and a person's own act are never the engine's own
+// bookkeeping, whatever mark the context they came from carried.
+func Unmarked(ctx context.Context) context.Context {
+	a := ActorFrom(ctx)
+	if a.Handler == "" {
+		return ctx
+	}
+	a.Handler = ""
+	return WithActor(ctx, a)
+}
+
+type coveredKey struct{}
+
+// covered is the actor and the Via the row of an override covers: the request's own.
+type covered struct{ actor, via string }
+
+// WithCovered is ctx marked as the request of an override route, whose Do is the row's own operation: a Do as this actor and this Via asks
+// no scope of the token (the row's scope was asked once, by AsOperation). Only core sets it, after AsOperation, for an override route.
+// Law: Replay.override_do_is_inner
+func WithCovered(ctx context.Context, actor, via string) context.Context {
+	return context.WithValue(ctx, coveredKey{}, covered{actor, via})
+}
+
+// Covered is the actor and the Via WithCovered marked ctx with, and false for a context of no override.
+func Covered(ctx context.Context) (actor, via string, ok bool) {
+	c, ok := ctx.Value(coveredKey{}).(covered)
+	return c.actor, c.via, ok
+}
+
+// StampOf is the time and the principal that a write under ctx is stamped with.
+func StampOf(ctx context.Context) Stamp {
+	a := ActorFrom(ctx)
+	return Stamp{At: AtFrom(ctx), By: a.ID, Kind: a.Kind, Via: a.Via}
 }
 
 type atKey struct{}
@@ -229,6 +369,12 @@ func StampCreate(rec Record, by Stamp) Record {
 	setVersion(rec, 1)
 	by.set(rec, "created")
 	by.set(rec, "updated")
+	for name, v := range map[string]string{"created_kind": string(by.Kind), "created_via": by.Via} {
+		delete(rec, name)
+		if v != "" {
+			rec[name] = v
+		}
+	}
 	return rec
 }
 
@@ -238,8 +384,10 @@ func StampUpdate(old, rec Record, by Stamp) Record {
 	rec["id"] = old["id"]
 	setVersion(rec, Version(old)+1)
 	rec["created_at"] = old["created_at"]
-	if v, ok := old["created_by"]; ok {
-		rec["created_by"] = v
+	for _, name := range []string{"created_by", "created_kind", "created_via"} {
+		if v, ok := old[name]; ok {
+			rec[name] = v
+		}
 	}
 	by.set(rec, "updated")
 	return rec

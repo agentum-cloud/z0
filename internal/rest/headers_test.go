@@ -13,6 +13,7 @@ import (
 
 // A header the request repeats is refused, not read as its first line: a proxy and z0 may disagree on it.
 func TestARepeatedContentTypeOrIfMatchAnswers400(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	rec := do(h, "POST", "/tickets", `{"title":"abc"}`)
 	var created map[string]any
@@ -43,6 +44,7 @@ func TestARepeatedContentTypeOrIfMatchAnswers400(t *testing.T) {
 
 // PATCH, like PUT, asks for If-Match before it reads the body.
 func TestPatchWithABadBodyAndNoIfMatchAnswers428(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	for _, method := range []string{"PUT", "PATCH"} {
 		w := send(h, method, "/tickets/6f9619ff-8b86-4011-b42d-00c04fc964ff", `{"title":`, "If-Match", "")
@@ -54,6 +56,7 @@ func TestPatchWithABadBodyAndNoIfMatchAnswers428(t *testing.T) {
 
 // A PATCH sent again with its Idempotency-Key after the record has moved on answers as the first did.
 func TestIdempotentPatchReplaysAtAStaleVersion(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	var created map[string]any
 	unmarshal(t, do(h, "POST", "/tickets", `{"title":"abc"}`).Body.Bytes(), &created)

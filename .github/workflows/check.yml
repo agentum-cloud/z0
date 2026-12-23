@@ -1,0 +1,69 @@
+# The gate of a pull request and of main: bin/check, as it runs on a developer's machine, and the sign-off of each commit (bin/dco).
+name: check
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  dco:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: bin/dco "$BASE..$HEAD"
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+  # bin/check in parts, each on a machine of its own: --static and --tests of every job are the full gate
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [--static, --tests root, --tests contrib/identity, --tests examples/erp, --tests examples/saas, --tests rest]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the stability test reads docs/stability.md at each release tag
+          persist-credentials: false
+      # the image's Android and .NET SDKs, which nothing here uses: bin/check wants 20 GiB free for the Go build cache
+      - run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - if: matrix.part == '--static'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: contrib/ui/web/package.json
+      - if: matrix.part == '--static'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: docker compose up -d
+      - name: the tools of docs/contributing.md
+        if: matrix.part == '--static'
+        run: |
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
+          go install golang.org/x/tools/cmd/deadcode@v0.52.0
+          go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
+          go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+      - if: matrix.part == '--static'
+        run: pnpm install --frozen-lockfile
+        working-directory: contrib/ui/web
+      - run: bin/check ${{ matrix.part }}
+        env:
+          Z0_WEB: 1
+          Z0_FAST_JOBS: 1
+          Z0_TEST_TIMEOUT: 90m

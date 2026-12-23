@@ -5,6 +5,8 @@ package z0
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -14,7 +16,6 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/mcp"
-	"github.com/agentum-cloud/z0/internal/memstore"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -24,26 +25,28 @@ func (Claim) Fields() []Field {
 	return []Field{String("title").MaxLen(50), File("receipt").Optional().MaxSize(1 << 10).Accept("image/png")}
 }
 
-func (Claim) Policy() Rule { return allowAll }
-
 // spyStorage is a Storage that counts the files put into it.
 type spyStorage struct {
 	Storage
 	puts atomic.Int32
 }
 
-func (s *spyStorage) Put(ctx context.Context, id string, r io.Reader) (int64, string, error) {
+// Put keeps nothing: the test reads the count only.
+func (s *spyStorage) Put(_ context.Context, _ string, r io.Reader) (int64, string, error) {
 	s.puts.Add(1)
-	return s.Storage.Put(ctx, id, r)
+	b, err := io.ReadAll(r)
+	sum := sha256.Sum256(b)
+	return int64(len(b)), hex.EncodeToString(sum[:]), err
 }
 
 // TestWithStorageKeepsTheBytesInTheStorageGiven: an upload by a person lands in the Storage of WithStorage, not in the default.
 func TestWithStorageKeepsTheBytesInTheStorageGiven(t *testing.T) {
-	spy := &spyStorage{Storage: memstore.NewFiles()}
+	t.Parallel()
+	spy := &spyStorage{}
 	v := func(context.Context, string) (Principal, error) {
 		return Principal{Actor: "ann", Audience: restAud}, nil
 	}
-	f := newAuth(t, v, []Interface{Claim{}}, WithStorage(spy))
+	f := newAuth(t, v, []Interface{Claim{}}, plugStorage(spy))
 	req := httptest.NewRequest("POST", "/claims/receipt/upload", strings.NewReader("\x89PNG\r\n\x1a\n"))
 	req.Host = "localhost"
 	req.Header.Set("Authorization", "Bearer t")
@@ -57,12 +60,13 @@ func TestWithStorageKeepsTheBytesInTheStorageGiven(t *testing.T) {
 
 // TestDDLHasTheFileTablesOnlyWithAFileField: z0_files and z0_file_chunks are asked for by a File field and by nothing else.
 func TestDDLHasTheFileTablesOnlyWithAFileField(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		schemas []Interface
 		want    bool
 	}{{"without", []Interface{Order{}}, false}, {"with", []Interface{Claim{}}, true}} {
-		code, out, e := do(t, envOf("Z0_STORE", "memory"), tc.schemas, "ddl")
+		code, out, e := do(t, pgEnv(t, tc.schemas), tc.schemas, "ddl")
 		if code != 0 {
 			t.Fatalf("%s: exit %d: %s", tc.name, code, e)
 		}
@@ -74,28 +78,22 @@ func TestDDLHasTheFileTablesOnlyWithAFileField(t *testing.T) {
 	}
 }
 
-// Brochure is a public leaflet with a picture: a visitor reads the published ones and their pictures, nothing else.
+// Brochure is a public leaflet with a picture: a visitor reads the published ones and their pictures, nothing else (brochureRows).
 type Brochure struct{ Schema }
 
 func (Brochure) Fields() []Field {
 	return []Field{String("status").MaxLen(20), File("photo").Optional().MaxSize(1 << 10).Accept("image/png")}
 }
-func (Brochure) Public() []Op { return []Op{OpGet} }
-func (Brochure) Policy() Rule {
-	return func(ctx context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Anonymous {
-			return Allow(Eq("status", "published")), nil
-		}
-		if _, ok := PrincipalFrom(ctx); !ok {
-			return Deny(), nil
-		}
-		return Allow(), nil
-	}
-}
 
-// TestAVisitorDownloadsThePictureOfAPublishedRecordOnly: the file follows the get of its record: the Public get opens it to a visitor, the
-// rule hides a draft's picture as it hides the draft, and a visitor never uploads.
+// brochureRows: a visitor gets the published records; a person (an actor) does anything.
+const brochureRows = `[{"key":"visitor-published","anonymous":true,"when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","eq":"get"},` +
+	`{"field":"status","eq":"published"}]},"then":{"effect":"allow"}},` +
+	`{"key":"an-actor","when":{"field":"$actor.id","ne":null},"then":{"effect":"allow"}}]`
+
+// TestAVisitorDownloadsThePictureOfAPublishedRecordOnly: the file follows the get of its record: the visitor's get row opens it to a
+// visitor, the rows hide a draft's picture as they hide the draft, and a visitor never uploads.
 func TestAVisitorDownloadsThePictureOfAPublishedRecordOnly(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, nil, []Interface{Brochure{}}, WithAnonymous())
 	png := "\x89PNG\r\n\x1a\n"
 	up := httptest.NewRequest("POST", "/brochures/photo/upload", strings.NewReader(png))
@@ -148,6 +146,7 @@ func TestAVisitorDownloadsThePictureOfAPublishedRecordOnly(t *testing.T) {
 // TestMCPShowsTheMetadataOfAFileAndItsControls: a model that opens a record sees the file as its metadata and the download as a control, and
 // never the bare id.
 func TestMCPShowsTheMetadataOfAFileAndItsControls(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, nil, []Interface{Claim{}})
 	up := httptest.NewRequest("POST", "/claims/receipt/upload", strings.NewReader("\x89PNG\r\n\x1a\n"))
 	up.Host = "localhost"

@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -34,10 +35,12 @@ import (
 // two variables in conflict).
 //
 // The commands are serve (the default; it answers until SIGINT or SIGTERM), ddl, mcp (MCP on stdin and stdout against
-// the same service, with the same environment), migrate diff NAME, migrate lint, migrate check, migrate hash and settings force KEY VALUE.
+// the same service, with the same environment), migrate diff NAME, migrate down NAME, migrate lint, migrate check, migrate hash, rewrap (every
+// Secret value sealed again under the current key encryption key, [App.Rewrap]) and init --owner OWNER
+// (the first decision tables for OWNER, an id or what [WithPlugin] turns into one, before anyone has a table in force).
 //
 // The environment says where the records are kept: DATABASE_URL is a PostgreSQL whose tables the team made from the
-// output of ddl, Z0_STORE=memory keeps them in memory (never because DATABASE_URL is missing; both set is refused).
+// output of ddl; without it (and without [WithPool]) the app does not start.
 // PORT says the port of localhost (localhost:8080 when it is not set); Z0_LISTEN=host:port binds as given (":8080" is every interface,
 // and says on stderr that nobody is authenticated; with PORT too, Z0_LISTEN wins); Z0_SCHEMA_CHECK=warn lets serve start on a database that
 // differs from the declarations (but not on one that lacks a unique index); Z0_DEV_DATABASE_URL is the scratch database migrate replays the migrations on.
@@ -60,8 +63,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	if cmd == "migrate" {
 		return migrateCommand(ctx, rest, getenv, stdout, stderr, schemas, newConfig(opts))
 	}
-	if cmd == "settings" {
-		return settingsCommand(ctx, rest, getenv, stdin, stdout, stderr, schemas, newConfig(opts))
+	if cmd == "init" {
+		return initCommand(ctx, rest, getenv, stdout, stderr, schemas, newConfig(opts))
 	}
 	if !known(cmd) {
 		_, _ = fmt.Fprintf(stderr, "z0: unknown command %q\n", cmd)
@@ -70,13 +73,16 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	if code, done := parseFlags(flagSet(cmd, stderr), rest, 0, stdout, stderr); done {
 		return code
 	}
-	rs, err := resources(schemas)
+	c := newConfig(opts)
+	rs, err := c.resources(schemas)
+	if err == nil {
+		err = c.bindSQL(schemas)
+	}
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
-		return 1
+		return exitCode(err) // 1, and 2 when a declaration is a wrong setup (a scope name)
 	}
 	if cmd == "ddl" {
-		c := newConfig(opts)
 		if err := c.check(rs); err != nil {
 			_, _ = fmt.Fprintln(stderr, "z0:", err)
 			return exitCode(err)
@@ -86,16 +92,22 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 			_, _ = fmt.Fprintln(stderr, "z0:", err)
 			return 1
 		}
+		for _, s := range c.sql { // the plugins' functions and triggers, after the tables they name
+			ddl += "\n" + s.Text
+		}
 		_, _ = io.WriteString(stdout, ddl)
 		return 0
 	}
 	if cmd == "mcp" {
-		return mcpCommand(ctx, rs, getenv, stdin, stdout, stderr, newConfig(opts))
+		return mcpCommand(ctx, rs, getenv, stdin, stdout, stderr, c)
+	}
+	if cmd == "rewrap" {
+		return rewrapCommand(ctx, rs, getenv, stdout, stderr, c)
 	}
 	if cmd != "serve" {
 		return usageError(stderr)
 	}
-	return serve(ctx, rs, getenv, stdout, stderr, newConfig(opts))
+	return serve(ctx, rs, getenv, stdout, stderr, c)
 }
 
 func flagSet(name string, stderr io.Writer) *flag.FlagSet {
@@ -202,7 +214,9 @@ func bindAddr(getenv func(string) string) (string, error) {
 // its context, which cancels the statement on the server: no setting of the session, which a pooler would drop), 60 s to be written, and
 // a connection waits 120 s for the next one. /mcp has no write deadline.
 const (
-	readTimeout    = 30 * time.Second
+	readTimeout = 30 * time.Second
+	// requestTimeout is the request deadline: a constant, no setting, the one place it is said. The context of every request has it
+	// (App.timeout), and so do the stdio verifier and the start probe; shutdownGrace is longer than it.
 	requestTimeout = 30 * time.Second
 	writeTimeout   = 60 * time.Second
 	idleTimeout    = 120 * time.Second
@@ -254,17 +268,22 @@ func limits(h http.Handler, streams context.Context) http.Handler {
 	})
 }
 
-// commands is the one list of the commands of Run: usage is printed from it, and a test holds the README table and the doc comment
+// commands is the one list of the commands of Run: usage is printed from it, and a test holds the table of docs/operating.md and the doc comment
 // of Run to it. use is how the command is written; does what it does.
+//
+// Two tests replace the table to see that a row with no dispatch is refused; run, known and usage read it on the goroutine
+// that calls them, which the test waits for, and no goroutine of an app reads it.
 var commands = []struct{ use, does string }{
 	{"[serve]", "serve the API (the default)"},
 	{"mcp", "serve MCP on stdin and stdout"},
 	{"ddl", "print the DDL of the tables"},
 	{"migrate diff NAME", "write the migration that reaches the declarations"},
+	{"migrate down NAME", "write the SQL that goes back over the last migrations (-n N, -allow-destructive), never applied"},
 	{"migrate lint", "analyze the migrations"},
 	{"migrate check", "fail when the migrations do not reach the declarations"},
 	{"migrate hash", "write atlas.sum for the migration files, after one was added by hand"},
-	{"settings force KEY VALUE", "set one setting as the operator, audited (-reason TEXT is required; VALUE - reads stdin)"},
+	{"rewrap", "seal every Secret value again under the current key encryption key (after a rotation); fails while a value opens under no key given"},
+	{"init --owner OWNER", "declare the owner (an email address or an id) as the start does, once per owner set: their decision tables go in force; a set already declared writes nothing"},
 }
 
 // words are the words that name the command of a table row, without its arguments (NAME) and the brackets of the default.
@@ -303,7 +322,7 @@ func usage() string {
 	return b.String()
 }
 
-// migrateCommand runs migrate diff NAME, lint, check or hash over the directory of -dir and the development database of Z0_DEV_DATABASE_URL.
+// migrateCommand runs migrate diff NAME, down NAME, lint, check or hash over the directory of -dir and the development database of Z0_DEV_DATABASE_URL.
 func migrateCommand(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer, schemas []Interface, c config) int {
 	if len(args) > 0 && isHelp(args[0]) {
 		_, _ = io.WriteString(stdout, usage())
@@ -316,8 +335,16 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 	f := flagSet("migrate "+sub, stderr)
 	dir := f.String("dir", "z0/migrations", "")
 	want := 0
-	if sub == "diff" {
+	var (
+		undo  *int
+		allow *bool
+	)
+	if sub == "diff" || sub == "down" {
 		want = 1
+	}
+	if sub == "down" {
+		undo = f.Int("n", 1, "")
+		allow = f.Bool("allow-destructive", false, "")
 	}
 	if code, done := parseFlags(f, args[1:], want, stdout, stderr); done {
 		return code
@@ -330,7 +357,10 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 		_, _ = fmt.Fprintln(stdout, "atlas.sum: written")
 		return 0
 	}
-	rs, err := resources(schemas)
+	rs, err := c.resources(schemas)
+	if err == nil {
+		err = c.bindSQL(schemas)
+	}
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
@@ -348,7 +378,7 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 		_, _ = fmt.Fprintln(stderr, "z0: Z0_DEV_DATABASE_URL:", err)
 		return 2
 	}
-	cfg := migrate.Config{Dir: *dir, DevURL: url}
+	cfg := migrate.Config{Dir: *dir, DevURL: url, SQL: c.sql}
 	switch sub {
 	case "diff":
 		name, err := migrate.Diff(ctx, cfg, rs, f.Arg(0), c.extra(rs)...)
@@ -362,6 +392,22 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 			name = filepath.Join(*dir, name)
 		}
 		_, _ = fmt.Fprintln(stdout, name)
+	case "down":
+		path, found, err := migrate.Down(ctx, cfg, f.Arg(0), *undo, *allow)
+		if err != nil {
+			_, _ = fmt.Fprintln(stderr, "z0:", err)
+			if errors.Is(err, migrate.ErrSetup) {
+				return 2
+			}
+			return 1
+		}
+		for _, d := range found {
+			_, _ = fmt.Fprintf(stderr, "z0: destructive, nothing written (-allow-destructive writes it, marked): %s\n", d.Text)
+		}
+		if len(found) > 0 {
+			return 1
+		}
+		_, _ = fmt.Fprintln(stdout, path)
 	case "lint":
 		ds, err := migrate.Lint(ctx, cfg, 0)
 		if err != nil {
@@ -385,6 +431,85 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 	return 0
 }
 
+// maxOwner is the longest OWNER of init, in bytes.
+const maxOwner = 255
+
+// initCommand runs `init --owner OWNER`: the declaration of the start (declare) with the one owner OWNER, then it exits. OWNER is an id as
+// given, or the key [WithPlugin] makes of it (an email address), resolved as the start resolves it. A set declared before changes
+// nothing and says so (exit 0). Nothing is written for a wrong setup (exit 2).
+func initCommand(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer, schemas []Interface, c config) int {
+	if len(args) > 0 && isHelp(args[0]) {
+		_, _ = io.WriteString(stdout, usage())
+		return 0
+	}
+	if !known("init", "--owner") {
+		return usageError(stderr)
+	}
+	f := flagSet("init", stderr)
+	owner := f.String("owner", "", "")
+	if code, done := parseFlags(f, args, 0, stdout, stderr); done {
+		return code
+	}
+	fail := func(code int, a ...any) int {
+		_, _ = fmt.Fprintln(stderr, append([]any{"z0: init:"}, a...)...)
+		return code
+	}
+	who := strings.TrimSpace(*owner)
+	rs, err := c.resources(schemas)
+	if err == nil {
+		err = c.bindSQL(schemas)
+	}
+	if err == nil {
+		err = c.check(rs)
+	}
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "z0:", err)
+		return exitCode(err)
+	}
+	rs = c.judged(rs)
+	if who == "" || len(who) > maxOwner || !utf8.ValidString(who) || strings.ContainsRune(who, 0) {
+		return fail(2, fmt.Sprintf("--owner is required: an email address or an id of 1 to %d bytes of text", maxOwner))
+	}
+	ers := rs // the resources with the handlers' outbox, as the start serves them: the seed's events reach them
+	if len(c.handlers) > 0 {
+		if ers, err = model.EnableOutbox(rs, c.outboxHandlers()); err != nil {
+			return fail(2, err)
+		}
+	}
+	store, closeStore, err := openStore(ctx, rs, getenv, stderr, c)
+	if err != nil {
+		return fail(exitCode(err), err)
+	}
+	defer closeStore()
+	owners, err := ownerKeys(c, []string{who})
+	if err != nil {
+		return fail(2, err)
+	}
+	a := &App{store: store, peers: peersOf(ers), marks: map[string]*handlerMark{}} // the app of the declaration alone: no API, no runner
+	for _, m := range c.marks {
+		a.marks[m.Name] = m
+	}
+	inserted, _, err := declare(startCtx(ctx), a, c, owners, stderr)
+	if err != nil {
+		return fail(1, err)
+	}
+	said := "already declared: nothing is changed"
+	if inserted {
+		said = "declared: the decision tables are in force for it"
+	}
+	_, _ = fmt.Fprintf(stdout, "z0: init: owner: %s %s, in %s\n", owners[0], said, databaseOf(getenv("DATABASE_URL")))
+	return 0
+}
+
+// databaseOf names the database of a URL as host:port/name, so the operator sees which one was changed; never the user or the password.
+func databaseOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "a database (its address is not a URL)"
+	}
+	return "db " + u.Host + "/" + strings.TrimPrefix(u.Path, "/")
+}
+
 // mcpCommand serves MCP on stdin and stdout against the service serve would run: the same store, the same check at start, and logs on stderr only.
 func mcpCommand(ctx context.Context, rs []model.Resource, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer, c config) int {
 	fail := func(err error) int {
@@ -399,7 +524,7 @@ func mcpCommand(ctx context.Context, rs []model.Resource, getenv func(string) st
 	}
 	defer app.Close()
 	if c.auth == nil && getenv("Z0_ACTOR") == "" { // no port, so no probe: the stdio user is the one Z0_ACTOR names
-		_, _ = fmt.Fprintln(stderr, "z0: warning: Z0_ACTOR is not set: requests run as the system, with no user, and records you create have no owner; set Z0_ACTOR")
+		_, _ = fmt.Fprintln(stderr, "z0: warning: Z0_ACTOR is not set: requests run with no user and an unknown kind, and records you create have no owner; set Z0_ACTOR")
 	}
 	api := app.h
 	if app.snap != nil { // the stdio surface has no App.ServeHTTP: its requests carry the settings of the app here
@@ -430,12 +555,7 @@ func mcpCommand(ctx context.Context, rs []model.Resource, getenv func(string) st
 		api = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			inner.ServeHTTP(w, r.WithContext(WithActor(r.Context(), id)))
 		})
-	} else { // no user at all: z0's own work, which a rule tells from a visitor and from a handler's actor by KindSystem
-		inner := api
-		api = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			inner.ServeHTTP(w, r.WithContext(model.WithActor(r.Context(), model.Actor{Kind: KindSystem})))
-		})
-	}
+	} // else no user at all: no actor and the kind unknown (no request is z0 itself)
 	srv, err := newMCP(api, c)
 	if err != nil {
 		return fail(err)

@@ -7,17 +7,19 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
+	"net/http/httptest"
 	"regexp"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
-// box is a Sender that keeps what it is given.
+// box is a Transport that keeps what it is given.
 type box struct{ ch chan Message }
 
 func newBox() *box { return &box{ch: make(chan Message, 200)} }
@@ -29,13 +31,13 @@ func (b *box) next(t *testing.T) Message {
 	select {
 	case m := <-b.ch:
 		return m
-	case <-time.After(3 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("no message was sent")
 		return Message{}
 	}
 }
 
-// none checks that nothing is sent (it waits a little: the Sender runs in a goroutine).
+// none checks that nothing is sent (it waits a little: the Transport runs in a goroutine).
 func (b *box) none(t *testing.T, why string) {
 	t.Helper()
 	select {
@@ -84,22 +86,22 @@ func otpBodyOf(email, purpose string) creds { return creds{"email": email, "purp
 
 var codeRe = regexp.MustCompile(`^[0-9]{8}$`)
 
-// A signup of a new address sends a verify code; of a taken one, a message with no code to the address the user has. The Sender runs after
+// A signup of a new address sends a verify code; of a taken one, a message with no code to the address the user has. The Transport runs after
 // the commit (the row is there when it is called), the answer holds the challenge and not the code, the logs hold neither.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestSignupSendsTheMail(t *testing.T) {
 	out := logs(t)
-	b := newBox()
-	var m *Module
+	m, b := mailedModule(t, nil)
 	var seen int
-	m = newModule(t, newDB(t, nil), func(c *Config) {
-		c.Sender = func(ctx context.Context, msg Message) error {
-			if msg.Purpose == PurposeVerify { // after the commit: the row is visible from another connection
-				_ = m.pool.QueryRow(ctx, `SELECT count(*) FROM identity.otp WHERE user_id IS NOT NULL`).Scan(&seen)
-			}
-			return b.send(ctx, msg)
+	send := m.enqueue
+	m.enqueue = func(ctx context.Context, msg Message) {
+		if msg.Purpose == PurposeVerify { // after the commit: the row is visible from another connection
+			_ = m.pool.QueryRow(ctx, `SELECT count(*) FROM otp WHERE user_id IS NOT NULL`).Scan(&seen)
 		}
-	})
-	signed(t, m, "Taken@Example.com", goodPassword, true)
+		send(ctx, msg)
+	}
+	signed(t, m, "Taken@Example.com", goodPassword, true) // stored in lower case, as the engine's create stores an Email
 	c, body, _ := post(m, "/auth/signup", "192.0.2.1:1", cr("New@Example.com", goodPassword), "Accept-Language", "vi-VN")
 	if c != 202 {
 		t.Fatal(c, body)
@@ -110,7 +112,7 @@ func TestSignupSendsTheMail(t *testing.T) {
 		t.Errorf("message: %+v", msg)
 	}
 	if seen != 1 {
-		t.Errorf("the Sender ran before the commit: %d rows", seen)
+		t.Errorf("the Transport ran before the commit: %d rows", seen)
 	}
 	if strings.Contains(body, msg.Code) {
 		t.Error("the code is in the answer")
@@ -119,11 +121,11 @@ func TestSignupSendsTheMail(t *testing.T) {
 		t.Fatal(c, body)
 	}
 	msg2 := b.next(t)
-	if msg2.To != "Taken@Example.com" || msg2.Purpose != PurposeAccountExists || msg2.Code != "" {
+	if msg2.To != "taken@example.com" || msg2.Purpose != PurposeAccountExists || msg2.Code != "" { // the address the user has, as core stores it
 		t.Errorf("message to the owner: %+v", msg2)
 	}
 	var n int
-	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM identity.otp WHERE user_id IS NULL AND email = 'taken@example.com'`).Scan(&n); err != nil || n != 1 {
+	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM otp WHERE user_id IS NULL AND email = 'taken@example.com'`).Scan(&n); err != nil || n != 1 {
 		t.Errorf("a challenge for a taken address must have no user: %d %v", n, err)
 	}
 	time.Sleep(50 * time.Millisecond)
@@ -134,17 +136,18 @@ func TestSignupSendsTheMail(t *testing.T) {
 	}
 	// the table holds digests, never the code or the challenge
 	var hits int
-	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM identity.otp o WHERE o::text LIKE '%' || $1 || '%' OR o::text LIKE '%' || $2 || '%'`, msg.Code, ch).Scan(&hits); err != nil || hits != 0 {
+	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM otp o WHERE o::text LIKE '%' || $1 || '%' OR o::text LIKE '%' || $2 || '%'`, msg.Code, ch).Scan(&hits); err != nil || hits != 0 {
 		t.Errorf("plaintext in the table: %d %v", hits, err)
 	}
 }
 
 // POST /otp answers a known and an unknown address with the same status and body shape, runs the same statements and takes the same time
 // class; only the known one gets a mail; the row of an unknown one has no user.
+//
+//testhygiene:serial as every test that records the statements: under load the outbox runner's claim falls into the recording
 func TestOTPDoesNotTellWhoIsKnown(t *testing.T) {
 	rec := &recorder{}
-	b := newBox()
-	m := newModule(t, newDB(t, rec), func(c *Config) { c.Sender = b.send })
+	m, b := mailedOn(t, newDB(t, rec), nil)
 	signed(t, m, "known@example.com", goodPassword, false)
 	signed(t, m, "verified@example.com", goodPassword, true)
 	post(m, "/auth/otp", "192.0.2.77:1", otpBodyOf("warm@example.com", "reset")) // the first request pays for the caches
@@ -183,7 +186,7 @@ func TestOTPDoesNotTellWhoIsKnown(t *testing.T) {
 		b.none(t, "unknown and verified addresses for "+purpose)
 	}
 	var n int
-	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM identity.otp WHERE user_id IS NULL`).Scan(&n); err != nil || n != 4 {
+	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM otp WHERE user_id IS NULL`).Scan(&n); err != nil || n != 4 {
 		t.Errorf("rows with no user: %d %v, want warm-up, unknown x2 and verified x1 for verify", n, err)
 	}
 	for _, bad := range []any{otpBodyOf("known@example.com", "login"), otpBodyOf("known@example.com", ""), otpBodyOf("known@example.com", "change"), otpBodyOf("nope", "reset"), rawJSON(`{"email":"a@b.co","purpose":"reset","x":1}`)} {
@@ -197,8 +200,7 @@ func TestOTPDoesNotTellWhoIsKnown(t *testing.T) {
 // never takes an earlier code away.
 func TestOTPSendThrottle(t *testing.T) {
 	t.Parallel()
-	b := newBox()
-	m := newModule(t, newDB(t, nil), func(c *Config) { c.Sender = b.send })
+	m, _ := mailedModule(t, nil)
 	signed(t, m, "known@example.com", goodPassword, false)
 	var first string
 	for _, email := range []string{"known@example.com", "unknown@example.com"} {
@@ -226,7 +228,7 @@ func TestOTPSendThrottle(t *testing.T) {
 		t.Fatal(c, body)
 	}
 	var open, attempts int
-	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FILTER (WHERE used_at IS NULL AND expires_at > now()), max(attempts) FROM identity.otp WHERE email = 'known@example.com'`).Scan(&open, &attempts); err != nil || open != 6 || attempts != 0 {
+	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FILTER (WHERE used_at IS NULL AND expires_at > now()), max(attempts) FROM otp WHERE email = 'known@example.com'`).Scan(&open, &attempts); err != nil || open != 6 || attempts != 0 {
 		t.Errorf("open codes %d attempts %d %v: a later send must keep the earlier ones", open, attempts, err)
 	}
 	// 20 an hour for one email, whoever asks: addresses 10.0.0.1.. 12 more (8 attempts are counted already, the blocked ones too)
@@ -250,63 +252,13 @@ func TestOTPSendThrottle(t *testing.T) {
 	}
 }
 
-// A Sender that blocks, fails or panics changes nothing in the answer; a Sender that is nil sends nothing; past the slots the mail is
-// dropped and the answer stays 202; the logs hold no code and no address.
-func TestSenderCannotChangeTheAnswer(t *testing.T) {
-	out := logs(t)
-	release := make(chan struct{})
-	var mode sync.Map
-	m := newModule(t, newDB(t, nil), func(c *Config) {
-		c.Sender = func(ctx context.Context, msg Message) error {
-			switch v, _ := mode.Load("mode"); v {
-			case "block":
-				<-release
-			case "fail":
-				return errors.New("smtp down")
-			case "panic":
-				panic("boom")
-			}
-			return nil
-		}
-	})
-	t.Cleanup(func() { close(release) })
-	signed(t, m, "known@example.com", goodPassword, false)
-	var bodies []string
-	for i, md := range []string{"ok", "fail", "panic", "block"} {
-		mode.Store("mode", md)
-		start := time.Now()
-		c, body, _ := post(m, "/auth/otp", fmt.Sprintf("192.0.2.%d:1", i+1), otpBodyOf("known@example.com", "reset"))
-		if c != 202 || time.Since(start) > 2*time.Second {
-			t.Errorf("%s: %d in %v", md, c, time.Since(start))
-		}
-		bodies = append(bodies, shape(body))
-	}
-	if bodies[0] != bodies[1] || bodies[1] != bodies[2] || bodies[2] != bodies[3] {
-		t.Errorf("answers differ: %v", bodies)
-	}
-	// 70 mails with the Sender blocked: the slots are 64, the rest is dropped, every answer is 202
-	for i := 0; i < 70; i++ {
-		email := fmt.Sprintf("u%d@example.com", i)
-		signed(t, m, email, goodPassword, false)
-		if c, body, _ := post(m, "/auth/otp", fmt.Sprintf("10.1.%d.1:1", i), otpBodyOf(email, "reset")); c != 202 {
-			t.Fatalf("%d %s", c, body)
-		}
-	}
-	time.Sleep(100 * time.Millisecond)
-	if !strings.Contains(out.String(), "too slow") {
-		t.Error("a dropped message must be logged")
-	}
-	if strings.Contains(out.String(), "known@example.com") || regexp.MustCompile(`\b[0-9]{8}\b`).MatchString(out.String()) {
-		t.Errorf("the logs hold an address or a code (a Sender's own error text is its business, not ours): %s", out.String())
-	}
-}
-
 // A stopped pool answers 503 and sends nothing: a challenge that was not committed is never mailed.
 func TestOTPStoppedPool(t *testing.T) {
-	b := newBox()
+	t.Parallel()
 	pool := newDB(t, nil)
-	m := newModule(t, pool, func(c *Config) { c.Sender = b.send })
+	m, b := mailedOn(t, pool, nil)
 	signed(t, m, "known@example.com", goodPassword, false)
+	appCtx(m) // the app a sign-up writes through is made before the pool stops
 	pool.Close()
 	if c, body, _ := post(m, "/auth/otp", "192.0.2.1:1", otpBodyOf("known@example.com", "reset")); c != 503 {
 		t.Errorf("otp: %d %s", c, body)
@@ -317,8 +269,9 @@ func TestOTPStoppedPool(t *testing.T) {
 	b.none(t, "a stopped pool")
 }
 
-// A Sender that is nil: the challenge is made, nothing is sent, nothing panics.
+// No mail plugin in the app (no setting mail.send.enabled in the ctx): the challenge is made, nothing is sent, nothing panics.
 func TestNoSender(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	signed(t, m, "known@example.com", goodPassword, false)
 	if c, body, _ := post(m, "/auth/otp", "192.0.2.1:1", otpBodyOf("known@example.com", "reset")); c != 202 {
@@ -329,25 +282,26 @@ func TestNoSender(t *testing.T) {
 // The proof of an address clears a password set before it and revokes every token and key of the user: a stranger who signed up with the
 // address (and logged in where that is allowed) keeps nothing.
 func TestMarkVerifiedClearsWhatWasSetBefore(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	ctx := context.Background()
 	id := signed(t, m, "victim@example.com", "the strangers password", false)
-	if _, err := m.loginPair(ctx, id, "pwd"); err != nil {
+	if _, err := m.loginPair(appCtx(m), id, storedHash(t, m.pool, id), "pwd"); err != nil {
 		t.Fatal(err)
 	}
-	if changed, err := m.MarkVerified(ctx, id, false); err != nil || !changed {
+	if changed, err := m.MarkVerified(appCtx(m), id, false); err != nil || !changed {
 		t.Fatalf("%v %v", changed, err)
 	}
 	var live, pw int
-	if err := m.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM identity.token WHERE actor = $1 AND revoked_at IS NULL), (SELECT count(*) FROM identity.password WHERE user_id = $1)`, id).Scan(&live, &pw); err != nil || live != 0 || pw != 0 {
+	if err := m.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM token WHERE actor_id = $1 AND deleted_at IS NULL), (SELECT count(*) FROM password WHERE user_id = $1)`, id).Scan(&live, &pw); err != nil || live != 0 || pw != 0 {
 		t.Errorf("live tokens %d, passwords %d %v", live, pw, err)
 	}
 	// a user who is verified already keeps what they have
 	id2 := signed(t, m, "owner@example.com", goodPassword, true)
-	if changed, err := m.MarkVerified(ctx, id2, false); err != nil || changed {
+	if changed, err := m.MarkVerified(appCtx(m), id2, false); err != nil || changed {
 		t.Fatalf("%v %v", changed, err)
 	}
-	if err := m.pool.QueryRow(ctx, `SELECT count(*) FROM identity.password WHERE user_id = $1`, id2).Scan(&pw); err != nil || pw != 1 {
+	if err := m.pool.QueryRow(ctx, `SELECT count(*) FROM password WHERE user_id = $1`, id2).Scan(&pw); err != nil || pw != 1 {
 		t.Errorf("the password of a verified user: %d %v", pw, err)
 	}
 }
@@ -355,32 +309,33 @@ func TestMarkVerifiedClearsWhatWasSetBefore(t *testing.T) {
 // The proof through the challenge of the sign-up keeps the password it set, and the tokens; the sign-up of a new address makes exactly
 // one such challenge, a taken address none, and /otp and /email never do.
 func TestSignupChallengeKeepsThePassword(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	ctx := context.Background()
 	id := signed(t, m, "owner@example.com", goodPassword, false)
-	if _, err := m.loginPair(ctx, id, "pwd"); err != nil {
+	if _, err := m.loginPair(appCtx(m), id, storedHash(t, m.pool, id), "pwd"); err != nil {
 		t.Fatal(err)
 	}
-	if changed, err := m.MarkVerified(ctx, id, true); err != nil || !changed {
+	if changed, err := m.MarkVerified(appCtx(m), id, true); err != nil || !changed {
 		t.Fatalf("%v %v", changed, err)
 	}
 	var live, pw int
-	if err := m.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM identity.token WHERE actor = $1 AND revoked_at IS NULL), (SELECT count(*) FROM identity.password WHERE user_id = $1)`, id).Scan(&live, &pw); err != nil || live != 2 || pw != 1 {
+	if err := m.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM token WHERE actor_id = $1 AND deleted_at IS NULL), (SELECT count(*) FROM password WHERE user_id = $1)`, id).Scan(&live, &pw); err != nil || live != 2 || pw != 1 {
 		t.Errorf("live tokens %d, passwords %d %v", live, pw, err)
 	}
 	post(m, "/auth/signup", "192.0.2.1:1", cr("new@example.com", goodPassword))
 	post(m, "/auth/signup", "192.0.2.2:1", cr("new@example.com", goodPassword)) // taken now
 	post(m, "/auth/otp", "192.0.2.3:1", otpBodyOf("new@example.com", "verify"))
 	var n, withUser int
-	if err := m.pool.QueryRow(ctx, `SELECT count(*), count(user_id) FROM identity.otp WHERE signup`).Scan(&n, &withUser); err != nil || n != 1 || withUser != 1 {
+	if err := m.pool.QueryRow(ctx, `SELECT count(*), count(user_id) FROM otp WHERE signup`).Scan(&n, &withUser); err != nil || n != 1 || withUser != 1 {
 		t.Errorf("signup challenges %d, with a user %d %v", n, withUser, err)
 	}
 }
 
 // A disabled or deleted user gets no code, and the answer is the same; a long Accept-Language is cut.
 func TestOTPSkipsDisabledAndDeleted(t *testing.T) {
-	b := newBox()
-	m := newModule(t, newDB(t, nil), func(c *Config) { c.Sender = b.send })
+	t.Parallel()
+	m, b := mailedModule(t, nil)
 	ctx := context.Background()
 	signed(t, m, "off@example.com", goodPassword, true)
 	signed(t, m, "gone@example.com", goodPassword, true)
@@ -397,14 +352,37 @@ func TestOTPSkipsDisabledAndDeleted(t *testing.T) {
 		}
 		b.none(t, e)
 	}
-	post(m, "/auth/otp", "192.0.2.2:1", otpBodyOf("on@example.com", "reset"), "Accept-Language", strings.Repeat("x", 300))
-	if msg := b.next(t); len(msg.Locale) != 100 {
-		t.Errorf("locale of %d bytes", len(msg.Locale))
+	post(m, "/auth/otp", "192.0.2.2:1", otpBodyOf("on@example.com", "reset"), "Accept-Language", strings.Repeat("fr-CA, ", 100))
+	if msg := b.next(t); len(msg.Locale) == 0 || len(msg.Locale) > 100 || strings.HasSuffix(msg.Locale, ",") || strings.HasSuffix(msg.Locale, "-") {
+		t.Errorf("locale %q of %d bytes", msg.Locale, len(msg.Locale))
+	}
+}
+
+// The locale of a mail is the Accept-Language parsed as BCP 47 tags and written again, best first: what is not a tag (a bidirectional or C1
+// control, a long run of letters, a list with a bad member) is "", the app's default, and never copied.
+func TestLocaleIsParsedNeverCopied(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"":                          "",
+		"vi-VN":                     "vi-VN",
+		"fr-CA, en;q=0.8, de;q=0.9": "fr-CA,de,en",
+		"en\u202eus":                "",
+		"en\u0085us":                "",
+		"en-US,\u202e":              "",
+		strings.Repeat("x", 300):    "",
+		"*":                         "",
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("Accept-Language", in)
+		if got := locale(r); got != want {
+			t.Errorf("locale(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 
 // One address may send 50 codes in 15 minutes to anyone; the budget of sends is shared by /signup and /otp for one pair.
 func TestOTPAddressBudgetAndSharedPair(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	for i := 0; i < 50; i++ {
 		if c, body, _ := post(m, "/auth/otp", "192.0.2.1:1", otpBodyOf(fmt.Sprintf("n%d@example.com", i), "reset")); c != 202 {
@@ -424,11 +402,12 @@ func TestOTPAddressBudgetAndSharedPair(t *testing.T) {
 
 // The code is 8 digits whatever the number (leading zeros kept), the challenge 43 characters, and no two are alike.
 func TestNewChallenge(t *testing.T) {
+	t.Parallel()
 	seen := map[string]bool{}
 	for i := 0; i < 3000; i++ {
-		c, err := newChallenge()
-		if err != nil || !codeRe.MatchString(c.code) || len(c.text) != 43 || seen[c.text] || len(c.id) != 32 || len(c.digest) != 32 {
-			t.Fatalf("%+v %v", c, err)
+		c := newChallenge(8)
+		if !codeRe.MatchString(c.code) || len(c.text) != 43 || seen[c.text] || len(c.id) != 64 || len(c.digest) != 64 {
+			t.Fatalf("%+v", c)
 		}
 		seen[c.text] = true
 	}
@@ -437,10 +416,11 @@ func TestNewChallenge(t *testing.T) {
 // The proof of an unverified address ends every open challenge of the user (a change that an attacker's session opened, a reset); the
 // sign-up's own proof leaves them.
 func TestProofDeletesOpenChallenges(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	ctx := context.Background()
 	open := func(id string) (n int) {
-		if err := m.pool.QueryRow(ctx, `SELECT count(*) FROM identity.otp WHERE user_id = $1 AND used_at IS NULL`, id).Scan(&n); err != nil {
+		if err := m.pool.QueryRow(ctx, `SELECT count(*) FROM otp WHERE user_id = $1 AND used_at IS NULL`, id).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n
@@ -450,14 +430,14 @@ func TestProofDeletesOpenChallenges(t *testing.T) {
 		id := signed(t, m, email, goodPassword, false)
 		post(m, "/auth/otp", "192.0.2.1:1", otpBodyOf(email, "reset"))
 		post(m, "/auth/otp", "192.0.2.1:1", otpBodyOf(email, "verify"))
-		if _, err := m.pool.Exec(ctx, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, family, expires_at)
-			VALUES (sha256(('a' || $1::text)::bytea), sha256('b'), $1::uuid, 'x@example.com', 'change', gen_random_uuid(), now() + interval '10 minutes')`, id); err != nil {
+		if _, err := m.pool.Exec(ctx, `INSERT INTO otp (id_digest, code_digest, user_id, email, purpose, family, expires_at)
+			VALUES (encode(sha256(('a' || $1::text)::bytea), 'hex'), encode(sha256('b'), 'hex'), $1::uuid, 'x@example.com', 'change', gen_random_uuid()::text, now() + interval '10 minutes')`, id); err != nil {
 			t.Fatal(err)
 		}
 		if n := open(id); n != 3 {
 			t.Fatalf("open challenges %d", n)
 		}
-		if _, err := m.MarkVerified(ctx, id, signup); err != nil {
+		if _, err := m.MarkVerified(appCtx(m), id, signup); err != nil {
 			t.Fatal(err)
 		}
 		if n := open(id); (n == 0) == signup {

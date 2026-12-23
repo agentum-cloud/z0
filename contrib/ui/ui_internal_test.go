@@ -1,0 +1,300 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package ui
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"path"
+	"reflect"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"github.com/agentum-cloud/z0"
+)
+
+func session() z0.Session {
+	return z0.Session{
+		Cookie: "__Host-z0_session",
+		Verify: func(context.Context, string) (z0.Principal, error) { return z0.Principal{}, z0.ErrInvalidToken },
+		Login:  "/login",
+	}
+}
+
+func asValue(t *testing.T, b []byte) any {
+	t.Helper()
+	var v any
+	if err := json.Unmarshal(b, &v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// The shape of the page config is pinned twice: this file is read by the TypeScript side too (web/src/config.test.ts, `satisfies UIConfig`),
+// so a field one side adds or drops fails a gate on the other. Here the file is read into the Go types, refusing a member they do not have,
+// and written back: it must be the same document.
+func TestTheGoConfigIsTheGoldenFile(t *testing.T) {
+	t.Parallel()
+	golden, err := os.ReadFile("testdata/config.golden.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c config
+	dec := json.NewDecoder(bytes.NewReader(golden))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&c); err != nil {
+		t.Fatalf("the golden config has a member the Go side does not: %v", err)
+	}
+	again, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(asValue(t, again), asValue(t, golden)) {
+		t.Fatalf("the Go side writes a different document from the golden file:\n%s\n%s", again, golden)
+	}
+}
+
+func TestAnApplicationThatDeclaresNothingGetsOneEntryPerResourceAndNeverANull(t *testing.T) {
+	t.Parallel()
+	u, err := New([]z0.Interface{UITheme{}, UIAppearance{}}, WithSession(session()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := marshalConfig(u.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(doc, []byte("null")) || bytes.Contains(doc, []byte("logout")) {
+		t.Fatalf("the config holds a null, or a logout nobody gave: %s", doc)
+	}
+	var c config
+	if err := json.Unmarshal(doc, &c); err != nil {
+		t.Fatal(err)
+	}
+	want := resourceConfig{Columns: []string{}, Groups: []groupConfig{}, Lines: []linesConfig{}, Widgets: map[string]string{}}
+	if c.Version != 1 || c.Prefix != "/app" || c.API != "/app/api" || !reflect.DeepEqual(c.Resources, map[string]resourceConfig{"ui_theme": want, "ui_appearance": want}) {
+		t.Fatalf("the config is %s", doc)
+	}
+	// the files are a stylesheet and a script, whatever their hashes make the order
+	exts := map[string]int{}
+	for _, a := range c.Assets {
+		if !strings.HasPrefix(a, assetsPrefix+"/index-") {
+			t.Errorf("the asset %q is not a file of the entry", a)
+		}
+		exts[path.Ext(a)]++
+	}
+	if len(c.Assets) != 2 || exts[".css"] != 1 || exts[".js"] != 1 {
+		t.Fatalf("the assets are %v; want one .css and one .js", c.Assets)
+	}
+}
+
+// What an application declares (a label, a title, a group) is text of any kind: whatever it holds, the config stays one JSON value inside its
+// element and the page has no second element, comment or line terminator from it.
+func TestAHostileStringInTheConfigStaysDataInItsElement(t *testing.T) {
+	t.Parallel()
+	u, err := New([]z0.Interface{UITheme{}}, WithSession(session()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostile := "</script><script>alert(1)</script><!-- &amp;     <img onerror=x>"
+	c := newConfig("/app", nil, []string{"ui_theme"})
+	c.Labels = map[string]string{hostile: hostile}
+	c.Pages = []pageConfig{{Path: "/x", Title: hostile, Component: hostile}}
+	u.config = c
+	rec := httptest.NewRecorder()
+	u.serve(rec, httptest.NewRequest("GET", "/app", nil))
+	body := rec.Body.String()
+	start := strings.Index(body, slotOpen)
+	if start < 0 {
+		t.Fatalf("no config element:\n%s", body)
+	}
+	start += strings.IndexByte(body[start:], '>') + 1
+	end := strings.Index(body[start:], slotClose)
+	if end < 0 {
+		t.Fatalf("the config element is not closed:\n%s", body)
+	}
+	inside := body[start : start+end]
+	if strings.ContainsAny(inside, "<>&  ") {
+		t.Errorf("the config holds a character that can end or open markup: %q", inside)
+	}
+	var got config
+	if err := json.Unmarshal([]byte(inside), &got); err != nil {
+		t.Fatalf("the config is not one JSON value: %v\n%s", err, inside)
+	}
+	if got.Labels[hostile] != hostile || got.Pages[0].Title != hostile || got.Pages[0].Component != hostile {
+		t.Errorf("the strings did not come back as written: %+v", got)
+	}
+	if n := strings.Count(body, slotClose); n != strings.Count(u.page.before+u.page.after, slotClose) {
+		t.Errorf("the page holds %d closing script tags, the template %d", n, strings.Count(u.page.before+u.page.after, slotClose))
+	}
+}
+
+func TestNewRefusesWhatCannotWork(t *testing.T) {
+	t.Parallel()
+	schemas := []z0.Interface{UITheme{}}
+	cases := []struct {
+		name    string
+		schemas []z0.Interface
+		opts    []Option
+		want    string
+	}{
+		{"no session", schemas, nil, "WithSession is required"},
+		{"a session without a login", schemas, []Option{WithSession(z0.Session{Cookie: "__Host-s", Verify: session().Verify})}, "WithSession is required"},
+		{"a prefix that is not clean", schemas, []Option{WithSession(session()), WithPrefix("/app/")}, "must be a clean path"},
+		{"a prefix of a query", schemas, []Option{WithSession(session()), WithPrefix("/a?b")}, "must be a clean path"},
+		{"a prefix with a space", schemas, []Option{WithSession(session()), WithPrefix("/my app")}, "must be a clean path"},
+		{"a prefix with a quote", schemas, []Option{WithSession(session()), WithPrefix(`/a"b`)}, "must be a clean path"},
+		{"a prefix with a tag", schemas, []Option{WithSession(session()), WithPrefix("/a<b")}, "must be a clean path"},
+		{"a prefix with a control byte", schemas, []Option{WithSession(session()), WithPrefix("/a\x00b")}, "must be a clean path"},
+		{"a prefix with a newline", schemas, []Option{WithSession(session()), WithPrefix("/a\nb")}, "must be a clean path"},
+		{"a prefix that is not ASCII", schemas, []Option{WithSession(session()), WithPrefix("/ứng-dụng")}, "must be a clean path"},
+		{"a prefix with a backslash", schemas, []Option{WithSession(session()), WithPrefix(`/a\b`)}, "must be a clean path"},
+		{"a prefix with an empty segment", schemas, []Option{WithSession(session()), WithPrefix("/a//b")}, "must be a clean path"},
+		{"a prefix with a dot segment", schemas, []Option{WithSession(session()), WithPrefix("/a/../b")}, "must be a clean path"},
+		{"the prefix is the place of the files", schemas, []Option{WithSession(session()), WithPrefix(assetsPrefix)}, "where the files of the bundle are served"},
+		{"the prefix is under the place of the files", schemas, []Option{WithSession(session()), WithPrefix(assetsPrefix + "/x")}, "where the files of the bundle are served"},
+		{"a nil schema", []z0.Interface{UITheme{}, nil}, []Option{WithSession(session())}, "schemas[1] is nil"},
+		{"a schema twice", []z0.Interface{UITheme{}, UITheme{}}, []Option{WithSession(session())}, `two schemas are the resource "ui_theme"`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			u, err := New(c.schemas, c.opts...)
+			if err == nil || u != nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("New = %v, %v; want an error with %q", u, err, c.want)
+			}
+		})
+	}
+}
+
+// A prefix is the same text in the config and in the URL the browser asks: slash-separated segments of RFC 3986 pchar, with no escape.
+func TestNewTakesAPrefixOfPlainSegments(t *testing.T) {
+	t.Parallel()
+	for _, p := range []string{"/app", "/console", "/a/b", "/my-app_v1.0~x", "/a:b@c", "/a+b,c;d=e", "/(a)!$&'*"} {
+		u, err := New([]z0.Interface{UITheme{}}, WithSession(session()), WithPrefix(p))
+		if err != nil || u.prefix != p {
+			t.Errorf("New with the prefix %q = %v", p, err)
+		}
+	}
+}
+
+// The same list is read by the TypeScript side (web/src/config.test.ts, for `prefix` and `logout`): what one side takes the other takes, and
+// what one side refuses the other refuses.
+func TestCleanPrefixAgreesWithTheSharedListOfPaths(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("testdata/paths.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list struct{ Clean, Refused []string }
+	if err := json.Unmarshal(raw, &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Clean) == 0 || len(list.Refused) == 0 {
+		t.Fatalf("the shared list is empty: %+v", list)
+	}
+	for _, p := range list.Clean {
+		if !cleanPrefix(p) {
+			t.Errorf("cleanPrefix refused %q", p)
+		}
+	}
+	for _, p := range list.Refused {
+		if cleanPrefix(p) {
+			t.Errorf("cleanPrefix accepted %q", p)
+		}
+	}
+}
+
+func TestNewNamesEveryFault(t *testing.T) {
+	t.Parallel()
+	_, err := New([]z0.Interface{nil}, WithPrefix("/"))
+	for _, want := range []string{"WithSession is required", "must be a clean path", "schemas[0] is nil"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("New: %v; want it to name %q", err, want)
+		}
+	}
+}
+
+func TestABundleIsReadFromItsManifestAndNothingElseIsServed(t *testing.T) {
+	t.Parallel()
+	page := []byte(`<html lang="__Z0_LANG__"><script nonce="__Z0_NONCE__"></script><script type="application/json" id="z0-ui">{}</script></html>`)
+	good := fstest.MapFS{
+		"manifest.json": {Data: []byte(`{"index.html":{"file":"a-1.js","css":["a-1.css"],"assets":["f-1.woff2"],"isEntry":true},"x.ts":{"file":"x-1.js"}}`)},
+		"index.html":    {Data: page},
+		"a-1.js":        {Data: []byte("1")}, "a-1.css": {Data: []byte("2")}, "f-1.woff2": {Data: []byte("3")}, "x-1.js": {Data: []byte("4")},
+		"left-over.js": {Data: []byte("5")}, "assets/a.js": {Data: []byte("6")},
+	}
+	b, err := loadBundle(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"/app-assets/a-1.js": "a-1.js", "/app-assets/a-1.css": "a-1.css", "/app-assets/f-1.woff2": "f-1.woff2", "/app-assets/x-1.js": "x-1.js"}
+	if !reflect.DeepEqual(b.paths, want) {
+		t.Fatalf("paths = %v", b.paths)
+	}
+
+	with := func(name string, f *fstest.MapFile) fstest.MapFS {
+		m := fstest.MapFS{}
+		for k, v := range good {
+			m[k] = v
+		}
+		if f == nil {
+			delete(m, name)
+		} else {
+			m[name] = f
+		}
+		return m
+	}
+	// the notices file is there, so only the rule that a manifest may not name it can refuse this bundle
+	naming := with("manifest.json", &fstest.MapFile{Data: []byte(`{"e":{"file":"` + noticesName + `"}}`)})
+	naming[noticesName] = &fstest.MapFile{Data: []byte("licences")}
+	bad := map[string]fstest.MapFS{
+		"no manifest":            with("manifest.json", nil),
+		"no page":                with("index.html", nil),
+		"a manifest of nothing":  with("manifest.json", &fstest.MapFile{Data: []byte(`{}`)}),
+		"a manifest of no JSON":  with("manifest.json", &fstest.MapFile{Data: []byte(`nope`)}),
+		"a file that is missing": with("a-1.css", nil),
+		"a file in a folder":     with("manifest.json", &fstest.MapFile{Data: []byte(`{"e":{"file":"assets/a.js"}}`)}),
+		"a file that climbs":     with("manifest.json", &fstest.MapFile{Data: []byte(`{"e":{"file":"../a.js"}}`)}),
+		"the page as a file":     with("manifest.json", &fstest.MapFile{Data: []byte(`{"e":{"file":"index.html"}}`)}),
+		"the manifest as a file": with("manifest.json", &fstest.MapFile{Data: []byte(`{"e":{"file":"manifest.json"}}`)}),
+		"the notices as a file":  naming,
+	}
+	withNotices, err := loadBundle(with(noticesName, &fstest.MapFile{Data: []byte("licences")}))
+	if err != nil || !withNotices.notices || !reflect.DeepEqual(withNotices.paths, want) {
+		t.Errorf("a bundle with the notices: %+v, %v", withNotices, err)
+	}
+	if b.notices {
+		t.Error("a bundle without the notices file serves them")
+	}
+	for name, fsys := range bad {
+		if b, err := loadBundle(fsys); err == nil {
+			t.Errorf("%s: loadBundle accepted it: %v", name, b.paths)
+		}
+	}
+}
+
+func TestThePageIsCutAtTheEmptyConfigAndMustHoldTheMarks(t *testing.T) {
+	t.Parallel()
+	const slot = `<script type="application/json" id="z0-ui" nonce="__Z0_NONCE__">{}</script>`
+	p, err := newPageTemplate(`<html lang="__Z0_LANG__">` + slot + `</html>`)
+	if err != nil || p.before != `<html lang="__Z0_LANG__"><script type="application/json" id="z0-ui" nonce="__Z0_NONCE__">` || p.after != `</script></html>` {
+		t.Fatalf("the cut is %q, %q, %v", p.before, p.after, err)
+	}
+	for name, html := range map[string]string{
+		"no element":          `<html lang="__Z0_LANG__" nonce="__Z0_NONCE__"></html>`,
+		"not empty":           `<html lang="__Z0_LANG__"><script type="application/json" id="z0-ui" nonce="__Z0_NONCE__">{"a":1}</script></html>`,
+		"not closed":          `<html lang="__Z0_LANG__"><script type="application/json" id="z0-ui" nonce="__Z0_NONCE__">{}`,
+		"no nonce mark":       `<html lang="__Z0_LANG__"><script type="application/json" id="z0-ui">{}</script></html>`,
+		"no language mark":    `<html lang="en"><script type="application/json" id="z0-ui" nonce="__Z0_NONCE__">{}</script></html>`,
+		"the tag is not shut": `<html lang="__Z0_LANG__" nonce="__Z0_NONCE__"><script type="application/json" id="z0-ui"`,
+	} {
+		if _, err := newPageTemplate(html); err == nil {
+			t.Errorf("%s: the page was accepted", name)
+		}
+	}
+}

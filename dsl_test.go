@@ -59,14 +59,6 @@ func (dslThing) Fields() []z0.Field {
 func (dslThing) Edges() []z0.Edge    { return []z0.Edge{z0.To("owner", dslOwner{}).Optional()} }
 func (dslThing) Indexes() []z0.Index { return []z0.Index{z0.Unique("name")} }
 func (dslThing) Plural() string      { return "stuff" }
-func (dslThing) Policy() z0.Rule { // everything but a delete
-	return func(_ context.Context, _ z0.Reader, r z0.Request) (z0.Decision, error) {
-		if r.Op == z0.OpDelete {
-			return z0.Deny(), nil
-		}
-		return z0.Allow(), nil
-	}
-}
 
 // Hook is looked up by name. Its function type is Experimental (docs/stability.md): this body is the one place that freezes it, and a
 // change of the type changes this file, not the promise of the method's name.
@@ -77,15 +69,21 @@ func (dslThing) Hook() z0.Hook {
 type dslOwner struct{ z0.Schema }
 
 func (dslOwner) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(20)} }
-func (dslOwner) Policy() z0.Rule {
-	return func(context.Context, z0.Reader, z0.Request) (z0.Decision, error) { return z0.Allow(), nil }
-}
+
+// dslSeed is the permission table of each: dslThing everything but a delete, dslOwner everything.
+const dslSeed = `[{"name":"dsl_thing","resource":"dsl_thing","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},
+"rows":[{"key":"no-delete","when":{"field":"$request.action","eq":"delete"},"then":{"effect":"deny"}},{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}]}},
+{"name":"dsl_owner","resource":"dsl_owner","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},
+"rows":[{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}]}}]`
 
 // TestTheSchemaDSLIsFrozen: the table above compiles (that is its test), and a schema with every optional method, looked up by name, is
-// accepted by New and served under the plural it names; the Unique index of Indexes answers a second name with 409 and the Policy denies
+// accepted by New and served under the plural it names; the Unique index of Indexes answers a second name with 409 and the table denies
 // a delete (a lookup that stops finding either changes these answers).
 func TestTheSchemaDSLIsFrozen(t *testing.T) {
-	app, err := z0.New([]z0.Interface{dslThing{}, dslOwner{}}, z0.InMemory())
+	t.Parallel()
+	store, drop := z0.PoolFor([]z0.Interface{dslThing{}, dslOwner{}}, z0.WithSeed([]byte(dslSeed)))
+	t.Cleanup(drop)
+	app, err := z0.New([]z0.Interface{dslThing{}, dslOwner{}}, store, z0.WithSeed([]byte(dslSeed)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,6 +113,6 @@ func TestTheSchemaDSLIsFrozen(t *testing.T) {
 		t.Errorf("a second record of the same name (Indexes): %d %s", w.Code, w.Body)
 	}
 	if w := send(http.MethodDelete, "/stuff/"+rec.ID, "", "If-Match", `"1"`); w.Code != 403 {
-		t.Errorf("a delete (Policy): %d %s", w.Code, w.Body)
+		t.Errorf("a delete (the table): %d %s", w.Code, w.Body)
 	}
 }

@@ -30,20 +30,12 @@ func (Coffer) Fields() []Field {
 		Enum("status").Values("open", "closed").Default("open"),
 	}
 }
-func (Coffer) Moves() []Move { return []Move{MoveTo("close", "status", "closed").From("open")} }
-func (Coffer) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Actor == "" {
-			return Deny(), nil
-		}
-		return Allow(Eq("owner", req.Actor)), nil
-	}
-}
+func (Coffer) Actions() []Action { return []Action{Act("close").Sets("status", "closed").From("open")} }
 func (Coffer) Hook() Hook {
 	return func(_ context.Context, req Request, rec map[string]any) error {
 		op := string(req.Op)
-		if req.Move != "" {
-			op = req.Move
+		if req.Action != "" {
+			op = req.Action
 		}
 		mode, _ := rec["mode"].(string)
 		switch strings.TrimPrefix(mode, op+":") {
@@ -68,8 +60,10 @@ const uuid0 = "00000000-0000-4000-8000-000000000000"
 // TestAHookThatAsksForScopesRefusesAsARuleDoes: on every write a hook that returns z0.InsufficientScope answers the 403 with its
 // challenge on a record the actor can get, the 404 of an absent id on one it cannot (no scope in the answer, none in the log), and the
 // 403 of a create; a plain error, a panic and a scope that cannot be sent keep their answers.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestAHookThatAsksForScopesRefusesAsARuleDoes(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Coffer{}})
 		const alice, bob = "n-alice|", "n-bob|"
 		make1 := func(tok, owner, mode string) string {
@@ -185,7 +179,8 @@ func TestAHookThatAsksForScopesRefusesAsARuleDoes(t *testing.T) {
 // TestAHookScopeRefusalOfABatchItemRollsTheBatchBack: the batch answers the 403 of the item with its challenge, or the 404 of an item on
 // a record the actor cannot get, and commits none of the others.
 func TestAHookScopeRefusalOfABatchItemRollsTheBatchBack(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Coffer{}})
 		_, _, b := f.call("n-alice|", "POST", "/coffers", `{"owner":"n-alice","mode":"patch:scope"}`)
 		mine := idOf(t, b)
@@ -226,6 +221,7 @@ func (Strongroom) Hook() Hook {
 
 // TestAHookScopeRefusalReachesTheMCPToolAsAProblem: the problem document of the 403, as for a rule.
 func TestAHookScopeRefusalReachesTheMCPToolAsAProblem(t *testing.T) {
+	t.Parallel()
 	f := newAuth(t, scopeVerifier, []Interface{Strongroom{}})
 	ts := httptest.NewServer(f.app)
 	t.Cleanup(ts.Close)
@@ -234,16 +230,9 @@ func TestAHookScopeRefusalReachesTheMCPToolAsAProblem(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cs.Close() })
-	text, isErr := tool(t, cs, "run", map[string]any{"href": hrefOf(t, cs, "/strongrooms"), "control": "create", "input": map[string]any{"text": "no"}})
-	var got struct {
-		Status   int
-		Document map[string]any
-	}
-	if err := json.Unmarshal([]byte(text), &got); err != nil {
-		t.Fatalf("%v: %s", err, text)
-	}
-	if !isErr || got.Status != 403 || got.Document["code"] != "insufficient_scope" || got.Document["scope"] != "strongrooms:write" {
-		t.Errorf("the tool result: %v %s", isErr, text)
+	got := refusedRun(t, cs, map[string]any{"href": hrefOf(t, cs, "/strongrooms"), "control": "create", "input": map[string]any{"text": "no"}})
+	if got.Status != 403 || got.Document["code"] != "insufficient_scope" || got.Document["scope"] != "strongrooms:write" {
+		t.Errorf("the refusal: %v", got)
 	}
 }
 
@@ -275,22 +264,19 @@ func (RelayLeg) Hook() Hook {
 
 // TestAnInnerWriteThatAsksForScopesFailsTheOuterWriteWithThatAnswer: the 403 the inner write would answer alone, and nothing is stored.
 func TestAnInnerWriteThatAsksForScopesFailsTheOuterWriteWithThatAnswer(t *testing.T) {
-	for _, pg := range []bool{false, true} {
-		t.Run(fmt.Sprint("postgres=", pg), func(t *testing.T) {
-			url := writerServer(t, pg, Relay{}, RelayLeg{})
-			c, _, b := saleCall(t, "POST", url+"/relays", "", `{"text":"relay"}`)
-			if code, scope := problemOf(b); c != 403 || code != "insufficient_scope" || scope != "legs:write" {
-				t.Errorf("the outer write: %d %s, want the 403 of the inner write", c, b)
-			}
-			for _, p := range []string{"/relays", "/relay_legs"} {
-				_, _, b = saleCall(t, "GET", url+p, "", "")
-				var l struct{ Items []any }
-				_ = json.Unmarshal([]byte(b), &l)
-				if len(l.Items) != 0 {
-					t.Errorf("%s after the refusal: %s, want none", p, b)
-				}
-			}
-		})
+	t.Parallel()
+	url := writerServer(t, Relay{}, RelayLeg{})
+	c, _, b := saleCall(t, "POST", url+"/relays", "", `{"text":"relay"}`)
+	if code, scope := problemOf(b); c != 403 || code != "insufficient_scope" || scope != "legs:write" {
+		t.Errorf("the outer write: %d %s, want the 403 of the inner write", c, b)
+	}
+	for _, p := range []string{"/relays", "/relay_legs"} {
+		_, _, b = saleCall(t, "GET", url+p, "", "")
+		var l struct{ Items []any }
+		_ = json.Unmarshal([]byte(b), &l)
+		if len(l.Items) != 0 {
+			t.Errorf("%s after the refusal: %s, want none", p, b)
+		}
 	}
 }
 
@@ -308,14 +294,11 @@ func (Swallow) Hook() Hook {
 // TestAFaultOfTheHookWriterWinsOverItsScopeRefusal: a hook that swallows the refusal of its Writer and asks for a scope fails its
 // write as the Writer did (422), not with a 403 that would hide the fault.
 func TestAFaultOfTheHookWriterWinsOverItsScopeRefusal(t *testing.T) {
-	for _, pg := range []bool{false, true} {
-		t.Run(fmt.Sprint("postgres=", pg), func(t *testing.T) {
-			url := writerServer(t, pg, Swallow{})
-			c, _, b := saleCall(t, "POST", url+"/swallows", "", `{"text":"x"}`)
-			if code, scope := problemOf(b); c != 422 || code != "hook_refused" || scope != "" {
-				t.Errorf("%d %s, want the 422 hook_refused of the Writer's fault", c, b)
-			}
-		})
+	t.Parallel()
+	url := writerServer(t, Swallow{})
+	c, _, b := saleCall(t, "POST", url+"/swallows", "", `{"text":"x"}`)
+	if code, scope := problemOf(b); c != 422 || code != "hook_refused" || scope != "" {
+		t.Errorf("%d %s, want the 422 hook_refused of the Writer's fault", c, b)
 	}
 }
 
@@ -337,6 +320,7 @@ func (GateLog) Fields() []Field { return []Field{String("text").MaxLen(20)} }
 // TestADatabaseErrorOfTheHookReaderWinsOverItsScopeRefusal (PostgreSQL): with the table of the log gone the hook's Reader fails and the
 // hook still asks for a scope: the answer is the database's 500, not a 403 that would end the retries of a 40001.
 func TestADatabaseErrorOfTheHookReaderWinsOverItsScopeRefusal(t *testing.T) {
+	t.Parallel()
 	rs, err := resources([]Interface{Gate{}, GateLog{}})
 	if err != nil {
 		t.Fatal(err)
@@ -377,7 +361,8 @@ func TestADatabaseErrorOfTheHookReaderWinsOverItsScopeRefusal(t *testing.T) {
 // TestTheProbeOffersTheControlAHookWouldRefuseForScopes: the probe runs no hook, so a document offers the control of a write whose
 // hook would answer the 403 (the offer is no promise).
 func TestTheProbeOffersTheControlAHookWouldRefuseForScopes(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Coffer{}})
 		c, _, b := f.call("n-alice|", "POST", "/coffers", `{"owner":"n-alice","mode":"patch:scope"}`)
 		if c != 201 {

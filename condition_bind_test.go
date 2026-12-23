@@ -4,7 +4,6 @@
 package z0
 
 import (
-	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,22 +12,17 @@ import (
 	"time"
 )
 
-// A GrantOrder is read by a manager of its region: the rule binds a condition written as data, whose reference is the actor's region.
+// A GrantOrder is read by a manager of its region: a row of grantRows for each manager reads the region of the record, as data.
 type GrantOrder struct{ Schema }
 
 func (GrantOrder) Fields() []Field {
 	return []Field{String("region").MaxLen(10).Filter(), Decimal("amount", 10, 2).Optional()}
 }
 
-var grantRegions = map[string]string{"mgr-x": "x", "mgr-y": "y"} // the actor's own readable fields
-
-var grantCondition = func() Condition {
-	c, err := ParseCondition([]byte(`{"field": "region", "eq": {"ref": "$actor.region"}}`))
-	if err != nil {
-		panic(err)
-	}
-	return c
-}()
+// grantRows: the admin does anything; a manager gets and lists the orders of the one region it manages, and creates nothing.
+const grantRows = `[{"key":"admin","when":{"field":"$actor.id","eq":"admin"},"then":{"effect":"allow"}},` +
+	`{"key":"mgr-x","when":{"all":[{"field":"$actor.id","eq":"mgr-x"},{"field":"$request.action","in":["get","list"]},{"field":"region","eq":"x"}]},"then":{"effect":"allow"}},` +
+	`{"key":"mgr-y","when":{"all":[{"field":"$actor.id","eq":"mgr-y"},{"field":"$request.action","in":["get","list"]},{"field":"region","eq":"y"}]},"then":{"effect":"allow"}}]`
 
 func grantInfos() []FieldInfo {
 	var out []FieldInfo
@@ -38,30 +32,11 @@ func grantInfos() []FieldInfo {
 	return out
 }
 
-func (GrantOrder) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		region, ok := grantRegions[req.Actor]
-		switch {
-		case req.Actor == "admin":
-			return Allow(), nil
-		case !ok || req.Op == OpCreate:
-			return Deny(), nil
-		}
-		f, err := grantCondition.Bind(Env{At: time.Now(), Mode: ModeScope, Slots: map[string]Slot{
-			SubjectSlot: {Fields: grantInfos()},
-			"actor":     {Fields: []FieldInfo{{Name: "region", Kind: "string"}}, Rec: map[string]any{"region": region}},
-		}})
-		if err != nil {
-			return Deny(), err
-		}
-		return Allow(f), nil
-	}
-}
-
-// A condition bound for an actor of region x lists, reads and refuses by the scope the existing compiler and check make of it: only
-// region x's orders come back, a region y order is not found. The stores agree on any such filter (the BoundCondition store suite).
+// The row of a manager of region x lists, reads and refuses by the scope the compiler makes of it: only region x's orders come back, a
+// region y order is not found. The stores agree on any such filter (the BoundCondition store suite).
 func TestGrantConditionScopesTheOrdersOfARegion(t *testing.T) {
-	a, err := New([]Interface{GrantOrder{}}, InMemory(), WithMiddleware(stampUser(&trail{}, "auth")))
+	t.Parallel()
+	a, err := pgNew(t, []Interface{GrantOrder{}}, append(allowAllSeed([]Interface{GrantOrder{}}), WithMiddleware(stampUser(&trail{}, "auth")))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,8 +78,9 @@ func TestGrantConditionScopesTheOrdersOfARegion(t *testing.T) {
 }
 
 // Match is the engine's own check of one record of a schema: a bound filter, an Any and an All judge it, a NULL field satisfies nothing,
-// and a filter holding Exists, which needs a transaction, is refused.
+// and a filter that reads an aggregate, which needs a transaction, is refused.
 func TestMatchJudgesARecordOfASchema(t *testing.T) {
+	t.Parallel()
 	rec := map[string]any{"region": "x", "amount": "12.50"}
 	for _, c := range []struct {
 		f    Filter
@@ -127,16 +103,17 @@ func TestMatchJudgesARecordOfASchema(t *testing.T) {
 	if ok, err := Match(GrantOrder{}, Eq("amount", "1"), map[string]any{"region": "x"}); err != nil || ok {
 		t.Errorf("a NULL amount: %v %v", ok, err)
 	}
-	if _, err := Match(GrantOrder{}, Exists("grant_order", "region", Eq("region", "x")), rec); err == nil {
-		t.Error("Match accepts an Exists")
+	if _, err := Match(GrantOrder{}, boundCount(t), rec); err == nil {
+		t.Error("Match accepts an aggregate")
 	}
 	if _, err := Match(GrantOrder{}, Eq("nope", "x"), rec); err == nil {
 		t.Error("Match accepts a field the schema does not have")
 	}
 }
 
-// A $request reference binds like any other slot, and a flow-mode Bind of an exists is refused with the code of the table.
-func TestRequestSlotBindsAndFlowRefusesExists(t *testing.T) {
+// A $request reference binds like any other slot.
+func TestRequestSlotBinds(t *testing.T) {
+	t.Parallel()
 	c, err := ParseCondition([]byte(`{"all": [{"field": "region", "eq": {"ref": "$request.action"}}, {"field": "amount", "gt": {"ref": "$input.floor"}}]}`))
 	if err != nil {
 		t.Fatal(err)
@@ -153,46 +130,33 @@ func TestRequestSlotBindsAndFlowRefusesExists(t *testing.T) {
 	if ok, err := Match(GrantOrder{}, f, map[string]any{"region": "x", "amount": "10.01"}); err != nil || !ok {
 		t.Errorf("%v %v", ok, err)
 	}
-	if err := c.Check(Decl{SubjectSlot: grantInfos(), "request": env.Slots["request"].Fields, "input": env.Slots["input"].Fields}, ModeFlow); err != nil {
+	if err := c.Check(Decl{SubjectSlot: grantInfos(), "request": env.Slots["request"].Fields, "input": env.Slots["input"].Fields}); err != nil {
 		t.Errorf("Check: %v", err)
 	}
-	e, _ := ParseCondition([]byte(`{"exists": {"resource": "grant_order", "field": "id"}}`))
-	var ce *ConditionError
-	if err := e.Check(Decl{}, ModeFlow); !asConditionError(err, &ce) || ce.Faults[0].Code != "exists_in_flow" {
-		t.Errorf("Check of an exists in a flow: %v", err)
-	}
-	if _, err := e.Bind(env); !asConditionError(err, &ce) || ce.Faults[0].Code != "exists_in_flow" {
-		t.Errorf("Bind of an exists in a flow: %v", err)
-	}
-	if err := (Condition{}).Check(Decl{}, ModeFlow); err == nil {
+	if err := (Condition{}).Check(Decl{}); err == nil {
 		t.Error("the zero Condition checks")
 	}
 }
 
-// In ModeScope an exists is allowed: it checks against the fields of the resource it asks (ExistsSlot) and binds to a filter with an
-// Exists, which Match, having no transaction, refuses.
-func TestExistsIsAllowedInScopeMode(t *testing.T) {
-	c, err := ParseCondition([]byte(`{"exists": {"resource": "line", "field": "order", "where": [{"field": "qty", "gt": 0}]}}`))
+// boundCount is "the count of the grant_orders is at least 1", read from an input: an aggregate, which Match, having no
+// transaction, refuses.
+func boundCount(t *testing.T) Filter {
+	t.Helper()
+	c, err := ParseCondition([]byte(`{"field": "$input.n", "gte": 1}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	line := []FieldInfo{{Name: "order", Kind: "ref"}, {Name: "qty", Kind: "int"}}
-	d := Decl{SubjectSlot: grantInfos(), ExistsSlot("line"): line}
-	if err := c.Check(d, ModeScope); err != nil {
+	in, err := ParseInputs([]byte(`[{"name": "n", "value": {"count": {"resource": "grant_order", "where": {"field": "region", "eq": "x"}}}}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := grantInfos()
+	if err := c.Check(Decl{SubjectSlot: g, ResourceSlot("grant_order"): g}, in...); err != nil {
 		t.Fatalf("Check: %v", err)
 	}
-	env := Env{At: time.Now(), Mode: ModeScope, Slots: map[string]Slot{SubjectSlot: {Fields: grantInfos()}, ExistsSlot("line"): {Fields: line}}}
-	f, err := c.Bind(env)
+	f, err := c.Bind(Env{At: time.Now(), Slots: map[string]Slot{SubjectSlot: {Fields: g}, ResourceSlot("grant_order"): {Fields: g}}, Inputs: in})
 	if err != nil {
 		t.Fatalf("Bind: %v", err)
 	}
-	if _, err := Match(GrantOrder{}, f, map[string]any{"region": "x"}); err == nil {
-		t.Error("Match judges an Exists with no transaction")
-	}
-}
-
-func asConditionError(err error, ce **ConditionError) bool {
-	e, ok := err.(*ConditionError)
-	*ce = e
-	return ok
+	return f
 }

@@ -1,0 +1,98 @@
+ann create tasks: 201
+bob create tasks: 201
+bot create tasks: 201
+svc create tasks: 201
+unk create tasks: 201
+tasks-bot create tasks: 201
+visitor create tasks: 401
+ann list tasks: t-ann
+ann get tasks of ann: 200
+ann patch tasks of ann: 200
+ann get tasks of bob: 404
+ann patch tasks of bob: 404
+ann get tasks of bot: 404
+ann patch tasks of bot: 404
+ann get tasks of tasks-bot: 404
+ann patch tasks of tasks-bot: 404
+bob list tasks: t-bob
+bob get tasks of ann: 404
+bob patch tasks of ann: 404
+bob get tasks of bob: 200
+bob patch tasks of bob: 200
+bob get tasks of bot: 404
+bob patch tasks of bot: 404
+bob get tasks of tasks-bot: 404
+bob patch tasks of tasks-bot: 404
+bot list tasks: t-bot
+bot get tasks of ann: 404
+bot patch tasks of ann: 404
+bot get tasks of bob: 404
+bot patch tasks of bob: 404
+bot get tasks of bot: 200
+bot patch tasks of bot: 200
+bot get tasks of tasks-bot: 404
+bot patch tasks of tasks-bot: 404
+svc list tasks: t-svc
+svc get tasks of ann: 404
+svc patch tasks of ann: 404
+svc get tasks of bob: 404
+svc patch tasks of bob: 404
+svc get tasks of bot: 404
+svc patch tasks of bot: 404
+svc get tasks of tasks-bot: 404
+svc patch tasks of tasks-bot: 404
+unk list tasks: t-unk
+unk get tasks of ann: 404
+unk patch tasks of ann: 404
+unk get tasks of bob: 404
+unk patch tasks of bob: 404
+unk get tasks of bot: 404
+unk patch tasks of bot: 404
+unk get tasks of tasks-bot: 404
+unk patch tasks of tasks-bot: 404
+tasks-bot list tasks: changed,changed,changed,t-svc,t-tasks-bot,t-unk
+tasks-bot get tasks of ann: 200
+tasks-bot patch tasks of ann: 200
+tasks-bot get tasks of bob: 200
+tasks-bot patch tasks of bob: 200
+tasks-bot get tasks of bot: 200
+tasks-bot patch tasks of bot: 200
+tasks-bot get tasks of tasks-bot: 200
+tasks-bot patch tasks of tasks-bot: 200
+visitor list tasks: 401
+visitor get tasks of ann: 401
+visitor patch tasks of ann: 401
+visitor get tasks of bob: 401
+visitor patch tasks of bob: 401
+visitor get tasks of bot: 401
+visitor patch tasks of bot: 401
+visitor get tasks of tasks-bot: 401
+visitor patch tasks of tasks-bot: 401
+bob delete tasks of ann: 404
+bob restore tasks of ann: 404
+bob delete tasks of bob: 204
+bob restore tasks of bob: 412
+bot delete tasks of ann: 404
+bot restore tasks of ann: 404
+bot delete tasks of bob: 404
+bot restore tasks of bob: 404
+svc delete tasks of ann: 404
+svc restore tasks of ann: 404
+svc delete tasks of bob: 404
+svc restore tasks of bob: 404
+unk delete tasks of ann: 404
+unk restore tasks of ann: 404
+unk delete tasks of bob: 404
+unk restore tasks of bob: 404
+tasks-bot delete tasks of ann: 204
+tasks-bot restore tasks of ann: 412
+tasks-bot delete tasks of bob: 404
+tasks-bot restore tasks of bob: 412
+visitor delete tasks of ann: 401
+visitor restore tasks of ann: 401
+visitor delete tasks of bob: 401
+visitor restore tasks of bob: 401
+ann delete tasks of ann: 404
+ann restore tasks of ann: 412
+ann delete tasks of bob: 404
+ann restore tasks of bob: 404

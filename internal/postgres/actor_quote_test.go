@@ -9,7 +9,6 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
-	"github.com/agentum-cloud/z0/internal/storetest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -18,6 +17,7 @@ import (
 var oddActors = []string{"o'brien", `a\b`, `\`, `'`, `\'`, `a''b`, "x'; SELECT 1; --", `\x41`, "Nguyễn 文字 😀", "tab\tnewline\n"}
 
 func TestQuoteLiteral(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"alice": "convert_from(decode('616c696365', 'hex'), 'UTF8')", "o'brien": "convert_from(decode('6f27627269656e', 'hex'), 'UTF8')",
 		`a\b`: "convert_from(decode('615c62', 'hex'), 'UTF8')", "": "convert_from(decode('', 'hex'), 'UTF8')",
@@ -48,7 +48,8 @@ func testTheActorIsKeptWhateverItsText(t *testing.T, pool *pgxpool.Pool, rs []mo
 }
 
 func TestTheActorIsKeptWhateverItsText(t *testing.T) {
-	rs := storetest.Resources()
+	t.Parallel()
+	rs := Resources()
 	direct := newDB(t, rs)
 	for _, scs := range []string{"on", "off"} {
 		t.Run("standard_conforming_strings_"+scs, func(t *testing.T) {
@@ -58,6 +59,7 @@ func TestTheActorIsKeptWhateverItsText(t *testing.T) {
 }
 
 func TestTheActorIsKeptWhateverItsTextBehindPgBouncer(t *testing.T) {
-	rs := storetest.Resources()
+	t.Parallel()
+	rs := Resources()
 	testTheActorIsKeptWhateverItsText(t, pooled(t, newDB(t, rs)), rs)
 }

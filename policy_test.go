@@ -4,7 +4,6 @@
 package z0
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -16,24 +15,11 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// A Doc belongs to a team; a Member puts a user in a team. The rule of Doc reads the memberships through the Reader.
+// A Doc belongs to a team; a Member puts a user in a team.
 type Doc struct{ Schema }
 
 func (Doc) Fields() []Field {
 	return []Field{String("title").MaxLen(50), Enum("team").Values("a", "b").Filter()}
-}
-
-func (Doc) Policy() Rule {
-	return func(ctx context.Context, r Reader, req Request) (Decision, error) {
-		if req.Actor == "" || req.Op == OpDelete {
-			return Deny(), nil
-		}
-		ms, err := r.List("member", 10, Eq("user", req.Actor))
-		if err != nil || len(ms) == 0 {
-			return Deny(), err
-		}
-		return Allow(Eq("team", ms[0]["team"])), nil
-	}
 }
 
 type Member struct{ Schema }
@@ -41,13 +27,6 @@ type Member struct{ Schema }
 func (Member) Fields() []Field {
 	return []Field{String("user").MaxLen(20), Enum("team").Values("a", "b")}
 }
-func (Member) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-}
-
-type Label struct{ Schema } // no rule: closed once Doc has one
-
-func (Label) Fields() []Field { return []Field{String("name").MaxLen(20)} }
 
 func asUser(a *App, user, method, path, body string, hdr ...string) (int, string) {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -63,49 +42,14 @@ func asUser(a *App, user, method, path, body string, hdr ...string) (int, string
 	return w.Code, w.Body.String()
 }
 
-func TestAPolicyScopesByTheActorAndClosesTheRest(t *testing.T) {
-	a, err := New([]Interface{Doc{}, Member{}, Label{}}, InMemory())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer a.Close()
-	for _, m := range []string{`{"user":"alice","team":"a"}`, `{"user":"bob","team":"b"}`} {
-		if c, b := asUser(a, "x", "POST", "/members", m); c != http.StatusCreated {
-			t.Fatalf("member: %d %s", c, b)
-		}
-	}
-	if c, b := asUser(a, "alice", "POST", "/docs", `{"title":"t","team":"a"}`); c != 201 {
-		t.Fatalf("alice creates in her team: %d %s", c, b)
-	}
-	if c, b := asUser(a, "alice", "POST", "/docs", `{"title":"t","team":"b"}`); c != 403 || !strings.Contains(b, `"forbidden"`) {
-		t.Errorf("alice creates in another team: %d %s", c, b)
-	}
-	if c, b := asUser(a, "bob", "GET", "/docs", ""); c != 200 || strings.Contains(b, `"t"`) {
-		t.Errorf("bob lists: %d %s", c, b)
-	}
-	if c, _ := asUser(a, "alice", "GET", "/labels", ""); c != 403 {
-		t.Errorf("a resource with no rule: %d", c)
-	}
-	if c, _ := asUser(a, "", "GET", "/docs", ""); c != 403 {
-		t.Errorf("anonymous: %d", c)
-	}
-}
-
 type Note2 struct{ Schema }
 
 func (Note2) Fields() []Field { return []Field{String("title").MaxLen(50)} }
-func (Note2) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Op == OpDelete {
-			return Deny(), nil
-		}
-		return Allow(), nil
-	}
-}
 
 // The delete a rule refuses is refused the same way on every surface: the resource path, POST /batch and the MCP run tool.
 func TestAPolicyIsNotBypassedByBatchOrMCP(t *testing.T) {
-	a, err := New([]Interface{Note2{}}, InMemory())
+	t.Parallel()
+	a, err := pgNew(t, []Interface{Note2{}}, allowAllSeed([]Interface{Note2{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,36 +103,22 @@ func TestAPolicyIsNotBypassedByBatchOrMCP(t *testing.T) {
 	}
 }
 
-// A Page belongs to its owner, who reads and writes it; the "auditor" sees every page, deleted ones too. A rule that does not
-// let a request include deleted pages refuses it.
+// A Page belongs to its owner, who reads and writes it; the "auditor" sees every page.
 type Page struct{ Schema }
 
 func (Page) Fields() []Field {
 	return []Field{String("title").MaxLen(50), String("owner").MaxLen(20).Filter()}
 }
 
-func (Page) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		switch {
-		case req.Actor == "auditor":
-			return Allow(), nil
-		case req.IncludeDeleted || req.Actor == "":
-			return Deny(), nil
-		}
-		return Allow(Eq("owner", req.Actor)), nil
-	}
-}
+// pageRows: the auditor may do anything, an actor what is their own.
+const pageRows = `[{"key":"auditor","when":{"field":"$actor.id","eq":"auditor"},"then":{"effect":"allow"}},` +
+	`{"key":"own","when":{"field":"owner","eq":{"ref":"$actor.id"}},"then":{"effect":"allow"}}]`
 
-// A Remark names a page and is its author's alone, whatever page it names.
+// A Remark names a page and is its author's alone (ownRows("author")), whatever page it names.
 type Remark struct{ Schema }
 
 func (Remark) Fields() []Field { return []Field{String("author").MaxLen(20).Filter()} }
 func (Remark) Edges() []Edge   { return []Edge{To("page", Page{})} }
-func (Remark) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		return Allow(Eq("author", req.Actor)), nil
-	}
-}
 
 func idOf(t *testing.T, body string) string {
 	t.Helper()
@@ -201,7 +131,7 @@ func idOf(t *testing.T, body string) string {
 
 func newPageApp(t *testing.T) *App {
 	t.Helper()
-	a, err := New([]Interface{Page{}, Remark{}}, InMemory())
+	a, err := pgNew(t, []Interface{Page{}, Remark{}}, allowAllSeed([]Interface{Page{}, Remark{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,6 +143,7 @@ func newPageApp(t *testing.T) *App {
 // record is as if absent (400 unknown_reference) whatever the write's own rule says. Check B: a delete counts every live
 // record that names the one deleted, the ones the actor cannot see too (409 referenced).
 func TestAReferenceNamesOnlyWhatTheActorCanGet(t *testing.T) {
+	t.Parallel()
 	a := newPageApp(t)
 	_, b := asUser(a, "alice", "POST", "/pages", `{"title":"t","owner":"alice"}`)
 	alices := idOf(t, b)
@@ -243,42 +174,9 @@ func TestAReferenceNamesOnlyWhatTheActorCanGet(t *testing.T) {
 	}
 }
 
-// include_deleted reaches the rule: a rule that refuses it answers 403, one that allows it lists the deleted records under the
-// same scope that a get uses.
-func TestIncludeDeletedReachesTheRule(t *testing.T) {
-	a := newPageApp(t)
-	_, b := asUser(a, "alice", "POST", "/pages", `{"title":"gone","owner":"alice"}`)
-	id := idOf(t, b)
-	if c, b := asUser(a, "alice", "DELETE", "/pages/"+id, "", "If-Match", `"1.z0"`); c != 204 && c != 200 {
-		t.Fatalf("delete: %d %s", c, b)
-	}
-	_, b = asUser(a, "bob", "POST", "/pages", `{"title":"other","owner":"bob"}`)
-	idOf(t, b)
-	if c, b := asUser(a, "alice", "GET", "/pages", ""); c != 200 || strings.Contains(b, `"gone"`) {
-		t.Errorf("alice lists: %d %s", c, b)
-	}
-	if c, b := asUser(a, "alice", "GET", "/pages?include_deleted=true", ""); c != 403 || !strings.Contains(b, `"forbidden"`) {
-		t.Errorf("alice lists with deleted, her rule refuses it: %d %s", c, b)
-	}
-	c, b := asUser(a, "auditor", "GET", "/pages?include_deleted=true", "")
-	if c != 200 || !strings.Contains(b, `"gone"`) || !strings.Contains(b, `"other"`) {
-		t.Errorf("the auditor lists with deleted: %d %s", c, b)
-	}
-	if c, b := asUser(a, "auditor", "GET", "/pages", ""); c != 200 || strings.Contains(b, `"gone"`) {
-		t.Errorf("the auditor lists without deleted: %d %s", c, b)
-	}
-	for user, want := range map[string]int{"auditor": 200, "alice": 404, "bob": 404} { // a rule that refuses deleted records: not found, as for plain JSON
-		if c, b := asUser(a, user, "GET", "/pages/"+id, "", "Accept", "application/vnd.z0+json"); c != want {
-			t.Errorf("%s gets the deleted page where deleted records are seen: %d %s, want %d", user, c, b, want)
-		}
-	}
-	if c, _ := asUser(a, "alice", "GET", "/pages/"+id, ""); c != 404 {
-		t.Errorf("alice gets the deleted page as plain JSON: %d, want 404", c)
-	}
-}
-
 // A list under a rule with a filter goes from the first page to the last, and the cursor of one actor is none for another.
 func TestAListUnderAPolicyFilterGoesPastThePageOne(t *testing.T) {
+	t.Parallel()
 	a := newPageApp(t)
 	for range 5 {
 		asUser(a, "alice", "POST", "/pages", `{"title":"t","owner":"alice"}`)
@@ -329,6 +227,7 @@ func (h hdrRT) RoundTrip(r *http.Request) (*http.Response, error) {
 // A hypermedia read (the explorer and the MCP open tool send it) of a live record asks the rule about a live record: a rule that
 // refuses deleted records does not refuse the owner of the page.
 func TestAHypermediaGetOfAnOwnLiveRecordIsNotRefused(t *testing.T) {
+	t.Parallel()
 	a := newPageApp(t)
 	_, b := asUser(a, "alice", "POST", "/pages", `{"title":"mine","owner":"alice"}`)
 	id := idOf(t, b)
@@ -357,6 +256,7 @@ func TestAHypermediaGetOfAnOwnLiveRecordIsNotRefused(t *testing.T) {
 
 // A write to a record the actor cannot see is as one to a record that is not there: 404, and the record is as it was.
 func TestAWriteToARecordTheActorCannotSeeIsNotFound(t *testing.T) {
+	t.Parallel()
 	a := newPageApp(t)
 	_, b := asUser(a, "alice", "POST", "/pages", `{"title":"keep","owner":"alice"}`)
 	id := idOf(t, b)

@@ -6,20 +6,28 @@ CREATE TABLE "users" (
   "created_at" timestamptz NOT NULL,
   "updated_at" timestamptz NOT NULL,
   "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
   "updated_by" text NULL,
   "deleted_at" timestamptz NULL,
   "deleted_by" text NULL,
   "email" text NOT NULL,
   "email_key" text NOT NULL,
+  "person" boolean NOT NULL,
   "email_verified_at" timestamptz NULL,
   "disabled_at" timestamptz NULL,
-  "external_id" text NULL,
+  "mfa_confirmed_at" timestamptz NULL,
+  "recovery_codes_left" bigint NULL,
+  "authenticator_confirm_until" timestamptz NULL,
+  "authenticator_locked_until" timestamptz NULL,
+  "credentials_changed_at" timestamptz NULL,
+  "sessions_valid_after" timestamptz NULL,
+  "factors_reset_at" timestamptz NULL,
+  "signup_client_id" text NULL,
   PRIMARY KEY ("id")
 );
 
 CREATE UNIQUE INDEX "users_email_key_key" ON "users" ("email_key") WHERE (deleted_at IS NULL);
-
-CREATE UNIQUE INDEX "users_external_id_key" ON "users" ("external_id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "users_created_at_id_idx" ON "users" ("created_at", "id") WHERE (deleted_at IS NULL);
 
@@ -33,25 +41,1072 @@ CREATE TABLE "api_keys" (
   "created_at" timestamptz NOT NULL,
   "updated_at" timestamptz NOT NULL,
   "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
   "updated_by" text NULL,
   "deleted_at" timestamptz NULL,
   "deleted_by" text NULL,
   "name" text NOT NULL,
-  "actor" text NOT NULL,
-  "prefix" text NOT NULL,
+  "prefix" text NULL,
   "scopes" text NOT NULL,
   "audience" text NOT NULL,
   "expires_at" timestamptz NULL,
   "last_used_at" timestamptz NULL,
-  "minted_by_family" text NULL,
+  "minted_by_session" text NULL,
+  "kind" text NULL,
+  "status" text NOT NULL,
+  "digest" text NULL,
+  "minted_by_token" text NOT NULL,
+  "actor_id" uuid NULL,
   PRIMARY KEY ("id")
 );
+
+CREATE UNIQUE INDEX "api_keys_digest_key" ON "api_keys" ("digest") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "api_keys_created_at_id_idx" ON "api_keys" ("created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "api_keys_updated_at_id_idx" ON "api_keys" ("updated_at", "id") WHERE (deleted_at IS NULL);
 
-CREATE INDEX "api_keys_actor_created_at_id_idx" ON "api_keys" ("actor", "created_at", "id") WHERE (deleted_at IS NULL);
+CREATE INDEX "api_keys_actor_id_created_at_id_idx" ON "api_keys" ("actor_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "sessions" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "kind" text NOT NULL,
+  "auth_time" timestamptz NULL,
+  "client_id" text NULL,
+  "amr" text NULL,
+  "last_used_at" timestamptz NULL,
+  "expires_at" timestamptz NULL,
+  "client_ids" text NULL,
+  "user_id" uuid NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE INDEX "sessions_created_at_id_idx" ON "sessions" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "sessions_updated_at_id_idx" ON "sessions" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "sessions_user_id_created_at_id_idx" ON "sessions" ("user_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "invitations" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "email" text NOT NULL,
+  "status" text NOT NULL,
+  "expires_at" timestamptz NOT NULL,
+  "sent_at" timestamptz NULL,
+  "token_digest" text NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE INDEX "invitations_created_at_id_idx" ON "invitations" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "invitations_updated_at_id_idx" ON "invitations" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "invitations_email_created_at_id_idx" ON "invitations" ("email", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "invitations_status_created_at_id_idx" ON "invitations" ("status", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "invitations_token_digest_idx" ON "invitations" ("token_digest") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "login_identities" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "issuer" text NOT NULL,
+  "subject" text NOT NULL,
+  "user_id" uuid NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "login_identities_issuer_subject_key" ON "login_identities" ("issuer", "subject") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "login_identities_created_at_id_idx" ON "login_identities" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "login_identities_updated_at_id_idx" ON "login_identities" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "login_identities_user_id_created_at_id_idx" ON "login_identities" ("user_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "signing_keys" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "kid" text NOT NULL,
+  "alg" text NOT NULL,
+  "public_jwk" jsonb NOT NULL,
+  "private_enc" text NOT NULL,
+  "status" text NOT NULL,
+  "not_before" timestamptz NOT NULL,
+  "published_until" timestamptz NULL,
+  PRIMARY KEY ("id"),
+  CONSTRAINT "signing_keys_alg_status_key" EXCLUDE ("alg" WITH =, "status" WITH =) WHERE ((status = ANY (ARRAY['active'::text, 'next'::text])) AND (deleted_at IS NULL)) DEFERRABLE INITIALLY DEFERRED
+);
+
+CREATE UNIQUE INDEX "signing_keys_kid_key" ON "signing_keys" ("kid") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "signing_keys_created_at_id_idx" ON "signing_keys" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "signing_keys_updated_at_id_idx" ON "signing_keys" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "signing_keys_alg_created_at_id_idx" ON "signing_keys" ("alg", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "signing_keys_status_created_at_id_idx" ON "signing_keys" ("status", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "oauth_clients" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "client_id" text NULL,
+  "name" text NOT NULL,
+  "redirect_uris" jsonb NOT NULL,
+  "post_logout_redirect_uris" jsonb NULL,
+  "allowed_scopes" text NOT NULL,
+  "kind_ceiling" text NOT NULL,
+  "token_endpoint_auth_method" text NOT NULL,
+  "id_token_alg" text NULL,
+  "pkce_required" boolean NOT NULL,
+  "trusted" boolean NOT NULL,
+  "source" text NOT NULL,
+  "resource" text NULL,
+  "signup_mode" text NULL,
+  "backchannel_logout_uri" text NULL,
+  "backchannel_logout_session_required" boolean NULL,
+  "actor_id" uuid NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "oauth_clients_client_id_key" ON "oauth_clients" ("client_id") WHERE (deleted_at IS NULL);
+
+CREATE UNIQUE INDEX "oauth_clients_resource_key" ON "oauth_clients" ("resource") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "oauth_clients_created_at_id_idx" ON "oauth_clients" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "oauth_clients_updated_at_id_idx" ON "oauth_clients" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "oauth_clients_kind_ceiling_created_at_id_idx" ON "oauth_clients" ("kind_ceiling", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "oauth_clients_signup_mode_created_at_id_idx" ON "oauth_clients" ("signup_mode", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "oauth_clients_actor_id_created_at_id_idx" ON "oauth_clients" ("actor_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "oauth_client_secrets" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "secret" text NULL,
+  "secret_previous" text NULL,
+  "secret_previous_until" timestamptz NULL,
+  "oauth_client_id" uuid NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "oauth_client_secrets_secret_key" ON "oauth_client_secrets" ("secret") WHERE (deleted_at IS NULL);
+
+CREATE UNIQUE INDEX "oauth_client_secrets_oauth_client_id_key" ON "oauth_client_secrets" ("oauth_client_id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "oauth_client_secrets_created_at_id_idx" ON "oauth_client_secrets" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "oauth_client_secrets_updated_at_id_idx" ON "oauth_client_secrets" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "oauth_grants" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "client_id" text NOT NULL,
+  "scopes" text NOT NULL,
+  "audience" text NOT NULL,
+  "consent_kind" text NOT NULL,
+  "consent_amr" text NULL,
+  "consent_auth_time" timestamptz NULL,
+  "revoked_at" timestamptz NULL,
+  "actor_id" uuid NOT NULL,
+  "oauth_client_id" uuid NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "oauth_grants_actor_id_client_id_audience_key" ON "oauth_grants" ("actor_id", "client_id", "audience") WHERE ((revoked_at IS NULL) AND (deleted_at IS NULL));
+
+CREATE INDEX "oauth_grants_created_at_id_idx" ON "oauth_grants" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "oauth_grants_updated_at_id_idx" ON "oauth_grants" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "oauth_grants_client_id_created_at_id_idx" ON "oauth_grants" ("client_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "oauth_grants_actor_id_created_at_id_idx" ON "oauth_grants" ("actor_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "oauth_grants_oauth_client_id_created_at_id_idx" ON "oauth_grants" ("oauth_client_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "client_metadata" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "url" text NOT NULL,
+  "name" text NOT NULL,
+  "redirect_uris" jsonb NOT NULL,
+  "post_logout_redirect_uris" jsonb NOT NULL,
+  "scopes" text NOT NULL,
+  "fetched_at" timestamptz NOT NULL,
+  "expires_at" timestamptz NOT NULL,
+  "stale_until" timestamptz NOT NULL,
+  "failed_at" timestamptz NULL,
+  "backchannel_logout_uri" text NULL,
+  "requester" text NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "client_metadata_url_key" ON "client_metadata" ("url") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "client_metadata_created_at_id_idx" ON "client_metadata" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "client_metadata_updated_at_id_idx" ON "client_metadata" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "client_metadata_stale_until_idx" ON "client_metadata" ("stale_until") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "client_metadata_requester_idx" ON "client_metadata" ("requester") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "passkeys" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "name" text NOT NULL,
+  "aaguid" text NULL,
+  "transports" text NULL,
+  "backup_state" boolean NULL,
+  "last_used_at" timestamptz NULL,
+  "user_id" uuid NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE INDEX "passkeys_created_at_id_idx" ON "passkeys" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "passkeys_updated_at_id_idx" ON "passkeys" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "passkeys_user_id_created_at_id_idx" ON "passkeys" ("user_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "token" (
+  "id" uuid NOT NULL DEFAULT gen_random_uuid(),
+  "version" bigint NOT NULL DEFAULT 1,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "updated_at" timestamptz NOT NULL DEFAULT now(),
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "digest" text NOT NULL,
+  "kind" text NOT NULL,
+  "family" text NOT NULL,
+  "scopes" text NOT NULL,
+  "audience" text NOT NULL,
+  "auth_time" timestamptz NOT NULL,
+  "amr" text NOT NULL,
+  "expires_at" timestamptz NOT NULL,
+  "used_at" timestamptz NULL,
+  "principal_kind" text NOT NULL DEFAULT 'person'::text,
+  "via" text NULL,
+  "client_id" text NULL,
+  "redirect_uri" text NULL,
+  "code_challenge" text NULL,
+  "nonce" text NULL,
+  "attempts" bigint NOT NULL DEFAULT 0,
+  "sid" text NULL,
+  "actor_id" uuid NOT NULL,
+  "session_id" uuid NULL,
+  "grant_id" uuid NULL,
+  "oauth_client_id" uuid NULL,
+  PRIMARY KEY ("id"),
+  CONSTRAINT "token_digest_check" CHECK (digest ~ '^(?:[0-9a-f]{64})$'::text),
+  CONSTRAINT "token_kind_check" CHECK (kind = ANY (ARRAY['access'::text, 'refresh'::text, 'code'::text, 'browser'::text, 'mfa'::text, 'enrol'::text]))
+);
+
+CREATE UNIQUE INDEX "token_digest_key" ON "token" ("digest");
+
+CREATE UNIQUE INDEX "token_family_key" ON "token" ("family") WHERE (kind = 'browser'::text);
+
+CREATE INDEX "token_created_at_id_idx" ON "token" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "token_updated_at_id_idx" ON "token" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "token_family_created_at_id_idx" ON "token" ("family", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "token_actor_id_created_at_id_idx" ON "token" ("actor_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "token_session_id_created_at_id_idx" ON "token" ("session_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "token_grant_id_created_at_id_idx" ON "token" ("grant_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "token_oauth_client_id_created_at_id_idx" ON "token" ("oauth_client_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "token_expires_at_idx" ON "token" ("expires_at") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "otp" (
+  "id" uuid NOT NULL DEFAULT gen_random_uuid(),
+  "version" bigint NOT NULL DEFAULT 1,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "updated_at" timestamptz NOT NULL DEFAULT now(),
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "id_digest" text NOT NULL,
+  "code_digest" text NOT NULL,
+  "email" text NOT NULL,
+  "purpose" text NOT NULL,
+  "attempts" bigint NOT NULL DEFAULT 0,
+  "expires_at" timestamptz NOT NULL,
+  "used_at" timestamptz NULL,
+  "family" text NULL,
+  "signup" boolean NOT NULL DEFAULT false,
+  "link_issuer" text NULL,
+  "link_subject" text NULL,
+  "user_id" uuid NULL,
+  PRIMARY KEY ("id"),
+  CONSTRAINT "otp_id_digest_check" CHECK (id_digest ~ '^(?:[0-9a-f]{64})$'::text),
+  CONSTRAINT "otp_code_digest_check" CHECK (code_digest ~ '^(?:[0-9a-f]{64})$'::text),
+  CONSTRAINT "otp_purpose_check" CHECK (purpose = ANY (ARRAY['verify'::text, 'reset'::text, 'change'::text, 'link'::text]))
+);
+
+CREATE UNIQUE INDEX "otp_id_digest_key" ON "otp" ("id_digest");
+
+CREATE INDEX "otp_created_at_id_idx" ON "otp" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "otp_updated_at_id_idx" ON "otp" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "otp_user_id_created_at_id_idx" ON "otp" ("user_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "mfa" (
+  "id" uuid NOT NULL DEFAULT gen_random_uuid(),
+  "version" bigint NOT NULL DEFAULT 1,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "updated_at" timestamptz NOT NULL DEFAULT now(),
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "secret" text NOT NULL,
+  "last_step" bigint NOT NULL DEFAULT 0,
+  "failures" bigint NOT NULL DEFAULT 0,
+  "challenge" text NULL,
+  "failed_at" timestamptz NULL,
+  "locked_until" timestamptz NULL,
+  "pending_until" timestamptz NULL,
+  "confirmed_at" timestamptz NULL,
+  "user_id" uuid NOT NULL,
+  PRIMARY KEY ("id"),
+  CONSTRAINT "mfa_challenge_check" CHECK (challenge ~ '^(?:[0-9a-f]{64})$'::text)
+);
+
+CREATE UNIQUE INDEX "mfa_user_id_key" ON "mfa" ("user_id");
+
+CREATE INDEX "mfa_created_at_id_idx" ON "mfa" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "mfa_updated_at_id_idx" ON "mfa" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "recovery" (
+  "id" uuid NOT NULL DEFAULT gen_random_uuid(),
+  "version" bigint NOT NULL DEFAULT 1,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "updated_at" timestamptz NOT NULL DEFAULT now(),
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "digest" text NOT NULL,
+  "used_at" timestamptz NULL,
+  "user_id" uuid NOT NULL,
+  PRIMARY KEY ("id"),
+  CONSTRAINT "recovery_digest_check" CHECK (digest ~ '^(?:[0-9a-f]{64})$'::text)
+);
+
+CREATE UNIQUE INDEX "recovery_user_id_digest_key" ON "recovery" ("user_id", "digest");
+
+CREATE INDEX "recovery_created_at_id_idx" ON "recovery" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "recovery_updated_at_id_idx" ON "recovery" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "recovery_user_id_created_at_id_idx" ON "recovery" ("user_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "password" (
+  "id" uuid NOT NULL DEFAULT gen_random_uuid(),
+  "version" bigint NOT NULL DEFAULT 1,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "updated_at" timestamptz NOT NULL DEFAULT now(),
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "hash" text NOT NULL,
+  "changed_at" timestamptz NOT NULL,
+  "rehashed_from" text NULL,
+  "user_id" uuid NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "password_user_id_key" ON "password" ("user_id");
+
+CREATE INDEX "password_created_at_id_idx" ON "password" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "password_updated_at_id_idx" ON "password" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "attempt" (
+  "id" uuid NOT NULL DEFAULT gen_random_uuid(),
+  "version" bigint NOT NULL DEFAULT 1,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "updated_at" timestamptz NOT NULL DEFAULT now(),
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "key" text NOT NULL,
+  "at" timestamptz NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE INDEX "attempt_created_at_id_idx" ON "attempt" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "attempt_updated_at_id_idx" ON "attempt" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "attempt_key_at_idx" ON "attempt" ("key", "at") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "proof_used" (
+  "id" uuid NOT NULL DEFAULT gen_random_uuid(),
+  "version" bigint NOT NULL DEFAULT 1,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "updated_at" timestamptz NOT NULL DEFAULT now(),
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "digest" text NOT NULL,
+  "expires_at" timestamptz NOT NULL,
+  PRIMARY KEY ("id"),
+  CONSTRAINT "proof_used_digest_check" CHECK (digest ~ '^(?:[0-9a-f]{64})$'::text)
+);
+
+CREATE UNIQUE INDEX "proof_used_digest_key" ON "proof_used" ("digest");
+
+CREATE INDEX "proof_used_created_at_id_idx" ON "proof_used" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "proof_used_updated_at_id_idx" ON "proof_used" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "proof_used_expires_at_idx" ON "proof_used" ("expires_at") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "passkey_credential" (
+  "id" uuid NOT NULL DEFAULT gen_random_uuid(),
+  "version" bigint NOT NULL DEFAULT 1,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "updated_at" timestamptz NOT NULL DEFAULT now(),
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "credential_digest" text NOT NULL,
+  "credential_id" text NOT NULL,
+  "public_key" text NOT NULL,
+  "alg" bigint NOT NULL,
+  "sign_count" bigint NOT NULL DEFAULT 0,
+  "backup_eligible" boolean NOT NULL,
+  "uv_initialized" boolean NOT NULL,
+  "passkey_id" uuid NOT NULL,
+  "user_id" uuid NOT NULL,
+  PRIMARY KEY ("id"),
+  CONSTRAINT "passkey_credential_credential_digest_check" CHECK (credential_digest ~ '^(?:[0-9a-f]{64})$'::text)
+);
+
+CREATE UNIQUE INDEX "passkey_credential_credential_digest_key" ON "passkey_credential" ("credential_digest");
+
+CREATE UNIQUE INDEX "passkey_credential_passkey_id_key" ON "passkey_credential" ("passkey_id");
+
+CREATE INDEX "passkey_credential_created_at_id_idx" ON "passkey_credential" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "passkey_credential_updated_at_id_idx" ON "passkey_credential" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "passkey_credential_user_id_created_at_id_idx" ON "passkey_credential" ("user_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "passkey_challenge" (
+  "id" uuid NOT NULL DEFAULT gen_random_uuid(),
+  "version" bigint NOT NULL DEFAULT 1,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "updated_at" timestamptz NOT NULL DEFAULT now(),
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "digest" text NOT NULL,
+  "purpose" text NOT NULL,
+  "bound" text NOT NULL,
+  "session" text NOT NULL,
+  "rp_id" text NOT NULL,
+  "expires_at" timestamptz NOT NULL,
+  PRIMARY KEY ("id"),
+  CONSTRAINT "passkey_challenge_digest_check" CHECK (digest ~ '^(?:[0-9a-f]{64})$'::text),
+  CONSTRAINT "passkey_challenge_purpose_check" CHECK (purpose = ANY (ARRAY['registration'::text, 'authentication'::text]))
+);
+
+CREATE UNIQUE INDEX "passkey_challenge_digest_key" ON "passkey_challenge" ("digest");
+
+CREATE INDEX "passkey_challenge_created_at_id_idx" ON "passkey_challenge" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "passkey_challenge_updated_at_id_idx" ON "passkey_challenge" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "passkey_challenge_expires_at_idx" ON "passkey_challenge" ("expires_at") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "auth_request" (
+  "id" uuid NOT NULL DEFAULT gen_random_uuid(),
+  "version" bigint NOT NULL DEFAULT 1,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "updated_at" timestamptz NOT NULL DEFAULT now(),
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "digest" text NOT NULL,
+  "client_id" text NOT NULL,
+  "redirect_uri" text NOT NULL,
+  "scopes" text NOT NULL,
+  "audience" text NOT NULL,
+  "code_challenge" text NULL,
+  "state" text NULL,
+  "nonce" text NULL,
+  "expires_at" timestamptz NOT NULL,
+  "consumed_at" timestamptz NULL,
+  "prompt_none" boolean NOT NULL DEFAULT false,
+  "reconsent" boolean NOT NULL DEFAULT false,
+  "not_before" timestamptz NULL,
+  "max_age" bigint NULL,
+  "hint_sub" text NULL,
+  "acr_mfa" boolean NOT NULL DEFAULT false,
+  "acr_unknown" boolean NOT NULL DEFAULT false,
+  "request_error" text NULL,
+  PRIMARY KEY ("id"),
+  CONSTRAINT "auth_request_digest_check" CHECK (digest ~ '^(?:[0-9a-f]{64})$'::text)
+);
+
+CREATE UNIQUE INDEX "auth_request_digest_key" ON "auth_request" ("digest");
+
+CREATE INDEX "auth_request_created_at_id_idx" ON "auth_request" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "auth_request_updated_at_id_idx" ON "auth_request" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "auth_request_expires_at_idx" ON "auth_request" ("expires_at") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "registration" (
+  "id" uuid NOT NULL DEFAULT gen_random_uuid(),
+  "version" bigint NOT NULL DEFAULT 1,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "updated_at" timestamptz NOT NULL DEFAULT now(),
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "client_id" text NOT NULL,
+  "requester" text NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "registration_client_id_key" ON "registration" ("client_id");
+
+CREATE INDEX "registration_created_at_id_idx" ON "registration" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "registration_updated_at_id_idx" ON "registration" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "registration_requester_idx" ON "registration" ("requester") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "signing_horizon" (
+  "id" uuid NOT NULL DEFAULT gen_random_uuid(),
+  "version" bigint NOT NULL DEFAULT 1,
+  "created_at" timestamptz NOT NULL DEFAULT now(),
+  "updated_at" timestamptz NOT NULL DEFAULT now(),
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "singleton" text NOT NULL,
+  "max_age_ms" bigint NOT NULL,
+  "horizon" timestamptz NULL,
+  PRIMARY KEY ("id"),
+  CONSTRAINT "signing_horizon_singleton_check" CHECK (singleton = ANY (ARRAY['one'::text]))
+);
+
+CREATE UNIQUE INDEX "signing_horizon_singleton_key" ON "signing_horizon" ("singleton");
+
+CREATE INDEX "signing_horizon_created_at_id_idx" ON "signing_horizon" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "signing_horizon_updated_at_id_idx" ON "signing_horizon" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "mails" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "purpose" text NOT NULL,
+  "record_id" text NULL,
+  "to" text NOT NULL,
+  "locale" text NULL,
+  "expires_in" bigint NULL,
+  "code" text NULL,
+  "status" text NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE INDEX "mails_created_at_id_idx" ON "mails" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "mails_updated_at_id_idx" ON "mails" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "mails_purpose_created_at_id_idx" ON "mails" ("purpose", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "mails_status_created_at_id_idx" ON "mails" ("status", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "decisions" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "name" text NOT NULL,
+  "title" text NULL,
+  "description" text NULL,
+  "resource" text NULL,
+  "active_version_id" uuid NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "decisions_name_key" ON "decisions" ("name") WHERE (deleted_at IS NULL);
+
+CREATE UNIQUE INDEX "decisions_resource_key" ON "decisions" ("resource") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "decisions_created_at_id_idx" ON "decisions" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "decisions_updated_at_id_idx" ON "decisions" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "decisions_active_version_id_created_at_id_idx" ON "decisions" ("active_version_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "decision_versions" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "table" jsonb NOT NULL,
+  "reason" text NULL,
+  "warnings" jsonb NULL,
+  "decision_id" uuid NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE INDEX "decision_versions_created_at_id_idx" ON "decision_versions" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "decision_versions_updated_at_id_idx" ON "decision_versions" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "decision_versions_decision_id_created_at_id_idx" ON "decision_versions" ("decision_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "flows" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "name" text NOT NULL,
+  "title" text NULL,
+  "description" text NULL,
+  "activated_at" timestamptz NULL,
+  "schedule_started_at" timestamptz NULL,
+  "trigger_type" text NULL,
+  "one_run_per_record" boolean NULL,
+  "active_version_id" uuid NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "flows_name_key" ON "flows" ("name") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flows_created_at_id_idx" ON "flows" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flows_updated_at_id_idx" ON "flows" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flows_trigger_type_created_at_id_idx" ON "flows" ("trigger_type", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flows_active_version_id_created_at_id_idx" ON "flows" ("active_version_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "flow_versions" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "definition" jsonb NOT NULL,
+  "trigger_type" text NULL,
+  "warnings" jsonb NULL,
+  "flow_id" uuid NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE INDEX "flow_versions_created_at_id_idx" ON "flow_versions" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_versions_updated_at_id_idx" ON "flow_versions" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_versions_trigger_type_created_at_id_idx" ON "flow_versions" ("trigger_type", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_versions_flow_id_created_at_id_idx" ON "flow_versions" ("flow_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "flow_runs" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "input" jsonb NULL,
+  "started_by" text NULL,
+  "started_via" jsonb NULL,
+  "trigger_key" text NULL,
+  "record_id" text NULL,
+  "one_run_per_record" boolean NOT NULL,
+  "status" text NOT NULL,
+  "node" text NULL,
+  "incident_code" text NULL,
+  "try" bigint NOT NULL,
+  "paused_at" timestamptz NULL,
+  "planned" boolean NOT NULL,
+  "plan" jsonb NULL,
+  "compensation_started" boolean NOT NULL,
+  "due_at" timestamptz NULL,
+  "settlement" jsonb NULL,
+  "flow_id" uuid NULL,
+  "flow_version_id" uuid NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "flow_runs_trigger_key_key" ON "flow_runs" ("trigger_key") WHERE (deleted_at IS NULL);
+
+CREATE UNIQUE INDEX "flow_runs_one_live_key" ON "flow_runs" ("flow_id", "record_id") WHERE ((deleted_at IS NULL) AND one_run_per_record AND (status = ANY (ARRAY['running'::text, 'paused'::text, 'incident'::text, 'compensating'::text])));
+
+CREATE INDEX "flow_runs_record_id_all_idx" ON "flow_runs" ("record_id");
+
+CREATE INDEX "flow_runs_input_contains_idx" ON "flow_runs" USING GIN ("input" jsonb_path_ops);
+
+CREATE INDEX "flow_runs_created_at_id_idx" ON "flow_runs" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_runs_updated_at_id_idx" ON "flow_runs" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_runs_record_id_created_at_id_idx" ON "flow_runs" ("record_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_runs_status_created_at_id_idx" ON "flow_runs" ("status", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_runs_due_at_created_at_id_idx" ON "flow_runs" ("due_at", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_runs_flow_id_created_at_id_idx" ON "flow_runs" ("flow_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_runs_flow_version_id_created_at_id_idx" ON "flow_runs" ("flow_version_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "flow_steps" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "node" text NOT NULL,
+  "try" bigint NOT NULL,
+  "status" text NOT NULL,
+  "outcome" jsonb NULL,
+  "if_match" text NULL,
+  "decided_at" timestamptz NOT NULL,
+  "sends" bigint NULL,
+  "sent_at" timestamptz NULL,
+  "last_sent_at" timestamptz NULL,
+  "settled_by" text NULL,
+  "settled_kind" text NULL,
+  "settled_via" text NULL,
+  "settled_at" timestamptz NULL,
+  "flow_run_id" uuid NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "flow_steps_flow_run_id_node_try_key" ON "flow_steps" ("flow_run_id", "node", "try") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_steps_created_at_id_idx" ON "flow_steps" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_steps_updated_at_id_idx" ON "flow_steps" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_steps_status_created_at_id_idx" ON "flow_steps" ("status", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_steps_flow_run_id_created_at_id_idx" ON "flow_steps" ("flow_run_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "flow_waits" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "node" text NOT NULL,
+  "try" bigint NOT NULL,
+  "resource" text NOT NULL,
+  "record_id" text NOT NULL,
+  "until" jsonb NOT NULL,
+  "deadline" timestamptz NOT NULL,
+  "deadline_kind" text NOT NULL,
+  "decided_at" timestamptz NOT NULL,
+  "status" text NOT NULL,
+  "wake_event_id" text NULL,
+  "ended_code" text NULL,
+  "flow_run_id" uuid NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "flow_waits_flow_run_id_node_try_key" ON "flow_waits" ("flow_run_id", "node", "try") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_waits_waiting_idx" ON "flow_waits" ("resource", "record_id") WHERE (status = 'waiting'::text);
+
+CREATE INDEX "flow_waits_created_at_id_idx" ON "flow_waits" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_waits_updated_at_id_idx" ON "flow_waits" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_waits_record_id_created_at_id_idx" ON "flow_waits" ("record_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_waits_status_created_at_id_idx" ON "flow_waits" ("status", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_waits_flow_run_id_created_at_id_idx" ON "flow_waits" ("flow_run_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "flow_scans" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "scanned_until" timestamptz NULL,
+  "scan_reach" timestamptz NULL,
+  "flow_version_id" uuid NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "flow_scans_flow_version_id_key" ON "flow_scans" ("flow_version_id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_scans_created_at_id_idx" ON "flow_scans" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_scans_updated_at_id_idx" ON "flow_scans" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "flow_tasks" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "schedule_started_at" timestamptz NOT NULL,
+  "due_at" timestamptz NOT NULL,
+  "flow_id" uuid NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "flow_tasks_flow_id_schedule_started_at_key" ON "flow_tasks" ("flow_id", "schedule_started_at") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_tasks_created_at_id_idx" ON "flow_tasks" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_tasks_updated_at_id_idx" ON "flow_tasks" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_tasks_due_at_created_at_id_idx" ON "flow_tasks" ("due_at", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_tasks_flow_id_created_at_id_idx" ON "flow_tasks" ("flow_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "approval_requests" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "operation" text NOT NULL,
+  "resource" text NOT NULL,
+  "record_id" text NULL,
+  "record_version" bigint NULL,
+  "input" jsonb NOT NULL,
+  "secrets" text NULL,
+  "authors" jsonb NOT NULL,
+  "expires_at" timestamptz NOT NULL,
+  "status" text NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE INDEX "approval_requests_record_id_all_idx" ON "approval_requests" ("record_id");
+
+CREATE INDEX "approval_requests_input_contains_idx" ON "approval_requests" USING GIN ("input" jsonb_path_ops);
+
+CREATE INDEX "approval_requests_created_at_id_idx" ON "approval_requests" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "approval_requests_updated_at_id_idx" ON "approval_requests" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "approval_requests_operation_created_at_id_idx" ON "approval_requests" ("operation", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "approval_requests_resource_created_at_id_idx" ON "approval_requests" ("resource", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "approval_requests_record_id_created_at_id_idx" ON "approval_requests" ("record_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "approval_requests_status_created_at_id_idx" ON "approval_requests" ("status", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "approvals" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "verdict" text NOT NULL,
+  "by_author" boolean NOT NULL,
+  "reason" text NULL,
+  "approval_request_id" uuid NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE INDEX "approvals_created_at_id_idx" ON "approvals" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "approvals_updated_at_id_idx" ON "approvals" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "approvals_approval_request_id_created_at_id_idx" ON "approvals" ("approval_request_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE TABLE "z0_idempotency" (
   "actor" text NOT NULL,
@@ -63,3 +1118,489 @@ CREATE TABLE "z0_idempotency" (
 );
 
 CREATE INDEX "z0_idempotency_created_at_idx" ON "z0_idempotency" ("created_at");
+
+CREATE TABLE "z0_outbox" (
+  "id" uuid NOT NULL,
+  "handler" text NOT NULL,
+  "resource" text NOT NULL,
+  "record_id" uuid NOT NULL,
+  "op" text NOT NULL,
+  "version" bigint NOT NULL,
+  "actor" text NULL,
+  "created_at" timestamptz NOT NULL,
+  "status" text NOT NULL,
+  "attempts" integer NOT NULL,
+  "due_at" timestamptz NOT NULL,
+  "claimed_by" text NULL,
+  "claimed_until" timestamptz NULL,
+  "last_error" text NULL,
+  "action" text NULL,
+  "request_id" text NULL,
+  "tags" text[] NULL,
+  "internal_by" text NULL,
+  "kind" text NULL,
+  "via" text NULL,
+  "message_id" uuid NOT NULL DEFAULT gen_random_uuid(),
+  "revision" bigint NOT NULL DEFAULT 1,
+  PRIMARY KEY ("id", "handler")
+);
+
+CREATE INDEX "z0_outbox_due_idx" ON "z0_outbox" ("handler", "due_at", "id") WHERE (status = ANY (ARRAY['pending'::text, 'claimed'::text]));
+
+CREATE UNIQUE INDEX "z0_outbox_message_id_key" ON "z0_outbox" ("message_id");
+
+CREATE TABLE "z0_outbox_instances" (
+  "id" uuid NOT NULL,
+  "handlers" text[] NOT NULL,
+  "beat_at" timestamptz NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE TABLE "z0_owner" (
+  "id" uuid NOT NULL,
+  "owners" text NOT NULL,
+  "owners_key" text NOT NULL,
+  "at" timestamptz NOT NULL,
+  "request_id" text NULL,
+  "ids" text NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "z0_owner_owners_key" ON "z0_owner" ("owners_key");
+
+ALTER TABLE "decisions" ADD
+CONSTRAINT "decisions_active_version_id_fkey" FOREIGN KEY ("active_version_id") REFERENCES "decision_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "decision_versions" ADD
+CONSTRAINT "decision_versions_decision_id_fkey" FOREIGN KEY ("decision_id") REFERENCES "decisions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flows" ADD
+CONSTRAINT "flows_active_version_id_fkey" FOREIGN KEY ("active_version_id") REFERENCES "flow_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_versions" ADD
+CONSTRAINT "flow_versions_flow_id_fkey" FOREIGN KEY ("flow_id") REFERENCES "flows" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_runs" ADD
+CONSTRAINT "flow_runs_flow_id_fkey" FOREIGN KEY ("flow_id") REFERENCES "flows" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION, ADD
+CONSTRAINT "flow_runs_flow_version_id_fkey" FOREIGN KEY ("flow_version_id") REFERENCES "flow_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_steps" ADD
+CONSTRAINT "flow_steps_flow_run_id_fkey" FOREIGN KEY ("flow_run_id") REFERENCES "flow_runs" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_waits" ADD
+CONSTRAINT "flow_waits_flow_run_id_fkey" FOREIGN KEY ("flow_run_id") REFERENCES "flow_runs" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_scans" ADD
+CONSTRAINT "flow_scans_flow_version_id_fkey" FOREIGN KEY ("flow_version_id") REFERENCES "flow_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_tasks" ADD
+CONSTRAINT "flow_tasks_flow_id_fkey" FOREIGN KEY ("flow_id") REFERENCES "flows" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "approvals" ADD
+CONSTRAINT "approvals_approval_request_id_fkey" FOREIGN KEY ("approval_request_id") REFERENCES "approval_requests" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+CREATE OR REPLACE VIEW outbox_messages AS SELECT
+  message_id AS id, revision AS version, created_at, created_at AS updated_at, actor AS created_by, kind AS created_kind, via AS created_via,
+  NULL::text AS updated_by, NULL::timestamptz AS deleted_at, NULL::text AS deleted_by,
+  handler, resource, record_id::text AS record_id, op, status, attempts::bigint AS attempts, due_at, last_error, action, request_id, id::text AS event_id
+FROM z0_outbox;
+
+CREATE OR REPLACE FUNCTION z0_outbox_revision() RETURNS trigger LANGUAGE plpgsql AS
+  'BEGIN NEW.revision := OLD.revision + 1; RETURN NEW; END';
+
+CREATE OR REPLACE TRIGGER z0_outbox_revision BEFORE UPDATE ON z0_outbox FOR EACH ROW EXECUTE FUNCTION z0_outbox_revision();
+
+ALTER TABLE "api_keys" ADD
+CONSTRAINT "api_keys_actor_id_fkey" FOREIGN KEY ("actor_id") REFERENCES "users" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "sessions" ADD
+CONSTRAINT "sessions_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "login_identities" ADD
+CONSTRAINT "login_identities_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "passkeys" ADD
+CONSTRAINT "passkeys_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "oauth_clients" ADD
+CONSTRAINT "oauth_clients_actor_id_fkey" FOREIGN KEY ("actor_id") REFERENCES "users" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "oauth_client_secrets" ADD
+CONSTRAINT "oauth_client_secrets_oauth_client_id_fkey" FOREIGN KEY ("oauth_client_id") REFERENCES "oauth_clients" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "oauth_grants" ADD
+CONSTRAINT "oauth_grants_actor_id_fkey" FOREIGN KEY ("actor_id") REFERENCES "users" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION, ADD
+CONSTRAINT "oauth_grants_oauth_client_id_fkey" FOREIGN KEY ("oauth_client_id") REFERENCES "oauth_clients" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "token" ADD
+CONSTRAINT "token_actor_id_fkey" FOREIGN KEY ("actor_id") REFERENCES "users" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION, ADD
+CONSTRAINT "token_session_id_fkey" FOREIGN KEY ("session_id") REFERENCES "sessions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION, ADD
+CONSTRAINT "token_grant_id_fkey" FOREIGN KEY ("grant_id") REFERENCES "oauth_grants" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION, ADD
+CONSTRAINT "token_oauth_client_id_fkey" FOREIGN KEY ("oauth_client_id") REFERENCES "oauth_clients" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "otp" ADD
+CONSTRAINT "otp_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "mfa" ADD
+CONSTRAINT "mfa_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "recovery" ADD
+CONSTRAINT "recovery_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "password" ADD
+CONSTRAINT "password_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "passkey_credential" ADD
+CONSTRAINT "passkey_credential_passkey_id_fkey" FOREIGN KEY ("passkey_id") REFERENCES "passkeys" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION, ADD
+CONSTRAINT "passkey_credential_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+CREATE SCHEMA IF NOT EXISTS identity;
+
+CREATE OR REPLACE FUNCTION identity.can_act(uid uuid) RETURNS boolean LANGUAGE sql STABLE PARALLEL SAFE AS $$
+  SELECT EXISTS (SELECT 1 FROM public.users u WHERE u.id = uid AND u.disabled_at IS NULL AND u.deleted_at IS NULL)
+$$;
+
+CREATE OR REPLACE FUNCTION identity.can_login(uid uuid) RETURNS boolean LANGUAGE sql STABLE PARALLEL SAFE AS $$
+  SELECT EXISTS (SELECT 1 FROM public.users u WHERE u.id = uid AND u.person AND u.disabled_at IS NULL AND u.deleted_at IS NULL)
+$$;
+
+CREATE OR REPLACE FUNCTION identity.cut(k text, uid uuid) RETURNS timestamptz LANGUAGE sql STABLE PARALLEL SAFE AS $$
+  SELECT CASE WHEN k IN ('S', 'K', 'F') THEN coalesce((SELECT CASE k WHEN 'S' THEN greatest(u.sessions_valid_after, u.factors_reset_at)
+                                                                   WHEN 'K' THEN greatest(u.credentials_changed_at, u.factors_reset_at)
+                                                                   ELSE u.factors_reset_at END
+                                                       FROM public.users u WHERE u.id = uid), '-infinity')
+              ELSE 'infinity' END
+$$;
+
+CREATE OR REPLACE FUNCTION identity.factor_on(uid uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM public.users u WHERE u.id = uid AND u.mfa_confirmed_at > identity.cut('F', uid))
+$$;
+
+CREATE OR REPLACE FUNCTION identity.totp_on(uid uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM public.mfa f WHERE f.user_id = uid AND f.deleted_at IS NULL AND f.confirmed_at > identity.cut('F', uid))
+$$;
+
+CREATE OR REPLACE FUNCTION identity.factor_copy(uid uuid) RETURNS timestamptz LANGUAGE sql STABLE AS $$
+  SELECT greatest(
+    (SELECT max(f.confirmed_at) FROM public.mfa f WHERE f.user_id = uid AND f.deleted_at IS NULL AND f.confirmed_at > identity.cut('F', uid)),
+    (SELECT max(p.created_at) FROM public.passkeys p WHERE p.user_id = uid AND p.deleted_at IS NULL AND p.created_at > identity.cut('K', uid)))
+$$;
+
+CREATE OR REPLACE FUNCTION identity.session_live(t public.token, idle float8) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT coalesce(t.deleted_at IS NULL AND t.expires_at > now()
+    AND (t.kind <> 'browser' OR coalesce(t.used_at, t.created_at) > now() - idle * interval '1 second')
+    AND CASE WHEN t.client_id IS NULL OR to_jsonb(t) ->> 'grant_id' IS NOT NULL THEN identity.can_login(t.actor_id) ELSE identity.can_act(t.actor_id) END
+    AND t.created_at > identity.cut('S', t.actor_id), false)
+$$;
+
+CREATE OR REPLACE FUNCTION identity.login_fresh(t public.token, idle float8, w float8) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT identity.session_live(t, idle) AND coalesce(now() <= t.auth_time + w * interval '1 second', false)
+$$;
+
+CREATE OR REPLACE FUNCTION identity.session_listed(s public.sessions, idle float8) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT coalesce(s.deleted_at IS NULL AND s.expires_at > now() AND (s.kind <> 'browser' OR s.last_used_at > now() - idle * interval '1 second'), false)
+$$;
+
+CREATE OR REPLACE FUNCTION identity.holds_credential(uid uuid, idle float8) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM public.password p WHERE p.user_id = uid AND p.deleted_at IS NULL)
+    OR identity.factor_on(uid)
+    OR EXISTS (SELECT 1 FROM public.token t WHERE t.actor_id = uid AND identity.session_live(t, idle))
+    OR EXISTS (SELECT 1 FROM public.api_keys k WHERE k.actor_id = uid AND k.deleted_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())
+                 AND k.created_at > identity.cut('K', uid))
+    OR EXISTS (SELECT 1 FROM public.login_identities l WHERE l.user_id = uid AND l.deleted_at IS NULL AND l.created_at > identity.cut('K', uid))
+$$;
+
+CREATE OR REPLACE FUNCTION identity.signs_in(uid uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM public.password p WHERE p.user_id = uid AND p.deleted_at IS NULL)
+    OR EXISTS (SELECT 1 FROM public.passkeys k WHERE k.user_id = uid AND k.deleted_at IS NULL AND k.created_at > identity.cut('K', uid))
+    OR EXISTS (SELECT 1 FROM public.login_identities l WHERE l.user_id = uid AND l.deleted_at IS NULL AND l.created_at > identity.cut('K', uid))
+$$;
+
+CREATE OR REPLACE FUNCTION identity.end_credentials(uid uuid, proof boolean) RETURNS void LANGUAGE sql AS $$
+  UPDATE public.token SET deleted_at = now(), deleted_by = NULLIF(current_setting('z0.actor', true), '') WHERE actor_id = uid AND deleted_at IS NULL;
+  DELETE FROM public.otp WHERE user_id = uid AND used_at IS NULL;
+  DELETE FROM public.password WHERE user_id = uid AND proof;
+  DELETE FROM public.recovery WHERE user_id = uid AND proof;
+  DELETE FROM public.mfa WHERE user_id = uid AND proof;
+$$;
+
+CREATE OR REPLACE FUNCTION identity.issued_max(uid uuid) RETURNS timestamptz LANGUAGE plpgsql AS $$
+DECLARE g timestamptz;
+BEGIN
+  IF to_regclass('public.oauth_grants') IS NOT NULL THEN
+    SELECT max(updated_at) INTO g FROM public.oauth_grants WHERE actor_id = uid AND revoked_at IS NULL AND deleted_at IS NULL;
+  END IF;
+  RETURN greatest(g,
+    (SELECT max(created_at) FROM public.token WHERE actor_id = uid AND deleted_at IS NULL),
+    (SELECT max(created_at) FROM public.otp WHERE user_id = uid),
+    (SELECT max(created_at) FROM public.api_keys WHERE actor_id = uid AND deleted_at IS NULL),
+    (SELECT max(created_at) FROM public.login_identities WHERE user_id = uid AND deleted_at IS NULL),
+    (SELECT max(greatest(created_at, confirmed_at)) FROM public.mfa WHERE user_id = uid),
+    (SELECT max(created_at) FROM public.passkeys WHERE user_id = uid AND deleted_at IS NULL),
+    (SELECT mfa_confirmed_at FROM public.users WHERE id = uid));
+END $$;
+
+CREATE OR REPLACE FUNCTION identity.mark_floor() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE f timestamptz;
+BEGIN
+  f := identity.issued_max(NEW.id) + interval '1 microsecond';
+  IF NEW.sessions_valid_after IS DISTINCT FROM OLD.sessions_valid_after THEN
+    NEW.sessions_valid_after := greatest(OLD.sessions_valid_after, NEW.sessions_valid_after, f);
+  END IF;
+  IF NEW.factors_reset_at IS DISTINCT FROM OLD.factors_reset_at THEN
+    NEW.factors_reset_at := greatest(OLD.factors_reset_at, NEW.factors_reset_at, f);
+  END IF;
+  RETURN NEW;
+END $$;
+
+CREATE OR REPLACE TRIGGER users_marks BEFORE UPDATE OF sessions_valid_after, factors_reset_at ON public.users FOR EACH ROW
+  WHEN (OLD.sessions_valid_after IS DISTINCT FROM NEW.sessions_valid_after OR OLD.factors_reset_at IS DISTINCT FROM NEW.factors_reset_at)
+  EXECUTE FUNCTION identity.mark_floor();
+
+CREATE OR REPLACE FUNCTION identity.users_cut_tokens() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE public.token SET deleted_at = now(), deleted_by = NULLIF(current_setting('z0.actor', true), '')
+    WHERE actor_id = NEW.id AND deleted_at IS NULL AND created_at <= identity.cut('S', NEW.id);
+  RETURN NULL;
+END $$;
+
+CREATE OR REPLACE TRIGGER users_cut_tokens AFTER UPDATE OF sessions_valid_after, factors_reset_at ON public.users FOR EACH ROW
+  WHEN (OLD.sessions_valid_after IS DISTINCT FROM NEW.sessions_valid_after OR OLD.factors_reset_at IS DISTINCT FROM NEW.factors_reset_at)
+  EXECUTE FUNCTION identity.users_cut_tokens();
+
+CREATE OR REPLACE FUNCTION identity.mfa_summary(uid uuid) RETURNS void LANGUAGE sql AS $$
+  UPDATE public.users u SET mfa_confirmed_at = v.mfa_confirmed_at, recovery_codes_left = v.recovery_codes_left, authenticator_confirm_until = v.authenticator_confirm_until,
+      authenticator_locked_until = v.authenticator_locked_until
+  FROM (
+    SELECT
+      identity.factor_copy(uid) AS mfa_confirmed_at,
+      CASE WHEN identity.totp_on(uid) THEN nullif((SELECT count(*) FROM public.recovery r WHERE r.user_id = uid AND r.used_at IS NULL AND r.deleted_at IS NULL), 0) END AS recovery_codes_left,
+      CASE WHEN NOT identity.totp_on(uid) AND f.created_at > identity.cut('F', uid) THEN f.pending_until END AS authenticator_confirm_until,
+      CASE WHEN identity.totp_on(uid) THEN f.locked_until END AS authenticator_locked_until
+    FROM public.users x LEFT JOIN public.mfa f ON f.user_id = x.id AND f.deleted_at IS NULL
+    WHERE x.id = uid
+  ) v
+  WHERE u.id = uid AND (u.mfa_confirmed_at, u.recovery_codes_left, u.authenticator_confirm_until, u.authenticator_locked_until)
+    IS DISTINCT FROM (v.mfa_confirmed_at, v.recovery_codes_left, v.authenticator_confirm_until, v.authenticator_locked_until)
+$$;
+
+CREATE OR REPLACE FUNCTION identity.mfa_fields() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    PERFORM identity.mfa_summary(OLD.user_id);
+  ELSIF TG_TABLE_NAME = 'users' THEN
+    PERFORM identity.mfa_summary(NEW.id);
+  ELSE
+    PERFORM identity.mfa_summary(NEW.user_id);
+  END IF;
+  RETURN NULL;
+END $$;
+
+CREATE OR REPLACE TRIGGER mfa_fields_rows AFTER INSERT OR DELETE ON public.mfa FOR EACH ROW EXECUTE FUNCTION identity.mfa_fields();
+
+CREATE OR REPLACE TRIGGER mfa_fields_change AFTER UPDATE OF created_at, locked_until, pending_until, deleted_at, confirmed_at ON public.mfa FOR EACH ROW
+  WHEN (OLD.created_at IS DISTINCT FROM NEW.created_at OR OLD.locked_until IS DISTINCT FROM NEW.locked_until
+        OR OLD.pending_until IS DISTINCT FROM NEW.pending_until OR OLD.deleted_at IS DISTINCT FROM NEW.deleted_at
+        OR OLD.confirmed_at IS DISTINCT FROM NEW.confirmed_at)
+  EXECUTE FUNCTION identity.mfa_fields();
+
+CREATE OR REPLACE TRIGGER passkeys_fields_rows AFTER INSERT OR DELETE ON public.passkeys FOR EACH ROW EXECUTE FUNCTION identity.mfa_fields();
+
+CREATE OR REPLACE TRIGGER passkeys_fields_change AFTER UPDATE OF created_at, deleted_at ON public.passkeys FOR EACH ROW
+  WHEN (OLD.created_at IS DISTINCT FROM NEW.created_at OR OLD.deleted_at IS DISTINCT FROM NEW.deleted_at)
+  EXECUTE FUNCTION identity.mfa_fields();
+
+CREATE OR REPLACE TRIGGER recovery_fields_rows AFTER INSERT OR DELETE ON public.recovery FOR EACH ROW EXECUTE FUNCTION identity.mfa_fields();
+
+CREATE OR REPLACE TRIGGER recovery_fields_used AFTER UPDATE OF used_at, deleted_at ON public.recovery FOR EACH ROW
+  WHEN (OLD.used_at IS DISTINCT FROM NEW.used_at OR OLD.deleted_at IS DISTINCT FROM NEW.deleted_at)
+  EXECUTE FUNCTION identity.mfa_fields();
+
+CREATE OR REPLACE TRIGGER users_mfa_fields AFTER UPDATE OF factors_reset_at, credentials_changed_at ON public.users FOR EACH ROW
+  WHEN (OLD.factors_reset_at IS DISTINCT FROM NEW.factors_reset_at OR OLD.credentials_changed_at IS DISTINCT FROM NEW.credentials_changed_at)
+  EXECUTE FUNCTION identity.mfa_fields();
+
+CREATE OR REPLACE FUNCTION identity.passkey_keeps_signin() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.created_at > identity.cut('K', NEW.user_id) AND identity.can_act(NEW.user_id) AND NOT identity.signs_in(NEW.user_id) THEN
+    RAISE EXCEPTION 'identity: a passkey that is the last way to sign in is not deleted' USING ERRCODE = 'Z0I03';
+  END IF;
+  RETURN NULL;
+END $$;
+
+CREATE OR REPLACE TRIGGER passkeys_keep_signin AFTER UPDATE OF deleted_at ON public.passkeys FOR EACH ROW
+  WHEN (OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL) EXECUTE FUNCTION identity.passkey_keeps_signin();
+
+CREATE OR REPLACE FUNCTION identity.last_owner() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE ids jsonb;
+BEGIN
+  SELECT o.ids::jsonb INTO ids FROM public.z0_owner o ORDER BY o."at" DESC, o.id DESC LIMIT 1;
+  IF ids ? OLD.id::text AND identity.can_login(OLD.id) AND NOT EXISTS (
+       SELECT 1 FROM jsonb_array_elements_text(ids) i(id)
+         JOIN public.users u ON u.id = CASE WHEN i.id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN i.id::uuid END
+       WHERE u.id <> OLD.id AND identity.can_login(u.id)) THEN
+    RAISE EXCEPTION 'identity: the last live owner is not disabled or deleted' USING ERRCODE = 'Z0O01';
+  END IF;
+  IF TG_OP = 'DELETE' THEN
+    RETURN OLD;
+  END IF;
+  RETURN NEW;
+END $$;
+
+CREATE OR REPLACE TRIGGER users_last_owner BEFORE UPDATE OF disabled_at, deleted_at, person ON public.users FOR EACH ROW
+  WHEN (OLD.disabled_at IS NULL AND NEW.disabled_at IS NOT NULL OR OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL OR OLD.person AND NOT NEW.person)
+  EXECUTE FUNCTION identity.last_owner();
+
+CREATE OR REPLACE TRIGGER users_last_owner_erase BEFORE DELETE ON public.users FOR EACH ROW EXECUTE FUNCTION identity.last_owner();
+
+CREATE OR REPLACE FUNCTION identity.session_made() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  NEW.last_used_at := now();
+  RETURN NEW;
+END $$;
+
+CREATE OR REPLACE TRIGGER sessions_made BEFORE INSERT ON public.sessions FOR EACH ROW EXECUTE FUNCTION identity.session_made();
+
+CREATE OR REPLACE FUNCTION identity.session_settle() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE e timestamptz;
+BEGIN
+  PERFORM 1 FROM public.sessions WHERE id = NEW.session_id AND deleted_at IS NULL;
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+  SELECT max(expires_at) INTO e FROM public.token WHERE session_id = NEW.session_id AND deleted_at IS NULL;
+  IF e IS NULL THEN
+    UPDATE public.sessions SET deleted_at = now(), updated_at = now(), expires_at = least(expires_at, now()), version = version + 1
+      WHERE id = NEW.session_id AND deleted_at IS NULL;
+  ELSE
+    UPDATE public.sessions s SET expires_at = e, amr = CASE WHEN coalesce(s.amr, '') = '' THEN NEW.amr ELSE s.amr END,
+        last_used_at = CASE WHEN NEW.kind = 'browser' THEN coalesce(NEW.used_at, s.last_used_at) ELSE s.last_used_at END
+      WHERE s.id = NEW.session_id AND s.deleted_at IS NULL
+        AND (s.expires_at IS DISTINCT FROM e OR coalesce(s.amr, '') = '' AND NEW.amr <> ''
+             OR NEW.kind = 'browser' AND NEW.used_at IS NOT NULL AND s.last_used_at IS DISTINCT FROM NEW.used_at);
+  END IF;
+  RETURN NULL;
+END $$;
+
+DROP TRIGGER IF EXISTS token_session_settle ON public.token; -- a constraint trigger has no OR REPLACE
+
+CREATE CONSTRAINT TRIGGER token_session_settle AFTER INSERT OR UPDATE OF deleted_at, expires_at, used_at ON public.token
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.session_id IS NOT NULL) EXECUTE FUNCTION identity.session_settle();
+
+CREATE OR REPLACE FUNCTION identity.key_minter_check() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.minted_by_token <> '' THEN
+    IF TG_OP = 'INSERT' THEN
+      PERFORM 1 FROM public.token t JOIN public.users u ON u.id = t.actor_id
+        WHERE t.id = NEW.minted_by_token::uuid AND t.kind = 'access' AND t.client_id IS NULL AND t.actor_id = NEW.actor_id
+          AND t.deleted_at IS NULL AND t.expires_at > clock_timestamp() AND identity.can_act(u.id)
+          AND string_to_array(NEW.scopes, ' ') <@ string_to_array(t.scopes, ' ') AND NOT 'identity:keys' = ANY (string_to_array(NEW.scopes, ' '))
+          AND string_to_array(NEW.audience, ' ') <@ string_to_array(t.audience, ' ')
+        FOR SHARE OF t, u;
+    ELSE
+      PERFORM 1 FROM public.token t JOIN public.users u ON u.id = t.actor_id
+        WHERE t.id = NEW.minted_by_token::uuid AND t.kind = 'access' AND t.client_id IS NULL
+          AND t.deleted_at IS NULL AND t.expires_at > clock_timestamp() AND identity.can_act(u.id)
+        FOR SHARE OF t, u;
+    END IF;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'identity: the minter''s token is no longer valid' USING ERRCODE = 'Z0I01';
+    END IF;
+    PERFORM 1 FROM public.users k WHERE k.id = NEW.actor_id
+      AND CASE WHEN TG_OP = 'INSERT' THEN NEW.created_at ELSE NEW.updated_at END > identity.cut('K', k.id);
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'identity: the key is at or below the cut of its user' USING ERRCODE = 'Z0I02';
+    END IF;
+  END IF;
+  NEW.minted_by_token := '';
+  RETURN NEW;
+END $$;
+
+CREATE OR REPLACE TRIGGER api_keys_minter_check BEFORE INSERT ON public.api_keys FOR EACH ROW EXECUTE FUNCTION identity.key_minter_check();
+
+CREATE OR REPLACE TRIGGER api_keys_activator_check BEFORE UPDATE ON public.api_keys FOR EACH ROW
+  WHEN (OLD.status = 'pending' AND NEW.status = 'active') EXECUTE FUNCTION identity.key_minter_check();
+
+CREATE OR REPLACE FUNCTION identity.signing_key_life() RETURNS trigger LANGUAGE plpgsql AS $$
+  DECLARE
+    ms bigint;
+    h timestamptz;
+  BEGIN
+    IF TG_OP = 'DELETE' THEN
+      RAISE EXCEPTION 'signing_keys: a key row is kept, never deleted' USING ERRCODE = 'Z0S01';
+    END IF;
+    IF NEW.deleted_at IS NOT NULL AND (TG_OP = 'INSERT' OR NEW.deleted_at IS DISTINCT FROM OLD.deleted_at) THEN
+      RAISE EXCEPTION 'signing_keys: a key row is kept, never deleted (nor soft-deleted)' USING ERRCODE = 'Z0S02';
+    END IF;
+    IF NEW.alg NOT IN ('RS256', 'ES256') OR NEW.status NOT IN ('next', 'active', 'retired') OR (NEW.status = 'retired') <> (NEW.published_until IS NOT NULL) THEN
+      RAISE EXCEPTION 'signing_keys: an algorithm RS256 or ES256, a status next, active or retired, and a published_until for a retired key only' USING ERRCODE = 'Z0S03';
+    END IF;
+    IF TG_OP = 'INSERT' THEN
+      IF NEW.status = 'next' THEN
+        SELECT s.max_age_ms, s.horizon INTO ms, h FROM public.signing_horizon s;
+        IF FOUND THEN
+          NEW.not_before := greatest(clock_timestamp() + ms * interval '1 millisecond', h);
+        ELSE
+          NEW.not_before := greatest(NEW.not_before, clock_timestamp());
+        END IF;
+      ELSE
+        NEW.not_before := clock_timestamp();
+      END IF;
+      RETURN NEW;
+    END IF;
+    IF NEW.kid IS DISTINCT FROM OLD.kid OR NEW.alg IS DISTINCT FROM OLD.alg OR NEW.public_jwk IS DISTINCT FROM OLD.public_jwk
+       OR NEW.not_before IS DISTINCT FROM OLD.not_before THEN
+      RAISE EXCEPTION 'signing_keys: a key never changes its id, algorithm, public key or not_before' USING ERRCODE = 'Z0S04';
+    END IF;
+    IF OLD.published_until IS NOT NULL AND NEW.published_until IS DISTINCT FROM OLD.published_until THEN
+      RAISE EXCEPTION 'signing_keys: a published_until, once set, never changes' USING ERRCODE = 'Z0S05';
+    END IF;
+    IF (OLD.status, NEW.status) NOT IN (('next', 'next'), ('next', 'active'), ('active', 'active'), ('active', 'retired'), ('retired', 'retired')) THEN
+      RAISE EXCEPTION 'signing_keys: a key goes next, active, retired and never back' USING ERRCODE = 'Z0S06';
+    END IF;
+    IF OLD.status = 'next' AND NEW.status = 'active'
+       AND greatest(NEW.not_before, (SELECT s.horizon FROM public.signing_horizon s)) > now() THEN
+      RAISE EXCEPTION 'identity: the next key has not been published long enough: clients may not have fetched it yet' USING ERRCODE = 'Z0S07';
+    END IF;
+    RETURN NEW;
+  END $$;
+
+CREATE OR REPLACE TRIGGER signing_key_life BEFORE INSERT OR UPDATE ON public.signing_keys FOR EACH ROW EXECUTE FUNCTION identity.signing_key_life();
+
+CREATE OR REPLACE TRIGGER signing_key_kept BEFORE DELETE ON public.signing_keys FOR EACH ROW EXECUTE FUNCTION identity.signing_key_life();
+
+CREATE OR REPLACE FUNCTION identity.grant_revoked() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  NEW.revoked_at := coalesce(NEW.revoked_at, now());
+  RETURN NEW;
+END $$;
+
+CREATE OR REPLACE TRIGGER oauth_grants_revoked BEFORE UPDATE OF deleted_at ON public.oauth_grants FOR EACH ROW
+  WHEN (OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL) EXECUTE FUNCTION identity.grant_revoked();
+
+CREATE OR REPLACE FUNCTION identity.session_ended() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO public.z0_outbox (id, handler, resource, record_id, op, version, actor, created_at, status, attempts, due_at, action, tags)
+    SELECT gen_random_uuid(), 'identity', 'session', NEW.id, 'delete', NEW.version, NULLIF(current_setting('z0.actor', true), ''), now(), 'pending', 0, now(),
+      'backchannel_logout', ARRAY[c, NEW.user_id::text]
+    FROM unnest(string_to_array(NEW.client_ids, ' ')) AS c
+    WHERE EXISTS (SELECT 1 FROM public.oauth_clients o WHERE o.client_id = c AND o.deleted_at IS NULL AND o.backchannel_logout_uri <> '')
+       OR EXISTS (SELECT 1 FROM public.client_metadata d WHERE d.url = c AND d.deleted_at IS NULL AND d.backchannel_logout_uri <> '');
+  RETURN NULL;
+END $$;
+
+CREATE OR REPLACE TRIGGER sessions_ended AFTER UPDATE OF deleted_at ON public.sessions FOR EACH ROW
+  WHEN (OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL) EXECUTE FUNCTION identity.session_ended();
+
+CREATE OR REPLACE FUNCTION identity.session_kept() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'identity: a session record that has not ended is not removed' USING ERRCODE = 'Z0I04';
+END $$;
+
+CREATE OR REPLACE TRIGGER sessions_kept BEFORE DELETE ON public.sessions FOR EACH ROW WHEN (OLD.deleted_at IS NULL) EXECUTE FUNCTION identity.session_kept();
+
+CREATE TABLE IF NOT EXISTS identity.client_marks (client_id text PRIMARY KEY, consents_after timestamptz NOT NULL);
+
+CREATE OR REPLACE FUNCTION identity.client_mark(c text) RETURNS timestamptz LANGUAGE sql STABLE PARALLEL SAFE AS $$
+  SELECT coalesce((SELECT m.consents_after FROM identity.client_marks m WHERE m.client_id = c), '-infinity')
+$$;

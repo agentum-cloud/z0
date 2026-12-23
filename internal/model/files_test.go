@@ -11,6 +11,7 @@ import (
 // the start refuses a File with no MaxSize or Accept, a MaxSize out of range, a wildcard or a parameter in Accept, and Filter, Sort,
 // Unique, Secret or a Default on it; a MaxSize on another field is refused too
 func TestFileFieldChecks(t *testing.T) {
+	t.Parallel()
 	ok := Field{Name: "receipt", Type: File, Optional: true, Generated: true, MaxSize: 10 << 20, Accept: []string{"image/jpeg", "application/pdf"}}
 	if err := ok.validateRules(); err != nil {
 		t.Fatalf("a good File: %v", err)
@@ -48,6 +49,7 @@ func TestFileFieldChecks(t *testing.T) {
 
 // the table of a resource with a File field has the key to z0_files, and the file tables are asked for only by a File field
 func TestFileForeignKeyAndHasFile(t *testing.T) {
+	t.Parallel()
 	r := Resource{Name: "claim", Plural: "claims", Fields: []Field{{Name: "receipt", Type: File, Optional: true, Generated: true, MaxSize: 1, Accept: []string{"image/png"}}}}
 	if !HasFile([]Resource{r}) || HasFile([]Resource{{Name: "x", Plural: "xs"}}) {
 		t.Error("HasFile")
@@ -60,16 +62,17 @@ func TestFileForeignKeyAndHasFile(t *testing.T) {
 
 // a move named upload, download or open is refused in a resource with a File field, and only there
 func TestFileWordsAreKeptFromMovesOnlyWithAFileField(t *testing.T) {
+	t.Parallel()
 	status := Field{Name: "status", Type: String, Enum: []string{"new", "done"}, Default: "new"}
 	file := Field{Name: "receipt", Type: File, Optional: true, Generated: true, MaxSize: 1, Accept: []string{"image/png"}}
 	for _, word := range []string{"upload", "download", "open"} {
-		move := Move{Name: word, Field: "status", To: "done", From: []string{"new"}}
-		with := Resource{Name: "claim", Plural: "claims", Fields: []Field{status, file}, Moves: []Move{move}}
-		if ps := with.checkMoves(); len(ps) != 1 || !strings.Contains(ps[0].Msg, "File field") {
+		move := Action{Name: word, Field: "status", To: "done", From: []string{"new"}}
+		with := Resource{Name: "claim", Plural: "claims", Fields: []Field{status, file}, Actions: []Action{move}}
+		if ps := with.checkActions(); len(ps) != 1 || !strings.Contains(ps[0].Msg, "File field") {
 			t.Errorf("%s with a File field: %v", word, ps)
 		}
-		without := Resource{Name: "claim", Plural: "claims", Fields: []Field{status}, Moves: []Move{move}}
-		if ps := without.checkMoves(); len(ps) != 0 {
+		without := Resource{Name: "claim", Plural: "claims", Fields: []Field{status}, Actions: []Action{move}}
+		if ps := without.checkActions(); len(ps) != 0 {
 			t.Errorf("%s without a File field: %v", word, ps)
 		}
 	}

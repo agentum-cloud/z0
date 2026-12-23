@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/agentum-cloud/z0/internal/engine"
@@ -20,73 +21,59 @@ import (
 // Every error z0 answers with is an RFC 9457 problem. Its status says the class
 // of the failure, and its code says which failure, in words that do not change:
 // a client can branch on the code, where the detail is a sentence for a person.
-const (
-	codeNoSuchPath         = "no_such_path"          // a path no resource has
-	codeMethodNotAllowed   = "method_not_allowed"    // a method the path does not take
-	codeInvalidQuery       = "invalid_query"         // a query parameter that is unknown, repeated or has a bad value
-	codeInvalidHeader      = "invalid_header"        // an If-Match, Content-Type or Idempotency-Key that cannot be used
-	codeUnsupportedMedia   = "unsupported_media"     // a body that is not JSON
-	codeBodyTooLarge       = "body_too_large"        // a body over the limit
-	codeNotAcceptable      = "not_acceptable"        // an Accept the entry of the service (GET /) cannot answer: it is only application/vnd.z0+json
-	codeInvalidBody        = "invalid_body"          // a body that is not one JSON object
-	codeInvalidRecord      = "invalid_record"        // a record whose fields do not pass their checks
-	codeInvalidBatch       = "invalid_batch"         // a batch that is not made as a batch is
-	codeInvalidOperation   = "invalid_operation"     // one operation of a batch that is not valid: an item of the errors of an invalid_batch, with its own status
-	codeNotFound           = "not_found"             // a record that is not there (or is deleted)
-	codeForbidden          = "forbidden"             // a request a policy refused
-	codeInsufficientScope  = "insufficient_scope"    // a request a rule refused because the token lacks scopes it names: only with WithAuth
-	codePreconditionFailed = "precondition_failed"   // an If-Match that is not the version of the record
-	codePreconditionNeeded = "precondition_required" // a write with no If-Match, or with *
-	codeUniqueConflict     = "unique_conflict"       // a value that a Unique field already has
-	codeReferenced         = "referenced"            // a delete of a record that a live record names
-	codeContention         = "contention"            // writes that kept clashing; try again
-	codeOutcomeUnknown     = "outcome_unknown"       // a write whose COMMIT was lost: it may or may not have happened
-	codeKeyReused          = "key_reused"            // an Idempotency-Key used with a different request
-	codeUnauthorized       = "unauthorized"          // a request with no token, or one the verifier refused: only with WithAuth
-	codeInvalidHost        = "invalid_host"          // a Host that is neither an IP address, nor localhost, nor a name of Z0_ALLOWED_HOSTS
-	codeInvalidOrigin      = "invalid_origin"        // a write a browser sent from another origin
-	codeHookRefused        = "hook_refused"          // the hook of the resource refused the record
-	codeDatabaseRefused    = "database_refused"      // a CHECK or a trigger of the app refused the write
-	codeInternal           = "internal_error"        // the server's own fault
-)
+// The codes are constants of internal/model (names.go), and the catalogue says which operation answers which.
 
 // Problem is a row of the one table of problem codes: what the server answers with the code, and what a client does about it.
 type Problem struct {
 	Code   string `json:"code"`
 	Status int    `json:"status"`
-	Retry  string `json:"retry"` // "no", "same" (send the same request again, with its Idempotency-Key) or "after_read" (read the record, then send)
+	Retry  string `json:"retry"` // "no", "same" (send the same request again, with its Idempotency-Key), "later" (narrow it, or send it after the Retry-After) or "after_read" (read the record, then send)
 	Fix    string `json:"fix"`   // one plain sentence for a person or an agent
 }
 
+// retryTimeout is the Retry-After of a 503 timeout, in seconds: six times the default z0.store.list_timeout, so a client that obeys
+// it keeps a connection busy a sixth of the time at most.
+const retryTimeout = "30"
+
 // problemTable is the one table of the codes z0 answers with: the OpenAPI document lists its codes, /catalogue.json serves it whole.
 var problemTable = []Problem{
-	{codeNoSuchPath, 404, "no", "Use a path the service has: read the entry of the service for the resources."},
-	{codeMethodNotAllowed, 405, "no", "Use a method the path takes: the Allow header of the answer lists them."},
-	{codeInvalidQuery, 400, "no", "Remove or correct the query parameter the detail names."},
-	{codeInvalidHeader, 400, "no", "Correct the header the detail names: an If-Match is a version in quotes, an Idempotency-Key a short token."},
-	{codeUnsupportedMedia, 415, "no", "Send the body in the media type the operation takes: application/json, or for an upload one of the types the file field accepts (its OpenAPI request body lists them)."},
-	{codeBodyTooLarge, 413, "no", "Send a smaller body."},
-	{codeNotAcceptable, 406, "no", "The entry of the service answers only application/vnd.z0+json: ask for it (the other addresses answer any Accept)."},
-	{codeInvalidBody, 400, "no", "Send one JSON object; for an upload, the whole file as the raw body, not cut off or sent too slowly."},
-	{codeInvalidRecord, 400, "no", "Correct the fields that the errors member names, then send again."},
-	{codeInvalidBatch, 400, "no", "Send a batch as the catalogue describes it: a list of operations, within the size limit."},
-	{codeInvalidOperation, 400, "no", "Correct the operation of the batch that the errors member names."},
-	{codeNotFound, 404, "no", "Use the id of a record that exists and is not deleted."},
-	{codeForbidden, 403, "no", "The actor may not do this: ask for the permission, or act as someone who has it."},
-	{codeInsufficientScope, 403, "no", "Get a token with the scope the answer names, then send the request again."},
-	{codePreconditionFailed, 412, "after_read", "Read the record for its current version, check the change still makes sense, then send with the new If-Match."},
-	{codePreconditionNeeded, 428, "no", "Send an If-Match with the version of the record, read first; * is not accepted."},
-	{codeUniqueConflict, 409, "no", "Choose a value that no other record has for the field the errors member names."},
-	{codeReferenced, 409, "no", "Delete or change the records that name this one first."},
-	{codeContention, 409, "same", "Writes clashed: send the same request again, with the same Idempotency-Key."},
-	{codeOutcomeUnknown, 503, "same", "The write may have happened: read the record, or send the same request again with the same Idempotency-Key; if it answers the same again (during a rolling deploy an older version meets an answer a newer one kept), read the record."},
-	{codeKeyReused, 422, "no", "Use a new Idempotency-Key for a different request."},
-	{codeUnauthorized, 401, "no", "Send a valid access token: Authorization: Bearer <token>."},
-	{codeInvalidHost, 403, "no", "Reach the service by an address it is configured to answer to."},
-	{codeInvalidOrigin, 403, "no", "Send writes from the service's own origin, not from a page of another site."},
-	{codeHookRefused, 422, "no", "The app's own rule refused the record: change it as the detail says."},
-	{codeDatabaseRefused, 422, "no", "The database's own rule refused the write: change it as the detail says."},
-	{codeInternal, 500, "no", "The server failed: report the X-Request-Id of the answer to the operator."},
+	{model.CodeNoSuchPath, 404, "no", "Use a path the service has: read the entry of the service for the resources."},
+	{model.CodeMethodNotAllowed, 405, "no", "Use a method the path takes: the Allow header of the answer lists them."},
+	{model.CodeInvalidQuery, 400, "no", "Remove or correct the query parameter the detail names."},
+	{model.CodeInvalidHeader, 400, "no", "Correct the header the detail names: an If-Match is a version in quotes, an Idempotency-Key a short token."},
+	{model.CodeUnsupportedMedia, 415, "no", "Send the body in the media type the operation takes: application/json, or for an upload one of the types the file field accepts (its OpenAPI request body lists them)."},
+	{model.CodeBodyTooLarge, 413, "no", "Send a smaller body."},
+	{model.CodeNotAcceptable, 406, "no", "The entry of the service answers only application/vnd.z0+json: ask for it (the other addresses answer any Accept)."},
+	{model.CodeInvalidBody, 400, "no", "Send one JSON object; for an upload, the whole file as the raw body, not cut off or sent too slowly."},
+	{model.CodeInvalidRecord, 400, "no", "Correct the fields that the errors member names, then send again."},
+	{model.CodeInvalidBatch, 400, "no", "Send a batch as the catalogue describes it: a list of operations, within the size limit."},
+	{model.CodeInvalidOperation, 400, "no", "Correct the operation of the batch that the errors member names."},
+	{model.CodeNotFound, 404, "no", "Use the id of a record that exists and is not deleted."},
+	{model.CodeForbidden, 403, "no", "The actor may not do this: ask for the permission, or act as someone who has it."},
+	{model.CodeUndetermined, 403, "no", "The permission could not be computed: report the decision and row members to who owns the table."},
+	{model.CodeInsufficientScope, 403, "no", "Get a token with the scope the answer names, then send the request again."},
+	{model.CodePreconditionFailed, 412, "after_read", "Read the record for its current version, check the change still makes sense, then send with the new If-Match."},
+	{model.CodePreconditionRequired, 428, "no", "Send an If-Match with the version of the record, read first; * is not accepted."},
+	{model.CodeUniqueConflict, 409, "no", "Choose a value that no other record has for the field the errors member names."},
+	{model.CodeReferenced, 409, "no", "Delete or change the records that name this one first (to erase it, erase those first)."},
+	{model.CodeInUse, 409, "no", "Wait until the flow run that works on the record ends, then erase it."},
+	{model.CodeActionRefused, 409, "no", "The record cannot take this action from where it is: read it, and send an action it can take."},
+	{model.CodeStale, 409, "after_read", "The outbox row changed after the action was judged: read it, check the action still makes sense, then send it again."},
+	{model.CodeApprovalRefused, 409, "no", "Make a new approval request for exactly this run (operation, record, version, body), have it voted, and cite that one."},
+	{model.CodeLastOwner, 409, "no", "Declare another owner who can sign in (Z0_OWNER) and restart, then disable or delete this one."},
+	{model.CodeContention, 409, "same", "Writes clashed: send the same request again, with the same Idempotency-Key."},
+	{model.CodeOutcomeUnknown, 503, "same", "The write may have happened: read the record, or send the same request again with the same Idempotency-Key; if it answers the same again (during a rolling deploy an older version meets an answer a newer one kept), read the record."},
+	{model.CodeTimeout, 503, "later", "The read or the write took longer than the server allows: narrow a read (a filter, a smaller limit), or send it again after the Retry-After (a write with the same Idempotency-Key)."},
+	{model.CodeTooManyParameters, 422, "no", "The read binds more values than one statement takes: narrow the lists of the filter, the detail names the count."},
+	{model.CodeChainTooDeep, 422, "no", "Put the record higher in the tree, or ask the operator to raise z0.policy.path_depth: the detail names the field."},
+	{model.CodeKeyReused, 422, "no", "Use a new Idempotency-Key for a different request."},
+	{model.CodeUnauthorized, 401, "no", "Send a valid access token: Authorization: Bearer <token>."},
+	{model.CodeInsufficientUserAuthentication, 401, "no", "Sign in again as the challenge asks (acr_values, max_age), then send the request with the new token."},
+	{model.CodeInvalidHost, 403, "no", "Reach the service by an address it is configured to answer to."},
+	{model.CodeInvalidOrigin, 403, "no", "Send writes from the service's own origin, not from a page of another site."},
+	{model.CodeHookRefused, 422, "no", "The app's own rule refused the record: change it as the detail says."},
+	{model.CodeDatabaseRefused, 422, "no", "The database's own rule refused the write: change it as the detail says."},
+	{model.CodeInternal, 500, "no", "The server failed: report the X-Request-Id of the answer to the operator."},
 	{model.CodeUnknownReference, 400, "no", "Name a record that exists and is not deleted in the field the errors member names."},
 }
 
@@ -166,12 +153,19 @@ func problemWith(w http.ResponseWriter, status int, code, detail string, extra m
 	writeBody(w, status, "application/problem+json", encode(p))
 }
 
+// refuseBody answers the refusal of a request body (413, 415, 400): Cache-Control no-store, for every route, because the refusal describes
+// what the client sent and that may be a credential (RFC 6749 §5.2 asks it of the token endpoint's errors too).
+func refuseBody(w http.ResponseWriter, status int, code, detail string, extra map[string]any) {
+	w.Header().Set("Cache-Control", "no-store")
+	problemWith(w, status, code, detail, extra)
+}
+
 // Authentication answers a request that the authentication of the root package stopped, as the problem of its status: 401 is
-// "unauthorized", 400 "invalid_header" (the Authorization header), 405 "method_not_allowed" (a metadata path), 503 and 500 "internal_error". The caller sets WWW-Authenticate
+// "unauthorized", 403 "forbidden" (a context made for a question of z0.Allowed), 400 "invalid_header" (the Authorization header), 405 "method_not_allowed" (a metadata path), 503 and 500 "internal_error". The caller sets WWW-Authenticate
 // and Cache-Control before.
 func Authentication(w http.ResponseWriter, status int, detail string) {
-	code := map[int]string{http.StatusUnauthorized: codeUnauthorized, http.StatusBadRequest: codeInvalidHeader, http.StatusMethodNotAllowed: codeMethodNotAllowed}[status]
-	problem(w, status, cmp.Or(code, codeInternal), detail)
+	code := map[int]string{http.StatusForbidden: model.CodeForbidden, http.StatusUnauthorized: model.CodeUnauthorized, http.StatusBadRequest: model.CodeInvalidHeader, http.StatusMethodNotAllowed: model.CodeMethodNotAllowed}[status]
+	problem(w, status, cmp.Or(code, model.CodeInternal), detail)
 }
 
 // problemFor is the answer an error of a write stands for; known is false for an
@@ -180,42 +174,57 @@ func problemFor(err error) (status int, code, detail string, known bool) {
 	var inv *engine.Invalid
 	var ce *model.ConflictError
 	var ref *engine.Referenced
+	var inUse *engine.InUse
 	var hr *engine.HookRefusal
 	var dr *model.DatabaseRefusal
+	var deep *model.TooDeep
 	switch {
 	case err == nil:
 	case errors.Is(err, model.ErrPreconditionFailed):
-		return http.StatusPreconditionFailed, codePreconditionFailed, "the record changed since the If-Match version; fetch it again", true
+		return http.StatusPreconditionFailed, model.CodePreconditionFailed, "the record changed since the If-Match version; fetch it again", true
 	case errors.Is(err, errKeyReused):
-		return http.StatusUnprocessableEntity, codeKeyReused, "this Idempotency-Key was used with a different request", true
+		return http.StatusUnprocessableEntity, model.CodeKeyReused, "this Idempotency-Key was used with a different request", true
 	case errors.Is(err, errKeptLater):
-		return http.StatusServiceUnavailable, codeOutcomeUnknown, "an earlier request with this Idempotency-Key was kept by a newer version of z0, whose answer this version cannot read, so it may have been done: read the record; a new key sends the request again", true
+		return http.StatusServiceUnavailable, model.CodeOutcomeUnknown, "an earlier request with this Idempotency-Key was kept by a newer version of z0, whose answer this version cannot read, so it may have been done: read the record; a new key sends the request again", true
 	case errors.As(err, &ce):
-		return http.StatusConflict, codeUniqueConflict, fmt.Sprintf("a record with this %s already exists", ce.What()), true
+		return http.StatusConflict, model.CodeUniqueConflict, fmt.Sprintf("a record with this %s already exists", ce.What()), true
+	case errors.Is(err, model.ErrApprovalRefused):
+		return http.StatusConflict, model.CodeApprovalRefused, model.TextApprovalRefused, true
+	case errors.Is(err, model.ErrLastOwner):
+		return http.StatusConflict, model.CodeLastOwner, model.TextLastOwner, true
+	case errors.Is(err, model.ErrContention) && errors.Is(err, model.ErrTimeout): // the budget ended inside the first try: slow, not contended
+		return http.StatusServiceUnavailable, model.CodeTimeout, "the write took longer than the server allows; send it again later, with the same Idempotency-Key", true
 	case errors.Is(err, model.ErrContention):
-		return http.StatusConflict, codeContention, model.TextBusy, true
+		return http.StatusConflict, model.CodeContention, model.TextBusy, true
 	case errors.Is(err, model.ErrOutcomeUnknown):
-		return http.StatusServiceUnavailable, codeOutcomeUnknown, "the connection was lost while the write was committed, so it may or may not have happened; read the record, or send the request again with the same Idempotency-Key", true
+		return http.StatusServiceUnavailable, model.CodeOutcomeUnknown, "the connection was lost while the write was committed, so it may or may not have happened; read the record, or send the request again with the same Idempotency-Key", true
 	case errors.Is(err, model.ErrForbidden):
-		return http.StatusForbidden, codeForbidden, textForbidden, true
+		return http.StatusForbidden, model.CodeForbidden, textForbidden, true
 	case errors.Is(err, model.ErrNotFound):
-		return http.StatusNotFound, codeNotFound, model.TextNotFound, true
+		return http.StatusNotFound, model.CodeNotFound, model.TextNotFound, true
 	case errors.As(err, &ref):
-		return http.StatusConflict, codeReferenced, ref.Error(), true
+		return http.StatusConflict, model.CodeReferenced, ref.Error(), true
+	case errors.Is(err, model.ErrStillNamed):
+		return http.StatusConflict, model.CodeReferenced, "a record, deleted or not, still names this one: erase or change the records that name it first", true
+	case errors.As(err, &inUse):
+		return http.StatusConflict, model.CodeInUse, inUse.Error(), true
 	case errors.As(err, &hr):
-		return http.StatusUnprocessableEntity, codeHookRefused, hr.Msg, true
+		return http.StatusUnprocessableEntity, model.CodeHookRefused, hr.Msg, true
 	case errors.As(err, &dr):
-		return http.StatusUnprocessableEntity, codeDatabaseRefused, dr.Msg, true
+		return http.StatusUnprocessableEntity, model.CodeDatabaseRefused, dr.Msg, true
+	case errors.As(err, &deep):
+		// the detail names neither K nor a depth: the caller may not read the records above the parent, and a number would measure them
+		return http.StatusUnprocessableEntity, model.CodeChainTooDeep, "the chain of " + deep.Field + " would be too deep: put the record higher in the tree", true
 	case errors.As(err, &inv):
-		return http.StatusBadRequest, cmp.Or(inv.Code, codeInvalidRecord), inv.Msg, true
+		return http.StatusBadRequest, cmp.Or(inv.Code, model.CodeInvalidRecord), inv.Msg, true
 	}
 	return 0, "", "", false
 }
 
-// unauthenticated answers 401 with the challenge of the protected resource, to a visitor: the request needs a token.
-func unauthenticated(w http.ResponseWriter, req *http.Request) {
-	if meta, ok := req.Context().Value(metadataKey{}).(string); ok {
-		w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+meta+`"`)
+// Unauthenticated answers 401 with the challenge of the protected resource, to a visitor: the request needs a token.
+func Unauthenticated(w http.ResponseWriter, req *http.Request) {
+	if m, ok := req.Context().Value(metadataKey{}).(metadata); ok {
+		w.Header().Set("WWW-Authenticate", BearerChallenge("", m.url, m.scopes))
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	Authentication(w, http.StatusUnauthorized, "this path needs an access token: Authorization: Bearer <token>")
@@ -223,11 +232,73 @@ func unauthenticated(w http.ResponseWriter, req *http.Request) {
 
 type metadataKey struct{}
 
+type metadata struct {
+	url    string
+	scopes []string
+}
+
+// BearerChallenge is the WWW-Authenticate value of a request refused for its token (RFC 6750 section 3): the error code, "" for a
+// request that sent none, the scopes the resource asks for (a 401 only) and the metadata document of the path (RFC 9728). The
+// scopes are valid scope-tokens.
+func BearerChallenge(code, meta string, scopes []string) string {
+	ch := "Bearer "
+	if code != "" {
+		ch += `error="` + code + `", `
+	}
+	if len(scopes) > 0 {
+		ch += `scope="` + strings.Join(scopes, " ") + `", `
+	}
+	return ch + `resource_metadata="` + meta + `"`
+}
+
 // WithMetadata is ctx with the address of the protected resource metadata document of the path (RFC 9728): the authentication of the
 // root package sets it, and a 403 for missing scopes then carries the challenge that names it. Without it (no WithAuth) there is
-// no token to step up and no header.
-func WithMetadata(ctx context.Context, url string) context.Context {
-	return context.WithValue(ctx, metadataKey{}, url)
+// no token to step up and no header. scopes are
+// those of the 401 of a visitor.
+func WithMetadata(ctx context.Context, url string, scopes ...string) context.Context {
+	return context.WithValue(ctx, metadataKey{}, metadata{url, scopes})
+}
+
+// stepUp sets the challenge that asks for scopes (under WithAuth) and returns the members of the problem that names them.
+func stepUp(w http.ResponseWriter, req *http.Request, scopes []string) map[string]any {
+	if m, ok := req.Context().Value(metadataKey{}).(metadata); ok {
+		w.Header().Set("WWW-Authenticate", BearerChallenge(model.CodeInsufficientScope, m.url, scopes))
+		w.Header().Set("Cache-Control", "no-store")
+	}
+	return map[string]any{"scope": strings.Join(scopes, " ")}
+}
+
+// InsufficientScope answers 403 insufficient_scope for scopes, as a refusal of the API does.
+func InsufficientScope(w http.ResponseWriter, req *http.Request, scopes []string) {
+	problemWith(w, http.StatusForbidden, model.CodeInsufficientScope, textInsufficientScope, stepUp(w, req, scopes))
+}
+
+// StepUp answers 401 insufficient_user_authentication (RFC 9470 section 3): the challenge asks for a login of acrValues (none when
+// "") at most maxAge seconds old (none when negative), and names the metadata document under WithAuth; the problem carries the same
+// as the members acr_values and max_age. A " or \ in acrValues is escaped (RFC 9110 quoted-pair).
+func StepUp(w http.ResponseWriter, req *http.Request, acrValues string, maxAge int) {
+	problemWith(w, http.StatusUnauthorized, model.CodeInsufficientUserAuthentication, textStepUp, stepUpLogin(w, req, acrValues, maxAge))
+}
+
+const textStepUp = "the login is not strong or recent enough for this request: sign in again as the challenge asks"
+
+// stepUpLogin sets the challenge of [StepUp] and returns the members of the problem that name it.
+func stepUpLogin(w http.ResponseWriter, req *http.Request, acrValues string, maxAge int) map[string]any {
+	ch, extra := `Bearer error="`+model.CodeInsufficientUserAuthentication+`"`, map[string]any{}
+	if acrValues != "" {
+		ch += `, acr_values="` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(acrValues) + `"`
+		extra["acr_values"] = acrValues
+	}
+	if maxAge >= 0 {
+		ch += `, max_age="` + strconv.Itoa(maxAge) + `"`
+		extra["max_age"] = maxAge
+	}
+	if m, ok := req.Context().Value(metadataKey{}).(metadata); ok {
+		ch += `, resource_metadata="` + m.url + `"`
+	}
+	w.Header().Set("WWW-Authenticate", ch)
+	w.Header().Set("Cache-Control", "no-store")
+	return extra
 }
 
 // forbidden answers 403 for err, a refusal by policy, and logs it. A refusal that names scopes (a rule or a hook returned
@@ -238,18 +309,36 @@ func WithMetadata(ctx context.Context, url string) context.Context {
 func (h resourceHandler) forbidden(w http.ResponseWriter, req *http.Request, err error) {
 	h.logRefusal(req, err)
 	if model.ActorFrom(req.Context()).Anonymous { // a visitor is asked for a token, never told what a rule holds
-		unauthenticated(w, req)
+		Unauthenticated(w, req)
 		return
 	}
-	status, code, detail := http.StatusForbidden, codeForbidden, textForbidden
+	status, code, detail := http.StatusForbidden, model.CodeForbidden, textForbidden
 	var extra map[string]any
-	if ref, ok := errors.AsType[*model.Refusal](err); ok && len(ref.Scopes) > 0 {
-		scope := strings.Join(ref.Scopes, " ")
-		code, detail, extra = codeInsufficientScope, textInsufficientScope, map[string]any{"scope": scope}
-		if meta, ok := req.Context().Value(metadataKey{}).(string); ok {
-			w.Header().Set("WWW-Authenticate", `Bearer error="`+codeInsufficientScope+`", scope="`+scope+`", resource_metadata="`+meta+`"`)
-			w.Header().Set("Cache-Control", "no-store")
+	ref, refused := errors.AsType[*model.Refusal](err)
+	if j := model.AnsweredFrom(req.Context()); j != nil { // core's caller of this request (the flow driver): the refusal as the engine made it
+		j.Refusal = ref
+	}
+	if refused && ref.Why != nil {
+		if ref.Why.Code == model.CodeUndetermined {
+			code = model.CodeUndetermined
 		}
+		extra = map[string]any{}
+		if ref.Why.Table != "" || ref.Why.Row != "" { // a Hook's step-up names no table and no row
+			extra["decision"], extra["row"] = ref.Why.Table, ref.Why.Row
+		}
+		if ref.Why.StepUp { // the same table allows it with a stronger login: the 401 challenge, with the row
+			status, code, detail = http.StatusUnauthorized, model.CodeInsufficientUserAuthentication, textStepUp
+			maps.Copy(extra, stepUpLogin(w, req, ref.Why.AcrValues, ref.Why.MaxAge))
+		} else if n := ref.Why.Near; n != nil { // the allow row nearest, by the pointers into its version only (no value)
+			failed := make([]string, len(n.Failed))
+			for i, f := range n.Failed {
+				failed[i] = f.Pointer
+			}
+			extra["near"] = map[string]any{"row": n.Row, "version_id": n.Version, "failed": failed}
+		}
+	}
+	if refused && len(ref.Scopes) > 0 {
+		code, detail, extra = model.CodeInsufficientScope, textInsufficientScope, stepUp(w, req, ref.Scopes)
 	}
 	if items := errorItems(err, status, code, detail); items != nil {
 		if extra == nil {

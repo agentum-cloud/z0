@@ -38,7 +38,7 @@ func link(href string) map[string]any { return map[string]any{"href": href} }
 // bodyType is the media type of the body an operation takes, "" for none.
 func bodyType(b model.BodyKind) string {
 	switch b {
-	case model.BodyRecord, model.BodyCreate, model.BodyMove:
+	case model.BodyRecord, model.BodyCreate, model.BodyAction, model.BodyRead:
 		return "application/json"
 	case model.BodyPatch:
 		return "application/merge-patch+json"
@@ -46,9 +46,9 @@ func bodyType(b model.BodyKind) string {
 	return ""
 }
 
-// fields is the _fields of the resource for the request: the same list, except that the href of an edge's options has the root in it.
-func (h resourceHandler) fields(req *http.Request) []map[string]any {
-	out := slices.Clone(h.fieldDocs)
+// fields is docs for the request: the same list, except that the href of an edge's options has the root in it.
+func (h resourceHandler) fields(req *http.Request, docs []map[string]any) []map[string]any {
+	out := slices.Clone(docs)
 	for i, d := range out {
 		if o, ok := d["options"].(map[string]any); ok {
 			d, o = maps.Clone(d), maps.Clone(o)
@@ -76,22 +76,33 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 		}
 	}
 	for _, in := range h.r.Inbound {
+		if h.r.Peers[in.From].Private { // its records have no route to link to
+			continue
+		}
 		links[in.Name] = link(h.root(req) + "/" + in.Plural + "?" + url.QueryEscape(in.Field) + "=" + id)
 	}
 	controls := map[string]any{}
 	for _, op := range h.ops {
-		if op.On != model.OnRecord || !op.Writes && !fileOffered(op, rec) || op.Needs == model.StateLive && !live || op.Needs == model.StateDeleted && live || op.Move != nil && !op.Move.Offered(rec) || denied.Has(h.r.Name, id, model.Op(op.Name)) {
+		if op.On != model.OnRecord || !op.Writes && op.Read == nil && !fileOffered(op, rec) || op.Needs == model.StateLive && !live || op.Needs == model.StateDeleted && live || op.Action != nil && op.Action.Field != "" && !op.Action.Offered(rec) || !h.shows(req, op, denied, id) {
 			continue
 		}
 		c := map[string]any{"method": op.Method, "href": collection + strings.ReplaceAll(op.Path, "{id}", id)}
 		if t := bodyType(op.Body); t != "" {
 			c["type"] = t
 		}
-		if op.Move != nil && op.Body == model.BodyMove {
-			c["fields"] = h.moveFields(req, *op.Move)
+		if op.Action != nil && op.Body == model.BodyAction {
+			c["fields"] = h.fields(req, h.actionDocs[op.Action.Name])
+		}
+		if op.Action != nil && op.Action.Field != "" { // the field the action changes: the one _fields marks strict
+			c["sets"] = op.Action.Field
 		}
 		if op.Version {
 			c["headers"] = map[string]any{"If-Match": etagOf(model.Version(rec), true)}
+		}
+		if model.Op(op.Name) == model.OpPatch { // the fields this person may change: a hint for a form, the write is judged anew
+			if w, ok := denied.Writable(h.r.Name, id); ok {
+				c["writable"] = w
+			}
 		}
 		if op.Effect == model.EffectHighImpact { // the catalogue row is the one source; the member is information, no permission
 			c["high_impact"] = true
@@ -100,7 +111,7 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 	}
 	doc["_links"], doc["_controls"] = links, controls
 	if withFields {
-		doc["_fields"] = h.fields(req)
+		doc["_fields"] = h.fields(req, h.replaceDocs)
 	}
 	return doc
 }
@@ -110,7 +121,7 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 func fileOffered(op operation, rec model.Record) bool {
 	meta, _ := rec[op.Field].(map[string]any)
 	ct, _ := meta["content_type"].(string)
-	return op.Result == model.ResultFile && meta != nil && (!strings.HasPrefix(op.Name, "open_") || slices.Contains(raster, ct))
+	return op.Result == model.ResultFile && meta != nil && (!op.Inline || slices.Contains(raster, ct))
 }
 
 // controlName is the name of an operation's control: the row's own, but the list is a search.
@@ -129,6 +140,8 @@ func searchDocs(r model.Resource) []map[string]any {
 		d := map[string]any{"name": p.Name, "type": p.Type.String()}
 		if p.Enum != nil {
 			d["options"] = p.Enum
+		} else if o := refOptions(r, p); o != nil {
+			d["options"] = o
 		}
 		if p.Op == model.In {
 			// a comma list: the client sends `name=a,b,c`
@@ -150,6 +163,54 @@ func searchDocs(r model.Resource) []map[string]any {
 		}
 		if p.Name == "sort" {
 			d["options"] = model.SortOptions(r)
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// refOptions is where the choices of a filter on a Ref field are, as the options of the field's _fields entry say it, from the root of the
+// service: the list of the target, the member of its records the filter takes (id), and search, the prefix parameter of the target's Title when
+// that declares Search (the member is absent when it does not: the picker pages the list). nil for any other parameter, and for a target r
+// does not know (r is not linked).
+func refOptions(r model.Resource, p model.Param) map[string]any {
+	f, ok := r.Field(p.Field)
+	t := r.Peers[f.Target]
+	if !ok || f.Type != model.Ref || t.Plural == "" || p.Op != model.Eq && p.Op != model.Ne && p.Op != model.In {
+		return nil
+	}
+	o := map[string]any{"href": "/" + t.Plural, "value": "id"}
+	if _, search := model.TitleSearch(t); search != "" {
+		o["search"] = search
+	}
+	return o
+}
+
+// searchFields is the fields of the search control for an actor: no prefix parameter on a field their rows show on no record (the list still
+// answers one, an empty page, as it does for a field that is NULL everywhere); and the options of a Ref filter with the root in the href, none
+// when the actor cannot list the target and no search when the list shows its Title on no record (emb.Picks, from the same snapshot as the
+// page); a Title hidden on some records keeps the search, which finds only the records that show it.
+func (h resourceHandler) searchFields(req *http.Request, emb engine.Embedded) []map[string]any {
+	out := make([]map[string]any, 0, len(h.searchDocs))
+	for _, d := range h.searchDocs {
+		name, _ := d["name"].(string)
+		p := h.params[name]
+		if p.Op == model.Prefix && emb.Hidden[p.Field] {
+			continue
+		}
+		if o, ok := d["options"].(map[string]any); ok { // an Enum's options are a list: the same for everyone
+			f, _ := h.r.Field(p.Field)
+			d = maps.Clone(d)
+			if titled, can := emb.Picks[f.Target]; !can {
+				delete(d, "options")
+			} else {
+				o = maps.Clone(o)
+				o["href"] = h.root(req) + o["href"].(string)
+				if !titled {
+					delete(o, "search")
+				}
+				d["options"] = o
+			}
 		}
 		out = append(out, d)
 	}
@@ -207,7 +268,7 @@ func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, e
 	denied := emb.Denied
 	controls := map[string]any{}
 	for _, op := range h.ops {
-		if op.On != model.OnCollection || denied.Has(h.r.Name, "", model.Op(op.Name)) {
+		if op.On != model.OnCollection || !h.shows(req, op, denied, "") {
 			continue
 		}
 		c := map[string]any{"method": op.Method, "href": collection + op.Path}
@@ -215,16 +276,16 @@ func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, e
 			c["type"] = t
 		}
 		if op.Result == model.ResultPage {
-			c["fields"] = h.searchDocs
+			c["fields"] = h.searchFields(req, emb)
 		}
 		controls[controlName(op)] = c
 	}
-	return map[string]any{"_links": links, "_fields": h.fields(req), "_items": items, "_controls": controls}
+	return map[string]any{"_links": links, "_fields": h.fields(req, h.createDocs), "_items": items, "_controls": controls}
 }
 
 // entry answers the root of the service: a link to every resource and to every page (the explorer, the OpenAPI document).
 // A browser, which asks for text/html, is sent to the explorer when there is one.
-func entry(rs []model.Resource, base string, pages map[string]extra) http.HandlerFunc {
+func entry(rs []model.Resource, base string, pages map[string]extra, linked map[string]string) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		root := rootOf(base, req)
 		links := map[string]any{"self": link(root + "/")}
@@ -237,17 +298,22 @@ func entry(rs []model.Resource, base string, pages map[string]extra) http.Handle
 			hrefs[p.rel] = root + path
 			links[p.rel] = link(hrefs[p.rel])
 		}
+		for rel, path := range linked {
+			links[rel] = link(root + path)
+		}
 		if href, ok := hrefs["service-doc"]; ok && wantsHTML(req) {
 			http.Redirect(w, req, href, http.StatusSeeOther)
 			return
 		}
 		if !acceptsHyper(req) {
-			problem(w, http.StatusNotAcceptable, codeNotAcceptable, "the entry of the service is only in "+mediaHyper)
+			problem(w, http.StatusNotAcceptable, model.CodeNotAcceptable, "the entry of the service is only in "+mediaHyper)
 			return
 		}
-		items := make([]any, len(rs))
-		for i, r := range rs {
-			items[i] = map[string]any{"name": r.Name, "href": root + "/" + r.Plural}
+		items := []any{}
+		for _, r := range rs {
+			if r.Routed() { // else it has no route to link to
+				items = append(items, map[string]any{"name": r.Name, "href": root + "/" + r.Plural})
+			}
 		}
 		links["item"] = items
 		controls := map[string]any{"batch": map[string]any{"method": http.MethodPost, "href": root + "/batch", "type": "application/json"}}
@@ -278,11 +344,21 @@ func offerKind(rec model.Record) int {
 	return forDeleted
 }
 
+// shows says the document of the record id ("" the collection) offers the control of op: a row a module serves by its scope alone (offered),
+// any other by the probe (denied).
+func (h resourceHandler) shows(req *http.Request, op operation, denied engine.Denied, id string) bool {
+	if op.override != nil {
+		return offered(req, h.r, op)
+	}
+	return !denied.Has(h.r.Name, id, model.Op(op.Name))
+}
+
 // controlOps reads the table of operations: the write operations of r that a live record, a deleted one and the collection
-// offer. The probe asks the rule about exactly these, so a new row of the table is probed with no other change.
+// offer. The probe asks the rule about exactly these, so a new row of the table is probed with no other change. A row a module serves is not
+// probed: its control is offered on its scope (offered).
 func controlOps(ops []operation) (out [3][]model.Op) {
 	for _, op := range ops {
-		if !op.Writes {
+		if !op.Writes || op.override != nil {
 			continue
 		}
 		a := model.Op(op.Name)
@@ -312,17 +388,11 @@ func (h resourceHandler) offersFor(req *http.Request) engine.Offers {
 func (h resourceHandler) deniedAfterWrite(req *http.Request, res response) engine.Denied {
 	id, _ := res.rec["id"].(string)
 	if !wantsHyper(req) || res.rec["version"] == nil || id == "" {
-		return nil
+		return engine.Denied{}
 	}
 	d, err := engine.Probe(req.Context(), h.store, h.r, id, h.offers)
 	if err != nil {
-		return nil
+		return engine.Denied{}
 	}
 	return d
-}
-
-// moveFields is the _fields of the control of a move: the Input fields (and, for a MoveAny, the field it ends in), as the resource's
-// own _fields say them.
-func (h resourceHandler) moveFields(req *http.Request, m model.Move) []map[string]any {
-	return model.MoveForm(h.fields(req), m)
 }

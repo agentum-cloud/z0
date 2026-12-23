@@ -15,6 +15,7 @@ import (
 // The form z0 writes a number of a JSON field in is the form PostgreSQL's jsonb prints it in, so a Store gives back the bytes it was
 // given: the table is pinned against the database, not against what we think numeric prints.
 func TestTheNumberFormsOfAJSONFieldAreThoseOfPostgreSQL(t *testing.T) {
+	t.Parallel()
 	pool := newDB(t, nil)
 	for _, in := range []string{
 		"0", "-0", "0.0", "-0.00", "12.50", "1e2", "1E+2", "1.50e1", "12.500e-1", "0e5", "0.0e-2", "1e-7", "0.5", "-12.5e1", "100",

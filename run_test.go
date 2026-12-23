@@ -7,7 +7,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/rand"
 	"fmt"
 	"io"
 	"maps"
@@ -23,7 +22,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/agentum-cloud/z0/internal/storetest"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 type syncBuffer struct {
@@ -43,41 +42,17 @@ func (s *syncBuffer) String() string {
 	return s.b.String()
 }
 
-// scratch makes a database of its own on the PostgreSQL of Z0_TEST_PG (the test is skipped when none answers), drops it with the test, and returns its URL.
-func scratch(t *testing.T) string { return scratchWith(t, "") }
+// scratch is pgtest.Scratch: a database of its own, dropped with the test; it returns its URL.
+func scratch(t testing.TB) string { return pgtest.Scratch(t, "") }
+
+// fromDDL is pgtest.FromDDL: a database of the pool with what the statements ddl make, reset when the test ends (a test that changes
+// the schema calls pgtest.Own first).
+func fromDDL(t testing.TB, ddl ...string) string { return pgtest.FromDDL(t, ddl...) }
 
 // scratchWith is scratch with options of CREATE DATABASE.
-func scratchWith(t *testing.T, options string) string {
-	t.Helper()
-	dsn := os.Getenv("Z0_TEST_PG")
-	if dsn == "" {
-		dsn = "postgres://z0:z0@127.0.0.1:5464/postgres"
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	admin, err := pgx.Connect(ctx, dsn)
-	if err != nil {
-		storetest.NoPostgres(t, dsn, err)
-	}
-	var b [6]byte
-	_, _ = rand.Read(b[:])
-	name := fmt.Sprintf("z0_test_%x", b)
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+name+" "+options); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_, _ = admin.Exec(context.Background(), "DROP DATABASE "+name+" WITH (FORCE)")
-		_ = admin.Close(context.Background())
-	})
-	u, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u.Path = "/" + name
-	return u.String()
-}
+func scratchWith(t *testing.T, options string) string { return pgtest.Scratch(t, options) }
 
-func exec(t *testing.T, dbURL string, stmts ...string) {
+func exec(t testing.TB, dbURL string, stmts ...string) {
 	t.Helper()
 	ctx := context.Background()
 	c, err := pgx.Connect(ctx, dbURL)
@@ -106,7 +81,11 @@ func do(t *testing.T, getenv func(string) string, schemas []Interface, args ...s
 	var o, e syncBuffer
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	code = run(ctx, args, getenv, nil, &o, &e, schemas)
+	var seed []Option
+	if len(args) == 0 || args[0] == "serve" || args[0] == "mcp" { // a command that serves has the tables of its resources; ddl and migrate print the schema alone
+		seed = allowAllSeed(schemas)
+	}
+	code = run(ctx, args, getenv, nil, &o, &e, schemas, seed...)
 	return code, o.String(), e.String()
 }
 
@@ -129,9 +108,9 @@ func start(t *testing.T, getenv func(string) string, schemas []Interface, opts .
 		}
 		return getenv(k)
 	}
-	go func() { a.done <- run(ctx, nil, g, nil, &o, &e, schemas, opts...) }()
+	go func() { a.done <- run(ctx, nil, g, nil, &o, &e, schemas, append(allowAllSeed(schemas), opts...)...) }()
 	t.Cleanup(func() { cancel() })
-	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(pgtest.Patience); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if s := o.String(); strings.Contains(s, "serving on") {
 			a.base = "http://127.0.0.1:" + s[strings.LastIndex(s, ":")+1:]
 			a.base = strings.TrimSpace(a.base)
@@ -153,7 +132,7 @@ func (a *app) stop(t *testing.T) int {
 	select {
 	case code := <-a.done:
 		return code
-	case <-time.After(30 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("serve did not end")
 		return -1
 	}
@@ -172,16 +151,11 @@ func (a *app) post(t *testing.T, path, body string) int {
 // applied is a scratch database with the tables of the DDL that ddl printed.
 func applied(t *testing.T) string {
 	t.Helper()
-	u := scratch(t)
-	code, ddl, _ := do(t, envOf(), []Interface{Order{}}, "ddl")
-	if code != 0 {
-		t.Fatalf("ddl: %d", code)
-	}
-	exec(t, u, ddl)
-	return u
+	return fromDDL(t, seededDDL(t, []Interface{Order{}}))
 }
 
 func TestServeRefusesAnEmptyDatabaseAndSaysWhatToDo(t *testing.T) {
+	t.Parallel()
 	code, out, errs := do(t, envOf("DATABASE_URL", scratch(t)), []Interface{Order{}})
 	if code != 1 || out != "" {
 		t.Fatalf("%d %q", code, out)
@@ -194,6 +168,7 @@ func TestServeRefusesAnEmptyDatabaseAndSaysWhatToDo(t *testing.T) {
 }
 
 func TestServeOnTheTablesOfTheDDL(t *testing.T) {
+	t.Parallel()
 	a := start(t, envOf("DATABASE_URL", applied(t)), []Interface{Order{}})
 	if c := a.post(t, "/orders", `{"number":"A1"}`); c != 201 {
 		t.Errorf("POST: %d", c)
@@ -213,6 +188,8 @@ func TestServeOnTheTablesOfTheDDL(t *testing.T) {
 }
 
 func TestAnExtraColumnWarnsAndServes(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t) // the test changes the schema, as each of the drift tests below
 	u := applied(t)
 	exec(t, u, `ALTER TABLE orders ADD COLUMN extra int`, `DROP INDEX orders_paid_created_at_id_idx`)
 	a := start(t, envOf("DATABASE_URL", u), []Interface{Order{}})
@@ -227,6 +204,8 @@ func TestAnExtraColumnWarnsAndServes(t *testing.T) {
 }
 
 func TestAChangedTypeBlocksUnlessTheCheckIsWarn(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t)
 	u := applied(t)
 	exec(t, u, `ALTER TABLE orders ALTER COLUMN total TYPE text`)
 	code, _, errs := do(t, envOf("DATABASE_URL", u), []Interface{Order{}})
@@ -240,6 +219,8 @@ func TestAChangedTypeBlocksUnlessTheCheckIsWarn(t *testing.T) {
 }
 
 func TestDriftBlocks(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t)
 	for _, c := range []struct {
 		name string
 		sql  []string
@@ -249,6 +230,7 @@ func TestDriftBlocks(t *testing.T) {
 		{"a required field with a null in it", []string{`ALTER TABLE orders ALTER COLUMN number DROP NOT NULL`, `INSERT INTO orders (id, version, created_at, updated_at) VALUES (gen_random_uuid(), 1, now(), now())`}, `column "number" of table "orders" holds nulls`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			u := applied(t)
 			exec(t, u, c.sql...)
 			code, _, errs := do(t, envOf("DATABASE_URL", u), []Interface{Order{}})
@@ -265,12 +247,15 @@ func TestDriftBlocks(t *testing.T) {
 
 // A NOT NULL column that fills itself is not a reason to stop: every create works.
 func TestAColumnThatFillsItselfWarnsOnly(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t)
 	for _, c := range []struct{ name, sql string }{
 		{"identity", `ADD COLUMN seq bigint GENERATED ALWAYS AS IDENTITY`},
 		{"serial", `ADD COLUMN ser bigserial`},
 		{"generated", `ADD COLUMN gen text GENERATED ALWAYS AS (id::text) STORED NOT NULL`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			u := applied(t)
 			exec(t, u, `ALTER TABLE orders `+c.sql)
 			a := start(t, envOf("DATABASE_URL", u), []Interface{Order{}})
@@ -287,6 +272,7 @@ func (Sku) Fields() []Field { return []Field{String("code").MaxLen(50).Unique()}
 
 // A missing unique index blocks the start even with Z0_SCHEMA_CHECK=warn.
 func TestAMissingUniqueIndexBlocksEvenWhenTheCheckIsWarn(t *testing.T) {
+	t.Parallel()
 	u := scratch(t)
 	_, ddl, _ := do(t, envOf(), []Interface{Sku{}}, "ddl")
 	exec(t, u, ddl)
@@ -301,9 +287,9 @@ func TestAMissingUniqueIndexBlocksEvenWhenTheCheckIsWarn(t *testing.T) {
 
 // A unique index is found by its columns and its predicate: a renamed one starts the app, a not partial one blocks even with warn.
 func TestARenamedUniqueIndexStartsTheAppAndANotPartialOneBlocks(t *testing.T) {
+	t.Parallel()
 	u := scratch(t)
-	_, ddl, _ := do(t, envOf(), []Interface{Sku{}}, "ddl")
-	exec(t, u, ddl, `ALTER INDEX skus_code_key RENAME TO skus_code_unique`)
+	exec(t, u, seededDDL(t, []Interface{Sku{}}), `ALTER INDEX skus_code_key RENAME TO skus_code_unique`)
 	a := start(t, envOf("DATABASE_URL", u), []Interface{Sku{}})
 	if errs := a.stderr.String(); strings.Contains(errs, "skus_code") {
 		t.Errorf("a renamed index is a difference:\n%s", errs)
@@ -320,9 +306,9 @@ func TestARenamedUniqueIndexStartsTheAppAndANotPartialOneBlocks(t *testing.T) {
 // The store writes its SQL with no schema, so the start check must read the table the store will use: a table of the same name
 // in a schema earlier in the search_path, or no "public" in it, is refused, with warn too, and the schema is named.
 func TestASearchPathThatHidesATableIsRefused(t *testing.T) {
+	t.Parallel()
 	u := scratch(t)
-	_, ddl, _ := do(t, envOf(), []Interface{Sku{}}, "ddl")
-	exec(t, u, ddl, `CREATE SCHEMA decoy`, `CREATE TABLE decoy.skus (LIKE public.skus INCLUDING ALL)`, `CREATE SCHEMA elsewhere`)
+	exec(t, u, seededDDL(t, []Interface{Sku{}}), `CREATE SCHEMA decoy`, `CREATE TABLE decoy.skus (LIKE public.skus INCLUDING ALL)`, `CREATE SCHEMA elsewhere`)
 	with := func(path string) string {
 		return u + map[bool]string{true: "&", false: "?"}[strings.Contains(u, "?")] + "search_path=" + path
 	}
@@ -343,6 +329,7 @@ func TestASearchPathThatHidesATableIsRefused(t *testing.T) {
 }
 
 func TestADatabaseThatIsNotUTF8IsRefusedUnlessTheCheckIsWarn(t *testing.T) {
+	t.Parallel()
 	u := scratchWith(t, "WITH ENCODING 'LATIN1' TEMPLATE template0 LC_COLLATE 'C' LC_CTYPE 'C'")
 	code, _, errs := do(t, envOf("DATABASE_URL", u), []Interface{Order{}})
 	if code != 1 || !strings.Contains(errs, "the database encoding is LATIN1, z0 needs UTF8") {
@@ -355,19 +342,17 @@ func TestADatabaseThatIsNotUTF8IsRefusedUnlessTheCheckIsWarn(t *testing.T) {
 	}
 }
 
-func TestADatabaseAndAMemoryStoreAreRefused(t *testing.T) {
-	code, _, errs := do(t, envOf("DATABASE_URL", scratch(t), "Z0_STORE", "memory"), []Interface{Order{}})
-	if code != 2 || !strings.Contains(errs, "choose one") {
-		t.Errorf("%d %s", code, errs)
-	}
-	if code, _, errs := do(t, envOf(), []Interface{Order{}}); code != 2 || !strings.Contains(errs, "no store") {
-		t.Errorf("no store: %d %s", code, errs)
-	}
-}
-
 func TestDDLPrintsTheDDLAndNothingElse(t *testing.T) {
+	t.Parallel()
 	code, out, errs := do(t, envOf(), []Interface{Order{}}, "ddl")
-	want, err := os.ReadFile("testdata/order.sql")
+	// the app's DDL is its resources' (testdata/order.sql, TestDDLGolden) with core's outbox and owner tables among them
+	const golden = "testdata/order_app.sql"
+	if *update && code == 0 {
+		if err := os.WriteFile(golden, []byte(out), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(golden)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -377,6 +362,7 @@ func TestDDLPrintsTheDDLAndNothingElse(t *testing.T) {
 }
 
 func TestUsage(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"nope"}, {"serve", "extra"}, {"serve", "-bogus"}, {"ddl", "x"}, {"migrate"}, {"migrate", "up"}, {"migrate", "diff"}, {"migrate", "check", "x"}, {"migrate", "lint", "-bogus"}, {"migrate", "hash", "-bogus"}, {"migrate", "hash", "x"}} {
 		code, out, errs := do(t, envOf(), []Interface{Order{}}, args...)
 		if code != 2 || out != "" || !strings.Contains(errs, "usage:") {
@@ -391,6 +377,7 @@ func (Product) Fields() []Field { return []Field{String("sku").MaxLen(100).Uniqu
 
 // The names sort the files that one second would give the same version.
 func TestMigrateDiffThenCheckThenLint(t *testing.T) {
+	t.Parallel()
 	dev := scratch(t)
 	dir := filepath.Join(t.TempDir(), "migrations")
 	g := envOf("Z0_DEV_DATABASE_URL", dev)
@@ -449,6 +436,7 @@ func readSQL(t *testing.T, dir string) map[string]string {
 }
 
 func TestMigrateHashBlessesAHandWrittenFile(t *testing.T) {
+	t.Parallel()
 	dev := scratch(t)
 	dir := filepath.Join(t.TempDir(), "migrations")
 	g := envOf("Z0_DEV_DATABASE_URL", dev)
@@ -487,6 +475,7 @@ func TestMigrateHashBlessesAHandWrittenFile(t *testing.T) {
 }
 
 func TestMigrateNeedsTheDevelopmentDatabase(t *testing.T) {
+	t.Parallel()
 	code, _, errs := do(t, envOf("DATABASE_URL", "postgres://x"), []Interface{Order{}}, "migrate", "check", "-dir", t.TempDir())
 	if code != 2 || !strings.Contains(errs, "Z0_DEV_DATABASE_URL") {
 		t.Errorf("%d %s", code, errs)
@@ -496,7 +485,8 @@ func TestMigrateNeedsTheDevelopmentDatabase(t *testing.T) {
 // A request that is half read when the signal comes is answered before the program ends. The handler says it is reading the
 // body by answering 100 Continue, and the end of the shutdown begun is seen when the listener refuses a connection.
 func TestAShutdownAnswersTheRequestInFlight(t *testing.T) {
-	a := start(t, envOf("Z0_STORE", "memory"), []Interface{Order{}})
+	t.Parallel()
+	a := start(t, pgEnv(t, []Interface{Order{}}), []Interface{Order{}})
 	conn, err := net.Dial("tcp", strings.TrimPrefix(a.base, "http://"))
 	if err != nil {
 		t.Fatal(err)
@@ -510,7 +500,7 @@ func TestAShutdownAnswersTheRequestInFlight(t *testing.T) {
 	}
 	_, _ = io.WriteString(conn, body[:5])
 	a.cancel()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(pgtest.Patience); ; time.Sleep(10 * time.Millisecond) {
 		c, err := net.Dial("tcp", strings.TrimPrefix(a.base, "http://"))
 		if err != nil {
 			break
@@ -538,7 +528,7 @@ func TestAShutdownAnswersTheRequestInFlight(t *testing.T) {
 		if code != 0 {
 			t.Errorf("exit %d", code)
 		}
-	case <-time.After(30 * time.Second):
+	case <-time.After(pgtest.Patience):
 		t.Fatal("the program did not end")
 	}
 }
@@ -546,6 +536,7 @@ func TestAShutdownAnswersTheRequestInFlight(t *testing.T) {
 // The root links the explorer and the OpenAPI document; a browser (Accept: text/html) is sent to the explorer, a client that
 // names z0 Hypermedia is not, and without the explorer nothing is linked or redirected.
 func TestTheRootLinksTheExplorerAndOpenAPIAndSendsABrowserToTheExplorer(t *testing.T) {
+	t.Parallel()
 	get := func(a *app, accept string) (*http.Response, string) {
 		t.Helper()
 		req, _ := http.NewRequest("GET", a.base+"/", nil)
@@ -560,7 +551,7 @@ func TestTheRootLinksTheExplorerAndOpenAPIAndSendsABrowserToTheExplorer(t *testi
 		return r, string(b)
 	}
 	const browser = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
-	a := start(t, envOf("Z0_STORE", "memory"), []Interface{Order{}})
+	a := start(t, pgEnv(t, []Interface{Order{}}), []Interface{Order{}})
 	if r, _ := get(a, browser); r.StatusCode != 303 || r.Header.Get("Location") != "/_explorer" {
 		t.Errorf("a browser: %d %q", r.StatusCode, r.Header.Get("Location"))
 	}
@@ -574,7 +565,7 @@ func TestTheRootLinksTheExplorerAndOpenAPIAndSendsABrowserToTheExplorer(t *testi
 	if r, _ := get(a, "text/html,application/vnd.z0+json"); r.StatusCode != 200 {
 		t.Errorf("a client that names z0 Hypermedia: %d", r.StatusCode)
 	}
-	b := start(t, envOf("Z0_STORE", "memory"), []Interface{Order{}}, WithoutExplorer())
+	b := start(t, pgEnv(t, []Interface{Order{}}), []Interface{Order{}}, WithoutExplorer())
 	if r, body := get(b, browser); r.StatusCode != 200 || strings.Contains(body, "explorer") {
 		t.Errorf("without the explorer: %d %s", r.StatusCode, body)
 	}
@@ -582,6 +573,7 @@ func TestTheRootLinksTheExplorerAndOpenAPIAndSendsABrowserToTheExplorer(t *testi
 
 // The start prints one line for each timeout of the role that is 0, with the statement that bounds it, and nothing once all three are bounded.
 func TestUnboundedTimeoutsOfTheRoleAreWarnedAboutAtStart(t *testing.T) {
+	t.Parallel()
 	u := scratch(t)
 	_, ddl, _ := do(t, envOf(), []Interface{Sku{}}, "ddl")
 	exec(t, u, ddl)

@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // call sends one request with the given headers.
@@ -62,6 +62,7 @@ func controlNames(m map[string]map[string]any) []string {
 }
 
 func TestAcceptDecidesTheRepresentation(t *testing.T) {
+	t.Parallel()
 	for accept, want := range map[string]bool{
 		"":                                false,
 		"*/*":                             false,
@@ -86,6 +87,7 @@ func TestAcceptDecidesTheRepresentation(t *testing.T) {
 }
 
 func TestEveryAnswerVariesOnAccept(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	for _, c := range []struct{ method, path, body string }{
 		{"GET", "/tickets", ""}, {"GET", "/tickets/" + someID, ""}, {"GET", "/nope", ""},
@@ -109,6 +111,7 @@ func createTicket(t *testing.T, h http.Handler, body string) string {
 }
 
 func TestARecordInHypermedia(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	id := createTicket(t, h, `{"title":"Printer jam","reporter":"ana@example.com"}`)
 	plain := call(h, "GET", "/tickets/"+id, "", nil)
@@ -157,6 +160,7 @@ func TestARecordInHypermedia(t *testing.T) {
 }
 
 func TestDeleteAndRestoreInHypermedia(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	id := createTicket(t, h, `{"title":"one"}`)
 	other := createTicket(t, h, `{"title":"two"}`)
@@ -172,8 +176,8 @@ func TestDeleteAndRestoreInHypermedia(t *testing.T) {
 	if links := d["_links"].(map[string]any); links["self"] == nil || links["collection"] == nil {
 		t.Errorf("a deleted record has its self and collection: %v", links)
 	}
-	if !reflect.DeepEqual(controlNames(restore), []string{"restore"}) || d["_fields"] == nil {
-		t.Fatalf("a deleted record offers restore only, and keeps its fields: %s", w.Body)
+	if !reflect.DeepEqual(controlNames(restore), []string{"erase", "restore"}) || d["_fields"] == nil {
+		t.Fatalf("a deleted record offers restore and erase only, and keeps its fields: %s", w.Body)
 	}
 	c := restore["restore"]
 	if c["method"] != "POST" || c["href"] != "/tickets/"+id+"/restore" || c["type"] != nil {
@@ -191,6 +195,7 @@ func TestDeleteAndRestoreInHypermedia(t *testing.T) {
 }
 
 func TestIfMatchTakesEitherTag(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	id := createTicket(t, h, `{"title":"abc"}`)
 	body := `{"title":"abcd"}`
@@ -206,6 +211,7 @@ func TestIfMatchTakesEitherTag(t *testing.T) {
 }
 
 func TestAReplayIsMadeInTheRepresentationAsked(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	for _, c := range []struct{ first, again string }{{"", mediaHyper}, {mediaHyper, ""}} {
 		key := map[string]string{"Idempotency-Key": "key-" + c.first + c.again}
@@ -241,8 +247,9 @@ func mergeHdr(a, b map[string]string) map[string]string {
 }
 
 func TestTheHrefsFollowWhereTheServiceIs(t *testing.T) {
+	t.Parallel()
 	mk := func(opts ...Option) http.Handler {
-		h, err := Handler([]model.Resource{ticket}, memstore.New(ticket), opts...)
+		h, err := Handler([]model.Resource{ticket}, testdb.NewStore(t, ticket), opts...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -281,6 +288,7 @@ func TestTheHrefsFollowWhereTheServiceIs(t *testing.T) {
 // TestTheControlsAreTheTable: what a record offers is the operations table read by state,
 // so the document and the routes cannot disagree.
 func TestTheControlsAreTheTable(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	id := createTicket(t, h, `{"title":"abc"}`)
 	for state, d := range map[model.RecState]map[string]any{
@@ -307,6 +315,7 @@ func TestTheControlsAreTheTable(t *testing.T) {
 }
 
 func TestABatchStaysPlain(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	w := call(h, "POST", "/batch", `{"operations":[{"resource":"tickets","op":"create","body":{"title":"abc"}}]}`, asHyper)
 	if w.Code != 200 || w.Header().Get("Content-Type") != "application/json" || len(w.Header().Values("ETag")) != 0 || !strings.Contains(w.Body.String(), `"results"`) {
@@ -316,7 +325,7 @@ func TestABatchStaysPlain(t *testing.T) {
 
 func twoResources(t *testing.T, opts ...Option) http.Handler {
 	t.Helper()
-	h, err := Handler([]model.Resource{ticket, order}, memstore.New(ticket, order), opts...)
+	h, err := Handler([]model.Resource{ticket, order}, testdb.NewStore(t, ticket, order), opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,6 +333,7 @@ func twoResources(t *testing.T, opts ...Option) http.Handler {
 }
 
 func TestTheEntry(t *testing.T) {
+	t.Parallel()
 	h := twoResources(t)
 	for _, accept := range []string{"", "*/*", mediaHyper, "application/*", "application/json, " + mediaHyper + ";q=0.1", mediaHyper + ";q=nan, */*", "*/*;q=bad"} {
 		hdr := map[string]string{}
@@ -340,7 +350,7 @@ func TestTheEntry(t *testing.T) {
 		}
 	}
 	for _, accept := range []string{"application/json", "text/html", mediaHyper + ";q=0", "application/json, text/plain"} {
-		if w := call(h, "GET", "/", "", map[string]string{"Accept": accept}); w.Code != 406 || codeOf(t, w) != codeNotAcceptable {
+		if w := call(h, "GET", "/", "", map[string]string{"Accept": accept}); w.Code != 406 || codeOf(t, w) != model.CodeNotAcceptable {
 			t.Errorf("Accept %q: %d %s", accept, w.Code, w.Body)
 		}
 	}
@@ -357,6 +367,7 @@ func TestTheEntry(t *testing.T) {
 }
 
 func TestACollectionInHypermedia(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	var ids []string
 	for _, title := range []string{"one", "two", "three"} {
@@ -411,12 +422,13 @@ func TestACollectionInHypermedia(t *testing.T) {
 			gone = it.(map[string]any)
 		}
 	}
-	if gone == nil || gone["_links"].(map[string]any)["self"] == nil || !reflect.DeepEqual(controlNames(controlsOf(gone)), []string{"restore"}) {
+	if gone == nil || gone["_links"].(map[string]any)["self"] == nil || !reflect.DeepEqual(controlNames(controlsOf(gone)), []string{"erase", "restore"}) {
 		t.Errorf("a deleted record in a list: %v", gone)
 	}
 }
 
 func TestTheControlsOfACollection(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	d := doc(t, call(h, "GET", "/tickets", "", asHyper))
 	c := controlsOf(d)
@@ -491,6 +503,7 @@ func linksOf(t *testing.T, w *httptest.ResponseRecorder) map[string]string {
 // TestTheLinkHeaderOfAPage: a client that reads no document finds the first and the next
 // page in the Link header, and it says what the document says.
 func TestTheLinkHeaderOfAPage(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	for _, title := range []string{"one", "two", "three"} {
 		createTicket(t, h, `{"title":"`+title+`"}`)
@@ -530,6 +543,7 @@ func TestTheLinkHeaderOfAPage(t *testing.T) {
 // the record with restore, so a client that opens a record finds out it is deleted and what it can do;
 // plain JSON still answers 404.
 func TestADeletedRecordIsADocumentAtItsSelf(t *testing.T) {
+	t.Parallel()
 	h := ticketServer(t)
 	id := createTicket(t, h, `{"title":"abc"}`)
 	call(h, "DELETE", "/tickets/"+id, "", map[string]string{"If-Match": `"1"`})
@@ -537,21 +551,21 @@ func TestADeletedRecordIsADocumentAtItsSelf(t *testing.T) {
 	d := doc(t, w)
 	if w.Code != 200 || d["deleted_at"] == nil || d["version"] != 2.0 || w.Header().Get("ETag") != `"2.z0"` ||
 		d["_links"].(map[string]any)["self"].(map[string]any)["href"] != "/tickets/"+id ||
-		!reflect.DeepEqual(controlNames(controlsOf(d)), []string{"restore"}) || d["_fields"] == nil {
+		!reflect.DeepEqual(controlNames(controlsOf(d)), []string{"erase", "restore"}) || d["_fields"] == nil {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	if w := call(h, "GET", "/tickets/"+id, "", nil); w.Code != 404 {
 		t.Errorf("plain JSON: %d, want 404", w.Code)
 	}
 	for _, path := range []string{"/tickets/" + someID, "/tickets/not-an-id"} {
-		if w := call(h, "GET", path, "", asHyper); w.Code != 404 || codeOf(t, w) != codeNotFound {
+		if w := call(h, "GET", path, "", asHyper); w.Code != 404 || codeOf(t, w) != model.CodeNotFound {
 			t.Errorf("%s: %d %s", path, w.Code, w.Body)
 		}
 	}
 	// the difference is deliberate, with the parameter too: plain JSON does not find a deleted record, hypermedia shows it
 	for _, q := range []string{"", "?include_deleted=true"} {
 		p, hy := call(h, "GET", "/tickets/"+id+q, "", nil), call(h, "GET", "/tickets/"+id+q, "", asHyper)
-		if p.Code != 404 || codeOf(t, p) != codeNotFound || hy.Code != 200 || doc(t, hy)["deleted_at"] == nil {
+		if p.Code != 404 || codeOf(t, p) != model.CodeNotFound || hy.Code != 200 || doc(t, hy)["deleted_at"] == nil {
 			t.Errorf("%q: plain JSON %d, hypermedia %d, want 404 and 200", q, p.Code, hy.Code)
 		}
 	}

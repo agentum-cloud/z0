@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // Purchase is the schema of the lifecycle: new, paid, shipped, cancelled, and a reopen from anywhere.
@@ -25,37 +27,29 @@ func (Purchase) Fields() []Field {
 	}
 }
 
-func (Purchase) Moves() []Move {
-	return []Move{
-		MoveTo("pay", "status", "paid").From("new"),
-		MoveTo("ship", "status", "shipped").From("paid"),
-		MoveTo("cancel", "status", "cancelled").From("new", "paid").Input("cancel_reason").HighImpact(),
-		MoveAny("reopen", "status"),
+// Scopes declares billing:audit, a name no operation of the purchase names (scopes_auto_test).
+func (Purchase) Scopes() []string { return []string{"billing:audit"} }
+
+func (Purchase) Actions() []Action {
+	return []Action{
+		Act("pay").Sets("status", "paid").From("new"),
+		Act("ship").Sets("status", "shipped").From("paid"),
+		Act("cancel").Sets("status", "cancelled").From("new", "paid").Input("cancel_reason").HighImpact(),
+		Act("reopen").Sets("status"),
 	}
 }
 
 var orderSeen struct {
 	sync.Mutex
 	asked []string // "op/move" of every write the rule was asked about
-	deny  string   // the move the rule refuses
-	// denyReason makes the rule refuse a cancel whose new record holds a cancel_reason: what the probe, which leaves the input out, cannot see
-	denyReason bool
 }
 
-func (Purchase) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		orderSeen.Lock()
-		defer orderSeen.Unlock()
-		if req.Op != OpGet && req.Op != OpList {
-			orderSeen.asked = append(orderSeen.asked, string(req.Op)+"/"+req.Move)
-		}
-		if orderSeen.denyReason && req.Move == "cancel" && req.New["cancel_reason"] != nil {
-			return Deny(), nil
-		}
-		if orderSeen.deny != "" && req.Move == orderSeen.deny {
-			return Deny(), nil
-		}
-		return Allow(), nil
+// purchaseSpy records what Purchase's table is asked; its rows, allow-all unless a test activates others, answer.
+func purchaseSpy(_ context.Context, req Request) {
+	orderSeen.Lock()
+	defer orderSeen.Unlock()
+	if req.Op != OpGet && req.Op != OpList {
+		orderSeen.asked = append(orderSeen.asked, string(req.Op)+"/"+req.Action)
 	}
 }
 
@@ -99,10 +93,12 @@ func orderStatus(t *testing.T, body string) (status string, version string) {
 
 // TestTheOrderLifecycleIsMoves: the moves over REST, a raw PATCH on an edge as the move for the rule and the outbox, the batch, the
 // controls, the request id, and the refusals of a move from the wrong state.
+//
+//testhygiene:serial writes orderSeen, package state other tests share
 func TestTheOrderLifecycleIsMoves(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		s := &sink{}
-		_, ts := mk(t, []Interface{Purchase{}}, WithHandler(th("h1", s.handle)), quick)
+		_, ts := mk(t, []Interface{Purchase{}}, withHandler(th("h1", s.handle)), quick)
 		url := ts.URL + "/purchases"
 		c, _, b := hdo(t, "POST", url, `{}`)
 		var o struct{ ID string }
@@ -129,12 +125,12 @@ func TestTheOrderLifecycleIsMoves(t *testing.T) {
 		if got := askedSince(); got[len(got)-1] != "patch/pay" {
 			t.Errorf("the rule was asked %v for POST pay", got)
 		}
-		// a stale version is 412; the wrong state is a 400 move_refused, not offered either
+		// a stale version is 412; the wrong state is a 400 action_refused, not offered either
 		if c, _, b := hdo(t, "POST", one+"/pay", "", "If-Match", `"1"`); c != 412 {
 			t.Errorf("a stale pay: %d %s", c, b)
 		}
 		c, _, b = hdo(t, "POST", one+"/pay", "", "If-Match", `"2"`)
-		if c != 400 || !strings.Contains(b, "move_refused") {
+		if c != 400 || !strings.Contains(b, "action_refused") {
 			t.Errorf("pay from paid: %d %s", c, b)
 		}
 		if got := controlNamesOf(t, one); strings.Contains(strings.Join(got, " "), "pay") && !strings.Contains(strings.Join(got, " "), "ship") {
@@ -160,10 +156,10 @@ func TestTheOrderLifecycleIsMoves(t *testing.T) {
 			t.Errorf("the rule was asked %v for a plain patch", got)
 		}
 		// cancel from shipped is refused with its input named; reopen takes any state
-		if c, _, b := hdo(t, "POST", one+"/cancel", `{"cancel_reason":"late"}`, "If-Match", `"4"`); c != 400 || !strings.Contains(b, "move_refused") {
+		if c, _, b := hdo(t, "POST", one+"/cancel", `{"cancel_reason":"late"}`, "If-Match", `"4"`); c != 400 || !strings.Contains(b, "action_refused") {
 			t.Errorf("cancel from shipped: %d %s", c, b)
 		}
-		if c, _, b := hdo(t, "POST", one+"/reopen", `{"status":"shipped"}`, "If-Match", `"4"`); c != 400 || !strings.Contains(b, "move_refused") {
+		if c, _, b := hdo(t, "POST", one+"/reopen", `{"status":"shipped"}`, "If-Match", `"4"`); c != 400 || !strings.Contains(b, "action_refused") {
 			t.Errorf("reopen to the same value: %d %s", c, b)
 		}
 		if c, _, b := hdo(t, "POST", one+"/reopen", `{"status":"new"}`, "If-Match", `"4"`); c != 200 {
@@ -177,7 +173,7 @@ func TestTheOrderLifecycleIsMoves(t *testing.T) {
 		ev := waitEvents(t, s, 6)
 		var actions []string
 		for _, e := range ev {
-			actions = append(actions, e.Move)
+			actions = append(actions, e.Action)
 			if e.RequestID == "" && e.Op != OpCreate {
 				t.Errorf("an event with no request id: %+v", e)
 			}
@@ -194,15 +190,13 @@ func send2(t *testing.T, url, body string) (int, http.Header, string) {
 
 // TestARuleThatDeniesAMoveRefusesItAndHidesItsControl: the control and the write ask the rule the same Move.
 func TestARuleThatDeniesAMoveRefusesItAndHidesItsControl(t *testing.T) {
-	_, ts := memoryApp(t, []Interface{Purchase{}})
+	t.Parallel()
+	a, ts := postgresApp(t, []Interface{Purchase{}}, owned)
 	_, _, b := hdo(t, "POST", ts.URL+"/purchases", `{}`)
 	var o struct{ ID string }
 	_ = json.Unmarshal([]byte(b), &o)
 	one := ts.URL + "/purchases/" + o.ID
-	orderSeen.Lock()
-	orderSeen.deny = "cancel"
-	orderSeen.Unlock()
-	t.Cleanup(func() { orderSeen.Lock(); orderSeen.deny = ""; orderSeen.Unlock() })
+	activate(t, a, "", Purchase{}, denyAction("cancel"))
 	if got := strings.Join(controlNamesOf(t, one), " "); strings.Contains(got, "cancel") || !strings.Contains(got, "pay") {
 		t.Errorf("the controls with cancel denied: %s", got)
 	}
@@ -218,13 +212,14 @@ func TestARuleThatDeniesAMoveRefusesItAndHidesItsControl(t *testing.T) {
 // TestTheRequestIDIsOneForTheRequest: the header of the answer, an id taken from a proxy only when the option is on and it is a UUID
 // v4, and a replay that answers with the id of the first request.
 func TestTheRequestIDIsOneForTheRequest(t *testing.T) {
+	t.Parallel()
 	good := "0b9c8f6e-1d2a-4c3b-8a4d-5e6f70819a2b"
 	for _, on := range []bool{false, true} {
 		opts := []Option{}
 		if on {
 			opts = append(opts, WithRequestIDHeader())
 		}
-		_, ts := memoryApp(t, []Interface{Purchase{}}, opts...)
+		_, ts := postgresApp(t, []Interface{Purchase{}}, opts...)
 		_, h, _ := hdo(t, "GET", ts.URL+"/purchases", "", "X-Request-Id", good)
 		if got := h.Get("X-Request-Id"); (got == good) != on || got == "" {
 			t.Errorf("option %v: the id of a request that sent %s is %q", on, good, got)
@@ -234,7 +229,7 @@ func TestTheRequestIDIsOneForTheRequest(t *testing.T) {
 			t.Errorf("option %v: a bad id was kept: %q", on, got)
 		}
 	}
-	_, ts := memoryApp(t, []Interface{Purchase{}})
+	_, ts := postgresApp(t, []Interface{Purchase{}})
 	_, h1, b := hdo(t, "POST", ts.URL+"/purchases", `{}`, "Idempotency-Key", "k1")
 	_, h2, b2 := hdo(t, "POST", ts.URL+"/purchases", `{}`, "Idempotency-Key", "k1")
 	if h2.Get("Idempotent-Replayed") != "true" || b != b2 || h1.Get("X-Request-Id") == "" || h1.Get("X-Request-Id") != h2.Get("X-Request-Id") {
@@ -244,7 +239,8 @@ func TestTheRequestIDIsOneForTheRequest(t *testing.T) {
 
 // TestTwoRacingMovesHaveOneWinner: two pays with one version: one 200 and one 412.
 func TestTwoRacingMovesHaveOneWinner(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		_, ts := mk(t, []Interface{Purchase{}})
 		_, _, b := hdo(t, "POST", ts.URL+"/purchases", `{}`)
 		var o struct{ ID string }
@@ -267,54 +263,86 @@ func (Wrong) Fields() []Field {
 	return []Field{Enum("s").Values("a", "b").Default("a"), String("n").MaxLen(5).Optional(), String("free").MaxLen(5).Optional().Immutable(), String("gen").MaxLen(5).Generated(), Enum("fixed").Values("a", "b").Default("a").Immutable(), Enum("t").Values("a", "b").Default("a")}
 }
 
-var wrongMoves []Move
+var wrongMoves []Action
 
-func (Wrong) Moves() []Move { return wrongMoves }
+func (Wrong) Actions() []Action { return wrongMoves }
 
+//testhygiene:serial writes wrongMoves, package state other tests share
 func TestBadMovesAreRefusedAtStart(t *testing.T) {
-	for want, ms := range map[string][]Move{
-		"the name is one of the operations":  {MoveTo("patch", "s", "b").From("a")},
-		"the name is used by another move":   {MoveTo("proceed", "s", "b").From("a"), MoveTo("proceed", "s", "a").From("b")},
-		"is also the edge of another move":   {MoveTo("x", "s", "b").From("a"), MoveTo("y", "s", "b").From("a")},
-		"a move that goes nowhere":           {MoveTo("x", "s", "a").From("a")},
-		"is not a value of the Enum":         {MoveTo("x", "s", "zzz").From("a")},
-		"is no Enum field":                   {MoveTo("x", "n", "b").From("a")},
-		"needs From":                         {MoveTo("x", "s", "b")},
-		"is the field the move changes":      {MoveTo("x", "s", "b").From("a").Input("s")},
-		"cannot be written after the record": {MoveTo("x", "s", "b").From("a").Input("free")},
-		"is Immutable or Generated":          {MoveTo("x", "fixed", "b").From("a")},
-		"Input \"gen\" cannot be written":    {MoveTo("x", "s", "b").From("a").Input("gen")},
-		"is no field of the resource":        {MoveTo("x", "s", "b").From("a").Input("nope")},
-		"From \"zzz\" is not a value":        {MoveTo("x", "s", "b").From("zzz")},
-		"is the field of another move":       {MoveTo("x", "s", "b").From("a").Input("t"), MoveTo("y", "t", "b").From("a")},
-		"the name must match":                {MoveTo("Bad Name", "s", "b").From("a")},
-		"has another MoveAny":                {MoveAny("x", "s"), MoveAny("y", "s")},
+	t.Cleanup(func() { wrongMoves = nil })
+	for want, ms := range map[string][]Action{
+		"the name is one of the operations":                    {Act("patch").Sets("s", "b").From("a")},
+		"the name is used by another action":                   {Act("proceed").Sets("s", "b").From("a"), Act("proceed").Sets("s", "a").From("b")},
+		"is also the edge of another action":                   {Act("x").Sets("s", "b").From("a"), Act("y").Sets("s", "b").From("a")},
+		"an action that goes nowhere":                          {Act("x").Sets("s", "a").From("a")},
+		"is not a value of the Enum":                           {Act("x").Sets("s", "zzz").From("a")},
+		"is no Enum field":                                     {Act("x").Sets("n", "b").From("a")},
+		"needs From":                                           {Act("x").Sets("s", "b")},
+		"is the field the action changes":                      {Act("x").Sets("s", "b").From("a").Input("s")},
+		"Sets takes at most one value":                         {Act("x").Sets("s", "a", "b").From("a")},
+		"is Immutable, Generated, HookSet, a Digest or a hint": {Act("x").Sets("fixed", "b").From("a")},
+		"Input \"gen\" cannot be written":                      {Act("x").Sets("s", "b").From("a").Input("gen")},
+		"is no field of the resource":                          {Act("x").Sets("s", "b").From("a").Input("nope")},
+		"From \"zzz\" is not a value":                          {Act("x").Sets("s", "b").From("zzz")},
+		"is the field of another action":                       {Act("x").Sets("s", "b").From("a").Input("t"), Act("y").Sets("t", "b").From("a")},
+		"the name must match":                                  {Act("Bad Name").Sets("s", "b").From("a")},
+		"has another action with no To":                        {Act("x").Sets("s"), Act("y").Sets("s")},
 	} {
 		wrongMoves = ms
-		_, err := New([]Interface{Wrong{}}, InMemory())
+		_, err := pgNew(t, []Interface{Wrong{}}, allowAllSeed([]Interface{Wrong{}})...)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("moves %v: want an error with %q, got %v", ms, want, err)
 		}
 	}
 	// every action string and every route word is refused as a move's name
 	for _, name := range []string{"get", "list", "create", "update", "patch", "delete", "restore", "read", "search", "batch", "mcp", "healthz"} {
-		wrongMoves = []Move{MoveTo(name, "s", "b").From("a")}
-		if _, err := New([]Interface{Wrong{}}, InMemory()); err == nil || !strings.Contains(err.Error(), "the name is one of the operations") {
+		wrongMoves = []Action{Act(name).Sets("s", "b").From("a")}
+		if _, err := pgNew(t, []Interface{Wrong{}}, allowAllSeed([]Interface{Wrong{}})...); err == nil || !strings.Contains(err.Error(), "the name is one of the operations") {
 			t.Errorf("a move named %q: %v", name, err)
 		}
 	}
-	wrongMoves = []Move{MoveTo("x", "s", "b").From("a"), MoveAny("y", "s").Input("n")}
-	if a, err := New([]Interface{Wrong{}}, InMemory()); err != nil {
+	// an Immutable Input (its route alone changes it) and an action with no Sets are good
+	wrongMoves = []Action{Act("x").Sets("s", "b").From("a").Input("free"), Act("y").Sets("s").Input("n"), Act("z")}
+	if a, err := pgNew(t, []Interface{Wrong{}}, allowAllSeed([]Interface{Wrong{}})...); err != nil {
 		t.Errorf("good moves: %v", err)
 	} else {
 		a.Close()
 	}
 }
 
+// WrongHookSet has HookSet fields, for the actions that name them.
+type WrongHookSet struct{ Schema }
+
+func (WrongHookSet) Fields() []Field {
+	return []Field{Enum("s").Values("a", "b").Default("a"), Enum("hs").Values("a", "b").HookSet().Optional(), String("hx").MaxLen(5).HookSet().Optional()}
+}
+func (WrongHookSet) Hook() Hook {
+	return func(context.Context, Request, map[string]any) error { return nil }
+}
+func (WrongHookSet) Actions() []Action { return hookSetMoves }
+
+var hookSetMoves []Action // not wrongMoves: that one is read by the tests that list every schema
+
+// An action whose Input or whose field is a HookSet field can never run (every route answers 400 generated): New refuses it.
+//
+//testhygiene:serial writes hookSetMoves, package state other tests share
+func TestAnActionOfAHookSetFieldIsRefusedAtStart(t *testing.T) {
+	for want, ms := range map[string][]Action{
+		"Input \"hx\" cannot be written":                       {Act("x").Sets("s", "b").From("a").Input("hx")},
+		"is Immutable, Generated, HookSet, a Digest or a hint": {Act("x").Sets("hs", "b").From("a")},
+	} {
+		hookSetMoves = ms
+		_, err := pgNew(t, []Interface{WrongHookSet{}}, allowAllSeed([]Interface{WrongHookSet{}})...)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("moves %v: want an error with %q, got %v", ms, want, err)
+		}
+	}
+}
+
 // waitEvents waits for n events of a handler.
 func waitEvents(t *testing.T, s *sink, n int) []Event {
 	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(pgtest.Patience); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		s.mu.Lock()
 		got := append([]Event(nil), s.events...)
 		s.mu.Unlock()
@@ -328,8 +356,10 @@ func waitEvents(t *testing.T, s *sink, n int) []Event {
 
 // TestAMovePlusAnEditAsksTheRuleTwice: a PATCH that makes an edge and edits another field is the move and the plain patch to the
 // rule; a move with only its own input asks once.
+//
+//testhygiene:serial writes orderSeen, package state other tests share
 func TestAMovePlusAnEditAsksTheRuleTwice(t *testing.T) {
-	_, ts := memoryApp(t, []Interface{Purchase{}})
+	_, ts := postgresApp(t, []Interface{Purchase{}})
 	_, _, b := hdo(t, "POST", ts.URL+"/purchases", `{}`)
 	var o struct{ ID string }
 	_ = json.Unmarshal([]byte(b), &o)
@@ -360,19 +390,20 @@ func (Pairing) Fields() []Field {
 	return []Field{Enum("a").Values("x", "y").Default("x"), Enum("b").Values("p", "q").Default("p")}
 }
 
-func (Pairing) Moves() []Move {
-	return []Move{MoveTo("flip_a", "a", "y").From("x"), MoveTo("flip_b", "b", "q").From("p")}
+func (Pairing) Actions() []Action {
+	return []Action{Act("flip_a").Sets("a", "y").From("x"), Act("flip_b").Sets("b", "q").From("p")}
 }
 
 // TestAWriteThatMakesTwoMovesIsRefused: the moves of two fields in one write are one too many; each alone is fine.
 func TestAWriteThatMakesTwoMovesIsRefused(t *testing.T) {
-	_, ts := memoryApp(t, []Interface{Pairing{}})
+	t.Parallel()
+	_, ts := postgresApp(t, []Interface{Pairing{}})
 	_, _, b := hdo(t, "POST", ts.URL+"/pairings", `{}`)
 	var o struct{ ID string }
 	_ = json.Unmarshal([]byte(b), &o)
 	one := ts.URL + "/pairings/" + o.ID
 	merge := []string{"If-Match", `"1"`, "Content-Type", "application/merge-patch+json"}
-	if c, _, b := hdo(t, "PATCH", one, `{"a":"y","b":"q"}`, merge...); c != 400 || !strings.Contains(b, "move_refused") {
+	if c, _, b := hdo(t, "PATCH", one, `{"a":"y","b":"q"}`, merge...); c != 400 || !strings.Contains(b, "action_refused") {
 		t.Errorf("two moves in one patch: %d %s", c, b)
 	}
 	if c, _, b := hdo(t, "PATCH", one, `{"a":"y"}`, merge...); c != 200 {
@@ -382,26 +413,23 @@ func TestAWriteThatMakesTwoMovesIsRefused(t *testing.T) {
 
 // TestAMoveAnyRouteIsTheMoveItMakes: POST /purchases/{id}/reopen {"status":"paid"} makes the edge pay, so the rule, the scope check
 // and the outbox see pay (what a PATCH of the same body is), never the route's own name.
+//
+//testhygiene:serial writes orderSeen, package state other tests share
 func TestAMoveAnyRouteIsTheMoveItMakes(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		s := &sink{}
-		f := newScoped(t, mk, []Interface{Purchase{}}, WithHandler(th("h1", s.handle)), quick)
+		f := newScoped(t, mk, []Interface{Purchase{}}, withHandler(th("h1", s.handle, "purchase")), quick, owned) // not the tables' events
 		fresh := func() string {
 			_, _, b := f.call("admin|purchases:create", "POST", "/purchases", `{}`)
 			return "/purchases/" + idOf(t, b)
 		}
 		one := fresh()
-		orderSeen.Lock()
-		orderSeen.deny = "pay"
-		orderSeen.Unlock()
-		t.Cleanup(func() { orderSeen.Lock(); orderSeen.deny = ""; orderSeen.Unlock() })
-		if c, _, b := f.call("admin|purchases:read", "POST", one+"/reopen", `{"status":"paid"}`, "If-Match", `"1"`); c != 403 {
+		activate(t, f.app, ownerBearer, Purchase{}, denyAction("pay"))
+		if c, _, b := f.call("admin|purchases:read purchases:pay", "POST", one+"/reopen", `{"status":"paid"}`, "If-Match", `"1"`); c != 403 {
 			t.Errorf("a reopen to paid past a rule that denies pay: %d %s", c, b)
 		}
-		orderSeen.Lock()
-		orderSeen.deny = ""
-		orderSeen.Unlock()
-		c, h, b := f.call("u|purchases:reopen", "POST", one+"/reopen", `{"status":"paid"}`, "If-Match", `"1"`)
+		activate(t, f.app, ownerBearer, Purchase{}, "["+allowRow+"]")
+		c, h, b := f.call("u|purchases:read purchases:reopen", "POST", one+"/reopen", `{"status":"paid"}`, "If-Match", `"1"`)
 		wantScope(t, "a reopen to paid with only reopen", c, h, b, "purchases:pay")
 		askedSince()
 		if c, _, b := f.call("u|purchases:pay", "POST", one+"/reopen", `{"status":"paid"}`, "If-Match", `"1"`); c != 200 {
@@ -424,7 +452,7 @@ func TestAMoveAnyRouteIsTheMoveItMakes(t *testing.T) {
 		}
 		var actions []string
 		for _, e := range waitEvents(t, s, 5) {
-			actions = append(actions, e.Move)
+			actions = append(actions, e.Action)
 		}
 		if got := strings.Join(actions, ","); got != ",pay,,pay,reopen" {
 			t.Errorf("the actions of the events: %q", got)
@@ -432,15 +460,15 @@ func TestAMoveAnyRouteIsTheMoveItMakes(t *testing.T) {
 	})
 }
 
-// Steered has a hook that turns paid into shipped: the route pay is then the write of the edge ship.
+// Steered has a hook that turns paid into shipped: the route pay is then the write of the edge ship, which the route refuses.
 type Steered struct{ Schema }
 
 func (Steered) Fields() []Field {
 	return []Field{Enum("status").Values("new", "paid", "shipped").Default("new")}
 }
 
-func (Steered) Moves() []Move {
-	return []Move{MoveTo("pay", "status", "paid").From("new"), MoveTo("ship", "status", "shipped").From("paid", "new")}
+func (Steered) Actions() []Action {
+	return []Action{Act("pay").Sets("status", "paid").From("new"), Act("ship").Sets("status", "shipped").From("paid", "new")}
 }
 
 func (Steered) Hook() Hook {
@@ -457,23 +485,24 @@ var steeredSeen struct {
 	asked []string
 }
 
-func (Steered) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Op != OpGet && req.Op != OpList {
-			steeredSeen.Lock()
-			steeredSeen.asked = append(steeredSeen.asked, string(req.Op)+"/"+req.Move)
-			steeredSeen.Unlock()
-		}
-		return Allow(), nil
+// steeredSpy records what Steered's allow-all table is asked.
+func steeredSpy(_ context.Context, req Request) {
+	if req.Op != OpGet && req.Op != OpList {
+		steeredSeen.Lock()
+		steeredSeen.asked = append(steeredSeen.asked, string(req.Op)+"/"+req.Action)
+		steeredSeen.Unlock()
 	}
 }
 
-// TestAHookThatSteersTheRouteIsJudgedByTheFinalRecord: the route keeps only its From check; the move is the one the final record makes,
-// for the rule and the outbox, as a PATCH of the same body.
-func TestAHookThatSteersTheRouteIsJudgedByTheFinalRecord(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+// TestAHookThatSteersTheRouteIsRefused: a route is the write of its own move: a Hook that
+// turns pay into ship is a 400 action_refused and writes nothing; a PATCH of the same body is the move the final record makes, for the
+// rule and the outbox.
+//
+//testhygiene:serial writes steeredSeen, package state other tests share
+func TestAHookThatSteersTheRouteIsRefused(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		s := &sink{}
-		_, ts := mk(t, []Interface{Steered{}}, WithHandler(th("h2", s.handle)), quick)
+		_, ts := mk(t, []Interface{Steered{}}, withHandler(th("h2", s.handle)), quick)
 		fresh := func() string {
 			_, _, b := hdo(t, "POST", ts.URL+"/steereds", `{}`)
 			return ts.URL + "/steereds/" + idOf(t, b)
@@ -482,11 +511,10 @@ func TestAHookThatSteersTheRouteIsJudgedByTheFinalRecord(t *testing.T) {
 		steeredSeen.Lock()
 		steeredSeen.asked = nil
 		steeredSeen.Unlock()
-		c, _, b := hdo(t, "POST", one+"/pay", "", "If-Match", `"1"`)
-		if st, _ := orderStatus(t, b); c != 200 || st != "shipped" {
+		if c, _, b := hdo(t, "POST", one+"/pay", "", "If-Match", `"1"`); c != 400 || !strings.Contains(b, "action_refused") {
 			t.Fatalf("pay with a hook that ships: %d %s", c, b)
 		}
-		c, _, b = hdo(t, "PATCH", two, `{"status":"paid"}`, "If-Match", `"1"`, "Content-Type", "application/merge-patch+json")
+		c, _, b := hdo(t, "PATCH", two, `{"status":"paid"}`, "If-Match", `"1"`, "Content-Type", "application/merge-patch+json")
 		if st, _ := orderStatus(t, b); c != 200 || st != "shipped" {
 			t.Fatalf("the PATCH of the same body: %d %s", c, b)
 		}
@@ -494,17 +522,17 @@ func TestAHookThatSteersTheRouteIsJudgedByTheFinalRecord(t *testing.T) {
 		got := strings.Join(steeredSeen.asked, " ")
 		steeredSeen.Unlock()
 		if got != "patch/ship patch/ship" {
-			t.Errorf("the rule was asked %q: the route and its PATCH must ask the move the final record makes", got)
+			t.Errorf("the rule was asked %q: the refused route and the PATCH ask the move the final record makes", got)
 		}
 		var actions []string
-		for _, e := range waitEvents(t, s, 4) {
-			actions = append(actions, e.Move)
+		for _, e := range waitEvents(t, s, 3) {
+			actions = append(actions, e.Action)
 		}
-		if got := strings.Join(actions, ","); got != ",,ship,ship" {
+		if got := strings.Join(actions, ","); got != ",,ship" {
 			t.Errorf("the actions of the events: %q", got)
 		}
 		// the From of the route is still its check: pay from shipped is refused
-		if c, _, b := hdo(t, "POST", one+"/pay", "", "If-Match", `"2"`); c != 400 || !strings.Contains(b, "move_refused") {
+		if c, _, b := hdo(t, "POST", two+"/pay", "", "If-Match", `"2"`); c != 400 || !strings.Contains(b, "action_refused") {
 			t.Errorf("pay from shipped: %d %s", c, b)
 		}
 	})
@@ -516,19 +544,12 @@ type Owned struct{ Schema }
 func (Owned) Fields() []Field {
 	return []Field{Enum("status").Values("new", "paid").Default("new"), String("note").MaxLen(50).Optional()}
 }
-func (Owned) Moves() []Move { return []Move{MoveTo("pay", "status", "paid").From("new")} }
-func (Owned) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Op == OpPatch && req.Move == "" {
-			return Allow(Eq("created_by", req.Actor)), nil
-		}
-		return Allow(), nil
-	}
-}
+func (Owned) Actions() []Action { return []Action{Act("pay").Sets("status", "paid").From("new")} }
 
 // TestAMovePlusAnEditIsHeldToThePatchScope: eve may pay bob's record, not patch it, so her pay with an edit is refused.
 func TestAMovePlusAnEditIsHeldToThePatchScope(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		f := newScoped(t, mk, []Interface{Owned{}})
 		_, _, b := f.call("n-bob|", "POST", "/owneds", `{}`)
 		one := "/owneds/" + idOf(t, b)
@@ -541,35 +562,6 @@ func TestAMovePlusAnEditIsHeldToThePatchScope(t *testing.T) {
 	})
 }
 
-// Shaped denies the move pay unless the rule is asked a patch whose New holds the value the move ends in.
-type Shaped struct{ Schema }
-
-func (Shaped) Fields() []Field {
-	return []Field{Enum("status").Values("new", "paid").Default("new")}
-}
-func (Shaped) Moves() []Move { return []Move{MoveTo("pay", "status", "paid").From("new")} }
-func (Shaped) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Move == "pay" && (req.Op != OpPatch || req.New["status"] != "paid") {
-			return Deny(), nil
-		}
-		return Allow(), nil
-	}
-}
-
-// TestTheProbeAsksAMoveAsItsPatch: the control of a move is asked with the write it would make: a patch, New = Old plus the move's To.
-func TestTheProbeAsksAMoveAsItsPatch(t *testing.T) {
-	_, ts := memoryApp(t, []Interface{Shaped{}})
-	_, _, b := hdo(t, "POST", ts.URL+"/shapeds", `{}`)
-	one := ts.URL + "/shapeds/" + idOf(t, b)
-	if got := strings.Join(controlNamesOf(t, one), " "); !strings.Contains(got, "pay") {
-		t.Errorf("the controls of a new record: %s", got)
-	}
-	if c, _, b := hdo(t, "POST", one+"/pay", "", "If-Match", `"1"`); c != http.StatusOK {
-		t.Errorf("pay: %d %s", c, b)
-	}
-}
-
 // Two resources whose moves make one operationId, and a move whose id is the list operation of a resource.
 type (
 	FooBarBaz struct{ Schema }
@@ -577,20 +569,21 @@ type (
 	Listed    struct{ Schema }
 )
 
-func (FooBarBaz) Fields() []Field { return []Field{Enum("s").Values("a", "b").Default("a")} }
-func (BarBaz) Fields() []Field    { return []Field{Enum("s").Values("a", "b").Default("a")} }
-func (Listed) Fields() []Field    { return []Field{Enum("s").Values("a", "b").Default("a")} }
-func (FooBarBaz) Moves() []Move   { return []Move{MoveTo("run", "s", "b").From("a")} }
-func (BarBaz) Moves() []Move      { return []Move{MoveTo("run_foo", "s", "b").From("a")} }
-func (Listed) Moves() []Move      { return []Move{MoveTo("list_x", "s", "b").From("a")} }
-func (Listed) Plural() string     { return "x_listed" }
+func (FooBarBaz) Fields() []Field   { return []Field{Enum("s").Values("a", "b").Default("a")} }
+func (BarBaz) Fields() []Field      { return []Field{Enum("s").Values("a", "b").Default("a")} }
+func (Listed) Fields() []Field      { return []Field{Enum("s").Values("a", "b").Default("a")} }
+func (FooBarBaz) Actions() []Action { return []Action{Act("run").Sets("s", "b").From("a")} }
+func (BarBaz) Actions() []Action    { return []Action{Act("run_foo").Sets("s", "b").From("a")} }
+func (Listed) Actions() []Action    { return []Action{Act("list_x").Sets("s", "b").From("a")} }
+func (Listed) Plural() string       { return "x_listed" }
 
 func TestTwoMovesMayNotShareAnOperationID(t *testing.T) {
+	t.Parallel()
 	for name, schemas := range map[string][]Interface{
 		"two resources":          {FooBarBaz{}, BarBaz{}}, // run_foo_bar_baz twice
 		"the list of a resource": {Listed{}},              // list_x_listed
 	} {
-		if _, err := New(schemas, InMemory()); err == nil || !strings.Contains(err.Error(), "is another operation's") {
+		if _, err := pgNew(t, schemas, allowAllSeed(schemas)...); err == nil || !strings.Contains(err.Error(), "is another operation's") {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -598,8 +591,9 @@ func TestTwoMovesMayNotShareAnOperationID(t *testing.T) {
 
 // TestTheAnswerOfTheAuthLayerHasTheRequestID: a 401 has the X-Request-Id too, the request's own when the option trusts it.
 func TestTheAnswerOfTheAuthLayerHasTheRequestID(t *testing.T) {
+	t.Parallel()
 	good := "0b9c8f6e-1d2a-4c3b-8a4d-5e6f70819a2b"
-	f := newScoped(t, memoryApp, []Interface{Purchase{}}, WithRequestIDHeader())
+	f := newScoped(t, postgresApp, []Interface{Purchase{}}, WithRequestIDHeader())
 	for _, path := range []string{"/purchases", "/openapi.json", "/mcp"} {
 		c, h, _ := hdo(t, "GET", f.url+path, "")
 		if c != http.StatusUnauthorized || h.Get("X-Request-Id") == "" {
@@ -619,20 +613,22 @@ func TestTheAnswerOfTheAuthLayerHasTheRequestID(t *testing.T) {
 // TestAMoveWithNothingToInputIsPostedWithNoBody: no body and no Content-Type is the empty object, for a move whose Input is all
 // optional too.
 func TestAMoveWithNothingToInputIsPostedWithNoBody(t *testing.T) {
-	_, ts := memoryApp(t, []Interface{Purchase{}})
+	t.Parallel()
+	_, ts := postgresApp(t, []Interface{Purchase{}})
 	_, _, b := hdo(t, "POST", ts.URL+"/purchases", `{}`)
 	one := ts.URL + "/purchases/" + idOf(t, b)
 	if c, _, b := hdo(t, "POST", one+"/cancel", "", "If-Match", `"1"`); c != 200 {
 		t.Errorf("cancel (an optional input) with no body: %d %s", c, b)
 	}
-	if c, _, b := hdo(t, "POST", one+"/reopen", "", "If-Match", `"2"`); c != 400 || !strings.Contains(b, "move_refused") {
+	if c, _, b := hdo(t, "POST", one+"/reopen", "", "If-Match", `"2"`); c != 400 || !strings.Contains(b, "action_refused") {
 		t.Errorf("reopen (the field it ends in is the input) with no body: %d %s", c, b)
 	}
 }
 
 // TestOpenAPIAsksForTheBodyOfAMoveAnyOnly: a move that ends in the value of the body needs one; the others may be posted bare.
 func TestOpenAPIAsksForTheBodyOfAMoveAnyOnly(t *testing.T) {
-	_, ts := memoryApp(t, []Interface{Purchase{}})
+	t.Parallel()
+	_, ts := postgresApp(t, []Interface{Purchase{}})
 	_, _, b := hdo(t, "GET", ts.URL+"/openapi.json", "")
 	var doc struct {
 		Paths map[string]struct {

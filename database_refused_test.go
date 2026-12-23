@@ -43,34 +43,31 @@ func refusalServer(t *testing.T) (url string, logs *logBuffer) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool, err := pgxpool.New(t.Context(), scratch(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
 	ddl, err := migrate.DDL(rs)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{ddl, string(m[1]), `
+	pool, err := pgxpool.New(t.Context(), fromDDL(t, ddl, string(m[1]), `
 ALTER TABLE postings ADD CONSTRAINT amount_small CHECK (amount < 1000000);
 CREATE FUNCTION postings_extra() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
   IF NEW.amount = 777 THEN RAISE EXCEPTION 'seven is refused' USING DETAIL = NEW.pin, HINT = NEW.pin; END IF;
   IF NEW.amount = 666 THEN RAISE EXCEPTION 'broken' USING ERRCODE = 'XX000', DETAIL = NEW.pin; END IF;
+  IF NEW.amount = 888 THEN PERFORM ('9999999999999999999' || NEW.account)::bigint; END IF;
   RETURN NEW; END $$;
 CREATE TRIGGER postings_extra BEFORE INSERT OR UPDATE ON postings FOR EACH ROW EXECUTE FUNCTION postings_extra();
 CREATE FUNCTION postings_balanced() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
   IF NEW.amount = 555 THEN RAISE EXCEPTION 'the ledger does not balance' USING DETAIL = NEW.pin; END IF;
   RETURN NEW; END $$;
-CREATE CONSTRAINT TRIGGER postings_balanced AFTER INSERT ON postings DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION postings_balanced();`} {
-		if _, err := pool.Exec(t.Context(), s); err != nil {
-			t.Fatal(err)
-		}
+CREATE CONSTRAINT TRIGGER postings_balanced AFTER INSERT ON postings DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION postings_balanced();`))
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(pool.Close)
 	store, err := postgres.New(t.Context(), pool, rs)
 	if err != nil {
 		t.Fatal(err)
 	}
+	store.Keys = testKeys // the pin is sealed: a DETAIL that quotes NEW.pin quotes its seal
 	h, err := newHandler(rs, store, newConfig(nil))
 	if err != nil {
 		t.Fatal(err)
@@ -108,6 +105,8 @@ func posting(account, period, amount int) string {
 // A rule of the database that refuses a write (a RAISE EXCEPTION of a trigger, a CHECK) is a 422 database_refused whose detail is the
 // author's message or the constraint's name, in REST, in /batch and in MCP; neither the answer nor the log holds the row (a Secret of
 // it), and any other class of error is a 500 with its text in the log only.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestADatabaseRefusalIsA422(t *testing.T) {
 	url, logs := refusalServer(t)
 	refused := func(what string, code int, body, detail string) {
@@ -125,6 +124,10 @@ func TestADatabaseRefusalIsA422(t *testing.T) {
 	refused("a CHECK on the table, its Detail is the row", c, b, "amount_small")
 	c, b = rawSend(t, "POST", url+"/postings", posting(1, 202601, 777))
 	refused("a message with a Detail and a Hint", c, b, "seven is refused")
+	c, b = rawSend(t, "POST", url+"/postings", posting(1, 202601, 888)) // PostgreSQL's words quote the text: '99999999999999999991'
+	if refused("a cast of a text out of range", c, b, "a number is out of range of its column"); strings.Contains(b, "9999") {
+		t.Errorf("the answer to a cast out of range echoes the text: %s", b)
+	}
 
 	c, b = rawSend(t, "POST", url+"/postings", posting(1, 202601, 555))
 	refused("a deferred constraint trigger, at COMMIT", c, b, "the ledger does not balance")

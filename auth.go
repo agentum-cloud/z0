@@ -8,14 +8,17 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/textproto"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
+	dec "github.com/agentum-cloud/z0/internal/decision"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/rest"
 	"github.com/modelcontextprotocol/go-sdk/auth"
@@ -24,12 +27,16 @@ import (
 
 // Principal is who a verified token says is acting. Actor is what [WithActor] gets: never empty, valid text. When an AI agent acts for
 // a person, Actor is the person and Via names the agent: a resource that keeps its writers records both (Experimental). Scopes are the scopes
-// of the token, which z0 carries: a [Rule] reads them with [PrincipalFrom] and must deny when the scope it needs is missing, and z0
-// checks them itself against the names of the schema ([Scopes]) only when CheckScopes is true (Experimental), after the [Rule] and only
-// for a request that has a Principal. CheckScopes is for a verifier whose tokens carry the names the schema derives, as the identity
-// module's do; a verifier that wants every token checked sets it on each Principal it returns, and a token of an outside IdP leaves it
-// false, since its own scope names would refuse every request. Audience is what the token was issued for; z0 requires its own
-// address in it. Claims is what else the verifier keeps. Kind says whether the token is a person's, an agent's or a service's: the
+// of the token, which z0 carries: a row of a permission table reads them as $request.scopes and denies when the scope it needs is missing, and z0
+// checks them itself against the names of the schema ([Scopes]) whenever the token holds at least one name of the catalogue (the names the
+// schemas derive and the ones they declare with Scopes()) or CheckScopes is true (Experimental), after the table and only for a
+// request that has a Principal: such a token was issued for this API, so notes:read never deletes. A token whose names are all outside the
+// catalogue (openid, profile) and with no CheckScopes is judged by the table alone; contrib/identity/oidc sets CheckScopes on every token of an
+// outside IdP except one issued to the app's login client. A name is derived by this release of this app: a verifier whose
+// tokens outlive a schema change, or whose tokens must always be held to their scopes (as the identity module's keys are), sets CheckScopes
+// on each Principal it returns. Audience is what the token was issued for; z0 requires its own
+// address in it. Claims is what else the verifier keeps, except the claims of a flow's run, which the engine alone sets: z0 drops a token_kind
+// run and the claims run_id, key, node and trigger_key from what a verifier returns. Kind says whether the token is a person's, an agent's or a service's: the
 // issuer of the token sets it, and a verifier that leaves it empty gives [KindUnknown], which is never a person (Experimental).
 type Principal struct {
 	Actor       string
@@ -53,8 +60,9 @@ type Verifier func(ctx context.Context, token string) (Principal, error)
 var ErrInvalidToken = errors.New("invalid token")
 
 // Kind is what kind of caller a [Principal] is (Experimental). z0 only ever lowers a kind: a person ranks above an agent, an agent above
-// a service, a service above unknown and system, which a token never has. A [Rule] reads it as [Request].Kind and decides who may do what; z0 knows only the kind the token
-// declares: it cannot tell a person from an AI client that holds the person's own token.
+// a service, a service above unknown. A row of a permission table reads it as $request.kind and decides who may do what; z0 knows only the kind the token
+// declares: it cannot tell a person from an AI client that holds the person's own token. No request is z0 itself: a handler's write-back
+// without [WithPrincipal] is a service with no actor, which a row tells by $request.handler.
 type Kind = model.Kind
 
 const (
@@ -62,30 +70,83 @@ const (
 	KindPerson  Kind = model.KindPerson
 	KindAgent   Kind = model.KindAgent
 	KindService Kind = model.KindService
-	// KindSystem is the kind of a request z0 makes itself: a handler's write-back through its api without [WithPrincipal], and the mcp
-	// command over stdio with neither Z0_ACTOR nor WithAuth. Its actor is empty. A token never has it: a verifier's Principal with this
-	// kind is read as [KindUnknown], and [ParseKind] never returns it (Experimental).
-	KindSystem Kind = model.KindSystem
 )
 
 // ParseKind is the one reading of a kind from text, for a verifier that takes it from a claim or a column (Experimental): "person",
-// "agent" and "service" give their kinds, any other word, "system" included, is [KindUnknown]. It never fails and never widens.
+// "agent" and "service" give their kinds, any other word is [KindUnknown]. It never fails and never widens.
 func ParseKind(s string) Kind { return model.ParseKind(s) }
 
-type principalKey struct{}
+// NarrowKind is k, or ceiling when ceiling ranks lower (Experimental): the one order of the kinds, for a module that lowers one (the kind of
+// a token to its client's ceiling). A word that is not person, agent or service, on either side, gives [KindUnknown]. It grants nothing.
+func NarrowKind(k, ceiling Kind) Kind { return model.NarrowKind(k, ceiling) }
 
-// PrincipalFrom returns the [Principal] that the verifier of [WithAuth] gave the request ctx belongs to; false on a public path and
-// in an App without WithAuth.
+// PrincipalFrom returns the [Principal] that the verifier of [WithAuth] gave the request ctx belongs to; false on a public path, in an App
+// without WithAuth, and under a [WithActor] given after it (a new actor has no token). Its Scopes, Audience and Claims are deep copies (every
+// slice and map in them, a claim's value included): changing them changes nothing of the request.
 func PrincipalFrom(ctx context.Context) (Principal, bool) {
-	p, ok := ctx.Value(principalKey{}).(Principal)
-	return p, ok
+	a := model.ActorFrom(ctx)
+	p := principal(a)
+	p.Scopes, p.Audience, p.Claims = deepCopy(p.Scopes), deepCopy(p.Audience), deepCopy(p.Claims)
+	return p, a.Token != nil
+}
+
+// deepCopy is v with every slice and map it holds copied, at any depth (a pointer, a struct and a cycle are not followed: a verifier's claims
+// are JSON's values).
+func deepCopy[T any](v T) T {
+	return copyValue(reflect.ValueOf(&v).Elem()).Interface().(T)
+}
+
+func copyValue(v reflect.Value) reflect.Value {
+	switch v.Kind() {
+	case reflect.Interface:
+		if !v.IsNil() {
+			return copyValue(v.Elem())
+		}
+	case reflect.Slice:
+		if !v.IsNil() {
+			c := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
+			for i := range v.Len() {
+				c.Index(i).Set(copyValue(v.Index(i)))
+			}
+			return c
+		}
+	case reflect.Map:
+		if !v.IsNil() {
+			c := reflect.MakeMapWithSize(v.Type(), v.Len())
+			for it := v.MapRange(); it.Next(); {
+				c.SetMapIndex(it.Key(), copyValue(it.Value()))
+			}
+			return c
+		}
+	}
+	return v
+}
+
+// principal is the Principal of a: its token's part when it has one.
+func principal(a model.Actor) Principal {
+	p := Principal{Actor: a.ID, Via: a.Via, Kind: a.Kind}
+	if t := a.Token; t != nil {
+		p.Scopes, p.Audience, p.Claims, p.CheckScopes = t.Scopes, t.Audience, t.Claims, t.Check
+	}
+	return p
 }
 
 type authConfig struct {
 	resource string
 	verify   Verifier
+	code     string // the code mark the verifier runs under: model.NoOwner for WithAuth's, the plugin's for its Session's (set again whatever the request carried)
 	issuers  []string
-	anon     bool // WithAnonymous: a request with no Authorization header is a visitor (not on /mcp)
+	anon     bool            // WithAnonymous: a request with no Authorization header is a visitor (not on /mcp)
+	scopes   []string        // WithResourceScopes: what every 401 asks for and the metadata lists
+	pages    *pagesConfig    // WithPages: the prefix under which the session cookie is read, nil when none
+	names    map[string]bool // the catalogue: every scope name z0 derives, plus the ones WithDecisionTables names; set once by assemble
+}
+
+// checks is THE trigger of the automatic check of scopes: the verifier asked for it (CheckScopes), or the token
+// holds at least one name of the catalogue. It reads the Principal's CheckScopes and Scopes only: no verifier, audience or token kind.
+// Law: ScopeCheck.checked_exact
+func (a authConfig) checks(p Principal) bool {
+	return p.CheckScopes || slices.ContainsFunc(p.Scopes, func(s string) bool { return a.names[s] })
 }
 
 const (
@@ -94,14 +155,40 @@ const (
 )
 
 // anonErr is the declaration error of WithAnonymous, nil when it was not given or is right.
-func (c config) anonErr(rs []model.Resource) error {
+func (c config) anonErr() error {
 	switch {
 	case !c.anon:
 		return nil
 	case c.auths == 0:
 		return errors.New("WithAnonymous needs WithAuth: a visitor is a request with no token, in an app that asks for one")
-	case !slices.ContainsFunc(rs, func(r model.Resource) bool { return len(r.Public) > 0 }):
-		return errors.New("WithAnonymous is given and no resource declares Public(): name the reads a visitor may make, or drop the option")
+	}
+	return nil
+}
+
+// scopesErr is the declaration error of WithResourceScopes, nil when it was not given or is right.
+func (c config) scopesErr() error {
+	switch {
+	case c.resScopesGiven == 0:
+		return nil
+	case c.resScopesGiven > 1:
+		return errors.New("WithResourceScopes is given twice")
+	case c.auths == 0:
+		return errors.New("WithResourceScopes needs WithAuth: scopes are asked of a token")
+	case len(c.resScopes) == 0:
+		return errors.New("WithResourceScopes is given no scope: name some, or drop the option")
+	}
+	if len(c.resScopes) > model.MaxScopes {
+		return fmt.Errorf("WithResourceScopes is given more than %d scopes: a challenge names no more", model.MaxScopes)
+	}
+	for i, s := range c.resScopes {
+		switch {
+		case slices.Contains(c.resScopes[:i], s):
+			return fmt.Errorf("WithResourceScopes: %q is named twice", s)
+		case s == "offline_access" || s == "openid":
+			return fmt.Errorf("WithResourceScopes: %q is not a requirement of a resource: a client asks its authorization server for it on its own", s)
+		case model.ScopesOf(&model.ScopeError{Scopes: []string{s}}) == nil:
+			return fmt.Errorf("WithResourceScopes: %q is not a scope (RFC 6749 section 3.3: printable ASCII with no space, quote or backslash)", s)
+		}
 	}
 	return nil
 }
@@ -208,10 +295,10 @@ func (a authConfig) call(ctx context.Context, token string) (Principal, error) {
 	go func() {
 		defer func() {
 			if v := recover(); v != nil {
-				done <- result{err: fmt.Errorf("%w: %v", errPanic, v)}
+				done <- result{err: fmt.Errorf("%w (%T)", errPanic, v)} // the type, never the value, which may hold the token
 			}
 		}()
-		p, err := a.verify(ctx, token)
+		p, err := a.verify(model.WithCode(ctx, a.code), token)
 		done <- result{p, err}
 	}()
 	select {
@@ -240,20 +327,28 @@ func (a authConfig) admit(ctx context.Context, token, aud string) (Principal, in
 	case p.Actor == "" || !utf8.ValidString(p.Actor) || strings.ContainsRune(p.Actor, 0):
 		slog.ErrorContext(ctx, "z0: the verifier accepted a token and gave no valid actor")
 		return p, http.StatusInternalServerError
+	case strings.Contains(p.Actor, model.ViaSep) || strings.Contains(p.Via, model.ViaSep): // the separator of a chain is z0's: no token adds an id to a chain
+		slog.ErrorContext(ctx, "z0: the verifier accepted a token and gave an actor or a Via that holds the separator of a chain")
+		return p, http.StatusInternalServerError
 	case !oauthex.MatchesResource(p.Audience, aud):
 		return p, http.StatusUnauthorized
 	}
+	// The claims of a flow's run are core's own: only the engine puts them on a call (runCall), so a token kind run always has a run behind it and
+	// its guard. No token a verifier accepts carries them (docs/flow.md).
+	p.Claims = maps.Clone(p.Claims)
+	maps.DeleteFunc(p.Claims, func(k string, v any) bool {
+		return slices.Contains(runClaims, k) || k == "token_kind" && v == dec.TokenRun
+	})
 	return p, 0
 }
 
-// into is ctx with the principal and its actor, and the scopes to check when the token is to be checked.
+// runClaims are the claims of a flow's run beside its token kind, and the one of the read that starts a run: set by the engine alone.
+var runClaims = []string{"run_id", "key", "node", "trigger_key"}
+
+// into is ctx with the actor of p, which holds its token (see principal).
 func (a authConfig) into(ctx context.Context, p Principal) context.Context {
 	p.Kind = model.NarrowKind(p.Kind, KindPerson) // a word that is not a kind is unknown
-	ctx = model.WithActor(ctx, model.Actor{ID: p.Actor, Via: p.Via, Kind: p.Kind})
-	if p.CheckScopes {
-		ctx = model.WithScopeCheck(ctx, p.Scopes)
-	}
-	return context.WithValue(ctx, principalKey{}, p)
+	return model.WithActor(ctx, model.Actor{ID: p.Actor, Via: p.Via, Kind: p.Kind, Token: &model.Token{Scopes: p.Scopes, Audience: p.Audience, Claims: p.Claims, Check: a.checks(p)}, Handler: model.InternalFrom(ctx)})
 }
 
 // stdio verifies the Z0_TOKEN of the mcp command, once: the same shape and the same admission as the header of a request, for the
@@ -276,7 +371,7 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 	metaURL := func(suffix string) string { return u.Scheme + "://" + u.Host + wellKnown + u.Path + suffix }
 	// The metadata is public: the CORS of the SDK's handler (any origin) lets a browser client discover it.
 	metadata := func(suffix string) http.Handler {
-		h := auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{Resource: a.resource + suffix, AuthorizationServers: a.issuers, BearerMethodsSupported: []string{"header"}})
+		h := auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{Resource: a.resource + suffix, AuthorizationServers: a.issuers, BearerMethodsSupported: []string{"header"}, ScopesSupported: a.scopes})
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.Method {
 			case http.MethodGet, http.MethodOptions:
@@ -300,7 +395,7 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h, ok := public[r.URL.Path]; ok {
-			h.ServeHTTP(w, stripped(r, r.Context()))
+			h.ServeHTTP(w, a.pass(r, model.WithActor(r.Context(), model.Actor{}), false))
 			return
 		}
 		aud, meta := a.resource, metaURL("")
@@ -309,21 +404,26 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 		}
 		// The visitor is decided by the absence of the header and nothing else: another scheme, an empty value and a malformed one
 		// are refused below, never let in. The request keeps no Authorization header, so the cache rule is set on the way out.
-		headers := r.Header.Values("Authorization")
-		w = &cacheWriter{ResponseWriter: w, private: len(headers) > 0}
-		if a.anon && len(headers) == 0 && r.URL.Path != mcpPath {
-			ctx := rest.WithMetadata(model.WithActor(r.Context(), model.Actor{Anonymous: true}), meta)
-			next.ServeHTTP(w, stripped(r, ctx))
+		// Under the prefix of WithPages there is no visitor and every answer is no-store; a path that is not clean never reaches the pages.
+		headers, page := r.Header.Values("Authorization"), a.pages.under(r.URL.Path)
+		w = &cacheWriter{ResponseWriter: w, private: len(headers) > 0, page: page}
+		if page && !cleanPage(r.URL.Path) {
+			http.NotFound(w, r)
+			return
+		}
+		if a.anon && !page && len(headers) == 0 && r.URL.Path != mcpPath {
+			ctx := rest.WithMetadata(model.WithActor(r.Context(), model.Actor{Anonymous: true}), meta, a.scopes...)
+			next.ServeHTTP(w, a.pass(r, ctx, false))
 			return
 		}
 		refuse := func(status int, param, detail string) {
 			h := w.Header()
 			if status == http.StatusUnauthorized || status == http.StatusBadRequest {
-				ch := "Bearer "
-				if param != "" {
-					ch += `error="` + param + `", `
+				var scopes []string
+				if status == http.StatusUnauthorized {
+					scopes = a.scopes
 				}
-				h.Set("WWW-Authenticate", ch+`resource_metadata="`+meta+`"`)
+				h.Set("WWW-Authenticate", rest.BearerChallenge(param, meta, scopes))
 			}
 			if status == http.StatusServiceUnavailable {
 				h.Set("Retry-After", "1")
@@ -331,7 +431,11 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 			h.Set("Cache-Control", "no-store")
 			rest.Authentication(w, status, detail)
 		}
-		token, state := readHeader(r.Header.Values("Authorization"))
+		if page && len(headers) == 0 { // any Authorization header, whatever its scheme, is the API's (below); only none reads the cookie
+			a.pageSession(w, r, next, meta, refuse)
+			return
+		}
+		token, state := readHeader(headers)
 		switch state {
 		case absent:
 			refuse(http.StatusUnauthorized, "", "this path needs an access token: Authorization: Bearer <token>")
@@ -343,7 +447,10 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 		p, status := a.admit(r.Context(), token, aud)
 		switch status {
 		case 0:
-			next.ServeHTTP(w, stripped(r, a.into(rest.WithMetadata(r.Context(), meta), p)))
+			if r.URL.Path == mcpPath { // an MCP client acts at most as an agent, over HTTP as over stdio: a person who approves uses the API
+				p.Kind = model.NarrowKind(p.Kind, KindAgent)
+			}
+			next.ServeHTTP(w, a.pass(r, a.into(rest.WithMetadata(r.Context(), meta), p), page))
 		case http.StatusUnauthorized:
 			refuse(status, "invalid_token", "the access token is not accepted for this path")
 		case http.StatusServiceUnavailable:
@@ -360,6 +467,7 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 type cacheWriter struct {
 	http.ResponseWriter
 	private, sent bool
+	page          bool // under the prefix of WithPages: the identity may ride in the cookie, so every answer is no-store, Vary: Cookie, and refuses framing
 }
 
 func (c *cacheWriter) fix(code int) {
@@ -370,6 +478,13 @@ func (c *cacheWriter) fix(code int) {
 	h := c.Header()
 	h.Add("Vary", "Authorization")
 	switch {
+	case c.page:
+		h.Add("Vary", "Cookie")
+		h.Set("Cache-Control", "no-store")
+		// No page is shown inside another site's frame. Add, never Set: a browser applies every Content-Security-Policy header, so the page's
+		// own policy stays beside this directive.
+		h.Add("Content-Security-Policy", "frame-ancestors 'none'")
+		h.Set("X-Frame-Options", "DENY")
 	case code >= 400: // an error answer is stored by no cache, whoever asked
 		h.Set("Cache-Control", "no-store")
 	case c.private && !strings.Contains(h.Get("Cache-Control"), "no-store"):

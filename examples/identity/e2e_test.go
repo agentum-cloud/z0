@@ -1,7 +1,7 @@
 //go:build e2e
 
 // The end-to-end run of the example: it builds the app, starts it on a database of its own and reads its mail from its stdout, then walks
-// every flow of contrib/identity with HTTP and MCP. Run it with: go test -tags e2e -count=1 -v . (bin/check does, in about 3 s: it sets Z0_REQUIRE_PG, so the test fails when no PostgreSQL answers; without it the test is skipped, as the tests of the modules are)
+// every flow of contrib/identity with HTTP and MCP. Run it with: go test -tags e2e -count=1 -v . (bin/check does, in about 3 s; the test fails when no PostgreSQL answers)
 // Z0_TEST_PG is a PostgreSQL where the test may make and drop a database (default postgres://z0:z0@127.0.0.1:5464/postgres).
 package main
 
@@ -9,6 +9,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -18,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -25,6 +27,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // mailbox holds what the app printed as mail: "mail to=<address> purpose=<purpose> code=<code>".
@@ -50,10 +54,10 @@ func (m *mailbox) add(line string) {
 	m.mu.Unlock()
 }
 
-// take waits up to ten seconds for a mail to this address for this purpose that no step has read yet, and returns its code.
+// take waits up to pgtest.Patience for a mail to this address for this purpose that no step has read yet, and returns its code.
 func (m *mailbox) take(t *testing.T, to, purpose string) string {
 	t.Helper()
-	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		m.mu.Lock()
 		for _, x := range m.list {
 			if !x.taken && x.to == to && x.purpose == purpose {
@@ -76,38 +80,29 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(r)
 }
 
-func TestE2E(t *testing.T) {
+// logbuf is what the app wrote to its stderr and stdout, safe to read while it is still writing.
+type logbuf struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *logbuf) Write(p []byte) (int, error) { l.mu.Lock(); defer l.mu.Unlock(); return l.b.Write(p) }
+func (l *logbuf) String() string              { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
+
+// startApp makes a database of its own, applies the migrations, builds the app and starts it with the extra environment (NAME=value);
+// it returns the app's address, the mail it printed (Z0_SMTP_ADDR=print), what it logged and the database. Everything is undone when t ends.
+func startApp(t *testing.T, extra ...string) (base string, mail *mailbox, logs *logbuf, db *pgx.Conn) {
+	t.Helper()
 	ctx := context.Background()
-	admin := os.Getenv("Z0_TEST_PG")
-	if admin == "" {
-		admin = "postgres://z0:z0@127.0.0.1:5464/postgres"
-	}
-	dbName := fmt.Sprintf("z0_identity_e2e_%d", time.Now().UnixNano())
-	u, err := url.Parse(admin)
-	if err != nil {
-		t.Fatal(err)
-	}
-	conn, err := pgx.Connect(ctx, admin)
-	if err != nil {
-		if os.Getenv("Z0_REQUIRE_PG") != "" { // bin/check sets it: the gate fails when no PostgreSQL answers
-			t.Fatalf("no PostgreSQL at %s: %v", admin, err)
-		}
-		t.Skipf("no PostgreSQL at %s: %v", admin, err)
-	}
-	defer func() { _ = conn.Close(ctx) }()
-	if _, err := conn.Exec(ctx, "CREATE DATABASE "+dbName); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _, _ = conn.Exec(ctx, "DROP DATABASE "+dbName+" WITH (FORCE)") }()
-	u.Path = "/" + dbName
-	dbURL := u.String()
+	dbURL := pgtest.Scratch(t, "")
+	var err error
 
 	// the migrations as the README applies them: every file of z0/migrations, in the order of their names
-	db, err := pgx.Connect(ctx, dbURL)
+	db, err = pgx.Connect(ctx, dbURL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = db.Close(ctx) }()
+	t.Cleanup(func() { _ = db.Close(ctx) })
 	files, _ := filepath.Glob("z0/migrations/*.sql")
 	for _, f := range files {
 		sql, _ := os.ReadFile(f)
@@ -128,37 +123,57 @@ func TestE2E(t *testing.T) {
 	}
 	addr := l.Addr().String()
 	_ = l.Close()
-	base := "http://" + addr
+	base = "http://" + addr
 	app := exec.Command(bin)
-	app.Env = append(os.Environ(), "DATABASE_URL="+dbURL, "Z0_LISTEN="+addr, "Z0_RESOURCE="+base)
+	app.Env = append(os.Environ(), "DATABASE_URL="+dbURL, "Z0_LISTEN="+addr, "Z0_RESOURCE="+base, "APP_KEK="+strings.Repeat("5a", 32))
+	app.Env = append(app.Env, extra...)
 	stdout, _ := app.StdoutPipe()
-	var errs strings.Builder
-	app.Stderr = &errs
+	logs = &logbuf{}
+	app.Stderr = logs
 	if err := app.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = app.Process.Kill(); _ = app.Wait() }()
-	mail := &mailbox{}
+	t.Cleanup(func() { _ = app.Process.Kill(); _ = app.Wait() })
+	mail = &mailbox{}
 	go func() {
 		sc := bufio.NewScanner(stdout)
 		for sc.Scan() {
+			_, _ = fmt.Fprintln(logs, sc.Text())
 			if strings.HasPrefix(sc.Text(), "mail ") {
 				mail.add(sc.Text())
 			}
 		}
 	}()
-	for end := time.Now().Add(20 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); ; time.Sleep(100 * time.Millisecond) {
 		if res, err := http.Get(base + "/healthz"); err == nil {
 			_ = res.Body.Close()
 			break
 		}
 		if time.Now().After(end) {
-			t.Fatalf("the app did not start:\n%s", errs.String())
+			t.Fatalf("the app did not start:\n%s", logs.String())
 		}
 	}
+	return base, mail, logs, db
+}
+
+func TestE2E(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	base, mail, _, db := startApp(t, "Z0_SMTP_ADDR=print") // the steps read the code from the app's stdout
 
 	do := func(method, path, token, ctype, body string) (int, string, http.Header) {
 		t.Helper()
+		// SHIM: the steps below were written for POST /auth/password and /auth/email, the routes before they became the overrides POST
+		// /users/{id}/change_password and request_email_change. The old path is mapped to the new one, the id read from the token's own row (a key and
+		// an unknown token have none: the nil uuid, which the route answers 403 or 404 as the step wants).
+		if action, ok := strings.CutPrefix(path, "/auth/"); ok && method == "POST" && (action == "password" || action == "email") {
+			sum := sha256.Sum256([]byte(token))
+			var id string
+			if err := db.QueryRow(ctx, `SELECT coalesce((SELECT actor_id::text FROM token WHERE digest = $1), '00000000-0000-0000-0000-000000000000')`, hex.EncodeToString(sum[:])).Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			path = "/users/" + id + "/" + map[string]string{"password": "change_password", "email": "request_email_change"}[action]
+		}
 		req, _ := http.NewRequest(method, base+path, strings.NewReader(body))
 		if ctype == "" {
 			ctype = "application/json"
@@ -259,22 +274,22 @@ func TestE2E(t *testing.T) {
 	c, b, _ = do("GET", "/users/"+me, bob, "", "")
 	is("nor the record of the first user", c, 404, b)
 
-	// a key for a script and for an agent: notes:read, the API and /mcp
-	c, b, _ = do("POST", "/auth/keys", acc, "", fmt.Sprintf(`{"name":"agent","kind":"agent","scopes":["notes:read"],"audience":[%q,%q]}`, base, base+"/mcp"))
+	// a key for a script and for an agent: notes:read and notes:list (one scope for each operation), the API and /mcp
+	c, b, _ = do("POST", "/api_keys", acc, "", fmt.Sprintf(`{"name":"agent","kind":"agent","scopes":"notes:read notes:list","audience":"%s %s/mcp"}`, base, base))
 	is("POST /keys with the fresh login: 201", c, 201, b)
-	key := str(b, "key")
+	key := str(b, "digest") // core answers the key once, in the member digest
 	has("the key is a z0k_ key", key, "z0k_")
 	c, b, _ = do("GET", "/notes", key, "", "")
 	is("the key reads the notes", c, 200, b)
 	c, b, _ = do("POST", "/notes", key, "", `{"text":"nope"}`)
-	is("the key has no notes:write: 403", c, 403, b)
-	c, b, _ = do("POST", "/auth/keys", key, "", `{"name":"k2","scopes":["notes:read"]}`)
-	is("a key without identity:keys cannot make a key: 403", c, 403, b)
-	c, b, _ = do("POST", "/auth/keys", acc, "", fmt.Sprintf(`{"name":"keymaker","kind":"agent","scopes":["identity:keys"],"audience":[%q]}`, base))
-	is("a key that holds identity:keys is made", c, 201, b)
-	c, b, _ = do("POST", "/auth/keys", str(b, "key"), "", fmt.Sprintf(`{"name":"k3","kind":"agent","scopes":["identity:keys"],"audience":[%q]}`, base))
-	is("a key with identity:keys still cannot make a key: 403 forbidden (a key is not a login)", c, 403, b)
-	has("forbidden", b, `"forbidden"`)
+	is("the key has no notes:create: 403", c, 403, b)
+	c, b, _ = do("POST", "/api_keys", key, "", fmt.Sprintf(`{"name":"k2","kind":"agent","scopes":"notes:read","audience":%q}`, base))
+	is("a key without api_keys:create cannot make a key: 403", c, 403, b)
+	c, b, _ = do("POST", "/api_keys", acc, "", fmt.Sprintf(`{"name":"keymaker","kind":"agent","scopes":"api_keys:create api_keys:activate","audience":%q}`, base))
+	is("a key that holds api_keys:create is made", c, 201, b)
+	c, b, _ = do("POST", "/api_keys", str(b, "digest"), "", fmt.Sprintf(`{"name":"k3","kind":"agent","scopes":"api_keys:create","audience":%q}`, base))
+	is("a key with api_keys:create still cannot make a key: 403 forbidden (a key is not a login)", c, 403, b)
+	has("the row login-required refused it", b, `"login-required"`)
 	c, b, _ = do("POST", "/auth/password", key, "", fmt.Sprintf(`{"new":%q}`, "never used password"))
 	is("a key cannot change a password: 403", c, 403, b)
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "e2e", Version: "0"}, nil).Connect(ctx,
@@ -302,10 +317,19 @@ func TestE2E(t *testing.T) {
 	_ = cs.Close()
 	c, b, _ = do("POST", "/mcp", "", "", `{}`)
 	is("/mcp with no token: 401", c, 401, b)
-	c, b, _ = do("POST", "/auth/keys", acc, "", fmt.Sprintf(`{"name":"api only","kind":"agent","scopes":["notes:read"],"audience":[%q]}`, base))
+	c, b, _ = do("POST", "/api_keys", acc, "", fmt.Sprintf(`{"name":"api only","kind":"agent","scopes":"notes:read","audience":%q}`, base))
 	is("a key for the API only", c, 201, b)
-	c, b, _ = do("POST", "/mcp", str(b, "key"), "", `{}`)
+	c, b, _ = do("POST", "/mcp", str(b, "digest"), "", `{}`)
 	is("a key whose audience lacks /mcp is refused there", c, 401, b)
+	// the key-limit row of the seed: 100 live keys for one holder (three above are live); the 101st is refused
+	for i := 4; i <= 100; i++ {
+		c, b, _ = do("POST", "/api_keys", acc, "", fmt.Sprintf(`{"name":"k%d","kind":"agent","scopes":"notes:read","audience":%q}`, i, base))
+		if c != 201 {
+			t.Fatalf("FAIL  key %d is under the limit: status %d: %s", i, c, b)
+		}
+	}
+	c, b, _ = do("POST", "/api_keys", acc, "", fmt.Sprintf(`{"name":"k101","kind":"agent","scopes":"notes:read","audience":%q}`, base))
+	is("the 101st live key is refused by the key-limit row: 403", c, 403, b)
 
 	// refresh rotation, revoke
 	c, b, _ = do("POST", "/auth/token", "", "application/x-www-form-urlencoded", form("grant_type", "refresh_token", "refresh_token", ref))
@@ -354,16 +378,16 @@ func TestE2E(t *testing.T) {
 
 	// POST /password: a fresh login needs no current password, a stale one does (the test ages the tokens: 10 minutes is too long to wait)
 	// the throttle counts every login attempt, a good one too: 5 per 15 minutes for one email from one address. Start the count again.
-	if _, err := db.Exec(ctx, `DELETE FROM identity.attempt`); err != nil {
+	if _, err := db.Exec(ctx, `DELETE FROM attempt`); err != nil {
 		t.Fatal(err)
 	}
 	accB, _ := login("a second session", pw2, 200)
-	if _, err := db.Exec(ctx, `UPDATE identity.token SET auth_time = now() - interval '1 hour' WHERE actor = $1`, me); err != nil {
+	if _, err := db.Exec(ctx, `UPDATE token SET auth_time = now() - interval '1 hour' WHERE actor_id = $1`, me); err != nil {
 		t.Fatal(err)
 	}
 	c, b, hdr = do("POST", "/auth/password", acc3, "", fmt.Sprintf(`{"new":%q}`, pw3))
-	is("a stale session without the current password: 403", c, 403, b)
-	has("login_required", b, "login_required")
+	is("a stale session without the current password: 401", c, 401, b)
+	has("insufficient_user_authentication", b, "insufficient_user_authentication")
 	has("the step-up challenge", hdr.Get("WWW-Authenticate"), "insufficient_user_authentication")
 	c, b, _ = do("POST", "/auth/password", acc3, "", fmt.Sprintf(`{"current":"wrong password!","new":%q}`, pw3))
 	is("a stale session with a wrong current password is refused", c, 403, b)
@@ -388,17 +412,152 @@ func TestE2E(t *testing.T) {
 	has("invalid_credentials on /email", b, "invalid_credentials")
 	c, b, _ = do("POST", "/auth/email", acc4, "", `{"email":"ann2@example.com"}`)
 	is("POST /email from a fresh session: 202", c, 202, b)
-	c, b, _ = do("POST", "/auth/otp/verify", "", "", fmt.Sprintf(`{"challenge":%q,"email":"ann2@example.com","purpose":"change","code":%q}`, str(b, "challenge"), mail.take(t, "ann2@example.com", "verify")))
+	c, b, _ = do("POST", "/auth/otp/verify", "", "", fmt.Sprintf(`{"challenge":%q,"email":"ann2@example.com","purpose":"change","code":%q}`, str(b, "challenge"), mail.take(t, "ann2@example.com", "change")))
 	is("the code sent to the new address changes the address: 204", c, 204, b)
 	mail.take(t, email, "email_changed")
 
 	// a token is stored as its digest only
 	var n0 int
 	sum := sha256.Sum256([]byte(acc4))
-	if err := db.QueryRow(ctx, `SELECT count(*) FROM identity.token WHERE digest = $1`, sum[:]).Scan(&n0); err != nil || n0 != 1 {
-		t.Fatalf("FAIL  the digest of a token is not in identity.token: %d %v", n0, err)
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM token WHERE digest = $1`, hex.EncodeToString(sum[:])).Scan(&n0); err != nil || n0 != 1 {
+		t.Fatalf("FAIL  the digest of a token is not in token: %d %v", n0, err)
 	}
 	n++
 	fmt.Printf("PASS  %02d a token is stored as its digest\n", n)
 	fmt.Printf("e2e: %d checks passed\n", n)
+}
+
+// inbox reads the mail of a Mailpit (its API at api) sent to one address.
+type inbox struct {
+	api, to string
+	seen    map[string]bool
+}
+
+func (in *inbox) get(t *testing.T, path string, v any) {
+	t.Helper()
+	res, err := http.Get(in.api + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if err := json.NewDecoder(res.Body).Decode(v); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// take waits up to pgtest.Patience for a mail to the address that no step has read yet, checks its subject, and returns its text.
+func (in *inbox) take(t *testing.T, subject string) string {
+	t.Helper()
+	for end := time.Now().Add(pgtest.Patience); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+		var list struct {
+			Messages []struct{ ID, Subject string }
+		}
+		in.get(t, "/api/v1/search?query="+url.QueryEscape("to:"+in.to), &list)
+		for _, m := range list.Messages {
+			if in.seen[m.ID] {
+				continue
+			}
+			in.seen[m.ID] = true
+			var msg struct{ Text string }
+			in.get(t, "/api/v1/message/"+m.ID, &msg)
+			if m.Subject != subject {
+				t.Fatalf("the mail to %s has the subject %q, want %q", in.to, m.Subject, subject)
+			}
+			return msg.Text
+		}
+	}
+	t.Fatalf("no mail to %s in Mailpit", in.to)
+	return ""
+}
+
+// TestMail runs sign up, verify, login and a reset with the code read from a real inbox: the app sends with net/smtp to a Mailpit
+// (Z0_TEST_SMTP, default 127.0.0.1:1025; its API Z0_TEST_MAILPIT, default http://127.0.0.1:8025; `docker compose -p z0-identity-example up -d mailpit`).
+// Skipped when none answers, and a failure when Z0_REQUIRE_MAIL is set (bin/check sets it).
+func TestMail(t *testing.T) {
+	t.Parallel()
+	smtpAddr, api := os.Getenv("Z0_TEST_SMTP"), os.Getenv("Z0_TEST_MAILPIT")
+	if smtpAddr == "" {
+		smtpAddr = "127.0.0.1:1025"
+	}
+	if api == "" {
+		api = "http://127.0.0.1:8025"
+	}
+	if res, err := http.Get(api + "/api/v1/info"); err != nil {
+		if os.Getenv("Z0_REQUIRE_MAIL") != "" {
+			t.Fatalf("no Mailpit at %s: %v", api, err)
+		}
+		t.Skipf("no Mailpit at %s: %v", api, err)
+	} else {
+		_ = res.Body.Close()
+	}
+	base, _, logs, _ := startApp(t, "Z0_SMTP_ADDR="+smtpAddr)
+	email := fmt.Sprintf("ann%d@example.test", time.Now().UnixNano()) // one address per run: the inbox is shared and kept until Mailpit stops
+	in := &inbox{api: api, to: email, seen: map[string]bool{}}
+	post := func(path, body string) (int, string) {
+		t.Helper()
+		res, err := http.Post(base+path, "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(b)
+	}
+	challenge := func(path, body string) string {
+		t.Helper()
+		c, b := post(path, body)
+		var m struct{ Challenge string }
+		_ = json.Unmarshal([]byte(b), &m)
+		if c != 202 || m.Challenge == "" {
+			t.Fatalf("%s: status %d, body %s", path, c, b)
+		}
+		return m.Challenge
+	}
+	// the code is the one 8-digit run of the text; the text says what it is for and ends with the line the docs ask for
+	code := func(text, purpose string) string {
+		t.Helper()
+		if !strings.Contains(text, purpose) || !strings.HasSuffix(strings.TrimSpace(text), "If you did not ask for this, ignore this message.") {
+			t.Fatalf("the mail does not say what the code is for, or lacks the closing line:\n%s", text)
+		}
+		m := regexp.MustCompile(`\b\d{8}\b`).FindString(text)
+		if m == "" {
+			t.Fatalf("no code in the mail:\n%s", text)
+		}
+		return m
+	}
+	const pw1, pw2 = "correct horse battery", "a new password 123"
+	login := func(password string) int {
+		c, _ := post("/auth/login", fmt.Sprintf(`{"email":%q,"password":%q}`, email, password))
+		return c
+	}
+
+	ch := challenge("/auth/signup", fmt.Sprintf(`{"email":%q,"password":%q}`, email, pw1))
+	if c := login(pw1); c != 401 {
+		t.Fatalf("login before the address is proved: %d, want 401", c)
+	}
+	codes := []string{code(in.take(t, "Verify your email address"), "verify your email address")}
+	if c, b := post("/auth/otp/verify", fmt.Sprintf(`{"challenge":%q,"email":%q,"purpose":"verify","code":%q}`, ch, email, codes[0])); c != 200 {
+		t.Fatalf("verify: %d %s", c, b)
+	}
+	if c := login(pw1); c != 200 {
+		t.Fatalf("login after verify: %d, want 200", c)
+	}
+
+	ch = challenge("/auth/otp", fmt.Sprintf(`{"email":%q,"purpose":"reset"}`, email))
+	codes = append(codes, code(in.take(t, "Reset your password"), "reset your password"))
+	if c, b := post("/auth/otp/verify", fmt.Sprintf(`{"challenge":%q,"email":%q,"purpose":"reset","code":%q,"password":%q}`, ch, email, codes[1], pw2)); c != 200 {
+		t.Fatalf("reset: %d %s", c, b)
+	}
+	if c := login(pw1); c != 401 {
+		t.Fatalf("login with the old password after a reset: %d, want 401", c)
+	}
+	if c := login(pw2); c != 200 {
+		t.Fatalf("login with the new password: %d, want 200", c)
+	}
+	time.Sleep(200 * time.Millisecond) // give a late write of the app's log a moment
+	for _, c := range codes {
+		if strings.Contains(logs.String(), c) {
+			t.Fatalf("a code is in the app's log:\n%s", logs.String())
+		}
+	}
 }

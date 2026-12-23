@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // numbered has a Generated field with a Comment and a field that is not Generated.
@@ -24,6 +24,7 @@ var numbered = model.Resource{
 }
 
 func TestAGeneratedFieldIsSaidInOpenAPIAndTheForms(t *testing.T) {
+	t.Parallel()
 	raw, err := OpenAPI([]model.Resource{numbered})
 	if err != nil {
 		t.Fatal(err)
@@ -55,7 +56,7 @@ func TestAGeneratedFieldIsSaidInOpenAPIAndTheForms(t *testing.T) {
 		t.Error("an app with no Generated field says something about it in OpenAPI")
 	}
 
-	h, err := Handler([]model.Resource{numbered}, memstore.New(numbered))
+	h, err := Handler([]model.Resource{numbered}, testdb.NewStore(t, numbered))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,6 +76,7 @@ func TestAGeneratedFieldIsSaidInOpenAPIAndTheForms(t *testing.T) {
 
 // A resource with a hook documents the 422 of its delete and its restore, which the hook may refuse; one with none does not.
 func TestADeleteAndARestoreOfAHookedResourceDocumentTheRefusal(t *testing.T) {
+	t.Parallel()
 	hooked := numbered
 	hooked.Hook = func(context.Context, model.Request, map[string]any) error { return nil }
 	for _, c := range []struct {

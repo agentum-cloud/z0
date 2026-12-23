@@ -4,7 +4,6 @@
 package z0
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -18,21 +17,13 @@ type Deed struct{ Schema }
 func (Deed) Fields() []Field {
 	return []Field{Enum("state").Values("draft", "filed").Default("draft"), String("note").Optional()}
 }
-func (Deed) Moves() []Move    { return []Move{MoveTo("file", "state", "filed").From("draft")} }
-func (Deed) HighImpact() []Op { return []Op{OpDelete} }
-
-func (Deed) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-}
+func (Deed) Actions() []Action { return []Action{Act("file").Sets("state", "filed").From("draft")} }
+func (Deed) HighImpact() []Op  { return []Op{OpDelete} }
 
 // Jotting declares nothing high impact.
 type Jotting struct{ Schema }
 
 func (Jotting) Fields() []Field { return []Field{String("note").Optional()} }
-
-func (Jotting) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-}
 
 type patchHigh struct{ Schema }
 
@@ -99,6 +90,7 @@ func highID(t *testing.T, body string) string {
 // plain delete carry no member at all, and the collection and the batch (which are never high impact) carry none. In the request
 // body of /batch the variant of such an operation is marked, and no other.
 func TestAHighImpactRowIsMarkedOnEverySurface(t *testing.T) {
+	t.Parallel()
 	ops, err := Operations([]Interface{Purchase{}, Deed{}})
 	if err != nil {
 		t.Fatal(err)
@@ -108,12 +100,12 @@ func TestAHighImpactRowIsMarkedOnEverySurface(t *testing.T) {
 		effects[o.Resource+"."+o.Name] = o.Effect
 	}
 	for key, want := range map[string]Effect{"deed.delete": EffectHighImpact, "deed.patch": EffectWrite, "purchase.delete": EffectWrite,
-		"purchase.cancel": EffectHighImpact, "purchase.pay": EffectWrite, "deed.restore": EffectWrite, "deed.file": EffectWrite, ".batch": EffectWrite} {
+		"deed.erase": EffectHighImpact, "purchase.erase": EffectWrite, "purchase.cancel": EffectHighImpact, "purchase.pay": EffectWrite, "deed.restore": EffectWrite, "deed.file": EffectWrite, ".batch": EffectWrite} {
 		if effects[key] != want {
 			t.Errorf("%s: effect %q, want %q", key, effects[key], want)
 		}
 	}
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		_, ts := mk(t, []Interface{Purchase{}, Deed{}})
 		hyper := []string{"Accept", "application/vnd.z0+json"}
 		pid := highID(t, func() string { _, _, b := hdo(t, "POST", ts.URL+"/purchases", `{}`); return b }())
@@ -159,7 +151,7 @@ func TestAHighImpactRowIsMarkedOnEverySurface(t *testing.T) {
 		for _, c := range []struct {
 			path, method string
 			high         bool
-		}{{"/deeds/{id}", "delete", true}, {"/deeds/{id}", "get", false}, {"/deeds/{id}", "put", false}, {"/deeds/{id}/restore", "post", false}, {"/deeds/{id}/file", "post", false},
+		}{{"/deeds/{id}", "delete", true}, {"/deeds/{id}", "get", false}, {"/deeds/{id}", "put", false}, {"/deeds/{id}/restore", "post", false}, {"/deeds/{id}/erase", "post", true}, {"/purchases/{id}/erase", "post", false}, {"/deeds/{id}/file", "post", false},
 			{"/purchases/{id}", "delete", false}, {"/purchases/{id}/cancel", "post", true}, {"/purchases/{id}/pay", "post", false}, {"/batch", "post", false}} {
 			var op map[string]any
 			if err := json.Unmarshal(oa.Paths[c.path][c.method], &op); err != nil {
@@ -199,7 +191,7 @@ func TestAHighImpactRowIsMarkedOnEverySurface(t *testing.T) {
 			}
 		}
 		slices.Sort(markedVariants)
-		if want := []string{"deeds delete true", "purchases cancel true"}; len(variants) <= len(want) || !slices.Equal(markedVariants, want) {
+		if want := []string{"deeds delete true", "deeds erase true", "purchases cancel true"}; len(variants) <= len(want) || !slices.Equal(markedVariants, want) {
 			t.Errorf("of %d /batch variants these are marked: %q, want %q", len(variants), markedVariants, want)
 		}
 		if strings.Contains(spec, `"x-z0-high-impact":false`) || strings.Contains(spec, `"high_impact":false`) {
@@ -216,7 +208,8 @@ func TestAHighImpactRowIsMarkedOnEverySurface(t *testing.T) {
 
 // TestAnAppWithNoHighImpactRowWritesNoMember: no OpenAPI extension and no control member, so its documents are what they were.
 func TestAnAppWithNoHighImpactRowWritesNoMember(t *testing.T) {
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		_, ts := mk(t, []Interface{Jotting{}})
 		id := highID(t, func() string { _, _, b := hdo(t, "POST", ts.URL+"/jottings", `{}`); return b }())
 		for _, url := range []string{"/jottings/" + id, "/jottings", "/", "/openapi.json"} {
@@ -231,6 +224,7 @@ func TestAnAppWithNoHighImpactRowWritesNoMember(t *testing.T) {
 // TestHighImpactNamesOnlyTheDelete: any other operation, an empty list and a method of another signature refuse the start with a
 // line that says what to name.
 func TestHighImpactNamesOnlyTheDelete(t *testing.T) {
+	t.Parallel()
 	_, err := Operations([]Interface{patchHigh{}})
 	if err == nil || !strings.Contains(err.Error(), `HighImpact() names patch: only OpDelete may be declared high impact`) {
 		t.Errorf("OpPatch: %v", err)
@@ -255,6 +249,7 @@ func TestHighImpactNamesOnlyTheDelete(t *testing.T) {
 // TestAControlIsMarkedExactlyWhenItsCatalogueRowIsHighImpact: the one source. Over every record and collection of the schemas below,
 // a control carries high_impact if and only if the catalogue row of the same resource and name has the effect high_impact.
 func TestAControlIsMarkedExactlyWhenItsCatalogueRowIsHighImpact(t *testing.T) {
+	t.Parallel()
 	schemas := []Interface{Purchase{}, Deed{}, Jotting{}}
 	ops, err := Operations(schemas)
 	if err != nil {
@@ -264,7 +259,7 @@ func TestAControlIsMarkedExactlyWhenItsCatalogueRowIsHighImpact(t *testing.T) {
 	for _, o := range ops {
 		effects[o.Resource+"."+o.Name] = o.Effect
 	}
-	onBothStores(t, func(t *testing.T, mk appMaker) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
 		_, ts := mk(t, schemas)
 		hyper := []string{"Accept", "application/vnd.z0+json"}
 		seen := 0

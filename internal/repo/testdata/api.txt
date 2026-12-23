@@ -1,8 +1,28 @@
 // The exported declarations of package z0, and the members of the types it aliases from internal/model. No comment, no body.
 
+func Act(name string) Action
+
+type Action struct {
+	// contains filtered or unexported fields
+}
+
+func (m Action) Comment(text string) Action
+
+func (m Action) From(values ...string) Action
+
+func (m Action) HighImpact() Action
+
+func (m Action) Input(fields ...string) Action
+
+func (m Action) Sets(field string, to ...string) Action
+
+func (m Action) Target() (name, field, to string)
+
 func All(fs ...Filter) Filter
 
-func Allow(filters ...Filter) Decision
+func Allowed(ctx context.Context, req Request, p Principal) error
+
+func AllowedIn(ctx context.Context, tx pgx.Tx, req Request, p Principal) error
 
 func Any(fs ...Filter) Filter
 
@@ -16,7 +36,21 @@ type App struct {
 
 func (a *App) Close()
 
+func (a *App) Context(ctx context.Context) context.Context
+
+func (a *App) RefoldSearch(ctx context.Context, resource string) error
+
+func (a *App) Rewrap(ctx context.Context) (int, error)
+
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request)
+
+func As(p Principal) Authority
+
+func AsHandler(h Handler) Authority
+
+func AsHandlerFor(h Handler, p Principal) Authority
+
+func At(ctx context.Context) time.Time
 
 type Author = model.Author
 
@@ -25,11 +59,27 @@ type Author struct {
 	Via   string `json:"via,omitempty"`
 }
 
+type Authority struct {
+	// contains filtered or unexported fields
+}
+
+type Body []Field
+
+func (b Body) Check(rec map[string]any) error
+
+func (b Body) Pick(rec map[string]any) map[string]any
+
+func (b Body) Read(w http.ResponseWriter, r *http.Request) (map[string]any, bool)
+
+func (b Body) Schema() map[string]any
+
 func Bool(name string) *FieldBuilder
 
 func CIDR(name string) *FieldBuilder
 
 func CheckSetting(ctx context.Context, key string, raw json.RawMessage) error
+
+func Code(err error) string
 
 type Cond struct {
 	// contains filtered or unexported fields
@@ -41,27 +91,25 @@ type Condition struct {
 
 func (c Condition) Bind(env Env) (Filter, error)
 
-func (c Condition) Check(d Decl, mode Mode) error
+func (c Condition) Check(d Decl, inputs ...Input) error
 
 func (c Condition) MarshalJSON() ([]byte, error)
 
 type ConditionError = condition.Error
 
+func ConditionFields(s Interface) ([]FieldInfo, error)
+
 func Date(name string) *FieldBuilder
 
 func Decimal(name string, precision, scale int) *FieldBuilder
-
-type Decision = model.Decision
-
-type Decision struct {
-	// contains filtered or unexported fields
-}
 
 type Decl map[string][]FieldInfo
 
 func DeclaredSettings(ctx context.Context) []SettingInfo
 
-func Deny() Decision
+func DigestOf(value string) string
+
+func Do(ctx context.Context, auth Authority, fn func(tx Tx) error, opts ...TxOption) error
 
 func Domain(name string) *FieldBuilder
 
@@ -73,6 +121,10 @@ type EdgeBuilder struct {
 	// contains filtered or unexported fields
 }
 
+func (b *EdgeBuilder) Cascade() *EdgeBuilder
+
+func (b *EdgeBuilder) HookSet() *EdgeBuilder
+
 func (b *EdgeBuilder) Immutable() *EdgeBuilder
 
 func (b *EdgeBuilder) Optional() *EdgeBuilder
@@ -80,6 +132,8 @@ func (b *EdgeBuilder) Optional() *EdgeBuilder
 func (b *EdgeBuilder) Part() *EdgeBuilder
 
 func (b *EdgeBuilder) Ref(name string) *EdgeBuilder
+
+func (b *EdgeBuilder) Strict() *EdgeBuilder
 
 func (b *EdgeBuilder) Unique() *EdgeBuilder
 
@@ -99,36 +153,64 @@ func Enum(name string) *FieldBuilder
 
 type Env struct {
 	At    time.Time
-	Mode  Mode
 	Slots map[string]Slot
+
+	Inputs []Input
 }
 
 func Eq(field string, v any) Filter
 
+var ErrAsRule = model.ErrAsRule
+
+var ErrForbidden = model.ErrForbidden
+
+var (
+	ErrNotFound = model.ErrNotFound
+
+	ErrInvalid = errors.New("z0: invalid record")
+)
+
 var ErrInvalidToken = errors.New("invalid token")
 
+var ErrLastOwner = model.ErrLastOwner
+
 var ErrNoWriter = model.ErrNoWriter
+
+var (
+	ErrContention = model.ErrContention
+
+	ErrTimeout = model.ErrTimeout
+
+	ErrOutcomeUnknown = model.ErrOutcomeUnknown
+)
+
+var ErrUndetermined = model.ErrUndetermined
 
 type Event = model.Event
 
 type Event struct {
-	ID        string
-	Resource  string
-	RecordID  string
-	Op        Op
-	Version   int64
-	Actor     string
-	At        time.Time
-	Move      string
-	RequestID string
-	Tags      []string
-	Attempt   int
+	ID         string
+	Resource   string
+	RecordID   string
+	Op         Op
+	Version    int64
+	Actor      string
+	At         time.Time
+	Action     string
+	RequestID  string
+	InternalBy string
+	Kind       Kind
+	Via        string
+	Tags       []string
+	Attempt    int
 	// contains filtered or unexported fields
 }
 
-func Exists(resource, refField string, fs ...Filter) Filter
+func (e Event) MarshalJSON() ([]byte, error)
 
-func ExistsSlot(resource string) string
+func (e Event) Type() string
+
+func (*Event) UnmarshalJSON([]byte) error
 
 type Field interface {
 	Info() FieldInfo
@@ -141,17 +223,29 @@ type FieldBuilder struct {
 
 func (b *FieldBuilder) Accept(types ...string) *FieldBuilder
 
+func (b *FieldBuilder) Check(cond string) *FieldBuilder
+
 func (b *FieldBuilder) Comment(text string) *FieldBuilder
 
 func (b *FieldBuilder) Default(v any) *FieldBuilder
+
+func (b *FieldBuilder) Digest(prefix string) *FieldBuilder
 
 func (b *FieldBuilder) Filter() *FieldBuilder
 
 func (b *FieldBuilder) Generated() *FieldBuilder
 
+func (b *FieldBuilder) GeneratedAs(expr string) *FieldBuilder
+
+func (b *FieldBuilder) HintOf(digest string, n int) *FieldBuilder
+
+func (b *FieldBuilder) HookSet() *FieldBuilder
+
 func (b *FieldBuilder) Immutable() *FieldBuilder
 
 func (b *FieldBuilder) Info() FieldInfo
+
+func (b *FieldBuilder) Label(text string) *FieldBuilder
 
 func (b *FieldBuilder) Max(n int64) *FieldBuilder
 
@@ -163,7 +257,15 @@ func (b *FieldBuilder) Min(n int64) *FieldBuilder
 
 func (b *FieldBuilder) MinLen(n int) *FieldBuilder
 
+func (b *FieldBuilder) NotEdge() *FieldBuilder
+
 func (b *FieldBuilder) Optional() *FieldBuilder
+
+func (b *FieldBuilder) Pattern(re string) *FieldBuilder
+
+func (b *FieldBuilder) PreviousOf(digest string, window *Setting[time.Duration]) *FieldBuilder
+
+func (b *FieldBuilder) Search() *FieldBuilder
 
 func (b *FieldBuilder) Secret() *FieldBuilder
 
@@ -171,7 +273,11 @@ func (b *FieldBuilder) Sort() *FieldBuilder
 
 func (b *FieldBuilder) Strict() *FieldBuilder
 
+func (b *FieldBuilder) Title() *FieldBuilder
+
 func (b *FieldBuilder) Unique() *FieldBuilder
+
+func (b *FieldBuilder) UntilOf(digest string) *FieldBuilder
 
 func (b *FieldBuilder) Values(v ...string) *FieldBuilder
 
@@ -187,26 +293,39 @@ type FieldInfo struct {
 	Secret bool
 	Enum   bool
 	Scale  int
+	Target string
 }
+
+func Fields(names ...string) Index
 
 func File(name string) *FieldBuilder
 
 type Filter = model.Cond
 
 type FormField struct {
-	Name        string `json:"name"`
-	Type        string `json:"type"`
-	Required    bool   `json:"required,omitempty"`
-	Default     any    `json:"default,omitempty"`
-	Options     any    `json:"options,omitempty"`
-	MinLength   *int   `json:"minLength,omitempty"`
-	MaxLength   *int   `json:"maxLength,omitempty"`
-	Minimum     any    `json:"minimum,omitempty"`
-	Maximum     any    `json:"maximum,omitempty"`
-	WriteOnly   bool   `json:"writeOnly,omitempty"`
-	ReadOnly    bool   `json:"readOnly,omitempty"`
-	Immutable   bool   `json:"immutable,omitempty"`
-	Description string `json:"description,omitempty"`
+	Name        string   `json:"name"`
+	Type        string   `json:"type"`
+	Required    bool     `json:"required,omitempty"`
+	Default     any      `json:"default,omitempty"`
+	Options     any      `json:"options,omitempty"`
+	List        bool     `json:"list,omitempty"`
+	MinItems    int      `json:"minItems,omitempty"`
+	MaxItems    int      `json:"maxItems,omitempty"`
+	MinLength   *int     `json:"minLength,omitempty"`
+	MaxLength   *int     `json:"maxLength,omitempty"`
+	Minimum     any      `json:"minimum,omitempty"`
+	Maximum     any      `json:"maximum,omitempty"`
+	WriteOnly   bool     `json:"writeOnly,omitempty"`
+	ReadOnly    bool     `json:"readOnly,omitempty"`
+	Immutable   bool     `json:"immutable,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Strict      bool     `json:"strict,omitempty"`
+	Precision   int      `json:"precision,omitempty"`
+	Scale       *int     `json:"scale,omitempty"`
+	Accept      []string `json:"accept,omitempty"`
+	MaxSize     int64    `json:"maxSize,omitempty"`
+	Label       string   `json:"label,omitempty"`
+	Title       bool     `json:"title,omitempty"`
 }
 
 func Gt(field string, v any) Filter
@@ -220,16 +339,21 @@ type Handler struct {
 
 	Resources []string
 
-	Match func(Request) []string
+	Match func(ctx context.Context, r Request) []string
 
 	Runners int
 
 	Lease time.Duration
 
 	Attempts int
-}
 
-func HoldsScope(held []string, want string) bool
+	Needs []Need
+
+	Only []Need
+
+	Confirms []Need
+	// contains filtered or unexported fields
+}
 
 type Hook = model.Hook
 
@@ -237,13 +361,17 @@ type Hook func(ctx context.Context, req Request, rec map[string]any) error
 
 func IP(name string) *FieldBuilder
 
-func In(field string, vs ...any) Filter
-
-func InMemory() Option
-
 type Index struct {
 	// contains filtered or unexported fields
 }
+
+func (x Index) Deferred() Index
+
+func (x Index) WhereIn(field string, values ...string) Index
+
+func (x Index) WhereNull(field string) Index
+
+type Input = condition.Input
 
 func InsufficientScope(scopes ...string) error
 
@@ -265,42 +393,22 @@ const (
 	KindPerson  Kind = model.KindPerson
 	KindAgent   Kind = model.KindAgent
 	KindService Kind = model.KindService
-
-	KindSystem Kind = model.KindSystem
 )
 
 func LookupSetting(ctx context.Context, key string) (SettingInfo, bool)
 
-func Lt(field string, v any) Filter
-
-func Lte(field string, v any) Filter
-
 func Match(s Interface, f Filter, rec map[string]any) (bool, error)
 
-type Mode = condition.Mode
+func NarrowKind(k, ceiling Kind) Kind
 
-const (
-	ModeFlow  = condition.ModeFlow
-	ModeScope = condition.ModeScope
-)
-
-type Move struct {
-	// contains filtered or unexported fields
+type Need struct {
+	Resource string
+	Op       Op
 }
 
-func (m Move) Comment(text string) Move
-
-func (m Move) From(values ...string) Move
-
-func (m Move) HighImpact() Move
-
-func (m Move) Input(fields ...string) Move
-
-func MoveAny(name, field string) Move
-
-func MoveTo(name, field, to string) Move
-
 func New(schemas []Interface, opts ...Option) (*App, error)
+
+func NowFrom(ctx context.Context) (time.Time, error)
 
 type Op = model.Op
 
@@ -314,6 +422,7 @@ const (
 	OpPatch   = model.OpPatch
 	OpDelete  = model.OpDelete
 	OpRestore = model.OpRestore
+	OpErase   = model.OpErase
 )
 
 type Operation struct {
@@ -323,10 +432,13 @@ type Operation struct {
 	Method     string   `json:"method"`
 	Path       string   `json:"path"`
 	Effect     Effect   `json:"effect"`
+	Op         Op       `json:"op,omitempty"`
+	Result     Result   `json:"result"`
 	Scope      string   `json:"scope,omitempty"`
 	From       []string `json:"from,omitempty"`
 	To         string   `json:"to,omitempty"`
 	Input      []string `json:"input,omitempty"`
+	Sets       string   `json:"sets,omitempty"`
 	Idempotent bool     `json:"idempotent"`
 	IfMatch    bool     `json:"if_match"`
 	Errors     []string `json:"errors"`
@@ -335,20 +447,57 @@ type Operation struct {
 	Description  string          `json:"description,omitempty"`
 	Group        string          `json:"group,omitempty"`
 	Fields       []FormField     `json:"fields,omitempty"`
+	Query        []FormField     `json:"query,omitempty"`
 	InputSchema  json.RawMessage `json:"input_schema,omitempty"`
 	OutputSchema json.RawMessage `json:"output_schema,omitempty"`
 	Outputs      []string        `json:"outputs"`
+	Route        bool            `json:"route,omitempty"`
 }
 
-func Operations(schemas []Interface) ([]Operation, error)
+func Operations(schemas []Interface, opts ...Option) ([]Operation, error)
 
 type Option func(*config)
 
 func ParseCondition(data []byte) (Condition, error)
 
+func ParseInputs(data []byte) ([]Input, error)
+
 func ParseKind(s string) Kind
 
 func Phone(name string) *FieldBuilder
+
+type Plugin struct {
+	Name string
+
+	Schemas []Interface
+
+	Seed []byte
+
+	Handler Handler
+
+	Routes []Route
+
+	Settings []AnySetting
+
+	SettingsResource string
+
+	LoginMethods []string
+
+	Pages       func(api http.Handler) http.Handler
+	PagesPrefix string
+	Session     Session
+
+	OwnerKey     func(owner string) (string, error)
+	OwnerResolve func(tx Tx, key string) (id string, err error)
+
+	Storage Storage
+
+	Start func(ctx context.Context) error
+
+	SQL func(schemas []Interface) (string, error)
+
+	Prune func(ctx context.Context) error
+}
 
 type Principal struct {
 	Actor       string
@@ -361,6 +510,10 @@ type Principal struct {
 }
 
 func PrincipalFrom(ctx context.Context) (Principal, bool)
+
+func ReadCommittedTx() TxOption
+
+func ReadOnlyTx() TxOption
 
 type Reader = model.Reader
 
@@ -378,7 +531,7 @@ type Request struct {
 
 	Anonymous      bool
 	Op             Op
-	Move           string
+	Action         string
 	ID             string
 	IncludeDeleted bool
 	Old, New       map[string]any
@@ -389,39 +542,80 @@ type Request struct {
 	Via string
 
 	Kind Kind
+
+	Handler string
+
+	Approval string
+	// contains filtered or unexported fields
 }
+
+func ResourceName(s Interface) string
+
+func ResourceSlot(resource string) string
+
+type Result string
+
+const (
+	ResultNone   Result = "none"
+	ResultRecord Result = "record"
+	ResultPage   Result = "page"
+	ResultFile   Result = "file"
+	ResultBatch  Result = "batch"
+)
 
 func RetryAt(t time.Time) error
 
-type Rule = model.Rule
+func RetryFor(d time.Duration) TxOption
 
-type Rule func(ctx context.Context, r Reader, req Request) (Decision, error)
+type Route struct {
+	Method, Path string
+
+	ID      string
+	Summary string
+
+	Public, Authorization, CrossOrigin, CrossSite, Form bool
+
+	Body, Answer Body
+	Status       int
+
+	Calls   []string
+	Handler http.Handler
+}
 
 func Run(schemas []Interface, opts ...Option)
 
 type Schema struct{}
 
-func Scopes(schemas []Interface) ([]string, error)
+const ScopeListPattern = model.ScopeChars + `+(?: ` + model.ScopeChars + `+)*`
+
+func Scopes(schemas []Interface, opts ...Option) ([]string, error)
+
+func Serializable(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error, opts ...TxOption) error
+
+type Session struct {
+	Cookie string
+	Verify Verifier
+	Login  string
+}
 
 type Setting[T ~int | ~int64 | ~bool | ~string] struct {
-	Key        string
-	Default    T
-	Min, Max   T
-	OneOf      []T
-	Live       bool
-	Scope      string
-	HighImpact bool
-	Redacted   bool
-	Doc        string
+	Key      string
+	Default  T
+	Min, Max T
+	OneOf    []T
+	Live     bool
+	Redacted bool
+	Doc      string
 }
 
 type SettingInfo struct {
-	Key        string
-	Scope      string
-	HighImpact bool
-	Live       bool
-	Redacted   bool
+	Key      string
+	Live     bool
+	Redacted bool
+	Pinned   bool
 }
+
+func (s *Setting[T]) Committed(ctx context.Context) (T, error)
 
 func (s *Setting[T]) Get(ctx context.Context) T
 
@@ -430,6 +624,8 @@ type Slot struct {
 	Rec     map[string]any
 	Skipped bool
 }
+
+func StepUp(maxAge int) error
 
 type Storage interface {
 	Put(ctx context.Context, id string, r io.Reader) (size int64, sum string, err error)
@@ -441,6 +637,8 @@ type Storage interface {
 
 func String(name string) *FieldBuilder
 
+func Strings(name string) *FieldBuilder
+
 const SubjectSlot = condition.Subject
 
 func Text(name string) *FieldBuilder
@@ -449,9 +647,51 @@ func Time(name string) *FieldBuilder
 
 func To(name string, target Interface) *EdgeBuilder
 
+type Tx struct {
+	// contains filtered or unexported fields
+}
+
+func (t Tx) Action(resource, id, action string, body map[string]any) (map[string]any, error)
+
+func (t Tx) Context() context.Context
+
+func (t Tx) Create(resource string, rec map[string]any) (map[string]any, error)
+
+func (t Tx) CreateIfAbsent(resource string, rec map[string]any) (id string, made bool, err error)
+
+func (t Tx) CreateIfAbsentOn(resource, key string, rec map[string]any) (id string, made bool, err error)
+
+func (t Tx) Delete(resource, id string) (map[string]any, error)
+
+func (t Tx) DeleteWhere(resource string, conds ...Filter) (int, error)
+
+func (t Tx) Get(resource, id string) (map[string]any, bool, error)
+
+func (t Tx) List(resource string, limit int, conds ...Filter) ([]map[string]any, error)
+
+func (t Tx) Open(resource, field, id, stored string) (string, error)
+
+func (t Tx) Patch(resource, id string, patch map[string]any) (map[string]any, error)
+
+func (t Tx) PatchWhere(resource string, patch map[string]any, conds ...Filter) (int, error)
+
+func (t Tx) Restore(resource, id string) (map[string]any, error)
+
+func (t Tx) SQL() pgx.Tx
+
+func (t Tx) Seal(resource, field, id, value string) (string, error)
+
+func (t Tx) Update(resource, id string, rec map[string]any) (map[string]any, error)
+
+type TxOption struct {
+	// contains filtered or unexported fields
+}
+
 func URL(name string) *FieldBuilder
 
 func Unique(names ...string) Index
+
+func ValidScope(s string) bool
 
 type Verifier func(ctx context.Context, token string) (Principal, error)
 
@@ -461,33 +701,35 @@ func WithAnonymous() Option
 
 func WithAuth(resource string, verify Verifier, issuers ...string) Option
 
+func WithAuthority(ctx context.Context, auth Authority) context.Context
+
 func WithBasePath(path string) Option
 
-func WithDocs(fragment []byte) Option
+func WithIdleInTransactionTimeout(d time.Duration) Option
 
-func WithHandler(h Handler) Option
+func WithKeyEncryptionKey(current []byte, previous ...[]byte) Option
 
 func WithMiddleware(mw func(http.Handler) http.Handler) Option
 
+func WithPlugin(p Plugin) (Handler, Option)
+
 func WithPool(pool *pgxpool.Pool) Option
-
-func WithPrincipal(ctx context.Context, p Principal) context.Context
-
-func WithPublic(h http.Handler, paths ...string) Option
 
 func WithRequestIDHeader() Option
 
-func WithSettings(ss ...AnySetting) Option
+func WithResourceScopes(scopes ...string) Option
 
-func WithSettingsResource(name string) Option
+func WithSearchFold(fold func(string) string) Option
 
-func WithStorage(s Storage) Option
-
-func WithUnsafeOpenAccess() Option
+func WithSeed(data []byte) Option
 
 func WithoutExplorer() Option
 
 func WithoutMCP() Option
+
+func WriteInsufficientScope(w http.ResponseWriter, r *http.Request, err error) bool
+
+func WriteStepUp(w http.ResponseWriter, r *http.Request, acrValues string, maxAge int)
 
 type Writer = model.Writer
 

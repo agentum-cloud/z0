@@ -1,0 +1,449 @@
+{
+  "/auth/invitations/accept": {
+    "content": {
+      "application/json": {
+        "schema": {
+          "additionalProperties": false,
+          "properties": {
+            "client_id": {
+              "description": "The client the accept goes through (a provider's): its mode must be invitation_only or open. It is the OAuth client identifier the client presents (RFC 6749 section 2.2, or the URL of its metadata document), not the id of a record.",
+              "maxLength": 2048,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "proof": {
+              "description": "another provider's token that holds this API's audience: the user the accept makes is linked to its sign-in",
+              "maxLength": 16384,
+              "type": [
+                "string",
+                "null"
+              ],
+              "writeOnly": true
+            },
+            "token": {
+              "maxLength": 256,
+              "type": "string",
+              "writeOnly": true
+            }
+          },
+          "required": [
+            "token"
+          ],
+          "type": "object"
+        }
+      }
+    },
+    "required": true
+  },
+  "/auth/login": {
+    "content": {
+      "application/json": {
+        "schema": {
+          "additionalProperties": false,
+          "properties": {
+            "email": {
+              "maxLength": 254,
+              "type": "string"
+            },
+            "password": {
+              "description": "at least 8 characters",
+              "maxLength": 1024,
+              "minLength": 8,
+              "type": "string",
+              "writeOnly": true
+            }
+          },
+          "required": [
+            "email",
+            "password"
+          ],
+          "type": "object"
+        }
+      }
+    },
+    "required": true
+  },
+  "/auth/login/mfa": {
+    "content": {
+      "application/json": {
+        "schema": {
+          "additionalProperties": false,
+          "properties": {
+            "challenge": {
+              "maxLength": 64,
+              "type": "string",
+              "writeOnly": true
+            },
+            "code": {
+              "description": "exactly one of code and recovery_code",
+              "maxLength": 64,
+              "type": [
+                "string",
+                "null"
+              ],
+              "writeOnly": true
+            },
+            "recovery_code": {
+              "description": "exactly one of code and recovery_code",
+              "maxLength": 64,
+              "type": [
+                "string",
+                "null"
+              ],
+              "writeOnly": true
+            }
+          },
+          "required": [
+            "challenge"
+          ],
+          "type": "object"
+        }
+      }
+    },
+    "required": true
+  },
+  "/auth/login/mfa/enrol": {
+    "content": {
+      "application/json": {
+        "schema": {
+          "additionalProperties": false,
+          "properties": {
+            "challenge": {
+              "maxLength": 64,
+              "type": "string",
+              "writeOnly": true
+            }
+          },
+          "required": [
+            "challenge"
+          ],
+          "type": "object"
+        }
+      }
+    },
+    "required": true
+  },
+  "/auth/login/mfa/enrol/confirm": {
+    "content": {
+      "application/json": {
+        "schema": {
+          "additionalProperties": false,
+          "properties": {
+            "challenge": {
+              "maxLength": 64,
+              "type": "string",
+              "writeOnly": true
+            },
+            "code": {
+              "maxLength": 64,
+              "type": "string",
+              "writeOnly": true
+            }
+          },
+          "required": [
+            "challenge",
+            "code"
+          ],
+          "type": "object"
+        }
+      }
+    },
+    "required": true
+  },
+  "/auth/otp": {
+    "content": {
+      "application/json": {
+        "schema": {
+          "additionalProperties": false,
+          "properties": {
+            "email": {
+              "maxLength": 254,
+              "type": "string"
+            },
+            "purpose": {
+              "enum": [
+                "verify",
+                "reset"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "email",
+            "purpose"
+          ],
+          "type": "object"
+        }
+      }
+    },
+    "required": true
+  },
+  "/auth/otp/verify": {
+    "content": {
+      "application/json": {
+        "schema": {
+          "additionalProperties": false,
+          "properties": {
+            "challenge": {
+              "maxLength": 43,
+              "pattern": "^(?:[A-Za-z0-9_-]{43})$",
+              "type": "string",
+              "writeOnly": true
+            },
+            "code": {
+              "maxLength": 10,
+              "pattern": "^(?:[0-9]{6,10})$",
+              "type": "string",
+              "writeOnly": true
+            },
+            "email": {
+              "maxLength": 254,
+              "type": "string"
+            },
+            "password": {
+              "description": "a reset only",
+              "maxLength": 1024,
+              "minLength": 8,
+              "type": [
+                "string",
+                "null"
+              ],
+              "writeOnly": true
+            },
+            "purpose": {
+              "enum": [
+                "verify",
+                "reset",
+                "change"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "challenge",
+            "email",
+            "purpose",
+            "code"
+          ],
+          "type": "object"
+        }
+      }
+    },
+    "required": true
+  },
+  "/auth/signup": {
+    "content": {
+      "application/json": {
+        "schema": {
+          "additionalProperties": false,
+          "properties": {
+            "client_id": {
+              "description": "The client the sign-up goes through (a provider's): its mode must be open. It is the OAuth client identifier the client presents (RFC 6749 section 2.2, or the URL of its metadata document), not the id of a record.",
+              "maxLength": 2048,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "email": {
+              "maxLength": 254,
+              "type": "string"
+            },
+            "password": {
+              "description": "at least 8 characters; exactly one of password and proof",
+              "maxLength": 1024,
+              "minLength": 8,
+              "type": [
+                "string",
+                "null"
+              ],
+              "writeOnly": true
+            },
+            "proof": {
+              "description": "exactly one of password and proof: another provider's token that holds this API's audience",
+              "maxLength": 16384,
+              "type": [
+                "string",
+                "null"
+              ],
+              "writeOnly": true
+            }
+          },
+          "required": [
+            "email"
+          ],
+          "type": "object"
+        }
+      }
+    },
+    "required": true
+  },
+  "/introspect": {
+    "content": {
+      "application/x-www-form-urlencoded": {
+        "schema": {
+          "additionalProperties": false,
+          "properties": {
+            "client_id": {
+              "maxLength": 2048,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "client_secret": {
+              "maxLength": 1024,
+              "type": [
+                "string",
+                "null"
+              ],
+              "writeOnly": true
+            },
+            "token": {
+              "maxLength": 2048,
+              "type": [
+                "string",
+                "null"
+              ],
+              "writeOnly": true
+            },
+            "token_type_hint": {
+              "maxLength": 64,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        }
+      }
+    },
+    "required": true
+  },
+  "/revoke": {
+    "content": {
+      "application/x-www-form-urlencoded": {
+        "schema": {
+          "additionalProperties": false,
+          "properties": {
+            "client_id": {
+              "maxLength": 2048,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "client_secret": {
+              "maxLength": 1024,
+              "type": [
+                "string",
+                "null"
+              ],
+              "writeOnly": true
+            },
+            "token": {
+              "maxLength": 2048,
+              "type": [
+                "string",
+                "null"
+              ],
+              "writeOnly": true
+            },
+            "token_type_hint": {
+              "maxLength": 64,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        }
+      }
+    },
+    "required": true
+  },
+  "/token": {
+    "content": {
+      "application/x-www-form-urlencoded": {
+        "schema": {
+          "additionalProperties": false,
+          "properties": {
+            "client_id": {
+              "maxLength": 2048,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "client_secret": {
+              "maxLength": 1024,
+              "type": [
+                "string",
+                "null"
+              ],
+              "writeOnly": true
+            },
+            "code": {
+              "maxLength": 512,
+              "type": [
+                "string",
+                "null"
+              ],
+              "writeOnly": true
+            },
+            "code_verifier": {
+              "maxLength": 128,
+              "type": [
+                "string",
+                "null"
+              ],
+              "writeOnly": true
+            },
+            "grant_type": {
+              "maxLength": 64,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "redirect_uri": {
+              "maxLength": 2048,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "refresh_token": {
+              "maxLength": 512,
+              "type": [
+                "string",
+                "null"
+              ],
+              "writeOnly": true
+            },
+            "resource": {
+              "maxLength": 2048,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "scope": {
+              "maxLength": 4096,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        }
+      }
+    },
+    "required": true
+  }
+}

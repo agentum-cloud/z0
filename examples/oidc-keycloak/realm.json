@@ -109,6 +109,110 @@
       }
     },
     {
+      "name": "orders:create",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    },
+    {
+      "name": "orders:update",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    },
+    {
+      "name": "orders:delete",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    },
+    {
+      "name": "orders:restore",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    },
+    {
+      "name": "orders:list",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    },
+    {
+      "name": "orders:patch",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    },
+    {
+      "name": "memberships:list",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    },
+    {
+      "name": "memberships:patch",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    },
+    {
+      "name": "memberships:read",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    },
+    {
+      "name": "memberships:create",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    },
+    {
+      "name": "memberships:update",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    },
+    {
+      "name": "memberships:delete",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    },
+    {
+      "name": "memberships:restore",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    },
+    {
       "name": "z0-api",
       "description": "what a z0 app asks of a token: its audiences and the tenant",
       "protocol": "openid-connect",
@@ -173,7 +277,20 @@
     "basic",
     "profile",
     "email",
-    "z0-api"
+    "z0-api",
+    "orders:create",
+    "orders:update",
+    "orders:delete",
+    "orders:restore",
+    "orders:list",
+    "orders:patch",
+    "memberships:read",
+    "memberships:list",
+    "memberships:patch",
+    "memberships:create",
+    "memberships:update",
+    "memberships:delete",
+    "memberships:restore"
   ],
   "defaultOptionalClientScopes": [
     "orders:read",
@@ -202,7 +319,20 @@
         "z0-api",
         "basic",
         "profile",
-        "email"
+        "email",
+        "orders:create",
+        "orders:update",
+        "orders:delete",
+        "orders:restore",
+        "orders:list",
+        "orders:patch",
+        "memberships:read",
+        "memberships:list",
+        "memberships:patch",
+        "memberships:create",
+        "memberships:update",
+        "memberships:delete",
+        "memberships:restore"
       ],
       "optionalClientScopes": [
         "orders:read",
@@ -222,7 +352,20 @@
       },
       "defaultClientScopes": [
         "z0-api",
-        "basic"
+        "basic",
+        "orders:create",
+        "orders:update",
+        "orders:delete",
+        "orders:restore",
+        "orders:list",
+        "orders:patch",
+        "memberships:read",
+        "memberships:list",
+        "memberships:patch",
+        "memberships:create",
+        "memberships:update",
+        "memberships:delete",
+        "memberships:restore"
       ],
       "optionalClientScopes": [
         "orders:read",
@@ -260,6 +403,7 @@
   ],
   "users": [
     {
+      "id": "00000000-0000-4000-8000-0000000a11ce",
       "username": "alice",
       "enabled": true,
       "emailVerified": true,
@@ -284,6 +428,7 @@
       ]
     },
     {
+      "id": "00000000-0000-4000-8000-000000000b0b",
       "username": "bob",
       "enabled": true,
       "emailVerified": true,
@@ -307,6 +452,7 @@
       ]
     },
     {
+      "id": "00000000-0000-4000-8000-0000000ca201",
       "username": "carol",
       "enabled": true,
       "emailVerified": true,

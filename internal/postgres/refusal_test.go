@@ -13,6 +13,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -24,6 +25,7 @@ func refusalStore(t *testing.T) *postgres.Store {
 	t.Helper()
 	rs := model.Link([]model.Resource{{Name: "acct", Plural: "accts", Fields: []model.Field{
 		{Name: "n", Type: model.Int}, {Name: "pin", Type: model.String, Secret: true}}}})
+	pgtest.Own(t) // the rules below change the schema
 	pool := newDB(t, rs)
 	for _, s := range []string{
 		`ALTER TABLE accts ADD CONSTRAINT n_positive CHECK (n > 0)`,
@@ -34,6 +36,7 @@ func refusalStore(t *testing.T) *postgres.Store {
 		   IF NEW.n = 8 THEN RAISE EXCEPTION 'eight is broken' USING ERRCODE = 'XX000', DETAIL = NEW.pin; END IF;
 		   IF NEW.n = 10 THEN RAISE EXCEPTION 'overlap' USING ERRCODE = '23P01', DETAIL = NEW.pin; END IF;
 		   IF NEW.n = 11 THEN RAISE EXCEPTION 'no name' USING ERRCODE = '23514'; END IF;
+		   IF NEW.n = 13 THEN RAISE EXCEPTION 'a rule of a plugin' USING ERRCODE = 'Z0X01', DETAIL = NEW.pin; END IF;
 		   IF NEW.n = 5 AND nextval('tries') = 1 THEN RAISE EXCEPTION 'serialize' USING ERRCODE = '40001'; END IF;
 		   RETURN NEW; END $$`,
 		`CREATE TRIGGER rules BEFORE INSERT OR UPDATE ON accts FOR EACH ROW EXECUTE FUNCTION rules()`,
@@ -51,6 +54,7 @@ func refusalStore(t *testing.T) *postgres.Store {
 	if err != nil {
 		t.Fatal(err)
 	}
+	store.Keys = sealKeys
 	return store
 }
 
@@ -64,6 +68,7 @@ func insertAcct(t *testing.T, store *postgres.Store, i, n int) (calls int, err e
 // A CHECK (23514) and a RAISE EXCEPTION (P0001) are a DatabaseRefusal that says the name of the constraint or the author's text and
 // nothing of the row (PostgreSQL's Detail of a 23514 holds every column, a Secret too), and that still unwraps to the database's error.
 func TestADatabaseRefusalSaysTheRuleAndNeverTheRow(t *testing.T) {
+	t.Parallel()
 	store := refusalStore(t)
 	for i, c := range []struct {
 		n    int
@@ -79,17 +84,40 @@ func TestADatabaseRefusalSaysTheRuleAndNeverTheRow(t *testing.T) {
 		if !ok || pe.Code != c.code {
 			t.Fatalf("n=%d: the refusal does not unwrap to the PgError %s: %v", c.n, c.code, err)
 		}
-		if !strings.Contains(pe.Detail, pinText) {
-			t.Errorf("n=%d: the Detail %q of PostgreSQL no longer holds the row: the premise of the test is gone", c.n, pe.Detail)
+		if pe.Detail == "" || strings.Contains(pe.Detail, pinText) { // the pin is sealed at rest: the row PostgreSQL quotes holds its seal
+			t.Errorf("n=%d: the Detail %q of PostgreSQL holds no row, or the pin in clear", c.n, pe.Detail)
 		}
-		if strings.Contains(dr.Error()+dr.Msg, pinText) {
+		if strings.Contains(dr.Error()+dr.Msg, pinText) || strings.Contains(dr.Error()+dr.Msg, pe.Detail) {
 			t.Errorf("n=%d: the refusal holds the row: %q", c.n, dr.Error())
 		}
 	}
 }
 
+// A RAISE of a plugin's rule with an SQLSTATE of the class Z0 (Plugin.SQL) is a DatabaseRefusal that keeps its code,
+// which the plugin reads, and its message, never its Detail; Refusal maps it on the error of a transaction the plugin ran itself (Serializable),
+// and leaves an error of contention as it is.
+func TestAZ0ClassRaiseIsARefusalWithItsCode(t *testing.T) {
+	t.Parallel()
+	store := refusalStore(t)
+	_, err := insertAcct(t, store, 1, 13)
+	dr, ok := errors.AsType[*model.DatabaseRefusal](err)
+	if !ok || dr.Code != "Z0X01" || dr.Msg != "a rule of a plugin" || strings.Contains(dr.Error(), pinText) {
+		t.Fatalf("a Z0 raise: %v, want a DatabaseRefusal of code Z0X01", err)
+	}
+	if _, ok := errors.AsType[*model.DatabaseRefusal](postgres.Refusal(&pgconn.PgError{Code: "Z0X02", Message: "m"})); !ok {
+		t.Error("Refusal does not map a Z0 error of a plugin's own transaction")
+	}
+	if err := postgres.Refusal(model.ErrContention); !errors.Is(err, model.ErrContention) {
+		t.Errorf("Refusal changed contention: %v", err)
+	}
+	if _, ok := errors.AsType[*model.DatabaseRefusal](postgres.Refusal(&pgconn.PgError{Code: "XX000"})); ok {
+		t.Error("Refusal maps another class")
+	}
+}
+
 // Every other class stays the database's own error: no DatabaseRefusal, so the API answers 500.
 func TestAnotherClassOfErrorIsNotARefusal(t *testing.T) {
+	t.Parallel()
 	store := refusalStore(t)
 	_, err := insertAcct(t, store, 1, 8) // XX000 raised by the trigger
 	if _, ok := errors.AsType[*model.DatabaseRefusal](err); ok || err == nil {
@@ -107,6 +135,7 @@ func TestAnotherClassOfErrorIsNotARefusal(t *testing.T) {
 
 // A refusal does not touch the retry rule: a 40001 raised in the transaction runs it again and it commits; a refusal runs once.
 func TestARetriedTransactionStillRetries(t *testing.T) {
+	t.Parallel()
 	store := refusalStore(t)
 	calls, err := insertAcct(t, store, 1, 5) // the trigger fails the first run with 40001
 	if err != nil || calls != 2 {
@@ -120,6 +149,7 @@ func TestARetriedTransactionStillRetries(t *testing.T) {
 // A rule that refuses at COMMIT (a deferred constraint trigger: a ledger that must balance over the rows of a transaction) is the same
 // refusal; a 40001 raised at COMMIT is still run again and not mapped.
 func TestARefusalAtCommitIsARefusal(t *testing.T) {
+	t.Parallel()
 	store := refusalStore(t)
 	calls, err := insertAcct(t, store, 1, 9)
 	if dr, ok := errors.AsType[*model.DatabaseRefusal](err); !ok || dr.Msg != "the ledger does not balance" || calls != 1 {
@@ -133,13 +163,17 @@ func TestARefusalAtCommitIsARefusal(t *testing.T) {
 	}
 }
 
-// A 23P01 that is still there on the second run is the database's error as before, not a refusal; a 23514 with no constraint name
-// says the message of its author.
-func TestAFinal23P01IsNotARefusal(t *testing.T) {
+// A 23P01 that is still there on the second run is a ConflictError (the API answers 409 as for a unique index), not a refusal, and it
+// still unwraps to the database's error; a 23514 with no constraint name says the message of its author.
+func TestAFinal23P01IsAConflict(t *testing.T) {
+	t.Parallel()
 	store := refusalStore(t)
 	calls, err := insertAcct(t, store, 1, 10)
 	if pe, ok := errors.AsType[*pgconn.PgError](err); !ok || pe.Code != "23P01" || calls != 2 {
 		t.Errorf("23P01: %d runs, %v, want 2 runs and the PgError", calls, err)
+	}
+	if !errors.Is(err, model.ErrConflict) {
+		t.Errorf("23P01 is no conflict: %v", err)
 	}
 	if _, ok := errors.AsType[*model.DatabaseRefusal](err); ok {
 		t.Errorf("23P01 is a refusal: %v", err)

@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"field\":\"\xc3\xa9\x00x~/\",\"eq\":\"\xf0\x9f\x98\x80\"}")

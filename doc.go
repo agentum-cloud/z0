@@ -27,21 +27,21 @@
 // CI keeps the list current with go generate ./... && git diff --exit-code.
 //
 // The resource is named after the type (Order is order, its plural is orders); a schema that has a Plural() string method names
-// its own plural. Z0_STORE=memory keeps the records in memory.
+// its own plural.
 //
 // Every record has the system fields id (a UUID v4), version (its ETag), created_at, updated_at and deleted_at with the matching
 // _by fields; a client cannot write them (but a create may carry its own id, a UUID v4) and a schema cannot declare a field of the same name. Delete hides a record and restore
-// brings it back. A POST or PATCH sent with an Idempotency-Key is made once however often it is sent. POST /batch makes up
+// brings it back. A write of a record, or a batch, sent with an Idempotency-Key is made once however often it is sent. POST /batch makes up
 // to 100 changes, to any resources, in one transaction. Errors are RFC 9457 problems. A list takes filters (?total_gte=5), a sort (?sort=-total) and
 // a cursor; which fields allow it is declared with Filter and Sort, and the indexes come from the same declaration.
 //
-// A resource may declare a Policy() [Rule]: who may see and change which records, decided inside the transaction of every request,
-// REST, /batch and MCP alike; once one resource has a rule, a resource without one refuses everything (docs/policy.md).
+// What an actor may do to a resource is its permission table, data and no Go: who may see and change which records, decided inside the
+// transaction of every request, REST, /batch and MCP alike; a resource with no table in force refuses everything (docs/policy.md).
 //
-// A resource may also declare a Hook() [Hook]: it fills or refuses the record of a create, an update and a patch before the rule sees it
+// A resource may also declare a Hook() [Hook]: it fills or refuses the record of a create, an update and a patch before the table sees it
 // (docs/schema.md).
 //
-// [WithHandler] hands every successful write of the resources you name (of every resource when you name none) to a function of yours as an
+// [WithPlugin] hands every successful write of the resources you name (of every resource when you name none) to a function of yours as an
 // [Event], written in the transaction of the write and delivered at least once, retried with a back-off, so the function must do its
 // effect once per [Event].ID. The function gets the app's API and writes back through it as an actor it picks with [WithActor], with the
 // Idempotency-Key [Event].ID; a policy decides what that actor may do (docs/outbox.md).

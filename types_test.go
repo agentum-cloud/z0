@@ -26,6 +26,7 @@ func (Entry) Fields() []Field {
 }
 
 func TestEntryDDLGolden(t *testing.T) {
+	t.Parallel()
 	rs, err := resources([]Interface{Entry{}})
 	if err != nil {
 		t.Fatal(err)
@@ -50,6 +51,7 @@ func TestEntryDDLGolden(t *testing.T) {
 }
 
 func TestTheNewTypesThroughTheAPI(t *testing.T) {
+	t.Parallel()
 	h := handlerFor(t, []Interface{Entry{}})
 	entry := func(extra string) string { return `{"day":"2026-02-28","price":"1.00"` + extra + `}` }
 	for _, c := range []struct {
@@ -144,6 +146,7 @@ func TestTheNewTypesThroughTheAPI(t *testing.T) {
 	}
 }
 
+//testhygiene:serial writes oneField, package state other tests share
 func TestATextHasNoIndex(t *testing.T) {
 	for _, f := range []Field{Text("a").Unique(), Text("a").Sort(), Text("a").MaxLen(2 << 20).Unique(), Decimal("a", 0, 0), Decimal("a", 5, 6), Decimal("a", 1001, 0), String("a").Min(1).MaxLen(5)} {
 		oneField = f

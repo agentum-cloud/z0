@@ -16,7 +16,7 @@ import (
 
 // The JSON type holds any JSON value as jsonb. The Record holds it decoded (map[string]any, []any, string, json.Number, bool, nil
 // inside a container), numbers as the text PostgreSQL's numeric prints, so a Store gives back what it was given. An answer writes
-// the members of an object sorted by name (encoding/json does), which is what both Stores and every surface share.
+// the members of an object sorted by name (encoding/json does), which is what the Store and every surface share.
 const (
 	MaxJSONBytes  = 1 << 20 // the most bytes of an encoded value
 	MaxJSONDepth  = 64      // the most levels of arrays and objects, the top one counted
@@ -24,18 +24,22 @@ const (
 	maxJSONFaults = 100     // faults one value reports: a hostile value does not make a long list
 )
 
-// JSONFault is one position of a JSON value that fails its check. Pointer is an RFC 6901 JSON Pointer inside the value ("" is the
-// value itself).
-type JSONFault struct{ Pointer, Code, Detail string }
-
 // The most bytes of a pointer in a fault, and of one member name in it: a fault never echoes a client's whole path.
 const (
 	maxPointerBytes = 1024
 	maxTokenBytes   = 256
 )
 
-// pointerEscape is RFC 6901's escape of a member name.
-var pointerEscape = strings.NewReplacer("~", "~0", "/", "~1")
+var (
+	pointerEscape   = strings.NewReplacer("~", "~0", "/", "~1")
+	pointerUnescape = strings.NewReplacer("~1", "/", "~0", "~")
+)
+
+// PointerToken is a member name as one token of a JSON Pointer (RFC 6901's escape).
+func PointerToken(s string) string { return pointerEscape.Replace(s) }
+
+// PointerUnescape is a token of a JSON Pointer as the member name it says.
+func PointerUnescape(s string) string { return pointerUnescape.Replace(s) }
 
 // segment is one step of a path: a member name or an array index.
 type segment struct {
@@ -51,7 +55,7 @@ func pointerOf(path []segment) string {
 	for _, sg := range path {
 		b.WriteByte('/')
 		if sg.key {
-			b.WriteString(pointerEscape.Replace(cutText(sg.name, maxTokenBytes)))
+			b.WriteString(PointerToken(cutText(sg.name, maxTokenBytes)))
 		} else {
 			b.WriteString(strconv.Itoa(sg.idx))
 		}
@@ -88,18 +92,19 @@ func cutText(s string, n int) string {
 	return s[:n]
 }
 
-// JSONFaults lists every position of v that fails the check of the JSON type, each at its own pointer, in the order of a walk that
-// visits object members sorted by name; v is nil for none, and at most maxJSONFaults are listed. A value that is too large is one
-// fault at the value, found by a pass that builds no strings and stops once the cap is passed, so a hostile value costs no more than
+// JSONFaults lists every position of v that fails the check of the JSON type, each a FieldError whose Field is a pointer inside v
+// ("" is v itself), in the order of a walk that visits
+// object members sorted by name; v is nil for none, and at most maxJSONFaults are listed. A value that is too large is one fault at
+// the value, found by a pass that builds no strings and stops once the cap is passed, so a hostile value costs no more than
 // MaxJSONBytes of work before it is refused.
-func JSONFaults(v any) []JSONFault {
+func JSONFaults(v any) []FieldError {
 	if !jsonFits(v, 1, new(int)) {
-		return []JSONFault{{"", CodeTooLarge, fmt.Sprintf("the value is larger than %d bytes", MaxJSONBytes)}}
+		return []FieldError{{"", CodeTooLarge, fmt.Sprintf("the value is larger than %d bytes", MaxJSONBytes)}}
 	}
-	var out []JSONFault
+	var out []FieldError
 	var path []segment
 	add := func(code, format string, args ...any) {
-		out = append(out, JSONFault{pointerOf(path), code, fmt.Sprintf(format, args...)})
+		out = append(out, FieldError{pointerOf(path), code, fmt.Sprintf(format, args...)})
 	}
 	var walk func(v any, depth int)
 	walk = func(v any, depth int) {
@@ -110,7 +115,7 @@ func JSONFaults(v any) []JSONFault {
 		case nil, bool:
 		case string:
 			if strings.ContainsRune(x, 0) || !utf8.ValidString(x) {
-				add(CodeForbidden, "text must be UTF-8 without a NUL character")
+				add(CodeForbiddenCharacter, "text must be UTF-8 without a NUL character")
 			}
 		case json.Number:
 			if _, ok := pgNumeric(string(x)); !ok {
@@ -124,7 +129,7 @@ func JSONFaults(v any) []JSONFault {
 			for _, k := range slices.Sorted(maps.Keys(x)) {
 				path = append(path, segment{name: k, key: true})
 				if strings.ContainsRune(k, 0) || !utf8.ValidString(k) {
-					add(CodeForbidden, "a member name must be UTF-8 without a NUL character")
+					add(CodeForbiddenCharacter, "a member name must be UTF-8 without a NUL character")
 				}
 				walk(x[k], depth+1)
 				path = path[:len(path)-1]
@@ -334,7 +339,7 @@ func (e FieldError) Error() string { return e.Field + ": " + e.Detail }
 
 // FieldErrors lists the FieldErrors inside err, whether it is one, wraps one or joins several, in the order of the tree.
 func FieldErrors(err error) []FieldError {
-	switch e := err.(type) {
+	switch e := err.(type) { //nolint:errorlint // the walk of the tree itself: each Unwrap below is followed by the recursion
 	case nil:
 		return nil
 	case FieldError:
@@ -359,7 +364,7 @@ func ResolvePointer(v any, ptr string) bool {
 		return false
 	}
 	for _, tok := range strings.Split(ptr[1:], "/") {
-		tok = strings.ReplaceAll(strings.ReplaceAll(tok, "~1", "/"), "~0", "~")
+		tok = PointerUnescape(tok)
 		switch x := v.(type) {
 		case Record:
 			v = map[string]any(x)

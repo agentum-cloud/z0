@@ -4,7 +4,6 @@
 package z0
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -15,80 +14,67 @@ import (
 	"testing"
 )
 
-// Dryling refuses every delete: a dry run of a batch that deletes it is refused like the real one.
+// Dryling refuses every delete (its rows are noDeleteRows): a dry run of a batch that deletes it is refused like the real one.
 type Dryling struct{ Schema }
 
 func (Dryling) Fields() []Field { return []Field{String("name").MaxLen(20).Default("")} }
-func (Dryling) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Op == OpDelete {
-			return Deny(), nil
-		}
-		return Allow(), nil
-	}
-}
 
 // A dry run answers what the batch would: the Writer's lines are made inside it and the move answers the record as it left; the
-// rule, the hook and the unique-free checks answer as they do for a real batch; and no record, no line is there after it, on both stores.
+// rule, the hook and the unique-free checks answer as they do for a real batch; and no record, no line is there after it.
 func TestADryRunBatchAnswersAndKeepsNothing(t *testing.T) {
-	for _, pg := range []bool{false, true} {
-		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
-			url := writerServer(t, pg, Voucher{}, VoucherLine{}) // a resource with a rule closes the others, so the rule has a server of its own
-			const id = "44444444-4444-4444-8444-444444444444"
-			batch := func(dry bool, memo, extra string) (int, string) {
-				c, _, b := saleCall(t, "POST", url+"/batch", "", `{"dry_run":`+map[bool]string{true: "true", false: "false"}[dry]+`,"operations":[
+	t.Parallel()
+	url := writerServer(t, Voucher{}, VoucherLine{}) // a resource with a rule closes the others, so the rule has a server of its own
+	const id = "44444444-4444-4444-8444-444444444444"
+	batch := func(dry bool, memo, extra string) (int, string) {
+		c, _, b := saleCall(t, "POST", url+"/batch", "", `{"dry_run":`+map[bool]string{true: "true", false: "false"}[dry]+`,"operations":[
 					{"resource":"vouchers","op":"create","body":{"id":"`+id+`","memo":"`+memo+`"}},
 					{"resource":"vouchers","op":"submit","id":"`+id+`","if_match":1}`+extra+`]}`)
-				return c, b
-			}
-			if c, b := batch(true, "m", ""); c != 200 || !strings.Contains(b, `"dry_run":true`) || !strings.Contains(b, `"status":"submitted"`) {
-				t.Fatalf("dry run: %d %s, want 200 and the submitted voucher", c, b)
-			}
-			if c, _, b := saleCall(t, "GET", url+"/vouchers/"+id, "", ""); c != 404 {
-				t.Errorf("the voucher of a dry run: %d %s, want 404", c, b)
-			}
-			if _, _, b := saleCall(t, "GET", url+"/voucher_lines", "", ""); strings.Contains(b, `"side"`) {
-				t.Errorf("the Writer's lines of a dry run were kept: %s", b)
-			}
-			if c, b := batch(true, "bad", ""); c != 422 || !strings.Contains(b, "hook_refused") {
-				t.Errorf("a hook refusal in a dry run: %d %s, want 422 hook_refused", c, b)
-			}
-			dl := `,{"resource":"drylings","op":"delete","id":"` + id + `","if_match":1}`
-			if c, b := saleCall2(t, writerServer(t, pg, Dryling{}), dl); c != 403 {
-				t.Errorf("a rule refusal in a dry run: %d %s, want 403", c, b)
-			}
-			if c, b := batch(false, "m", ""); c != 200 || strings.Contains(b, "dry_run") { // the same body, now for real, with its own ids
-				t.Fatalf("the real batch after the dry runs: %d %s", c, b)
-			}
-			if _, _, b := saleCall(t, "GET", url+"/voucher_lines", "", ""); strings.Count(b, `"side"`) != 2 {
-				t.Errorf("the real batch made lines %s, want 2", b)
-			}
-		})
+		return c, b
+	}
+	if c, b := batch(true, "m", ""); c != 200 || !strings.Contains(b, `"dry_run":true`) || !strings.Contains(b, `"status":"submitted"`) {
+		t.Fatalf("dry run: %d %s, want 200 and the submitted voucher", c, b)
+	}
+	if c, _, b := saleCall(t, "GET", url+"/vouchers/"+id, "", ""); c != 404 {
+		t.Errorf("the voucher of a dry run: %d %s, want 404", c, b)
+	}
+	if _, _, b := saleCall(t, "GET", url+"/voucher_lines", "", ""); strings.Contains(b, `"side"`) {
+		t.Errorf("the Writer's lines of a dry run were kept: %s", b)
+	}
+	if c, b := batch(true, "bad", ""); c != 422 || !strings.Contains(b, "hook_refused") {
+		t.Errorf("a hook refusal in a dry run: %d %s, want 422 hook_refused", c, b)
+	}
+	dl := `,{"resource":"drylings","op":"delete","id":"` + id + `","if_match":1}`
+	if c, b := saleCall2(t, writerServer(t, Dryling{}), dl); c != 403 {
+		t.Errorf("a rule refusal in a dry run: %d %s, want 403", c, b)
+	}
+	if c, b := batch(false, "m", ""); c != 200 || strings.Contains(b, "dry_run") { // the same body, now for real, with its own ids
+		t.Fatalf("the real batch after the dry runs: %d %s", c, b)
+	}
+	if _, _, b := saleCall(t, "GET", url+"/voucher_lines", "", ""); strings.Count(b, `"side"`) != 2 {
+		t.Errorf("the real batch made lines %s, want 2", b)
 	}
 }
 
 // A rule refusal covers a delete of a record that exists: the dry run answers the 403 and the record is still there.
 func TestADryRunDeleteOfARecordThatExistsIsRefused(t *testing.T) {
-	for _, pg := range []bool{false, true} {
-		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
-			url := writerServer(t, pg, Dryling{})
-			const id = "55555555-5555-4555-8555-555555555555"
-			if c, _, b := saleCall(t, "POST", url+"/drylings", "", `{"id":"`+id+`","name":"kept"}`); c != 201 {
-				t.Fatalf("create: %d %s", c, b)
-			}
-			c, _, b := saleCall(t, "POST", url+"/batch", "", `{"dry_run":true,"operations":[{"resource":"drylings","op":"delete","id":"`+id+`","if_match":1}]}`)
-			if c != 403 {
-				t.Errorf("a dry run of a refused delete: %d %s, want 403", c, b)
-			}
-			if c, _, b := saleCall(t, "GET", url+"/drylings/"+id, "", ""); c != 200 || !strings.Contains(b, "kept") {
-				t.Errorf("the record after the dry run: %d %s, want it there", c, b)
-			}
-		})
+	t.Parallel()
+	url := writerServer(t, Dryling{})
+	const id = "55555555-5555-4555-8555-555555555555"
+	if c, _, b := saleCall(t, "POST", url+"/drylings", "", `{"id":"`+id+`","name":"kept"}`); c != 201 {
+		t.Fatalf("create: %d %s", c, b)
+	}
+	c, _, b := saleCall(t, "POST", url+"/batch", "", `{"dry_run":true,"operations":[{"resource":"drylings","op":"delete","id":"`+id+`","if_match":1}]}`)
+	if c != 403 {
+		t.Errorf("a dry run of a refused delete: %d %s, want 403", c, b)
+	}
+	if c, _, b := saleCall(t, "GET", url+"/drylings/"+id, "", ""); c != 200 || !strings.Contains(b, "kept") {
+		t.Errorf("the record after the dry run: %d %s, want it there", c, b)
 	}
 }
 
 // The example of docs/schema.md is the answer the server gives (its timestamps fixed), so the document shows what happens.
 func TestTheDryRunExampleOfTheDocIsTheAnswer(t *testing.T) {
+	t.Parallel()
 	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}}))
 	t.Cleanup(ts.Close)
 	req := `{"dry_run":true,"operations":[{"resource":"orders","op":"create","body":{"id":"44444444-4444-4444-8444-444444444444","number":"A-1"}}]}`
@@ -123,9 +109,9 @@ func saleCall2(t *testing.T, url, del string) (int, string) {
 	return c, b
 }
 
-// PostgreSQL never rolls a sequence back, so a dry run leaves a gap in a numbering a trigger draws from a sequence (the memory store has
-// no sequence, so this is PostgreSQL only): the real create after a dry run gets the second number.
+// PostgreSQL never rolls a sequence back, so a dry run leaves a gap in a numbering a trigger draws from a sequence: the real create after a dry run gets the second number.
 func TestADryRunLeavesAGapInASequenceNumberingOnPostgreSQL(t *testing.T) {
+	t.Parallel()
 	url := saleServer(t, true)
 	_, _, b := saleCall(t, "POST", url+"/batch", "", `{"dry_run":true,"operations":[{"resource":"sales","op":"create","body":{"customer":"Ann","qty":1}}]}`)
 	if !strings.Contains(b, `"number":"SO-00001"`) {
@@ -138,6 +124,7 @@ func TestADryRunLeavesAGapInASequenceNumberingOnPostgreSQL(t *testing.T) {
 
 // OpenAPI says the batch takes dry_run (a boolean that is false unless sent) and still needs at least one operation.
 func TestTheOpenAPIOfTheBatchHasDryRun(t *testing.T) {
+	t.Parallel()
 	w := call(handlerFor(t, []Interface{Order{}}), "GET", "/openapi.json", "")
 	var doc struct {
 		Paths struct {
@@ -163,6 +150,7 @@ func TestTheOpenAPIOfTheBatchHasDryRun(t *testing.T) {
 
 // run of the batch control passes dry_run through: the record is answered and not kept.
 func TestMCPRunsADryRunBatch(t *testing.T) {
+	t.Parallel()
 	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}}))
 	t.Cleanup(ts.Close)
 	cs := mcpSession(t, ts.URL+"/mcp")

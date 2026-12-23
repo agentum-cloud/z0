@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/engine"
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 // The tests are named after the theorems of the law of policy. The app: docs that belong to a team, members that put a user
@@ -41,19 +41,20 @@ func newApp(t *testing.T, withPolicy bool) *app {
 	a := &app{id: map[string]string{}, deny: map[model.Op]bool{}}
 	team := model.Field{Name: "team", Type: model.String, Enum: teams, Filter: true}
 	doc := model.Resource{Name: "doc", Plural: "docs", Fields: []model.Field{{Name: "title", Type: model.String}, team}}
-	member := model.Resource{Name: "member", Plural: "members", Fields: []model.Field{{Name: "user", Type: model.String, Filter: true}, team}}
+	member := model.Resource{Name: "member", Plural: "members", Fields: []model.Field{{Name: "user", Type: model.String, Filter: true, MaxLength: model.MaxIndexed}, team}}
 	cmt := model.Resource{Name: "cmt", Plural: "cmts", Fields: []model.Field{{Name: "doc_id", Type: model.Ref, Target: "doc", Filter: true}}}
 	tag := model.Resource{Name: "tag", Plural: "tags", Fields: []model.Field{{Name: "name", Type: model.String}}}
 	if withPolicy {
-		doc.Policy = a.docRule
-		member.Policy = func(_ context.Context, _ model.Reader, req model.Request) (model.Decision, error) {
+		tag.Judge = model.Closed // the assembly gives this to a resource nothing rules
+		doc.Judge = a.docRule
+		member.Judge = func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 			return model.Allow(model.CondEq("user", req.Actor)), nil // a user reads and writes only their own rows
 		}
-		cmt.Policy = func(context.Context, model.Reader, model.Request) (model.Decision, error) { return model.Allow(), nil }
+		cmt.Judge = func(context.Context, model.Reader, model.Request) (model.Verdict, error) { return model.Allow(), nil }
 	}
 	a.rs = model.Link([]model.Resource{doc, member, cmt, tag})
 	a.doc, a.member, a.cmt, a.tag = a.rs[0], a.rs[1], a.rs[2], a.rs[3]
-	a.store = memstore.New(a.rs...)
+	a.store = testdb.NewStore(t, a.rs...)
 	by := model.Stamp{}
 	seed := func(label string, r model.Resource, rec model.Record) {
 		rec = model.NewRecord(rec, by)
@@ -79,17 +80,17 @@ func newApp(t *testing.T, withPolicy bool) *app {
 }
 
 // docRule lets a user act on the docs of the teams a member row puts them in, read through the Reader.
-func (a *app) docRule(_ context.Context, rd model.Reader, req model.Request) (model.Decision, error) {
+func (a *app) docRule(_ context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
 	a.seen = append(a.seen, req)
 	switch {
 	case a.failWith != nil:
-		return model.Decision{}, a.failWith
+		return model.Verdict{}, a.failWith
 	case a.deny[req.Op], a.hideDeleted && req.IncludeDeleted:
 		return model.Deny(), nil
 	}
 	rows, err := rd.List("member", min(model.MaxLimit, model.MaxIn), model.CondEq("user", req.Actor))
 	if err != nil {
-		return model.Decision{}, err
+		return model.Verdict{}, err
 	}
 	var vs []any
 	for _, m := range rows {
@@ -139,6 +140,7 @@ func isRefusal(err error) bool { return errors.Is(err, model.ErrForbidden) }
 
 // open_without_any_policy: with no rule anywhere nothing is a scope, and a missing record is not a refusal.
 func TestOpenWithoutAnyPolicy(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, false)
 	ctx := t.Context() // no actor at all
 	if _, ok, err := a.get(ctx, a.id["db"], false); !ok || err != nil {
@@ -167,6 +169,7 @@ func TestOpenWithoutAnyPolicy(t *testing.T) {
 // Decision, refuse every get, list and create, and answer a write to an id as an absent one (the record cannot be got
 // either), and leave the state as it was.
 func TestDenyByDefault(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	ctx := as(t, "alice")
 	before := a.docs()
@@ -191,7 +194,7 @@ func TestDenyByDefault(t *testing.T) {
 					t.Errorf("%s %s: %v %v, want not found", r.Name, label, ok, err)
 				}
 			}
-			_, ok, err := engine.OpUpdate(ctx, tx, r, id, rec, model.Stamp{}, 0)
+			_, ok, err := engine.OpUpdate(ctx, tx, r, id, rec, engine.NamesOf(rec), model.Stamp{}, 0)
 			notFound("update", ok, err)
 			_, ok, err = engine.OpPatch(ctx, tx, r, id, rec, model.Stamp{}, 0)
 			notFound("patch", ok, err)
@@ -207,17 +210,17 @@ func TestDenyByDefault(t *testing.T) {
 	}
 	ops(a.tag, "11111111-2222-4333-8444-555555555555", model.Record{"name": "x"}) // no rule, a policy elsewhere: closed
 	for _, mode := range []string{"denies", "errs", "zero"} {
-		rule := func(context.Context, model.Reader, model.Request) (model.Decision, error) {
+		rule := func(context.Context, model.Reader, model.Request) (model.Verdict, error) {
 			switch mode {
 			case "errs":
 				return model.Allow(), errors.New("boom") // an error beats the decision it comes with
 			case "zero":
-				return model.Decision{}, nil
+				return model.Verdict{}, nil
 			}
 			return model.Deny(), nil
 		}
 		r := a.doc
-		r.Policy = rule
+		r.Judge = rule
 		ops(r, a.id["da"], model.Record{"title": "x", "team": "a"})
 	}
 	if after := a.docs(); len(after) != len(before) {
@@ -233,6 +236,7 @@ func TestDenyByDefault(t *testing.T) {
 // invisible_is_absent: a target outside the scope answers exactly as an id nobody has, for every operation that looks one
 // up, and an If-Match does not tell them apart.
 func TestInvisibleIsAbsent(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	ctx := as(t, "bob")
 	ghost := "11111111-2222-4333-8444-555555555555"
@@ -243,7 +247,7 @@ func TestInvisibleIsAbsent(t *testing.T) {
 		err := a.do(ctx, func(tx model.Tx) error {
 			for name, op := range map[string]func() (model.Record, bool, error){
 				"update": func() (model.Record, bool, error) {
-					return engine.OpUpdate(ctx, tx, a.doc, id, model.Record{"title": "x", "team": "b"}, model.Stamp{}, 99)
+					return engine.OpUpdate(ctx, tx, a.doc, id, model.Record{"title": "x", "team": "b"}, engine.NamesOf(model.Record{"title": "x", "team": "b"}), model.Stamp{}, 99)
 				},
 				"patch": func() (model.Record, bool, error) {
 					return engine.OpPatch(ctx, tx, a.doc, id, model.Record{"title": "x"}, model.Stamp{}, 99)
@@ -278,6 +282,7 @@ func TestInvisibleIsAbsent(t *testing.T) {
 
 // A restore of a live record the actor can see answers ok and changes nothing (policy_only_restricts).
 func TestRestoreOfALiveRecordChangesNothing(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	ctx := as(t, "alice")
 	before := a.docs()[a.id["da"]]
@@ -295,6 +300,7 @@ func TestRestoreOfALiveRecordChangesNothing(t *testing.T) {
 
 // list_iff_get: what a list returns is what get returns, deleted records included when asked, under the same scope.
 func TestListIffGet(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	for _, user := range []string{"alice", "bob", "carol", "dave"} {
 		for _, deleted := range []bool{false, true} {
@@ -336,6 +342,7 @@ func TestListIffGet(t *testing.T) {
 
 // The rule sees IncludeDeleted and the actor, and may refuse a request for deleted records.
 func TestRuleSeesTheRequest(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	a.hideDeleted = true
 	ctx := as(t, "alice")
@@ -357,6 +364,7 @@ func TestRuleSeesTheRequest(t *testing.T) {
 
 // write_within_scope: a create, update or patch whose new record is outside the scope is refused and changes nothing.
 func TestWriteWithinScope(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	ctx := as(t, "alice")
 	before := len(a.docs())
@@ -364,7 +372,7 @@ func TestWriteWithinScope(t *testing.T) {
 		if _, err := engine.OpCreate(ctx, tx, a.doc, model.Record{"title": "x", "team": "b"}, model.Stamp{}); !isRefusal(err) {
 			t.Errorf("a create in team b: %v", err)
 		}
-		if _, _, err := engine.OpUpdate(ctx, tx, a.doc, a.id["da"], model.Record{"title": "x", "team": "b"}, model.Stamp{}, 0); !isRefusal(err) {
+		if _, _, err := engine.OpUpdate(ctx, tx, a.doc, a.id["da"], model.Record{"title": "x", "team": "b"}, engine.NamesOf(model.Record{"title": "x", "team": "b"}), model.Stamp{}, 0); !isRefusal(err) {
 			t.Errorf("an update that moves the doc to team b: %v", err)
 		}
 		if _, _, err := engine.OpPatch(ctx, tx, a.doc, a.id["da"], model.Record{"team": "b"}, model.Stamp{}, 0); !isRefusal(err) {
@@ -374,7 +382,7 @@ func TestWriteWithinScope(t *testing.T) {
 		if _, err := engine.OpCreate(ctx, tx, a.doc, model.Record{"title": "x", "team": "a"}, model.Stamp{}); err != nil {
 			t.Errorf("a create in team a: %v", err)
 		}
-		if _, ok, err := engine.OpUpdate(ctx, tx, a.doc, a.id["da"], model.Record{"title": "y", "team": "a"}, model.Stamp{}, 0); !ok || err != nil {
+		if _, ok, err := engine.OpUpdate(ctx, tx, a.doc, a.id["da"], model.Record{"title": "y", "team": "a"}, engine.NamesOf(model.Record{"title": "y", "team": "a"}), model.Stamp{}, 0); !ok || err != nil {
 			t.Errorf("an update in team a: %v %v", ok, err)
 		}
 		if rec, ok, err := engine.OpPatch(ctx, tx, a.doc, a.id["da"], model.Record{"title": "z"}, model.Stamp{}, 0); !ok || err != nil || rec["title"] != "z" {
@@ -395,6 +403,7 @@ func TestWriteWithinScope(t *testing.T) {
 
 // A refusal inside a transaction that is then rolled back leaves no trace: the refused create is not stored.
 func TestRefusedWriteChangesNothing(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	ctx := as(t, "alice")
 	before := len(a.docs())
@@ -409,6 +418,7 @@ func TestRefusedWriteChangesNothing(t *testing.T) {
 
 // A rule reads the transaction of the request, not an older one: a member made in the same transaction counts.
 func TestReaderReadsTheRequestsTransaction(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	ctx := as(t, "dave")
 	err := a.do(ctx, func(tx model.Tx) error {
@@ -429,6 +439,7 @@ func TestReaderReadsTheRequestsTransaction(t *testing.T) {
 // reference_invisible_is_unknown, reference_reads_get_scope: a target the actor cannot get is unknown_reference, whatever the
 // scope of the write; one she can get is accepted.
 func TestReferencesReadTheGetScope(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	unknown := func(err error) bool {
 		inv, ok := errors.AsType[*engine.Invalid](err)
@@ -473,6 +484,7 @@ func TestReferencesReadTheGetScope(t *testing.T) {
 
 // referenced_ignores_scope: a delete counts every live referrer, the actor can see it or not (an accepted disclosure).
 func TestReferencedIgnoresScope(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	if err := a.do(as(t, "bob"), func(tx model.Tx) error { // bob cannot get da, but a comment of his names it: seed it raw
 		return tx.Insert("cmt", model.NewRecord(model.Record{"doc_id": a.id["da"]}, model.Stamp{}))
@@ -494,17 +506,17 @@ func TestReferencedIgnoresScope(t *testing.T) {
 
 // create_existing_id_discloses: a client-chosen id that exists outside the scope is a conflict (an accepted disclosure).
 func TestCreateExistingIdDiscloses(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	ctx := as(t, "alice")
-	err := a.do(ctx, func(tx model.Tx) error {
-		_, err := engine.OpCreate(ctx, tx, a.doc, model.Record{"id": a.id["db"], "title": "x", "team": "a"}, model.Stamp{})
-		if !errors.Is(err, model.ErrConflict) {
-			t.Errorf("a create with the id of an invisible doc: %v", err)
-		}
-		return nil
+	var got error
+	// the conflict is the database's: the transaction is aborted by it, so the closure returns it and the commit is not asked
+	_ = a.do(ctx, func(tx model.Tx) error {
+		_, got = engine.OpCreate(ctx, tx, a.doc, model.Record{"id": a.id["db"], "title": "x", "team": "a"}, model.Stamp{})
+		return got
 	})
-	if err != nil {
-		t.Fatal(err)
+	if !errors.Is(got, model.ErrConflict) {
+		t.Errorf("a create with the id of an invisible doc: %v", got)
 	}
 }
 
@@ -525,6 +537,7 @@ func (f failTx) List(resource string, q model.Query) ([]model.Record, error) {
 // An error of the Reader (the database's) goes up as it is, so that Do runs the transaction again: it is not a refusal, even
 // when the rule swallows it. An error the rule makes itself is a refusal that keeps its cause.
 func TestReaderErrorIsNotARefusal(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	ctx := as(t, "alice")
 	serialization := errors.New("40001")
@@ -536,7 +549,7 @@ func TestReaderErrorIsNotARefusal(t *testing.T) {
 		t.Errorf("got %v, want the error of the database as it is", err)
 	}
 	r := a.doc
-	r.Policy = func(_ context.Context, rd model.Reader, _ model.Request) (model.Decision, error) {
+	r.Judge = func(_ context.Context, rd model.Reader, _ model.Request) (model.Verdict, error) {
 		_, _ = rd.List("member", 5) // the rule ignores the error
 		return model.Allow(), nil
 	}
@@ -557,35 +570,33 @@ func TestReaderErrorIsNotARefusal(t *testing.T) {
 
 // A rule that reads what the app does not have, asks for too many rows or answers a scope that does not fit refuses.
 func TestBadRuleAnswersRefuse(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	ctx := as(t, "alice")
-	for name, rule := range map[string]model.Rule{
-		"unknown resource": func(_ context.Context, rd model.Reader, _ model.Request) (model.Decision, error) {
+	for name, rule := range map[string]model.JudgeFunc{
+		"unknown resource": func(_ context.Context, rd model.Reader, _ model.Request) (model.Verdict, error) {
 			_, err := rd.List("nobody", 1)
 			return model.Allow(), err
 		},
-		"limit": func(_ context.Context, rd model.Reader, _ model.Request) (model.Decision, error) {
+		"limit": func(_ context.Context, rd model.Reader, _ model.Request) (model.Verdict, error) {
 			_, err := rd.List("member", model.MaxLimit+1)
 			return model.Allow(), err
 		},
-		"unknown field": func(context.Context, model.Reader, model.Request) (model.Decision, error) {
+		"unknown field": func(context.Context, model.Reader, model.Request) (model.Verdict, error) {
 			return model.Allow(model.CondEq("nope", "a")), nil
 		},
-		"wrong type": func(context.Context, model.Reader, model.Request) (model.Decision, error) {
+		"wrong type": func(context.Context, model.Reader, model.Request) (model.Verdict, error) {
 			return model.Allow(model.CondEq("team", 5)), nil
 		},
-		"too many values": func(context.Context, model.Reader, model.Request) (model.Decision, error) {
+		"too many values": func(context.Context, model.Reader, model.Request) (model.Verdict, error) {
 			return model.Allow(model.CondIn("team", make([]any, model.MaxIn+1)...)), nil
 		},
-		"in on a text": func(context.Context, model.Reader, model.Request) (model.Decision, error) {
-			return model.Allow(model.CondIn("title", "x")), nil
-		},
-		"a cond nobody made": func(context.Context, model.Reader, model.Request) (model.Decision, error) {
+		"a cond nobody made": func(context.Context, model.Reader, model.Request) (model.Verdict, error) {
 			return model.Allow(model.Cond{}), nil
 		},
 	} {
 		r := a.doc
-		r.Policy = rule
+		r.Judge = rule
 		_, _, err := engine.Get(ctx, a.store, r, a.id["da"], false)
 		if ref, ok := errors.AsType[*model.Refusal](err); !ok || ref.Cause == nil {
 			t.Errorf("%s: %v, want a refusal with a cause", name, err)
@@ -595,13 +606,17 @@ func TestBadRuleAnswersRefuse(t *testing.T) {
 
 // The cursor is bound to the filters of the policy too: a page made under one scope does not continue under another.
 func TestCursorIsBoundToThePolicy(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	q := model.Query{SortField: "created_at", SortType: model.Time, Limit: 1}
 	recs, bound, err := engine.List(as(t, "alice"), a.store, a.doc, q, "")
 	if err != nil || len(recs) != 1 {
 		t.Fatal(recs, err)
 	}
-	cursor := model.EncodeCursor("created_at", false, bound, recs[0])
+	cursor, err := model.EncodeCursor("created_at", false, bound, recs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, _, err := engine.List(as(t, "alice"), a.store, a.doc, q, cursor); err != nil {
 		t.Errorf("the same scope: %v", err)
 	}
@@ -613,8 +628,9 @@ func TestCursorIsBoundToThePolicy(t *testing.T) {
 // A write whose new record is outside the scope AND names a target the actor cannot get is refused for the scope (a
 // Refusal, 403), not for the target (unknown_reference, 422): the scope is tested first.
 func TestScopeIsTestedBeforeTargets(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
-	a.cmt.Policy = func(context.Context, model.Reader, model.Request) (model.Decision, error) {
+	a.cmt.Judge = func(context.Context, model.Reader, model.Request) (model.Verdict, error) {
 		return model.Allow(model.CondEq("doc_id", a.id["da"])), nil // alice acts on comments of one doc
 	}
 	ctx := as(t, "alice")
@@ -630,7 +646,7 @@ func TestScopeIsTestedBeforeTargets(t *testing.T) {
 		if _, _, err := engine.OpPatch(ctx, tx, a.cmt, c["id"].(string), model.Record{"doc_id": a.id["db"]}, model.Stamp{}, 0); !isRefusal(err) {
 			t.Errorf("a patch outside the scope that names an invisible doc: %v", err)
 		}
-		if _, _, err := engine.OpUpdate(ctx, tx, a.cmt, c["id"].(string), model.Record{"doc_id": a.id["db"]}, model.Stamp{}, 0); !isRefusal(err) {
+		if _, _, err := engine.OpUpdate(ctx, tx, a.cmt, c["id"].(string), model.Record{"doc_id": a.id["db"]}, engine.NamesOf(model.Record{"doc_id": a.id["db"]}), model.Stamp{}, 0); !isRefusal(err) {
 			t.Errorf("an update outside the scope that names an invisible doc: %v", err)
 		}
 		return nil
@@ -642,6 +658,7 @@ func TestScopeIsTestedBeforeTargets(t *testing.T) {
 
 // A delete does not check the targets of the record it hides: alice deletes her comment on a doc she cannot get.
 func TestDeleteDoesNotCheckTargets(t *testing.T) {
+	t.Parallel()
 	a := newApp(t, true)
 	c := model.NewRecord(model.Record{"doc_id": a.id["db"]}, model.Stamp{})
 	if err := a.store.Do(t.Context(), func(tx model.Tx) error { return tx.Insert("cmt", c) }); err != nil {

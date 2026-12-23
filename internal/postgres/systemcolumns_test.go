@@ -5,16 +5,15 @@ package postgres_test
 
 import (
 	"testing"
-
-	"github.com/agentum-cloud/z0/internal/storetest"
 )
 
 // docs/stability.md section 2: a record that was just created with no actor has version 1, is live (deleted_at IS NULL), and every
 // *_by column is NULL (not an empty text): a trigger or a row-level policy of the user reads exactly this.
 func TestTheSystemColumnsOfAFreshRecordWithNoActor(t *testing.T) {
-	rs := storetest.Resources()
+	t.Parallel()
+	rs := Resources()
 	db := newDB(t, rs)
-	if code, body, err := storetest.Post(rs, newStoreOver(t, db), "/orders", `{"number":"A-1"}`); err != nil || code != 201 {
+	if code, body, err := Post(rs, newStoreOver(t, db), "/orders", `{"number":"A-1"}`); err != nil || code != 201 {
 		t.Fatalf("create: %d %s %v", code, body, err)
 	}
 	var version int64

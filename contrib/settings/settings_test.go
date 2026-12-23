@@ -16,18 +16,32 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/settings"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 var probe = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = fmt.Fprint(w, maxPage.Get(r.Context())) })
 
 const aud = "https://api.test"
 
+// allowSetting is the table of the resource setting that admits every request: nothing else judges a write.
+const allowSetting = `[{"name":"allow-setting","resource":"setting","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],
+"default":{"effect":"deny"},"rows":[{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}]}}]`
+
+// ungovernedOptions is the module's options and a table of setting that allows every request.
+func ungovernedOptions() []z0.Option {
+	return append([]z0.Option{settings.Plugin()}, z0.WithSeed([]byte(allowSetting)))
+}
+
+// testOptions is the module's options and a table that allows every request: the tests here are of the module's Hook (the bounds,
+// the redaction, the live read); who may do what is a policy's rows and is tested with contrib/policy.
+func testOptions() []z0.Option { return ungovernedOptions() }
+
 var maxPage = &z0.Setting[int]{Key: "shop.api.max_page", Default: 50, Min: 1, Max: 100, Live: true}
 
-func start(t *testing.T) (call func(method, path, body string) (int, string), get func() int) {
+func start(t *testing.T, db pg) (call func(method, path, body string) (int, string), get func() int) {
 	t.Helper()
-	app, err := z0.New([]z0.Interface{settings.Setting{}},
-		append(settings.Options(), z0.WithSettings(maxPage), z0.InMemory(), z0.WithAuth(aud, verifyAll, "https://idp.test"), z0.WithPublic(probe, "/probe"))...)
+	app, err := z0.New([]z0.Interface{},
+		append(testOptions(), db.opt(t), kek, withSettings(maxPage), z0.WithAuth(aud, verifyAll, "https://idp.test"), withPublic(probe, "/probe"))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +75,8 @@ func start(t *testing.T) (call func(method, path, body string) (int, string), ge
 }
 
 func TestSetGetResetAndRefusals(t *testing.T) {
-	call, get := start(t)
+	t.Parallel()
+	call, get := start(t, newPG(t))
 	if get() != 50 {
 		t.Fatalf("default: %d", get())
 	}
@@ -80,9 +95,9 @@ func TestSetGetResetAndRefusals(t *testing.T) {
 	for name, b := range map[string]string{
 		"bounds":  `{"key":"shop.api.max_page","value":"1000"}`,
 		"unknown": `{"key":"no.such.key","value":"7"}`,
-		"tier":    `{"key":"z0.http.listen","value":"\"x\""}`,
+		"core":    `{"key":"z0.http.listen","value":"\"x\""}`, // no release declares it: an unknown key, as any other
 	} {
-		if code, body := call("POST", "/settings", b); code != 422 || name == "tier" && !strings.Contains(body, "read_only") {
+		if code, body := call("POST", "/settings", b); code != 422 {
 			t.Errorf("%s: %d %s", name, code, body)
 		}
 	}
@@ -97,7 +112,7 @@ func TestSetGetResetAndRefusals(t *testing.T) {
 
 func waitFor(t *testing.T, want int, get func() int) {
 	t.Helper()
-	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		if get() == want {
 			return
 		}

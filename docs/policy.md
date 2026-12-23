@@ -1,680 +1,228 @@
 # Policy: who may do what
 
-A policy answers one question for every request: which records may this actor see and change? z0 has no roles, no grants and
-no users. It has one mechanism: a resource declares a **rule**, a function that gets the actor and the operation, may read
-the database, and answers with a **scope**, a list of conditions the records must satisfy. What a team, a role or a grant
-is, is up to you: they are resources of your own that the rule reads.
+A policy answers one question for every request: which records may this actor see and change? z0 has no roles, no grants, no users and
+no rule written in Go. A resource has a **permission table**: rows kept as data and judged by one engine in core. A team, a role or a
+grant is a resource of your own that the rows read.
 
-The actor is the id you give `z0.WithActor(ctx, id)` in a middleware of yours (`""` when you gave none). z0 does not
-authenticate anyone (with `WithAuth`, [auth.md](auth.md), the actor is the token's, and a request with no token may be a visitor).
+The actor is the id a middleware of yours gives `z0.WithActor(ctx, id)`, or the token's with `WithAuth` ([auth.md](auth.md)).
 
-## The API
+This page teaches the model. Every list and rule is in [policy-reference.md](policy-reference.md).
 
-```text
-func (Doc) Policy() z0.Rule
-type Rule func(ctx context.Context, r z0.Reader, req z0.Request) (z0.Decision, error)
+## A permission table
+
+A row is `{"key", "when", "then"}`: a condition and an effect, `allow` or `deny`. This table of `examples/policy` (`blog_test.go`) lets
+anyone signed in read the published posts, and an author read and change their own:
+
+```json
+[{"name": "posts", "resource": "post", "table": {"hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"}, "rows": [
+  {"key": "published", "when": {"all": [{"field": "$actor.present", "eq": true}, {"field": "$request.action", "in": ["get", "list"]}, {"field": "status", "eq": "published"}]}, "then": {"effect": "allow"}},
+  {"key": "own", "when": {"all": [{"field": "$actor.present", "eq": true}, {"field": "author", "eq": {"ref": "$actor.id"}}]}, "then": {"effect": "allow"}}]}}]
 ```
 
-- `z0.Request` holds `Resource`, `Actor`, `Anonymous` (a visitor, [below](#the-visitor-in-a-rule)), `Op` (`OpGet`, `OpList`, `OpCreate`, `OpUpdate`, `OpPatch`, `OpDelete`, `OpRestore`)
-  and `IncludeDeleted` (a get or a list that asks to see deleted records). A write also has `Old` and `New`, the record
-  before and after it (see "What a rule sees of a write").
-  `Kind` is the kind of the caller (`z0.KindPerson`, `KindAgent`, `KindService`, or `KindUnknown` when there is no principal or the token says none) and `Via` the agent
-  behind the write, "" when none ([auth.md](auth.md) "Who is calling"): a Rule that needs a person writes `req.Kind != z0.KindPerson` and denies.
-  `Writers` is the set of `z0.Author{Actor, Via}` that wrote the record of `Old`, or a part of it, for a resource that keeps one
-  ([below](#separation-of-duties-the-writers-of-a-record)).
-  `Outer` is nil for a client's write, and for a write a Hook made through its `Writer` the request of the write that hook belongs to
-  ([below](#a-write-only-through-another-write)).
-  `At` is the time of the request, one instant for every ask of the call. A rule may use it, and a control that a document offers
-  may then be refused by the write (a grant that ends in between). Everything bound to the request reads it (the stamp of a write, the window of an Idempotency-Key), and a `/batch` item i is
-  stamped `At` plus i microseconds (item 0 is `At`), so the stamps order the items inside one batch.
-- `z0.Allow(filters...)` allows the records that satisfy every filter; `z0.Allow()` allows every record; `z0.Deny()` refuses.
-  The zero `Decision` refuses too, so a rule that returns it by mistake is closed, not open.
-- A filter is `z0.Eq(field, v)`, `z0.In(field, vs...)` (1 to 200 values; only `id`, a `Ref`, an `Enum`, `created_by` and `updated_by` can be
-  in a list) or a range, `z0.Lt`, `z0.Lte`, `z0.Gt` and `z0.Gte(field, v)` (only an `Int`, a `Time`, a `Date` and a `Decimal` have an
-  order; a record with no value for the field is outside the scope). `field` is `id`, `created_at`, `updated_at`,
-  `created_by`, `updated_by` or any field of the resource, whether or not it is declared `Filter()`: a field without an
-  index is scanned. `created_by` and `updated_by` are stamped from the actor, so a client cannot forge them; a record made with no actor has neither, so it is outside `In("created_by", ...)`, `""` included. A value of the wrong type is an error, never a guess. A client cannot make a filter.
-- `z0.Reader` has `Get(resource, id)` and `List(resource, limit, filters...)` (limit 1 to 200, oldest first). It reads the
-  transaction of the request, **raw**: no rule applies to it, so a rule reads memberships and grants whatever their own
-  rules say. It sees live records only, not deleted ones.
-  A store stops reading at the record that takes the list over 8 MiB (the cap of a page), so a list that has fewer records than the
-  limit the rule asked for and weighs over 8 MiB may be cut there, and cannot be told from a complete one. It answers an error, as a
-  database that fails does (5xx), and never a list cut short: a rule that decides on the absence of a record could be fooled by one. Keep what a rule lists small (a
-  membership or grant record, a filter).
+An atom reads a field of the record, `$old.f` or `$new.f` (the record before and after a write), `$request.f` or `$actor.f`, or
+`$input.name` (a value the table computes, below). The judge has three values, as SQL does: TRUE, FALSE or NULL (an empty field, a
+value that cannot be computed).
 
-- `z0.Any(filters...)` is an OR and `z0.All(filters...)` an AND of filters, which may be `Any`, `All` and `Exists` themselves;
-  `z0.Any()` allows no record and `z0.All()` every record. `z0.Exists(resource, refField, filters...)` is "a live record of
-  `resource` whose `refField` (a Ref to this resource) holds this record's id and which satisfies the filters (of that resource)".
-  Inside an `Any`, an `All` or an `Exists` an `In` with no value is false (the Lean law of the compiled list: an empty `IN` is
-  false even for NULL), so `Any(In("id", ids...), Eq("owner", me))` with no ids is the owner's own records; at the top of a scope an `In`
-  with no value is still an error. The bound of the tree (below) counts the conditions inside an `Any`, `All` or `Exists`; the filters
-  of the top-level AND, as before, are not counted. See "Own, shared or covered by a grant".
+- An allow row needs its condition TRUE.
+- A deny row fires unless its condition is FALSE: a NULL denies.
+- A deny row wins over every allow row, and a request no row allows is denied.
 
-A rule must be a **pure function** of its arguments and its reads: a serialization failure (PostgreSQL 40001) runs the
-transaction again, and the rule with it. Do not count, log to a ledger or call another service in it.
+So write a condition that must hold as a deny row: any other allow row passes a condition on one allow row. A condition on a field of
+the record is a filter: a list shows the records an allow row takes, and a get of another is 404, as an absent id. A 403 names the
+table and the row's key, so name a deny row for what the caller must do (`needs-two-approvals`).
 
-The rule runs inside the transaction and the `Reader` takes no context, so a rule that blocks holds the transaction and the
-timeout of the request does not reach it: wait on nothing but the Reader. A rule that panics is recovered and counts as a rule that
-returns an error (next paragraph): the request is refused, nothing is written, and the panic is logged at error level with
-the resource, never shown. (An answer that depended on a panic would tell a record the actor cannot see from an absent id.)
-A get of a deleted record asks the
-rule twice, first as for a live one, then with `IncludeDeleted` set; a refusal of the second is a 404.
-
-An error the rule returns refuses the request: 403 (404 when the request is a write to a record the actor cannot get,
-below), logged at error level with the resource whichever it is, never shown to the client (the body says only that a policy
-refused it). The text of the error and the value of a panic go to the log as they are, so keep the data of a record out of
-them. An error of the Reader is the database's and is not a refusal: it is returned as it is, so a
-serialization failure is retried and a database that fails answers 5xx. Return the Reader's error, never `Deny()` for it.
+The app gives its first tables to `z0.WithSeed`; an entry marked `"extend": true` adds its inputs and rows to the table a plugin or core
+seeds for the same resource, a key given twice stopping the start ([reference](policy-reference.md#the-table)). After that a table changes
+through the API: a new `decision_version`, put in force by the `activate` action of its `decision`. A version is never edited; a rollback activates an older one.
 
 ## Closed by default
 
-z0 does not know who may do what in your application: that is your rule, a `Policy` of each resource. So an app with no
-`Policy` on any resource **does not start** (`serve` and `mcp` exit 2, `z0.New` returns an error). The message names the
-resources and the quickest fix, and a test of z0 produces it:
+A resource with no table in force refuses every request, over every road, and every start names it on stderr. No switch opens it: a
+forgotten resource is closed, not open.
 
-```text
-z0: no resource has a Policy, so z0 does not know who may read or change anything, and will not start.
-  resources: invoices
-  fix: give each resource a rule (docs/policy.md, "Closed by default"). The quickest is the owner-only rule z0 init writes:
-         type Invoice struct{ z0.Schema; Owned }      (z0 init writes Owned in a new app; else copy it from docs/policy.md, "Closed by default")
-  only for a local experiment or a test: z0.WithUnsafeOpenAccess() opens EVERY record to EVERY caller; never deploy it
-```
+## The first policy
 
-`ddl`, `migrate` and `generate` serve nothing and are not refused. Once one resource declares a rule, a resource **without**
-one refuses every request (403 `forbidden`), and so does a rule that denies: an application opts in resource by resource, and a
-forgotten one is closed, not open. Every start of such an app says so with one line on stderr naming them, for example
-`z0: closed, no Policy: customers`.
-
-**Many resources, one rule.** A resource has one `Policy()` method of its own, and a type that several resources embed gives
-it to all of them, so the rule is written once and each resource says one word, as `Invoice` does in `type Invoice struct{
-z0.Schema; Owned }`. A method of the resource itself wins over the embedded one, as in any Go type, so one resource can differ.
-`z0 init` writes `z0/schema/owned.go` with the rule `Owned`; an app that already exists, which `z0 init` does not touch, copies
-the file from here (a test keeps this block equal to what `z0 init` writes):
-
-```go
-package schema
-
-import (
-	"context"
-
-	"github.com/agentum-cloud/z0"
-)
-
-// Owned is a rule to embed in a resource: type Invoice struct{ z0.Schema; Owned }.
-// A signed-in user reads and changes only the records they created.
-type Owned struct{}
-
-// devNoLogin allows every request that has no user: right only while you try z0 locally with no login.
-// It also lets through a request your own middleware passes without z0.WithActor and anything behind a proxy on
-// localhost. It refuses the system (z0.KindSystem): a handler's write-back and the mcp command without Z0_ACTOR.
-// A handler that writes back must be allowed in your own rule: if req.Kind == z0.KindSystem { ... }.
-// Set it to false when you add a login (docs/identity.md). Records created while it is true have no owner,
-// so after that no user sees them.
-const devNoLogin = true
-
-// Policy lets a user reach the records they created.
-func (Owned) Policy() z0.Rule {
-	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		if req.Actor == "" {
-			if devNoLogin && !req.Anonymous && req.Kind != z0.KindSystem {
-				return z0.Allow(), nil
-			}
-			return z0.Deny(), nil
-		}
-		return z0.Allow(z0.Eq("created_by", req.Actor)), nil
-	}
-}
-```
-
-A signed-in user reads and changes only the records they created; another user's record answers 404, as an absent one.
-`devNoLogin` is a constant in your code, and is true so that the quickstart runs with no login: while it is true a request with
-no user is allowed. That includes a request your own middleware passes without `z0.WithActor` and anything behind a proxy on
-the same machine; a record such a request creates has no owner, so no signed-in user sees it. The system is refused: a handler's
-write-back and the `mcp` command without `Z0_ACTOR` carry `z0.KindSystem`, so a handler that writes back must be allowed in your
-own rule, for example `if req.Kind == z0.KindSystem { return z0.Allow(), nil }`; that line also admits the `mcp` command over stdio without `Z0_ACTOR`, which a rule cannot tell from the handler, so an app that wants only the handler sets `Z0_ACTOR` for `mcp` or has the handler use `WithActor` or `WithPrincipal` and allows that. **Set `devNoLogin` to false when you add a login** ([identity.md](identity.md)).
-`serve` asks the rule at start and refuses to listen outside loopback while it lets a request with no user in ([auth.md](auth.md) "A rule that lets a request with no user in").
-The probe calls your rule once for each operation and move with `Request{Actor: "", Anonymous: false}` and any `Allow`, even one that narrows to nothing, counts as open: a rule such as `Allow(Eq("created_by", req.Actor))` matches no record for the empty actor at run time, but the probe cannot know, so it says the rule *may* let a request in. Write `if req.Actor == "" { return z0.Deny(), nil }` first and the probe sees the rule closed. The probe asks with no record (`New`, `Old` and `IncludeDeleted` are empty), so a rule that lets a request with no user in only for some record is not seen, and only a rule that denies an empty actor first is reliably closed. A rule that fails or panics for the probe counts as open (the message says the rule could not be shown to deny a request with no user); an error of the database makes the start exit 1.
-([auth.md](auth.md)) is never allowed by it.
-
-**Only for a local experiment or a test: `z0.WithUnsafeOpenAccess()`** opens every record of every resource to every caller,
-the behaviour of v0.3.0 with no policy, and prints `z0: warning: WithUnsafeOpenAccess: every record is open to every caller; never deploy it` at
-every start. It is refused (exit 2, `New` returns an error) with `WithAuth`, because sign-in with no rule is the case this
-closes, and when any resource declares a `Policy`, because the others are then closed and the option would mean nothing.
-Never deploy it.
-
-Reachable whatever the rules, as they are documents and transports, not resources: `/`, `/openapi.json`, `/_explorer`,
-`/healthz` and the MCP `initialize` and `tools/list`. Who may do what is always your rule: z0 has no roles of its own. A policy engine that keeps rules as data is planned and ships when its engines are complete (no version is promised); the `Policy()` of this page stays.
-
-## What each operation does
-
-- **get, update, patch, delete, restore of an id**: the record is looked up and tested against the scope the rule gives for
-  that operation. A record outside the scope, one that is not there and, for update, patch and delete, one that is deleted
-  all answer 404 with the same body: nobody learns that an invisible record exists. A visible record whose operation the
-  rule denies answers 403. Restoring a live record that is visible says ok and changes nothing. A write to an id reads the
-  record first: an id with no record answers 404 and the rule is not asked.
-- **a refusal of a record the actor cannot get**: a write to an id that the rule refuses (it denies, it fails, the new
-  record is outside the scope, or the merged record is not valid) answers 404, like an absent id, when the actor cannot
-  *get* the record, which means that a GET of it would return it: the rule is asked once more for a live record
-  (as a get, without `IncludeDeleted`) and twice more for a deleted one (as a get, then with `IncludeDeleted`), and the
-  scope is tested against the stored record. It is a 403 (or the 400 of an invalid patch) only for a record the actor can get. A create
-  has no record to hide and is always 403 (or the 422 of its hook, or the 403 `insufficient_scope` of a hook that asks for scopes).
-- **a rule that asks for scopes** (`z0.InsufficientScope`, see [auth.md](auth.md)): a refusal like a denial, everywhere. Its reason
-  (403 `insufficient_scope`, the `scope` member, the `WWW-Authenticate` challenge) is shown only after the rule above: a write to a
-  record the actor cannot get answers 404 without it, so only a create shows it when the token lacks the read scope too. A get
-  and a list ask the rule before any row is read, so a get rule that asks for scopes answers 403 for every id. When the 404 hides
-  the refusal, the log says only that a rule or a hook asked for scopes for a record the actor cannot get: a rule may build its scopes from the record.
-- **list**: the scope is ANDed to the filters of the query before the page is cut, so a page is never short of the records
-  it should hold. What a list returns, a get returns under the same scope. The cursor is bound to the filters including the
-  policy's: when a rule's answer changes, the cursors made before it stop working.
-- **create, update, patch**: the new record must satisfy the scope of the operation, else 403 and nothing is written. A
-  user cannot put a record out of their own reach, or into another team's. For an update and a patch the new record is
-  tested first, then the old one: a visible record that a patch would move out of the scope answers 403, one whose old
-  state is outside the scope answers 404.
-- **every id a write names** (check A): a `Ref` must name a record the actor can *get*, under the rule of the target's own
-  resource. One they cannot get, a closed resource or an absent one all answer 400 `unknown_reference`, as if absent. The
-  scope of the write itself does not decide this.
-
-## What a rule sees of a write
-
-A resource may declare a `Hook()` ([schema.md](schema.md#hooks)). It runs after the new record is built and before the rule, so
-the rule and its scope see the record the hook left: a hook that fills the owner from the actor is tested by the scope as filled.
-A hook that returns an error refuses the write with a 422 `hook_refused` and its text, where the actor can get the record, and
-with the 404 of any refusal where not (the text is then not sent). A hook that returns `z0.InsufficientScope` (wrapped or not)
-refuses as a rule that asks for scopes does, with the same visibility: the 403 `insufficient_scope` with the `scope` member and the
-challenge where the actor can get the record (and on a create), the 404 where not, with the log line of the rule; a scope the challenge cannot carry is the 403 `forbidden`, logged. The hook is not asked about an absent id. On a delete and a restore it is asked
-too, to refuse only (`Request.Op` is `OpDelete` or `OpRestore`, see schema.md). A resource that is closed (a policy exists elsewhere, none here) still runs its hook on a create,
-and the answer to a create its hook refuses is a 422, not the 403 of the closed resource (the 403 `insufficient_scope` of `z0.InsufficientScope` excepted). A record that fails its fields after
-the hook is the 400 `invalid_record` of any record that fails them (a 404 where the actor cannot get it).
-
-`req.Old` is the record as it is stored, read raw (before any scope), and `req.New` the record the write would leave:
-
-| operation | `Old` | `New` |
-| --- | --- | --- |
-| get, list | nil | nil |
-| create | nil | the new record, as the hook left it |
-| update, patch | the live record | the new record: system fields stamped, a patch merged and checked, and left by the hook |
-| delete | the live record | nil |
-| restore | the record, deleted or not | nil |
-
-The rule is asked once for a write, after the record is found and the new one built, before any scope is tested. The
-records are copies: changing them changes nothing. Their values are in the form a client sees, not Go's: an `Int` is a
-`json.Number` (never an `int64`), a `Time` and a `Date` are strings, a `Ref` is the id as a string; `created_by` and
-`updated_by` are there as for any record. A value of `Old` or `New` goes into a filter as it is (`z0.Lte("amount", req.Old["amount"])`: an amount may not grow). A rule that does not look at them is as it was.
-
-Rules that the scope alone cannot say (pieces of a rule, not a program):
-
-```text
-// An invoice that is locked is not changed again, not even to unlock it; locking it is allowed.
-if req.Old != nil && req.Old["locked"] == true {
-	return z0.Deny(), nil
-}
-
-// The lines of a locked invoice are not changed: the rule reads the invoice through the Reader, from the old line and the
-// new one (a line may be moved from one invoice to another).
-for _, line := range []map[string]any{req.Old, req.New} {
-	if line == nil {
-		continue
-	}
-	id, _ := line["invoice_id"].(string)
-	inv, ok, err := r.Get("invoice", id)
-	if err != nil {
-		return z0.Deny(), err
-	}
-	if ok && inv["locked"] == true {
-		return z0.Deny(), nil
-	}
-}
-
-// An actor writes an amount of up to 100 (the new record must satisfy the scope); anyone reads.
-if req.Op == z0.OpGet || req.Op == z0.OpList {
-	return z0.Allow(), nil
-}
-return z0.Allow(z0.Lte("amount", 100)), nil
-
-// A user changes what they created.
-return z0.Allow(z0.Eq("created_by", req.Actor)), nil
-```
-
-A rule that reads another record in a write conflicts with a concurrent write of that record (the transaction runs again):
-that is the invariant holding.
-
-POST /batch and the MCP `run` tool call the same code as the resource paths: a delete a rule refuses is refused in a
-batch item (403, and the batch is rolled back) and through MCP as it is on `DELETE`.
-
-## The move and the request id
-
-`Request.Move` is the name of the declared move (`z0.MoveTo`, `z0.MoveAny`) the write is, "" for none: the route `POST /orders/{id}/pay` sets it, and so does a PATCH that makes the same edge, so a Rule that gates `pay` cannot be skipped by `PATCH {"status":"paid"}`. It is set after the Hook, before the Rule, and it is the move the final record makes (a declared MoveTo edge before a MoveAny), as a PATCH of the same body is: a MoveAny route `reopen` whose body ends in `paid`, where `pay` is a declared edge, asks the Rule, the scope check and the outbox about `pay`, never `reopen`. The name of a route is only a check: a MoveTo route needs the record to be in its `From`, a MoveAny route that the write changes the field; a Hook that turns the route's value into another leaves the route judged by that `From` alone, and the move is the one the Hook's record makes. The version is judged after the Rule on every write, a move route too: a stale `If-Match` on a record whose Rule denies the move is a 403, not a 412. The control of a move in a document is asked with the same `Move`, `New` equal to `Old` with the field set to where the move goes and the input fields left out (an absent input is unknown: allow when some value would pass); only a denial, or a scope that leaves the record out, hides the control. A write that is a move and edits another field asks the Rule twice, with `Move` set and then with it empty, and the record must be in both scopes. `Request.ID` is the id of the request (a UUID version 4), the same for every item of a `/batch`, in `Event.RequestID` and the `X-Request-Id` header of the answer: one id from the request to the approval and the outbox event. A move and an action share one namespace by design: Casbin and a Rule name the act by one string (`Enforce(actor, resource, cmp.Or(req.Move, string(req.Op)))`), so a grant for a move called `list` would be the grant of the list. A move may therefore not take the name of any action (`get list create update patch delete restore`), nor `read`, `search`, `batch`, `mcp` or `healthz`; the list is built from the action constants, and a test fails when one is added and not reserved.
-
-## The visitor in a rule
-
-A request with no `Authorization` header is a **visitor** when the app gives `z0.WithAnonymous()` and the resource declares `Public() []z0.Op` (`OpGet`, `OpList`; both
-keys, and the other rules of them, are in [auth.md](auth.md) "Anonymous reads"). Such a request has `Request.Anonymous` true, `Request.Actor` `""` and no `Principal`; any other
-request has `Anonymous` false, and `Actor == ""` alone is not a visitor (the stdio `mcp` command and an app with no middleware have it too).
-
-The order is **the gate, then the rule**. The gate (in z0, before the router, a body and the store) lets through only a get or a list of a resource that names it in `Public()`; the rule then says
-which records. A rule that returns `z0.Allow()` for everyone does not open a resource with no `Public()`, and a resource that declares `Public()` must have a rule (`New` refuses it otherwise).
-A rule of such a resource answers for the visitor first, which has no actor to filter by, and for everyone else as before:
-
-```
-func (Post) Public() []z0.Op { return []z0.Op{z0.OpGet, z0.OpList} }
-
-func (Post) Policy() z0.Rule {
-	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		switch {
-		case req.Anonymous: // a visitor: the published posts
-			return z0.Allow(z0.Eq("status", "published")), nil
-		case req.Op == z0.OpGet || req.Op == z0.OpList: // published OR mine
-			return z0.Allow(z0.Any(z0.Eq("status", "published"), z0.Eq("author", req.Actor))), nil
-		}
-		return z0.Allow(z0.Eq("author", req.Actor)), nil
-	}
-}
-```
-
-`z0.Any` is how a rule says "published OR mine". A record outside the scope is a 404 for a get, as for any actor, and the list leaves it out. A rule that
-reads `PrincipalFrom` must say what a visitor is, which has none: the rule above never asks it of a visitor. `examples/policy/blog_test.go` runs it (a visitor lists
-the published post only and gets 404 for a draft, a visitor's write is 401, a bad token is 401, an author lists their own drafts too).
-A rule that must not serve a visitor returns `z0.Deny()` for `req.Anonymous`: the answer is 401 with the challenge.
+z0 ships no policy templates (`z0 init` writes one first table, for its example resource). The deploy declares the owners (`Z0_OWNER`, or `<app> init --owner OWNER`). They may manage core's
+decision, flow and approval resources and nothing else; every other table is the app's.
 
 ## Scopes
 
-z0 derives the scope names from the schema, so they are typed once: for each resource `<plural>:read`, `:create`, `:update`, `:delete`, `:restore`, and `:<name>` of every declared move (`orders:pay`). `z0.Scopes(schema.All)` lists them (the OpenAPI description of the bearer scheme does too); a module that mints tokens takes its allowed scopes from that list instead of a second typed one.
+Scopes and rows are two layers. A scope says which operation a token may ask for: one exact name per operation, derived from the
+schema (`orders:read`, `orders:pay`; `z0.Scopes` lists them). A row says who may act on which records. The scope check runs after the
+table, only when it allowed, and only for a token that holds a name of the catalogue or whose verifier sets `Principal.CheckScopes`
+(a key of contrib/identity always is, and so is every token of an outside IdP under `contrib/identity/oidc`, except one issued to the app's login
+client, `oidc.WithLoginClient`): such a token without the scope gets `403 insufficient_scope`. A token that holds none of those names and is not
+checked (a person's own login) is judged by the rows alone. A scope never grants what the table denies, and no scope implies another.
 
-The check of a token's scopes by z0 is **off by default** (the scope names of an IdP are its own and would refuse every request). The verifier knows whose scope names its tokens carry, so it asks for the check by setting `Principal.CheckScopes` on the `Principal` it returns; an app that wants every token checked sets it in its verifier: `return z0.Principal{Actor: sub, Scopes: scopes, Audience: aud, CheckScopes: true}, nil`. A request with no `Principal` is not checked. It runs **after the Rule and only when the Rule allowed**: a denial is a `403 forbidden` and its control stays hidden, so the probe never offers a move to a token whose user the Rule refuses; a token that lacks the scope is refused with `403 insufficient_scope` naming the one it lacks, as a Rule's `InsufficientScope` does (and, as there, a record the actor cannot get is a 404, and the control stays in the document so a client can step up). A scope the schema does not derive (`openid`) counts for nothing.
+## Reads: the rows filter, the fields mask
 
-- A write needs the scope of what it is: `create`, `update` (a PUT and a PATCH), `delete`, `restore`, and for a move its name, by the route or by a PATCH that makes the edge. A move and another edit ask the Rule twice, and need the move's scope and `update`.
-- Any scope of a resource gives `<plural>:read`, so a token that holds only `orders:pay` can read the order it pays; no second `orders:read` is needed. `<plural>:create` gives the read only of the records its actor created (`created_by`), so a clerk sees their own orders at once and not the others; with any other scope of the resource the read is whole. No scope reads a Secret, which is in no answer.
-- `z0.HoldsScope(held, "orders:read")` is true for a holder of `orders:pay`: it answers whether ONE token satisfies ONE required scope, where the implied read counts. Do not use it to compare a key's scopes with the scopes of the token that mints it: a key may carry only scopes its maker holds exactly, or a maker refused the read would mint a key that reads.
-- A key's scope narrows what the key may do **only when a Rule reads scopes or the verifier sets `Principal.CheckScopes`**: with neither, a key with only `notes:read` can delete under a Rule that ignores scopes, because z0 carries `Principal.Scopes` and nothing else reads them.
+A get and a list are judged by the same rows: what a list shows, a get answers. A visitor (no `Authorization` header, with
+`z0.WithAnonymous`) reads only through an allow row marked `"anonymous": true`.
 
-## Conditions as data
-
-A [`z0.Filter`](#the-api) is Go code. A condition is the same tree written as JSON, so that a flow, a grant or a table can hold it as data, check it before it is published and bind it to the values of one run. It is Experimental (`z0.Condition`, `z0.ParseCondition`, `Check`, `Bind`, `z0.Match`, `z0.Decl`, `z0.Env`, `z0.Slot`, `z0.Mode`): the policy engine to come may still change it. There is one evaluator: `Bind` returns an ordinary `z0.Filter`, which the Go check of the memory store and the SQL compiler of PostgreSQL judge exactly as they judge any other filter.
-
-**The grammar.** One node is one object. An atom has the field and exactly one operator: `{"field": "amount", "gt": 500}`, with `eq`, `in` (a list of 1 to 200 values), `gt`, `gte`, `lt`, `lte`. `{"all": [...]}` and `{"any": [...]}` group nodes (never empty). `{"exists": {"resource": "...", "field": "...", "where": [...]}}` asks another resource and is allowed in `ModeScope` only. A value is a JSON literal, `{"ref": "$trigger.amount"}` or `{"now": "-72h"}`. A reference names a whole value of a slot (`$trigger.f`, `$actor.f`, `$input.f`, `$request.f`, `$steps.<name>.f`): no deeper path, no arithmetic. `now` is the instant of the run plus a fixed duration of hours, minutes and seconds, and a day, a month or a year is refused, because they are not a fixed length. A decimal is read as a decimal, never a float (`1.0` and `1.00` are one value), an instant as an instant in any zone, a string as its bytes in Unicode NFC.
-
-**What is refused when the document is read.** `ParseCondition` returns a `*z0.ConditionError` with every fault, not the first, each at the JSON Pointer of the member at fault. The refused: a document that is not JSON, a repeated member name, two operators in one node, an unknown member, `not` in any spelling (a condition says what is allowed, never what is not: put the other way in the other branch), an empty group or list, an `in` of over 200 values, a list, an object or `null` as a value, a nesting deeper than 4, more than 64 nodes or 8 `exists`, a document over 256 KiB. There is no function, no arithmetic and no expression language: a computed value is the output of a step of a flow, a `Generated()` field or a Hook, and the condition compares it. The canonical form `json.Marshal` gives (members in a fixed order, no space) parses to the same condition:
-
-```json
-{"all":[{"field":"amount","gt":{"ref":"$trigger.amount"}},{"field":"placed","gte":{"now":"-72h"}}]}
-```
-
-A bad document and the body that says why (a 400 `invalid_record` carries the same `errors`):
+An allow row may list `fields`, an output the table declares beside `effect` (`{"name": "fields", "type": "list"}`): what a get of a
+record it allows shows. A record shows the union of the `fields` of its true allow rows (a row with none shows every field); a hidden
+field is absent, never `null`:
 
 ```json
-{"errors":[{"field":"/all/0","code":"two_operators","detail":"a condition has one operator, not 2"},{"field":"/all/1/not","code":"not_refused","detail":"there is no not: a condition says what is allowed, never what is not"},{"field":"/all/1","code":"missing_operator","detail":"a condition has one of eq, in, gt, gte, lt, lte, all, any or exists"},{"field":"/all/2/gte/now","code":"calendar_unit","detail":"\"-3d\" has a calendar unit: use hours, minutes and seconds (a day is 24h only on some days)"}]}
+{"key": "clerk-reads", "when": {"field": "$request.action", "in": ["get", "list"]}, "then": {"effect": "allow", "fields": ["name", "city"]}}
 ```
 
-The codes of a document: `invalid_json`, `too_large`, `too_deep`, `too_many_nodes`, `too_many_exists`, `too_many_members`, `duplicate_key`, `unknown_key`, `two_operators`, `missing_operator`, `missing_field`, `not_refused`, `empty_group`, `empty_list`, `list_too_long`, `wrong_type`, `value_not_scalar`, `bad_reference`, `bad_duration`, `calendar_unit`, `bad_name`, `forbidden_character`.
+The mask is the get's on every read: a list, an expanded edge, the answer of a write. A client's filter, sort and cursor read a hidden
+field as empty. The mask hides values, not what the rows select: a row `rank eq 3` that shows only `title` tells the rank by the records
+it lists.
 
-**Check, at publish.** `c.Check(decl, mode)` says whether the condition can ever be judged. `Decl` maps a slot name (`"trigger"`, `"actor"`, `"input"`, `"request"`, `"steps.<name>"`; `z0.SubjectSlot` for the record the atoms test, `z0.ExistsSlot(resource)` for what an `exists` asks) to its `[]z0.FieldInfo`. Checked: every field and reference is declared (`unknown_path`), a reference has the kind of the field it is compared with and the operator suits that kind (`kind_mismatch`: `in` only on an id, a reference, an enum, `created_by` or `updated_by`; `gt`, `gte`, `lt`, `lte` only on an integer, an instant, a date or a decimal), a literal fits (`scale_exceeded`: a decimal of more fraction digits than the field's scale), a Secret field is neither tested nor referenced (`secret_field`), and in `ModeFlow` there is no `exists` (`exists_in_flow`: a flow judges the record in hand and never reads the store).
+## Writes: field lists, Strict and the hidden field
 
-**Bind, at run.** `c.Bind(env)` reads every reference from `env.Slots` and every `now` as `env.At` plus its offset, and returns a `z0.Filter` of constants. `At` is the one instant of the request or of the transaction; a transaction that the database runs again keeps it, so a window `placed > now-72h AND placed <= now` has one edge. Bind it again for every judgement, in the transaction that judges: a bound filter is never kept. It refuses with a `*z0.ConditionError`, an error of the run that must stop and go to a person and never a filter that is false: an undeclared path (`unknown_path`), a step that did not run, skipped, disabled or failed and continued (`step_not_run`: `Slot.Skipped` or the slot absent), a value of another kind than the field's, checked again on the value found because a release may have changed a type (`kind_mismatch`), a Secret as the field or the reference, read from the declaration given now (`secret_field`), an `exists` in `ModeFlow`, an object or a list as a value (`value_not_scalar`: a value is never read as a condition), a decimal with more fraction digits than the scale (`scale_exceeded`, never rounded). A NULL from a step that ran binds a condition that no record satisfies, and a NULL in an `in` list matches nothing, never the zero value of Go.
+A write is judged on the record it would leave (`$new`) and, for an update, a patch and a delete, on the stored one (`$old`), so a user
+cannot put a record out of their own reach:
 
-What the caller must fill, which is the contract of `Env` and not this page's code: the trigger record read again through the Rule as the principal that runs, `$actor` with the principal's readable fields only, `$steps` with outputs that passed the Rule, `$input` from whoever started the run.
+```json
+{"key": "locked-stays", "when": {"all": [{"field": "$request.action", "in": ["update", "patch", "delete"]}, {"field": "$old.locked", "eq": true}]}, "then": {"effect": "deny"}}
+```
 
-**Match.** `z0.Match(schema, filter, record)` judges one record of a schema with the Go check the memory store runs, so a bound filter can be tried on a record in hand (a flow's trigger) with no second evaluator. The record is in the Record form, as a store holds it: a string for text, a decimal, an instant, a date, an id and an enum, a `json.Number` for an Int, a bool. A value of another shape (a `float64`, an `int`, a `time.Time`, a list) is an error that names the field, never a panic. A filter holding `Exists` is refused: it needs a transaction. For a grant, `{"field": "region", "eq": {"ref": "$actor.region"}}` bound in `ModeScope` for an actor of region x is returned by a Rule as `z0.Allow(filter)`: only the orders of region x are listed or read, on both stores.
+- **Field lists.** An allow row of an update, a patch or an action may list `fields`: the write may change no other field. The field an
+  action sets and its `Input` are not counted, nor a hook-set field.
+- **Actions.** `$request.action` is the action's name (`z0.Act`) for its route and for a PATCH that makes its edge, so a row on `pay`
+  cannot be skipped by a PATCH.
+- **Strict.** A `Strict()` field changes only by an action ([schema.md](schema.md), "Actions").
+- **A hidden field.** A guarded field (one whose stored value a check of a write reads: Strict, Immutable, HookSet, a moved Enum...)
+  that the caller's mask hides is outside their write: a body that names it is the 400 `unknown_field`, and a PUT that leaves it out
+  keeps it. So a GET then a PUT of what it showed is not refused for it, and no answer
+  tells a value the caller cannot read. A Secret, and a digest or its hint that z0 makes, are kept too when a write leaves them out.
+  Any other hidden field is one the caller may write.
+- **PUT and PATCH.** A PUT writes every hidden field the caller may write (one it leaves out takes its Default). So a caller whose
+  update row lists fields, and whose mask hides such a field the list leaves out, can never PUT the record, only PATCH it. A kept field
+  (guarded, a Secret, a digest) does not block a PUT.
+
+A write to a record the actor cannot get is 404, whatever the row says: nobody learns that an invisible record exists.
+
+## Hooks
+
+A resource's `Hook()` ([schema.md](schema.md#hooks)) runs before the table, so the table judges the record the Hook left: a Hook that
+fills the owner from the actor is judged as filled. A Hook that writes other records through `z0.WriterFrom(ctx)` makes each a write of its own, judged by its resource's table for the same
+actor: a person who may submit an invoice and may not write the ledger gets the 403 of the ledger line, and nothing is written.
 
 ## An example
 
-A document belongs to a team, a member puts a user in a team, and a user acts on the documents of their teams. The rule of
-`Doc` reads the members through the Reader. Only `"admin"` changes teams and members (an actor id is whatever your middleware
-says it is).
+A row reads other records through the table's `inputs`, named values it reads as `$input.name`: a `count` (or `sum`, `min`, `max`,
+`mean`, `median`) of another resource, the `values` of a field, or a `path` up a self edge. There is no `exists`: "is there one" is a
+`count` of 1 or more.
+
+In `examples/policy`, who may read a document is data: a `grant` join resource. The owner of a doc grants it; a grantee may grant it on,
+the child grant naming its `parent`; a grant is revoked by the action `revoke`, never deleted, and revoking one cuts every grant made
+from it, because a grant admits only while no grant up its `path` is revoked.
 
 ```go
-// Package policy declares documents that belong to teams: a user reads and writes the documents of the teams they are a member of.
+// Package policy is the grants example: who may read a document is data, granted and revoked as records and judged by the rows of
+// seed.json, with no rule in Go. The owner of a doc grants it to a user; a grantee may grant it on (a child grant names its parent);
+// revoking a grant cuts every grant derived from it; a grant is revoked, never deleted.
 package policy
 
 import (
-	"context"
-	"errors"
-	"strings"
+	_ "embed"
 
 	"github.com/agentum-cloud/z0"
 )
 
-// Team groups users. Anyone may read teams; only the actor "admin" changes them.
-type Team struct{ z0.Schema }
+// Seed is the permission tables of Doc and Grant (seed.json), for [z0.WithSeed].
+//
+//go:embed seed.json
+var Seed []byte
 
-// Fields lists the fields of a team.
-func (Team) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(100)} }
-
-// Policy is the rule of Team.
-func (Team) Policy() z0.Rule {
-	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		if req.Actor == "admin" || req.Op == z0.OpGet || req.Op == z0.OpList {
-			return z0.Allow(), nil
-		}
-		return z0.Deny(), nil
-	}
-}
-
-// Member puts a user in a team. A user reads their own memberships; only "admin" changes them.
-type Member struct{ z0.Schema }
-
-// Fields lists the fields of a member.
-func (Member) Fields() []z0.Field { return []z0.Field{z0.String("user").MaxLen(100).Filter()} }
-
-// Edges names the team of a member.
-func (Member) Edges() []z0.Edge { return []z0.Edge{z0.To("team", Team{})} }
-
-// Policy is the rule of Member.
-func (Member) Policy() z0.Rule {
-	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		switch {
-		case req.Actor == "admin":
-			return z0.Allow(), nil
-		case req.Op == z0.OpGet || req.Op == z0.OpList:
-			return z0.Allow(z0.Eq("user", req.Actor)), nil
-		}
-		return z0.Deny(), nil
-	}
-}
-
-// Doc belongs to a team.
+// Doc is a document: its creator owns it; a user who holds a live grant of it, whose chain of parents holds no revoked grant, reads it.
 type Doc struct{ z0.Schema }
 
 // Fields lists the fields of a doc.
-func (Doc) Fields() []z0.Field {
-	return []z0.Field{z0.String("title").MaxLen(200), z0.String("author").MaxLen(100).Optional()}
-}
+func (Doc) Fields() []z0.Field { return []z0.Field{z0.String("title").MaxLen(200)} }
 
-// Edges names the team of a doc.
-func (Doc) Edges() []z0.Edge { return []z0.Edge{z0.To("team", Team{})} }
+// Grant gives a doc to a user (grantee). A grant made from another (parent) holds only while every grant up its chain is active.
+type Grant struct{ z0.Schema }
 
-// Policy is the rule of Doc: the actor acts on the docs of the teams that a member record puts them in. The rule reads the
-// members through the Reader, as they are, whatever the rule of Member says.
-func (Doc) Policy() z0.Rule {
-	return func(_ context.Context, r z0.Reader, req z0.Request) (z0.Decision, error) {
-		if req.Actor == "" {
-			return z0.Deny(), nil
-		}
-		members, err := r.List("member", 200, z0.Eq("user", req.Actor))
-		if err != nil || len(members) == 0 {
-			return z0.Deny(), err // an error of the Reader is not a refusal: it is returned as it is
-		}
-		teams := make([]any, len(members))
-		for i, m := range members {
-			teams[i] = m["team_id"]
-		}
-		return z0.Allow(z0.In("team_id", teams...)), nil
+// Fields lists the fields of a grant.
+func (Grant) Fields() []z0.Field {
+	return []z0.Field{
+		z0.String("grantee").MaxLen(100).Immutable().Filter(),
+		z0.Enum("status").Values("active", "revoked").Default("active").Strict().Filter(),
 	}
 }
 
-// Hook fills the author of a new doc from the actor and refuses a blank title (422). It runs before the rule, which sees the record
-// it leaves. A field a hook fills is Optional: the body is checked before the hook runs.
-func (Doc) Hook() z0.Hook {
-	return func(_ context.Context, req z0.Request, rec map[string]any) error {
-		if req.Op == z0.OpCreate {
-			rec["author"] = req.Actor
-		}
-		if title, _ := rec["title"].(string); strings.TrimSpace(title) == "" {
-			return errors.New("the title is blank")
-		}
-		return nil
-	}
+// Edges: the doc granted, and the grant this one was made from (none for a grant of the owner).
+func (Grant) Edges() []z0.Edge {
+	return []z0.Edge{z0.To("doc", Doc{}).Immutable(), z0.To("parent", Grant{}).Optional().Immutable()}
 }
 
-// Note is its owner's, or everyone's once it is shared: a scope that is an OR, which an AND of filters cannot say.
-type Note struct{ z0.Schema }
-
-// Fields lists the fields of a note.
-func (Note) Fields() []z0.Field {
-	return []z0.Field{z0.String("title").MaxLen(200), z0.String("owner").MaxLen(100).Filter(), z0.Bool("shared").Default(false).Filter()}
-}
-
-// Policy is the rule of Note: the actor reads and writes the notes they own and the ones shared with everyone.
-func (Note) Policy() z0.Rule {
-	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		if req.Actor == "" {
-			return z0.Deny(), nil
-		}
-		return z0.Allow(z0.Any(z0.Eq("owner", req.Actor), z0.Eq("shared", true))), nil
-	}
+// Actions: revoke ends a grant and, through the rows, every grant made from it.
+func (Grant) Actions() []z0.Action {
+	return []z0.Action{z0.Act("revoke").Sets("status", "revoked").From("active")}
 }
 ```
 
-With alice a member of team a and bob of team b, as `examples/policy` runs it:
+In `seed.json` a doc admits a grantee through four inputs: `mine`, the actor's live grants of the doc; `held`, how many; `up`, those
+grants and every grant above them along `parent` (a `path` from a list); `revoked`, how many of `up` are revoked. A deny row refuses a
+delete and a restore of a grant, so no allow row can end one but by `revoke`:
+
+```json
+{"key": "granted", "then": {"effect": "allow"}, "when": {"all": [
+  {"field": "$request.action", "in": ["get", "list"]},
+  {"field": "$input.held", "gte": 1},
+  {"field": "$input.revoked", "eq": 0}]}}
+{"name": "up", "value": {"path": {"resource": "grant", "edge": "parent_id", "from": {"ref": "$input.mine"}}}}
+{"name": "revoked", "value": {"count": {"resource": "grant", "where": {"all": [
+  {"field": "id", "in": {"ref": "$input.up"}}, {"field": "status", "eq": "revoked"}]}}}}
+{"key": "never-deleted", "then": {"effect": "deny"}, "when": {"field": "$request.action", "in": ["delete", "restore"]}}
+```
+
+A grantee grants on (`grantee-grants-on`) only from a live grant whose chain holds no revoked grant; only who made a grant revokes it.
+As `examples/policy` runs it:
 
 ```text
-alice creates a doc of team a: 201
-alice creates a doc of team b: 403
-alice lists: 1
-bob lists: 0
-carol, in no team, lists: 403
-the hook set the author: true
-alice creates a doc with a blank title: 422
-alice lists her notes: 2
-bob lists the shared one only: 1
+ann grants her doc to bob: 201
+bob grants it on to carol: 201
+carol grants it as if she owned it: 403
+carol reads it: 200
+ann revokes bob's grant: 200
+carol reads it: 404
+ann deletes the grant: 403
 ```
 
-Bob's `GET /docs/<alice's doc>` answers 404, the answer for an id that does not exist; his `PUT` and `DELETE` of it do too. A `Note` is its owner's or everyone's once `shared`: an `Any` of two filters, which an AND cannot say.
+An input reads records as the store holds them, not through their table, so a `sum` sees the records the caller cannot read, and a `sum`
+of no record is 0 (a `count` too; `min`, `max`, `mean` and `median` of none cannot be computed). One record whose `where` cannot be computed makes the
+whole input unknown: an allow row that reads it does not match, a deny row fires.
 
-## Own, shared or covered by a grant
+## Approvals
 
-"A user sees their own documents, the public ones and the ones a grant names" is one scope (the rule below is the one the tests of the library run, as a `Folder` with a `Share`):
+A write that needs another actor's approval is a deny row over a count of votes. An `approval_request` names one operation, its record
+and its input; an `approval` is a vote on it. A run cites the request with the header `Approval-Request: <id>`; core checks, in the
+write's transaction, that the request is open and is this write, binds it as `$request.approval_request`, and marks it `used` when the
+write commits. The four-eyes rows on `activate` of a `decision`:
 
-```
-func (Doc) Policy() z0.Rule {
-	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		if req.Actor == "" {
-			return z0.Deny(), nil
-		}
-		return z0.Allow(z0.Any(
-			z0.Eq("owner", req.Actor),
-			z0.Eq("public", true),
-			z0.Exists("grant", "doc_id", z0.Eq("grantee", req.Actor)),
-		)), nil
-	}
-}
-```
-
-A `Grant` that has the edge `To("doc", Doc{})` is a resource of your own; its rows are the data of the grants. In a list and a get
-the scope is one SQL statement, `(owner = $1 OR public = $2 OR EXISTS (SELECT 1 FROM grants e1 WHERE e1.doc_id = docs.id AND
-e1.deleted_at IS NULL AND e1.grantee = $3))`. It has no limit of 200 records (the `Reader` and `In` have), and it holds no id: the
-cursor of a page binds the shape of the scope, so a grant given to one reader never breaks the cursor of another.
-
-- **Soft delete.** An `Exists` counts live records only: a deleted `Grant` grants nothing, a restored one grants again.
-- **A write.** The scope of a create, an update and a patch is tested on the new record, and one of a get, an update, a patch and a delete on the
-  stored one (Old). Without an `Exists` that is a comparison in Go with no read; each `Exists` of the tree costs one read of the
-  transaction (`List` of one record, indexed by the Ref), in the order of the tree and stopping at the first condition that
-  decides it, so keep the `Exists` of a write rule few and put the cheap conditions first. The same holds for the controls of a
-  document: the probe asks the rule for each record of the page and each write control it would draw, so a page of 200 records with 4
-  controls and a write scope of 8 `Exists` is up to 6,400 reads in one GET (a page of 50 with 3 controls and one `Exists`, 150). The
-  memo of a probe shares only equal reads, and the reads of an `Exists` are of other records each time. Keep the write scope of a
-  resource that is drawn in lists to one `Exists`, or answer the question with one `List` of the actor's grants (limit 200) in the
-  rule and an `In` of the result. There is no memo in a write: an item of
-  `/batch` sees the grants the item before it wrote.
-- **Raw.** The records of `resource` are read as the `Reader` reads them: its own `Rule` does not apply, so a `Grant` the actor may not
-  list still counts, and a `Grant` whose rule hides it is not a hole.
-- **Refused scope.** A resource that is not in the app, a field that is not a `Ref` to this resource, a field that is Secret, a tree
-  beyond the bound: the request is refused (403) and the error is logged once.
-- **Cost.** Index the `Ref` (`Filter()` on the edge's field gives the index `(doc_id, created_at, id)`) and the fields the filters name (the
-  index `(grantee, created_at, id)`). On 100,000 documents and 100,000 grants (1,000 grantees), a reader's first page of 51 ran in 0.3 ms: the planner reads
-  the grantee's grants into a hash and scans the documents in order. An `Any` cannot use the index of one of its branches for the order, so a
-  reader who sees almost nothing scans the whole table before it can say so: 8 ms at 100,000 rows, linear in the table.
-
-## Separation of duties: the writers of a record
-
-A resource whose schema has `Writers() bool` returning true keeps the distinct writers (`z0.Author{Actor, Via}`) that created or changed the record, or a part of it
-(an edge with `Part()`: the lines of an order, the options of a line), and a rule reads them as `req.Writers` on an update, a patch, a delete and a restore (nil on a
-create, a get and a list; the hook gets it too). When an AI agent acts for a person, the write is recorded as `{Actor: person, Via: agent}`, apart from the
-person's own writes (`{Actor: person}`): the person is responsible and the agent is the instrument.
-
-**The default, strict.** An AI write counts as the write of the person it acts for. With the ceiling on, the approver is none of the writers: the person who had an agent
-write is a writer, and another person approves. The agent that wrote is a writer too, and so is the agent the approver acts through:
-
-```text
-func (Order) Writers() bool { return true }
-
-func (Order) Policy() z0.Rule {
-	return func(ctx context.Context, r z0.Reader, req z0.Request) (z0.Decision, error) {
-		if req.Op != z0.OpPatch || req.New["status"] != "approved" || req.Old["status"] == "approved" {
-			return z0.Allow(), nil
-		}
-		me := []string{req.Actor} // the approver, and the agent they act through
-		if p, ok := z0.PrincipalFrom(ctx); ok {
-			if p.Via != "" {
-				me = append(me, p.Via)
-			}
-		}
-		wrote := func(w z0.Author) bool { return slices.Contains(me, w.Actor) || (w.Via != "" && slices.Contains(me, w.Via)) }
-		if slices.ContainsFunc(req.Writers, wrote) {
-			return z0.Deny(), nil // 403
-		}
-		return z0.Allow(), nil
-	}
-}
+```json
+{"name": "votes", "value": {"count": {"resource": "approval", "where": {"all": [
+  {"field": "approval_request_id", "eq": {"ref": "$request.approval_request"}},
+  {"field": "verdict", "eq": "approve"}, {"field": "by_author", "eq": false}]}}}}
+{"key": "needs-approval", "then": {"effect": "deny"}, "when": {"all": [
+  {"field": "$request.action", "in": ["activate"]},
+  {"any": [{"field": "$request.approval_request", "eq": null}, {"field": "$input.votes", "lt": 1}]}]}}
 ```
 
-`TestTheStrictRuleOfTheExample` runs it: Ana's agent drafts and submits, and Ana is refused, the agent is refused, Carol approves; Carol creates, Ana's
-agent edits a line, Carol submits, Ana is refused and Dan approves. `TestTheApproversOwnAgentIsCountedByTheExample` runs the agent of the approver.
+The `eq null` atom makes an uncited run a 403 `needs-approval`, not a 403 `undetermined`. The citation widens nothing.
 
-**A relaxation a rule may pick: solo.** A company that does not want an agent's draft to block the person who instructed it can exempt that person, but only when EVERY writer of the record is
-an agent of that person. Were the exemption per write, an edit routed through one's own agent would pass (Carol creates, Ana's agent raises the amount, Carol submits, Ana
-approves). The approver must be a person, not one acting through an agent. Replace the last lines of the rule above by:
+## Modules and overrides
 
-```text
-		// solo: the approver is a person and every write was made by an agent of theirs
-		solo := len(me) == 1 &&
-			!slices.ContainsFunc(req.Writers, func(w z0.Author) bool { return w.Actor != req.Actor || w.Via == "" })
-		if slices.ContainsFunc(req.Writers, wrote) && !solo {
-			return z0.Deny(), nil // 403
-		}
-		return z0.Allow(), nil
+A module's handler writes as itself with `z0.Do(ctx, z0.AsHandler(m), ...)`: no actor, and `$request.handler` names it. A row that admits it
+names the handler and the actions, never the handler alone:
+
+```json
+{"key": "ledger", "when": {"all": [{"field": "$request.handler", "eq": "ledger"}, {"field": "$request.action", "in": ["create", "update"]}]}, "then": {"effect": "allow"}}
 ```
 
-`TestTheOversightRuleOfTheExample` runs its cases: Ana's agent drafts and submits, Ana approves: accepted. Carol creates, Ana's agent
-edits a line, Carol submits, Ana approves: refused. Ana edits herself: refused. Ana's agent drafts, Carol submits, Ana approves: refused. Dan's agent creates, Ana's agent
-adds a line, Dan's agent submits, Ana approves: refused (every write is an agent's, but not all of Ana's). `TestAnApproverActingThroughAnAgentIsNotExempt`: Ana through her agent is refused even on her agent's own draft.
-The switch off is another rule: a company of one person that lets a writer approve returns `z0.Allow()` for the approval, and the set is still kept.
+The start refuses to run while a `Need` of a registered handler has no row, and an activation that would leave one without a row is
+refused. A plugin's route that overrides an action of its `Handler.Only` ([plugins.md](plugins.md)) writes through `z0.Do`, so the rows
+judge it; it runs on its route and on MCP, not in `/batch`, and an `Approval-Request` binds its first write
+([policy-reference.md](policy-reference.md), "Approvals").
 
-An app with a Go `Policy` writes the four-eyes rule itself, as above; a policy engine's writers cell would fire the deny row on an empty set (a create, a get, a list), so the rule is the app's.
+## What a save refuses and warns
 
-z0 takes the `Via` from `Principal.Via` (a string) and records no other fact of a principal; the kind is not stored. The rule reads `req.Via` and `req.Kind`
-(`PrincipalFrom(ctx)` as above reads the scopes and claims too); nothing here makes only a person approve, since z0 cannot tell a person from an AI that holds
-the person's token ([auth.md](auth.md) "Who is calling"). An anonymous write (no actor) adds nobody. The set is the record of who wrote, not a promise that the
-approval is bound to the lines: that is the version (`Part()`, [relations.md](relations.md#a-part-of-a-whole)), which an approval carries as its If-Match.
-
-**Records written before the resource kept writers.** The set holds the writers from the moment the resource opted in (or a `Part()` edge
-was added): an older row has NULL, the empty set, so a rule like the one above lets its creator and editors approve it. A rule that needs the whole
-history must not rely on the set for old records. Seed it once with the `created_by` and `updated_by` the row already has (it cannot know an agent, nor
-the writers of lines written before `Part()`, who stay unknown):
-
-```sql
-UPDATE orders SET z0_writers = w.set
-FROM (SELECT id, (SELECT jsonb_agg(jsonb_build_object('actor', a) ORDER BY o)
-                  FROM (SELECT a, min(o) AS o FROM (VALUES (created_by, 1), (updated_by, 2)) v(a, o)
-                        WHERE a IS NOT NULL GROUP BY a) d) AS set
-      FROM orders) w
-WHERE orders.id = w.id AND orders.z0_writers IS NULL;
-```
-
-## A write only through another write
-
-A Hook of a create, an update or a patch may write other records through `z0.WriterFrom(ctx)` ([schema.md](schema.md#hooks)). Each such write
-asks its own Rule, as the actor of the write that asked for it, and the Rule sees that write as `req.Outer`: a `*z0.Request`, nil for a client's
-write, else the outer request as its own Rule saw it (`Resource`, `Op`, `Move`, `Old`, `New`, and its own `Outer` up the chain, copies a Rule may
-change without effect).
-A ledger line may then be read by anyone the rest of the policy lets in, and written only through a submit: a direct `POST`, `PUT`,
-`PATCH` or `DELETE` of `/ledger_lines` is refused:
-
-```text
-func (LedgerLine) Policy() z0.Rule {
-	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		if req.Op == z0.OpGet || req.Op == z0.OpList {
-			return z0.Allow(), nil
-		}
-		if req.Outer != nil && req.Outer.Resource == "invoice" && req.Outer.Move == "submit" {
-			return z0.Allow(), nil
-		}
-		return z0.Deny(), nil // 403: a write by a client, or by the hook of any other write
-	}
-}
-```
-
-The outer write was stored before its inner writes run, so the Rule can read it with its `Reader`. The actor needs the right to each
-resource the hook writes: a person who may submit an invoice and may not write the ledger gets the 403 of the line, and the submit
-writes nothing. A write of the hook is judged as a write of its own: it is not the move of the outer (`req.Move` is empty unless it is
-itself a move).
-
-## Another engine
-
-The rule is the seam: it may call any engine that runs in your process and turn its answer into `Allow(filters...)` or
-`Deny()`. `contrib/casbin` (a module of its own, so that z0 does not depend on Casbin) does it for a Casbin enforcer. An
-engine that decides one record at a time cannot filter a list; it must give filters, or the rule must ask it for the
-attributes (the teams of the actor) and build them.
-
-Who belongs to which team, and who manages it, is data of your app and not a role of z0: [who-is-who.md](who-is-who.md) shows it with `examples/memberships`.
-
-## What a policy does not do
-
-- **The ceiling of the core: a bounded tree of conditions, positive only.** A scope is an AND of filters, and `z0.Any` (OR) and
-  `z0.All` (AND) nest inside it, up to 4 levels, 64 conditions and 8 `Exists` (numbers of tuning, not promises); a rule that returns
-  a larger tree is refused like any scope that does not fit (403, logged once, never a 500). There is no `Not`: a scope says what
-  is allowed, never what is not, so a list under it is the filter of the check over SQL's three-valued logic, a NULL is outside
-  the scope, and a deny-list cannot be said (it would open at the 201st record the Reader reads). There are no per-grant
-  attributes either: "does grant A cover grant B" is a question for your own code, not a runtime need of the core. See "Own, shared
-  or covered by a grant".
-- **Accepted disclosures.** A delete counts every live record that names the one deleted, the ones the actor cannot see
-  too, so a 409 `referenced` can tell that an invisible record exists (check B). A create that carries an id of its own,
-  which exists outside the scope, answers 409 `unique_conflict`. Both stay.
-  A `Unique()` field, a one-to-one edge or a unique tuple (`Indexes()`) tells an actor the same: a create, an update, a patch or a
-  restore with a value, or a pair, that a record they cannot see holds answers 409 `unique_conflict`, and any other value is
-  accepted. A `Unique()` value is global. For a value that is unique within a company, declare a unique tuple that includes the company
-  (`Indexes()` with the edge to it): it works today, and the per-company index costs little (30 MB against 21 MB at 1,000,000 rows, at the same speed).
-  A record whose edge names a target that has left the actor's scope can still be read and deleted, but a PATCH of any field and a PUT
-  answer 400 `unknown_reference` ([relations.md](relations.md#the-frozen-record)).
-- **A list that includes deleted records can disagree with a get.** A list with `include_deleted` asks the rule once, with
-  `IncludeDeleted` set, and shows a live record by that answer; a get of a live record asks it without. A rule that treats
-  the two differently lists a live record that a get refuses (403), or the reverse. For deleted records they agree. Answer
-  the same scope in both cases unless the rule must tell them apart.
-- **A write answers with the whole record.** A rule whose write scope is wider than its get scope lets the actor read what
-  they changed: a patch of a record they cannot get answers 200 with it. Keep the write scope inside the get scope:
-  otherwise the status of a write (200 or 400 against 404) gives the record away, not only the body it returns, and a
-  record the actor cannot get is no longer indistinguishable from an absent id.
-- **A closed resource answers GET 403 but a write to an id 404.** A resource with no rule while another has one, and a rule
-  that denies everything, refuse a get, a list and a create with 403; a patch, an update, a delete or a restore of an id
-  answers 404, since the actor can get nothing there (the same as an absent id).
-- **A restore asks the rule as a restore.** It is asked with `OpRestore` and `IncludeDeleted` false, `Old` the deleted record
-  and `New` nil; the record it makes live is not tested against the scope. If the rule refuses it, the answer is 403 when
-  a GET of the deleted record would return it (the get scope with `IncludeDeleted` shows it), else 404, as for an id that is
-  not there: a rule that refuses every read of deleted records makes a deleted record as absent for a restore, an update, a
-  patch and a delete. A restore that the rule allows on a record the actor cannot read still reveals it (200 against 404):
-  keep the write scope inside the get scope.
-- **A rule that reads can leak through its answer.** The Reader is raw: a rule that returns a different scope for a user
-  because of a record that user cannot see (a membership of someone else's) shows that record's existence by the answer.
-- **Malformed bodies are answered first.** A body that is not valid for the resource (a missing field, a value of the wrong
-  type) is a 400 before any rule runs, also on a closed resource: the 403 is for a request that is valid.
-- **A document offers a control only when the rule would not deny it now.** For each record a hypermedia document draws (a get, a
-  list, an `_embedded` target, and the answer of a write, in a snapshot taken after its commit), the rule is asked, read-only and
-  in the snapshot of the read, for each of its write controls: `update` and `patch` with `New` equal to `Old` (a control that is
-  absent means the rule denies the unchanged write, so a rule that denies by what `New` changes may hide an edit it would
-  allow), `delete` and `restore` as the rule sees them, and `create` of the collection with `New` nil (a rule that reads `New` of
-  a create must not fail on nil). A `Deny`, or a scope that leaves the record out, leaves the control out; an error, a panic
-  (logged once per call) and `InsufficientScope` keep it, so a client that sends the request gets the 403 that carries the
-  step-up. The offer is no promise: the probe runs no Hook, so a control that a hook would refuse (with a 422, or with the 403 of `z0.InsufficientScope`) is offered, and a hook, a unique index, a stale version or the clock can still
-  refuse the write, so nothing here says that an offered control is accepted. A rule runs once for each control of each record,
-  so a rule with a side effect has it on a read.
-  Cost: each distinct row a rule reads is one round trip, so the cost of a list grows with the latency of the database. Measured
-  on a local PostgreSQL 18 for a list of 200, a rule that reads the record's parent: 0.4 ms without the probe, 15 ms with it
-  (200 sequential reads of about 70 us; the three controls of a record share one); at 1 ms of latency that is about 200 ms. A rule
-  that reads nothing adds 0.14 ms (about 7% of the hypermedia list). Read what the rule needs about the actor once: one
-  `Reader.List` of the actor's grants is shared by every ask of the call, and the rule then decides in memory for each record.
-  A plain JSON read asks nothing, and a document with controls never answers 304 on its version tag. <!-- ponytail: one read per distinct peer record per list; a batched read of the peers would make it one per list -->
-- **An idempotent replay answers only what a GET would.** A POST or PATCH repeated with the same `Idempotency-Key` of the
-  same actor and the same request (a different one is `422 key_reused`, decided first) is sent its stored answer only if a
-  GET of that record by the actor would be answered now: the rule is asked once as a get (once for each resource of a
-  `/batch`), a denial, an error, a panic, or no rule on the resource while another has one is `403 forbidden`, and a stored
-  record outside the scope the rule gives is `404`, the answer of a GET of an absent id. In a batch every record is tested by
-  the rule of its own resource and one refusal refuses the whole replay, without saying which item. A refusal keeps the key,
-  so the replay answers again once the actor may get the record. The stored snapshot is tested, no row is read: a record that
-  was deleted or moved since still replays its first answer, so that a client that lost the answer to a create does not create
-  twice. The rule asked is the get rule, so under a rule that allows the write and denies the get (a write-only resource)
-  the replay is `403` at once.
-  No hook, field check or write rule runs on a replay. With no policy in the app nothing is asked and the replay is
-  unchanged.
-- **The anonymous actor has one key space.** Every unauthenticated client is the actor `""`, so two of them that send the
-  same `Idempotency-Key` with the same request share one stored answer, if the rule's scope for `""` holds it.
-- **A policy is not authentication.** The actor is what `WithActor` put in the context. An application that does not call it
-  has the anonymous actor `""`, and its rules decide what that means.
+A save checks a version against the app: a fault refuses it (422, each at its JSON pointer), and a likely mistake is kept with a
+warning in `decision_version.warnings` (`null_unguarded`: a deny row on an optional field, which an empty value makes refuse).
+`POST /decisions/{id}/evaluate` computes a version and writes nothing: try a table before you activate it.

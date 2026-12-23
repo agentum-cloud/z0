@@ -13,28 +13,30 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
+	"github.com/agentum-cloud/z0/internal/testdb"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // fastOutbox makes the runners poll every 5 ms and a clock that jumps a day at each reading, so a back-off is over at once; it returns
 // what each handler's runners got as Max.
 func fastOutbox(t *testing.T) (max func(handler string) []int) {
 	t.Helper()
-	old := tuneOutbox
+	old := tuneOf(t).tuneOutbox.Load()
 	var mu sync.Mutex
 	got := map[string][]int{}
 	var ticks atomic.Int64
 	base := time.Now()
-	tuneOutbox = func(r *outbox.Runner) {
+	tune(t, func(r *outbox.Runner) {
 		mu.Lock()
 		got[r.Handler] = append(got[r.Handler], r.Max)
 		mu.Unlock()
 		r.Poll = 5 * time.Millisecond
 		r.Now = func() time.Time { return base.Add(time.Duration(ticks.Add(1)) * 24 * time.Hour) }
-	}
-	t.Cleanup(func() { tuneOutbox = old })
+	})
+
+	t.Cleanup(func() { tuneOf(t).tuneOutbox.Store(old) })
 	return func(handler string) []int { mu.Lock(); defer mu.Unlock(); return append([]int(nil), got[handler]...) }
 }
 
@@ -44,7 +46,7 @@ func enqueue(t *testing.T, s model.Store, handlers ...string) string {
 	id := model.NewID()
 	if err := s.Do(t.Context(), func(tx model.Tx) error {
 		for _, h := range handlers {
-			if err := tx.Enqueue(model.Message{Event: model.Event{ID: id, Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now().Add(-time.Hour)}, Handler: h}); err != nil {
+			if err := tx.EnqueueAll([]model.Message{model.Message{Event: model.Event{ID: id, Resource: "x", RecordID: model.NewID(), Op: "create", Version: 1, At: time.Now().Add(-time.Hour)}, Handler: h}}); err != nil {
 				return err
 			}
 		}
@@ -65,7 +67,7 @@ func row(t *testing.T, s model.Store, id, handler string) (m model.Message) {
 
 func until(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	for end := time.Now().Add(10 * time.Second); !ok(); time.Sleep(5 * time.Millisecond) {
+	for end := time.Now().Add(pgtest.Patience); !ok(); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatalf("timed out: %s", what)
 		}
@@ -75,6 +77,7 @@ func until(t *testing.T, what string, ok func() bool) {
 // A handler with Attempts has its own number: 3 and 1 are dead after 3 and 1 calls, the default handler of the same event gets 10, and every
 // row keeps its own count.
 func TestAttemptsOfAHandlerAreItsOwn(t *testing.T) {
+	t.Parallel()
 	max := fastOutbox(t)
 	var pay, one, mail atomic.Int32
 	fail := func(n *atomic.Int32) func(context.Context, http.Handler, Event) error {
@@ -82,10 +85,11 @@ func TestAttemptsOfAHandlerAreItsOwn(t *testing.T) {
 	}
 	hp, h1, hm := th("pay", fail(&pay)), th("one", fail(&one)), th("mail", fail(&mail))
 	hp.Attempts, h1.Attempts = 3, 1
-	idle := th("idle", nopHandler) // two runners, none of them called: every runner of a handler gets the handler's number
+	idle := th("idle", nopHandler) // two deliveries at once, none of them called: the one runner of a handler gets the handler's number
 	idle.Attempts, idle.Runners = 5, 2
-	s := memstore.New()
-	stop := startOutbox(s, nil, config{handlers: []Handler{hp, h1, hm, idle}}, nil)
+	s := testdb.NewStore(t)
+	testdb.Runs(t, s, "pay", "one", "mail", "idle") // the start's heartbeat: the claims are fenced by it
+	stop := startOutbox(s, nil, config{handlers: []Handler{hp, h1, hm, idle}, tune: tuneOf(t)}, nil)
 	defer stop()
 	id := enqueue(t, s, "pay", "one", "mail")
 	until(t, "the three rows dead", func() bool {
@@ -100,8 +104,8 @@ func TestAttemptsOfAHandlerAreItsOwn(t *testing.T) {
 			t.Errorf("row of %s has %d attempts, want %d", h, a, want)
 		}
 	}
-	if m := max("idle"); len(m) != 2 || m[0] != 5 || m[1] != 5 {
-		t.Errorf("Max of the runners of idle: %v, want [5 5]", m)
+	if m := max("idle"); len(m) != 1 || m[0] != 5 {
+		t.Errorf("Max of the runner of idle: %v, want [5]", m)
 	}
 	if m := max("pay"); len(m) != 1 || m[0] != 3 {
 		t.Errorf("Max of the runner of pay: %v, want [3]", m)
@@ -116,6 +120,7 @@ func TestAttemptsOfAHandlerAreItsOwn(t *testing.T) {
 
 // Waits are not attempts: twenty RetryAt on a handler of two attempts, then the delivery succeeds on the first attempt.
 func TestRetryAtIsNotCountedAgainstAttempts(t *testing.T) {
+	t.Parallel()
 	fastOutbox(t)
 	var calls atomic.Int32
 	h := th("waiter", func(context.Context, http.Handler, Event) error {
@@ -125,8 +130,9 @@ func TestRetryAtIsNotCountedAgainstAttempts(t *testing.T) {
 		return nil
 	})
 	h.Attempts = 2
-	s := memstore.New()
-	defer startOutbox(s, nil, config{handlers: []Handler{h}}, nil)()
+	s := testdb.NewStore(t)
+	testdb.Runs(t, s, h.Name)
+	defer startOutbox(s, nil, config{handlers: []Handler{h}, tune: tuneOf(t)}, nil)()
 	id := enqueue(t, s, "waiter")
 	// the day-long clock also purges a delivered row at once, so "delivered" is a row that is delivered or already forgotten
 	until(t, "delivered", func() bool {
@@ -140,6 +146,7 @@ func TestRetryAtIsNotCountedAgainstAttempts(t *testing.T) {
 
 // A handler that waits and then fails is dead after its own number of failures, not before: one wait, then two failures of two attempts.
 func TestAFailureAfterAWaitCountsOnce(t *testing.T) {
+	t.Parallel()
 	fastOutbox(t)
 	var calls atomic.Int32
 	h := th("mixed", func(context.Context, http.Handler, Event) error {
@@ -149,8 +156,9 @@ func TestAFailureAfterAWaitCountsOnce(t *testing.T) {
 		return errors.New("down")
 	})
 	h.Attempts = 2
-	s := memstore.New()
-	defer startOutbox(s, nil, config{handlers: []Handler{h}}, nil)()
+	s := testdb.NewStore(t)
+	testdb.Runs(t, s, h.Name)
+	defer startOutbox(s, nil, config{handlers: []Handler{h}, tune: tuneOf(t)}, nil)()
 	id := enqueue(t, s, "mixed")
 	until(t, "dead", func() bool { return row(t, s, id, "mixed").Status == model.MsgDead })
 	time.Sleep(50 * time.Millisecond)
@@ -161,6 +169,7 @@ func TestAFailureAfterAWaitCountsOnce(t *testing.T) {
 
 // Attempts from 0 to 100 start; below 0 and above 100 are refused with the text.
 func TestAttemptsOfAHandlerAreChecked(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		n    int
 		fail string
@@ -170,7 +179,8 @@ func TestAttemptsOfAHandlerAreChecked(t *testing.T) {
 		"101":       {101, "Attempts 101 of handler \"h\" must be 1 to 100"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := config{handlers: []Handler{{Name: "h", Func: nopHandler, Attempts: tc.n}}}.handlerFault()
+			t.Parallel()
+			err := config{marks: []*handlerMark{{Handler: Handler{Name: "h", Func: nopHandler, Attempts: tc.n}}}}.handlerFault(nil)
 			if (err == nil) != (tc.fail == "") || (err != nil && !strings.Contains(err.Error(), tc.fail)) {
 				t.Errorf("handlerFault = %v, want %q", err, tc.fail)
 			}

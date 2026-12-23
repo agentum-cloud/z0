@@ -32,28 +32,24 @@ CREATE FUNCTION sales_number() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
   NEW.total := NEW.qty * 10; RETURN NEW; END $$;
 CREATE TRIGGER sales_number BEFORE INSERT OR UPDATE ON sales FOR EACH ROW EXECUTE FUNCTION sales_number();`
 
-func saleServer(t *testing.T, onPostgres bool) string {
+// saleServer serves the Sale API over a database: with the trigger and the default of saleTrigger, or (withTrigger false) with neither.
+func saleServer(t *testing.T, withTrigger bool) string {
 	t.Helper()
 	rs, err := resources([]Interface{Sale{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var h http.Handler
-	if onPostgres {
-		pool, err := pgxpool.New(t.Context(), scratch(t))
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(pool.Close)
+	if withTrigger {
 		ddl, err := migrate.DDL(rs)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, s := range []string{ddl, saleTrigger} {
-			if _, err := pool.Exec(t.Context(), s); err != nil {
-				t.Fatal(err)
-			}
+		pool, err := pgxpool.New(t.Context(), fromDDL(t, ddl, saleTrigger))
+		if err != nil {
+			t.Fatal(err)
 		}
+		t.Cleanup(pool.Close)
 		store, err := postgres.New(t.Context(), pool, rs)
 		if err != nil {
 			t.Fatal(err)
@@ -63,7 +59,7 @@ func saleServer(t *testing.T, onPostgres bool) string {
 			t.Fatal(err)
 		}
 	} else {
-		a, err := New([]Interface{Sale{}}, InMemory())
+		a, err := pgNew(t, []Interface{Sale{}}, allowAllSeed([]Interface{Sale{}})...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -98,6 +94,7 @@ func saleCall(t *testing.T, method, url, ifMatch, body string) (int, string, str
 // What a write answers is what the database stored: the number a trigger gave and the total it computed are in the 201, the 200 and
 // the ETag names the body a GET shows (the same ETag, the same bytes).
 func TestAWriteAnswersWhatTheDatabaseStored(t *testing.T) {
+	t.Parallel()
 	url := saleServer(t, true)
 	c, etag, b := saleCall(t, "POST", url+"/sales", "", `{"customer":"Ann","qty":3}`)
 	if c != 201 || !strings.Contains(b, `"number":"SO-00001"`) || !strings.Contains(b, `"total":30`) || !strings.Contains(b, `"region":"eu"`) {
@@ -125,41 +122,40 @@ func TestAWriteAnswersWhatTheDatabaseStored(t *testing.T) {
 	}
 }
 
-// A client cannot write a Generated field, on either store: a create that names it, a replace or a patch that gives another value
+// A client cannot write a Generated field: a create that names it, a replace or a patch that gives another value
 // is 400 invalid_record with the code generated; a replace or a patch that repeats the stored value is fine, so a client may send
 // back what it read.
 func TestAClientCannotWriteAGeneratedField(t *testing.T) {
-	for _, pg := range []bool{false, true} {
-		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
-			url := saleServer(t, pg)
-			if c, _, b := saleCall(t, "POST", url+"/sales", "", `{"customer":"Ann","qty":3,"number":"mine"}`); c != 400 || !strings.Contains(b, `"generated"`) || !strings.Contains(b, "/number") {
-				t.Errorf("create naming number: %d %s, want 400 generated on /number", c, b)
-			}
-			if c, _, b := saleCall(t, "POST", url+"/sales", "", `{"customer":"Ann","qty":3,"total":null}`); c != 400 || !strings.Contains(b, "/total") {
-				t.Errorf("create naming total as null: %d %s, want 400 on /total", c, b)
-			}
-			_, etag, b := saleCall(t, "POST", url+"/sales", "", `{"customer":"Ann","qty":3}`)
-			id := idOf(t, b)
-			if pg && !strings.Contains(b, `"number":"SO-`) {
-				t.Fatalf("create: %s", b)
-			}
-			if c, _, b := saleCall(t, "PUT", url+"/sales/"+id, etag, `{"customer":"Ann","qty":3,"number":"other"}`); c != 400 || !strings.Contains(b, `"generated"`) {
-				t.Errorf("put naming another number: %d %s, want 400 generated", c, b)
-			}
-			if c, _, b := saleCall(t, "PATCH", url+"/sales/"+id, etag, `{"number":"other"}`); c != 400 || !strings.Contains(b, `"generated"`) {
-				t.Errorf("patch naming another number: %d %s, want 400 generated", c, b)
-			}
-			// what a get showed may be sent back
-			_, _, got := saleCall(t, "GET", url+"/sales/"+id, "", "")
-			if c, _, b := saleCall(t, "PUT", url+"/sales/"+id, etag, got); c != 200 {
-				t.Errorf("put of what a get showed: %d %s, want 200", c, b)
-			}
-		})
+	t.Parallel()
+	url := saleServer(t, true)
+	if c, _, b := saleCall(t, "POST", url+"/sales", "", `{"customer":"Ann","qty":3,"number":"mine"}`); c != 400 || !strings.Contains(b, `"generated"`) || !strings.Contains(b, "/number") {
+		t.Errorf("create naming number: %d %s, want 400 generated on /number", c, b)
+	}
+	if c, _, b := saleCall(t, "POST", url+"/sales", "", `{"customer":"Ann","qty":3,"total":null}`); c != 400 || !strings.Contains(b, "/total") {
+		t.Errorf("create naming total as null: %d %s, want 400 on /total", c, b)
+	}
+	_, etag, b := saleCall(t, "POST", url+"/sales", "", `{"customer":"Ann","qty":3}`)
+	id := idOf(t, b)
+	if !strings.Contains(b, `"number":"SO-`) {
+		t.Fatalf("create: %s", b)
+	}
+	if c, _, b := saleCall(t, "PUT", url+"/sales/"+id, etag, `{"customer":"Ann","qty":3,"number":"other"}`); c != 400 || !strings.Contains(b, `"generated"`) {
+		t.Errorf("put naming another number: %d %s, want 400 generated", c, b)
+	}
+	if c, _, b := saleCall(t, "PATCH", url+"/sales/"+id, etag, `{"number":"other"}`); c != 400 || !strings.Contains(b, `"generated"`) {
+		t.Errorf("patch naming another number: %d %s, want 400 generated", c, b)
+	}
+	// what a get showed may be sent back
+	_, _, got := saleCall(t, "GET", url+"/sales/"+id, "", "")
+	if c, _, b := saleCall(t, "PUT", url+"/sales/"+id, etag, got); c != 200 {
+		t.Errorf("put of what a get showed: %d %s, want 200", c, b)
 	}
 }
 
-// The memory store runs no trigger: a Generated field stays empty there, and a replace or a patch never clears what is stored.
-func TestTheMemoryStoreLeavesAGeneratedFieldEmpty(t *testing.T) {
+// An app over a database with no trigger of its own (saleServer false) leaves a Generated field empty, and a replace or a patch never
+// clears what is stored.
+func TestAGeneratedFieldIsEmptyWhereNoTriggerFillsIt(t *testing.T) {
+	t.Parallel()
 	url := saleServer(t, false)
 	c, etag, b := saleCall(t, "POST", url+"/sales", "", `{"customer":"Ann","qty":3}`)
 	if c != 201 || strings.Contains(b, `"number"`) {
@@ -180,8 +176,9 @@ func (GenDefault) Fields() []Field { return []Field{String("a").Generated().Defa
 
 // A Generated field that is Secret or has a Default is refused at start: no answer may hold the one, z0 would write the other.
 func TestAGeneratedFieldCannotBeSecretOrHaveADefault(t *testing.T) {
+	t.Parallel()
 	for _, s := range []Interface{GenSecret{}, GenDefault{}} {
-		if _, err := New([]Interface{s}, InMemory()); err == nil || !strings.Contains(err.Error(), "Generated") {
+		if _, err := pgNew(t, []Interface{s}, allowAllSeed([]Interface{s})...); err == nil || !strings.Contains(err.Error(), "Generated") {
 			t.Errorf("%T: %v, want a refusal that names Generated", s, err)
 		}
 	}
@@ -196,7 +193,8 @@ func (Counted) Hook() Hook {
 
 // A Hook cannot give a Generated field a value: z0 puts it back as it had it, as it does a system field.
 func TestAHookCannotSetAGeneratedField(t *testing.T) {
-	a, err := New([]Interface{Counted{}}, InMemory())
+	t.Parallel()
+	a, err := pgNew(t, []Interface{Counted{}}, allowAllSeed([]Interface{Counted{}})...)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -22,10 +22,11 @@ var scopeFixture = Resource{Name: "doc", Plural: "docs", Fields: []Field{
 const someID = "3F2B8C1E-5D4A-4E9B-8A7C-1D2E3F4A5B6C"
 
 func TestScopeGivesFiltersOfTheFieldTypes(t *testing.T) {
+	t.Parallel()
 	fs, err := scopeFixture.Scope([]Cond{
 		CondEq("team", "a"), CondIn("owner_id", someID, "3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6d"),
 		CondEq("pages", 3), CondEq("public", true), CondEq("created_at", time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)),
-		CondEq("id", someID),
+		CondEq("id", someID), CondIn("title", "x", "y"), // a list of plain strings, as an Any of Eq
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -37,6 +38,7 @@ func TestScopeGivesFiltersOfTheFieldTypes(t *testing.T) {
 		{Field: "public", Type: Bool, Cmp: Eq, Value: true},
 		{Field: "created_at", Type: Time, Cmp: Eq, Value: "2026-01-02T03:04:05Z"},
 		{Field: "id", Type: Ref, Cmp: Eq, Value: "3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c"},
+		{Field: "title", Type: String, Cmp: In, Value: []any{"x", "y"}},
 	}
 	if len(fs) != len(want) {
 		t.Fatalf("%d filters, want %d: %v", len(fs), len(want), fs)
@@ -58,6 +60,7 @@ func sameFilter(a, b Where) bool {
 func toText(v any) string { b, _ := json.Marshal(v); return string(b) }
 
 func TestScopeRefusesWhatDoesNotFit(t *testing.T) {
+	t.Parallel()
 	long := make([]any, MaxIn+1)
 	for i := range long {
 		long[i] = "a"
@@ -71,7 +74,6 @@ func TestScopeRefusesWhatDoesNotFit(t *testing.T) {
 		"a time for a string":          CondEq("title", time.Now()),
 		"not a ref":                    CondEq("owner_id", "x"),
 		"a float for a string":         CondEq("team", 1.5),
-		"in on a text":                 CondIn("title", "x"),
 		"in on an int":                 CondIn("pages", 1),
 		"in with no value":             CondIn("team"),
 		"in over the cap":              CondIn("team", long...),
@@ -93,6 +95,7 @@ func TestScopeRefusesWhatDoesNotFit(t *testing.T) {
 }
 
 func TestMatches(t *testing.T) {
+	t.Parallel()
 	fs, err := scopeFixture.Scope([]Cond{CondIn("team", "a", "b"), CondEq("pages", 3)})
 	if err != nil {
 		t.Fatal(err)
@@ -117,42 +120,27 @@ func TestMatches(t *testing.T) {
 }
 
 func TestADecisionIsADenialUntilAllowed(t *testing.T) {
-	allowed := func(d Decision) bool { ok, _ := ScopeOf(d); return ok }
-	if allowed(Decision{}) || allowed(Deny()) || !allowed(Allow()) {
+	t.Parallel()
+	if (Verdict{}).Allowed || Deny().Allowed || !Allow().Allowed {
 		t.Error("the zero Decision and Deny deny, Allow allows")
 	}
 }
 
-func TestLinkGivesEachResourceThePolicyOfTheApp(t *testing.T) {
-	rule := func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-	rs := Link([]Resource{{Name: "a", Plural: "as"}, {Name: "b", Plural: "bs", Policy: rule}})
+func TestLinkGivesEachResourceItsPeers(t *testing.T) {
+	t.Parallel()
+	rule := func(context.Context, Reader, Request) (Verdict, error) { return Allow(), nil }
+	rs := Link([]Resource{{Name: "a", Plural: "as"}, {Name: "b", Plural: "bs", Judge: rule}})
 	for _, r := range rs {
-		if !r.AnyPolicy || len(r.Peers) != 2 || r.Peers["b"].Policy == nil || !r.Peers["a"].AnyPolicy || r.Peers["a"].Peers != nil {
-			t.Errorf("%s: %v %d", r.Name, r.AnyPolicy, len(r.Peers))
+		if len(r.Peers) != 2 || r.Peers["b"].Judge == nil || len(r.Peers["a"].Peers) != 2 {
+			t.Errorf("%s: %d", r.Name, len(r.Peers))
 		}
-	}
-	for _, r := range Link([]Resource{{Name: "a", Plural: "as"}}) {
-		if r.AnyPolicy {
-			t.Error("no rule in the app")
-		}
-	}
-}
-
-func TestAFilterableEnumHasNoCommaInItsValues(t *testing.T) {
-	f := Field{Name: "kind", Type: String, Enum: []string{"a,b", "c"}}
-	r := Resource{Name: "doc", Plural: "docs", Fields: []Field{f}}
-	if err := ValidateAll([]Resource{r}); err != nil {
-		t.Errorf("an Enum that is not filterable: %v", err)
-	}
-	r.Fields[0].Filter = true
-	if err := ValidateAll([]Resource{r}); err == nil || !strings.Contains(err.Error(), "comma") {
-		t.Errorf("a filterable Enum: %v", err)
 	}
 }
 
 // A range works on a type with an order, and created_by and updated_by are fields of a scope: Matches tests them as the
 // Stores do.
 func TestRangeAndOwnerScopes(t *testing.T) {
+	t.Parallel()
 	fs, err := scopeFixture.Scope([]Cond{CondCmp("pages", Lte, 3), CondCmp("pages", Gt, 1), CondEq("created_by", "alice"), CondEq("updated_by", "bob"), CondCmp("created_at", Gte, time.Unix(0, 0))})
 	if err != nil {
 		t.Fatal(err)
@@ -178,6 +166,7 @@ func TestRangeAndOwnerScopes(t *testing.T) {
 // A rule can put what it is given, the values of Old and New, into a scope: each ordered type holds its own value (<=, >=)
 // and refuses a smaller or a greater one.
 func TestAScopeTakesTheValuesOfARecord(t *testing.T) {
+	t.Parallel()
 	r := Resource{Name: "acct", Plural: "accts", Fields: []Field{
 		{Name: "n", Type: Int}, {Name: "d", Type: Decimal, Scale: 2, Precision: 10}, {Name: "at", Type: Time}, {Name: "day", Type: Date},
 	}}
@@ -205,6 +194,7 @@ func TestAScopeTakesTheValuesOfARecord(t *testing.T) {
 // In takes created_by and updated_by (a String stamped from the actor): one to MaxLimit values of a string, "" allowed; a
 // record with no actor (NULL) is outside, "" included; the query string has no created_by_in.
 func TestInOwnerScope(t *testing.T) {
+	t.Parallel()
 	fs, err := scopeFixture.Scope([]Cond{CondIn("created_by", "alice", "bob"), CondIn("updated_by", "")})
 	if err != nil {
 		t.Fatal(err)

@@ -5,11 +5,11 @@ package identity_test
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
 func mintBodyOf(kind string) string {
@@ -17,13 +17,14 @@ func mintBodyOf(kind string) string {
 	if kind != "-" {
 		k = `"kind":"` + kind + `",`
 	}
-	return `{"name":"k",` + k + `"scopes":["notes:read","notes:write"],"audience":["` + resource + `"]}`
+	return `{"name":"k",` + k + `"scopes":"notes:read notes:list notes:write notes:create","audience":"` + resource + `"}`
 }
 
 // The kind of a token, end to end on PostgreSQL: a login is a person; a key is the agent or the service its minter said, an agent key
 // names itself as the one behind the person (Via); a key minted before the kind existed (kind NULL) is unknown and a Rule that asks
 // for a person refuses it, as it refuses a re-minted key of kind agent; only a person's token mints, and a key says its kind.
 func TestKindOfAToken(t *testing.T) {
+	t.Parallel()
 	r := newTokRig(t)
 	ctx := context.Background()
 	id, tk := r.user(t, "kind@example.com")
@@ -67,7 +68,7 @@ func TestKindOfAToken(t *testing.T) {
 
 	// a key as the release before the kind made it: kind NULL is unknown, it still reads and writes, it never approves
 	old := r.mint(t, acc, mintBodyOf("agent"), 201)
-	if _, err := r.pool.Exec(ctx, `UPDATE identity.key_digest SET kind = NULL WHERE key_id = $1`, s(old, "id")); err != nil {
+	if _, err := r.pool.Exec(ctx, `UPDATE api_keys SET kind = NULL WHERE id = $1::uuid`, s(old, "id")); err != nil {
 		t.Fatal(err)
 	}
 	if c, _, _ := r.do(t, "POST", "/notes", s(old, "key"), `{"name":"old-note"}`); c != 201 {
@@ -87,11 +88,15 @@ func TestKindOfAToken(t *testing.T) {
 	}
 
 	// a key says its kind: never person, never missing, never another word; the body names the member
-	for _, k := range []string{"person", "system", "-", "robot", ""} {
+	for _, k := range []string{"person", "system", "robot", ""} { // the Enum of the field: 400 before the rows
 		out := r.mint(t, acc, mintBodyOf(k), 400)
-		if out["code"] != "invalid_record" || !strings.Contains(s(out, "detail"), "/kind") {
+		if out["code"] != "invalid_record" || !strings.Contains(s(out, "detail"), "kind") {
 			t.Errorf("kind %q: %v", k, out)
 		}
+	}
+	// no kind at all (Optional for old rows): the Hook refuses a create with none, 422 naming /kind
+	if out := r.mint(t, acc, mintBodyOf("-"), 422); out["code"] != "hook_refused" || !strings.Contains(s(out, "detail"), "kind") || !strings.Contains(fmt.Sprint(out["errors"]), "field:/kind") {
+		t.Errorf("no kind: %v, want a 422 field error naming /kind", out)
 	}
 	// only a person mints: an agent key, a service key and an old key all get 403, and no key row is made
 	var before int
@@ -102,14 +107,12 @@ func TestKindOfAToken(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != before {
 		t.Errorf("a key made a key: %d, was %d", n, before)
 	}
-	// the column is the module's: a CHECK refuses a person even for SQL that skips the route
-	if _, err := r.pool.Exec(ctx, `UPDATE identity.key_digest SET kind = 'person'`); err == nil {
-		t.Error("the column took person")
-	}
+	// (the column kind of a key is a z0 field now, with no CHECK: a stored word that is no kind reads as unknown, TestAStoredKindThatIsNotAKindIsUnknown)
 }
 
 // A Verifier that gives a login the kind person and no other: the zero value of the Principal is unknown.
 func TestVerifyKind(t *testing.T) {
+	t.Parallel()
 	r := newTokRig(t)
 	_, tk := r.user(t, "v@example.com")
 	p, err := r.m.Verify(context.Background(), s(tk, "access_token"))
@@ -122,30 +125,16 @@ func TestVerifyKind(t *testing.T) {
 	}
 }
 
-// A database that lacks the newest migration is refused at New, with the file to apply, not at the first key.
-func TestNewNeedsTheKindColumn(t *testing.T) {
-	pool := identity.NewDB(t, nil)
-	if _, err := pool.Exec(context.Background(), `ALTER TABLE identity.key_digest DROP COLUMN kind`); err != nil {
-		t.Fatal(err)
-	}
-	_, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource})
-	if err == nil || !strings.Contains(err.Error(), "20261202000000_identity_key_kind.sql") {
-		t.Fatalf("New: %v", err)
-	}
-}
-
 // A stored kind that is no key kind (the CHECK of the column dropped, as a hand-edited database could have) is read by z0.ParseKind: the
 // system's word and any other are unknown, never passed on.
 func TestAStoredKindThatIsNotAKindIsUnknown(t *testing.T) {
+	t.Parallel()
 	r := newTokRig(t)
 	ctx := context.Background()
 	_, tk := r.user(t, "odd@example.com")
 	key := r.mint(t, s(tk, "access_token"), mintBodyOf("agent"), 201)
-	if _, err := r.pool.Exec(ctx, `ALTER TABLE identity.key_digest DROP CONSTRAINT key_digest_kind_check`); err != nil {
-		t.Fatal(err)
-	}
 	for _, k := range []string{"system", "person", "robot"} {
-		if _, err := r.pool.Exec(ctx, `UPDATE identity.key_digest SET kind = $1 WHERE key_id = $2`, k, s(key, "id")); err != nil {
+		if _, err := r.pool.Exec(ctx, `UPDATE api_keys SET kind = $1 WHERE id = $2::uuid`, k, s(key, "id")); err != nil {
 			t.Fatal(err)
 		}
 		if p, err := r.m.Verify(ctx, s(key, "key")); err != nil || p.Kind != z0.KindUnknown {

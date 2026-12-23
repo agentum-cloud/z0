@@ -8,14 +8,13 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/agentum-cloud/z0"
@@ -24,10 +23,13 @@ import (
 
 const resource = "http://localhost"
 
-// verify: the token "t-<id>" is the user <id>, for the API and for /mcp.
+// verify: the token "t-<id>" is the user <id>, for the API and for /mcp (no kind); "p-<id>" is the same user as a person.
 func verify(_ context.Context, tok string) (z0.Principal, error) {
 	if id, ok := strings.CutPrefix(tok, "t-"); ok && id != "" {
 		return z0.Principal{Actor: id, Audience: []string{resource, resource + "/mcp"}}, nil
+	}
+	if id, ok := strings.CutPrefix(tok, "p-"); ok && id != "" {
+		return z0.Principal{Actor: id, Kind: z0.KindPerson, Audience: []string{resource, resource + "/mcp"}}, nil
 	}
 	return z0.Principal{}, z0.ErrInvalidToken
 }
@@ -36,46 +38,27 @@ func verify(_ context.Context, tok string) (z0.Principal, error) {
 type Probe struct{ z0.Schema }
 
 func (Probe) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(20)} }
-func (Probe) Policy() z0.Rule {
-	return func(context.Context, z0.Reader, z0.Request) (z0.Decision, error) { return z0.Allow(), nil }
-}
 
-type rig struct {
-	pool *pgxpool.Pool
-	m    *identity.Module
-	app  *z0.App
-	srv  *httptest.Server
-}
+// rig is the one rig whose tokens are also verify's (t-<id>, p-<id>), with Probe, which anyone may create, and the application's User when the
+// test gives it in place of the module's (user).
+type rig struct{ *tokRig }
 
-func newRig(t *testing.T, schemas []z0.Interface, ddl string, edit func(*identity.Config)) *rig {
+func newRig(t *testing.T, user z0.Interface, ddl string) *rig {
 	t.Helper()
-	pool := identity.NewDB(t, nil)
-	if _, err := pool.Exec(context.Background(), `CREATE TABLE probes (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
-		created_by text, updated_by text, deleted_at timestamptz, deleted_by text, name text NOT NULL)`); err != nil {
-		t.Fatal(err)
-	}
+	sp := rigSpec{bare: true, schemas: []z0.Interface{Probe{}}, app: []z0.Option{z0.WithSeed([]byte("[" + tableOf("probe", "", allowAllRow) + "]"))},
+		ddl: `CREATE TABLE probes (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
+		created_by text, created_kind text, created_via text, updated_by text, deleted_at timestamptz, deleted_by text, name text NOT NULL)`}
 	if ddl != "" {
-		if _, err := pool.Exec(context.Background(), ddl); err != nil {
-			t.Fatal(err)
+		sp.ddl += ";" + ddl
+	}
+	if user != nil {
+		sp.resources = func(rs []z0.Interface) []z0.Interface {
+			return append(slices.DeleteFunc(rs, func(i z0.Interface) bool { _, ok := i.(identity.User); return ok }), user)
 		}
 	}
-	cfg := identity.Config{Prefix: "/auth", Tokens: identity.Tokens{}, SignupOpen: true}
-	if edit != nil {
-		edit(&cfg)
-	}
-	m, err := identity.New(context.Background(), pool, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(m.Close)
-	app, err := z0.New(append(schemas, Probe{}), append(m.Options(), z0.WithPool(pool), z0.WithAuth(resource, verify, "https://idp.example"))...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(app.Close)
-	srv := httptest.NewServer(app)
-	t.Cleanup(srv.Close)
-	return &rig{pool, m, app, srv}
+	r := buildRig(t, sp)
+	r.foreign.Store(z0.Verifier(verify))
+	return &rig{r}
 }
 
 func (r *rig) do(t *testing.T, method, path, token, body string, hdr ...string) (int, string, http.Header) {
@@ -100,12 +83,13 @@ func (r *rig) do(t *testing.T, method, path, token, body string, hdr ...string) 
 
 // TestUserThroughZ0: a row the module wrote reads like a row z0 wrote, and nobody reads or writes another's.
 func TestUserThroughZ0(t *testing.T) {
-	r := newRig(t, r0(), "", nil)
-	ann, err := r.m.CreateUser(context.Background(), "ann@example.com")
+	t.Parallel()
+	r := newRig(t, nil, "")
+	ann, err := r.m.CreateUser(r.app.Context(context.Background()), "ann@example.com", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bob, err := r.m.CreateUser(context.Background(), "bob@example.com")
+	bob, err := r.m.CreateUser(r.app.Context(context.Background()), "bob@example.com", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +138,7 @@ func TestUserThroughZ0(t *testing.T) {
 		"batch":          {"POST", "/batch", "t-" + ann.ID, `{"operations":[{"op":"delete","resource":"users","id":"` + bob.ID + `","if_match":1}]}`},
 	} {
 		code, body, _ := r.do(t, c.method, c.path, c.token, c.body, "If-Match", hdr.Get("ETag"))
-		if code != 401 && code != 403 && code != 404 && code != 412 && code != 428 {
+		if code != 401 && code != 403 && code != 404 && code != 412 && code != 422 && code != 428 { // 422: the Hook refuses a change of email before the Policy is asked
 			t.Errorf("%s: %d %s", name, code, body)
 		}
 		if code == 200 || code == 201 || code == 204 {
@@ -172,8 +156,6 @@ func TestUserThroughZ0(t *testing.T) {
 	}
 }
 
-func r0() []z0.Interface { return []z0.Interface{identity.User{}} }
-
 // bearer adds a token to every request of a client.
 type bearer struct{ tok string }
 
@@ -185,9 +167,10 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // TestUserThroughMCP: an agent with another user's token gets no record and no list, and cannot write.
 func TestUserThroughMCP(t *testing.T) {
-	r := newRig(t, r0(), "", nil)
-	ann, _ := r.m.CreateUser(context.Background(), "ann@example.com")
-	bob, _ := r.m.CreateUser(context.Background(), "bob@example.com")
+	t.Parallel()
+	r := newRig(t, nil, "")
+	ann, _ := r.m.CreateUser(r.app.Context(context.Background()), "ann@example.com", false)
+	bob, _ := r.m.CreateUser(r.app.Context(context.Background()), "bob@example.com", false)
 	ctx := context.Background()
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(ctx,
 		&mcp.StreamableClientTransport{Endpoint: r.srv.URL + "/mcp", HTTPClient: &http.Client{Transport: bearer{"t-" + ann.ID}}}, nil)
@@ -227,25 +210,92 @@ func (User) Fields() []z0.Field {
 	return append(identity.User{}.Fields(), z0.String("display_name").MaxLen(50).Optional())
 }
 
-// TestUserExtendedByEmbedding: the application's User, with a field of its own, is served, and the module's rule still guards it.
+// Hook is the application's own, and does not call identity.User{}.Hook(): the module's members are still guarded by the engine (Only, Immutable,
+// HookSet), not by the Hook. A write of the display name "make me a machine" sets the kind too (G-K1: a Hook that sets it).
+func (User) Hook() z0.Hook {
+	return func(_ context.Context, req z0.Request, rec map[string]any) error {
+		if req.Op != z0.OpCreate && rec["display_name"] == "make me a machine" {
+			rec["person"] = false
+		}
+		return nil
+	}
+}
+
+// An application's User whose Hook does not call the module's opens no member of the module: under rows that allow every write of a user, a
+// person's actions are 403 and a PATCH of a member is 400, as with the module's Hook.
+func TestAnAppUserHookCannotOpenAMember(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, User{}, `ALTER TABLE users ADD COLUMN display_name text`)
+	narrow(t, r.srv.URL, tableOf("user", "", allowAllRow))
+	ann, err := r.m.CreateUser(r.app.Context(context.Background()), "ann@example.com", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the stamp first: its write folds the factor set again (users_mfa_fields), and the copy is then set by hand, so a PATCH of null is a change
+	for _, q := range []string{`UPDATE users SET credentials_changed_at = now() WHERE id = $1`, `UPDATE users SET mfa_confirmed_at = now() WHERE id = $1`} {
+		if _, err := r.pool.Exec(context.Background(), q, ann.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tok := "p-" + ann.ID
+	etag := func() string { _, _, h := r.do(t, "GET", "/users/"+ann.ID, tok, ""); return h.Get("ETag") }
+	for action, body := range actionBodies {
+		if code, out, _ := r.do(t, "POST", "/users/"+ann.ID+"/"+action, tok, body, "If-Match", etag()); code != 403 {
+			t.Errorf("%s: %d %s, want 403", action, code, out)
+		}
+	}
+	for body, want := range memberPatches {
+		if code, out, _ := r.do(t, "PATCH", "/users/"+ann.ID, tok, body, "If-Match", etag()); code != 400 || !strings.Contains(out, `"`+want+`"`) {
+			t.Errorf("PATCH %s: %d %s, want 400 %s", body, code, out, want)
+		}
+	}
+	if code, out, _ := r.do(t, "POST", "/users", tok, `{"email":"eve@example.com","email_key":"eve@example.com"}`); code != 403 {
+		t.Errorf("POST /users: %d %s, want 403", code, out)
+	}
+	if code, out, _ := r.do(t, "PATCH", "/users/"+ann.ID, tok, `{"display_name":"Ann"}`, "If-Match", etag()); code != 200 {
+		t.Errorf("the control, a field of the application: %d %s, want 200", code, out)
+	}
+}
+
+// TestUserExtendedByEmbedding: the application's User, with a field of its own, is served, and the rows judge it.
 func TestUserExtendedByEmbedding(t *testing.T) {
-	r := newRig(t, []z0.Interface{User{}}, `ALTER TABLE users ADD COLUMN display_name text`, nil)
-	ann, _ := r.m.CreateUser(context.Background(), "ann@example.com")
-	bob, _ := r.m.CreateUser(context.Background(), "bob@example.com")
+	t.Parallel()
+	r := newRig(t, User{}, `ALTER TABLE users ADD COLUMN display_name text`)
+	ann, _ := r.m.CreateUser(r.app.Context(context.Background()), "ann@example.com", false)
+	bob, _ := r.m.CreateUser(r.app.Context(context.Background()), "bob@example.com", false)
 	if code, body, _ := r.do(t, "GET", "/users/"+ann.ID, "t-"+ann.ID, ""); code != 200 || !strings.Contains(body, `"email":"ann@example.com"`) {
 		t.Errorf("GET own: %d %s", code, body)
 	}
 	if code, _, _ := r.do(t, "GET", "/users/"+bob.ID, "t-"+ann.ID, ""); code != 404 {
 		t.Errorf("GET another: %d", code)
 	}
-	if code, body, _ := r.do(t, "PATCH", "/users/"+ann.ID, "t-"+ann.ID, `{"display_name":"Ann"}`, "If-Match", "1"); code == 200 {
-		t.Errorf("PATCH own: %d %s", code, body)
+	// a person patches their own user under the shipped rows, which let a person read it and the module write it: a member the application added
+	// is not open to the person
+	code, body, h := r.do(t, "GET", "/users/"+ann.ID, "p-"+ann.ID, "")
+	if code != 200 || h.Get("ETag") == "" {
+		t.Fatalf("GET own as a person: %d %s", code, body)
 	}
+	if code, body, _ := r.do(t, "PATCH", "/users/"+ann.ID, "p-"+ann.ID, `{"display_name":"Ann"}`, "If-Match", h.Get("ETag")); code != 403 {
+		t.Errorf("PATCH own display_name as a person: %d %s, want 403", code, body)
+	}
+	if n := r.countWhere(t, `SELECT count(*) FROM users WHERE display_name IS NOT NULL`); n != 0 {
+		t.Errorf("%d users have a display_name written through the API", n)
+	}
+}
+
+// countWhere runs a statement that returns one count.
+func (r *rig) countWhere(t *testing.T, q string) (n int) {
+	t.Helper()
+	if err := r.pool.QueryRow(context.Background(), q).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 // TestGenerateFindsTheEmbeddedType: "z0 generate" lists a struct that embeds z0.Schema and identity.User, and, as documented, skips
 // one that embeds identity.User alone.
 func TestGenerateFindsTheEmbeddedType(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	src := `package schema
 
@@ -278,7 +328,8 @@ type Bare struct{ identity.User }
 
 // TestOpenAPI: the users resource has no hash column, and both routes are described with no security requirement.
 func TestOpenAPI(t *testing.T) {
-	r := newRig(t, r0(), "", nil)
+	t.Parallel()
+	r := newRig(t, nil, "")
 	code, body, _ := r.do(t, "GET", "/openapi.json", "t-x", "")
 	if code != 200 {
 		t.Fatalf("%d %s", code, body)
@@ -299,7 +350,7 @@ func TestOpenAPI(t *testing.T) {
 		}
 	}
 	props := doc.Components.Schemas["user"].Properties
-	for _, f := range []string{"email", "email_key", "email_verified_at", "disabled_at", "external_id"} {
+	for _, f := range []string{"email", "email_key", "email_verified_at", "disabled_at"} {
 		if _, ok := props[f]; !ok {
 			t.Errorf("user has no %s: %v", f, props)
 		}

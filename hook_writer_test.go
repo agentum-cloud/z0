@@ -15,10 +15,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
-	"github.com/agentum-cloud/z0/internal/postgres"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // A Voucher is submitted by a move whose hook writes two ledger lines through the Writer.
@@ -27,10 +24,12 @@ type Voucher struct{ Schema }
 func (Voucher) Fields() []Field {
 	return []Field{Enum("status").Values("draft", "submitted").Default("draft"), String("memo").MaxLen(20).Default("")}
 }
-func (Voucher) Moves() []Move { return []Move{MoveTo("submit", "status", "submitted").From("draft")} }
+func (Voucher) Actions() []Action {
+	return []Action{Act("submit").Sets("status", "submitted").From("draft")}
+}
 func (Voucher) Hook() Hook {
 	return func(ctx context.Context, req Request, rec map[string]any) error {
-		if req.Move != "submit" {
+		if req.Action != "submit" {
 			return nil
 		}
 		w := WriterFrom(ctx)
@@ -51,7 +50,7 @@ func (VoucherLine) Fields() []Field {
 func (VoucherLine) Edges() []Edge { return []Edge{To("voucher", Voucher{})} }
 func (VoucherLine) Hook() Hook {
 	return func(_ context.Context, req Request, rec map[string]any) error {
-		note(func() { noted.moves = append(noted.moves, req.Move) })
+		note(func() { noted.moves = append(noted.moves, req.Action) })
 		if rec["memo"] == "bad" {
 			return errors.New("a bad line")
 		}
@@ -59,43 +58,17 @@ func (VoucherLine) Hook() Hook {
 	}
 }
 
-// writerServer serves the schemas on the memory store or on PostgreSQL.
-func writerServer(t *testing.T, pg bool, schemas ...Interface) string {
+// writerServer serves the schemas on PostgreSQL.
+func writerServer(t *testing.T, schemas ...Interface) string {
 	t.Helper()
-	var h http.Handler
-	if pg {
-		rs, err := resources(schemas)
-		if err != nil {
-			t.Fatal(err)
-		}
-		pool, err := pgxpool.New(t.Context(), scratch(t))
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(pool.Close)
-		ddl, err := migrate.DDL(rs)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := pool.Exec(t.Context(), ddl); err != nil {
-			t.Fatal(err)
-		}
-		store, err := postgres.New(t.Context(), pool, rs)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if h, err = newHandler(rs, store, newConfig(nil)); err != nil {
-			t.Fatal(err)
-		}
-	} else {
-		a, err := New(schemas, InMemory())
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { a.Close() })
-		h = a
+	// the assembly, as an app runs it (its tables seeded: the rule of a resource is its table), over a scratch database
+	url := fromDDL(t, seededDDL(t, schemas))
+	a, err := newEnv(envOf("DATABASE_URL", url), schemas, allowAllSeed(schemas)...)
+	if err != nil {
+		t.Fatal(err)
 	}
-	ts := httptest.NewServer(h)
+	t.Cleanup(func() { a.Close() })
+	ts := httptest.NewServer(a)
 	t.Cleanup(ts.Close)
 	return ts.URL
 }
@@ -103,38 +76,36 @@ func writerServer(t *testing.T, pg bool, schemas ...Interface) string {
 // A submit writes its two ledger lines in the transaction of the submit: both are there after it, and the answer is the invoice as a
 // GET shows it. A line the hook of the ledger refuses fails the submit with that text: the invoice stays a draft and no line is kept.
 func TestAHookWritesThroughTheWriterAtomically(t *testing.T) {
-	for _, pg := range []bool{false, true} {
-		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) {
-			url := writerServer(t, pg, Voucher{}, VoucherLine{})
-			lines := func() int {
-				_, _, b := saleCall(t, "GET", url+"/voucher_lines", "", "")
-				return strings.Count(b, `"side"`)
-			}
-			_, tag, b := saleCall(t, "POST", url+"/vouchers", "", `{}`)
-			id := idOf(t, b)
-			c, tag2, b := saleCall(t, "POST", url+"/vouchers/"+id+"/submit", tag, "")
-			if c != 200 || lines() != 2 {
-				t.Fatalf("submit: %d %s, lines %d, want 200 and 2", c, b, lines())
-			}
-			if _, got, _ := saleCall(t, "GET", url+"/vouchers/"+id, "", ""); got != tag2 {
-				t.Errorf("the ETag of the answer %s is not that of a GET %s", tag2, got)
-			}
-			_, tag, b = saleCall(t, "POST", url+"/vouchers", "", `{"memo":"bad"}`)
-			bad := idOf(t, b)
-			if c, _, b := saleCall(t, "POST", url+"/vouchers/"+bad+"/submit", tag, ""); c != 422 || !strings.Contains(b, "a bad line") {
-				t.Errorf("submit with a refused line: %d %s, want 422 with its text", c, b)
-			}
-			if _, _, b := saleCall(t, "GET", url+"/vouchers/"+bad, "", ""); !strings.Contains(b, `"draft"`) || lines() != 2 {
-				t.Errorf("after the refusal: %s, lines %d, want a draft and still 2 lines", b, lines())
-			}
-		})
+	t.Parallel()
+	url := writerServer(t, Voucher{}, VoucherLine{})
+	lines := func() int {
+		_, _, b := saleCall(t, "GET", url+"/voucher_lines", "", "")
+		return strings.Count(b, `"side"`)
+	}
+	_, tag, b := saleCall(t, "POST", url+"/vouchers", "", `{}`)
+	id := idOf(t, b)
+	c, tag2, b := saleCall(t, "POST", url+"/vouchers/"+id+"/submit", tag, "")
+	if c != 200 || lines() != 2 {
+		t.Fatalf("submit: %d %s, lines %d, want 200 and 2", c, b, lines())
+	}
+	if _, got, _ := saleCall(t, "GET", url+"/vouchers/"+id, "", ""); got != tag2 {
+		t.Errorf("the ETag of the answer %s is not that of a GET %s", tag2, got)
+	}
+	_, tag, b = saleCall(t, "POST", url+"/vouchers", "", `{"memo":"bad"}`)
+	bad := idOf(t, b)
+	if c, _, b := saleCall(t, "POST", url+"/vouchers/"+bad+"/submit", tag, ""); c != 422 || !strings.Contains(b, "a bad line") {
+		t.Errorf("submit with a refused line: %d %s, want 422 with its text", c, b)
+	}
+	if _, _, b := saleCall(t, "GET", url+"/vouchers/"+bad, "", ""); !strings.Contains(b, `"draft"`) || lines() != 2 {
+		t.Errorf("after the refusal: %s, lines %d, want a draft and still 2 lines", b, lines())
 	}
 }
 
 // An agent runs the submit by its control: the lines of the hook are written in the same call, and a line the ledger refuses is the
 // 422 of the run, with no line kept.
 func TestAnAgentSubmitsThroughMCPAndTheHookWritesItsLines(t *testing.T) {
-	url := writerServer(t, false, Voucher{}, VoucherLine{})
+	t.Parallel()
+	url := writerServer(t, Voucher{}, VoucherLine{})
 	cs := mcpSession(t, url+"/mcp")
 	for _, c := range []struct{ memo, want string }{{"", `"status":200`}, {"bad", `"status":422`}} {
 		_, _, b := saleCall(t, "POST", url+"/vouchers", "", `{"memo":"`+c.memo+`"}`)
@@ -149,7 +120,7 @@ func TestAnAgentSubmitsThroughMCPAndTheHookWritesItsLines(t *testing.T) {
 	}
 }
 
-// A Driver is a record whose hook does the write its mode names through the Writer: the cases found by the review of the Writer.
+// A Driver is a record whose hook does the write its mode names through the Writer.
 type Driver struct{ Schema }
 
 func (Driver) Fields() []Field {
@@ -214,7 +185,7 @@ type Berth struct{ Schema }
 func (Berth) Fields() []Field {
 	return []Field{Enum("state").Values("new", "done").Default("new").Strict()}
 }
-func (Berth) Moves() []Move { return []Move{MoveTo("finish", "state", "done").From("new")} }
+func (Berth) Actions() []Action { return []Action{Act("finish").Sets("state", "done").From("new")} }
 
 // A Gauge notes what its Hook is told of the write that asked for it.
 type Gauge struct{ Schema }
@@ -226,7 +197,7 @@ func (Gauge) Hook() Hook {
 	return func(_ context.Context, req Request, _ map[string]any) error {
 		if o := req.Outer; o != nil && req.Op == OpCreate {
 			note(func() {
-				noted.seen = append(noted.seen, fmt.Sprintf("move=%s old=%v new=%v", o.Move, o.Old["status"], o.New["status"]))
+				noted.seen = append(noted.seen, fmt.Sprintf("move=%s old=%v new=%v", o.Action, o.Old["status"], o.New["status"]))
 			})
 		}
 		return nil
@@ -239,10 +210,10 @@ type Chit struct{ Schema }
 func (Chit) Fields() []Field {
 	return []Field{Enum("status").Values("draft", "done").Default("draft")}
 }
-func (Chit) Moves() []Move { return []Move{MoveTo("close", "status", "done").From("draft")} }
+func (Chit) Actions() []Action { return []Action{Act("close").Sets("status", "done").From("draft")} }
 func (Chit) Hook() Hook {
 	return func(ctx context.Context, req Request, _ map[string]any) error {
-		if req.Move != "close" {
+		if req.Action != "close" {
 			return nil
 		}
 		_, err := WriterFrom(ctx).Create("gauge", map[string]any{"a": "x"})
@@ -263,13 +234,12 @@ func count(t *testing.T, url, path, what string) int {
 }
 
 func eachStore(t *testing.T, f func(t *testing.T, url string)) {
-	for _, pg := range []bool{false, true} {
-		t.Run(map[bool]string{false: "memory", true: "postgres"}[pg], func(t *testing.T) { f(t, writerServer(t, pg, fixSchemas...)) })
-	}
+	f(t, writerServer(t, fixSchemas...))
 }
 
 // A raw PATCH that makes the edge is the move for the Hook as it is for the Rule: the submit writes its two lines.
 func TestARawPatchOfAnEdgeRunsTheHookOfTheMove(t *testing.T) {
+	t.Parallel()
 	eachStore(t, func(t *testing.T, url string) {
 		_, tag, b := saleCall(t, "POST", url+"/vouchers", "", `{}`)
 		id := idOf(t, b)
@@ -284,6 +254,7 @@ func TestARawPatchOfAnEdgeRunsTheHookOfTheMove(t *testing.T) {
 
 // An inner Patch along an edge runs the Hook of the target with that move, as a client's patch does.
 func TestAnInnerPatchOfAnEdgeRunsTheHookOfTheMove(t *testing.T) {
+	t.Parallel()
 	eachStore(t, func(t *testing.T, url string) {
 		_, _, b := saleCall(t, "POST", url+"/vouchers", "", `{}`)
 		id := idOf(t, b)
@@ -302,6 +273,7 @@ func TestAnInnerPatchOfAnEdgeRunsTheHookOfTheMove(t *testing.T) {
 // An inner write that Strict refuses answers 422 hook_refused, not the 400 a client's would, and writes nothing; so does an invalid
 // body whose error the hook swallowed.
 func TestAnInnerRefusalOfTheMovesIsA422(t *testing.T) {
+	t.Parallel()
 	eachStore(t, func(t *testing.T, url string) {
 		for _, mode := range []string{"strict", "swallow"} {
 			c, _, b := saleCall(t, "POST", url+"/drivers", "", `{"mode":"`+mode+`"}`)
@@ -317,6 +289,7 @@ func TestAnInnerRefusalOfTheMovesIsA422(t *testing.T) {
 
 // The numbers of a Writer body may be of any Go kind: they are stored as the same JSON numbers would be.
 func TestAWriterBodyTakesGoNumbers(t *testing.T) {
+	t.Parallel()
 	eachStore(t, func(t *testing.T, url string) {
 		if c, _, b := saleCall(t, "POST", url+"/drivers", "", `{"mode":"numbers"}`); c != 201 {
 			t.Fatalf("numbers: %d %s", c, b)
@@ -335,6 +308,7 @@ func TestAWriterBodyTakesGoNumbers(t *testing.T) {
 
 // The Writer used from goroutines does not race (run with -race), and every call is kept.
 func TestTheWriterIsSafeFromGoroutines(t *testing.T) {
+	t.Parallel()
 	eachStore(t, func(t *testing.T, url string) {
 		if c, _, b := saleCall(t, "POST", url+"/drivers", "", `{"mode":"goroutines"}`); c != 201 {
 			t.Fatalf("goroutines: %d %s", c, b)
@@ -349,6 +323,8 @@ const nobody = "0a1b2c3d-9999-4222-8333-444455556666"
 
 // The Hook of a write a hook asks for sees the outer write as the route made it: a raw PATCH is the move "close" (the derived one), from
 // the stored record (Old) to the new one (New).
+//
+//testhygiene:serial writes noted, package state other tests share
 func TestTheOuterOfAnInnerWriteIsTheDerivedMoveFromTheStoredRecord(t *testing.T) {
 	eachStore(t, func(t *testing.T, url string) {
 		noted.Lock()
@@ -368,6 +344,8 @@ func TestTheOuterOfAnInnerWriteIsTheDerivedMoveFromTheStoredRecord(t *testing.T)
 
 // An inner Patch changes the fields it names and keeps the others; an inner Restore of an id nobody has is a 404; the hook gets the
 // error of an invalid body at the call.
+//
+//testhygiene:serial writes noted, package state other tests share
 func TestAnInnerWriteIsAPatchAndARestoreOfAnAbsentIDIsNotFound(t *testing.T) {
 	eachStore(t, func(t *testing.T, url string) {
 		_, _, b := saleCall(t, "POST", url+"/gauges", "", `{"a":"x","b":"y"}`)
@@ -398,9 +376,6 @@ type Mint struct{ Schema }
 
 func (Mint) Fields() []Field { return []Field{String("memo").MaxLen(5).Default("")} }
 func (Mint) Writers() bool   { return true }
-func (Mint) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-}
 func (Mint) Hook() Hook {
 	return func(ctx context.Context, req Request, _ map[string]any) error {
 		if req.Op != OpPatch {
@@ -419,9 +394,6 @@ func (Mint) Hook() Hook {
 type Seal struct{ Schema }
 
 func (Seal) Fields() []Field { return []Field{String("memo").MaxLen(5).Default("")} }
-func (Seal) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-}
 func (Seal) Hook() Hook {
 	return func(_ context.Context, req Request, _ map[string]any) error {
 		if o := req.Outer; o != nil && len(o.Writers) > 0 {
@@ -433,6 +405,8 @@ func (Seal) Hook() Hook {
 }
 
 // What a hook does to the outer request it is shown does not reach the next write: each is given its own copy of the writers.
+//
+//testhygiene:serial writes noted, package state other tests share
 func TestTheOuterWritersOfEachInnerWriteAreItsOwnCopy(t *testing.T) {
 	onEachStoreAs(t, []Interface{Mint{}, Seal{}}, func(t *testing.T, u string, _ model.Store, _ string) {
 		note(func() { noted.seen = nil })
@@ -476,7 +450,7 @@ func (Probe) Fields() []Field {
 func (Probe) Hook() Hook {
 	return func(ctx context.Context, req Request, rec map[string]any) error {
 		w := WriterFrom(ctx)
-		if req.Op == OpDelete || req.Op == OpRestore { // a delete and a restore write nothing
+		if req.Op == OpDelete || req.Op == OpRestore { // a delete's Writer works; a restore writes nothing
 			_, err := w.Create("tick", map[string]any{})
 			note(func() { noted.errs = append(noted.errs, err) })
 			return nil
@@ -596,6 +570,7 @@ func ticks(t *testing.T, u string) int {
 // A hook that writes its own resource: four levels below the client's write pass, the fifth is refused, and a hook that does it on
 // every call commits nothing.
 func TestTheWritesOfHooksNestFourDeepAndNoMore(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, probeSchemas, func(t *testing.T, u string, _ model.Store, _ string) {
 		as(t, u, "ann", "POST", "/probes", `{"mode":"chain","n":4}`, 201)
 		if got := strings.Count(as(t, u, "ann", "GET", "/probes", "", 200), `"mode"`); got != 5 {
@@ -613,6 +588,7 @@ func TestTheWritesOfHooksNestFourDeepAndNoMore(t *testing.T) {
 
 // At most 1,000 writes for one client write, all levels together; the 1,001st refuses the whole write.
 func TestAClientWriteAsksForAThousandWritesAndNoMore(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, probeSchemas, func(t *testing.T, u string, _ model.Store, _ string) {
 		as(t, u, "ann", "POST", "/probes", `{"mode":"fan","n":1001}`, 422)
 		if got := ticks(t, u); got != 0 {
@@ -624,6 +600,8 @@ func TestAClientWriteAsksForAThousandWritesAndNoMore(t *testing.T) {
 
 // A write to a record the chain already wrote (the outer's own, or one a sibling wrote) is refused at the call; a hook that
 // swallows the error of its Writer fails all the same.
+//
+//testhygiene:serial writes noted, package state other tests share
 func TestAWriteToARecordOfItsOwnChainIsRefusedAndASwallowedErrorStillFails(t *testing.T) {
 	onEachStoreAs(t, probeSchemas, func(t *testing.T, u string, _ model.Store, _ string) {
 		note(func() { noted.errs = nil })
@@ -643,7 +621,10 @@ func TestAWriteToARecordOfItsOwnChainIsRefusedAndASwallowedErrorStillFails(t *te
 	})
 }
 
-// The Writer answers ErrNoWriter in a delete hook, a restore hook and after the hook returned, in a Rule and in a plain context.
+// The Writer of a delete's hook writes (its tick is kept with the delete); it answers ErrNoWriter in a restore hook and after the hook
+// returned, in a Rule and in a plain context.
+//
+//testhygiene:serial writes noted, package state other tests share
 func TestTheWriterOfAnythingButAWritingHookAnswersErrNoWriter(t *testing.T) {
 	onEachStoreAs(t, probeSchemas, func(t *testing.T, u string, _ model.Store, _ string) {
 		note(func() { noted.errs = nil })
@@ -651,8 +632,8 @@ func TestTheWriterOfAnythingButAWritingHookAnswersErrNoWriter(t *testing.T) {
 		as(t, u, "ann", "DELETE", "/probes/"+id, "", 204, "If-Match", `"1"`)
 		as(t, u, "ann", "POST", "/probes/"+id+"/restore", "", 200, "If-Match", `"2"`)
 		note(func() {
-			if len(noted.errs) != 2 || !errors.Is(noted.errs[0], ErrNoWriter) || !errors.Is(noted.errs[1], ErrNoWriter) {
-				t.Errorf("delete and restore hooks: %v, want two ErrNoWriter", noted.errs)
+			if len(noted.errs) != 2 || noted.errs[0] != nil || !errors.Is(noted.errs[1], ErrNoWriter) {
+				t.Errorf("delete and restore hooks: %v, want nil then ErrNoWriter", noted.errs)
 			}
 			if _, err := noted.kept.Create("tick", map[string]any{}); !errors.Is(err, ErrNoWriter) {
 				t.Errorf("a Writer kept after the call: %v", err)
@@ -661,14 +642,15 @@ func TestTheWriterOfAnythingButAWritingHookAnswersErrNoWriter(t *testing.T) {
 		if _, err := WriterFrom(context.Background()).Create("tick", nil); !errors.Is(err, ErrNoWriter) {
 			t.Errorf("a plain context: %v", err)
 		}
-		if got := ticks(t, u); got != 0 {
-			t.Errorf("%d ticks written", got)
+		if got := ticks(t, u); got != 1 {
+			t.Errorf("%d ticks written, want the one the delete's hook wrote", got)
 		}
 	})
 }
 
 // Update, Patch, Delete and Restore of a hook reach the record through the operations of a client; an absent record is a 404 for the whole write.
 func TestAHookUpdatesPatchesDeletesAndRestoresThroughTheWriter(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, probeSchemas, func(t *testing.T, u string, _ model.Store, _ string) {
 		tick := func() string { return partID(t, as(t, u, "ann", "POST", "/ticks", `{"note":"o"}`, 201)) }
 		probe := func(mode, target string, want int) string {
@@ -695,6 +677,7 @@ func TestAHookUpdatesPatchesDeletesAndRestoresThroughTheWriter(t *testing.T) {
 
 // An idempotent replay runs no hook: the lines are written once. A /batch that fails rolls back the lines of its first item.
 func TestAReplayAndARefusedBatchWriteNoLines(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, probeSchemas, func(t *testing.T, u string, _ model.Store, _ string) {
 		first := as(t, u, "ann", "POST", "/probes", `{"mode":"fan","n":2}`, 201, "Idempotency-Key", "k1")
 		again := as(t, u, "ann", "POST", "/probes", `{"mode":"fan","n":2}`, 201, "Idempotency-Key", "k1")
@@ -715,6 +698,7 @@ func TestAReplayAndARefusedBatchWriteNoLines(t *testing.T) {
 
 // The inner write has the writers set of a client's write: the person and the agent they acted through, apart.
 func TestTheInnerWriteKeepsThePersonAndTheAgentApart(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, probeSchemas, func(t *testing.T, u string, store model.Store, _ string) {
 		as(t, u, "ann", "POST", "/probes", `{"mode":"fan","n":1}`, 201, "X-Via", "bot")
 		ws := model.WritersOf(storedRows(t, store, "tick")[0])
@@ -730,13 +714,12 @@ type Slip struct{ Schema }
 func (Slip) Fields() []Field {
 	return []Field{Enum("status").Values("draft", "submitted").Default("draft")}
 }
-func (Slip) Moves() []Move { return []Move{MoveTo("submit", "status", "submitted").From("draft")} }
-func (Slip) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
+func (Slip) Actions() []Action {
+	return []Action{Act("submit").Sets("status", "submitted").From("draft")}
 }
 func (Slip) Hook() Hook {
 	return func(ctx context.Context, req Request, rec map[string]any) error {
-		if req.Move != "submit" {
+		if req.Action != "submit" {
 			return nil
 		}
 		_, err := WriterFrom(ctx).Create("slip_line", map[string]any{"slip_id": rec["id"]})
@@ -748,52 +731,20 @@ type SlipLine struct{ Schema }
 
 func (SlipLine) Fields() []Field { return []Field{String("memo").MaxLen(10).Default("")} }
 func (SlipLine) Edges() []Edge   { return []Edge{To("slip", Slip{})} }
-func (SlipLine) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Op == OpGet || req.Op == OpList {
-			return Allow(), nil
-		}
-		if req.Outer != nil && req.Outer.Resource == "slip" && req.Outer.Move == "submit" {
-			return Allow(), nil
-		}
-		return Deny(), nil
-	}
-}
 
-// A ledger Rule that allows a line only through a submit refuses a direct POST and accepts the submit; the Rule sees the outer write.
-func TestARuleCanAllowALineOnlyThroughASubmit(t *testing.T) {
-	onEachStoreAs(t, []Interface{Slip{}, SlipLine{}}, func(t *testing.T, u string, _ model.Store, _ string) {
-		id := partID(t, as(t, u, "ann", "POST", "/slips", `{}`, 201))
-		as(t, u, "ann", "POST", "/slip_lines", `{"slip_id":"`+id+`"}`, 403)
-		as(t, u, "ann", "POST", "/slips/"+id+"/submit", "", 200, "If-Match", `"1"`)
-		list := as(t, u, "ann", "GET", "/slip_lines", "", 200)
-		if got := strings.Count(list, `"memo"`); got != 1 {
-			t.Errorf("%d lines after the submit, want 1", got)
-		}
-		_, rest, _ := strings.Cut(list, `"id":"`)
-		line, _, _ := strings.Cut(rest, `"`)
-		// the example as the docs show it: a line is not written directly, whatever the verb
-		as(t, u, "ann", "PATCH", "/slip_lines/"+line, `{"memo":"x"}`, 403, "If-Match", `"1"`)
-		as(t, u, "ann", "PUT", "/slip_lines/"+line, `{"slip_id":"`+id+`","memo":"x"}`, 403, "If-Match", `"1"`)
-		as(t, u, "ann", "DELETE", "/slip_lines/"+line, "", 403, "If-Match", `"1"`)
-	})
-}
-
-// The token of a clerk holds the scope of the slip and not that of its line: the submit is refused with the scope it lacks, as the
-// line alone would be, and nothing is written.
-func TestAnInnerWriteNeedsTheScopeOfItsOwnResource(t *testing.T) {
+// The token of a clerk holds the scope of the slip and not that of its line: the submit commits and writes the line, since the scope of an
+// action covers the writes it makes inside; the rows of the line judge the inner write, and a client that writes a line itself is
+// still asked for its scope.
+func TestAnInnerWriteIsCoveredByTheScopeOfItsAction(t *testing.T) {
+	t.Parallel()
 	v := func(_ context.Context, tok string) (Principal, error) {
-		scopes := []string{"slips:create", "slips:submit"}
-		if tok == "full" {
-			scopes = append(scopes, "slip_lines:create")
-		}
-		return Principal{Actor: tok, Scopes: scopes, Audience: bothAud, CheckScopes: true}, nil
+		return Principal{Actor: tok, Scopes: []string{"slips:create", "slips:read", "slips:submit", "slip_lines:list"}, Audience: bothAud, CheckScopes: true}, nil
 	}
-	f := newAuth(t, v, []Interface{Slip{}, SlipLine{}})
-	do := func(tok, method, path, body string, h ...string) *httptest.ResponseRecorder {
+	f := newAuth(t, v, []Interface{Slip{}, SlipLine{}}, allowTables(Slip{}, SlipLine{})...)
+	do := func(method, path, body string, h ...string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.Host = "localhost"
-		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Authorization", "Bearer clerk")
 		for i := 0; i+1 < len(h); i += 2 {
 			req.Header.Set(h[i], h[i+1])
 		}
@@ -801,17 +752,16 @@ func TestAnInnerWriteNeedsTheScopeOfItsOwnResource(t *testing.T) {
 		f.app.ServeHTTP(w, req)
 		return w
 	}
-	w := do("clerk", "POST", "/slips", `{}`, "Content-Type", "application/json")
+	w := do("POST", "/slips", `{}`, "Content-Type", "application/json")
 	id := partID(t, w.Body.String())
-	w = do("clerk", "POST", "/slips/"+id+"/submit", "", "If-Match", `"1"`)
-	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"insufficient_scope"`) || !strings.Contains(w.Body.String(), "slip_lines:create") {
-		t.Fatalf("submit without the line's scope: %d %s", w.Code, w.Body)
+	if w = do("POST", "/slips/"+id+"/submit", "", "If-Match", `"1"`); w.Code != 200 {
+		t.Fatalf("submit with the slip's scope alone: %d %s", w.Code, w.Body)
 	}
-	if b := do("full", "GET", "/slips/"+id, "").Body.String(); !strings.Contains(b, `"draft"`) {
-		t.Errorf("the slip after the refusal: %s", b)
+	if b := do("GET", "/slip_lines", "").Body.String(); strings.Count(b, `"slip_id"`) != 1 {
+		t.Errorf("the line of the submit: %s", b)
 	}
-	if w = do("full", "POST", "/slips/"+id+"/submit", "", "If-Match", `"1"`); w.Code != 200 {
-		t.Errorf("submit with both scopes: %d %s", w.Code, w.Body)
+	if w = do("POST", "/slip_lines", `{"slip_id":"`+id+`"}`, "Content-Type", "application/json"); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "slip_lines:create") {
+		t.Errorf("a client's own write of a line: %d %s", w.Code, w.Body)
 	}
 }
 
@@ -821,10 +771,10 @@ type Carton struct{ Schema }
 func (Carton) Fields() []Field {
 	return []Field{Enum("state").Values("open", "sealed").Default("open")}
 }
-func (Carton) Moves() []Move { return []Move{MoveTo("seal", "state", "sealed").From("open")} }
+func (Carton) Actions() []Action { return []Action{Act("seal").Sets("state", "sealed").From("open")} }
 func (Carton) Hook() Hook {
 	return func(ctx context.Context, req Request, rec map[string]any) error {
-		if req.Move != "seal" {
+		if req.Action != "seal" {
 			return nil
 		}
 		_, err := WriterFrom(ctx).Create("carton_item", map[string]any{"carton_id": rec["id"]})
@@ -839,6 +789,7 @@ func (CartonItem) Edges() []Edge   { return []Edge{To("carton", Carton{}).Part()
 
 // An inner write of a part bumps the carton after the move was stored: the answer is the carton as a GET shows it, ETag included.
 func TestTheAnswerHoldsTheVersionAnInnerPartWriteBumped(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, []Interface{Carton{}, CartonItem{}}, func(t *testing.T, u string, _ model.Store, _ string) {
 		id := partID(t, as(t, u, "ann", "POST", "/cartons", `{}`, 201))
 		_, tag, body := saleCall(t, "POST", u+"/cartons/"+id+"/seal", `"1"`, "")
@@ -849,10 +800,12 @@ func TestTheAnswerHoldsTheVersionAnInnerPartWriteBumped(t *testing.T) {
 }
 
 // The inner write is not the move of the outer: its hook sees no move, and its event names none.
+//
+//testhygiene:serial writes noted, package state other tests share
 func TestTheInnerWriteDoesNotInheritTheMoveOfTheOuter(t *testing.T) {
 	note(func() { noted.moves = nil })
 	s := &sink{}
-	_, ts := memoryApp(t, []Interface{Voucher{}, VoucherLine{}}, WithHandler(th("h1", s.handle)), quick)
+	_, ts := postgresApp(t, []Interface{Voucher{}, VoucherLine{}}, withHandler(th("h1", s.handle)), quick)
 	_, tag, b := saleCall(t, "POST", ts.URL+"/vouchers", "", `{}`)
 	id := idOf(t, b)
 	if c, _, b := saleCall(t, "POST", ts.URL+"/vouchers/"+id+"/submit", tag, ""); c != 200 {
@@ -863,34 +816,56 @@ func TestTheInnerWriteDoesNotInheritTheMoveOfTheOuter(t *testing.T) {
 			t.Errorf("the hooks of the lines saw the moves %q, want none", noted.moves)
 		}
 	})
-	es := s.ops(t, "create", "patch", "create", "create")
-	if es[1].Move != "submit" || es[2].Move != "" || es[3].Move != "" {
-		t.Errorf("actions %q %q %q", es[1].Move, es[2].Move, es[3].Move)
+	for _, e := range s.waitN(t, 4) { // by content: the submit's patch names its move, the voucher's create and its two lines none
+		if want := map[Op]string{"patch": "submit"}[e.Op]; e.Action != want {
+			t.Errorf("%s of %s: action %q, want %q", e.Op, e.Resource, e.Action, want)
+		}
 	}
 }
 
 // Each inner write has its event, in the commit of the outer and with its request id; a refused submit leaves none.
+//
+//testhygiene:serial writes noted, package state other tests share
 func TestEveryInnerWriteHasItsEventWithTheRequestOfTheOuter(t *testing.T) {
 	s := &sink{}
-	_, ts := memoryApp(t, []Interface{Voucher{}, VoucherLine{}}, WithHandler(th("h2", s.handle)), quick)
+	_, ts := postgresApp(t, []Interface{Voucher{}, VoucherLine{}}, withHandler(th("h2", s.handle)), quick)
 	_, tag, b := saleCall(t, "POST", ts.URL+"/vouchers", "", `{}`)
 	saleCall(t, "POST", ts.URL+"/vouchers/"+idOf(t, b)+"/submit", tag, "")
 	_, tag, b = saleCall(t, "POST", ts.URL+"/vouchers", "", `{"memo":"bad"}`)
 	if c, _, _ := saleCall(t, "POST", ts.URL+"/vouchers/"+idOf(t, b)+"/submit", tag, ""); c != 422 {
 		t.Fatalf("a refused submit: %d", c)
 	}
-	es := s.ops(t, "create", "patch", "create", "create", "create")
-	if es[1].RequestID == "" || es[2].RequestID != es[1].RequestID || es[3].RequestID != es[1].RequestID || es[4].RequestID == es[1].RequestID {
-		t.Errorf("request ids %q %q %q %q", es[1].RequestID, es[2].RequestID, es[3].RequestID, es[4].RequestID)
+	var patch Event
+	var lines, vouchers []Event
+	for _, e := range s.waitN(t, 5) {
+		switch {
+		case e.Op == "patch":
+			patch = e
+		case e.Resource == "voucher_line":
+			lines = append(lines, e)
+		default:
+			vouchers = append(vouchers, e)
+		}
 	}
-	if es[2].Resource != "voucher_line" || es[3].Resource != "voucher_line" {
-		t.Errorf("resources %q %q", es[2].Resource, es[3].Resource)
+	if patch.RequestID == "" || len(lines) != 2 || len(vouchers) != 2 {
+		t.Fatalf("a patch %q, %d lines, %d vouchers, want a patch with a request id, 2 and 2", patch.RequestID, len(lines), len(vouchers))
+	}
+	for _, l := range lines {
+		if l.Op != "create" || l.RequestID != patch.RequestID {
+			t.Errorf("line %s %q, want a create with the request id %q of the submit", l.Op, l.RequestID, patch.RequestID)
+		}
+	}
+	for _, v := range vouchers {
+		if v.Op != "create" || v.RequestID == patch.RequestID {
+			t.Errorf("voucher %s %q, want a create of its own request", v.Op, v.RequestID)
+		}
 	}
 }
 
 // A tick written at one level and again below it, 600 and 600 ticks at two levels, and one id in two spellings are refused on the
 // chain of the client's write, not on the chain of each level.
 func TestTheChainAndTheCountAreOneForAllTheLevelsAndSpellings(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, probeSchemas, func(t *testing.T, u string, _ model.Store, _ string) {
 		for _, c := range []struct{ body, text string }{
 			{`{"mode":"dup"}`, "already wrote"}, {`{"mode":"fan2","n":600}`, "too many"}, {`{"mode":"case","target":"` + fixedID + `"}`, "already wrote"},
@@ -907,6 +882,7 @@ func TestTheChainAndTheCountAreOneForAllTheLevelsAndSpellings(t *testing.T) {
 
 // A hook that changes its maps after it called the Writer changes nothing of the writes it asked for.
 func TestTheWriteIsTheOneTheHookAskedForWhateverItDoesToItsMapsAfter(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, probeSchemas, func(t *testing.T, u string, _ model.Store, _ string) {
 		target := partID(t, as(t, u, "ann", "POST", "/ticks", `{"note":"o"}`, 201))
 		other := partID(t, as(t, u, "ann", "POST", "/ticks", `{"note":"o"}`, 201))
@@ -931,10 +907,10 @@ type Latch struct{ Schema }
 func (Latch) Fields() []Field {
 	return []Field{Enum("state").Values("shut", "open").Default("shut"), String("target").MaxLen(40).Default("")}
 }
-func (Latch) Moves() []Move { return []Move{MoveTo("open", "state", "open").From("shut")} }
+func (Latch) Actions() []Action { return []Action{Act("open").Sets("state", "open").From("shut")} }
 func (Latch) Hook() Hook {
 	return func(ctx context.Context, req Request, rec map[string]any) error {
-		if req.Move != "open" {
+		if req.Action != "open" {
 			return nil
 		}
 		return WriterFrom(ctx).Patch("tick", rec["target"].(string), map[string]any{"note": "p"})
@@ -943,6 +919,7 @@ func (Latch) Hook() Hook {
 
 // The move the route asks for is the outer's: an inner patch of another record is judged as a patch, not as that move.
 func TestTheInnerPatchIsNotJudgedAsTheMoveOfTheOuter(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, []Interface{Latch{}, Tick{}}, func(t *testing.T, u string, _ model.Store, _ string) {
 		tick := partID(t, as(t, u, "ann", "POST", "/ticks", `{"note":"o"}`, 201))
 		id := partID(t, as(t, u, "ann", "POST", "/latches", `{"target":"`+tick+`"}`, 201))
@@ -953,70 +930,9 @@ func TestTheInnerPatchIsNotJudgedAsTheMoveOfTheOuter(t *testing.T) {
 	})
 }
 
-// Rim: a patch with the mode a creates a rim of the mode b, which creates two entries.
-type Rim struct{ Schema }
-
-func (Rim) Fields() []Field {
-	return []Field{String("mode").MaxLen(10).Default(""), String("tag").MaxLen(10).Default("")}
-}
-func (Rim) Writers() bool { return true }
-func (Rim) Policy() Rule {
-	return func(context.Context, Reader, Request) (Decision, error) { return Allow(), nil }
-}
-func (Rim) Hook() Hook {
-	return func(ctx context.Context, _ Request, rec map[string]any) error {
-		w := WriterFrom(ctx)
-		switch rec["mode"] {
-		case "a":
-			_, err := w.Create("rim", map[string]any{"mode": "b", "tag": "t2"})
-			return err
-		case "b":
-			for range 2 {
-				if _, err := w.Create("rim_entry", map[string]any{}); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}
-}
-
-// RimEntry: its Rule notes the two writes above it as it sees them, then changes them.
-type RimEntry struct{ Schema }
-
-func (RimEntry) Fields() []Field { return []Field{String("x").MaxLen(10).Default("")} }
-func (RimEntry) Policy() Rule {
-	return func(_ context.Context, _ Reader, req Request) (Decision, error) {
-		if req.Op != OpCreate || req.Outer == nil || req.Outer.Outer == nil {
-			return Allow(), nil
-		}
-		o, oo := req.Outer, req.Outer.Outer
-		_, hasW := oo.Old[model.WritersField]
-		note(func() {
-			noted.seen = append(noted.seen, fmt.Sprintf("%v/%v/%d/%v", o.New["tag"], oo.New["tag"], len(oo.Writers), hasW))
-		})
-		o.New["tag"], oo.New["tag"] = "X", "Y"
-		return Allow(), nil
-	}
-}
-
-// A Rule sees the writes above it as their own Rules saw them (the writers set apart, in Writers), and what it changes in them is
-// not seen by the next Rule.
-func TestARuleSeesTheOuterWritesAsTheirRulesDidAndCannotChangeThem(t *testing.T) {
-	onEachStoreAs(t, []Interface{Rim{}, RimEntry{}}, func(t *testing.T, u string, _ model.Store, _ string) {
-		note(func() { noted.seen = nil })
-		id := partID(t, as(t, u, "ann", "POST", "/rims", `{}`, 201))
-		as(t, u, "ann", "PATCH", "/rims/"+id, `{"mode":"a","tag":"t1"}`, 200, "If-Match", `"1"`)
-		note(func() {
-			if want := []string{"t2/t1/1/false", "t2/t1/1/false"}; len(noted.seen) != 2 || noted.seen[0] != want[0] || noted.seen[1] != want[1] {
-				t.Errorf("the Rules saw %q, want %q", noted.seen, want)
-			}
-		})
-	})
-}
-
 // The id Create answers is the id of the record it stores: a leaf that hangs from it is accepted.
 func TestTheIdCreateAnswersIsTheIdOfTheStoredRecord(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, probeSchemas, func(t *testing.T, u string, _ model.Store, _ string) {
 		as(t, u, "ann", "POST", "/probes", `{"mode":"ret"}`, 201)
 		if got := strings.Count(as(t, u, "ann", "GET", "/leafs", "", 200), `"tick_id"`); got != 1 {
@@ -1027,6 +943,7 @@ func TestTheIdCreateAnswersIsTheIdOfTheStoredRecord(t *testing.T) {
 
 // An inner restore runs the queue of the write that asked for it, not its own: the write after it in that queue is made once.
 func TestAnInnerRestoreLeavesTheRestOfTheQueueToItsOwn(t *testing.T) {
+	t.Parallel()
 	onEachStoreAs(t, probeSchemas, func(t *testing.T, u string, _ model.Store, _ string) {
 		target := partID(t, as(t, u, "ann", "POST", "/ticks", `{"note":"o"}`, 201))
 		as(t, u, "ann", "DELETE", "/ticks/"+target, "", 204, "If-Match", `"1"`)

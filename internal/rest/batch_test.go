@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/agentum-cloud/z0/internal/memstore"
 	"net/http"
 	"strings"
 	"sync"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/testdb"
 )
 
 type batchReply struct {
@@ -57,6 +57,7 @@ func ordersWith(t *testing.T, h http.Handler) []string {
 }
 
 func TestBatchDoesEveryOperationInOrder(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	a := create(t, h, `{"number":"A"}`)
 	b := create(t, h, `{"number":"B"}`)
@@ -92,6 +93,7 @@ func TestBatchDoesEveryOperationInOrder(t *testing.T) {
 }
 
 func TestBatchOperationsSeeEachOther(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	id := create(t, h, `{"number":"A"}`)
 	// the same record changed twice in one batch: versions follow, and a restore undoes a delete
@@ -114,6 +116,7 @@ func TestBatchOperationsSeeEachOther(t *testing.T) {
 
 // TestBatchIsAtomic: one operation that fails leaves no trace of the others.
 func TestBatchIsAtomic(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	id := create(t, h, `{"number":"A"}`)
 	missing := "00000000-0000-4000-8000-000000000000"
@@ -140,6 +143,7 @@ func TestBatchIsAtomic(t *testing.T) {
 }
 
 func TestBatchNamesEveryInvalidOperation(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	id := create(t, h, `{"number":"A"}`)
 	code, r, body := batch(h, "orders", fmt.Sprintf(`
@@ -174,6 +178,7 @@ func TestBatchNamesEveryInvalidOperation(t *testing.T) {
 }
 
 func TestBatchRequestShape(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	many := strings.TrimSuffix(strings.Repeat(`{"op":"create","body":{"number":"N"}},`, model.MaxBatch+1), ",")
 	for name, c := range map[string]string{
@@ -201,6 +206,7 @@ func TestBatchRequestShape(t *testing.T) {
 }
 
 func TestBatchKeepsUniqueFields(t *testing.T) {
+	t.Parallel()
 	h := productServer(t)
 	post := func(ops string) (int, batchReply, string) { return batch(h, "products", ops) }
 	one := func(name, sku string) string {
@@ -230,6 +236,7 @@ func TestBatchKeepsUniqueFields(t *testing.T) {
 }
 
 func TestBatchWithAnIdempotencyKey(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	ops := `{"op":"create","body":{"number":"A"}},{"op":"create","body":{"number":"B"}}`
 	code1, r1, body1 := batch(h, "orders", ops, "bk")
@@ -253,6 +260,7 @@ func TestBatchWithAnIdempotencyKey(t *testing.T) {
 }
 
 func TestBatchAtTheSameTimeAppliesOne(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	id := create(t, h, `{"number":"A"}`)
 	var wg sync.WaitGroup
@@ -274,6 +282,7 @@ func TestBatchAtTheSameTimeAppliesOne(t *testing.T) {
 }
 
 func TestSpecDocumentsTheBatch(t *testing.T) {
+	t.Parallel()
 	raw, _ := OpenAPI([]model.Resource{order})
 	var spec struct {
 		Paths map[string]map[string]json.RawMessage
@@ -294,6 +303,7 @@ func TestSpecDocumentsTheBatch(t *testing.T) {
 
 // TestOnlyARecordHasAnETag: the answer of a batch is no record, so it has no version to tag.
 func TestOnlyARecordHasAnETag(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	w := withType(h, "POST", "/batch", `{"operations":[{"resource":"orders","op":"create","body":{"number":"E1"}}]}`, "application/json")
 	if w.Code != 200 || len(w.Header().Values("ETag")) != 0 {
@@ -307,6 +317,7 @@ func TestOnlyARecordHasAnETag(t *testing.T) {
 // A batch operation that changes a record names its version, as a write alone
 // does; the answer says which operations did not, and nothing was done.
 func TestBatchOperationsNeedIfMatch(t *testing.T) {
+	t.Parallel()
 	h := newServer(t)
 	id := create(t, h, `{"number":"A"}`)
 	ops := fmt.Sprintf(`{"operations":[{"resource":"orders","op":"create","body":{"number":"B"}},{"resource":"orders","op":"update","id":%[1]q,"body":{"number":"A2"}},{"resource":"orders","op":"patch","id":%[1]q,"body":{"total":1}},{"resource":"orders","op":"delete","id":%[1]q},{"resource":"orders","op":"restore","id":%[1]q}]}`, id)
@@ -322,7 +333,7 @@ func TestBatchOperationsNeedIfMatch(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	for i, e := range r.Errors {
-		if e.Index != i+1 || e.Status != 428 || e.Code != codePreconditionNeeded {
+		if e.Index != i+1 || e.Status != 428 || e.Code != model.CodePreconditionRequired {
 			t.Errorf("item %d: %+v", i, e)
 		}
 	}
@@ -331,11 +342,12 @@ func TestBatchOperationsNeedIfMatch(t *testing.T) {
 	}
 }
 
-// Item 0 of a batch is stamped exactly At, and item i At plus i microseconds (docs/policy.md).
+// Item 0 of a batch is stamped exactly At, and item i At plus i microseconds.
 func TestBatchStampsItemIAtPlusIMicroseconds(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 1, 2, 3, 4, 5, 123456000, time.UTC)
 	var res model.Record
-	err := memstore.New(order).Do(context.Background(), func(tx model.Tx) (err error) {
+	err := testdb.NewStore(t, order).Do(context.Background(), func(tx model.Tx) (err error) {
 		var ops []batchOp // operations(order)[1] is the create
 		for _, n := range []string{"A", "B", "C"} {
 			ops = append(ops, batchOp{r: order, row: operations(order)[1], body: model.Record{"number": n}})

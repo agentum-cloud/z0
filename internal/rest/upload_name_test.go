@@ -10,6 +10,7 @@ import (
 
 // the name an upload keeps is a base name with nothing that disguises it
 func TestUploadName(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		`attachment; filename="../../etc/passwd"`:                   "passwd",
 		`attachment; filename="..\\..\\win.ini"`:                    "win.ini",

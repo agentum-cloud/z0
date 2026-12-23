@@ -4,13 +4,17 @@
 package identity
 
 import (
-	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/netip"
+	"net/url"
 	"path"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/agentum-cloud/z0"
 )
 
 // Config is what [New] needs. The zero value is not valid: Prefix is required, and so is Resource or Tokens.
@@ -18,18 +22,13 @@ type Config struct {
 	// Prefix is where the routes are mounted, such as "/auth": it starts with "/", does not end with one and is clean.
 	Prefix string
 	// Resource is the public address of the service, as given to z0.WithAuth (such as https://api.example.com, no trailing slash). The
-	// tokens the module issues name it, and Resource + "/mcp", in their audience; [Module.Issuer] is Resource + Prefix. Required
-	// unless Tokens is set.
+	// tokens the module issues name it, and Resource + "/mcp", in their audience; [Identity.Issuer] is Resource + Prefix. Required.
 	Resource string
-	// Tokens turns a verified login into an access token. Nil (the default): the module issues its own access and refresh tokens
-	// and keys (see README.md). Set: POST /login and POST /otp/verify answer with the token it issues, with no refresh token (Issue
-	// gets the user id only, so the amr of the login is not in it).
-	Tokens TokenIssuer
-	// Sender delivers a code by mail or any other channel; the module renders no mail. Nil: no code is sent.
-	Sender Sender
-	// SignupOpen lets anyone sign up. Off (the default), POST /signup answers 404.
+	// SignupOpen lets anyone sign up. Off (the default), POST /signup answers 404. It is the default of the setting identity.signup.open. Only for
+	// a module without the provider: with Issuer the mode of each client decides (the signup of its record), and [New] refuses SignupOpen together
+	// with Issuer.
 	SignupOpen bool
-	// AllowUnverifiedLogin lets a user whose email is not verified log in. Off (the default): such a login answers the same 401 as a
+	// AllowUnverifiedLogin (the default of the setting identity.login.allow_unverified) lets a user whose email is not verified log in. Off (the default): such a login answers the same 401 as a
 	// wrong password, after the same throttle count and hash. Turn it on only when nothing trusts the email of a user: with SignupOpen,
 	// anyone can sign up with another person's address and a password of their own (an account pre-hijack), and an unverified
 	// login would hand them a token for an account that carries the victim's address.
@@ -37,21 +36,47 @@ type Config struct {
 	// TrustedProxies are the networks of your reverse proxies. Only a request that arrives from one of them has its
 	// X-Forwarded-For read, from the right, up to the first address that is not one of them. Empty: RemoteAddr only.
 	TrustedProxies []netip.Prefix
+	// Issuer turns the provider on: the address of this authorization server (RFC 8414), an https URL with no query, fragment or trailing
+	// slash, a path allowed (https://id.example.com, https://example.com/auth; http only for localhost). With it the module keeps signing keys,
+	// serves /.well-known/jwks.json and the RFC 8414 document; their private keys are a Secret field sealed by core, so the app needs its key
+	// encryption key (z0.WithKeyEncryptionKey) and refuses to start without one. Empty (the default): none of that, and [Identity.Issuer] is
+	// Resource + Prefix.
+	Issuer string
 }
 
-// The purposes of a [Message]. A code is for PurposeVerify (the address of a new user, or the new address of a change) and PurposeReset (a
-// forgotten password). The others carry no code: PurposeAccountExists tells the owner of an address that someone signed up with it,
-// PurposePasswordChanged and PurposeEmailChanged tell the user (the second one goes to the OLD address) that the change happened.
+// The purposes of a [Message] that carries a code, which the text says how to use: PurposeVerify proves the address of a new user, PurposeReset sets
+// a new password for a forgotten one, PurposeChange proves the new address a user asked to change to (POST /otp/verify takes each by the same
+// word), and PurposeInvite is the token of an invitation (POST /invitations/accept).
 const (
-	PurposeVerify          = "verify"
-	PurposeReset           = "reset"
-	PurposeAccountExists   = "account_exists"
-	PurposePasswordChanged = "password_changed"
-	PurposeEmailChanged    = "email_changed"
+	PurposeVerify = "verify"
+	PurposeReset  = "reset"
+	PurposeChange = "change"
+	PurposeInvite = "invite"
 )
 
-// Message is what the module hands to the [Sender]: for To, a Purpose and, for a verify or a reset, a Code of 8 digits valid for ExpiresIn,
-// in the Locale the request asked for (the Accept-Language it carried, cut to 100 bytes, "" when none). Never log or store the Code.
+// The purposes of a [Message] that is a notice and carries no code: PurposeAccountExists tells the owner of an address that someone signed up with
+// it, PurposePasswordChanged and PurposeEmailChanged tell the user (the second one goes to the OLD address) that the change happened,
+// PurposeAuthenticatorLocked that too many codes of their authenticator were wrong and only a recovery code is taken now, PurposeFactorAdded and
+// PurposeFactorRemoved that a second factor was turned on or removed, PurposeFactorReset that an administrator removed every one,
+// PurposeRecoveryCodeUsed that one of their recovery codes was spent (NIST SP 800-63B-4 4.1.2.1, 4.2), PurposeLoginLinked that a sign-in at
+// another provider was linked to the account (ASVS V6.3.7).
+const (
+	PurposeAccountExists       = "account_exists"
+	PurposePasswordChanged     = "password_changed"
+	PurposeEmailChanged        = "email_changed"
+	PurposeAuthenticatorLocked = "authenticator_locked"
+	PurposeFactorAdded         = "factor_added"
+	PurposeFactorRemoved       = "factor_removed"
+	PurposeFactorReset         = "factor_reset"
+	PurposeRecoveryCodeUsed    = "recovery_code_used"
+	PurposeLoginLinked         = "login_linked"
+)
+
+// Message is what identity's handler writes as a record of the resource mail (contrib/mail) after the commit of what it is about, when the app lists
+// that plugin and it is on: for To, a Purpose and, for a verify, a reset or a change, a Code of identity.otp.digits digits (8) valid for ExpiresIn,
+// in the Locale the request asked for (the Accept-Language it carried, cut to 100 bytes, "" when none). The write is asynchronous and
+// its result changes no answer (it must not tell whether the address exists). With no mail plugin nothing is sent. The rows of the app
+// admit the create: $request.handler = identity on mail (docs/identity.md). Never log or store the Code.
 type Message struct {
 	To        string
 	Purpose   string
@@ -60,26 +85,18 @@ type Message struct {
 	Locale    string
 }
 
-// A Sender delivers m. It runs after the database commit, in a goroutine of the module; an error is logged and the answer to the
-// client is not changed (it must not tell whether the address exists). Queue inside it if you need the message to survive a crash.
-type Sender func(ctx context.Context, m Message) error
-
-// TokenIssuer makes the access token of a user who proved a password. The module never reads a token back.
-type TokenIssuer interface {
-	// Issue returns the token for the user with this id and how long it is valid.
-	Issue(ctx context.Context, userID string) (token string, expiresIn time.Duration, err error)
-}
-
 func (c Config) check() error {
 	var errs []error
-	if c.Prefix == "" || c.Prefix[0] != '/' || strings.HasSuffix(c.Prefix, "/") || path.Clean(c.Prefix) != c.Prefix || strings.ContainsAny(c.Prefix, "?#%") {
-		errs = append(errs, errors.New("identity: Config.Prefix must start with / , not end with one, be clean and hold no ? # or %, such as /auth"))
+	if c.Prefix == "" || c.Prefix[0] != '/' || strings.HasSuffix(c.Prefix, "/") || path.Clean(c.Prefix) != c.Prefix || strings.ContainsAny(c.Prefix, "?#%{}") {
+		errs = append(errs, errors.New("identity: Config.Prefix must start with / , not end with one, be clean and hold no ? # % { or }, such as /auth"))
 	}
-	if c.Tokens == nil && c.Resource == "" {
-		errs = append(errs, errors.New("identity: Config.Resource is required when Config.Tokens is nil"))
+	if c.Resource == "" || strings.HasSuffix(c.Resource, "/") || !strings.HasPrefix(c.Resource, "http") {
+		errs = append(errs, errors.New("identity: Config.Resource is required: an http(s) address with no trailing slash"))
 	}
-	if c.Resource != "" && (strings.HasSuffix(c.Resource, "/") || !strings.HasPrefix(c.Resource, "http")) {
-		errs = append(errs, errors.New("identity: Config.Resource must be an http(s) address with no trailing slash"))
+	if c.Issuer != "" {
+		if err := checkIssuer(c.Issuer); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -92,13 +109,67 @@ type options struct {
 	access, idle, absolute time.Duration
 	grace                  time.Duration
 	maxKey                 time.Duration
+	algs                   []string
+	jwksAge, retiredWindow time.Duration
+	pages                  http.Handler
+	rpID                   string   // the RP ID of the passkeys ("": the host of Issuer, else of Resource)
+	origins                []string // the origins whose passkey ceremonies are taken (nil: the origin of Issuer, else of Resource)
 }
 
-// WithScopes lists the scopes the module may carry, beyond identity:keys, which it always has. A login gets all of them, a key any
-// subset of its minter's. The scopes of a token become Principal.Scopes as they are: a Rule decides on them, z0 does not.
+// WithPasskeys sets the relying party of the passkeys (W3C WebAuthn Level 3): rpID, the RP ID a passkey is bound to (a host, such as
+// example.com), and origins, the origins of the pages that call navigator.credentials (such as https://app.example.com), each https (http for
+// localhost only) on rpID or a host below it (§5.1.4.1, §13.4.9). Without it the RP ID is the host of Config.Issuer (else of Config.Resource)
+// and the one origin is that address's: a single-origin app needs no option. A passkey works only at the RP ID it was made for: changing it
+// leaves every passkey made before unusable.
+func WithPasskeys(rpID string, origins ...string) Option {
+	return func(o *options) { o.rpID, o.origins = rpID, append([]string(nil), origins...) }
+}
+
+// passkeyParty checks the relying party of the passkeys against the address the module serves (from: Issuer, else Resource) and fills the
+// defaults: the RP ID is a host with no port, every origin an https origin (http for localhost) with no path whose host is the RP ID or below it.
+func (o *options) passkeyParty(from string) error {
+	u, err := url.Parse(from)
+	if err != nil {
+		return err
+	}
+	if o.rpID == "" {
+		o.rpID = u.Hostname()
+	}
+	if len(o.origins) == 0 {
+		o.origins = []string{u.Scheme + "://" + u.Host}
+	}
+	if o.rpID == "" || strings.ContainsAny(o.rpID, "/:@?#% ") || o.rpID != strings.ToLower(o.rpID) {
+		return errors.New("identity: WithPasskeys: the RP ID is a host in lower case with no scheme, port or path, such as example.com")
+	}
+	for _, s := range o.origins {
+		ou, err := url.Parse(s)
+		host := ""
+		if err == nil {
+			host = ou.Hostname()
+		}
+		local := host == "localhost" || host == "127.0.0.1" || host == "::1"
+		secure := err == nil && (ou.Scheme == "https" || ou.Scheme == "http" && local)
+		if !secure || ou.User != nil || ou.Path != "" || ou.RawQuery != "" || ou.Fragment != "" ||
+			s != ou.Scheme+"://"+ou.Host || host != o.rpID && !strings.HasSuffix(host, "."+o.rpID) {
+			return fmt.Errorf("identity: WithPasskeys: %q is not an https origin (http for localhost) on the RP ID %s or a host below it", s, o.rpID)
+		}
+	}
+	return nil
+}
+
+// WithScopes lists the scopes the module may carry. An app passes z0.Scopes(schemas), the module's types among schemas (z0.Scopes sees a
+// plugin's types only there): the one list of the names z0 derives, one for each operation (notes:read, notes:list, notes:create...,
+// api_keys:create...). The module adds no name of its own: with no WithScopes it has no scope to give. A login gets all of them, a key any
+// subset of its minter's. The scopes of a token become Principal.Scopes as they are, and a token the module issues to a client or as a
+// key is always checked: it passes an operation only when it holds that operation's own name, so a name outside the list grants nothing.
+// A person's own login carries no names and is not checked: the rows alone judge it.
 func WithScopes(scopes ...string) Option {
 	return func(o *options) { o.scopes = append(o.scopes, scopes...) }
 }
+
+// The four lifetimes below are the DEFAULTS of settings (identity.token.access_ttl, idle_ttl, absolute_ttl and reuse_grace) that
+// [Identity.Plugin] declares: an app that wires contrib/settings lets an administrator change them live, and a stored value wins over
+// the option. Without it they are what the options say. A lifetime is whole milliseconds.
 
 // WithAccessTTL is the life of an access token (default 1 hour).
 func WithAccessTTL(d time.Duration) Option { return func(o *options) { o.access = d } }
@@ -109,29 +180,42 @@ func WithRefreshTTL(idle, absolute time.Duration) Option {
 	return func(o *options) { o.idle, o.absolute = idle, absolute }
 }
 
-// WithReuseGrace is how long after its use a refresh token is only refused; presented after it, the whole family is revoked (default
-// 10 seconds): the answer a client lost can be retried inside it.
+// WithReuseGrace is how long after its use a refresh token is only refused when it is presented by an authenticated confidential client;
+// presented after it, the whole family is revoked (default 10 seconds, at most 60; 0 is no grace). The grace is for two refreshes of such a
+// client that race: the second is refused and the family lives. For a public client and for a login's family (nobody was authenticated, so a
+// thief and the owner look alike) there is none: a used token presented again revokes its family at once, a race included (RFC 9700 4.14.2,
+// ASVS 5.0 V10.4.5), and the person whose two tabs refresh together signs in again. The grace does not give a lost answer back either: a
+// retry inside it is invalid_grant too, so a client refreshes one at a time and logs in again when it lost one.
 func WithReuseGrace(d time.Duration) Option { return func(o *options) { o.grace = d } }
 
-// WithMaxKeyTTL caps the life of a key: a POST /keys without expires_at gets this one, one that asks for later is a 422. Default: none,
-// a key may never expire.
+// WithMaxKeyTTL is the default of the setting identity.api_key.max_ttl (90 days, 0 to 3650 days): the longest life of a key. A POST /api_keys
+// without expires_at gets it, one that asks for later is a 422. 0 is no cap: a key without expires_at never expires. A key that is
+// already stored keeps the end it has, or none.
 func WithMaxKeyTTL(d time.Duration) Option { return func(o *options) { o.maxKey = d } }
 
-// keysScope is the scope that POST {Prefix}/keys needs; every login has it.
-const keysScope = "identity:keys"
+// maxGrace is the longest reuse grace, of the option and of the setting: inside it a replay of a stolen refresh token goes unnoticed.
+const maxGrace = time.Minute
 
 func newOptions(opts []Option) (options, error) {
-	o := options{access: time.Hour, idle: 30 * 24 * time.Hour, absolute: 90 * 24 * time.Hour, grace: 10 * time.Second}
+	o := options{access: time.Hour, idle: 30 * 24 * time.Hour, absolute: 90 * 24 * time.Hour, grace: 10 * time.Second, maxKey: 90 * 24 * time.Hour, jwksAge: 10 * time.Minute, retiredWindow: 24 * time.Hour}
 	for _, f := range opts {
 		f(&o)
 	}
-	if o.access <= 0 || o.idle <= 0 || o.absolute < o.idle || o.grace < 0 || o.maxKey < 0 {
+	for _, d := range []time.Duration{o.access, o.idle, o.absolute, o.grace} {
+		if d%time.Millisecond != 0 {
+			return o, errors.New("identity: a lifetime is whole milliseconds")
+		}
+	}
+	if o.access <= 0 || o.idle <= 0 || o.absolute < o.idle || o.grace < 0 || o.maxKey < 0 || o.jwksAge < 0 || o.retiredWindow <= 0 {
 		return o, errors.New("identity: the lifetimes must be positive, the absolute refresh life at least the idle one, the grace and the longest life of a key not negative")
 	}
-	seen := map[string]bool{keysScope: true}
-	scopes := []string{keysScope}
+	if o.grace > maxGrace {
+		return o, errors.New("identity: the reuse grace is at most 60 seconds")
+	}
+	seen := map[string]bool{}
+	scopes := []string{} // never nil: a login with no WithScopes stores '', and the column is NOT NULL
 	for _, s := range o.scopes {
-		if !validScope(s) {
+		if !z0.ValidScope(s) {
 			return o, fmt.Errorf("identity: %q is not a scope (printable ASCII without a space, a quote or a backslash)", s)
 		}
 		if !seen[s] {
@@ -140,18 +224,16 @@ func newOptions(opts []Option) (options, error) {
 		}
 	}
 	o.scopes = scopes
-	return o, nil
-}
-
-// validScope is the scope-token of RFC 6749 §3.3: visible ASCII but the quote and the backslash.
-func validScope(s string) bool {
-	if s == "" || len(s) > 255 {
-		return false
+	if len(o.algs) == 0 {
+		o.algs = []string{"RS256"}
 	}
-	for i := 0; i < len(s); i++ {
-		if c := s[i]; c < 0x21 || c > 0x7e || c == '"' || c == '\\' {
-			return false
+	for i, a := range o.algs {
+		if a != "RS256" && a != "ES256" || slices.Contains(o.algs[:i], a) {
+			return o, errUnsupportedAlgSet
 		}
 	}
-	return true
+	if !slices.Contains(o.algs, "RS256") { // OpenID Core 15.1 and Discovery 3: every OP signs ID tokens with RS256 and lists it
+		return o, errors.New("identity: WithSigningAlgorithms must include RS256 (OpenID Connect requires it)")
+	}
+	return o, nil
 }

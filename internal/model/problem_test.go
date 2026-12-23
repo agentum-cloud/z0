@@ -10,6 +10,7 @@ import (
 
 // Every fault comes back, one resource's after another's, each saying where it is.
 func TestValidateAllReturnsEveryProblem(t *testing.T) {
+	t.Parallel()
 	bigMin := int64(5)
 	rs := []Resource{
 		{Name: "a", Plural: "as", Fields: []Field{{Name: "x", Type: String, Min: &bigMin}, {Name: "x", Type: String}, {Name: "id", Type: String}}},
@@ -32,6 +33,7 @@ func TestValidateAllReturnsEveryProblem(t *testing.T) {
 
 // A fault wrapped with %w is still found.
 func TestProblemsFindsAWrappedProblem(t *testing.T) {
+	t.Parallel()
 	p := bad("a", "x", "boom")
 	if ps := Problems(fmt.Errorf("while checking: %w", p)); len(ps) != 1 || ps[0] != p {
 		t.Errorf("Problems of a wrapped problem: %v", ps)

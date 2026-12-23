@@ -20,28 +20,31 @@ func nestArrays(n int) any {
 }
 
 func TestJSONFaultsDepth(t *testing.T) {
+	t.Parallel()
 	if f := JSONFaults(nestArrays(MaxJSONDepth)); f != nil {
 		t.Fatalf("depth %d must pass: %v", MaxJSONDepth, f)
 	}
 	f := JSONFaults(map[string]any{"a": nestArrays(MaxJSONDepth)}) // the object is level 1, so the array that makes level 65 is refused
-	if len(f) != 1 || f[0].Code != CodeTooDeep || f[0].Pointer != "/a"+strings.Repeat("/0", MaxJSONDepth-1) {
+	if len(f) != 1 || f[0].Code != CodeTooDeep || f[0].Field != "/a"+strings.Repeat("/0", MaxJSONDepth-1) {
 		t.Fatalf("got %v", f)
 	}
 }
 
 func TestJSONFaultsEveryPosition(t *testing.T) {
+	t.Parallel()
 	v := map[string]any{"items": []any{map[string]any{"qty": json.Number("1e99999999")}, "ok", map[string]any{"q/~": "a\x00"}}}
 	f := JSONFaults(v)
-	if len(f) != 2 || f[0].Pointer != "/items/0/qty" || f[1].Pointer != "/items/2/q~1~0" {
+	if len(f) != 2 || f[0].Field != "/items/0/qty" || f[1].Field != "/items/2/q~1~0" {
 		t.Fatalf("got %v", f)
 	}
 }
 
 func TestJSONFaultsSize(t *testing.T) {
+	t.Parallel()
 	if f := JSONFaults(strings.Repeat("a", MaxJSONBytes-2)); f != nil { // 1 MiB encoded, quotes included
 		t.Fatalf("exactly the cap must pass: %v", f)
 	}
-	if f := JSONFaults(strings.Repeat("a", MaxJSONBytes-1)); len(f) != 1 || f[0].Code != CodeTooLarge || f[0].Pointer != "" {
+	if f := JSONFaults(strings.Repeat("a", MaxJSONBytes-1)); len(f) != 1 || f[0].Code != CodeTooLarge || f[0].Field != "" {
 		t.Fatalf("one byte over must be refused at the value: %v", f)
 	}
 	if f := JSONFaults(strings.Repeat("<", MaxJSONBytes/6+1)); len(f) != 1 || f[0].Code != CodeTooLarge { // written as <
@@ -50,6 +53,8 @@ func TestJSONFaultsSize(t *testing.T) {
 }
 
 // A hostile value costs bounded work: deep or wide, it is refused fast and with few allocations.
+//
+//testhygiene:serial testing.AllocsPerRun panics while a parallel test runs
 func TestJSONFaultsHostileValues(t *testing.T) {
 	deep := nestArrays(100000)
 	wide := make(map[string]any, 1_000_000)
@@ -58,12 +63,12 @@ func TestJSONFaultsHostileValues(t *testing.T) {
 	}
 	for name, v := range map[string]any{"deep": deep, "wide": wide} {
 		start := time.Now()
-		var f []JSONFault
+		var f []FieldError
 		allocs := testing.AllocsPerRun(1, func() { f = JSONFaults(v) })
 		if len(f) == 0 || len(f) > maxJSONFaults {
 			t.Errorf("%s: %d faults", name, len(f))
 		}
-		if allocs > 5000 || time.Since(start) > 5*time.Second {
+		if allocs > 5000 || time.Since(start) > 5*time.Second*raceScale { // the allocations are the bound that load does not move
 			t.Errorf("%s: %v allocations, %v", name, allocs, time.Since(start))
 		}
 	}
@@ -77,14 +82,16 @@ func TestJSONFaultsHostileValues(t *testing.T) {
 }
 
 func TestJSONFaultPointerIsCut(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("é", 400)
 	f := JSONFaults(map[string]any{long: map[string]any{long: map[string]any{long: map[string]any{long: map[string]any{long: "\x00"}}}}})
-	if len(f) != 1 || len(f[0].Pointer) > maxPointerBytes || !strings.HasPrefix(f[0].Pointer, "/"+strings.Repeat("é", maxTokenBytes/2)+"/") {
-		t.Fatalf("got %d bytes: %.40s", len(f[0].Pointer), f[0].Pointer)
+	if len(f) != 1 || len(f[0].Field) > maxPointerBytes || !strings.HasPrefix(f[0].Field, "/"+strings.Repeat("é", maxTokenBytes/2)+"/") {
+		t.Fatalf("got %d bytes: %.40s", len(f[0].Field), f[0].Field)
 	}
 }
 
 func TestPgNumeric(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"12.50": "12.50", "1e2": "100", "-0": "0", "-0.00": "0.00", "1.50e1": "15.0", "12.500e-1": "1.2500", "0e5": "0",
 		"1E+2": "100", "1e-7": "0.0000001", "0.5": "0.5", "-12.5e1": "-125", "100": "100",

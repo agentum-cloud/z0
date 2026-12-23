@@ -10,6 +10,7 @@ import (
 	"net/mail"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -39,6 +40,7 @@ const (
 	Ref       // the id of a record of another resource, held by an edge
 	File      // the id of a row of z0_files: a file uploaded first and claimed by the record
 	JSON      // any JSON value, as jsonb: members sorted on every answer, numbers exact; no filter, sort or index
+	Strings   // a list of texts, for the Answer of a route only: no stored resource has one, and no request body (it has no size bound)
 	TypeCount // the number of types, not a type
 )
 
@@ -59,12 +61,12 @@ const MaxSafeInt = 1<<53 - 1
 // typeInfo is all z0 knows about a Type, so a type cannot have a schema
 // without a check or the other way round.
 //
-// Three rules are not in the code and every new type must keep them; storetest's EveryType proves them through each
+// Three rules are not in the code and every new type must keep them; the suite's EveryType (internal/postgres) proves them through each
 // Store, for every row of Types and a pair of samples of its own:
 //   - Normal form round trip: a value in its normal form (Normalize, then Fit) goes through the column and comes back
 //     the same, so dec(enc(x)) == x for every x a handler lets through.
 //   - Compare is the SQL order: where Ordered is set, the order Compare gives two Record values is the order of the column,
-//     ascending and descending, so a memory Store, PostgreSQL and a cursor agree.
+//     ascending and descending, so PostgreSQL, a cursor and a filter in Go agree.
 //   - The decoder receives the Go values pgx gives, not the SQL text: int64, time.Time, [16]byte for a uuid,
 //     netip.Prefix for inet and for cidr, a driver.Valuer for numeric, string for text. dec returns nil for
 //     anything else, so a changed driver shows as a missing value, never a wrong one.
@@ -305,6 +307,23 @@ var Types = map[Type]typeInfo{
 		Check:   func(v any) bool { return JSONFaults(v) == nil },
 		SqlType: "jsonb", codec: jsonCodec, Strict: true, Unindexed: true,
 	},
+	Strings: {
+		Name:    "strings",
+		Form:    "a list of texts",
+		Schema:  map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		Check:   validStrings,
+		SqlType: "jsonb", codec: plain, Unindexed: true, // never stored: a resource that has one is refused (Resource.check)
+	},
+}
+
+// validStrings is the check of Strings: a decoded JSON array whose every member is a text a String takes.
+func validStrings(v any) bool {
+	xs, ok := v.([]any)
+	if !ok {
+		return false
+	}
+	one := str(true, func(string) bool { return true })
+	return !slices.ContainsFunc(xs, func(x any) bool { return !one(x) })
 }
 
 // str makes the check of a type of text, whose value is a JSON string; lines says TAB, LF and CR may be in it.
@@ -354,6 +373,9 @@ func forbidden(lines bool, s string) string {
 	}
 	return ""
 }
+
+// ForbiddenLine is the first character of the one-line text s that Forbidden would refuse, TAB, LF and CR included: a label is a column head.
+func ForbiddenLine(s string) string { return forbidden(false, s) }
 
 // Forbidden is forbidden for a decoded JSON value v of a field of type t.
 func Forbidden(t Type, v any) string {

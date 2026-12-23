@@ -10,11 +10,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/agentum-cloud/z0/pgtest"
 	"golang.org/x/crypto/argon2"
 )
 
@@ -24,6 +26,7 @@ func phcOf(m, t, p int, salt, key int) string {
 }
 
 func TestParsePHCCeilings(t *testing.T) {
+	t.Parallel()
 	for name, s := range map[string]string{
 		"memory over 1 GiB":    phcOf(1<<20+1, 2, 1, 16, 32),
 		"memory 4 TiB":         phcOf(1<<32-1, 2, 1, 16, 32),
@@ -61,13 +64,14 @@ func TestParsePHCCeilings(t *testing.T) {
 
 // A hostile hash is refused, not computed: a 4 TiB request would take the process down, and 11 passes at 1 GiB would take minutes.
 func TestHostileHashIsNotComputed(t *testing.T) {
+	t.Parallel()
 	h := newHasher()
 	for _, s := range []string{phcOf(1<<32-1, 2, 1, 16, 32), phcOf(1<<20+1, 10, 16, 16, 32), phcOf(19456, 1<<31, 1, 16, 32)} {
 		start := time.Now()
 		if _, _, err := h.check(context.Background(), "whatever password", s); !errors.Is(err, errBadHash) {
 			t.Errorf("check(%.40s) = %v", s, err)
 		}
-		if d := time.Since(start); d > 50*time.Millisecond {
+		if d := time.Since(start); d > time.Second*raceScale { // computed, it takes minutes or the memory of the process
 			t.Errorf("a refused hash took %v: it was computed", d)
 		}
 	}
@@ -77,6 +81,7 @@ func TestHostileHashIsNotComputed(t *testing.T) {
 }
 
 func TestHashAndCheck(t *testing.T) {
+	t.Parallel()
 	h := newHasher()
 	a, err := h.make(context.Background(), "correct horse battery")
 	if err != nil {
@@ -111,13 +116,13 @@ func TestRehashOnLogin(t *testing.T) {
 	id := signed(t, m, "ann@example.com", goodPassword, true)
 	old := oldHash(t, m.hash, goodPassword, 8192, 1)
 	set := func(h string) {
-		if _, err := m.pool.Exec(context.Background(), `UPDATE identity.password SET hash = $1 WHERE user_id = $2`, h, id); err != nil {
+		if _, err := m.pool.Exec(context.Background(), `UPDATE password SET hash = $1 WHERE user_id = $2`, h, id); err != nil {
 			t.Fatal(err)
 		}
 	}
 	stored := func() string {
 		var s string
-		if err := m.pool.QueryRow(context.Background(), `SELECT hash FROM identity.password WHERE user_id = $1`, id).Scan(&s); err != nil {
+		if err := m.pool.QueryRow(context.Background(), `SELECT hash FROM password WHERE user_id = $1`, id).Scan(&s); err != nil {
 			t.Fatal(err)
 		}
 		return s
@@ -152,6 +157,7 @@ func TestRehashOnLogin(t *testing.T) {
 // The hash is made before any transaction opens (a retried transaction would hash once for every run). With every slot taken the
 // request blocks in the hash: at that moment no connection of the database may sit idle in a transaction.
 func TestHashRunsOutsideTransactions(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	for name, path := range map[string]string{"signup": "/auth/signup", "login": "/auth/login"} {
@@ -165,13 +171,38 @@ func TestHashRunsOutsideTransactions(t *testing.T) {
 			c, _, _ := post(m, path, "192.0.2.9:1", cr("ann@example.com", goodPassword))
 			done <- c
 		}()
-		time.Sleep(300 * time.Millisecond) // the request waits for a slot
-		var open int
-		if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND state LIKE 'idle in transaction%'`).Scan(&open); err != nil {
-			t.Fatal(err)
+		// the request is at the wait for a slot: observed, not slept for (under load it may still be in an earlier statement)
+		for end := time.Now().Add(pgtest.Patience); m.hash.waiting.Load() != 1; time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%s: the request never reached the hash wait", name)
+			}
 		}
-		if open != 0 {
-			t.Errorf("%s: %d transactions open while the hash waits", name, open)
+		// A request that holds a transaction across the wait holds the same one (same backend, same start) at every sample of it. A
+		// transaction of a worker of the app in this database (the outbox runner runs each claim and end as BEGIN, statement, COMMIT,
+		// three round trips) is idle between two of them for a moment, and under load one sample can land there: it is never the same
+		// one at every sample. So sample for 400 ms and fail only for one that was open at all of them.
+		seen, samples := map[string]int{}, 0
+		for end := time.Now().Add(400 * time.Millisecond); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			rows, err := m.pool.Query(context.Background(), `SELECT pid::text || '@' || xact_start::text || ' ' || query FROM pg_stat_activity WHERE datname = current_database() AND state LIKE 'idle in transaction%'`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for rows.Next() {
+				var k string
+				if err := rows.Scan(&k); err != nil {
+					t.Fatal(err)
+				}
+				seen[k]++
+			}
+			if err := rows.Err(); err != nil {
+				t.Fatal(err)
+			}
+			samples++
+		}
+		for k, n := range seen {
+			if n == samples {
+				t.Errorf("%s: a transaction stayed open while the hash waits (%d samples in 400 ms): %s", name, samples, k)
+			}
 		}
 		if c := <-done; c != 503 {
 			t.Errorf("%s: %d", name, c)
@@ -183,12 +214,14 @@ func TestHashRunsOutsideTransactions(t *testing.T) {
 }
 
 func TestPasswordBounds(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	for i, tc := range []struct {
 		password string
 		want     int
 	}{
-		{"", 400}, {"1234567", 400}, {"12345678", 202}, {"aaaaaaaa", 202}, {strings.Repeat("é", 4), 202}, // 8 bytes in 4 runes
+		{"", 400}, {"qz7#kp1", 400}, {"qz7#kp1w", 202}, {"12345678", 400}, // the last one is common
+		{strings.Repeat("é", 4), 400}, {strings.Repeat("é", 8), 202}, // characters, not bytes
 		{strings.Repeat("x", 1024), 202}, {strings.Repeat("x", 1025), 400}, {strings.Repeat("é", 512), 202}, {strings.Repeat("é", 513), 400},
 	} {
 		c, body, _ := post(m, "/auth/signup", "192.0.2.1:1", cr(fmt.Sprintf("u%d@example.com", i), tc.password))
@@ -203,16 +236,40 @@ func TestPasswordBounds(t *testing.T) {
 	}
 }
 
+// The words of a password's context (ASVS V6.1.2, V6.2.11) are the local part of the address and the host of the module's address: the issuer's
+// when there is one (no port, no path), else Config.Resource's. The routes are TestANewPasswordIsNoWordOfItsContext_Spec_ASVS_6_1_2_and_6_2_11.
+func TestTheContextWordsOfAPassword_Spec_ASVS_6_1_2(t *testing.T) {
+	t.Parallel()
+	provider := &Identity{cfg: Config{Resource: "https://api.example.com", Issuer: "https://ID.example.com:8443/tenant"}}
+	plain := &Identity{cfg: Config{Resource: "https://api.example.com"}}
+	for _, tc := range []struct {
+		m     *Identity
+		email string
+		want  []string
+	}{
+		{provider, "Ann.Lee+x@Example.com", []string{"Ann.Lee+x", "ID.example.com"}},
+		{provider, "a@b@example.com", []string{"a@b", "ID.example.com"}},
+		{provider, "", []string{"ID.example.com"}},
+		{plain, "ann@example.com", []string{"ann", "api.example.com"}},
+		{plain, "@example.com", []string{"api.example.com"}},
+	} {
+		if got := tc.m.contextWords(tc.email); !slices.Equal(got, tc.want) {
+			t.Errorf("%q, issuer %q: %q, want %q", tc.email, tc.m.cfg.Issuer, got, tc.want)
+		}
+	}
+}
+
 // The three answers an attacker can compare: a wrong password, an unknown email, a user with no password row, a disabled user. Same
 // status, same body; the time stays in one class because the hash runs for all of them.
 func TestLoginAnswersAreAlike(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	dis := signed(t, m, "dis@example.com", goodPassword, true)
 	if _, err := m.pool.Exec(context.Background(), `UPDATE users SET disabled_at = now() WHERE id = $1`, dis); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.CreateUser(context.Background(), "nopw@example.com", Verified(true)); err != nil {
+	if _, err := m.CreateUser(appCtx(m), "nopw@example.com", true); err != nil {
 		t.Fatal(err)
 	}
 	cases := map[string]creds{
@@ -223,13 +280,14 @@ func TestLoginAnswersAreAlike(t *testing.T) {
 		"bad email": cr("not an email", goodPassword),
 	}
 	var ref string
-	times := map[string]time.Duration{}
-	for _, name := range []string{"wrong", "unknown", "disabled", "no row", "bad email"} {
-		var total time.Duration
-		for i := 0; i < 3; i++ {
+	names := []string{"wrong", "unknown", "disabled", "no row", "bad email"}
+	const rounds = 9
+	samples := map[string][]time.Duration{}
+	for i := 0; i < rounds; i++ { // interleaved, so a slow moment of the machine is paid by every case alike
+		for _, name := range names {
 			start := time.Now()
 			c, body, _ := post(m, "/auth/login", fmt.Sprintf("192.0.2.%d:1", 10+i), cases[name])
-			total += time.Since(start)
+			samples[name] = append(samples[name], time.Since(start))
 			if c != 401 {
 				t.Fatalf("%s: %d %s", name, c, body)
 			}
@@ -240,20 +298,26 @@ func TestLoginAnswersAreAlike(t *testing.T) {
 				t.Errorf("%s: body %q differs from %q", name, body, ref)
 			}
 		}
-		times[name] = total / 3
 	}
-	// timing class: every case pays one argon2id (about 20 ms); a case that skips it takes under 2 ms. Within a factor of 3 of the wrong
-	// password is a generous bound that still fails when the dummy hash is missing.
-	for name, d := range times {
-		if d*3 < times["wrong"] || d > times["wrong"]*3 {
-			t.Errorf("%s took %v against %v for a wrong password", name, d, times["wrong"])
+	// timing class: every case pays one argon2id (about 20 ms); a case that skips it takes under 2 ms. The median of the samples, not their mean or
+	// one of them: a machine under load makes a few of the samples several times slower, and the median of nine ignores up to four of them. Within a
+	// factor of 3 of the wrong password is a generous bound that still fails when the dummy hash is missing.
+	median := func(name string) time.Duration {
+		s := slices.Clone(samples[name])
+		slices.Sort(s)
+		return s[len(s)/2]
+	}
+	for _, name := range names {
+		if d, w := median(name), median("wrong"); d*3 < w || d > w*3 {
+			t.Errorf("%s took %v (median of %d) against %v for a wrong password", name, d, rounds, w)
 		}
 	}
 }
 
-// The hash string, its salt and the password are in no response and no log line.
+// The hash string, its salt and the password are in no response and no log line. Not parallel: it swaps the default logger.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
 func TestNoHashInOutput(t *testing.T) {
-	t.Parallel()
 	var logs bytes.Buffer
 	var mu sync.Mutex
 	prev := slog.Default()
@@ -272,11 +336,11 @@ func TestNoHashInOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stored string
-	if err := m.pool.QueryRow(context.Background(), `SELECT hash FROM identity.password`).Scan(&stored); err != nil {
+	if err := m.pool.QueryRow(context.Background(), `SELECT hash FROM password`).Scan(&stored); err != nil {
 		t.Fatal(err)
 	}
 	old := oldHash(t, m.hash, secret, 8192, 1)
-	if _, err := m.pool.Exec(context.Background(), `UPDATE identity.password SET hash = $1`, old); err != nil {
+	if _, err := m.pool.Exec(context.Background(), `UPDATE password SET hash = $1`, old); err != nil {
 		t.Fatal(err)
 	}
 	for _, pw := range []string{secret, "wrong password!", secret} { // the first rehashes
@@ -284,12 +348,12 @@ func TestNoHashInOutput(t *testing.T) {
 		grab(c, b, h)
 	}
 	hostile := phcOf(1<<32-1, 2, 1, 16, 32)
-	if _, err := m.pool.Exec(context.Background(), `UPDATE identity.password SET hash = $1`, hostile); err != nil {
+	if _, err := m.pool.Exec(context.Background(), `UPDATE password SET hash = $1`, hostile); err != nil {
 		t.Fatal(err)
 	}
 	c, b, h = post(m, "/auth/login", "192.0.2.3:1", cr("ann@example.com", secret))
 	grab(c, b, h)
-	if _, err := m.pool.Exec(context.Background(), `UPDATE identity.password SET hash = $1`, old); err != nil {
+	if _, err := m.pool.Exec(context.Background(), `UPDATE password SET hash = $1`, old); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
@@ -319,6 +383,7 @@ func (w *lockedWriter) Write(p []byte) (int, error) {
 
 // 100 hashes at once never hold more than 8 slots (8 x 19 MiB, not 100 x 19 MiB).
 func TestHashSemaphore(t *testing.T) {
+	t.Parallel()
 	h := newHasher()
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -354,6 +419,7 @@ func TestHashSemaphore(t *testing.T) {
 
 // With all 8 slots taken a login waits a second and answers 503, not 401 (a wrong password) and not a hash.
 func TestLoginWhenHashesAreBusy(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	for i := 0; i < hashSlots; i++ {
@@ -361,12 +427,13 @@ func TestLoginWhenHashesAreBusy(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	served(m) // the app first: making it is not part of the wait that is timed
 	start := time.Now()
 	c, body, hdr := post(m, "/auth/login", "192.0.2.1:1", cr("ann@example.com", goodPassword))
 	if c != 503 || !strings.Contains(body, "unavailable") || hdr.Get("Retry-After") == "" {
 		t.Errorf("%d %s", c, body)
 	}
-	if d := time.Since(start); d < 900*time.Millisecond || d > 3*time.Second {
+	if d := time.Since(start); d < 900*time.Millisecond || d > time.Second+2*time.Second*raceScale { // a wait with no end ends at the request's 30 s
 		t.Errorf("waited %v, want about 1 s", d)
 	}
 	for i := 0; i < hashSlots; i++ {

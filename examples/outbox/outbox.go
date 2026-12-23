@@ -12,22 +12,9 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// Task is a resource; every write of it leaves an event.
+// Task is a resource; every write of it leaves an event. Who may read and change a task is data: policy/seed.json (a signed-in actor reads and
+// changes the tasks they created; the handler's write-back acts as Bot, which has no tasks of its own, so a row lets Bot act on every task).
 type Task struct{ z0.Schema }
-
-// Policy is the rule of a task: a signed-in actor reads and changes the tasks they created. The handler's write-back acts as Bot, which
-// has no tasks of its own, so the rule lets Bot act on every task (the standing of the handler is this one line).
-func (Task) Policy() z0.Rule {
-	return func(_ context.Context, _ z0.Reader, req z0.Request) (z0.Decision, error) {
-		switch req.Actor {
-		case "":
-			return z0.Deny(), nil
-		case Bot:
-			return z0.Allow(), nil
-		}
-		return z0.Allow(z0.Eq("created_by", req.Actor)), nil
-	}
-}
 
 // Fields lists the fields of a task.
 func (Task) Fields() []z0.Field {
@@ -44,7 +31,7 @@ type Effects struct {
 	seen map[string]string
 }
 
-// Handle is the handler to give z0.WithHandler(z0.Handler{Name: "task_handler", Func: fx.Handle, Resources: []string{"task"}}). Delivery is at least once, so a second delivery of the same
+// Handle is the handler to give z0.WithPlugin(z0.Plugin{Name: "task_handler", Handler: z0.Handler{Func: fx.Handle, Resources: []string{"task"}}}). Delivery is at least once, so a second delivery of the same
 // Event.ID changes nothing: its effect here is a write back to the task through api, as Bot, with the key of the step
 // (Event.ID:task_handler:step) as the Idempotency-Key, so the write-back is made once however often the event comes. The event holds
 // ids only: a handler that needs the record reads it through api.
@@ -53,7 +40,7 @@ func (f *Effects) Handle(ctx context.Context, api http.Handler, e z0.Event) erro
 		return nil
 	}
 	if e.Op == z0.OpCreate {
-		req := httptest.NewRequestWithContext(z0.WithActor(ctx, Bot), "PATCH", "/tasks/"+e.RecordID, strings.NewReader(`{"status":"seen"}`))
+		req := httptest.NewRequestWithContext(z0.WithAuthority(ctx, z0.As(z0.Principal{Actor: Bot})), "PATCH", "/tasks/"+e.RecordID, strings.NewReader(`{"status":"seen"}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("If-Match", fmt.Sprintf(`"%d"`, e.Version))
 		req.Header.Set("Idempotency-Key", e.ID+":tasks:1") // step 1 of the handler "tasks"

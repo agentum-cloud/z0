@@ -6,8 +6,8 @@ package rest
 import (
 	"context"
 	"net/http"
-	"strings"
 
+	"github.com/agentum-cloud/z0/internal/approval"
 	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -22,18 +22,13 @@ type operation struct {
 	// serve is what a read does (a row with no run); run is what a write does, in a transaction: the routes and /batch both call
 	// it. found is false when there is no record it can be done to. A row with neither is refused when the Handler is made.
 	serve func(h resourceHandler, w http.ResponseWriter, req *http.Request)
-	run   func(ctx context.Context, tx model.Tx, r model.Resource, id string, body model.Record, by model.Stamp, ifMatch int64) (rec model.Record, found bool, err error)
-}
-
-// prepare checks and completes the body of the row the way the engine expects it; the error is an *engine.Invalid.
-func (op operation) prepare(r model.Resource, rec model.Record) error {
-	switch op.Body {
-	case model.BodyCreate:
-		return engine.PrepareCreate(r, rec)
-	case model.BodyPatch, model.BodyMove:
-		return engine.Prepare(r, rec, true) // a patch is checked after it is merged
-	}
-	return engine.PrepareReplace(r, rec)
+	run   approval.Run
+	// override is the handler of a module that serves the row in place of run (WithOverride), nil for none: the route and an MCP run (through
+	// the route) reach it through the same checks (overridden); /batch refuses it, unless it is outside.
+	override http.Handler
+	// outside says the override writes outside the SERIALIZABLE transaction of a write (core's outbox actions, at READ COMMITTED, WithOutside):
+	// /batch runs such items with Outside, all of them together, never beside a SERIALIZABLE item.
+	outside bool
 }
 
 const (
@@ -42,16 +37,24 @@ const (
 )
 
 // moreRows is set by a test to add rows to every table: the proof that a new operation is one more row.
-var moreRows func(model.Resource) []operation
+var moreRows seam[func(model.Resource) []operation]
 
-// operations lists the operations of r, in a fixed order: the catalogue, each row with what runs it.
+// operations lists the operations of r, in a fixed order: the catalogue, each row with what runs it. An Unstored resource has none:
+// no route, no batch operation, no OpenAPI path.
 func operations(r model.Resource) []operation {
+	if !r.Routed() {
+		return nil
+	}
 	var rows []operation
 	for _, o := range model.Catalogue(r) {
-		rows = append(rows, attach(o))
+		op := attach(o)
+		if op.run != nil {
+			op.run = approval.Cited(o, op.run) // every write, REST, /batch and (through REST) MCP: a citation is checked and used in the write's own transaction
+		}
+		rows = append(rows, op)
 	}
-	if moreRows != nil {
-		rows = append(rows, moreRows(r)...)
+	if more := moreRows.Get(); more != nil {
+		rows = append(rows, more(r)...)
 	}
 	return rows
 }
@@ -59,9 +62,19 @@ func operations(r model.Resource) []operation {
 // attach gives a catalogue row what runs it.
 func attach(o model.Operation) operation {
 	op := operation{Operation: o}
-	if m := o.Move; m != nil {
-		op.run = func(ctx context.Context, tx model.Tx, r model.Resource, id string, body model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
-			return engine.OpMove(ctx, tx, r, *m, id, body, by, ifMatch)
+	if q := o.Read; q != nil { // /batch runs it in its transaction, the route in one snapshot
+		op.run = func(ctx context.Context, tx model.Tx, r model.Resource, id string, body model.Record, _ engine.Names, _ model.Stamp, _ int64) (model.Record, bool, error) {
+			return engine.OpRead(ctx, tx, r, *q, id, body)
+		}
+		op.serve = func(h resourceHandler, w http.ResponseWriter, req *http.Request) { h.read(w, req, op) }
+		return op
+	}
+	if m := o.Action; m != nil {
+		op.run = func(ctx context.Context, tx model.Tx, r model.Resource, id string, body model.Record, _ engine.Names, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+			if engine.IsCoreMove(r, m.Name) {
+				return engine.OpCoreMove(ctx, tx, r, m.Name, id, body, by, ifMatch) // the action that makes the value (a declared activate is made with it)
+			}
+			return engine.OpAction(ctx, tx, r, *m, id, body, by, ifMatch)
 		}
 		return op
 	}
@@ -71,31 +84,37 @@ func attach(o model.Operation) operation {
 		return op
 	}
 	if o.Result == model.ResultFile {
-		field, inline := o.Field, strings.HasPrefix(o.Name, "open_")
+		field, inline := o.Field, o.Inline
 		op.serve = func(h resourceHandler, w http.ResponseWriter, req *http.Request) { h.serveFile(w, req, field, inline) }
 		return op
 	}
-	switch o.Name {
-	case "list":
+	switch o.Op {
+	case model.OpList:
 		op.serve = resourceHandler.list
-	case "get":
+	case model.OpGet:
 		op.serve = resourceHandler.get
-	case "create":
-		op.run = func(ctx context.Context, tx model.Tx, r model.Resource, _ string, body model.Record, by model.Stamp, _ int64) (model.Record, bool, error) {
+	case model.OpCreate:
+		op.run = func(ctx context.Context, tx model.Tx, r model.Resource, _ string, body model.Record, _ engine.Names, by model.Stamp, _ int64) (model.Record, bool, error) {
 			rec, err := engine.OpCreate(ctx, tx, r, body, by)
 			return rec, true, err
 		}
-	case "update":
-		op.run = engine.OpUpdate
-	case "patch":
-		op.run = engine.OpPatch
-	case "delete":
-		op.run = func(ctx context.Context, tx model.Tx, r model.Resource, id string, _ model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+	case model.OpUpdate:
+		op.run = engine.OpUpdate // named: the members the client sent, before PrepareReplace put the Defaults into body
+	case model.OpPatch:
+		op.run = func(ctx context.Context, tx model.Tx, r model.Resource, id string, body model.Record, _ engine.Names, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+			return engine.OpPatch(ctx, tx, r, id, body, by, ifMatch)
+		}
+	case model.OpDelete:
+		op.run = func(ctx context.Context, tx model.Tx, r model.Resource, id string, _ model.Record, _ engine.Names, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 			return engine.OpDelete(ctx, tx, r, id, by, ifMatch)
 		}
-	case "restore":
-		op.run = func(ctx context.Context, tx model.Tx, r model.Resource, id string, _ model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+	case model.OpRestore:
+		op.run = func(ctx context.Context, tx model.Tx, r model.Resource, id string, _ model.Record, _ engine.Names, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 			return engine.OpRestore(ctx, tx, r, id, by, ifMatch)
+		}
+	case model.OpErase:
+		op.run = func(ctx context.Context, tx model.Tx, r model.Resource, id string, _ model.Record, _ engine.Names, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+			return engine.OpErase(ctx, tx, r, id, by, ifMatch)
 		}
 	}
 	return op

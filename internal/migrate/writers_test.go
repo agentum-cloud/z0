@@ -22,6 +22,7 @@ func folios(writers bool) []model.Resource {
 // until then and is clean after; a table that opts out again only has a column it does not use (a warning); and one that has not
 // opted in has no column in its DDL.
 func TestAResourceThatOptsInLaterGetsOneNullableColumn(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	_, devURL := scratch(t)
 	cfg := migrate.Config{Dir: t.TempDir(), DevURL: devURL}

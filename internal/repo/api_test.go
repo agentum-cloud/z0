@@ -21,6 +21,7 @@ import (
 // that type; no comment and no body, so it changes only when a name or a signature does. The Go API is not promised before v1.0.0
 // (docs/stability.md); the file makes a change show in review, and apidiff is run against the first tag. Z0_UPDATE=1 rewrites it.
 func TestTheGoAPIGolden(t *testing.T) {
+	t.Parallel()
 	aliased := map[string]bool{}
 	for _, g := range files(t) {
 		ast.Inspect(g.f, func(n ast.Node) bool {
@@ -112,6 +113,7 @@ func TestTheGoAPIGolden(t *testing.T) {
 // TestTheGoAPIGoldenSkipsUnexportedReceivers: the golden lists no method of an unexported type (it is not API, and a rename of
 // the type must not move the golden).
 func TestTheGoAPIGoldenSkipsUnexportedReceivers(t *testing.T) {
+	t.Parallel()
 	for _, l := range strings.Split(read(t, "internal/repo/testdata/api.txt"), "\n") {
 		if rest, ok := strings.CutPrefix(l, "func ("); ok {
 			recv, _, _ := strings.Cut(rest, ")") // "c *cacheWriter", "pos" or "App"

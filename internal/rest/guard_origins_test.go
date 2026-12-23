@@ -11,7 +11,8 @@ import (
 
 // A browser write from a trusted origin passes the Guard, one from another origin is a 403 invalid_origin.
 func TestGuardTrustedOrigins(t *testing.T) {
-	h := Guard(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }), nil, "https://app.example.com")
+	t.Parallel()
+	h := Guard(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }), nil, nil, "https://app.example.com")
 	for origin, want := range map[string]int{"https://app.example.com": 204, "https://evil.example.com": 403, "http://app.example.com": 403} {
 		req := httptest.NewRequest("POST", "http://localhost/x", nil)
 		req.Header.Set("Origin", origin)

@@ -87,17 +87,22 @@ Z0_LISTEN=127.0.0.1:$PORT "$DIR/app" >"$DIR/app.log" 2>&1 &
 APP_PID=$!
 wait_for "$Z0_RESOURCE/healthz" 30 || { echo "the app did not come up"; tail -n 20 "$DIR/app.log"; exit 1; }
 
+ALICE=$(token alice z0-cli "orders:read orders:write")
+# the app's data: alice (realm.json fixes the user ids; seed.json makes hers the owner) writes the memberships through the API
+for m in "$(claim "$ALICE" sub) acme" "00000000-0000-4000-8000-000000000b0b acme" "00000000-0000-4000-8000-0000000ca201 beta"; do
+	call POST /memberships "$ALICE" "{\"user_id\":\"${m% *}\",\"org\":\"${m#* }\"}"
+	is "the owner adds the membership $m: 201" "$STATUS" 201
+done
 SHORT=$(token carol z0-short "orders:read"); SHORT_AT=$(date +%s) # lives 5 s: checked at the end
 call GET /orders "$SHORT"
 is "the 5 s token verifies while it lives: GET /orders 200" "$STATUS" 200
-ALICE=$(token alice z0-cli "orders:read orders:write")
 BOB=$(token bob z0-cli "orders:read orders:write") # asks for both, is granted read
 CAROL=$(token carol z0-cli "orders:read orders:write")
 OTHER=$(token alice z0-other "orders:read") # a token of another API: aud is account
 ASUB=$(claim "$ALICE" sub)
 is "the access token of Keycloak is a JWT (header typ)" "$(py 'import sys,json,base64; p=sys.argv[1].split(".")[0]; print(json.loads(base64.urlsafe_b64decode(p+"="*(-len(p)%4)))["typ"])' "$ALICE")" "JWT"
-is "alice's scope claim (order does not matter)" "$(claim "$ALICE" scope | tr ' ' '\n' | grep '^orders:' | sort | tr '\n' ' ')" "orders:read orders:write "
-is "bob asked for both scopes and was granted read only" "$(claim "$BOB" scope | tr ' ' '\n' | grep '^orders:' | tr '\n' ' ')" "orders:read "
+is "alice's scope claim (order does not matter)" "$(claim "$ALICE" scope | tr ' ' '\n' | grep -E '^orders:(read|write)$' | sort | tr '\n' ' ')" "orders:read orders:write "
+is "bob asked for both scopes and was granted read only" "$(claim "$BOB" scope | tr ' ' '\n' | grep -E '^orders:(read|write)$' | tr '\n' ' ')" "orders:read "
 
 echo "== a. no token"
 call GET /orders
@@ -125,8 +130,8 @@ call GET /orders "$BOB"
 is "GET /orders: 200 and he sees alice's order (same org)" "$STATUS $(jlen items <"$B")" "200 1"
 call POST /orders "$BOB" '{"number":"A-2","org":"acme"}'
 is "POST /orders: 403" "$STATUS" 403
-is "  WWW-Authenticate is the step-up challenge" "${HDR%%, resource_metadata*}" 'Bearer error="insufficient_scope", scope="orders:write"'
-is "  the body code is insufficient_scope" "$(jget code <"$B")" insufficient_scope
+is "  no step-up challenge (a row refuses, as for any other reason)" "$HDR" ""
+is "  the body code is forbidden" "$(jget code <"$B")" forbidden
 
 echo "== e. carol (beta)"
 call GET /orders "$CAROL"
@@ -160,7 +165,7 @@ is "tools/call run create as alice: 200 with the record created (201)" "$STATUS 
 call GET /orders "$ALICE"
 is "  the order made through MCP has created_by = alice's sub" "$(py 'import sys,json; print([o["created_by"] for o in json.load(sys.stdin)["items"] if o["number"] == "M-1"])' <"$B")" "['$ASUB']"
 mcp "$BOB" '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"run","arguments":{"href":"/orders","control":"create","input":{"number":"M-2","org":"acme"}}}}'
-has "tools/call run create as bob (read only): the scope refusal reaches the agent" "$(mcp_text 2>/dev/null || cat "$B")" insufficient_scope
+has "tools/call run create as bob (read only): the refusal reaches the agent" "$(mcp_text 2>/dev/null || cat "$B")" forbidden
 
 echo "== i. Keycloak down and keys that rotate"
 $COMPOSE stop >/dev/null 2>&1

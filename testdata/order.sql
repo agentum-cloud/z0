@@ -6,6 +6,8 @@ CREATE TABLE "orders" (
   "created_at" timestamptz NOT NULL,
   "updated_at" timestamptz NOT NULL,
   "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
   "updated_by" text NULL,
   "deleted_at" timestamptz NULL,
   "deleted_by" text NULL,
@@ -34,6 +36,362 @@ CREATE INDEX "orders_placed_at_created_at_id_idx" ON "orders" ("placed_at", "cre
 
 CREATE INDEX "orders_contact_created_at_id_idx" ON "orders" ("contact", "created_at", "id") WHERE (deleted_at IS NULL);
 
+CREATE TABLE "decisions" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "name" text NOT NULL,
+  "title" text NULL,
+  "description" text NULL,
+  "resource" text NULL,
+  "active_version_id" uuid NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "decisions_name_key" ON "decisions" ("name") WHERE (deleted_at IS NULL);
+
+CREATE UNIQUE INDEX "decisions_resource_key" ON "decisions" ("resource") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "decisions_created_at_id_idx" ON "decisions" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "decisions_updated_at_id_idx" ON "decisions" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "decisions_active_version_id_created_at_id_idx" ON "decisions" ("active_version_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "decision_versions" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "table" jsonb NOT NULL,
+  "reason" text NULL,
+  "warnings" jsonb NULL,
+  "decision_id" uuid NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE INDEX "decision_versions_created_at_id_idx" ON "decision_versions" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "decision_versions_updated_at_id_idx" ON "decision_versions" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "decision_versions_decision_id_created_at_id_idx" ON "decision_versions" ("decision_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "flows" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "name" text NOT NULL,
+  "title" text NULL,
+  "description" text NULL,
+  "activated_at" timestamptz NULL,
+  "schedule_started_at" timestamptz NULL,
+  "trigger_type" text NULL,
+  "one_run_per_record" boolean NULL,
+  "active_version_id" uuid NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "flows_name_key" ON "flows" ("name") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flows_created_at_id_idx" ON "flows" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flows_updated_at_id_idx" ON "flows" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flows_trigger_type_created_at_id_idx" ON "flows" ("trigger_type", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flows_active_version_id_created_at_id_idx" ON "flows" ("active_version_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "flow_versions" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "definition" jsonb NOT NULL,
+  "trigger_type" text NULL,
+  "warnings" jsonb NULL,
+  "flow_id" uuid NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE INDEX "flow_versions_created_at_id_idx" ON "flow_versions" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_versions_updated_at_id_idx" ON "flow_versions" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_versions_trigger_type_created_at_id_idx" ON "flow_versions" ("trigger_type", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_versions_flow_id_created_at_id_idx" ON "flow_versions" ("flow_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "flow_runs" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "input" jsonb NULL,
+  "started_by" text NULL,
+  "started_via" jsonb NULL,
+  "trigger_key" text NULL,
+  "record_id" text NULL,
+  "one_run_per_record" boolean NOT NULL,
+  "status" text NOT NULL,
+  "node" text NULL,
+  "incident_code" text NULL,
+  "try" bigint NOT NULL,
+  "paused_at" timestamptz NULL,
+  "planned" boolean NOT NULL,
+  "plan" jsonb NULL,
+  "compensation_started" boolean NOT NULL,
+  "due_at" timestamptz NULL,
+  "settlement" jsonb NULL,
+  "flow_id" uuid NULL,
+  "flow_version_id" uuid NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "flow_runs_trigger_key_key" ON "flow_runs" ("trigger_key") WHERE (deleted_at IS NULL);
+
+CREATE UNIQUE INDEX "flow_runs_one_live_key" ON "flow_runs" ("flow_id", "record_id") WHERE ((deleted_at IS NULL) AND one_run_per_record AND (status = ANY (ARRAY['running'::text, 'paused'::text, 'incident'::text, 'compensating'::text])));
+
+CREATE INDEX "flow_runs_record_id_all_idx" ON "flow_runs" ("record_id");
+
+CREATE INDEX "flow_runs_input_contains_idx" ON "flow_runs" USING GIN ("input" jsonb_path_ops);
+
+CREATE INDEX "flow_runs_created_at_id_idx" ON "flow_runs" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_runs_updated_at_id_idx" ON "flow_runs" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_runs_record_id_created_at_id_idx" ON "flow_runs" ("record_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_runs_status_created_at_id_idx" ON "flow_runs" ("status", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_runs_due_at_created_at_id_idx" ON "flow_runs" ("due_at", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_runs_flow_id_created_at_id_idx" ON "flow_runs" ("flow_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_runs_flow_version_id_created_at_id_idx" ON "flow_runs" ("flow_version_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "flow_steps" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "node" text NOT NULL,
+  "try" bigint NOT NULL,
+  "status" text NOT NULL,
+  "outcome" jsonb NULL,
+  "if_match" text NULL,
+  "decided_at" timestamptz NOT NULL,
+  "sends" bigint NULL,
+  "sent_at" timestamptz NULL,
+  "last_sent_at" timestamptz NULL,
+  "settled_by" text NULL,
+  "settled_kind" text NULL,
+  "settled_via" text NULL,
+  "settled_at" timestamptz NULL,
+  "flow_run_id" uuid NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "flow_steps_flow_run_id_node_try_key" ON "flow_steps" ("flow_run_id", "node", "try") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_steps_created_at_id_idx" ON "flow_steps" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_steps_updated_at_id_idx" ON "flow_steps" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_steps_status_created_at_id_idx" ON "flow_steps" ("status", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_steps_flow_run_id_created_at_id_idx" ON "flow_steps" ("flow_run_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "flow_waits" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "node" text NOT NULL,
+  "try" bigint NOT NULL,
+  "resource" text NOT NULL,
+  "record_id" text NOT NULL,
+  "until" jsonb NOT NULL,
+  "deadline" timestamptz NOT NULL,
+  "deadline_kind" text NOT NULL,
+  "decided_at" timestamptz NOT NULL,
+  "status" text NOT NULL,
+  "wake_event_id" text NULL,
+  "ended_code" text NULL,
+  "flow_run_id" uuid NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "flow_waits_flow_run_id_node_try_key" ON "flow_waits" ("flow_run_id", "node", "try") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_waits_waiting_idx" ON "flow_waits" ("resource", "record_id") WHERE (status = 'waiting'::text);
+
+CREATE INDEX "flow_waits_created_at_id_idx" ON "flow_waits" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_waits_updated_at_id_idx" ON "flow_waits" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_waits_record_id_created_at_id_idx" ON "flow_waits" ("record_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_waits_status_created_at_id_idx" ON "flow_waits" ("status", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_waits_flow_run_id_created_at_id_idx" ON "flow_waits" ("flow_run_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "flow_scans" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "scanned_until" timestamptz NULL,
+  "scan_reach" timestamptz NULL,
+  "flow_version_id" uuid NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "flow_scans_flow_version_id_key" ON "flow_scans" ("flow_version_id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_scans_created_at_id_idx" ON "flow_scans" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_scans_updated_at_id_idx" ON "flow_scans" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "flow_tasks" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "schedule_started_at" timestamptz NOT NULL,
+  "due_at" timestamptz NOT NULL,
+  "flow_id" uuid NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "flow_tasks_flow_id_schedule_started_at_key" ON "flow_tasks" ("flow_id", "schedule_started_at") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_tasks_created_at_id_idx" ON "flow_tasks" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_tasks_updated_at_id_idx" ON "flow_tasks" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_tasks_due_at_created_at_id_idx" ON "flow_tasks" ("due_at", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "flow_tasks_flow_id_created_at_id_idx" ON "flow_tasks" ("flow_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "approval_requests" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "operation" text NOT NULL,
+  "resource" text NOT NULL,
+  "record_id" text NULL,
+  "record_version" bigint NULL,
+  "input" jsonb NOT NULL,
+  "secrets" text NULL,
+  "authors" jsonb NOT NULL,
+  "expires_at" timestamptz NOT NULL,
+  "status" text NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE INDEX "approval_requests_record_id_all_idx" ON "approval_requests" ("record_id");
+
+CREATE INDEX "approval_requests_input_contains_idx" ON "approval_requests" USING GIN ("input" jsonb_path_ops);
+
+CREATE INDEX "approval_requests_created_at_id_idx" ON "approval_requests" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "approval_requests_updated_at_id_idx" ON "approval_requests" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "approval_requests_operation_created_at_id_idx" ON "approval_requests" ("operation", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "approval_requests_resource_created_at_id_idx" ON "approval_requests" ("resource", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "approval_requests_record_id_created_at_id_idx" ON "approval_requests" ("record_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "approval_requests_status_created_at_id_idx" ON "approval_requests" ("status", "created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE TABLE "approvals" (
+  "id" uuid NOT NULL,
+  "version" bigint NOT NULL,
+  "created_at" timestamptz NOT NULL,
+  "updated_at" timestamptz NOT NULL,
+  "created_by" text NULL,
+  "created_kind" text NULL,
+  "created_via" text NULL,
+  "updated_by" text NULL,
+  "deleted_at" timestamptz NULL,
+  "deleted_by" text NULL,
+  "verdict" text NOT NULL,
+  "by_author" boolean NOT NULL,
+  "reason" text NULL,
+  "approval_request_id" uuid NOT NULL,
+  PRIMARY KEY ("id")
+);
+
+CREATE INDEX "approvals_created_at_id_idx" ON "approvals" ("created_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "approvals_updated_at_id_idx" ON "approvals" ("updated_at", "id") WHERE (deleted_at IS NULL);
+
+CREATE INDEX "approvals_approval_request_id_created_at_id_idx" ON "approvals" ("approval_request_id", "created_at", "id") WHERE (deleted_at IS NULL);
+
 CREATE TABLE "z0_idempotency" (
   "actor" text NOT NULL,
   "key" text NOT NULL,
@@ -44,3 +402,34 @@ CREATE TABLE "z0_idempotency" (
 );
 
 CREATE INDEX "z0_idempotency_created_at_idx" ON "z0_idempotency" ("created_at");
+
+ALTER TABLE "decisions" ADD
+CONSTRAINT "decisions_active_version_id_fkey" FOREIGN KEY ("active_version_id") REFERENCES "decision_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "decision_versions" ADD
+CONSTRAINT "decision_versions_decision_id_fkey" FOREIGN KEY ("decision_id") REFERENCES "decisions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flows" ADD
+CONSTRAINT "flows_active_version_id_fkey" FOREIGN KEY ("active_version_id") REFERENCES "flow_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_versions" ADD
+CONSTRAINT "flow_versions_flow_id_fkey" FOREIGN KEY ("flow_id") REFERENCES "flows" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_runs" ADD
+CONSTRAINT "flow_runs_flow_id_fkey" FOREIGN KEY ("flow_id") REFERENCES "flows" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION, ADD
+CONSTRAINT "flow_runs_flow_version_id_fkey" FOREIGN KEY ("flow_version_id") REFERENCES "flow_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_steps" ADD
+CONSTRAINT "flow_steps_flow_run_id_fkey" FOREIGN KEY ("flow_run_id") REFERENCES "flow_runs" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_waits" ADD
+CONSTRAINT "flow_waits_flow_run_id_fkey" FOREIGN KEY ("flow_run_id") REFERENCES "flow_runs" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_scans" ADD
+CONSTRAINT "flow_scans_flow_version_id_fkey" FOREIGN KEY ("flow_version_id") REFERENCES "flow_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "flow_tasks" ADD
+CONSTRAINT "flow_tasks_flow_id_fkey" FOREIGN KEY ("flow_id") REFERENCES "flows" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
+
+ALTER TABLE "approvals" ADD
+CONSTRAINT "approvals_approval_request_id_fkey" FOREIGN KEY ("approval_request_id") REFERENCES "approval_requests" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;

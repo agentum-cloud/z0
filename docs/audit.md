@@ -1,0 +1,61 @@
+# The audit trail
+
+`contrib/audit` (Experimental, a module of its own: [stability.md](stability.md), section 9) keeps one row for every committed write of the app's resources, in the transaction of the write: the row exists if and only if the write committed. A refused write, a retried attempt (after 40001) and a rolled-back `Do` leave nothing. The module holds no Hook and runs no code at a write: a trigger it prints writes the row, and core tells the trigger who wrote and what the write was.
+
+```go
+z0.Run(schema.All, append([]z0.Option{audit.Plugin()}, myOptions...)...)
+```
+
+`audit.SQL(schema.All, off...)` prints the migration file: the function `z0_audit()` and one `AFTER INSERT OR UPDATE OR DELETE` row trigger for each stored resource of the list, but `audit` itself and the names in `off`, and the triggers of core's `decision` and `flow` (the other resources of core have none; add them to the list to keep their trail). Copy it into the migration directory and run `migrate hash`, as for any hand-written file ([schema.md](schema.md), "Migrations and the check at start"). The statements are idempotent: print it again when a resource is added and keep the new file. `audit.Audit` is the resource `audit`, whose table is `audits`: the declaration (`z0 ddl`) makes it. The start does not compare these triggers with the database: a module whose SQL file is fixed hands it to `Plugin.SQL` and the start compares it (functions, triggers, their enabled state), but this file depends on the list the app gives `audit.SQL`, so it stays a printed file the team keeps (the start does not check the trail yet).
+
+## What a row holds
+
+| Member | Holds |
+|---|---|
+| `resource`, `record_id` | the record written |
+| `record_version` | the `version` the record has after the write; the rows of one record are its versions 1, 2, 3 with no gap (a filter field) |
+| `op` | `create`, `update`, `patch`, `delete` or `restore` |
+| `action` | the name of the declared action, when the write was one |
+| `handler` | the handler the write was made as (`z0.AsHandler`, a delivery, a Hook's write inside it), when one |
+| `request_id` | the request the write was part of: a Do's writes, a Hook's writes and a delivery's writes share the id of the request that made them; a Do of its own has an id of its own |
+| `created_by`, `created_kind`, `created_via` | who wrote, as which kind, and through which agent: the settings `z0.actor`, `z0.kind` and `z0.via` ([schema.md](schema.md), "The actor in the database"); none for a handler's write that has no actor |
+| `created_at` | the instant the write stamped on the record (`updated_at`, and `deleted_at` for a delete, which leaves `updated_at` as it was), so a row of the trail and its event carry the instant of the request; a write core did not announce has no stamp and takes the `now()` of the transaction, raised to one microsecond above the record's own `updated_at` (never more than one second past `now()`, for `updated_at` is a column a raw writer can set) so that its row never sorts before the row that stamped the record. The rows of one record are ordered by `record_version`, then `created_at` |
+| `changes` | a create: each field with its value; an update, patch or action: each field that changed, as `[old, new]`; a delete and a restore: `{}` |
+
+**The history of a decision and of a flow** is its rows. A version of either is immutable, so what changed over time is the parent: an activation leaves a row with `action` `activate` and `changes` `{"active_version_id": [old, new]}`, and the `record_version` is the revision the activation produced. A write that moves the version of a record and no user field of it (the bump a `Part` child makes in its parent) leaves a row with `changes` `{}`, so no revision is missing. A write that changes neither leaves none. Core's `decision` and `flow` hold no Secret field, and a test pins it.
+
+The outbox event carries the same `Kind` and `Via` ([outbox.md](outbox.md)).
+
+## Hidden fields
+
+A row never holds a value it should not. In `changes` a field is `{"changed":true}` (that it changed, not what to) when it is
+
+- a `Secret` or a `Digest` field whose value the write changed: core compares the old value with the new one, opened, and names those fields
+  in its announcement. The trigger cannot tell it itself (a Secret's column holds a fresh seal on every write), so a write core does not
+  announce, the rewrap of a key rotation included, never names one, and a rewrap leaves no row. A Secret the write left as it was is not in
+  `changes`;
+- hidden by the policy: a field that some allow row of a get leaves out of its `fields`, in the table in force at the write, whatever that row's condition and whatever the writer sees. A reader of `/audits` may see less of the record than its writer did, and the row cannot mask inside `changes`, so the names are the table's: the union over its rows, the old record's and the new one's alike. Values stored before a later table stay as they were;
+- any field of a write core did not announce (raw SQL on a resource's table, a Part parent's bump, a write another trigger makes in the statement of an announced write): its masks are unknown. A write of that kind that changes no user field leaves no row. An announcement is for the one statement of its write: z0 clears it in the same batch, so a raw statement after an engine write in one `z0.Do` is not taken for it.
+
+## Who may read it
+
+`audit` is a declared resource, judged by the rows of the policy like any other, and **closed until a row opens it**: with none, every request to `/audits` is a 403. A row such as
+
+```json
+{"key":"read-audit","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}}
+```
+
+opens the reads (put a condition on the actor or a scope in it as you would for any resource). No row lets a request create, delete or erase a row: `audit.Plugin()` registers the resource `Audit` and the handler `audit`, whose `Only` claims the create, the delete and the erase, so the engine refuses them before any row is asked, and the rows are never edited (the resource is Immutable). No code of the app touches the trail. Core's pass of retention (`z0_retention`, hourly) acts as that handler: it deletes the rows older than `z0.data.keep_for@audit` and erases the deleted ones older than `z0.data.erase_after@audit` (both 0, never, by default), if a row of the table of `audit` admits `$request.handler = audit` for the operation. The rows of a record are masked to names by the erase of that record: the trigger's DELETE branch keeps who and when, and writes one `erase` row, and masks the key `input` of the trail of each approval request whose input core masked in that transaction. Core itself masks `approval_requests.input` and `flow_runs.input` in every erase, with or without this plugin ([schema](schema.md), "Erase"); the trigger masks only the trail. `audit.SQL` takes the list it is given: add `audit.Audit{}` to it.
+
+## What it does not record
+
+- A write that skips core's commit is not announced: the redaction stamp and the purge. The trigger sees an update of the table and writes a row of names only; a row removed from the table leaves none (there is no `DELETE` trigger). A decision table's own history is its versions and the activations of its decision.
+- A column a trigger of yours adds is not in `changes`: the fields are the resource's declared ones. A resource switched off with `off`, an Unstored resource, a [Private](schema.md#private-resources) resource and `audit` have no trigger.
+- The function pins its `search_path` (`pg_catalog`, the schema the migration ran in, `pg_temp` last), so a temporary table named `audits` takes nothing.
+- It is not a security boundary: any session that may write the table may write a row. The trail is made to say who did a thing; it is held by the grants of the database role as much as by the policy.
+
+## Cost
+
+The scan state of an `at` flow (`scan_reach` and `scanned_until`) is the engine's table `flow_scans`, which the trail does not keep (as it keeps no row of `flow_versions`, `flow_runs`, `flow_steps`, `flow_waits` or `flow_tasks`), so a pass leaves no audit row.
+
+One `INSERT` into `audits` for each write, in the transaction of the write, and one `set_config` that rides the batch of that write (no round trip of its own). Core never reads `audits`: its SERIALIZABLE paths scan none (TestNoCorePathReadsTheTrail), and the ids are v4, so the inserts of concurrent writes do not conflict. A row of the policy whose condition reads `audit` would make each write read the table every write inserts into: keep conditions on `audit` to the request.

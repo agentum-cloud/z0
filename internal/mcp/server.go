@@ -40,6 +40,7 @@ const (
 const Instructions = `This server drives one z0 service by its own documents. Call open with no arguments first. ` +
 	`Every document lists _controls (what you may do now) and _links (where you may go). ` +
 	`Never build an address: use only an href a document gave, copied exactly. ` +
+	`The entry's catalogue link lists every operation (operationId, method, input names); open a resource's href in it for the full rows. ` +
 	`To change data, call run with the href of the record or collection that shows the control, and the control's name. ` +
 	`A control with high_impact: true pays, deletes or sends outside: ask the person before you run it, or before you send its operation in a batch. ` +
 	`A write to a record needs version: the etag of your last open or run of it. ` +
@@ -58,6 +59,9 @@ type RunIn struct {
 	Control string         `json:"control" jsonschema:"the name of the control in that document: create, update, patch, delete, restore, search; the entry (empty href) has batch, the changes of several resources in one transaction, whose input is {\"operations\": [{resource, op, id, if_match, body}]}"`
 	Input   map[string]any `json:"input,omitempty" jsonschema:"the fields of the body, taken from the _fields of the document; for search, the values of its fields (limit among them). For a patch only the fields to change, and null clears one; for an update every field kept. Never id (a create may carry one, a UUID v4, to name a record in a batch before using it), version or fields ending in _at"`
 	Version any            `json:"version,omitempty" jsonschema:"the etag of your last open or run of the record (3.z0 or \"3.z0\") or its version number; required by a control that carries If-Match"`
+	Key     string         `json:"key,omitempty" jsonschema:"an Idempotency-Key for a write, your own, one for each change: sent again with the same key and the same input, the change is made once"`
+	// ApprovalRequest is sent as the header Approval-Request on the read of the document (so that its controls show what the votes unlock) and on the write.
+	ApprovalRequest string `json:"approval_request,omitempty" jsonschema:"the id of an approval_request this write is the one run of: made by you for this very operation, record, version and input, and voted; the write uses it up"`
 }
 
 // Server holds what the two tools share.
@@ -86,7 +90,8 @@ func New(zurl string, opts ...Option) (*mcp.Server, error) {
 		Name: "open",
 		Description: "Reads a document of the service. href: an href from a document, copied exactly; empty for the entry. " +
 			"Returns status, etag, url and the document. The document lists its _fields (type, required, options, default, limits), " +
-			"its _links (rel and href; next, when present, is the next page: open that href) and its _controls (what run can do now). Read-only.",
+			"its _links (rel and href; next, when present, is the next page: open that href) and its _controls (what run can do now). The entry's catalogue link lists every operation (operationId, method, input names); " +
+			"open a resource's href in it for the full rows. Read-only.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &no},
 	}, s.open)
 	runSchema, err := jsonschema.For[RunIn](nil)
@@ -101,7 +106,7 @@ func New(zurl string, opts ...Option) (*mcp.Server, error) {
 		InputSchema: runSchema,
 		Description: "Performs a control of a document. href: the document that shows the control (for an item of a list, the item's own href). " +
 			"control: its name. input: the body; build it from the _fields of the document. version: the etag you last saw of the record, " +
-			"required for update, patch, delete and restore. Returns the same as open, or a problem with its code and errors[].field. Changes data.",
+			"required by a control that carries If-Match. key: optional, your own Idempotency-Key for a write, one for each change. Returns the same as open, or a problem with its code and errors[].field. Changes data.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: &yes, IdempotentHint: false, OpenWorldHint: &no},
 	}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		var in RunIn
@@ -111,6 +116,7 @@ func New(zurl string, opts ...Option) (*mcp.Server, error) {
 		res, _, err := s.run(ctx, req, in)
 		return res, err
 	})
+	srv.AddReceivingMiddleware(stepUp)
 	return srv, nil
 }
 
@@ -218,7 +224,8 @@ func (s *Server) do(ctx context.Context, method string, u *url.URL, header http.
 		return reply{}, err
 	}
 	defer func() { _ = res.Body.Close() }()
-	log.Printf("%s %s %d %s", method, u.Path, res.StatusCode, time.Since(start).Round(time.Millisecond)) // never the query
+	hop(ctx, res.StatusCode, res.Header.Get("WWW-Authenticate"))
+	log.Printf("%s %q %d %s", method, u.Path, res.StatusCode, time.Since(start).Round(time.Millisecond)) // #nosec G706 -- never the query; the path is written with %q, so a newline in it stays escaped
 	if res.StatusCode >= 300 && res.StatusCode < 400 {
 		return reply{}, fmt.Errorf("the service answered %d, a redirect, which is not followed", res.StatusCode)
 	}
@@ -241,6 +248,15 @@ func (s *Server) do(ctx context.Context, method string, u *url.URL, header http.
 }
 
 func hyperHeader() http.Header { return http.Header{"Accept": {hyper}} }
+
+// citeHeader is hyperHeader that cites the approval request, when the agent named one.
+func citeHeader(approval string) http.Header {
+	h := hyperHeader()
+	if approval != "" {
+		h.Set("Approval-Request", approval)
+	}
+	return h
+}
 
 func (s *Server) open(ctx context.Context, _ *mcp.CallToolRequest, in OpenIn) (*mcp.CallToolResult, any, error) {
 	u, err := s.base.Resolve(in.Href)
@@ -277,7 +293,7 @@ func (s *Server) run(ctx context.Context, _ *mcp.CallToolRequest, in RunIn) (*mc
 	if err != nil {
 		return fail("refused: "+err.Error(), map[string]any{"href": in.Href}), nil, nil
 	}
-	seen, err := s.do(ctx, http.MethodGet, u0, hyperHeader(), nil)
+	seen, err := s.do(ctx, http.MethodGet, u0, citeHeader(in.ApprovalRequest), nil)
 	if err != nil {
 		return fail(err.Error(), nil), nil, nil
 	}
@@ -304,7 +320,7 @@ func (s *Server) run(ctx context.Context, _ *mcp.CallToolRequest, in RunIn) (*mc
 	if err != nil {
 		return fail("refused: the control's href: "+err.Error(), nil), nil, nil
 	}
-	header := hyperHeader()
+	header := citeHeader(in.ApprovalRequest)
 	hdrs, _ := ctl["headers"].(map[string]any)
 	_, hasIfMatch := hdrs["If-Match"]
 	switch {
@@ -324,6 +340,9 @@ func (s *Server) run(ctx context.Context, _ *mcp.CallToolRequest, in RunIn) (*mc
 		if sv, ok := v.(string); ok {
 			header.Set(name, sv)
 		}
+	}
+	if in.Key != "" && method != http.MethodGet { // a row that takes none ignores it
+		header.Set("Idempotency-Key", in.Key)
 	}
 	var body []byte
 	typ, _ := ctl["type"].(string)

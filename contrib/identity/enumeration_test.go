@@ -13,6 +13,8 @@ import (
 
 // A signup of a new address and of a taken one answer the same status and the same body, run the same statements, make no second
 // user and take the same time class.
+//
+//testhygiene:serial it compares the statements and the time of two runs; under load the outbox runner's claim fell into one of them
 func TestSignupDoesNotTellWhoIsKnown(t *testing.T) {
 	rec := &recorder{}
 	m := newModule(t, newDB(t, rec), nil)
@@ -22,6 +24,7 @@ func TestSignupDoesNotTellWhoIsKnown(t *testing.T) {
 	var bodies [2]string
 	var stmts [2][]string
 	var took [2]time.Duration
+	served(m) // the app first: making it is not part of the first answer's time
 	for i, email := range []string{"taken@example.com", "fresh@example.com"} {
 		rec.take()
 		start := time.Now()
@@ -64,6 +67,7 @@ func TestSignupDoesNotTellWhoIsKnown(t *testing.T) {
 
 // Without SignupOpen the route does not exist, for known and unknown addresses alike; the login route still works.
 func TestSignupClosed(t *testing.T) {
+	t.Parallel()
 	m := newModule(t, newDB(t, nil), func(c *Config) { c.SignupOpen = false })
 	signed(t, m, "ann@example.com", goodPassword, true)
 	for _, email := range []string{"ann@example.com", "new@example.com", "not an email"} {
@@ -89,7 +93,8 @@ func TestRefusedEmails(t *testing.T) {
 		if c, body, _ := post(m, "/auth/signup", "192.0.2.1:1", cr(email, goodPassword)); c != 400 || !strings.Contains(body, "invalid_record") {
 			t.Errorf("signup %q: %d %s", email, c, body)
 		}
-		if c, body, _ := post(m, "/auth/login", "192.0.2.2:1", cr(email, goodPassword)); c != 401 && c != 429 {
+		// the 400 is the declared Body's static refusal (a control character, more than 254 characters): it says nothing of any account and counts nothing
+		if c, body, _ := post(m, "/auth/login", "192.0.2.2:1", cr(email, goodPassword)); c != 401 && c != 429 && (c != 400 || !strings.Contains(body, "invalid_record")) {
 			t.Errorf("login %q: %d %s", email, c, body)
 		}
 	}

@@ -9,6 +9,7 @@ import (
 )
 
 func TestVersionComesFromTheMainModule(t *testing.T) {
+	t.Parallel()
 	main := func(v string) *debug.BuildInfo {
 		return &debug.BuildInfo{Main: debug.Module{Path: "example.com/shop", Version: v}}
 	}
