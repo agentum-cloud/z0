@@ -1,0 +1,25 @@
+{
+  "name": "@z0/sdk",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The TypeScript client of a z0 API: transport, hypermedia, drafts and problems, with no React and no DOM.",
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "types": "openapi-typescript src/__fixtures__/openapi.json -o src/__fixtures__/api.d.ts --default-non-nullable false",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "openapi-fetch": "0.17.0"
+  },
+  "devDependencies": {
+    "openapi-typescript": "7.13.0",
+    "vitest": "5.1.2"
+  }
+}

@@ -3,8 +3,8 @@
 
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react'
+import type { Problem } from '@z0/sdk'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { Problem } from '../sdk'
 import { ProblemPanel } from './problem'
 
 afterEach(cleanup)

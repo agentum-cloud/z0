@@ -17,11 +17,11 @@ import (
 
 // sourceHash is the hash web/scripts/source-hash.mjs writes to dist.hash: the SHA-256 of one line per file read by the build, in the order of
 // the paths, `<path relative to root, with />` NUL `<SHA-256 of the file in hex>` newline. The files are index.html, package.json,
-// pnpm-lock.yaml, pnpm-workspace.yaml, tsconfig.json, vite.config.ts, any .env* file of root and every file under src. A file with no NUL byte
-// is read with its line ends as LF; a file or folder under src whose name starts with a dot is not read; a symbolic link is an error (the
-// build and this walk would not read it alike).
+// pnpm-lock.yaml, pnpm-workspace.yaml, tsconfig.json, vite.config.ts, any .env* file of root, packages/sdk/package.json and every file under
+// src and packages/sdk/src. A file with no NUL byte is read with its line ends as LF; a file or folder under those two whose name starts with
+// a dot is not read; a symbolic link is an error (the build and this walk would not read it alike).
 func sourceHash(root string) (string, error) {
-	files := []string{"index.html", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.json", "vite.config.ts"}
+	files := []string{"index.html", "package.json", "packages/sdk/package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.json", "vite.config.ts"}
 	top, err := os.ReadDir(root)
 	if err != nil {
 		return "", err
@@ -31,7 +31,7 @@ func sourceHash(root string) (string, error) {
 			files = append(files, e.Name())
 		}
 	}
-	err = filepath.WalkDir(filepath.Join(root, "src"), func(name string, d fs.DirEntry, err error) error {
+	source := func(name string, d fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
 			return err
@@ -47,9 +47,11 @@ func sourceHash(root string) (string, error) {
 			return err
 		}
 		return nil
-	})
-	if err != nil {
-		return "", err
+	}
+	for _, dir := range []string{"src", "packages/sdk/src"} {
+		if err := filepath.WalkDir(filepath.Join(root, filepath.FromSlash(dir)), source); err != nil {
+			return "", err
+		}
 	}
 	sort.Strings(files)
 	all := sha256.New()
@@ -144,6 +146,7 @@ func webTree(t *testing.T, extra map[string]string) string {
 	files := map[string]string{
 		"index.html": "<html>\n</html>\n", "package.json": "{}\n", "pnpm-lock.yaml": "a: 1\n", "pnpm-workspace.yaml": "b: 2\n",
 		"tsconfig.json": "{}\n", "vite.config.ts": "export default {}\n", "src/a.ts": "export const a = 1\n",
+		"packages/sdk/package.json": "{}\n", "packages/sdk/src/index.ts": "export const s = 1\n",
 	}
 	for k, v := range extra {
 		files[k] = v
@@ -176,6 +179,7 @@ func TestTheHashOfTheSourcesIsTheSameForLFAndCRLFCheckouts(t *testing.T) {
 	crlf := webTree(t, map[string]string{
 		"index.html": "<html>\r\n</html>\r\n", "package.json": "{}\r\n", "pnpm-lock.yaml": "a: 1\r\n", "pnpm-workspace.yaml": "b: 2\r\n",
 		"tsconfig.json": "{}\r\n", "vite.config.ts": "export default {}\r\n", "src/a.ts": "export const a = 1\r\n", "src/b.ts": "x\r\ny\r\n", "src/f.bin": "a\x00b\ny\n",
+		"packages/sdk/package.json": "{}\r\n", "packages/sdk/src/index.ts": "export const s = 1\r\n",
 	})
 	if a, b := hashOf(t, lf), hashOf(t, crlf); a != b {
 		t.Errorf("the hash of the LF sources is %s, of the CRLF sources %s", strings.TrimSpace(a), strings.TrimSpace(b))
@@ -197,17 +201,22 @@ func TestTheHashOfTheSourcesHoldsWhatTheBuildReads(t *testing.T) {
 		"the lockfile":            {"pnpm-lock.yaml": "a: 2\n"},
 		"a source":                {"src/a.ts": "export const a = 2\n"},
 		"a new source":            {"src/sub/c.ts": "export const c = 1\n"},
+		"a source of the SDK":     {"packages/sdk/src/index.ts": "export const s = 2\n"},
+		"a new source of the SDK": {"packages/sdk/src/sub/c.ts": "export const c = 1\n"},
+		"the manifest of the SDK": {"packages/sdk/package.json": "{ }\n"},
 	} {
 		if hashOf(t, webTree(t, extra)) == base {
 			t.Errorf("%s is not in the hash", name)
 		}
 	}
 	for name, extra := range map[string]map[string]string{
-		"a dotfile under src":       {"src/.hidden.ts": "x\n"},
-		"a dot folder under src":    {"src/.cache/x.ts": "x\n"},
-		"the readme":                {"README.md": "x\n"},
-		"a script of the package":   {"scripts/x.mjs": "x\n"},
-		"a folder that starts .env": {".envs/x": "x\n"},
+		"a dotfile under src":             {"src/.hidden.ts": "x\n"},
+		"a dot folder under src":          {"src/.cache/x.ts": "x\n"},
+		"the readme":                      {"README.md": "x\n"},
+		"a script of the package":         {"scripts/x.mjs": "x\n"},
+		"a folder that starts .env":       {".envs/x": "x\n"},
+		"the readme of the SDK":           {"packages/sdk/README.md": "x\n"},
+		"an installed package of the SDK": {"packages/sdk/node_modules/x/index.js": "x\n"},
 	} {
 		if hashOf(t, webTree(t, extra)) != base {
 			t.Errorf("%s is in the hash", name)
@@ -218,7 +227,7 @@ func TestTheHashOfTheSourcesHoldsWhatTheBuildReads(t *testing.T) {
 // The Node walk skips a symbolic link and a Go walk would read through it: both refuse one (scripts/repro.sh tries the Node side).
 func TestASymbolicLinkInTheSourcesIsRefused(t *testing.T) {
 	t.Parallel()
-	for name, link := range map[string]string{"src/link.ts": "src/a.ts", "package.json": "tsconfig.json", ".env": "tsconfig.json"} {
+	for name, link := range map[string]string{"src/link.ts": "src/a.ts", "packages/sdk/src/link.ts": "src/a.ts", "package.json": "tsconfig.json", ".env": "tsconfig.json"} {
 		root := webTree(t, nil)
 		path := filepath.Join(root, filepath.FromSlash(name))
 		_ = os.Remove(path)

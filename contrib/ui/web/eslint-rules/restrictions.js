@@ -6,7 +6,7 @@
 
 // The HTTP client package is the SDK's alone (the dependency-cruiser rule `transport-only-in-sdk` says the same for the module graph).
 export const restrictedImports = {
-  paths: [{ name: 'openapi-fetch', message: 'Call the SDK (src/sdk): it owns the HTTP client.' }],
+  paths: [{ name: 'openapi-fetch', message: 'Call the SDK (@z0/sdk): it owns the HTTP client.' }],
   patterns: ['openapi-fetch/*'],
 }
 

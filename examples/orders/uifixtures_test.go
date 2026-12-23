@@ -21,7 +21,7 @@ import (
 
 // fixtureDir is where the TypeScript client of contrib/ui keeps the documents this app answers: its OpenAPI document and the exchanges
 // its tests replay.
-const fixtureDir = "../../contrib/ui/web/src/sdk/__fixtures__"
+const fixtureDir = "../../contrib/ui/web/packages/sdk/src/__fixtures__"
 
 const vnd = "application/vnd.z0+json"
 
@@ -186,8 +186,8 @@ func firstDifference(now, was string) string {
 	return "one is longer than the other"
 }
 
-// TestTheUIFixturesAreTheAnswersOfThisApp keeps contrib/ui/web/src/sdk/__fixtures__ true. The app is run and every exchange recorded in
-// memory on every run. The OpenAPI document there is the one this app answers now (the TypeScript types are generated from it), and each
+// TestTheUIFixturesAreTheAnswersOfThisApp keeps contrib/ui/web/packages/sdk/src/__fixtures__ true. The app is run and every exchange
+// recorded in memory on every run. The OpenAPI document there is the one this app answers now (the TypeScript types are generated from it), and each
 // recorded exchange has the shape of the committed one: its status, the codes and the paths of keys of its body (ids, times and cursors
 // change at every recording and are not compared). The test fails when one differs. Z0_UI_FIXTURES=1 writes the document and the exchanges.
 func TestTheUIFixturesAreTheAnswersOfThisApp(t *testing.T) {

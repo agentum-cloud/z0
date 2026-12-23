@@ -53,7 +53,7 @@ func (Dossier) Actions() []Action {
 
 // membersFixture is the file the TypeScript client keeps its member lists against: what the server writes into a field and into a
 // control, and the two documents (ids and times masked) it wrote them in.
-const membersFixture = "contrib/ui/web/src/sdk/__fixtures__/members.json"
+const membersFixture = "contrib/ui/web/packages/sdk/src/__fixtures__/members.json"
 
 type memberFile struct {
 	FieldMembers   []string `json:"fieldMembers"`

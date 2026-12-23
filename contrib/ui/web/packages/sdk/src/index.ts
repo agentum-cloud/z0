@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// The public face of the SDK: nothing outside src/sdk imports another file of this folder.
+// The public face of the SDK, and the one entry of the package: nothing outside packages/sdk imports another file of this folder.
 export { type ApiClient, createApiClient } from './client'
 export { type Draft, DraftChangedError, newDraft } from './draft'
 export {

@@ -1,4 +1,4 @@
-# Conventions of `@z0/ui`
+# Conventions of `@z0/ui` and `@z0/sdk`
 
 Binding for every change under `contrib/ui/web`. A rule that a tool can check is checked (`pnpm run web`); the rest is read by the
 reviewer. A change that needs an exception writes the reason next to the code and in the pull request.
@@ -30,7 +30,7 @@ reviewer. A change that needs an exception writes the reason next to the code an
 ## One place per concern
 | Concern | Place |
 |---|---|
-| network, hypermedia, drafts, problems | `src/sdk` (the only code that calls `fetch`; imports nothing of ours) |
+| network, hypermedia, drafts, problems | the package `@z0/sdk` in `packages/sdk` (the only code that calls `fetch`; imports nothing of ours and no React) |
 | widgets, pages and slots by name | the registry (`src/registry.ts`) |
 | colours, radii, fonts, spacing | the theme: CSS variables (tokens) and Tailwind's names for them |
 | text the person reads | the i18n catalogue (`t(key)`); English is the default; no language is written in code |
@@ -38,17 +38,18 @@ reviewer. A change that needs an exception writes the reason next to the code an
 | the config of the page | `src/config.ts` reads and validates it once |
 
 ## Layers
-`sdk` < `logic` < `components` < `pages`. A layer imports itself and the layers to its left, never one to its right. Nothing imports
+`sdk` < `logic` < `components` < `pages`. The `sdk` layer is the package `@z0/sdk`: import it by that name and never by a path into
+`packages/sdk`; `src/sdk.ts` only gives its symbols on as those of `@z0/ui`. A layer imports itself and the layers to its left, never one to its right. Nothing imports
 `pages` but the registry. `src/shell` (the frame: menu, size classes, sheet) sits above `components`: it imports them, none of them imports it,
 and it does not import `pages` (it draws the `children` it is given; `app.tsx` mounts it). `src/lib`, `src/config.ts`, `src/i18n.ts`,
 `src/router.ts` and `src/locales` are the base under every layer and import nothing else of ours. `src/registry.ts`
 (widgets, pages and slots by name) is a place of its own: it is the one place that wires pages, so it imports them by name and a page is
 reached only through it; `sdk`, `logic`, `lib` and `config` never import it. `src/app.tsx` is the root component and only `src/main.tsx` (the entry, imported by nothing)
 imports it. Every file of `src` is in one of these places or in a
-place named in `.dependency-cruiser.cjs` (`PLACES`) first. `src` imports no Node built-in and no package missing from `package.json`.
+place named in `.dependency-cruiser.cjs` (`PLACES`) first. `src` and `packages/sdk` import no Node built-in and no package missing from their own `package.json`.
 dependency-cruiser enforces it.
 
-## Forbidden in `src` (the `z0` ESLint rules and the gate)
+## Forbidden in `src` and `packages/sdk` (the `z0` ESLint rules and the gate)
 - a literal user-visible string (JSX text, `aria-label`, `title`, `placeholder`) outside the catalogue;
 - the `style` attribute on any JSX element, a component too (it forwards `style` to the DOM, whatever holds the value), a `style` key in
   the props given to `createElement` or `cloneElement`; a component's own prop gets another name (`look`, `variant`);
@@ -56,7 +57,7 @@ dependency-cruiser enforces it.
   `eval` and `new Function` (or `Function` under another name);
 - a colour literal (hex, `rgb(`, `hsl(`, `oklch(`, a Tailwind `-[#...]`): use a token;
 - `fetch`, `XMLHttpRequest`, `EventSource`, `WebSocket`, `WebTransport`, `sendBeacon`, `BroadcastChannel`, `postMessage` and any
-  `Promise<Response>` outside `src/sdk` (a type such as `WebSocket | null` is fine);
+  `Promise<Response>` outside `packages/sdk` (a type such as `WebSocket | null` is fine);
 - `localStorage`, `sessionStorage`, `indexedDB`, `document.cookie`, `cookieStore`, `caches` and `navigator.storage`: a draft or a token is
   never stored in the browser;
 - reading a field the API can mask without handling `undefined`.
@@ -77,7 +78,7 @@ The gate does check: the layers, unused files, exports and dependencies, strict 
 attributes, `eval`, `forwardRef` and an index as a list key, the `z0` rules above and copy-paste.
 
 ## How an AI (or a person) writes a screen
-Through the registry and the SDK only. Read `src/sdk/README.md`, take the documents the SDK returns (`_fields`, `_controls`,
+Through the registry and the SDK only. Read `packages/sdk/README.md`, take the documents the SDK returns (`_fields`, `_controls`,
 `writable`), draw them with the existing widgets, and register a new widget or page by name in the registry. Do not call the network,
 do not branch on a resource name in generic code, do not add a style. A bug in a shared part is fixed in that part.
 

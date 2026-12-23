@@ -1,5 +1,5 @@
 {
-  "path": ["src", "eslint-rules"],
+  "path": ["src", "packages/sdk/src", "eslint-rules"],
   "pattern": "**/*.{ts,tsx,js}",
   "ignore": ["**/*.test.*", "**/__fixtures__/**", "**/fixtures/**"],
   "minLines": 6,

@@ -5,7 +5,9 @@ SPDX-License-Identifier: Apache-2.0
 
 # `@z0/ui` web package
 
-The browser side of the app UI: a React and Vite app built on shadcn/ui and Tailwind v4, talking to z0 only through `src/sdk`.
+The browser side of the app UI: a React and Vite app built on shadcn/ui and Tailwind v4, talking to z0 only through `@z0/sdk`.
+That client is a package of its own in [packages/sdk](packages/sdk/README.md), with no React and no DOM, in this folder's pnpm workspace: one
+install, one lockfile, and the commands below cover both.
 Read [CONVENTIONS.md](CONVENTIONS.md) before writing a screen: it says where each concern lives and what the gate refuses.
 
 ## Run it
@@ -22,7 +24,8 @@ pnpm install --frozen-lockfile
 | `pnpm run repro` | builds twice (the second time from a copy of the package in another folder and time zone) and compares byte for byte |
 | `pnpm run licenses` | every production dependency is under an allowed licence |
 | `pnpm run build` | production build into `../dist` (what the Go module embeds) |
-| `pnpm run test` | Vitest alone |
+| `pnpm run test` | Vitest alone (`pnpm --filter @z0/sdk run test`: the SDK's tests alone) |
+| `pnpm run types` | the types of the SDK's test fixtures, from the recorded OpenAPI document |
 
 From the repository root, `bin/check --web` runs `web`, `repro` and `licenses` in that order (see `docs/contributing.md`).
 
@@ -34,7 +37,7 @@ From the repository root, `bin/check --web` runs `web`, `repro` and `licenses` i
 
 ## Layers
 
-`src/sdk` (network, hypermedia, drafts, problems) < logic < components < pages. A layer imports itself and the layers before it, and
+`@z0/sdk` (network, hypermedia, drafts, problems) < logic < components < pages. A layer imports itself and the layers before it, and
 nothing imports pages. `src/config.ts` reads the page config once. dependency-cruiser enforces the layers (`.dependency-cruiser.cjs`).
 
 ## The `z0` ESLint rules

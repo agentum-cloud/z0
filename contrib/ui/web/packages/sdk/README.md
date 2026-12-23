@@ -1,8 +1,10 @@
-# The SDK
+# `@z0/sdk`
 
-The only module of the UI that talks to the API. A screen never calls `fetch` and never joins a URL; it asks this module.
+The TypeScript client of a z0 API, with no React and no DOM. It is the only code of the UI (`@z0/ui`) that talks to the API: a screen never
+calls `fetch` and never joins a URL; it asks this package. Its one entry is `src/index.ts`; the pnpm root, the lockfile and the checks are those
+of [contrib/ui/web](../../README.md). It is not published.
 
-| File | What it is |
+| File of `src/` | What it is |
 |---|---|
 | `__fixtures__/` | The documents the tests run on, recorded from the running service: `openapi.json` and `exchanges.json` (the orders example, by `go test -run TestTheUIFixtures` in `examples/orders`), `members.json` (a resource that declares every member, by `go test -run TestTheMembersOfFieldsAndControlsArePinned` in the root module), all written under `Z0_UI_FIXTURES=1`. `api.d.ts` is the types of `openapi.json` (`pnpm run types`), for the tests only: the library exports no types of any app. `replay.ts` plays the exchanges back. |
 | `transport.ts` | `createTransport({baseUrl, fetch?})`: where the API is (`/app/api` in the browser) and the injected `fetch`; every call goes out with `credentials: 'same-origin'` and `redirect: 'manual'`. `resolveHref` puts a document's `href` behind the base and refuses anything that is not a path of the service. |

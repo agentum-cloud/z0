@@ -4,7 +4,7 @@
 import rule from './masked-field-needs-undefined.js'
 import { typedFile, typedTester } from './tester.js'
 
-// The shapes of the SDK's types (src/sdk/documents.ts): a record is `Order & { _links }` (every member but the stamps is optional, because a
+// The shapes of the SDK's types (packages/sdk/src/documents.ts): a record is `Order & { _links }` (every member but the stamps is optional, because a
 // mask can hide it), a field description has optional members, a collection holds records.
 const prefix = [
   'interface Order { id: string; note?: string; total?: number; lines?: { qty?: number }[]; closed: string | undefined }',

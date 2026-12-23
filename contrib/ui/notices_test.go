@@ -12,8 +12,9 @@ import (
 )
 
 // productionPackages is "name@version" for each package the production dependencies of web/pnpm-lock.yaml (lockfileVersion 9) reach: the
-// `dependencies` of the root importer, then the `dependencies` and `optionalDependencies` of each snapshot they name, to the end. It reads the
-// layout pnpm writes (two-space indents) and fails on anything else, so a lockfile it does not understand is not a pass.
+// `dependencies` of the root importer, then the `dependencies` and `optionalDependencies` of each snapshot they name, to the end. A
+// dependency that is a package of the workspace (`link:<folder>`) is ours and is not listed; the `dependencies` of its importer are. It reads
+// the layout pnpm writes (two-space indents) and fails on anything else, so a lockfile it does not understand is not a pass.
 func productionPackages(t *testing.T) []string {
 	t.Helper()
 	raw, err := os.ReadFile("web/pnpm-lock.yaml")
@@ -25,13 +26,13 @@ func productionPackages(t *testing.T) []string {
 	entry := regexp.MustCompile(`^( *)('[^']+'|"[^"]+"|[^\s:'"][^:]*?):(?: (.*))?$`)
 
 	var (
-		root      []string                // "name@version" of the root importer's dependencies
+		importers = map[string][]string{} // folder of an importer ("." is the root) to "name@version" of its dependencies
 		snapshots = map[string][]string{} // snapshot key to the snapshots its dependencies name
 		section   string                  // the top-level key
-		importer  string                  // "." while inside the root importer
+		importer  string                  // the importer being read
 		current   string                  // the snapshot being read
 		block     string                  // "dependencies" and the like, at the indent under an importer or a snapshot
-		pending   string                  // the dependency of the root importer whose version is on the next lines
+		pending   string                  // the dependency of the importer whose version is on the next lines
 	)
 	for _, line := range strings.Split(string(raw), "\n") {
 		m := entry.FindStringSubmatch(line)
@@ -44,12 +45,12 @@ func productionPackages(t *testing.T) []string {
 			section, importer, current, block = key, "", "", ""
 		case section == "importers" && indent == 2:
 			importer, block = key, ""
-		case section == "importers" && importer == "." && indent == 4:
+		case section == "importers" && indent == 4:
 			block = key
-		case section == "importers" && importer == "." && block == "dependencies" && indent == 6:
+		case section == "importers" && block == "dependencies" && indent == 6:
 			pending = key
-		case section == "importers" && importer == "." && block == "dependencies" && indent == 8 && key == "version" && pending != "":
-			root, pending = append(root, pending+"@"+unquote(value)), ""
+		case section == "importers" && block == "dependencies" && indent == 8 && key == "version" && pending != "":
+			importers[importer], pending = append(importers[importer], pending+"@"+unquote(value)), ""
 		case section == "snapshots" && indent == 2:
 			current, block = key, ""
 			snapshots[current] = nil
@@ -59,12 +60,22 @@ func productionPackages(t *testing.T) []string {
 			snapshots[current] = append(snapshots[current], key+"@"+unquote(value))
 		}
 	}
-	if len(root) == 0 || len(snapshots) == 0 {
-		t.Fatalf("read %d production dependencies and %d snapshots from pnpm-lock.yaml: the layout is not the one this test reads", len(root), len(snapshots))
+	if len(importers["."]) == 0 || len(snapshots) == 0 {
+		t.Fatalf("read %d production dependencies and %d snapshots from pnpm-lock.yaml: the layout is not the one this test reads", len(importers["."]), len(snapshots))
 	}
 	seen := map[string]bool{}
 	var walk func(key string)
 	walk = func(key string) {
+		if _, folder, ok := strings.Cut(key, "@link:"); ok {
+			deps, ok := importers[folder]
+			if !ok {
+				t.Fatalf("pnpm-lock.yaml has no importer with dependencies for %q", key)
+			}
+			for _, d := range deps {
+				walk(d)
+			}
+			return
+		}
 		if seen[key] {
 			return
 		}
@@ -77,7 +88,7 @@ func productionPackages(t *testing.T) []string {
 			walk(d)
 		}
 	}
-	for _, r := range root {
+	for _, r := range importers["."] {
 		walk(r)
 	}
 	var names []string

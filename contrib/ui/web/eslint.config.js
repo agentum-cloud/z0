@@ -12,10 +12,10 @@ import tseslint from 'typescript-eslint'
 import z0 from './eslint-rules/index.js'
 import { restrictedGlobals, restrictedImports, restrictedSyntax } from './eslint-rules/restrictions.js'
 
-const source = ['src/**/*.{ts,tsx}']
+const source = ['src/**/*.{ts,tsx}', 'packages/sdk/src/**/*.{ts,tsx}']
 
 export default defineConfig(
-  globalIgnores(['dist/**', 'lib/**', 'node_modules/**', 'src/sdk/__fixtures__/**', 'eslint-rules/fixtures/**']),
+  globalIgnores(['dist/**', 'lib/**', 'node_modules/**', 'packages/sdk/src/__fixtures__/**', 'eslint-rules/fixtures/**']),
 
   // A disable directive that matches nothing is an error, and one that matches needs its reason (`-- why`), in every file.
   {
@@ -76,7 +76,7 @@ export default defineConfig(
 
   // The SDK holds every request and every Response; its tests read recorded exchanges.
   {
-    files: ['src/sdk/**'],
+    files: ['packages/sdk/src/**'],
     rules: { 'z0/no-raw-network': 'off', 'z0/no-response-promise-outside-sdk': 'off', 'no-restricted-imports': 'off' },
   },
 )

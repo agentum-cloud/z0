@@ -5,26 +5,27 @@
 // `lib` and `config` are the base under all of them and import nothing of ours; `app` and `main` assemble the page and nothing but `main`
 // imports them. `registry` is the one place that wires pages (it imports them by name, so a page is reached through it); `sdk`, `logic`,
 // `lib` and `config` never import it. Every file of `src` is in one of these places, so a new place is named here and in CONVENTIONS.md
-// before it is used.
+// before it is used. The sdk layer is the package `@z0/sdk` (`packages/sdk`), and `src/sdk.ts`, which only gives it on.
 const TESTS = '\\.test\\.tsx?$|/__fixtures__/'
+const SHIPPED = '^(src|packages/sdk)/'
 const BASE = '^src/(lib/|locales/|config\\.ts$|i18n\\.ts$|router\\.ts$)'
-const PLACES = [BASE, '^src/(sdk|logic|components|shell|pages)/', '^src/(app|main|registry)\\.tsx?$', '^src/[^/]+\\.test\\.tsx?$', '^src/(index|theme)\\.css$']
+const PLACES = [BASE, '^src/(logic|components|shell|pages)/', '^src/(app|main|registry|sdk)\\.tsx?$', '^src/[^/]+\\.test\\.tsx?$', '^src/(index|theme)\\.css$']
 
 /** @type {import('dependency-cruiser').IConfiguration} */
 module.exports = {
   forbidden: [
     {
       name: 'sdk-imports-nothing-of-ours',
-      comment: 'The SDK is the bottom layer: it imports no other folder of src.',
+      comment: 'The SDK is the bottom layer, and the package runs with no @z0/ui and no React, its tests too.',
       severity: 'error',
-      from: { path: '^src/sdk/', pathNot: TESTS },
-      to: { path: '^src/', pathNot: '^src/sdk/' },
+      from: { path: '^(packages/sdk/|src/sdk\\.ts$)' },
+      to: { path: ['^src/', 'node_modules/(@types/)?react(-dom)?/'] },
     },
     {
       name: 'transport-only-in-sdk',
       comment: 'The HTTP client package is imported by the SDK alone: a second client elsewhere skips its base, headers and rules.',
       severity: 'error',
-      from: { path: '^src/', pathNot: '^src/sdk/' },
+      from: { path: '^src/' },
       to: { path: 'node_modules/openapi-fetch/' },
     },
     {
@@ -37,7 +38,7 @@ module.exports = {
       name: 'shell-is-above-the-components',
       comment: 'The shell (menu, layouts) draws the pages and the components; none of them imports it. app.tsx mounts it.',
       severity: 'error',
-      from: { path: '^src/(sdk|logic|components|lib)/', pathNot: TESTS },
+      from: { path: '^src/(logic|components|lib)/', pathNot: TESTS },
       to: { path: '^src/shell/' },
     },
     {
@@ -57,15 +58,15 @@ module.exports = {
       name: 'registry-is-above-the-base-and-the-logic',
       comment: 'The registry imports pages, so what a page may not reach must not import the registry: sdk, logic, lib and config.',
       severity: 'error',
-      from: { path: '^src/(sdk/|logic/|lib/|config\\.ts$)', pathNot: TESTS },
+      from: { path: '^src/(logic/|lib/|config\\.ts$)', pathNot: TESTS },
       to: { path: '^src/registry\\.ts$' },
     },
     {
       name: 'base-imports-nothing-of-ours',
-      comment: 'lib and config are under every layer: they import no other file of src.',
+      comment: 'lib and config are under every layer: they import no other file of src, and not the SDK.',
       severity: 'error',
       from: { path: BASE, pathNot: TESTS },
-      to: { path: '^src/', pathNot: BASE },
+      to: { path: SHIPPED, pathNot: BASE },
     },
     {
       name: 'only-main-imports-app',
@@ -99,13 +100,13 @@ module.exports = {
       name: 'no-node-builtin-in-src',
       comment: 'The bundle runs in a browser; only tests and fixtures read files.',
       severity: 'error',
-      from: { path: '^src/', pathNot: TESTS },
+      from: { path: SHIPPED, pathNot: TESTS },
       to: { dependencyTypes: ['core'] },
     },
     {
       name: 'no-dev-dependency-in-shipped-code',
       severity: 'error',
-      from: { path: '^src/', pathNot: TESTS },
+      from: { path: SHIPPED, pathNot: TESTS },
       to: { dependencyTypes: ['npm-dev'] },
     },
     {
