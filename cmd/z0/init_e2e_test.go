@@ -122,7 +122,9 @@ func newShop(t *testing.T, dir string) (gocmd func(args ...string)) {
 			t.Fatal(err)
 		}
 	}
-	goEnv := append(os.Environ(), "GOPROXY=off", "GOFLAGS=")
+	// z0 is this checkout by the replace above; what else tidy asks for (the go.mod files of the tests of z0's dependencies) may not be in a
+	// new machine's module cache, so the proxy stays on.
+	goEnv := append(os.Environ(), "GOFLAGS=")
 	gocmd = func(args ...string) {
 		t.Helper()
 		c := exec.Command("go", args...)
