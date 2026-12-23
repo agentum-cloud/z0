@@ -10,8 +10,8 @@
   },
   "packageManager": "pnpm@10.18.3",
   "scripts": {
-    "types": "pnpm --filter @z0/sdk run types",
-    "typecheck": "tsc --noEmit",
+    "types": "pnpm --filter @z0/sdk exec openapi-typescript src/__fixtures__/openapi.json -o src/__fixtures__/api.d.ts --default-non-nullable false",
+    "typecheck": "tsc --noEmit && pnpm --filter @z0/sdk run typecheck",
     "lint": "eslint --max-warnings 0 .",
     "lint:fast": "oxlint --deny-warnings --report-unused-disable-directives src packages",
     "deps": "depcruise src packages/sdk/src --config .dependency-cruiser.cjs",
@@ -20,6 +20,7 @@
     "test": "vitest run",
     "build": "vite build && node scripts/notices.mjs && node scripts/source-hash.mjs",
     "repro": "sh scripts/repro.sh",
+    "headless": "sh scripts/headless.sh",
     "licenses": "pnpm licenses list --prod --json | node scripts/licenses.mjs",
     "web": "pnpm run typecheck && pnpm run lint:fast && pnpm run lint && pnpm run deps && pnpm run knip && pnpm run dup && pnpm run test"
   },

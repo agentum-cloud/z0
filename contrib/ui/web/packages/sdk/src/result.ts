@@ -3,7 +3,7 @@
 
 // What a call gives back: a value, never a thrown error for what the server may answer (a refusal, a stale version, a step-up).
 // A network failure still throws (the transport's own error), and so does a call that breaks a rule of the SDK (a foreign href, a changed draft).
-import { type Challenge, type FieldProblem, type Problem, fieldProblems, nonNegativeInt, parseChallenge, parseProblem } from './problem'
+import { type Challenge, type FieldProblem, type Problem, fieldProblems, nonNegativeInt, parseChallenge, parseProblem } from './problem.ts'
 
 export interface Success<T> {
   readonly ok: true

@@ -62,6 +62,10 @@ jobs:
       - if: matrix.part == '--static'
         run: pnpm install --frozen-lockfile
         working-directory: contrib/ui/web
+      # the archive of @z0/sdk in an app outside the workspace: it asks the registry, so bin/check does not run it
+      - if: matrix.part == '--static'
+        run: pnpm run headless
+        working-directory: contrib/ui/web
       - run: bin/check ${{ matrix.part }}
         env:
           Z0_WEB: 1

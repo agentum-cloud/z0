@@ -47,7 +47,8 @@ and it does not import `pages` (it draws the `children` it is given; `app.tsx` m
 reached only through it; `sdk`, `logic`, `lib` and `config` never import it. `src/app.tsx` is the root component and only `src/main.tsx` (the entry, imported by nothing)
 imports it. Every file of `src` is in one of these places or in a
 place named in `.dependency-cruiser.cjs` (`PLACES`) first. `src` and `packages/sdk` import no Node built-in and no package missing from their own `package.json`.
-dependency-cruiser enforces it.
+A source of the SDK is under `packages/sdk/src` and imports nothing outside it. dependency-cruiser enforces it, and the SDK is type-checked by
+its own `tsconfig.json`, which has no DOM types.
 
 ## Forbidden in `src` and `packages/sdk` (the `z0` ESLint rules and the gate)
 - a literal user-visible string (JSX text, `aria-label`, `title`, `placeholder`) outside the catalogue;

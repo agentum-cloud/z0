@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The public face of the SDK, and the one entry of the package: nothing outside packages/sdk imports another file of this folder.
-export { type ApiClient, createApiClient } from './client'
-export { type Draft, DraftChangedError, newDraft } from './draft'
+export { type ApiClient, createApiClient } from './client.ts'
+export { type Draft, DraftChangedError, newDraft } from './draft.ts'
 export {
   type CollectionDoc,
   type Control,
@@ -19,7 +19,7 @@ export {
   isWrite,
   link,
   searchHref,
-} from './documents'
+} from './documents.ts'
 export {
   type CallOptions,
   type Hypermedia,
@@ -32,7 +32,7 @@ export {
   MAX_PAGES,
   UnsupportedMethodError,
   createHypermedia,
-} from './hypermedia'
+} from './hypermedia.ts'
 export {
   type Challenge,
   type FieldCode,
@@ -44,6 +44,6 @@ export {
   fieldProblems,
   parseChallenge,
   pointer,
-} from './problem'
-export type { Conflict, Failure, Rejected, Result, StepUp, Success, Unauthorized } from './result'
-export { type Transport, type TransportOptions, ForeignHrefError, createTransport, resolveHref } from './transport'
+} from './problem.ts'
+export type { Conflict, Failure, Rejected, Result, StepUp, Success, Unauthorized } from './result.ts'
+export { type Transport, type TransportOptions, ForeignHrefError, createTransport, resolveHref } from './transport.ts'

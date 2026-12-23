@@ -26,8 +26,27 @@ pnpm install --frozen-lockfile
 | `pnpm run build` | production build into `../dist` (what the Go module embeds) |
 | `pnpm run test` | Vitest alone (`pnpm --filter @z0/sdk run test`: the SDK's tests alone) |
 | `pnpm run types` | the types of the SDK's test fixtures, from the recorded OpenAPI document |
+| `pnpm run headless` | packs the SDK, installs the archive in a folder outside the workspace (from the registry) and runs the program of its README there, in Node alone |
 
-From the repository root, `bin/check --web` runs `web`, `repro` and `licenses` in that order (see `docs/contributing.md`).
+From the repository root, `bin/check --web` runs `web`, `repro` and `licenses` in that order (see `docs/contributing.md`). CI runs `headless` beside it.
+
+## The SDK's package and its fixtures
+
+`@z0/ui` reads the sources of the SDK (`exports` of its `package.json`). The archive holds `lib/`, which `pnpm pack` builds with `tsc` and removes
+again. The SDK's version is that of the z0 release it ships with. The `ts` blocks of its README are the program that `pnpm run headless`
+compiles and runs, with the assertions of `packages/sdk/headless/check.ts`.
+
+The tests run on documents recorded from a running service, in `packages/sdk/src/__fixtures__`. `Z0_UI_FIXTURES=1` writes them again:
+
+| File | Written by |
+|---|---|
+| `openapi.json`, `exchanges.json` | the orders example: `go test -run TestTheUIFixtures` in `examples/orders` |
+| `members.json`, a resource that declares every member | `go test -run TestTheMembersOfFieldsAndControlsArePinned` in the root module |
+| `api.d.ts`, for the tests only: the SDK exports no types of an app | `pnpm run types`, from `openapi.json` |
+
+After the server's schema changes, record them again and run `pnpm run types`. The Go test of the example fails while a document or an exchange
+differs from what the app answers, `pnpm run test` fails while `api.d.ts` differs from `openapi.json`, and `members.test.ts` fails when a field or a
+control carries a member the SDK does not list.
 
 ## The page the Go handler writes
 

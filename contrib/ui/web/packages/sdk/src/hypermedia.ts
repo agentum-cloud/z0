@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The client of `application/vnd.z0+json` (docs/hypermedia.md): it follows links and runs controls, and builds no URL of its own.
-import type { Draft } from './draft'
-import { type CollectionDoc, type Control, type Controls, type Doc, type FieldDoc, type WriteMethod, link } from './documents'
-import { canonicalJson, isRecord } from './json'
-import { type Result, failure, success, unreadable } from './result'
-import { type Transport, resolveHref } from './transport'
+import type { Draft } from './draft.ts'
+import { type CollectionDoc, type Control, type Controls, type Doc, type FieldDoc, type WriteMethod, link } from './documents.ts'
+import { canonicalJson, isRecord } from './json.ts'
+import { type Result, failure, success, unreadable } from './result.ts'
+import { type Transport, resolveHref } from './transport.ts'
 
 const MEDIA_TYPE = 'application/vnd.z0+json'
 

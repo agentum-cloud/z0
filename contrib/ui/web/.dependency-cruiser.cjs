@@ -22,6 +22,20 @@ module.exports = {
       to: { path: ['^src/', 'node_modules/(@types/)?react(-dom)?/'] },
     },
     {
+      name: 'sdk-by-its-name',
+      comment: 'The UI imports the SDK as `@z0/sdk`, never by a path: a path would break where the SDK is an installed archive.',
+      severity: 'error',
+      from: { path: '^src/' },
+      to: { path: '^packages/', dependencyTypes: ['local'] },
+    },
+    {
+      name: 'sdk-is-its-src',
+      comment: 'A source of the SDK is under packages/sdk/src: what is outside is not built into the package and not in the hash of the sources.',
+      severity: 'error',
+      from: { path: '^packages/sdk/src/' },
+      to: { path: '^packages/', pathNot: '^packages/sdk/src/' },
+    },
+    {
       name: 'transport-only-in-sdk',
       comment: 'The HTTP client package is imported by the SDK alone: a second client elsewhere skips its base, headers and rules.',
       severity: 'error',

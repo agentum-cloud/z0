@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from 'vitest'
-import { ForeignHrefError, resolveHref } from './index'
+import { ForeignHrefError, resolveHref } from './index.ts'
 
 // What is refused: what a browser's URL parser would do with the joined string, not what the string looks like.
 const refused = [

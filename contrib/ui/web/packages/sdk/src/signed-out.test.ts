@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it, vi } from 'vitest'
-import type { paths } from './__fixtures__/api'
-import { type Control, type WriteMethod, createApiClient, createHypermedia, createTransport, newDraft } from './index'
+import type { paths } from './__fixtures__/api.d.ts'
+import { type Control, type WriteMethod, createApiClient, createHypermedia, createTransport, newDraft } from './index.ts'
 
 const BASE = 'http://app.test/app/api'
 const PROBLEM = { 'Content-Type': 'application/problem+json' }

@@ -18,6 +18,11 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - `z0.EffectExternal` and `z0.EffectPure` are gone (Experimental): nothing ever set them. `Operation.Effect` is `read`, `write` or `high_impact`.
 - `Action.Target()` is gone (Experimental): the row of the action in `z0.Operations` has its `Name`, its field (`Sets`) and the value it leaves there (`To`).
 
+### Added
+
+- The TypeScript client of the API is a package of its own, `@z0/sdk` (`contrib/ui/web/packages/sdk`), with no React; `@z0/ui` depends on it and re-exports it. It is not published.
+- An app outside this repository installs `@z0/sdk` from an archive (`pnpm pack`) and runs it in Node with no DOM types; its [README](contrib/ui/web/packages/sdk/README.md) has a small client, compiled and run by the tests.
+
 ## v0.5.1 - 2026-12-24
 
 ### Fixed

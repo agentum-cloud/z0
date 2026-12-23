@@ -11,8 +11,8 @@
 // then makes the caller handle its absence. The client asks for `application/json` and its types hold that media type only: the hypermedia
 // documents are read through `createHypermedia`.
 import createClient, { type Middleware } from 'openapi-fetch'
-import { failure, isSignInResponse } from './result'
-import type { Transport } from './transport'
+import { failure, isSignInResponse } from './result.ts'
+import type { Transport } from './transport.ts'
 
 export type ApiClient<Paths extends object> = ReturnType<typeof createApiClient<Paths>>
 

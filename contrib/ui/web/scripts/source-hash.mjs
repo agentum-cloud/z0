@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // scripts/source-hash.mjs: writes ../dist.sums (the SHA-256 of each file of dist, below) and ../dist.hash, the hash of everything the build reads (src, index.html, vite.config.ts, tsconfig.json,
-// package.json, the lockfile, pnpm-workspace.yaml, any .env* file, and package.json and src of packages/sdk), so that the Go module can tell, with no Node, that the committed `dist/` is
+// package.json, the lockfile, pnpm-workspace.yaml, any .env* file, and package.json, tsconfig.json and src of packages/sdk), so that the Go module can tell, with no Node, that the committed `dist/` is
 // the build of these sources (contrib/ui/dist_test.go computes the same hash). `pnpm run build` writes it after the build; `--check` only
 // compares and exits 1; `--print --root=<web folder>` prints the hash of another folder (scripts/repro.sh tries it on copies).
 // The hash is the SHA-256 of one line per file, in the order of the paths: `<path relative to web, with />` NUL `<SHA-256 of the file in
@@ -23,7 +23,7 @@ const die = (message) => {
   process.exit(1)
 }
 
-const files = ['index.html', 'package.json', 'packages/sdk/package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'vite.config.ts']
+const files = ['index.html', 'package.json', 'packages/sdk/package.json', 'packages/sdk/tsconfig.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'vite.config.ts']
 for (const entry of readdirSync(root, { withFileTypes: true })) {
   if (entry.name.startsWith('.env') && !entry.isDirectory()) files.push(entry.name) // vite reads .env, .env.production ... into the build
 }

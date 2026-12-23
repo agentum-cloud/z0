@@ -3,7 +3,7 @@
 
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { type Control, type FieldDoc, createHypermedia, createTransport } from './index'
+import { type Control, type FieldDoc, createHypermedia, createTransport } from './index.ts'
 
 // The file is written by the root module's TestTheMembersOfFieldsAndControlsArePinned: what the server puts into a field and into a
 // control of a resource that declares every member, and the two documents it wrote them in.

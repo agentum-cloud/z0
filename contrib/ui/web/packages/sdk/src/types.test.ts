@@ -4,16 +4,16 @@
 import { readFileSync } from 'node:fs'
 import openapiTS, { COMMENT_HEADER, astToString } from 'openapi-typescript'
 import { describe, expect, expectTypeOf, it } from 'vitest'
-import { createApiClient, createTransport, parseChallenge, searchHref } from './index'
-import type { components, paths } from './__fixtures__/api'
-import { bodyOf, exchange } from './__fixtures__/replay'
+import { createApiClient, createTransport, parseChallenge, searchHref } from './index.ts'
+import type { components, paths } from './__fixtures__/api.d.ts'
+import { bodyOf, exchange } from './__fixtures__/replay.ts'
 
 type Schemas = components['schemas']
 
 describe('the generated types', () => {
   it('are those of the committed OpenAPI document (run `pnpm run types` after a new document is recorded)', async () => {
     const document = new URL('__fixtures__/openapi.json', import.meta.url)
-    // The same options as the `types` script in package.json.
+    // The same options as the `types` script in the package.json of the workspace.
     const ast = await openapiTS(document, { defaultNonNullable: false })
     expect(COMMENT_HEADER + astToString(ast)).toBe(readFileSync(new URL('__fixtures__/api.d.ts', import.meta.url), 'utf8'))
   })

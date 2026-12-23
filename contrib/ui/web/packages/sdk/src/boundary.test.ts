@@ -3,8 +3,8 @@
 
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import type { paths } from './__fixtures__/api'
-import { KNOWN_CODES, KNOWN_FIELD_CODES, createApiClient, createHypermedia, createTransport, fieldProblems, newDraft, pointer } from './index'
+import type { paths } from './__fixtures__/api.d.ts'
+import { KNOWN_CODES, KNOWN_FIELD_CODES, createApiClient, createHypermedia, createTransport, fieldProblems, newDraft, pointer } from './index.ts'
 
 // What the SDK does with an answer that is not what the server's documents promise (a gateway, a proxy, a bug): a value, never a throw.
 

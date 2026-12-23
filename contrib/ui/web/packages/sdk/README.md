@@ -1,51 +1,192 @@
 # `@z0/sdk`
 
-The TypeScript client of a z0 API, with no React and no DOM. It is the only code of the UI (`@z0/ui`) that talks to the API: a screen never
-calls `fetch` and never joins a URL; it asks this package. Its one entry is `src/index.ts`; the pnpm root, the lockfile and the checks are those
-of [contrib/ui/web](../../README.md). It is not published.
+The TypeScript client of a [z0](https://github.com/agentum-cloud/z0) API. Use it to write your own user interface, a command line tool or a
+service that talks to a z0 app. It has no React and no DOM: it runs in Node 22 or later and in a browser, and it only needs `fetch`.
 
-| File of `src/` | What it is |
-|---|---|
-| `__fixtures__/` | The documents the tests run on, recorded from the running service: `openapi.json` and `exchanges.json` (the orders example, by `go test -run TestTheUIFixtures` in `examples/orders`), `members.json` (a resource that declares every member, by `go test -run TestTheMembersOfFieldsAndControlsArePinned` in the root module), all written under `Z0_UI_FIXTURES=1`. `api.d.ts` is the types of `openapi.json` (`pnpm run types`), for the tests only: the library exports no types of any app. `replay.ts` plays the exchanges back. |
-| `transport.ts` | `createTransport({baseUrl, fetch?})`: where the API is (`/app/api` in the browser) and the injected `fetch`; every call goes out with `credentials: 'same-origin'` and `redirect: 'manual'`. `resolveHref` puts a document's `href` behind the base and refuses anything that is not a path of the service. |
-| `client.ts` | `createApiClient<paths>(transport, {onUnauthorized?})`: the typed client over the plain JSON (`openapi-fetch`). Paths, parameters and answers are checked by the compiler, against the `paths` the app generated from its own `/openapi.json`. `onUnauthorized` is called once for each answer that is the `unauthorized` case below (the same decision as the hypermedia client's), so the shell can send the person to the login. |
-| `hypermedia.ts`, `documents.ts` | `createHypermedia(transport, {onUnauthorized?})`: `get`, `list` (follows `next`, stops at a page cap), `run(control, body, draft, {confirmed})`; `onUnauthorized` is called when a call's result is `unauthorized`, whatever the call. The documents of `application/vnd.z0+json`: `Doc`, `Control`, `FieldDoc`, `searchHref`. |
-| `draft.ts` | `newDraft()`: one intended change and its `Idempotency-Key`. |
-| `result.ts`, `problem.ts` | What a call gives back and the problem it can be refused with. |
+z0 answers a read with the record, its links and the changes this caller may make now. The SDK follows those links and runs those changes, so
+your code builds no URL and guesses no permission.
 
-When `onUnauthorized` is wired to `location.reload()`, it needs a loop guard: a navigation that is admitted while the API keeps answering 401 would otherwise reload the page forever.
+## Install
+
+The package is not on a registry. Make an archive of it and keep that in your own repository:
+
+```sh
+git clone https://github.com/agentum-cloud/z0 && cd z0/contrib/ui/web
+pnpm install --frozen-lockfile
+pnpm --filter @z0/sdk pack --pack-destination <your app>/vendor
+```
+
+```sh
+cd <your app>
+pnpm add ./vendor/z0-sdk-0.6.0.tgz
+pnpm add -D typescript @types/node openapi-typescript
+```
+
+Commit `vendor/` and your lockfile. The lockfile holds a hash of the archive, so `pnpm install --frozen-lockfile` refuses an altered one.
+
+The examples below compile with `"module": "NodeNext"`, `"strict": true`, `"lib": ["ES2023"]` and `"types": ["node"]`.
+
+## Make the types
+
+The SDK knows no app. The types come from the OpenAPI document of your own service, and you make them again when its schema changes:
+
+```sh
+pnpm exec openapi-typescript https://<your service>/openapi.json -o api.d.ts --default-non-nullable false
+```
+
+Keep `--default-non-nullable false`. Without it a field that has a default is typed as always present, and z0 may hide it from this caller.
+
+## A client
+
+The code below is one small program, for a service that has orders. It is compiled and run by the tests of this package.
+
+### Connect with a token
+
+`createTransport` says where the service is. A program that is not a browser holds a token, and adds it in the `fetch` it gives:
+
+```ts
+// client.ts
+import {
+  type ApiClient,
+  type Doc,
+  type Failure,
+  type Hypermedia,
+  type Result,
+  createApiClient,
+  createHypermedia,
+  createTransport,
+  isWrite,
+  newDraft,
+} from '@z0/sdk'
+import type { components, paths } from './api.js'
+
+export type Order = components['schemas']['order']
+
+export function connect(baseUrl: string, token: string, send: typeof fetch = fetch) {
+  const transport = createTransport({
+    baseUrl, // absolute in Node: https://shop.example.com/api
+    fetch: (input, init) => {
+      const request = new Request(input, init)
+      request.headers.set('Authorization', `Bearer ${token}`)
+      return send(request)
+    },
+  })
+  return { z0: createHypermedia(transport), api: createApiClient<paths>(transport) }
+}
+```
+
+The token goes to `baseUrl` and nowhere else: a link to another place is refused before any request, and a redirect is not followed. In a
+browser, leave `fetch` out: the session cookie of the same origin is sent.
+
+### Read
+
+`list` follows `next` to the last page, 20 pages at most if you do not say. A field this caller may not read is absent, so the compiler makes
+you handle that:
+
+```ts
+export async function orderLines(z0: Hypermedia, href = '/orders'): Promise<string[]> {
+  const orders = await z0.list<Order>(href)
+  if (!orders.ok) throw new Error(explain(orders))
+  return orders.data.items.map(line)
+}
+
+export function line(order: Order): string {
+  return `${order.number ?? '(hidden)'}: ${order.total ?? '(hidden)'}`
+}
+```
+
+### Write
+
+A record lists the changes it allows in `_controls`. A draft is one intended change. When the answer is lost, send the same draft again: the
+service writes once, and the second answer has `replayed: true`.
+
+```ts
+export async function change(z0: Hypermedia, order: Doc<Order>, values: components['schemas']['order_patch']): Promise<Result<Doc<Order> | undefined>> {
+  const patch = order._controls?.patch
+  if (patch === undefined || !isWrite(patch)) throw new Error('this caller may not change this order now')
+  const draft = newDraft()
+  const send = () => z0.run<Order>(patch, values, draft)
+  try {
+    return await send()
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error // `fetch` throws a TypeError when the network fails
+    return await send()
+  }
+}
+```
+
+### What a result can be
+
+A refusal is a value, not an exception. When `ok` is true, `data` is what you asked for. When it is false, `kind` says what to do:
+
+```ts
+export function explain(failure: Failure): string {
+  switch (failure.kind) {
+    case 'conflict': // 412
+      return 'the record changed since it was read: read it again and change what you read'
+    case 'step-up': // 401, the login is too old or too weak
+      return `sign in again, at most ${failure.maxAge ?? 0} seconds ago`
+    case 'unauthorized': // any other 401, or a sign-in page in front of the service
+      return 'the token is missing, wrong or expired'
+    case 'problem': // everything else: branch on the code
+      return [failure.problem.code, failure.problem.detail ?? failure.problem.title, ...failure.fields.keys()].join(' ')
+  }
+}
+```
+
+### Plain JSON
+
+`createApiClient` calls an operation by its path. The compiler checks the path, the parameters and the answer against your `api.d.ts`:
+
+```ts
+export async function orderNumber(api: ApiClient<paths>, id: string): Promise<string | undefined> {
+  const { data, response } = await api.GET('/orders/{id}', { params: { path: { id } } })
+  if (data === undefined) throw new Error(`the service answered ${response.status}`)
+  return data.number
+}
+```
+
+### Run it
+
+```ts
+// main.ts
+import { connect, orderLines } from './client.js'
+
+const { Z0_URL, Z0_TOKEN } = process.env
+if (Z0_URL === undefined || Z0_TOKEN === undefined) throw new Error('set Z0_URL and Z0_TOKEN')
+for (const line of await orderLines(connect(Z0_URL, Z0_TOKEN).z0)) console.log(line)
+```
+
+```sh
+pnpm exec tsc && Z0_URL=https://shop.example.com/api Z0_TOKEN=... node main.js
+```
 
 ## Rules
 
-- **Hrefs.** An `href` of a document is a path of the service (`/orders/…`). Give it to the SDK as it is; the transport adds the base. Never write
-  `'/orders/' + id`: follow `self`, `next`, the edge's link or a control's `href`. A `search` control's query is built by `searchHref`.
-- **Results, not exceptions.** `get`, `list` and `run` return `Result<T>` for everything the server may answer: `ok: true` with `data`, `etag`,
-  `location`, `replayed`; or `ok: false` with `kind`:
-  - `conflict` (412): the record changed since the version the caller saw. The answer holds no record: read the record again from its `self` and merge.
-  - `step-up` (401 `insufficient_user_authentication`): `maxAge` (a whole number of seconds) and `acrValues` say how fresh a login must be; send the person to sign in again.
-  - `unauthorized` (any other 401, a redirect the SDK did not follow, a 200 page of HTML in front of the service): no session; the shell reloads to the login.
-  - `problem`: every other refusal, and an answer that is no document of the service (`code` `unreadable`); branch on `problem.code`
-    (`KNOWN_CODES` is a hint, a service may send others). `fields` holds the faults of the body by JSON Pointer, several for one field; `pointer('total')` is `/total`.
-  A success with no body (a 204) has `data` undefined, and `run` types it so. The typed client answers the same cases the same way: a redirect or a
-  page of HTML becomes a 401 whose `error` is a problem with `code` `unreadable` (`response.status` 401), never a throw.
-- **Errors the SDK throws.** What the server never answers, so a bug or an offline browser, not a result: `ForeignHrefError` (an href that is not a path
-  under the base), `DraftChangedError` (a draft sent twice with another body), `UnsupportedMethodError` (`run` of a control that is no POST, PUT,
-  PATCH or DELETE), `HighImpactNotConfirmedError` (see High impact below), `RangeError` (`pages` is not a whole number from 1 to `MAX_PAGES`), and the
-  network error of `fetch`.
-- **High impact.** `run` refuses a `high_impact` control unless the call says `{ confirmed: true }`. The screen owes the person's confirmation first
- ; a screen that passes the flag without asking has no excuse the SDK can see.
-- **Versions.** A control of a record carries `If-Match` with the version of the document it came from, and `run` sends every header a control lists,
-  except `Accept`, `Content-Type` and `Idempotency-Key`, which are the SDK's. After a `conflict`, read the record again and run the control of what you read.
-- **Drafts.** Make a draft when a form is drawn and keep it until the change is saved. A double submit or a resend after a lost answer sends the same
-  `Idempotency-Key`, so the server writes once and answers `replayed: true`. A draft carries one request (its method, href and body, keys in any order):
-  a changed body needs a new draft. `newDraft` uses `crypto.randomUUID`, which a browser offers on a secure context only; the session cookie (`__Host-`)
-  needs HTTPS anyway.
-- **Masks.** A field the person may not read is absent from a record, so every member but `id`, `version`, `created_at` and `updated_at` is optional in
-  the types. Never assert it away (`!`, `as`): check it. `_fields` still lists a masked field, and `_controls` is empty when nothing may be done.
-  A field of `_fields` with `readOnly` is never written by the client (a form skips it before `required`); `writeOnly` is written and never shown back.
-- **Types.** The library has no types of an app: generate them from the assembled service,
-  `openapi-typescript <service>/openapi.json -o api.d.ts --default-non-nullable false`, and give them as `createApiClient<paths>`. Without
-  `--default-non-nullable false` a field that has a `default` would be typed present, and a mask can hide it. After the server's schema changes, record
-  the fixtures again and run `pnpm run types`: `pnpm run test` fails while `api.d.ts` differs from `__fixtures__/openapi.json`, the Go test of the
-  example fails while that document or an exchange differs from what the app answers, and `members.test.ts` fails when a field or a control carries a
-  member the SDK does not list.
+- **Links.** An `href` of a document is a path of the service (`/orders/…`). Give it to the SDK as it is; the transport adds the base. Never write
+  `'/orders/' + id`: follow `self`, `next`, the edge's link or a control's `href`. `link(doc, 'self')` reads one; `searchHref` builds the query of a
+  `search` control.
+- **Results.** `get`, `list` and `run` return `ok: true` with `data`, `etag`, `location` and `replayed`, or `ok: false` with `kind`, `problem` and `fields`:
+  - `conflict` (412): the answer holds no record. Read the record again from its `self` and run the control of what you read.
+  - `step-up` (401 `insufficient_user_authentication`): `maxAge` (a whole number of seconds) and `acrValues` say how fresh the login must be.
+  - `unauthorized`: any other 401, a redirect the SDK did not follow, or a page of HTML where JSON was owed. The SDK never tries again without the
+    credential. `createHypermedia` and `createApiClient` take `onUnauthorized`, called once for each such answer. If it reloads a page, guard it
+    against a loop.
+  - `problem`: every other refusal, and an answer that is no document of the service (`code` `unreadable`). `KNOWN_CODES` is a hint: a service may send
+    others. `fields` holds the faults of the body by JSON Pointer, several for one field; `pointer('total')` is `/total`.
+  - An answer with no body (a 204) has `data` undefined.
+  - The typed client does not throw for a refusal either: `data` is undefined and `response.status` says why (401 for a redirect or a page of HTML too).
+- **Errors the SDK throws.** A bug or a failed network, never an answer of the service: `ForeignHrefError` (an href that is not a path under the base),
+  `DraftChangedError` (a draft sent again with another body), `UnsupportedMethodError` (`run` of a control that is no POST, PUT, PATCH or DELETE),
+  `HighImpactNotConfirmedError`, `RangeError` (`pages` is not a whole number from 1 to `MAX_PAGES`), and the error of `fetch`.
+- **High impact.** `run` refuses a `high_impact` control unless you pass `{ confirmed: true }`. Ask the person first.
+- **Versions.** A control of a record carries `If-Match` with the version you read. `run` sends every header a control lists, except `Accept`,
+  `Content-Type` and `Idempotency-Key`, which are the SDK's.
+- **Drafts.** Make a draft when a form is drawn and keep it until the change is saved. It carries one request (its method, href and body, keys in any
+  order): a changed body needs a new draft. In a browser `newDraft` needs HTTPS (`crypto.randomUUID`).
+- **Hidden fields.** Every member but `id`, `version`, `created_at` and `updated_at` is optional in the types. Check it; never assert it away (`!`,
+  `as`). `_fields` still lists a hidden field, and `_controls` is empty when nothing may be done. A field of `_fields` with `readOnly` is never
+  written by the client; `writeOnly` is written and never shown back.
+
+The documents themselves are described in [docs/hypermedia.md](https://github.com/agentum-cloud/z0/blob/main/docs/hypermedia.md). Licence:
+Apache-2.0.

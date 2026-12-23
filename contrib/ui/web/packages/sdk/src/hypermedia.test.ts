@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, expectTypeOf, it } from 'vitest'
-import { type Control, type WriteMethod, DraftChangedError, createHypermedia, createTransport, fieldProblems, link, newDraft, pointer } from './index'
-import type { components } from './__fixtures__/api'
-import { UUID_V4, bodyOf, exchange, replayFetch, urlOf } from './__fixtures__/replay'
+import { type Control, type WriteMethod, DraftChangedError, createHypermedia, createTransport, fieldProblems, link, newDraft, pointer } from './index.ts'
+import type { components } from './__fixtures__/api.d.ts'
+import { UUID_V4, bodyOf, exchange, replayFetch, urlOf } from './__fixtures__/replay.ts'
 
 type Order = components['schemas']['order']
 

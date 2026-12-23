@@ -3,7 +3,7 @@
 
 // A refused request is a problem (RFC 9457, docs/hypermedia.md section 7); a 401 also carries a challenge (RFC 6750, RFC 9470).
 // The answer of a gateway or a proxy may be anything: what the SDK hands on is checked member by member, never cast.
-import { isRecord } from './json'
+import { isRecord } from './json.ts'
 
 /** The codes of a problem document the service lists (the OpenAPI document of the service is their source: a test compares them). */
 export const KNOWN_CODES = [

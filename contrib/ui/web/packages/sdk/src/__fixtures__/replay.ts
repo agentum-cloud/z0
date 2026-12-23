@@ -37,7 +37,7 @@ export function bodyOf(name: string): unknown {
 }
 
 /** The URL a fake `fetch` was asked for: a string, a URL or a Request. */
-export function urlOf(input: RequestInfo | URL): string {
+export function urlOf(input: string | URL | Request): string {
   return input instanceof Request ? input.url : String(input)
 }
 

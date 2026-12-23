@@ -15,7 +15,8 @@ import { restrictedGlobals, restrictedImports, restrictedSyntax } from './eslint
 const source = ['src/**/*.{ts,tsx}', 'packages/sdk/src/**/*.{ts,tsx}']
 
 export default defineConfig(
-  globalIgnores(['dist/**', 'lib/**', 'node_modules/**', 'packages/sdk/src/__fixtures__/**', 'eslint-rules/fixtures/**']),
+  // (packages/sdk/headless is compiled where the package is installed: scripts/headless.sh)
+  globalIgnores(['dist/**', 'lib/**', 'packages/sdk/lib/**', 'packages/sdk/headless/**', 'node_modules/**', 'packages/sdk/src/__fixtures__/**', 'eslint-rules/fixtures/**']),
 
   // A disable directive that matches nothing is an error, and one that matches needs its reason (`-- why`), in every file.
   {

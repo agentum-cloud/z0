@@ -15,8 +15,8 @@ import {
   isWrite,
   newDraft,
   searchHref,
-} from './index'
-import { UUID_V4, replayFetch, urlOf } from './__fixtures__/replay'
+} from './index.ts'
+import { UUID_V4, replayFetch, urlOf } from './__fixtures__/replay.ts'
 
 // What `run` and `list` hold the screens to: the SDK is the one chokepoint of every screen, an AI-written one included.
 
