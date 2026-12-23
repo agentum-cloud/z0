@@ -13,9 +13,6 @@ import (
 	"github.com/agentum-cloud/z0/internal/versionlife"
 )
 
-// resFlow is the resource of the flows. A table may name one by its name, as a flow names a table; decision imports no flow package.
-const resFlow = "flow"
-
 // flowRefOps are the places a table may write {"flow": name}: the value of these operators on these fields. The list operators take it as
 // a member of the list. Anywhere else it is [FaultFlowRefMisplaced]. The stamps hold the actor of a write, which for a run is its flow's id,
 // so "a run of flow F wrote it" is created_by eq {"flow": "F"} (S3), on the record, the stored one ($old.) and the one a write leaves ($new.).
@@ -105,12 +102,12 @@ func (r *flowRefs) place(v any, ptr string, list bool) any {
 // is not there (the same question as a flow's step naming a table: flow.catalogue.decision). own is core's declaration of the seed, which has no
 // actor for a rule to judge: it reads the flows it made itself.
 func (j *Judge) flowID(ctx context.Context, name string, own bool) (string, bool) {
-	rows, err := model.ReaderFrom(ctx).List(resFlow, 1, model.CondEq("name", name))
+	rows, err := model.ReaderFrom(ctx).List(model.ResFlow, 1, model.CondEq("name", name))
 	if err != nil || len(rows) != 1 {
 		return "", false
 	}
 	id := versionlife.Str(rows[0], "id")
-	if !own && j.core(ctx, model.Request{Resource: resFlow, Op: model.OpGet, ID: id, Old: rows[0]}) != nil {
+	if !own && j.core(ctx, model.Request{Resource: model.ResFlow, Op: model.OpGet, ID: id, Old: rows[0]}) != nil {
 		return "", false
 	}
 	return id, true

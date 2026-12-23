@@ -89,9 +89,9 @@ const OutboxView = `CREATE OR REPLACE VIEW outbox_messages AS SELECT
 FROM z0_outbox`
 
 // OutboxRevision and OutboxRevisionTrigger are the counter of a row of the outbox: a row is written at revision 1 (the column's default), and
-// every UPDATE of it, whatever statement makes it (a claim, a Retry, a Wait, a Bury, a Done, a requeue, a hand-written one), takes the revision
+// every UPDATE of it, whatever statement makes it (a claim, a Fail, a Wait, a Bury, a Done, a requeue, a hand-written one), takes the revision
 // before it plus one, whatever the statement sets; nothing resets it and a message_id is never reused, so a revision never repeats on a row.
-// It is the stamp an approval of an outbox move binds (the version of outbox_message): an approval of a dead row at revision n acts on that
+// It is the stamp an approval of an action on an outbox row binds (the version of outbox_message): an approval of a dead row at revision n acts on that
 // state only. Raw SQL, written with OutboxView (Atlas plans tables only); the body is a quoted string, so the file's splitting of statements
 // meets no dollar quote.
 // Law: OverridePaths.outbox_right_revision
@@ -113,7 +113,7 @@ type Event struct {
 	Version    int64     // the record's version after the write
 	Actor      string    // who wrote ("" when no actor)
 	At         time.Time // when the write committed (created_at)
-	Action     string    // the name of the declared move the write was, "" for none; stored in the column action
+	Action     string    // the name of the declared action the write was, "" for none; stored in the column action
 	RequestID  string    // the id of the request that made the write ("" when none was set)
 	InternalBy string    // the Name of the handler whose api made the write (Request.Handler), "" for any other write; stored in the column internal_by
 	Kind       Kind      // the kind of the principal that wrote ("" when unknown); stored in the column kind
@@ -122,8 +122,8 @@ type Event struct {
 	Attempt    int       // which delivery of this row this is, 1 for the first; a wait does not count; set by the runner, not stored
 }
 
-// Type is the CloudEvents type: the resource and the move the write was, else its operation. It names one pair: a resource
-// name has no ".", and no move may take the name of an Op (ReservedActions).
+// Type is the CloudEvents type: the resource and the action the write was, else its operation. It names one pair: a resource
+// name has no ".", and no action may take the name of an Op (ReservedActions).
 func (e Event) Type() string { return e.Resource + "." + cmp.Or(e.Action, string(e.Op)) }
 
 // UnmarshalJSON refuses: the default decoder would match "id" to ID and fill nothing else, with no error.
@@ -195,24 +195,24 @@ type OutboxTx interface {
 	// EnqueueAll writes the rows ms (the ID and Handler of each set by the caller) as pending with no attempt, due at their At, in
 	// this transaction, with one statement.
 	EnqueueAll(ms []Message) error
-	// Claim takes, in one statement, up to len(runners) rows of handler that are pending and due, or claimed with a lease that ended,
+	// Claim takes, in one statement, up to len(claims) rows of handler that are pending and due, or claimed with a lease that ended,
 	// earliest due first, and only while the Store's own instance is live and runs handler (its heartbeat named it within InstanceLive): it
-	// takes nothing otherwise. Each row it takes is claimed under its own entry of runners (the claim id, its claimed_by), none twice: it sets
+	// takes nothing otherwise. Each row it takes is claimed under its own entry of claims (the claim id, its claimed_by), none twice: it sets
 	// claimed, that id, the lease end now+lease and one more attempt. It counts attempts and never limits them: the caller buries the
 	// message that has made too many. Two claims never get the same row from two overlapping transactions, and a row of another handler never.
-	Claim(runners []string, handler string, now time.Time, lease time.Duration) ([]Message, error)
+	Claim(claims []string, handler string, now time.Time, lease time.Duration) ([]Message, error)
 	// Done marks the row delivered, whatever its status and whoever holds it: a success is never lost, even when the
 	// lease ended, or the row was retried or buried meanwhile. It changes nothing (held is false) when the row is
-	// delivered already or is gone. runner is the claim id of the caller, kept for symmetry with Retry and Bury.
-	Done(id, handler, runner string) (held bool, err error)
-	// Retry puts the claimed row back to pending, due at due, with the error of the failed delivery; held is false
-	// when runner, the claim id, no longer holds it.
-	Retry(id, handler, runner string, due time.Time, lastErr string) (held bool, err error)
+	// delivered already or is gone. claim is the claim id of the caller, kept for symmetry with Fail and Bury.
+	Done(id, handler, claim string) (held bool, err error)
+	// Fail puts the claimed row back to pending, due at due, with the error of the failed delivery; held is false
+	// when claim no longer holds it. It is not the action retry of an operator, which puts a dead row back (Store.OutboxSteps).
+	Fail(id, handler, claim string, due time.Time, lastErr string) (held bool, err error)
 	// Wait puts the claimed row back to pending, due at due, and gives the attempt of the claim back: a handler that
-	// asked to be called again later has not failed. held is false when the runner no longer holds it.
-	Wait(id, handler, runner string, due time.Time) (held bool, err error)
+	// asked to be called again later has not failed. held is false when claim no longer holds it.
+	Wait(id, handler, claim string, due time.Time) (held bool, err error)
 	// Bury marks the claimed row dead: it is never claimed again.
-	Bury(id, handler, runner, lastErr string) (held bool, err error)
+	Bury(id, handler, claim, lastErr string) (held bool, err error)
 	// Message returns the row (id, handler), whatever its status.
 	Message(id, handler string) (m Message, ok bool, err error)
 	// PurgeOutbox forgets delivered rows written before the given time, at most PurgeBatch of them, and says how many: a caller that got

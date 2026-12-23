@@ -29,13 +29,6 @@ const (
 	DigestTTL = 24 * time.Hour
 	// DigestBodyBytes is the random bytes of a value; its text is 43 characters of base64url.
 	DigestBodyBytes = 32
-	// ActivateAction is the name of the core move that makes the value of a pending record.
-	ActivateAction = "activate"
-	// RegenerateAction is the name of the core move that makes a new value of an active record, keeping the old digest for a window.
-	RegenerateAction = "regenerate"
-	// CoreOwner is the owner of the Only entry {res, activate} of a Digest resource (Resource.Only): the write the activate's route makes,
-	// marked by the engine on that record alone. No handler Name can be it (a Name is [a-z][a-z0-9_]*), and no Request.Handler ever is.
-	CoreOwner = "z0:core"
 )
 
 // DigestPattern is the Pattern of a Digest the Hook sets (Field.HookDigest): lowercase hex of 32 bytes, as DigestHex makes it.

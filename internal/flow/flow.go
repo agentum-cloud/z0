@@ -13,17 +13,6 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// The seven resources of the flow engine.
-const (
-	ResFlow    = "flow"
-	ResVersion = "flow_version"
-	ResRun     = "flow_run"
-	ResStep    = "flow_step"
-	ResWait    = "flow_wait"
-	ResScan    = "flow_scan"
-	ResTask    = "flow_task"
-)
-
 // HandlerName is the Name of the outbox handler of the engine: the one writer of the runs, the steps and the waits. A write is the engine's own
 // bookkeeping when it comes through the api of that handler (Request.Handler is this name).
 const HandlerName = "z0_flow"
@@ -59,7 +48,7 @@ func ScheduleDue(key string) (time.Time, bool) {
 	return t, err == nil
 }
 
-// FieldActivatedAt is the field of a flow that holds the instant of its latest activation: every activation stamps it (the instant of the move, the At of the
+// FieldActivatedAt is the field of a flow that holds the instant of its latest activation: every activation stamps it (the instant of the action, the At of the
 // outbox row it leaves), and no client writes it. A date (`at`) at or before it never makes a run of the version in force, and the row of an earlier
 // activation, delivered late, ends. A schedule is bound by FieldScheduleStartedAt instead.
 const FieldActivatedAt = "activated_at"
@@ -142,15 +131,15 @@ type Sending struct {
 // Landing is L: the deadline of a send, and as long again for a request that left to be accepted.
 func (s Sending) Landing() time.Duration { return 2 * s.Deadline }
 
-// Drives says a move of a run is one the driver goes on from: retry, compensate and resume, and a settle whose claim (run, the record the move
+// Drives says an action of a run is one the driver goes on from: retry, compensate and resume, and a settle whose claim (run, the record the action
 // left) says the step landed, after which the driver itself moves the run on by retry. A settle that did not land leaves the run to a person.
 // Law: FlowSettle.settle_landed_continues
-func Drives(move string, run map[string]any) bool {
-	if move == ActionSettle {
+func Drives(action string, run map[string]any) bool {
+	if action == ActionSettle {
 		c, _ := run[FieldSettlement].(map[string]any)
 		return c["landed"] == true
 	}
-	return move == ActionRetry || move == ActionCompensate || move == ActionResume
+	return action == ActionRetry || action == ActionCompensate || action == ActionResume
 }
 
 // The kinds of key a run's token carries (claim key): a forward call (the key run:step:try) and, for compensation, an undo.

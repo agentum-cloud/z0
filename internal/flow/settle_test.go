@@ -29,7 +29,7 @@ func (r *txReader) Get(_, id string) (map[string]any, bool, error) {
 	return m, ok, nil
 }
 func (r *txReader) List(res string, _ int, _ ...model.Cond) ([]map[string]any, error) {
-	if res == ResWait {
+	if res == model.ResFlowWait {
 		return r.waits, nil
 	}
 	return r.rows, nil
@@ -184,7 +184,7 @@ func TestSettleRun(t *testing.T) {
 		switch queued := *q; {
 		case c.code != "" && queued != nil:
 			t.Errorf("%s: refused, and queued %v", c.name, queued)
-		case c.code == "" && (len(queued) != 3 || queued[0] != ResStep || queued[1] != c.row || !jsonEq(queued[2], c.patch)):
+		case c.code == "" && (len(queued) != 3 || queued[0] != model.ResFlowStep || queued[1] != c.row || !jsonEq(queued[2], c.patch)):
 			t.Errorf("%s: queued %v, want %s %v", c.name, queued, c.row, c.patch)
 		}
 	}
@@ -468,7 +468,7 @@ func TestLandingIsTwiceTheDeadline(t *testing.T) {
 func TestTheHooksOfTheFlowResources(t *testing.T) {
 	t.Parallel()
 	var rs []model.Resource
-	for _, n := range []string{ResFlow, ResVersion, ResRun, ResStep, ResWait, ResScan, ResTask, "other"} {
+	for _, n := range []string{model.ResFlow, model.ResFlowVersion, model.ResFlowRun, model.ResFlowStep, model.ResFlowWait, model.ResFlowScan, model.ResFlowTask, "other"} {
 		rs = append(rs, model.Resource{Name: n})
 	}
 	out := Hooks(rs, func(context.Context, model.Request) error { return nil }, nil, nil, func() Sending { return Sending{} }, nil)

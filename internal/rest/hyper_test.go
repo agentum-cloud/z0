@@ -350,7 +350,7 @@ func TestTheEntry(t *testing.T) {
 		}
 	}
 	for _, accept := range []string{"application/json", "text/html", mediaHyper + ";q=0", "application/json, text/plain"} {
-		if w := call(h, "GET", "/", "", map[string]string{"Accept": accept}); w.Code != 406 || codeOf(t, w) != codeNotAcceptable {
+		if w := call(h, "GET", "/", "", map[string]string{"Accept": accept}); w.Code != 406 || codeOf(t, w) != model.CodeNotAcceptable {
 			t.Errorf("Accept %q: %d %s", accept, w.Code, w.Body)
 		}
 	}
@@ -558,14 +558,14 @@ func TestADeletedRecordIsADocumentAtItsSelf(t *testing.T) {
 		t.Errorf("plain JSON: %d, want 404", w.Code)
 	}
 	for _, path := range []string{"/tickets/" + someID, "/tickets/not-an-id"} {
-		if w := call(h, "GET", path, "", asHyper); w.Code != 404 || codeOf(t, w) != codeNotFound {
+		if w := call(h, "GET", path, "", asHyper); w.Code != 404 || codeOf(t, w) != model.CodeNotFound {
 			t.Errorf("%s: %d %s", path, w.Code, w.Body)
 		}
 	}
 	// the difference is deliberate, with the parameter too: plain JSON does not find a deleted record, hypermedia shows it
 	for _, q := range []string{"", "?include_deleted=true"} {
 		p, hy := call(h, "GET", "/tickets/"+id+q, "", nil), call(h, "GET", "/tickets/"+id+q, "", asHyper)
-		if p.Code != 404 || codeOf(t, p) != codeNotFound || hy.Code != 200 || doc(t, hy)["deleted_at"] == nil {
+		if p.Code != 404 || codeOf(t, p) != model.CodeNotFound || hy.Code != 200 || doc(t, hy)["deleted_at"] == nil {
 			t.Errorf("%q: plain JSON %d, hypermedia %d, want 404 and 200", q, p.Code, hy.Code)
 		}
 	}

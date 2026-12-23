@@ -58,7 +58,7 @@ func Nodes(rs []model.Resource, opts ...Option) (map[string]Node, error) {
 			case model.BodyRead:
 				in = op.Read.Body
 			}
-			if form, ok := in.(map[string]any); ok && op.Body != model.BodyRead { // the form of a record, a create, a patch or a move
+			if form, ok := in.(map[string]any); ok && op.Body != model.BodyRead { // the form of a record, a create, a patch or an action
 				n.Fields = model.FieldDocs(r, plurals, form)
 			}
 			switch {
@@ -184,7 +184,7 @@ func CataloguePage[T any](rs []model.Resource, ops []T, resourceOf func(T) strin
 		name := q.Get("resource")
 		_, byView := q["view"]
 		if len(q["resource"]) > 1 || len(q["view"]) > 1 || len(q) != len(q["resource"])+len(q["view"]) || byView && q.Get("view") != "compact" {
-			problem(w, http.StatusBadRequest, codeInvalidQuery, "the parameters of the catalogue are resource and view=compact, each once")
+			problem(w, http.StatusBadRequest, model.CodeInvalidQuery, "the parameters of the catalogue are resource and view=compact, each once")
 			return
 		}
 		doc := struct {
@@ -193,7 +193,7 @@ func CataloguePage[T any](rs []model.Resource, ops []T, resourceOf func(T) strin
 			Resources  []resourceDoc `json:"resources"`
 		}{Operations: []T{}, Problems: problemTable, Resources: []resourceDoc{}}
 		if _, ok := q["resource"]; ok && !slices.ContainsFunc(rs, func(r model.Resource) bool { return r.Name == name }) {
-			problem(w, http.StatusBadRequest, codeInvalidQuery, "resource "+name+" is not a resource of the service")
+			problem(w, http.StatusBadRequest, model.CodeInvalidQuery, "resource "+name+" is not a resource of the service")
 			return
 		}
 		_, byName := q["resource"]
@@ -226,7 +226,7 @@ func CataloguePage[T any](rs []model.Resource, ops []T, resourceOf func(T) strin
 		}
 		b, err := json.Marshal(out)
 		if err != nil {
-			problem(w, http.StatusInternalServerError, codeInternal, "the catalogue could not be written")
+			problem(w, http.StatusInternalServerError, model.CodeInternal, "the catalogue could not be written")
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")

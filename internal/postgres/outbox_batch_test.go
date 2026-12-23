@@ -161,7 +161,7 @@ func TestAStaleEndOfALostClaimChangesNothing(t *testing.T) {
 	t.Parallel()
 	ends := map[string]func(tx model.OutboxTx, id, by string) (bool, error){
 		"retry": func(tx model.OutboxTx, id, by string) (bool, error) {
-			return tx.Retry(id, "h", by, base.Add(time.Hour), "x")
+			return tx.Fail(id, "h", by, base.Add(time.Hour), "x")
 		},
 		"wait": func(tx model.OutboxTx, id, by string) (bool, error) { return tx.Wait(id, "h", by, base.Add(time.Hour)) },
 		"bury": func(tx model.OutboxTx, id, by string) (bool, error) { return tx.Bury(id, "h", by, "x") },

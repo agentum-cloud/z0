@@ -6,6 +6,8 @@ package rest
 import (
 	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // Bodies RFC 7493 (I-JSON) refuses: a repeated member name, text that is not UTF-8 and a lone surrogate. Each is a 400
@@ -29,7 +31,7 @@ func TestAStrictBodyIsRefusedWhereverItIsRead(t *testing.T) {
 			{"batch", "POST", "/batch", `{"operations":[{"resource":"orders","op":"create","body":` + c.body + `}]}`},
 		} {
 			w := do(h, req.method, req.path, req.body)
-			if d := parse(t, w.Body.String()).Detail; w.Code != 400 || codeOf(t, w) != codeInvalidBody || !strings.Contains(d, c.rule) || !strings.HasSuffix(d, c.at) {
+			if d := parse(t, w.Body.String()).Detail; w.Code != 400 || codeOf(t, w) != model.CodeInvalidBody || !strings.Contains(d, c.rule) || !strings.HasSuffix(d, c.at) {
 				t.Errorf("%s in a %s body: %d %s, want invalid_body saying %q at %s", c.name, req.how, w.Code, w.Body, c.rule, c.at)
 			}
 		}
@@ -48,7 +50,7 @@ func TestAValidBodyStillPasses(t *testing.T) {
 		t.Fatalf("a valid body: %d %s", w.Code, w.Body)
 	}
 	for _, body := range []string{`{"number":"a"} x`, `{"number":"a"}{}`, `null`, `[]`, `{"number":`} {
-		if w := do(h, "POST", "/orders", body); w.Code != 400 || codeOf(t, w) != codeInvalidBody {
+		if w := do(h, "POST", "/orders", body); w.Code != 400 || codeOf(t, w) != model.CodeInvalidBody {
 			t.Errorf("%q: %d %s, want 400 invalid_body", body, w.Code, w.Body)
 		}
 	}

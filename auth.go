@@ -18,6 +18,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	dec "github.com/agentum-cloud/z0/internal/decision"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/rest"
 	"github.com/modelcontextprotocol/go-sdk/auth"
@@ -335,7 +336,9 @@ func (a authConfig) admit(ctx context.Context, token, aud string) (Principal, in
 	// The claims of a flow's run are core's own: only the engine puts them on a call (runCall), so a token kind run always has a run behind it and
 	// its guard. No token a verifier accepts carries them (docs/flow.md).
 	p.Claims = maps.Clone(p.Claims)
-	maps.DeleteFunc(p.Claims, func(k string, v any) bool { return slices.Contains(runClaims, k) || k == "token_kind" && v == "run" })
+	maps.DeleteFunc(p.Claims, func(k string, v any) bool {
+		return slices.Contains(runClaims, k) || k == "token_kind" && v == dec.TokenRun
+	})
 	return p, 0
 }
 

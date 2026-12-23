@@ -57,7 +57,7 @@ func (a *rowsAPI) no(t *testing.T) map[string]any {
 
 // own is a refusal of the step's own call by the row locked of the refunds.
 func own() *model.Refusal {
-	return &model.Refusal{Resource: "refund", Top: true, Why: &model.Why{Table: "refund", Row: "locked", Code: model.CodeRefused}}
+	return &model.Refusal{Resource: "refund", Top: true, Why: &model.Why{Table: "refund", Row: "locked", Code: model.CodeForbidden}}
 }
 
 // TestTheMatchReadsTheJudgementNotTheWire (FlowExpect rule 1): the driver keeps the row of the refusal the engine hands it for the step's own
@@ -77,7 +77,7 @@ func TestTheMatchReadsTheJudgementNotTheWire(t *testing.T) {
 		AsCall: func(ctx context.Context, _ map[string]any, _, _, _ string) context.Context { return ctx },
 		MayCall: func(ctx context.Context, _ model.Request, _ map[string]any, _, _ string) error {
 			if _, j := model.Asked(ctx); j != nil {
-				j.Refusal = &model.Refusal{Resource: "payout", Top: true, Why: &model.Why{Row: "locked", Code: model.CodeRefused}}
+				j.Refusal = &model.Refusal{Resource: "payout", Top: true, Why: &model.Why{Row: "locked", Code: model.CodeForbidden}}
 			}
 			return model.ErrForbidden
 		},
@@ -98,7 +98,7 @@ func TestTheMatchReadsTheJudgementNotTheWire(t *testing.T) {
 		"handed, a 403":      {http.StatusForbidden, own(), map[string]any{"code": fl.IncidentNotAllowed, "row": "locked", fl.ExpectedKey: true}},
 		"the wire alone":     {http.StatusForbidden, nil, map[string]any{"code": "forbidden"}},
 		"handed, not a 403":  {http.StatusNotFound, own(), map[string]any{"code": "forbidden"}},
-		"handed, not listed": {http.StatusForbidden, &model.Refusal{Resource: "refund", Top: true, Why: &model.Why{Row: "frozen", Code: model.CodeRefused}}, map[string]any{"code": "forbidden", "row": "frozen"}},
+		"handed, not listed": {http.StatusForbidden, &model.Refusal{Resource: "refund", Top: true, Why: &model.Why{Row: "frozen", Code: model.CodeForbidden}}, map[string]any{"code": "forbidden", "row": "frozen"}},
 	} {
 		api := &rowsAPI{call: func(w http.ResponseWriter, r *http.Request) {
 			if j := model.AnsweredFrom(r.Context()); j != nil {
@@ -137,7 +137,7 @@ func TestRowOfKeepsOnlyTheStepsOwnRow(t *testing.T) {
 	t.Parallel()
 	s := fl.Step{Operation: "pay_refund", ExpectRows: []string{"locked"}}
 	ref := func(f func(*model.Refusal)) *model.Refusal {
-		r := &model.Refusal{Resource: "refund", Top: true, Why: &model.Why{Table: "refund", Row: "locked", Code: model.CodeRefused}}
+		r := &model.Refusal{Resource: "refund", Top: true, Why: &model.Why{Table: "refund", Row: "locked", Code: model.CodeForbidden}}
 		f(r)
 		return r
 	}
@@ -170,7 +170,7 @@ func TestRowOfKeepsOnlyTheStepsOwnRow(t *testing.T) {
 	}
 	// the control: without the mark the nested refusal is the same answer as the step's own
 	deep := ref(func(r *model.Refusal) { r.Top = false })
-	if deep.Resource != "refund" || deep.Why.Row != "locked" || deep.Why.Code != model.CodeRefused {
+	if deep.Resource != "refund" || deep.Why.Row != "locked" || deep.Why.Code != model.CodeForbidden {
 		t.Errorf("the control shows no hazard")
 	}
 }

@@ -35,18 +35,18 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 	edges := slices.ContainsFunc(rs, func(r model.Resource) bool { return len(r.Inbound) > 0 })
 	var omit []string // the codes the service cannot answer with
 	if !edges {
-		omit = append(omit, codeReferenced, model.CodeUnknownReference)
+		omit = append(omit, model.CodeReferenced, model.CodeUnknownReference)
 	}
 	if !slices.ContainsFunc(rs, func(r model.Resource) bool {
 		return slices.ContainsFunc(r.Fields, func(f model.Field) bool { return f.Type == model.Ref && f.Target == r.Name })
 	}) {
-		omit = append(omit, codeChainTooDeep)
+		omit = append(omit, model.CodeChainTooDeep)
 	}
 	if !cfg.bearer {
-		omit = append(omit, codeUnauthorized, codeStepUp)
+		omit = append(omit, model.CodeUnauthorized, model.CodeInsufficientUserAuthentication)
 	}
 	if !slices.ContainsFunc(rs, func(r model.Resource) bool { return r.Hook != nil }) {
-		omit = append(omit, codeHookRefused)
+		omit = append(omit, model.CodeHookRefused)
 	}
 	fieldCodes := model.FieldCodes
 	for code, has := range map[string]func(model.Resource, model.Field) bool{
@@ -69,7 +69,10 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 		fieldCodes = slices.DeleteFunc(slices.Clone(fieldCodes), func(c string) bool { return c == model.CodeFileUnavailable })
 	}
 	if !slices.ContainsFunc(rs, func(r model.Resource) bool { return len(r.Actions) > 0 }) {
-		fieldCodes = slices.DeleteFunc(slices.Clone(fieldCodes), func(c string) bool { return c == model.CodeActionRefused })
+		omit = append(omit, model.CodeActionRefused)
+	}
+	if !slices.ContainsFunc(rs, model.Resource.OnOutbox) {
+		omit = append(omit, model.CodeStale)
 	}
 	paths, schemas := obj{}, obj{}
 	for _, r := range rs {
@@ -333,7 +336,7 @@ func specSuccess(r model.Resource, op operation, ref obj) obj {
 			headers["Location"] = obj{"description": "the URL of the new record", "schema": obj{"type": "string"}}
 		}
 		answer := ref
-		if _, digest := r.DigestField(); digest && (op.Op == model.OpCreate || op.Action != nil && (op.Action.Name == model.ActivateAction || op.Action.Name == model.RegenerateAction)) { // the answers that may hold the value
+		if _, digest := r.DigestField(); digest && (op.Op == model.OpCreate || op.Action != nil && (op.Action.Name == model.ActionActivate || op.Action.Name == model.ActionRegenerate)) { // the answers that may hold the value
 			answer = obj{"$ref": "#/components/schemas/" + r.Name + "_issued"}
 			headers["Cache-Control"] = obj{"description": "no-store when the answer holds the value of a Digest field", "schema": obj{"type": "string"}}
 			resp["description"] = op.SuccessMsg + "; to a person it also holds the value of the Digest field, once (never in a replay, a read or an answer to an agent)"

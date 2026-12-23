@@ -97,7 +97,7 @@ func TestAReplacesInputNamesAGuardedDefault(t *testing.T) {
 func TestAVoteAsksTheRulesBeforeItsRequest(t *testing.T) {
 	t.Parallel()
 	rec := map[string]any{"approval_request_id": "not-an-id"}
-	req := model.Request{Resource: ResVote, Op: model.OpCreate}
+	req := model.Request{Resource: model.ResApproval, Op: model.OpCreate}
 	deny := catalogue{allowed: func(context.Context, model.Request) error { return model.ErrForbidden }}
 	if err := deny.vote(context.Background(), req, rec); !errors.Is(err, model.ErrAsRule) {
 		t.Errorf("a vote the rules refuse: %v, want the rule's refusal", err)

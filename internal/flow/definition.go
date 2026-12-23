@@ -19,9 +19,6 @@ import (
 // catalogue of the resources. The step names the table by its name; the save writes its id.
 const EvaluateID = "evaluate_decision"
 
-// ResDecision is the resource of the decision tables.
-const ResDecision = "decision"
-
 // catalogue is what a definition may name: the resources of the app and the operations of each, by operationId.
 type catalogue struct {
 	res    map[string]model.Resource
@@ -44,13 +41,13 @@ func (c *catalogue) decision(ctx context.Context, name string, own bool) (string
 	rd := model.ReaderFrom(ctx)
 	var row map[string]any
 	if versionlife.IDShaped(name) {
-		r, found, err := rd.Get(ResDecision, name)
+		r, found, err := rd.Get(model.ResDecision, name)
 		if err != nil || !found {
 			return "", false
 		}
 		row = r
 	} else {
-		rows, err := rd.List(ResDecision, 1, model.CondEq("name", name))
+		rows, err := rd.List(model.ResDecision, 1, model.CondEq("name", name))
 		if err != nil || len(rows) != 1 {
 			return "", false
 		}
@@ -61,7 +58,7 @@ func (c *catalogue) decision(ctx context.Context, name string, own bool) (string
 
 // mayRead says the caller who saves may get the decision row (own: the seed's own save, which reads the tables it made).
 func (c *catalogue) mayRead(ctx context.Context, row map[string]any, own bool) bool {
-	return own || c.allowed(ctx, model.Request{Resource: ResDecision, Op: model.OpGet, ID: versionlife.Str(row, "id"), Old: row}) == nil
+	return own || c.allowed(ctx, model.Request{Resource: model.ResDecision, Op: model.OpGet, ID: versionlife.Str(row, "id"), Old: row}) == nil
 }
 
 // operation is one row of the catalogue of a resource, with the resource it is of.
@@ -89,7 +86,7 @@ func newCatalogue(rs []model.Resource, allowed func(context.Context, model.Reque
 			}
 		}
 	}
-	if d, ok := c.res[ResDecision]; ok { // the one route that is no row of a catalogue
+	if d, ok := c.res[model.ResDecision]; ok { // the one route that is no row of a catalogue
 		c.ops[EvaluateID] = operation{model.Operation{Name: "evaluate", Op: model.Op("evaluate"), ID: EvaluateID, Method: "POST", Path: "/{id}/evaluate", Body: model.BodyRead, Result: model.ResultRecord, Effect: model.EffectRead}, d}
 	}
 	return c
@@ -98,7 +95,7 @@ func newCatalogue(rs []model.Resource, allowed func(context.Context, model.Reque
 // OwnResource says name is one of the seven resources of the engine: a flow neither starts from them nor calls them, and a write of them
 // starts and wakes nothing.
 func OwnResource(name string) bool {
-	return slices.Contains([]string{ResFlow, ResVersion, ResRun, ResStep, ResWait, ResScan, ResTask}, name)
+	return slices.Contains([]string{model.ResFlow, model.ResFlowVersion, model.ResFlowRun, model.ResFlowStep, model.ResFlowWait, model.ResFlowScan, model.ResFlowTask}, name)
 }
 
 // check is the Check of the version life of a flow: it reads the definition of rec, refuses every fault of it, and writes the server fields.
@@ -163,7 +160,7 @@ func (c *catalogue) warnings(ctx context.Context, root any, flowID string, own b
 			if !found || op.Action == nil || !slices.Contains(s.Expect, model.CodeActionRefused) {
 				continue
 			}
-			ds, err := model.ReaderFrom(ctx).List(ResDecision, 1, model.CondEq("resource", op.resource.Name))
+			ds, err := model.ReaderFrom(ctx).List(model.ResDecision, 1, model.CondEq("resource", op.resource.Name))
 			if err != nil {
 				return err
 			}

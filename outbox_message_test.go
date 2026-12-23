@@ -135,7 +135,7 @@ func TestRetryPutsADeadRowBack(t *testing.T) {
 	}
 	for _, id := range []string{dead, pending, delivered} { // pending now, pending, delivered
 		code, b := f.do(apAlice, "POST", "/outbox_messages/"+id+"/retry", "")
-		mustHave(t, "a retry of a row that is not dead", code, b, 409, `"code":"not_dead"`)
+		mustHave(t, "a retry of a row that is not dead", code, b, 409, `"code":"action_refused"`)
 	}
 	if s, _, _ := f.stateOf(delivered); s != "delivered" {
 		t.Errorf("a refused retry changed the row to %s", s)
@@ -167,7 +167,7 @@ func TestDiscardDeletesADeadRowOnly(t *testing.T) {
 	}
 	for _, id := range []string{pending, delivered} {
 		code, b := f.do(apAlice, "POST", "/outbox_messages/"+id+"/discard", "")
-		mustHave(t, "a discard of a live row", code, b, 409, `"code":"not_dead"`)
+		mustHave(t, "a discard of a live row", code, b, 409, `"code":"action_refused"`)
 		if _, _, ok := f.stateOf(id); !ok {
 			t.Errorf("a refused discard deleted the row %s", id)
 		}
@@ -212,7 +212,7 @@ func TestEachOutboxActionHasItsOwnScope(t *testing.T) {
 	}
 }
 
-// W6-OV L-5 (RFC 9110 13.1.1): an outbox move evaluates the If-Match it is sent, on its route and as a batch item's if_match: another
+// W6-OV L-5 (RFC 9110 13.1.1): an outbox action evaluates the If-Match it is sent, on its route and as a batch item's if_match: another
 // revision, or a validator z0 did not issue, is 412 and the row stays; the row's own runs; none runs as before.
 func TestAnOutboxMoveHonoursIfMatch(t *testing.T) {
 	t.Parallel()
@@ -225,7 +225,7 @@ func TestAnOutboxMoveHonoursIfMatch(t *testing.T) {
 	code, b := f.do(apAlice, "POST", "/batch", `{"operations":[{"resource":"outbox_messages","op":"retry","id":"`+dead+`","if_match":2}]}`)
 	mustHave(t, "a batch retry with if_match 2", code, b, 412, "precondition_failed", `"index":0`)
 	if s, _, _ := f.stateOf(dead); s != "dead" {
-		t.Fatalf("a refused move left the row %s", s)
+		t.Fatalf("a refused action left the row %s", s)
 	}
 	if code, b = f.do(apAlice, "POST", "/outbox_messages/"+dead+"/retry", "", "If-Match", `"1.z0"`); code != 204 {
 		t.Fatalf("a retry with the row's own ETag: %d %s", code, b)
@@ -278,7 +278,7 @@ func TestAnOutboxMoveRefusedByThePolicyIsNever412(t *testing.T) {
 	mustHave(t, "a retry the policy allows, If-Match 2", code, b, 412, "precondition_failed")
 }
 
-// 19.9 L2, 19.13b L-3: a move's route answers an error as /batch answers the item (rest.Refuse is the one writer): contention is 409
+// 19.9 L2, 19.13b L-3: an action's route answers an error as /batch answers the item (rest.Refuse is the one writer): contention is 409
 // contention, a write past its time 503 timeout with its Retry-After, a commit whose connection was lost 503 outcome_unknown; none of those
 // and no client that went away logs an Error line; any other error is the server's 500 and an Error line.
 //
@@ -305,7 +305,7 @@ func TestAnOutboxMoveAnswersAnErrorAsEveryRoute(t *testing.T) {
 	} {
 		before := strings.Count(logs.String(), "level=ERROR")
 		w := httptest.NewRecorder()
-		rest.Refuse(w, httptest.NewRequest("POST", "/outbox_messages/x/retry", nil), outboxResource, c.err)
+		rest.Refuse(w, httptest.NewRequest("POST", "/outbox_messages/x/retry", nil), model.ResOutboxMessage, c.err)
 		if w.Code != c.code || !strings.Contains(w.Body.String(), c.want) || (w.Header().Get("Retry-After") != "") != c.retryAfter {
 			t.Errorf("%v: %d %s (Retry-After %q), want %d %s, Retry-After %v", c.err, w.Code, w.Body.String(), w.Header().Get("Retry-After"), c.code, c.want, c.retryAfter)
 		}
@@ -320,7 +320,7 @@ func TestTheOutboxActionsAreInTheOpenAPIDocument(t *testing.T) {
 	t.Parallel()
 	f := obApp(t, apVerify, allowAll())
 	code, b := f.do(apAlice, "GET", "/openapi.json", "")
-	mustHave(t, "the document", code, b, 200, `"retry_outbox_message"`, `"discard_outbox_message"`, `/outbox_messages/{id}/retry`, `/outbox_messages/{id}/discard`, "not_dead",
+	mustHave(t, "the document", code, b, 200, `"retry_outbox_message"`, `"discard_outbox_message"`, `/outbox_messages/{id}/retry`, `/outbox_messages/{id}/discard`, "action_refused",
 		"the row changed since the If-Match version")
 	var doc struct {
 		Paths map[string]map[string]json.RawMessage `json:"paths"`
@@ -332,13 +332,13 @@ func TestTheOutboxActionsAreInTheOpenAPIDocument(t *testing.T) {
 		Name     string `json:"name"`
 		Required bool   `json:"required"`
 	}
-	for _, move := range []string{"retry", "discard"} { // W6-OV L-5: If-Match is taken when it is sent, never needed
+	for _, action := range []string{"retry", "discard"} { // W6-OV L-5: If-Match is taken when it is sent, never needed
 		var op struct{ Parameters []param }
-		if err := json.Unmarshal(doc.Paths["/outbox_messages/{id}/"+move]["post"], &op); err != nil {
+		if err := json.Unmarshal(doc.Paths["/outbox_messages/{id}/"+action]["post"], &op); err != nil {
 			t.Fatal(err)
 		}
 		if !slices.Contains(op.Parameters, param{"If-Match", false}) {
-			t.Errorf("%s: the parameters %+v have no If-Match that is not required", move, op.Parameters)
+			t.Errorf("%s: the parameters %+v have no If-Match that is not required", action, op.Parameters)
 		}
 	}
 }

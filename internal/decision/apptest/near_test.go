@@ -165,7 +165,7 @@ func TestNearNamesWhatTheCallerCanCompute(t *testing.T) {
 	if why == nil || why.Near == nil {
 		t.Fatalf("ann: a refusal by the allow rows names the row nearest: %+v", why)
 	}
-	if why.Row != "default" || why.Code != model.CodeRefused { // R9: row and code are what they were
+	if why.Row != "default" || why.Code != model.CodeForbidden { // R9: row and code are what they were
 		t.Errorf("ann: the row stays default and the code forbidden: %+v", why)
 	}
 	if want := []string{"/rows/1/when/all/1", "/rows/1/when/all/3"}; why.Near.Row != "sell" || !slices.Equal(pointers(why.Near), want) || why.Near.Version == "" {
@@ -255,7 +255,7 @@ func TestNearIsOnTheWire(t *testing.T) {
 	check := func(who string, status int, p map[string]any, body string) {
 		t.Helper()
 		near, _ := p["near"].(map[string]any)
-		if status != http.StatusForbidden || p["code"] != model.CodeRefused || p["row"] != "default" || p["decision"] != "sale-access" || near == nil {
+		if status != http.StatusForbidden || p["code"] != model.CodeForbidden || p["row"] != "default" || p["decision"] != "sale-access" || near == nil {
 			t.Fatalf("%s: %d %s, want a 403 forbidden of the row default with a near", who, status, body)
 		}
 		if near["row"] != "sell" || near["version_id"] == "" || !slices.Equal(near["failed"].([]any), want) {

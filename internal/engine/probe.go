@@ -161,17 +161,17 @@ func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old 
 	if d, digest := r.DigestField(); digest && IsCoreMove(r, string(op)) && old != nil {
 		// the activate of a Digest resource is for a chain of persons, on a pending record in its window; the regenerate, on an active one: the
 		// write is 403 or not found for any other
-		activate := string(op) == model.ActivateAction
+		activate := string(op) == model.ActionActivate
 		if !model.ActorFrom(ctx).Persons() || (old[d.Name] == nil) != activate || activate && !model.InWindow(old, req.At) {
 			return true, nil, nil
 		}
 		id, _ := old["id"].(string)
-		ctx = withCore(ctx, r, id, string(op)) // asked as core's move, as OpActivate and OpRegenerate ask it
+		ctx = withCore(ctx, r, id, string(op)) // asked as core's action, as OpActivate and OpRegenerate ask it
 		if _, declared := r.ActionByName(string(op)); !declared {
-			req.Op, req.Action, rec = model.OpPatch, string(op), maps.Clone(old) // no field to derive it from: asked as the write asks it, a patch that is the move
+			req.Op, req.Action, rec = model.OpPatch, string(op), maps.Clone(old) // no field to derive it from: asked as the write asks it, a patch that is the action
 		}
 	}
-	if m, ok := r.ActionByName(string(op)); ok && old != nil { // a move is asked as the write would: a patch that makes it, its input left out
+	if m, ok := r.ActionByName(string(op)); ok && old != nil { // an action is asked as the write would: a patch that makes it, its input left out
 		req.Op, req.Action = model.OpPatch, m.Name
 		rec = maps.Clone(old)
 		if !m.Any && m.Field != "" {

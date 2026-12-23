@@ -12,22 +12,16 @@ import (
 	"github.com/agentum-cloud/z0/internal/versionlife"
 )
 
-// The two resources core declares for the decision tables: a decision and its versions. An approval of a version is an app's resource.
-const (
-	ResDecision = "decision"
-	ResVersion  = "decision_version"
-)
-
 // Hooks is rs with the hooks of the two decision resources and evaluate on decision ([Judge.Read]); every other resource is left as
 // it is.
 func (j *Judge) Hooks(rs []model.Resource) []model.Resource {
 	out := make([]model.Resource, len(rs))
 	for i, r := range rs {
 		switch r.Name {
-		case ResDecision:
+		case model.ResDecision:
 			r.Hook, r.Reads = j.decisionHook, []model.ReadOp{j.Read()}
 			j.Deploy(r) // the judge's own app must see the Reads, or a row could not name evaluate
-		case ResVersion:
+		case model.ResDecisionVersion:
 			r.Hook = j.spec().VersionHook
 		}
 		out[i] = r
@@ -60,7 +54,7 @@ func (j *Judge) decisionHook(ctx context.Context, req model.Request, rec map[str
 // spec is the version life of the decision tables: the frame core shares with the flows.
 func (j *Judge) spec() versionlife.Spec {
 	return versionlife.Spec{
-		Parent: ResDecision, Version: ResVersion, ParentKey: "decision_id", Pointer: "active_version_id",
+		Parent: model.ResDecision, Version: model.ResDecisionVersion, ParentKey: "decision_id", Pointer: "active_version_id",
 		MayCreate: func(ctx context.Context, req model.Request, rec map[string]any) error {
 			return versionlife.MayCreate(ctx, j.core, req, rec)
 		},
@@ -133,7 +127,7 @@ func saved(t DecisionTable, err error) (DecisionTable, error) {
 	}
 	var f faults
 	for _, w := range t.Warnings {
-		if w.Code == WarnHandlerUnknown {
+		if w.Code == WarnUnknownHandler {
 			f.add(w.Field, FaultUnknownName, "%s", w.Detail)
 		}
 	}

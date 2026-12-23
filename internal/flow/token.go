@@ -48,7 +48,7 @@ func TxGuardFrom(ctx context.Context) TxGuard {
 // Law: FlowTry.inv_answer
 func TokenGuard(run, key, node, row string) TxGuard {
 	return func(tx model.Tx) error {
-		r, found, err := tx.GetForShare(ResRun, run)
+		r, found, err := tx.GetForShare(model.ResFlowRun, run)
 		switch {
 		case err != nil:
 			return err
@@ -58,7 +58,7 @@ func TokenGuard(run, key, node, row string) TxGuard {
 		if !takes(r, key, node) {
 			return ErrRunNotRunning
 		}
-		s, found, err := tx.Get(ResStep, row)
+		s, found, err := tx.Get(model.ResFlowStep, row)
 		switch {
 		case err != nil:
 			return err

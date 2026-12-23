@@ -216,7 +216,7 @@ func (r *Runner) run(ctx context.Context, m model.Message) error {
 		slog.Log(hctx, model.FailLevel(herr), "outbox: delivery failed", "id", m.ID, "attempt", m.Attempts, "err", herr)
 		due := r.Now().Add(backoff(m.Attempts))
 		end = func(tx model.OutboxTx) (bool, error) {
-			return tx.Retry(m.ID, r.Handler, m.ClaimedBy, due, clip(herr.Error()))
+			return tx.Fail(m.ID, r.Handler, m.ClaimedBy, due, clip(herr.Error()))
 		}
 	}
 	var held bool

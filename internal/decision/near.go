@@ -174,11 +174,11 @@ func readsOf(n *condition.Node, inputs []condition.Input, op model.Op) (own, oth
 // The inner questions run the rules on the reader of this refusal: one that allows may set its mask and writes, harmless only because every
 // path that names ends in this refusal (18.41 L1).
 func (j *Judge) name(ctx context.Context, rd model.Reader, p *Plan, in source, req model.Request, w *model.Why, holds func(model.Cond) (bool, error)) error {
-	v, found, err := rd.Get(ResVersion, in.version)
+	v, found, err := rd.Get(model.ResDecisionVersion, in.version)
 	if err != nil || !found {
 		return err
 	}
-	if err := j.core(ctx, model.Request{Resource: ResVersion, Op: model.OpGet, Old: v}); err != nil {
+	if err := j.core(ctx, model.Request{Resource: model.ResDecisionVersion, Op: model.OpGet, Old: v}); err != nil {
 		if errors.Is(err, model.ErrForbidden) {
 			return nil
 		}

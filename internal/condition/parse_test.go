@@ -111,7 +111,7 @@ func TestParseTable(t *testing.T) {
 		{"now too far", `{"field":"a","gt":{"now":"999999h"}}`, []pc{{"/gt/now", FaultBadDuration}}},
 		{"bad field name", `{"field":"a.b","eq":1}`, []pc{{"/field", FaultBadName}}},
 		{"field not a string", `{"field":1,"eq":1}`, []pc{{"/field", FaultWrongType}}},
-		{"NUL in string", `{"field":"a","eq":"x\u0000y"}`, []pc{{"/eq", FaultForbidden}}},
+		{"NUL in string", `{"field":"a","eq":"x\u0000y"}`, []pc{{"/eq", FaultForbiddenCharacter}}},
 		{"depth 5", deep(5), []pc{{"/all/0/all/0/all/0/all/0/all", FaultTooDeep}}},
 		{"all faults, not the first", `{"all":[{"field":"a","eq":1,"eq":2},{"field":"b"},{"not":1},{"field":"c","eq":{"ref":"$x"}}]}`, []pc{
 			{"/all/0/eq", FaultDuplicateKey}, {"/all/1", FaultMissingOp}, {"/all/2/not", FaultWrongType}, {"/all/3/eq/ref", FaultBadReference}}},

@@ -25,10 +25,10 @@ person; a run can be paused, resumed, retried, terminated and compensated, and a
 Like every resource they are **closed** until a permission table opens them. The first tables of an app that has owners
 ([policy.md](policy.md), "The first policy") open them: an owner reads and authors flows and versions, activates flows, starts a run by hand and reads
 runs, steps, waits and scans; nobody writes a step, a wait or a scan, and **no row opens an action of a run**: who may `pause`, `resume`, `retry`, `terminate`,
-`compensate` or `settle` a run is a row an app adds to the table of `flow_runs` ("Who may move a run" below). The same tables let
+`compensate` or `settle` a run is a row an app adds to the table of `flow_runs` ("Who may act on a run" below). The same tables let
 the engine's own requests through (`$request.handler` `z0_flow`), which are its bookkeeping. An app that was started
 before these tables existed has the seven closed until it writes them. The seed opens no row of `flow_tasks`: who reads and deletes the tasks is
-a row an app adds. The seed's row `engine` of `flow_runs` names `retry`, the move the engine makes after a settle that landed ("Settle"): a table of
+a row an app adds. The seed's row `engine` of `flow_runs` names `retry`, the action the engine makes after a settle that landed ("Settle"): a table of
 `flow_runs` an app writes itself needs it too, or a person's `retry` goes on in its place. A table of `flow_scans` an app writes itself needs the row of the seed that lets the engine
 `get`, `list`, `create` and `patch` it (`engine`: `$request.handler` `z0_flow`): without it the engine cannot write the scan state of a date trigger, and no date makes a
 run. The row `ends-with-version` of the seed (`delete` once the version of the row is gone, the cascade of the delete of the version) lets the version's delete end its scan row; a table of an app that has no such row refuses the delete of a version that was ever scanned (409 `referenced`). A
@@ -376,7 +376,7 @@ it but the row entry of that row (see **`expect`**). `retry` and `compensate` cl
   is made. **`resume`** (from `paused` only) drives it on from the rows: one outbox row, and the step the run was at is done as if the run had
   never stopped. An action from a state the action does not take is a 422 `hook_refused` whose fault names the state ("a run that is running cannot
   be resumed"), after the table has been asked: a caller no row admits learns nothing of the run's state.
-- The rows that open `pause` and `resume` are "Who may move a run" below. The Hook of an action writes `paused_at` (the database's time of the pause,
+- The rows that open `pause` and `resume` are "Who may act on a run" below. The Hook of an action writes `paused_at` (the database's time of the pause,
   cleared by `resume` and by any action that leaves `paused`).
 - **A pause keeps the stored end of a wait**, of either kind: a wait can be `timed_out` at the resume after a long pause, and `retry` then waits again with
   a new deadline. Nothing freezes. A `resume` that lands within one period P (`z0.flow.wait_poll`) after the deadline may see its wait end up to P late, by
@@ -411,9 +411,9 @@ run (from `incident`; `POST /flow_runs/{id}/settle` with `If-Match`):
     `$steps.<step>.<output>` reference of the run's version reads one of the step (a later request, `when` or `end`, an `each`'s list, a wait's
     deadline, an undo, a step of the same item of an `each`). Such a step is settled "not landed", or the run is terminated.
 - **Landed**: the step is `completed` with the outputs z0 read, as its answer (an `end` is judged on them), and the run goes on by itself: the settle
-  wakes the engine, which makes the move `retry` as its own write (one outbox row; `retry`'s rules hold, so another step still unknown keeps the run an
-  `incident`) and drives the run from the next step. No `retry` ever sends a completed step again. A run moved after the settle (a person's `retry`,
-  `compensate` or `terminate`) is that move's; if the engine stops before its move, the run stays an `incident` with the step completed, and a
+  wakes the engine, which makes the action `retry` as its own write (one outbox row; `retry`'s rules hold, so another step still unknown keeps the run an
+  `incident`) and drives the run from the next step. No `retry` ever sends a completed step again. A run acted on after the settle (a person's `retry`,
+  `compensate` or `terminate`) is that action's; if the engine stops before its action, the run stays an `incident` with the step completed, and a
   person's `retry` goes on from the next step. `compensate` undoes the step, its undo reading the outputs z0 read; an undo settled landed is
   compensated with nothing sent. **Not landed**: the step is `failed` with the code `not_landed`, a definite no that no `expect` walks past, and the
   run stays an `incident`; `retry` (or `compensate`, for an undo) sends the step as the next try, under its own key (`run:step:<try+1>`), and
@@ -422,10 +422,10 @@ run (from `incident`; `POST /flow_runs/{id}/settle` with `If-Match`):
   (`settlement`).
 - Look at the target after the instant z0 shows (`last_sent_at` + L), never before: a wrong "not landed" pays twice, and a wrong "landed" plans a
   refund of nothing.
-- Who may settle is a row of `flow_runs` (`$request.action` `settle`, scope `flow_runs:settle`), as for every move: the seed opens none, and z0
+- Who may settle is a row of `flow_runs` (`$request.action` `settle`, scope `flow_runs:settle`), as for every action: the seed opens none, and z0
   asks no kind of principal. An app that wants a person to say it writes `{"field": "$request.kind", "eq": "person"}` in the row.
 
-## Who may move a run
+## Who may act on a run
 
 No table opens an action until an app adds the rows, and the seed opens none. Each of `pause`, `resume`, `retry`, `terminate`, `compensate` and `settle` is a
 row of the table of `flow_runs` that names the action in `$request.action`; for a token, the scope is `flow_runs:<action>`, and it covers the cancel of the run's open waits that `compensate` and `terminate` make inside (no `flow_waits` scope is asked of the token; the rows of `flow_waits` still judge each write). **An action needs a `patch`
@@ -460,7 +460,7 @@ operation the undo calls that names the flow's id, since the undo is a call of t
 - **A step that was sent and has no answer** is not undone blind. `compensate` is refused (a fault `outcome_unknown`, before anything is written or
   cancelled) while the latest row of a step, an undo or an item, of any try, was sent and has no stored outcome: wait for its answer, or, once the
   run is an `incident`, a person looks at the target and settles the step ("Settle"), then `compensate` again, or `terminate` ends it. A row made
-  before the move and sent after it is sent again under its own key before the plan: its kept answer is replayed, or the send lands (a forward key is
+  before the action and sent after it is sent again under its own key before the plan: its kept answer is replayed, or the send lands (a forward key is
   taken while the run compensates and has no plan), or the api refuses it (then it is never undone). The plan is refused (a fault `step_unknown`)
   while such a step is left, and (a fault `outcome_unknown`) while one is unknown past the window its key is remembered in: an effect that may be
   there is never left out of a plan. An undo that turns unknown makes the run an `incident` `outcome_unknown` at `undo:<step>`, and is never sent

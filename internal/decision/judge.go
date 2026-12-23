@@ -21,19 +21,26 @@ import (
 // rowDefault is the row a refusal names when no row of the table refused.
 const rowDefault = model.RowDefault
 
-// Kinds are the kinds of a caller a row may test; "unknown" is never issued to a token but a row may name it. No request is z0 itself.
-var Kinds = []string{"person", "agent", "service", "unknown"}
+// kindUnknown is the word a row tests for a caller whose kind nobody said ($request.kind). It differs on purpose from [model.KindUnknown], the
+// zero value "", which a condition could not tell from an empty text.
+const kindUnknown = "unknown"
+
+// Kinds are the kinds of a caller a row may test; kindUnknown is never issued to a token but a row may name it. No request is z0 itself.
+var Kinds = []string{string(model.KindPerson), string(model.KindAgent), string(model.KindService), kindUnknown}
+
+// TokenRun is the kind of the token of a flow run, the one kind core issues itself; a verifier mints the others.
+const TokenRun = "run"
 
 // TokenKinds are the kinds of a token a row may test ($request.token): a credential fact the verifier sets. A token whose kind is none
 // of these (or none is claimed) has no kind to test.
-var TokenKinds = []string{"session", "access", "key", "oauth", "delegation", "run"}
+var TokenKinds = []string{"session", "access", "key", "oauth", "delegation", TokenRun}
 
 // App is what a table is checked against: the resources of the app that runs, by name (the scope names a schema declares are theirs), and the
 // methods of a login a module declares. It is read from core's resources, never kept per process.
 type App struct {
 	Resources    map[string]model.Resource
 	LoginMethods []string // the closed domain of $request.amr; none declared: an open string (core names no method of a login)
-	Handlers     []string // the names of the registered handlers, the domain of $request.handler (handler_unknown); nil: a test's, not checked
+	Handlers     []string // the names of the registered handlers, the domain of $request.handler (unknown_handler); nil: a test's, not checked
 }
 
 // AppOf is the App of the resources rs.
@@ -138,7 +145,7 @@ type compiledTable struct {
 // Rules is the rule of resource: the table in force judges; with none the resource is closed, always.
 func (j *Judge) Rules(resource string) model.JudgeFunc {
 	rule := func(ctx context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
-		if model.IsStep(req) { // judged as the move it is a step of, which the table in force before it allowed
+		if model.IsStep(req) { // judged as the action it is a step of, which the table in force before it allowed
 			return model.Allow(), nil
 		}
 		var (
@@ -249,7 +256,7 @@ func (j *Judge) inForce(rd model.Reader, resource string) (source, *Plan, error)
 // inForce is the one reader of what is in force for resource: the source that names its decision (set when a decision names resource) and
 // the table of the live active version of that decision, with ok false when there is none. The version must be the decision's own.
 func inForce(rd model.Reader, resource string) (in source, table any, ok bool, err error) {
-	ds, err := rd.List(ResDecision, 1, model.CondEq("resource", resource))
+	ds, err := rd.List(model.ResDecision, 1, model.CondEq("resource", resource))
 	if err != nil || len(ds) == 0 {
 		return source{}, nil, false, err
 	}
@@ -257,7 +264,7 @@ func inForce(rd model.Reader, resource string) (in source, table any, ok bool, e
 	if in.version == "" {
 		return in, nil, false, nil
 	}
-	v, found, err := rd.Get(ResVersion, in.version)
+	v, found, err := rd.Get(model.ResDecisionVersion, in.version)
 	if err != nil || !found || v["decision_id"] != ds[0]["id"] {
 		return in, nil, false, err
 	}
@@ -283,7 +290,7 @@ func (j *Judge) compiled(resource string, table any) *Plan {
 		slog.Warn("closed, no table: "+resource, "error", p.Closed)
 	}
 	for _, w := range t.Warnings { // a handler that left the code: its rows stay in force, said once, never refused (refused at save)
-		if w.Code == WarnHandlerUnknown {
+		if w.Code == WarnUnknownHandler {
 			slog.Warn("policy: "+w.Code+": "+resource, "field", w.Field, "detail", w.Detail)
 		}
 	}
@@ -414,7 +421,7 @@ func (p *Plan) refused(in source, req model.Request, cr Credential, holds func(m
 	}
 	d := in.refuse(row, code)
 	d.Why.Undecided, d.Why.Nearable = undecided, nearable
-	if code != model.CodeRefused || len(cr.AMR) == 0 {
+	if code != model.CodeForbidden || len(cr.AMR) == 0 {
 		return d, nil
 	}
 	for _, t := range []struct{ acr, fresh bool }{{true, false}, {false, true}, {true, true}} {
@@ -668,7 +675,7 @@ func (p *Plan) refusal(req model.Request, cr Credential, holds func(model.Cond) 
 	for _, m := range ds {
 		v, err := judged(m)
 		if err != nil || v == model.TriTrue {
-			return m.row.key, model.CodeRefused, false, false, err
+			return m.row.key, model.CodeForbidden, false, false, err
 		}
 		if v == model.TriUnknown && unknown == "" {
 			unknown = m.row.key
@@ -680,7 +687,7 @@ func (p *Plan) refusal(req model.Request, cr Credential, holds func(model.Cond) 
 	for _, m := range as {
 		v, err := judged(m)
 		if err != nil || v == model.TriTrue { // an allow row is true: what refuses is the fields it gives, or the new record
-			return rowDefault, model.CodeRefused, false, true, err
+			return rowDefault, model.CodeForbidden, false, true, err
 		}
 		if v == model.TriUnknown && unknown == "" {
 			unknown = m.row.key
@@ -689,7 +696,7 @@ func (p *Plan) refusal(req model.Request, cr Credential, holds func(model.Cond) 
 	if unknown != "" {
 		return unknown, model.CodeUndetermined, true, true, nil
 	}
-	return rowDefault, model.CodeRefused, true, true, nil
+	return rowDefault, model.CodeForbidden, true, true, nil
 }
 
 // judging is what a row that may hold is on the record holds judges: a row with no condition is true, a constant is itself, else the

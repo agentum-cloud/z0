@@ -36,7 +36,7 @@ import (
 // operation fails the whole batch is rolled back and the answer is one problem,
 // whose status is that of the failed operation and whose errors member says which.
 //
-// Of the operations a handler serves (WithOverride), a batch holds core's outbox moves alone (WithOutside): they run outside its transaction,
+// Of the operations a handler serves (WithOverride), a batch holds core's actions on the outbox alone (WithOutside): they run outside its transaction,
 // so a batch holds them only (a bulk requeue is a batch of retries), or none. A module's override is refused (400): its handler may commit a
 // refusal of its own (a count of failures) that a batch would roll back, so it runs on its route and on MCP, never in a batch.
 //
@@ -88,7 +88,7 @@ type batchHandler struct {
 
 func (h batchHandler) batch(w http.ResponseWriter, req *http.Request) {
 	if len(req.Header.Values(headerApproval)) > 0 { // a batch cites nothing as a whole: each operation names its own request, so a header here would silently bind none
-		problem(w, http.StatusBadRequest, codeInvalidHeader, headerApproval+" on a batch is not read: name the request in the member approval_request of each operation")
+		problem(w, http.StatusBadRequest, model.CodeInvalidHeader, headerApproval+" on a batch is not read: name the request in the member approval_request of each operation")
 		return
 	}
 	raw, ok := readObject(w, req, maxBody)
@@ -97,7 +97,7 @@ func (h batchHandler) batch(w http.ResponseWriter, req *http.Request) {
 	}
 	ops, bad, err := h.parseBatch(raw)
 	if err != nil {
-		problem(w, http.StatusBadRequest, codeInvalidBatch, err.Error())
+		problem(w, http.StatusBadRequest, model.CodeInvalidBatch, err.Error())
 		return
 	}
 	if len(bad) > 0 {
@@ -109,13 +109,13 @@ func (h batchHandler) batch(w http.ResponseWriter, req *http.Request) {
 		if len(bad) > engine.MaxFaults {
 			msg += fmt.Sprintf("; the first %d are in errors", engine.MaxFaults)
 		}
-		problemWith(w, http.StatusBadRequest, codeInvalidBatch, msg, map[string]any{"errors": bad[:min(len(bad), engine.MaxFaults)]}) // like a record's
+		problemWith(w, http.StatusBadRequest, model.CodeInvalidBatch, msg, map[string]any{"errors": bad[:min(len(bad), engine.MaxFaults)]}) // like a record's
 		return
 	}
 	dry, _ := raw["dry_run"].(bool) // parseBatch has checked the type
 	keyed := strings.TrimSpace(req.Header.Get("Idempotency-Key")) != ""
 	if dry && keyed {
-		problem(w, http.StatusBadRequest, codeInvalidHeader, "a dry run keeps nothing; send it without Idempotency-Key")
+		problem(w, http.StatusBadRequest, model.CodeInvalidHeader, "a dry run keeps nothing; send it without Idempotency-Key")
 		return
 	}
 	outside := 0
@@ -124,17 +124,17 @@ func (h batchHandler) batch(w http.ResponseWriter, req *http.Request) {
 		if op.row.outside {
 			outside++
 		}
-		if op.row.Op == model.OpCreate && op.r.Name == approval.ResRequest { // the outbox row a request names is read now, never in the batch's transaction
+		if op.row.Op == model.OpCreate && op.r.Name == model.ResApprovalRequest { // the outbox row a request names is read now, never in the batch's transaction
 			ctx = approval.Prefetch(ctx, op.r.Peers, op.body, h.outsideRead)
 		}
 	}
 	req = req.WithContext(ctx)
 	switch {
-	case outside > 0 && keyed: // as the route of an outbox move refuses one
-		problem(w, http.StatusBadRequest, codeInvalidHeader, "Idempotency-Key is not offered for a batch of outbox moves: it is not replayed")
+	case outside > 0 && keyed: // as the route of an outbox action refuses one
+		problem(w, http.StatusBadRequest, model.CodeInvalidHeader, "Idempotency-Key is not offered for a batch of outbox actions: it is not replayed")
 		return
 	case outside > 0 && outside < len(ops):
-		problem(w, http.StatusBadRequest, codeInvalidBatch, "the operations need two isolations: a move of an outbox row runs outside the transaction of the other writes, so a batch holds those moves only, or none")
+		problem(w, http.StatusBadRequest, model.CodeInvalidBatch, "the operations need two isolations: an action on an outbox row runs outside the transaction of the other writes, so a batch holds those actions only, or none")
 		return
 	case outside > 0:
 		h.runOutside(w, req, ops, dry)
@@ -155,12 +155,12 @@ func (h batchHandler) batch(w http.ResponseWriter, req *http.Request) {
 }
 
 // runOutside runs a batch whose operations are all overrides that write outside a SERIALIZABLE transaction (WithOutside: core's outbox
-// moves) by the runner, all together: each item asked and judged, every citation bound, then the statements in one transaction of their own,
+// actions) by the runner, all together: each item asked and judged, every citation bound, then the statements in one transaction of their own,
 // all of them or none. The answer is a batch's: the results, or the problem of the item that failed, with its index.
 // Law: OverridePaths.req_batch_all_or_none
 func (h batchHandler) runOutside(w http.ResponseWriter, req *http.Request, ops []batchOp, dry bool) {
 	if h.outside == nil {
-		h.fail(w, req, errors.New("z0: no runner for the batch of outbox moves"))
+		h.fail(w, req, errors.New("z0: no runner for the batch of outbox actions"))
 		return
 	}
 	items := make([]OutsideItem, len(ops))
@@ -229,7 +229,7 @@ func (h batchHandler) parseBatch(raw model.Record) (ops []batchOp, bad []map[str
 		return nil, nil, fmt.Errorf("operations must be a list of 1 to %d operations", model.MaxBatch)
 	}
 	fault := func(i int, format string, args ...any) {
-		bad = append(bad, map[string]any{"index": i, "status": http.StatusBadRequest, "code": codeInvalidOperation, "detail": fmt.Sprintf(format, args...)})
+		bad = append(bad, map[string]any{"index": i, "status": http.StatusBadRequest, "code": model.CodeInvalidOperation, "detail": fmt.Sprintf(format, args...)})
 	}
 	for i, item := range list {
 		m, ok := item.(map[string]any)
@@ -243,7 +243,7 @@ func (h batchHandler) parseBatch(raw model.Record) (ops []batchOp, bad []map[str
 			fault(i, "%s", problem)
 		}
 		if _, has := m["if_match"]; !has && op.row.Name != "" && op.row.Version && op.row.override == nil { // the write names the version it changes (an override's If-Match is its handler's, as on its route)
-			bad = append(bad, map[string]any{"index": i, "status": http.StatusPreconditionRequired, "code": codePreconditionNeeded, "detail": op.row.Name + " needs if_match, the version of the record"})
+			bad = append(bad, map[string]any{"index": i, "status": http.StatusPreconditionRequired, "code": model.CodePreconditionRequired, "detail": op.row.Name + " needs if_match, the version of the record"})
 		}
 		if inv != nil {
 			if inv.Total > len(inv.Errs) { // the body had more faults than Prepare lists: say how many, first, so that the cut of the batch keeps it
@@ -382,7 +382,7 @@ func runBatch(ctx context.Context, tx model.Tx, ops []batchOp, by model.Stamp) (
 }
 
 // batchRequestBody is the request body of the batch for OpenAPI: one variant for each operation of each resource that a batch runs. cfg
-// names the overrides: a module's (WithOverride alone) is refused in a batch and has no variant; one WithOutside names (an outbox move) takes
+// names the overrides: a module's (WithOverride alone) is refused in a batch and has no variant; one WithOutside names (an outbox action) takes
 // if_match when it is sent, as its route takes If-Match, and never needs it.
 func batchRequestBody(rs []model.Resource, cfg options) obj {
 	id := obj{"type": "string", "format": "uuid"}

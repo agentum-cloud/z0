@@ -69,7 +69,7 @@ func planning(ctx context.Context, req model.Request, rec map[string]any) error 
 // that is not there is a fault, never no steps: the effects would be left in place and the run called compensated.
 func stepsAndRows(ctx context.Context, run map[string]any) (any, []Step, []map[string]any, error) {
 	rd := model.ReaderFrom(ctx)
-	ver, found, err := rd.Get(ResVersion, versionlife.Str(run, "flow_version_id"))
+	ver, found, err := rd.Get(model.ResFlowVersion, versionlife.Str(run, "flow_version_id"))
 	switch {
 	case err != nil:
 		return nil, nil, nil, err
@@ -98,7 +98,7 @@ func allSteps(rd model.Reader, run string, more ...model.Cond) ([]map[string]any
 	base := append([]model.Cond{model.CondEq("flow_run_id", run)}, more...)
 	conds := base
 	for {
-		page, err := rd.List(ResStep, model.MaxLimit, conds...)
+		page, err := rd.List(model.ResFlowStep, model.MaxLimit, conds...)
 		if err != nil {
 			return nil, err
 		}
@@ -150,7 +150,7 @@ func openRow(row map[string]any) bool {
 	return false
 }
 
-// openTry is the refusal of a move or a row that would open a node's next try while the node's latest row is open (openRow).
+// openTry is the refusal of an action or a row that would open a node's next try while the node's latest row is open (openRow).
 func openTry(field string) error {
 	return model.FieldError{Field: field, Code: IncidentOutcomeUnknown, Detail: "a step was sent and has no stored outcome: a new try is sent under a new key and could make it twice; " +
 		"wait for its answer, or, once the run is an incident, look at the target and settle the step (settle), or end the run (terminate)"}
@@ -197,7 +197,7 @@ func nothingToUndo(ctx context.Context, run map[string]any) error {
 func undoneStep(ctx context.Context, step map[string]any) error {
 	rd := model.ReaderFrom(ctx)
 	runID, node := versionlife.Str(step, "flow_run_id"), versionlife.Str(step, "node")
-	run, found, err := rd.Get(ResRun, runID)
+	run, found, err := rd.Get(model.ResFlowRun, runID)
 	switch {
 	case err != nil:
 		return err
@@ -206,7 +206,7 @@ func undoneStep(ctx context.Context, step map[string]any) error {
 	case run["planned"] != true || !slices.Contains(PlanOf(run), node):
 		return model.FieldError{Field: "/status", Code: FaultNotUndone, Detail: "a step is compensated when it is in the plan of its run"}
 	}
-	undone, err := rd.List(ResStep, 1, model.CondEq("flow_run_id", runID), model.CondEq("node", UndoPrefix+node), model.CondEq("status", StepCompleted))
+	undone, err := rd.List(model.ResFlowStep, 1, model.CondEq("flow_run_id", runID), model.CondEq("node", UndoPrefix+node), model.CondEq("status", StepCompleted))
 	if err != nil {
 		return err
 	}
@@ -218,7 +218,7 @@ func undoneStep(ctx context.Context, step map[string]any) error {
 
 // undoStep says the row of the undo of step may be made: its run compensates, has its plan, and the step is in it.
 func undoStep(ctx context.Context, runID, step string) error {
-	run, found, err := model.ReaderFrom(ctx).Get(ResRun, runID)
+	run, found, err := model.ReaderFrom(ctx).Get(model.ResFlowRun, runID)
 	switch {
 	case err != nil:
 		return err

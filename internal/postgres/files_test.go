@@ -20,11 +20,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// fileRow writes a file row in the given state and returns its id (a UUID v4).
-func fileRow(t *testing.T, db *pgxpool.Pool, state string) string {
+// fileRow writes a file row in the given status and returns its id (a UUID v4).
+func fileRow(t *testing.T, db *pgxpool.Pool, status string) string {
 	t.Helper()
 	id := model.NewID()
-	if _, err := db.Exec(t.Context(), `INSERT INTO z0_files (id, name, content_type, size, sha256, created_by, created_at, state) VALUES ($1, 'f', 'image/png', 0, '', 'a', now(), $2)`, id, state); err != nil {
+	if _, err := db.Exec(t.Context(), `INSERT INTO z0_files (id, name, content_type, size, sha256, created_by, created_at, status) VALUES ($1, 'f', 'image/png', 0, '', 'a', now(), $2)`, id, status); err != nil {
 		t.Fatal(err)
 	}
 	return id

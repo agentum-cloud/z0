@@ -92,7 +92,7 @@ func TestEndTask(t *testing.T) {
 		switch {
 		case c.want == nil && (err != nil || queued != nil):
 			t.Errorf("%s: %v, queued %v", c.name, err, queued)
-		case c.want != nil && (err != nil || len(queued) != 2 || queued[0] != ResTask || !jsonEq(queued[1], c.want)):
+		case c.want != nil && (err != nil || len(queued) != 2 || queued[0] != model.ResFlowTask || !jsonEq(queued[1], c.want)):
 			t.Errorf("%s: %v, queued %v, want %v", c.name, err, queued, c.want)
 		}
 		if rec[FieldScheduleStartedAt] != nil {
@@ -115,7 +115,7 @@ func TestTaskHook(t *testing.T) {
 	asked := 0
 	h := taskHook(func(context.Context, model.Request, map[string]any) error { asked++; return nil })
 	step := model.WithStep(context.Background(), true)
-	activate := &model.Request{Resource: ResFlow, Action: "activate"}
+	activate := &model.Request{Resource: model.ResFlow, Action: "activate"}
 	for _, c := range []struct {
 		name string
 		req  model.Request
@@ -124,8 +124,8 @@ func TestTaskHook(t *testing.T) {
 		{"the activate's step", model.MarkStep(step, model.Request{Op: model.OpCreate, Outer: activate}), true},
 		{"a client", model.Request{Op: model.OpCreate}, false},
 		{"the engine", model.Request{Op: model.OpCreate, Handler: HandlerName}, false},
-		{"a step of a run's move", model.MarkStep(step, model.Request{Op: model.OpCreate, Outer: &model.Request{Resource: ResRun, Action: "activate"}}), false},
-		{"a step of another action", model.MarkStep(step, model.Request{Op: model.OpCreate, Outer: &model.Request{Resource: ResFlow, Action: "patch"}}), false},
+		{"a step of a run's move", model.MarkStep(step, model.Request{Op: model.OpCreate, Outer: &model.Request{Resource: model.ResFlowRun, Action: "activate"}}), false},
+		{"a step of another action", model.MarkStep(step, model.Request{Op: model.OpCreate, Outer: &model.Request{Resource: model.ResFlow, Action: "patch"}}), false},
 		{"a step's patch", model.MarkStep(step, model.Request{Op: model.OpPatch, Outer: activate}), false},
 		{"a delete", model.Request{Op: model.OpDelete}, true},
 		{"a restore", model.Request{Op: model.OpRestore}, true},
@@ -147,7 +147,7 @@ func TestTaskHook(t *testing.T) {
 // TestOwnResource: the seven resources of the engine are its own (a flow neither starts from them nor calls them); an app's is not.
 func TestOwnResource(t *testing.T) {
 	t.Parallel()
-	for _, n := range []string{ResFlow, ResVersion, ResRun, ResStep, ResWait, ResScan, ResTask} {
+	for _, n := range []string{model.ResFlow, model.ResFlowVersion, model.ResFlowRun, model.ResFlowStep, model.ResFlowWait, model.ResFlowScan, model.ResFlowTask} {
 		if !OwnResource(n) {
 			t.Errorf("%s is not the engine's", n)
 		}

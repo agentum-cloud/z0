@@ -190,7 +190,7 @@ func SQLDrift(ctx context.Context, db *sql.DB, raws []Raw) ([]Difference, error)
 				return nil, err
 			}
 			if d != "" {
-				out = append(out, Difference{Table: o.Table, Name: o.Name, Kind: SQLMissing, Text: d})
+				out = append(out, Difference{Table: o.Table, Name: o.Name, Kind: SQLDiffers, Text: d})
 			}
 		}
 		stale, err := staleObjects(ctx, db, r.Name, objs)
@@ -198,7 +198,7 @@ func SQLDrift(ctx context.Context, db *sql.DB, raws []Raw) ([]Difference, error)
 			return nil, err
 		}
 		for _, d := range stale {
-			out = append(out, Difference{Name: d.name, Kind: SQLMissing, Text: d.text})
+			out = append(out, Difference{Name: d.name, Kind: SQLDiffers, Text: d.text})
 		}
 	}
 	return out, nil

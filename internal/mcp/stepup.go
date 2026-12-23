@@ -16,10 +16,10 @@ import (
 // This file lifts the step-up challenge of a hop to the answer of /mcp (MCP authorization, "runtime insufficient scope"). The SDK has
 // no 403 for one tool call, so the call becomes a JSON-RPC error and the HTTP server of /mcp gives that answer the status and the header.
 
-// codeInsufficientScope is the JSON-RPC code of a tool call refused for the scopes of the token: in the server range, below the codes
+// rpcInsufficientScope is the JSON-RPC code of a tool call refused for the scopes of the token: in the server range, below the codes
 // the MCP specification reserves, and none of the SDK's (which holds -32001 to -32005: -32003 is its "client is closing", and its
 // client reads it so). The data of the error is what the tool result would have held: the status and the problem.
-const codeInsufficientScope = -32010
+const rpcInsufficientScope = -32010
 
 // StepUp holds a WWW-Authenticate value: the challenge of a 403 insufficient_scope, "" while there is none.
 type StepUp struct{ v atomic.Value }
@@ -66,6 +66,6 @@ func stepUp(next mcp.MethodHandler) mcp.MethodHandler {
 			return res, err
 		}
 		out.v.Store(last.Challenge())
-		return nil, &jsonrpc.Error{Code: codeInsufficientScope, Message: "insufficient_scope", Data: json.RawMessage(text.Text)}
+		return nil, &jsonrpc.Error{Code: rpcInsufficientScope, Message: "insufficient_scope", Data: json.RawMessage(text.Text)}
 	}
 }

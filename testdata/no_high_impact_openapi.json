@@ -876,7 +876,7 @@
         "description": "The version in force on stored data: record_id and action for a permission table, inputs for a value table.",
         "properties": {
           "action": {
-            "description": "an operation or a move of the resource; not list, create or restore",
+            "description": "an operation or an action of the resource; not list, create or restore",
             "type": "string"
           },
           "inputs": {
@@ -4382,6 +4382,7 @@
               "unique_conflict",
               "referenced",
               "in_use",
+              "action_refused",
               "approval_refused",
               "last_owner",
               "contention",
@@ -4425,7 +4426,6 @@
                     "immutable",
                     "generated",
                     "too_deep",
-                    "action_refused",
                     "unknown_operation",
                     "no_target",
                     "no_input",
@@ -4452,6 +4452,7 @@
                     "unique_conflict",
                     "referenced",
                     "in_use",
+                    "action_refused",
                     "approval_refused",
                     "last_owner",
                     "contention",

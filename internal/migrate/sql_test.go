@@ -327,7 +327,7 @@ func TestAMissingCheckOrDefaultOfAPrivateTableBlocksTheStart(t *testing.T) {
 			t.Fatal(err)
 		}
 		ds := drift(privateFixture)
-		if len(ds) != 1 || !strings.Contains(ds[0].Text, c.want) || ds[0].Kind != migrate.PrivateRuleMissing || !ds[0].Kind.Blocking() {
+		if len(ds) != 1 || !strings.Contains(ds[0].Text, c.want) || ds[0].Kind != migrate.PrivateRuleDiffers || !ds[0].Kind.Blocking() {
 			t.Errorf("after %q: %v, want one blocking difference %q", c.edit, ds, c.want)
 		}
 		// the same table declared as an ordinary resource has no CHECK and no default to miss: nothing differs but the extras, which only warn
@@ -375,7 +375,7 @@ func TestADefaultIsReadUnderTheSearchPathOfPublicNotTheSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	ds, err = migrate.Drift(ctx, lagged, privateFixture)
-	if err != nil || len(ds) != 1 || ds[0].Kind != migrate.PrivateRuleMissing || !ds[0].Kind.Blocking() {
+	if err != nil || len(ds) != 1 || ds[0].Kind != migrate.PrivateRuleDiffers || !ds[0].Kind.Blocking() {
 		t.Errorf("a changed default under that search_path: %v, %v, want one blocking difference", ds, err)
 	}
 }

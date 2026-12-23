@@ -282,7 +282,7 @@ func check(r model.Resource, rec model.Record, skip func(model.Field) bool) erro
 				errs = append(errs, FieldError{Field: "/" + f.Name + jf.Field, Code: jf.Code, Detail: fmt.Sprintf("field %q: %s", f.Name, jf.Detail)})
 			}
 		case model.Forbidden(f.Type, v) != "":
-			add(f.Name, model.CodeForbidden, "field %q contains %s", f.Name, model.Forbidden(f.Type, v))
+			add(f.Name, model.CodeForbiddenCharacter, "field %q contains %s", f.Name, model.Forbidden(f.Type, v))
 		case !model.Types[f.Type].Check(v):
 			add(f.Name, model.CodeWrongType, "field %q must be %s", f.Name, model.Types[f.Type].Form)
 		default:

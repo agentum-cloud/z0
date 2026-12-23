@@ -455,7 +455,7 @@ func TestTheServerAnswersTheCodesOfTheBatchAndOnlyThose(t *testing.T) {
 			t.Errorf("the probe for %s answered %d %s", code, r.Code, r.Body)
 		}
 		for _, c := range got {
-			if slices.Contains(problemCodes, c) && !slices.Contains(listed, c) { // the other codes are the field codes of an operation at fault
+			if c != model.CodeActionRefused && slices.Contains(problemCodes, c) && !slices.Contains(listed, c) { // the other codes are the field codes of an operation at fault, action_refused too (a 409 only of an outbox action)
 				t.Errorf("the probe for %s answered %q, which the batch does not list (%v)", code, c, listed)
 			}
 		}

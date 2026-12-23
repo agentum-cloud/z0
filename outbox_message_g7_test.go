@@ -182,7 +182,7 @@ func (f *obFix) snap(id string) string {
 }
 
 // G7 M3 and W6-OR at the API: the claimed row of a handler that no live instance runs, whose lease ran out, is discarded (204) and is then 404,
-// though it was written after the app started (the start guard is gone: Instances.start_guard_never_orphan); it is not retried (409 not_dead).
+// though it was written after the app started (the start guard is gone: Instances.start_guard_never_orphan); it is not retried (409 action_refused).
 // One whose lease is live is 409, and so is an expired one of a handler another live instance runs; a refusal leaves the whole row as it was.
 func TestAnOrphanWhoseLeaseRanOutIsDiscarded(t *testing.T) {
 	t.Parallel()
@@ -199,12 +199,12 @@ func TestAnOrphanWhoseLeaseRanOutIsDiscarded(t *testing.T) {
 	const past, future = "- interval '1 day'", "+ interval '1 hour'"
 	// (an expired claim of a handler this app runs is the store's test: the app's own runner takes such a row back at once)
 	held, expired, ran := claimed("ghost", future), claimed("ghost", past), claimed("mail", past)
-	for _, c := range []struct{ id, move string }{{held, "discard"}, {ran, "discard"}, {expired, "retry"}} {
+	for _, c := range []struct{ id, action string }{{held, "discard"}, {ran, "discard"}, {expired, "retry"}} {
 		was := f.snap(c.id)
-		code, b := f.do(apAlice, "POST", "/outbox_messages/"+c.id+"/"+c.move, "")
-		mustHave(t, c.move+" of "+was, code, b, 409, `"code":"not_dead"`)
+		code, b := f.do(apAlice, "POST", "/outbox_messages/"+c.id+"/"+c.action, "")
+		mustHave(t, c.action+" of "+was, code, b, 409, `"code":"action_refused"`)
 		if f.snap(c.id) != was {
-			t.Errorf("the refused %s changed the row %s into %s", c.move, was, f.snap(c.id))
+			t.Errorf("the refused %s changed the row %s into %s", c.action, was, f.snap(c.id))
 		}
 	}
 	if code, b := f.do(apAlice, "POST", "/outbox_messages/"+expired+"/discard", ""); code != 204 {
@@ -218,7 +218,7 @@ func TestAnOrphanWhoseLeaseRanOutIsDiscarded(t *testing.T) {
 	}
 }
 
-// G7 L3: a retry and a discard leave one log line with the actor, the move and the message_id (no audit row, no outbox row).
+// G7 L3: a retry and a discard leave one log line with the actor, the action and the message_id (no audit row, no outbox row).
 //
 //testhygiene:serial slog.SetDefault: it reads the process log
 func TestARetryAndADiscardAreLogged(t *testing.T) {
@@ -235,7 +235,7 @@ func TestARetryAndADiscardAreLogged(t *testing.T) {
 		t.Fatalf("discard: %d %s", code, b)
 	}
 	out := logs.String()
-	for _, want := range []string{"move=retry", "message_id=" + retried, "move=discard", "message_id=" + discarded, "actor=n-alice"} {
+	for _, want := range []string{"action=retry", "message_id=" + retried, "action=discard", "message_id=" + discarded, "actor=n-alice"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the log has no %q:\n%s", want, out)
 		}
@@ -262,19 +262,19 @@ func TestMCPRunsTheOutboxMovesThroughTheRESTHandler(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = cs.Close() })
 	list := hrefOf(t, cs, "/outbox_messages")
-	for move, after := range map[string]string{"retry": "pending", "discard": ""} {
+	for action, after := range map[string]string{"retry": "pending", "discard": ""} {
 		id := f.row("ghost", "dead")
 		opened, isErr := tool(t, cs, "open", map[string]any{"href": list + "/" + id})
 		var rec struct{ ETag string }
 		if err := json.Unmarshal([]byte(opened), &rec); isErr || err != nil {
 			t.Fatalf("open the row: %v %v %s", isErr, err, opened)
 		}
-		text, isErr := tool(t, cs, "run", map[string]any{"href": list + "/" + id, "control": move, "version": rec.ETag})
+		text, isErr := tool(t, cs, "run", map[string]any{"href": list + "/" + id, "control": action, "version": rec.ETag})
 		if isErr || !strings.Contains(text, `"status":204`) {
-			t.Errorf("MCP %s: %v %s, want 204 as REST answers", move, isErr, text)
+			t.Errorf("MCP %s: %v %s, want 204 as REST answers", action, isErr, text)
 		}
 		if s, _, ok := f.stateOf(id); s != after || ok != (after != "") {
-			t.Errorf("after MCP's %s the row is %q (there %v), want %q", move, s, ok, after)
+			t.Errorf("after MCP's %s the row is %q (there %v), want %q", action, s, ok, after)
 		}
 	}
 }

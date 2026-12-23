@@ -50,7 +50,7 @@ var (
 	// callMembers are what a step that calls an operation has; a delay and a wait have none of them.
 	callMembers = []string{"operationId", "parameters", "requestBody", "outputs", "compensate", "expect"}
 	// Expectable are the refusals of a state that a step may list in expect: never a 401, a 403 or a 404.
-	Expectable = []string{model.CodeActionRefused, "unique_conflict", "precondition_failed"}
+	Expectable = []string{model.CodeActionRefused, model.CodeUniqueConflict, model.CodePreconditionFailed}
 )
 
 type checker struct {
@@ -731,7 +731,7 @@ func (v *checker) close(id string, kind calls) []string {
 	return ids[:min(len(ids), 12)]
 }
 
-// ownedByCore says the move of op is an Only entry of core (the activate of a Digest resource): no step makes it, as no run does.
+// ownedByCore says the action of op is an Only entry of core (the activate of a Digest resource): no step makes it, as no run does.
 func ownedByCore(op operation) bool {
 	o, _ := op.resource.ActionOwner(op.Action.Name)
 	return o == model.CoreOwner

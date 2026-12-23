@@ -140,8 +140,8 @@ func TestDecideReadsTheWholeKey(t *testing.T) {
 		res    string
 		status any
 	}{
-		"step": {stepHook(mayCreate, func() Sending { return Sending{} }), ResWait, StepActive},
-		"wait": {waitHook(mayCreate, Ops{}, nil, nil), ResStep, nil},
+		"step": {stepHook(mayCreate, func() Sending { return Sending{} }), model.ResFlowWait, StepActive},
+		"wait": {waitHook(mayCreate, Ops{}, nil, nil), model.ResFlowStep, nil},
 	} {
 		rd := &keyReader{&txReader{recs: map[string]map[string]any{"r": {"status": RunRunning}}}, map[string][]model.Cond{}}
 		ctx := model.WithHooked(context.Background(), &model.Hooked{Reader: rd})

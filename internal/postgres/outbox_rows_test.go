@@ -148,7 +148,7 @@ func TestRowsOfTheFirstReleaseBehaveAsDocumented(t *testing.T) {
 	}
 	// retry, bury and done of the holder; a late success delivers a dead message
 	do(func(tx model.Tx) {
-		if ok, err := tx.Retry(pending, "h", "r1", now.Add(3*time.Hour), "later"); !ok || err != nil {
+		if ok, err := tx.Fail(pending, "h", "r1", now.Add(3*time.Hour), "later"); !ok || err != nil {
 			t.Fatalf("retry: %v %v", ok, err)
 		}
 		if ok, err := tx.Bury(expired, "h", "r1", "gave up"); !ok || err != nil {

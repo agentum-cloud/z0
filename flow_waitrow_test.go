@@ -14,6 +14,7 @@ import (
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/flow/driver"
+	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
 	"github.com/agentum-cloud/z0/pgtest"
 )
@@ -81,7 +82,7 @@ func (w *flowWorld) pollRows(wait string) []pollRow {
 
 // deliverPoll is one delivery of the row of the wait, as the runner makes it.
 func (w *flowWorld) deliverPoll(wait string) error {
-	return w.app.flow.Deliver(w.app.carry(w.t.Context()), w.app.engineAPI, Event{ID: "poll-" + wait, Resource: fl.ResWait, RecordID: wait, Tags: []string{"poll"}})
+	return w.app.flow.Deliver(w.app.carry(w.t.Context()), w.app.engineAPI, Event{ID: "poll-" + wait, Resource: model.ResFlowWait, RecordID: wait, Tags: []string{"poll"}})
 }
 
 // TestPolledByOwnRegistration (item 1; Lean polled_by_own_registration, own_row_due; the C1 regression, control run_row_loses_later_wait): with P
@@ -366,7 +367,7 @@ func TestDriveRowEachStepOnce(t *testing.T) {
 		}
 		settle := func(node string) {
 			id := w.waitAt(run, node)["id"].(string)
-			if err := runner(id).Poll(Event{ID: "poll-" + id, Resource: fl.ResWait, RecordID: id, Tags: []string{"poll"}}); err != nil || w.waitAt(run, node)["status"] != fl.WaitMatched {
+			if err := runner(id).Poll(Event{ID: "poll-" + id, Resource: model.ResFlowWait, RecordID: id, Tags: []string{"poll"}}); err != nil || w.waitAt(run, node)["status"] != fl.WaitMatched {
 				t.Fatalf("the settle of %s: %v, the waits %v", node, err, w.waits(run))
 			}
 		}

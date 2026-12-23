@@ -155,8 +155,10 @@ func TestTheProblemTableIsWhatTheServerAnswers(t *testing.T) {
 			t.Errorf("%s: the server answers %v, the row says %d", code, statuses, p.Status)
 		}
 	}
+	// this world has no approval_request (TestRunRefusals of the root answers it) and no outbox (TestABulkRequeueIsABatchOfRetries of the root answers both)
+	elsewhere := []string{"invalid_host", "invalid_origin", "approval_refused", "action_refused", "stale"}
 	for code := range table {
-		if _, ok := seen[code]; !ok && code != "invalid_host" && code != "invalid_origin" && code != "approval_refused" { // the last: this world has no approval_request; TestRunRefusals (root) answers it
+		if _, ok := seen[code]; !ok && !slices.Contains(elsewhere, code) {
 			t.Errorf("the table has a row for %s, and no request made the server answer it", code)
 		}
 	}
@@ -165,8 +167,8 @@ func TestTheProblemTableIsWhatTheServerAnswers(t *testing.T) {
 	}
 }
 
-// The retry column: "same" is exactly the codes a request may meet once and then pass when sent again with its key, "after_read" the
-// one that passes after the record is read, "later" the read that timed out: slow by its data, it is as slow again at once.
+// The retry column: "same" is exactly the codes a request may meet once and then pass when sent again with its key, "after_read" those
+// that pass after the record is read, "later" the read that timed out: slow by its data, it is as slow again at once.
 func TestTheRetryOfAProblemIsTrue(t *testing.T) {
 	t.Parallel()
 	retry := map[string]string{}
@@ -175,7 +177,7 @@ func TestTheRetryOfAProblemIsTrue(t *testing.T) {
 			retry[p.Code] = p.Retry
 		}
 	}
-	want := map[string]string{"contention": "same", "outcome_unknown": "same", "timeout": "later", "precondition_failed": "after_read"}
+	want := map[string]string{"contention": "same", "outcome_unknown": "same", "timeout": "later", "precondition_failed": "after_read", "stale": "after_read"}
 	if fmt.Sprint(retry) != fmt.Sprint(want) {
 		t.Errorf("the rows that retry are %v, want %v", retry, want)
 	}

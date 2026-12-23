@@ -57,7 +57,7 @@ func TestStepUpReask(t *testing.T) {
 		"both":          {needBoth, mfaACR, 0},
 	} {
 		w := why(c.p, get, pwd)
-		if w == nil || !w.StepUp || w.AcrValues != c.acr || w.MaxAge != c.maxAge || w.Code != model.CodeRefused {
+		if w == nil || !w.StepUp || w.AcrValues != c.acr || w.MaxAge != c.maxAge || w.Code != model.CodeForbidden {
 			t.Errorf("%s: want the challenge acr %q max_age %d, got %+v", name, c.acr, c.maxAge, w)
 		}
 	}

@@ -1120,7 +1120,7 @@
         "description": "The version in force on stored data: record_id and action for a permission table, inputs for a value table.",
         "properties": {
           "action": {
-            "description": "an operation or a move of the resource; not list, create or restore",
+            "description": "an operation or an action of the resource; not list, create or restore",
             "type": "string"
           },
           "inputs": {
@@ -4774,7 +4774,7 @@
         "additionalProperties": false,
         "properties": {
           "action": {
-            "description": "The name of the move the write was, none for a plain write.",
+            "description": "The name of the action the write was, none for a plain write.",
             "maxLength": 100,
             "type": "string"
           },
@@ -4895,7 +4895,7 @@
         "additionalProperties": false,
         "properties": {
           "action": {
-            "description": "The name of the move the write was, none for a plain write.",
+            "description": "The name of the action the write was, none for a plain write.",
             "maxLength": 100,
             "type": "string"
           },
@@ -5021,7 +5021,7 @@
         "additionalProperties": false,
         "properties": {
           "action": {
-            "description": "The name of the move the write was, none for a plain write.",
+            "description": "The name of the action the write was, none for a plain write.",
             "maxLength": 100,
             "type": [
               "string",
@@ -5123,7 +5123,7 @@
         "additionalProperties": false,
         "properties": {
           "action": {
-            "description": "The name of the move the write was, none for a plain write.",
+            "description": "The name of the action the write was, none for a plain write.",
             "maxLength": 100,
             "type": "string"
           },
@@ -5269,6 +5269,8 @@
               "unique_conflict",
               "referenced",
               "in_use",
+              "action_refused",
+              "stale",
               "approval_refused",
               "last_owner",
               "contention",
@@ -5314,7 +5316,6 @@
                     "immutable",
                     "generated",
                     "too_deep",
-                    "action_refused",
                     "unknown_operation",
                     "no_target",
                     "no_input",
@@ -5341,6 +5342,8 @@
                     "unique_conflict",
                     "referenced",
                     "in_use",
+                    "action_refused",
+                    "stale",
                     "approval_refused",
                     "last_owner",
                     "contention",
@@ -29396,7 +29399,7 @@
                 }
               }
             },
-            "description": "not_dead: the row is not one this action may change; stale: it changed after it was judged; approval_refused: the request cited does not allow this run; contention: the record kept changing; try again"
+            "description": "action_refused: the row is not one this action may change; stale: it changed after it was judged; approval_refused: the request cited does not allow this run; contention: the record kept changing; try again"
           },
           "412": {
             "content": {
@@ -29479,7 +29482,7 @@
                 }
               }
             },
-            "description": "not_dead: the row is not one this action may change; stale: it changed after it was judged; approval_refused: the request cited does not allow this run; contention: the record kept changing; try again"
+            "description": "action_refused: the row is not one this action may change; stale: it changed after it was judged; approval_refused: the request cited does not allow this run; contention: the record kept changing; try again"
           },
           "412": {
             "content": {

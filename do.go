@@ -190,8 +190,8 @@ type Tx struct {
 	peers map[string]model.Resource
 }
 
-// cited makes the write of op (a write operation, or the name of a move) on the record id of resource with body: when it is the first write of
-// an override's Do that cites an approval_request (doState.first), it must be the row's own (its move, on its record, of its resource), else the
+// cited makes the write of op (a write operation, or the name of an action) on the record id of resource with body: when it is the first write of
+// an override's Do that cites an approval_request (doState.first), it must be the row's own (its action, on its record, of its resource), else the
 // Do is refused with nothing written; the request is checked against it (approval.Check: open, this principal's, this operation, record,
 // version and body as the engine prepares it), the write runs with the citation verified (so the rows count its votes), and the request is
 // marked used in the same transaction. Every other write runs as it is, citing nothing.
@@ -229,7 +229,7 @@ func (t Tx) cited(resource, id, op string, body map[string]any, write func() (ma
 	if err != nil {
 		return nil, err
 	}
-	if err := appr.Use(t.ctx, t.mtx, r.Peers[appr.ResRequest], req, by, ""); err != nil {
+	if err := appr.Use(t.ctx, t.mtx, r.Peers[model.ResApprovalRequest], req, by, ""); err != nil {
 		return nil, t.fail(err)
 	}
 	return out, nil
@@ -451,7 +451,7 @@ func (t Tx) Restore(resource, id string) (map[string]any, error) {
 // not: by a person with no Via it answers the value under the digest field's name, as [Tx.Create] does; by any other principal it is refused.
 //
 // In the handler of an override that cites an approval_request (the header Approval-Request of its route, the approval_request of an MCP run),
-// the first write of its first Do is the one the request allows: it must be this Action of the row's own move on
+// the first write of its first Do is the one the request allows: it must be this Action of the row's own action on
 // the row's record, made as the request's own actor and Via, with the body the request holds. That write binds the request, which is used in
 // the same transaction (a Do refused leaves it open); every other write, and every later Do, cites nothing. Any other first write, and a first Do
 // as another principal, is refused with nothing written: the error matches [ErrForbidden], and so does a citation the request does not allow

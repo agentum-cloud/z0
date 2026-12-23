@@ -44,7 +44,9 @@ func (decision) Edges() []Edge {
 
 // Actions: activate puts a version of this decision in force; the request is judged by the table in force of decision.
 // Law: Decisions.one_activation_per_revision
-func (decision) Actions() []Action { return []Action{Act("activate").Input("active_version_id")} }
+func (decision) Actions() []Action {
+	return []Action{Act(model.ActionActivate).Input("active_version_id")}
+}
 
 // decisionVersion is one version of the table of a decision.
 type decisionVersion struct{ Schema }

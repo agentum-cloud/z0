@@ -32,7 +32,7 @@ func TestAFilterValueNoRecordCanHaveIsAnError(t *testing.T) {
 		"created_at_gte=2026-11-27T08:00:00%2007:00": "%2B",
 	} {
 		w := call(h, "GET", "/tickets?"+query, "", nil)
-		if w.Code != 400 || codeOf(t, w) != codeInvalidQuery || !strings.Contains(parse(t, w.Body.String()).Detail, say) {
+		if w.Code != 400 || codeOf(t, w) != model.CodeInvalidQuery || !strings.Contains(parse(t, w.Body.String()).Detail, say) {
 			t.Errorf("?%s: %d %s, want invalid_query saying %q", query, w.Code, w.Body, say)
 		}
 	}
@@ -46,7 +46,7 @@ func TestAFilterValueNoRecordCanHaveIsAnError(t *testing.T) {
 		"contact=nobody": "an email address, such as a@example.com",
 	} {
 		w := call(o, "GET", "/orders?"+query, "", nil)
-		if w.Code != 400 || codeOf(t, w) != codeInvalidQuery || !strings.Contains(parse(t, w.Body.String()).Detail, say) {
+		if w.Code != 400 || codeOf(t, w) != model.CodeInvalidQuery || !strings.Contains(parse(t, w.Body.String()).Detail, say) {
 			t.Errorf("?%s: %d %s, want invalid_query saying %q", query, w.Code, w.Body, say)
 		}
 	}
@@ -121,7 +121,7 @@ func TestACursorIsOnlyWhatWasIssued(t *testing.T) {
 		"another direction":         model.EncodeToken(model.CursorToken{K: "created_at", D: true, V: "2026-11-27T08:00:00Z", I: "00000000-0000-4000-8000-00000000000a"}),
 	} {
 		w := call(h, "GET", "/tickets?limit=1&cursor="+c, "", nil)
-		if w.Code != 400 || codeOf(t, w) != codeInvalidQuery {
+		if w.Code != 400 || codeOf(t, w) != model.CodeInvalidQuery {
 			t.Errorf("%s: %d %s", name, w.Code, w.Body)
 		}
 	}

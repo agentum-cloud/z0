@@ -48,7 +48,7 @@ func startByHand(ctx context.Context, req model.Request, rec map[string]any, may
 	given := "/flow_version_id" // the member the faults below name
 	if vid == "" {
 		given = "/flow_id"
-		f, found, err := rd.Get(ResFlow, fid)
+		f, found, err := rd.Get(model.ResFlow, fid)
 		if err != nil {
 			return err
 		}
@@ -61,12 +61,12 @@ func startByHand(ctx context.Context, req model.Request, rec map[string]any, may
 	found := false
 	if vid != "" {
 		var err error
-		if ver, found, err = rd.Get(ResVersion, vid); err != nil {
+		if ver, found, err = rd.Get(model.ResFlowVersion, vid); err != nil {
 			return err
 		}
 	}
 	if found { // the version must be the one in force of its flow, as this transaction reads it
-		f, _, err := rd.Get(ResFlow, versionlife.Str(ver, "flow_id"))
+		f, _, err := rd.Get(model.ResFlow, versionlife.Str(ver, "flow_id"))
 		if err != nil {
 			return err
 		}
@@ -129,7 +129,7 @@ func startByHand(ctx context.Context, req model.Request, rec map[string]any, may
 	} else if record != "" {
 		return model.FieldError{Field: "/record_id", Code: "no_trigger", Detail: "the version has no trigger: it starts from no record"}
 	}
-	fl, found, err := rd.Get(ResFlow, versionlife.Str(ver, "flow_id"))
+	fl, found, err := rd.Get(model.ResFlow, versionlife.Str(ver, "flow_id"))
 	if err != nil || !found {
 		return err
 	}

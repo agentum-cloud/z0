@@ -66,7 +66,7 @@ func TestARowReadingAGeneratedFieldOnAWriteIsRefusedAtSave(t *testing.T) {
 	} {
 		_, err := CheckDecisionTable(cat, "user", []byte(genTable(c.inputs, c.when)))
 		ce, ok := err.(*condition.Error)
-		if !ok || !strings.Contains(err.Error(), "Generated field") || !hasFault(ce, FaultKind, "/rows/0/when") {
+		if !ok || !strings.Contains(err.Error(), "Generated field") || !hasFault(ce, FaultKindMismatch, "/rows/0/when") {
 			t.Errorf("%s: %v, want the refusal kind at /rows/0/when", name, err)
 		}
 	}

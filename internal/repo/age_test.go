@@ -73,11 +73,11 @@ var renamed = map[string]string{
 	"WithPlugin":                                            "WithHandler",
 	"ParseKind, NarrowKind":                                 "KindSystem, ParseKind",
 	"Comment of an action and of a schema":                  "Comment of a move and of a schema",
-	"Condition.Check, Condition.Bind, Decl, Env, Env.Inputs, Slot, SubjectSlot, ResourceSlot":                        "Condition.Check, Condition.Bind, Decl, Env, Slot, Mode, ModeFlow, ModeScope, SubjectSlot, ExistsSlot",
-	"Setting, Setting.Committed, AnySetting, Plugin.Settings, CheckSetting":                                          "Setting, AnySetting, WithSettings, CheckSetting",
-	"File, MaxSize, Accept, Storage, Plugin.Storage":                                                                 "File, MaxSize, Accept, Storage, WithStorage",
-	"Plugin.SettingsResource, LookupSetting, DeclaredSettings, SettingInfo":                                          "WithSettingsResource, LookupSetting, DeclaredSettings, SettingInfo",
-	"`z0_files`, `z0_file_chunks`, `z0_file_chunks_file_id_fkey`, `z0_files_state_created_at_idx`, `z0_files_check`": "`z0_files`, `z0_file_chunks`, `z0_file_chunks_file_id_fkey`, `z0_files_state_created_at_idx`",
+	"Condition.Check, Condition.Bind, Decl, Env, Env.Inputs, Slot, SubjectSlot, ResourceSlot":                         "Condition.Check, Condition.Bind, Decl, Env, Slot, Mode, ModeFlow, ModeScope, SubjectSlot, ExistsSlot",
+	"Setting, Setting.Committed, AnySetting, Plugin.Settings, CheckSetting":                                           "Setting, AnySetting, WithSettings, CheckSetting",
+	"File, MaxSize, Accept, Storage, Plugin.Storage":                                                                  "File, MaxSize, Accept, Storage, WithStorage",
+	"Plugin.SettingsResource, LookupSetting, DeclaredSettings, SettingInfo":                                           "WithSettingsResource, LookupSetting, DeclaredSettings, SettingInfo",
+	"`z0_files`, `z0_file_chunks`, `z0_file_chunks_file_id_fkey`, `z0_files_status_created_at_idx`, `z0_files_check`": "`z0_files`, `z0_file_chunks`, `z0_file_chunks_file_id_fkey`, `z0_files_state_created_at_idx`",
 	"FormField (with its members Strict, Precision, Scale, Accept, MaxSize, Label, Title, List, MinItems, MaxItems), and the Operation members Label, Description, Group, Fields, Query, InputSchema, OutputSchema, Outputs": "FormField, and the Operation members Label, Description, Group, Fields, InputSchema, OutputSchema, Outputs",
 }
 

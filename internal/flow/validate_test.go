@@ -23,7 +23,7 @@ func testCatalogue() *catalogue {
 	return newCatalogue([]model.Resource{
 		{Name: "refund_request", Plural: "refund_requests", Fields: []model.Field{{Name: "amount", Type: model.Int}, {Name: "status", Type: model.String}, {Name: "pin", Type: model.String, Secret: true}}},
 		{Name: "payout", Plural: "payouts", Fields: []model.Field{{Name: "amount", Type: model.Int}}},
-		{Name: ResDecision, Plural: "decisions", Fields: []model.Field{{Name: "name", Type: model.String}}},
+		{Name: model.ResDecision, Plural: "decisions", Fields: []model.Field{{Name: "name", Type: model.String}}},
 	}, nil)
 }
 

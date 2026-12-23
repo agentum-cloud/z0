@@ -175,10 +175,10 @@ func TestARefusedCallIsNeverKept(t *testing.T) {
 		if code, m := w.call("POST", "/flow_versions", body); code != 422 || !strings.Contains(toJSON(m), "bad_code") {
 			t.Errorf("a save that expects not_allowed: %d %v", code, m)
 		}
-		// 18.21: core no longer answers stale_record, so a step may not expect it
-		stale := strings.Replace(body, "not_allowed", "stale_record", 1)
-		if code, m := w.call("POST", "/flow_versions", stale); code != 422 || !strings.Contains(toJSON(m), "bad_code") {
-			t.Errorf("a save that expects stale_record: %d %v", code, m)
+		for _, gone := range []string{"stale_record", "not_dead"} { // core no longer answers either, so a step may not expect it
+			if code, m := w.call("POST", "/flow_versions", strings.Replace(body, "not_allowed", gone, 1)); code != 422 || !strings.Contains(toJSON(m), "bad_code") {
+				t.Errorf("a save that expects %s: %d %v", gone, code, m)
+			}
 		}
 	}) // a row of such a call is never kept: internal/flow TestARefusedCallIsNeverKept
 }

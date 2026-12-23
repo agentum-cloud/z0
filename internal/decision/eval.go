@@ -62,7 +62,7 @@ func unixOf(v any) time.Time {
 	return time.Time{}
 }
 
-// Facts are what a row may test of a request, read once: the action (the move, else the operation), the kind (never NULL: "" is unknown) and
+// Facts are what a row may test of a request, read once: the action (the declared one, else the operation), the kind (never NULL: "" is unknown) and
 // the actor id ("" is NULL), whether there is an actor, the ids of every writer of the record (the actor and the agent
 // behind each), the chain of agents behind the actor, the kind and the scopes of the token, how and when its login was proven, and the fields a patch changes.
 type Facts struct {
@@ -85,7 +85,7 @@ type Facts struct {
 // FactsOf is the facts of a request: the sources $actor.*, $request.* and $old, $new that a row reads.
 // Law: Sources.sources_exact
 func FactsOf(res model.Resource, req model.Request, cr Credential) Facts {
-	f := Facts{action: cmp.Or(req.Action, string(req.Op)), kind: cmp.Or(string(req.Kind), "unknown"), actor: req.Actor, anonymous: req.Anonymous, handler: req.Handler, at: req.At, approval: req.Approval,
+	f := Facts{action: cmp.Or(req.Action, string(req.Op)), kind: cmp.Or(string(req.Kind), kindUnknown), actor: req.Actor, anonymous: req.Anonymous, handler: req.Handler, at: req.At, approval: req.Approval,
 		present: req.Actor != "", held: cr.Held, scopes: cr.Scopes, amr: cr.AMR, authTime: cr.AuthTime, old: req.Old, new: req.New}
 	if f.present && req.Via != "" {
 		f.via = model.ViaIDs(req.Via)
@@ -100,7 +100,7 @@ func FactsOf(res model.Resource, req model.Request, cr Credential) Facts {
 			}
 		}
 	}
-	if req.Action == "" && req.Old != nil && req.New != nil { // a move row never reads fields: the move is asked as itself, then as a patch
+	if req.Action == "" && req.Old != nil && req.New != nil { // an action's row never reads fields: the action is asked as itself, then as a patch
 		// the edits of the write past the action it is the plain ask of: the engine's own changed set, so a HookSet
 		// field and the action's field and Input are no edit; a changed key res does not declare is kept (closed)
 		m, _ := res.ActionByName(model.PlainOf(req))

@@ -41,7 +41,7 @@ func (e *InUse) Error() string { return "a flow run that is still going works on
 // checkNotInUse refuses an erase of record id of r while a flow run of a live status names it: the predicate the erase's own mask uses (Tx.RunNames),
 // so a run the erase would mask is a run that refuses it. A wait needs no check: it ends wait_record_gone. An app with no flow runs has none to meet.
 func checkNotInUse(tx model.Tx, r model.Resource, id string) error {
-	if _, ok := r.Peers[flowRun]; !ok {
+	if _, ok := r.Peers[model.ResFlowRun]; !ok {
 		return nil
 	}
 	named, err := tx.RunNames(r.Name, id, model.LiveRun)
@@ -53,9 +53,6 @@ func checkNotInUse(tx model.Tx, r model.Resource, id string) error {
 	}
 	return nil
 }
-
-// flowRun is the resource of the runs of the flow engine (flow.ResRun, which this layer cannot import).
-const flowRun = "flow_run"
 
 // bodyKey carries the names of the fields the client's body names, taken at the start of an outer write, before its Hook runs.
 type bodyKey struct{}

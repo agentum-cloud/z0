@@ -36,7 +36,7 @@ func (flow) Edges() []Edge { return []Edge{To("active_version", flowVersion{}).O
 
 // Actions: activate puts a version of this flow in force; the request is judged by the table in force of flow.
 // Law: Decisions.one_activation_per_revision
-func (flow) Actions() []Action { return []Action{Act("activate").Input("active_version_id")} }
+func (flow) Actions() []Action { return []Action{Act(model.ActionActivate).Input("active_version_id")} }
 
 // flowVersion is one version of the definition of a flow.
 type flowVersion struct{ Schema }

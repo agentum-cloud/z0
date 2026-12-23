@@ -26,7 +26,7 @@ type operation struct {
 	// override is the handler of a module that serves the row in place of run (WithOverride), nil for none: the route and an MCP run (through
 	// the route) reach it through the same checks (overridden); /batch refuses it, unless it is outside.
 	override http.Handler
-	// outside says the override writes outside the SERIALIZABLE transaction of a write (core's outbox moves, at READ COMMITTED, WithOutside):
+	// outside says the override writes outside the SERIALIZABLE transaction of a write (core's outbox actions, at READ COMMITTED, WithOutside):
 	// /batch runs such items with Outside, all of them together, never beside a SERIALIZABLE item.
 	outside bool
 }
@@ -72,7 +72,7 @@ func attach(o model.Operation) operation {
 	if m := o.Action; m != nil {
 		op.run = func(ctx context.Context, tx model.Tx, r model.Resource, id string, body model.Record, _ engine.Names, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 			if engine.IsCoreMove(r, m.Name) {
-				return engine.OpCoreMove(ctx, tx, r, m.Name, id, body, by, ifMatch) // the move that makes the value (a declared activate is made with it)
+				return engine.OpCoreMove(ctx, tx, r, m.Name, id, body, by, ifMatch) // the action that makes the value (a declared activate is made with it)
 			}
 			return engine.OpAction(ctx, tx, r, *m, id, body, by, ifMatch)
 		}

@@ -82,7 +82,7 @@ type setRows struct {
 }
 
 // messages are the rows of a write: one per handler of r that selects it, all of the one event, a handler's fate being its own. req is the
-// request of the write (Move, Old and New are set here); a Match that panics is a *MatchFailed. emit and commitAbsent enqueue them at once.
+// request of the write (Action, Old and New are set here); a Match that panics is a *MatchFailed. emit and commitAbsent enqueue them at once.
 func messages(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, move string, old, rec model.Record, by model.Stamp, req model.Request) ([]model.Message, error) {
 	id, _ := rec["id"].(string)
 	e := model.Event{ID: model.NewID(), Resource: r.Name, RecordID: id, Op: op, Action: move, RequestID: model.RequestIDFrom(ctx), InternalBy: model.InternalFrom(ctx), Kind: by.Kind, Via: by.Via, Version: model.Version(rec), Actor: by.By, At: by.At}
@@ -235,7 +235,7 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old
 	return s.written(ctx, tx, r, op, old, rec, by, rd.mask)
 }
 
-// staged is what commit knows of a write before it stores it: its move, the fields its audit row keeps no value of, and its writer.
+// staged is what commit knows of a write before it stores it: its action, the fields its audit row keeps no value of, and its writer.
 type staged struct {
 	move   string
 	hidden []string
@@ -243,7 +243,7 @@ type staged struct {
 }
 
 // stage is commit up to the store: the checks of the new record's targets and depth (not for a delete), the writer among the writers, the files
-// claimed, the move and the hidden fields.
+// claimed, the action and the hidden fields.
 func stage(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old, rec model.Record, by model.Stamp, rd *reader) (staged, error) {
 	if op != model.OpDelete {
 		if err := checkTargets(ctx, tx, r, old, rec, rd.named); err != nil {
@@ -376,7 +376,7 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 	if err != nil || pending == nil {
 		return out, err
 	}
-	return out, Emit(ctx, tx, r, model.OpPatch, model.ActivateAction, pending, rec, by) // the activate's event and rows, beside the create's
+	return out, Emit(ctx, tx, r, model.OpPatch, model.ActionActivate, pending, rec, by) // the activate's event and rows, beside the create's
 }
 
 // target is the record id of r the operation op works on, read raw, and the record mk makes of it (nil mk: none, for a delete
@@ -442,7 +442,7 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 		if rec, err = mk(old); err != nil {
 			return nil, nil, false, fault(err)
 		}
-		req.Action = derived(ctx, r, old, rec) // the hook sees the move the write makes, the route's or the edge a raw patch makes
+		req.Action = derived(ctx, r, old, rec) // the hook sees the action the write makes, the route's or the edge a raw patch makes
 		made := rec
 		rec, err = runHook(ctx, tx, r, req, made, rd.named)
 		switch stepUp = stepUpOf(err); {
@@ -451,13 +451,13 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 		case err != nil:
 			return nil, nil, false, fault(err)
 		}
-		if !held && activating(ctx, r, old) { // the Hook of the activate leaves the record the move makes, or it is refused
+		if !held && activating(ctx, r, old) { // the Hook of the activate leaves the record the action makes, or it is refused
 			if err := checkActivated(r, old, rec, named(ctx, r, old)); err != nil {
 				return nil, nil, false, fault(err)
 			}
 		}
 		keepDigest(r, old, rec)                // the engine alone makes the digest and the hint: whatever the hook left in them goes
-		req.Action = derived(ctx, r, old, rec) // after the hook, so the rule sees the move of the record the hook left
+		req.Action = derived(ctx, r, old, rec) // after the hook, so the rule sees the action of the record the hook left
 		for name, n := range rd.named {        // a hidden field the Hook changed is changed by the write: the Hook is the module's own
 			if f, _ := r.Field(name); !n && !model.SameValue(f, made[name], rec[name]) {
 				rd.named[name] = true

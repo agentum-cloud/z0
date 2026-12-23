@@ -49,8 +49,8 @@ func TestAnOutputTermIsCheckedAtTheSave(t *testing.T) {
 		"a number into a string":      {then(`0`, `0`, `{"ref":"$input.a"}`), condition.FaultWrongType, "/rows/0/then/t"},
 		"a text into a decimal":       {then(`0`, `{"ref":"$input.s"}`, `""`), condition.FaultWrongType, "/rows/0/then/x"},
 		"a term into values (T11b)":   {`{"key":"r","then":{"n":0,"x":0,"t":"","b":true,"v":{"concat":["l","o"]}}}`, condition.FaultWrongType, "/rows/0/then/v"},
-		"a fact":                      {then(`0`, `0`, `{"ref":"$request.action"}`), FaultKind, "/rows/0/then/t"},
-		"a date":                      {then(`0`, `0`, `{"date":[{"now":"0s"},"UTC"]}`), FaultKind, "/rows/0/then/t"},
+		"a fact":                      {then(`0`, `0`, `{"ref":"$request.action"}`), FaultKindMismatch, "/rows/0/then/t"},
+		"a date":                      {then(`0`, `0`, `{"date":[{"now":"0s"},"UTC"]}`), FaultKindMismatch, "/rows/0/then/t"},
 		"an input that is none":       {then(`{"ref":"$input.nope"}`, `0`, `""`), FaultBadValue, "/rows/0/then/n"},
 		"a read in the term":          {then(`{"count":{"resource":"meter"}}`, `0`, `""`), FaultBadValue, "/rows/0/then/n"},
 	} {

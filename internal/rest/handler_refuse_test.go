@@ -15,7 +15,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// Refuse is the one writer of a write's error for a module's route (core's outbox moves): it must answer, with the status, the code and the
+// Refuse is the one writer of a write's error for a module's route (core's outbox actions): it must answer, with the status, the code and the
 // Retry-After of the routes of the resources. The root's test of the outbox route runs outside this package's gate selection, so a Refuse that
 // wrote nothing survived the mutate step here (19.13b FIX2).
 func TestRefuseAnswersAWriteErrorAsTheRoutesDo(t *testing.T) {

@@ -166,10 +166,15 @@ func (r Resource) OpenedBy(by []string) bool {
 
 type codeKey struct{}
 
-// NoOwner is the code mark of core's own code that owns no resource, such as the verifier given to WithAuth: its raw reads open no sealed
-// value, the app's, a plugin's or core's. Core's own handlers (the flow driver, the retention pass) carry their own handler name, which no
-// resource lists as its owner, with the same effect.
-const NoOwner = "z0:none"
+const (
+	// CoreOwner is the owner of the Only entry {res, activate} of a Digest resource (Resource.Only): the write the activate's route makes,
+	// marked by the engine on that record alone. No handler Name can be it (a Name is [a-z][a-z0-9_]*), and no Request.Handler ever is.
+	CoreOwner = "z0:core"
+	// NoOwner is the code mark of core's own code that owns no resource, such as the verifier given to WithAuth: its raw reads open no sealed
+	// value, the app's, a plugin's or core's. Core's own handlers (the flow driver, the retention pass) carry their own handler name, which no
+	// resource lists as its owner, with the same effect.
+	NoOwner = "z0:none"
+)
 
 // WithCode marks ctx as the context of the code of owner: a plugin's name, CoreOwner, NoOwner, or "" for the app's own code. It is
 // its own key, not the actor's Handler (the request's $request.handler), so an authority that clears the mark of a request ([Unmarked], z0.As)

@@ -176,7 +176,7 @@ func claimExclusive(t *testing.T, s model.Store) {
 	if _, ok := claim(t, s, "r2", t0.Add(30*time.Second)); ok {
 		t.Error("a second runner took a message under a live lease")
 	}
-	if finish(t, s, func(tx model.Tx) (bool, error) { return tx.Retry(m.ID, hd, "r2", t0, "x") }) {
+	if finish(t, s, func(tx model.Tx) (bool, error) { return tx.Fail(m.ID, hd, "r2", t0, "x") }) {
 		t.Error("a runner that does not hold the message retried it")
 	}
 }
@@ -191,7 +191,7 @@ func leaseExpires(t *testing.T, s model.Store) {
 	if !ok || got.ID != m.ID || got.ClaimedBy != "r2" || got.Attempts != 2 {
 		t.Fatalf("claim after the lease = %+v, %v", got, ok)
 	}
-	if finish(t, s, func(tx model.Tx) (bool, error) { return tx.Retry(m.ID, hd, "r1", t0, "x") }) ||
+	if finish(t, s, func(tx model.Tx) (bool, error) { return tx.Fail(m.ID, hd, "r1", t0, "x") }) ||
 		finish(t, s, func(tx model.Tx) (bool, error) { return tx.Bury(m.ID, hd, "r1", "x") }) {
 		t.Error("the first runner still held the message")
 	}
@@ -216,7 +216,7 @@ func retryBounded(t *testing.T, s model.Store) {
 		}
 		due := now.Add(time.Duration(i*i*i*i) * time.Second)
 		if i < max {
-			if !finish(t, s, func(tx model.Tx) (bool, error) { return tx.Retry(m.ID, hd, "r1", due, "failed") }) {
+			if !finish(t, s, func(tx model.Tx) (bool, error) { return tx.Fail(m.ID, hd, "r1", due, "failed") }) {
 				t.Fatal("Retry: not held")
 			}
 			if p := peek(t, s, m.ID); p.Status != model.MsgPending || !p.Due.Equal(due) || p.LastError != "failed" || p.ClaimedBy != "" {
@@ -243,12 +243,12 @@ func retryBounded(t *testing.T, s model.Store) {
 func ofTheHolder(t *testing.T, s model.Store) {
 	m := message("patch", t0)
 	enqueue(t, s, m)
-	if finish(t, s, func(tx model.Tx) (bool, error) { return tx.Retry(m.ID, hd, "r1", t0, "x") }) ||
+	if finish(t, s, func(tx model.Tx) (bool, error) { return tx.Fail(m.ID, hd, "r1", t0, "x") }) ||
 		finish(t, s, func(tx model.Tx) (bool, error) { return tx.Bury(m.ID, hd, "r1", "x") }) {
 		t.Error("a runner changed a pending message it does not hold")
 	}
 	claim(t, s, "r1", t0)
-	if finish(t, s, func(tx model.Tx) (bool, error) { return tx.Retry(m.ID, hd, "r2", t0, "x") }) ||
+	if finish(t, s, func(tx model.Tx) (bool, error) { return tx.Fail(m.ID, hd, "r2", t0, "x") }) ||
 		finish(t, s, func(tx model.Tx) (bool, error) { return tx.Bury(m.ID, hd, "r2", "x") }) {
 		t.Error("a runner changed a message another one holds")
 	}
@@ -259,7 +259,7 @@ func ofTheHolder(t *testing.T, s model.Store) {
 	if _, ok := claim(t, s, "r2", t0.Add(lease)); !ok {
 		t.Fatal("r2 did not claim after the lease")
 	}
-	if finish(t, s, func(tx model.Tx) (bool, error) { return tx.Retry(m.ID, hd, "r1", t0, "x") }) ||
+	if finish(t, s, func(tx model.Tx) (bool, error) { return tx.Fail(m.ID, hd, "r1", t0, "x") }) ||
 		finish(t, s, func(tx model.Tx) (bool, error) { return tx.Bury(m.ID, hd, "r1", "x") }) {
 		t.Error("a runner that lost its lease changed the message of the one that holds it")
 	}
@@ -289,7 +289,7 @@ func lateSuccessDelivers(t *testing.T, s model.Store) {
 		t.Error("a delivered message was claimed")
 	}
 	if finish(t, s, func(tx model.Tx) (bool, error) { return tx.Done(m.ID, hd, "r1") }) ||
-		finish(t, s, func(tx model.Tx) (bool, error) { return tx.Retry(m.ID, hd, "r1", t0, "x") }) ||
+		finish(t, s, func(tx model.Tx) (bool, error) { return tx.Fail(m.ID, hd, "r1", t0, "x") }) ||
 		finish(t, s, func(tx model.Tx) (bool, error) { return tx.Bury(m.ID, hd, "r1", "x") }) {
 		t.Error("a delivered message was changed")
 	}
@@ -306,7 +306,7 @@ func doneFromAnyStatus(t *testing.T, s model.Store) {
 	enqueue(t, s, pending, dead)
 	claim(t, s, "r0", t0.Add(time.Second))
 	claim(t, s, "r1", t0.Add(time.Second))
-	finish(t, s, func(tx model.Tx) (bool, error) { return tx.Retry(pending.ID, hd, "r0", t0.Add(time.Hour), "x") })
+	finish(t, s, func(tx model.Tx) (bool, error) { return tx.Fail(pending.ID, hd, "r0", t0.Add(time.Hour), "x") })
 	finish(t, s, func(tx model.Tx) (bool, error) { return tx.Bury(dead.ID, hd, "r1", "x") })
 	if p := peek(t, s, pending.ID); p.Status != model.MsgPending {
 		t.Fatalf("pending = %+v", p)

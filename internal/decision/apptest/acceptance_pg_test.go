@@ -20,7 +20,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/internal/decision"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
 	"github.com/agentum-cloud/z0/internal/versionlife"
@@ -327,13 +326,13 @@ func (c countingTx) DeclareOwners(r model.OwnerRow) (bool, bool, error) {
 
 // inForceTables is each resource with a decision, and the table of its version in force, sorted.
 func inForceTables(tx model.Tx) (string, error) {
-	ds, err := tx.List(decision.ResDecision, model.Query{SortField: "created_at", SortType: model.Time, Limit: 100})
+	ds, err := tx.List(model.ResDecision, model.Query{SortField: "created_at", SortType: model.Time, Limit: 100})
 	if err != nil {
 		return "", err
 	}
 	var out []string
 	for _, d := range ds {
-		v, _, err := tx.Get(decision.ResVersion, versionlife.Str(d, "active_version_id"))
+		v, _, err := tx.Get(model.ResDecisionVersion, versionlife.Str(d, "active_version_id"))
 		if err != nil {
 			return "", err
 		}

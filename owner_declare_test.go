@@ -75,7 +75,7 @@ func namesOf(t *testing.T, u, id string) int {
 // handler's, so core's view of the outbox (an app with a handler's) is not among them.
 func startedTables(t *testing.T) int {
 	t.Helper()
-	return coreTables(t, outboxResource)
+	return coreTables(t, model.ResOutboxMessage)
 }
 
 // D1, D3, D8, D9 (roles.md test 9, cases 1, 3 and 4: an actor-id owner without identity): the first boot declares ann and puts core's

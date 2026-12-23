@@ -82,7 +82,7 @@ func (c config) settingsResFault(rs []model.Resource) error {
 			errs = append(errs, fmt.Errorf("WithSettingsResource: %q needs a String field %q", c.settingsRes, w.name))
 		case w.unique && !f.Unique:
 			errs = append(errs, fmt.Errorf("WithSettingsResource: the field %q of %q must be Unique", w.name, c.settingsRes))
-		case w.enum && !slices.Contains(f.Enum, "active"):
+		case w.enum && !slices.Contains(f.Enum, settingStatusActive):
 			errs = append(errs, fmt.Errorf("WithSettingsResource: the field %q of %q must be an Enum with the value active", w.name, c.settingsRes))
 		}
 	}
@@ -92,9 +92,14 @@ func (c config) settingsResFault(rs []model.Resource) error {
 	return errors.Join(errs...)
 }
 
-// outOfBounds is the status of an override that is not in force because the declaration of its key now refuses its value, or no longer
-// declares the key (D50): the row says so instead of listing active while Get serves the default.
-const outOfBounds = "out_of_bounds"
+// The two statuses of an override core reads and writes; the resource may declare others, whose rows are not in force.
+const (
+	// settingStatusActive is the status of an override whose value is in force.
+	settingStatusActive = "active"
+	// settingStatusOutOfBounds is that of one that is not in force because the declaration of its key now refuses its value, or no longer
+	// declares the key (D50): the row says so instead of listing active while Get serves the default.
+	settingStatusOutOfBounds = "out_of_bounds"
+)
 
 // stampSettings sets, at the start, in one write as the system (engine.StampSettings), the members of each row of the resource of the
 // overrides that follow the declarations of this release:
@@ -111,7 +116,7 @@ func stampSettings(ctx context.Context, c config, st model.Store, rs []model.Res
 	f, has := r.Field("redacted")
 	redacted := ok && has && f.Type == model.Bool
 	s, _ := r.Field("status")
-	status := ok && slices.Contains(s.Enum, outOfBounds)
+	status := ok && slices.Contains(s.Enum, settingStatusOutOfBounds)
 	if !redacted && !status {
 		return nil
 	}
@@ -123,11 +128,11 @@ func stampSettings(ctx context.Context, c config, st model.Store, rs []model.Res
 			info, ok := LookupSetting(sctx, key)
 			out["redacted"] = !ok || info.Redacted
 		}
-		if was, _ := rec["status"].(string); status && model.IsLive(rec) && (was == "active" || was == outOfBounds) { // a restore checks a deleted one
+		if was, _ := rec["status"].(string); status && model.IsLive(rec) && (was == settingStatusActive || was == settingStatusOutOfBounds) { // a restore checks a deleted one
 			v, _ := rec["value"].(string)
-			out["status"] = outOfBounds
+			out["status"] = settingStatusOutOfBounds
 			if settingInBounds(snap, key, json.RawMessage(v)) {
-				out["status"] = "active"
+				out["status"] = settingStatusActive
 			}
 		}
 		return out
@@ -210,7 +215,7 @@ type resSource struct {
 
 // storedStatus picks the rows the instance holds to its own bounds: the active ones, and those the last release to start stamped out_of_bounds, so an
 // instance of a release whose bounds still take the value keeps it in force while a rolling deploy runs (decode drops a value out of bounds).
-var storedStatus = model.Where{Field: "status", Type: model.String, Cmp: model.In, Value: []any{"active", outOfBounds}}
+var storedStatus = model.Where{Field: "status", Type: model.String, Cmp: model.In, Value: []any{settingStatusActive, settingStatusOutOfBounds}}
 
 func (o resSource) load(ctx context.Context) (map[string]json.RawMessage, error) {
 	out := map[string]json.RawMessage{}

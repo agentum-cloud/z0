@@ -11,6 +11,7 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/internal/decision"
 	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // The flow-approval example lets the engine's own handler write the runs, the steps and the waits through its api (a row on
@@ -34,7 +35,7 @@ func TestTheShippedFlowTemplateLetsTheEnginesHandlerWriteItsOwnRows(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	engine := []string{fl.ResRun, fl.ResStep, fl.ResWait}
+	engine := []string{model.ResFlowRun, model.ResFlowStep, model.ResFlowWait}
 	tables := map[string]decision.Table{}
 	for _, e := range entries {
 		for _, r := range engine {

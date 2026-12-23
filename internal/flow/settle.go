@@ -22,10 +22,10 @@ import (
 // once, and only after the last send + L, when no request of the step can still land. Of a claim z0 takes the landed bit alone: the outputs it
 // stores are its own read, never the settler's.
 
-// settleRun is the move settle of a run that is an incident: the claim (the run's Input `settlement`) names the node of the step (an item's node
+// settleRun is the action settle of a run that is an incident: the claim (the run's Input `settlement`) names the node of the step (an item's node
 // for a step of an each, undo:<step> for an undo), and the latest row of that node must be open (sent, no stored outcome: active with a send, or
 // failed outcome_unknown), and the database's clock at or after its last send + landing. Landed stores the outputs settledOutputs computes. The row
-// is written by a step of this move (settledStep), in its transaction; the run stays an incident, from which `retry` goes on (a step that landed is
+// is written by a step of this action (settledStep), in its transaction; the run stays an incident, from which `retry` goes on (a step that landed is
 // not sent again; one that did not is sent under the next try's key) and `compensate` undoes what landed.
 // Law: FlowSettle.settle_is_read_reopen
 func settleRun(ctx context.Context, req model.Request, rec map[string]any, landing time.Duration, ops Ops, read ReadAs) error {
@@ -74,7 +74,7 @@ func settleRun(ctx context.Context, req model.Request, rec map[string]any, landi
 		}
 		patch = map[string]any{"status": StepCompleted, "outcome": map[string]any{"ok": m, "no": nil}} // a merge: the unknown is gone
 	}
-	return model.QueueStep(ctx, ResStep, versionlife.Str(row, "id"), patch)
+	return model.QueueStep(ctx, model.ResFlowStep, versionlife.Str(row, "id"), patch)
 }
 
 // badClaim is the refusal of a claim z0 does not take.
@@ -171,7 +171,7 @@ func blindOutputs(ctx context.Context, run map[string]any, s Step, claim map[str
 	if len(claim) > 0 {
 		return badClaim("z0 cannot read back what this call made: a step of it that landed carries no outputs")
 	}
-	ver, _, err := model.ReaderFrom(ctx).Get(ResVersion, versionlife.Str(run, "flow_version_id"))
+	ver, _, err := model.ReaderFrom(ctx).Get(model.ResFlowVersion, versionlife.Str(run, "flow_version_id"))
 	if err != nil {
 		return err
 	}
@@ -201,7 +201,7 @@ func readsStep(def any, id string) bool {
 }
 
 // settledStep is the write of a step row that the settle of its run queues (settleRun): the row of that run that is open (sent, no stored outcome)
-// becomes completed with the outputs z0 computed, or failed not_landed, and records who settled (the principal of the move, its kind and the accounts
+// becomes completed with the outputs z0 computed, or failed not_landed, and records who settled (the principal of the action, its kind and the accounts
 // it acted through) and when (the database's clock). It keeps everything else; a row that is no longer open (a second settle) is refused.
 // Law: FlowSettle.second_settle_loses
 func settledStep(ctx context.Context, req model.Request, rec map[string]any) error {

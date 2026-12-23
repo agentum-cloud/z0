@@ -121,11 +121,11 @@ func (e *Engine) now() time.Time {
 // Match is the Match of the engine's handler (flowHandler): the tags of the write r.
 func (e *Engine) Match(ctx context.Context, r model.Request) []string {
 	switch {
-	case r.Resource == fl.ResRun && (r.Op == model.OpCreate || fl.Drives(r.Action, r.New)): // a run is driven when it is made, and again when an operator retries, resumes or compensates it, or settles a step as landed
+	case r.Resource == model.ResFlowRun && (r.Op == model.OpCreate || fl.Drives(r.Action, r.New)): // a run is driven when it is made, and again when an operator retries, resumes or compensates it, or settles a step as landed
 		return []string{"run"}
-	case r.Resource == fl.ResFlow && r.Action == "activate": // the row of a schedule: the version put in force, as this transaction reads it
+	case r.Resource == model.ResFlow && r.Action == model.ActionActivate:
 		vid, _ := r.New["active_version_id"].(string)
-		v, found, err := model.ReaderFrom(ctx).Get(fl.ResVersion, vid)
+		v, found, err := model.ReaderFrom(ctx).Get(model.ResFlowVersion, vid)
 		if err != nil {
 			readFailed("flow: the version of an activation could not be read", err, "version", vid)
 		}
@@ -133,7 +133,7 @@ func (e *Engine) Match(ctx context.Context, r model.Request) []string {
 			return []string{ScheduleTag + ":" + vid}
 		}
 		return nil
-	case r.Resource == fl.ResWait:
+	case r.Resource == model.ResFlowWait:
 		return waitTags(r)
 	case fl.OwnResource(r.Resource):
 		return nil // the engine's own resources start nothing and wake nothing
@@ -154,7 +154,7 @@ func (e *Engine) Deliver(ctx context.Context, api http.Handler, ev model.Event) 
 		return nil
 	}
 	run := &Runner{Engine: e, Ctx: ctx, API: e.Tapped(api), ID: ev.RecordID}
-	if ev.Resource == fl.ResRun {
+	if ev.Resource == model.ResFlowRun {
 		switch {
 		case ev.Action == fl.ActionSettle: // a settle has a row only when its step landed (Match)
 			return run.settled(ev)
@@ -178,11 +178,11 @@ func (e *Engine) Deliver(ctx context.Context, api http.Handler, ev model.Event) 
 			err = run.due(ev, vid)
 		} else if tag == flowWakeTag {
 			err = run.Wake(ev)
-		} else if tag == flowPollTag && ev.Resource == fl.ResWait {
+		} else if tag == flowPollTag && ev.Resource == model.ResFlowWait {
 			err = run.Poll(ev)
-		} else if id, ok := strings.CutPrefix(tag, flowDriveTag); ok && ev.Resource == fl.ResWait {
+		} else if id, ok := strings.CutPrefix(tag, flowDriveTag); ok && ev.Resource == model.ResFlowWait {
 			err = (&Runner{Engine: e, Ctx: ctx, API: run.API, ID: id}).DriveSafe()
-		} else if vid, ok := strings.CutPrefix(tag, ScheduleTag+":"); ok && ev.Resource == fl.ResFlow {
+		} else if vid, ok := strings.CutPrefix(tag, ScheduleTag+":"); ok && ev.Resource == model.ResFlow {
 			err = run.Fire(ev, vid)
 		}
 		if first == nil {
@@ -212,7 +212,7 @@ const flowPollTag = "poll"
 const flowDriveTag = "drive:"
 
 // waitTags are the rows a write of a wait leaves: one poll row for a create that ends waiting (a create that ends at once leaves none), one drive
-// row for a write that ends it (the Hook of a wait takes a write from waiting only: an end or a stop's cancel, which leaves none, as the move
+// row for a write that ends it (the Hook of a wait takes a write from waiting only: an end or a stop's cancel, which leaves none, as the action
 // drives the run). The drive row is a drive of the run at any time, which FlowWait.polled_by_own_registration allows (the drive inside a
 // delivery is arbitrary, its h₂ any); each step still has one outcome by FlowDecide's keys (FlowDecide.one_decision_per_try) and its
 // conditional end (FlowDecide.two_drives_one_commits); and the end and its drive row commit in one transaction:
@@ -243,7 +243,7 @@ func (e *Engine) waitedFor(ctx context.Context, r model.Request) bool {
 	if id == "" {
 		return false
 	}
-	ws, err := model.ReaderFrom(ctx).List(fl.ResWait, 1, model.CondEq("resource", r.Resource), model.CondEq("record_id", id), model.CondEq("status", fl.WaitWaiting)) //mutant:equivalent const-swap only whether there is one is read: a second row changes no answer
+	ws, err := model.ReaderFrom(ctx).List(model.ResFlowWait, 1, model.CondEq("resource", r.Resource), model.CondEq("record_id", id), model.CondEq("status", fl.WaitWaiting)) //mutant:equivalent const-swap only whether there is one is read: a second row changes no answer
 	if err != nil {
 		readFailed("flow: the waits for a write could not be read", err, "resource", r.Resource)
 	}
@@ -258,7 +258,7 @@ func readFailed(msg string, err error, args ...any) {
 	panic(err)
 }
 
-// matchTriggers tags a write with each version in force whose trigger it is: the type is <resource>.<move, else op>, the criteria hold on the
+// matchTriggers tags a write with each version in force whose trigger it is: the type is <resource>.<action, else op>, the criteria hold on the
 // record the write left and, with fields, one of them changed. It reads the versions through the write's own transaction, so a version
 // activated before the write is seen and one activated after it never is. A version with `at` on the write's resource (trigger_type
 // at:<resource>) tags it flowDueTag + its id when the record the write left has a due after the flow's activation, with no judgement of the
@@ -278,7 +278,7 @@ func (e *Engine) matchTriggers(ctx context.Context, r model.Request) []string {
 	}
 	// every flow of the type or with a date on the resource (the flows whose version in force has it, copied to the flow by its activation), a page
 	// at a time, oldest first
-	err := model.EachPage(model.ReaderFrom(ctx), fl.ResFlow, []model.Cond{model.CondIn("trigger_type", typ, fl.TriggerPrefixAt+r.Resource)}, func(fs []map[string]any) (bool, error) {
+	err := model.EachPage(model.ReaderFrom(ctx), model.ResFlow, []model.Cond{model.CondIn("trigger_type", typ, fl.TriggerPrefixAt+r.Resource)}, func(fs []map[string]any) (bool, error) {
 		pointers := make([]any, 0, len(fs))
 		activated := map[string]string{} // the activation of the flow of each version in force
 		for _, f := range fs {
@@ -290,7 +290,7 @@ func (e *Engine) matchTriggers(ctx context.Context, r model.Request) []string {
 		if len(pointers) == 0 {
 			return false, nil
 		}
-		vs, err := model.ReaderFrom(ctx).List(fl.ResVersion, model.MaxLimit, model.CondIn("id", pointers...))
+		vs, err := model.ReaderFrom(ctx).List(model.ResFlowVersion, model.MaxLimit, model.CondIn("id", pointers...))
 		if err != nil {
 			failed(err)
 		}
@@ -524,10 +524,10 @@ func (r *Runner) DriveSafe() (err error) {
 }
 
 // settled is the delivery of a settle whose step landed: the run goes on by itself, as a person's retry would make it. The driver moves it from
-// incident to running by the move retry, its own write through its api (the path of its other moves of the run), and drives it from the step after
-// the settled one, which is completed and never sent again. A run moved since the settle (its version is not the event's: a person retried,
-// compensated or terminated it) is that move's; a retry refused (another step of the run is still unknown) or not let through by the rows leaves the
-// run an incident, for a person's retry. A driver that stops before its move leaves the same: the step completed, the run an incident.
+// incident to running by the action retry, its own write through its api (the path of its other writes of the run), and drives it from the step after
+// the settled one, which is completed and never sent again. A run acted on since the settle (its version is not the event's: a person retried,
+// compensated or terminated it) is that action's; a retry refused (another step of the run is still unknown) or not let through by the rows leaves the
+// run an incident, for a person's retry. A driver that stops before its action leaves the same: the step completed, the run an incident.
 // Law: FlowSettle.settle_landed_continues
 func (r *Runner) settled(ev model.Event) error {
 	run, tag, ok := r.Get("/flow_runs/" + r.ID)
@@ -579,7 +579,7 @@ func (r *Runner) Drive() error {
 		}
 		status := Str(run, "status")
 		if status != fl.RunRunning && status != fl.RunCompensating {
-			return nil // ended, paused or an incident: a move of a person wakes it again
+			return nil // ended, paused or an incident: an action of a person wakes it again
 		}
 		if len(model.ViaIDs(ChainOf(run))) > fl.MaxChain { // flows that start one another with no end stop here
 			return r.incident(tag, fl.IncidentChain, "")
@@ -729,7 +729,7 @@ func (r *Runner) Skip(s fl.Step, try int, at time.Time) (bool, error) {
 }
 
 // MakeRow writes the row of a step. A run that no longer runs makes none (the Hook says run_not_running, or run_not_compensating or not_undone of an
-// undo): the delivery is done, and a move that runs the run again goes on from the rows there are. A row refused because an earlier try of the node was sent and has no stored outcome (the Hook says
+// undo): the delivery is done, and an action that runs the run again goes on from the rows there are. A row refused because an earlier try of the node was sent and has no stored outcome (the Hook says
 // outcome_unknown: that call may have landed) makes the run an incident outcome_unknown at the node, for a person to settle; the row is not made. A
 // row refused because another drive registered a wait of the try (decided) is no fault: the rows changed, and the next read follows the wait.
 // Law: FlowSettle.move_needs_nothing_landed
@@ -935,7 +935,7 @@ func rowOf(s fl.Step, target string, ref *model.Refusal) map[string]any {
 		return nil
 	}
 	w := ref.Why
-	if w.Code != model.CodeRefused || w.Undecided || w.StepUp || w.Row == "" || w.Row == model.RowDefault {
+	if w.Code != model.CodeForbidden || w.Undecided || w.StepUp || w.Row == "" || w.Row == model.RowDefault {
 		return nil
 	}
 	out := map[string]any{"row": w.Row}
@@ -978,7 +978,7 @@ func (r *Runner) send(as context.Context, op model.Operation, res model.Resource
 	code, m, _ := r.Do(model.WithAnswered(ctx, judged), op.Method, path, body, hdr...)
 	switch {
 	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.FaultRunNotRunning):
-		return false, nil // the run does not run: the send took no effect and nothing was kept; the step stays unknown and is sent again, under the same key, if a move runs the run
+		return false, nil // the run does not run: the send took no effect and nothing was kept; the step stays unknown and is sent again, under the same key, if an action runs the run
 	case code >= 200 && code < 300:
 		out := map[string]any{} // the rows of a step are read by people who may not read what the call made
 		for name, field := range s.Outputs {
@@ -1019,7 +1019,7 @@ func answerAt(m map[string]any, path string) any {
 }
 
 // expected is the code of a refusal that the step lists in its `expect`, or "" when it lists none of its codes: the code of the problem, or the
-// codes of its faults when every one of them is listed (a refused move is a 400 invalid_record whose fault is action_refused). A 401, a 403 and a
+// codes of its faults when every one of them is listed (a refused action is a 400 invalid_record whose fault is action_refused). A 401, a 403 and a
 // 404 are never expected by a code, whatever is listed: a 403 is kept only by its row (rowOf).
 func expected(listed []string, status int, m map[string]any) string {
 	if status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusNotFound {
@@ -1072,7 +1072,7 @@ func callRequest(op model.Operation, res model.Resource, id string, body, old ma
 		return m
 	}
 	switch {
-	case op.ID == fl.EvaluateID: // asked as the move evaluate on the decision, which changes nothing
+	case op.ID == fl.EvaluateID: // asked as the action evaluate on the decision, which changes nothing
 		r.Op, r.Action, r.Old, r.New = model.OpPatch, "evaluate", old, old
 	case op.Action != nil:
 		r.Action, r.Old, r.New = op.Action.Name, old, merged()

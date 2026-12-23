@@ -382,11 +382,11 @@ func refusedBeforeSend(no map[string]any) bool {
 // Law: FlowMoves2.paused_sends_nothing
 func delayOver(ctx context.Context, req model.Request) error {
 	rd := model.ReaderFrom(ctx)
-	run, ok, err := rd.Get(ResRun, versionlife.Str(req.Old, "flow_run_id"))
+	run, ok, err := rd.Get(model.ResFlowRun, versionlife.Str(req.Old, "flow_run_id"))
 	if err != nil || !ok {
 		return err
 	}
-	ver, ok, err := rd.Get(ResVersion, versionlife.Str(run, "flow_version_id"))
+	ver, ok, err := rd.Get(model.ResFlowVersion, versionlife.Str(run, "flow_version_id"))
 	if err != nil || !ok {
 		return err
 	}

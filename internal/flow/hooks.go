@@ -25,7 +25,7 @@ func Spec(rs []model.Resource, allowed func(context.Context, model.Request) erro
 	c.patchable = patchable
 	return versionlife.Spec{
 		Check:  c.check,
-		Parent: ResFlow, Version: ResVersion, ParentKey: "flow_id", Pointer: "active_version_id",
+		Parent: model.ResFlow, Version: model.ResFlowVersion, ParentKey: "flow_id", Pointer: "active_version_id",
 		Copy: []string{"trigger_type"}, Activated: FieldActivatedAt,
 		MayCreate: func(ctx context.Context, req model.Request, rec map[string]any) error {
 			return versionlife.MayCreate(ctx, allowed, req, rec)
@@ -44,7 +44,7 @@ func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) err
 	out := make([]model.Resource, len(rs))
 	for i, r := range rs {
 		switch r.Name {
-		case ResFlow:
+		case model.ResFlow:
 			r.Hook = func(ctx context.Context, req model.Request, rec map[string]any) error {
 				if req.Op == model.OpDelete || req.Op == model.OpRestore {
 					return nil
@@ -60,17 +60,17 @@ func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) err
 				}
 				return guardOneRun(ctx, req, rec)
 			}
-		case ResVersion:
+		case model.ResFlowVersion:
 			r.Hook = spec.VersionHook
-		case ResRun:
+		case model.ResFlowRun:
 			r.Hook = runHook(allowed, spec.MayCreate, ops, read, send)
-		case ResStep:
+		case model.ResFlowStep:
 			r.Hook = stepHook(spec.MayCreate, send)
-		case ResWait:
+		case model.ResFlowWait:
 			r.Hook = waitHook(spec.MayCreate, ops, read, timeout)
-		case ResScan: // the scan state of an `at` version: the engine's alone, a client reads it
+		case model.ResFlowScan:
 			r.Hook = scanHook(spec.MayCreate)
-		case ResTask:
+		case model.ResFlowTask:
 			r.Hook = taskHook(spec.MayCreate)
 		}
 		out[i] = r
@@ -91,7 +91,7 @@ func guardOneRun(ctx context.Context, req model.Request, rec map[string]any) err
 	for i, s := range LiveRun {
 		live[i] = s
 	}
-	runs, err := model.ReaderFrom(ctx).List(ResRun, 1, model.CondEq("flow_id", versionlife.Str(req.Old, "id")), model.CondIn("status", live...))
+	runs, err := model.ReaderFrom(ctx).List(model.ResFlowRun, 1, model.CondEq("flow_id", versionlife.Str(req.Old, "id")), model.CondIn("status", live...))
 	if err != nil {
 		return err
 	}
@@ -107,14 +107,14 @@ func guardOneRun(ctx context.Context, req model.Request, rec map[string]any) err
 // Law: Schedule.handover_runs_missed_once
 func scheduleStart(ctx context.Context, req model.Request, rec map[string]any) error {
 	id := versionlife.Str(rec, "active_version_id")
-	if req.Action != "activate" && (req.Old != nil || id == "") { // no activation (ParentHook's rule)
+	if req.Action != model.ActionActivate && (req.Old != nil || id == "") { // no activation (ParentHook's rule)
 		return nil
 	}
 	carries := func(vid string) (Schedule, bool, error) {
 		if vid == "" {
 			return Schedule{}, false, nil
 		}
-		v, found, err := model.ReaderFrom(ctx).Get(ResVersion, vid)
+		v, found, err := model.ReaderFrom(ctx).Get(model.ResFlowVersion, vid)
 		if err != nil || !found {
 			return Schedule{}, false, err
 		}
@@ -149,13 +149,13 @@ func endTask(ctx context.Context, fid string, s Schedule, start time.Time) error
 		return nil
 	}
 	due, ok, err := firstNotFired(s, start, func(d time.Time) (bool, error) {
-		runs, err := model.ReaderFrom(ctx).List(ResRun, 1, model.CondEq("flow_id", fid), model.CondCmp(FieldDueAt, model.Gte, model.TimeText(d)))
+		runs, err := model.ReaderFrom(ctx).List(model.ResFlowRun, 1, model.CondEq("flow_id", fid), model.CondCmp(FieldDueAt, model.Gte, model.TimeText(d)))
 		return len(runs) > 0, err
 	})
 	if err != nil || !ok { // a sequence with no instant left has nothing to name
 		return err
 	}
-	return model.QueueCreateStep(ctx, ResTask, map[string]any{"flow_id": fid, FieldScheduleStartedAt: model.TimeText(start), FieldDueAt: model.TimeText(due)})
+	return model.QueueCreateStep(ctx, model.ResFlowTask, map[string]any{"flow_id": fid, FieldScheduleStartedAt: model.TimeText(start), FieldDueAt: model.TimeText(due)})
 }
 
 // firstNotFired is the first due instant of s after start that no run of the schedule fired: the next one after the later of start and the latest
@@ -218,7 +218,7 @@ func taskHook(mayCreate hook) hook {
 		switch {
 		case req.Op == model.OpDelete || req.Op == model.OpRestore:
 			return nil
-		case req.Op == model.OpCreate && model.IsStep(req) && req.Outer.Resource == ResFlow && req.Outer.Action == "activate":
+		case req.Op == model.OpCreate && model.IsStep(req) && req.Outer.Resource == model.ResFlow && req.Outer.Action == model.ActionActivate:
 			return nil
 		}
 		if err := mayCreate(ctx, req, rec); err != nil {
@@ -254,7 +254,7 @@ func scanHook(mayCreate hook) hook {
 	only := engineOnly(mayCreate)
 	return func(ctx context.Context, req model.Request, rec map[string]any) error {
 		if req.Op == model.OpDelete && !isEngine(req) {
-			switch _, found, err := model.ReaderFrom(ctx).Get(ResVersion, versionlife.Str(req.Old, "flow_version_id")); {
+			switch _, found, err := model.ReaderFrom(ctx).Get(model.ResFlowVersion, versionlife.Str(req.Old, "flow_version_id")); {
 			case err != nil:
 				return err
 			case !found:
@@ -265,8 +265,8 @@ func scanHook(mayCreate hook) hook {
 	}
 }
 
-// runServer are the fields of a run that no client writes, not even with a move: the move changes the status and nothing else (and the try, for
-// the moves that say so: actionRun). The fields only a create sets are Immutable in the schema.
+// runServer are the fields of a run that no client writes, not even with an action: the action changes the status and nothing else (and the try, for
+// the actions that say so: actionRun). The fields only a create sets are Immutable in the schema.
 var runServer = []string{"node", FieldIncidentCode, "planned", FieldDueAt}
 
 // intOf reads a stored whole number.
@@ -291,7 +291,7 @@ func ended(status string) bool {
 }
 
 // engineAction is the engine's own change of a run: no status leaves one that ended (a stop is final whoever writes after it), and the plan is
-// made once. The engine's retry (the driver goes on after a settle that landed) is the move retry, with its rules (retryRun).
+// made once. The engine's retry (the driver goes on after a settle that landed) is the action retry, with its rules (retryRun).
 func engineAction(ctx context.Context, req model.Request, rec map[string]any) error {
 	from := versionlife.Str(req.Old, "status")
 	if ended(from) && rec["status"] != req.Old["status"] {
@@ -308,10 +308,10 @@ func engineAction(ctx context.Context, req model.Request, rec map[string]any) er
 	return nil
 }
 
-// actionRun is what a client's move of a run does besides its status: pause writes the database's time of the pause, and any move that leaves
+// actionRun is what a client's action on a run does besides its status: pause writes the database's time of the pause, and any action that leaves
 // paused clears it; retry adds one to the try (the rows the engine makes next are the next try) and is refused to a run that began to compensate;
 // compensate adds one too, except to an incident met while compensating before the plan, which goes on on the same try; terminate and compensate
-// cancel the waits of the run in the same transaction (a write of the Hook, judged as a step of the move), and no other move changes the try;
+// cancel the waits of the run in the same transaction (a write of the Hook, judged as a step of the action), and no other action changes the try;
 // compensate is refused (outcome_unknown) while a step of the run was sent and has no stored outcome, and (nothing_to_undo) when no step of the run
 // can be undone, and then cancels nothing; settle writes the step it names (settleRun). A wait's deadline is never written by a pause or a resume: a
 // run that waits keeps the end it had.
@@ -344,7 +344,7 @@ func actionRun(ctx context.Context, req model.Request, rec map[string]any, send 
 	return nil
 }
 
-// retryRun is the move retry, a person's or the engine's: refused to a run that began to compensate and while a step of it was sent and has no
+// retryRun is the action retry, a person's or the engine's: refused to a run that began to compensate and while a step of it was sent and has no
 // stored outcome (noUnknownStep); it adds
 // one to the try (the rows the engine makes next are the next try; a step that is completed is never made again, so a step settled landed is not
 // sent again) and ends the incident (node and incident_code).
@@ -360,9 +360,9 @@ func retryRun(ctx context.Context, req model.Request, rec map[string]any) error 
 	return nil
 }
 
-// noUnknownStep refuses a move that opens a try (retry, compensate) while the latest row of a node of the run, of any try, a forward step, an
+// noUnknownStep refuses an action that opens a try (retry, compensate) while the latest row of a node of the run, of any try, a forward step, an
 // undo or an item, was sent and has no stored outcome (openRow): a new try is sent under a new key, and no read can say whether the first one landed.
-// It is the early answer; the guard itself is where the next try's row is made (noOpenTry), since the move and the making of the row are two
+// It is the early answer; the guard itself is where the next try's row is made (noOpenTry), since the action and the making of the row are two
 // transactions.
 // Law: FlowSettle.move_needs_nothing_landed
 func noUnknownStep(ctx context.Context, run map[string]any) error {
@@ -378,7 +378,7 @@ func noUnknownStep(ctx context.Context, run map[string]any) error {
 	return nil
 }
 
-// noOpenTry refuses the row of a node's try made over an earlier row of the node that is open (openRow), in the transaction that makes it: the move
+// noOpenTry refuses the row of a node's try made over an earlier row of the node that is open (openRow), in the transaction that makes it: the action
 // that raised the run's try committed before, and the earlier row may have been sent, or turned unknown, since. A row at the same try is another
 // runner's, which the unique key refuses.
 // Law: FlowSettle.move_needs_nothing_landed
@@ -395,26 +395,26 @@ func noOpenTry(ctx context.Context, rec map[string]any) error {
 	return nil
 }
 
-// cancelWaits sets every wait of the run that is still waiting to cancelled, through the Writer of the Hook: they commit with the move, or not at all.
+// cancelWaits sets every wait of the run that is still waiting to cancelled, through the Writer of the Hook: they commit with the action, or not at all.
 func cancelWaits(ctx context.Context, run string) error {
-	waits, err := model.ReaderFrom(ctx).List(ResWait, model.MaxLimit, model.CondEq("flow_run_id", run), model.CondEq("status", WaitWaiting))
+	waits, err := model.ReaderFrom(ctx).List(model.ResFlowWait, model.MaxLimit, model.CondEq("flow_run_id", run), model.CondEq("status", WaitWaiting))
 	if err != nil {
 		return err
 	}
 	for _, w := range waits {
-		if err := model.QueueStep(ctx, ResWait, versionlife.Str(w, "id"), map[string]any{"status": WaitCancelled}); err != nil {
+		if err := model.QueueStep(ctx, model.ResFlowWait, versionlife.Str(w, "id"), map[string]any{"status": WaitCancelled}); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// refuseWrite is the refusal of a client's write of a run that is no declared move. The table is asked first of the write as written (the whole
+// refuseWrite is the refusal of a client's write of a run that is no declared action. The table is asked first of the write as written (the whole
 // request, with the record the write makes), as engineOnly asks of a create: a caller it refuses gets model.ErrAsRule, so that core's own answer to
 // the whole request (the 403, or the 404 of a run it may not read, the same for every state of the run) is the answer, and the write is refused
 // whatever that answer is; it learns nothing of the run's state. This Hook never returns nil for a write it cannot let through: what it asks is
 // a question about a request it copies, and a field of the request it does not carry could turn a no into a yes. A caller the table allows is
-// told, for a status that no move leads to, which state the run is in and which it cannot go to; any other write is the engine's alone.
+// told, for a status that no action leads to, which state the run is in and which it cannot go to; any other write is the engine's alone.
 func refuseWrite(allowed func(context.Context, model.Request) error, refuse hook) hook {
 	return func(ctx context.Context, req model.Request, rec map[string]any) error {
 		if req.Old == nil || req.Op != model.OpUpdate && req.Op != model.OpPatch {
@@ -487,7 +487,7 @@ func scheduleHolds(ctx context.Context, key string, rec map[string]any) error {
 	if !ok {
 		return model.FieldError{Field: "/trigger_key", Code: "bad_key", Detail: "a schedule key is schedule:<flow>:<instant>"}
 	}
-	later, err := model.ReaderFrom(ctx).List(ResRun, 1, model.CondEq("flow_id", versionlife.Str(rec, "flow_id")), model.CondCmp(FieldDueAt, model.Gte, model.TimeText(due)))
+	later, err := model.ReaderFrom(ctx).List(model.ResFlowRun, 1, model.CondEq("flow_id", versionlife.Str(rec, "flow_id")), model.CondCmp(FieldDueAt, model.Gte, model.TimeText(due)))
 	switch {
 	case err != nil:
 		return err
@@ -498,7 +498,7 @@ func scheduleHolds(ctx context.Context, key string, rec map[string]any) error {
 	return nil
 }
 
-// runHook lets the engine write a run, and a client only a move of one that already exists (retry, pause, resume, compensate, terminate, settle:
+// runHook lets the engine write a run, and a client only an action on one that already exists (retry, pause, resume, compensate, terminate, settle:
 // who may is a row of the permission table of flow_runs), which changes its status (settle: its claim) and nothing else.
 func runHook(allowed func(context.Context, model.Request) error, mayCreate hook, ops Ops, read ReadAs, send func() Sending) hook {
 	refuse := refuseWrite(allowed, engineOnly(mayCreate))
@@ -512,7 +512,7 @@ func runHook(allowed func(context.Context, model.Request) error, mayCreate hook,
 			if _, ok := rec["flow_id"]; !ok {
 				rec["flow_id"] = nil // so that the pointer of a fault names a member
 			}
-			f, found, err := model.ReaderFrom(ctx).Get(ResFlow, versionlife.Str(rec, "flow_id"))
+			f, found, err := model.ReaderFrom(ctx).Get(model.ResFlow, versionlife.Str(rec, "flow_id"))
 			switch {
 			case err != nil:
 				return err
@@ -522,7 +522,7 @@ func runHook(allowed func(context.Context, model.Request) error, mayCreate hook,
 			rec[FieldOneRunPerRecord] = f[FieldOneRunPerRecord] != false
 			key := versionlife.Str(rec, "trigger_key")
 			if strings.HasPrefix(key, TriggerPrefixSchedule) || strings.HasPrefix(key, TriggerPrefixAt) { // a due instant makes a run only for the version in force, as this transaction reads it (the pointer of the flow f)
-				ver, found, err := model.ReaderFrom(ctx).Get(ResVersion, versionlife.Str(rec, "flow_version_id"))
+				ver, found, err := model.ReaderFrom(ctx).Get(model.ResFlowVersion, versionlife.Str(rec, "flow_version_id"))
 				switch {
 				case err != nil:
 					return err
@@ -550,14 +550,14 @@ func runHook(allowed func(context.Context, model.Request) error, mayCreate hook,
 		}
 		err := clientAction(ctx, req, rec, send, ops, read)
 		if err == nil {
-			return nil // the table is asked of the move after this Hook, as of every write
+			return nil // the table is asked of the action after this Hook, as of every write
 		}
-		// What refuses the move says what state the run is in (compensating, an outcome that is unknown): only to a caller the table lets move it
+		// What refuses the action says what state the run is in (compensating, an outcome that is unknown): only to a caller the table lets act on it
 		return asTheTable(ctx, allowed, req, rec, err)
 	}
 }
 
-// clientAction is the move of a run a client asks: it changes the status and nothing else (runServer), and actionRun does the rest.
+// clientAction is the action on a run a client asks: it changes the status and nothing else (runServer), and actionRun does the rest.
 func clientAction(ctx context.Context, req model.Request, rec map[string]any, send func() Sending, ops Ops, read ReadAs) error {
 	for _, k := range runServer {
 		if !versionlife.SameJSON(req.Old[k], rec[k]) {

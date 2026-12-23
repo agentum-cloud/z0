@@ -1757,7 +1757,7 @@ export interface components {
         };
         /** @description The version in force on stored data: record_id and action for a permission table, inputs for a value table. */
         decision_evaluate_in_force: {
-            /** @description an operation or a move of the resource; not list, create or restore */
+            /** @description an operation or an action of the resource; not list, create or restore */
             action?: string;
             /** @description the inputs of a value table that have a type, all of them */
             inputs?: Record<string, never>;
@@ -3280,7 +3280,7 @@ export interface components {
             website?: string;
         };
         outbox_message: {
-            /** @description The name of the move the write was, none for a plain write. */
+            /** @description The name of the action the write was, none for a plain write. */
             action?: string;
             /**
              * Format: int64
@@ -3328,7 +3328,7 @@ export interface components {
             readonly version: number;
         };
         outbox_message_create: {
-            /** @description The name of the move the write was, none for a plain write. */
+            /** @description The name of the action the write was, none for a plain write. */
             action?: string;
             /**
              * Format: int64
@@ -3379,7 +3379,7 @@ export interface components {
             readonly version?: number;
         };
         outbox_message_patch: {
-            /** @description The name of the move the write was, none for a plain write. */
+            /** @description The name of the action the write was, none for a plain write. */
             action?: string | null;
             /**
              * Format: int64
@@ -3412,7 +3412,7 @@ export interface components {
             status?: "pending" | "claimed" | "delivered" | "dead" | null;
         };
         outbox_message_replace: {
-            /** @description The name of the move the write was, none for a plain write. */
+            /** @description The name of the action the write was, none for a plain write. */
             action?: string;
             /**
              * Format: int64
@@ -3464,7 +3464,7 @@ export interface components {
              * @description which failure; stable, for a client to branch on
              * @enum {string}
              */
-            code: "no_such_path" | "method_not_allowed" | "invalid_query" | "invalid_header" | "unsupported_media" | "body_too_large" | "not_acceptable" | "invalid_body" | "invalid_record" | "invalid_batch" | "invalid_operation" | "not_found" | "forbidden" | "undetermined" | "insufficient_scope" | "precondition_failed" | "precondition_required" | "unique_conflict" | "referenced" | "in_use" | "approval_refused" | "last_owner" | "contention" | "outcome_unknown" | "timeout" | "too_many_parameters" | "key_reused" | "unauthorized" | "insufficient_user_authentication" | "invalid_host" | "invalid_origin" | "hook_refused" | "database_refused" | "internal_error" | "unknown_reference";
+            code: "no_such_path" | "method_not_allowed" | "invalid_query" | "invalid_header" | "unsupported_media" | "body_too_large" | "not_acceptable" | "invalid_body" | "invalid_record" | "invalid_batch" | "invalid_operation" | "not_found" | "forbidden" | "undetermined" | "insufficient_scope" | "precondition_failed" | "precondition_required" | "unique_conflict" | "referenced" | "in_use" | "action_refused" | "stale" | "approval_refused" | "last_owner" | "contention" | "outcome_unknown" | "timeout" | "too_many_parameters" | "key_reused" | "unauthorized" | "insufficient_user_authentication" | "invalid_host" | "invalid_origin" | "hook_refused" | "database_refused" | "internal_error" | "unknown_reference";
             /** @description with the code forbidden or undetermined, when a decision table refused: the name of the decision table that refused */
             decision?: string;
             detail?: string;
@@ -3474,7 +3474,7 @@ export interface components {
                  * @description the fault of a field, or the problem code of the operation
                  * @enum {string}
                  */
-                code: "required" | "wrong_type" | "unknown_field" | "too_short" | "too_long" | "not_in_enum" | "too_small" | "too_large" | "forbidden_character" | "invalid_id" | "immutable" | "generated" | "too_deep" | "action_refused" | "unknown_operation" | "no_target" | "no_input" | "in_past" | "request_closed" | "one_vote" | "no_such_path" | "method_not_allowed" | "invalid_query" | "invalid_header" | "unsupported_media" | "body_too_large" | "not_acceptable" | "invalid_body" | "invalid_record" | "invalid_batch" | "invalid_operation" | "not_found" | "forbidden" | "undetermined" | "insufficient_scope" | "precondition_failed" | "precondition_required" | "unique_conflict" | "referenced" | "in_use" | "approval_refused" | "last_owner" | "contention" | "outcome_unknown" | "timeout" | "too_many_parameters" | "key_reused" | "unauthorized" | "insufficient_user_authentication" | "invalid_host" | "invalid_origin" | "hook_refused" | "database_refused" | "internal_error" | "unknown_reference";
+                code: "required" | "wrong_type" | "unknown_field" | "too_short" | "too_long" | "not_in_enum" | "too_small" | "too_large" | "forbidden_character" | "invalid_id" | "immutable" | "generated" | "too_deep" | "unknown_operation" | "no_target" | "no_input" | "in_past" | "request_closed" | "one_vote" | "no_such_path" | "method_not_allowed" | "invalid_query" | "invalid_header" | "unsupported_media" | "body_too_large" | "not_acceptable" | "invalid_body" | "invalid_record" | "invalid_batch" | "invalid_operation" | "not_found" | "forbidden" | "undetermined" | "insufficient_scope" | "precondition_failed" | "precondition_required" | "unique_conflict" | "referenced" | "in_use" | "action_refused" | "stale" | "approval_refused" | "last_owner" | "contention" | "outcome_unknown" | "timeout" | "too_many_parameters" | "key_reused" | "unauthorized" | "insufficient_user_authentication" | "invalid_host" | "invalid_origin" | "hook_refused" | "database_refused" | "internal_error" | "unknown_reference";
                 detail: string;
                 /** @description a JSON Pointer (RFC 6901) to the member at fault */
                 field?: string;
@@ -16276,7 +16276,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description not_dead: the row is not one this action may change; stale: it changed after it was judged; approval_refused: the request cited does not allow this run; contention: the record kept changing; try again */
+            /** @description action_refused: the row is not one this action may change; stale: it changed after it was judged; approval_refused: the request cited does not allow this run; contention: the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -16336,7 +16336,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description not_dead: the row is not one this action may change; stale: it changed after it was judged; approval_refused: the request cited does not allow this run; contention: the record kept changing; try again */
+            /** @description action_refused: the row is not one this action may change; stale: it changed after it was judged; approval_refused: the request cited does not allow this run; contention: the record kept changing; try again */
             409: {
                 headers: {
                     [name: string]: unknown;

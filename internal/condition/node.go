@@ -391,7 +391,7 @@ func (b *builder) value(v JSON) Value {
 	switch v.Kind {
 	case StringValue:
 		if strings.ContainsRune(v.Str, 0) {
-			b.f.add(FaultForbidden, "a string has no NUL character")
+			b.f.add(FaultForbiddenCharacter, "a string has no NUL character")
 		}
 		return Value{Kind: Literal, Text: v.Str, Str: true}
 	case NumberValue:

@@ -100,7 +100,7 @@ func TestAGeneratedExpressionAndACheckMigrateOnceAndDriftClean(t *testing.T) {
 		t.Fatalf("after the changed Check a diff wrote %q (%v), want nothing", again, err)
 	}
 	drift, err = migrate.Drift(ctx, live, exprSales(totalTimes10, one))
-	if err != nil || len(drift) != 1 || drift[0].Kind != migrate.CheckMissing || drift[0].Name != "sales_qty_check" {
+	if err != nil || len(drift) != 1 || drift[0].Kind != migrate.CheckDiffers || drift[0].Name != "sales_qty_check" {
 		t.Fatalf("drift of the old Check: %v %v, want the check that differs", drift, err)
 	}
 }

@@ -277,7 +277,7 @@ func TestAnOverrideIsAlikeOnEveryPath(t *testing.T) {
 }
 
 // batch_one_isolation: a module's override is refused in a batch, a dry run too, and runs nothing; a retry of an outbox row
-// with any SERIALIZABLE item is refused 400 before anything runs; with an Idempotency-Key a batch of outbox moves is refused, as their route
+// with any SERIALIZABLE item is refused 400 before anything runs; with an Idempotency-Key a batch of outbox actions is refused, as their route
 // refuses one.
 func TestABatchRefusesAModuleOverride(t *testing.T) {
 	t.Parallel()
@@ -296,7 +296,7 @@ func TestABatchRefusesAModuleOverride(t *testing.T) {
 	}
 	dead := f.row("ghost", "dead")
 	code, b := f.do(apAlice, "POST", "/batch", `{"operations":[{"resource":"outbox_messages","op":"retry","id":"`+dead+`"}]}`, "Idempotency-Key", "k1")
-	mustHave(t, "outbox moves in a batch with an Idempotency-Key", code, b, 400, "invalid_header")
+	mustHave(t, "outbox actions in a batch with an Idempotency-Key", code, b, 400, "invalid_header")
 	carriers := f.rowsIn("carriers")
 	code, b = f.do(apAlice, "POST", "/batch", `{"operations":[{"resource":"outbox_messages","op":"retry","id":"`+dead+`"},{"resource":"carriers","op":"create","body":{}}]}`)
 	mustHave(t, "a retry with a plain create", code, b, 400, "invalid_batch", "isolations")
@@ -306,7 +306,7 @@ func TestABatchRefusesAModuleOverride(t *testing.T) {
 }
 
 // W6-OV L-1: the batch body of the OpenAPI document offers what a batch runs: no variant of a module's override (refused 400), and the outbox
-// moves with if_match offered, never required (their route takes If-Match when it is sent).
+// actions with if_match offered, never required (their route takes If-Match when it is sent).
 func TestTheBatchBodyOffersNoModuleOverride(t *testing.T) {
 	t.Parallel()
 	f := ovApp(t, nil)
@@ -356,7 +356,7 @@ func TestTheBatchBodyOffersNoModuleOverride(t *testing.T) {
 }
 
 // 19.13b L-1: the batch node of /catalogue.json is made from the same overrides as the batch body of /openapi.json: the same variants, each
-// with the same required members, so no module override is offered and the outbox moves do not require if_match.
+// with the same required members, so no module override is offered and the outbox actions do not require if_match.
 func TestTheCatalogueBatchNodeIsTheDocumentsBatchBody(t *testing.T) {
 	t.Parallel()
 	f := ovApp(t, nil)
@@ -449,7 +449,7 @@ func TestABulkRequeueIsABatchOfRetries(t *testing.T) {
 	}{
 		"two dead and one pending": {func() []string {
 			return []string{f.row("ghost", "dead"), f.row("ghost", "dead"), f.row("ghost", "pending")}
-		}, 409, `"index":2`, "not_dead"},
+		}, 409, `"index":2`, "action_refused"},
 		"the same row twice":  {func() []string { d := f.row("ghost", "dead"); return []string{d, d} }, 409, `"index":1`, "stale"},
 		"a row the get hides": {func() []string { return []string{f.row("ghost", "dead"), f.row("mail", "dead")} }, 404, `"index":1`, "not_found"},
 		"a dry run":           {func() []string { return []string{f.row("ghost", "dead")} }, 200, `"dry_run":true`, `"status":204`},

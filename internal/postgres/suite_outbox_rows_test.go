@@ -196,7 +196,7 @@ func endOfAClaimIsOfItsRow(t *testing.T, s model.Store) {
 	}
 	later := t0.Add(time.Hour)
 	for i, end := range []func(tx model.Tx) (bool, error){
-		func(tx model.Tx) (bool, error) { return tx.Retry(ms[0].ID, "a", "r1", later, "x") },
+		func(tx model.Tx) (bool, error) { return tx.Fail(ms[0].ID, "a", "r1", later, "x") },
 		func(tx model.Tx) (bool, error) { return tx.Wait(ms[1].ID, "a", "r1", later) },
 		func(tx model.Tx) (bool, error) { return tx.Bury(ms[2].ID, "a", "r1", "x") },
 	} {

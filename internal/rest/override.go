@@ -21,7 +21,7 @@ func (h resourceHandler) override(op operation) http.HandlerFunc {
 			Unauthenticated(w, req)
 			return
 		case len(req.Header.Values("Idempotency-Key")) > 0:
-			problem(w, http.StatusBadRequest, codeInvalidHeader, "Idempotency-Key is not offered by this route: it is not replayed")
+			problem(w, http.StatusBadRequest, model.CodeInvalidHeader, "Idempotency-Key is not offered by this route: it is not replayed")
 			return
 		}
 		ctx, err := overridden(req.Context(), h.r, op, h.id(req), model.CitationFrom(req.Context()))

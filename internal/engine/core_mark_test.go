@@ -25,7 +25,7 @@ func TestTheCoreBitNamesOneRecordAndIsCleared(t *testing.T) {
 	if activating(withoutChain(ctx), r, k1) {
 		t.Error("a question keeps the core bit")
 	}
-	if activating(withAction(t.Context(), r, "k1", model.ActivateAction), r, k1) {
+	if activating(withAction(t.Context(), r, "k1", model.ActionActivate), r, k1) {
 		t.Error("OpAction's mark of the action activate is core's")
 	}
 	if h := request(ctx, r, model.OpPatch).Handler; h != "" {

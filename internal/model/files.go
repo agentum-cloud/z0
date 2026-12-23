@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// The states of a file row. A file is written pending, the bytes land only while it is pending, and it is stored once every
+// The statuses of a file row. A file is written pending, the bytes land only while it is pending, and it is stored once every
 // chunk committed; a doomed one is what the sweep removes.
 const (
 	FilePending = "pending"
@@ -34,12 +34,12 @@ var FilesTable = Table{
 	Name: "z0_files",
 	Columns: []Column{
 		{"id", "uuid", false}, {"name", "text", false}, {"content_type", "text", false}, {"size", "bigint", false}, {"sha256", "text", false},
-		{"created_by", "text", false}, {"created_at", "timestamptz", false}, {"state", "text", false},
+		{"created_by", "text", false}, {"created_at", "timestamptz", false}, {"status", "text", false},
 		{"owner_resource", "text", true}, {"owner_id", "uuid", true}, {"owner_field", "text", true}, {"released_at", "timestamptz", true},
 	},
 	PrimaryKey: []string{"id"},
-	Indexes:    []Index{{Name: "z0_files_state_created_at_idx", Columns: []string{"state", "created_at"}}},
-	Checks:     []Check{{"z0_files_check", "(state = ANY (ARRAY['pending'::text, 'stored'::text, 'doomed'::text]))"}},
+	Indexes:    []Index{{Name: "z0_files_status_created_at_idx", Columns: []string{"status", "created_at"}}},
+	Checks:     []Check{{"z0_files_check", "(status = ANY (ARRAY['" + FilePending + "'::text, '" + FileStored + "'::text, '" + FileDoomed + "'::text]))"}},
 }
 
 // FileChunksTable holds the bytes of the PostgreSQL storage, one row per chunk of ChunkSize. A chunk never outlives its file row.

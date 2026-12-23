@@ -227,7 +227,7 @@ func (c config) specOptions(rs []model.Resource) []rest.Option {
 	return o
 }
 
-// batchOverrides are the overrides the OpenAPI document and the catalogue's batch node are made with: the module's, and core's outbox moves
+// batchOverrides are the overrides the OpenAPI document and the catalogue's batch node are made with: the module's, and core's outbox actions
 // (the document only: their handlers are made with the store, newAPI). One source, so the two say alike what a batch holds.
 func (c config) batchOverrides(rs []model.Resource) []rest.Option {
 	return append(c.overrideOptions(rs), c.outboxOverrides(rs, nil)...)

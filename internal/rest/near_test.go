@@ -25,7 +25,7 @@ func TestNearIsOnlyForAPersonsForbidden(t *testing.T) {
 		return w.Code, w.Body.String()
 	}
 	why := func(stepUp bool) *model.Why {
-		return &model.Why{Table: "sale-access", Row: "default", Code: model.CodeRefused, Near: near, StepUp: stepUp}
+		return &model.Why{Table: "sale-access", Row: "default", Code: model.CodeForbidden, Near: near, StepUp: stepUp}
 	}
 
 	code, body := answer(model.Actor{ID: "ann"}, why(false))

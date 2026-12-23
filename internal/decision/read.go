@@ -21,7 +21,7 @@ const (
 	FaultTooLong       = "too_long"
 	FaultTooMany       = "too_many"
 	FaultUnknownName   = "unknown_name"
-	FaultKind          = "kind_mismatch"
+	FaultKindMismatch  = "kind_mismatch"
 	FaultTooManyFaults = "too_many_faults"
 
 	FaultFlowRefMisplaced = "flow_ref_misplaced" // {"flow": name} off the places a table may name a flow

@@ -63,7 +63,7 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 	mux := http.NewServeMux()
 	handlers := map[string]resourceHandler{}
 	offers := func(resource string, rec model.Record) []model.Op {
-		return handlers[resource].controlOps[offerKind(rec)] // recordDoc keeps the move a record cannot take out of the controls
+		return handlers[resource].controlOps[offerKind(rec)] // recordDoc keeps the action a record cannot take out of the controls
 	}
 	byPlural := map[string]resourceHandler{}
 	mux.HandleFunc("GET /healthz", healthz) // liveness: no store call, no actor, no policy; GET also answers HEAD
@@ -111,7 +111,7 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 				if op.Path == "/{id}" && !slices.Contains(methods, op.Method) {
 					mux.HandleFunc(op.Method+" /"+r.Plural+path, func(w http.ResponseWriter, req *http.Request) {
 						w.Header().Set("Allow", allow)
-						problem(w, http.StatusMethodNotAllowed, codeMethodNotAllowed, "this path does not take "+req.Method)
+						problem(w, http.StatusMethodNotAllowed, model.CodeMethodNotAllowed, "this path does not take "+req.Method)
 					})
 				}
 			}
@@ -138,7 +138,7 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 					panic(p) // the server's own way to cut a response short
 				}
 				slog.ErrorContext(req.Context(), "z0: a request panicked", "method", req.Method, "path", req.URL.Path, "panic_type", fmt.Sprintf("%T", p))
-				problem(w, http.StatusInternalServerError, codeInternal, "internal error")
+				problem(w, http.StatusInternalServerError, model.CodeInternal, "internal error")
 			}
 		}()
 		// The one check of the actor, before any rule or store: a NUL byte or invalid UTF-8 would fail every statement of
@@ -146,7 +146,7 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 		// would split it into two when it starts a run; a Via holds the mark on purpose, so only the id is checked for it.
 		a := model.ActorFrom(req.Context())
 		if bad := func(s string) bool { return !utf8.ValidString(s) || strings.ContainsRune(s, 0) }; bad(a.ID) || bad(a.Via) || strings.Contains(a.ID, model.ViaSep) {
-			problem(w, http.StatusBadRequest, codeInvalidHeader, "the actor of the request is not valid text (it holds a NUL byte, invalid UTF-8 or the mark of a chain)")
+			problem(w, http.StatusBadRequest, model.CodeInvalidHeader, "the actor of the request is not valid text (it holds a NUL byte, invalid UTF-8 or the mark of a chain)")
 			return
 		}
 		if a.Anonymous && !visitorMay(w, req, reads) {
@@ -156,7 +156,7 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 		if cited := req.Header.Values(headerApproval); len(cited) > 0 { // the approval_request this request cites: a raw citation that binds nothing until approval.Cited (a write) or citing (a read) verifies it
 			id := model.CanonicalID(strings.TrimSpace(cited[0]))
 			if len(cited) > 1 || id == "" {
-				problem(w, http.StatusBadRequest, codeInvalidHeader, headerApproval+" must be one approval request id (a UUID)")
+				problem(w, http.StatusBadRequest, model.CodeInvalidHeader, headerApproval+" must be one approval request id (a UUID)")
 				return
 			}
 			ctx = model.Cite(ctx, id)
@@ -197,10 +197,10 @@ func problemRouter(mux *http.ServeMux) http.Handler {
 		switch p.code {
 		case http.StatusNotFound:
 			w.Header().Del("X-Content-Type-Options")
-			problem(w, p.code, codeNoSuchPath, "no such path")
+			problem(w, p.code, model.CodeNoSuchPath, "no such path")
 		case http.StatusMethodNotAllowed:
 			w.Header().Del("X-Content-Type-Options")
-			problem(w, p.code, codeMethodNotAllowed, "this path does not take "+req.Method)
+			problem(w, p.code, model.CodeMethodNotAllowed, "this path does not take "+req.Method)
 		default: // a redirect to the clean path
 			w.WriteHeader(p.code)
 		}
@@ -223,7 +223,7 @@ func (h resourceHandler) id(req *http.Request) string { return model.CanonicalID
 type resourceHandler struct {
 	createDocs  []map[string]any            // the _fields of the list: the fields of a create body, made once
 	replaceDocs []map[string]any            // the _fields of a record: the fields of a replace body
-	actionDocs  map[string][]map[string]any // the fields of the control of each move, by its name
+	actionDocs  map[string][]map[string]any // the fields of the control of each action, by its name
 	searchDocs  []map[string]any            // the fields of its search control
 	base        string                      // the base path option: what the proxy in front removed
 	plurals     map[string]string           // the plural of every resource, by name, for the links of edges
@@ -244,19 +244,19 @@ type resourceHandler struct {
 func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
 	q, cursor, err := h.parseQuery(req)
 	if err != nil {
-		problem(w, http.StatusBadRequest, codeInvalidQuery, err.Error())
+		problem(w, http.StatusBadRequest, model.CodeInvalidQuery, err.Error())
 		return
 	}
 	edges, err := h.expandEdges(req)
 	if err != nil {
-		problem(w, http.StatusBadRequest, codeInvalidQuery, err.Error())
+		problem(w, http.StatusBadRequest, model.CodeInvalidQuery, err.Error())
 		return
 	}
 	limit := q.Limit
 	q.Limit = limit + 1 // one extra says whether a next page exists
 	recs, bound, emb, err := engine.ListExpand(req.Context(), h.store, h.r, q, cursor, edges, h.offersFor(req))
 	if bad, ok := errors.AsType[*engine.InvalidCursor](err); ok {
-		problem(w, http.StatusBadRequest, codeInvalidQuery, bad.Error())
+		problem(w, http.StatusBadRequest, model.CodeInvalidQuery, bad.Error())
 		return
 	}
 	if err != nil {
@@ -295,7 +295,7 @@ func (h resourceHandler) list(w http.ResponseWriter, req *http.Request) {
 func (h resourceHandler) get(w http.ResponseWriter, req *http.Request) {
 	edges, err := h.expandEdges(req)
 	if err != nil {
-		problem(w, http.StatusBadRequest, codeInvalidQuery, err.Error())
+		problem(w, http.StatusBadRequest, model.CodeInvalidQuery, err.Error())
 		return
 	}
 	// a deleted record is a document too, which offers restore
@@ -304,7 +304,7 @@ func (h resourceHandler) get(w http.ResponseWriter, req *http.Request) {
 	case err != nil:
 		h.fail(w, req, err)
 	case !ok:
-		problem(w, http.StatusNotFound, codeNotFound, model.TextNotFound)
+		problem(w, http.StatusNotFound, model.CodeNotFound, model.TextNotFound)
 	default:
 		h.send(w, req, response{code: http.StatusOK, rec: rec, embedded: h.embedded(req, rec, edges, emb), denied: emb.Denied}, false)
 	}
@@ -325,7 +325,7 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 		var named engine.Names // a PUT's: the members the client sent, before the Defaults
 		var shown any          // what the request asked for, with its Secret values cut, to tell the same request from another under one Idempotency-Key
 		if op.Body != model.BodyNone {
-			if op.Body == model.BodyAction && req.Header.Get("Content-Type") == "" && emptyBody(req) { // a move with nothing to input is posted with no body, of any framing
+			if op.Body == model.BodyAction && req.Header.Get("Content-Type") == "" && emptyBody(req) { // an action with nothing to input is posted with no body, of any framing
 				body = model.Record{}
 			} else if b, ok := readObject(w, req, maxBody); !ok {
 				return
@@ -335,14 +335,14 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 			var err error
 			if named, err = engine.PrepareBody(h.r, op.Body, body); err != nil {
 				if _, invalid := errors.AsType[*engine.Invalid](err); invalid || op.Body != model.BodyPatch && op.Body != model.BodyAction { // a patch is not checked here: another fault of Prepare is the server's to classify
-					problemWith(w, http.StatusBadRequest, codeInvalidRecord, err.Error(), map[string]any{"errors": errorItems(err, 0, "", "")})
+					problemWith(w, http.StatusBadRequest, model.CodeInvalidRecord, err.Error(), map[string]any{"errors": errorItems(err, 0, "", "")})
 				} else {
 					h.fail(w, req, err)
 				}
 				return
 			}
-			shown = hideSecrets(h.r, body) // the members of a move are inputs, which are fields of the resource
-		} else if op.Action != nil && !emptyBody(req) { // a move with no Input takes no member: a body that names one is refused, not ignored
+			shown = hideSecrets(h.r, body) // the members of an action are inputs, which are fields of the resource
+		} else if op.Action != nil && !emptyBody(req) { // an action with no Input takes no member: a body that names one is refused, not ignored
 			extra, ok := readObject(w, req, maxBody)
 			if !ok {
 				return
@@ -352,14 +352,14 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 				for _, k := range slices.Sorted(maps.Keys(extra)) {
 					items = append(items, map[string]any{"field": "/" + k, "code": model.CodeUnknownField, "detail": fmt.Sprintf("field %q is not an input of the action %q", k, op.Name)})
 				}
-				problemWith(w, http.StatusBadRequest, codeInvalidRecord, "the action "+op.Name+" takes no body", map[string]any{"errors": items})
+				problemWith(w, http.StatusBadRequest, model.CodeInvalidRecord, "the action "+op.Name+" takes no body", map[string]any{"errors": items})
 				return
 			}
 		}
 		if op.Version { // another version under a used key is another request
 			shown = []any{cond, shown}
 		}
-		if op.Op == model.OpCreate && h.r.Name == approval.ResRequest { // the outbox row a request names is read now, never in the create's transaction
+		if op.Op == model.OpCreate && h.r.Name == model.ResApprovalRequest { // the outbox row a request names is read now, never in the create's transaction
 			req = req.WithContext(approval.Prefetch(req.Context(), h.r.Peers, body, h.outsideRead))
 		}
 		by := model.StampOf(req.Context())
@@ -426,10 +426,10 @@ func (h resourceHandler) citing(op operation, serve http.HandlerFunc) http.Handl
 		switch {
 		case rid == "":
 		case !reads:
-			problem(w, http.StatusBadRequest, codeInvalidHeader, headerApproval+" is for a write, a get, a list or a read action: this route takes none")
+			problem(w, http.StatusBadRequest, model.CodeInvalidHeader, headerApproval+" is for a write, a get, a list or a read action: this route takes none")
 			return
 		default:
-			if _, ok := h.r.Peers[approval.ResRequest]; ok { // a read of the collection (id "") binds only a request with no record
+			if _, ok := h.r.Peers[model.ResApprovalRequest]; ok { // a read of the collection (id "") binds only a request with no record
 				var bound bool
 				_ = h.store.View(req.Context(), func(tx model.Tx) error {
 					bound = approval.Readable(req.Context(), tx, h.r.Name, h.id(req), rid, model.ActorFrom(req.Context()))
@@ -513,7 +513,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op oper
 	case err != nil:
 		h.refuse(w, req, err)
 	case !found:
-		problem(w, http.StatusNotFound, codeNotFound, model.TextNotFound)
+		problem(w, http.StatusNotFound, model.CodeNotFound, model.TextNotFound)
 	default:
 		res.denied = h.deniedAfterWrite(req, res)
 		h.send(w, req, res, replayed)
@@ -532,7 +532,7 @@ func (h resourceHandler) refuse(w http.ResponseWriter, req *http.Request, err er
 		return
 	}
 	h.logRefusal(req, err)
-	if code == codeTimeout { // a write whose first try spent the retry budget (a lock wait, a slow rule): the operator reads the log, the client waits
+	if code == model.CodeTimeout { // a write whose first try spent the retry budget (a lock wait, a slow rule): the operator reads the log, the client waits
 		slog.WarnContext(req.Context(), "z0: write timed out", "resource", h.r.Name, "method", req.Method, "path", req.URL.Path)
 		w.Header().Set("Retry-After", retryTimeout)
 	}
@@ -543,7 +543,7 @@ func (h resourceHandler) refuse(w http.ResponseWriter, req *http.Request, err er
 	problemWith(w, status, code, detail, extra)
 }
 
-// Refuse answers err of a write that a module's route runs (core's outbox moves), as the routes of the resources and /batch answer it:
+// Refuse answers err of a write that a module's route runs (core's outbox actions), as the routes of the resources and /batch answer it:
 // resource is the route's resource in the log.
 func Refuse(w http.ResponseWriter, req *http.Request, resource string, err error) {
 	resourceHandler{r: model.Resource{Name: resource}}.refuse(w, req, err)
@@ -553,7 +553,7 @@ func Refuse(w http.ResponseWriter, req *http.Request, resource string, err error
 // lines may be read differently by a proxy and by z0, so neither is guessed at.
 func oneHeader(w http.ResponseWriter, req *http.Request, name string) bool {
 	if len(req.Header.Values(name)) > 1 {
-		problem(w, http.StatusBadRequest, codeInvalidHeader, name+" must not be repeated")
+		problem(w, http.StatusBadRequest, model.CodeInvalidHeader, name+" must not be repeated")
 		return false
 	}
 	return true
@@ -590,7 +590,7 @@ func readObject(w http.ResponseWriter, req *http.Request, limit int64) (model.Re
 		return nil, false
 	}
 	if !jsonBody(req) {
-		refuseBody(w, http.StatusUnsupportedMediaType, codeUnsupportedMedia, "Content-Type must be application/json (application/merge-patch+json also for PATCH)", nil)
+		refuseBody(w, http.StatusUnsupportedMediaType, model.CodeUnsupportedMedia, "Content-Type must be application/json (application/merge-patch+json also for PATCH)", nil)
 		return nil, false
 	}
 	dec := jsontext.NewDecoder(http.MaxBytesReader(w, req.Body, limit))
@@ -601,15 +601,15 @@ func readObject(w http.ResponseWriter, req *http.Request, limit int64) (model.Re
 			return rec, true
 		}
 		if _, ok := errors.AsType[*http.MaxBytesError](err); !ok { // white space past the cap is past the cap: 413 below
-			refuseBody(w, http.StatusBadRequest, codeInvalidBody, "body must be one JSON object and nothing after it", nil)
+			refuseBody(w, http.StatusBadRequest, model.CodeInvalidBody, "body must be one JSON object and nothing after it", nil)
 			return nil, false
 		}
 	}
 	if e, ok := errors.AsType[*http.MaxBytesError](err); ok { // e.Limit: a handler may hold the body to less than limit
-		refuseBody(w, http.StatusRequestEntityTooLarge, codeBodyTooLarge, fmt.Sprintf("body is larger than %d bytes", e.Limit), nil)
+		refuseBody(w, http.StatusRequestEntityTooLarge, model.CodeBodyTooLarge, fmt.Sprintf("body is larger than %d bytes", e.Limit), nil)
 		return nil, false
 	}
-	refuseBody(w, http.StatusBadRequest, codeInvalidBody, syntaxDetail(err), nil)
+	refuseBody(w, http.StatusBadRequest, model.CodeInvalidBody, syntaxDetail(err), nil)
 	return nil, false
 }
 
@@ -647,15 +647,15 @@ func ifMatch(w http.ResponseWriter, req *http.Request) (int64, bool) {
 	h := strings.TrimSpace(req.Header.Get("If-Match"))
 	switch {
 	case h == "" || h == "*":
-		problem(w, http.StatusPreconditionRequired, codePreconditionNeeded, `a write needs If-Match with the ETag of the record (read it first; * is not accepted)`)
+		problem(w, http.StatusPreconditionRequired, model.CodePreconditionRequired, `a write needs If-Match with the ETag of the record (read it first; * is not accepted)`)
 		return 0, false
 	case strings.Contains(h, ","):
-		problem(w, http.StatusBadRequest, codeInvalidHeader, "If-Match takes one entity-tag or *")
+		problem(w, http.StatusBadRequest, model.CodeInvalidHeader, "If-Match takes one entity-tag or *")
 		return 0, false
 	case strings.HasPrefix(h, `W/"`):
 		return -1, true // a weak validator never matches a strong comparison
 	case len(h) < 2 || h[0] != '"' || h[len(h)-1] != '"':
-		problem(w, http.StatusBadRequest, codeInvalidHeader, "If-Match must be a quoted entity-tag or *")
+		problem(w, http.StatusBadRequest, model.CodeInvalidHeader, "If-Match must be a quoted entity-tag or *")
 		return 0, false
 	}
 	n, err := strconv.ParseInt(strings.TrimSuffix(h[1:len(h)-1], ".z0"), 10, 64) // either representation's tag names the version
@@ -708,20 +708,20 @@ func (h resourceHandler) fail(w http.ResponseWriter, req *http.Request, err erro
 		return
 	}
 	if many, ok := errors.AsType[*model.TooManyParameters](err); ok { // the Store counted before it sent: the client's filter and the rule's scope together are too wide
-		problem(w, http.StatusUnprocessableEntity, codeTooManyParameters, fmt.Sprintf("the read binds %d values, more than the %d one statement takes: narrow the lists of the filter", many.N, model.MaxParameters))
+		problem(w, http.StatusUnprocessableEntity, model.CodeTooManyParameters, fmt.Sprintf("the read binds %d values, more than the %d one statement takes: narrow the lists of the filter", many.N, model.MaxParameters))
 		return
 	}
 	if errors.Is(err, model.ErrTimeout) { // the database cancelled it: the client may try again, and the operator reads the log
 		slog.WarnContext(req.Context(), "z0: timed out", "resource", h.r.Name, "method", req.Method, "path", req.URL.Path)
 		w.Header().Set("Retry-After", retryTimeout) // a read slow by its data is as slow at once: a later try, not the next second
-		problem(w, http.StatusServiceUnavailable, codeTimeout, "the request took longer than the server allows; ask for less, or try again later")
+		problem(w, http.StatusServiceUnavailable, model.CodeTimeout, "the request took longer than the server allows; ask for less, or try again later")
 		return
 	}
 	if _, ok := errors.AsType[*engine.MatchFailed](err); !ok && !errors.Is(err, context.Canceled) { // a Match failure is logged once, by the engine; a cancel: the client went away, nothing to look into
 		slog.ErrorContext(req.Context(), "z0: store error",
 			"resource", h.r.Name, "method", req.Method, "path", req.URL.Path, "error", err)
 	}
-	problem(w, http.StatusInternalServerError, codeInternal, "internal error")
+	problem(w, http.StatusInternalServerError, model.CodeInternal, "internal error")
 }
 
 // logRefusal logs at error level a refusal that a rule's own error caused (never a plain no), and the client learns nothing of it;
@@ -763,11 +763,11 @@ func visitorMay(w http.ResponseWriter, req *http.Request, reads map[string]bool)
 		return false
 	}
 	if req.URL.Query().Has("include_deleted") {
-		problem(w, http.StatusBadRequest, codeInvalidQuery, "include_deleted is not offered without a token")
+		problem(w, http.StatusBadRequest, model.CodeInvalidQuery, "include_deleted is not offered without a token")
 		return false
 	}
 	if len(req.Header.Values("Idempotency-Key")) > 0 {
-		problem(w, http.StatusBadRequest, codeInvalidHeader, "Idempotency-Key is not offered without a token")
+		problem(w, http.StatusBadRequest, model.CodeInvalidHeader, "Idempotency-Key is not offered without a token")
 		return false
 	}
 	return true

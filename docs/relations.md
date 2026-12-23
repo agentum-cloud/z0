@@ -172,7 +172,7 @@ client the job names if it is of the job's own company, and ann's row asks for o
 
 ([policy-reference.md](policy-reference.md#the-record-in-an-aggregate), "The record in an aggregate"). The table checks
 only the write of the child, so the tenant of the parent must be `Immutable()`: else a client moved to another company freezes the jobs that name it.
-An action whose `Input` names the tenant still moves the record ([schema.md](schema.md#actions)): its own row of the table judges that move,
+An action whose `Input` names the tenant still moves the record ([schema.md](schema.md#actions)): its own row of the table judges it,
 so give such an action only to whom may move records between companies, or declare none.
 
 ```text

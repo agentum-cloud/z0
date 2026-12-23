@@ -53,21 +53,21 @@ func TestEveryFailureHasItsCode(t *testing.T) {
 		status int
 		code   string
 	}{
-		{"an unknown path", do(h, "GET", "/nope", ""), 404, codeNoSuchPath},
-		{"a method the path does not take", do(h, "PUT", "/products", `{}`), 405, codeMethodNotAllowed},
-		{"an unknown query parameter", do(h, "GET", "/products?prise=1", ""), 400, codeInvalidQuery},
-		{"a record that is not there", do(h, "GET", "/products/"+someID, ""), 404, codeNotFound},
-		{"a write to a record that is not there", do(h, "PATCH", "/products/"+someID, `{"price":2}`), 404, codeNotFound},
-		{"a body that is not JSON", withType(h, "POST", "/products", `{}`, "text/plain"), 415, codeUnsupportedMedia},
-		{"a body that is not an object", do(h, "POST", "/products", `[1]`), 400, codeInvalidBody},
-		{"data after the object", do(h, "POST", "/products", `{} {}`), 400, codeInvalidBody},
-		{"a field that fails its check", do(h, "POST", "/products", `{"name":"x"}`), 400, codeInvalidRecord},
-		{"a patch that fails its check", do(h, "PATCH", "/products/"+id, `{"name":null}`), 400, codeInvalidRecord},
-		{"an If-Match that is no entity-tag", send(h, "PUT", "/products/"+id, `{}`, "If-Match", "abc"), 400, codeInvalidHeader},
-		{"an Idempotency-Key that cannot be used", send(h, "POST", "/products", `{"name":"x","price":1,"listed_at":"2026-11-01T08:00:00Z"}`, "Idempotency-Key", "two words"), 400, codeInvalidHeader},
-		{"a stale version", send(h, "PUT", "/products/"+id, `{"name":"y","price":1,"listed_at":"2026-11-01T08:00:00Z"}`, "If-Match", `"99"`), 412, codePreconditionFailed},
-		{"a Unique value in use", do(h, "POST", "/products", `{"name":"x","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"S1"}`), 409, codeUniqueConflict},
-		{"a batch that is not a batch", withType(h, "POST", "/batch", `{}`, "application/json"), 400, codeInvalidBatch},
+		{"an unknown path", do(h, "GET", "/nope", ""), 404, model.CodeNoSuchPath},
+		{"a method the path does not take", do(h, "PUT", "/products", `{}`), 405, model.CodeMethodNotAllowed},
+		{"an unknown query parameter", do(h, "GET", "/products?prise=1", ""), 400, model.CodeInvalidQuery},
+		{"a record that is not there", do(h, "GET", "/products/"+someID, ""), 404, model.CodeNotFound},
+		{"a write to a record that is not there", do(h, "PATCH", "/products/"+someID, `{"price":2}`), 404, model.CodeNotFound},
+		{"a body that is not JSON", withType(h, "POST", "/products", `{}`, "text/plain"), 415, model.CodeUnsupportedMedia},
+		{"a body that is not an object", do(h, "POST", "/products", `[1]`), 400, model.CodeInvalidBody},
+		{"data after the object", do(h, "POST", "/products", `{} {}`), 400, model.CodeInvalidBody},
+		{"a field that fails its check", do(h, "POST", "/products", `{"name":"x"}`), 400, model.CodeInvalidRecord},
+		{"a patch that fails its check", do(h, "PATCH", "/products/"+id, `{"name":null}`), 400, model.CodeInvalidRecord},
+		{"an If-Match that is no entity-tag", send(h, "PUT", "/products/"+id, `{}`, "If-Match", "abc"), 400, model.CodeInvalidHeader},
+		{"an Idempotency-Key that cannot be used", send(h, "POST", "/products", `{"name":"x","price":1,"listed_at":"2026-11-01T08:00:00Z"}`, "Idempotency-Key", "two words"), 400, model.CodeInvalidHeader},
+		{"a stale version", send(h, "PUT", "/products/"+id, `{"name":"y","price":1,"listed_at":"2026-11-01T08:00:00Z"}`, "If-Match", `"99"`), 412, model.CodePreconditionFailed},
+		{"a Unique value in use", do(h, "POST", "/products", `{"name":"x","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"S1"}`), 409, model.CodeUniqueConflict},
+		{"a batch that is not a batch", withType(h, "POST", "/batch", `{}`, "application/json"), 400, model.CodeInvalidBatch},
 	}
 	for _, c := range cases {
 		if c.w.Code != c.status {
@@ -81,7 +81,7 @@ func TestEveryFailureHasItsCode(t *testing.T) {
 
 	// the key of another request, and an operation of a batch at fault
 	keyed(h, "POST", "/products", `{"name":"k","price":1,"listed_at":"2026-11-01T08:00:00Z"}`, "k1")
-	if w := keyed(h, "POST", "/products", `{"name":"other","price":1,"listed_at":"2026-11-01T08:00:00Z"}`, "k1"); w.Code != 422 || codeOf(t, w) != codeKeyReused {
+	if w := keyed(h, "POST", "/products", `{"name":"other","price":1,"listed_at":"2026-11-01T08:00:00Z"}`, "k1"); w.Code != 422 || codeOf(t, w) != model.CodeKeyReused {
 		t.Errorf("a key used again: %d %s", w.Code, w.Body)
 	}
 	w := send(h, "POST", "/batch", `{"operations":[{"resource":"products","op":"create","id":"x","body":{}}]}`, "", "")
@@ -93,13 +93,13 @@ func TestEveryFailureHasItsCode(t *testing.T) {
 		}
 	}
 	unmarshal(t, w.Body.Bytes(), &p)
-	if w.Code != 400 || p.Code != codeInvalidBatch || len(p.Errors) != 1 || p.Errors[0].Code != codeInvalidOperation {
+	if w.Code != 400 || p.Code != model.CodeInvalidBatch || len(p.Errors) != 1 || p.Errors[0].Code != model.CodeInvalidOperation {
 		t.Errorf("an operation of a batch at fault: %d %s", w.Code, w.Body)
 	}
 	// an operation that fails in the store names its failure too
 	w = withType(h, "POST", "/batch", `{"operations":[{"resource":"products","op":"delete","id":"`+someID+`"}]}`, "application/json")
 	unmarshal(t, w.Body.Bytes(), &p)
-	if w.Code != 404 || p.Code != codeNotFound || len(p.Errors) != 1 || p.Errors[0].Code != codeNotFound {
+	if w.Code != 404 || p.Code != model.CodeNotFound || len(p.Errors) != 1 || p.Errors[0].Code != model.CodeNotFound {
 		t.Errorf("a batch operation that finds nothing: %d %s", w.Code, w.Body)
 	}
 }
@@ -110,7 +110,7 @@ func TestServerFaultsAnswerWithTheirOwnCode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w := do(h, "GET", "/orders/"+someID, ""); w.Code != 500 || codeOf(t, w) != codeInternal {
+	if w := do(h, "GET", "/orders/"+someID, ""); w.Code != 500 || codeOf(t, w) != model.CodeInternal {
 		t.Errorf("a store that fails: %d %s", w.Code, w.Body)
 	}
 	if status, code, _, known := problemFor(errors.New("disk")); known || status != 0 || code != "" {

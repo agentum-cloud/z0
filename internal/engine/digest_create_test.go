@@ -41,13 +41,13 @@ func newCreateFixture(t *testing.T, status bool, denyActivate bool, hook model.H
 		moves = []model.Action{{Name: "activate", Field: "status", To: "active", From: []string{"pending"}, Input: []string{"label"}}}
 	}
 	f := &createFixture{t: t}
-	r := model.Resource{Name: "key", Plural: "keys", Fields: fs, Actions: moves, Hook: hook, Only: map[string]string{model.ActivateAction: model.CoreOwner}, // as the assembly gives every Digest resource
+	r := model.Resource{Name: "key", Plural: "keys", Fields: fs, Actions: moves, Hook: hook, Only: map[string]string{model.ActionActivate: model.CoreOwner}, // as the assembly gives every Digest resource
 		Judge: func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
 			f.asked = append(f.asked, string(req.Op)+"/"+req.Action)
-			if denyActivate && req.Action == model.ActivateAction {
+			if denyActivate && req.Action == model.ActionActivate {
 				return model.Deny(), nil
 			}
-			if req.Action == model.ActivateAction {
+			if req.Action == model.ActionActivate {
 				return model.Allow(f.scope...), nil
 			}
 			return model.Allow(), nil
@@ -197,7 +197,7 @@ func TestAHookIsAskedTheActivateOfAPersonsCreate(t *testing.T) {
 				var seen []string
 				hook := func(_ context.Context, req model.Request, rec map[string]any) error {
 					seen = append(seen, string(req.Op)+"/"+req.Action)
-					if req.Action != model.ActivateAction {
+					if req.Action != model.ActionActivate {
 						return nil
 					}
 					if _, has := req.Old["token"]; has || req.Old["id"] != rec["id"] || (status && req.Old["status"] != "pending") {
@@ -245,7 +245,7 @@ func TestTheWritesOfARefusedActivateAreDropped(t *testing.T) {
 	}{"the Hook refuses": {refuse: true}, "the table denies": {deny: true}, "both allow": {notes: 1}} {
 		t.Run(name, func(t *testing.T) {
 			hook := func(ctx context.Context, req model.Request, _ map[string]any) error {
-				if req.Action != model.ActivateAction {
+				if req.Action != model.ActionActivate {
 					return nil
 				}
 				if _, err := model.WriterFrom(ctx).Create("note", map[string]any{"n": "a"}); err != nil {
@@ -278,7 +278,7 @@ func TestTheRecordOfADroppedWriteMayBeWrittenLater(t *testing.T) {
 	hook := func(ctx context.Context, req model.Request, _ map[string]any) error {
 		w := model.WriterFrom(ctx)
 		switch {
-		case req.Action == model.ActivateAction:
+		case req.Action == model.ActionActivate:
 			if _, err := w.Create("note", map[string]any{"id": dup, "n": "dropped"}); err != nil {
 				return err
 			}
@@ -395,7 +395,7 @@ func TestOnlyCoresRouteMakesTheActivate(t *testing.T) {
 	by := model.Stamp{At: at, By: "ann", Kind: model.KindPerson}
 	var other string
 	forge := func(ctx context.Context, req model.Request, rec map[string]any) error {
-		if req.Action == model.ActivateAction && other != "" {
+		if req.Action == model.ActionActivate && other != "" {
 			return model.WriterFrom(ctx).Patch("key", other, map[string]any{"status": "active"})
 		}
 		if req.Op == model.OpPatch && rec["name"] == "hooked" { // a PATCH of the name whose Hook activates that very key
@@ -406,7 +406,7 @@ func TestOnlyCoresRouteMakesTheActivate(t *testing.T) {
 	refused := func(err error) bool { _, ok := errors.AsType[*model.Refusal](err); return ok }
 	f := newCreateFixture(t, true, false, forge)
 	k1 := f.pending(at)
-	m, _ := f.r.ActionByName(model.ActivateAction)
+	m, _ := f.r.ActionByName(model.ActionActivate)
 	for name, write := range map[string]func(tx model.Tx) error{
 		"a PATCH": func(tx model.Tx) error {
 			_, _, err := engine.OpPatch(ann, tx, f.r, k1, model.Record{"status": "active"}, by, 0)
@@ -455,7 +455,7 @@ func TestAHookStepUpOnAPersonsCreateIsTheAnswerWhereTheTableAllows(t *testing.T)
 	t.Parallel()
 	at := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
 	step := func(_ context.Context, req model.Request, _ map[string]any) error {
-		if req.Action == model.ActivateAction {
+		if req.Action == model.ActionActivate {
 			return &model.StepUpError{MaxAge: 600}
 		}
 		return nil

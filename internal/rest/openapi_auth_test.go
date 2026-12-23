@@ -55,7 +55,7 @@ func TestBearerOpenAPI(t *testing.T) {
 	if _, ok := doc.Components.Responses["Unauthorized"]["headers"].(map[string]any)["WWW-Authenticate"]; !ok {
 		t.Errorf("the Unauthorized response has no WWW-Authenticate: %v", doc.Components.Responses)
 	}
-	if !slices.Contains(doc.Components.Schemas.Problem.Properties.Code.Enum, codeUnauthorized) {
+	if !slices.Contains(doc.Components.Schemas.Problem.Properties.Code.Enum, model.CodeUnauthorized) {
 		t.Error("unauthorized is not in the code enum")
 	}
 	ops := 0
@@ -105,7 +105,7 @@ func TestBearerOpenAPIDescribesTheScopeChallenge(t *testing.T) {
 		Paths map[string]map[string]any
 	}
 	unmarshal(t, got, &doc)
-	if !slices.Contains(doc.Components.Schemas.Problem.Properties.Code.Enum, codeInsufficientScope) || doc.Components.Schemas.Problem.Properties.Scope == nil {
+	if !slices.Contains(doc.Components.Schemas.Problem.Properties.Code.Enum, model.CodeInsufficientScope) || doc.Components.Schemas.Problem.Properties.Scope == nil {
 		t.Errorf("the problem schema has no insufficient_scope or no scope member")
 	}
 	n403 := 0
@@ -126,7 +126,7 @@ func TestBearerOpenAPIDescribesTheScopeChallenge(t *testing.T) {
 	}
 	// a policy without a bearer token: the code and the member are the document's (the body says them), the header is not
 	g, _ := OpenAPI(policyApp(noDelete))
-	if !strings.Contains(string(g), `"`+codeInsufficientScope+`"`) || !strings.Contains(string(g), `"scope": {`) || strings.Contains(string(g), "WWW-Authenticate") {
+	if !strings.Contains(string(g), `"`+model.CodeInsufficientScope+`"`) || !strings.Contains(string(g), `"scope": {`) || strings.Contains(string(g), "WWW-Authenticate") {
 		t.Error("a policy without WithAuth must list insufficient_scope and the scope member, and no WWW-Authenticate")
 	}
 }

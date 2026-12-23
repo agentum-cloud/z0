@@ -165,7 +165,7 @@ func (f Field) ServerSet() bool {
 func (f Field) Given() bool { return f.Generated || f.HookSet || f.ServerSet() }
 
 // Patchable says a patch body may name the field to change it: not a Given one, not an Immutable one, and not a Strict one, which changes
-// by its move.
+// by its action.
 func (f Field) Patchable() bool { return !f.Given() && !f.Immutable && !f.Strict }
 
 // ImmutableText is the sentence the OpenAPI description of an Immutable field ends with.
@@ -303,7 +303,7 @@ func Violation(f Field, v any) (code, why string) {
 		case f.MinLength > 0 && n < f.MinLength:
 			return CodeTooShort, fmt.Sprintf("have at least %d characters", f.MinLength)
 		case limit > 0 && n > limit:
-			return codeTooLong, fmt.Sprintf("have at most %d characters", limit)
+			return CodeTooLong, fmt.Sprintf("have at most %d characters", limit)
 		case f.Enum != nil && !slices.Contains(f.Enum, x):
 			return CodeNotInEnum, "be one of " + strings.Join(f.Enum, ", ")
 		case f.Pattern != "" && !matchesPattern(f.Pattern, x):
@@ -635,20 +635,20 @@ func JSONSchema(f Field, patch bool) map[string]any {
 
 // The codes of one field's fault, in the errors of a problem.
 const (
-	CodeRequired        = "required"            // a field that must be there is not
-	CodeWrongType       = "wrong_type"          // a value that is not of the type of its field
-	CodeUnknownField    = "unknown_field"       // a member the resource does not declare
-	CodeTooShort        = "too_short"           // fewer characters than MinLength
-	codeTooLong         = "too_long"            // more characters than MaxLength
-	CodeNotInEnum       = "not_in_enum"         // a value that is not one of Enum
-	CodeTooSmall        = "too_small"           // a number below Min
-	CodeTooLarge        = "too_large"           // a number above Max
-	CodeForbidden       = "forbidden_character" // a control character or a bidirectional override in text
-	CodeTooDeep         = "too_deep"            // a JSON value nested deeper than MaxJSONDepth
-	CodeInvalidID       = "invalid_id"          // an id a client chose that is not a UUID version 4
-	CodeImmutable       = "immutable"           // an Immutable field a replace or a patch would change (in OpenAPI only for a service that has one)
-	CodeGenerated       = "generated"           // a Generated field a write names with a value other than the stored one (in OpenAPI only for a service that has one)
-	CodeFileUnavailable = "file_unavailable"    // a File field that names a file the actor cannot claim, whatever the reason (in OpenAPI only for a service that has a File)
+	CodeRequired           = "required"            // a field that must be there is not
+	CodeWrongType          = "wrong_type"          // a value that is not of the type of its field
+	CodeUnknownField       = "unknown_field"       // a member the resource does not declare
+	CodeTooShort           = "too_short"           // fewer characters than MinLength
+	CodeTooLong            = "too_long"            // more characters than MaxLength
+	CodeNotInEnum          = "not_in_enum"         // a value that is not one of Enum
+	CodeTooSmall           = "too_small"           // a number below Min
+	CodeTooLarge           = "too_large"           // a number above Max
+	CodeForbiddenCharacter = "forbidden_character" // a control character or a bidirectional override in text
+	CodeTooDeep            = "too_deep"            // a JSON value nested deeper than MaxJSONDepth
+	CodeInvalidID          = "invalid_id"          // an id a client chose that is not a UUID version 4
+	CodeImmutable          = "immutable"           // an Immutable field a replace or a patch would change (in OpenAPI only for a service that has one)
+	CodeGenerated          = "generated"           // a Generated field a write names with a value other than the stored one (in OpenAPI only for a service that has one)
+	CodeFileUnavailable    = "file_unavailable"    // a File field that names a file the actor cannot claim, whatever the reason (in OpenAPI only for a service that has a File)
 
 	CodeUnknownOperation = "unknown_operation" // an approval request for an operationId that is no write of the app
 	CodeNoTarget         = "no_target"         // an approval request for an operation with a target, with no record_id
@@ -665,5 +665,5 @@ const CodeUnknownReference = "unknown_reference"
 // CodeContention is the code of the answer of writes that kept clashing: nothing was written, and the flow driver sends it again.
 const CodeContention = "contention"
 
-// FieldCodes lists them, for the OpenAPI document.
-var FieldCodes = []string{CodeRequired, CodeWrongType, CodeUnknownField, CodeTooShort, codeTooLong, CodeNotInEnum, CodeTooSmall, CodeTooLarge, CodeForbidden, CodeInvalidID, CodeImmutable, CodeGenerated, CodeFileUnavailable, CodeTooDeep, CodeActionRefused, CodeUnknownOperation, CodeNoTarget, CodeNoInput, CodeInPast, CodeRequestClosed, CodeOneVote}
+// FieldCodes lists the codes of a field's fault that are never the answer's own, for the OpenAPI document.
+var FieldCodes = []string{CodeRequired, CodeWrongType, CodeUnknownField, CodeTooShort, CodeTooLong, CodeNotInEnum, CodeTooSmall, CodeTooLarge, CodeForbiddenCharacter, CodeInvalidID, CodeImmutable, CodeGenerated, CodeFileUnavailable, CodeTooDeep, CodeUnknownOperation, CodeNoTarget, CodeNoInput, CodeInPast, CodeRequestClosed, CodeOneVote}

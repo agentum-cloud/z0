@@ -61,13 +61,13 @@ func refusedActivate(ctx context.Context, op model.Op, err error) bool {
 	return refused
 }
 
-// activatedAtCreate is the person's create judged as the activate too, as OpActivate judges it: the Hook is run as the activate (Move
-// activate, Old the pending record, the record the create would store as the one it is given: the status at the To of a declared move,
-// the move's From held by pending), then the rule is asked the move activate (op patch) on the record the Hook left; when both allow,
+// activatedAtCreate is the person's create judged as the activate too, as OpActivate judges it: the Hook is run as the activate (Action
+// activate, Old the pending record, the record the create would store as the one it is given: the status at the To of a declared action,
+// the action's From held by pending), then the rule is asked the action activate (op patch) on the record the Hook left; when both allow,
 // the digest and the hint are put in that record and the value is given to the holder. The answer is that record, and ok. A Hook or a
 // table that refuses the activate (a refusal, a scope the token lacks) leaves the create as it is, pending, with no value, and the writes
 // the Hook asked for are dropped: ok is false. A Hook's z0.StepUp is held until the rule allows the activate, and is then the answer (a 401, the
-// key is not made). A record the Hook leaves in no legal step or other than the move makes (checkActivated), and an error of the database, are returned.
+// key is not made). A record the Hook leaves in no legal step or other than the action makes (checkActivated), and an error of the database, are returned.
 func activatedAtCreate(ctx context.Context, tx model.Tx, r model.Resource, d model.Field, pending model.Record, h *model.Holder) (rec model.Record, ok bool, err error) {
 	if q, _ := ctx.Value(queueKey{}).(*queue); q != nil {
 		n, seen, total := len(q.runs), maps.Clone(q.chain.seen), q.chain.total
@@ -80,14 +80,14 @@ func activatedAtCreate(ctx context.Context, tx model.Tx, r model.Resource, d mod
 	rec = maps.Clone(pending)
 	id, _ := pending["id"].(string)
 	ctx = withActivate(ctx, r, id) // core's activate, as OpActivate's
-	if m, declared := r.ActionByName(model.ActivateAction); declared {
+	if m, declared := r.ActionByName(model.ActionActivate); declared {
 		if !m.Offered(pending) {
 			return nil, false, nil
 		}
 		rec[m.Field] = m.To
 	}
 	req := request(ctx, r, model.OpPatch)
-	req.Action, req.Old = model.ActivateAction, pending
+	req.Action, req.Old = model.ActionActivate, pending
 	hooked, err := runHook(ctx, tx, r, req, rec, nil)
 	stepUp := stepUpOf(err) // z0.StepUp: held as OpCreate holds it, the rule is asked first (a refusal of the rule leaves the key pending), and the 401 is the answer where it allows
 	if stepUp != nil {
@@ -96,7 +96,7 @@ func activatedAtCreate(ctx context.Context, tx model.Tx, r model.Resource, d mod
 		rec = hooked
 	}
 	if err == nil {
-		if err = checkActivated(r, pending, rec, model.ActivateAction); err != nil {
+		if err = checkActivated(r, pending, rec, model.ActionActivate); err != nil {
 			return nil, false, err
 		}
 	}
@@ -122,11 +122,11 @@ func activatedAtCreate(ctx context.Context, tx model.Tx, r model.Resource, d mod
 	return rec, true, nil
 }
 
-// checkActivated is the fault of a Hook that leaves, for an activate (the route's, or a create's), another record than the move makes: the
-// field of the declared activate move at another value than its To (a status set back to pending would store a key with its digest and no
+// checkActivated is the fault of a Hook that leaves, for an activate (the route's, or a create's), another record than the action makes: the
+// field of the declared activate action at another value than its To (a status set back to pending would store a key with its digest and no
 // way to tell it is active), or the digest or the hint changed. It is a refusal of the Hook, a 422, and nothing is stored.
 func checkActivated(r model.Resource, old, rec model.Record, move string) error {
-	if m, declared := r.ActionByName(model.ActivateAction); declared && move == model.ActivateAction && rec[m.Field] != m.To {
+	if m, declared := r.ActionByName(model.ActionActivate); declared && move == model.ActionActivate && rec[m.Field] != m.To {
 		return &HookRefusal{Msg: fmt.Sprintf("the hook of an activate must leave %q at %q", m.Field, m.To)}
 	}
 	kept := maps.Clone(rec)
@@ -203,19 +203,19 @@ func digestHeld(tx model.Tx, r model.Resource, d model.Field, sum string) (bool,
 	return len(rows) > 0, err
 }
 
-// IsCoreMove says name is a move core makes itself on r: the activate of a Digest resource, and the regenerate of one that keeps a previous
+// IsCoreMove says name is an action core makes itself on r: the activate of a Digest resource, and the regenerate of one that keeps a previous
 // digest. Both show a value once, to a person with no Via; REST and a Do dispatch them through OpCoreMove.
 func IsCoreMove(r model.Resource, name string) bool {
 	d, ok := r.DigestField()
 	if _, rotates := r.PreviousField(d); !ok || !rotates {
-		return ok && name == model.ActivateAction
+		return ok && name == model.ActionActivate
 	}
-	return name == model.ActivateAction || name == model.RegenerateAction
+	return name == model.ActionActivate || name == model.ActionRegenerate
 }
 
-// OpCoreMove is the core move name of r (IsCoreMove): OpRegenerate, or OpActivate.
+// OpCoreMove is the core action name of r (IsCoreMove): OpRegenerate, or OpActivate.
 func OpCoreMove(ctx context.Context, tx model.Tx, r model.Resource, name, id string, body model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
-	if name == model.RegenerateAction {
+	if name == model.ActionRegenerate {
 		return OpRegenerate(ctx, tx, r, id, body, by, ifMatch)
 	}
 	return OpActivate(ctx, tx, r, id, body, by, ifMatch)
@@ -293,10 +293,10 @@ func PurgePending(ctx context.Context, s model.Store, rs []model.Resource, now t
 	return total, nil
 }
 
-// OpActivate makes the value of a pending record of r (one with a Digest field and no digest yet), the move "activate": it is for a person with
+// OpActivate makes the value of a pending record of r (one with a Digest field and no digest yet), the action "activate": it is for a person with
 // no Via only (403), needs the holder of its REST row, and is refused when the record already holds a digest or its window has passed (24 h
-// after its create, on the request's own instant). A resource that declares a move named activate (a Strict status pending to active)
-// has that move made with it, in one write, so the Hook, the rule, the version and the outbox see one patch.
+// after its create, on the request's own instant). A resource that declares an action named activate (a Strict status pending to active)
+// has that action made with it, in one write, so the Hook, the rule, the version and the outbox see one patch.
 func OpActivate(ctx context.Context, tx model.Tx, r model.Resource, id string, body model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	d, ok := r.DigestField()
 	if !ok {
@@ -313,17 +313,17 @@ func OpActivate(ctx context.Context, tx model.Tx, r model.Resource, id string, b
 	h.Reset()
 	ctx = withActivate(ctx, r, id)
 	patch := model.Record{}
-	m, declared := r.ActionByName(model.ActivateAction)
+	m, declared := r.ActionByName(model.ActionActivate)
 	if declared {
 		patch[m.Field] = m.To
 	}
-	rec, found, err := finish(ctx, tx, r, model.OpPatch, id, ifMatch, nil, func(old model.Record, _ map[string]bool) (model.Record, error) { // a core move: no field is outside it
+	rec, found, err := finish(ctx, tx, r, model.OpPatch, id, ifMatch, nil, func(old model.Record, _ map[string]bool) (model.Record, error) { // a core action: no field is outside it
 		if err := checkGenerated(r, nil, body); err != nil { // the body is the client's: it may not name the digest, the hint or a field z0 or a module sets, with any value (no Input is one), so the answer reads no stored value before the rule
 			return nil, err
 		}
-		for k, v := range body { // the members of a declared activate move's Input only; the undeclared move takes none
+		for k, v := range body { // the members of a declared activate action's Input only; the undeclared action takes none
 			if !declared || !slices.Contains(m.Input, k) {
-				return nil, newInvalid([]FieldError{{Field: "/" + k, Code: model.CodeUnknownField, Detail: fmt.Sprintf("field %q is not an input of the action %q", k, model.ActivateAction)}})
+				return nil, newInvalid([]FieldError{{Field: "/" + k, Code: model.CodeUnknownField, Detail: fmt.Sprintf("field %q is not an input of the action %q", k, model.ActionActivate)}})
 			}
 			patch[k] = v
 		}
@@ -347,11 +347,11 @@ func OpActivate(ctx context.Context, tx model.Tx, r model.Resource, id string, b
 	return rec, found, err
 }
 
-// OpRegenerate makes a new value of an active record of r (one whose Digest field holds a digest), the move "regenerate": the digest it held
+// OpRegenerate makes a new value of an active record of r (one whose Digest field holds a digest), the action "regenerate": the digest it held
 // becomes the previous one, which still opens for the window of the setting of the PreviousOf field, counted from the request's own instant
 // (by.At); a second regenerate replaces the previous digest at once. As the activate it is for a person with no Via only (403), needs the
-// holder of its REST row, shows the value once, and takes no member. A pending record is refused (its move is the activate), a record no longer
-// live is not found. The Hook and the rule see the move regenerate, on the record as it is.
+// holder of its REST row, shows the value once, and takes no member. A pending record is refused (its action is the activate), a record no longer
+// live is not found. The Hook and the rule see the action regenerate, on the record as it is.
 // Law: SecretDigest.regenerate_overlap
 func OpRegenerate(ctx context.Context, tx model.Tx, r model.Resource, id string, body model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	d, ok := r.DigestField()
@@ -369,14 +369,14 @@ func OpRegenerate(ctx context.Context, tx model.Tx, r model.Resource, id string,
 		return nil, false, notMade(r, d, "it is made only by the regenerate of that route")
 	}
 	h.Reset()
-	ctx = withCore(ctx, r, id, model.RegenerateAction)
-	rec, found, err := finish(ctx, tx, r, model.OpPatch, id, ifMatch, nil, func(old model.Record, _ map[string]bool) (model.Record, error) { // a core move: no field is outside it
+	ctx = withCore(ctx, r, id, model.ActionRegenerate)
+	rec, found, err := finish(ctx, tx, r, model.OpPatch, id, ifMatch, nil, func(old model.Record, _ map[string]bool) (model.Record, error) { // a core action: no field is outside it
 		if err := checkGenerated(r, nil, body); err != nil { // with any value, as the activate's: the regenerate takes no member
 			return nil, err
 		}
 		if len(body) > 0 { // the regenerate takes no member
 			k := slices.Sorted(maps.Keys(body))[0]
-			return nil, newInvalid([]FieldError{{Field: "/" + k, Code: model.CodeUnknownField, Detail: fmt.Sprintf("field %q is not an input of the action %q", k, model.RegenerateAction)}})
+			return nil, newInvalid([]FieldError{{Field: "/" + k, Code: model.CodeUnknownField, Detail: fmt.Sprintf("field %q is not an input of the action %q", k, model.ActionRegenerate)}})
 		}
 		return mergeChecked(r, old, model.Record{}, by, nil)
 	}, func(old, rec model.Record, rd *reader) (model.Record, bool, error) {

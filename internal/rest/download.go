@@ -39,7 +39,7 @@ func (h resourceHandler) serveFile(w http.ResponseWriter, req *http.Request, fie
 	}
 	meta, _ := rec[field].(map[string]any) // the get shows the metadata of the file, null when the record has none
 	if !ok || meta == nil {
-		problem(w, http.StatusNotFound, codeNotFound, model.TextNotFound)
+		problem(w, http.StatusNotFound, model.CodeNotFound, model.TextNotFound)
 		return
 	}
 	id, _ := meta["id"].(string)
@@ -47,20 +47,20 @@ func (h resourceHandler) serveFile(w http.ResponseWriter, req *http.Request, fie
 	name, _ := meta["name"].(string)
 	sum, _ := meta["sha256"].(string)
 	if inline && !slices.Contains(raster, ct) {
-		problem(w, http.StatusNotAcceptable, codeNotAcceptable, "this file is not shown inline: download it")
+		problem(w, http.StatusNotAcceptable, model.CodeNotAcceptable, "this file is not shown inline: download it")
 		return
 	}
 	body, err := h.files.st.Open(ctx, id)
 	if err != nil {
 		slog.Error("z0: the bytes of a file are missing", "resource", h.r.Name, "field", field, "file", id, "err", err)
-		problem(w, http.StatusNotFound, codeNotFound, model.TextNotFound)
+		problem(w, http.StatusNotFound, model.CodeNotFound, model.TextNotFound)
 		return
 	}
 	defer func() { _ = body.Close() }()
 	size, _ := meta["size"].(int64)
 	if end, err := body.Seek(0, io.SeekEnd); err != nil || end != size { // chunks that are gone leave a row of the right size and no bytes
 		slog.Error("z0: the bytes of a file are not the stored size", "resource", h.r.Name, "field", field, "file", id, "size", size, "found", end, "err", err)
-		problem(w, http.StatusNotFound, codeNotFound, model.TextNotFound)
+		problem(w, http.StatusNotFound, model.CodeNotFound, model.TextNotFound)
 		return
 	}
 	if _, err := body.Seek(0, io.SeekStart); err != nil {

@@ -30,10 +30,10 @@ func withAction(ctx context.Context, r model.Resource, id, action string) contex
 // withActivate marks the write of the record id as core's activate: OpActivate, a create judged as it (activatedAtCreate) and the probe's
 // ask of it. Nothing else sets the core bit; OpAction's withAction never does.
 func withActivate(ctx context.Context, r model.Resource, id string) context.Context {
-	return withCore(ctx, r, id, model.ActivateAction)
+	return withCore(ctx, r, id, model.ActionActivate)
 }
 
-// withCore marks the write of the record id as core's move of a Digest resource, the activate or the regenerate (IsCoreMove).
+// withCore marks the write of the record id as core's action of a Digest resource, the activate or the regenerate (IsCoreMove).
 func withCore(ctx context.Context, r model.Resource, id, move string) context.Context {
 	return context.WithValue(ctx, actionKey{}, actionMark{r.Name, id, move, true})
 }
@@ -70,14 +70,14 @@ func namedInput(ctx context.Context, r model.Resource, old, rec model.Record) []
 	return m.Input
 }
 
-// derived is the move a write of old to rec is: what the route asked for, else the edge the two make. The error is held until the rule
+// derived is the action a write of old to rec is: what the route asked for, else the edge the two make. The error is held until the rule
 // has answered and the version is checked (checkActions), so that a stranger and a stale client learn nothing of the record's state.
 func derived(ctx context.Context, r model.Resource, old, rec model.Record) string {
 	if old == nil { // a create starts a record; it is no step
 		return ""
 	}
 	name, _ := r.Derive(old, rec, named(ctx, r, old))
-	if name == "" && activating(ctx, r, old) { // the core move of a Digest resource has no field to derive it from: the rule and the Hook are told its name
+	if name == "" && activating(ctx, r, old) { // the core action of a Digest resource has no field to derive it from: the rule and the Hook are told its name
 		return named(ctx, r, old)
 	}
 	return name
@@ -148,7 +148,7 @@ func guarded(r model.Resource, f model.Field) bool {
 	return slices.ContainsFunc(guards[:], func(g guard) bool { return g.reads(r, f) })
 }
 
-// actionField says f is the Enum field of a declared move: the move a write derives, and its From, read the stored value.
+// actionField says f is the Enum field of a declared action: the action a write derives, and its From, read the stored value.
 func actionField(r model.Resource, f model.Field) bool {
 	return slices.ContainsFunc(r.Actions, func(m model.Action) bool { return m.Field == f.Name })
 }
@@ -163,7 +163,7 @@ func onlyReads(r model.Resource, f model.Field) bool {
 
 // checkActions is the fault of a write that a guard refuses: it names a Generated or HookSet field with another value than the stored one
 // (body is the client's, nil for none), it changes an Immutable field, or a Strict field no action sets, outside the Input of the action the
-// route names (checkImmutable), it makes the moves of two fields, it is not the move the route names, or it breaks a Strict field (it starts
+// route names (checkImmutable), it makes the actions of two fields, it is not the action the route names, or it breaks a Strict field (it starts
 // a record away from the Default, or changes the field by no edge), or the effect of another's action (onlyFault). old is nil for a create.
 // Every write asks it after the rule and the If-Match test (finish, OpCreate, activatedAtCreate), never before (D235, defence in depth: a
 // guarded field the caller's mask hides is outside its write, so no guard compares a value of it the caller sent).
@@ -234,7 +234,7 @@ func effectFault(ctx context.Context, r model.Resource, old, rec model.Record, o
 	return nil
 }
 
-// OpRead answers the read-only operation q of r on the live record id, in tx: the rule is asked for the move q.Name on the record
+// OpRead answers the read-only operation q of r on the live record id, in tx: the rule is asked for the action q.Name on the record
 // unchanged, with the refusal's row (a refusal of a record the caller cannot get is not found, as a write's), then q.Run answers. found
 // is false when there is no record it can be asked of. It writes nothing.
 func OpRead(ctx context.Context, tx model.Tx, r model.Resource, q model.ReadOp, id string, body model.Record) (model.Record, bool, error) {
@@ -266,8 +266,8 @@ func OpRead(ctx context.Context, tx model.Tx, r model.Resource, q model.ReadOp, 
 	return rec, err == nil, err
 }
 
-// OpAction makes the move m of r on the live record id: the Input fields of body and the value m ends in, as one patch that must be
-// that move, so the hook, the rule, the version and the outbox see what a PATCH of the same fields would be.
+// OpAction makes the action m of r on the live record id: the Input fields of body and the value m ends in, as one patch that must be
+// that action, so the hook, the rule, the version and the outbox see what a PATCH of the same fields would be.
 func OpAction(ctx context.Context, tx model.Tx, r model.Resource, m model.Action, id string, body model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	patch := model.Record{}
 	for k, v := range body {
@@ -276,7 +276,7 @@ func OpAction(ctx context.Context, tx model.Tx, r model.Resource, m model.Action
 		}
 		patch[k] = v
 	}
-	if !m.Any && m.Field != "" { // a move with no Field writes its Input alone
+	if !m.Any && m.Field != "" { // an action with no Field writes its Input alone
 		patch[m.Field] = m.To
 	}
 	return OpPatch(withAction(ctx, r, id, m.Name), tx, r, id, patch, by, ifMatch)

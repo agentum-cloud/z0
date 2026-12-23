@@ -169,7 +169,7 @@ func TestAnUnreachableExpectWarns(t *testing.T) {
 		"no decision names the resource":  {gl, `["action_refused"]`, tables, true, decisionRows{}, false, false, ""},
 	} {
 		allowed := func(_ context.Context, req model.Request) error {
-			if req.Resource != ResDecision || req.Op != model.OpGet || req.ID != c.decisions[fmt.Sprint(req.Old["resource"])]["id"] {
+			if req.Resource != model.ResDecision || req.Op != model.OpGet || req.ID != c.decisions[fmt.Sprint(req.Old["resource"])]["id"] {
 				return fmt.Errorf("asked %+v", req)
 			}
 			if c.hidden {
@@ -189,7 +189,7 @@ func TestAnUnreachableExpectWarns(t *testing.T) {
 		ctx, req := model.WithHooked(context.Background(), &model.Hooked{Reader: c.decisions}), model.Request{At: time.Now()}
 		if c.own {
 			step := model.WithStep(ctx, true)
-			req = model.MarkStep(step, model.Request{At: req.At, Outer: &model.Request{Resource: ResDecision, Op: model.OpCreate}})
+			req = model.MarkStep(step, model.Request{At: req.At, Outer: &model.Request{Resource: model.ResDecision, Op: model.OpCreate}})
 		}
 		set, err := cat.check(ctx, req, nil, map[string]any{"flow_id": "f-1", "definition": def})
 		if c.want != "" && !slices.Contains(asked, "fiscal_period.f-1") && !slices.Contains(asked, "invitation.f-1") {
@@ -218,7 +218,7 @@ type decisionRows map[string]map[string]any
 func (decisionRows) Get(string, string) (map[string]any, bool, error) { return nil, false, nil }
 func (d decisionRows) List(resource string, _ int, conds ...model.Cond) ([]map[string]any, error) {
 	for r, row := range d {
-		if resource == ResDecision && len(conds) == 1 && reflect.DeepEqual(conds[0], model.CondEq("resource", r)) {
+		if resource == model.ResDecision && len(conds) == 1 && reflect.DeepEqual(conds[0], model.CondEq("resource", r)) {
 			return []map[string]any{row}, nil
 		}
 	}
@@ -233,7 +233,7 @@ func TestADecisionTheCallerMayRead(t *testing.T) {
 	row := map[string]any{"id": id, "name": "refund_limits", "resource": "refund"}
 	refused := false
 	cat := newCatalogue(nil, func(_ context.Context, req model.Request) error {
-		if refused || req.Resource != ResDecision || req.Op != model.OpGet || req.ID != id {
+		if refused || req.Resource != model.ResDecision || req.Op != model.OpGet || req.ID != id {
 			return errors.New("refused")
 		}
 		return nil
@@ -257,11 +257,11 @@ func TestADecisionTheCallerMayRead(t *testing.T) {
 type oneDecision struct{ row map[string]any }
 
 func (d oneDecision) Get(resource, id string) (map[string]any, bool, error) {
-	return d.row, resource == ResDecision && id == d.row["id"], nil
+	return d.row, resource == model.ResDecision && id == d.row["id"], nil
 }
 
 func (d oneDecision) List(resource string, _ int, conds ...model.Cond) ([]map[string]any, error) {
-	if resource == ResDecision && len(conds) == 1 && reflect.DeepEqual(conds[0], model.CondEq("name", d.row["name"])) {
+	if resource == model.ResDecision && len(conds) == 1 && reflect.DeepEqual(conds[0], model.CondEq("name", d.row["name"])) {
 		return []map[string]any{d.row}, nil
 	}
 	return nil, nil

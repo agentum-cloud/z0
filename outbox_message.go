@@ -20,9 +20,6 @@ import (
 	"github.com/agentum-cloud/z0/internal/rest"
 )
 
-// outboxResource is the name of core's view of the outbox.
-const outboxResource = "outbox_message"
-
 // outboxMessage is core's: one row of the outbox (one message of one handler) as a record, read through the view outbox_messages (model.OutboxView)
 // and judged by the permission table in force of the resource, like any other. It exists only in an app with a handler (config.extra). It is
 // ReadOnly: no write reaches it. Its two actions, retry (a dead row goes back to pending) and discard (a dead row, or an orphan, goes), are served
@@ -46,7 +43,7 @@ func (outboxMessage) Fields() []Field {
 		Int("attempts").Comment("The claims made so far."),
 		Time("due_at").Comment("When the row may next be claimed."),
 		String("last_error").MaxLen(500).Optional().Comment("The error of the last failed delivery."),
-		String("action").MaxLen(100).Optional().Comment("The name of the move the write was, none for a plain write."),
+		String("action").MaxLen(100).Optional().Comment("The name of the action the write was, none for a plain write."),
 		String("request_id").MaxLen(100).Optional().NotEdge().Comment("The id of the request that made the write."),
 		String("event_id").MaxLen(36).Filter().NotEdge().Comment("The id of the event: the rows of its handlers share it."),
 	}
@@ -61,16 +58,16 @@ func (outboxMessage) Actions() []Action {
 // outboxOverrides are the two overrides of the actions of outbox_message in rs, and the runner of a /batch of them (a bulk requeue is a batch of
 // retries): none when it is not there (no handler). st is nil for the OpenAPI document alone, whose handlers never run.
 func (c config) outboxOverrides(rs []model.Resource, st *postgres.Store) []rest.Option {
-	i := slices.IndexFunc(rs, func(r model.Resource) bool { return r.Name == outboxResource })
+	i := slices.IndexFunc(rs, func(r model.Resource) bool { return r.Name == model.ResOutboxMessage })
 	if i < 0 {
 		return nil
 	}
 	peers := rs[i].Peers
 	var o []rest.Option
 	var rows []string
-	for _, move := range []string{"retry", "discard"} {
-		rows = append(rows, move+"_"+outboxResource)
-		o = append(o, rest.WithOverride(move+"_"+outboxResource, outboxAct(peers, st, move), outboxDoc(move)))
+	for _, action := range []string{"retry", "discard"} {
+		rows = append(rows, action+"_"+model.ResOutboxMessage)
+		o = append(o, rest.WithOverride(action+"_"+model.ResOutboxMessage, outboxAct(peers, st, action), outboxDoc(action)))
 	}
 	run := func(ctx context.Context, items []rest.OutsideItem, dry bool) (int, error) {
 		return outboxRun(ctx, peers, st, items, dry)
@@ -78,33 +75,33 @@ func (c config) outboxOverrides(rs []model.Resource, st *postgres.Store) []rest.
 	return append(o, rest.WithOutside(run, rows...), rest.WithOutsideRead(outboxTarget))
 }
 
-// outboxDoc is the operation object of the override of move.
-func outboxDoc(move string) map[string]any {
+// outboxDoc is the operation object of the override of action.
+func outboxDoc(action string) map[string]any {
 	problem := map[string]any{"application/problem+json": map[string]any{"schema": map[string]any{"$ref": "#/components/schemas/problem"}}}
 	answer := func(text string) map[string]any { return map[string]any{"description": text, "content": problem} }
 	summary := "Put a dead outbox row back to pending"
-	if move == "discard" {
+	if action == "discard" {
 		summary = "Delete a dead outbox row, or an orphan"
 	}
 	ifMatch := map[string]any{"name": "If-Match", "in": "header", "required": false, "schema": map[string]any{"type": "string"},
 		"description": "the ETag of the row from an earlier answer; when it is sent the action is refused with 412 if the row has changed"}
 	return map[string]any{
 		"summary":    summary,
-		"parameters": append(pathParams("/{id}/"+move), ifMatch),
+		"parameters": append(pathParams("/{id}/"+action), ifMatch),
 		"responses": map[string]any{
 			"204":     map[string]any{"description": "done"},
 			"404":     answer("no such row, or the policy hides it"),
-			"409":     answer("not_dead: the row is not one this action may change; stale: it changed after it was judged; approval_refused: the request cited does not allow this run; contention: " + model.TextBusy),
+			"409":     answer("action_refused: the row is not one this action may change; stale: it changed after it was judged; approval_refused: the request cited does not allow this run; contention: " + model.TextBusy),
 			"412":     answer("the row changed since the If-Match version"),
 			"default": answer("an error"),
 		},
 	}
 }
 
-// outboxAct serves move on one row: outboxRun of one item, citing the approval_request of the route (model.Pending), if any, with the version
+// outboxAct serves action on one row: outboxRun of one item, citing the approval_request of the route (model.Pending), if any, with the version
 // its If-Match names, if any (RFC 9110 13.1.1: a server that reads If-Match evaluates it).
-func outboxAct(peers map[string]model.Resource, st *postgres.Store, move string) http.Handler {
-	row := move + "_" + outboxResource
+func outboxAct(peers map[string]model.Resource, st *postgres.Store, action string) http.Handler {
+	row := action + "_" + model.ResOutboxMessage
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		item := rest.OutsideItem{Row: row, ID: model.CanonicalID(r.PathValue("id"))}
@@ -116,14 +113,14 @@ func outboxAct(peers map[string]model.Resource, st *postgres.Store, move string)
 			item.Cites = p.ID
 		}
 		if _, err := outboxRun(ctx, peers, st, []rest.OutsideItem{item}, false); err != nil {
-			rest.Refuse(w, r, outboxResource, err) // as the item of a /batch is answered
+			rest.Refuse(w, r, model.ResOutboxMessage, err) // as the item of a /batch is answered
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
 }
 
-// outboxRun runs the outbox moves items, of one request (a route, or a /batch of them), as the principal of ctx, in three steps that each read
+// outboxRun runs the outbox actions items, of one request (a route, or a /batch of them), as the principal of ctx, in three steps that each read
 // only what they may:
 //  1. each item asks AsOperation for its own row's scope (a checked token without it is refused, naming it), then ONE View (REPEATABLE READ)
 //     reads every row and asks its questions as the principal: the get (a row it hides is not found, 404, as one not there), then the action
@@ -139,17 +136,17 @@ func outboxAct(peers map[string]model.Resource, st *postgres.Store, move string)
 // It answers nil, or the error of the item at the index failed. dry rolls the binding and the statements back.
 // Law: OverridePaths.req_batch_is_the_retries
 func outboxRun(ctx context.Context, peers map[string]model.Resource, st *postgres.Store, items []rest.OutsideItem, dry bool) (int, error) {
-	res := peers[outboxResource]
+	res := peers[model.ResOutboxMessage]
 	qctx, ok := questionAs(ctx, principal(model.ActorFrom(ctx)))
 	if !ok {
 		return -1, model.ErrForbidden //mutant:equivalent const-swap any negative index names no item (runOutside reads failed >= 0)
 	}
-	moves, gets := make([]string, len(items)), make([]context.Context, len(items))
+	actions, gets := make([]string, len(items)), make([]context.Context, len(items))
 	for i, it := range items {
-		moves[i] = strings.TrimSuffix(it.Row, "_"+outboxResource)
-		// the get question only hides what the policy hides: a token that holds the scope of the action alone reads the row it acts on, as a move
+		actions[i] = strings.TrimSuffix(it.Row, "_"+model.ResOutboxMessage)
+		// the get question only hides what the policy hides: a token that holds the scope of the action alone reads the row it acts on, as an action
 		// of any resource reads its record; the action's own question stays checked
-		g, err := engine.AsOperation(qctx, res, res.ScopeName(model.OpPatch, moves[i]))
+		g, err := engine.AsOperation(qctx, res, res.ScopeName(model.OpPatch, actions[i]))
 		if err != nil {
 			return i, err
 		}
@@ -160,12 +157,12 @@ func outboxRun(ctx context.Context, peers map[string]model.Resource, st *postgre
 	err := st.View(qctx, func(tx model.Tx) error {
 		failed, refusal = -1, nil //mutant:equivalent const-swap refusal nil: failed is read only beside a refusal, as no item
 		for i, it := range items {
-			rec, found, err := tx.Get(outboxResource, it.ID)
+			rec, found, err := tx.Get(model.ResOutboxMessage, it.ID)
 			if err != nil {
 				return err
 			}
 			if found {
-				switch err := engine.AllowedIn(gets[i], tx, peers, model.Request{Resource: outboxResource, Op: model.OpGet, Old: rec}); {
+				switch err := engine.AllowedIn(gets[i], tx, peers, model.Request{Resource: model.ResOutboxMessage, Op: model.OpGet, Old: rec}); {
 				case errors.Is(err, model.ErrForbidden):
 					found = false
 				case err != nil:
@@ -180,7 +177,7 @@ func outboxRun(ctx context.Context, peers map[string]model.Resource, st *postgre
 			if it.Cites != "" { // the action's question counts the votes of the request: it is asked, and the If-Match checked, where the request is bound
 				continue
 			}
-			switch err := engine.AllowedIn(qctx, tx, peers, outboxAsk(moves[i], rec)); {
+			switch err := engine.AllowedIn(qctx, tx, peers, outboxAsk(actions[i], rec)); {
 			case errors.Is(err, model.ErrForbidden):
 				failed, refusal = i, err
 				return nil
@@ -201,13 +198,13 @@ func outboxRun(ctx context.Context, peers map[string]model.Resource, st *postgre
 		return failed, refusal
 	}
 	if slices.ContainsFunc(items, func(it rest.OutsideItem) bool { return it.Cites != "" }) {
-		if failed, err := outboxBind(ctx, qctx, peers, st, items, moves, recs, dry); err != nil {
+		if failed, err := outboxBind(ctx, qctx, peers, st, items, actions, recs, dry); err != nil {
 			return failed, err
 		}
 	}
 	steps := make([]postgres.OutboxStep, len(items))
 	for i, it := range items {
-		steps[i] = postgres.OutboxStep{Judged: judgedOf(it.ID, recs[i]), Discard: moves[i] == "discard"}
+		steps[i] = postgres.OutboxStep{Judged: judgedOf(it.ID, recs[i]), Discard: actions[i] == "discard"}
 	}
 	if failed, err := st.OutboxSteps(ctx, steps, dry); err != nil {
 		return failed, outboxAnswer(err)
@@ -216,7 +213,7 @@ func outboxRun(ctx context.Context, peers map[string]model.Resource, st *postgre
 		// no audit row and no outbox row by design: this line is the trace of who changed what (a discard deletes a message never delivered)
 		a := model.ActorFrom(ctx)
 		for i, s := range steps {
-			slog.InfoContext(ctx, "z0: outbox row "+moves[i], "actor", a.ID, "via", a.Via, "move", moves[i], "message_id", s.Judged.MessageID, "status", s.Judged.Status, "attempts", s.Judged.Attempts)
+			slog.InfoContext(ctx, "z0: outbox row "+actions[i], "actor", a.ID, "via", a.Via, "action", actions[i], "message_id", s.Judged.MessageID, "status", s.Judged.Status, "attempts", s.Judged.Attempts)
 		}
 	}
 	return -1, nil
@@ -226,8 +223,8 @@ func outboxRun(ctx context.Context, peers map[string]model.Resource, st *postgre
 // as the View of outboxRun read them): it commits before any statement runs, and a refusal of one leaves every request as it was. dry checks
 // every citation and rolls the transaction back: a dry run marks no request used. An error that is no item's names none, -1, as Store.OutboxSteps'.
 // Law: OverridePaths.override_four_eyes
-func outboxBind(ctx, qctx context.Context, peers map[string]model.Resource, st *postgres.Store, items []rest.OutsideItem, moves []string, recs []model.Record, dry bool) (int, error) {
-	res := peers[outboxResource]
+func outboxBind(ctx, qctx context.Context, peers map[string]model.Resource, st *postgres.Store, items []rest.OutsideItem, actions []string, recs []model.Record, dry bool) (int, error) {
+	res := peers[model.ResOutboxMessage]
 	ops := map[string]model.Operation{}
 	for _, o := range model.Catalogue(res) {
 		ops[o.ID] = o
@@ -241,7 +238,7 @@ func outboxBind(ctx, qctx context.Context, peers map[string]model.Resource, st *
 				continue
 			}
 			ask := func(c context.Context) error {
-				return engine.AllowedOn(model.Verified(qctx, model.VerifiedFrom(c)), tx, peers, outboxAsk(moves[i], recs[i]))
+				return engine.AllowedOn(model.Verified(qctx, model.VerifiedFrom(c)), tx, peers, outboxAsk(actions[i], recs[i]))
 			}
 			if err := appr.BindOutside(ctx, tx, ops[it.Row], res, it.ID, recs[i], it.Cites, ask); err != nil {
 				return at(i, err)
@@ -273,27 +270,27 @@ func outboxStale(it rest.OutsideItem, rec model.Record) bool {
 }
 
 // errOutboxPrecondition is the 412 of an If-Match that is not the row's revision.
-var errOutboxPrecondition = &model.Answer{Status: http.StatusPreconditionFailed, Code: "precondition_failed", Detail: "the row changed since the If-Match version; read it again"}
+var errOutboxPrecondition = &model.Answer{Status: http.StatusPreconditionFailed, Code: model.CodePreconditionFailed, Detail: "the row changed since the If-Match version; read it again"}
 
-// outboxAsk is the question of move on the stored row rec.
-func outboxAsk(move string, rec model.Record) model.Request {
+// outboxAsk is the question of action on the stored row rec.
+func outboxAsk(action string, rec model.Record) model.Request {
 	next := map[string]any{}
-	if move == "retry" {
+	if action == "retry" {
 		next["status"] = model.MsgPending
 	}
-	return model.Request{Resource: outboxResource, Op: model.OpPatch, Action: move, Old: rec, New: next}
+	return model.Request{Resource: model.ResOutboxMessage, Op: model.OpPatch, Action: action, Old: rec, New: next}
 }
 
-// outboxAnswer is the answer of an error of a statement of an operator: 404 for a row that is not there, 409 for one that is not dead (not_dead)
+// outboxAnswer is the answer of an error of a statement of an operator: 404 for a row that is not there, 409 for one the action may not change (action_refused)
 // or that changed after it was judged (stale); any other error is the server's.
 func outboxAnswer(err error) error {
 	switch {
 	case errors.Is(err, postgres.ErrOutboxGone):
-		return &model.Answer{Status: http.StatusNotFound, Code: "not_found", Detail: "no such outbox row"}
+		return &model.Answer{Status: http.StatusNotFound, Code: model.CodeNotFound, Detail: "no such outbox row"}
 	case errors.Is(err, postgres.ErrOutboxNotDead):
-		return &model.Answer{Status: http.StatusConflict, Code: "not_dead", Detail: "the row is not one this action may change"}
+		return &model.Answer{Status: http.StatusConflict, Code: model.CodeActionRefused, Detail: "the row is not one this action may change"}
 	case errors.Is(err, postgres.ErrOutboxStale):
-		return &model.Answer{Status: http.StatusConflict, Code: "stale", Detail: "the row changed after it was judged: read it again"}
+		return &model.Answer{Status: http.StatusConflict, Code: model.CodeStale, Detail: "the row changed after it was judged: read it again"}
 	}
 	return err
 }

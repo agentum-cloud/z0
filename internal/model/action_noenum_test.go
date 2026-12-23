@@ -61,7 +61,7 @@ func TestAMoveWithNoFieldIsLegalAndNamedOnly(t *testing.T) {
 		t.Errorf("the route rebase whose write makes go: %q %v, want rebase and a fault", name, err)
 	}
 	r.Fields = append(r.Fields, Field{Name: "token", Type: String, MaxLength: 64, Digest: true})
-	r.Actions = append(r.Actions, Action{Name: ActivateAction})
+	r.Actions = append(r.Actions, Action{Name: ActionActivate})
 	if ps := r.checkActions(); !strings.Contains(fmt.Sprint(ps), "must say the field it sets") {
 		t.Errorf("a Digest activate with no field: %v", ps)
 	}

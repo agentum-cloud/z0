@@ -45,7 +45,7 @@ func TestARecordNamesEveryFaultAtOnce(t *testing.T) {
 	}
 	want := []fault{{"/title", model.CodeTooShort}, {"/status", model.CodeNotInEnum}, {"/priority", model.CodeTooLarge}, {"/done", model.CodeWrongType},
 		{"/aaa", model.CodeUnknownField}, {"/zzz", model.CodeUnknownField}} // the declared fields in order, then the unknown ones sorted
-	if w.Code != 400 || p.Code != codeInvalidRecord || len(got) != len(want) || p.Detail != "6 fields are invalid; see errors" {
+	if w.Code != 400 || p.Code != model.CodeInvalidRecord || len(got) != len(want) || p.Detail != "6 fields are invalid; see errors" {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	for i := range want {
@@ -80,7 +80,7 @@ func TestAUniqueConflictNamesItsField(t *testing.T) {
 	do(h, "POST", "/products", body)
 	w := do(h, "POST", "/products", body)
 	p := parse(t, w.Body.String())
-	if w.Code != 409 || p.Code != codeUniqueConflict || len(p.Errors) != 1 || p.Errors[0].Field != "/sku" || p.Errors[0].Code != codeUniqueConflict {
+	if w.Code != 409 || p.Code != model.CodeUniqueConflict || len(p.Errors) != 1 || p.Errors[0].Field != "/sku" || p.Errors[0].Code != model.CodeUniqueConflict {
 		t.Errorf("%d %s", w.Code, w.Body)
 	}
 }
@@ -94,7 +94,7 @@ func TestABatchNamesTheOperationAndTheField(t *testing.T) {
 		{"resource":"tickets","op":"create","body":{"title":"also fine"}},
 		{"resource":"tickets","op":"create","id":"no"}]}`, "application/json")
 	p := parse(t, w.Body.String())
-	if w.Code != 400 || p.Code != codeInvalidBatch || !strings.Contains(p.Detail, "2 of the 4 operations are not valid") {
+	if w.Code != 400 || p.Code != model.CodeInvalidBatch || !strings.Contains(p.Detail, "2 of the 4 operations are not valid") {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	type item struct {
@@ -108,7 +108,7 @@ func TestABatchNamesTheOperationAndTheField(t *testing.T) {
 		}
 		got = append(got, item{*e.Index, e.Field, e.Code})
 	}
-	want := []item{{1, "/title", model.CodeTooShort}, {1, "/priority", model.CodeTooSmall}, {3, "", codeInvalidOperation}}
+	want := []item{{1, "/title", model.CodeTooShort}, {1, "/priority", model.CodeTooSmall}, {3, "", model.CodeInvalidOperation}}
 	if len(got) != len(want) {
 		t.Fatalf("%v", got)
 	}
@@ -122,7 +122,7 @@ func TestABatchNamesTheOperationAndTheField(t *testing.T) {
 	do(h, "POST", "/products", `{"name":"b","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"B1"}`)
 	w = withType(h, "POST", "/batch", `{"operations":[{"resource":"products","op":"create","body":{"name":"c","price":1,"listed_at":"2026-11-01T08:00:00Z","sku":"B1"}}]}`, "application/json")
 	p = parse(t, w.Body.String())
-	if w.Code != 409 || len(p.Errors) != 1 || p.Errors[0].Index == nil || *p.Errors[0].Index != 0 || p.Errors[0].Field != "/sku" || p.Errors[0].Code != codeUniqueConflict {
+	if w.Code != 409 || len(p.Errors) != 1 || p.Errors[0].Index == nil || *p.Errors[0].Index != 0 || p.Errors[0].Field != "/sku" || p.Errors[0].Code != model.CodeUniqueConflict {
 		t.Errorf("%d %s", w.Code, w.Body)
 	}
 }
@@ -131,10 +131,10 @@ func TestABodyOverTheLimitAnswers413(t *testing.T) {
 	t.Parallel()
 	h := ticketServer(t)
 	big := `{"title":"` + strings.Repeat("x", maxBody) + `"}`
-	if w := do(h, "POST", "/tickets", big); w.Code != 413 || codeOf(t, w) != codeBodyTooLarge {
+	if w := do(h, "POST", "/tickets", big); w.Code != 413 || codeOf(t, w) != model.CodeBodyTooLarge {
 		t.Errorf("create: %d %.200s", w.Code, w.Body)
 	}
-	if w := withType(h, "POST", "/batch", `{"operations":[{"resource":"tickets","op":"create","body":`+big+`}]}`, "application/json"); w.Code != 413 || codeOf(t, w) != codeBodyTooLarge {
+	if w := withType(h, "POST", "/batch", `{"operations":[{"resource":"tickets","op":"create","body":`+big+`}]}`, "application/json"); w.Code != 413 || codeOf(t, w) != model.CodeBodyTooLarge {
 		t.Errorf("batch: %d %.200s", w.Code, w.Body)
 	}
 	if w := do(h, "POST", "/tickets", `{"title":"fine"}`); w.Code != 201 {

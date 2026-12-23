@@ -54,7 +54,7 @@ type Evaluation struct {
 	answer   map[string]any
 }
 
-// Read is evaluate, core's read-only operation of decision: core asks the table of decision for the move evaluate on the decision first,
+// Read is evaluate, core's read-only operation of decision: core asks the table of decision for the action evaluate on the decision first,
 // then the body is read, the version a version_id names and a stored record are asked as gets, and the table is computed, all in one
 // snapshot.
 func (j *Judge) Read() model.ReadOp {
@@ -74,7 +74,7 @@ func (j *Judge) evaluate(ctx context.Context, rd model.Reader, req model.Request
 	d.UseNumber()
 	d.DisallowUnknownFields()
 	if err != nil || d.Decode(&ev.body) != nil {
-		return nil, &model.Answer{Status: http.StatusBadRequest, Code: "invalid_body", Detail: "the body is one JSON object with the members of an evaluation"}
+		return nil, &model.Answer{Status: http.StatusBadRequest, Code: model.CodeInvalidBody, Detail: "the body is one JSON object with the members of an evaluation"}
 	}
 	if err := j.find(rd, ev); err != nil {
 		return nil, err
@@ -90,7 +90,7 @@ func (j *Judge) evaluate(ctx context.Context, rd model.Reader, req model.Request
 		return false, err
 	}
 	if ev.version != nil { // hidden from the caller, it answers as one that is not there
-		if no, err := hidden(model.Request{Resource: ResVersion, Op: model.OpGet, Old: ev.version}); err != nil || no {
+		if no, err := hidden(model.Request{Resource: model.ResDecisionVersion, Op: model.OpGet, Old: ev.version}); err != nil || no {
 			noVersion(ev)
 			return nil, cmp.Or(err, ev.problem())
 		}
@@ -139,11 +139,11 @@ func (ev *Evaluation) refuse(status int, code, format string, args ...any) {
 }
 
 func noVersion(ev *Evaluation) {
-	ev.refuse(http.StatusNotFound, "not_found", "the decision has no such version")
+	ev.refuse(http.StatusNotFound, model.CodeNotFound, "the decision has no such version")
 }
 
 func (ev *Evaluation) bad(format string, args ...any) {
-	ev.refuse(http.StatusBadRequest, "invalid_body", format, args...)
+	ev.refuse(http.StatusBadRequest, model.CodeInvalidBody, format, args...)
 }
 
 func (ev *Evaluation) undetermined(row, version string) {
@@ -157,7 +157,7 @@ func (ev *Evaluation) undetermined(row, version string) {
 // find reads what ev names and says what its body lacks; it computes nothing. The error is the database's.
 func (j *Judge) find(rd model.Reader, ev *Evaluation) error {
 	b := ev.body
-	dec, found, err := rd.Get("decision", ev.id)
+	dec, found, err := rd.Get(model.ResDecision, ev.id)
 	if err != nil || !found {
 		return err
 	}
@@ -180,7 +180,7 @@ func (j *Judge) find(rd model.Reader, ev *Evaluation) error {
 			return nil
 		}
 	}
-	v, found, err := rd.Get("decision_version", vid)
+	v, found, err := rd.Get(model.ResDecisionVersion, vid)
 	if err != nil {
 		return err
 	}
@@ -227,7 +227,7 @@ func (j *Judge) run(ctx context.Context, rd model.Reader, q model.Request, ev *E
 		ev.undetermined(rowDefault, vid)
 		return nil
 	}
-	e := &Evaluator{cat: cat, t: t, res: model.Resource{Name: "value table"}, anchor: "decision_version", req: q, cr: credentialFrom(ctx)}
+	e := &Evaluator{cat: cat, t: t, res: model.Resource{Name: "value table"}, anchor: model.ResDecisionVersion, req: q, cr: credentialFrom(ctx)}
 	if resource != "" {
 		e.res, e.anchor = cat.Resources[resource], resource
 	}
@@ -280,7 +280,7 @@ func evaluable(res model.Resource, action string, inForce bool) bool {
 	return action != "read" && slices.Contains(actions(res), action) && (!inForce || !slices.Contains([]string{"list", "create", "restore", "erase"}, action))
 }
 
-// asks sets what the request of the rows asks: the action of a permission table, as core would name it (an operation, or a move).
+// asks sets what the request of the rows asks: the action of a permission table, as core would name it (an operation, or a declared action).
 func (e *Evaluator) asks(ev *Evaluation, resource string, inForce bool) bool {
 	action := ev.body.Action
 	e.req.Resource, e.req.Op, e.req.Action, e.req.IncludeDeleted = e.res.Name, model.OpPatch, "evaluate", false
@@ -302,11 +302,11 @@ func (e *Evaluator) asks(ev *Evaluation, resource string, inForce bool) bool {
 }
 
 // stored is what the rows are judged on for the record the request names: for a write, the record it leaves (nothing changed but what the
-// move sets) and the stored one. nil: no such record.
+// action sets) and the stored one. nil: no such record.
 func (j *Judge) stored(e *Evaluator, ev *Evaluation, resource string) []map[string]any {
 	rec := ev.record
 	if rec == nil {
-		ev.refuse(http.StatusNotFound, "not_found", "no such record")
+		ev.refuse(http.StatusNotFound, model.CodeNotFound, "no such record")
 		return nil
 	}
 	switch e.req.Op {
@@ -629,7 +629,7 @@ func (e *Evaluator) permission(records []map[string]any) (map[string]any, string
 		switch {
 		case err != nil:
 			return nil, "", false, err
-		case !nearable && code == model.CodeRefused:
+		case !nearable && code == model.CodeForbidden:
 			return denied(row)
 		case !nearable || code == model.CodeUndetermined:
 			return nil, row, false, nil

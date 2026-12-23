@@ -10,7 +10,7 @@
    "type": "object", "additionalProperties": false,
    "properties": {
     "record_id": {"type": "string"},
-    "action": {"type": "string", "description": "an operation or a move of the resource; not list, create or restore"},
+    "action": {"type": "string", "description": "an operation or an action of the resource; not list, create or restore"},
     "inputs": {"type": "object", "description": "the inputs of a value table that have a type, all of them"}
    }
   },

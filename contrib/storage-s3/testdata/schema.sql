@@ -424,16 +424,16 @@ CREATE TABLE "z0_files" (
   "sha256" text NOT NULL,
   "created_by" text NOT NULL,
   "created_at" timestamptz NOT NULL,
-  "state" text NOT NULL,
+  "status" text NOT NULL,
   "owner_resource" text NULL,
   "owner_id" uuid NULL,
   "owner_field" text NULL,
   "released_at" timestamptz NULL,
   PRIMARY KEY ("id"),
-  CONSTRAINT "z0_files_check" CHECK (state = ANY (ARRAY['pending'::text, 'stored'::text, 'doomed'::text]))
+  CONSTRAINT "z0_files_check" CHECK (status = ANY (ARRAY['pending'::text, 'stored'::text, 'doomed'::text]))
 );
 
-CREATE INDEX "z0_files_state_created_at_idx" ON "z0_files" ("state", "created_at");
+CREATE INDEX "z0_files_status_created_at_idx" ON "z0_files" ("status", "created_at");
 
 CREATE TABLE "z0_file_chunks" (
   "file_id" uuid NOT NULL,

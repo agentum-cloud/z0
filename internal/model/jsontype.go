@@ -115,7 +115,7 @@ func JSONFaults(v any) []FieldError {
 		case nil, bool:
 		case string:
 			if strings.ContainsRune(x, 0) || !utf8.ValidString(x) {
-				add(CodeForbidden, "text must be UTF-8 without a NUL character")
+				add(CodeForbiddenCharacter, "text must be UTF-8 without a NUL character")
 			}
 		case json.Number:
 			if _, ok := pgNumeric(string(x)); !ok {
@@ -129,7 +129,7 @@ func JSONFaults(v any) []FieldError {
 			for _, k := range slices.Sorted(maps.Keys(x)) {
 				path = append(path, segment{name: k, key: true})
 				if strings.ContainsRune(k, 0) || !utf8.ValidString(k) {
-					add(CodeForbidden, "a member name must be UTF-8 without a NUL character")
+					add(CodeForbiddenCharacter, "a member name must be UTF-8 without a NUL character")
 				}
 				walk(x[k], depth+1)
 				path = path[:len(path)-1]

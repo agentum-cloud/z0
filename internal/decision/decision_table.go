@@ -235,7 +235,7 @@ func checkOutputs(f *faults, cat App, t DecisionTable) {
 			term.Each(func(v *condition.Value) {
 				refuseDate(f, v, p)
 				if v.Kind == condition.Ref && v.Slot != condition.InputSlot {
-					f.add(p, FaultKind, "an output term reads the inputs of the table alone, not %s", v.RefText())
+					f.add(p, FaultKindMismatch, "an output term reads the inputs of the table alone, not %s", v.RefText())
 				}
 			})
 			kind, err := term.Check(decl, inputs...)

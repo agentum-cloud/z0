@@ -61,7 +61,7 @@ func TestDefaultsAndLimitsOfAWrite(t *testing.T) {
 		`{"title":"abc","reporter":"` + strings.Repeat("a", 25) + `@example.com"}`: "have at most 30 characters",
 	} {
 		w := do(h, "POST", "/tickets", body)
-		if w.Code != 400 || !strings.Contains(w.Body.String(), why) || codeOf(t, w) != codeInvalidRecord {
+		if w.Code != 400 || !strings.Contains(w.Body.String(), why) || codeOf(t, w) != model.CodeInvalidRecord {
 			t.Errorf("%s: %d %s, want 400 saying %q", body, w.Code, w.Body, why)
 		}
 	}

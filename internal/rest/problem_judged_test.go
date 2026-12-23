@@ -14,7 +14,7 @@ import (
 // resource, its row, its Top mark), to the Judged its caller put on the request, and to none put below; the problem keeps only its wire members.
 func TestA403HandsItsRefusalToItsCaller(t *testing.T) {
 	t.Parallel()
-	ref := &model.Refusal{Resource: "job", Top: true, Why: &model.Why{Table: "job", Row: "locked", Code: model.CodeRefused}}
+	ref := &model.Refusal{Resource: "job", Top: true, Why: &model.Why{Table: "job", Row: "locked", Code: model.CodeForbidden}}
 	j := new(model.Judged)
 	ctx := model.Answering(model.WithAnswered(model.WithActor(t.Context(), model.Actor{ID: "a"}), j))
 	w := httptest.NewRecorder()

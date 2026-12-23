@@ -93,7 +93,7 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 		if op.Action != nil && op.Body == model.BodyAction {
 			c["fields"] = h.fields(req, h.actionDocs[op.Action.Name])
 		}
-		if op.Action != nil && op.Action.Field != "" { // the field the move changes: the one _fields marks strict
+		if op.Action != nil && op.Action.Field != "" { // the field the action changes: the one _fields marks strict
 			c["sets"] = op.Action.Field
 		}
 		if op.Version {
@@ -306,7 +306,7 @@ func entry(rs []model.Resource, base string, pages map[string]extra, linked map[
 			return
 		}
 		if !acceptsHyper(req) {
-			problem(w, http.StatusNotAcceptable, codeNotAcceptable, "the entry of the service is only in "+mediaHyper)
+			problem(w, http.StatusNotAcceptable, model.CodeNotAcceptable, "the entry of the service is only in "+mediaHyper)
 			return
 		}
 		items := []any{}

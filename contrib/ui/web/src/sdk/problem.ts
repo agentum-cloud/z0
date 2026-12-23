@@ -11,13 +11,13 @@ export const KNOWN_CODES = [
   'invalid_record', 'invalid_batch', 'invalid_operation', 'not_found', 'forbidden', 'undetermined', 'insufficient_scope', 'precondition_failed',
   'precondition_required', 'unique_conflict', 'referenced', 'approval_refused', 'contention', 'outcome_unknown', 'timeout', 'too_many_parameters',
   'key_reused', 'unauthorized', 'insufficient_user_authentication', 'invalid_host', 'invalid_origin', 'hook_refused', 'database_refused',
-  'internal_error', 'unknown_reference', 'in_use', 'last_owner',
+  'internal_error', 'unknown_reference', 'in_use', 'action_refused', 'stale', 'last_owner',
 ] as const
 
 /** The codes of one fault of `errors`: those of a field, then the codes of a problem (an operation of a batch). */
 export const KNOWN_FIELD_CODES = [
   'required', 'wrong_type', 'unknown_field', 'too_short', 'too_long', 'not_in_enum', 'too_small', 'too_large', 'forbidden_character', 'invalid_id',
-  'immutable', 'generated', 'too_deep', 'action_refused',
+  'immutable', 'generated', 'too_deep',
   'unknown_operation', 'no_target', 'no_input', 'in_past', 'request_closed', 'one_vote', ...KNOWN_CODES,
 ] as const
 

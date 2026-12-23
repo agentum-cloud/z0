@@ -51,7 +51,7 @@ type OutsideItem struct {
 	IfMatch        int64
 }
 
-// IfMatch is the version the If-Match header of req names, as a write's route reads it: 0 when there is none, or it is * (an outbox move
+// IfMatch is the version the If-Match header of req names, as a write's route reads it: 0 when there is none, or it is * (an outbox action
 // takes the header when it is sent, so * is no condition: RFC 9110 13.1.1 makes it true for a row that exists, and the read answers 404 for
 // one that does not), -1 for a validator z0 did not issue (weak, or not a version) and for a header with no member (empty: a list that no
 // row's tag is in, so the condition is false), which match no version. ok is false when the header cannot be used (several, a list, or not
@@ -67,7 +67,7 @@ func IfMatch(w http.ResponseWriter, req *http.Request) (version int64, ok bool) 
 	return ifMatch(w, req)
 }
 
-// Outside runs every item of a /batch whose rows are all overrides that write outside a SERIALIZABLE transaction (core's outbox moves, at
+// Outside runs every item of a /batch whose rows are all overrides that write outside a SERIALIZABLE transaction (core's outbox actions, at
 // READ COMMITTED), together: each item asked of its own row and judged, then every citation bound, then the statements, as the runner's own
 // transactions make them (dry: the last one rolled back). It answers nil, or the error of the item at the index failed (a *model.Refusal, a
 // *model.Answer, model.ErrApprovalRefused, or the server's own).

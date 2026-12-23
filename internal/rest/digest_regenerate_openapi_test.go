@@ -25,7 +25,7 @@ func TestTheCatalogueAndOpenAPIOfAPreviousDigest(t *testing.T) {
 	plain := model.Resource{Name: "key", Plural: "keys", Fields: []model.Field{name, token}}
 	find := func(r model.Resource) *model.Operation {
 		for _, o := range model.Catalogue(r) {
-			if o.Name == model.RegenerateAction {
+			if o.Name == model.ActionRegenerate {
 				return &o
 			}
 		}

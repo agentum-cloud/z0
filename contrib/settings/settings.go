@@ -19,6 +19,13 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
+// The statuses of an override. Core reads and writes active and out_of_bounds; inactive is the Default alone, which the Hook always replaces.
+const (
+	statusActive      = "active"
+	statusInactive    = "inactive"
+	statusOutOfBounds = "out_of_bounds"
+)
+
 // Setting is the override of one key. value is the override IN FORCE (what core reads when status is active). A client writes value; which
 // keys may be written without an approved approval_request, and how many votes one takes, is the rows of the policy. Reset is a DELETE of
 // the row, never a write of the default.
@@ -29,7 +36,7 @@ func (Setting) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("key").MaxLen(165).Unique().Immutable().Filter().Comment("The setting's key, module.area.name, with an optional @qualifier."),
 		z0.String("value").MaxLen(4096).Optional().Comment("The JSON text of the override in force."),
-		z0.Enum("status").Values("active", "inactive", "out_of_bounds").Default("inactive").HookSet().Filter().Comment("active: value is in force; out_of_bounds: the declaration of the key now refuses value, or no longer declares the key, so the default is in force. Kept by the module and by core at each start."),
+		z0.Enum("status").Values(statusActive, statusInactive, statusOutOfBounds).Default(statusInactive).HookSet().Filter().Comment("active: value is in force; out_of_bounds: the declaration of the key now refuses value, or no longer declares the key, so the default is in force. Kept by the module and by core at each start."),
 		z0.String("base").MaxLen(165).Optional().HookSet().Filter().Comment("The key without its qualifier. Kept by the module: who sees a row follows the declaration of this key now."),
 		z0.Bool("redacted").Default(true).HookSet().Comment("Whether the key is Redacted (or not declared) now: stamped by core at each start and by the module at each write, never by a client. A policy's reveal row reads it."),
 	}
@@ -67,7 +74,7 @@ func (Setting) Hook() z0.Hook {
 			}
 			ask := maps.Clone(rec) // the rule meets the record as the Hook leaves it: status as write sets it
 			if moves(req, rec) {
-				ask["status"] = "active"
+				ask["status"] = statusActive
 			}
 			if err := z0.Allowed(ctx, z0.Request{Resource: req.Resource, Op: req.Op, Action: req.Action, Old: req.Old, New: ask, At: req.At}, p); errors.Is(err, z0.ErrForbidden) {
 				return z0.ErrAsRule
@@ -87,7 +94,7 @@ func (Setting) Hook() z0.Hook {
 		case req.Op == z0.OpRestore: // an override comes back: held to the bounds of this release and the rules between settings, as a write is
 			// An out_of_bounds row too: the poll holds it to each instance's bounds, so it comes back in force wherever they take it. A
 			// restore's hook only refuses, so the row keeps its status until the next start stamps it.
-			if s := str(rec, "status"); s != "active" && s != "out_of_bounds" {
+			if s := str(rec, "status"); s != statusActive && s != statusOutOfBounds {
 				return nil
 			}
 			return z0.CheckSetting(ctx, key, json.RawMessage(str(rec, "value")))
@@ -113,6 +120,6 @@ func write(ctx context.Context, req z0.Request, rec map[string]any) error {
 	if err := z0.CheckSetting(ctx, key, json.RawMessage(str(rec, "value"))); err != nil {
 		return err
 	}
-	rec["status"] = "active"
+	rec["status"] = statusActive
 	return nil
 }

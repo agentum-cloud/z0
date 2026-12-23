@@ -63,7 +63,7 @@ func idemKey(w http.ResponseWriter, req *http.Request, takes bool) (string, bool
 		k = k[1 : len(k)-1]
 	}
 	if !validKey.MatchString(k) {
-		problem(w, http.StatusBadRequest, codeInvalidHeader, fmt.Sprintf("Idempotency-Key must be 1 to %d printable ASCII characters without spaces", maxKey))
+		problem(w, http.StatusBadRequest, model.CodeInvalidHeader, fmt.Sprintf("Idempotency-Key must be 1 to %d printable ASCII characters without spaces", maxKey))
 		return "", false
 	}
 	return k, true

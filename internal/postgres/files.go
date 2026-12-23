@@ -23,7 +23,7 @@ import (
 // the EXISTS reads the row at the statement's snapshot, pending, and the bytes land after the wipe.
 // Law: Files.stale_put_outlives_wipe
 const (
-	chunkInsert = `INSERT INTO z0_file_chunks (file_id, seq, data) SELECT $1, $2, $3 WHERE EXISTS (SELECT 1 FROM z0_files WHERE id = $1 AND state = 'pending' FOR SHARE)`
+	chunkInsert = `INSERT INTO z0_file_chunks (file_id, seq, data) SELECT $1, $2, $3 WHERE EXISTS (SELECT 1 FROM z0_files WHERE id = $1 AND status = '` + model.FilePending + `' FOR SHARE)`
 	chunkSizes  = `SELECT octet_length(data) FROM z0_file_chunks WHERE file_id = $1 ORDER BY seq`
 	chunkRead   = `SELECT data FROM z0_file_chunks WHERE file_id = $1 AND seq = $2`
 	fileExists  = `SELECT EXISTS (SELECT 1 FROM z0_files WHERE id = $1)`

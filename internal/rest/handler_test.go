@@ -100,7 +100,7 @@ func TestBadBodies(t *testing.T) {
 			t.Errorf("%s: want 400, got %d", name, w.Code)
 		}
 	}
-	if w := do(h, "POST", "/orders", `{"number":"`+strings.Repeat("x", maxBody)+`"}`); w.Code != 413 || codeOf(t, w) != codeBodyTooLarge {
+	if w := do(h, "POST", "/orders", `{"number":"`+strings.Repeat("x", maxBody)+`"}`); w.Code != 413 || codeOf(t, w) != model.CodeBodyTooLarge {
 		t.Errorf("a body over the limit: %d %s", w.Code, w.Body)
 	}
 	if w := do(h, "POST", "/orders", `{"number":"a","placed_at":"2026-11-27T08:00:00Z","paid":true}`); w.Code != 201 {
@@ -258,7 +258,7 @@ func TestETagAndIfMatch(t *testing.T) {
 			if m == "POST" {
 				p += "/restore"
 			}
-			if w := send(h, m, p, `{"number":"X"}`, "If-Match", tag); w.Code != 428 || codeOf(t, w) != codePreconditionNeeded {
+			if w := send(h, m, p, `{"number":"X"}`, "If-Match", tag); w.Code != 428 || codeOf(t, w) != model.CodePreconditionRequired {
 				t.Errorf("%s with If-Match %q: %d %s", m, tag, w.Code, w.Body)
 			}
 		}

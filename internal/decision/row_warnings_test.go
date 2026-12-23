@@ -247,7 +247,7 @@ func TestAWriteAllowedAfterTheDecidingStateWarns(t *testing.T) {
 		}
 		var at []string
 		for _, w := range got.Warnings {
-			if w.Code == WarnAfterDecided {
+			if w.Code == WarnWriteAfterDecided {
 				at = append(at, w.Field)
 				if !strings.Contains(w.Detail, "a write allowed after the deciding state") || !strings.Contains(w.Detail, "cancelled, paid") {
 					t.Errorf("%s: the detail %q", name, w.Detail)
@@ -330,7 +330,7 @@ func (failedReads) List(string, int, ...model.Cond) ([]map[string]any, error) {
 	return nil, errors.New("the read failed")
 }
 
-// handler_unknown (RT83 A3): the handler names are the catalogue's. A version that names one no handler registers is refused at save, as an
+// unknown_handler (RT83 A3): the handler names are the catalogue's. A version that names one no handler registers is refused at save, as an
 // unknown scope is (the same fault, at the same pointer); a registered name saves; a version in force whose handler left the code keeps its
 // resource open and is said at start.
 //
@@ -366,7 +366,7 @@ func TestAnUnknownHandlerIsRefusedAtSaveAndWarnedAtStart(t *testing.T) {
 		t.Errorf("a registered name: %v", err)
 	}
 
-	// in force, then the handler leaves the code: the next start keeps the resource open and says handler_unknown once
+	// in force, then the handler leaves the code: the next start keeps the resource open and says unknown_handler once
 	var logs bytes.Buffer
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
@@ -377,7 +377,7 @@ func TestAnUnknownHandlerIsRefusedAtSaveAndWarnedAtStart(t *testing.T) {
 		t.Fatalf("the resource is closed: %+v", p)
 	}
 	j.compiled("item", table)
-	if n := strings.Count(logs.String(), "handler_unknown: item"); n != 1 || !strings.Contains(logs.String(), "z0_identity") {
+	if n := strings.Count(logs.String(), "unknown_handler: item"); n != 1 || !strings.Contains(logs.String(), "z0_identity") {
 		t.Errorf("%d warnings at start, want one naming the handler: %s", n, logs.String())
 	}
 }

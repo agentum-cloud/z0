@@ -54,7 +54,7 @@ func (h resourceHandler) upload(w http.ResponseWriter, req *http.Request, name s
 		Unauthenticated(w, req)
 		return
 	case a.ID == "":
-		problem(w, http.StatusForbidden, model.CodeRefused, textForbidden)
+		problem(w, http.StatusForbidden, model.CodeForbidden, textForbidden)
 		return
 	}
 	ctx, err := engine.AsOperation(req.Context(), h.r, h.r.ScopeName("", "upload_"+name)) // the token holds the scope of the upload, which is its own
@@ -69,7 +69,7 @@ func (h resourceHandler) upload(w http.ResponseWriter, req *http.Request, name s
 	f, _ := h.r.Field(name)
 	mt, _, err := mime.ParseMediaType(req.Header.Get("Content-Type"))
 	if err != nil || !slices.Contains(f.Accept, mt) {
-		problem(w, http.StatusUnsupportedMediaType, codeUnsupportedMedia, "this file takes only the media types "+strings.Join(f.Accept, ", "))
+		problem(w, http.StatusUnsupportedMediaType, model.CodeUnsupportedMedia, "this file takes only the media types "+strings.Join(f.Accept, ", "))
 		return
 	}
 	if req.ContentLength > f.MaxSize {
@@ -87,11 +87,11 @@ func (h resourceHandler) upload(w http.ResponseWriter, req *http.Request, name s
 		tooLarge(w, f)
 		return
 	} else if err != nil && !errors.Is(err, io.EOF) {
-		problem(w, http.StatusBadRequest, codeInvalidBody, "the body could not be read")
+		problem(w, http.StatusBadRequest, model.CodeInvalidBody, "the body could not be read")
 		return
 	}
 	if sniffed := http.DetectContentType(head); (strings.HasPrefix(sniffed, "text/html") || strings.HasPrefix(sniffed, "text/xml")) && !slices.Contains(markup, mt) {
-		problem(w, http.StatusUnsupportedMediaType, codeUnsupportedMedia, "the body is HTML or XML, which this file's media type does not say")
+		problem(w, http.StatusUnsupportedMediaType, model.CodeUnsupportedMedia, "the body is HTML or XML, which this file's media type does not say")
 		return
 	}
 	id, fname := model.NewID(), uploadName(req.Header.Get("Content-Disposition"))
@@ -113,7 +113,7 @@ func (h resourceHandler) upload(w http.ResponseWriter, req *http.Request, name s
 		} else if errors.Is(err, model.ErrFileNotPending) || ctx.Err() != nil {
 			h.fail(w, req, err)
 		} else if isRead(err) {
-			problem(w, http.StatusBadRequest, codeInvalidBody, "the upload was cut or too slow")
+			problem(w, http.StatusBadRequest, model.CodeInvalidBody, "the upload was cut or too slow")
 		} else {
 			h.fail(w, req, err)
 		}
@@ -129,7 +129,7 @@ func isRead(err error) bool {
 }
 
 func tooLarge(w http.ResponseWriter, f model.Field) {
-	problem(w, http.StatusRequestEntityTooLarge, codeBodyTooLarge, "this file takes at most "+strconv.FormatInt(f.MaxSize, 10)+" bytes")
+	problem(w, http.StatusRequestEntityTooLarge, model.CodeBodyTooLarge, "this file takes at most "+strconv.FormatInt(f.MaxSize, 10)+" bytes")
 }
 
 // undo takes the row and the bytes of a failed upload away, whatever the client did to its request.

@@ -42,7 +42,7 @@ and are no longer exported, so an app cannot wire half of a module. The options 
   visitor, and never by the question of the rows (the `Only` claim refuses a client's own question): MCP's `run` runs the route in process, with
   the caller's `RemoteAddr` and `X-Forwarded-For` (stdio: `127.0.0.1`), so it gets what REST gets, the module's limits by address included. A
   module's override runs on its route and on MCP, not in `/batch`: a batch item of the action is refused 400 `invalid_batch`, since its handler may
-  commit a refusal of its own (a count of failed codes) that a batch would roll back (core's outbox moves are the exception, see
+  commit a refusal of its own (a count of failed codes) that a batch would roll back (core's actions on the outbox are the exception, see
   [outbox.md](outbox.md)).
   **Four eyes on an override.** An `Approval-Request` (the header, MCP's `approval_request`) is carried to the handler's
   first `Do`: that `Do` must be as the request's own actor and `Via`, and its first write must be the action itself on its record

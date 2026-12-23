@@ -43,7 +43,7 @@ type Spec struct {
 // the version it names, so the rule is asked first, and a caller refused is told nothing about it); it is the MayCreate of a Spec whose core
 // rules are allowed.
 func MayCreate(ctx context.Context, allowed func(context.Context, model.Request) error, req model.Request, rec map[string]any) error {
-	if req.Op != model.OpCreate && req.Action != "activate" || model.IsStep(req) { // core's own declaration of the seed is no caller to ask the rules of
+	if req.Op != model.OpCreate && req.Action != model.ActionActivate || model.IsStep(req) { // core's own declaration of the seed is no caller to ask the rules of
 		return nil
 	}
 	// who asks is the actor of ctx; req gives the instant and the handler's mark (a row on $request.handler reads it)
@@ -110,7 +110,7 @@ func (s Spec) ParentHook(ctx context.Context, req model.Request, rec map[string]
 		}
 	}
 	id, was := Str(rec, s.Pointer), Str(req.Old, s.Pointer)
-	if req.Action != "activate" && (req.Old != nil || id == "") { // any other write of the pointer is no activation: the engine refuses it as Immutable
+	if req.Action != model.ActionActivate && (req.Old != nil || id == "") { // any other write of the pointer is no activation: the engine refuses it as Immutable
 		return nil
 	}
 	fault := func(code, detail string) error {
@@ -123,14 +123,14 @@ func (s Spec) ParentHook(ctx context.Context, req model.Request, rec map[string]
 	case "":
 		return fault("bad_version", "an activation names a version; closing a "+s.Parent+" is no activation")
 	case was:
-		return fault("in_force", "the version is in force already")
+		return fault("already_active", "the version is in force already")
 	}
 	v, found, err := model.ReaderFrom(ctx).Get(s.Version, id)
 	if err != nil {
 		return err
 	}
 	if !found || Str(v, s.ParentKey) != Str(req.Old, "id") { // one answer for a missing version and another parent's: no other record is told of
-		return fault("unknown_reference", "no such version of this "+s.Parent)
+		return fault(model.CodeUnknownReference, "no such version of this "+s.Parent)
 	}
 	if s.Check != nil {
 		if _, err := s.Check(ctx, req, req.Old, v); err != nil {

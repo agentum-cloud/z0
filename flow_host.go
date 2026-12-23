@@ -8,6 +8,7 @@ import (
 	"errors"
 	"maps"
 
+	dec "github.com/agentum-cloud/z0/internal/decision"
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/flow/driver"
 	"github.com/agentum-cloud/z0/internal/model"
@@ -48,7 +49,7 @@ func flowHandler(e *driver.Engine) Handler {
 // the accounts its starter acted through, then the starter, so a row that reads $actor.via sees every one of them, an agent behind a person
 // and the flow behind a flow included; the publisher plays no part.
 func runPrincipal(flowID, runID, chain string) Principal {
-	return Principal{Actor: flowID, Via: chain, Kind: KindService, Claims: map[string]any{"token_kind": "run", "run_id": runID}}
+	return Principal{Actor: flowID, Via: chain, Kind: KindService, Claims: map[string]any{"token_kind": dec.TokenRun, "run_id": runID}}
 }
 
 // principalOf is the account the run (its record, or what a start knows of it) acts as: its Via is the whole chain (driver.ChainOf), the accounts its

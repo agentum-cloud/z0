@@ -117,7 +117,7 @@ type Handler struct {
 	// (Experimental). Each entry names an action of the resource, never a write operation, and is in Only too. The handler's own write of
 	// such an action ([AsHandler], or its write-back) needs no row: the permission tables are not asked, and no row, allow or deny, decides it.
 	// It is admitted only for the handler's own mark with nobody behind it (no actor, no agent, the kind unknown, no visitor), as an outer
-	// write that is a PATCH of the action (an action route, or a Move), and with no effect of another handler's action: a write made by
+	// write that is a PATCH of the action (an action route, or a Tx.Action), and with no effect of another handler's action: a write made by
 	// [AsHandlerFor] with a person, a PUT, a Hook's write, or one that also makes another owned action's effect goes to the rows. The
 	// checks of the write (the key check, the 404, the version, the effect check, the check of the token) still run. An action of
 	// Only that is not in Confirms (an admin's disable, an invite) is judged by the rows, so list it in Needs for the start check of its row.
@@ -303,7 +303,7 @@ func (c config) onlyClaims(rs []model.Resource) []onlyClaim {
 	var out []onlyClaim
 	for _, r := range rs {
 		if _, digest := r.DigestField(); digest {
-			out = append(out, onlyClaim{model.CoreOwner, Need{r.Name, Op(model.ActivateAction)}})
+			out = append(out, onlyClaim{model.CoreOwner, Need{r.Name, Op(model.ActionActivate)}})
 		}
 	}
 	for _, h := range c.marks {

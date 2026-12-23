@@ -53,12 +53,12 @@ func TestPolicyForbiddenMapping(t *testing.T) {
 	t.Parallel()
 	h := policyServer(t, noDelete)
 	for _, c := range [][3]string{{"GET", "/tags", ""}, {"POST", "/tags", `{"label":"x"}`}, {"GET", "/tags/" + someID, ""}} {
-		if w := do(h, c[0], c[1], c[2]); w.Code != 403 || code(t, w.Body.Bytes()) != model.CodeRefused {
+		if w := do(h, c[0], c[1], c[2]); w.Code != 403 || code(t, w.Body.Bytes()) != model.CodeForbidden {
 			t.Errorf("%v: %d %s", c, w.Code, w.Body)
 		}
 	}
 	id := create2(t, h)
-	if w := do(h, "DELETE", "/notes/"+id, ""); w.Code != 403 || code(t, w.Body.Bytes()) != model.CodeRefused {
+	if w := do(h, "DELETE", "/notes/"+id, ""); w.Code != 403 || code(t, w.Body.Bytes()) != model.CodeForbidden {
 		t.Errorf("delete: %d %s", w.Code, w.Body)
 	}
 	if w := do(h, "GET", "/notes/"+id, ""); w.Code != 200 {

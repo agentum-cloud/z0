@@ -71,7 +71,7 @@ func WaitEnd(w map[string]any) (status string, outcome map[string]any, ok bool) 
 // write's SERIALIZABLE transaction, so a step row that commits beside the wait makes the database abort one of them and the retry reads the other.
 // Law: FlowDecide.one_decision_per_try
 func noStep(ctx context.Context, rec map[string]any) error {
-	rows, err := model.ReaderFrom(ctx).List(ResStep, 1, decidedKey(rec)...)
+	rows, err := model.ReaderFrom(ctx).List(model.ResFlowStep, 1, decidedKey(rec)...)
 	hold(ctx)
 	switch {
 	case err != nil:
@@ -87,7 +87,7 @@ func noStep(ctx context.Context, rec map[string]any) error {
 // commits beside the row makes the database abort one of them and the retry reads the other.
 // Law: FlowDecide.one_decision_per_try
 func overWait(ctx context.Context, rec map[string]any) error {
-	ws, err := model.ReaderFrom(ctx).List(ResWait, 1, decidedKey(rec)...)
+	ws, err := model.ReaderFrom(ctx).List(model.ResFlowWait, 1, decidedKey(rec)...)
 	hold(ctx)
 	if err != nil || len(ws) == 0 {
 		return err
@@ -129,7 +129,7 @@ func cancelOf(req model.Request, rec map[string]any) error {
 
 // runOf is the run of a wait, which must be running: a wait is made and ended only for a run that goes on (a paused run ends no wait).
 func runOf(ctx context.Context, id string) (map[string]any, error) {
-	run, found, err := model.ReaderFrom(ctx).Get(ResRun, id)
+	run, found, err := model.ReaderFrom(ctx).Get(model.ResFlowRun, id)
 	switch {
 	case err != nil:
 		return nil, err
@@ -144,7 +144,7 @@ func runOf(ctx context.Context, id string) (map[string]any, error) {
 // waitStep is the wait member of the step node of the version the run is of.
 func waitStep(ctx context.Context, run map[string]any, node string) (*WaitFor, error) {
 	rd := model.ReaderFrom(ctx)
-	ver, found, err := rd.Get(ResVersion, versionlife.Str(run, "flow_version_id"))
+	ver, found, err := rd.Get(model.ResFlowVersion, versionlife.Str(run, "flow_version_id"))
 	if err != nil {
 		return nil, err
 	}
@@ -261,7 +261,7 @@ func deadlineValue(ctx context.Context, run map[string]any, ref any) (time.Time,
 		in, _ := run["input"].(map[string]any)
 		return instant(in[m[3]]), nil
 	}
-	rows, err := model.ReaderFrom(ctx).List(ResStep, model.MaxLimit, model.CondEq("flow_run_id", versionlife.Str(run, "id")), model.CondEq("node", m[2]), model.CondEq("status", StepCompleted))
+	rows, err := model.ReaderFrom(ctx).List(model.ResFlowStep, model.MaxLimit, model.CondEq("flow_run_id", versionlife.Str(run, "id")), model.CondEq("node", m[2]), model.CondEq("status", StepCompleted))
 	if err != nil {
 		return time.Time{}, err
 	}

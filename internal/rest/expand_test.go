@@ -191,7 +191,7 @@ func TestExpandIsRefusedBeforeAnyRead(t *testing.T) {
 	} {
 		for _, path := range []string{"/orders?" + query, "/orders/" + o1 + "?" + query} {
 			w := a.get(path)
-			if w.Code != 400 || code(t, w.Body.Bytes()) != codeInvalidQuery || !strings.Contains(w.Body.String(), want) {
+			if w.Code != 400 || code(t, w.Body.Bytes()) != model.CodeInvalidQuery || !strings.Contains(w.Body.String(), want) {
 				t.Errorf("GET %s: %d %s, want 400 invalid_query naming %q", path, w.Code, w.Body, want)
 			}
 		}

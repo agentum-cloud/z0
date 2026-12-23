@@ -55,7 +55,7 @@ type oneFlow string
 func (oneFlow) Get(string, string) (map[string]any, bool, error) { return nil, false, nil }
 
 func (f oneFlow) List(resource string, _ int, _ ...model.Cond) ([]map[string]any, error) {
-	if resource != resFlow || f == "" {
+	if resource != model.ResFlow || f == "" {
 		return nil, nil
 	}
 	return []map[string]any{{"id": string(f), "name": "f"}}, nil

@@ -11,7 +11,6 @@ import (
 	"sync"
 	"testing"
 
-	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -51,7 +50,7 @@ func (l *flowLines) Handle(_ context.Context, r slog.Record) error {
 type aVersionThatIsNoDefinition struct{ failingReader }
 
 func (aVersionThatIsNoDefinition) List(resource string, _ int, _ ...model.Cond) ([]map[string]any, error) {
-	if resource == fl.ResFlow {
+	if resource == model.ResFlow {
 		return []map[string]any{{"id": "f", "active_version_id": "v", "created_at": "2026-12-21T00:00:00Z"}}, nil
 	}
 	return []map[string]any{{"id": "v", "definition": map[string]any{"trigger": map[string]any{"type": "thing.create", "criteria": map[string]any{"nope": 1}}}}}, nil
@@ -68,7 +67,7 @@ func TestAFailedReadOfAMatchPanicsAndLogsByItsCode(t *testing.T) {
 	var e Engine
 	reads := map[string]func(ctx context.Context){
 		"the version of an activation": func(ctx context.Context) {
-			e.Match(ctx, model.Request{Resource: fl.ResFlow, Action: "activate", New: map[string]any{"active_version_id": "v"}})
+			e.Match(ctx, model.Request{Resource: model.ResFlow, Action: "activate", New: map[string]any{"active_version_id": "v"}})
 		},
 		"the waits of a record": func(ctx context.Context) {
 			e.waitedFor(ctx, model.Request{Resource: "thing", Op: model.OpUpdate, New: map[string]any{"id": "x"}})

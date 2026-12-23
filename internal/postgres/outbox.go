@@ -140,39 +140,39 @@ var claimSQL = `WITH c AS MATERIALIZED (SELECT array_agg(id) AS ids FROM (SELECT
 	WHERE handler = $4 AND id = ANY((SELECT ids FROM c)::uuid[])
 	RETURNING ` + outboxSel
 
-// Claim takes up to len(runners) rows of handler in one indexed statement (the index of the rows still to deliver, ordered by due time), each
+// Claim takes up to len(claims) rows of handler in one indexed statement (the index of the rows still to deliver, ordered by due time), each
 // under its own claim id: FOR UPDATE SKIP LOCKED makes two claims at once take different rows. It never reads the rest of the table, so
 // under SERIALIZABLE it takes no lock that the writes of the app would conflict with. It is fenced by the Store's instance (claimSQL).
 // Law: Outbox.claim_exclusive
-func (tx *pgTx) Claim(runners []string, handler string, now time.Time, lease time.Duration) ([]model.Message, error) {
+func (tx *pgTx) Claim(claims []string, handler string, now time.Time, lease time.Duration) ([]model.Message, error) {
 	switch {
 	case !tx.write:
 		return nil, model.ErrReadOnly
-	case len(runners) == 0: // a NULL array would be LIMIT NULL, no limit
+	case len(claims) == 0: // a NULL array would be LIMIT NULL, no limit
 		return nil, nil
 	}
 	// the fence: the Store's own instance, live and running handler
 	// Law: Instances.dead_claim_released
-	rows, err := tx.q.Query(tx.ctx, claimSQL, runners, now.Add(lease), now, handler, tx.s.instance)
+	rows, err := tx.q.Query(tx.ctx, claimSQL, claims, now.Add(lease), now, handler, tx.s.instance)
 	if err != nil { //mutant:equivalent drop-cond tx.q is a pgx transaction, whose Rows carry the error of Query, which CollectRows answers
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (model.Message, error) { return scanMessage(row) })
 }
 
-// finish runs an UPDATE that only the runner that holds the row (id, handler) may make.
-func (tx *pgTx) finish(set, id, handler, runner string, args ...any) (bool, error) {
+// finish runs an UPDATE that only the claim that holds the row (id, handler) may make.
+func (tx *pgTx) finish(set, id, handler, claim string, args ...any) (bool, error) {
 	if !tx.write {
 		return false, model.ErrReadOnly
 	}
 	n := len(args)
 	tag, err := tx.q.Exec(tx.ctx, `UPDATE `+outboxName+` SET `+set+`, claimed_by = NULL, claimed_until = NULL WHERE id = $`+strconv.Itoa(n+1)+
-		` AND handler = $`+strconv.Itoa(n+2)+` AND status = 'claimed' AND claimed_by = $`+strconv.Itoa(n+3), append(args, id, handler, runner)...)
+		` AND handler = $`+strconv.Itoa(n+2)+` AND status = 'claimed' AND claimed_by = $`+strconv.Itoa(n+3), append(args, id, handler, claim)...)
 	return tag.RowsAffected() == 1, err
 }
 
 // Done delivers the row whoever holds it, unless it is delivered already: a handler that succeeded after its lease ended
-// has done the effect, so the success counts (pending, claimed by another runner and dead alike). Retry, Wait and Bury keep
+// has done the effect, so the success counts (pending, claimed by another runner and dead alike). Fail, Wait and Bury keep
 // the holder guard of finish: a stale failure must not undo the claim of the runner that holds the row now.
 func (tx *pgTx) Done(id, handler, _ string) (bool, error) {
 	if !tx.write {
@@ -182,17 +182,17 @@ func (tx *pgTx) Done(id, handler, _ string) (bool, error) {
 	return tag.RowsAffected() == 1, err
 }
 
-func (tx *pgTx) Retry(id, handler, runner string, due time.Time, lastErr string) (bool, error) {
-	return tx.finish(`status = 'pending', due_at = $1, last_error = $2`, id, handler, runner, due, lastErr)
+func (tx *pgTx) Fail(id, handler, claim string, due time.Time, lastErr string) (bool, error) {
+	return tx.finish(`status = 'pending', due_at = $1, last_error = $2`, id, handler, claim, due, lastErr)
 }
 
 // Wait gives the attempt of the claim back: the handler asked to be called again at due, which is no failure.
-func (tx *pgTx) Wait(id, handler, runner string, due time.Time) (bool, error) {
-	return tx.finish(`status = 'pending', due_at = $1, attempts = attempts - 1`, id, handler, runner, due)
+func (tx *pgTx) Wait(id, handler, claim string, due time.Time) (bool, error) {
+	return tx.finish(`status = 'pending', due_at = $1, attempts = attempts - 1`, id, handler, claim, due)
 }
 
-func (tx *pgTx) Bury(id, handler, runner, lastErr string) (bool, error) {
-	return tx.finish(`status = 'dead', last_error = $1`, id, handler, runner, lastErr)
+func (tx *pgTx) Bury(id, handler, claim, lastErr string) (bool, error) {
+	return tx.finish(`status = 'dead', last_error = $1`, id, handler, claim, lastErr)
 }
 
 func (tx *pgTx) Message(id, handler string) (model.Message, bool, error) {

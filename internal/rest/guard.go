@@ -10,6 +10,8 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // Guard protects a service that has no authentication from the browser of its user. On every connection the Host must be an IP
@@ -26,11 +28,11 @@ func Guard(h http.Handler, hosts []string, site map[string]bool, origins ...stri
 		_ = cop.AddTrustedOrigin(o)
 	}
 	cop.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		problem(w, http.StatusForbidden, codeInvalidOrigin, "a browser request from another origin cannot write here")
+		problem(w, http.StatusForbidden, model.CodeInvalidOrigin, "a browser request from another origin cannot write here")
 	}))
 	hosted := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !knownHost(r.Host, hosts) {
-			problem(w, http.StatusForbidden, codeInvalidHost, "the Host of a request must be an IP address, localhost or a name of Z0_ALLOWED_HOSTS; to accept this name, add it there")
+			problem(w, http.StatusForbidden, model.CodeInvalidHost, "the Host of a request must be an IP address, localhost or a name of Z0_ALLOWED_HOSTS; to accept this name, add it there")
 			return
 		}
 		h.ServeHTTP(w, r)

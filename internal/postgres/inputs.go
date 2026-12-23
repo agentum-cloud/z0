@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // The body of a request is kept in the input column of two tables of core: approval_requests and flow_runs. An erase of a record masks the
@@ -21,7 +23,7 @@ type inputTable struct {
 	keyed    bool
 }
 
-var inputTables = []inputTable{{"approval_request", true}, {"flow_run", false}}
+var inputTables = []inputTable{{model.ResApprovalRequest, true}, {model.ResFlowRun, false}}
 
 // namingInput is the condition over the rows of the input table it that name one of ids of the resource t, and its parameters ($1, then the
 // ones the condition needs): the row's (resource, record_id) is the record, or a member of its input that the schema declares a reference
@@ -80,7 +82,7 @@ func (tx *pgTx) maskInputs(t *table, ids []string) error {
 
 // RunNames says whether a flow run of a live status names the record id of resource (model.Tx).
 func (tx *pgTx) RunNames(resource, id string, live []string) (bool, error) {
-	runs, ok := tx.s.tables["flow_run"]
+	runs, ok := tx.s.tables[model.ResFlowRun]
 	if !ok {
 		return false, nil
 	}
@@ -88,7 +90,7 @@ func (tx *pgTx) RunNames(resource, id string, live []string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	where, args := namingInput(inputTable{"flow_run", false}, t, []string{id})
+	where, args := namingInput(inputTable{model.ResFlowRun, false}, t, []string{id})
 	args = append(args, live)
 	var found bool
 	err = tx.q.QueryRow(tx.ctx, fmt.Sprintf(`SELECT EXISTS (SELECT 1 FROM %s WHERE status = ANY($%d) AND (%s))`, runs.name, len(args), where), args...).Scan(&found)

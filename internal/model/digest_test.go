@@ -21,17 +21,17 @@ func TestTheStatusOfAnActivateMoveIsStrict(t *testing.T) {
 			Fields:  []Field{{Name: "name", Type: String}, {Name: "status", Type: String, Enum: []string{"pending", "active"}, Default: "pending", Strict: strict}, digestField()},
 			Actions: []Action{{Name: move, Field: "status", To: "active", From: []string{"pending"}}}}
 	}
-	if err := ValidateAll(Link([]Resource{resource(true, ActivateAction)})); err != nil {
+	if err := ValidateAll(Link([]Resource{resource(true, ActionActivate)})); err != nil {
 		t.Fatalf("a Strict status with the activate move is refused: %v", err)
 	}
-	err := ValidateAll(Link([]Resource{resource(false, ActivateAction)}))
+	err := ValidateAll(Link([]Resource{resource(false, ActionActivate)}))
 	if err == nil || !strings.Contains(err.Error(), "Strict") || !strings.Contains(err.Error(), `"status"`) {
 		t.Errorf("a status that is not Strict: %v, want a refusal that says the field must be Strict", err)
 	}
 	if err := ValidateAll(Link([]Resource{resource(false, "approve")})); err != nil {
 		t.Errorf("another move on a status that is not Strict is refused: %v", err)
 	}
-	plain := resource(false, ActivateAction)
+	plain := resource(false, ActionActivate)
 	plain.Fields = plain.Fields[:2] // no Digest field: the name carries no rule
 	if err := ValidateAll(Link([]Resource{plain})); err != nil {
 		t.Errorf("a move named activate on a resource with no Digest field is refused: %v", err)
@@ -47,16 +47,16 @@ func TestTheActivateMoveOfADigestResourceIsTheOneWayToItsTo(t *testing.T) {
 			Fields:  []Field{{Name: "name", Type: String}, {Name: "status", Type: String, Enum: []string{"pending", "active", "held"}, Default: def, Strict: true}, digestField()},
 			Actions: moves}
 	}
-	activate := Action{Name: ActivateAction, Field: "status", To: "active", From: []string{"pending"}}
+	activate := Action{Name: ActionActivate, Field: "status", To: "active", From: []string{"pending"}}
 	if err := ValidateAll(Link([]Resource{resource("pending", activate, Action{Name: "hold", Field: "status", To: "held", From: []string{"pending"}})})); err != nil {
 		t.Fatalf("an activate with another move to another value is refused: %v", err)
 	}
 	for name, r := range map[string]Resource{
 		// another edge into the To, and a MoveAny of the field, are refused by the assembly: the activate is core's Only entry (Lean L5
 		// wf_activate_same_to; TestTheActivateIsCoresOnlyEntry)
-		"a Default that is the To":      resource("active", Action{Name: ActivateAction, Field: "status", To: "active", From: []string{"pending"}}),
-		"an activate that is a MoveAny": resource("pending", Action{Name: ActivateAction, Field: "status", Any: true}),
-		"a From without the Default":    resource("pending", Action{Name: ActivateAction, Field: "status", To: "active", From: []string{"held"}}),
+		"a Default that is the To":      resource("active", Action{Name: ActionActivate, Field: "status", To: "active", From: []string{"pending"}}),
+		"an activate that is a MoveAny": resource("pending", Action{Name: ActionActivate, Field: "status", Any: true}),
+		"a From without the Default":    resource("pending", Action{Name: ActionActivate, Field: "status", To: "active", From: []string{"held"}}),
 	} {
 		err := ValidateAll(Link([]Resource{r}))
 		if err == nil || !strings.Contains(err.Error(), `action "activate"`) {

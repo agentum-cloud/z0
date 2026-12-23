@@ -28,7 +28,7 @@ func (approvalRequest) Fields() []Field {
 		JSON("secrets").Secret().HookSet().Optional().Comment("The one-way digests of the members of the input that no answer may hold (a Secret field, a hidden setting value): the input shows each as true; stamped by core, in no answer."),
 		JSON("authors").HookSet().Comment("The ids of the requester, the agents it acted through and the makers of the records the input names: a vote of one of them counts as by_author; stamped by core."),
 		Time("expires_at").Immutable().Comment("The instant after which the request cannot be voted on or run, by the database's clock."),
-		Enum("status").Values("open", "used", "cancelled").Default("open").Strict().Filter().Comment("open; used: the run it names committed, set by core alone; cancelled."),
+		Enum("status").Values(model.RequestOpen, model.RequestUsed, model.RequestCancelled).Default(model.RequestOpen).Strict().Filter().Comment("open; used: the run it names committed, set by core alone; cancelled."),
 	}
 }
 
@@ -48,7 +48,7 @@ func (approvalRequest) partials() []model.Index {
 
 // Actions: cancel ends a request that is open. `used` has no action: core alone writes it, in the transaction of the run.
 func (approvalRequest) Actions() []Action {
-	return []Action{Act("cancel").Sets("status", "cancelled").From("open")}
+	return []Action{Act(model.ActionCancel).Sets("status", model.RequestCancelled).From(model.RequestOpen)}
 }
 
 // approval is one vote on a request. It is immutable: a vote is made and, while the request is open, withdrawn (deleted).

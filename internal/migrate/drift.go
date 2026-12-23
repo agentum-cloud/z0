@@ -26,7 +26,7 @@ const (
 	ColumnType          Kind = "column has another type"
 	ColumnNotNull       Kind = "column is NOT NULL, declared to allow null"
 	ColumnNullable      Kind = "column allows null, declared required"
-	ColumnNulls         Kind = "column holds nulls, declared required"
+	ColumnHoldsNulls    Kind = "column holds nulls, declared required"
 	ColumnExtraRequired Kind = "column is not declared and refuses null"
 	UniqueMissing       Kind = "unique index is missing"
 	IndexMissing        Kind = "index is missing"
@@ -36,10 +36,10 @@ const (
 	DifferenceOther     Kind = "differs"
 	Encoding            Kind = "database encoding is not UTF8"
 	TableHidden         Kind = "table is not the one the search_path finds"
-	SQLMissing          Kind = "a function or trigger of a plugin is missing or differs"
-	CheckMissing        Kind = "check constraint is missing or differs"
-	DefaultMissing      Kind = "column default is missing or differs"
-	PrivateRuleMissing  Kind = "check constraint or default of a private table is missing or differs"
+	SQLDiffers          Kind = "a function or trigger of a plugin is missing or differs"
+	CheckDiffers        Kind = "check constraint is missing or differs"
+	DefaultDiffers      Kind = "column default is missing or differs"
+	PrivateRuleDiffers  Kind = "check constraint or default of a private table is missing or differs"
 	GeneratedDiffers    Kind = "generated expression is missing or differs"
 )
 
@@ -53,7 +53,7 @@ const (
 // fills what its writers leave out). The rest only warns.
 func (k Kind) Blocking() bool {
 	switch k {
-	case TableMissing, ColumnMissing, ColumnType, ColumnNotNull, ColumnNulls, ColumnExtraRequired, UniqueMissing, Encoding, TableHidden, SQLMissing, PrivateRuleMissing:
+	case TableMissing, ColumnMissing, ColumnType, ColumnNotNull, ColumnHoldsNulls, ColumnExtraRequired, UniqueMissing, Encoding, TableHidden, SQLDiffers, PrivateRuleDiffers:
 		return true
 	}
 	return false
@@ -62,7 +62,7 @@ func (k Kind) Blocking() bool {
 // Unwaivable says the difference blocks the start even when the caller chose to go on: without the unique index two
 // records may share a value that the API promises is unique; a table that the search_path hides answers every request 500; a rule of a
 // plugin's SQL that is missing or old is obeyed by no write.
-func (k Kind) Unwaivable() bool { return k == UniqueMissing || k == TableHidden || k == SQLMissing }
+func (k Kind) Unwaivable() bool { return k == UniqueMissing || k == TableHidden || k == SQLDiffers }
 
 // Difference is one finding of Drift. Name is the column or the index, empty
 // for a table; Text says it in words.
@@ -166,8 +166,8 @@ func Drift(ctx context.Context, db *sql.DB, rs []model.Resource, extra ...model.
 		}
 	}
 	for i, d := range out { // a private table's CHECK and default are its only rule: no write of the engine validates its rows
-		if (d.Kind == CheckMissing || d.Kind == DefaultMissing) && private[d.Table] {
-			out[i].Kind = PrivateRuleMissing
+		if (d.Kind == CheckDiffers || d.Kind == DefaultDiffers) && private[d.Table] {
+			out[i].Kind = PrivateRuleDiffers
 		}
 	}
 	for i, d := range out { // a required column is a problem only when a row already lacks the value
@@ -180,7 +180,7 @@ func Drift(ctx context.Context, db *sql.DB, rs []model.Resource, extra ...model.
 			return nil, err
 		}
 		if nulls {
-			out[i].Kind = ColumnNulls
+			out[i].Kind = ColumnHoldsNulls
 			out[i].Text = fmt.Sprintf("column %q of table %q holds nulls, declared required: a record read from it lacks the value (fill them, or declare the field Optional)", d.Name, d.Table)
 		}
 	}
@@ -391,16 +391,16 @@ func driftOf(table string, c schema.Change, domains map[string]bool) []Differenc
 			out = append(out, d(c.From.Name, k, "column %q of table %q differs: nullable is %t, declared %t", c.From.Name, table, c.From.Type.Null, c.To.Type.Null))
 		}
 		if c.Change.Is(schema.ChangeDefault) && c.To.Default != nil { // a default the declaration has and the database lacks or has otherwise
-			out = append(out, d(c.From.Name, DefaultMissing, "column %q of table %q differs: its default is not the declared one", c.From.Name, table))
+			out = append(out, d(c.From.Name, DefaultDiffers, "column %q of table %q differs: its default is not the declared one", c.From.Name, table))
 		}
 		if len(out) == 0 {
 			out = append(out, d(c.From.Name, DifferenceOther, "column %q of table %q differs", c.From.Name, table))
 		}
 		return out
 	case *schema.AddCheck:
-		return []Difference{d(c.C.Name, CheckMissing, "check %q of table %q is missing", c.C.Name, table)}
+		return []Difference{d(c.C.Name, CheckDiffers, "check %q of table %q is missing", c.C.Name, table)}
 	case *schema.ModifyCheck:
-		return []Difference{d(c.To.Name, CheckMissing, "check %q of table %q differs from the declared one", c.To.Name, table)}
+		return []Difference{d(c.To.Name, CheckDiffers, "check %q of table %q differs from the declared one", c.To.Name, table)}
 	case *schema.AddIndex:
 		if c.I.Unique || isExclude(c.I) {
 			return []Difference{d(c.I.Name, UniqueMissing, "unique index %q of table %q is missing", c.I.Name, table)}

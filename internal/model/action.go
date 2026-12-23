@@ -11,12 +11,13 @@ import (
 	"strings"
 )
 
-// CodeActionRefused is the field code of a write that is not a legal step of the moves a resource declares (the 400 invalid_record).
+// CodeActionRefused is the code of a record that cannot take an action from where it is: the field code of a write that is not a legal step of
+// the actions a resource declares (the 400 invalid_record), and the answer's own of an outbox row no retry or discard may change (a 409).
 const CodeActionRefused = "action_refused"
 
-// ReservedActions are the names a move may not take: every Op (a Rule names a move and an action by one string,
-// so a move called "list" would be granted by the grant of the list), "read" (the scope "<plural>:read" is the read every
-// scope implies, not a move's), the route words "search" and "batch", and the names "mcp" and "healthz" that a resource may not be called either.
+// ReservedActions are the names an action may not take: every Op (a Rule names an Op and an action by one string,
+// so an action called "list" would be granted by the grant of the list), "read" (the scope "<plural>:read" is the read every
+// scope implies, not an action's), the route words "search" and "batch", and the names "mcp" and "healthz" that a resource may not be called either.
 var ReservedActions = append(func() (out []string) {
 	for _, a := range Ops {
 		out = append(out, string(a))
@@ -25,7 +26,7 @@ var ReservedActions = append(func() (out []string) {
 }(), "read", "search", "batch", "mcp", "healthz")
 
 // Action is a named step of an Enum field: the write that sets Field to To on a record whose value is one of From (any value but To
-// when Any, which takes To from the body). Input names the fields the same write may set with it. HighImpact is the flag a move
+// when Any, which takes To from the body). Input names the fields the same write may set with it. HighImpact is the flag an action
 // that pays, deletes or sends outside carries: the catalogue's Effect labels it, and no permission reads it.
 type Action struct {
 	Name, Field, To string
@@ -33,20 +34,20 @@ type Action struct {
 	Any             bool
 	Input           []string
 	HighImpact      bool
-	Comment         string // what the move does, in words, for people and agents: 1 to MaxComment characters, "" for none
+	Comment         string // what the action does, in words, for people and agents: 1 to MaxComment characters, "" for none
 }
 
-// ID is the operationId of the move on r: "approve_order".
+// ID is the operationId of the action on r: "approve_order".
 func (m Action) ID(r Resource) string { return m.Name + "_" + r.Name }
 
-// Offered says whether a record in this state can take the move: its value of Field is one of From (any, for MoveAny, and every
-// record for a move with no Field).
+// Offered says whether a record in this state can take the action: its value of Field is one of From (any, when Any, and every
+// record for an action with no Field).
 func (m Action) Offered(rec map[string]any) bool {
 	v, _ := rec[m.Field].(string)
 	return m.Field == "" || m.Any || slices.Contains(m.From, v)
 }
 
-// Makes says whether a record that holds old in the field and ends with new is this move's edge.
+// Makes says whether a record that holds old in the field and ends with new is this action's edge.
 func (m Action) Makes(old, new any) bool {
 	o, _ := old.(string)
 	n, ok := new.(string)
@@ -59,12 +60,12 @@ func (m Action) Makes(old, new any) bool {
 	return n == m.To && slices.Contains(m.From, o)
 }
 
-// Derive is the move a write of old to new is, for the rule and the outbox: the first declared edge the final record makes (a MoveTo
-// before a MoveAny, as a PATCH of the same body would), "" when it makes none. want is the move a route names. It decides nothing about
-// the name; it is a check only: a route whose move has a Field needs the final record, after the Hook, to make that move's edge (a Hook
-// that turns it into another move, or into none, is refused, so the move's Input never opens under another move's row).
-// A move with no Field is never derived: a route that names one is that move, and makes no other with it. A want r does not declare is
-// none. The error is the fault of a write that makes the moves of two fields, or that the route's move does not allow; the engine holds it
+// Derive is the action a write of old to new is, for the rule and the outbox: the first declared edge the final record makes (an action with
+// a To before one with Any, as a PATCH of the same body would), "" when it makes none. want is the action a route names. It decides nothing about
+// the name; it is a check only: a route whose action has a Field needs the final record, after the Hook, to make that action's edge (a Hook
+// that turns it into another action, or into none, is refused, so the action's Input never opens under another action's row).
+// An action with no Field is never derived: a route that names one is that action, and makes no other with it. A want r does not declare is
+// none. The error is the fault of a write that makes the actions of two fields, or that the route's action does not allow; the engine holds it
 // until the rule has answered.
 // Law: Actions.engine_legal
 func (r Resource) Derive(old, new map[string]any, want string) (string, error) {
@@ -104,7 +105,7 @@ func (r Resource) Derive(old, new map[string]any, want string) (string, error) {
 
 // StrictFault says where, and why, a write of old to rec (old nil for a create) breaks a Strict field. A create holds every Strict field
 // at its start, the Default or none for an Optional field with none, compared by SameValue over the field's type. A later write changes a
-// field an action sets only by a legal step: the value kept, an edge of a declared move, or, from a value that is no longer in Values,
+// field an action sets only by a legal step: the value kept, an edge of a declared action, or, from a value that is no longer in Values,
 // the Default. closed names the fields (nil: none) whose stale step to the Default is refused too: those whose Default is the To of an
 // action the writer does not own. Any other Strict field (StrictIn) is the engine's checkImmutable's after a create, which the engine asks
 // after the rule. field is "" when the write is fine.
@@ -146,7 +147,7 @@ func (r Resource) StrictIn(f Field) bool {
 	return f.Strict && !slices.ContainsFunc(r.Actions, func(m Action) bool { return m.Field == f.Name })
 }
 
-// Edits are the fields a write of old to rec changes besides the move m it is (Move{} for none): the one changed set the engine (an
+// Edits are the fields a write of old to rec changes besides the action m it is (Action{} for none): the one changed set the engine (an
 // action's plain ask) and a row that lists fields both read. It leaves out m's field and Input (the
 // action's own, asked as the action), a HookSet field (no body writes one: its change is the Hook's), the system fields and the writers.
 // A changed key r does not declare is kept: no row lists it, so a row that lists fields refuses it (closed). A field named holds (the
@@ -208,7 +209,7 @@ func (r Resource) ActionOwner(name string) (owner string, ok bool) {
 	return owner, ok
 }
 
-// ActionByName is the move of that name, if r declares one.
+// ActionByName is the action of that name, if r declares one.
 func (r Resource) ActionByName(name string) (Action, bool) {
 	i := slices.IndexFunc(r.Actions, func(m Action) bool { return m.Name == name })
 	if i < 0 {
@@ -217,13 +218,13 @@ func (r Resource) ActionByName(name string) (Action, bool) {
 	return r.Actions[i], true
 }
 
-// fileWords are the last words of the paths of a File field (upload now, download and open for the read of its bytes): no move of a resource with a File field takes one.
+// fileWords are the last words of the paths of a File field (upload now, download and open for the read of its bytes): no action of a resource with a File field takes one.
 var fileWords = []string{"upload", "download", "open"}
 
-// checkActions is the faults of the moves of r: a name that is
-// reserved or repeated, a field that is no Enum, a value outside the Enum, a self-loop, two moves with one (field, from, to), two MoveAny of one field, and an Input that is
-// no field, Given (Generated, HookSet, a Digest or a hint), or another move's field. A move with no Field (no Enum) has none of the Enum checks; an Immutable Input is legal: the
-// move the route names is the one write that changes it. A Strict field an action sets needs a Default and is not Optional; any other
+// checkActions is the faults of the actions of r: a name that is
+// reserved or repeated, a field that is no Enum, a value outside the Enum, a self-loop, two actions with one (field, from, to), two with Any of one field, and an Input that is
+// no field, Given (Generated, HookSet, a Digest or a hint), or another action's field. An action with no Field (no Enum) has none of the Enum checks; an Immutable Input is legal: the
+// action the route names is the one write that changes it. A Strict field an action sets needs a Default and is not Optional; any other
 // needs an action whose Input holds it.
 func (r Resource) checkActions() (ps []*Problem) {
 	for _, f := range r.Fields {
@@ -269,7 +270,7 @@ func (r Resource) checkActions() (ps []*Problem) {
 		}
 		_, digest := r.DigestField()
 		if m.Field == "" { // an action with no Enum: a named command that writes its Input alone
-			if digest && m.Name == ActivateAction {
+			if digest && m.Name == ActionActivate {
 				fault("the activate action of a key must say the field it sets: Sets(field, to)")
 			}
 			continue
@@ -283,7 +284,7 @@ func (r Resource) checkActions() (ps []*Problem) {
 			fault("%q is Immutable, Generated, HookSet, a Digest or a hint: no body changes it after the create", m.Field)
 			continue
 		}
-		if digest && m.Name == ActivateAction {
+		if digest && m.Name == ActionActivate {
 			def, _ := DefaultValue(f).(string)
 			switch {
 			case !f.Strict:

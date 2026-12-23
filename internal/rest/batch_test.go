@@ -333,7 +333,7 @@ func TestBatchOperationsNeedIfMatch(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	for i, e := range r.Errors {
-		if e.Index != i+1 || e.Status != 428 || e.Code != codePreconditionNeeded {
+		if e.Index != i+1 || e.Status != 428 || e.Code != model.CodePreconditionRequired {
 			t.Errorf("item %d: %+v", i, e)
 		}
 	}

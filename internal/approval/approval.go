@@ -19,13 +19,6 @@ import (
 	"github.com/agentum-cloud/z0/internal/versionlife"
 )
 
-// The two resources, and the one status a request is voted on in.
-const (
-	ResRequest = model.ResApprovalRequest
-	ResVote    = "approval"
-	Open       = model.ApprovalOpen
-)
-
 type operation struct {
 	model.Operation
 	res model.Resource
@@ -114,9 +107,9 @@ func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) err
 	out := slices.Clone(rs)
 	for i, r := range out {
 		switch r.Name {
-		case ResRequest:
+		case model.ResApprovalRequest:
 			out[i].Hook = c.request
-		case ResVote:
+		case model.ResApproval:
 			out[i].Hook = c.vote
 		}
 	}
@@ -166,7 +159,7 @@ func (c catalogue) request(ctx context.Context, req model.Request, rec map[strin
 	if !ok {
 		return fault("/operation", model.CodeUnknownOperation, "no write of the app has this operationId")
 	}
-	if rec["status"] != Open { // core alone writes used, and a request is made open
+	if rec["status"] != model.RequestOpen { // core alone writes used, and a request is made open
 		return fault("/status", model.CodeGenerated, "a request is made open: cancel and the run change it")
 	}
 	rec["resource"] = op.res.Name
@@ -398,12 +391,12 @@ func (c catalogue) vote(ctx context.Context, req model.Request, rec map[string]a
 	if _, ok := model.UUIDBytes(id); !ok {
 		return unknown
 	}
-	r, found, err := model.ReaderFrom(ctx).Get(ResRequest, id)
+	r, found, err := model.ReaderFrom(ctx).Get(model.ResApprovalRequest, id)
 	if err != nil || !found {
 		return orElse(err, unknown)
 	}
 	closed := fault("/approval_request_id", model.CodeRequestClosed, "the request is used, cancelled or past its end")
-	if r["status"] != Open {
+	if r["status"] != model.RequestOpen {
 		return closed
 	}
 	if req.Op == model.OpDelete {
@@ -414,7 +407,7 @@ func (c catalogue) vote(ctx context.Context, req model.Request, rec map[string]a
 	}
 	mine := account(req.Actor, req.Via)
 	// Every live vote of the request is read, a page at a time: the check never decides on a cut list.
-	err = model.EachPage(model.ReaderFrom(ctx), ResVote, []model.Cond{model.CondEq("approval_request_id", id)}, func(votes []map[string]any) (bool, error) {
+	err = model.EachPage(model.ReaderFrom(ctx), model.ResApproval, []model.Cond{model.CondEq("approval_request_id", id)}, func(votes []map[string]any) (bool, error) {
 		for _, v := range votes {
 			if meets(mine, account(versionlife.Str(v, "created_by"), versionlife.Str(v, "created_via"))) {
 				return true, fault("/approval_request_id", model.CodeOneVote, "this account has a live vote on the request: withdraw it first")
@@ -462,11 +455,11 @@ func Cited(o model.Operation, run Run) Run {
 		if o.Body == model.BodyCreate && id == "" { // a create names no record until it has made one: the request is stamped with it, so that an erase of it finds the request
 			created = versionlife.Str(rec, "id")
 		}
-		return rec, true, Use(ctx, tx, r.Peers[ResRequest], req, by, created)
+		return rec, true, Use(ctx, tx, r.Peers[model.ResApprovalRequest], req, by, created)
 	}
 }
 
-// BindOutside binds the request rid for the move o of r on the record id whose effect runs after tx, at READ COMMITTED (core's outbox moves):
+// BindOutside binds the request rid for the action o of r on the record id whose effect runs after tx, at READ COMMITTED (core's outbox actions):
 // cur is the record as a View of the caller judged it, never read again here (no SERIALIZABLE transaction reads z0_outbox). In tx it checks rid
 // against cur (its version is the row's revision, which never repeats), asks ask with the citation verified (the action's question, which
 // counts the votes of rid), and marks rid used. The effect may still find the row changed after this commits: the request is then used with
@@ -481,7 +474,7 @@ func BindOutside(ctx context.Context, tx model.Tx, o model.Operation, r model.Re
 	if err := ask(model.Verified(ctx, model.CitationFor(ctx, rid, r.Name, id))); err != nil {
 		return err
 	}
-	return Use(ctx, tx, r.Peers[ResRequest], req, by, "")
+	return Use(ctx, tx, r.Peers[model.ResApprovalRequest], req, by, "")
 }
 
 // Readable says whether a read of the record id of resource may bind the request rid, which its header cites: rid is open, not past its end,
@@ -489,7 +482,7 @@ func BindOutside(ctx context.Context, tx model.Tx, o model.Operation, r model.Re
 // request with no record). It marks nothing used. A read that fails it goes on citing nothing, and its answer says nothing about rid.
 // Law: ApprovalRequest.never_widens
 func Readable(ctx context.Context, tx model.Tx, resource, id, rid string, a model.Actor) bool {
-	req, found, err := tx.Get(ResRequest, rid)
+	req, found, err := tx.Get(model.ResApprovalRequest, rid)
 	return err == nil && found && a.ID != "" && holds(ctx, req, resource, id, a.ID, a.Via, a.Kind)
 }
 
@@ -497,7 +490,7 @@ func Readable(ctx context.Context, tx model.Tx, resource, id, rid string, a mode
 // record: the test a read and a run both put to the request they cite.
 func holds(ctx context.Context, req model.Record, resource, id, actor, via string, kind model.Kind) bool {
 	end, err := time.Parse(time.RFC3339Nano, versionlife.Str(req, "expires_at"))
-	return model.IsLive(req) && req["status"] == Open && err == nil && end.After(model.AtFrom(ctx)) && versionlife.Str(req, "resource") == resource &&
+	return model.IsLive(req) && req["status"] == model.RequestOpen && err == nil && end.After(model.AtFrom(ctx)) && versionlife.Str(req, "resource") == resource &&
 		versionlife.Str(req, "record_id") == id && versionlife.Str(req, "created_by") == actor && versionlife.Str(req, "created_via") == via &&
 		versionlife.Str(req, "created_kind") == string(kind)
 }
@@ -506,7 +499,7 @@ func holds(ctx context.Context, req model.Record, resource, id, actor, via strin
 // answers the request. cur, when not nil, is the record as the caller read it in another snapshot, which is not read again.
 // Law: ApprovalRequest.run_binds
 func Check(ctx context.Context, tx model.Tx, o model.Operation, r model.Resource, id string, body model.Record, by model.Stamp, rid string, cur model.Record) (model.Record, error) {
-	req, found, err := tx.Get(ResRequest, rid)
+	req, found, err := tx.Get(model.ResApprovalRequest, rid)
 	if err != nil {
 		return nil, err
 	}
@@ -548,11 +541,11 @@ func sameBody(body map[string]any, req model.Record) bool {
 // run made (a create's request has none before), which becomes the request's record_id so that the mask of an erase of that record finds it.
 func Use(ctx context.Context, tx model.Tx, r model.Resource, old model.Record, by model.Stamp, created string) error {
 	rec := model.StampUpdate(old, maps.Clone(old), by)
-	rec["status"] = "used"
+	rec["status"] = model.RequestUsed
 	if created != "" {
 		rec["record_id"] = created
 	}
-	if err := tx.Update(ResRequest, rec); err != nil {
+	if err := tx.Update(model.ResApprovalRequest, rec); err != nil {
 		return err
 	}
 	return engine.Emit(ctx, tx, r, model.OpUpdate, "", old, rec, by)

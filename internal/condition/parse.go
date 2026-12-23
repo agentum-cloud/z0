@@ -81,26 +81,26 @@ func (e *Error) MarshalJSON() ([]byte, error) {
 
 // The codes of a parse fault.
 const (
-	FaultInvalidJSON    = "invalid_json"        // not one JSON value, or not UTF-8, or data after it
-	FaultTooLarge       = "too_large"           // more bytes than MaxBytes, a longer string or number than allowed
-	FaultTooDeep        = "too_deep"            // nested deeper than a scope (groups) or than MaxRawDepth (raw JSON)
-	FaultTooManyNodes   = "too_many_nodes"      // more conditions than a scope holds
-	FaultTooManyMembers = "too_many_members"    // an object of more than MaxMembers members
-	FaultDuplicateKey   = "duplicate_key"       // one member name twice in one object
-	FaultUnknownKey     = "unknown_key"         // a member the grammar does not have
-	FaultTwoOperators   = "two_operators"       // a node with more than one operator or group
-	FaultMissingOp      = "missing_operator"    // a node with none
-	FaultMissingField   = "missing_field"       // an atom without its field, or an aggregate without its resource or field
-	FaultEmptyGroup     = "empty_group"         // an all or an any with no member
-	FaultEmptyList      = "empty_list"          // an in with no value
-	FaultListTooLong    = "list_too_long"       // an in of more than MaxIn values
-	FaultWrongType      = "wrong_type"          // a member of the wrong JSON type
-	FaultNotScalar      = "value_not_scalar"    // a value that is an object (not a ref or a now), a list or null
-	FaultBadReference   = "bad_reference"       // a reference that is not $slot.field or $steps.name.field
-	FaultBadDuration    = "bad_duration"        // a now offset that is not a fixed duration of h, m and s
-	FaultCalendarUnit   = "calendar_unit"       // a now offset with a day, a week, a month or a year
-	FaultBadName        = "bad_name"            // a field, resource, slot or step name that is not an identifier
-	FaultForbidden      = "forbidden_character" // a string with a NUL character
+	FaultInvalidJSON        = "invalid_json"        // not one JSON value, or not UTF-8, or data after it
+	FaultTooLarge           = "too_large"           // more bytes than MaxBytes, a longer string or number than allowed
+	FaultTooDeep            = "too_deep"            // nested deeper than a scope (groups) or than MaxRawDepth (raw JSON)
+	FaultTooManyNodes       = "too_many_nodes"      // more conditions than a scope holds
+	FaultTooManyMembers     = "too_many_members"    // an object of more than MaxMembers members
+	FaultDuplicateKey       = "duplicate_key"       // one member name twice in one object
+	FaultUnknownKey         = "unknown_key"         // a member the grammar does not have
+	FaultTwoOperators       = "two_operators"       // a node with more than one operator or group
+	FaultMissingOp          = "missing_operator"    // a node with none
+	FaultMissingField       = "missing_field"       // an atom without its field, or an aggregate without its resource or field
+	FaultEmptyGroup         = "empty_group"         // an all or an any with no member
+	FaultEmptyList          = "empty_list"          // an in with no value
+	FaultListTooLong        = "list_too_long"       // an in of more than MaxIn values
+	FaultWrongType          = "wrong_type"          // a member of the wrong JSON type
+	FaultNotScalar          = "value_not_scalar"    // a value that is an object (not a ref or a now), a list or null
+	FaultBadReference       = "bad_reference"       // a reference that is not $slot.field or $steps.name.field
+	FaultBadDuration        = "bad_duration"        // a now offset that is not a fixed duration of h, m and s
+	FaultCalendarUnit       = "calendar_unit"       // a now offset with a day, a week, a month or a year
+	FaultBadName            = "bad_name"            // a field, resource, slot or step name that is not an identifier
+	FaultForbiddenCharacter = "forbidden_character" // a string with a NUL character
 )
 
 // seg is one step of a path: a member name or an array index.

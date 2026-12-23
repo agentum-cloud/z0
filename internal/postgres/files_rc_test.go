@@ -70,7 +70,7 @@ func TestAChunkBlockedByADoomWritesNothing(t *testing.T) {
 	t.Parallel()
 	f, db := filesOver(t)
 	id := fileRow(t, db, model.FilePending)
-	doom := held(t, db, pgx.ReadCommitted, `UPDATE z0_files SET state = 'doomed' WHERE id = $1`, id)
+	doom := held(t, db, pgx.ReadCommitted, `UPDATE z0_files SET status = 'doomed' WHERE id = $1`, id)
 	done := make(chan error, 1)
 	go func() { _, _, err := f.Put(t.Context(), id, bytes.NewReader([]byte("abc"))); done <- err }()
 	waiting(t, db, done)
@@ -122,13 +122,13 @@ func TestADoomWaitsForAChunkAndTheWipeDeletesIt(t *testing.T) {
 }
 
 // Anomaly ruled out: a file stored after the sweep doomed it. StoreFile is one conditional UPDATE of its own row at READ COMMITTED: blocked by an
-// uncommitted doom, it checks state = 'pending' again on the row's latest version, writes nothing and answers not pending.
+// uncommitted doom, it checks status = 'pending' again on the row's latest version, writes nothing and answers not pending.
 func TestAStoreFileBlockedByADoomWritesNothing(t *testing.T) {
 	t.Parallel()
 	db := newDB(t, Resources())
 	s := newStoreOver(t, db).(*postgres.Store)
 	id := fileRow(t, db, model.FilePending)
-	doom := held(t, db, pgx.ReadCommitted, `UPDATE z0_files SET state = 'doomed' WHERE id = $1`, id)
+	doom := held(t, db, pgx.ReadCommitted, `UPDATE z0_files SET status = 'doomed' WHERE id = $1`, id)
 	done := make(chan error, 1)
 	go func() { done <- s.StoreFile(t.Context(), id, 3, "sum") }()
 	waiting(t, db, done)
@@ -138,9 +138,9 @@ func TestAStoreFileBlockedByADoomWritesNothing(t *testing.T) {
 	if err := <-done; !errors.Is(err, model.ErrFileNotPending) {
 		t.Fatalf("a StoreFile after the doom: %v, want ErrFileNotPending", err)
 	}
-	var state string
-	if err := db.QueryRow(t.Context(), `SELECT state FROM z0_files WHERE id = $1`, id).Scan(&state); err != nil || state != model.FileDoomed {
-		t.Fatalf("the row after a StoreFile that waited for the doom: %q %v", state, err)
+	var status string
+	if err := db.QueryRow(t.Context(), `SELECT status FROM z0_files WHERE id = $1`, id).Scan(&status); err != nil || status != model.FileDoomed {
+		t.Fatalf("the row after a StoreFile that waited for the doom: %q %v", status, err)
 	}
 }
 
@@ -234,19 +234,38 @@ func TestTheUploadStatementsRunAtReadCommitted(t *testing.T) {
 // match (PostgreSQL would not see the conflict with a READ COMMITTED writer). Each reads by id, or by the sweep's age, which a row younger than
 // its pending window never matches. A new statement is added here with its reason.
 var fileStatements = map[string]string{
-	`INSERT INTO z0_file_chunks (file_id, seq, data) SELECT $1, $2, $3 WHERE EXISTS (SELECT 1 FROM z0_files WHERE id = $1 AND state = 'pending' FOR SHARE)`: "a chunk: by id",
+	`INSERT INTO z0_file_chunks (file_id, seq, data) SELECT $1, $2, $3 WHERE EXISTS (SELECT 1 FROM z0_files WHERE id = $1 AND status = 'pending' FOR SHARE)`: "a chunk: by id",
 	`SELECT EXISTS (SELECT 1 FROM z0_files WHERE id = $1)`: "Open, on the pool: by id",
-	`INSERT INTO z0_files (id, name, content_type, size, sha256, created_by, created_at, state) VALUES ($1, $2, $3, 0, '', $4, $5, 'pending')`: "NewFile: reads nothing",
-	`UPDATE z0_files SET state = 'stored', size = $2, sha256 = $3 WHERE id = $1 AND state = 'pending'`:                                         "StoreFile: by id",
+	`INSERT INTO z0_files (id, name, content_type, size, sha256, created_by, created_at, status) VALUES ($1, $2, $3, 0, '', $4, $5, 'pending')`: "NewFile: reads nothing",
+	`UPDATE z0_files SET status = 'stored', size = $2, sha256 = $3 WHERE id = $1 AND status = 'pending'`:                                        "StoreFile: by id",
 	`DELETE FROM z0_files WHERE id = $1`: "DropFile: by id",
-	`UPDATE z0_files SET state = 'doomed' WHERE owner_resource IS NULL AND id IN ( SELECT id FROM z0_files WHERE owner_resource IS NULL AND (state = 'doomed' OR (state = 'pending' AND created_at < $1) OR (state = 'stored' AND released_at IS NULL AND created_at < $2) OR (state = 'stored' AND released_at < $2)) LIMIT $3) RETURNING id`: "the doom: a pending row only once its window has passed",
-	`DELETE FROM z0_files WHERE state = 'doomed' AND owner_resource IS NULL AND id = ANY($1) RETURNING id`:                                                                                                                     "DeleteDoomed: by id",
-	`UPDATE z0_files SET owner_resource = $2, owner_id = $3, owner_field = $4, released_at = NULL WHERE id = $1 AND owner_resource IS NULL AND created_by = $5 AND state = 'stored' AND content_type = ANY($6) AND size <= $7`: "the claim: by id",
-	`UPDATE z0_files SET owner_resource = NULL, owner_id = NULL, owner_field = NULL, released_at = $5 WHERE id = $1 AND owner_resource = $2 AND owner_id = $3 AND owner_field = $4`:                                            "the release: by id",
-	`SELECT id, name, content_type, sha256, size FROM z0_files WHERE id = ANY($1) AND state = 'stored'`:                                                                                                                        "FileMeta: by id",
+	`UPDATE z0_files SET status = 'doomed' WHERE owner_resource IS NULL AND id IN ( SELECT id FROM z0_files WHERE owner_resource IS NULL AND (status = 'doomed' OR (status = 'pending' AND created_at < $1) OR (status = 'stored' AND released_at IS NULL AND created_at < $2) OR (status = 'stored' AND released_at < $2)) LIMIT $3) RETURNING id`: "the doom: a pending row only once its window has passed",
+	`DELETE FROM z0_files WHERE status = 'doomed' AND owner_resource IS NULL AND id = ANY($1) RETURNING id`:                                                                                                                     "DeleteDoomed: by id",
+	`UPDATE z0_files SET owner_resource = $2, owner_id = $3, owner_field = $4, released_at = NULL WHERE id = $1 AND owner_resource IS NULL AND created_by = $5 AND status = 'stored' AND content_type = ANY($6) AND size <= $7`: "the claim: by id",
+	`UPDATE z0_files SET owner_resource = NULL, owner_id = NULL, owner_field = NULL, released_at = $5 WHERE id = $1 AND owner_resource = $2 AND owner_id = $3 AND owner_field = $4`:                                             "the release: by id",
+	`SELECT id, name, content_type, sha256, size FROM z0_files WHERE id = ANY($1) AND status = 'stored'`:                                                                                                                        "FileMeta: by id",
 }
 
-// sqlLiterals are the string literals of the Go files (not tests) under dir that hold a statement naming table, spaces folded, by file.
+// folded is the text of a string literal, of a status of a file row (model.File...) and of a sum of these; a part it cannot read is "?", so
+// the statement that holds it is none of fileStatements.
+func folded(e ast.Expr) string {
+	switch x := e.(type) {
+	case *ast.BasicLit:
+		if s, err := strconv.Unquote(x.Value); err == nil {
+			return s
+		}
+	case *ast.BinaryExpr:
+		return folded(x.X) + folded(x.Y)
+	case *ast.SelectorExpr:
+		if s, ok := map[string]string{"FilePending": model.FilePending, "FileStored": model.FileStored, "FileDoomed": model.FileDoomed}[x.Sel.Name]; ok {
+			return s
+		}
+	}
+	return "?"
+}
+
+// sqlLiterals are the strings of the Go files (not tests) under dir that hold a statement naming table, spaces folded, by file: a literal, or
+// a sum of literals and constants read as one ([folded]).
 func sqlLiterals(t *testing.T, dir, table string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
@@ -272,10 +291,17 @@ func sqlLiterals(t *testing.T, dir, table string) map[string]string {
 			return err
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
-			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-				if s, err := strconv.Unquote(lit.Value); err == nil && strings.Contains(s, table) && strings.ContainsAny(s, " ") {
-					out[strings.Join(strings.Fields(s), " ")] = path
-				}
+			e, ok := n.(ast.Expr)
+			if !ok {
+				return true
+			}
+			sum, isSum := e.(*ast.BinaryExpr)
+			if lit, isLit := e.(*ast.BasicLit); !(isLit && lit.Kind == token.STRING) && !(isSum && sum.Op == token.ADD) {
+				return true
+			}
+			if s := folded(e); strings.Contains(s, table) && strings.Contains(s, " ") {
+				out[strings.Join(strings.Fields(s), " ")] = path
+				return false // its parts are read
 			}
 			return true
 		})

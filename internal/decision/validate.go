@@ -76,7 +76,7 @@ func checkTable(f *faults, cat App, res model.Resource, t Table, tp string) {
 			refuseOwners(f, v, rp+"/when")
 		})
 		if field, action := readsGenerated(res, inputs, &c); field != "" {
-			f.add(rp+"/when", FaultKind, "%s", generatedFault(field, action))
+			f.add(rp+"/when", FaultKindMismatch, "%s", generatedFault(field, action))
 		}
 	}
 }
@@ -96,7 +96,7 @@ func readsGenerated(res model.Resource, inputs []condition.Input, when *conditio
 	for _, fl := range res.Fields {
 		gen[fl.Name] = fl.Generated
 	}
-	for _, o := range model.Catalogue(res) { // the writes: create, update, patch, each move, activate, regenerate; a read (get, list, evaluate) changes nothing
+	for _, o := range model.Catalogue(res) { // the writes: create, update, patch, each action, activate, regenerate; a read (get, list, evaluate) changes nothing
 		if may, _ := actionIs(when, o.Name); may && o.Effect != model.EffectRead && !slices.Contains(storedWrites, o.Name) {
 			action = o.Name
 			break
@@ -180,7 +180,7 @@ func declOf(cat App, res model.Resource, inputs []condition.Input) map[string][]
 // Law: SetWrite.privateKid_of_fieldBlind
 func checkPrivate(f *faults, t Table, tp string) {
 	if t.Inputs != nil {
-		f.add(tp+"/inputs", FaultKind, "the table of %s, a Private resource, reads nothing: no input", t.Resource)
+		f.add(tp+"/inputs", FaultKindMismatch, "the table of %s, a Private resource, reads nothing: no input", t.Resource)
 	}
 	principal := func(name string) bool {
 		return (strings.HasPrefix(name, "$actor.") || strings.HasPrefix(name, "$request.")) && name != "$request.writers"
@@ -188,7 +188,7 @@ func checkPrivate(f *faults, t Table, tp string) {
 	for j, r := range t.Rows {
 		rp := fmt.Sprintf("%s/rows/%d", tp, j)
 		if len(r.Then.Fields) > 0 {
-			f.add(rp+"/then/fields", FaultKind, "the table of %s, a Private resource, gives no field: none of its records is shown", t.Resource)
+			f.add(rp+"/then/fields", FaultKindMismatch, "the table of %s, a Private resource, gives no field: none of its records is shown", t.Resource)
 		}
 		if r.When == nil {
 			continue
@@ -212,7 +212,7 @@ func checkPrivate(f *faults, t Table, tp string) {
 			}
 		})
 		if len(bad) > 0 {
-			f.add(rp+"/when", FaultKind, "the table of %s, a Private resource, reads the principal and the request alone, not %s", t.Resource, strings.Join(slices.Compact(bad), ", "))
+			f.add(rp+"/when", FaultKindMismatch, "the table of %s, a Private resource, reads the principal and the request alone, not %s", t.Resource, strings.Join(slices.Compact(bad), ", "))
 		}
 	}
 }
@@ -232,7 +232,7 @@ func refuseOwners(f *faults, v *condition.Value, ptr string) {
 // does not.
 func refuseDate(f *faults, v *condition.Value, ptr string) {
 	if v.Kind == condition.Call && v.Fn == condition.FnDate {
-		f.add(ptr, FaultKind, "%s is no function of a permission table: it is computed by Go alone", condition.FnDate)
+		f.add(ptr, FaultKindMismatch, "%s is no function of a permission table: it is computed by Go alone", condition.FnDate)
 	}
 }
 
@@ -263,7 +263,7 @@ func checkReads(f *faults, cat App, raw []byte, tp string) (warns []Warning, lis
 		v.Each(func(x *condition.Value) {
 			if x.Kind == condition.Path && x.Key != "" && !joinPair(cat.Resources[x.Resource], x.Key, x.Field) {
 				edge := func(s string) string { return strings.TrimSuffix(s, "_id") }
-				f.add(fmt.Sprintf("%s/inputs/%d", tp, i), FaultKind, "a path with a key walks a resource that declares the unique pair of its "+
+				f.add(fmt.Sprintf("%s/inputs/%d", tp, i), FaultKindMismatch, "a path with a key walks a resource that declares the unique pair of its "+
 					"key and edge, which a write keeps within the depth of a walk: declare z0.Unique(%q, %q) in Indexes() of %s",
 					edge(x.Key), edge(x.Field), x.Resource)
 			}
@@ -363,16 +363,16 @@ func checkNulls(cat App, res model.Resource, t Table) (warns []Warning) {
 	return warns
 }
 
-// The warnings of an atom scan of a row's when ([checkRows]); handler_unknown is refused at save and only a warning at start.
+// The warnings of an atom scan of a row's when ([checkRows]); unknown_handler is refused at save and only a warning at start.
 const (
 	WarnPersonNotDirect = "person_not_direct"
 	WarnHandlerAlone    = "handler_alone"
-	WarnHandlerUnknown  = "handler_unknown"
+	WarnUnknownHandler  = "unknown_handler"
 )
 
 // checkRows is what an atom scan of each row says, with no analysis of its conjunctions: person_not_direct, an allow row on a high-impact
 // action whose when names kind person and no $request.token (a delegation or a run of that person passes it too); handler_alone, an allow
-// row that names $request.handler and no $request.action (every Hook of the resources the handler writes runs with it); handler_unknown, a
+// row that names $request.handler and no $request.action (every Hook of the resources the handler writes runs with it); unknown_handler, a
 // $request.handler value of any row that no handler of the app registers (with cat.Handlers nil, a catalogue built for a test, none); and
 // unindexed_read, an allow row of a get or a list that tests `F in` a list input (lists, from [checkReads]) where F leads no index: a List binds the
 // members, PostgreSQL answers each branch of an OR of such rows by its own index, so that branch reads the table (RT89 Q1).
@@ -398,7 +398,7 @@ func checkRows(cat App, res model.Resource, t Table, lists map[string]bool) (war
 			}
 			switch a.Field {
 			case "$request.kind":
-				person = person || slices.Contains(lits, "person")
+				person = person || slices.Contains(lits, string(model.KindPerson))
 			case "$request.token":
 				token = true
 			case "$request.action":
@@ -408,7 +408,7 @@ func checkRows(cat App, res model.Resource, t Table, lists map[string]bool) (war
 				for _, h := range lits {
 					if cat.Handlers != nil && !slices.Contains(cat.Handlers, h) {
 						detail := fmt.Sprintf("%q is no value of $request.handler (%s)", h, strings.Join(cat.Handlers, ", "))
-						warns = append(warns, Warning{WarnHandlerUnknown, ptr, detail})
+						warns = append(warns, Warning{WarnUnknownHandler, ptr, detail})
 					}
 				}
 			}
@@ -492,8 +492,8 @@ func checkHidden(cat App, res model.Resource, t Table) (warns []Warning) {
 	return warns
 }
 
-// WarnAfterDecided is an allow row that lets a write through at a state no action leads out of ([checkSinks]).
-const WarnAfterDecided = "write_after_decided"
+// WarnWriteAfterDecided is an allow row that lets a write through at a state no action leads out of ([checkSinks]).
+const WarnWriteAfterDecided = "write_after_decided"
 
 // checkSinks warns write_after_decided for each allow row of t that may judge a patch, an update or a delete with no atom on the state f,
 // where f is a field of res an action moves from its From: the row then holds at a sink of f, a state some action leads to and none leads
@@ -575,7 +575,7 @@ func checkSinks(cat App, res model.Resource, t Table) (warns []Warning) {
 			if r.when == nil {
 				ptr = fmt.Sprintf("/rows/%d", j)
 			}
-			warns = append(warns, Warning{WarnAfterDecided, ptr, fmt.Sprintf("a write allowed after the deciding state: the row allows %s at %s "+
+			warns = append(warns, Warning{WarnWriteAfterDecided, ptr, fmt.Sprintf("a write allowed after the deciding state: the row allows %s at %s "+
 				"%s, which no action leads out of, and reads no $old.%s; name the states it allows in, {\"field\":\"$old.%s\",\"in\":[...]} (a create "+
 				"has no $old: beside it, in an any), or add a deny row on $old.%s", strings.Join(open, ", "), f, strings.Join(sinks, ", "), f, f, f)})
 		}
@@ -610,7 +610,7 @@ func sinksOf(r model.Resource, f string) (out []string) {
 	return out
 }
 
-// highImpact says the action a of r is declared high impact: a move that carries HighImpact, or a delete (and its erase) r lists in HighImpact.
+// highImpact says the action a of r is declared high impact: an action that carries HighImpact, or a delete (and its erase) r lists in HighImpact.
 func highImpact(r model.Resource, a string) bool {
 	if m, ok := r.ActionByName(a); ok {
 		return m.HighImpact
@@ -795,7 +795,7 @@ func checkAtom(f *faults, cat App, res model.Resource, a condition.Node, ptr str
 }
 
 // boundsFault says why core refuses the scope of an action of res at its worst ([Plan.Worst]), naming the action, or "": what saves is
-// never refused at run time for its size. Every action of the closed domain is counted: the operations, the moves and the scope actions.
+// never refused at run time for its size. Every action of the closed domain is counted: the operations, the declared actions and the scope actions.
 func boundsFault(cat App, res model.Resource, t Table) string {
 	p := Compile(cat, res, t)
 	if p.Closed != "" {
