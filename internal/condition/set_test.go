@@ -23,7 +23,7 @@ func setEnv(writers, via any) Env {
 		act["via"] = via
 	}
 	return Env{At: at, Slots: map[string]Slot{
-		Subject:   {Fields: fieldsOf(orders)},
+		Subject:   {Fields: FieldsOf(orders)},
 		"request": {Rec: req, Fields: []Field{{Name: "writers", Kind: "[]string"}, {Name: "n", Kind: "int"}}},
 		"actor":   {Rec: act, Fields: []Field{{Name: "id", Kind: "string"}, {Name: "via", Kind: "[]string"}}},
 	}}

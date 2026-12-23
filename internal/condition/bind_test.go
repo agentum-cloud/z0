@@ -28,19 +28,11 @@ var orders = model.Resource{Name: "order", Fields: []model.Field{
 	{Name: "data", Type: model.JSON, Optional: true},
 }}
 
-func fieldsOf(r model.Resource) []Field {
-	var out []Field
-	for _, f := range r.Fields {
-		out = append(out, Field{Name: f.Name, Kind: model.Types[f.Type].Name, Secret: f.Secret, Enum: f.Enum != nil, Values: f.Enum, Scale: f.Scale, Target: f.Target})
-	}
-	return out
-}
-
 var at = time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 
 // env is an environment whose actor, trigger and step calc hold the given records, all declared as an order is.
 func env(actor, trigger, calc map[string]any) Env {
-	d := fieldsOf(orders)
+	d := FieldsOf(orders)
 	e := Env{At: at, Slots: map[string]Slot{Subject: {Fields: d}, "actor": {Fields: d, Rec: actor}, "trigger": {Fields: d, Rec: trigger}}}
 	if calc != nil {
 		e.Slots["steps.calc"] = Slot{Fields: d, Rec: calc}
@@ -214,21 +206,21 @@ func TestBindRefuses(t *testing.T) {
 		return env(map[string]any{"region": "eu", "amount": "1.00"}, map[string]any{}, map[string]any{"amount": "2.00"})
 	}
 	skipped := base()
-	skipped.Slots["steps.calc"] = Slot{Fields: fieldsOf(orders), Skipped: true}
+	skipped.Slots["steps.calc"] = Slot{Fields: FieldsOf(orders), Skipped: true}
 	absent := base()
 	delete(absent.Slots, "steps.calc")
 	changed := base() // the actor's count is declared an int and holds text
-	changed.Slots["actor"] = Slot{Fields: fieldsOf(orders), Rec: map[string]any{"count": "seven"}}
+	changed.Slots["actor"] = Slot{Fields: FieldsOf(orders), Rec: map[string]any{"count": "seven"}}
 	listy := base()
-	listy.Slots["actor"] = Slot{Fields: fieldsOf(orders), Rec: map[string]any{"region": []any{"eu"}}}
+	listy.Slots["actor"] = Slot{Fields: FieldsOf(orders), Rec: map[string]any{"region": []any{"eu"}}}
 	objy := base()
-	objy.Slots["actor"] = Slot{Fields: fieldsOf(orders), Rec: map[string]any{"region": map[string]any{"a": 1}}}
+	objy.Slots["actor"] = Slot{Fields: FieldsOf(orders), Rec: map[string]any{"region": map[string]any{"a": 1}}}
 	wide := base()
-	wide.Slots["actor"] = Slot{Fields: fieldsOf(orders), Rec: map[string]any{"amount": "500.001"}}
+	wide.Slots["actor"] = Slot{Fields: FieldsOf(orders), Rec: map[string]any{"amount": "500.001"}}
 	wideNum := base()
-	wideNum.Slots["actor"] = Slot{Fields: fieldsOf(orders), Rec: map[string]any{"amount": "1.000"}} // trailing zeros are no digits
+	wideNum.Slots["actor"] = Slot{Fields: FieldsOf(orders), Rec: map[string]any{"amount": "1.000"}} // trailing zeros are no digits
 	secretNow := base()
-	d := fieldsOf(orders)
+	d := FieldsOf(orders)
 	for i := range d {
 		if d[i].Name == "region" {
 			d[i].Secret = true // a release made it Secret
@@ -236,7 +228,7 @@ func TestBindRefuses(t *testing.T) {
 	}
 	secretNow.Slots["actor"] = Slot{Fields: d, Rec: map[string]any{"region": "eu"}}
 	flow := base()
-	flow.Slots[ResourceSlot("order")] = Slot{Fields: fieldsOf(orders)}
+	flow.Slots[ResourceSlot("order")] = Slot{Fields: FieldsOf(orders)}
 	for _, c := range []struct {
 		name, doc string
 		env       Env
@@ -387,15 +379,33 @@ func TestStringsCompareAsBytes(t *testing.T) {
 	}
 }
 
-// A hostile condition is refused at the parse, before Check or Bind see it; a document that parses is bounded, so a check of the
-// largest one stays small.
+// TestAnInWithAReferenceNeedsAClosedField: beside a reference, in is for a field whose values are known (an Enum), not for a plain text.
+func TestAnInWithAReferenceNeedsAClosedField(t *testing.T) {
+	t.Parallel()
+	d := decl(env(map[string]any{"status": "open"}, nil, nil))
+	for doc, ok := range map[string]bool{
+		`{"field":"status","in":["done",{"ref":"$actor.status"}]}`:  true,
+		`{"field":"region","in":["north",{"ref":"$actor.region"}]}`: false,
+	} {
+		n, err := ParseNode([]byte(doc))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ce *Error
+		err = n.Check(d)
+		if ok && err != nil || !ok && (!errors.As(err, &ce) || ce.Faults[0].Code != FaultKindMismatch) {
+			t.Errorf("%s: %v, want ok %v", doc, err, ok)
+		}
+	}
+}
+
 // TestCheckRefusesAValueTheEnumDoesNotHave: a save refuses it wherever an atom stands, in the where of an aggregate too, since the atom would match
-// nothing without a word; the bind of what is stored does not (an Enum that lost a value makes it match nothing).
+// nothing without a word; Bind alone does not (a flow whose Enum lost a value matches nothing; a stored table is checked again when it is loaded).
 func TestCheckRefusesAValueTheEnumDoesNotHave(t *testing.T) {
 	t.Parallel()
 	e := env(map[string]any{"status": "open"}, nil, nil)
 	d := decl(e)
-	d[ResourceSlot("order")] = fieldsOf(orders)
+	d[ResourceSlot("order")] = FieldsOf(orders)
 	bad := func(err error) bool {
 		var ce *Error
 		return errors.As(err, &ce) && len(ce.Faults) == 1 && ce.Faults[0].Code == FaultBadValue
@@ -441,6 +451,8 @@ func TestCheckRefusesAValueTheEnumDoesNotHave(t *testing.T) {
 	}
 }
 
+// A hostile condition is refused at the parse, before Check or Bind see it; a document that parses is bounded, so a check of the
+// largest one stays small.
 func TestCheckAndBindOfTheLargestCondition(t *testing.T) {
 	t.Parallel()
 	var subs []string

@@ -207,7 +207,8 @@ func (w *walker) node(n Node, ctx string) model.Cond {
 }
 
 // domain refuses a text of the atom n that is no value of the Enum field it tests, in a list and in a set too: the atom would match nothing
-// without a word, and a deny row on it would never fire. A check asks it (a save), never the bind of what is stored.
+// without a word, and a deny row on it would never fire. A check asks it (a save, and the load of a stored
+// table: one whose Enum lost the value closes its resource); a bind does not, so in a stored flow the atom matches nothing.
 func (w *walker) domain(n Node, ctx string) {
 	slot, field := ctx, n.Field
 	if rest, bound := strings.CutPrefix(n.Field, "$"); bound {

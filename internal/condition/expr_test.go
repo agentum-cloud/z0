@@ -27,8 +27,8 @@ var (
 
 func exprEnv(inputs []Input) Env {
 	return Env{At: at, Inputs: inputs, Slots: map[string]Slot{
-		Subject:                  {Fields: fieldsOf(refunds)},
-		ResourceSlot("approval"): {Fields: fieldsOf(approvals)},
+		Subject:                  {Fields: FieldsOf(refunds)},
+		ResourceSlot("approval"): {Fields: FieldsOf(approvals)},
 		"request":                {Fields: []Field{{Name: "writers", Kind: "[]string"}}, Rec: map[string]any{"writers": []any{"a", "b"}}},
 	}}
 }

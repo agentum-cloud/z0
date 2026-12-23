@@ -164,7 +164,7 @@ func TestCallOfAnUnreadArgumentIsItsOneFault(t *testing.T) {
 // The same in a bind, where Go computes: a fact of the kind Email is the text of a function, and a comparison with a String stays refused.
 func TestCallOfAnEmailFactIsComputedInGo(t *testing.T) {
 	t.Parallel()
-	d := append(fieldsOf(orders), Field{Name: "mail", Kind: model.Types[model.Email].Name})
+	d := append(FieldsOf(orders), Field{Name: "mail", Kind: model.Types[model.Email].Name})
 	e := env(nil, nil, nil)
 	e.Slots["trigger"] = Slot{Fields: d, Rec: map[string]any{"mail": "ann@example.com"}}
 	for _, tc := range []struct {

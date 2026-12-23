@@ -217,7 +217,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Breaking
 
-- A save refuses a value an Enum field does not have wherever a condition or a flow gives one, `bad_value` (Fixed; [docs/policy-reference.md](docs/policy-reference.md)): in the where of an aggregate or a list, on a field of `$record`, and in a flow's `when`, `until`, `criteria` and the values it gives. It was asked of a row's own fields alone, so a deny row on a count of a mistyped status saved and never fired.
+- A save refuses a value an Enum field does not have wherever a condition or a flow gives one, `bad_value` (Fixed; [docs/policy-reference.md](docs/policy-reference.md)): in the where of an aggregate or a list, on a field of `$record`, and in a flow's `when`, `until`, `criteria` and the values it gives. It was asked of a row's own fields alone, so a deny row on a count of a mistyped status saved and never fired. A stored table is checked again when it is loaded: one that holds such a value there now closes its resource until the value is corrected, where the count was 0.
 - The flow engine says each thing by one name (Experimental, Changed; [docs/flow.md](docs/flow.md)). An old name is refused, never matched to nothing: a table, a definition, a filter or a body that holds one is a fault that names it. A stored table that names a renamed field closes its resource at the next start: every request to it is 403 until a table with the new name is in force. The warnings of a stored version keep the member `pointer`. Needs a migration that renames the columns and the two statuses (`20261223090000_flow_names.sql` of `examples/identity` is one: `RENAME COLUMN`, never a drop and an add).
 
   | Where | Before | Now |
