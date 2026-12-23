@@ -3,8 +3,8 @@
 
 import { readFileSync } from 'node:fs'
 import openapiTS, { COMMENT_HEADER, astToString } from 'openapi-typescript'
-import { describe, expect, expectTypeOf, it } from 'vitest'
-import { createApiClient, createTransport, parseChallenge, searchHref } from './index.ts'
+import { describe, expect, expectTypeOf, it, vi } from 'vitest'
+import { ForeignHrefError, createApiClient, createTransport, parseChallenge, searchHref } from './index.ts'
 import type { components, paths } from './__fixtures__/api.d.ts'
 import { bodyOf, exchange } from './__fixtures__/replay.ts'
 
@@ -50,6 +50,34 @@ describe('the typed client', () => {
     expect(seen?.url).toBe(`http://app.test/app/api/orders/${id}`)
     expect(data?.number).toBe('SO-1')
     expectTypeOf(data?.number).toEqualTypeOf<string | undefined>()
+  })
+
+  const answering = (answer: () => Response) => createApiClient<paths>(createTransport({ baseUrl: 'http://app.test/app/api', fetch: () => Promise.resolve(answer()) }))
+  const read = (api: ReturnType<typeof answering>, id = 'x') => api.GET('/orders/{id}', { params: { path: { id } } })
+
+  it('gives the problem of a refusal as `error`, as the types say', async () => {
+    const problem = { code: 'forbidden', status: 403, title: 'Forbidden' }
+    const { data, error } = await read(answering(() => new Response(JSON.stringify(problem), { status: 403, headers: { 'Content-Type': 'application/problem+json' } })))
+    expect(data).toBeUndefined()
+    expect(error).toEqual(problem)
+    expect(error?.code).toBe('forbidden')
+    expectTypeOf(error).toEqualTypeOf<Schemas['problem'] | undefined>()
+  })
+
+  it('gives a refusal that is no problem document as one, with its status: the page of a gateway, an empty body', async () => {
+    const page = new Response('<h1>Bad gateway</h1>', { status: 502, headers: { 'Content-Type': 'text/html' } })
+    for (const [answer, status] of [[page, 502], [new Response(null, { status: 403 }), 403]] as const) {
+      const { error, response } = await read(answering(() => answer))
+      expect(response.status).toBe(status)
+      expect(error).toMatchObject({ code: 'unreadable', status })
+    }
+  })
+
+  it('refuses a dot segment as a path parameter before any call: it would leave the base', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+    const api = createApiClient<paths>(createTransport({ baseUrl: 'http://app.test/app/api', fetch }))
+    for (const id of ['.', '..']) await expect(read(api, id)).rejects.toThrow(ForeignHrefError)
+    expect(fetch).not.toHaveBeenCalled()
   })
 })
 

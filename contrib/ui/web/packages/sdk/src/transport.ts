@@ -1,9 +1,9 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// The one place a request leaves the browser: every other module of the UI calls the SDK, never `fetch`.
+// The one place a request leaves: every other module of the SDK calls the transport, never `fetch`.
 
-/** Where the API is and how to reach it. `baseUrl` is `/app/api` in the browser, an absolute URL in a test; `fetch` is injected by a test. */
+/** Where the API is and how to reach it. `baseUrl` is absolute in Node; in a browser it may be a path of the page's own origin (`/app/api`). */
 export interface Transport {
   readonly baseUrl: string
   readonly fetch: typeof globalThis.fetch
@@ -11,7 +11,7 @@ export interface Transport {
 
 export interface TransportOptions {
   readonly baseUrl: string
-  /** Defaults to the platform's `fetch`, looked up at each call. */
+  /** Defaults to the platform's `fetch`, looked up at each call. Give one of your own to add a credential to each request. */
   readonly fetch?: typeof globalThis.fetch
 }
 

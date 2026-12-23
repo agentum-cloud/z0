@@ -8,31 +8,42 @@
 //   const api = createApiClient<paths>(transport)
 //
 // `--default-non-nullable false` matters: a field with a default is still optional in an answer, because a mask can hide it, and the compiler
-// then makes the caller handle its absence. The client asks for `application/json` and its types hold that media type only: the hypermedia
-// documents are read through `createHypermedia`.
+// then makes the caller handle its absence. The client asks for `application/json`, and a refusal is a problem (`application/problem+json`): its
+// types hold these two, and the hypermedia documents are read through `createHypermedia`.
 import createClient, { type Middleware } from 'openapi-fetch'
 import { failure, isSignInResponse } from './result.ts'
-import type { Transport } from './transport.ts'
+import { type Transport, ForeignHrefError } from './transport.ts'
 
 export type ApiClient<Paths extends object> = ReturnType<typeof createApiClient<Paths>>
 
-// A redirect or a page of HTML is not an answer of the API: the caller gets the 401 the hypermedia client gives it as `unauthorized`
-// (`error.code` is `unreadable`), where openapi-fetch would throw on the page and give an empty error for a redirect.
-// A 401 that is no step-up is the same case for the shell (`onUnauthorized`), decided by the same function the hypermedia client uses.
+/** The problem of an answer that is not the service's: the caller reads `error.code` of every refusal, whoever made it. */
+function unreadable(status: number, title: string): Response {
+  const body = { code: 'unreadable', status, title }
+  return new Response(JSON.stringify(body), { status, statusText: title, headers: { 'Content-Type': 'application/problem+json' } })
+}
+
+// A redirect or a page of HTML is not an answer of the API: the caller gets the 401 the hypermedia client gives it as `unauthorized`,
+// where openapi-fetch would throw on the page and give an empty error for a redirect. A refusal that is no problem document (the page of a
+// gateway) is one too, with its own status. A 401 that is no step-up calls `onUnauthorized`, by the same function the hypermedia client uses.
 const signIn = (onUnauthorized: (() => void) | undefined): Middleware => ({
+  // a dot segment is not escaped in a path: it would take the call, and its credential, out of the base
+  onRequest({ params }) {
+    for (const value of Object.values(params.path ?? {})) if (value === '.' || value === '..') throw new ForeignHrefError(value)
+  },
   async onResponse({ response }) {
     if (isSignInResponse(response)) {
       onUnauthorized?.()
-      const body = { code: 'unreadable', status: 401, title: 'Unauthorized' }
-      return new Response(JSON.stringify(body), { status: 401, statusText: body.title, headers: { 'Content-Type': 'application/problem+json' } })
+      return unreadable(401, 'Unauthorized')
     }
-    if (response.status === 401 && failure(response, await response.clone().text()).kind === 'unauthorized') onUnauthorized?.()
-    return undefined
+    if (response.ok) return undefined
+    const refused = failure(response, await response.clone().text())
+    if (refused.kind === 'unauthorized') onUnauthorized?.()
+    return refused.problem.code === 'unreadable' ? unreadable(response.status, response.statusText) : undefined
   },
 })
 
 export function createApiClient<Paths extends object>(transport: Transport, options: { readonly onUnauthorized?: () => void } = {}) {
-  const client = createClient<Paths, 'application/json'>({
+  const client = createClient<Paths, 'application/json' | 'application/problem+json'>({
     baseUrl: transport.baseUrl,
     fetch: (request) => transport.fetch(request),
     headers: { Accept: 'application/json' },

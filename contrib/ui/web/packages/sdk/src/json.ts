@@ -10,7 +10,7 @@ export function isRecord(value: unknown): value is Readonly<Record<string, unkno
 
 /**
  * JSON with the keys of every object in order, so two bodies that say the same thing are the same text whatever order they were built in
- * (the server hashes a body the same way: internal/rest/idem.go).
+ * (the server compares a body under one key the same way).
  */
 export function canonicalJson(value: unknown): string {
   return JSON.stringify(value, (_key, member: unknown) =>

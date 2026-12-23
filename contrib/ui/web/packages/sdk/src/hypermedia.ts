@@ -26,7 +26,7 @@ export class UnsupportedMethodError extends Error {
   }
 }
 
-/** A `high_impact` control was run before the person confirmed it: the screen owes the confirmation and then passes `confirmed: true`. */
+/** A `high_impact` control was run before the person confirmed it: ask them first, then pass `confirmed: true`. */
 export class HighImpactNotConfirmedError extends Error {
   constructor(readonly href: string) {
     super(`${href} is high impact: ask the person first, then run it with { confirmed: true }`)
@@ -106,7 +106,7 @@ function settle<T>(response: Response, text: string, isT: (value: unknown) => va
 }
 
 export interface HypermediaOptions {
-  /** Called once for every call the service answered with a 401 that is no step-up: no session, or one that ended. The shell reloads to the login. */
+  /** Called once for every call the service answered with a 401 that is no step-up: no session, or one that ended. Send the person to sign in. */
   readonly onUnauthorized?: () => void
 }
 

@@ -19,20 +19,37 @@ pnpm --filter @z0/sdk pack --pack-destination <your app>/vendor
 ```sh
 cd <your app>
 pnpm add ./vendor/z0-sdk-0.6.0.tgz
-pnpm add -D typescript @types/node openapi-typescript
+pnpm add -D typescript@5 @types/node openapi-typescript@7
+pnpm pkg set type=module
 ```
 
 Commit `vendor/` and your lockfile. The lockfile holds a hash of the archive, so `pnpm install --frozen-lockfile` refuses an altered one.
 
-The examples below compile with `"module": "NodeNext"`, `"strict": true`, `"lib": ["ES2023"]` and `"types": ["node"]`.
+`openapi-typescript` 7 does not run on TypeScript 7, so the line above names TypeScript 5. The examples below compile with this file:
+
+```jsonc
+// tsconfig.json
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "types": ["node"],
+    "module": "NodeNext",
+    "strict": true
+  }
+}
+```
 
 ## Make the types
 
 The SDK knows no app. The types come from the OpenAPI document of your own service, and you make them again when its schema changes:
 
 ```sh
-pnpm exec openapi-typescript https://<your service>/openapi.json -o api.d.ts --default-non-nullable false
+curl -f -H "Authorization: Bearer $Z0_TOKEN" https://<your service>/openapi.json -o openapi.json
+pnpm exec openapi-typescript openapi.json -o api.d.ts --default-non-nullable false
 ```
+
+A service with a sign-in shows this document only to a caller it knows, so the first line sends a token.
 
 Keep `--default-non-nullable false`. Without it a field that has a default is typed as always present, and z0 may hide it from this caller.
 
@@ -80,14 +97,16 @@ browser, leave `fetch` out: the session cookie of the same origin is sent.
 
 ### Read
 
-`list` follows `next` to the last page, 20 pages at most if you do not say. A field this caller may not read is absent, so the compiler makes
+`list` follows `next` to the last page, 20 pages at most if you do not say. When it stops before the end, `more` holds the link of the next page.
+A field this caller may not read is absent, so the compiler makes
 you handle that:
 
 ```ts
 export async function orderLines(z0: Hypermedia, href = '/orders'): Promise<string[]> {
   const orders = await z0.list<Order>(href)
   if (!orders.ok) throw new Error(explain(orders))
-  return orders.data.items.map(line)
+  const lines = orders.data.items.map(line)
+  return orders.data.more === undefined ? lines : [...lines, '(there are more)']
 }
 
 export function line(order: Order): string {
@@ -125,7 +144,7 @@ export function explain(failure: Failure): string {
     case 'conflict': // 412
       return 'the record changed since it was read: read it again and change what you read'
     case 'step-up': // 401, the login is too old or too weak
-      return `sign in again, at most ${failure.maxAge ?? 0} seconds ago`
+      return failure.maxAge === undefined ? 'sign in again' : `sign in again: the login must be at most ${failure.maxAge} seconds old`
     case 'unauthorized': // any other 401, or a sign-in page in front of the service
       return 'the token is missing, wrong or expired'
     case 'problem': // everything else: branch on the code
@@ -140,11 +159,14 @@ export function explain(failure: Failure): string {
 
 ```ts
 export async function orderNumber(api: ApiClient<paths>, id: string): Promise<string | undefined> {
-  const { data, response } = await api.GET('/orders/{id}', { params: { path: { id } } })
-  if (data === undefined) throw new Error(`the service answered ${response.status}`)
+  const { data, error } = await api.GET('/orders/{id}', { params: { path: { id } } })
+  if (error !== undefined) throw new Error(`refused: ${error.code}`)
   return data.number
 }
 ```
+
+`error` is the problem the service answered, and `code` says which. When something in front of the service answered instead of it, `code` is
+`unreadable`. Your document does not list that one, so read `response.status` if you must tell it apart.
 
 ### Run it
 
@@ -175,8 +197,9 @@ pnpm exec tsc && Z0_URL=https://shop.example.com/api Z0_TOKEN=... node main.js
   - `problem`: every other refusal, and an answer that is no document of the service (`code` `unreadable`). `KNOWN_CODES` is a hint: a service may send
     others. `fields` holds the faults of the body by JSON Pointer, several for one field; `pointer('total')` is `/total`.
   - An answer with no body (a 204) has `data` undefined.
-  - The typed client does not throw for a refusal either: `data` is undefined and `response.status` says why (401 for a redirect or a page of HTML too).
-- **Errors the SDK throws.** A bug or a failed network, never an answer of the service: `ForeignHrefError` (an href that is not a path under the base),
+  - The typed client does not throw for a refusal either: `data` is undefined and `error` is the problem (a redirect or a page of HTML is a 401).
+- **Errors the SDK throws.** A bug or a failed network, never an answer of the service: `ForeignHrefError` (an href that is not a path under the base,
+  or a path parameter that is `.` or `..`),
   `DraftChangedError` (a draft sent again with another body), `UnsupportedMethodError` (`run` of a control that is no POST, PUT, PATCH or DELETE),
   `HighImpactNotConfirmedError`, `RangeError` (`pages` is not a whole number from 1 to `MAX_PAGES`), and the error of `fetch`.
 - **High impact.** `run` refuses a `high_impact` control unless you pass `{ confirmed: true }`. Ask the person first.

@@ -33,7 +33,7 @@ From the repository root, `bin/check --web` runs `web`, `repro` and `licenses` i
 ## The SDK's package and its fixtures
 
 `@z0/ui` reads the sources of the SDK (`exports` of its `package.json`). The archive holds `lib/`, which `pnpm pack` builds with `tsc` and removes
-again. The SDK's version is that of the z0 release it ships with. The `ts` blocks of its README are the program that `pnpm run headless`
+again. The SDK's version is that of the z0 release it ships with. The code blocks of its README are the program that `pnpm run headless`
 compiles and runs, with the assertions of `packages/sdk/headless/check.ts`.
 
 The tests run on documents recorded from a running service, in `packages/sdk/src/__fixtures__`. `Z0_UI_FIXTURES=1` writes them again:
