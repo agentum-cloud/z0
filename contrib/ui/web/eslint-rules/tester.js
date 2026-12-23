@@ -17,4 +17,14 @@ export const typedFile = path.join(import.meta.dirname, 'fixtures', 'a.ts')
 export const tester = () => new RuleTester({ languageOptions: { parser: tseslint.parser, parserOptions: { ecmaFeatures: { jsx: true } } } })
 
 export const typedTester = () =>
-  new RuleTester({ languageOptions: { parser: tseslint.parser, parserOptions: { project: './fixtures/tsconfig.json', tsconfigRootDir: import.meta.dirname } } })
+  new RuleTester({
+    languageOptions: {
+      parser: tseslint.parser,
+      parserOptions: {
+        project: './fixtures/tsconfig.json',
+        tsconfigRootDir: import.meta.dirname,
+        // With CI=true the parser reads each file from the disk once, and never sees the code of a test.
+        disallowAutomaticSingleRunInference: true,
+      },
+    },
+  })
