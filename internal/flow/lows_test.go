@@ -4,6 +4,8 @@
 package flow
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -98,5 +100,14 @@ func TestAFlowWithNoTriggerResourceFoldsWithTheFoldOfTheApp(t *testing.T) {
 	plain := NewOps([]model.Resource{{Name: "other", Plural: "others", Fields: []model.Field{{Name: "name", Type: model.String}}}})
 	if got, want := plain.FoldOf(map[string]any{})("ĐX"), model.DefaultFold("ĐX"); got != want {
 		t.Errorf("an app that gives no fold: %q, want core's default %q", got, want)
+	}
+}
+
+// Who may make a run is asked first: its refusal is the answer, before the record or the version is read (there is no reader here).
+func TestAStartByHandAsksWhoMayMakeARunFirst(t *testing.T) {
+	t.Parallel()
+	refuse := func(context.Context, model.Request, map[string]any) error { return model.ErrForbidden }
+	if err := startByHand(t.Context(), model.Request{}, map[string]any{}, refuse, Ops{}, nil); !errors.Is(err, model.ErrForbidden) {
+		t.Errorf("a start the create row refuses: %v, want %v", err, model.ErrForbidden)
 	}
 }

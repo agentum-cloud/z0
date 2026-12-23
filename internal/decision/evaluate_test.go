@@ -56,3 +56,13 @@ func TestSlotKindsAreTheFactsOwn(t *testing.T) {
 		}
 	}
 }
+
+// A version the caller may not get, or that is of another decision, is a 404 as one that is not there.
+func TestAnEvaluateOfAVersionThatIsNotThereIsNotFound(t *testing.T) {
+	t.Parallel()
+	ev := &Evaluation{status: 200}
+	noVersion(ev)
+	if a, ok := ev.problem().(*model.Answer); !ok || a.Status != 404 || a.Code != model.CodeNotFound {
+		t.Errorf("%+v, want a 404 %s", ev.problem(), model.CodeNotFound)
+	}
+}

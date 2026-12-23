@@ -21,7 +21,7 @@ import (
 // Every error z0 answers with is an RFC 9457 problem. Its status says the class
 // of the failure, and its code says which failure, in words that do not change:
 // a client can branch on the code, where the detail is a sentence for a person.
-// The codes are constants of internal/model (names.go), which says which operation answers which.
+// The codes are constants of internal/model (names.go), and the catalogue says which operation answers which.
 
 // Problem is a row of the one table of problem codes: what the server answers with the code, and what a client does about it.
 type Problem struct {

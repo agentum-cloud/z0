@@ -86,6 +86,9 @@ func TestTheErrorsOfARowAreTheCodesOfItsOutcomes(t *testing.T) {
 				t.Errorf("%s: outcome %d %q has code %q, Holds %v, Errors %v", o.Name, oc.Status, oc.Text, oc.Code, oc.When.Holds(r), o.Errors)
 			}
 		}
+		if (o.Method == "GET") != slices.Contains(o.Errors, CodeTooManyParameters) {
+			t.Errorf("%s %s: Errors %v; too many parameters is the answer of a read alone", o.Method, o.Name, o.Errors)
+		}
 		if !slices.IsSorted(o.Errors) || len(slices.Compact(slices.Clone(o.Errors))) != len(o.Errors) {
 			t.Errorf("%s: Errors %v are not sorted and distinct", o.Name, o.Errors)
 		}
@@ -95,7 +98,7 @@ func TestTheErrorsOfARowAreTheCodesOfItsOutcomes(t *testing.T) {
 		}
 	}
 	// a view's moves (core's outbox_message) are an override's, whose If-Match is optional: a stale one is 412, none or an empty one is no 428
-	view := Resource{Name: "message", Plural: "messages", ReadOnly: true, Actions: []Action{{Name: "retry"}, {Name: "discard"}}}
+	view := Resource{Name: "outbox_message", Plural: OutboxViewName, ReadOnly: true, Actions: []Action{{Name: "retry"}, {Name: "discard"}}}
 	moves := 0
 	for _, o := range Catalogue(view) {
 		if !o.Version {
@@ -104,6 +107,15 @@ func TestTheErrorsOfARowAreTheCodesOfItsOutcomes(t *testing.T) {
 		moves++
 		if slices.Contains(o.Errors, "precondition_required") || !slices.Contains(o.Errors, "precondition_failed") {
 			t.Errorf("%s of a view: Errors %v, want precondition_failed and no precondition_required", o.Name, o.Errors)
+		}
+	}
+	// only an action of the outbox answers these two as its own code, so its rows list them, and the batch of an app that has it
+	refused := func(o Operation) bool {
+		return slices.Contains(o.Errors, CodeActionRefused) && slices.Contains(o.Errors, CodeStale)
+	}
+	for _, o := range append(Catalogue(view), BatchOperation([]Resource{r, view})) {
+		if want := o.Action != nil || o.Body == BodyBatch; refused(o) != want {
+			t.Errorf("%s: Errors %v, want action_refused and stale listed: %v", o.Name, o.Errors, want)
 		}
 	}
 	if moves != 2 {

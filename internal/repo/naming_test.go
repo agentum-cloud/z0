@@ -24,9 +24,11 @@ import (
 // examples: it fails on an action that has the name of a value of an Enum of its resource, and on an Enum called state.
 //
 // What it resolves: the calls of z0.Enum, its Values, and z0.Act, by go/types, whatever the alias of the import; a name is any constant
-// expression, a constant of another package of the repository too (its source is checked with it). A name or a value it cannot read is a
-// finding, never skipped. The known ceiling: the values of an Enum are read in the method Fields of the resource alone (a helper that makes
-// a field for it is not followed), and the activate and regenerate that core adds to a resource with a Digest are not declared, so not seen.
+// expression, a constant of another package of the repository too (its source is checked with it). A name or a value it cannot read in
+// such a call is a finding, never skipped. The known ceiling: the values of an Enum are read in the chain of its call, in the method Fields of the
+// resource alone, so a helper that makes a field, an Enum kept in a variable before its Values, z0.Enum or z0.Act used as a function value and the
+// Fields of an embedded struct are not followed (none is in the tree); and the activate and regenerate that core adds to a resource with a Digest
+// are not declared, so not seen.
 
 // sourceImporter checks the packages of the repository from their source, each once, and answers any other import with an empty package: the
 // constants and the builders of z0 are all the gate reads.

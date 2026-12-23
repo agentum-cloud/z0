@@ -255,6 +255,7 @@ func (op *Operation) describe(r Resource, edge bool) {
 	add(edge && (op.Body == BodyCreate || op.Body == BodyRecord || op.Body == BodyPatch || op.Body == BodyAction), CodeUnknownReference)
 	add(op.Hooked && r.Hook != nil, CodeHookRefused)                                                          // a resource with no Hook never answers it
 	add(op.Writes, CodeContention, CodeTimeout, CodeOutcomeUnknown, CodeDatabaseRefused, CodeApprovalRefused) // the last: a write may cite an approval_request; "timeout": the first try outlasted the budget
+	add(r.OnOutbox() && (op.Action != nil || op.Body == BodyBatch), CodeActionRefused, CodeStale)             // the answer's own of an outbox action; elsewhere action_refused is a field's code
 	add(op.Body == BodyFile, CodeInvalidBody, CodeUnsupportedMedia, CodeBodyTooLarge, CodeContention, CodeTimeout, CodeOutcomeUnknown, CodeForbidden, CodeUndetermined, CodeInsufficientScope)
 	add(op.Body == BodyBatch, CodeInvalidOperation, CodePreconditionRequired, CodeInvalidRecord, CodeForbidden, CodeUndetermined) // what the operations it holds answer
 	add(op.Body == BodyBatch && r.Hook != nil, CodeHookRefused)
@@ -336,11 +337,14 @@ func BatchOperation(rs []Resource) Operation {
 			{412, "an operation's if_match is not the version of its record; nothing was done", Always, CodePreconditionFailed},
 		},
 	}
-	// describe reads a Hook from a resource and an edge from its flag: the batch has the whole app's
+	// describe reads a Hook and the outbox from a resource and an edge from its flag: the batch has the whole app's
 	var app Resource
 	for _, r := range rs {
 		if r.Hook != nil {
 			app.Hook = r.Hook
+		}
+		if r.OnOutbox() {
+			app.ReadOnly, app.Plural = r.ReadOnly, r.Plural
 		}
 	}
 	op.describe(app, slices.ContainsFunc(rs, func(r Resource) bool {

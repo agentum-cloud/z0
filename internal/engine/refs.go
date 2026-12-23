@@ -39,11 +39,8 @@ type InUse struct{}
 func (e *InUse) Error() string { return "a flow run that is still going works on this record" }
 
 // checkNotInUse refuses an erase of record id of r while a flow run of a live status names it: the predicate the erase's own mask uses (Tx.RunNames),
-// so a run the erase would mask is a run that refuses it. A wait needs no check: it ends wait_record_gone. An app with no flow runs has none to meet.
+// so a run the erase would mask is a run that refuses it. A wait needs no check: it ends wait_record_gone. RunNames answers false in an app with no flow runs.
 func checkNotInUse(tx model.Tx, r model.Resource, id string) error {
-	if _, ok := r.Peers[model.ResFlowRun]; !ok { //mutant:equivalent drop-cond RunNames answers false for a store with no flow runs
-		return nil
-	}
 	named, err := tx.RunNames(r.Name, id, model.LiveRun)
 	if err != nil {
 		return err

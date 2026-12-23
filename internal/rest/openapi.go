@@ -20,7 +20,8 @@ import (
 
 type obj = map[string]any
 
-// unanswered is the problem codes a service of rs cannot answer with.
+// unanswered is the problem codes a service of rs cannot answer with. action_refused stays where there is an action: the answer's own code only of
+// an outbox action, it is the code of an item of errors for any other.
 func unanswered(rs []model.Resource, bearer bool) []string {
 	var omit []string
 	none := func(has func(model.Resource) bool, codes ...string) {

@@ -65,6 +65,9 @@ func TestATriggerFlowRunsTheVersionInForce(t *testing.T) {
 		w.point(fid, v1)
 		r1 := w.make("/refunds", `{"amount":1}`)
 		w.waitRuns(fid, 1)
+		_, h, _ := hdo(t, "GET", w.base+"/flows/"+fid, "")
+		code, _, b := hdo(t, "POST", w.base+"/flows/"+fid+"/activate", `{"active_version_id":"`+v1+`"}`, "If-Match", h.Get("ETag"))
+		mustHave(t, "an activate of the version in force", code, b, 422, `"code":"already_active"`)
 		w.point(fid, v2) // v1 is no longer in force
 		r2 := w.make("/refunds", `{"amount":2}`)
 		w.waitRuns(fid, 2)

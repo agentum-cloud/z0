@@ -137,6 +137,26 @@ func TestRetryPutsADeadRowBack(t *testing.T) {
 		code, b := f.do(apAlice, "POST", "/outbox_messages/"+id+"/retry", "")
 		mustHave(t, "a retry of a row that is not dead", code, b, 409, `"code":"action_refused"`)
 	}
+	_, b := f.do(apAlice, "GET", "/catalogue.json", "") // the rows that answer it list it
+	var cat struct {
+		Operations []struct {
+			ID     string   `json:"id"`
+			Errors []string `json:"errors"`
+		} `json:"operations"`
+	}
+	if err := json.Unmarshal([]byte(b), &cat); err != nil {
+		t.Fatal(err)
+	}
+	var list []string
+	for _, o := range cat.Operations {
+		if slices.Contains(o.Errors, model.CodeActionRefused) && slices.Contains(o.Errors, model.CodeStale) {
+			list = append(list, o.ID)
+		}
+	}
+	slices.Sort(list)
+	if want := []string{"batch", "discard_outbox_message", "retry_outbox_message"}; !slices.Equal(list, want) {
+		t.Errorf("the rows that list action_refused and stale: %v, want %v", list, want)
+	}
 	if s, _, _ := f.stateOf(delivered); s != "delivered" {
 		t.Errorf("a refused retry changed the row to %s", s)
 	}
