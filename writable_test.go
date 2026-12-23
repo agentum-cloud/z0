@@ -394,11 +394,12 @@ func TestWritableOfAVisitor(t *testing.T) {
 }
 
 // selects counts the SELECT (and WITH) statements a pool sends: the reads of the document of a get and of the probe of its controls. A pgx tracer, so
-// that the count needs no seam in the app (the memo it tests is the engine's, above the store).
+// that the count needs no seam in the app (the memo it tests is the engine's, above the store). A statement on z0_outbox is not counted: the
+// runner of the app claims once a second, a WITH of its own beside the request.
 type selects struct{ n *atomic.Int64 }
 
 func (s selects) count(sql string) {
-	if q := strings.ToUpper(strings.TrimSpace(sql)); strings.HasPrefix(q, "SELECT") || strings.HasPrefix(q, "WITH") { // a path is a recursive WITH
+	if q := strings.ToUpper(strings.TrimSpace(sql)); (strings.HasPrefix(q, "SELECT") || strings.HasPrefix(q, "WITH")) && !strings.Contains(q, `"Z0_OUTBOX"`) { // a path is a recursive WITH
 		s.n.Add(1)
 	}
 }
