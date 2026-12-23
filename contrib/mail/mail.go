@@ -60,7 +60,7 @@ const (
 func (Mail) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("purpose").MaxLen(63).Filter().Comment("What the message is for: verify, reset, invite ... The Transport renders by it."),
-		z0.String("record_id").MaxLen(36).Optional().Comment("The record the message is about (an invitation's id)."),
+		z0.String("record_id").MaxLen(36).Optional().NotEdge().Comment("The record the message is about (an invitation's id). Not an edge: the resource varies with the purpose, and the row outlives the record."),
 		z0.String("to").MaxLen(320).Pattern(address).Comment("One address, nothing else (no name, no list, no line break)."),
 		z0.String("locale").MaxLen(100).Optional().Comment("The Accept-Language the request carried."),
 		z0.Int("expires_in").Optional().Max(maxLife).Comment("Seconds the code is good for, counted from the create; the Transport is told what is left. A writer with no end leaves it out: 0 or less is run out."),

@@ -51,7 +51,7 @@ func (Member) Fields() []z0.Field {
 		z0.String("email").MaxLen(254).Optional().Immutable(),
 		z0.Email("email_key").MaxLen(254).Optional().HookSet().Filter(), // an Email, as identity's addresses are: the invitee row compares it with user.email_key
 		// actor_id is user_id as text: created_by is a string, and a row cannot compare it with a ref (finding F1), so "the docs of my reports" reads it.
-		z0.String("actor_id").MaxLen(36).Optional().HookSet(),
+		z0.String("actor_id").MaxLen(36).Optional().HookSet().NotEdge().Comment("The user of the seat, as a principal's id. Not an edge: user_id is the edge, this is its text."),
 		z0.Enum("seat").Values("admin", "member").Default("member").Optional(),
 		z0.Enum("status").Values("invited", "active", "removed").Default("invited").Optional(),
 		z0.Bool("leads").Default(false).Optional(),
