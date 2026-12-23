@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -161,5 +162,25 @@ func TestMCPRunsADryRunBatch(t *testing.T) {
 	}
 	if c, b := send(t, "GET", ts.URL+"/orders", "", ""); c != 200 || strings.Contains(b, "DRY1") {
 		t.Errorf("the list after a dry run: %d %s, want no DRY1", c, b)
+	}
+}
+
+func init() { rowsOf[reflect.TypeOf(Held{})] = "[" + allowRow + "]" }
+
+// A dry run has no commit, so what PostgreSQL checks only there is not seen: two records that clash on a Deferred() tuple.
+func TestADryRunDoesNotSeeWhatTheCommitChecks(t *testing.T) {
+	t.Parallel()
+	url := writerServer(t, Held{})
+	batch := func(dry string) (int, string) {
+		c, _, b := saleCall(t, "POST", url+"/batch", "", `{"dry_run":`+dry+`,"operations":[
+			{"resource":"helds","op":"create","body":{"seat":"a","kind":"k"}},
+			{"resource":"helds","op":"create","body":{"seat":"b","kind":"k"}}]}`)
+		return c, b
+	}
+	if c, b := batch("true"); c != 200 {
+		t.Errorf("the dry run: %d %s, want 200", c, b)
+	}
+	if c, b := batch("false"); c != 409 || !strings.Contains(b, "unique_conflict") {
+		t.Errorf("the real batch: %d %s, want 409 unique_conflict", c, b)
 	}
 }

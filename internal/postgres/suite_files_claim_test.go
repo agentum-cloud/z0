@@ -190,7 +190,7 @@ func RunFileClaim(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 		}
 		held(t, id) // the copy field holds it: a second record is refused
 	})
-	t.Run("TheAnswerShowsTheMetadata", func(t *testing.T) { // a File field is {id, name, size, content_type, sha256} in every answer; null stays null
+	t.Run("TheAnswerShowsTheMetadata", func(t *testing.T) { // a File field is {id, name, size, content_type, sha256} in every answer; a record with no file has no member
 		id := upload("ann")
 		sum := sha256.Sum256(png)
 		want := map[string]any{"id": id, "size": float64(len(png)), "content_type": "image/png", "sha256": hex.EncodeToString(sum[:])}
@@ -234,8 +234,13 @@ func RunFileClaim(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 		} else {
 			check("patch", p.rec)
 		}
-		if plain := create("ann", `{"title":"none"}`); plain.code != 201 || plain.rec["scan"] != nil {
-			t.Errorf("a record with no file shows %v: %d %s", plain.rec["scan"], plain.code, plain.body)
+		plain := create("ann", `{"title":"none"}`)
+		if _, has := plain.rec["scan"]; plain.code != 201 || has {
+			t.Errorf("a record with no file has the member: %d %s", plain.code, plain.body)
+		}
+		got := call(as(h, "ann"), "GET", "/receipts/"+idOf(plain), "")
+		if _, has := got.rec["scan"]; got.code != 200 || has {
+			t.Errorf("the get of a record with no file has the member: %d %s", got.code, got.body)
 		}
 	})
 	t.Run("AnEmbeddedTargetAndABatchResultShowTheMetadata", func(t *testing.T) {

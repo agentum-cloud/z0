@@ -25,7 +25,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Changed
 
-- Nine rows of [docs/stability.md](docs/stability.md) are Promised, each for what its row says now: none of them changed since v0.4.0, and from here one changes only in a minor release, under Breaking.
+- Nine rows of [docs/stability.md](docs/stability.md) are Promised, each for what its row says now, and from here one changes only in a minor release, under Breaking.
   - An operator's: `Z0_ALLOW_NO_SIGN_IN` and `Z0_TRUSTED_ORIGINS`.
   - A client's: the batch member `dry_run`, the OpenAPI member `x-z0-high-impact`, the value of a File field in an answer, the headers of a file answer, and the request header `Content-Disposition` of an upload.
   - An app's: the field type `z0.JSON`, and the sweep of the files nobody holds.

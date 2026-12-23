@@ -69,16 +69,11 @@ func RunFileServe(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 		}
 	}
 
-	t.Run("OwnerDownloads", func(t *testing.T) {
-		id, _ := stored(t, "image/png", "scan one.png")
-		r := get(ann, "GET", "/docs/"+id+"/scan/download")
-		want(t, r, 200)
-		if r.body != string(body) {
-			t.Errorf("the bytes differ: %d bytes", len(r.body))
-		}
+	headers := func(t *testing.T, r reply, disposition string) { // of every answer that sends the bytes, and of its HEAD
+		t.Helper()
 		for k, v := range map[string]string{
 			"Content-Type": "image/png", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox; default-src 'none'",
-			"Cache-Control": "private", "ETag": `"` + hexSum + `"`, "Content-Disposition": `attachment; filename="scan one.png"`,
+			"Cache-Control": "private", "ETag": `"` + hexSum + `"`, "Content-Disposition": disposition,
 		} {
 			if got := r.hdr.Get(k); got != v {
 				t.Errorf("%s is %q, want %q", k, got, v)
@@ -87,6 +82,15 @@ func RunFileServe(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 		if !strings.Contains(strings.Join(r.hdr.Values("Vary"), ","), "Authorization") {
 			t.Errorf("Vary is %q", r.hdr.Get("Vary"))
 		}
+	}
+	t.Run("OwnerDownloads", func(t *testing.T) {
+		id, _ := stored(t, "image/png", "scan one.png")
+		r := get(ann, "GET", "/docs/"+id+"/scan/download")
+		want(t, r, 200)
+		if r.body != string(body) {
+			t.Errorf("the bytes differ: %d bytes", len(r.body))
+		}
+		headers(t, r, `attachment; filename="scan one.png"`)
 	})
 	t.Run("HiddenIsAbsent", func(t *testing.T) { // a reader the rule hides the record from gets the answer of a record that is not there
 		id, _ := stored(t, "image/png", "a.png")
@@ -138,9 +142,10 @@ func RunFileServe(t *testing.T, mk func(t *testing.T, rs []model.Resource) model
 		id, _ := stored(t, "image/png", "a.png")
 		r := get(ann, "HEAD", "/docs/"+id+"/scan/download")
 		want(t, r, 200)
-		if r.body != "" || r.hdr.Get("Content-Length") != fmt.Sprint(len(body)) || r.hdr.Get("Content-Type") != "image/png" {
+		if r.body != "" || r.hdr.Get("Content-Length") != fmt.Sprint(len(body)) {
 			t.Errorf("head: %q %v", r.body, r.hdr)
 		}
+		headers(t, r, "attachment; filename=a.png")
 		if r := get(bob, "HEAD", "/docs/"+id+"/scan/download"); r.code != 404 {
 			t.Errorf("head of a hidden record: %d", r.code)
 		}

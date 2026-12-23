@@ -137,7 +137,7 @@ const (
 
 // RetryAt is the error a [Handler] returns, wrapped or not, to be called again for the same event at or after t (Experimental). It
 // gives the attempt back: nothing is logged at error and the event never gets nearer to dead by waiting, so a handler that
-// answers RetryAt for ever is never dead and counts its own waits. A t in the past means now. Returned by a call whose lease has
+// answers RetryAt for ever is never dead and counts its own waits. A t in the past means the next poll. Returned by a call whose lease has
 // ended it changes nothing.
 func RetryAt(t time.Time) error { return &outbox.WaitError{At: t} }
 
