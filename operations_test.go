@@ -239,7 +239,7 @@ func TestResourceNameIsTheCatalogueName(t *testing.T) {
 type Shelf struct{ Schema }
 
 func (Shelf) Fields() []Field {
-	return []Field{Enum("state").Values("open", "full"), Decimal("price", 10, 2), String("pin").Secret(), JSON("extra").Optional()}
+	return []Field{Enum("state").Values("open", "full"), Enum("unit").Values("piece"), Decimal("price", 10, 2), String("pin").Secret(), JSON("extra").Optional()}
 }
 func (Shelf) Edges() []Edge { return []Edge{To("owner", Customer{})} }
 
@@ -254,7 +254,7 @@ func TestColumnsListsTheColumnsOfASchema(t *testing.T) {
 		{Name: "id", Kind: "ref"}, {Name: "version", Kind: "int"}, {Name: "created_at", Kind: "time"}, {Name: "updated_at", Kind: "time"},
 		{Name: "created_by", Kind: "string"}, {Name: "updated_by", Kind: "string"},
 		{Name: "created_kind", Kind: "string"}, {Name: "created_via", Kind: "string"},
-		{Name: "state", Kind: "string", Enum: true}, {Name: "price", Kind: "decimal", Scale: 2}, {Name: "extra", Kind: "json"},
+		{Name: "state", Kind: "string", Enum: true}, {Name: "unit", Kind: "string", Enum: true}, {Name: "price", Kind: "decimal", Scale: 2}, {Name: "extra", Kind: "json"},
 		{Name: "owner_id", Kind: "ref", Target: "customer"}, {Name: "pin", Kind: "string", Secret: true},
 	}
 	if !slices.Equal(got, want) {
