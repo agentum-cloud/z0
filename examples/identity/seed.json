@@ -242,6 +242,7 @@
       "name": "Notes",
       "redirect_uris": ["http://localhost:3000/callback"],
       "allowed_scopes": "openid",
+      "kind_ceiling": "person",
       "signup_mode": "open"
     }
   },

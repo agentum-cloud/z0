@@ -42,7 +42,7 @@ var rcSites = map[string]string{
 	"contrib/identity/authorize.go: storeRequest":     "TestAuthRequestIsReadByDigestOrByThePruneOnly",
 	"contrib/identity/authorize.go: consentSubmit":    "TestAuthRequestIsReadByDigestOrByThePruneOnly",      // the consume of a refused consent: one conditional UPDATE by digest (level: TestTheLogoutTheTouchAndTheRequestRunAtReadCommitted)
 	"contrib/identity/request_error.go: answerStored": "TestAuthRequestIsReadByDigestOrByThePruneOnly",      // the consume of a stored error: one conditional UPDATE by digest (level: TestTheLogoutTheTouchAndTheRequestRunAtReadCommitted)
-	"contrib/identity/browser.go: browser":            "TestATouchBlockedByAnEndWritesNothing",              // the touch of a browser session
+	"contrib/identity/pagelogin.go: useBrowser":       "TestATouchBlockedByAnEndWritesNothing",              // the touch of a browser session
 	"contrib/identity/passkey.go: passkeyOptions":     "TestThePasskeyOptionsInsertRunsAtReadCommitted",     // the blind challenge insert: no false pivot for another user's write (Passkey.opts_commutes)
 	"contrib/identity/session.go: pruneCodes":         "TestThePruneOfCodesRunsAtReadCommitted",             // the prune's delete of expired codes
 	"contrib/identity/session.go: prune":              "TestPasskeyChallengeIsReadByDigestOrByThePruneOnly", // the passkey challenges' prune, one chunk per transaction: a pruned row is one no ceremony could spend (Passkey.prune_invisible_run; level: TestThePasskeyChallengePruneRunsAtReadCommitted)

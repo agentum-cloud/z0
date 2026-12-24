@@ -1,0 +1,194 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/mail"
+	"github.com/agentum-cloud/z0/pgtest"
+)
+
+// webSeed is the example's seed with the rows the browser tests need: a note opens, and is made, after a sign-in of the last ten minutes only, and the list
+// of a person's consents after one with a second factor.
+func webSeed(t *testing.T) []byte {
+	t.Helper()
+	// the allow row beside each: a read is answered with the challenge when the request alone decides it, not a field of the record
+	rows := map[string]string{
+		"note": `[{"key":"recent-sign-in","when":{"all":[{"field":"$request.action","in":["get","create"]},{"field":"$request.auth_age","gt":600}]},"then":{"effect":"deny"}},
+			{"key":"persons-open","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}]`,
+		"oauth_grant": `[{"key":"second-factor","when":{"all":[{"field":"$request.action","eq":"list"},{"field":"$request.amr","lacks":"mfa"}]},"then":{"effect":"deny"}},
+			{"key":"persons-list","when":{"all":[{"field":"$request.action","eq":"list"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}]`,
+	}
+	var entries []map[string]any
+	if err := json.Unmarshal(seed, &entries); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		table, ok := e["table"].(map[string]any)
+		row, wanted := rows[e["resource"].(string)]
+		if !ok || !wanted {
+			continue
+		}
+		var first []any
+		if err := json.Unmarshal([]byte(row), &first); err != nil {
+			t.Fatal(err)
+		}
+		table["rows"] = append(first, table["rows"].([]any)...)
+		delete(rows, e["resource"].(string))
+	}
+	if len(rows) > 0 {
+		t.Fatalf("the seed has no table for %v", rows)
+	}
+	b, err := json.Marshal(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// webApp serves this app as main wires it over TLS on https://localhost, on a database of its own, with one route of the tests', and gives its address.
+func webApp(t *testing.T) string {
+	t.Helper()
+	files, _ := filepath.Glob("z0/migrations/*.sql")
+	slices.Sort(files)
+	var ddl []string
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ddl = append(ddl, string(b))
+	}
+	pool, err := pgxpool.New(t.Context(), pgtest.FromDDL(t, ddl...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	srv := httptest.NewUnstartedServer(nil)
+	base := "https://localhost" + srv.Listener.Addr().String()[strings.LastIndex(srv.Listener.Addr().String(), ":"):]
+	id, err := users(t.Context(), pool, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(id.Close)
+	pages, err := screens(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, mailPlugin := mail.New(func(context.Context, mail.Message) error { return nil })
+	app, err := z0.New(resources(), id.Plugin(), pages, mailPlugin, people(t, pool), z0.WithSeed(webSeed(t)), z0.WithPool(pool), z0.WithAuth(base, id.Verify, id.Issuer()),
+		z0.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	srv.Config.Handler = app
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	// every browser of the tests has one address, which the throttle of the sign-in counts
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for tick := time.NewTicker(200 * time.Millisecond); ; {
+			select {
+			case <-ctx.Done():
+				tick.Stop()
+				return
+			case <-tick.C:
+				_, _ = pool.Exec(ctx, `DELETE FROM attempt`)
+			}
+		}
+	}()
+	t.Cleanup(func() { stop(); <-done })
+	return base
+}
+
+// people is a plugin of the tests alone. POST /test/person makes a person with a verified address, the password of these tests and one note, and answers
+// their id; POST /test/older makes the sign-ins of the person ?id= eleven minutes old. Whoever asks is answered: it is never an application's.
+func people(t *testing.T, pool *pgxpool.Pool) z0.Option {
+	t.Helper()
+	answer := func(w http.ResponseWriter, r *http.Request, fn func(ctx context.Context) (string, error)) {
+		out, err := fn(r.Context())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		_, _ = fmt.Fprint(w, out)
+	}
+	person := func(w http.ResponseWriter, r *http.Request) {
+		answer(w, r, func(ctx context.Context) (id string, err error) {
+			email := r.URL.Query().Get("email")
+			err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+				if e := tx.QueryRow(ctx, `INSERT INTO users (id, version, created_at, updated_at, email, email_key, email_verified_at, person)
+					VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, now(), true) RETURNING id::text`, email).Scan(&id); e != nil {
+					return e
+				}
+				if _, e := tx.Exec(ctx, `INSERT INTO password (user_id, hash, changed_at) VALUES ($1, $2, now())`, id, userHash); e != nil {
+					return e
+				}
+				_, e := tx.Exec(ctx, `INSERT INTO notes (id, version, created_at, updated_at, created_by, updated_by, text)
+					VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, 'Ask Lan about the lease of the new shop')`, id)
+				return e
+			})
+			return id, err
+		})
+	}
+	older := func(w http.ResponseWriter, r *http.Request) {
+		answer(w, r, func(ctx context.Context) (string, error) {
+			_, err := pool.Exec(ctx, `UPDATE token SET auth_time = now() - interval '11 minutes' WHERE actor_id = $1`, r.URL.Query().Get("id"))
+			return "older", err
+		})
+	}
+	_, o := z0.WithPlugin(z0.Plugin{Name: "test_people", Routes: []z0.Route{
+		{Method: http.MethodPost, Path: "/test/person", ID: "test_person", Public: true, Handler: http.HandlerFunc(person)},
+		{Method: http.MethodPost, Path: "/test/older", ID: "test_older", Public: true, Handler: http.HandlerFunc(older)},
+	}})
+	return o
+}
+
+// TestTheSignInInABrowser signs people in at this app with a browser (contrib/ui/web/e2e/sign-in.spec.ts, Playwright): `bin/check --web-e2e` sets
+// Z0_WEB_E2E, and any other run of this package skips it. Z0_UI_PICTURES=<folder> takes the pictures of the pages into that folder instead, and
+// Z0_WEB_FIREFOX=1 signs in with Firefox, which the gate does not run.
+func TestTheSignInInABrowser(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("Z0_WEB_E2E") == "" {
+		t.Skip("the browser tests run under bin/check --web-e2e")
+	}
+	project := []string{"--project=sign-in", "--project=sign-in-webkit"}
+	switch {
+	case os.Getenv("Z0_UI_PICTURES") != "":
+		project = []string{"--project=sign-in-pictures"}
+	case os.Getenv("Z0_WEB_FIREFOX") != "":
+		project = []string{"--project=sign-in-firefox"}
+	}
+	args := append([]string{"exec", "playwright", "test"}, project...)
+	if only := os.Getenv("Z0_WEB_E2E"); only != "1" { // a part of the title of the tests to run, for the one who writes them
+		args = append(args, "--grep", only)
+	}
+	cmd := exec.CommandContext(t.Context(), "pnpm", args...)
+	cmd.Dir = "../../contrib/ui/web" // the browser tests of the web package
+	cmd.Env = append(os.Environ(), "Z0_E2E_URL="+webApp(t))
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("the browser tests: %v", err)
+	}
+}

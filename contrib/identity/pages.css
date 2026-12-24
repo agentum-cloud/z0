@@ -84,6 +84,10 @@ p { margin: 0 0 1rem; }
 .note > :last-child { margin-bottom: 0; }
 form { margin: 0; }
 form + form { margin-top: 0.75rem; }
+.end { display: flex; justify-content: center; }
+.end button.text { margin: 0; }
+.field .muted { margin: 0.5rem 0 0; }
+#message::first-letter { text-transform: uppercase; }
 .field { margin-bottom: 1rem; }
 /* the button that shows the password stands beside the label and comes after the field for the keyboard */
 .password { display: grid; grid-template-columns: 1fr auto; align-items: end; }
@@ -140,6 +144,7 @@ button.text {
 }
 :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 a { color: inherit; text-underline-offset: 0.2em; }
+p a:not(.button) { display: inline-block; padding: 0.25rem 0; }
 .or { display: flex; align-items: center; gap: 0.75rem; margin: 1.25rem 0; color: var(--muted-foreground); font-size: 0.875rem; }
 .or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
 code { font-family: var(--font-mono-family); font-size: 0.875em; }

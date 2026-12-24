@@ -28,6 +28,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 const (
@@ -62,7 +63,7 @@ func TestMain(m *testing.M) {
 		}
 		z0.Run(schemas, append([]z0.Option{mod.Plugin()}, opts...)...) // exits
 	}
-	os.Exit(m.Run())
+	os.Exit(pgtest.Run(m))
 }
 
 // engine is the example's resources and those of the decision tables, with the options of the engine: the first start puts the tables of the

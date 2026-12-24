@@ -1,13 +1,16 @@
-# identity: users, login, API keys and a forgotten password in a z0 app
+# identity: users, login, API keys and a forgotten password in a z0 app, with screens
 
-A z0 app with users, through `contrib/identity` ([docs/identity.md](../../docs/identity.md)). `main.go` is the whole app, about 100 lines:
+A z0 app with users, through `contrib/identity` ([docs/identity.md](../../docs/identity.md)), who work with their notes at `/app`: z0 UI ([docs/ui.md](../../docs/ui.md)) behind
+the module's sign-in. `main.go` is the whole app, about 120 lines and the mail:
 
 - `User`: the module's user with one more column (`display_name`), by embedding `identity.User` next to `z0.Schema`.
 - `Note`: a resource whose rows (`seed.json`) read the actor (you see and change your own notes only: `e2e_test.go` checks that a second user sees none).
   Each operation has its own scope (`notes:read`, `notes:list`, `notes:create`, `notes:update`, `notes:patch`, `notes:delete`), `z0.Scopes(resources())` lists
   them and `identity.WithScopes` takes that list; z0 holds a key or a client's token to the scope of the operation, so no row asks for it.
-- `identity.New`, then `z0.Run` with the module's `Options()` and `z0.WithAuth(resource, id.Verify, id.Issuer())`. `/auth/signup`, `/auth/login`,
-  `/auth/otp`, `/auth/otp/verify`, `/auth/token` and `/auth/revoke` are the module's routes, `POST /users/{id}/change_password` and `/users/{id}/request_email_change` its overrides of two actions of `user`; a key is core's `POST /api_keys`.
+- `ui.New([]z0.Interface{Note{}}, ui.WithSession(id.Session()), ui.WithLogout("/end_session"))`: the screens, the sign-in in front of them and the sign-out. `Config.Issuer`
+  turns the pages of the sign-in on and makes the app an authorization server; who may sign up is then a client's mode, so a sign-up names one, `notes`, a record of `seed.json`.
+- `identity.New`, then `z0.Run` with the module's `Plugin()` and `z0.WithAuth(resource, id.Verify, id.Issuer())`. `/auth/signup`, `/auth/login`,
+  `/auth/otp`, `/auth/otp/verify`, `/token` and `/revoke` are the module's routes, `POST /users/{id}/change_password` and `/users/{id}/request_email_change` its overrides of two actions of `user`; a key is core's `POST /api_keys`.
 - The `mail` plugin (`contrib/mail`) with a transport function that sends the mail with `net/smtp` to a local Mailpit, so you read the codes in a web inbox with no account anywhere (`Z0_SMTP_ADDR=print` prints them to the terminal instead). A real server needs `smtp.PlainAuth` and TLS from your own configuration: the comment above `sender` says so.
 
 It is a module of its own (`replace` lines point at this checkout), so z0 itself imports no password library. There is no `.env`, and no secret in
@@ -21,7 +24,7 @@ Needs Go, docker (for the database and Mailpit) and curl; python3 only for the h
 cd examples/identity
 docker compose -p z0-identity-example up -d --wait       # PostgreSQL 18 on 127.0.0.1:5480, database z0; Mailpit: SMTP 127.0.0.1:1025, inbox http://127.0.0.1:8025
 for f in z0/migrations/*.sql; do                          # apply the migrations in the order of their names
-  docker compose -p z0-identity-example exec -T db psql -U z0 -d z0 -v ON_ERROR_STOP=1 -q -1 < "$f"
+  docker compose -p z0-identity-example exec -T db psql -U z0 -d z0 -v ON_ERROR_STOP=1 -q < "$f"
 done
 export APP_KEK=$(openssl rand -hex 32)                     # the key encryption key: keep it (an .env file out of git); a new one opens nothing sealed before
 DATABASE_URL=postgres://z0:z0@127.0.0.1:5480/z0 go run .   # serves on http://localhost:8080; the mail goes to Mailpit
@@ -38,7 +41,7 @@ B=http://localhost:8080; J='Content-Type: application/json'
 j() { python3 -c 'import sys,json; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
 
 # 1. sign up: the answer is the same whether the address is new or taken. Open http://127.0.0.1:8025: the mail to ann@example.com holds the 8-digit code
-CH=$(curl -s $B/auth/signup -H "$J" -d '{"email":"ann@example.com","password":"correct horse battery"}' | j challenge)
+CH=$(curl -s $B/auth/signup -H "$J" -d '{"client_id":"notes","email":"ann@example.com","password":"correct horse battery"}' | j challenge)
 
 # 2. prove the address with that code (this answers a login too); a login before this is a 401
 curl -s $B/auth/otp/verify -H "$J" -d '{"challenge":"'$CH'","email":"ann@example.com","purpose":"verify","code":"12345678"}'
@@ -64,6 +67,9 @@ CH=$(curl -s $B/auth/otp -H "$J" -d '{"email":"ann@example.com","purpose":"reset
 curl -s $B/auth/otp/verify -H "$J" -d '{"challenge":"'$CH'","email":"ann@example.com","purpose":"reset","code":"<the code of the reset mail>","password":"a new password 123"}'
 curl -s -o /dev/null -w '%{http_code}\n' $B/notes -H "Authorization: Bearer $KEY"      # 401
 ```
+
+Now open http://localhost:8080/app in Chrome or Firefox (Safari keeps no `Secure` cookie from `http://localhost`) and sign in as ann@example.com with the last password: the
+note made in step 3 is there. The screens read; they do not write yet. An example has no page to sign up: steps 1 and 2 are how a person comes in.
 
 A login is limited to 5 attempts per 15 minutes for one email from one address, a good login too: a sixth one is a 429 with `Retry-After`.
 

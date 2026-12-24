@@ -105,7 +105,7 @@ func TestThePolicyOfAPageAllowsItsOwnStyleAlone(t *testing.T) {
 			if !strings.HasSuffix(strings.TrimSpace(body), "</html>") || !strings.Contains(body, "Notes &amp; &lt;b&gt;co&lt;/b&gt;") {
 				t.Errorf("%s: the page is not whole, or does not name the application: %s", name, body)
 			}
-			if link := strings.Contains(body, `href="/login?return=%2Fapp"`) || strings.Contains(body, `href="/app"`); link != (paged && (name == "error" || name == "signedout" || name == "stayed")) {
+			if link := strings.Contains(body, `href="/login?return=%2Fapp"`) || strings.Contains(body, `href="/app"`); link != (paged && (name == "error" || name == "signedout" || name == "stayed" || name == "account")) {
 				t.Errorf("%s, with pages %v: a link to the application's pages: %v", name, paged, link)
 			}
 		}

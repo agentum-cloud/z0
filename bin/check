@@ -34,7 +34,8 @@
 #                              gate sets it) makes a missing node_modules a failure, not a skip.
 #   bin/check --web-e2e        the browser gate of contrib/ui: a real app over TLS on the PostgreSQL of the tests (TestTheAppInABrowser of
 #                              examples/orders), used by Playwright in Chromium and WebKit: the policy, the console, axe, the geometry, the theme,
-#                              the keyboard, every link and button of the shell. About 20 s. It needs node_modules and the two browsers
+#                              the keyboard, every link and button of the shell; then the sign-in of contrib/identity in front of the pages
+#                              (TestTheSignInInABrowser of examples/identity). About 50 s. It needs node_modules and the two browsers
 #                              (pnpm exec playwright install chromium webkit); without them it says so and is skipped, and Z0_WEB=1 makes that a
 #                              failure. The full gate runs it too, after the tests.
 #
@@ -143,6 +144,7 @@ web_e2e() {
 	if [ ! -d contrib/ui/web/node_modules ]; then why="no contrib/ui/web/node_modules"; else why=$(cd contrib/ui/web && node scripts/browsers.mjs) && why=; fi
 	if [ -z "$why" ]; then
 		(export Z0_WEB_E2E=1; runnamed "web browser tests" tests examples/orders TestTheAppInABrowser)
+		(export Z0_WEB_E2E=1; runnamed "web browser tests of the sign-in" tests examples/identity TestTheSignInInABrowser)
 	elif [ "${Z0_WEB:-}" = 1 ]; then
 		echo "bin/check: $why"; exit 1
 	else

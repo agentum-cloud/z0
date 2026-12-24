@@ -1,13 +1,14 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// The browser gate (`bin/check --web-e2e`, docs/contributing.md). The app is started by a Go test, TestTheAppInABrowser of examples/orders, which gives
-// its address in Z0_E2E_URL and runs this: nothing here starts a server.
+// The browser gate (`bin/check --web-e2e`, docs/contributing.md). The app is started by a Go test, TestTheAppInABrowser of examples/orders or
+// TestTheSignInInABrowser of examples/identity, which gives its address in Z0_E2E_URL and runs this: nothing here starts a server.
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { defineConfig, devices } from '@playwright/test'
 
 const screens = /(screens|shell)\.spec\.ts$/
+const signIn = /sign-in\.spec\.ts$/
 
 export default defineConfig({
   testDir: 'e2e',
@@ -32,6 +33,11 @@ export default defineConfig({
     { name: 'webkit', testMatch: screens, use: { ...devices['Desktop Safari'], screenshot: 'off' } },
     // It changes the theme of the app, which every page reads: after the others.
     { name: 'theme', testMatch: /theme\.spec\.ts$/, dependencies: ['chromium', 'webkit'], use: devices['Desktop Chrome'] },
-    { name: 'pictures', testMatch: /pictures\.spec\.ts$/, use: devices['Desktop Chrome'] },
+    { name: 'pictures', testMatch: /\/pictures\.spec\.ts$/, use: devices['Desktop Chrome'] },
+    // The sign-in of contrib/identity: another app, TestTheSignInInABrowser of examples/identity. Firefox is run by hand (Z0_WEB_FIREFOX=1).
+    { name: 'sign-in', testMatch: signIn, use: devices['Desktop Chrome'] },
+    { name: 'sign-in-webkit', testMatch: signIn, use: { ...devices['Desktop Safari'], screenshot: 'off' } },
+    { name: 'sign-in-firefox', testMatch: signIn, grep: /the password/, use: devices['Desktop Firefox'] },
+    { name: 'sign-in-pictures', testMatch: /sign-in-pictures\.spec\.ts$/, use: devices['Desktop Chrome'] },
   ],
 })

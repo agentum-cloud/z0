@@ -1,0 +1,204 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// What the browser tests of the sign-in share: the people of examples/identity/web_test.go, the forms of the pages of contrib/identity, and those pages.
+import { createHash, createHmac, randomUUID } from 'node:crypto'
+import type { Page } from '@playwright/test'
+import { expect } from './page'
+
+const PASSWORD = 'correct horse battery'
+
+export interface Person {
+  readonly id: string
+  readonly email: string
+}
+
+/** Makes a person with a password and one note. */
+export async function person(page: Page): Promise<Person> {
+  const email = `lan.${randomUUID().slice(0, 8)}@example.com`
+  const made = await page.request.post(`/test/person?email=${encodeURIComponent(email)}`)
+  expect(made.status()).toBe(200)
+  return { id: await made.text(), email }
+}
+
+/** Makes the sign-ins of the person eleven minutes old. */
+export async function older(page: Page, who: Person): Promise<void> {
+  expect((await page.request.post(`/test/older?id=${who.id}`)).status()).toBe(200)
+}
+
+/** Fills the form of the login page and sends it. */
+export async function password(page: Page, who: Person, word = PASSWORD): Promise<void> {
+  await page.getByLabel('Email').fill(who.email)
+  await page.getByLabel('Password', { exact: true }).fill(word)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+}
+
+export const heading = (page: Page, name: string) => expect(page.getByRole('heading', { level: 1, name, exact: true })).toBeVisible()
+
+/** Signs in with the password, from the page of the app at `path`. */
+export async function signIn(page: Page, who: Person, path = '/app/notes'): Promise<void> {
+  await page.goto(path)
+  await heading(page, 'Sign in')
+  await password(page, who)
+  await expect(page).toHaveURL(new RegExp(`${path.replaceAll('?', '\\?')}$`))
+}
+
+/** The code of an authenticator (RFC 6238) for a secret in letters, `steps` steps of 30 seconds from now. */
+export function code(secret: string, steps = 0): string {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
+  const bits = Array.from(secret, (letter) => alphabet.indexOf(letter).toString(2).padStart(5, '0')).join('')
+  const key = Buffer.from((bits.match(/.{8}/g) ?? []).map((byte) => Number.parseInt(byte, 2)))
+  const counter = Buffer.alloc(8)
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000) + steps))
+  const mac = createHmac('sha1', key).update(counter).digest()
+  const at = (mac.at(-1) ?? 0) & 15
+  return String((mac.readUInt32BE(at) & 0x7fffffff) % 1_000_000).padStart(6, '0')
+}
+
+const MFA = 'http://schemas.openid.net/pape/policies/2007/06/multi-factor'
+
+/** Opens the enrolment of a second factor, from the login that says the person has none, and gives the secret the page shows. */
+async function setUp(page: Page, back = '/app/notes'): Promise<string> {
+  await page.goto(`/login?${new URLSearchParams({ return: back, acr_values: MFA }).toString()}`)
+  await page.getByRole('button', { name: 'Set up a second factor' }).click()
+  await heading(page, 'Set up a second factor')
+  return page.locator('#totp_secret').innerText()
+}
+
+/** Sets a second factor up to its end, with the code of the step before, so that the code of this step still signs in. */
+export async function secondFactor(page: Page, back = '/app/notes'): Promise<string> {
+  const secret = await setUp(page, back)
+  await page.getByLabel('Code of your authenticator').fill(code(secret, -1))
+  await page.getByRole('button', { name: 'Turn it on and continue' }).click()
+  await heading(page, 'Keep your recovery codes')
+  await page.getByRole('button', { name: 'I have saved them, continue' }).click()
+  await expect(page).toHaveURL(new RegExp(`${back}$`))
+  return secret
+}
+
+export async function signOut(page: Page): Promise<void> {
+  await page.goto('/end_session')
+  await heading(page, 'Sign out?')
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await heading(page, 'Signed out')
+}
+
+/** The address of an application that asks to act for the person: the client of the seed of examples/identity. */
+function application(): string {
+  const challenge = createHash('sha256').update(randomUUID()).digest('base64url')
+  const asked = { response_type: 'code', client_id: 'notes', redirect_uri: 'http://localhost:3000/callback', scope: 'openid', state: 's', code_challenge: challenge, code_challenge_method: 'S256' }
+  return `/authorize?${new URLSearchParams(asked).toString()}`
+}
+
+export interface SignInPage {
+  readonly name: string
+  /** Opens the page; `forgive` takes the lines the browser writes for an answer that is no 200. */
+  readonly show: (page: Page, watch: { readonly forgive: (line: RegExp) => void }) => Promise<void>
+}
+
+/** Every page of contrib/identity, each for a person of its own. */
+export const PAGES: readonly SignInPage[] = [
+  {
+    name: 'login',
+    show: async (page) => {
+      await page.goto('/app/notes')
+      await heading(page, 'Sign in')
+    },
+  },
+  {
+    name: 'login-failed',
+    show: async (page, watch) => {
+      watch.forgive(/401/)
+      await page.goto('/app/notes')
+      await password(page, await person(page), 'not the password')
+      await expect(page.getByRole('alert')).toBeVisible()
+    },
+  },
+  {
+    name: 'login-no-factor',
+    show: async (page) => {
+      const who = await person(page)
+      await signIn(page, who)
+      await page.goto(`/login?${new URLSearchParams({ return: '/app/notes', acr_values: MFA }).toString()}`)
+      await expect(page.getByText('You have no second factor yet.')).toBeVisible()
+    },
+  },
+  {
+    name: 'second-factor',
+    show: async (page) => {
+      const who = await person(page)
+      await signIn(page, who)
+      await secondFactor(page)
+      await page.goto('/login?return=%2Fapp%2Fnotes')
+      await password(page, who)
+      await heading(page, 'Second factor')
+    },
+  },
+  {
+    name: 'second-factor-failed',
+    show: async (page, watch) => {
+      watch.forgive(/401/)
+      await PAGES[3]?.show(page, watch)
+      await page.getByLabel('Code').fill('000000')
+      await page.getByRole('button', { name: 'Continue' }).click()
+      await expect(page.getByRole('alert')).toBeVisible()
+    },
+  },
+  {
+    name: 'enrolment',
+    show: async (page) => {
+      await signIn(page, await person(page))
+      await setUp(page)
+    },
+  },
+  {
+    name: 'recovery-codes',
+    show: async (page) => {
+      await signIn(page, await person(page))
+      const secret = await setUp(page)
+      await page.getByLabel('Code of your authenticator').fill(code(secret))
+      await page.getByRole('button', { name: 'Turn it on and continue' }).click()
+      await heading(page, 'Keep your recovery codes')
+    },
+  },
+  {
+    name: 'consent',
+    show: async (page) => {
+      await page.goto(application())
+      await password(page, await person(page))
+      await heading(page, 'Allow access?')
+    },
+  },
+  {
+    name: 'account',
+    show: async (page) => {
+      await signIn(page, await person(page))
+      await secondFactor(page)
+      await page.goto('/account')
+      await heading(page, 'Your account')
+    },
+  },
+  {
+    name: 'sign-out',
+    show: async (page) => {
+      await signIn(page, await person(page))
+      await page.goto('/end_session')
+      await heading(page, 'Sign out?')
+    },
+  },
+  {
+    name: 'signed-out',
+    show: async (page) => {
+      await signIn(page, await person(page))
+      await signOut(page)
+    },
+  },
+  {
+    name: 'error',
+    show: async (page, watch) => {
+      watch.forgive(/400/)
+      await page.goto('/login?request=gone')
+      await expect(page.getByRole('alert')).toBeVisible()
+    },
+  },
+]

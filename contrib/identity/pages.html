@@ -1,11 +1,11 @@
-{{/* Copyright 2026 Agentum Cloud, LLC
-     SPDX-License-Identifier: Apache-2.0
-
-     The pages of the module (pages.go): html/template escapes every value, there is no external asset, and the one script is passkeyScript, on the
+<!-- Copyright 2026 Agentum Cloud, LLC
+     SPDX-License-Identifier: Apache-2.0 -->
+{{/* The pages of the module (provider.go): html/template escapes every value, there is no external asset, and the one script is passkeyScript, on the
      login and the second-step pages only. The ids and the words "Login Form", "Signed out" and the texts of #message are a contract: the OpenID
      conformance suite and browser tests find the pages and their fields by them (username, password, submit_button, deny_button, message). */}}
 {{define "head"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{.}} &middot; {{app}}</title><style>/*style*/</style></head>{{end}}
 {{define "foot"}}</div></main></body></html>{{end}}
+{{define "back"}}{{with home}}<p><a class="button second" id="home_link" href="{{.}}">Go back to {{app}}</a></p>{{end}}{{end}}
 {{define "again"}}{{with signin}}<p><a class="button second" id="signin_link" href="{{.}}">Sign in</a></p>{{end}}{{end}}
 
 {{define "login"}}{{template "head" "Login Form"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Sign in</h1>
@@ -33,7 +33,7 @@
 {{define "mfa_enrol"}}{{template "head" "Set up a second factor"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Set up a second factor</h1>
 <p>Add this key to an authenticator app on your phone, then type the code the app shows.</p>
 <p><code class="secret" id="totp_secret">{{.Secret}}</code></p>
-<p class="muted">On your phone? <a id="totp_link" href="{{otpauth .URI}}">Open it in an authenticator app on this device</a></p>
+<p class="muted">The app is on this device? <a id="totp_link" href="{{otpauth .URI}}">Open the key in it</a></p>
 {{if .Failed}}<p id="error" class="error" role="alert">The code is wrong, used or expired. Check the key in the app and try the next code.</p>{{end}}
 <form method="post" action="/mfa/enrol"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="challenge" value="{{.Challenge}}">
 <div class="field"><label for="totp_code">Code of your authenticator</label><input id="totp_code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required{{if .Failed}} autofocus aria-invalid="true" aria-describedby="error"{{end}}></div>
@@ -56,7 +56,7 @@
 <form method="post" action="/consent"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="kind" value="{{.Kind}}">
 <button id="submit_button" name="decision" value="approve" type="submit">Allow</button>
 <button id="deny_button" class="second" name="decision" value="deny" type="submit">Deny</button></form>
-<form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button id="logout_button" class="text" type="submit">Sign out</button></form>{{template "foot"}}{{end}}
+<form class="end" method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button id="logout_button" class="text" type="submit">Sign out</button></form>{{template "foot"}}{{end}}
 
 {{define "account"}}{{template "head" "Your account"}}<body><main class="wide"><p class="app">{{app}}</p><div class="card"><h1>Your account</h1>
 {{if .Notice}}<p id="notice" class="note">{{.Notice}}</p>{{end}}
@@ -67,7 +67,7 @@
 <h2>Sessions</h2><ul id="sessions" class="rows">
 {{range .Sessions}}<li><div>{{.Type}} since {{.CreatedAt.Format "2006-01-02 15:04 MST"}}{{if .Current}} <b>(this browser)</b>{{end}}</div>
 <form method="post" action="/account/end"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><button class="second" type="submit">{{if .Current}}Sign out{{else}}End{{end}}</button></form></li>
-{{end}}</ul>{{template "foot"}}{{end}}
+{{end}}</ul>{{template "back"}}{{template "foot"}}{{end}}
 
 {{define "logout"}}{{template "head" "Sign out"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Sign out?</h1>
 <p id="question">Do you want to sign out of this browser?</p>{{if .RedirectHost}}<p id="redirect_host">After you sign out, you are sent to <code>{{.RedirectHost}}</code>.</p>{{end}}
@@ -75,6 +75,6 @@
 <button id="submit_button" name="decision" value="yes" type="submit">Sign out</button>
 <button id="deny_button" class="second" name="decision" value="no" type="submit">Stay signed in</button></form>{{template "foot"}}{{end}}
 
-{{define "stayed"}}{{template "head" "Still signed in"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Still signed in</h1><p id="message">You are still signed in.</p>{{with home}}<p><a class="button second" id="home_link" href="{{.}}">Go back to {{app}}</a></p>{{end}}{{template "foot"}}{{end}}
+{{define "stayed"}}{{template "head" "Still signed in"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Still signed in</h1><p id="message">You are still signed in.</p>{{template "back"}}{{template "foot"}}{{end}}
 {{define "signedout"}}{{template "head" "Signed out"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Signed out</h1><p id="message">You are signed out of this browser.</p>{{template "again"}}{{template "foot"}}{{end}}
 {{define "error"}}{{template "head" "Error"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>This did not work</h1><p id="message" role="alert">{{.}}</p>{{template "again"}}{{template "foot"}}{{end}}

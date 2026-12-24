@@ -11,8 +11,17 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - `ui.WithName(name)` says what the application is called, and `ui.WithBreakpoint(px)` the width under which the menu is a sheet (768 by default). The page says who is signed in by the claims `name` and `email` of the session's verifier, else by the actor.
 - The pages of pkg.go.dev for `z0` and `cmd/z0` are in parts, with links, and there is an example of an action and the rule about it.
 - `bin/check --web-e2e` opens a real app in Chromium and WebKit and uses it ([docs/contributing.md](docs/contributing.md)).
+- People sign in to z0 UI with `contrib/identity`: `ui.WithSession(id.Session())` is the one line (Experimental, [docs/identity.md](docs/identity.md#the-pages-of-your-application-z0-ui)). With a password, a passkey or a second factor they come back to the address they asked, and never to another site. It needs `Config.Issuer`. `examples/identity` is an app wired so.
+- When a rule asks a newer sign-in, or one with a second factor, z0 UI says so and leads to the login and back; nothing runs by itself. A person with no second factor is told so at the login, and can set one up there.
+- `identity.WithAppName(name)` is what the module's pages call the application, and `identity.WithPagesPrefix(prefix)` where your pages are, when that is not `/app`.
 
 ### Changed
+
+- The pages of `contrib/identity` (login, second step, enrolment, recovery codes, consent, sign-out, account, error) have a look: that of z0 UI's default theme, in light and dark, on a phone and a desk. Their ids and fields are the same. A password can be shown. The title of the login is still "Login Form"; its heading is "Sign in". Pages an app writes itself (`WithPageHandler`) are not touched; `Page` has two new fields, `Username` and `NoFactor`.
+- A person's own account routes (password, address, second factor, passkeys, the end of the other sessions) take the browser session of the pages as they take an access token. A key is still made with an access token only.
+- The last use of a browser session is written, at most once a minute, only when the table of `session` allows the person then. A session it refuses is not ended, and is no longer kept alive by a visit of `/account`.
+- The CSRF cookie of the sign-in pages is kept from one page to the next, so a second login tab no longer breaks the form of the first.
+- `examples/identity` is its own authorization server now: a sign-up names the client `notes`, and the token and revocation endpoints are `/token` and `/revoke`. Its README applied each migration with `psql -1`, which refuses the one that makes an index concurrently.
 
 - The menu of `contrib/ui` holds the resources given to `ui.New` first. Give it the application's own list (`schema.All`), not a list with the resources of modules in it.
 - The policy of the page (`Content-Security-Policy`) admits a `<style>` element that carries the nonce of the request, and a font of the app itself. An inline style without the nonce is refused as before.

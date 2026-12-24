@@ -26,7 +26,7 @@ pnpm install --frozen-lockfile
 | `pnpm run build` | production build into `../dist` (what the Go module embeds) |
 | `pnpm run test` | Vitest alone (`pnpm --filter @agentum-cloud/z0-sdk run test`: the SDK's tests alone) |
 | `pnpm run types` | the types of the SDK's test fixtures, from the recorded OpenAPI document |
-| `sh scripts/pictures.sh <folder>` | takes a picture of each screen of a real app into the folder: 390, 768 and 1440 pixels, light and dark |
+| `sh scripts/pictures.sh <folder>` | takes a picture of each screen of a real app into the folder: 390, 768 and 1440 pixels, light and dark; with `identity` after the folder, of each page of the sign-in |
 | `pnpm run headless` | packs the SDK, installs the archive in a folder outside the workspace (from the registry) and runs the program of its README there, in Node alone |
 
 From the repository root, `bin/check --web` runs `web`, `repro` and `licenses` in that order (see `docs/contributing.md`). CI runs `headless` beside it.

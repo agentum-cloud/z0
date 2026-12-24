@@ -223,7 +223,8 @@ func (m *Identity) readBrowser(ctx context.Context, digest string) (bs bsession,
 // refusal (errSessionRefused) or a failure of the question or of the write; used is false for a session that is dead at the write.
 //
 // Two transactions: the question in a REPEATABLE READ READ ONLY one (it decides what a read shows; [z0.AllowedIn]), then the write (touchSQL) at READ
-// COMMITTED. Anomaly admitted, and bounded: a table that takes the allowance away between the two is met at the next question, within a minute.
+// COMMITTED. Anomaly ruled out at the write: a use that revives a session an end has just ended (touchSQL waits for the row and checks it again at its
+// latest version). Anomaly admitted, and bounded: a table that takes the allowance away between the two is met at the next question, within a minute.
 //
 // Law: PageLogin.table_cuts_page_session
 // The control, a use that asks nothing: PageLogin.touch_unasked_outlives.
