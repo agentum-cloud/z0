@@ -348,7 +348,11 @@ func (m *Identity) enrolPage(w http.ResponseWriter, r *http.Request, id, challen
 	_, text, uri, err := m.enrolSecret(r.Context(), challenge, true)
 	switch {
 	case errors.Is(err, errEnrolGone), errors.Is(err, errFactorOn):
-		m.errorPageOf(w, http.StatusUnauthorized, "this sign-in has expired or ended, or the code was wrong too often: sign in again", id)
+		next := "start again from the application"
+		if m.isReturn(id) {
+			next = "sign in again"
+		}
+		m.errorPageOf(w, http.StatusUnauthorized, "this sign-in has expired or ended, or the code was wrong too often: "+next, id)
 	case err != nil:
 		m.busyPage(w, err)
 	default:

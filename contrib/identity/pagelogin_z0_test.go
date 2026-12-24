@@ -796,7 +796,7 @@ func TestTheDirectRowMatchesAPersonAtAPage(t *testing.T) {
 		t.Errorf("a row that names every other kind: %d %s, want 403", a.code, a.body)
 	}
 	narrow(t, r.srv.URL, tableOf("api_key", "", fmt.Sprintf(direct, `,{"field":"$request.token","in":["session","access","key","oauth"]}`), moduleEndsKeys))
-	if a := b.call(t, "POST", "/api_keys", `{"name":"k","kind":"agent","scopes":"notes:read","audience":"`+resource+`"}`); a.code != 403 || r.count(t, `SELECT count(*) FROM token WHERE kind = 'key'`) != 0 {
+	if a := b.call(t, "POST", "/api_keys", `{"name":"k","kind":"agent","scopes":"notes:read","audience":"`+resource+`"}`); a.code != 403 || r.count(t, `SELECT count(*) FROM api_keys`) != 0 {
 		t.Errorf("a key made from a page under the direct row: %d %s, want 403 and no key", a.code, a.body)
 	}
 }

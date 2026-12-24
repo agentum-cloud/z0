@@ -393,11 +393,14 @@ func TestAStepOfASessionEndsWithIt(t *testing.T) {
 				}
 				id, ch, secret := enrolPageOf(t, w, http.StatusOK)
 				end(t, a, p)
-				token := thief.csrf(t, id)
-				if got := thief.enrol(id, ch, "000000", token); strings.Contains(got.Body.String(), `id="totp_secret"`) != live {
-					t.Errorf("the secret is shown again: %d, want %v", got.Code, live)
+				shown := thief.enrol(id, ch, "000000", thief.csrf(t, id))
+				if strings.Contains(shown.Body.String(), `id="totp_secret"`) != live {
+					t.Errorf("the secret is shown again: %d, want %v", shown.Code, live)
 				}
-				got := thief.enrol(id, ch, totpNow(t, p, secret), token)
+				if live == strings.Contains(shown.Body.String(), "start again from the application") {
+					t.Errorf("what the page of the first code says: %s", shown.Body.String())
+				}
+				got := thief.enrol(id, ch, totpNow(t, p, secret), thief.cookies[cookieCSRF]) // the browser's token as it is after that page
 				if (got.Code == http.StatusOK) != live || (thief.cookies[cookieSession] != "") != live {
 					t.Errorf("the code: %d, a session %v, want one %v", got.Code, thief.cookies[cookieSession] != "", live)
 				}
