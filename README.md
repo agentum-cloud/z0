@@ -22,7 +22,7 @@ Much of it was written with AI, so [it is checked hard](#why-trust-it).
 
 ## Why z0 exists
 
-AI can build an app in an afternoon. Who checks the code?
+AI can build an app in an afternoon. Who checks it?
 
 In a general framework, your AI writes every endpoint, every permission check and every test. It spends tokens to write them, and again
 each time it reads them. One forgotten check is a hole. A few months later the code is spaghetti that nobody controls, the AI included.
@@ -165,12 +165,12 @@ A hole in z0 is a hole in every app on it. It is also fixed once, and your app g
 - z0 enforces the rules you write. It cannot know that you wrote the right ones, or tell a person from an AI that holds that person's
   own token.
 
-More: [what z0 does not protect](docs/threat-model.md).
+[What z0 does not protect](docs/threat-model.md).
 
 ## What works today
 
-All but the admin UI is built and tested. The API, the rules and the agent tools are **Stable**: they change only with a
-warning. The rest **works, but may change** before 1.0 ("Experimental" in [stability](docs/stability.md)).
+All but the admin UI is built and tested. The API and agent tools are **Stable**: changed only with a warning. The
+rest, and how a rule is written, **works, but may change** before 1.0 ("Experimental" in [stability](docs/stability.md)).
 
 <details><summary>Every feature, its status and the test that holds it</summary>
 
