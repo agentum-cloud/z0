@@ -30,6 +30,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
   - A client's: the batch member `dry_run`, the OpenAPI member `x-z0-high-impact`, the value of a File field in an answer, the headers of a file answer, and the request header `Content-Disposition` of an upload.
   - An app's: the field type `z0.JSON`, and the sweep of the files nobody holds.
 - The other nineteen Experimental rows of v0.4.0 stay Experimental until v0.8.0 at the latest: v0.5.0 changed each, or what it follows, and each row says how.
+- `createApiClient` of `@z0/sdk`: `error` is typed as the problem document; a refusal that is no problem document (the page of a gateway, an empty body) is given as a problem with `code` `unreadable` and its own status; a path parameter `.` or `..` throws `ForeignHrefError`, since it would take the call out of the base.
 - The waiting time of a deprecation (two minor releases and six months) is for Promised items alone: an Experimental one may be changed or removed in any minor release, with a line here.
 
 ## v0.5.1 - 2026-12-24
