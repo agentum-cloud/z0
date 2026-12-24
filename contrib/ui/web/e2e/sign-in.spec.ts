@@ -19,6 +19,11 @@ function ask(page: Page, method: string, path: string, body?: unknown): Promise<
   )
 }
 
+// Firefox asks for /favicon.ico by itself, and the policy of the sign-in pages, which load nothing, blocks it. (The other two do not ask with no window.)
+test.beforeEach(({ browserName, watch }) => {
+  if (browserName === 'firefox') watch.forgive(/favicon\.ico/)
+})
+
 const notes = (page: Page) => expect(page.getByRole('row')).toHaveCount(2) // the head and the one note of the person
 
 test('the password signs in and comes back to the address that was asked', async ({ page }) => {
