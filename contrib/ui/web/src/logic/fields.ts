@@ -63,8 +63,8 @@ export function recordSections(fields: readonly FieldDoc[], doc: object): { read
   return { key: titleFirst(fields.filter((field) => field.writeOnly !== true)).flatMap(entry), system: STAMPS.map(systemField).flatMap(entry) }
 }
 
-// The fields every record has, which the service stamps.
-const STAMPS = ['id', 'created_at', 'updated_at', 'version'] as const
+// The fields the service stamps: every record has them, but for the time of its delete.
+const STAMPS = ['id', 'created_at', 'updated_at', 'deleted_at', 'version'] as const
 
 // The kinds whose value reads as the name of a record: a text (an enum is a string with options), an address, a whole or an exact number.
 // Not a Ref (an id is never a name), a time, a file, a JSON value or a Bool.
@@ -148,7 +148,7 @@ function titleFirst(fields: readonly FieldDoc[]): readonly FieldDoc[] {
 }
 
 /** A system field of every record (docs/hypermedia.md section 4), with its words for a person. */
-export function systemField(name: 'id' | 'created_at' | 'updated_at' | 'version'): FieldDoc {
+export function systemField(name: (typeof STAMPS)[number]): FieldDoc {
   switch (name) {
     case 'id':
       return { name, type: 'string', label: t('system.id') }
@@ -158,5 +158,7 @@ export function systemField(name: 'id' | 'created_at' | 'updated_at' | 'version'
       return { name, type: 'time', label: t('system.created') }
     case 'updated_at':
       return { name, type: 'time', label: t('system.updated') }
+    case 'deleted_at':
+      return { name, type: 'time', label: t('system.deleted') }
   }
 }

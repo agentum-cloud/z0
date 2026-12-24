@@ -21,11 +21,11 @@ const aud = "https://orders.test"
 func verify(_ context.Context, tok string) (z0.Principal, error) {
 	var scopes []string
 	for _, r := range []string{"customers", "orders", "products"} {
-		for _, a := range []string{"read", "list", "create", "update", "patch", "delete", "restore"} {
+		for _, a := range []string{"read", "list", "create", "update", "patch", "delete", "restore", "erase"} {
 			scopes = append(scopes, r+":"+a)
 		}
 	}
-	p := z0.Principal{Actor: tok, Scopes: append(scopes, "orders:pay"), Audience: []string{aud}}
+	p := z0.Principal{Actor: tok, Scopes: append(scopes, "orders:pay", "orders:ship", "orders:cancel"), Audience: []string{aud}}
 	switch tok {
 	case "ann", "bob":
 		p.Kind = z0.KindPerson

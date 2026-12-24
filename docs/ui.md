@@ -7,13 +7,14 @@ API. It is new and not finished ([stability](stability.md): Experimental).
 |---|---|
 | a menu of the lists this person may open, with the application's own first and z0's and the modules' in one group, "System" | columns, groups, menus and pages that an application declares in Go |
 | the list of a resource with its search, filters, order and columns ([below](#the-list)), and each record; a field the person may not see is not there | a filter kept under a name, a choice of columns that outlives the visit, choosing several rows |
+| the actions of a record that need no input, its delete, restore and erase, from the record and from its row ([below](#a-record-and-its-actions)) | creating and editing, and the actions that need an input; asking for the approval of a second person, and giving it |
 | light and dark, a theme stored as data, Inter hosted by the application | another font of your choice, a screen to edit the theme |
-| a desk and a phone, the keyboard, a screen for each thing that can go wrong | creating, editing, deleting, and the actions of a record: the pages read only |
+| a desk and a phone, the keyboard, words for each thing that can go wrong | |
 | the sign-in and the sign-out of `contrib/identity`, or a session of your own ([below](#the-pages)) | a page to sign up, to get back in after a forgotten password, or to manage one's account |
 
 A picture of each resource in the menu comes later too: every resource has the same icon. The words of the screens are English.
 
-The rest of this page has three parts: [the list](#the-list), the theme, which is data, and [the pages](#the-pages).
+The rest of this page has four parts: [the list](#the-list), [a record and its actions](#a-record-and-its-actions), the theme, which is data, and [the pages](#the-pages).
 
 ## The list
 
@@ -29,13 +30,47 @@ Every list has the tools its resource declares, with no code of the page's own. 
 | `Sort()` | the header of the column sorts, down, up and off |
 | `Title()` | the first column, which is the link to the record |
 
-The three most useful filters stand over the list (words first, then records, then days), and the others are under "Add filter". On a phone they are in a sheet with the order, and a record is its name with the next three things and their words. What was changed in the sheet is one step of the history: the back button closes the sheet and leaves the filters, and pressed again takes them away. On a small tablet the menu begins folded, so that there is room for a table.
+The three most useful filters stand over the list (words first, then records, then days), and the others are under "Add filter". On a phone they are in a sheet with the order, and a record is its name with the next three things and their words. What was changed in the sheet is one step of the history: the back button closes the sheet and leaves the filters. On a small tablet the menu begins folded, so that there is room for a table; folded, each list has the first letters of its name.
+
+**A list opens with the newest record first**, and says so over its rows. The API itself gives the oldest first when no order is asked: the page asks for `-created_at` in the call, because the `search` control offers it, and leaves it out of the address. Any other order is in the address, the oldest first (`sort=created_at`) too.
 
 A required field that no record of the first page shows is hidden from this person, so the list has no filter for it. Of an `Optional()` field the documents do not say whether it is hidden or empty: the list still offers its filter, and to a person who may not see the field every record is one without a value ("Empty" finds them all, a range finds nothing). No value is told that way, but the answer misleads. Where that matters, give the field no `Filter()`.
 
 **The address is the list.** The filters, the order and the page are in the address under the names of the API (`/app/orders?status_in=new,paid&sort=-updated_at`), so a reload, a bookmark and a link sent to a colleague give the same list, as far as the colleague may read it. What the address asks and the list does not offer is left out, and the page says so. The days of a Time field are those of the person's own clock, written into the address as instants, so a colleague in another time zone reads the same records.
 
 **Pages are turned**, with "Next" and "Previous", and not added below: each page then has an address, and the page stays as light at the tenth as at the first. The API gives no total, so the list says which rows are shown and whether there are more. A list one comes back to from a record is as it was left, at once, and is read again behind that: what has changed is drawn in its place, and a session that has ended leads to the login. Which columns are shown is kept until the page is loaded again, and is not in the address. Numbers are shown as the API gives them; a currency is not guessed.
+
+## A record and its actions
+
+A record shows its fields, a link to each list the document names (the orders of a customer), and what this person may do to it now. The page draws no action of its own: it reads the `_controls` of the document ([hypermedia.md](hypermedia.md#6-controls)), so what you declare in the schema and allow in the permission table is what a person gets:
+
+| In the schema | On the record, and in the `…` menu of its row |
+|---|---|
+| `Act("pay")` with no `Input` | a button "Pay" that runs at once |
+| the same with `HighImpact()` | "Pay…", which asks first |
+| an action with `Input` | nothing yet: the forms come later, as do creating and editing |
+| the delete, the restore and the erase every resource has | "Delete…" and "Erase…", which ask first, and "Restore" |
+
+The first two actions have buttons, those that run at once before those that ask; the others are in a menu, and what takes the record away is the last of it. On a phone they stand at the foot of the window. A row has the same actions, all in its menu.
+
+**A question names the record and says what will happen**, and its first button does nothing. The document says of an action that it is high impact and which field it changes, and not what it does, so the page can say no more: choose a name for the action that says it. While an action runs its button says so and takes no second press. Nothing is said to be done before the service says it. Then a line at the foot says it, with "Undo" when the answer offers a restore, and the record is drawn from the answer. A row that was changed keeps its place until the list is read again, one that no longer fits the filter and one that was deleted too.
+
+**An action that was not done says why, and what to do next:**
+
+| What happened | What the person reads |
+|---|---|
+| somebody changed the record first (412) | which fields are different, as they were and as they are, and the action again for the record as it is now; it is never sent by itself |
+| the answer was lost, or came from something in between (503 `outcome_unknown`, no connection, a 502) | that nobody knows whether it was done, what the record is now, and "Try again", which sends the same request with the same `Idempotency-Key`: it is done once at most |
+| other records name it (409 `referenced`) | that, with links to the lists they are in |
+| a rule refuses it (403) | that they may not, whom to ask, and the key of the row in words: `needs-two-approvals` is "Needs two approvals", so name a deny row for what the person must do |
+| a Hook refuses it (422) | the text of the Hook |
+| the session has ended, or is not enough (401) | that nothing was done, and the way to the login and back |
+
+An action that a rule refuses until a second person approves it is refused like any other: the document leaves its control out, and no answer says that it waits. The page cannot make the request, cite it, or show it on the record yet; [policy.md](policy.md#approvals) says how a program does.
+
+A token that lacks the scope of an action is still offered it by the documents, and is refused when it is pressed, with the name of the scope. A sign-in with no scope of the catalogue is judged by the table alone ([policy.md](policy.md#scopes)), so this is seen only where your session limits the scopes of a person.
+
+An action begins with a press and with nothing else: no address, no `#` and no step back runs one.
 
 ## The theme
 
@@ -104,7 +139,7 @@ A script runs only with the nonce of the request, never because it is of the sam
 
 A `<style>` element runs only with that nonce too. One part of the bundle makes one, the lock that keeps the page from scrolling behind an open menu, and it is given the nonce by name. A `style` attribute in markup is blocked. The bundle's own styling is the stylesheet file and the CSSOM, which the policy admits. The browser tests assert that no screen has a violation of the policy (`securitypolicyviolation` events and console errors), so a dependency that needs an inline style is found by a test, not by a user.
 
-The person chooses light, dark or the device's setting. The choice is in the cookie `z0_mode`, for a year, under the prefix: it is a preference and never a credential, and any other value counts as the device's. The server reads it and writes the class of the page, so a dark page does not flash white. A second cookie, `sidebar_state`, says whether the sidebar was left open.
+The person chooses light, dark or the device's setting. The choice is in the cookie `z0_mode`, for a year, under the prefix: it is a preference and never a credential, and any other value counts as the device's. The server reads it and writes the class of the page, so a dark page does not flash white. A second cookie, `sidebar_state`, says whether the sidebar was left open. A third, `z0_person`, holds a digest of whose page the browser was given last. When somebody else signs in from another tab, a page that is still open sees it and loads again, before it draws an answer that is theirs or changes anything in their name.
 
 The prefix (`ui.WithPrefix`) is a clean path of slash-separated segments of letters, digits and `-._~!$&'()*+,;=:@` (no escape, no space, no non-ASCII), so it is the same text in the page config and in the URL the browser asks; z0 refuses one that is equal to, under or over a resource, a name of z0 or a public path, and `New` refuses one that meets `/app-assets`.
 

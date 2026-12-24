@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useMemo, useState } from 'react'
+import { ActionOutcomes } from './components/action-dialog'
 import type { UIConfig } from './config'
 import { t } from './i18n'
 import { HypermediaContext } from './logic/client'
@@ -41,6 +42,7 @@ export function App({ config, transport }: { config: UIConfig; transport?: Trans
           <TitleContext value={setSaid}>
             <Shell config={config} menus={menus} path={path ?? ''} trail={trail}>
               <RoutePage route={route} config={config} menus={menus} listTitle={listTitle} />
+              <ActionOutcomes />
             </Shell>
           </TitleContext>
         </LoginContext>

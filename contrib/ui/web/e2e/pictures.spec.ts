@@ -3,7 +3,7 @@
 
 // The pictures of the screens, for a person to look at: `sh scripts/pictures.sh <folder>`. They are no test: nothing compares them.
 import type { Page } from '@playwright/test'
-import { SCREENS, expect, open, showList, test } from './page'
+import { SCREENS, type Screen, expect, make, open, showList, showOrder, test } from './page'
 
 const folder = process.env['Z0_UI_PICTURES'] ?? ''
 
@@ -59,7 +59,45 @@ const PICTURES = {
   },
   'two-fields': screen('a list searched by one of two fields'),
   columns: screen('the columns, open'),
-  record: screen('a record'),
+  record: screen('a record with its actions'),
+  'record-menu': screen('the other actions of a record, open'),
+  'record-lists': screen('a record with the lists it leads to'),
+  'record-running': async (page: Page) => {
+    await showOrder(page)
+    await page.route('**/pay', () => undefined) // the answer never comes
+    await page.getByRole('button', { name: 'Pay' }).click()
+    await expect(page.getByRole('main').getByRole('button', { name: 'Working…' })).toBeVisible()
+  },
+  'record-done': async (page: Page) => {
+    await showOrder(page)
+    await page.getByRole('button', { name: 'Pay' }).click()
+    await expect(page.getByText(/^Done: Pay/)).toBeVisible()
+    await page.waitForTimeout(400)
+  },
+  'ask-high-impact': screen('the question before an action with a high impact, open'),
+  'ask-delete': screen('the question before a delete, open'),
+  'ask-erase': screen('the question before an erase, open'),
+  deleted: async (page: Page, watch: Parameters<Screen['show']>[1]) => {
+    await screen('a record that was deleted a moment ago')(page, watch)
+    await page.waitForTimeout(400)
+  },
+  erased: screen('a record that was erased'),
+  'trouble-changed': screen('an action on a record that somebody changed first, open'),
+  'trouble-unknown': screen('an action nobody knows the end of, open'),
+  'trouble-refused': screen('an action a rule refuses, open'),
+  'trouble-referenced': screen('a delete that another record refuses, open'),
+  'trouble-sign-in': screen('an action that asks for a new sign-in, open'),
+  'row-menu': screen('the actions of a row, open'),
+  'row-deleted': async (page: Page) => {
+    const made = [await make(page), await make(page), await make(page)]
+    await open(page, 'lan', '/orders?number_prefix=LAN-')
+    const name = made[1]?.order.name ?? ''
+    await page.getByRole('button', { name: `Actions: ${name}` }).click()
+    await page.getByRole('menuitem', { name: 'Delete…' }).click()
+    await page.getByRole('button', { name: `Delete ${name}` }).click()
+    await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible()
+    await page.waitForTimeout(400)
+  },
   masked: screen('a list with fields the person may not see'),
   empty: screen('an empty list'),
   system: screen('a list of the system'),

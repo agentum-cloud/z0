@@ -1,8 +1,8 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-import { ChevronLeft, ChevronRight, ChevronsLeft, Inbox, SearchX, TriangleAlert, X } from 'lucide-react'
-import { type RefObject, use, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { ArrowDownUp, ChevronLeft, ChevronRight, ChevronsLeft, Inbox, SearchX, TriangleAlert, X } from 'lucide-react'
+import { type RefObject, use, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Notice } from '../components/notice'
 import { ProblemScreen } from '../components/problem'
 import { Button } from '../components/ui/button'
@@ -10,12 +10,14 @@ import { Skeleton } from '../components/ui/skeleton'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import { useRoom } from '../lib/use-room'
+import { type Changes, changesOf, latest } from '../logic/changes'
 import { useHypermedia } from '../logic/client'
 import { MAX_COLUMNS, listColumns } from '../logic/columns'
 import { clip } from '../logic/fields'
 import { type Listed, type Place, placeAfter, placesOf, readList } from '../logic/list'
 import { useLoad } from '../logic/load'
-import { NOTHING, type Query, nextSort, paramLabel, queryOf, readAddress, setCursor, setSort, sortKeys, sorting, writeAddress } from '../logic/search'
+import type { Row } from '../logic/rows'
+import { NOTHING, type Query, nextSort, paramLabel, queryOf, readAddress, setCursor, setSort, sortKeys, sortText, sorting, writeAddress } from '../logic/search'
 import { keep, visitOf } from '../logic/visit'
 import { PrefixContext, type Step, layerOf, navigate, stepNow, toHref, useLocation, useStep } from '../router'
 import type { Hypermedia } from '../sdk'
@@ -39,9 +41,19 @@ function changeOf(step: Step): unknown {
   return typeof step.note === 'object' && step.note !== null && 'change' in step.note ? step.note.change : undefined
 }
 
+/** The rows with what became of each record since they were read. One that is not there any more is left out; every other stays in its place. */
+function latestRows(changes: Changes, rows: readonly Row[]): readonly Row[] {
+  if (changes.size === 0) return rows
+  return rows.flatMap((row) => {
+    const item = latest(changes, row.item)
+    return item === undefined ? [] : [item === row.item ? row : { key: row.key, item }]
+  })
+}
+
 /** The list of a resource. What it shows is what its address says, and nothing else says it. `title` is what the menu calls the list. */
 export function List({ plural, title }: { plural: string; title: string }) {
-  const visit = visitOf(useHypermedia())
+  const hm = useHypermedia()
+  const visit = visitOf(hm)
   const prefix = use(PrefixContext)
   const step = useStep()
   const search = queryOf(useLocation())
@@ -117,30 +129,43 @@ export function List({ plural, title }: { plural: string; title: string }) {
     const kept = visit.kept.get(step.name)
     if (kept !== undefined) kept.opened = key
   }
-  const rows = page?.listed.rows ?? []
-  const draw = { plural, title, rows, columns, visible, busy, onOpen: open }
+  const changes = changesOf(hm)
+  const became = useSyncExternalStore(changes.subscribe, changes.get)
+  const asRead = page?.listed.rows
+  const rows = useMemo(() => latestRows(became, asRead ?? []), [became, asRead])
+  const draw = { plural, title, fields: basis?.fields ?? [], rows, columns, visible, busy, onOpen: open }
+  const order = can === undefined || basis === undefined || rows.length === 0 ? undefined : sortText(can, basis.fields, query)
   return (
     <section ref={root} className="flex min-w-0 flex-1 flex-col gap-4">
       <div className="flex min-h-8 items-start justify-between gap-4">
         <h1 className="min-w-0 text-2xl font-semibold tracking-tight break-words">
           <bdi>{title}</bdi>
         </h1>
-        {!narrow && (
-          <div className="flex shrink-0 items-center gap-2">
-            {/* here and not after the filters, where it stood on a line of its own when they filled theirs */}
-            {filtered && (
-              <Button variant="ghost" size="sm" onClick={reset}>
-                {t('list.reset')}
-                <X aria-hidden="true" />
-              </Button>
-            )}
-            {rows.length > 0 && <ColumnMenu columns={columns} visible={visible} onColumn={onColumn} />}
-          </div>
-        )}
+        <div className="flex min-h-8 shrink-0 items-center gap-2">
+          {/* it is seldom the order of a column in sight, so no header can say it */}
+          {order !== undefined && (
+            <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+              <ArrowDownUp aria-hidden="true" className="size-3.5" />
+              {order}
+            </p>
+          )}
+          {!narrow && (
+            <>
+              {/* here and not after the filters, where it stood on a line of its own when they filled theirs */}
+              {filtered && (
+                <Button variant="ghost" size="sm" onClick={reset}>
+                  {t('list.reset')}
+                  <X aria-hidden="true" />
+                </Button>
+              )}
+              {rows.length > 0 && <ColumnMenu columns={columns} visible={visible} onColumn={onColumn} />}
+            </>
+          )}
+        </div>
       </div>
       {basis !== undefined && (basis.first.size > 0 || filtered) && <ListToolbar basis={basis} query={query} change={change} onReset={reset} resets={resets} narrow={narrow} />}
       {leftOut.length > 0 && can !== undefined && <LeftOut names={[...new Set(leftOut.map((name) => paramLabel(can, name)))]} />}
-      <div ref={results} tabIndex={-1} className="flex scroll-mt-4 flex-col gap-4 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <div ref={results} data-home tabIndex={-1} className="flex scroll-mt-4 flex-col gap-4 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring">
         {loaded.state === 'loading' && page === undefined && <Loading />}
         {loaded.state === 'failed' && <ProblemScreen problem={loaded.problem} again={loaded.again} level={2} />}
         {loaded.state !== 'failed' && page !== undefined && rows.length > 0 && (

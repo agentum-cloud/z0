@@ -1,0 +1,61 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// What can be done to a record with one press. The `_controls` of its document are the one source, each known by its name and by nothing else.
+import { t } from '../i18n'
+import { type Control, type Doc, type FieldDoc, type WriteMethod, isWrite } from '../sdk'
+import { fieldLabel, formatValue, hasMember, isEnum, member, systemField, words } from './fields'
+
+export interface Action {
+  /** The name of the control. */
+  readonly name: string
+  readonly label: string
+  readonly control: Control<WriteMethod>
+  /** The person is asked before it runs. */
+  readonly asks: boolean
+  /** It takes the record away. */
+  readonly removes: boolean
+}
+
+const REMOVES: ReadonlySet<string> = new Set(['delete', 'erase'])
+/** Whether a control is one every resource may have, whose name is z0's (docs/hypermedia.md section 6); any other name is an action of the application. */
+export const isOwn = (name: string): boolean => REMOVES.has(name) || name === 'restore'
+
+const place = (action: Action): number => (action.removes ? 2 : action.asks ? 1 : 0)
+
+/**
+ * The actions of a record: those that run at once, then those that ask first, then what takes the record away. A control with a body (`type`) or with
+ * `fields` needs values, and a press has none, so it is not among them.
+ */
+export function actionsOf(doc: Doc): readonly Action[] {
+  const all = Object.entries(doc._controls ?? {}).flatMap(([name, control]): Action[] => {
+    if (!isWrite(control) || control.type !== undefined || (control.fields?.length ?? 0) > 0) return []
+    const removes = REMOVES.has(name)
+    return [{ name, label: isOwn(name) ? t(`action.${name}`) : words(name), control, asks: removes || control.high_impact === true, removes }]
+  })
+  return all.sort((a, b) => place(a) - place(b))
+}
+
+export const isDeleted = (doc: Doc): boolean => hasMember(doc, 'deleted_at')
+
+/** A value as a person reads it in a sentence. */
+export function valueText(field: FieldDoc, doc: Doc): string {
+  const text = formatValue(field, member(doc, field.name))
+  return isEnum(field) ? words(text) : text
+}
+
+/** What will happen, for the person who is asked. The document says that an action is high impact and which field it changes, and not to what. */
+export function consequences({ name, control }: Action, fields: readonly FieldDoc[], doc: Doc): readonly string[] {
+  const field = fields.find((one) => one.name === control.sets)
+  return [
+    ...(REMOVES.has(name) ? [t(`action.what-${name}`)] : []),
+    ...(control.high_impact === true && !REMOVES.has(name) ? [t('action.what-high-impact')] : []),
+    ...(field !== undefined && hasMember(doc, field.name) ? [t('action.what-sets', { field: fieldLabel(field), value: valueText(field, doc) })] : []),
+  ]
+}
+
+/** The fields whose value is another now, that it was deleted among them; what the person may not see is in neither document. */
+export function differences(fields: readonly FieldDoc[], before: Doc, now: Doc): readonly FieldDoc[] {
+  const text = (doc: Doc, field: FieldDoc) => JSON.stringify(member(doc, field.name))
+  return [...fields.filter((field) => field.writeOnly !== true), systemField('deleted_at')].filter((field) => text(before, field) !== text(now, field))
+}

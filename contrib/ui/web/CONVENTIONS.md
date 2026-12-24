@@ -17,6 +17,10 @@ reviewer. A change that needs an exception writes the reason next to the code an
   DropdownMenu. Take `shareNonce` out of `main.tsx` and `bin/check --web-e2e` reports `style-src-elem blocked inline` when the sheet opens. Another
   part that needs the nonce is named here with the test that shows it. The Command, the Popover and the Calendar need none. The Select of the registry
   would: Radix writes a `<style>` for its scroll bar, and the copy has no prop for the nonce. A choice of a few is a menu or `Choices`.
+  The toasts (`sonner`) write their stylesheet into a `<style>` element and take no nonce, so the build takes that out and `src/index.css` has it
+  (`vite.config.ts`; `src/build.test.ts` fails without it). Their place is `src/components/toasts.tsx`, ours, which says why it is no copy.
+- **An action of a record runs in one place** (`src/logic/run.ts`), from a press of a person. A screen draws `RecordActions` or `RowActions` and adds no
+  way of its own; what is asked and said is the one dialog of the page (`src/components/action-dialog.tsx`).
 - **A lint rule is turned off for one line** by `eslint-disable-next-line <rule> -- <reason>`. `z0/disable-needs-reason` checks that the rule and the
   reason are there; a directive with no rule name, and a rule config comment `/* eslint <rule>: off */`, are refused.
 - **Variants with `cva`, class merging with `cn()`** (`src/lib/cn.ts`). Behaviour comes from Radix primitives, never from a hand-made

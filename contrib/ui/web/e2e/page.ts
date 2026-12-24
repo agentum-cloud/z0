@@ -3,10 +3,14 @@
 
 // What every browser test shares: a page that is watched (a violation of the policy, an error of the console or of a script fails the test,
 // wherever it came from), the people who sign in, the screens, and the measures of a screen.
+import { randomUUID } from 'node:crypto'
 import { type Page, test as base, expect } from '@playwright/test'
 
-/** The people of examples/orders/webui_test.go: alice owns every record, carol reads two fields of an order and has no customer, dave may list nothing. */
-export type Who = 'alice' | 'carol' | 'dave'
+/**
+ * The people of examples/orders/webui_test.go: alice owns every record the app begins with, carol reads two fields of an order and has no customer, dave may
+ * list nothing. lan owns what a test makes to change it (`make`), and nobody else reads it: the lists of the others hold what they held.
+ */
+export type Who = 'alice' | 'carol' | 'dave' | 'lan'
 
 interface Watch {
   /** A line of the console this test causes on purpose: a browser says there that an answer was a 404. A violation of the policy or an error of a script is never forgiven. */
@@ -44,6 +48,71 @@ export { expect }
 /** Signs in as `who` through the login of the test and opens `path` of the app. */
 export async function open(page: Page, who: Who, path: string): Promise<void> {
   await page.goto(`/login?as=${who}&return=${encodeURIComponent(`/app${path}`)}`)
+}
+
+/** A record of lan's that a test has made. */
+export interface Made {
+  readonly name: string
+  /** Its path, in the app and in the API. */
+  readonly path: string
+}
+
+/** Asks the API as the page does, with the session of the page; these headers are the browser's to write. */
+async function call(page: Page, method: string, path: string, data?: object, version?: number): Promise<{ readonly status: number; readonly body: Record<string, unknown> }> {
+  const answer = await page.request.fetch(`/app/api${path}`, {
+    method,
+    headers: { 'sec-fetch-site': 'same-origin', ...(version === undefined ? {} : { 'If-Match': `"${String(version)}"` }) },
+    ...(data === undefined ? {} : { data }),
+  })
+  const text = await answer.text()
+  return { status: answer.status(), body: (text === '' ? {} : JSON.parse(text)) as Record<string, unknown> }
+}
+
+/** Signs in as lan and makes a customer of hers with one order, which is new; nobody else has them. */
+export async function make(page: Page): Promise<{ readonly order: Made; readonly customer: Made }> {
+  await page.request.get('/login?as=lan')
+  const mark = randomUUID().slice(0, 8).toUpperCase()
+  const one = async (path: string, data: object, name: string): Promise<Made & { readonly id: string }> => {
+    const { status, body } = await call(page, 'POST', path, data)
+    expect(status).toBe(201)
+    return { name, path: `${path}/${String(body['id'])}`, id: String(body['id']) }
+  }
+  const customer = await one('/customers', { name: `Đại lý Hoa Sen ${mark}`, email: 'hoasen@example.com' }, `Đại lý Hoa Sen ${mark}`)
+  const order = await one('/orders', { number: `LAN-${mark}`, customer_id: customer.id, total: 48_200, placed_at: '2026-12-01T09:30:00Z', contact: 'hoasen@example.com' }, `LAN-${mark}`)
+  return { order, customer }
+}
+
+/** What the service holds of a record now, whoever changed it: its status, how often it was written, and whether it is deleted; undefined when it is erased. */
+export async function truth(page: Page, { path }: Made): Promise<{ readonly status: unknown; readonly version: number; readonly deleted: boolean } | undefined> {
+  const { body } = await call(page, 'GET', `${path.replace(/\/[^/]+$/, '')}?include_deleted=true&id_in=${path.replace(/^.*\//, '')}`)
+  const [found] = body['items'] as Record<string, unknown>[]
+  return found === undefined ? undefined : { status: found['status'], version: Number(found['version']), deleted: 'deleted_at' in found }
+}
+
+/** Runs an action of a record beside the page, as another tab would. */
+export async function act(page: Page, record: Made, method: string, path: string, data?: object): Promise<void> {
+  const now = await truth(page, record)
+  expect((await call(page, method, record.path + path, data, now?.version)).status).toBeLessThan(300)
+}
+
+/** Opens a record of lan's and waits until it is whole. */
+export async function showMade(page: Page, { path, name }: Made): Promise<void> {
+  await open(page, 'lan', path)
+  await expect(page.getByRole('heading', { level: 1, name })).toBeVisible()
+  await expect(page.getByText('Loading')).toHaveCount(0)
+}
+
+/** Makes an order and opens it. */
+export async function showOrder(page: Page): Promise<Made> {
+  const { order } = await make(page)
+  await showMade(page, order)
+  return order
+}
+
+/** Opens the menu of the other actions of the record on screen and takes one. */
+export async function choose(page: Page, action: string): Promise<void> {
+  await page.getByRole('button', { name: 'More actions' }).click()
+  await page.getByRole('menuitem', { name: action }).click()
 }
 
 /** Makes the window a phone's, and waits until the page has seen it: the sidebar of a desk is gone. */
@@ -105,9 +174,165 @@ export async function showRecord(page: Page): Promise<void> {
   await expect(page.getByText('Loading')).toHaveCount(0)
 }
 
+/** The answer of an action, in place of the app's: the problem a rule, a lost commit or another person makes of it. */
+const refuse = (page: Page, problem: { readonly status: number } & Record<string, unknown>) =>
+  page.route('**/app/api/orders/*/pay', (route) => route.fulfill({ status: problem.status, contentType: 'application/problem+json', body: JSON.stringify({ title: '', ...problem }) }))
+
+/** Waits for the dialog of the actions, and until the menu it was asked from has gone. */
+const question = async (page: Page) => {
+  await expect(page.getByRole('alertdialog')).toBeVisible()
+  await expect(page.locator('[role="menu"]')).toHaveCount(0)
+}
+
 export const SCREENS: readonly Screen[] = [
   { name: 'a list', show: showList },
   { name: 'a record', show: showRecord },
+  {
+    name: 'a record with its actions',
+    show: async (page) => {
+      await showOrder(page)
+      await expect(page.getByRole('button', { name: 'Pay' })).toBeVisible()
+    },
+  },
+  {
+    name: 'the other actions of a record, open',
+    show: async (page) => {
+      await showOrder(page)
+      await page.getByRole('button', { name: 'More actions' }).click()
+      await expect(page.getByRole('menu')).toBeVisible()
+    },
+  },
+  {
+    name: 'the question before an action with a high impact, open',
+    show: async (page) => {
+      await showOrder(page)
+      await page.getByRole('button', { name: 'Cancel…' }).click()
+      await question(page)
+    },
+  },
+  {
+    name: 'the question before a delete, open',
+    show: async (page) => {
+      await showOrder(page)
+      await choose(page, 'Delete…')
+      await question(page)
+    },
+  },
+  {
+    name: 'a record that was deleted a moment ago',
+    show: async (page) => {
+      const order = await showOrder(page)
+      await choose(page, 'Delete…')
+      await page.getByRole('button', { name: `Delete ${order.name}` }).click()
+      await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible()
+    },
+  },
+  {
+    name: 'the question before an erase, open',
+    show: async (page) => {
+      const { order } = await make(page)
+      await act(page, order, 'DELETE', '')
+      await showMade(page, order)
+      await choose(page, 'Erase…')
+      await question(page)
+    },
+  },
+  {
+    name: 'an action on a record that somebody changed first, open',
+    show: async (page, watch) => {
+      watch.forgive(/412/)
+      const order = await showOrder(page)
+      await act(page, order, 'PATCH', '', { total: 51_900, contact: null, phone: '+84912345678' })
+      await page.getByRole('button', { name: 'Pay' }).click()
+      await question(page)
+    },
+  },
+  {
+    name: 'an action nobody knows the end of, open',
+    show: async (page, watch) => {
+      watch.forgive(/503/)
+      await showOrder(page)
+      await refuse(page, { status: 503, code: 'outcome_unknown' })
+      await page.getByRole('button', { name: 'Pay' }).click()
+      await question(page)
+    },
+  },
+  {
+    name: 'an action a rule refuses, open',
+    show: async (page, watch) => {
+      watch.forgive(/403/)
+      await showOrder(page)
+      await refuse(page, { status: 403, code: 'forbidden', decision: 'orders', row: 'needs-a-second-person' })
+      await page.getByRole('button', { name: 'Pay' }).click()
+      await question(page)
+    },
+  },
+  {
+    name: 'an action that asks for a new sign-in, open',
+    show: async (page, watch) => {
+      watch.forgive(/401/)
+      await showOrder(page)
+      await refuse(page, { status: 401, code: 'insufficient_user_authentication', max_age: 300 })
+      await page.getByRole('button', { name: 'Pay' }).click()
+      await question(page)
+    },
+  },
+  {
+    name: 'a delete that another record refuses, open',
+    show: async (page, watch) => {
+      watch.forgive(/409/)
+      const { customer } = await make(page)
+      await showMade(page, customer)
+      await choose(page, 'Delete…')
+      await page.getByRole('button', { name: /^Delete Đại lý/ }).click()
+      await expect(page.getByRole('alertdialog')).toContainText('Other records still name this one')
+    },
+  },
+  {
+    name: 'a record with the lists it leads to',
+    show: async (page) => {
+      const { customer } = await make(page)
+      await showMade(page, customer)
+      await expect(page.getByRole('heading', { name: 'Lists of this record' })).toBeVisible()
+    },
+  },
+  {
+    name: 'a record that was erased',
+    show: async (page) => {
+      const { order } = await make(page)
+      await act(page, order, 'DELETE', '')
+      await showMade(page, order)
+      await choose(page, 'Erase…')
+      await page.getByRole('button', { name: `Erase ${order.name}` }).click()
+      await heading(page, 'This record is not here any more')
+    },
+  },
+  {
+    name: 'the actions of a row, open',
+    show: async (page) => {
+      const { order } = await make(page)
+      await open(page, 'lan', `/orders?number_prefix=${order.name}`)
+      await page.getByRole('button', { name: `Actions: ${order.name}` }).click()
+      await expect(page.getByRole('menu')).toBeVisible()
+    },
+  },
+  {
+    name: 'a record on a phone',
+    show: async (page) => {
+      await showOrder(page)
+      await onPhone(page)
+      await expect(page.getByRole('button', { name: 'Pay' })).toBeInViewport()
+    },
+  },
+  {
+    name: 'a question on a phone, open',
+    show: async (page) => {
+      await showOrder(page)
+      await onPhone(page)
+      await page.getByRole('button', { name: 'Cancel…' }).click()
+      await question(page)
+    },
+  },
   {
     name: 'a list with fields the person may not see',
     show: async (page) => {
@@ -290,7 +515,10 @@ export const SCREENS: readonly Screen[] = [
 ]
 
 /** The controls of a screen. The links of the rows of a list are data, each the same as the others; any other control in a row (a week of the calendar is one) is taken from the first. */
-export const CONTROLS = ':is(a[href], button, input, select, textarea, [role^="menuitem"], [role="option"]):not([data-row], tbody tr:not(:first-child) *)'
+export const CONTROLS = ':is(a[href], button, input, select, textarea, [role^="menuitem"], [role="option"]):not([data-row], tbody tr:not(:first-child) *, ul[aria-label^="Records of"] > li:not(:first-child) *)'
+
+/** What lies over a screen and keeps the focus: then it is the screen. */
+export const PANEL = ':is([role="menu"], [role="dialog"], [role="alertdialog"])'
 
 /**
  * What is wrong with the way a screen lies: the page scrolls sideways; two controls lie over each other; a control gives less than 24 by 24 CSS
@@ -298,16 +526,17 @@ export const CONTROLS = ':is(a[href], button, input, select, textarea, [role^="m
  * what is behind it cannot be reached.
  */
 export function geometry(page: Page): Promise<string[]> {
-  return page.evaluate(() => {
+  return page.evaluate((panel) => {
     const faults: string[] = []
     const root = document.documentElement
     if (root.scrollWidth > root.clientWidth) {
       const wide = [...document.querySelectorAll('body *')].filter((e) => e.getBoundingClientRect().right > root.clientWidth + 1).slice(0, 3)
       faults.push(`the page is ${String(root.scrollWidth)}px wide in a window of ${String(root.clientWidth)}px: ${wide.map((e) => `${e.tagName}.${e.className}`).join(' | ')}`)
     }
-    const scope = document.querySelector('[role="menu"], [role="dialog"]') ?? document.body
+    const scope = document.querySelector(panel) ?? document.body
     const controls = [...scope.querySelectorAll<HTMLElement>('a[href], button, input, [role^="menuitem"], [role="option"]')].filter((e) => e.checkVisibility() && e.getBoundingClientRect().width > 1)
     if (controls.length === 0) faults.push('no control was found: nothing was measured')
+    const OVER = '[data-over="true"], [data-sonner-toaster]'
     const name = (e: HTMLElement) => `"${(e.getAttribute('aria-label') ?? e.innerText).trim().slice(0, 40)}"`
 
     // (an option may be scrolled out of its list, and then lies under what is below the list without being there)
@@ -315,6 +544,8 @@ export function geometry(page: Page): Promise<string[]> {
     for (const [i, a] of boxes.entries()) {
       for (const b of boxes.slice(i + 1)) {
         if (a.e.contains(b.e) || b.e.contains(a.e)) continue
+        // the actions of a phone and a toast stay in their place while the page goes by under them: what is under them now is measured below, in the middle of the window
+        if ((a.e.closest(OVER) === null) !== (b.e.closest(OVER) === null)) continue
         const across = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left)
         const down = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top)
         if (across > 1 && down > 1) faults.push(`${name(a.e)} and ${name(b.e)} lie over each other`)
@@ -336,5 +567,5 @@ export function geometry(page: Page): Promise<string[]> {
     }
     window.scrollTo(0, 0)
     return faults
-  })
+  }, PANEL)
 }

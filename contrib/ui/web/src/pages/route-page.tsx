@@ -27,7 +27,7 @@ export function RoutePage({ route, config, menus, listTitle }: RoutePageProps) {
     case 'list':
       return <List key={route.plural} plural={route.plural} title={listTitle(route.plural)} />
     case 'record':
-      return <Record plural={route.plural} id={route.id} />
+      return <Record plural={route.plural} id={route.id} title={listTitle(route.plural)} />
     default:
       return (
         <Notice

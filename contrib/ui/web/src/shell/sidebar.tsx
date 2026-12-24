@@ -27,7 +27,7 @@ import {
 import type { LinkConfig, MenuConfig, UserConfig } from '../config'
 import { t } from '../i18n'
 import { CONTENT } from './content'
-import { initials, isCurrent } from './menu'
+import { initials, isCurrent, letters } from './menu'
 import { Person } from './person'
 
 interface AppSidebarProps {
@@ -84,9 +84,13 @@ export function AppSidebar({ name, user, logout, menus, path }: AppSidebarProps)
   )
 }
 
-/** A group of the application's own resources, one entry for each. The icon is the same for all: the server says of none what it is a picture of. */
+/**
+ * A group of the application's own resources, one entry for each. The icon is the same for all: the server says of none what it is a picture of. Folded, the
+ * menu would be that icon again and again, so there each has the first letters of its name.
+ */
 function Places({ menu, path, onNavigate }: { menu: MenuConfig; path: string; onNavigate: () => void }) {
-  const { isMobile } = useSidebar()
+  const { isMobile, state } = useSidebar()
+  const folded = !isMobile && state === 'collapsed'
   return (
     <SidebarGroup>
       {menu.group !== '' && <SidebarGroupLabel>{menu.group}</SidebarGroupLabel>}
@@ -95,7 +99,13 @@ function Places({ menu, path, onNavigate }: { menu: MenuConfig; path: string; on
           <SidebarMenuItem key={link.path}>
             <SidebarMenuButton asChild isActive={isCurrent(link, path) !== undefined} {...(isMobile ? {} : { tooltip: link.label })}>
               <Link to={link.path} aria-current={isCurrent(link, path)} onNavigate={onNavigate}>
-                <Table2 aria-hidden="true" />
+                {folded ? (
+                  <span aria-hidden="true" className="w-4 shrink-0 text-center text-xs font-medium tracking-tighter">
+                    {letters(link.label)}
+                  </span>
+                ) : (
+                  <Table2 aria-hidden="true" />
+                )}
                 <span>{link.label}</span>
               </Link>
             </SidebarMenuButton>

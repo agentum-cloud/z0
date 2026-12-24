@@ -19,11 +19,7 @@ const config: UIConfig = golden
 const record = exchanges.record.response.body
 const rows = exchanges['list-page-1'].response.body
 
-/** A wide window: no query matches. */
-beforeEach(() => {
-  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }))
-  standInForABrowser()
-})
+beforeEach(standInForABrowser)
 
 afterEach(() => {
   cleanup()
@@ -107,17 +103,6 @@ describe('App', () => {
     open('/app/orders', (asked) => (asked.path === '/customers' ? problemOf(401, 'Unauthorized', 'x', 'unauthorized') : service(asked)))
     expect(await screen.findAllByText('Unavailable')).toHaveLength(2)
     expect(reloadToSignIn).not.toHaveBeenCalled()
-  })
-
-  it('draws no control the documents grant, because no screen runs one yet', async () => {
-    expect(Object.keys(record._controls)).toEqual(expect.arrayContaining(['patch', 'delete']))
-    for (const path of ['/app/orders', `/app/orders/${record.id}`]) {
-      open(path)
-      await screen.findByRole(path === '/app/orders' ? 'table' : 'article')
-      expect(screen.queryByRole('link', { name: /edit|delete|patch|restore/i })).toBeNull()
-      expect(screen.queryByRole('button', { name: /edit|delete|patch|restore/i })).toBeNull()
-      cleanup()
-    }
   })
 
   it('follows a click on the menu and the back button with no page load, and gives the focus to the new page', () => {

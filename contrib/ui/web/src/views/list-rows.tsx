@@ -4,16 +4,19 @@
 // The rows of a list: a table where there is room for one, and where there is not, each record as a few lines with their words.
 import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react'
 import { type ReactNode, useMemo } from 'react'
+import { RowActions } from '../components/actions'
 import { Cut } from '../components/cut'
 import { Link } from '../components/link'
 import { RefName } from '../components/ref-name'
+import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
 import { Value } from '../components/value'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
+import { actionsOf, isDeleted } from '../logic/actions'
 import type { Column } from '../logic/columns'
-import { fieldLabel, formatValue, hasMember, idOf, isBlank, isEnum, isNumber, member } from '../logic/fields'
+import { clip, fieldLabel, formatValue, hasMember, idOf, isBlank, isEnum, isNumber, member, recordName } from '../logic/fields'
 import type { Labels } from '../logic/names'
 import { labelOf, refOf, useRefLabels } from '../logic/refs'
 import type { Row } from '../logic/rows'
@@ -23,6 +26,8 @@ interface RowsProps {
   plural: string
   /** What the list is called. */
   title: string
+  /** The fields of the document of the list: its rows have none of their own. */
+  fields: readonly FieldDoc[]
   rows: readonly Row[]
   /** Every column there is, in its one order. */
   columns: readonly Column[]
@@ -49,26 +54,36 @@ function Name({ field, row, plural, onOpen }: { field: FieldDoc | undefined; row
   const id = idOf(row.item)
   const text = field === undefined ? '' : formatValue(field, member(row.item, field.name))
   const name = isBlank(text) ? t('list.open') : text // the row still has a link, though the name of the record is hidden from this person
+  const deleted = isDeleted(row.item) // by an action of a moment ago: the row stays where it was until the list is read again, so that no other row is under the pointer
   return (
-    <Cut text={name}>
-      {(short) =>
-        id === undefined ? (
-          <bdi>{short}</bdi>
-        ) : (
-          <Link
-            to={`/${plural}/${id}`}
-            data-row={row.key}
-            onClick={() => {
-              onOpen(row.key)
-            }}
-            className="rounded-sm font-medium outline-none after:absolute after:inset-0 hover:underline focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
-          >
+    <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+      <Cut text={name}>
+        {(short) =>
+          id === undefined ? (
             <bdi>{short}</bdi>
-          </Link>
-        )
-      }
-    </Cut>
+          ) : (
+            <Link
+              to={`/${plural}/${id}`}
+              data-row={row.key}
+              onClick={() => {
+                onOpen(row.key)
+              }}
+              className="rounded-sm font-medium outline-none after:absolute after:inset-0 hover:underline focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
+            >
+              <bdi className={cn(deleted && 'line-through')}>{short}</bdi>
+            </Link>
+          )
+        }
+      </Cut>
+      {deleted && <Badge variant="outline">{t('system.deleted')}</Badge>}
+    </span>
   )
+}
+
+/** What can be done to the record of a row. It is called by the name of the record, whatever columns are drawn. */
+function Menu({ row, fields }: { row: Row; fields: readonly FieldDoc[] }) {
+  const name = recordName(fields, row.item)
+  return <RowActions target={{ doc: row.item, fields }} name={name.short === undefined ? clip(name.text) : `${name.text} ${name.short}`} />
 }
 
 const NO_FIELDS: readonly FieldDoc[] = []
@@ -77,7 +92,7 @@ const NO_FIELDS: readonly FieldDoc[] = []
 const FEW = 3
 
 /** Each record as its name and the next few things that are drawn of it, with their words. */
-export function Cards({ plural, title, rows, columns, visible, busy, onOpen }: RowsProps) {
+export function Cards({ plural, title, fields, rows, columns, visible, busy, onOpen }: RowsProps) {
   const [lead, ...others] = useMemo(() => columns.filter(({ field }) => visible.has(field.name)).map(({ field }) => field), [columns, visible])
   const items = useMemo(() => rows.map((row) => row.item), [rows])
   const labels = useRefLabels(others.length === 0 ? NO_FIELDS : others, items)
@@ -87,7 +102,12 @@ export function Cards({ plural, title, rows, columns, visible, busy, onOpen }: R
         const few = others.filter((field) => hasMember(row.item, field.name)).slice(0, FEW)
         return (
           <li key={row.key} className="relative flex flex-col gap-1.5 px-4 py-3 text-sm">
-            <Name field={lead} row={row} plural={plural} onOpen={onOpen} />
+            <div className="flex min-w-0 items-start justify-between gap-2">
+              <Name field={lead} row={row} plural={plural} onOpen={onOpen} />
+              <span className="-my-1 -mr-2 shrink-0">
+                <Menu row={row} fields={fields} />
+              </span>
+            </div>
             {few.length > 0 && (
               <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1">
                 {few.map((field) => (
@@ -117,9 +137,10 @@ interface GridProps extends RowsProps {
 }
 
 /** The table. The server filters, sorts and cuts the pages, so it only draws. */
-export function Grid({ plural, title, rows, columns, visible, busy, onOpen, sorts, sort, onSort }: GridProps) {
+export function Grid({ plural, title, fields, rows, columns, visible, busy, onOpen, sorts, sort, onSort }: GridProps) {
   const drawn = useMemo(() => columns.filter(({ field }) => visible.has(field.name)).map(({ field }) => field), [columns, visible])
   const items = useMemo(() => rows.map((row) => row.item), [rows])
+  const menus = useMemo(() => items.some((item) => actionsOf(item).length > 0), [items])
   const labels = useRefLabels(drawn, items) // of the columns that are drawn, and of no other
   return (
     <div className="overflow-hidden rounded-lg border bg-card">
@@ -154,6 +175,8 @@ export function Grid({ plural, title, rows, columns, visible, busy, onOpen, sort
                 </TableHead>
               )
             })}
+            {/* no header: each button under it says what it is, and of which record */}
+            {menus && <TableCell className="w-9 p-0" />}
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -164,6 +187,11 @@ export function Grid({ plural, title, rows, columns, visible, busy, onOpen, sort
                   {i === 0 ? <Name field={field} row={row} plural={plural} onOpen={onOpen} /> : <Cell field={field} row={row} labels={labels} />}
                 </TableCell>
               ))}
+              {menus && (
+                <TableCell className="w-9 py-0 pr-1 pl-0">
+                  <Menu row={row} fields={fields} />
+                </TableCell>
+              )}
             </TableRow>
           ))}
         </TableBody>

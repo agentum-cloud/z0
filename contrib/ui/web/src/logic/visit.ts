@@ -1,11 +1,10 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// What the page remembers of its lists for as long as it is open, and never writes anywhere: a load of the page begins with nothing. It belongs to the
-// client of the API, as the names do (names.ts).
+// What the page remembers of its lists for as long as it is open (store.ts): a load of the page begins with nothing.
 import type { Step } from '../router'
-import type { Hypermedia } from '../sdk'
 import type { Basis, Listed } from './list'
+import { perClient } from './store'
 
 /** A list as it was left at one step of the browser's history. */
 interface Kept {
@@ -28,15 +27,7 @@ export interface Visit {
   readonly columns: Map<string, Readonly<Record<string, boolean>>>
 }
 
-const visits = new WeakMap<Hypermedia, Visit>()
-
-export function visitOf(hm: Hypermedia): Visit {
-  const known = visits.get(hm)
-  if (known !== undefined) return known
-  const visit: Visit = { bases: new Map(), kept: new Map(), last: new Map(), columns: new Map() }
-  visits.set(hm, visit)
-  return visit
-}
+export const visitOf = perClient((): Visit => ({ bases: new Map(), kept: new Map(), last: new Map(), columns: new Map() }))
 
 /** The most lists kept as they were left: the oldest goes first, and a step further back reads its list again. */
 const MAX_KEPT = 20

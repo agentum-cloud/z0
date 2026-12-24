@@ -23,12 +23,16 @@ const built = productionBuild()
 const text = async (extension: string): Promise<string> =>
   [...(await built).entries()].flatMap(([name, source]) => (name.endsWith(extension) ? [source] : [])).join('\n')
 
+// The stylesheet of the toasts is the package's own, its colours and the variables it sets on its elements too. What is seen of it takes the theme's
+// (src/components/toasts.tsx), so its rules are left out of what is asked of ours.
+const ours = async (): Promise<string> => (await text('.css')).replaceAll(/@keyframes swipe-out-\w+\{(?:[^{}]*\{[^{}]*\})*\}|[^{}]*(?:sonner|data-rich-colors)[^{}]*\{[^{}]*\}/g, '')
+
 // The default token set (`theme.default.css`) is the one place a colour literal ships: the Go writer that serves the stored theme writes it
 // from default.json, and a Go test proves it equal. The declarations of its variables are taken out before the literal checks, so a literal
 // from anywhere else (a class with an arbitrary colour value, a variable written by hand) still fails them.
 async function withoutDefaultTokens(): Promise<string> {
   const names = [...readFileSync(new URL('./theme.default.css', import.meta.url), 'utf8').matchAll(/^ {2}(--[\w-]+):/gm)].flatMap((m) => (m[1] ? [m[1]] : []))
-  return [...new Set(names)].reduce((css, name) => css.replaceAll(new RegExp(`${name}:[^;}]*;?`, 'g'), ''), await text('.css'))
+  return [...new Set(names)].reduce((css, name) => css.replaceAll(new RegExp(`${name}:[^;}]*;?`, 'g'), ''), await ours())
 }
 
 // Tailwind compiles every class it finds in the sources, and this file is one of them: `bg-primary` is a token of the theme (it must
@@ -74,7 +78,7 @@ describe('the production CSS', () => {
 // variables are the one exception, with the widths of the sidebar: Radix and the sidebar set them on the element at run time.
 describe('the production CSS variables', () => {
   it('are all declared: no rule reads a variable that nothing defines', async () => {
-    const css = await text('.css')
+    const css = await ours()
     const declared = new Set([...css.matchAll(/(--[\w-]+)\s*:/g), ...css.matchAll(/@property\s+(--[\w-]+)/g)].map((m) => m[1]))
     const read = [...css.matchAll(/var\(\s*(--[\w-]+)\s*\)/g)].map((m) => m[1] ?? '')
     const missing = [...new Set(read)].filter((name) => !declared.has(name) && !/^--(?:radix-|sidebar-width|skeleton-width)/.test(name))
@@ -86,6 +90,12 @@ describe('the production CSS variables', () => {
 // The Go handler embeds `dist/` and serves it under `/app-assets/`: a flat folder (a dot directory such as `.vite` is skipped by go:embed),
 // and a page whose language and nonce the handler writes.
 describe('the production files', () => {
+  it('write no <style> element for the toasts, whose stylesheet is in the bundle', async () => {
+    expect(await text('.css')).toContain('[data-sonner-toaster]')
+    expect(await text('.js')).toContain('data-sonner-toaster')
+    expect(await text('.js')).not.toContain('[data-sonner-toaster]')
+  }, 60_000)
+
   it('are flat, with the manifest in a plain file, and the page names them under /app-assets/', async () => {
     const files = await built
     expect([...files.keys()].filter((name) => name.includes('/'))).toEqual([])

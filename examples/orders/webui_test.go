@@ -29,8 +29,10 @@ const webDir = "../../contrib/ui/web"
 var webSchemas = append(slices.Clone(schema.All), ui.UITheme{}, ui.UIAppearance{})
 
 // people are who signs in, by the name the test's login takes. alice owns every record and may change the theme and the policy. carol may read orders,
-// their number and status alone, and has no customer of her own. dave holds no scope of a list.
+// their number and status alone, and has no customer of her own. dave holds no scope of a list. lan has the scopes of alice and no record: a browser
+// test makes the ones it changes as her, and nobody else reads them.
 var people = map[string]z0.Principal{
+	"lan":   {Kind: z0.KindPerson, Claims: map[string]any{"name": "Trần Thị Lan", "email": "lan@example.com"}},
 	"alice": {Kind: z0.KindPerson, Claims: map[string]any{"name": "Ngô Thị Bích Phương", "email": "phuong@example.com"}},
 	"carol": {Kind: z0.KindPerson, Claims: map[string]any{"name": "Carol Díaz", "email": "carol@example.com"},
 		Scopes: []string{"orders:list", "orders:read", "customers:list", "customers:read"}},

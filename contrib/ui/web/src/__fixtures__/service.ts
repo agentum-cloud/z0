@@ -52,6 +52,7 @@ export interface Asked {
 
 export interface Answer {
   readonly status?: number
+  /** Undefined for an answer with none (a 204). */
   readonly body: unknown
   readonly headers?: Readonly<Record<string, string>>
 }

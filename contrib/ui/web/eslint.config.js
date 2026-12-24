@@ -92,7 +92,7 @@ export default defineConfig(
   // The two of our files that keep something in the browser, and their tests: the time of the last page load to the sign-in, so that a service that
   // keeps answering 401 cannot load the page in a loop (reload.ts), and the cookie of the colour mode, which the server reads (mode.ts).
   {
-    files: ['src/logic/{reload,mode}.ts', 'src/logic/{reload,mode}.test.ts', 'src/shell/shell.test.tsx'],
+    files: ['src/logic/{reload,mode}.ts', 'src/logic/{reload,mode,person}.test.ts', 'src/shell/shell.test.tsx'],
     rules: { 'z0/no-web-storage': 'off' },
   },
 

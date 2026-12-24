@@ -21,7 +21,7 @@ describe('the generated types', () => {
   it('make a field a mask can hide optional in an answer, and keep the stamps required', () => {
     type Order = Schemas['order']
     expectTypeOf<Order['number']>().toEqualTypeOf<string | undefined>()
-    expectTypeOf<Order['status']>().toEqualTypeOf<'new' | 'paid' | 'shipped' | undefined>() // has a default, still optional
+    expectTypeOf<Order['status']>().toEqualTypeOf<'new' | 'paid' | 'shipped' | 'cancelled' | undefined>() // has a default, still optional
     expectTypeOf<Order['id']>().toEqualTypeOf<string>()
     expectTypeOf<Order['version']>().toEqualTypeOf<number>()
     // @ts-expect-error a masked field may be absent: it is not a string before it is checked

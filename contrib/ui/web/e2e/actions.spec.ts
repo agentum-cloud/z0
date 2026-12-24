@@ -1,0 +1,289 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// Somebody opens an order, reads it, and pays, ships, cancels or deletes it, many times a day: each press does what it says once, and the person is told.
+// What the page says is held against what the service has (`truth`). Every test changes an order it has made.
+import type { Page } from '@playwright/test'
+import { act, choose, expect, make, onPhone, open, showMade, showOrder, test, truth } from './page'
+
+const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name })
+const question = (page: Page) => page.getByRole('alertdialog')
+const toast = (page: Page, text: string | RegExp) => page.getByRole('listitem').filter({ hasText: text })
+
+/** Counts what the page asks the service to change. */
+function writes(page: Page): string[] {
+  const sent: string[] = []
+  page.on('request', (r) => {
+    if (r.url().includes('/app/api/') && r.method() !== 'GET') sent.push(`${r.method()} ${new URL(r.url()).pathname.replace(/^.*[0-9a-f-]{36}/, '')} ${r.headers()['idempotency-key'] ?? 'no key'}`)
+  })
+  return sent
+}
+
+test('an order is paid and shipped with a press each, and the page and the list say so', async ({ page }) => {
+  const order = await showOrder(page)
+  const sent = writes(page)
+  await button(page, 'Pay').click()
+  await expect(toast(page, `Done: Pay ${order.name}`)).toContainText('Status is now “Paid”')
+  await expect(page.locator('dd').getByText('Paid')).toBeVisible()
+  expect(await truth(page, order)).toEqual({ status: 'paid', version: 2, deleted: false })
+  await button(page, 'Ship').click()
+  await expect(toast(page, `Done: Ship ${order.name}`)).toBeVisible()
+  await expect(button(page, 'Ship')).toHaveCount(0)
+  expect(await truth(page, order)).toEqual({ status: 'shipped', version: 3, deleted: false })
+  expect(new Set(sent.map((line) => line.split(' ')[2])).size).toBe(2) // a key for each press
+  await page.getByRole('navigation', { name: 'Where you are' }).getByRole('link', { name: 'Orders' }).click()
+  await expect(page.getByRole('row').filter({ hasText: order.name })).toContainText('Shipped')
+})
+
+test('an order is cancelled only after a question that names it, whose first button does nothing', async ({ page }) => {
+  const order = await showOrder(page)
+  const sent = writes(page)
+  await button(page, 'Cancel…').click()
+  await expect(question(page)).toContainText(`Cancel ${order.name}?`)
+  await expect(button(page, 'Go back')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(question(page)).toHaveCount(0)
+  await expect(button(page, 'Cancel…')).toBeFocused()
+  expect(sent).toEqual([])
+  await button(page, 'Cancel…').click()
+  await button(page, `Cancel ${order.name}`).click()
+  await expect(toast(page, `Done: Cancel ${order.name}`)).toBeVisible()
+  expect(await truth(page, order)).toEqual({ status: 'cancelled', version: 2, deleted: false })
+})
+
+test('a delete is undone from its toast, and an erase is for good', async ({ page }) => {
+  const order = await showOrder(page)
+  await choose(page, 'Delete…')
+  await expect(button(page, 'Cancel')).toBeFocused()
+  await button(page, `Delete ${order.name}`).click()
+  await expect(page.getByText('This record is deleted')).toBeVisible()
+  expect((await truth(page, order))?.deleted).toBe(true)
+  await button(page, 'Undo').click()
+  await expect(toast(page, `${order.name} is restored`)).toBeVisible()
+  await expect(button(page, 'Undo')).toHaveCount(0)
+  await expect(button(page, 'Pay')).toBeVisible()
+  expect(await truth(page, order)).toEqual({ status: 'new', version: 3, deleted: false })
+
+  await choose(page, 'Delete…')
+  await button(page, `Delete ${order.name}`).click()
+  await choose(page, 'Erase…')
+  await expect(question(page)).toContainText('Nobody can bring it back')
+  await button(page, `Erase ${order.name}`).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'This record is not here any more' })).toBeVisible()
+  expect(await truth(page, order)).toBeUndefined()
+  await page.getByRole('link', { name: 'Go to Orders' }).click()
+  await expect(page.getByRole('heading', { level: 1, name: 'Orders' })).toBeVisible()
+})
+
+test('two tabs: the second to press is told what the first has changed, and is not run until it is pressed again', async ({ page, watch }) => {
+  watch.forgive(/412/)
+  const order = await showOrder(page)
+  const other = await page.context().newPage()
+  await showMade(other, order)
+  await button(other, 'Pay').click()
+  await expect(toast(other, 'Done: Pay')).toBeVisible()
+  await other.close()
+  await button(page, 'Cancel…').click()
+  await button(page, `Cancel ${order.name}`).click()
+  await expect(question(page)).toContainText(`${order.name} has changed since you last saw it`)
+  await expect(question(page).getByRole('term')).toHaveText(['Status'])
+  await expect(question(page).getByRole('definition')).toHaveText(['before:New', 'now:Paid'])
+  await expect(question(page)).toContainText('The record does not offer “Cancel” any more.')
+  await button(page, 'Close').click()
+  await expect(button(page, 'Ship')).toBeVisible() // the page is the record of now
+
+  await act(page, order, 'PATCH', '', { total: 7 })
+  await button(page, 'Ship').click()
+  await expect(question(page).getByRole('definition')).toHaveText(['before:48200', 'now:7'])
+  await page.waitForTimeout(500)
+  expect(await truth(page, order)).toEqual({ status: 'paid', version: 3, deleted: false })
+  await button(page, `Ship ${order.name}`).click()
+  await expect(toast(page, 'Done: Ship')).toBeVisible()
+  expect(await truth(page, order)).toEqual({ status: 'shipped', version: 4, deleted: false })
+})
+
+test('a slow answer that is pressed for twice writes once', async ({ page, browserName }) => {
+  const order = await showOrder(page)
+  const sent = writes(page)
+  await page.route('**/pay', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1200))
+    await route.continue()
+  })
+  await button(page, 'Pay').click()
+  const working = page.getByRole('main').getByRole('button', { name: 'Working…' })
+  await expect(working).toBeVisible()
+  if (browserName === 'chromium') await expect(working).toBeFocused() // (Safari gives a button no focus for a click)
+  await expect(toast(page, 'Done')).toHaveCount(0)
+  await working.click({ force: true })
+  await page.keyboard.press('Enter')
+  await expect(toast(page, 'Done: Pay')).toBeVisible()
+  expect(sent).toHaveLength(1)
+  expect(await truth(page, order)).toEqual({ status: 'paid', version: 2, deleted: false })
+})
+
+test('a double click and a key that is held down run one action, and not the one that comes in its place', async ({ page }) => {
+  const order = await showOrder(page)
+  const box = await button(page, 'Pay').boundingBox()
+  if (box === null) throw new Error('no button')
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2]
+  await page.mouse.click(x, y)
+  await expect(button(page, 'Ship')).toBeVisible()
+  await page.mouse.click(x, y, { clickCount: 2 }) // the second click of a double click, on what is there now
+  await page.waitForTimeout(400)
+  expect(await truth(page, order)).toEqual({ status: 'paid', version: 2, deleted: false })
+
+  const held = await showOrder(page)
+  await button(page, 'Pay').focus()
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.down('Enter')
+    await page.waitForTimeout(60)
+  }
+  await page.keyboard.up('Enter')
+  await page.waitForTimeout(400)
+  expect(await truth(page, held)).toEqual({ status: 'paid', version: 2, deleted: false })
+})
+
+test('a connection that is cut after the write is not said to have failed: the record is read, and the same press is tried again without a second write', async ({ page, watch }) => {
+  watch.forgive(/failed|could not|cannot|blocked|error|lost|network/i)
+  const order = await showOrder(page)
+  const sent = writes(page)
+  let cut = 0
+  await page.route('**/pay', async (route) => {
+    // (the page does not see that it was done; this header is the browser's to write, so a route does not see it)
+    const response = await route.fetch({ headers: { ...route.request().headers(), 'sec-fetch-site': 'same-origin' } })
+    if (cut++ === 0) await route.abort('connectionreset')
+    else await route.fulfill({ response })
+  })
+  await button(page, 'Pay').click()
+  await expect(question(page)).toContainText('We do not know whether it was done')
+  await expect(question(page).getByRole('definition')).toHaveText(['before:New', 'now:Paid'])
+  await expect(toast(page, 'Done')).toHaveCount(0)
+  await button(page, 'Try again').click()
+  await expect(toast(page, 'Done: Pay')).toBeVisible()
+  expect(sent).toHaveLength(2)
+  expect(new Set(sent).size).toBe(1) // the same request, with the same key
+  expect(await truth(page, order)).toEqual({ status: 'paid', version: 2, deleted: false })
+})
+
+test('a customer whose orders are there is not deleted, and the way to them is there', async ({ page, watch }) => {
+  watch.forgive(/409/)
+  const { customer, order } = await make(page)
+  await showMade(page, customer)
+  await choose(page, 'Delete…')
+  await button(page, /^Delete Đại lý/).click()
+  await expect(question(page)).toContainText('Other records still name this one')
+  await question(page).getByRole('link', { name: 'Orders' }).click()
+  await expect(question(page)).toHaveCount(0)
+  await expect(page.locator('a[data-row]')).toHaveText([order.name])
+  await expect(button(page, /^Customer/).first()).toHaveText(new RegExp(customer.name)) // the list says whose it is
+  await page.goBack()
+  await page.getByRole('main').getByRole('link', { name: 'Orders' }).last().click()
+  await expect(page.locator('a[data-row]')).toHaveText([order.name])
+})
+
+test('a session that has ended leads to the login and back, and what was pressed is not done by itself', async ({ page, watch }) => {
+  watch.forgive(/401/)
+  const order = await showOrder(page)
+  const session = await page.context().cookies()
+  await page.context().clearCookies({ name: '__Host-z0_session' })
+  await button(page, 'Pay').click()
+  await expect(question(page)).toContainText('Your session has ended')
+  await question(page).getByRole('link', { name: 'Sign in' }).click()
+  await expect(page).toHaveURL(new RegExp(`/login\\?return=${encodeURIComponent(`/app${order.path}`)}$`))
+  await page.context().addCookies(session)
+  await page.goto(`/app${order.path}`)
+  await expect(button(page, 'Pay')).toBeVisible()
+  await page.waitForTimeout(400)
+  expect(await truth(page, order)).toEqual({ status: 'new', version: 1, deleted: false })
+})
+
+test('no address and no step back runs or asks anything', async ({ page }) => {
+  const order = await showOrder(page)
+  const sent = writes(page)
+  await page.goto(`/app${order.path}?action=pay&run=delete#pay`)
+  await button(page, 'Cancel…').click()
+  await expect(question(page)).toBeVisible()
+  await page.goBack()
+  await expect(question(page)).toHaveCount(0)
+  await page.goForward()
+  await expect(button(page, 'Pay')).toBeVisible()
+  await expect(question(page)).toHaveCount(0)
+  expect(sent).toEqual([])
+})
+
+test('a row of the list is changed by its menu where it stands, and the row after it does not come under the pointer', async ({ page }) => {
+  const { order } = await make(page)
+  const { order: after } = await make(page) // newer, so it is the row before
+  await open(page, 'lan', '/orders?number_prefix=LAN-')
+  const row = page.getByRole('row').filter({ hasText: order.name })
+  await expect(row).toBeVisible()
+  const menu = page.getByRole('button', { name: `Actions: ${order.name}` })
+  await menu.click()
+  await page.getByRole('menuitem', { name: 'Pay' }).click()
+  await expect(row).toContainText('Paid')
+  await expect(menu).toBeFocused()
+  await expect(page).toHaveURL(/\/app\/orders\?number_prefix=LAN-$/) // the menu lies over the link of the row, and is not it
+  const place = await row.boundingBox()
+  await menu.click()
+  await page.getByRole('menuitem', { name: 'Delete…' }).click()
+  await button(page, `Delete ${order.name}`).click()
+  await expect(row).toContainText('Deleted')
+  expect((await row.boundingBox())?.y).toBe(place?.y)
+  await button(page, 'Undo').click()
+  await expect(row).not.toContainText('Deleted')
+  expect(await truth(page, order)).toEqual({ status: 'paid', version: 4, deleted: false })
+  expect(await truth(page, after)).toEqual({ status: 'new', version: 1, deleted: false })
+})
+
+test('with the keyboard alone an order is paid, a delete is thought better of, and the focus is never lost', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', 'Safari leaves buttons and links out of the Tab order unless the person asks for them in its settings')
+  const order = await showOrder(page)
+  await page.getByRole('main').getByRole('link', { name: 'Orders' }).focus()
+  await page.keyboard.press('Tab')
+  await expect(button(page, 'Pay')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(button(page, 'Ship')).toBeVisible()
+  await expect(page.getByRole('article')).toBeFocused() // not on Ship, which another Enter would press
+  await page.keyboard.press('Tab')
+  await expect(button(page, 'Ship')).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(button(page, 'More actions')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('menuitem', { name: 'Delete…' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(button(page, 'Cancel')).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(button(page, `Delete ${order.name}`)).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(button(page, 'Cancel')).toBeFocused() // the focus stays in the question
+  await page.keyboard.press('Escape')
+  await expect(question(page)).toHaveCount(0)
+  await expect(button(page, 'More actions')).toBeFocused()
+  expect(await truth(page, order)).toEqual({ status: 'paid', version: 2, deleted: false })
+})
+
+test.describe('with a finger', () => {
+  test.use({ hasTouch: true })
+
+  test('on a phone the actions are at the foot of the window, wherever the page is, and what was done is said over them', async ({ page }) => {
+    const order = await showOrder(page)
+    await onPhone(page)
+    const pay = button(page, 'Pay')
+    for (const y of [0, 10_000]) {
+      await page.evaluate((to) => {
+        window.scrollTo(0, to)
+      }, y)
+      expect((await pay.boundingBox())?.y).toBeGreaterThan(844 - 80)
+    }
+    await pay.tap()
+    await expect(toast(page, 'Done: Pay')).toBeVisible()
+    const [said, bar] = [await toast(page, 'Done: Pay').boundingBox(), await button(page, 'Ship').boundingBox()]
+    expect((said?.y ?? 0) + (said?.height ?? 0)).toBeLessThanOrEqual(bar?.y ?? 0)
+    await button(page, 'More actions').tap()
+    await page.getByRole('menuitem', { name: 'Delete…' }).tap()
+    await button(page, `Delete ${order.name}`).tap()
+    await button(page, 'Undo').tap()
+    await expect(toast(page, 'is restored')).toBeVisible()
+    expect(await truth(page, order)).toEqual({ status: 'paid', version: 4, deleted: false })
+  })
+})

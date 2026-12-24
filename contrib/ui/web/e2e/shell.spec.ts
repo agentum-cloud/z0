@@ -4,7 +4,7 @@
 // Every link and button of the shell is used, by the mouse and by the keyboard, and does what it says. The last tests find the controls of each screen by
 // themselves, so one that is drawn and does nothing fails though no test names it.
 import type { Page } from '@playwright/test'
-import { CONTROLS, SCREENS, expect, onPhone, open, showList, showRecord, test } from './page'
+import { CONTROLS, PANEL, SCREENS, expect, onPhone, open, showList, showRecord, test } from './page'
 
 const menu = (page: Page) => page.getByRole('navigation', { name: 'Main menu' })
 const toggle = (page: Page) => page.getByRole('main').getByRole('button', { name: 'Open or close the menu' })
@@ -83,6 +83,7 @@ test('the group of the system is closed at first, opens by its button and by an 
   await system(page).click()
   await expect(menu(page).getByRole('link', { name: 'Decisions' })).toBeVisible()
 
+  await page.waitForLoadState('networkidle') // what alice's page still asks would be asked as carol
   await open(page, 'carol', '/orders')
   await title(page, 'Orders')
   await expect(system(page)).toHaveCount(0)
@@ -249,7 +250,7 @@ for (const screen of SCREENS) {
       await page.context().clearCookies()
       await page.setViewportSize(desk) // the screens of a phone leave the window small
       await screen.show(page, watch)
-      return page.locator('[role="menu"], [role="dialog"]').or(page.locator('body')).last().locator(CONTROLS).filter({ visible: true })
+      return page.locator(PANEL).or(page.locator('body')).last().locator(CONTROLS).filter({ visible: true })
     }
     const count = await (await show()).count()
     expect(count).toBeGreaterThan(0)

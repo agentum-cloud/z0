@@ -3,7 +3,8 @@
 Customers, products and orders, served by `z0.Run`. Who may do what is data: `policy/seed.json` holds owner-only decision tables
 (a signed-in caller reads and changes only the records they created), and three more rows for an order: every person reads and pays one,
 the row `four-eyes` refuses the payment (the action `pay`) to whoever wrote the order or had an agent write it, and the row `paid-stays` refuses every edit
-and the delete of an order that is no longer `new` (`ship` still works). The first start puts them in force, beside the tables of the decisions
+and the delete of an order that is no longer `new` (`ship` still works). A `new` order can also be cancelled, by whoever wrote it: no step leads back, so
+`cancel` is `HighImpact()` and a client asks the person first. The first start puts them in force, beside the tables of the decisions
 themselves, which `alice` and `bob` manage (`Z0_OWNER=alice,bob`; the tables are `z0.WithSeed`); after that a table is changed through the API, never by
 editing the file again. The resources declare no rule of their own.
 

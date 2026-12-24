@@ -72,6 +72,7 @@ func (Order) Actions() []z0.Action {
 	return []z0.Action{
 		z0.Act("pay").Sets("status", "paid").From("new"),
 		z0.Act("ship").Sets("status", "shipped").From("paid"),
+		z0.Act("cancel").Sets("status", "cancelled").From("new").HighImpact(),
 	}
 }
 

@@ -296,6 +296,39 @@ func TestTheAPIOfThePageAnswersThroughTheSessionAndRefusesWithout(t *testing.T) 
 	}
 }
 
+// The page marks whose it is, for a page of somebody else that is still open in another tab: the same for one person at every load, another for
+// another person, and not their name.
+//
+//testhygiene:serial t.Setenv: the environment is the process's
+func TestThePageMarksWhoseItIsAndNamesNobody(t *testing.T) {
+	named := func(ctx context.Context, tok string) (z0.Principal, error) {
+		p, err := verify(ctx, "person")
+		p.Actor = tok
+		return p, err
+	}
+	s := newSite(t, ui.WithSession(z0.Session{Cookie: "__Host-z0_session", Verify: named, Login: "/login"}))
+	mark := func(who string) string {
+		t.Helper()
+		a := s.do("GET", "/app", "__Host-z0_session="+who, navigation)
+		for _, c := range (&http.Response{Header: a.header}).Cookies() {
+			if c.Name == "z0_person" {
+				if c.Path != "/app" || !c.Secure || c.HttpOnly || c.SameSite != http.SameSiteLaxMode || strings.Contains(c.Value, who) {
+					t.Errorf("the mark of %s is %v", who, c)
+				}
+				return c.Value
+			}
+		}
+		t.Fatalf("no mark on the page of %s: %q", who, a.header.Values("Set-Cookie"))
+		return ""
+	}
+	if first := mark("person"); first == "" || first != mark("person") || first == mark("another") {
+		t.Errorf("the mark %q changes with a load, or not with the person", first)
+	}
+	if a := s.do("GET", "/app/api/ui_themes", signedIn, fetch); a.header.Get("Set-Cookie") != "" {
+		t.Errorf("an answer of the API sets a cookie: %q", a.header.Get("Set-Cookie"))
+	}
+}
+
 // Who may hold the cookie is the whole business of the session's Verify (z0.WithPages trusts it): this module adds no check of its own. A
 // verifier that admits every token the API admits lets a service's or an agent's token open the page as a cookie; one that admits browser-session
 // tokens only (the identity module's) refuses them.

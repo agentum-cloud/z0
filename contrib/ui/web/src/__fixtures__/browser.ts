@@ -19,6 +19,7 @@ class NoObserver implements ResizeObserver {
 
 export function standInForABrowser(): void {
   vi.stubGlobal('ResizeObserver', NoObserver)
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: window.innerWidth < Number(/width < (\d+)px/.exec(query)?.[1] ?? 0), addEventListener: () => undefined, removeEventListener: () => undefined }))
   Element.prototype.scrollIntoView = () => undefined
   window.scrollTo = () => undefined
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => window.innerWidth })

@@ -25,6 +25,7 @@ import {
   setCursor,
   setSort,
   setTests,
+  sortText,
   sorting,
   writeAddress,
 } from './search'
@@ -69,6 +70,9 @@ const made = searchable(madeFields, {
     { name: 'sort', type: 'string', options: ['created_at', '-created_at', 'rate', '-rate'], default: '-created_at' },
   ],
 })
+
+/** One that cannot be sorted by the time a record was made. */
+const old = searchable(madeFields, { method: 'GET', href: '/things', fields: [{ name: 'sort', type: 'string', options: ['rate', '-rate'], default: 'rate' }] })
 
 describe('searchable', () => {
   it('reads the filters of each field from the control alone, and how each is set from what the control says of it', () => {
@@ -136,9 +140,10 @@ describe('readAddress', () => {
     expect(['status_in', 'total_gte', 'customer_id_in', 'created_at_lt', 'sort', 'cursor', 'colour'].map((name) => paramLabel(can, name))).toEqual(['Status', 'Total', 'Customer', 'Created', 'the order', 'the page', 'colour'])
   })
 
-  it('reads the order the API uses by itself as none asked: one list has one address', () => {
-    expect(read('sort=created_at').query).toEqual(NOTHING)
-    expect(read('sort=-created_at', made).query).toEqual(NOTHING)
+  it('reads the usual order as none asked: one list has one address', () => {
+    expect(read('sort=-created_at').query).toEqual(NOTHING)
+    expect(read('sort=created_at').query).toEqual({ filters: new Map(), sort: 'created_at' }) // the API's own when none is asked, and not this list's
+    expect(read('sort=rate', old).query).toEqual(NOTHING)
   })
 })
 
@@ -147,9 +152,12 @@ describe('writeAddress and requestHref', () => {
     const query: Query = { filters: new Map([['number_prefix', 'SO & 1'], ['status_in', 'new,paid']]), sort: '-updated_at', cursor: 'abc' }
     expect(writeAddress('/orders', query)).toBe('/orders?number_prefix=SO+%26+1&status_in=new%2Cpaid&sort=-updated_at&cursor=abc')
     expect(read(writeAddress('/orders', query).split('?')[1] ?? '').query).toEqual(query)
-    expect(requestHref(control, query)).toBe('/orders?number_prefix=SO+%26+1&status_in=new%2Cpaid&sort=-updated_at&cursor=abc')
+    expect(requestHref(control, can, query)).toBe('/orders?number_prefix=SO+%26+1&status_in=new%2Cpaid&sort=-updated_at&cursor=abc')
+  })
+
+  it('leave the usual order out of the address, and say it in the call', () => {
     expect(writeAddress('/orders', NOTHING)).toBe('/orders')
-    expect(requestHref(control, { filters: new Map(), cursor: 'abc' })).toBe('/orders?cursor=abc')
+    expect(requestHref(control, can, { filters: new Map(), cursor: 'abc' })).toBe('/orders?sort=-created_at&cursor=abc')
   })
 })
 
@@ -170,31 +178,34 @@ describe('a change of the filters or of the order', () => {
 })
 
 describe('nextSort', () => {
-  const press = (of: typeof can, key: string, times: number, type = 'time') => {
+  const press = (of: typeof can, key: string, times: number) => {
     const seen: (string | undefined)[] = []
     let query: Query = NOTHING
     for (let i = 0; i < times; i++) {
-      query = setSort(query, nextSort(of, query, { name: key, type }))
+      query = setSort(query, nextSort(of, query, { name: key, type: 'time' }))
       seen.push(query.sort)
     }
     return seen
   }
 
-  it('goes down, up and off for what is counted, and up, down and off for a text, which is read from A', () => {
+  it('goes down, up and off', () => {
     expect(press(can, 'updated_at', 4)).toEqual(['-updated_at', 'updated_at', undefined, '-updated_at'])
-    expect(press(can, 'updated_at', 4, 'string')).toEqual(['updated_at', '-updated_at', undefined, 'updated_at'])
-    expect(press(made, 'rate', 2, 'decimal')).toEqual(['-rate', 'rate'])
+    expect(press(made, 'rate', 2)).toEqual(['-rate', 'rate'])
   })
 
-  it('has no press that changes nothing: the order the API uses by itself is passed over', () => {
-    expect(press(can, 'created_at', 4)).toEqual(['-created_at', undefined, '-created_at', undefined]) // created_at is how it is sorted when nothing is asked
-    expect(press(made, 'created_at', 3)).toEqual(['created_at', undefined, 'created_at'])
+  it('has no press that changes nothing: the usual order is passed over', () => {
+    expect(press(can, 'created_at', 3)).toEqual(['created_at', undefined, 'created_at']) // -created_at is how it is sorted when nothing is asked
+    expect(press(old, 'rate', 3)).toEqual(['-rate', undefined, '-rate'])
   })
 
-  it('says which way the list lies now, the one the API uses by itself too', () => {
-    expect(sorting(can, NOTHING)).toEqual({ key: 'created_at', down: false })
-    expect(sorting(made, NOTHING)).toEqual({ key: 'created_at', down: true })
+  it('says which way the list lies now, the usual one too, and in words', () => {
+    expect(sorting(can, NOTHING)).toEqual({ key: 'created_at', down: true })
+    expect(sorting(old, NOTHING)).toEqual({ key: 'rate', down: false })
     expect(sorting(can, read('sort=-updated_at').query)).toEqual({ key: 'updated_at', down: true })
+    expect([NOTHING, read('sort=created_at').query, read('sort=-updated_at').query].map((query) => sortText(can, fields, query))).toEqual(['Newest first', 'Created, oldest first', 'Updated, newest first'])
+    expect(sortText(old, madeFields, NOTHING)).toBe('Rate, lowest first')
+    expect(sortText(old, [], NOTHING)).toBeUndefined() // the document does not say what `rate` is
+    expect(sortText(searchable(fields, undefined), fields, NOTHING)).toBeUndefined()
   })
 })
 

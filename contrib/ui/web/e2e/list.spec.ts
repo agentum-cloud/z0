@@ -41,7 +41,7 @@ test('an order is found by its status, its customer and its day, with the mouse'
 
 /** Presses Tab until the focus is on this control. */
 async function tabTo(page: Page, control: Locator): Promise<void> {
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 100; i++) {
     if (await control.evaluate((e) => e === document.activeElement)) return
     await page.keyboard.press('Tab')
   }
@@ -66,6 +66,7 @@ test('an order is found with the keyboard alone, and the focus is never lost', a
   await page.keyboard.press('Enter')
   await expect(page.getByRole('option')).toHaveAttribute('aria-checked', 'true')
   await page.keyboard.press('Escape')
+  await expect(chip(page, 'Customer')).toBeFocused()
   await tabTo(page, page.getByRole('button', { name: 'Add filter' }))
   await page.keyboard.press('Enter')
   await page.keyboard.type('total')
@@ -214,12 +215,12 @@ test('an answer that comes after a newer one changes nothing', async ({ page }) 
   const wait = new Promise<void>((resolve) => {
     release = resolve
   })
-  await page.route('**/app/api/orders?number_prefix=SO-2026-00', async (route) => {
+  await page.route('**/app/api/orders?number_prefix=SO-2026-00&*', async (route) => {
     await wait
     await route.continue().catch(() => undefined) // the page gave the call up
   })
   const box = page.getByRole('searchbox')
-  const sent = page.waitForRequest('**/app/api/orders?number_prefix=SO-2026-00')
+  const sent = page.waitForRequest('**/app/api/orders?number_prefix=SO-2026-00&*')
   await fill([box, 'SO-2026-00'])
   await sent
   await expect(page.getByRole('table')).toHaveAttribute('aria-busy', 'true')
@@ -258,8 +259,8 @@ test('columns are shown and hidden without the address, for this visit', async (
   await page.keyboard.press('Escape')
   await expect(page.getByRole('columnheader')).toHaveText(['Number', 'Customer', 'Status', 'Total', 'Placed at', 'Phone', 'Updated'])
   await expect(page).toHaveURL(/\/app\/orders$/)
-  await page.getByRole('link', { name: 'SO-2026-0001' }).click()
-  await opened(page, 'SO-2026-0001')
+  await page.getByRole('link', { name: 'SO-2026-0200' }).click()
+  await opened(page, 'SO-2026-0200')
   await page.getByRole('navigation', { name: 'Main menu' }).getByRole('link', { name: 'Orders' }).click()
   await expect(column('Phone')).toBeVisible()
   await page.reload()
@@ -275,7 +276,7 @@ test('a hostile address runs nothing, asks for nothing it names, and is said', a
   const evil = '<img src=x onerror=alert(1)>'
   await showAsked(page, new URLSearchParams([[evil, evil], ['status_in', `${evil},new`], ['customer_id_in', '../../customers'], ['number_prefix', '‮evil'], ['cursor', '//evil.test/x'], ['sort', evil], ['status_in', 'paid']]).toString())
   await expect(page.getByText(/^A part of the address does not fit this list/)).toContainText('<img src=x')
-  expect(calls).toEqual(['', '?status_in=new'])
+  expect(calls).toEqual(['', '?sort=-created_at', '?status_in=new&sort=-created_at'])
   expect(await page.locator('main img').count()).toBe(0)
 })
 
@@ -319,6 +320,45 @@ test('a person who has signed out elsewhere comes back to the login, not to the 
   await expect(page).toHaveURL(/\/login\?return=%2Fapp%2Forders$/)
 })
 
+test('a page of a person who is not signed in any more loads again as the new one, before a record of theirs is drawn in it', async ({ page }) => {
+  await showRecord(page)
+  const drawn: string[] = []
+  await page.exposeFunction('z0Drawn', (text: string) => drawn.push(text))
+  await page.evaluate(() => {
+    const report = (window as unknown as { z0Drawn: (text: string) => void }).z0Drawn
+    new MutationObserver(() => {
+      const headers = [...document.querySelectorAll('th')].map((e) => e.innerText)
+      if (headers.length > 0) report(`${headers.join()} ${String(document.querySelectorAll('tbody a').length)} ${String(document.querySelectorAll('tbody td:nth-child(2) [data-slot="badge"]').length)}`)
+    }).observe(document.body, { childList: true, subtree: true })
+  })
+  const other = await page.context().newPage()
+  await open(other, 'carol', '/orders') // the same browser, another person
+  await expect(other.getByRole('columnheader')).toHaveText(['Number', 'Status', 'Updated'])
+  await page.goBack()
+  await expect(page.getByRole('columnheader')).toHaveText(['Number', 'Status', 'Updated']) // as carol has them: Alice's columns are gone with her page
+  await expect(page.getByRole('button', { name: /carol@example.com/ })).toBeVisible()
+  // until then her own rows stood in them: never a row of carol's, whose second column would have been empty
+  expect(drawn.filter((text) => text.startsWith('Number,Customer') && !/ 50 0$/.test(text))).toEqual([])
+  await other.close()
+})
+
+test('a list opens with the newest first and says so, with nothing of it in the address, and the oldest can be asked for', async ({ page }) => {
+  await showList(page)
+  await expect(page.getByText('Newest first', { exact: true })).toBeVisible()
+  await expect(page).toHaveURL(/\/app\/orders$/)
+  await expect(rows(page).nth(1).getByRole('link')).toHaveText('SO-2026-0200')
+  await onPhone(page)
+  await expect(page.getByText('Newest first', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: /^Filters/ }).click()
+  await page.getByRole('button', { name: /^Sort by/ }).click()
+  await page.getByRole('button', { name: 'Created, oldest first' }).click()
+  await page.getByRole('button', { name: 'Show the list' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByText('Created, oldest first', { exact: true })).toBeVisible()
+  await expect(page.locator('a[data-row]').first()).toHaveText('SO-2026-0001')
+  expect(asked(page).get('sort')).toBe('created_at')
+})
+
 test('Enter takes a choice of what was typed, and none of the choices of before', async ({ page }) => {
   await showList(page)
   await chip(page, 'Customer').click()
@@ -351,7 +391,7 @@ test('a day that is typed by halves is said, and nothing is applied without it',
 
 test('letters that are typed while a page is on its way all go into the search box', async ({ page }) => {
   await showList(page)
-  await page.route('**/app/api/orders?cursor=*', async (route) => {
+  await page.route('**/app/api/orders?*cursor=*', async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 700))
     await route.continue().catch(() => undefined) // the letters may have asked for another list
   })
@@ -390,7 +430,11 @@ test('what takes the filters away stands beside the columns, however many are on
   await page.setViewportSize({ width: 768, height: 1024 })
   await showAsked(page, 'status_in=paid,shipped&total_gte=20000&placed_at_null=false')
   await expect(page.getByRole('table')).toBeVisible()
-  expect(await page.getByRole('table').evaluate((e) => e.scrollWidth - (e.parentElement?.clientWidth ?? 0))).toBeLessThanOrEqual(0) // no column is cut
+  for (const width of [768, 834, 1024, 1180, 1280]) {
+    await page.setViewportSize({ width, height: 1024 })
+    // no column is cut, that of the menus among them
+    await expect.poll(() => page.getByRole('table').evaluate((e) => e.scrollWidth - (e.parentElement?.clientWidth ?? 0)), { message: `at ${String(width)}px` }).toBeLessThanOrEqual(0)
+  }
   for (const width of [768, 1440]) {
     await page.setViewportSize({ width, height: 900 })
     const [reset, columns] = [await page.getByRole('button', { name: 'Reset' }).boundingBox(), await page.getByRole('button', { name: 'Columns' }).boundingBox()]

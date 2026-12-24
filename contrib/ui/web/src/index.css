@@ -5,6 +5,9 @@
 @import 'tailwindcss' source('./');
 /* The motion of the shadcn parts: a sheet that slides in, a menu that fades (`animate-in`, `slide-in-from-left`). */
 @import 'tw-animate-css';
+/* How a toast lies and moves. The package would write it into a <style> element when it starts, which the policy of the page refuses, so the build takes
+   that out (vite.config.ts). In a layer: a class of ours wins. */
+@import 'sonner/dist/styles.css' layer(base);
 @import './theme.css';
 /* The values of the default theme, in the base layer: the server's `/app/theme.css` is unlayered, so it wins whatever the link order is. */
 @import './theme.default.css' layer(base);
@@ -46,6 +49,14 @@
   }
   body {
     @apply bg-background text-foreground;
+  }
+  /* What the actions that stand at the foot of a phone take of the window: neither a toast nor what has the focus is under them. */
+  html {
+    --foot: 1rem;
+  }
+  html:has([data-over='true']) {
+    --foot: 5rem;
+    scroll-padding-bottom: var(--foot);
   }
   /* What the browser draws itself (a scroll bar) is dark with the page. */
   .dark {

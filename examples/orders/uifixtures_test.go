@@ -26,7 +26,8 @@ const fixtureDir = "../../contrib/ui/web/packages/sdk/src/__fixtures__"
 const vnd = "application/vnd.z0+json"
 
 // uiSeed is the policy of the app with the owner-only rows of an order (its row own: the demo's rows are left out, so the owner pays by
-// PATCH) plus one row that lets any person read an order with two fields, so a second reader meets a masked record.
+// PATCH) plus one row that lets any person read an order with two fields, so a second reader meets a masked record. The orders of lan are hers alone:
+// the browser tests that change an order do it as her, and the lists the other tests count stay as they were made.
 func uiSeed(t *testing.T) []byte {
 	t.Helper()
 	raw, err := os.ReadFile("policy/seed.json")
@@ -38,7 +39,7 @@ func uiSeed(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	peek := `{"key":"peek","then":{"effect":"allow","fields":["number","status"]},"when":{"all":[` +
-		`{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"person"}]}}`
+		`{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"person"},{"field":"created_by","ne":"lan"}]}}`
 	for _, tb := range tables {
 		if tb["resource"] != "order" {
 			continue
@@ -136,6 +137,18 @@ func (r *recorder) do(name, tok, method, path, body string, hdr ...string) (int,
 		r.out[name] = ex
 	}
 	return resp.StatusCode, got
+}
+
+// control is the If-Match a control of the document asks for.
+func control(t *testing.T, doc []byte, name string) string {
+	t.Helper()
+	var d struct {
+		Controls map[string]struct{ Headers map[string]string } `json:"_controls"`
+	}
+	if err := json.Unmarshal(doc, &d); err != nil {
+		t.Fatal(err)
+	}
+	return d.Controls[name].Headers["If-Match"]
 }
 
 // indent is the form the fixture files are kept in.
@@ -252,13 +265,7 @@ func TestTheUIFixturesAreTheAnswersOfThisApp(t *testing.T) {
 	r.do("list-page-3", "ann", "GET", next(p2), "")
 
 	_, got := r.do("record", "ann", "GET", "/orders/"+ids[0], "")
-	var rcd struct {
-		Controls map[string]struct{ Headers map[string]string } `json:"_controls"`
-	}
-	if err := json.Unmarshal(got, &rcd); err != nil {
-		t.Fatal(err)
-	}
-	stale := rcd.Controls["patch"].Headers["If-Match"]
+	stale := control(t, got, "patch")
 	r.do("patch-ok", "ann", "PATCH", "/orders/"+ids[0], `{"status":"paid","total":15}`, "If-Match", stale, "Idempotency-Key", "1d2c3b4a-5e6f-4a7b-8c9d-0e1f2a3b4c5d")
 	r.do("patch-replay", "ann", "PATCH", "/orders/"+ids[0], `{"status":"paid","total":15}`, "If-Match", stale, "Idempotency-Key", "1d2c3b4a-5e6f-4a7b-8c9d-0e1f2a3b4c5d")
 	r.do("patch-412", "ann", "PATCH", "/orders/"+ids[0], `{"total":16}`, "If-Match", stale, "Idempotency-Key", "2e3d4c5b-6f7a-4b8c-9d0e-1f2a3b4c5d6e")
@@ -275,6 +282,14 @@ func TestTheUIFixturesAreTheAnswersOfThisApp(t *testing.T) {
 	_, p1 = p.do("prefix-list-page-1", "ann", "GET", "/app/api/orders?limit=4&sort=created_at", "")
 	p.do("prefix-list-page-2", "ann", "GET", next(p1), "")
 	p.do("prefix-patch-ok", "ann", "PATCH", "/app/api/orders/"+ids[1], `{"status":"paid","total":25}`, "If-Match", stale, "Idempotency-Key", "3f4e5d6c-7a8b-4c9d-8e0f-2a3b4c5d6e7f")
+
+	// what a screen runs with one press: an action with no body, a delete and its restore, an erase, and a delete that a reference refuses
+	r.do("pay-ok", "ann", "POST", "/orders/"+ids[2]+"/pay", "", "If-Match", stale)
+	_, gone := r.do("delete-ok", "ann", "DELETE", "/orders/"+ids[3], "", "If-Match", stale)
+	r.do("restore-ok", "ann", "POST", "/orders/"+ids[3]+"/restore", "", "If-Match", control(t, gone, "restore"))
+	_, gone = r.do("", "ann", "DELETE", "/orders/"+ids[4], "", "If-Match", stale)
+	r.do("erase-ok", "ann", "POST", "/orders/"+ids[4]+"/erase", "", "If-Match", control(t, gone, "erase"))
+	r.do("delete-referenced", "ann", "DELETE", "/customers/"+cust, "", "If-Match", stale)
 
 	b, err := json.Marshal(r.out)
 	if err != nil {

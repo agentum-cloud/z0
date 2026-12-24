@@ -5,6 +5,8 @@ package ui
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -100,6 +102,7 @@ func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Req
 	if p, ok := z0.PrincipalFrom(r.Context()); ok { // a page is never reached without one
 		c.User = userOf(p)
 		c.Menus = menusAs(r.Context(), p, slices.Concat(u.entries, system(r)), z0.Allowed)
+		http.SetCookie(w, personMark(p, u.prefix))
 	}
 	doc, err := marshalConfig(c)
 	if err != nil {
@@ -120,6 +123,14 @@ func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Req
 	h.Add("Content-Security-Policy", fmt.Sprintf(csp, nonce))
 	h.Set("X-Content-Type-Options", "nosniff")
 	_, _ = io.WriteString(w, marks.Replace(u.page.before)+string(doc)+marks.Replace(u.page.after))
+}
+
+// personMark is the cookie that says whose page the browser was given last, so that a page left open in another tab sees that somebody else has signed
+// in since, and loads again before it draws or changes anything (web/src/logic/person.ts). It is no credential and no name: a digest of the actor, which
+// the script of the page reads and the server never does.
+func personMark(p z0.Principal, prefix string) *http.Cookie {
+	sum := sha256.Sum256([]byte(p.Actor))
+	return &http.Cookie{Name: "z0_person", Value: hex.EncodeToString(sum[:8]), Path: prefix, Secure: true, SameSite: http.SameSiteLaxMode}
 }
 
 // userOf is what the shell says of who is signed in: the claims name and email of the verifier (OpenID Connect's), else the actor.

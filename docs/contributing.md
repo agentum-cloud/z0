@@ -54,7 +54,7 @@ the archive of `@agentum-cloud/z0-sdk` in a folder outside the repository and ru
 it after a change of the SDK.
 
 `bin/check --web-e2e` opens a real app in a browser: the resources of `examples/orders` with the pages of `contrib/ui`, over TLS, on the PostgreSQL of the
-tests. Playwright uses it in Chromium and WebKit as three people of different rights (`contrib/ui/web/e2e`). Every screen, light and dark, must
+tests. Playwright uses it in Chromium and WebKit as four people of different rights (`contrib/ui/web/e2e`); what a test changes, it has made as one of them, whose records the others do not read. Every screen, light and dark, must
 have no violation of its `Content-Security-Policy`, no error in the console, nothing that axe finds, no sideways scroll at 320 pixels or at 200 %
 zoom, no control under 24 pixels or over another. Every link and button that a screen draws is found and clicked, and one that does nothing fails;
 and the keyboard opens and closes what the mouse does. Then `examples/identity` is opened the same way, and people sign in: with a password, a code, a

@@ -8,7 +8,7 @@
         "Content-Type": "application/json"
       },
       "body": {
-        "customer_id": "c875cb76-fb08-486a-a1ec-94e36b5d1f41",
+        "customer_id": "9fb5fc9a-3b41-41f7-85e8-595a46adb4e2",
         "total": -1,
         "contact": "nope",
         "status": "lost"
@@ -31,7 +31,7 @@
           },
           {
             "code": "not_in_enum",
-            "detail": "field \"status\" must be one of new, paid, shipped",
+            "detail": "field \"status\" must be one of new, paid, shipped, cancelled",
             "field": "/status"
           },
           {
@@ -70,7 +70,7 @@
         "Cache-Control": "private, no-cache",
         "Content-Type": "application/vnd.z0+json",
         "ETag": "\"1.z0\"",
-        "Location": "/customers/c875cb76-fb08-486a-a1ec-94e36b5d1f41"
+        "Location": "/customers/9fb5fc9a-3b41-41f7-85e8-595a46adb4e2"
       },
       "body": {
         "_controls": {
@@ -78,14 +78,14 @@
             "headers": {
               "If-Match": "\"1.z0\""
             },
-            "href": "/customers/c875cb76-fb08-486a-a1ec-94e36b5d1f41",
+            "href": "/customers/9fb5fc9a-3b41-41f7-85e8-595a46adb4e2",
             "method": "DELETE"
           },
           "patch": {
             "headers": {
               "If-Match": "\"1.z0\""
             },
-            "href": "/customers/c875cb76-fb08-486a-a1ec-94e36b5d1f41",
+            "href": "/customers/9fb5fc9a-3b41-41f7-85e8-595a46adb4e2",
             "method": "PATCH",
             "type": "application/merge-patch+json"
           },
@@ -93,7 +93,7 @@
             "headers": {
               "If-Match": "\"1.z0\""
             },
-            "href": "/customers/c875cb76-fb08-486a-a1ec-94e36b5d1f41",
+            "href": "/customers/9fb5fc9a-3b41-41f7-85e8-595a46adb4e2",
             "method": "PUT",
             "type": "application/json"
           }
@@ -117,21 +117,164 @@
             "href": "/customers"
           },
           "orders": {
-            "href": "/orders?customer_id=c875cb76-fb08-486a-a1ec-94e36b5d1f41"
+            "href": "/orders?customer_id=9fb5fc9a-3b41-41f7-85e8-595a46adb4e2"
           },
           "self": {
-            "href": "/customers/c875cb76-fb08-486a-a1ec-94e36b5d1f41"
+            "href": "/customers/9fb5fc9a-3b41-41f7-85e8-595a46adb4e2"
           }
         },
-        "created_at": "2026-12-24T12:32:24.076166Z",
+        "created_at": "2026-12-24T14:54:48.677511Z",
         "created_by": "ann",
         "created_kind": "person",
         "email": "ada@example.com",
-        "id": "c875cb76-fb08-486a-a1ec-94e36b5d1f41",
+        "id": "9fb5fc9a-3b41-41f7-85e8-595a46adb4e2",
         "name": "Ada",
-        "updated_at": "2026-12-24T12:32:24.076166Z",
+        "updated_at": "2026-12-24T14:54:48.677511Z",
         "updated_by": "ann",
         "version": 1
+      }
+    }
+  },
+  "delete-ok": {
+    "request": {
+      "method": "DELETE",
+      "path": "/orders/a1b3123b-5f8a-4051-857f-f5b6689c18ff",
+      "headers": {
+        "Accept": "application/vnd.z0+json",
+        "If-Match": "\"1.z0\""
+      }
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "Cache-Control": "private, no-cache",
+        "Content-Type": "application/vnd.z0+json",
+        "ETag": "\"2.z0\""
+      },
+      "body": {
+        "_controls": {
+          "erase": {
+            "headers": {
+              "If-Match": "\"2.z0\""
+            },
+            "href": "/orders/a1b3123b-5f8a-4051-857f-f5b6689c18ff/erase",
+            "method": "POST"
+          },
+          "restore": {
+            "headers": {
+              "If-Match": "\"2.z0\""
+            },
+            "href": "/orders/a1b3123b-5f8a-4051-857f-f5b6689c18ff/restore",
+            "method": "POST"
+          }
+        },
+        "_fields": [
+          {
+            "maxLength": 100,
+            "name": "number",
+            "required": true,
+            "title": true,
+            "type": "string"
+          },
+          {
+            "default": "new",
+            "name": "status",
+            "options": [
+              "new",
+              "paid",
+              "shipped",
+              "cancelled"
+            ],
+            "strict": true,
+            "type": "string"
+          },
+          {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "name": "total",
+            "type": "int"
+          },
+          {
+            "name": "placed_at",
+            "type": "time"
+          },
+          {
+            "maxLength": 254,
+            "name": "contact",
+            "type": "email"
+          },
+          {
+            "name": "phone",
+            "type": "phone"
+          },
+          {
+            "maxLength": 2048,
+            "name": "website",
+            "type": "url"
+          },
+          {
+            "maxLength": 253,
+            "name": "domain",
+            "type": "domain"
+          },
+          {
+            "name": "customer_id",
+            "options": {
+              "href": "/customers",
+              "value": "id"
+            },
+            "required": true,
+            "type": "ref"
+          }
+        ],
+        "_links": {
+          "collection": {
+            "href": "/orders"
+          },
+          "customer": {
+            "href": "/customers/9fb5fc9a-3b41-41f7-85e8-595a46adb4e2"
+          },
+          "self": {
+            "href": "/orders/a1b3123b-5f8a-4051-857f-f5b6689c18ff"
+          }
+        },
+        "contact": "ada@example.com",
+        "created_at": "2026-12-24T14:54:48.689281Z",
+        "created_by": "ann",
+        "created_kind": "person",
+        "customer_id": "9fb5fc9a-3b41-41f7-85e8-595a46adb4e2",
+        "deleted_at": "2026-12-24T14:54:48.730789Z",
+        "deleted_by": "ann",
+        "id": "a1b3123b-5f8a-4051-857f-f5b6689c18ff",
+        "number": "SO-4",
+        "status": "new",
+        "total": 40,
+        "updated_at": "2026-12-24T14:54:48.689281Z",
+        "updated_by": "ann",
+        "version": 2
+      }
+    }
+  },
+  "delete-referenced": {
+    "request": {
+      "method": "DELETE",
+      "path": "/customers/9fb5fc9a-3b41-41f7-85e8-595a46adb4e2",
+      "headers": {
+        "Accept": "application/vnd.z0+json",
+        "If-Match": "\"1.z0\""
+      }
+    },
+    "response": {
+      "status": 409,
+      "headers": {
+        "Cache-Control": "no-store",
+        "Content-Type": "application/problem+json"
+      },
+      "body": {
+        "code": "referenced",
+        "detail": "a live record of order still names this one in customer_id",
+        "status": 409,
+        "title": "Conflict"
       }
     }
   },
@@ -236,6 +379,22 @@
       }
     }
   },
+  "erase-ok": {
+    "request": {
+      "method": "POST",
+      "path": "/orders/0843189c-ce60-42d1-8e22-2bcee465fcbd/erase",
+      "headers": {
+        "Accept": "application/vnd.z0+json",
+        "If-Match": "\"2.z0\""
+      }
+    },
+    "response": {
+      "status": 204,
+      "headers": {
+        "Cache-Control": "private, no-cache"
+      }
+    }
+  },
   "list-page-1": {
     "request": {
       "method": "GET",
@@ -249,7 +408,7 @@
       "headers": {
         "Cache-Control": "private, no-cache",
         "Content-Type": "application/vnd.z0+json",
-        "Link": "\u003c/orders?limit=2\u0026sort=created_at\u003e; rel=\"first\", \u003c/orders?cursor=eyJrIjoiY3JlYXRlZF9hdCIsInYiOiIyMDI2LTEyLTI0VDEyOjMyOjI0LjA5NTU4OFoiLCJpIjoiN2Y1Y2YxMjgtMjcwNy00NDc3LWI4ZTAtYzhjMjUyMWU4NzZmIn0\u0026limit=2\u0026sort=created_at\u003e; rel=\"next\""
+        "Link": "\u003c/orders?limit=2\u0026sort=created_at\u003e; rel=\"first\", \u003c/orders?cursor=eyJrIjoiY3JlYXRlZF9hdCIsInYiOiIyMDI2LTEyLTI0VDE0OjU0OjQ4LjY4Mjk4M1oiLCJpIjoiMTU2YmU4M2UtMGRkMS00OWUyLWIyYjUtZjdkYWViYmIzMDY0IiwiZiI6IjVmbEswOHpSVVBkOW1YMEsifQ\u0026limit=2\u0026sort=created_at\u003e; rel=\"next\""
       },
       "body": {
         "_controls": {
@@ -316,7 +475,8 @@
                 "options": [
                   "new",
                   "paid",
-                  "shipped"
+                  "shipped",
+                  "cancelled"
                 ],
                 "type": "string"
               },
@@ -325,7 +485,8 @@
                 "options": [
                   "new",
                   "paid",
-                  "shipped"
+                  "shipped",
+                  "cancelled"
                 ],
                 "type": "string"
               },
@@ -337,7 +498,8 @@
                 "options": [
                   "new",
                   "paid",
-                  "shipped"
+                  "shipped",
+                  "cancelled"
                 ],
                 "type": "string"
               },
@@ -479,7 +641,8 @@
             "options": [
               "new",
               "paid",
-              "shipped"
+              "shipped",
+              "cancelled"
             ],
             "strict": true,
             "type": "string"
@@ -526,18 +689,27 @@
         "_items": [
           {
             "_controls": {
+              "cancel": {
+                "headers": {
+                  "If-Match": "\"1.z0\""
+                },
+                "high_impact": true,
+                "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d/cancel",
+                "method": "POST",
+                "sets": "status"
+              },
               "delete": {
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969",
+                "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
                 "method": "DELETE"
               },
               "patch": {
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969",
+                "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
                 "method": "PATCH",
                 "type": "application/merge-patch+json"
               },
@@ -545,7 +717,7 @@
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969/pay",
+                "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d/pay",
                 "method": "POST",
                 "sets": "status"
               },
@@ -553,7 +725,7 @@
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969",
+                "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
                 "method": "PUT",
                 "type": "application/json"
               }
@@ -563,39 +735,48 @@
                 "href": "/orders"
               },
               "customer": {
-                "href": "/customers/c875cb76-fb08-486a-a1ec-94e36b5d1f41"
+                "href": "/customers/9fb5fc9a-3b41-41f7-85e8-595a46adb4e2"
               },
               "self": {
-                "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969"
+                "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d"
               }
             },
             "contact": "ada@example.com",
-            "created_at": "2026-12-24T12:32:24.091783Z",
+            "created_at": "2026-12-24T14:54:48.680236Z",
             "created_by": "ann",
             "created_kind": "person",
-            "customer_id": "c875cb76-fb08-486a-a1ec-94e36b5d1f41",
-            "id": "cb167840-f8b7-4ba6-b824-befcfd46b969",
+            "customer_id": "9fb5fc9a-3b41-41f7-85e8-595a46adb4e2",
+            "id": "9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
             "number": "SO-1",
             "status": "new",
             "total": 10,
-            "updated_at": "2026-12-24T12:32:24.091783Z",
+            "updated_at": "2026-12-24T14:54:48.680236Z",
             "updated_by": "ann",
             "version": 1
           },
           {
             "_controls": {
+              "cancel": {
+                "headers": {
+                  "If-Match": "\"1.z0\""
+                },
+                "high_impact": true,
+                "href": "/orders/156be83e-0dd1-49e2-b2b5-f7daebbb3064/cancel",
+                "method": "POST",
+                "sets": "status"
+              },
               "delete": {
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/orders/7f5cf128-2707-4477-b8e0-c8c2521e876f",
+                "href": "/orders/156be83e-0dd1-49e2-b2b5-f7daebbb3064",
                 "method": "DELETE"
               },
               "patch": {
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/orders/7f5cf128-2707-4477-b8e0-c8c2521e876f",
+                "href": "/orders/156be83e-0dd1-49e2-b2b5-f7daebbb3064",
                 "method": "PATCH",
                 "type": "application/merge-patch+json"
               },
@@ -603,7 +784,7 @@
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/orders/7f5cf128-2707-4477-b8e0-c8c2521e876f/pay",
+                "href": "/orders/156be83e-0dd1-49e2-b2b5-f7daebbb3064/pay",
                 "method": "POST",
                 "sets": "status"
               },
@@ -611,7 +792,7 @@
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/orders/7f5cf128-2707-4477-b8e0-c8c2521e876f",
+                "href": "/orders/156be83e-0dd1-49e2-b2b5-f7daebbb3064",
                 "method": "PUT",
                 "type": "application/json"
               }
@@ -621,22 +802,22 @@
                 "href": "/orders"
               },
               "customer": {
-                "href": "/customers/c875cb76-fb08-486a-a1ec-94e36b5d1f41"
+                "href": "/customers/9fb5fc9a-3b41-41f7-85e8-595a46adb4e2"
               },
               "self": {
-                "href": "/orders/7f5cf128-2707-4477-b8e0-c8c2521e876f"
+                "href": "/orders/156be83e-0dd1-49e2-b2b5-f7daebbb3064"
               }
             },
             "contact": "ada@example.com",
-            "created_at": "2026-12-24T12:32:24.095588Z",
+            "created_at": "2026-12-24T14:54:48.682983Z",
             "created_by": "ann",
             "created_kind": "person",
-            "customer_id": "c875cb76-fb08-486a-a1ec-94e36b5d1f41",
-            "id": "7f5cf128-2707-4477-b8e0-c8c2521e876f",
+            "customer_id": "9fb5fc9a-3b41-41f7-85e8-595a46adb4e2",
+            "id": "156be83e-0dd1-49e2-b2b5-f7daebbb3064",
             "number": "SO-2",
             "status": "new",
             "total": 20,
-            "updated_at": "2026-12-24T12:32:24.095588Z",
+            "updated_at": "2026-12-24T14:54:48.682983Z",
             "updated_by": "ann",
             "version": 1
           }
@@ -646,7 +827,7 @@
             "href": "/orders?limit=2\u0026sort=created_at"
           },
           "next": {
-            "href": "/orders?cursor=eyJrIjoiY3JlYXRlZF9hdCIsInYiOiIyMDI2LTEyLTI0VDEyOjMyOjI0LjA5NTU4OFoiLCJpIjoiN2Y1Y2YxMjgtMjcwNy00NDc3LWI4ZTAtYzhjMjUyMWU4NzZmIn0\u0026limit=2\u0026sort=created_at"
+            "href": "/orders?cursor=eyJrIjoiY3JlYXRlZF9hdCIsInYiOiIyMDI2LTEyLTI0VDE0OjU0OjQ4LjY4Mjk4M1oiLCJpIjoiMTU2YmU4M2UtMGRkMS00OWUyLWIyYjUtZjdkYWViYmIzMDY0IiwiZiI6IjVmbEswOHpSVVBkOW1YMEsifQ\u0026limit=2\u0026sort=created_at"
           },
           "self": {
             "href": "/orders?limit=2\u0026sort=created_at"
@@ -658,7 +839,7 @@
   "list-page-2": {
     "request": {
       "method": "GET",
-      "path": "/orders?cursor=eyJrIjoiY3JlYXRlZF9hdCIsInYiOiIyMDI2LTEyLTI0VDEyOjMyOjI0LjA5NTU4OFoiLCJpIjoiN2Y1Y2YxMjgtMjcwNy00NDc3LWI4ZTAtYzhjMjUyMWU4NzZmIn0\u0026limit=2\u0026sort=created_at",
+      "path": "/orders?cursor=eyJrIjoiY3JlYXRlZF9hdCIsInYiOiIyMDI2LTEyLTI0VDE0OjU0OjQ4LjY4Mjk4M1oiLCJpIjoiMTU2YmU4M2UtMGRkMS00OWUyLWIyYjUtZjdkYWViYmIzMDY0IiwiZiI6IjVmbEswOHpSVVBkOW1YMEsifQ\u0026limit=2\u0026sort=created_at",
       "headers": {
         "Accept": "application/vnd.z0+json"
       }
@@ -668,7 +849,7 @@
       "headers": {
         "Cache-Control": "private, no-cache",
         "Content-Type": "application/vnd.z0+json",
-        "Link": "\u003c/orders?limit=2\u0026sort=created_at\u003e; rel=\"first\", \u003c/orders?cursor=eyJrIjoiY3JlYXRlZF9hdCIsInYiOiIyMDI2LTEyLTI0VDEyOjMyOjI0LjEwNDMwOVoiLCJpIjoiM2UwNzE2ZGMtMjA3NC00MzI5LTg2YmUtZjMxNWYxZGM3MmZjIn0\u0026limit=2\u0026sort=created_at\u003e; rel=\"next\""
+        "Link": "\u003c/orders?limit=2\u0026sort=created_at\u003e; rel=\"first\", \u003c/orders?cursor=eyJrIjoiY3JlYXRlZF9hdCIsInYiOiIyMDI2LTEyLTI0VDE0OjU0OjQ4LjY4OTI4MVoiLCJpIjoiYTFiMzEyM2ItNWY4YS00MDUxLTg1N2YtZjViNjY4OWMxOGZmIiwiZiI6IjVmbEswOHpSVVBkOW1YMEsifQ\u0026limit=2\u0026sort=created_at\u003e; rel=\"next\""
       },
       "body": {
         "_controls": {
@@ -735,7 +916,8 @@
                 "options": [
                   "new",
                   "paid",
-                  "shipped"
+                  "shipped",
+                  "cancelled"
                 ],
                 "type": "string"
               },
@@ -744,7 +926,8 @@
                 "options": [
                   "new",
                   "paid",
-                  "shipped"
+                  "shipped",
+                  "cancelled"
                 ],
                 "type": "string"
               },
@@ -756,7 +939,8 @@
                 "options": [
                   "new",
                   "paid",
-                  "shipped"
+                  "shipped",
+                  "cancelled"
                 ],
                 "type": "string"
               },
@@ -898,7 +1082,8 @@
             "options": [
               "new",
               "paid",
-              "shipped"
+              "shipped",
+              "cancelled"
             ],
             "strict": true,
             "type": "string"
@@ -945,18 +1130,27 @@
         "_items": [
           {
             "_controls": {
+              "cancel": {
+                "headers": {
+                  "If-Match": "\"1.z0\""
+                },
+                "high_impact": true,
+                "href": "/orders/b7dab474-33c6-4ff5-823d-222d226ef28e/cancel",
+                "method": "POST",
+                "sets": "status"
+              },
               "delete": {
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/orders/53d0f0f6-84d7-4895-9a17-d061b2829484",
+                "href": "/orders/b7dab474-33c6-4ff5-823d-222d226ef28e",
                 "method": "DELETE"
               },
               "patch": {
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/orders/53d0f0f6-84d7-4895-9a17-d061b2829484",
+                "href": "/orders/b7dab474-33c6-4ff5-823d-222d226ef28e",
                 "method": "PATCH",
                 "type": "application/merge-patch+json"
               },
@@ -964,7 +1158,7 @@
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/orders/53d0f0f6-84d7-4895-9a17-d061b2829484/pay",
+                "href": "/orders/b7dab474-33c6-4ff5-823d-222d226ef28e/pay",
                 "method": "POST",
                 "sets": "status"
               },
@@ -972,7 +1166,7 @@
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/orders/53d0f0f6-84d7-4895-9a17-d061b2829484",
+                "href": "/orders/b7dab474-33c6-4ff5-823d-222d226ef28e",
                 "method": "PUT",
                 "type": "application/json"
               }
@@ -982,39 +1176,48 @@
                 "href": "/orders"
               },
               "customer": {
-                "href": "/customers/c875cb76-fb08-486a-a1ec-94e36b5d1f41"
+                "href": "/customers/9fb5fc9a-3b41-41f7-85e8-595a46adb4e2"
               },
               "self": {
-                "href": "/orders/53d0f0f6-84d7-4895-9a17-d061b2829484"
+                "href": "/orders/b7dab474-33c6-4ff5-823d-222d226ef28e"
               }
             },
             "contact": "ada@example.com",
-            "created_at": "2026-12-24T12:32:24.099577Z",
+            "created_at": "2026-12-24T14:54:48.685921Z",
             "created_by": "ann",
             "created_kind": "person",
-            "customer_id": "c875cb76-fb08-486a-a1ec-94e36b5d1f41",
-            "id": "53d0f0f6-84d7-4895-9a17-d061b2829484",
+            "customer_id": "9fb5fc9a-3b41-41f7-85e8-595a46adb4e2",
+            "id": "b7dab474-33c6-4ff5-823d-222d226ef28e",
             "number": "SO-3",
             "status": "new",
             "total": 30,
-            "updated_at": "2026-12-24T12:32:24.099577Z",
+            "updated_at": "2026-12-24T14:54:48.685921Z",
             "updated_by": "ann",
             "version": 1
           },
           {
             "_controls": {
+              "cancel": {
+                "headers": {
+                  "If-Match": "\"1.z0\""
+                },
+                "high_impact": true,
+                "href": "/orders/a1b3123b-5f8a-4051-857f-f5b6689c18ff/cancel",
+                "method": "POST",
+                "sets": "status"
+              },
               "delete": {
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/orders/3e0716dc-2074-4329-86be-f315f1dc72fc",
+                "href": "/orders/a1b3123b-5f8a-4051-857f-f5b6689c18ff",
                 "method": "DELETE"
               },
               "patch": {
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/orders/3e0716dc-2074-4329-86be-f315f1dc72fc",
+                "href": "/orders/a1b3123b-5f8a-4051-857f-f5b6689c18ff",
                 "method": "PATCH",
                 "type": "application/merge-patch+json"
               },
@@ -1022,7 +1225,7 @@
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/orders/3e0716dc-2074-4329-86be-f315f1dc72fc/pay",
+                "href": "/orders/a1b3123b-5f8a-4051-857f-f5b6689c18ff/pay",
                 "method": "POST",
                 "sets": "status"
               },
@@ -1030,7 +1233,7 @@
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/orders/3e0716dc-2074-4329-86be-f315f1dc72fc",
+                "href": "/orders/a1b3123b-5f8a-4051-857f-f5b6689c18ff",
                 "method": "PUT",
                 "type": "application/json"
               }
@@ -1040,22 +1243,22 @@
                 "href": "/orders"
               },
               "customer": {
-                "href": "/customers/c875cb76-fb08-486a-a1ec-94e36b5d1f41"
+                "href": "/customers/9fb5fc9a-3b41-41f7-85e8-595a46adb4e2"
               },
               "self": {
-                "href": "/orders/3e0716dc-2074-4329-86be-f315f1dc72fc"
+                "href": "/orders/a1b3123b-5f8a-4051-857f-f5b6689c18ff"
               }
             },
             "contact": "ada@example.com",
-            "created_at": "2026-12-24T12:32:24.104309Z",
+            "created_at": "2026-12-24T14:54:48.689281Z",
             "created_by": "ann",
             "created_kind": "person",
-            "customer_id": "c875cb76-fb08-486a-a1ec-94e36b5d1f41",
-            "id": "3e0716dc-2074-4329-86be-f315f1dc72fc",
+            "customer_id": "9fb5fc9a-3b41-41f7-85e8-595a46adb4e2",
+            "id": "a1b3123b-5f8a-4051-857f-f5b6689c18ff",
             "number": "SO-4",
             "status": "new",
             "total": 40,
-            "updated_at": "2026-12-24T12:32:24.104309Z",
+            "updated_at": "2026-12-24T14:54:48.689281Z",
             "updated_by": "ann",
             "version": 1
           }
@@ -1065,10 +1268,10 @@
             "href": "/orders?limit=2\u0026sort=created_at"
           },
           "next": {
-            "href": "/orders?cursor=eyJrIjoiY3JlYXRlZF9hdCIsInYiOiIyMDI2LTEyLTI0VDEyOjMyOjI0LjEwNDMwOVoiLCJpIjoiM2UwNzE2ZGMtMjA3NC00MzI5LTg2YmUtZjMxNWYxZGM3MmZjIn0\u0026limit=2\u0026sort=created_at"
+            "href": "/orders?cursor=eyJrIjoiY3JlYXRlZF9hdCIsInYiOiIyMDI2LTEyLTI0VDE0OjU0OjQ4LjY4OTI4MVoiLCJpIjoiYTFiMzEyM2ItNWY4YS00MDUxLTg1N2YtZjViNjY4OWMxOGZmIiwiZiI6IjVmbEswOHpSVVBkOW1YMEsifQ\u0026limit=2\u0026sort=created_at"
           },
           "self": {
-            "href": "/orders?cursor=eyJrIjoiY3JlYXRlZF9hdCIsInYiOiIyMDI2LTEyLTI0VDEyOjMyOjI0LjA5NTU4OFoiLCJpIjoiN2Y1Y2YxMjgtMjcwNy00NDc3LWI4ZTAtYzhjMjUyMWU4NzZmIn0\u0026limit=2\u0026sort=created_at"
+            "href": "/orders?cursor=eyJrIjoiY3JlYXRlZF9hdCIsInYiOiIyMDI2LTEyLTI0VDE0OjU0OjQ4LjY4Mjk4M1oiLCJpIjoiMTU2YmU4M2UtMGRkMS00OWUyLWIyYjUtZjdkYWViYmIzMDY0IiwiZiI6IjVmbEswOHpSVVBkOW1YMEsifQ\u0026limit=2\u0026sort=created_at"
           }
         }
       }
@@ -1077,7 +1280,7 @@
   "list-page-3": {
     "request": {
       "method": "GET",
-      "path": "/orders?cursor=eyJrIjoiY3JlYXRlZF9hdCIsInYiOiIyMDI2LTEyLTI0VDEyOjMyOjI0LjEwNDMwOVoiLCJpIjoiM2UwNzE2ZGMtMjA3NC00MzI5LTg2YmUtZjMxNWYxZGM3MmZjIn0\u0026limit=2\u0026sort=created_at",
+      "path": "/orders?cursor=eyJrIjoiY3JlYXRlZF9hdCIsInYiOiIyMDI2LTEyLTI0VDE0OjU0OjQ4LjY4OTI4MVoiLCJpIjoiYTFiMzEyM2ItNWY4YS00MDUxLTg1N2YtZjViNjY4OWMxOGZmIiwiZiI6IjVmbEswOHpSVVBkOW1YMEsifQ\u0026limit=2\u0026sort=created_at",
       "headers": {
         "Accept": "application/vnd.z0+json"
       }
@@ -1154,7 +1357,8 @@
                 "options": [
                   "new",
                   "paid",
-                  "shipped"
+                  "shipped",
+                  "cancelled"
                 ],
                 "type": "string"
               },
@@ -1163,7 +1367,8 @@
                 "options": [
                   "new",
                   "paid",
-                  "shipped"
+                  "shipped",
+                  "cancelled"
                 ],
                 "type": "string"
               },
@@ -1175,7 +1380,8 @@
                 "options": [
                   "new",
                   "paid",
-                  "shipped"
+                  "shipped",
+                  "cancelled"
                 ],
                 "type": "string"
               },
@@ -1317,7 +1523,8 @@
             "options": [
               "new",
               "paid",
-              "shipped"
+              "shipped",
+              "cancelled"
             ],
             "strict": true,
             "type": "string"
@@ -1364,18 +1571,27 @@
         "_items": [
           {
             "_controls": {
+              "cancel": {
+                "headers": {
+                  "If-Match": "\"1.z0\""
+                },
+                "high_impact": true,
+                "href": "/orders/0843189c-ce60-42d1-8e22-2bcee465fcbd/cancel",
+                "method": "POST",
+                "sets": "status"
+              },
               "delete": {
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/orders/5a28d87b-6098-4fe1-a103-e132a1cbdbc5",
+                "href": "/orders/0843189c-ce60-42d1-8e22-2bcee465fcbd",
                 "method": "DELETE"
               },
               "patch": {
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/orders/5a28d87b-6098-4fe1-a103-e132a1cbdbc5",
+                "href": "/orders/0843189c-ce60-42d1-8e22-2bcee465fcbd",
                 "method": "PATCH",
                 "type": "application/merge-patch+json"
               },
@@ -1383,7 +1599,7 @@
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/orders/5a28d87b-6098-4fe1-a103-e132a1cbdbc5/pay",
+                "href": "/orders/0843189c-ce60-42d1-8e22-2bcee465fcbd/pay",
                 "method": "POST",
                 "sets": "status"
               },
@@ -1391,7 +1607,7 @@
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/orders/5a28d87b-6098-4fe1-a103-e132a1cbdbc5",
+                "href": "/orders/0843189c-ce60-42d1-8e22-2bcee465fcbd",
                 "method": "PUT",
                 "type": "application/json"
               }
@@ -1401,22 +1617,22 @@
                 "href": "/orders"
               },
               "customer": {
-                "href": "/customers/c875cb76-fb08-486a-a1ec-94e36b5d1f41"
+                "href": "/customers/9fb5fc9a-3b41-41f7-85e8-595a46adb4e2"
               },
               "self": {
-                "href": "/orders/5a28d87b-6098-4fe1-a103-e132a1cbdbc5"
+                "href": "/orders/0843189c-ce60-42d1-8e22-2bcee465fcbd"
               }
             },
             "contact": "ada@example.com",
-            "created_at": "2026-12-24T12:32:24.108437Z",
+            "created_at": "2026-12-24T14:54:48.69217Z",
             "created_by": "ann",
             "created_kind": "person",
-            "customer_id": "c875cb76-fb08-486a-a1ec-94e36b5d1f41",
-            "id": "5a28d87b-6098-4fe1-a103-e132a1cbdbc5",
+            "customer_id": "9fb5fc9a-3b41-41f7-85e8-595a46adb4e2",
+            "id": "0843189c-ce60-42d1-8e22-2bcee465fcbd",
             "number": "SO-5",
             "status": "new",
             "total": 50,
-            "updated_at": "2026-12-24T12:32:24.108437Z",
+            "updated_at": "2026-12-24T14:54:48.69217Z",
             "updated_by": "ann",
             "version": 1
           }
@@ -1426,7 +1642,7 @@
             "href": "/orders?limit=2\u0026sort=created_at"
           },
           "self": {
-            "href": "/orders?cursor=eyJrIjoiY3JlYXRlZF9hdCIsInYiOiIyMDI2LTEyLTI0VDEyOjMyOjI0LjEwNDMwOVoiLCJpIjoiM2UwNzE2ZGMtMjA3NC00MzI5LTg2YmUtZjMxNWYxZGM3MmZjIn0\u0026limit=2\u0026sort=created_at"
+            "href": "/orders?cursor=eyJrIjoiY3JlYXRlZF9hdCIsInYiOiIyMDI2LTEyLTI0VDE0OjU0OjQ4LjY4OTI4MVoiLCJpIjoiYTFiMzEyM2ItNWY4YS00MDUxLTg1N2YtZjViNjY4OWMxOGZmIiwiZiI6IjVmbEswOHpSVVBkOW1YMEsifQ\u0026limit=2\u0026sort=created_at"
           }
         }
       }
@@ -1445,7 +1661,7 @@
       "headers": {
         "Cache-Control": "private, no-cache",
         "Content-Type": "application/vnd.z0+json",
-        "Link": "\u003c/orders?limit=2\u0026sort=created_at\u003e; rel=\"first\", \u003c/orders?cursor=eyJrIjoiY3JlYXRlZF9hdCIsInYiOiIyMDI2LTEyLTI0VDEyOjMyOjI0LjA5NTU4OFoiLCJpIjoiN2Y1Y2YxMjgtMjcwNy00NDc3LWI4ZTAtYzhjMjUyMWU4NzZmIn0\u0026limit=2\u0026sort=created_at\u003e; rel=\"next\""
+        "Link": "\u003c/orders?limit=2\u0026sort=created_at\u003e; rel=\"first\", \u003c/orders?cursor=eyJrIjoiY3JlYXRlZF9hdCIsInYiOiIyMDI2LTEyLTI0VDE0OjU0OjQ4LjY4Mjk4M1oiLCJpIjoiMTU2YmU4M2UtMGRkMS00OWUyLWIyYjUtZjdkYWViYmIzMDY0IiwiZiI6IkQta0VRRjg5V2VsNVk4ckgifQ\u0026limit=2\u0026sort=created_at\u003e; rel=\"next\""
       },
       "body": {
         "_controls": {
@@ -1512,7 +1728,8 @@
                 "options": [
                   "new",
                   "paid",
-                  "shipped"
+                  "shipped",
+                  "cancelled"
                 ],
                 "type": "string"
               },
@@ -1521,7 +1738,8 @@
                 "options": [
                   "new",
                   "paid",
-                  "shipped"
+                  "shipped",
+                  "cancelled"
                 ],
                 "type": "string"
               },
@@ -1533,7 +1751,8 @@
                 "options": [
                   "new",
                   "paid",
-                  "shipped"
+                  "shipped",
+                  "cancelled"
                 ],
                 "type": "string"
               },
@@ -1675,7 +1894,8 @@
             "options": [
               "new",
               "paid",
-              "shipped"
+              "shipped",
+              "cancelled"
             ],
             "strict": true,
             "type": "string"
@@ -1726,18 +1946,10 @@
                 "headers": {
                   "If-Match": "\"2.z0\""
                 },
-                "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969",
+                "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
                 "method": "PATCH",
                 "type": "application/merge-patch+json",
                 "writable": []
-              },
-              "ship": {
-                "headers": {
-                  "If-Match": "\"2.z0\""
-                },
-                "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969/ship",
-                "method": "POST",
-                "sets": "status"
               }
             },
             "_links": {
@@ -1745,15 +1957,15 @@
                 "href": "/orders"
               },
               "self": {
-                "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969"
+                "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d"
               }
             },
-            "created_at": "2026-12-24T12:32:24.091783Z",
+            "created_at": "2026-12-24T14:54:48.680236Z",
             "created_kind": "person",
-            "id": "cb167840-f8b7-4ba6-b824-befcfd46b969",
+            "id": "9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
             "number": "SO-1",
             "status": "paid",
-            "updated_at": "2026-12-24T12:32:24.123336Z",
+            "updated_at": "2026-12-24T14:54:48.706011Z",
             "version": 2
           },
           {
@@ -1762,7 +1974,7 @@
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/orders/7f5cf128-2707-4477-b8e0-c8c2521e876f",
+                "href": "/orders/156be83e-0dd1-49e2-b2b5-f7daebbb3064",
                 "method": "PATCH",
                 "type": "application/merge-patch+json",
                 "writable": []
@@ -1773,15 +1985,15 @@
                 "href": "/orders"
               },
               "self": {
-                "href": "/orders/7f5cf128-2707-4477-b8e0-c8c2521e876f"
+                "href": "/orders/156be83e-0dd1-49e2-b2b5-f7daebbb3064"
               }
             },
-            "created_at": "2026-12-24T12:32:24.095588Z",
+            "created_at": "2026-12-24T14:54:48.682983Z",
             "created_kind": "person",
-            "id": "7f5cf128-2707-4477-b8e0-c8c2521e876f",
+            "id": "156be83e-0dd1-49e2-b2b5-f7daebbb3064",
             "number": "SO-2",
             "status": "new",
-            "updated_at": "2026-12-24T12:32:24.095588Z",
+            "updated_at": "2026-12-24T14:54:48.682983Z",
             "version": 1
           }
         ],
@@ -1790,7 +2002,7 @@
             "href": "/orders?limit=2\u0026sort=created_at"
           },
           "next": {
-            "href": "/orders?cursor=eyJrIjoiY3JlYXRlZF9hdCIsInYiOiIyMDI2LTEyLTI0VDEyOjMyOjI0LjA5NTU4OFoiLCJpIjoiN2Y1Y2YxMjgtMjcwNy00NDc3LWI4ZTAtYzhjMjUyMWU4NzZmIn0\u0026limit=2\u0026sort=created_at"
+            "href": "/orders?cursor=eyJrIjoiY3JlYXRlZF9hdCIsInYiOiIyMDI2LTEyLTI0VDE0OjU0OjQ4LjY4Mjk4M1oiLCJpIjoiMTU2YmU4M2UtMGRkMS00OWUyLWIyYjUtZjdkYWViYmIzMDY0IiwiZiI6IkQta0VRRjg5V2VsNVk4ckgifQ\u0026limit=2\u0026sort=created_at"
           },
           "self": {
             "href": "/orders?limit=2\u0026sort=created_at"
@@ -1802,7 +2014,7 @@
   "masked-record": {
     "request": {
       "method": "GET",
-      "path": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969",
+      "path": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
       "headers": {
         "Accept": "application/vnd.z0+json"
       }
@@ -1820,18 +2032,10 @@
             "headers": {
               "If-Match": "\"2.z0\""
             },
-            "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969",
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
             "method": "PATCH",
             "type": "application/merge-patch+json",
             "writable": []
-          },
-          "ship": {
-            "headers": {
-              "If-Match": "\"2.z0\""
-            },
-            "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969/ship",
-            "method": "POST",
-            "sets": "status"
           }
         },
         "_fields": [
@@ -1848,7 +2052,8 @@
             "options": [
               "new",
               "paid",
-              "shipped"
+              "shipped",
+              "cancelled"
             ],
             "strict": true,
             "type": "string"
@@ -1897,15 +2102,15 @@
             "href": "/orders"
           },
           "self": {
-            "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969"
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d"
           }
         },
-        "created_at": "2026-12-24T12:32:24.091783Z",
+        "created_at": "2026-12-24T14:54:48.680236Z",
         "created_kind": "person",
-        "id": "cb167840-f8b7-4ba6-b824-befcfd46b969",
+        "id": "9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
         "number": "SO-1",
         "status": "paid",
-        "updated_at": "2026-12-24T12:32:24.123336Z",
+        "updated_at": "2026-12-24T14:54:48.706011Z",
         "version": 2
       }
     }
@@ -1944,7 +2149,7 @@
       },
       "body": {
         "number": "SO-1",
-        "customer_id": "c875cb76-fb08-486a-a1ec-94e36b5d1f41",
+        "customer_id": "9fb5fc9a-3b41-41f7-85e8-595a46adb4e2",
         "total": 10,
         "contact": "ada@example.com",
         "status": "new"
@@ -1956,22 +2161,31 @@
         "Cache-Control": "private, no-cache",
         "Content-Type": "application/vnd.z0+json",
         "ETag": "\"1.z0\"",
-        "Location": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969"
+        "Location": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d"
       },
       "body": {
         "_controls": {
+          "cancel": {
+            "headers": {
+              "If-Match": "\"1.z0\""
+            },
+            "high_impact": true,
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d/cancel",
+            "method": "POST",
+            "sets": "status"
+          },
           "delete": {
             "headers": {
               "If-Match": "\"1.z0\""
             },
-            "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969",
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
             "method": "DELETE"
           },
           "patch": {
             "headers": {
               "If-Match": "\"1.z0\""
             },
-            "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969",
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
             "method": "PATCH",
             "type": "application/merge-patch+json"
           },
@@ -1979,7 +2193,7 @@
             "headers": {
               "If-Match": "\"1.z0\""
             },
-            "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969/pay",
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d/pay",
             "method": "POST",
             "sets": "status"
           },
@@ -1987,7 +2201,7 @@
             "headers": {
               "If-Match": "\"1.z0\""
             },
-            "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969",
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
             "method": "PUT",
             "type": "application/json"
           }
@@ -2006,7 +2220,8 @@
             "options": [
               "new",
               "paid",
-              "shipped"
+              "shipped",
+              "cancelled"
             ],
             "strict": true,
             "type": "string"
@@ -2055,22 +2270,22 @@
             "href": "/orders"
           },
           "customer": {
-            "href": "/customers/c875cb76-fb08-486a-a1ec-94e36b5d1f41"
+            "href": "/customers/9fb5fc9a-3b41-41f7-85e8-595a46adb4e2"
           },
           "self": {
-            "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969"
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d"
           }
         },
         "contact": "ada@example.com",
-        "created_at": "2026-12-24T12:32:24.091783Z",
+        "created_at": "2026-12-24T14:54:48.680236Z",
         "created_by": "ann",
         "created_kind": "person",
-        "customer_id": "c875cb76-fb08-486a-a1ec-94e36b5d1f41",
-        "id": "cb167840-f8b7-4ba6-b824-befcfd46b969",
+        "customer_id": "9fb5fc9a-3b41-41f7-85e8-595a46adb4e2",
+        "id": "9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
         "number": "SO-1",
         "status": "new",
         "total": 10,
-        "updated_at": "2026-12-24T12:32:24.091783Z",
+        "updated_at": "2026-12-24T14:54:48.680236Z",
         "updated_by": "ann",
         "version": 1
       }
@@ -2087,7 +2302,7 @@
       },
       "body": {
         "number": "SO-1",
-        "customer_id": "c875cb76-fb08-486a-a1ec-94e36b5d1f41",
+        "customer_id": "9fb5fc9a-3b41-41f7-85e8-595a46adb4e2",
         "total": 10,
         "contact": "ada@example.com",
         "status": "new"
@@ -2100,22 +2315,31 @@
         "Content-Type": "application/vnd.z0+json",
         "ETag": "\"1.z0\"",
         "Idempotent-Replayed": "true",
-        "Location": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969"
+        "Location": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d"
       },
       "body": {
         "_controls": {
+          "cancel": {
+            "headers": {
+              "If-Match": "\"1.z0\""
+            },
+            "high_impact": true,
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d/cancel",
+            "method": "POST",
+            "sets": "status"
+          },
           "delete": {
             "headers": {
               "If-Match": "\"1.z0\""
             },
-            "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969",
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
             "method": "DELETE"
           },
           "patch": {
             "headers": {
               "If-Match": "\"1.z0\""
             },
-            "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969",
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
             "method": "PATCH",
             "type": "application/merge-patch+json"
           },
@@ -2123,7 +2347,7 @@
             "headers": {
               "If-Match": "\"1.z0\""
             },
-            "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969/pay",
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d/pay",
             "method": "POST",
             "sets": "status"
           },
@@ -2131,7 +2355,7 @@
             "headers": {
               "If-Match": "\"1.z0\""
             },
-            "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969",
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
             "method": "PUT",
             "type": "application/json"
           }
@@ -2150,7 +2374,8 @@
             "options": [
               "new",
               "paid",
-              "shipped"
+              "shipped",
+              "cancelled"
             ],
             "strict": true,
             "type": "string"
@@ -2199,22 +2424,22 @@
             "href": "/orders"
           },
           "customer": {
-            "href": "/customers/c875cb76-fb08-486a-a1ec-94e36b5d1f41"
+            "href": "/customers/9fb5fc9a-3b41-41f7-85e8-595a46adb4e2"
           },
           "self": {
-            "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969"
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d"
           }
         },
         "contact": "ada@example.com",
-        "created_at": "2026-12-24T12:32:24.091783Z",
+        "created_at": "2026-12-24T14:54:48.680236Z",
         "created_by": "ann",
         "created_kind": "person",
-        "customer_id": "c875cb76-fb08-486a-a1ec-94e36b5d1f41",
-        "id": "cb167840-f8b7-4ba6-b824-befcfd46b969",
+        "customer_id": "9fb5fc9a-3b41-41f7-85e8-595a46adb4e2",
+        "id": "9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
         "number": "SO-1",
         "status": "new",
         "total": 10,
-        "updated_at": "2026-12-24T12:32:24.091783Z",
+        "updated_at": "2026-12-24T14:54:48.680236Z",
         "updated_by": "ann",
         "version": 1
       }
@@ -2223,7 +2448,7 @@
   "patch-412": {
     "request": {
       "method": "PATCH",
-      "path": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969",
+      "path": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
       "headers": {
         "Accept": "application/vnd.z0+json",
         "Content-Type": "application/merge-patch+json",
@@ -2251,7 +2476,7 @@
   "patch-ok": {
     "request": {
       "method": "PATCH",
-      "path": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969",
+      "path": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
       "headers": {
         "Accept": "application/vnd.z0+json",
         "Content-Type": "application/merge-patch+json",
@@ -2276,14 +2501,14 @@
             "headers": {
               "If-Match": "\"2.z0\""
             },
-            "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969",
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
             "method": "DELETE"
           },
           "patch": {
             "headers": {
               "If-Match": "\"2.z0\""
             },
-            "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969",
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
             "method": "PATCH",
             "type": "application/merge-patch+json"
           },
@@ -2291,7 +2516,7 @@
             "headers": {
               "If-Match": "\"2.z0\""
             },
-            "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969/ship",
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d/ship",
             "method": "POST",
             "sets": "status"
           },
@@ -2299,7 +2524,7 @@
             "headers": {
               "If-Match": "\"2.z0\""
             },
-            "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969",
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
             "method": "PUT",
             "type": "application/json"
           }
@@ -2318,7 +2543,8 @@
             "options": [
               "new",
               "paid",
-              "shipped"
+              "shipped",
+              "cancelled"
             ],
             "strict": true,
             "type": "string"
@@ -2367,22 +2593,22 @@
             "href": "/orders"
           },
           "customer": {
-            "href": "/customers/c875cb76-fb08-486a-a1ec-94e36b5d1f41"
+            "href": "/customers/9fb5fc9a-3b41-41f7-85e8-595a46adb4e2"
           },
           "self": {
-            "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969"
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d"
           }
         },
         "contact": "ada@example.com",
-        "created_at": "2026-12-24T12:32:24.091783Z",
+        "created_at": "2026-12-24T14:54:48.680236Z",
         "created_by": "ann",
         "created_kind": "person",
-        "customer_id": "c875cb76-fb08-486a-a1ec-94e36b5d1f41",
-        "id": "cb167840-f8b7-4ba6-b824-befcfd46b969",
+        "customer_id": "9fb5fc9a-3b41-41f7-85e8-595a46adb4e2",
+        "id": "9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
         "number": "SO-1",
         "status": "paid",
         "total": 15,
-        "updated_at": "2026-12-24T12:32:24.123336Z",
+        "updated_at": "2026-12-24T14:54:48.706011Z",
         "updated_by": "ann",
         "version": 2
       }
@@ -2391,7 +2617,7 @@
   "patch-replay": {
     "request": {
       "method": "PATCH",
-      "path": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969",
+      "path": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
       "headers": {
         "Accept": "application/vnd.z0+json",
         "Content-Type": "application/merge-patch+json",
@@ -2417,14 +2643,14 @@
             "headers": {
               "If-Match": "\"2.z0\""
             },
-            "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969",
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
             "method": "DELETE"
           },
           "patch": {
             "headers": {
               "If-Match": "\"2.z0\""
             },
-            "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969",
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
             "method": "PATCH",
             "type": "application/merge-patch+json"
           },
@@ -2432,7 +2658,7 @@
             "headers": {
               "If-Match": "\"2.z0\""
             },
-            "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969/ship",
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d/ship",
             "method": "POST",
             "sets": "status"
           },
@@ -2440,7 +2666,7 @@
             "headers": {
               "If-Match": "\"2.z0\""
             },
-            "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969",
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
             "method": "PUT",
             "type": "application/json"
           }
@@ -2459,7 +2685,8 @@
             "options": [
               "new",
               "paid",
-              "shipped"
+              "shipped",
+              "cancelled"
             ],
             "strict": true,
             "type": "string"
@@ -2508,22 +2735,157 @@
             "href": "/orders"
           },
           "customer": {
-            "href": "/customers/c875cb76-fb08-486a-a1ec-94e36b5d1f41"
+            "href": "/customers/9fb5fc9a-3b41-41f7-85e8-595a46adb4e2"
           },
           "self": {
-            "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969"
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d"
           }
         },
         "contact": "ada@example.com",
-        "created_at": "2026-12-24T12:32:24.091783Z",
+        "created_at": "2026-12-24T14:54:48.680236Z",
         "created_by": "ann",
         "created_kind": "person",
-        "customer_id": "c875cb76-fb08-486a-a1ec-94e36b5d1f41",
-        "id": "cb167840-f8b7-4ba6-b824-befcfd46b969",
+        "customer_id": "9fb5fc9a-3b41-41f7-85e8-595a46adb4e2",
+        "id": "9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
         "number": "SO-1",
         "status": "paid",
         "total": 15,
-        "updated_at": "2026-12-24T12:32:24.123336Z",
+        "updated_at": "2026-12-24T14:54:48.706011Z",
+        "updated_by": "ann",
+        "version": 2
+      }
+    }
+  },
+  "pay-ok": {
+    "request": {
+      "method": "POST",
+      "path": "/orders/b7dab474-33c6-4ff5-823d-222d226ef28e/pay",
+      "headers": {
+        "Accept": "application/vnd.z0+json",
+        "If-Match": "\"1.z0\""
+      }
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "Cache-Control": "private, no-cache",
+        "Content-Type": "application/vnd.z0+json",
+        "ETag": "\"2.z0\""
+      },
+      "body": {
+        "_controls": {
+          "delete": {
+            "headers": {
+              "If-Match": "\"2.z0\""
+            },
+            "href": "/orders/b7dab474-33c6-4ff5-823d-222d226ef28e",
+            "method": "DELETE"
+          },
+          "patch": {
+            "headers": {
+              "If-Match": "\"2.z0\""
+            },
+            "href": "/orders/b7dab474-33c6-4ff5-823d-222d226ef28e",
+            "method": "PATCH",
+            "type": "application/merge-patch+json"
+          },
+          "ship": {
+            "headers": {
+              "If-Match": "\"2.z0\""
+            },
+            "href": "/orders/b7dab474-33c6-4ff5-823d-222d226ef28e/ship",
+            "method": "POST",
+            "sets": "status"
+          },
+          "update": {
+            "headers": {
+              "If-Match": "\"2.z0\""
+            },
+            "href": "/orders/b7dab474-33c6-4ff5-823d-222d226ef28e",
+            "method": "PUT",
+            "type": "application/json"
+          }
+        },
+        "_fields": [
+          {
+            "maxLength": 100,
+            "name": "number",
+            "required": true,
+            "title": true,
+            "type": "string"
+          },
+          {
+            "default": "new",
+            "name": "status",
+            "options": [
+              "new",
+              "paid",
+              "shipped",
+              "cancelled"
+            ],
+            "strict": true,
+            "type": "string"
+          },
+          {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "name": "total",
+            "type": "int"
+          },
+          {
+            "name": "placed_at",
+            "type": "time"
+          },
+          {
+            "maxLength": 254,
+            "name": "contact",
+            "type": "email"
+          },
+          {
+            "name": "phone",
+            "type": "phone"
+          },
+          {
+            "maxLength": 2048,
+            "name": "website",
+            "type": "url"
+          },
+          {
+            "maxLength": 253,
+            "name": "domain",
+            "type": "domain"
+          },
+          {
+            "name": "customer_id",
+            "options": {
+              "href": "/customers",
+              "value": "id"
+            },
+            "required": true,
+            "type": "ref"
+          }
+        ],
+        "_links": {
+          "collection": {
+            "href": "/orders"
+          },
+          "customer": {
+            "href": "/customers/9fb5fc9a-3b41-41f7-85e8-595a46adb4e2"
+          },
+          "self": {
+            "href": "/orders/b7dab474-33c6-4ff5-823d-222d226ef28e"
+          }
+        },
+        "contact": "ada@example.com",
+        "created_at": "2026-12-24T14:54:48.685921Z",
+        "created_by": "ann",
+        "created_kind": "person",
+        "customer_id": "9fb5fc9a-3b41-41f7-85e8-595a46adb4e2",
+        "id": "b7dab474-33c6-4ff5-823d-222d226ef28e",
+        "number": "SO-3",
+        "status": "paid",
+        "total": 30,
+        "updated_at": "2026-12-24T14:54:48.727874Z",
         "updated_by": "ann",
         "version": 2
       }
@@ -2643,7 +3005,7 @@
       "headers": {
         "Cache-Control": "private, no-cache",
         "Content-Type": "application/vnd.z0+json",
-        "Link": "\u003c/app/api/orders?limit=4\u0026sort=created_at\u003e; rel=\"first\", \u003c/app/api/orders?cursor=eyJrIjoiY3JlYXRlZF9hdCIsInYiOiIyMDI2LTEyLTI0VDEyOjMyOjI0LjEwNDMwOVoiLCJpIjoiM2UwNzE2ZGMtMjA3NC00MzI5LTg2YmUtZjMxNWYxZGM3MmZjIn0\u0026limit=4\u0026sort=created_at\u003e; rel=\"next\""
+        "Link": "\u003c/app/api/orders?limit=4\u0026sort=created_at\u003e; rel=\"first\", \u003c/app/api/orders?cursor=eyJrIjoiY3JlYXRlZF9hdCIsInYiOiIyMDI2LTEyLTI0VDE0OjU0OjQ4LjY4OTI4MVoiLCJpIjoiYTFiMzEyM2ItNWY4YS00MDUxLTg1N2YtZjViNjY4OWMxOGZmIiwiZiI6IjVmbEswOHpSVVBkOW1YMEsifQ\u0026limit=4\u0026sort=created_at\u003e; rel=\"next\""
       },
       "body": {
         "_controls": {
@@ -2710,7 +3072,8 @@
                 "options": [
                   "new",
                   "paid",
-                  "shipped"
+                  "shipped",
+                  "cancelled"
                 ],
                 "type": "string"
               },
@@ -2719,7 +3082,8 @@
                 "options": [
                   "new",
                   "paid",
-                  "shipped"
+                  "shipped",
+                  "cancelled"
                 ],
                 "type": "string"
               },
@@ -2731,7 +3095,8 @@
                 "options": [
                   "new",
                   "paid",
-                  "shipped"
+                  "shipped",
+                  "cancelled"
                 ],
                 "type": "string"
               },
@@ -2873,7 +3238,8 @@
             "options": [
               "new",
               "paid",
-              "shipped"
+              "shipped",
+              "cancelled"
             ],
             "strict": true,
             "type": "string"
@@ -2924,14 +3290,14 @@
                 "headers": {
                   "If-Match": "\"2.z0\""
                 },
-                "href": "/app/api/orders/cb167840-f8b7-4ba6-b824-befcfd46b969",
+                "href": "/app/api/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
                 "method": "DELETE"
               },
               "patch": {
                 "headers": {
                   "If-Match": "\"2.z0\""
                 },
-                "href": "/app/api/orders/cb167840-f8b7-4ba6-b824-befcfd46b969",
+                "href": "/app/api/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
                 "method": "PATCH",
                 "type": "application/merge-patch+json"
               },
@@ -2939,7 +3305,7 @@
                 "headers": {
                   "If-Match": "\"2.z0\""
                 },
-                "href": "/app/api/orders/cb167840-f8b7-4ba6-b824-befcfd46b969/ship",
+                "href": "/app/api/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d/ship",
                 "method": "POST",
                 "sets": "status"
               },
@@ -2947,7 +3313,7 @@
                 "headers": {
                   "If-Match": "\"2.z0\""
                 },
-                "href": "/app/api/orders/cb167840-f8b7-4ba6-b824-befcfd46b969",
+                "href": "/app/api/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
                 "method": "PUT",
                 "type": "application/json"
               }
@@ -2957,39 +3323,48 @@
                 "href": "/app/api/orders"
               },
               "customer": {
-                "href": "/app/api/customers/c875cb76-fb08-486a-a1ec-94e36b5d1f41"
+                "href": "/app/api/customers/9fb5fc9a-3b41-41f7-85e8-595a46adb4e2"
               },
               "self": {
-                "href": "/app/api/orders/cb167840-f8b7-4ba6-b824-befcfd46b969"
+                "href": "/app/api/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d"
               }
             },
             "contact": "ada@example.com",
-            "created_at": "2026-12-24T12:32:24.091783Z",
+            "created_at": "2026-12-24T14:54:48.680236Z",
             "created_by": "ann",
             "created_kind": "person",
-            "customer_id": "c875cb76-fb08-486a-a1ec-94e36b5d1f41",
-            "id": "cb167840-f8b7-4ba6-b824-befcfd46b969",
+            "customer_id": "9fb5fc9a-3b41-41f7-85e8-595a46adb4e2",
+            "id": "9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
             "number": "SO-1",
             "status": "paid",
             "total": 15,
-            "updated_at": "2026-12-24T12:32:24.123336Z",
+            "updated_at": "2026-12-24T14:54:48.706011Z",
             "updated_by": "ann",
             "version": 2
           },
           {
             "_controls": {
+              "cancel": {
+                "headers": {
+                  "If-Match": "\"1.z0\""
+                },
+                "high_impact": true,
+                "href": "/app/api/orders/156be83e-0dd1-49e2-b2b5-f7daebbb3064/cancel",
+                "method": "POST",
+                "sets": "status"
+              },
               "delete": {
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/app/api/orders/7f5cf128-2707-4477-b8e0-c8c2521e876f",
+                "href": "/app/api/orders/156be83e-0dd1-49e2-b2b5-f7daebbb3064",
                 "method": "DELETE"
               },
               "patch": {
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/app/api/orders/7f5cf128-2707-4477-b8e0-c8c2521e876f",
+                "href": "/app/api/orders/156be83e-0dd1-49e2-b2b5-f7daebbb3064",
                 "method": "PATCH",
                 "type": "application/merge-patch+json"
               },
@@ -2997,7 +3372,7 @@
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/app/api/orders/7f5cf128-2707-4477-b8e0-c8c2521e876f/pay",
+                "href": "/app/api/orders/156be83e-0dd1-49e2-b2b5-f7daebbb3064/pay",
                 "method": "POST",
                 "sets": "status"
               },
@@ -3005,7 +3380,7 @@
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/app/api/orders/7f5cf128-2707-4477-b8e0-c8c2521e876f",
+                "href": "/app/api/orders/156be83e-0dd1-49e2-b2b5-f7daebbb3064",
                 "method": "PUT",
                 "type": "application/json"
               }
@@ -3015,39 +3390,48 @@
                 "href": "/app/api/orders"
               },
               "customer": {
-                "href": "/app/api/customers/c875cb76-fb08-486a-a1ec-94e36b5d1f41"
+                "href": "/app/api/customers/9fb5fc9a-3b41-41f7-85e8-595a46adb4e2"
               },
               "self": {
-                "href": "/app/api/orders/7f5cf128-2707-4477-b8e0-c8c2521e876f"
+                "href": "/app/api/orders/156be83e-0dd1-49e2-b2b5-f7daebbb3064"
               }
             },
             "contact": "ada@example.com",
-            "created_at": "2026-12-24T12:32:24.095588Z",
+            "created_at": "2026-12-24T14:54:48.682983Z",
             "created_by": "ann",
             "created_kind": "person",
-            "customer_id": "c875cb76-fb08-486a-a1ec-94e36b5d1f41",
-            "id": "7f5cf128-2707-4477-b8e0-c8c2521e876f",
+            "customer_id": "9fb5fc9a-3b41-41f7-85e8-595a46adb4e2",
+            "id": "156be83e-0dd1-49e2-b2b5-f7daebbb3064",
             "number": "SO-2",
             "status": "new",
             "total": 20,
-            "updated_at": "2026-12-24T12:32:24.095588Z",
+            "updated_at": "2026-12-24T14:54:48.682983Z",
             "updated_by": "ann",
             "version": 1
           },
           {
             "_controls": {
+              "cancel": {
+                "headers": {
+                  "If-Match": "\"1.z0\""
+                },
+                "high_impact": true,
+                "href": "/app/api/orders/b7dab474-33c6-4ff5-823d-222d226ef28e/cancel",
+                "method": "POST",
+                "sets": "status"
+              },
               "delete": {
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/app/api/orders/53d0f0f6-84d7-4895-9a17-d061b2829484",
+                "href": "/app/api/orders/b7dab474-33c6-4ff5-823d-222d226ef28e",
                 "method": "DELETE"
               },
               "patch": {
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/app/api/orders/53d0f0f6-84d7-4895-9a17-d061b2829484",
+                "href": "/app/api/orders/b7dab474-33c6-4ff5-823d-222d226ef28e",
                 "method": "PATCH",
                 "type": "application/merge-patch+json"
               },
@@ -3055,7 +3439,7 @@
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/app/api/orders/53d0f0f6-84d7-4895-9a17-d061b2829484/pay",
+                "href": "/app/api/orders/b7dab474-33c6-4ff5-823d-222d226ef28e/pay",
                 "method": "POST",
                 "sets": "status"
               },
@@ -3063,7 +3447,7 @@
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/app/api/orders/53d0f0f6-84d7-4895-9a17-d061b2829484",
+                "href": "/app/api/orders/b7dab474-33c6-4ff5-823d-222d226ef28e",
                 "method": "PUT",
                 "type": "application/json"
               }
@@ -3073,39 +3457,48 @@
                 "href": "/app/api/orders"
               },
               "customer": {
-                "href": "/app/api/customers/c875cb76-fb08-486a-a1ec-94e36b5d1f41"
+                "href": "/app/api/customers/9fb5fc9a-3b41-41f7-85e8-595a46adb4e2"
               },
               "self": {
-                "href": "/app/api/orders/53d0f0f6-84d7-4895-9a17-d061b2829484"
+                "href": "/app/api/orders/b7dab474-33c6-4ff5-823d-222d226ef28e"
               }
             },
             "contact": "ada@example.com",
-            "created_at": "2026-12-24T12:32:24.099577Z",
+            "created_at": "2026-12-24T14:54:48.685921Z",
             "created_by": "ann",
             "created_kind": "person",
-            "customer_id": "c875cb76-fb08-486a-a1ec-94e36b5d1f41",
-            "id": "53d0f0f6-84d7-4895-9a17-d061b2829484",
+            "customer_id": "9fb5fc9a-3b41-41f7-85e8-595a46adb4e2",
+            "id": "b7dab474-33c6-4ff5-823d-222d226ef28e",
             "number": "SO-3",
             "status": "new",
             "total": 30,
-            "updated_at": "2026-12-24T12:32:24.099577Z",
+            "updated_at": "2026-12-24T14:54:48.685921Z",
             "updated_by": "ann",
             "version": 1
           },
           {
             "_controls": {
+              "cancel": {
+                "headers": {
+                  "If-Match": "\"1.z0\""
+                },
+                "high_impact": true,
+                "href": "/app/api/orders/a1b3123b-5f8a-4051-857f-f5b6689c18ff/cancel",
+                "method": "POST",
+                "sets": "status"
+              },
               "delete": {
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/app/api/orders/3e0716dc-2074-4329-86be-f315f1dc72fc",
+                "href": "/app/api/orders/a1b3123b-5f8a-4051-857f-f5b6689c18ff",
                 "method": "DELETE"
               },
               "patch": {
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/app/api/orders/3e0716dc-2074-4329-86be-f315f1dc72fc",
+                "href": "/app/api/orders/a1b3123b-5f8a-4051-857f-f5b6689c18ff",
                 "method": "PATCH",
                 "type": "application/merge-patch+json"
               },
@@ -3113,7 +3506,7 @@
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/app/api/orders/3e0716dc-2074-4329-86be-f315f1dc72fc/pay",
+                "href": "/app/api/orders/a1b3123b-5f8a-4051-857f-f5b6689c18ff/pay",
                 "method": "POST",
                 "sets": "status"
               },
@@ -3121,7 +3514,7 @@
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/app/api/orders/3e0716dc-2074-4329-86be-f315f1dc72fc",
+                "href": "/app/api/orders/a1b3123b-5f8a-4051-857f-f5b6689c18ff",
                 "method": "PUT",
                 "type": "application/json"
               }
@@ -3131,22 +3524,22 @@
                 "href": "/app/api/orders"
               },
               "customer": {
-                "href": "/app/api/customers/c875cb76-fb08-486a-a1ec-94e36b5d1f41"
+                "href": "/app/api/customers/9fb5fc9a-3b41-41f7-85e8-595a46adb4e2"
               },
               "self": {
-                "href": "/app/api/orders/3e0716dc-2074-4329-86be-f315f1dc72fc"
+                "href": "/app/api/orders/a1b3123b-5f8a-4051-857f-f5b6689c18ff"
               }
             },
             "contact": "ada@example.com",
-            "created_at": "2026-12-24T12:32:24.104309Z",
+            "created_at": "2026-12-24T14:54:48.689281Z",
             "created_by": "ann",
             "created_kind": "person",
-            "customer_id": "c875cb76-fb08-486a-a1ec-94e36b5d1f41",
-            "id": "3e0716dc-2074-4329-86be-f315f1dc72fc",
+            "customer_id": "9fb5fc9a-3b41-41f7-85e8-595a46adb4e2",
+            "id": "a1b3123b-5f8a-4051-857f-f5b6689c18ff",
             "number": "SO-4",
             "status": "new",
             "total": 40,
-            "updated_at": "2026-12-24T12:32:24.104309Z",
+            "updated_at": "2026-12-24T14:54:48.689281Z",
             "updated_by": "ann",
             "version": 1
           }
@@ -3156,7 +3549,7 @@
             "href": "/app/api/orders?limit=4\u0026sort=created_at"
           },
           "next": {
-            "href": "/app/api/orders?cursor=eyJrIjoiY3JlYXRlZF9hdCIsInYiOiIyMDI2LTEyLTI0VDEyOjMyOjI0LjEwNDMwOVoiLCJpIjoiM2UwNzE2ZGMtMjA3NC00MzI5LTg2YmUtZjMxNWYxZGM3MmZjIn0\u0026limit=4\u0026sort=created_at"
+            "href": "/app/api/orders?cursor=eyJrIjoiY3JlYXRlZF9hdCIsInYiOiIyMDI2LTEyLTI0VDE0OjU0OjQ4LjY4OTI4MVoiLCJpIjoiYTFiMzEyM2ItNWY4YS00MDUxLTg1N2YtZjViNjY4OWMxOGZmIiwiZiI6IjVmbEswOHpSVVBkOW1YMEsifQ\u0026limit=4\u0026sort=created_at"
           },
           "self": {
             "href": "/app/api/orders?limit=4\u0026sort=created_at"
@@ -3168,7 +3561,7 @@
   "prefix-list-page-2": {
     "request": {
       "method": "GET",
-      "path": "/app/api/orders?cursor=eyJrIjoiY3JlYXRlZF9hdCIsInYiOiIyMDI2LTEyLTI0VDEyOjMyOjI0LjEwNDMwOVoiLCJpIjoiM2UwNzE2ZGMtMjA3NC00MzI5LTg2YmUtZjMxNWYxZGM3MmZjIn0\u0026limit=4\u0026sort=created_at",
+      "path": "/app/api/orders?cursor=eyJrIjoiY3JlYXRlZF9hdCIsInYiOiIyMDI2LTEyLTI0VDE0OjU0OjQ4LjY4OTI4MVoiLCJpIjoiYTFiMzEyM2ItNWY4YS00MDUxLTg1N2YtZjViNjY4OWMxOGZmIiwiZiI6IjVmbEswOHpSVVBkOW1YMEsifQ\u0026limit=4\u0026sort=created_at",
       "headers": {
         "Accept": "application/vnd.z0+json"
       }
@@ -3245,7 +3638,8 @@
                 "options": [
                   "new",
                   "paid",
-                  "shipped"
+                  "shipped",
+                  "cancelled"
                 ],
                 "type": "string"
               },
@@ -3254,7 +3648,8 @@
                 "options": [
                   "new",
                   "paid",
-                  "shipped"
+                  "shipped",
+                  "cancelled"
                 ],
                 "type": "string"
               },
@@ -3266,7 +3661,8 @@
                 "options": [
                   "new",
                   "paid",
-                  "shipped"
+                  "shipped",
+                  "cancelled"
                 ],
                 "type": "string"
               },
@@ -3408,7 +3804,8 @@
             "options": [
               "new",
               "paid",
-              "shipped"
+              "shipped",
+              "cancelled"
             ],
             "strict": true,
             "type": "string"
@@ -3455,18 +3852,27 @@
         "_items": [
           {
             "_controls": {
+              "cancel": {
+                "headers": {
+                  "If-Match": "\"1.z0\""
+                },
+                "high_impact": true,
+                "href": "/app/api/orders/0843189c-ce60-42d1-8e22-2bcee465fcbd/cancel",
+                "method": "POST",
+                "sets": "status"
+              },
               "delete": {
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/app/api/orders/5a28d87b-6098-4fe1-a103-e132a1cbdbc5",
+                "href": "/app/api/orders/0843189c-ce60-42d1-8e22-2bcee465fcbd",
                 "method": "DELETE"
               },
               "patch": {
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/app/api/orders/5a28d87b-6098-4fe1-a103-e132a1cbdbc5",
+                "href": "/app/api/orders/0843189c-ce60-42d1-8e22-2bcee465fcbd",
                 "method": "PATCH",
                 "type": "application/merge-patch+json"
               },
@@ -3474,7 +3880,7 @@
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/app/api/orders/5a28d87b-6098-4fe1-a103-e132a1cbdbc5/pay",
+                "href": "/app/api/orders/0843189c-ce60-42d1-8e22-2bcee465fcbd/pay",
                 "method": "POST",
                 "sets": "status"
               },
@@ -3482,7 +3888,7 @@
                 "headers": {
                   "If-Match": "\"1.z0\""
                 },
-                "href": "/app/api/orders/5a28d87b-6098-4fe1-a103-e132a1cbdbc5",
+                "href": "/app/api/orders/0843189c-ce60-42d1-8e22-2bcee465fcbd",
                 "method": "PUT",
                 "type": "application/json"
               }
@@ -3492,22 +3898,22 @@
                 "href": "/app/api/orders"
               },
               "customer": {
-                "href": "/app/api/customers/c875cb76-fb08-486a-a1ec-94e36b5d1f41"
+                "href": "/app/api/customers/9fb5fc9a-3b41-41f7-85e8-595a46adb4e2"
               },
               "self": {
-                "href": "/app/api/orders/5a28d87b-6098-4fe1-a103-e132a1cbdbc5"
+                "href": "/app/api/orders/0843189c-ce60-42d1-8e22-2bcee465fcbd"
               }
             },
             "contact": "ada@example.com",
-            "created_at": "2026-12-24T12:32:24.108437Z",
+            "created_at": "2026-12-24T14:54:48.69217Z",
             "created_by": "ann",
             "created_kind": "person",
-            "customer_id": "c875cb76-fb08-486a-a1ec-94e36b5d1f41",
-            "id": "5a28d87b-6098-4fe1-a103-e132a1cbdbc5",
+            "customer_id": "9fb5fc9a-3b41-41f7-85e8-595a46adb4e2",
+            "id": "0843189c-ce60-42d1-8e22-2bcee465fcbd",
             "number": "SO-5",
             "status": "new",
             "total": 50,
-            "updated_at": "2026-12-24T12:32:24.108437Z",
+            "updated_at": "2026-12-24T14:54:48.69217Z",
             "updated_by": "ann",
             "version": 1
           }
@@ -3517,7 +3923,7 @@
             "href": "/app/api/orders?limit=4\u0026sort=created_at"
           },
           "self": {
-            "href": "/app/api/orders?cursor=eyJrIjoiY3JlYXRlZF9hdCIsInYiOiIyMDI2LTEyLTI0VDEyOjMyOjI0LjEwNDMwOVoiLCJpIjoiM2UwNzE2ZGMtMjA3NC00MzI5LTg2YmUtZjMxNWYxZGM3MmZjIn0\u0026limit=4\u0026sort=created_at"
+            "href": "/app/api/orders?cursor=eyJrIjoiY3JlYXRlZF9hdCIsInYiOiIyMDI2LTEyLTI0VDE0OjU0OjQ4LjY4OTI4MVoiLCJpIjoiYTFiMzEyM2ItNWY4YS00MDUxLTg1N2YtZjViNjY4OWMxOGZmIiwiZiI6IjVmbEswOHpSVVBkOW1YMEsifQ\u0026limit=4\u0026sort=created_at"
           }
         }
       }
@@ -3526,7 +3932,7 @@
   "prefix-patch-ok": {
     "request": {
       "method": "PATCH",
-      "path": "/app/api/orders/7f5cf128-2707-4477-b8e0-c8c2521e876f",
+      "path": "/app/api/orders/156be83e-0dd1-49e2-b2b5-f7daebbb3064",
       "headers": {
         "Accept": "application/vnd.z0+json",
         "Content-Type": "application/merge-patch+json",
@@ -3551,14 +3957,14 @@
             "headers": {
               "If-Match": "\"2.z0\""
             },
-            "href": "/app/api/orders/7f5cf128-2707-4477-b8e0-c8c2521e876f",
+            "href": "/app/api/orders/156be83e-0dd1-49e2-b2b5-f7daebbb3064",
             "method": "DELETE"
           },
           "patch": {
             "headers": {
               "If-Match": "\"2.z0\""
             },
-            "href": "/app/api/orders/7f5cf128-2707-4477-b8e0-c8c2521e876f",
+            "href": "/app/api/orders/156be83e-0dd1-49e2-b2b5-f7daebbb3064",
             "method": "PATCH",
             "type": "application/merge-patch+json"
           },
@@ -3566,7 +3972,7 @@
             "headers": {
               "If-Match": "\"2.z0\""
             },
-            "href": "/app/api/orders/7f5cf128-2707-4477-b8e0-c8c2521e876f/ship",
+            "href": "/app/api/orders/156be83e-0dd1-49e2-b2b5-f7daebbb3064/ship",
             "method": "POST",
             "sets": "status"
           },
@@ -3574,7 +3980,7 @@
             "headers": {
               "If-Match": "\"2.z0\""
             },
-            "href": "/app/api/orders/7f5cf128-2707-4477-b8e0-c8c2521e876f",
+            "href": "/app/api/orders/156be83e-0dd1-49e2-b2b5-f7daebbb3064",
             "method": "PUT",
             "type": "application/json"
           }
@@ -3593,7 +3999,8 @@
             "options": [
               "new",
               "paid",
-              "shipped"
+              "shipped",
+              "cancelled"
             ],
             "strict": true,
             "type": "string"
@@ -3642,22 +4049,22 @@
             "href": "/app/api/orders"
           },
           "customer": {
-            "href": "/app/api/customers/c875cb76-fb08-486a-a1ec-94e36b5d1f41"
+            "href": "/app/api/customers/9fb5fc9a-3b41-41f7-85e8-595a46adb4e2"
           },
           "self": {
-            "href": "/app/api/orders/7f5cf128-2707-4477-b8e0-c8c2521e876f"
+            "href": "/app/api/orders/156be83e-0dd1-49e2-b2b5-f7daebbb3064"
           }
         },
         "contact": "ada@example.com",
-        "created_at": "2026-12-24T12:32:24.095588Z",
+        "created_at": "2026-12-24T14:54:48.682983Z",
         "created_by": "ann",
         "created_kind": "person",
-        "customer_id": "c875cb76-fb08-486a-a1ec-94e36b5d1f41",
-        "id": "7f5cf128-2707-4477-b8e0-c8c2521e876f",
+        "customer_id": "9fb5fc9a-3b41-41f7-85e8-595a46adb4e2",
+        "id": "156be83e-0dd1-49e2-b2b5-f7daebbb3064",
         "number": "SO-2",
         "status": "paid",
         "total": 25,
-        "updated_at": "2026-12-24T12:32:24.140562Z",
+        "updated_at": "2026-12-24T14:54:48.724506Z",
         "updated_by": "ann",
         "version": 2
       }
@@ -3666,7 +4073,7 @@
   "record": {
     "request": {
       "method": "GET",
-      "path": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969",
+      "path": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
       "headers": {
         "Accept": "application/vnd.z0+json"
       }
@@ -3680,18 +4087,27 @@
       },
       "body": {
         "_controls": {
+          "cancel": {
+            "headers": {
+              "If-Match": "\"1.z0\""
+            },
+            "high_impact": true,
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d/cancel",
+            "method": "POST",
+            "sets": "status"
+          },
           "delete": {
             "headers": {
               "If-Match": "\"1.z0\""
             },
-            "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969",
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
             "method": "DELETE"
           },
           "patch": {
             "headers": {
               "If-Match": "\"1.z0\""
             },
-            "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969",
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
             "method": "PATCH",
             "type": "application/merge-patch+json"
           },
@@ -3699,7 +4115,7 @@
             "headers": {
               "If-Match": "\"1.z0\""
             },
-            "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969/pay",
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d/pay",
             "method": "POST",
             "sets": "status"
           },
@@ -3707,7 +4123,7 @@
             "headers": {
               "If-Match": "\"1.z0\""
             },
-            "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969",
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
             "method": "PUT",
             "type": "application/json"
           }
@@ -3726,7 +4142,8 @@
             "options": [
               "new",
               "paid",
-              "shipped"
+              "shipped",
+              "cancelled"
             ],
             "strict": true,
             "type": "string"
@@ -3775,24 +4192,168 @@
             "href": "/orders"
           },
           "customer": {
-            "href": "/customers/c875cb76-fb08-486a-a1ec-94e36b5d1f41"
+            "href": "/customers/9fb5fc9a-3b41-41f7-85e8-595a46adb4e2"
           },
           "self": {
-            "href": "/orders/cb167840-f8b7-4ba6-b824-befcfd46b969"
+            "href": "/orders/9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d"
           }
         },
         "contact": "ada@example.com",
-        "created_at": "2026-12-24T12:32:24.091783Z",
+        "created_at": "2026-12-24T14:54:48.680236Z",
         "created_by": "ann",
         "created_kind": "person",
-        "customer_id": "c875cb76-fb08-486a-a1ec-94e36b5d1f41",
-        "id": "cb167840-f8b7-4ba6-b824-befcfd46b969",
+        "customer_id": "9fb5fc9a-3b41-41f7-85e8-595a46adb4e2",
+        "id": "9bd017b2-cf6f-49fb-94f0-9bac4fdf6e4d",
         "number": "SO-1",
         "status": "new",
         "total": 10,
-        "updated_at": "2026-12-24T12:32:24.091783Z",
+        "updated_at": "2026-12-24T14:54:48.680236Z",
         "updated_by": "ann",
         "version": 1
+      }
+    }
+  },
+  "restore-ok": {
+    "request": {
+      "method": "POST",
+      "path": "/orders/a1b3123b-5f8a-4051-857f-f5b6689c18ff/restore",
+      "headers": {
+        "Accept": "application/vnd.z0+json",
+        "If-Match": "\"2.z0\""
+      }
+    },
+    "response": {
+      "status": 200,
+      "headers": {
+        "Cache-Control": "private, no-cache",
+        "Content-Type": "application/vnd.z0+json",
+        "ETag": "\"3.z0\""
+      },
+      "body": {
+        "_controls": {
+          "cancel": {
+            "headers": {
+              "If-Match": "\"3.z0\""
+            },
+            "high_impact": true,
+            "href": "/orders/a1b3123b-5f8a-4051-857f-f5b6689c18ff/cancel",
+            "method": "POST",
+            "sets": "status"
+          },
+          "delete": {
+            "headers": {
+              "If-Match": "\"3.z0\""
+            },
+            "href": "/orders/a1b3123b-5f8a-4051-857f-f5b6689c18ff",
+            "method": "DELETE"
+          },
+          "patch": {
+            "headers": {
+              "If-Match": "\"3.z0\""
+            },
+            "href": "/orders/a1b3123b-5f8a-4051-857f-f5b6689c18ff",
+            "method": "PATCH",
+            "type": "application/merge-patch+json"
+          },
+          "pay": {
+            "headers": {
+              "If-Match": "\"3.z0\""
+            },
+            "href": "/orders/a1b3123b-5f8a-4051-857f-f5b6689c18ff/pay",
+            "method": "POST",
+            "sets": "status"
+          },
+          "update": {
+            "headers": {
+              "If-Match": "\"3.z0\""
+            },
+            "href": "/orders/a1b3123b-5f8a-4051-857f-f5b6689c18ff",
+            "method": "PUT",
+            "type": "application/json"
+          }
+        },
+        "_fields": [
+          {
+            "maxLength": 100,
+            "name": "number",
+            "required": true,
+            "title": true,
+            "type": "string"
+          },
+          {
+            "default": "new",
+            "name": "status",
+            "options": [
+              "new",
+              "paid",
+              "shipped",
+              "cancelled"
+            ],
+            "strict": true,
+            "type": "string"
+          },
+          {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "name": "total",
+            "type": "int"
+          },
+          {
+            "name": "placed_at",
+            "type": "time"
+          },
+          {
+            "maxLength": 254,
+            "name": "contact",
+            "type": "email"
+          },
+          {
+            "name": "phone",
+            "type": "phone"
+          },
+          {
+            "maxLength": 2048,
+            "name": "website",
+            "type": "url"
+          },
+          {
+            "maxLength": 253,
+            "name": "domain",
+            "type": "domain"
+          },
+          {
+            "name": "customer_id",
+            "options": {
+              "href": "/customers",
+              "value": "id"
+            },
+            "required": true,
+            "type": "ref"
+          }
+        ],
+        "_links": {
+          "collection": {
+            "href": "/orders"
+          },
+          "customer": {
+            "href": "/customers/9fb5fc9a-3b41-41f7-85e8-595a46adb4e2"
+          },
+          "self": {
+            "href": "/orders/a1b3123b-5f8a-4051-857f-f5b6689c18ff"
+          }
+        },
+        "contact": "ada@example.com",
+        "created_at": "2026-12-24T14:54:48.689281Z",
+        "created_by": "ann",
+        "created_kind": "person",
+        "customer_id": "9fb5fc9a-3b41-41f7-85e8-595a46adb4e2",
+        "id": "a1b3123b-5f8a-4051-857f-f5b6689c18ff",
+        "number": "SO-4",
+        "status": "new",
+        "total": 40,
+        "updated_at": "2026-12-24T14:54:48.732902Z",
+        "updated_by": "ann",
+        "version": 3
       }
     }
   }

@@ -28,48 +28,52 @@ function reading(answer: (asked: Asked) => Answer) {
 }
 
 describe('readList', () => {
-  it('reads an address with nothing in it once', async () => {
-    const { asked, read } = reading(() => things([row(1)], '/things?cursor=abc'))
+  it('asks for the newest first when the address names no order and the document offers it, and reads its document once in a visit', async () => {
+    const { asked, read } = reading((a) => things([row(a.query.has('sort') ? 2 : 1)], '/things?cursor=abc'))
     const r = await read('/things')
-    expect(r.ok && r.data.next).toBe('abc')
-    expect(asked.map((a) => a.href)).toEqual(['/things'])
+    expect(r.ok && [r.data.next, r.data.rows.map(({ item }) => item)]).toEqual(['abc', [expect.objectContaining({ name: 'n2' })]])
+    await read('/things')
+    await read('/things?sort=created_at')
+    await read('/things?cursor=abc')
+    expect(asked.map((a) => a.href)).toEqual(['/things', '/things?sort=-created_at', '/things?sort=-created_at', '/things?sort=created_at', '/things?sort=-created_at&cursor=abc'])
+  })
+
+  it('names no order the document does not offer, and then an address with nothing in it is read once', async () => {
+    const { asked, read } = reading(() => collectionOf('/things', FIELDS, [row(1)], undefined, { search: { ...SEARCH.search, fields: SEARCH.search.fields.filter((field) => field.name !== 'sort') } }))
+    await read('/things')
+    await read('/things?state_in=on')
+    expect(asked.map((a) => a.href)).toEqual(['/things', '/things?state_in=on'])
   })
 
   it('checks what the address asks against the document of the list before it sends it', async () => {
     const { asked, read } = reading(() => things([row(1)]))
-    await read('/things?colour=red&state_in=on,%3Cscript%3E&name_prefix=n&sort=-created_at')
+    await read('/things?colour=red&state_in=on,%3Cscript%3E&name_prefix=n&sort=created_at')
     await read('/things?state_in=off')
-    expect(asked.map((a) => a.href)).toEqual(['/things', '/things?name_prefix=n&state_in=on&sort=-created_at', '/things?state_in=off']) // the document is read once in a visit
+    expect(asked.map((a) => a.href)).toEqual(['/things', '/things?sort=-created_at', '/things?name_prefix=n&state_in=on&sort=created_at', '/things?state_in=off&sort=-created_at']) // the document is read once in a visit
   })
 
   it('asks for every filter of an address with a second question mark in it', async () => {
     const { asked, read } = reading(() => things([row(1)]))
     await read('/things?name_prefix=n?5&state_in=on')
-    expect(asked.map((a) => decodeURIComponent(a.href))).toEqual(['/things', '/things?name_prefix=n?5&state_in=on'])
-  })
-
-  it('does not read the list twice when nothing of the address fits it', async () => {
-    const { asked, read } = reading(() => things([row(1)]))
-    expect((await read('/things?colour=red')).ok).toBe(true)
-    expect(asked).toHaveLength(1)
+    expect(asked.map((a) => decodeURIComponent(a.href))).toEqual(['/things', '/things?sort=-created_at', '/things?name_prefix=n?5&state_in=on&sort=-created_at'])
   })
 
   it('shows the first page when the service does not take the cursor, and says so; another refusal is an answer', async () => {
     const { asked, read } = reading((a) => (a.query.has('cursor') ? problemOf(400, 'Bad Request', 'the cursor is of other filters', 'invalid_query') : things([row(1)])))
     const r = await read('/things?state_in=on&cursor=abc')
     expect(r.ok && r.data.refused).toBe(true)
-    expect(asked.map((a) => a.href)).toEqual(['/things', '/things?state_in=on&cursor=abc', '/things?state_in=on'])
+    expect(asked.map((a) => a.href)).toEqual(['/things', '/things?sort=-created_at', '/things?state_in=on&sort=-created_at&cursor=abc', '/things?state_in=on&sort=-created_at'])
 
     const no = reading((a) => (a.query.has('state_in') ? problemOf(400, 'Bad Request', 'no', 'invalid_query') : things([row(1)])))
     expect((await no.read('/things?state_in=on')).ok).toBe(false)
-    expect(no.asked).toHaveLength(2)
+    expect(no.asked).toHaveLength(3)
   })
 
-  it('settles what is drawn on the first page of the list, whatever the address was, and notes what later pages hold', async () => {
-    const { bases, read } = reading((a) => (a.query.has('state_in') ? things([row(2, { state: 'on' })]) : things([row(1)])))
+  it('settles what is drawn on the page the list opens with, the newest, whatever the address was, and notes what other pages hold', async () => {
+    const { bases, read } = reading((a) => (a.query.has('state_in') ? things([row(3, { state: 'on' })]) : a.query.has('sort') ? things([row(2, { size: 1 })]) : things([row(1, { old: true })])))
     await read('/things?state_in=on')
     const basis = bases.get('/things')
-    expect([basis?.first.has('state'), basis?.seen.has('state')]).toEqual([false, true])
+    expect([[...(basis?.first ?? [])].slice(-2), basis?.seen.has('state'), basis?.seen.has('old')]).toEqual([['name', 'size'], true, false])
   })
 
   it('settles it on the first records there are, when the list was empty before', async () => {

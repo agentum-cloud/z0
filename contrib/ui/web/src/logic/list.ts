@@ -1,12 +1,12 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// The reading of a list. What the address asks is checked against the `search` control of the list before it is sent, so an address with something in it
-// first needs the document of the list: its first page, asked for once in a visit. That page also settles the columns and the filters that are offered,
-// so a list looks the same whatever address it was opened at.
+// The reading of a list. What the address asks, and the order that is used when it asks none, are checked against the `search` control of the list before
+// they are sent, so a list first needs its document, asked for once in a visit. The page the list opens with, in its usual order, settles the columns and
+// the filters that are offered, so a list looks the same whatever address it was opened at.
 import type { FieldDoc, Hypermedia, Listing, Result } from '../sdk'
 import { type Row, addPage } from './rows'
-import { type Query, type Searchable, queryOf, readAddress, requestHref, searchable, setCursor, writeAddress } from './search'
+import { NOTHING, type Query, type Searchable, queryOf, readAddress, requestHref, searchable, setCursor, usualSort, writeAddress } from './search'
 
 export interface Basis {
   readonly fields: readonly FieldDoc[]
@@ -42,17 +42,22 @@ export async function readList(hm: Hypermedia, address: string, bases: Map<strin
   const asked = (from: Basis): Query => readAddress(from.can, new URLSearchParams(queryOf(address))).query
   let basis = bases.get(path)
   if (basis === undefined) {
-    const page = await read(path)
+    let page = await read(path)
+    if (!page.ok) return page
+    const can = searchable(page.data.fields, page.data.controls.search)
+    // ponytail: the document, then its first page in the usual order, one after the other; one read when the API can say which orders there are without a page
+    if (can.control !== undefined && usualSort(can) !== can.sort?.default) page = await read(requestHref(can.control, can, NOTHING))
     if (!page.ok) return page
     const first = membersOf(page.data.items)
-    basis = { fields: page.data.fields, can: searchable(page.data.fields, page.data.controls.search), first, seen: first }
+    basis = { fields: page.data.fields, can, first, seen: first }
     bases.set(path, basis)
     const { filters, sort, cursor } = asked(basis)
     if (filters.size === 0 && sort === undefined && cursor === undefined) return { ...page, data: listed(basis, page.data, false) }
   }
   const query = asked(basis)
-  const { control } = basis.can
-  const ask = (q: Query) => read(control === undefined ? writeAddress(path, q) : requestHref(control, q))
+  const { can } = basis
+  const { control } = can
+  const ask = (q: Query) => read(control === undefined ? writeAddress(path, q) : requestHref(control, can, q))
   let page = await ask(query)
   // The cursor alone may be what is wrong, and a list from its first page is better than none. Anything else is refused again, and said.
   const refused = !page.ok && page.status === 400 && query.cursor !== undefined

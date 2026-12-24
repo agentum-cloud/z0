@@ -1123,6 +1123,25 @@ export interface paths {
         patch: operations["patch_order"];
         trace?: never;
     };
+    "/orders/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel order */
+        post: operations["cancel_order"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orders/{id}/erase": {
         parameters: {
             query?: never;
@@ -3166,7 +3185,7 @@ export interface components {
              * @default new
              * @enum {string}
              */
-            status?: "new" | "paid" | "shipped";
+            status?: "new" | "paid" | "shipped" | "cancelled";
             /** Format: int64 */
             total?: number;
             /** Format: date-time */
@@ -3208,7 +3227,7 @@ export interface components {
              * @default new
              * @enum {string}
              */
-            status?: "new" | "paid" | "shipped";
+            status?: "new" | "paid" | "shipped" | "cancelled";
             /** Format: int64 */
             total?: number;
             /** Format: date-time */
@@ -3234,7 +3253,7 @@ export interface components {
             /** Format: date-time */
             placed_at?: string | null;
             /** @enum {string|null} */
-            status?: "new" | "paid" | "shipped" | null;
+            status?: "new" | "paid" | "shipped" | "cancelled" | null;
             /** Format: int64 */
             total?: number | null;
             /** Format: uri */
@@ -3268,7 +3287,7 @@ export interface components {
              * @default new
              * @enum {string}
              */
-            status?: "new" | "paid" | "shipped";
+            status?: "new" | "paid" | "shipped" | "cancelled";
             /** Format: int64 */
             total?: number;
             /** Format: date-time */
@@ -5472,6 +5491,20 @@ export interface operations {
                         if_match: number;
                         /** @constant */
                         op: "ship";
+                        /** @constant */
+                        resource: "orders";
+                    } | {
+                        /**
+                         * Format: uuid
+                         * @description the approval_request this operation is the one run of (the header Approval-Request of the same write)
+                         */
+                        approval_request?: string;
+                        /** Format: uuid */
+                        id: string;
+                        /** @description the version of the record the operation expects; if it has changed the batch fails with 412 */
+                        if_match: number;
+                        /** @constant */
+                        op: "cancel";
                         /** @constant */
                         resource: "orders";
                     } | {
@@ -15028,11 +15061,11 @@ export interface operations {
                 /** @description number starts with the text, case and accents aside as the service's fold says; at most 256 bytes, and text that folds to nothing is no filter */
                 number_prefix?: string;
                 /** @description status equal to the value */
-                status?: "new" | "paid" | "shipped";
+                status?: "new" | "paid" | "shipped" | "cancelled";
                 /** @description status not equal to the value; a record whose status is empty is one */
-                status_ne?: "new" | "paid" | "shipped";
+                status_ne?: "new" | "paid" | "shipped" | "cancelled";
                 /** @description status equal to one of the values */
-                status_in?: ("new" | "paid" | "shipped")[];
+                status_in?: ("new" | "paid" | "shipped" | "cancelled")[];
                 /** @description total equal to the value */
                 total?: number;
                 /** @description total not equal to the value; a record whose total is empty is one */
@@ -15620,6 +15653,115 @@ export interface operations {
             };
             /** @description the Content-Type is not JSON */
             415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the Idempotency-Key was used with a different request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description there is no If-Match, or it is * */
+            428: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description any other error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+        };
+    };
+    cancel_order: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description the ETag of the record from an earlier answer; the write is refused with 428 when it is missing or *, and with 412 when the record has changed */
+                "If-Match": string;
+                /** @description the id of an approval_request this request cites. A write it is the one run of: the request must be open, made by the caller for this very operation, record, version and body, and a table of permissions may count its votes; the write marks it used. A get, a list or a read action binds it as $request.approval_request only when the request is open, made by the caller for this resource (and record), and marks nothing. A batch names it in the member approval_request of an operation, and the header on a batch is 400 */
+                "Approval-Request"?: components["parameters"]["ApprovalRequest"];
+                /** @description a key of the client's choosing (1 to 255 printable ASCII characters); sent again with the same request within a day, the answer of the first is returned and nothing is written twice */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description cancel */
+            200: {
+                headers: {
+                    /** @description the version of the record, for If-Match */
+                    ETag?: string;
+                    /** @description true when this is the answer kept under the Idempotency-Key */
+                    "Idempotent-Replayed"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["order"];
+                    "application/vnd.z0+json": components["schemas"]["z0_document"];
+                };
+            };
+            /** @description the body is not valid, or the record cannot take the action from where it is (action_refused) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description a policy refused the request */
+            403: {
+                headers: {
+                    /** @description with the code insufficient_scope: Bearer error="insufficient_scope", scope="<scopes>", resource_metadata="<the address of the metadata document>" */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description a Unique field already has this value; or the record kept changing; try again */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["problem"];
+                };
+            };
+            /** @description the record changed since the If-Match version */
+            412: {
                 headers: {
                     [name: string]: unknown;
                 };

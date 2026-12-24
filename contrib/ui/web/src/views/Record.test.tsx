@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
+import { standInForABrowser } from '../__fixtures__/browser'
 import { HypermediaContext } from '../logic/client'
 import { PrefixContext } from '../router'
 import { createHypermedia } from '../sdk'
@@ -11,6 +12,7 @@ import exchanges from '../../packages/sdk/src/__fixtures__/exchanges.json'
 import { type Answer, type Asked, collectionOf, problemOf, serve } from '../__fixtures__/service'
 import { Record as RecordScreen } from './Record' // not `Record`: the name of the TypeScript type is used below
 
+standInForABrowser()
 afterEach(cleanup)
 
 // The documents the example app answered (exchanges.json of the SDK): the record as its owner reads it, and as a person with
@@ -25,7 +27,7 @@ function open(answer: (asked: Asked) => Answer | Promise<Answer>) {
   render(
     <PrefixContext value="/app">
       <HypermediaContext value={createHypermedia(transport)}>
-        <RecordScreen plural="orders" id={id} />
+        <RecordScreen plural="orders" id={id} title="Orders" />
       </HypermediaContext>
     </PrefixContext>,
   )
@@ -58,11 +60,16 @@ describe('Record', () => {
     expect(asked.map((a) => a.url)).toEqual([`http://app.test/app/api/orders/${id}`, `http://app.test/app/api/customers?id_in=${customerId}&limit=200`])
   })
 
-  it('draws no control of the document as a link: no screen runs one yet', async () => {
-    open(service())
-    await screen.findByRole('heading', { level: 1 })
-    expect(screen.queryByRole('link', { name: 'Edit' })).toBeNull()
-    expect(screen.queryByRole('link', { name: 'Delete' })).toBeNull()
+  it('leads to each list the document names, with its filter, and to none it does not name', async () => {
+    const customer = exchanges['customer-created'].response.body
+    open(service({ ...customer, _links: { ...customer._links, visits_by: { href: `/visits?customer_id=${customer.id}&kind=x%20y` } } }))
+    expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('Ada')
+    expect(sections()).toEqual(['Details', 'Lists of this record', 'About this record'])
+    const links = within(screen.getByRole('list')).getAllByRole('link')
+    expect(links.map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
+      ['Orders', `/app/orders?customer_id=${customer.id}`],
+      ['Visits by', `/app/visits?customer_id=${customer.id}&kind=x%20y`],
+    ])
   })
 
   it('has no row for a field the viewer is masked from', async () => {

@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { t } from '../i18n'
 import type { Hypermedia, Problem, Result } from '../sdk'
 import { useHypermedia } from './client'
+import { anotherPerson } from './person'
 import { reloadToSignIn } from './reload'
 
 export type Loaded<T> =
@@ -31,7 +32,7 @@ type Outcome<T> = Result<T> | 'unreachable'
  * It does so once in ten seconds (`reloadToSignIn`); a second 401 is shown. A read beside it (the name of a Ref, the choices of a filter) never reloads.
  *
  * `kept` is the document when the page still has it (a list one comes back to): it is ready at once, and read again behind that. What the read gives
- * takes its place, a refusal too: the session may have ended meanwhile, or be another person's.
+ * takes its place, a refusal too: the session may have ended meanwhile. When it is another person's, the page loads again and nothing of the answer is drawn.
  */
 export function useLoad<T>(path: string, read: (hm: Hypermedia, path: string, signal: AbortSignal) => Promise<Result<T>>, kept?: T): Loaded<T> {
   const hm = useHypermedia()
@@ -43,7 +44,7 @@ export function useLoad<T>(path: string, read: (hm: Hypermedia, path: string, si
   useEffect(() => {
     const control = new AbortController()
     const settle = (outcome: Outcome<T>) => {
-      if (control.signal.aborted) return
+      if (control.signal.aborted || anotherPerson()) return
       if (outcome !== 'unreachable' && !outcome.ok && outcome.kind === 'unauthorized' && reloadToSignIn()) return
       setDone({ path, attempt, outcome })
     }

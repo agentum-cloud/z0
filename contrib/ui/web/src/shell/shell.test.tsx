@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import golden from '../../../testdata/config.golden.json'
 import type { MenuConfig, UIConfig } from '../config'
 import { PrefixContext } from '../router'
-import { cleanMenu, initials, isCurrent } from './menu'
+import { cleanMenu, initials, isCurrent, letters } from './menu'
 import { Shell } from './shell'
 
 const OWN: MenuConfig = { group: '', system: false, links: [{ path: '/customers', label: 'Customers' }, { path: '/orders', label: 'Orders' }] }
@@ -82,6 +82,9 @@ describe('the shell on a desk', () => {
     if (toggle === null) throw new Error('no button of the menu')
     fireEvent.click(toggle)
     expect([sidebar(), toggle.getAttribute('aria-expanded')]).toEqual(['collapsed', 'false'])
+    // three icons that are the same say nothing: the letters are for the eye, the name of the link is as it was
+    const menu = within(screen.getByRole('navigation', { name: 'Main menu' }))
+    expect(['Customers', 'Orders'].map((name) => menu.getByRole('link', { name }).firstElementChild?.textContent)).toEqual(['Cu', 'Or'])
     fireEvent.click(system())
     expect([sidebar(), system().getAttribute('aria-expanded')]).toEqual(['expanded', 'true'])
   })
@@ -201,5 +204,6 @@ describe('the menu', () => {
 
   it('shortens a name to its first and last letters, whole characters', () => {
     expect(['Ada Lovelace', 'Nguyễn Thị Ánh', 'ada@example.com', 'ada.lovelace@example.com', '\u{1F600} x', 'orders', ''].map(initials)).toEqual(['AL', 'NÁ', 'A', 'AL', '\u{1F600}X', 'O', ''])
+    expect(['Orders', 'purchase orders', 'x', 'Ánh', ''].map(letters)).toEqual(['Or', 'PO', 'X', 'Án', ''])
   })
 })

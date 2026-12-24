@@ -18,9 +18,9 @@ import { Choices } from '../components/choices'
 import { t } from '../i18n'
 import type { Basis } from '../logic/list'
 import type { Column } from '../logic/columns'
-import { fieldLabel, isNumber, systemField } from '../logic/fields'
+import { fieldLabel } from '../logic/fields'
 import { labelOf, useLabels } from '../logic/refs'
-import { type Facet, type Op, type Query, chosen, describe, fromLowest, offered, prefixOf, prefixes, refChoices, setSort, setTests, sortKeys, sorting, testsOf } from '../logic/search'
+import { type Facet, type Op, type Query, chosen, describe, offered, prefixOf, prefixes, refChoices, setSort, setTests, sortChoices, sortKeys, sorting, testsOf, usualSort } from '../logic/search'
 import { layerOf, setLayer, useStep } from '../router'
 
 /** What a part of the toolbar changes: the query from the one the address holds when it happens, and what was changed, so that one thing changed twice is one step back. */
@@ -361,14 +361,7 @@ function FilterSheet({ filters, facets, on, onReset, basis, query, change }: Fil
   const { can, fields } = basis
   const { set, nameOf, query: rest } = filters
   const now = sorting(can, query)
-  const sorts = sortKeys(can).flatMap((key) => {
-    const field = fields.find((one) => one.name === key) ?? (key === 'created_at' || key === 'updated_at' ? systemField(key) : undefined)
-    if (field === undefined) return [] // the document does not say what it is, so nobody can be told: it has no header either
-    const label = { field: fieldLabel(field) }
-    if (fromLowest(field)) return [{ value: key, label: t('sort.a-z', label) }, { value: `-${key}`, label: t('sort.z-a', label) }]
-    const [down, up] = isNumber(field) ? ['sort.highest', 'sort.lowest'] : ['sort.newest', 'sort.oldest']
-    return [{ value: `-${key}`, label: t(down, label) }, { value: key, label: t(up, label) }]
-  })
+  const sorts = sortKeys(can).flatMap((key) => sortChoices(fields, key))
   const sort = now === undefined ? undefined : `${now.down ? '-' : ''}${now.key}`
   return (
     <Sheet open={open} onOpenChange={setLayer}>
@@ -430,7 +423,7 @@ function FilterSheet({ filters, facets, on, onReset, basis, query, change }: Fil
                   choices={sorts}
                   value={sort}
                   onPick={(value) => {
-                    change('sort', (asked) => setSort(asked, value === can.sort?.default ? undefined : value))
+                    change('sort', (asked) => setSort(asked, value === usualSort(can) ? undefined : value))
                     close()
                   }}
                   className="p-3"

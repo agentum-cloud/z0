@@ -7,7 +7,7 @@
 import { t } from '../i18n'
 import { type Control, type FieldDoc, type RefOptions, isWrite, searchHref } from '../sdk'
 import { type Day, addDays, dayOf, instant, isMidnight, startOf } from './days'
-import { fieldLabel, formatValue, isEnum, systemField, words } from './fields'
+import { fieldLabel, formatValue, isEnum, isNumber, systemField, words } from './fields'
 import { UUID, refOptions } from './refs'
 
 // The tests a filter can make, and what each adds to the name of its field (section 6.1).
@@ -155,7 +155,7 @@ export function readAddress(can: Searchable, address: URLSearchParams): { readon
   }
   // in the order of the control, whatever the order of the address: one list has one address
   const filters = new Map([...known.keys()].flatMap((name) => (given.has(name) ? [[name, given.get(name) ?? ''] as const] : [])))
-  return { query: make(filters, sort === can.sort?.default ? undefined : sort, cursor), dropped: [...dropped] }
+  return { query: make(filters, sort === usualSort(can) ? undefined : sort, cursor), dropped: [...dropped] }
 }
 
 /** What a person calls a parameter of the address that was left out: the label of its field, or the name itself when the list has no such filter. */
@@ -169,7 +169,7 @@ function make(filters: ReadonlyMap<string, string>, sort: string | undefined, cu
   return { filters, ...(sort === undefined ? {} : { sort }), ...(cursor === undefined ? {} : { cursor }) }
 }
 
-/** The address of a query as the API writes one: a path of the app, or, given the control, what the API is asked. */
+/** The address of a query as the API writes one, a path of the app. The usual order is not in it. */
 export function writeAddress(path: string, query: Query): string {
   const out = new URLSearchParams([...query.filters])
   if (query.sort !== undefined) out.set('sort', query.sort)
@@ -178,8 +178,9 @@ export function writeAddress(path: string, query: Query): string {
   return text === '' ? path : `${path}?${text}`
 }
 
-export function requestHref(control: Control<'GET'>, query: Query): string {
-  const href = searchHref(control, { ...Object.fromEntries(query.filters), sort: query.sort })
+/** What the API is asked, by the `search` control of the list; its order is said each time. */
+export function requestHref(control: Control<'GET'>, can: Searchable, query: Query): string {
+  const href = searchHref(control, { ...Object.fromEntries(query.filters), sort: query.sort ?? usualSort(can) })
   // the cursor is no field of the control: the API gives it in `next` alone, and it goes back as it came
   return query.cursor === undefined ? href : `${href}${href.includes('?') ? '&' : '?'}${new URLSearchParams({ cursor: query.cursor }).toString()}`
 }
@@ -218,24 +219,45 @@ export function sortKeys(can: Searchable): readonly string[] {
   return Array.isArray(options) ? (options as readonly unknown[]).filter((key) => typeof key === 'string').filter((key) => !key.startsWith('-')) : []
 }
 
-/** The order of the rows now: what the address says, else the order the API uses when none is asked. */
-export function sorting(can: Searchable, query: Query): { readonly key: string; readonly down: boolean } | undefined {
-  const sort = query.sort ?? can.sort?.default
-  return typeof sort !== 'string' ? undefined : { key: sort.replace(/^-/, ''), down: sort.startsWith('-') }
+const NEWEST = '-created_at'
+
+/** The order of a list whose address names none: the newest record first where the API offers it, because that is the one looked for; else the API's own. */
+export function usualSort(can: Searchable): string | undefined {
+  const { options, default: own } = can.sort ?? {}
+  if (Array.isArray(options) && (options as readonly unknown[]).includes(NEWEST)) return NEWEST
+  return typeof own === 'string' ? own : undefined
 }
 
-/** Whether an order by this field begins at its lowest value: a text is read from A to Z, while of numbers and days the highest and the newest are looked for. */
-export const fromLowest = (field: FieldDoc): boolean => !NUMBERS.has(field.type) && !DAYS.has(field.type)
+/** The order of the rows now: what the address says, else the usual one. */
+export function sorting(can: Searchable, query: Query): { readonly key: string; readonly down: boolean } | undefined {
+  const sort = query.sort ?? usualSort(can)
+  return sort === undefined ? undefined : { key: sort.replace(/^-/, ''), down: sort.startsWith('-') }
+}
 
-/** The order after a press on the header of a field: down, up, then off (a text up, down, then off); a step that would change nothing (the order used when none is asked) is passed over. */
+/** The two orders of a key, the highest or the newest first, in words; none for a key the document does not describe, which nobody can be told of. */
+export function sortChoices(fields: readonly FieldDoc[], key: string): readonly { readonly value: string; readonly label: string }[] {
+  const field = fields.find(({ name }) => name === key) ?? (key === 'created_at' || key === 'updated_at' ? systemField(key) : undefined)
+  if (field === undefined) return []
+  const [down, up] = isNumber(field) ? ['sort.highest', 'sort.lowest'] : ['sort.newest', 'sort.oldest']
+  return [{ value: `-${key}`, label: t(down, { field: fieldLabel(field) }) }, { value: key, label: t(up, { field: fieldLabel(field) }) }]
+}
+
+/** The order of the rows now, in words. */
+export function sortText(can: Searchable, fields: readonly FieldDoc[], query: Query): string | undefined {
+  const sort = query.sort ?? usualSort(can)
+  if (sort === NEWEST) return t('list.newest')
+  return sortChoices(fields, sort?.replace(/^-/, '') ?? '').find(({ value }) => value === sort)?.label
+}
+
+/** The order after a press on the header of a field: down, up, then off; a step that would change nothing (the usual order) is passed over. */
 export function nextSort(can: Searchable, query: Query, field: FieldDoc): string | undefined {
-  const now = query.sort ?? can.sort?.default
-  const [up, down] = [field.name, `-${field.name}`]
-  const steps = fromLowest(field) ? [up, down, undefined] : [down, up, undefined]
+  const usual = usualSort(can)
+  const now = query.sort ?? usual
+  const steps = [`-${field.name}`, field.name, undefined]
   const at = query.sort === undefined ? -1 : steps.indexOf(query.sort)
   for (let i = at + 1; i <= at + steps.length; i++) {
     const step = steps[i % steps.length]
-    if ((step ?? can.sort?.default) !== now) return step === can.sort?.default ? undefined : step
+    if ((step ?? usual) !== now) return step === usual ? undefined : step
   }
   return undefined
 }

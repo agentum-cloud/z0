@@ -17,9 +17,19 @@ export function isCurrent(link: LinkConfig, path: string): 'page' | 'true' | und
   return path.startsWith(`${link.path}/`) ? 'true' : undefined
 }
 
+const wordsOf = (name: string): string[] => name.split('@', 1).join('').split(/[\s._-]+/).filter((word) => word !== '')
+
 /** The letters an avatar shows for a name: the first of the first word and of the last ("Ada Lovelace" is "AL"), whole characters, in capitals. */
 export function initials(name: string): string {
-  const words = name.split('@', 1).join('').split(/[\s._-]+/).filter((word) => word !== '')
+  const words = wordsOf(name)
   const ends = words.length > 1 ? [words[0], words.at(-1)] : words
   return ends.map((word) => Array.from(word ?? '')[0] ?? '').join('').toLocaleUpperCase()
+}
+
+/** The letters a list has in the folded menu: of one word its first two ("Orders" is "Or"), so that Customers and Contacts are not the same; of more, as an avatar. */
+export function letters(name: string): string {
+  const [word = '', ...others] = wordsOf(name)
+  if (others.length > 0) return initials(name)
+  const [first = '', second = ''] = Array.from(word)
+  return first.toLocaleUpperCase() + second
 }
