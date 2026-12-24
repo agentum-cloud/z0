@@ -1,0 +1,2083 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"cmp"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/pgtest"
+)
+
+// ---- approval_cite ----
+
+// The engine binds only a citation that internal/approval verified: a write by its own check, a read by the read-only one. A route that
+// neither wraps answers 400 to the header.
+
+// An upload is no write that Cited wraps: it cannot cite a request, whoever's it is.
+func TestUploadCitingARequestIsRefused(t *testing.T) {
+	t.Parallel()
+	f := feAppWith(t, apVerify, nil, nil, Claim{})
+	d, v := f.setup()
+	r := f.voted(d, v)
+	png := "\x89PNG\r\n\x1a\n"
+	code, b := f.do(apBob, "POST", "/claims/receipt/upload", png, "Content-Type", "image/png", "Approval-Request", r)
+	mustHave(t, "an upload citing an approved request", code, b, 400, "invalid_header")
+	code, b = f.do(apBob, "POST", "/claims/receipt/upload", png, "Content-Type", "image/png")
+	mustHave(t, "the same upload citing none", code, b, 201)
+	if f.status(r) != "open" {
+		t.Errorf("the request is %v, want open", f.status(r))
+	}
+}
+
+// A batch is no write that cites: the header on /batch answers 400 (it would silently bind nothing), and the member of an item is the road.
+func TestBatchHeaderCitingARequestIsRefused(t *testing.T) {
+	t.Parallel()
+	f := feApp(t, nil)
+	d, v := f.setup()
+	r := f.voted(d, v)
+	item := `{"resource":"decisions","op":"activate","id":"` + d + `","if_match":1,"body":{"active_version_id":"` + v + `"}}`
+	code, b := f.do(apBob, "POST", "/batch", `{"operations":[`+item+`]}`, "Approval-Request", r)
+	mustHave(t, "a batch whose header cites an approved request", code, b, 400, "invalid_header")
+	if f.status(r) != "open" {
+		t.Errorf("the request is %v, want open", f.status(r))
+	}
+}
+
+// A write of another operation that cites an approved request is refused by the check, before its table is asked: the votes are never seen.
+func TestAnotherOperationCitingARequestIsRefused(t *testing.T) {
+	t.Parallel()
+	f := feApp(t, map[string]string{"decision": `{"key":"saw-the-request","when":{"all":[{"field":"$request.action","in":["create"]},{"not":{"field":"$request.approval_request","eq":null}}]},"then":{"effect":"deny"}}`})
+	d, v := f.setup()
+	r := f.voted(d, v)
+	code, b := f.do(apBob, "POST", "/decisions", `{"name":"other"}`, "Approval-Request", r)
+	mustHave(t, "a create citing a request for an activation", code, b, 409, "approval_refused")
+	if strings.Contains(b, "saw-the-request") {
+		t.Errorf("the table of the create saw the request: %s", b)
+	}
+	if f.status(r) != "open" {
+		t.Errorf("the request is %v, want open", f.status(r))
+	}
+}
+
+// A get that cites a request binds it only when the request is the actor's own, for this resource and this record: otherwise
+// $request.approval_request is NULL, the control stays hidden, and the answer is the one of a get that cites nothing.
+func TestReadBindsOnlyAVerifiedCitation(t *testing.T) {
+	t.Parallel()
+	f := feApp(t, nil)
+	d, v := f.setup()
+	d2 := f.make(apAlice, "/decisions", `{"name":"d2"}`)
+	r := f.voted(d, v) // Bob's request, approved by Alice
+	shows := func(tok, id, cite string) bool {
+		t.Helper()
+		hdr := []string{"Accept", "application/vnd.z0+json"}
+		if cite != "" {
+			hdr = append(hdr, "Approval-Request", cite)
+		}
+		code, body := f.do(tok, "GET", "/decisions/"+id, "", hdr...)
+		if code != 200 {
+			t.Fatalf("GET %s as %s: %d %s", id, tok, code, body)
+		}
+		var doc struct {
+			Controls map[string]any `json:"_controls"`
+		}
+		_ = json.Unmarshal([]byte(body), &doc)
+		_, ok := doc.Controls["activate"]
+		return ok
+	}
+	for _, c := range []struct {
+		name, tok, id, cite string
+		want                bool
+	}{
+		{"the author of the request, for its record", apBob, d, r, true},
+		{"the author, citing none", apBob, d, "", false},
+		{"another actor citing the request", apDave, d, r, false},
+		{"the author, for another record", apBob, d2, r, false},
+		{"a request that is not there", apBob, d, "0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8", false},
+	} {
+		if got := shows(c.tok, c.id, c.cite); got != c.want {
+			t.Errorf("%s: the control activate shown %v, want %v", c.name, got, c.want)
+		}
+	}
+	if code, b := f.run(apBob, d, v, r); code != 200 {
+		t.Errorf("the run of the request after the reads: %d %s", code, b)
+	}
+}
+
+// ---- approval_erase ----
+
+// approvedBale makes Bob's request for the create of a bale of weight 5, has Alice approve it, and has Bob create the bale citing it: the id of
+// the request and of the bale.
+func approvedBale(t *testing.T, f *apFix) (request, bale string) {
+	t.Helper()
+	request = f.make(apBob, "/approval_requests", `{"operation":"create_bale","input":{"weight":5},"expires_at":"`+inAnHour()+`"}`)
+	if code, b := f.vote(apAlice, request); code != 201 {
+		t.Fatalf("Alice's vote: %d %s", code, b)
+	}
+	code, b := f.do(apBob, "POST", "/bales", `{"weight":5}`, "Approval-Request", request)
+	var rec struct{ ID string }
+	if err := json.Unmarshal([]byte(b), &rec); code != 201 || err != nil || rec.ID == "" {
+		t.Fatalf("the approved create: %d %s", code, b)
+	}
+	return request, rec.ID
+}
+
+// Law: Audit.erase_scrubs. The request of a create names no record until the create has made one, so the run
+// stamps the id of the record it made into the request's record_id (in its own transaction), and the erase of that record masks the input
+// the request holds; a record not erased leaves its request as it is.
+func TestAnApprovedCreateIsMaskedByTheEraseOfItsRecord(t *testing.T) {
+	t.Parallel()
+	f := feAppWith(t, apVerify, map[string]string{"bale": createNeedsApproval}, map[string]string{"bale": votesInput}, Bale{})
+	kept, keptBale := approvedBale(t, f)
+	gone, goneBale := approvedBale(t, f)
+	for _, r := range []struct{ request, bale string }{{kept, keptBale}, {gone, goneBale}} {
+		if got := f.stored(r.request)["record_id"]; got != r.bale {
+			t.Fatalf("the used request names %v, want the bale %s it made", got, r.bale)
+		}
+	}
+	if code, b := f.do(apBob, "DELETE", "/bales/"+goneBale, "", "If-Match", `"1.z0"`); code != 204 {
+		t.Fatalf("delete: %d %s", code, b)
+	}
+	if code, b := f.do(apBob, "POST", "/bales/"+goneBale+"/erase", "", "If-Match", `"2.z0"`); code != 204 {
+		t.Fatalf("erase: %d %s", code, b)
+	}
+	if got := f.stored(gone)["input"]; !jsonEq(got, `{"weight":{"changed":true}}`) {
+		t.Errorf("the input of the erased bale's request is %v, want it masked", got)
+	}
+	if got := f.stored(kept)["input"]; !jsonEq(got, `{"weight":5}`) {
+		t.Errorf("the input of the request of a bale that was not erased is %v, want it as it was", got)
+	}
+}
+
+// jsonEq says whether got, a stored member, is the JSON want.
+func jsonEq(got any, want string) bool {
+	var w any
+	_ = json.Unmarshal([]byte(want), &w) // marshalling both sorts the keys
+	a, _ := json.Marshal(got)
+	b, _ := json.Marshal(w)
+	return string(a) == string(b)
+}
+
+// ---- approval_hidden ----
+
+// PinVault has a Secret member: its pin is write-only, and no answer holds it.
+type PinVault struct{ Schema }
+
+func (PinVault) Plural() string { return "pin_vaults" }
+func (PinVault) Fields() []Field {
+	return []Field{String("label").MaxLen(40).Optional(), String("pin").MaxLen(40).Optional().Secret()}
+}
+
+// Notary's Hook answers, in its note, whether the rules let Dave create a decision and a notary: two questions asked inside the write.
+type Notary struct{ Schema }
+
+func (Notary) Plural() string  { return "notaries" }
+func (Notary) Fields() []Field { return []Field{String("note").MaxLen(40).Optional()} }
+func (Notary) Hook() Hook {
+	return func(ctx context.Context, req Request, rec map[string]any) error {
+		if req.Op != OpCreate {
+			return nil
+		}
+		dave := Principal{Actor: "n-dave", Kind: KindPerson}
+		d := Allowed(ctx, Request{Resource: "decision", Op: OpCreate, New: map[string]any{"name": "x"}}, dave) == nil
+		n := Allowed(ctx, Request{Resource: "notary", Op: OpCreate, New: map[string]any{}}, dave) == nil
+		rec["note"] = fmt.Sprintf("%v,%v", d, n)
+		return nil
+	}
+}
+
+const daveNeedsRequest = `{"key":"dave-needs-request","when":{"all":[{"field":"$request.action","in":["create"]},{"field":"$actor.id","eq":"n-dave"},{"field":"$request.approval_request","eq":null}]},"then":{"effect":"deny"}}`
+
+// request makes Bob's request for op on record (body of its input given as JSON) and answers the status and the answer.
+func (f *apFix) request(op, record, input string) (int, string) {
+	rec := ""
+	if record != "" {
+		rec = `"record_id":"` + record + `",`
+	}
+	return f.do(apBob, "POST", "/approval_requests", `{"operation":"`+op+`",`+rec+`"input":`+input+`,"expires_at":"`+inAnHour()+`"}`)
+}
+
+// stored is the request r as the store holds it, raw, read as a write reads it: its sealed secrets opened.
+func (f *apFix) stored(r string) model.Record {
+	f.t.Helper()
+	var rec model.Record
+	err := f.a.store.Do(f.t.Context(), func(tx model.Tx) (err error) {
+		rec, _, err = tx.Get("approval_request", r)
+		return err
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return rec
+}
+
+func approvalIDOf(t *testing.T, body string) string {
+	t.Helper()
+	var rec struct{ ID string }
+	if err := json.Unmarshal([]byte(body), &rec); err != nil || rec.ID == "" {
+		t.Fatalf("no id in %s", body)
+	}
+	return rec.ID
+}
+
+// Law: Secret.outputs_independent_of_secrets. A request names a Secret member in its input: no stored value, no answer (get, list, the
+// create's own) holds the value or its digest; the input shows only that the member is set. A run of the same value passes and marks the
+// request used; a run of another value, or of the member left out, is a 409.
+func TestApprovalInputHoldsNoSecret(t *testing.T) {
+	t.Parallel()
+	f := feAppWith(t, apVerify, nil, nil, PinVault{})
+	const pin = "TOPSECRET-123"
+	l := f.make(apBob, "/pin_vaults", `{"label":"a","pin":"first"}`)
+	code, b := f.request("patch_pin_vault", l, `{"pin":"`+pin+`","label":"b"}`)
+	mustHave(t, "a request naming a Secret member", code, b, 201, `"pin":true`, `"label":"b"`)
+	r := approvalIDOf(t, b)
+	digest := model.DigestHex(`"` + pin + `"`)
+	answers := []string{b}
+	for _, tok := range []string{apBob, apAlice, apDave} {
+		_, got := f.do(tok, "GET", "/approval_requests/"+r, "")
+		_, list := f.do(tok, "GET", "/approval_requests", "")
+		answers = append(answers, got, list)
+	}
+	for _, a := range answers {
+		if strings.Contains(a, pin) || strings.Contains(a, digest) || strings.Contains(a, `"secrets"`) {
+			t.Errorf("an answer holds the secret, its digest or the member that keeps it: %s", a)
+		}
+	}
+	rec := f.stored(r)
+	if raw, _ := json.Marshal(rec); strings.Contains(string(raw), pin) {
+		t.Errorf("the stored request holds the clear value: %s", raw)
+	}
+	if got := rec["secrets"].(map[string]any)["pin"]; got != digest {
+		t.Errorf("the stored digest is %v, want core's digest of the value", got)
+	}
+	patch := func(body string) (int, string) {
+		return f.do(apBob, "PATCH", "/pin_vaults/"+l, body, "If-Match", fmt.Sprintf(`"%v.z0"`, f.get(apAlice, "/pin_vaults/"+l)["version"]), "Approval-Request", r)
+	}
+	code, b = patch(`{"pin":"another","label":"b"}`)
+	mustHave(t, "a run of another value", code, b, 409, "approval_refused")
+	code, b = patch(`{"label":"b"}`)
+	mustHave(t, "a run with the member left out", code, b, 409, "approval_refused")
+	if f.status(r) != "open" {
+		t.Errorf("refused runs left the request %v, want open", f.status(r))
+	}
+	code, b = patch(`{"pin":"` + pin + `","label":"b"}`)
+	mustHave(t, "a run of the same value", code, b, 200)
+	if f.status(r) != "used" {
+		t.Errorf("the request is %v after its run, want used", f.status(r))
+	}
+	// a create of a collection keeps its Secret member the same way
+	code, b = f.request("create_pin_vault", "", `{"pin":"`+pin+`"}`)
+	mustHave(t, "a request for a create", code, b, 201, `"pin":true`)
+	if strings.Contains(b, pin) {
+		t.Errorf("the answer holds the secret: %s", b)
+	}
+}
+
+// The secrets of a request are sealed at rest, as every Secret is: the column holds neither the digest
+// nor JSON, and opens with the key at the request's own address to the digests. A request that hides a member but holds no secrets entry
+// for it (its secrets sealed with no entry for the member, or put to NULL, by SQL) is refused at the run, 409, with the right value too.
+// A wrong value is a 409 as before: TestApprovalInputHoldsNoSecret.
+// Law: Sealed.dump_opens_nothing
+// Law: Sealed.no_kek_fails_closed
+func TestApprovalSecretsAreSealed(t *testing.T) {
+	t.Parallel()
+	f := feAppWith(t, apVerify, nil, nil, PinVault{})
+	const pin = "SEALED-PIN-9"
+	l := f.make(apBob, "/pin_vaults", `{"label":"a","pin":"first"}`)
+	code, b := f.request("patch_pin_vault", l, `{"pin":"`+pin+`"}`)
+	mustHave(t, "a request naming a Secret member", code, b, 201, `"pin":true`)
+	r := approvalIDOf(t, b)
+	digest := model.DigestHex(`"` + pin + `"`)
+	var raw string
+	f.rawDo(func(tx pgx.Tx) error {
+		return tx.QueryRow(f.t.Context(), `SELECT secrets FROM approval_requests WHERE id = $1`, r).Scan(&raw)
+	})
+	if strings.Contains(raw, digest) || json.Valid([]byte(raw)) {
+		t.Errorf("the stored secrets are not sealed: %s", raw)
+	}
+	if p, _, err := testKeys.Open(model.ResApprovalRequest, "secrets", r, raw); err != nil || !jsonEq(json.RawMessage(p), `{"pin":"`+digest+`"}`) {
+		t.Errorf("the secrets open to %s %v", p, err)
+	}
+	noEntry, err := testKeys.SealValue(model.ResApprovalRequest, "secrets", r, map[string]any{}) // sealed at its own address, with no entry for pin
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name string
+		v    any
+	}{{"a sealed secrets with no entry for the member", noEntry}, {"a NULL secrets", nil}} {
+		f.rawDo(func(tx pgx.Tx) error {
+			_, err := tx.Exec(f.t.Context(), `UPDATE approval_requests SET secrets = $2 WHERE id = $1`, r, c.v)
+			return err
+		})
+		code, b = f.do(apBob, "PATCH", "/pin_vaults/"+l, `{"pin":"`+pin+`"}`, "If-Match", fmt.Sprintf(`"%v.z0"`, f.get(apAlice, "/pin_vaults/"+l)["version"]), "Approval-Request", r)
+		mustHave(t, "a run of a request with "+c.name, code, b, 409, "approval_refused")
+	}
+}
+
+// Law: ApprovalRequest.never_widens. The citation a write verified binds for that write's resource and principal alone: a question a Hook
+// asks inside it for another principal, for another resource, or for another record meets $request.approval_request NULL, so a row that
+// denies it without a citation still denies it.
+func TestCitationBindsOnlyForItsOwnResourceAndPrincipal(t *testing.T) {
+	t.Parallel()
+	row := map[string]string{"decision": daveNeedsRequest, "notary": daveNeedsRequest}
+	f := feAppWith(t, apVerify, row, nil, Notary{})
+	if code, b := f.do(apDave, "POST", "/decisions", `{"name":"d"}`); code != 403 {
+		t.Fatalf("Dave's own create without a citation: %d %s, want 403", code, b)
+	}
+	code, b := f.request("create_notary", "", `{}`)
+	mustHave(t, "a request for a create of a notary", code, b, 201)
+	r := approvalIDOf(t, b)
+	code, b = f.do(apBob, "POST", "/notaries", `{}`, "Approval-Request", r)
+	mustHave(t, "the cited create", code, b, 201, `"note":"false,false"`)
+}
+
+// Courier's Hook answers, in its note, whether the rules let Bob (the principal of the write) patch the stored courier named in other: a
+// question about another record of the same resource, asked inside a create.
+type Courier struct{ Schema }
+
+func (Courier) Plural() string { return "couriers" }
+func (Courier) Fields() []Field {
+	return []Field{String("other").MaxLen(40).Optional(), String("note").MaxLen(40).Optional()}
+}
+func (Courier) Hook() Hook {
+	return func(ctx context.Context, req Request, rec map[string]any) error {
+		other, _ := rec["other"].(string)
+		if req.Op != OpCreate || other == "" {
+			return nil
+		}
+		bob := Principal{Actor: "n-bob", Kind: KindPerson}
+		q := Request{Resource: "courier", Op: OpPatch, Old: map[string]any{"id": other}, New: map[string]any{"note": "x"}}
+		rec["note"] = fmt.Sprintf("%v", Allowed(ctx, q, bob) == nil)
+		return nil
+	}
+}
+
+// Law: ApprovalRequest.never_widens. The citation of a collection operation (a create: no record) binds no question about a stored record of
+// the same resource that a Hook asks inside it, for the same principal: $request.approval_request is NULL there.
+func TestCollectionCitationBindsNoStoredRecord(t *testing.T) {
+	t.Parallel()
+	f := feAppWith(t, apVerify, map[string]string{"courier": `{"key":"patch-needs-request","when":{"all":[{"field":"$request.action","in":["patch"]},{"field":"$request.approval_request","eq":null}]},"then":{"effect":"deny"}}`}, nil, Courier{})
+	w := f.make(apBob, "/couriers", `{}`)
+	in := `{"other":"` + w + `"}`
+	code, b := f.request("create_courier", "", in)
+	mustHave(t, "a request for a create of a courier", code, b, 201)
+	r := approvalIDOf(t, b)
+	code, b = f.do(apBob, "POST", "/couriers", in, "Approval-Request", r)
+	mustHave(t, "the cited create", code, b, 201, `"note":"false"`)
+}
+
+// Law: ApprovalRequest.one_account_one_vote. A caller no row lets vote is told the same whatever the request is: one that is not there, one
+// that is open, one that is cancelled.
+func TestVoteAnswersACallerTheTableRefusesTheSameWhateverTheRequestIs(t *testing.T) {
+	t.Parallel()
+	f := feApp(t, map[string]string{"approval": `{"key":"no-dave","when":{"field":"$actor.id","eq":"n-dave"},"then":{"effect":"deny"}}`})
+	d, v := f.setup()
+	open := f.newRequest(d, v)
+	cancelled := f.newRequest(d, v)
+	if code, b := f.do(apBob, "POST", "/approval_requests/"+cancelled+"/cancel", "", "If-Match", `"1.z0"`); code != 200 {
+		t.Fatalf("cancel: %d %s", code, b)
+	}
+	for name, r := range map[string]string{"missing": "0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8", "open": open, "cancelled": cancelled} {
+		code, b := f.vote(apDave, r)
+		if code != 403 {
+			t.Errorf("Dave's vote on a request that is %s: %d %s, want 403", name, code, b)
+		}
+	}
+	// a withdrawal by a caller the table refuses is refused by the table as well, once the request is closed too
+	code, b := f.vote(apAlice, open)
+	mustHave(t, "Alice's vote", code, b, 201)
+	id := approvalIDOf(t, b)
+	if code, b = f.do(apBob, "POST", "/approval_requests/"+open+"/cancel", "", "If-Match", `"1.z0"`); code != 200 {
+		t.Fatalf("cancel: %d %s", code, b)
+	}
+	code, b = f.do(apDave, "DELETE", "/approvals/"+id, "", "If-Match", `"1.z0"`)
+	mustHave(t, "a withdrawal by Dave of a vote on a cancelled request (the table hides the vote from Dave)", code, b, 404)
+}
+
+// A get that cites a request binds it only for the record it names and for the principal that made it (actor, via and kind); a list has no
+// record and binds none.
+func TestReadBindingIsOneRecordAndOnePrincipal(t *testing.T) {
+	t.Parallel()
+	f := feApp(t, map[string]string{"decision": `{"key":"bob-reads-bound","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$actor.id","eq":"n-bob"},{"field":"$request.approval_request","ne":null}]},"then":{"effect":"deny"}}`})
+	d, v := f.setup()
+	d2 := f.make(apAlice, "/decisions", `{"name":"d2"}`)
+	r := f.voted(d, v)
+	for _, c := range []struct {
+		name, tok, path, cite string
+		want                  int
+	}{
+		{"Bob citing his request for its record: bound, so the row denies", apBob, "/decisions/" + d, r, 403},
+		{"Bob citing none", apBob, "/decisions/" + d, "", 200},
+		{"Bob's list citing it: no record, binds none", apBob, "/decisions", r, 200},
+		{"Bob, for another record: not bound", apBob, "/decisions/" + d2, r, 200},
+		{"Bob's agent (the same actor, another kind and via): not bound", apAgentBob, "/decisions/" + d, r, 200},
+	} {
+		var hdr []string
+		if c.cite != "" {
+			hdr = []string{"Approval-Request", c.cite}
+		}
+		if code, b := f.do(c.tok, "GET", c.path, "", hdr...); code != c.want {
+			t.Errorf("%s: %d %s, want %d", c.name, code, b, c.want)
+		}
+	}
+}
+
+// The record of a request is stored in its canonical form (lower case), the form a run's route gives, so a request made with an upper-case id
+// can be run.
+func TestRequestRecordIDIsCanonical(t *testing.T) {
+	t.Parallel()
+	f := feApp(t, nil)
+	d, v := f.setup()
+	code, b := f.do(apBob, "POST", "/approval_requests", `{"operation":"activate_decision","record_id":"`+strings.ToUpper(d)+`","input":{"active_version_id":"`+v+`"},"expires_at":"`+inAnHour()+`"}`)
+	mustHave(t, "a request for an upper-case record id", code, b, 201, `"record_id":"`+d+`"`)
+	r := approvalIDOf(t, b)
+	if code, b = f.vote(apAlice, r); code != 201 {
+		t.Fatalf("vote: %d %s", code, b)
+	}
+	code, b = f.run(apBob, d, v, r)
+	mustHave(t, "the run of it", code, b, 200)
+}
+
+// ---- approval_request ----
+
+// The tokens of the approval tests: "actor.kind[.via]". The actors are n-ids, whose scopes z0 does not check.
+const (
+	apAlice      = "n-alice.person"
+	apBob        = "n-bob.person"
+	apCarol      = "n-carol.person"
+	apDave       = "n-dave.person"
+	apAgentAlice = "n-alice.agent.n-x" // the agent n-x acting for Alice
+	apAgentBob   = "n-bob.agent.n-x"   // the same agent acting for Bob
+)
+
+func apVerify(_ context.Context, tok string) (Principal, error) {
+	p := strings.SplitN(tok, ".", 3)
+	if len(p) < 2 {
+		return Principal{}, ErrInvalidToken
+	}
+	out := Principal{Actor: p[0], Kind: ParseKind(p[1]), Audience: restAud}
+	if len(p) == 3 {
+		out.Via = p[2]
+	}
+	return out, nil
+}
+
+// apFix is an app whose core tables are open (tables of its own: no owner is declared) but for the ones a test changes, served in process.
+type apFix struct {
+	t *testing.T
+	a *App
+}
+
+// apApp is an app with the core tables a test names; with none it declares the owners (n-alice, n-bob, n-carol) and so has core's shipped tables.
+func apApp(t *testing.T, tables ...table) *apFix {
+	t.Helper()
+	opts := []Option{WithAuth(authRes, apVerify, "https://idp.example.com")}
+	getenv := os.Getenv
+	if len(tables) == 0 {
+		getenv = func(k string) string {
+			if k == "Z0_OWNER" {
+				return "n-alice,n-bob,n-carol"
+			}
+			return os.Getenv(k)
+		}
+	} else {
+		opts = append(opts, seedTables(tables...)...)
+	}
+	schemas := []Interface{Bare{}}
+	a, err := newEnv(getenv, schemas, append([]Option{pgStore(t, schemas, opts...)}, opts...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	return &apFix{t, a}
+}
+
+func allowAll() string { return "[" + allowRow + "]" }
+
+// openTables are the four core tables of the approval tests, each open to every request.
+func openTables() []table {
+	return []table{{decision{}, allowAll()}, {decisionVersion{}, allowAll()}, {approvalRequest{}, allowAll()}, {approval{}, allowAll()}}
+}
+
+// do sends one request as the holder of tok (a Bearer) and answers the status and the body.
+func (f *apFix) do(tok, method, path, body string, hdr ...string) (int, string) {
+	f.t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Host = "localhost"
+	req.Header.Set("Authorization", "Bearer "+tok)
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
+	w := httptest.NewRecorder()
+	f.a.ServeHTTP(w, req)
+	return w.Code, w.Body.String()
+}
+
+// make creates a record as tok and answers its id.
+func (f *apFix) make(tok, path, body string) string {
+	f.t.Helper()
+	code, b := f.do(tok, "POST", path, body)
+	var rec struct{ ID string }
+	if err := json.Unmarshal([]byte(b), &rec); code != 201 || err != nil || rec.ID == "" {
+		f.t.Fatalf("POST %s %s as %s: %d %s", path, body, tok, code, b)
+	}
+	return rec.ID
+}
+
+func (f *apFix) get(tok, path string) map[string]any {
+	f.t.Helper()
+	code, b := f.do(tok, "GET", path, "")
+	var rec map[string]any
+	if err := json.Unmarshal([]byte(b), &rec); code != 200 || err != nil {
+		f.t.Fatalf("GET %s: %d %s", path, code, b)
+	}
+	return rec
+}
+
+// emptyTable is a decision table of no rows that core accepts.
+const emptyTable = `{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[]}`
+
+// apSetup makes a decision D and a version V of it, made by Carol.
+func (f *apFix) setup() (d, v string) {
+	f.t.Helper()
+	d = f.make(apAlice, "/decisions", `{"name":"d1"}`)
+	v = f.make(apCarol, "/decision_versions", `{"decision_id":"`+d+`","table":`+emptyTable+`}`)
+	return d, v
+}
+
+func inAnHour() string { return time.Now().Add(time.Hour).UTC().Format(time.RFC3339) }
+
+// expire ends the request r now: its expires_at is put an hour into the past in the store (a create refuses a past end, and a test never waits
+// for one).
+func (f *apFix) expire(r string) {
+	f.t.Helper()
+	if err := f.a.store.Do(f.t.Context(), func(tx model.Tx) error {
+		rec, _, err := tx.Get("approval_request", r)
+		if err != nil {
+			return err
+		}
+		rec["expires_at"] = model.TimeText(time.Now().Add(-time.Hour))
+		return tx.Update("approval_request", rec)
+	}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// activateRequest is the body of a request to activate v on d.
+func activateRequest(d, v, expires string) string {
+	return `{"operation":"activate_decision","record_id":"` + d + `","input":{"active_version_id":"` + v + `"},"expires_at":"` + expires + `"}`
+}
+
+func mustHave(t *testing.T, what string, code int, body string, want int, subs ...string) {
+	t.Helper()
+	if code != want {
+		t.Errorf("%s: %d %s, want %d", what, code, body, want)
+		return
+	}
+	for _, s := range subs {
+		if !strings.Contains(body, s) {
+			t.Errorf("%s: the answer %s lacks %q", what, body, s)
+		}
+	}
+}
+
+// Law: ApprovalRequest.activation_binds_snapshot. Core stamps resource, record_version and authors (the requester, and the maker of the
+// version the input names); a body that names one is refused.
+func TestApprovalRequestStamps(t *testing.T) {
+	t.Parallel()
+	f := apApp(t, openTables()...)
+	d, v := f.setup()
+	r := f.make(apBob, "/approval_requests", activateRequest(d, v, inAnHour()))
+	rec := f.get(apBob, "/approval_requests/"+r)
+	if rec["resource"] != "decision" || rec["status"] != "open" || rec["operation"] != "activate_decision" {
+		t.Errorf("the request is %v, want the decision's activate, open", rec)
+	}
+	if got := f.get(apBob, "/decisions/"+d)["version"]; rec["record_version"] != got {
+		t.Errorf("record_version is %v, the decision is at %v", rec["record_version"], got)
+	}
+	var authors []string
+	for _, a := range rec["authors"].([]any) {
+		authors = append(authors, a.(string))
+	}
+	slices.Sort(authors)
+	if !slices.Equal(authors, []string{"n-bob", "n-carol"}) {
+		t.Errorf("authors are %v, want Bob (the requester) and Carol (who made the version)", authors)
+	}
+	if in, _ := rec["input"].(map[string]any); in["active_version_id"] != v || len(in) != 1 {
+		t.Errorf("input is %v, want the body the run must send", rec["input"])
+	}
+	for _, field := range []string{`"resource":"user"`, `"record_version":9`, `"authors":["n-bob"]`} {
+		body := strings.Replace(activateRequest(d, v, inAnHour()), `{"operation"`, `{`+field+`,"operation"`, 1)
+		code, b := f.do(apBob, "POST", "/approval_requests", body)
+		mustHave(t, "a body that names "+field, code, b, 400, "generated")
+	}
+	// a request with no target: the create of a decision, its input prepared and kept
+	r2 := f.make(apBob, "/approval_requests", `{"operation":"create_decision","input":{"name":"d2"},"expires_at":"`+inAnHour()+`"}`)
+	if rec := f.get(apBob, "/approval_requests/"+r2); rec["record_version"] != nil || rec["resource"] != "decision" {
+		t.Errorf("a create has no record_version: %v", rec)
+	}
+}
+
+// The requests that could never run are refused when they are made.
+func TestApprovalRequestRefusals(t *testing.T) {
+	t.Parallel()
+	dave := `{"key":"no-dave","when":{"all":[{"field":"$request.action","in":["get"]},{"field":"$actor.id","eq":"n-dave"}]},"then":{"effect":"deny"}}`
+	tables := openTables()
+	tables[0] = table{decision{}, "[" + allowRow + "," + dave + "]"} // Dave reads no decision
+	f := apApp(t, tables...)
+	d, v := f.setup()
+	missing := "0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8"
+	future := inAnHour()
+	body := func(op, rest string) string {
+		return `{"operation":"` + op + `",` + rest + `"expires_at":"` + future + `"}`
+	}
+	post := func(tok, b string) (int, string) { return f.do(tok, "POST", "/approval_requests", b) }
+	for _, c := range []struct{ name, body, ptr, code string }{
+		{"an unknown operation", body("nope", `"input":{},`), "/operation", "unknown_operation"},
+		{"a read", body("get_decision", `"record_id":"`+d+`","input":{},`), "/operation", "unknown_operation"},
+		{"no record_id", body("activate_decision", `"input":{"active_version_id":"`+v+`"},`), "/record_id", "required"},
+		{"a record for a collection", body("create_decision", `"record_id":"`+d+`","input":{"name":"x"},`), "/record_id", "no_target"},
+		{"a record that is not there", body("activate_decision", `"record_id":"`+missing+`","input":{"active_version_id":"`+v+`"},`), "/record_id", "unknown_reference"},
+		{"a body the operation refuses", body("create_decision", `"input":{},`), "/input", "required"},
+		{"a wrong type in the body", body("create_decision", `"input":{"name":5},`), "/input/name", "wrong_type"},
+		{"a version that is not stored", body("activate_decision", `"record_id":"`+d+`","input":{"active_version_id":"`+missing+`"},`), "/input/active_version_id", "unknown_reference"},
+		{"a body for an operation with none", body("delete_decision", `"record_id":"`+d+`","input":{"x":1},`), "/input", "no_input"},
+		{"a past end", `{"operation":"create_decision","input":{"name":"x"},"expires_at":"2020-01-01T00:00:00Z"}`, "/expires_at", "in_past"},
+		{"a status that is not open", body("create_decision", `"input":{"name":"x"},"status":"used",`), "/status", "generated"},
+	} {
+		code, b := post(apBob, c.body)
+		mustHave(t, c.name, code, b, 422, c.ptr, c.code)
+	}
+	// a record the requester cannot read is answered as one that is not there
+	_, gone := post(apDave, body("activate_decision", `"record_id":"`+missing+`","input":{"active_version_id":"`+v+`"},`))
+	code, unread := post(apDave, body("activate_decision", `"record_id":"`+d+`","input":{"active_version_id":"`+v+`"},`))
+	if code != 422 || !strings.Contains(unread, "unknown_reference") || !strings.Contains(gone, "unknown_reference") {
+		t.Errorf("a decision Dave cannot read: %d %s; a missing one: %s: want the same answer", code, unread, gone)
+	}
+}
+
+// A client cannot write status but by the action: cancel goes from open, once.
+func TestApprovalRequestLife(t *testing.T) {
+	t.Parallel()
+	f := apApp(t, openTables()...)
+	d, v := f.setup()
+	r := f.make(apBob, "/approval_requests", activateRequest(d, v, inAnHour()))
+	code, b := f.do(apBob, "PATCH", "/approval_requests/"+r, `{"status":"used"}`, "If-Match", `"1.z0"`) // only core writes used; a PATCH to cancelled is the cancel itself
+	mustHave(t, "PATCH status used", code, b, 400, "action_refused")
+	code, b = f.do(apBob, "POST", "/approval_requests/"+r+"/cancel", "", "If-Match", `"1.z0"`)
+	mustHave(t, "cancel", code, b, 200, `"cancelled"`)
+	code, b = f.do(apBob, "POST", "/approval_requests/"+r+"/cancel", "", "If-Match", `"2.z0"`)
+	mustHave(t, "a second cancel", code, b, 400, "action_refused")
+}
+
+func (f *apFix) vote(tok, r string) (int, string) {
+	return f.do(tok, "POST", "/approvals", `{"approval_request_id":"`+r+`","verdict":"approve"}`)
+}
+
+// newRequest makes a request to activate a version of d, by Bob, and answers its id.
+func (f *apFix) newRequest(d, v string) string {
+	f.t.Helper()
+	return f.make(apBob, "/approval_requests", activateRequest(d, v, inAnHour()))
+}
+
+// Law: ApprovalRequest.one_account_one_vote. The account is the actor and the agents it acts through: a person and their agent are one
+// vote, an agent acting for two people is one account for both, and two writers at once leave one vote.
+func TestOneVotePerAccount(t *testing.T) {
+	t.Parallel()
+	f := apApp(t, openTables()...)
+	d, v := f.setup()
+	r := f.newRequest(d, v)
+	code, b := f.vote(apAlice, r)
+	mustHave(t, "Alice's vote", code, b, 201)
+	code, b = f.vote(apAgentAlice, r)
+	mustHave(t, "Alice's agent after Alice", code, b, 422, "one_vote")
+	r2 := f.newRequest(d, v)
+	code, b = f.vote(apAgentAlice, r2)
+	mustHave(t, "the agent for Alice", code, b, 201)
+	code, b = f.vote(apAgentBob, r2)
+	mustHave(t, "the same agent for Bob", code, b, 422, "one_vote")
+	code, b = f.vote(apAlice, r2)
+	mustHave(t, "Alice after her agent", code, b, 422, "one_vote")
+	code, b = f.vote(apCarol, r2)
+	mustHave(t, "another account", code, b, 201)
+	// two votes of one account at once: one wins; the other, run again after the conflict, sees it and is refused. A 503 is the bounded refusal
+	// of a write PostgreSQL could not serialize within the retry budget (a loaded machine): the client sends it again, as a client would.
+	for i := range 5 {
+		r := f.newRequest(d, v)
+		var wg sync.WaitGroup
+		got := make([]int, 2)
+		start := make(chan struct{})
+		for j, tok := range []string{apAlice, apAgentAlice} {
+			wg.Go(func() {
+				<-start
+				for end := time.Now().Add(pgtest.Patience); ; {
+					if got[j], _ = f.vote(tok, r); got[j] != http.StatusServiceUnavailable || time.Now().After(end) {
+						return
+					}
+				}
+			})
+		}
+		close(start)
+		wg.Wait()
+		slices.Sort(got)
+		if !slices.Equal(got, []int{201, 422}) {
+			t.Errorf("pair %d: the two votes of one account answered %v, want one 201 and one 422", i, got)
+		}
+	}
+}
+
+// A vote is never changed or restored; it is withdrawn while the request is open; a closed request takes none.
+func TestVoteLife(t *testing.T) {
+	t.Parallel()
+	f := apApp(t, openTables()...)
+	d, v := f.setup()
+	r := f.newRequest(d, v)
+	id := func(tok string) string {
+		code, b := f.vote(tok, r)
+		var rec struct{ ID string }
+		if code != 201 || json.Unmarshal([]byte(b), &rec) != nil {
+			t.Fatalf("vote as %s: %d %s", tok, code, b)
+		}
+		return rec.ID
+	}
+	a := id(apAgentAlice)
+	if code, b := f.do(apAlice, "PATCH", "/approvals/"+a, `{"reason":"x"}`, "If-Match", `"1.z0"`); code != 405 {
+		t.Errorf("PATCH of a vote: %d %s, want 405", code, b)
+	}
+	// Alice withdraws her agent's vote, then votes herself
+	if code, b := f.do(apAlice, "DELETE", "/approvals/"+a, "", "If-Match", `"1.z0"`); code != 204 {
+		t.Errorf("Alice withdraws her agent's vote: %d %s", code, b)
+	}
+	if code, b := f.do(apAlice, "POST", "/approvals/"+a+"/restore", "", "If-Match", `"2.z0"`); code != 404 {
+		t.Errorf("restore of a withdrawn vote: %d %s, want 404: no such path", code, b)
+	}
+	b2 := id(apAlice)
+	// a cancelled request takes no vote and lets none be withdrawn
+	if code, b := f.do(apBob, "POST", "/approval_requests/"+r+"/cancel", "", "If-Match", `"1.z0"`); code != 200 {
+		t.Fatalf("cancel: %d %s", code, b)
+	}
+	code, b := f.vote(apCarol, r)
+	mustHave(t, "a vote on a cancelled request", code, b, 422, "request_closed")
+	code, b = f.do(apAlice, "DELETE", "/approvals/"+b2, "", "If-Match", `"1.z0"`)
+	mustHave(t, "a withdrawal after the cancel", code, b, 422, "request_closed")
+	// an expired request takes no vote
+	short := f.make(apBob, "/approval_requests", activateRequest(d, v, inAnHour()))
+	f.expire(short)
+	code, b = f.vote(apCarol, short)
+	mustHave(t, "a vote on an expired request", code, b, 422, "request_closed")
+}
+
+// Law: ApprovalRequest.one_account_one_vote. by_author is the voter's account meeting the authors: Carol made the version, Alice did not.
+func TestVoteByAuthor(t *testing.T) {
+	t.Parallel()
+	f := apApp(t, openTables()...)
+	d, v := f.setup()
+	r := f.newRequest(d, v)
+	for tok, want := range map[string]bool{apCarol: true, apAlice: false, apAgentBob: true} { // Bob asked: the agent acting for Bob is Bob
+		code, b := f.vote(tok, r)
+		var rec struct {
+			ID       string
+			ByAuthor bool `json:"by_author"`
+		}
+		if code != 201 || json.Unmarshal([]byte(b), &rec) != nil || rec.ByAuthor != want {
+			t.Errorf("the vote of %s: %d %s, want by_author %v", tok, code, b, want)
+		}
+	}
+}
+
+// The default tables: only a person votes, until the row that says so is removed; and a vote is withdrawn by its own account.
+func TestSeedPersonOnlyVote(t *testing.T) {
+	t.Parallel()
+	f := apApp(t)
+	d := f.make(apAlice, "/decisions", `{"name":"d1"}`)
+	r := f.make(apBob, "/approval_requests", `{"operation":"patch_decision","record_id":"`+d+`","input":{"title":"t"},"expires_at":"`+inAnHour()+`"}`)
+	code, b := f.vote(apAgentAlice, r)
+	mustHave(t, "an agent's vote under the shipped table", code, b, 403, "approve-person-only")
+	code, b = f.vote("n-alice.person.n-client", r) // a person's token that carries a via: a client acting for the person
+	mustHave(t, "a person's vote through a client under the shipped table", code, b, 403, "approve-person-only")
+	// the owner puts a table without that row in force
+	var list struct {
+		Items []struct {
+			ID      string
+			Version int
+		}
+	}
+	code, b = f.do(apAlice, "GET", "/decisions?name=approvals-access", "")
+	if code != 200 || json.Unmarshal([]byte(b), &list) != nil || len(list.Items) != 1 {
+		t.Fatalf("the decision approvals-access: %d %s", code, b)
+	}
+	table := `{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` +
+		`{"key":"owners","when":{"field":"$request.action","in":["get","list","create","delete"]},"then":{"effect":"allow"}}]}`
+	v := f.make(apAlice, "/decision_versions", `{"decision_id":"`+list.Items[0].ID+`","table":`+table+`}`)
+	code, b = f.do(apAlice, "POST", "/decisions/"+list.Items[0].ID+"/activate", `{"active_version_id":"`+v+`"}`, "If-Match", `"`+strconv.Itoa(list.Items[0].Version)+`.z0"`)
+	if code != 200 {
+		t.Fatalf("activate: %d %s", code, b)
+	}
+	code, b = f.vote(apAgentAlice, r)
+	mustHave(t, "an agent's vote once the row is gone", code, b, 201)
+}
+
+// ---- approval_run ----
+
+// The example four-eyes table (internal/decision/apptest/testdata/examples/decisions-four-eyes.json) on decision: the activation is denied
+// unless the request cites an approval_request that has a vote of approve by an account that is not an author of what it activates.
+const (
+	needsApproval = `{"key":"needs-approval","when":{"all":[{"field":"$request.action","in":["activate"]},{"any":[{"field":"$request.approval_request","eq":null},{"field":"$input.votes","lt":1}]}]},"then":{"effect":"deny"}}`
+	votesInput    = `[{"name":"votes","value":{"count":{"resource":"approval","where":{"all":[{"field":"approval_request_id","eq":{"ref":"$request.approval_request"}},{"field":"verdict","eq":"approve"},{"field":"by_author","eq":false}]}}}}]`
+	daveReadsNone = `{"key":"no-dave","when":{"all":[{"field":"$request.action","in":["get"]},{"field":"$actor.id","eq":"n-dave"}]},"then":{"effect":"deny"}}`
+)
+
+// feSeed is the four core tables of the approval tests, open to every request but the activation of a decision (needsApproval); extra adds
+// rows to the table of a resource.
+func feSeed(extra, inputs map[string]string, more ...Interface) []Option {
+	ts := openTables()
+	for _, s := range more {
+		ts = append(ts, table{s, ""})
+	}
+	var tables []map[string]any
+	for _, x := range ts {
+		r, _, _ := resourceOf(x.of)
+		rows := "[" + allowRow
+		if r.Name == "decision" {
+			rows += "," + needsApproval
+		}
+		if e := extra[r.Name]; e != "" {
+			rows += "," + e
+		}
+		tb := tableOf(rows + "]")
+		if r.Name == "decision" {
+			tb["inputs"] = json.RawMessage(votesInput)
+		}
+		if in := inputs[r.Name]; in != "" {
+			tb["inputs"] = json.RawMessage(in)
+		}
+		tables = append(tables, map[string]any{"name": "allow-" + r.Name, "resource": r.Name, "table": tb})
+	}
+	b, _ := json.Marshal(tables)
+	return []Option{WithSeed(b)}
+}
+
+// feApp is an app of feSeed, served in process.
+func feApp(t *testing.T, extra map[string]string) *apFix {
+	t.Helper()
+	return feAppWith(t, apVerify, extra, nil)
+}
+
+// feAppWith is feApp with the verifier v, the inputs of the tables of some resources, and the schemas more (each opened like the core ones).
+func feAppWith(t *testing.T, v Verifier, extra, inputs map[string]string, more ...Interface) *apFix {
+	t.Helper()
+	opts := append([]Option{WithAuth(authRes, v, "https://idp.example.com")}, feSeed(extra, inputs, more...)...)
+	schemas := append([]Interface{Bare{}}, more...)
+	a, err := newEnv(os.Getenv, schemas, append([]Option{pgStore(t, schemas, opts...)}, opts...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	return &apFix{t, a}
+}
+
+// run is the activation of d by tok, citing r ("" cites none).
+func (f *apFix) run(tok, d, v, r string) (int, string) {
+	f.t.Helper()
+	hdr := []string{"If-Match", fmt.Sprintf(`"%v.z0"`, f.get(apAlice, "/decisions/"+d)["version"])}
+	if r != "" {
+		hdr = append(hdr, "Approval-Request", r)
+	}
+	return f.do(tok, "POST", "/decisions/"+d+"/activate", `{"active_version_id":"`+v+`"}`, hdr...)
+}
+
+func (f *apFix) status(r string) any { return f.get(apAlice, "/approval_requests/"+r)["status"] }
+
+// voted is a request by Bob to activate v on d that Alice approved.
+func (f *apFix) voted(d, v string) string {
+	f.t.Helper()
+	r := f.newRequest(d, v)
+	if code, b := f.vote(apAlice, r); code != 201 {
+		f.t.Fatalf("Alice's vote: %d %s", code, b)
+	}
+	return r
+}
+
+// Case 1: Carol made the version, Bob asks to activate it. Her vote counts nothing (she is an author), Alice's does; the run commits and
+// uses the request; an uncited run is refused by the row.
+func TestFourEyesActivation(t *testing.T) {
+	t.Parallel()
+	f := feApp(t, nil)
+	d, v := f.setup()
+	r := f.newRequest(d, v)
+	code, b := f.run(apBob, d, v, "")
+	mustHave(t, "an uncited activation", code, b, 403, "needs-approval")
+	code, b = f.run(apBob, d, v, r)
+	mustHave(t, "a cited request with no vote", code, b, 403, "needs-approval")
+	if code, b = f.vote(apCarol, r); code != 201 || !strings.Contains(b, `"by_author":true`) {
+		t.Fatalf("Carol's vote: %d %s", code, b)
+	}
+	code, b = f.run(apBob, d, v, r)
+	mustHave(t, "the author's vote", code, b, 403, "needs-approval")
+	if f.status(r) != "open" {
+		t.Errorf("a refused run left the request %v, want open", f.status(r))
+	}
+	if code, b = f.vote(apAlice, r); code != 201 {
+		t.Fatalf("Alice's vote: %d %s", code, b)
+	}
+	code, b = f.run(apBob, d, v, r)
+	mustHave(t, "the approved activation", code, b, 200, v)
+	if f.status(r) != "used" {
+		t.Errorf("the request is %v after its run, want used", f.status(r))
+	}
+}
+
+// Case 2: a request allows the run it names and nothing else, for the principal that made it.
+func TestRunRefusals(t *testing.T) {
+	t.Parallel()
+	f := feApp(t, nil)
+	d, v := f.setup()
+	v2 := f.make(apCarol, "/decision_versions", `{"decision_id":"`+d+`","table":`+emptyTable+`}`)
+	d2 := f.make(apAlice, "/decisions", `{"name":"d2"}`)
+	v3 := f.make(apCarol, "/decision_versions", `{"decision_id":"`+d2+`","table":`+emptyTable+`}`)
+	r := f.voted(d, v)
+	for _, c := range []struct {
+		name, tok, d, v string
+	}{
+		{"another input", apBob, d, v2},
+		{"another record", apBob, d2, v3},
+		{"another principal", apAlice, d, v},
+		{"the same agent for Bob", apAgentBob, d, v},
+		{"the same principal through an agent", "n-bob.person.n-y", d, v},
+		{"another kind", "n-bob.agent", d, v},
+	} {
+		code, b := f.run(c.tok, c.d, c.v, r)
+		mustHave(t, c.name, code, b, 409, "approval_refused")
+	}
+	if f.status(r) != "open" {
+		t.Errorf("refused runs left the request %v, want open", f.status(r))
+	}
+	code, b := f.run(apBob, d, v, "0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8")
+	mustHave(t, "a request that is not there", code, b, 409, "approval_refused")
+	code, b = f.run(apBob, d, v, "not-an-id")
+	mustHave(t, "a header that is no id", code, b, 400, "invalid_header")
+	code, b = f.run(apBob, d, v, r)
+	mustHave(t, "the run the request names", code, b, 200)
+}
+
+// Case 3: a hand-over of the owners cancels every open request, so a run that cites one is refused.
+func TestHandOverCancelsRequests(t *testing.T) {
+	t.Parallel()
+	schemas := []Interface{Bare{}}
+	opts := []Option{WithAuth(authRes, apVerify, "https://idp.example.com")}
+	u := pgDB(t, schemas, opts...)
+	start := func(owners string) *apFix {
+		pool, err := pgxpool.New(context.Background(), u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		env := func(k string) string {
+			if k == "Z0_OWNER" {
+				return owners
+			}
+			return os.Getenv(k)
+		}
+		a, err := newEnv(env, schemas, append([]Option{WithPool(pool)}, opts...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(a.Close)
+		return &apFix{t, a}
+	}
+	f := start("n-alice,n-bob,n-carol")
+	d, v := f.setup()
+	r := f.newRequest(d, v)
+	f = start("n-alice,n-dave") // the hand-over (the first app is an old replica now)
+	if got := f.status(r); got != "cancelled" {
+		t.Fatalf("the open request is %v after a hand-over, want cancelled", got)
+	}
+	code, b := f.run(apAlice, d, v, r)
+	mustHave(t, "a cancelled request", code, b, 409)
+}
+
+// Case 4: any write of the record after the request voids it, also one that writes the old value back.
+func TestStaleRecordVersion(t *testing.T) {
+	t.Parallel()
+	f := feApp(t, nil)
+	d, v := f.setup()
+	r := f.voted(d, v)
+	for _, title := range []string{"x", ""} {
+		patch := `{"title":"` + title + `"}`
+		if title == "" {
+			patch = `{"title":null}`
+		}
+		if code, b := f.do(apAlice, "PATCH", "/decisions/"+d, patch, "If-Match", fmt.Sprintf(`"%v.z0"`, f.get(apAlice, "/decisions/"+d)["version"])); code != 200 {
+			t.Fatalf("PATCH %s: %d %s", patch, code, b)
+		}
+		code, b := f.run(apBob, d, v, r)
+		mustHave(t, "a run after a write of the record", code, b, 409, "approval_refused")
+	}
+}
+
+// Case 4, the Part sub-case: a write of a line of a whole bumps the whole, so a request made before it is void, and one made after it runs.
+func TestStaleRecordAfterAPartWrite(t *testing.T) {
+	t.Parallel()
+	f := feAppWith(t, apVerify, nil, nil, Folio{}, FolioLine{})
+	fo := f.make(apAlice, "/folios", `{"title":"a"}`)
+	ask := func() string {
+		return f.make(apBob, "/approval_requests", `{"operation":"patch_folio","record_id":"`+fo+`","input":{"title":"b"},"expires_at":"`+inAnHour()+`"}`)
+	}
+	run := func(r string) (int, string) {
+		return f.do(apBob, "PATCH", "/folios/"+fo, `{"title":"b"}`, "If-Match", fmt.Sprintf(`"%v.z0"`, f.get(apAlice, "/folios/"+fo)["version"]), "Approval-Request", r)
+	}
+	r := ask()
+	f.make(apAlice, "/folio_lines", `{"folio_id":"`+fo+`","price":1}`)
+	code, b := run(r)
+	mustHave(t, "a run after a write of a line of the record", code, b, 409, "approval_refused")
+	if f.status(r) != "open" {
+		t.Errorf("the refused run left the request %v, want open", f.status(r))
+	}
+	r = ask()
+	code, b = run(r)
+	mustHave(t, "a request made after the line write", code, b, 200)
+	if f.status(r) != "used" {
+		t.Errorf("the request is %v after its run, want used", f.status(r))
+	}
+}
+
+// Case 2, the refund an agent proposes: Alice's agent asks to set a weight (the amount) of parcel A to 500; Alice, a person and an author of the
+// request, confirms (the row counts the votes of persons, not four-eyes); the agent runs it, and the request is used in that transaction.
+// Refused, with the request open: 600, parcel B, Alice running the agent's request, the same agent for Bob, another agent for Alice, the
+// agent's own vote. An uncited run is refused by the row.
+func TestAIRefundConfirmed(t *testing.T) {
+	t.Parallel()
+	f := feAppWith(t, apVerify, map[string]string{"bale": patchNeedsApproval, "approval": approvePersonOnly}, map[string]string{"bale": votesByPerson}, Bale{})
+	a := f.make(apAlice, "/bales", `{"weight":1}`)
+	b := f.make(apAlice, "/bales", `{"weight":1}`)
+	r := f.make(apAgentAlice, "/approval_requests", `{"operation":"patch_bale","record_id":"`+a+`","input":{"weight":500},"expires_at":"`+inAnHour()+`"}`)
+	patch := func(tok, id string, weight int, cite string) (int, string) {
+		hdr := []string{"If-Match", fmt.Sprintf(`"%v.z0"`, f.get(apAlice, "/bales/"+id)["version"])}
+		if cite != "" {
+			hdr = append(hdr, "Approval-Request", cite)
+		}
+		return f.do(tok, "PATCH", "/bales/"+id, fmt.Sprintf(`{"weight":%d}`, weight), hdr...)
+	}
+	code, body := patch(apAgentAlice, a, 500, "")
+	mustHave(t, "the agent's uncited run", code, body, 403, "needs-approval")
+	code, body = patch(apAgentAlice, a, 500, r)
+	mustHave(t, "the agent's run before a vote", code, body, 403, "needs-approval")
+	code, body = f.vote(apAgentAlice, r)
+	mustHave(t, "the agent's own vote", code, body, 403)
+	code, body = patch(apAgentAlice, a, 500, r)
+	mustHave(t, "the agent's run after its own vote", code, body, 403, "needs-approval")
+	if code, body = f.vote(apAlice, r); code != 201 || !strings.Contains(body, `"by_author":true`) {
+		t.Fatalf("Alice's vote: %d %s", code, body)
+	}
+	for _, c := range []struct {
+		name, tok, id string
+		weight        int
+	}{
+		{"600 instead of 500", apAgentAlice, a, 600},
+		{"another parcel", apAgentAlice, b, 500},
+		{"Alice running the agent's request", apAlice, a, 500},
+		{"the same agent for Bob", apAgentBob, a, 500},
+		{"another agent for Alice", "n-alice.agent.n-y", a, 500},
+	} {
+		code, body := patch(c.tok, c.id, c.weight, r)
+		mustHave(t, c.name, code, body, 409, "approval_refused")
+	}
+	if f.status(r) != "open" {
+		t.Errorf("the refused runs left the request %v, want open", f.status(r))
+	}
+	code, body = patch(apAgentAlice, a, 500, r)
+	mustHave(t, "the agent's run once confirmed", code, body, 200)
+	if f.status(r) != "used" || f.get(apAlice, "/bales/"+a)["weight"] != float64(500) {
+		t.Errorf("after the run the request is %v and the parcel %v, want used and 500", f.status(r), f.get(apAlice, "/bales/"+a)["weight"])
+	}
+}
+
+// Case 5: a request is used once: a second run, a retry with a new Idempotency-Key, a concurrent pair and two items of a batch.
+func TestSecondUseRefused(t *testing.T) {
+	t.Parallel()
+	f := feApp(t, nil)
+	d, v := f.setup()
+	r := f.voted(d, v)
+	code, b := f.run(apBob, d, v, r)
+	mustHave(t, "the first run", code, b, 200)
+	code, b = f.run(apBob, d, v, r)
+	mustHave(t, "the second run", code, b, 409, "approval_refused")
+	code, b = f.do(apBob, "POST", "/decisions/"+d+"/activate", `{"active_version_id":"`+v+`"}`,
+		"If-Match", fmt.Sprintf(`"%v.z0"`, f.get(apAlice, "/decisions/"+d)["version"]), "Approval-Request", r, "Idempotency-Key", "second-try")
+	mustHave(t, "a retry with a new key", code, b, 409, "approval_refused")
+	for i := range 4 { // two runs at once: one wins
+		d2 := f.make(apAlice, "/decisions", fmt.Sprintf(`{"name":"pair%d"}`, i))
+		v2 := f.make(apCarol, "/decision_versions", `{"decision_id":"`+d2+`","table":`+emptyTable+`}`)
+		r2 := f.voted(d2, v2)
+		var wg sync.WaitGroup
+		got := make([]int, 2)
+		start := make(chan struct{})
+		for j := range got {
+			wg.Go(func() {
+				<-start
+				got[j], _ = f.run(apBob, d2, v2, r2)
+			})
+		}
+		close(start)
+		wg.Wait()
+		slices.Sort(got)
+		if !slices.Equal(got, []int{200, 409}) {
+			t.Errorf("pair %d: two runs of one request answered %v, want one 200 and one 409", i, got)
+		}
+	}
+	// a batch: two items that cite one request are refused as a whole, one item passes
+	d3 := f.make(apAlice, "/decisions", `{"name":"batched"}`)
+	v3 := f.make(apCarol, "/decision_versions", `{"decision_id":"`+d3+`","table":`+emptyTable+`}`)
+	r3 := f.voted(d3, v3)
+	item := `{"resource":"decisions","op":"activate","id":"` + d3 + `","if_match":1,"approval_request":"` + r3 + `","body":{"active_version_id":"` + v3 + `"}}`
+	code, b = f.do(apBob, "POST", "/batch", `{"operations":[`+item+`,`+item+`]}`)
+	mustHave(t, "two items citing one request", code, b, 409, "approval_refused")
+	if f.status(r3) != "open" {
+		t.Errorf("a refused batch left the request %v, want open", f.status(r3))
+	}
+	code, b = f.do(apBob, "POST", "/batch", `{"operations":[`+item+`]}`)
+	mustHave(t, "one item citing the request", code, b, 200)
+	if f.status(r3) != "used" {
+		t.Errorf("the request is %v after its batch, want used", f.status(r3))
+	}
+}
+
+// Case 6: a withdrawn vote counts no more, and a reject never counts.
+func TestWithdrawnVoteStopsCounting(t *testing.T) {
+	t.Parallel()
+	f := feApp(t, nil)
+	d, v := f.setup()
+	r := f.newRequest(d, v)
+	_, b := f.vote(apAlice, r)
+	var vote struct{ ID string }
+	if json.Unmarshal([]byte(b), &vote) != nil || vote.ID == "" {
+		t.Fatalf("Alice's vote: %s", b)
+	}
+	if code, b := f.do(apAlice, "DELETE", "/approvals/"+vote.ID, "", "If-Match", `"1.z0"`); code != 204 {
+		t.Fatalf("withdraw: %d %s", code, b)
+	}
+	code, b := f.run(apBob, d, v, r)
+	mustHave(t, "a run after the withdrawal", code, b, 403, "needs-approval")
+	code, b = f.do(apDave, "POST", "/approvals", `{"approval_request_id":"`+r+`","verdict":"reject"}`)
+	mustHave(t, "a reject", code, b, 201)
+	code, b = f.run(apBob, d, v, r)
+	mustHave(t, "a run with a reject only", code, b, 403, "needs-approval")
+	code, b = f.vote(apAlice, r)
+	mustHave(t, "a vote again", code, b, 201)
+	code, b = f.run(apBob, d, v, r)
+	mustHave(t, "the run once voted", code, b, 200)
+}
+
+// Case 7: after expires_at the run is refused and no vote is taken.
+func TestExpiredRequest(t *testing.T) {
+	t.Parallel()
+	f := feApp(t, nil)
+	d, v := f.setup()
+	r := f.make(apBob, "/approval_requests", activateRequest(d, v, inAnHour()))
+	if code, b := f.vote(apAlice, r); code != 201 {
+		t.Fatalf("vote: %d %s", code, b)
+	}
+	f.expire(r)
+	code, b := f.run(apBob, d, v, r)
+	mustHave(t, "a run after the end", code, b, 409, "approval_refused")
+	code, b = f.vote(apCarol, r)
+	mustHave(t, "a vote after the end", code, b, 422, "request_closed")
+}
+
+// split_breaks: a run the table refuses after the check leaves the request open; the retry, once voted, succeeds. A GET that cites the request
+// shows the control once the votes suffice (that is how a client finds it).
+func TestUncitedRefusedAndFailedRunLeavesOpen(t *testing.T) {
+	t.Parallel()
+	f := feApp(t, nil)
+	d, v := f.setup()
+	r := f.newRequest(d, v)
+	code, b := f.run(apBob, d, v, r)
+	mustHave(t, "an unvoted run", code, b, 403, "needs-approval")
+	if f.status(r) != "open" {
+		t.Errorf("a refused run left the request %v, want open", f.status(r))
+	}
+	controls := func() string {
+		code, body := f.do(apBob, "GET", "/decisions/"+d, "", "Accept", "application/vnd.z0+json", "Approval-Request", r)
+		if code != 200 {
+			t.Fatalf("GET with the header: %d %s", code, body)
+		}
+		var doc struct {
+			Controls map[string]any `json:"_controls"`
+		}
+		_ = json.Unmarshal([]byte(body), &doc)
+		return fmt.Sprint(slices.Sorted(func(yield func(string) bool) {
+			for k := range doc.Controls {
+				if !yield(k) {
+					return
+				}
+			}
+		}))
+	}
+	if got := controls(); strings.Contains(got, "activate") {
+		t.Errorf("the controls show activate before a vote: %s", got)
+	}
+	f.vote(apAlice, r)
+	if got := controls(); !strings.Contains(got, "activate") {
+		t.Errorf("the controls lack activate once the votes suffice: %s", got)
+	}
+	code, b = f.run(apBob, d, v, r)
+	mustHave(t, "the retry", code, b, 200)
+}
+
+// A run races a withdrawal and a cancel; either the run commits and the other is refused as closed, or the other commits and the
+// run is refused.
+func TestRunRacePairs(t *testing.T) {
+	t.Parallel()
+	f := feApp(t, nil)
+	for i, kind := range []string{"withdraw", "cancel", "withdraw", "cancel"} {
+		d := f.make(apAlice, "/decisions", fmt.Sprintf(`{"name":"race%d"}`, i))
+		v := f.make(apCarol, "/decision_versions", `{"decision_id":"`+d+`","table":`+emptyTable+`}`)
+		r := f.newRequest(d, v)
+		_, b := f.vote(apAlice, r)
+		var vote struct{ ID string }
+		_ = json.Unmarshal([]byte(b), &vote)
+		var run, other int
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		wg.Go(func() { <-start; run, _ = f.run(apBob, d, v, r) })
+		wg.Go(func() {
+			<-start
+			if kind == "withdraw" {
+				other, _ = f.do(apAlice, "DELETE", "/approvals/"+vote.ID, "", "If-Match", `"1.z0"`)
+			} else {
+				other, _ = f.do(apBob, "POST", "/approval_requests/"+r+"/cancel", "", "If-Match", `"1.z0"`)
+			}
+		})
+		close(start)
+		wg.Wait()
+		ok := other == 204 || other == 200 // the withdrawal or the cancel committed
+		switch {
+		case run == 200 && ok, run != 200 && !ok:
+			t.Errorf("%s race %d: the run answered %d and the %s %d: want exactly one of them to commit", kind, i, run, kind, other)
+		}
+	}
+}
+
+// A version the requester cannot read is answered as one that is not stored, before the raw row is read for its maker.
+func TestAuthorsReadThroughTheRequestersGetter(t *testing.T) {
+	t.Parallel()
+	f := feApp(t, map[string]string{"decision_version": daveReadsNone})
+	d, v := f.setup()
+	missing := "0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8"
+	_, gone := f.do(apDave, "POST", "/approval_requests", activateRequest(d, missing, inAnHour()))
+	code, unread := f.do(apDave, "POST", "/approval_requests", activateRequest(d, v, inAnHour()))
+	if code != 422 || !strings.Contains(unread, "/input/active_version_id") || !strings.Contains(unread, "unknown_reference") || !strings.Contains(gone, "unknown_reference") {
+		t.Errorf("a version Dave cannot read: %d %s; a missing one: %s: want the same unknown_reference", code, unread, gone)
+	}
+	if code, b := f.do(apBob, "POST", "/approval_requests", activateRequest(d, v, inAnHour())); code != 201 {
+		t.Errorf("Bob, who reads it: %d %s", code, b)
+	}
+}
+
+// The check of one vote an account reads every vote of the request, not the first page: Alice's vote is the 201st.
+func TestOneVoteChecksEveryVote(t *testing.T) {
+	t.Parallel()
+	f := feApp(t, nil)
+	d, v := f.setup()
+	r := f.newRequest(d, v)
+	for i := range 200 {
+		if code, b := f.vote(fmt.Sprintf("n-v%d.person", i), r); code != 201 {
+			t.Fatalf("vote %d: %d %s", i, code, b)
+		}
+	}
+	if code, b := f.vote(apAlice, r); code != 201 {
+		t.Fatalf("Alice's vote: %d %s", code, b)
+	}
+	code, b := f.vote(apAgentAlice, r)
+	mustHave(t, "Alice's agent after 200 other votes and Alice's", code, b, 422, "one_vote")
+}
+
+// apScoped is apVerify, and a token "scoped:<actor>|<scopes>" is a person whose scopes are checked; apBoth serves REST and MCP.
+func apScoped(ctx context.Context, tok string) (Principal, error) {
+	if s, ok := strings.CutPrefix(tok, "scoped."); ok {
+		raw, _ := base64.RawURLEncoding.DecodeString(s)
+		actor, scopes, _ := strings.Cut(string(raw), "|")
+		return Principal{Actor: actor, Kind: KindPerson, Scopes: strings.Fields(scopes), Audience: restAud, CheckScopes: true}, nil
+	}
+	return apVerify(ctx, tok)
+}
+
+// scopedTok is the token of actor, a person whose scopes (separated by spaces) are checked.
+func scopedTok(actor, scopes string) string {
+	return "scoped." + base64.RawURLEncoding.EncodeToString([]byte(actor+"|"+scopes))
+}
+
+func apBoth(ctx context.Context, tok string) (Principal, error) {
+	p, err := apVerify(ctx, tok)
+	p.Audience = bothAud
+	return p, err
+}
+
+// An approval never replaces a scope. A token that lacks the scope of the operation is refused, with the request approved, and
+// the request stays open; the same principal with the scope runs it.
+func TestApprovalNeverReplacesScope(t *testing.T) {
+	t.Parallel()
+	f := feAppWith(t, apScoped, nil, nil)
+	d, v := f.setup()
+	r := f.voted(d, v)
+	code, b := f.run(scopedTok("n-bob", "decisions:read"), d, v, r)
+	mustHave(t, "a token without the scope", code, b, 403, "insufficient_scope", "decisions:activate")
+	if f.status(r) != "open" {
+		t.Errorf("a run refused for its scope left the request %v, want open", f.status(r))
+	}
+	code, b = f.run(scopedTok("n-bob", "decisions:read decisions:activate decision_versions:read"), d, v, r)
+	mustHave(t, "the token with the scope", code, b, 200)
+}
+
+// Sluice is a record whose open move writes a decision through the Writer, as its Hook: the inner write is no run of the request.
+type Sluice struct{ Schema }
+
+func (Sluice) Fields() []Field {
+	return []Field{Enum("status").Values("closed", "opened").Default("closed")}
+}
+func (Sluice) Actions() []Action {
+	return []Action{Act("open").Sets("status", "opened").From("closed")}
+}
+func (Sluice) Hook() Hook {
+	return func(ctx context.Context, req Request, _ map[string]any) error {
+		if req.Action != "open" {
+			return nil
+		}
+		_, err := WriterFrom(ctx).Create("decision", map[string]any{"name": "inner"})
+		return err
+	}
+}
+
+// bobNeedsCite denies Bob's create of a decision that cites no request.
+const bobNeedsCite = `{"key":"bob-needs-cite","when":{"all":[{"field":"$request.action","in":["create"]},{"field":"$actor.id","eq":"n-bob"},{"field":"$request.approval_request","eq":null}]},"then":{"effect":"deny"}}`
+
+// A citation binds the outer request alone: the decision a Hook writes through the Writer is judged with $request.approval_request NULL,
+// whatever the run cites. Without the row, the run commits and uses the request; with it, the inner write is refused and everything rolls back.
+func TestCitationBindsOuterOnly(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name  string
+		extra map[string]string
+		want  int
+	}{{"no row", nil, 200}, {"a row that asks a citation", map[string]string{"decision": bobNeedsCite}, 403}} {
+		f := feAppWith(t, apVerify, c.extra, nil, Sluice{})
+		g := f.make(apAlice, "/sluices", `{}`)
+		r := f.make(apBob, "/approval_requests", `{"operation":"open_sluice","record_id":"`+g+`","input":{},"expires_at":"`+inAnHour()+`"}`)
+		code, b := f.do(apBob, "POST", "/sluices/"+g+"/open", "", "If-Match", `"1.z0"`, "Approval-Request", r)
+		mustHave(t, c.name+": Bob opens the gate citing the request", code, b, c.want)
+		want, wantStatus := "used", "opened"
+		if c.want != 200 {
+			want, wantStatus = "open", "closed"
+		}
+		if f.status(r) != want || f.get(apAlice, "/sluices/"+g)["status"] != wantStatus {
+			t.Errorf("%s: the request is %v and the gate %v, want %s and %s", c.name, f.status(r), f.get(apAlice, "/sluices/"+g)["status"], want, wantStatus)
+		}
+		if code, b := f.do(apBob, "POST", "/decisions", `{"name":"direct"}`); c.extra != nil && code != 403 {
+			t.Errorf("%s: Bob's own create of a decision: %d %s, want 403", c.name, code, b)
+		}
+	}
+}
+
+// Bale keeps its writers: a row of its table reads them as $request.writers.
+type Bale struct{ Schema }
+
+func (Bale) Fields() []Field { return []Field{Int("weight").Optional()} }
+func (Bale) Writers() bool   { return true }
+
+const (
+	// votesByPerson is the refund policy, apart from four-eyes: the person who confirms may be an author (Alice, whose agent asked), so no by_author atom;
+	// only a vote made by a person counts.
+	votesByPerson = `[{"name":"votes","value":{"count":{"resource":"approval","where":{"all":[{"field":"approval_request_id","eq":{"ref":"$request.approval_request"}},{"field":"verdict","eq":"approve"},{"field":"created_kind","eq":"person"}]}}}}]`
+	// approvePersonOnly is the row of the shipped table of approval (internal/decision/seeds/decisions.json) that refuses a vote by an agent.
+	approvePersonOnly  = `{"key":"approve-person-only","when":{"all":[{"field":"$request.action","in":["create"]},{"any":[{"field":"$request.kind","ne":"person"},{"field":"$actor.via","intersects":{"ref":"$actor.via"}}]}]},"then":{"effect":"deny"}}`
+	patchNeedsApproval = `{"key":"needs-approval","when":{"all":[{"field":"$request.action","in":["patch"]},{"any":[{"field":"$request.approval_request","eq":null},{"field":"$input.votes","lt":1}]}]},"then":{"effect":"deny"}}`
+	votesNotWriters    = `[{"name":"votes","value":{"count":{"resource":"approval","where":{"all":[{"field":"approval_request_id","eq":{"ref":"$request.approval_request"}},{"field":"verdict","eq":"approve"},{"field":"by_author","eq":false},` +
+		`{"not":{"field":"created_by","intersects":{"ref":"$request.writers"}}},{"not":{"field":"created_via","intersects":{"ref":"$request.writers"}}}]}}}}]`
+)
+
+// Pallet's grade has a Default, the type's own value (std when none): a start with another Pallet is a restart that changes the Default.
+type Pallet struct {
+	Schema
+	grade string
+}
+
+func (c Pallet) Fields() []Field {
+	return []Field{Int("weight").Optional(), Enum("grade").Values("std", "premium").Default(cmp.Or(c.grade, "std"))}
+}
+
+// putNeedsApproval denies a PUT that cites no request with a vote that counts.
+const putNeedsApproval = `{"key":"needs-approval","when":{"all":[{"field":"$request.action","in":["update"]},{"any":[{"field":"$request.approval_request","eq":null},{"field":"$input.votes","lt":1}]}]},"then":{"effect":"deny"}}`
+
+// Four-eyes binds to what the write makes: a request for a PUT that leaves a defaulted field out seals the Default in its
+// input, where the approver reads it, and the approved run that leaves it out writes it. A restart that changes the Default while a request is
+// open makes the run's body another one: refused, and the request stays open.
+func TestAnApprovedReplaceBindsItsDefaults(t *testing.T) {
+	t.Parallel()
+	opts := append([]Option{WithAuth(authRes, apVerify, "https://idp.example.com")}, feSeed(map[string]string{"pallet": putNeedsApproval}, map[string]string{"pallet": votesInput}, Pallet{})...)
+	u := pgDB(t, []Interface{Bare{}, Pallet{}}, opts...)
+	start := func(c Pallet) *apFix {
+		pool, err := pgxpool.New(context.Background(), u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+		a, err := newEnv(os.Getenv, []Interface{Bare{}, c}, append([]Option{WithPool(pool)}, opts...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(a.Close)
+		return &apFix{t, a}
+	}
+	f := start(Pallet{})
+	ask := func(c string) string { // Bob asks to PUT weight 2, grade left out; Alice, no author, approves
+		r := f.make(apBob, "/approval_requests", `{"operation":"update_pallet","record_id":"`+c+`","input":{"weight":2},"expires_at":"`+inAnHour()+`"}`)
+		if code, b := f.vote(apAlice, r); code != 201 {
+			t.Fatalf("Alice's vote: %d %s", code, b)
+		}
+		return r
+	}
+	run := func(c, r string) (int, string) {
+		return f.do(apBob, "PUT", "/pallets/"+c, `{"weight":2}`, "If-Match", fmt.Sprintf(`"%v.z0"`, f.get(apAlice, "/pallets/"+c)["version"]), "Approval-Request", r)
+	}
+	c := f.make(apAlice, "/pallets", `{"weight":1,"grade":"premium"}`)
+	r := ask(c)
+	if in, _ := f.get(apBob, "/approval_requests/"+r)["input"].(map[string]any); in["grade"] != "std" {
+		t.Errorf("the request's input is %v, want the Default the PUT writes, grade std", in)
+	}
+	code, b := run(c, r)
+	mustHave(t, "the approved PUT that leaves grade out", code, b, 200, `"grade":"std"`)
+
+	c2 := f.make(apAlice, "/pallets", `{"weight":1,"grade":"premium"}`)
+	r2 := ask(c2)
+	f = start(Pallet{grade: "premium"}) // the restart
+	code, b = run(c2, r2)
+	mustHave(t, "the run after a restart changed the Default", code, b, 409, "approval_refused")
+	if f.status(r2) != "open" {
+		t.Errorf("the refused run left the request %v, want open", f.status(r2))
+	}
+}
+
+// Four-eyes binds to what the write makes: Sluice's status, which open moves, gets its Default (closed) from the PUT, by
+// the caller's mask, when the body leaves it out. A request for a PUT whose input leaves it out is refused 422 required at /input/status, so
+// the approved run cannot close an opened sluice that no sealed member shows; named, the value is sealed and the approved PUT stores it.
+func TestAReplacesInputNamesAGuardedDefault(t *testing.T) {
+	t.Parallel()
+	f := feAppWith(t, apVerify, map[string]string{"sluice": putNeedsApproval}, map[string]string{"sluice": votesInput}, Sluice{})
+	g := f.make(apAlice, "/sluices", `{}`)
+	if code, b := f.do(apAlice, "POST", "/sluices/"+g+"/open", "", "If-Match", `"1.z0"`); code != 200 {
+		t.Fatalf("Alice opens the sluice: %d %s", code, b)
+	}
+	ask := func(in string) (int, string) {
+		return f.do(apBob, "POST", "/approval_requests", `{"operation":"update_sluice","record_id":"`+g+`","input":`+in+`,"expires_at":"`+inAnHour()+`"}`)
+	}
+	code, b := ask(`{}`)
+	mustHave(t, "a request whose input leaves the guarded status out", code, b, 422, "required", "/input/status")
+	code, b = ask(`{"status":"opened"}`)
+	var made struct{ ID string }
+	if code != 201 || json.Unmarshal([]byte(b), &made) != nil || made.ID == "" {
+		t.Fatalf("a request that names the status: %d %s", code, b)
+	}
+	if code, b := f.vote(apAlice, made.ID); code != 201 {
+		t.Fatalf("Alice's vote: %d %s", code, b)
+	}
+	code, b = f.do(apBob, "PUT", "/sluices/"+g, `{"status":"opened"}`, "If-Match", fmt.Sprintf(`"%v.z0"`, f.get(apAlice, "/sluices/"+g)["version"]), "Approval-Request", made.ID)
+	mustHave(t, "the approved PUT that names the status", code, b, 200, `"status":"opened"`)
+	if f.status(made.ID) != "used" || f.get(apAlice, "/sluices/"+g)["status"] != "opened" {
+		t.Errorf("after the run the request is %v and the sluice %v, want used and opened", f.status(made.ID), f.get(apAlice, "/sluices/"+g)["status"])
+	}
+}
+
+// writer_row_excludes: a target that keeps its writers (a CRUD record, not an immutable version) leaves a writer's vote out only when the
+// table says so: Carol, who wrote the parcel after Alice made it, counts without the row and counts nothing with it, Alice neither, Dave does.
+func TestWriterRowExcludes(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, inputs string
+		voters       []string
+		want         []int
+	}{
+		{"without the row", votesInput, []string{apCarol}, []int{200}},
+		{"with the row", votesNotWriters, []string{apCarol, apAlice, apDave}, []int{403, 403, 200}},
+	} {
+		f := feAppWith(t, apVerify, map[string]string{"bale": patchNeedsApproval}, map[string]string{"bale": c.inputs}, Bale{})
+		p := f.make(apAlice, "/bales", `{"weight":1}`)
+		if code, b := f.do(apCarol, "PUT", "/bales/"+p, `{"weight":2}`, "If-Match", `"1.z0"`); code != 200 {
+			t.Fatalf("%s: Carol writes the parcel: %d %s", c.name, code, b)
+		}
+		for i, voter := range c.voters {
+			r := f.make(apBob, "/approval_requests", `{"operation":"patch_bale","record_id":"`+p+`","input":{"weight":9},"expires_at":"`+inAnHour()+`"}`)
+			if code, b := f.vote(voter, r); code != 201 {
+				t.Fatalf("%s: the vote of %s: %d %s", c.name, voter, code, b)
+			}
+			code, b := f.do(apBob, "PATCH", "/bales/"+p, `{"weight":9}`, "If-Match", fmt.Sprintf(`"%v.z0"`, f.get(apAlice, "/bales/"+p)["version"]), "Approval-Request", r)
+			mustHave(t, fmt.Sprintf("%s: the run on the vote of %s", c.name, voter), code, b, c.want[i])
+		}
+	}
+}
+
+// The ones who moved the pointer of a decision before count for a later version: moving it makes no one a writer of the version, so the
+// vote of Alice and of Carol, who each activated D, is no author's vote for a third version made by Dave.
+func TestPointerMoversVote(t *testing.T) {
+	t.Parallel()
+	f := feApp(t, nil)
+	d := f.make(apAlice, "/decisions", `{"name":"moved"}`)
+	mk := func(maker string) string {
+		return f.make(maker, "/decision_versions", `{"decision_id":"`+d+`","table":`+emptyTable+`}`)
+	}
+	activate := func(runner, voter, v string) {
+		t.Helper()
+		r := f.make(runner, "/approval_requests", activateRequest(d, v, inAnHour()))
+		if code, b := f.vote(voter, r); code != 201 {
+			t.Fatalf("the vote of %s: %d %s", voter, code, b)
+		}
+		if code, b := f.run(runner, d, v, r); code != 200 {
+			t.Fatalf("%s activates %s: %d %s", runner, v, code, b)
+		}
+	}
+	activate(apAlice, apBob, mk(apCarol)) // Alice moves the pointer to a version of Carol's
+	activate(apCarol, apBob, mk(apDave))  // Carol moves it to a version of Dave's
+	v3 := mk(apDave)
+	for _, voter := range []string{apAlice, apCarol} {
+		r := f.make(apBob, "/approval_requests", activateRequest(d, v3, inAnHour()))
+		if code, b := f.vote(voter, r); code != 201 || !strings.Contains(b, `"by_author":false`) {
+			t.Fatalf("the vote of %s: %d %s, want by_author false", voter, code, b)
+		}
+		code, b := f.run(apBob, d, v3, r)
+		mustHave(t, "the run on the vote of "+voter, code, b, 200)
+		// the pointer is on v3 now: go back to a version of Carol's, by the same two, for the next voter
+		activate(apAlice, apBob, mk(apCarol))
+	}
+}
+
+const (
+	createNeedsApproval = `{"key":"needs-approval","when":{"all":[{"field":"$request.action","in":["create"]},{"any":[{"field":"$request.approval_request","eq":null},{"field":"$input.votes","lt":1}]}]},"then":{"effect":"deny"}}`
+	// listSeesCitation denies a list that has a request bound: it shows what a list binds.
+	listSeesCitation = `{"key":"list-sees-citation","when":{"all":[{"field":"$request.action","in":["list"]},{"field":"$request.approval_request","ne":null}]},"then":{"effect":"deny"}}`
+)
+
+// An approved create runs through MCP: the collection document, read with the header, shows the control the votes unlock.
+func TestMCPApprovedCreateRuns(t *testing.T) {
+	t.Parallel()
+	f := feAppWith(t, apBoth, map[string]string{"bale": createNeedsApproval}, map[string]string{"bale": votesInput}, Bale{})
+	ts := httptest.NewServer(f.a)
+	t.Cleanup(ts.Close)
+	cs := mcpAs(t, ts.URL, apBob)
+	href := hrefOf(t, cs, "/bales")
+	made, isErr := tool(t, cs, "run", map[string]any{"href": hrefOf(t, cs, "/approval_requests"), "control": "create", "input": map[string]any{
+		"operation": "create_bale", "input": map[string]any{"weight": 5}, "expires_at": inAnHour()}})
+	var created struct{ Document struct{ ID string } }
+	if err := json.Unmarshal([]byte(made), &created); err != nil || isErr || created.Document.ID == "" {
+		t.Fatalf("the agent makes the request: %v %s", isErr, made)
+	}
+	r := created.Document.ID
+	run := map[string]any{"href": href, "control": "create", "input": map[string]any{"weight": 5}, "approval_request": r}
+	if text, isErr := tool(t, cs, "run", run); !isErr {
+		t.Fatalf("a create on an unvoted request: %v %s", isErr, text)
+	}
+	if code, b := f.vote(apAlice, r); code != 201 {
+		t.Fatalf("Alice's vote: %d %s", code, b)
+	}
+	text, isErr := tool(t, cs, "run", run)
+	if isErr || !strings.Contains(text, `"status":201`) {
+		t.Fatalf("the create citing the voted request: %v %s", isErr, text)
+	}
+	if f.status(r) != "used" {
+		t.Errorf("the request is %v after its MCP run, want used", f.status(r))
+	}
+}
+
+// A list binds a citation only when it is a request about the collection (no record_id) of this principal: a request about a record binds
+// nothing on a list, so the list sees NULL.
+func TestListBindsOnlyACollectionRequest(t *testing.T) {
+	t.Parallel()
+	f := feAppWith(t, apVerify, map[string]string{"bale": listSeesCitation}, nil, Bale{})
+	p := f.make(apAlice, "/bales", `{"weight":1}`)
+	exp := `"expires_at":"` + inAnHour() + `"`
+	forCollection := f.make(apBob, "/approval_requests", `{"operation":"create_bale","input":{"weight":5},`+exp+`}`)
+	forRecord := f.make(apBob, "/approval_requests", `{"operation":"patch_bale","record_id":"`+p+`","input":{"weight":9},`+exp+`}`)
+	code, b := f.do(apBob, "GET", "/bales", "", "Approval-Request", forRecord)
+	mustHave(t, "a list citing a request about a record", code, b, 200)
+	code, b = f.do(apBob, "GET", "/bales", "", "Approval-Request", forCollection)
+	mustHave(t, "a list citing a request about the collection", code, b, 403, "list-sees-citation")
+	code, b = f.do(apAlice, "GET", "/bales", "", "Approval-Request", forCollection)
+	mustHave(t, "a list citing another principal's request", code, b, 200)
+
+	// the controls of the listed rows stay unbound: a row's patch needs votes, and a voted collection request unlocks none of them.
+	g := feAppWith(t, apVerify, map[string]string{"bale": patchNeedsApproval}, map[string]string{"bale": votesInput}, Bale{})
+	q := g.make(apAlice, "/bales", `{"weight":1}`)
+	rc := g.make(apBob, "/approval_requests", `{"operation":"create_bale","input":{"weight":5},`+exp+`}`)
+	rr := g.make(apBob, "/approval_requests", `{"operation":"patch_bale","record_id":"`+q+`","input":{"weight":9},`+exp+`}`)
+	for _, r := range []string{rc, rr} {
+		if code, b := g.vote(apAlice, r); code != 201 {
+			t.Fatalf("Alice's vote: %d %s", code, b)
+		}
+	}
+	patchOffered := func(path, cite string) bool {
+		code, b := g.do(apBob, "GET", path, "", "Accept", "application/vnd.z0+json", "Approval-Request", cite)
+		if code != 200 {
+			t.Fatalf("GET %s citing %s: %d %s", path, cite, code, b)
+		}
+		var doc struct {
+			Controls map[string]any `json:"_controls"`
+			Items    []struct {
+				Controls map[string]any `json:"_controls"`
+			} `json:"_items"`
+		}
+		if err := json.Unmarshal([]byte(b), &doc); err != nil {
+			t.Fatal(err)
+		}
+		if path == "/bales" {
+			if len(doc.Items) == 0 {
+				t.Fatalf("the list is empty: %s", b)
+			}
+			_, ok := doc.Items[0].Controls["patch"]
+			return ok
+		}
+		_, ok := doc.Controls["patch"]
+		return ok
+	}
+	if !patchOffered("/bales/"+q, rr) {
+		t.Error("the record citing its voted request lacks patch")
+	}
+	for _, cite := range []string{rc, rr} {
+		if patchOffered("/bales", cite) {
+			t.Errorf("a listed row offers patch with %s cited, want none", cite)
+		}
+	}
+}
+
+// mcpAs is an MCP client of the app at url, signed in as tok.
+func mcpAs(t *testing.T, url, tok string) *mcp.ClientSession {
+	t.Helper()
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(context.Background(),
+		&mcp.StreamableClientTransport{Endpoint: url + "/mcp", OAuthHandler: &stepUpHandler{token: tok}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	return cs
+}
+
+// Case 1 through MCP: run takes approval_request, sent on the read of the document and on the write. The control is not offered while the
+// votes do not suffice; once they do, the run commits and uses the request.
+func TestMCPRunCitesTheRequest(t *testing.T) {
+	t.Parallel()
+	f := feAppWith(t, apBoth, nil, nil)
+	ts := httptest.NewServer(f.a)
+	t.Cleanup(ts.Close)
+	d, v := f.setup()
+	cs := mcpAs(t, ts.URL, apBob) // whoever signs in to /mcp acts as an agent: the request is made by that agent, so it must be run by it
+	href := hrefOf(t, cs, "/decisions") + "/" + d
+	made, isErr := tool(t, cs, "run", map[string]any{"href": hrefOf(t, cs, "/approval_requests"), "control": "create", "input": map[string]any{
+		"operation": "activate_decision", "record_id": d, "input": map[string]any{"active_version_id": v}, "expires_at": inAnHour()}})
+	var created struct{ Document struct{ ID string } }
+	if err := json.Unmarshal([]byte(made), &created); err != nil || isErr || created.Document.ID == "" {
+		t.Fatalf("the agent makes the request: %v %s", isErr, made)
+	}
+	r := created.Document.ID
+	args := func(cite string) map[string]any {
+		a := map[string]any{"href": href, "control": "activate", "input": map[string]any{"active_version_id": v}, "version": f.get(apAlice, "/decisions/"+d)["version"]}
+		if cite != "" {
+			a["approval_request"] = cite
+		}
+		return a
+	}
+	text, isErr := tool(t, cs, "run", args(r))
+	if !isErr || !strings.Contains(text, "not offered now") {
+		t.Fatalf("a run on an unvoted request: %v %s", isErr, text)
+	}
+	if code, b := f.vote(apAlice, r); code != 201 {
+		t.Fatalf("Alice's vote: %d %s", code, b)
+	}
+	if text, isErr = tool(t, cs, "run", args("")); !isErr {
+		t.Errorf("a run that cites nothing: %s, want a refusal", text)
+	}
+	text, isErr = tool(t, cs, "run", args(r))
+	if isErr || !strings.Contains(text, `"status":200`) {
+		t.Fatalf("the run citing the voted request: %v %s", isErr, text)
+	}
+	if f.status(r) != "used" {
+		t.Errorf("the request is %v after its MCP run, want used", f.status(r))
+	}
+	// the other cases through MCP: a second run of a used request and a run of a cancelled one are refused
+	if text, isErr = tool(t, cs, "run", args(r)); !isErr {
+		t.Errorf("a second MCP run of a used request: %s, want a refusal", text)
+	}
+	d2 := f.make(apAlice, "/decisions", `{"name":"d2"}`)
+	v2 := f.make(apCarol, "/decision_versions", `{"decision_id":"`+d2+`","table":`+emptyTable+`}`)
+	made, isErr = tool(t, cs, "run", map[string]any{"href": hrefOf(t, cs, "/approval_requests"), "control": "create", "input": map[string]any{
+		"operation": "activate_decision", "record_id": d2, "input": map[string]any{"active_version_id": v2}, "expires_at": inAnHour()}})
+	if err := json.Unmarshal([]byte(made), &created); err != nil || isErr || created.Document.ID == "" {
+		t.Fatalf("the agent makes a second request: %v %s", isErr, made)
+	}
+	r2 := created.Document.ID
+	if code, b := f.vote(apAlice, r2); code != 201 {
+		t.Fatalf("Alice's vote on the second request: %d %s", code, b)
+	}
+	if code, b := f.do(apBob, "POST", "/approval_requests/"+r2+"/cancel", "", "If-Match", `"1.z0"`); code != 200 {
+		t.Fatalf("cancel: %d %s", code, b)
+	}
+	run2 := map[string]any{"href": hrefOf(t, cs, "/decisions") + "/" + d2, "control": "activate", "input": map[string]any{"active_version_id": v2},
+		"version": f.get(apAlice, "/decisions/"+d2)["version"], "approval_request": r2}
+	if text, isErr = tool(t, cs, "run", run2); !isErr {
+		t.Errorf("an MCP run of a cancelled request: %s, want a refusal", text)
+	}
+}
+
+// ---- confirms ----
+
+// The tests of z0-laws Z0laws/ConfirmFact.lean: Handler.Confirms names the actions of Only whose write by the
+// handler's own mark, with nobody behind it, needs no row. The rows of each test say "create" and nothing else (no row for the action) or deny
+// the actions (deny-all beyond the create), so only the stage can admit them.
+
+// An Attest has prove, a confirming action with an Enum edge and an Input; lock, an owned edge that is no fact; tag, an owned Input.
+type Attest struct{ Schema }
+
+func (Attest) Fields() []Field {
+	return []Field{String("note").MaxLen(20).Default(""), String("ref").MaxLen(20).Default(""), Enum("state").Values("new", "proved", "locked").Default("new")}
+}
+func (Attest) Actions() []Action {
+	return []Action{Act("prove").Sets("state", "proved").From("new").Input("note"), Act("lock").Sets("state", "locked").From("new", "proved"), Act("tag").Input("ref")}
+}
+
+// An AttestNote's Hook proves the attest target through its Writer: a Hook's inner write.
+type AttestNote struct{ Schema }
+
+func (AttestNote) Fields() []Field { return []Field{String("target").MaxLen(40).Default("")} }
+func (AttestNote) Hook() Hook {
+	return func(ctx context.Context, req Request, rec map[string]any) error {
+		if req.Op != OpCreate {
+			return nil
+		}
+		return WriterFrom(ctx).Patch("attest", rec["target"].(string), map[string]any{"state": "proved"})
+	}
+}
+
+func init() {
+	rowsOf[reflect.TypeOf(Attest{})] = "[" + allowRow + "]"
+	rowsOf[reflect.TypeOf(AttestNote{})] = "[" + allowRow + "]"
+}
+
+const (
+	// createOnlyRows say nothing of any action: only the create and the read are allowed (a refusal of a record the rows do not let be read is a 404).
+	createOnlyRows = `[{"key":"create","when":{"field":"$request.action","in":["create","get"]},"then":{"effect":"allow"}}]`
+	// denyActionRows deny every action and every patch, and allow the create: deny-all beyond create.
+	denyActionRows = `[{"key":"deny","when":{"field":"$request.action","in":["prove","lock","tag","patch","update"]},"then":{"effect":"deny"}},` +
+		`{"key":"create","when":{"field":"$request.action","in":["create","get"]},"then":{"effect":"allow"}}]`
+	allowAllRows = "[" + allowRow + "]"
+)
+
+var attestOnly = []Need{{"attest", "prove"}, {"attest", "lock"}, {"attest", "tag"}}
+
+// attestWorld is an App of attests with the handler keeper, which owns every action and confirms prove, and rival, a name only. fn is the
+// keeper's Func (nil: none).
+func attestWorld(t *testing.T, fn func(context.Context, http.Handler, Event) error) (w *flowWorld, keeper, rival Handler) {
+	t.Helper()
+	k := Handler{Name: "keeper", Func: fn, Only: attestOnly, Confirms: []Need{{"attest", "prove"}}}
+	if fn != nil {
+		k.Resources = []string{"attest"}
+	}
+	keeper, o1 := plugHandler(k)
+	rival, o2 := plugHandler(Handler{Name: "rival"})
+	return worldOf(t, postgresApp, []Interface{Attest{}, AttestNote{}}, o1, o2, owned, asAnnUnlessOwner), keeper, rival
+}
+
+func (w *flowWorld) setRows(rows string) { activate(w.t, w.app, "", Attest{}, rows) }
+
+// attest makes a attest as the keeper, under the rows now in force.
+func (w *flowWorld) attest(keeper Handler) string {
+	w.t.Helper()
+	var rec map[string]any
+	if err := Do(w.app.Context(w.t.Context()), AsHandler(keeper), func(tx Tx) (err error) { rec, err = tx.Create("attest", map[string]any{}); return err }); err != nil {
+		w.t.Fatalf("the attest: %v", err)
+	}
+	return rec["id"].(string)
+}
+
+func (w *flowWorld) do(a Authority, fn func(Tx) error) error {
+	w.t.Helper()
+	return Do(w.app.Context(w.t.Context()), a, fn)
+}
+
+func (w *flowWorld) act(a Authority, id, action string, body map[string]any) error {
+	w.t.Helper()
+	return w.do(a, func(tx Tx) error { _, err := tx.Action("attest", id, action, body); return err })
+}
+
+func (w *flowWorld) stateOf(id string) string {
+	w.t.Helper()
+	var s string
+	if err := w.pool.QueryRow(w.t.Context(), `SELECT state FROM attests WHERE id = $1`, id).Scan(&s); err != nil {
+		w.t.Fatal(err)
+	}
+	return s
+}
+
+// (1, fact_admits_holder, d2_witness) The keeper's own prove, by AsHandler, commits under rows that say nothing of it and under rows that deny it.
+func TestAConfirmingWriteOfTheHandlerNeedsNoRow(t *testing.T) {
+	t.Parallel()
+	for name, rows := range map[string]string{"no row": createOnlyRows, "deny-all": denyActionRows} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, keeper, _ := attestWorld(t, nil)
+			id := w.attest(keeper)
+			w.setRows(rows)
+			if err := w.act(AsHandler(keeper), id, "prove", map[string]any{"note": "ok"}); err != nil || w.stateOf(id) != "proved" {
+				t.Errorf("the keeper's prove: %v, state %q, want nil and proved", err, w.stateOf(id))
+			}
+			// a PATCH that derives it, with no route, is the same write (Request.Move on a PATCH)
+			id = w.attest(keeper)
+			if err := w.do(AsHandler(keeper), func(tx Tx) error { _, err := tx.Patch("attest", id, map[string]any{"state": "proved"}); return err }); err != nil || w.stateOf(id) != "proved" {
+				t.Errorf("the keeper's PATCH that derives prove: %v, state %q, want nil and proved", err, w.stateOf(id))
+			}
+		})
+	}
+}
+
+// (1, write_back_default) The keeper's write-back, with no authority given, is the same request: its prove commits with no row.
+func TestAConfirmingWriteBackNeedsNoRow(t *testing.T) {
+	t.Parallel()
+	quickPoll(t)
+	for name, rows := range map[string]string{"no row": createOnlyRows, "deny-all": denyActionRows} {
+		t.Run(name, func(t *testing.T) {
+			got := make(chan int, 4)
+			w, keeper, _ := attestWorld(t, func(ctx context.Context, api http.Handler, e Event) error {
+				if e.Op != OpCreate {
+					return nil
+				}
+				code, _, _ := apiReq(ctx, api, "POST", "/attests/"+e.RecordID+"/prove", `{"note":"wb"}`, "If-Match", `"1"`)
+				got <- code
+				return nil
+			})
+			w.setRows(rows)
+			id := w.attest(keeper)
+			if code := <-got; code != 200 {
+				t.Errorf("the write-back's prove: %d, want 200", code)
+			}
+			if w.stateOf(id) != "proved" {
+				t.Errorf("state %q, want proved", w.stateOf(id))
+			}
+		})
+	}
+}
+
+// (2, rows_judge_the_rest) The keeper acting for a person is judged by the rows: refused with no row, admitted with one.
+func TestAConfirmingWriteForAPersonIsJudgedByTheRows(t *testing.T) {
+	t.Parallel()
+	w, keeper, _ := attestWorld(t, nil)
+	id := w.attest(keeper)
+	w.setRows(createOnlyRows)
+	if err := w.act(AsHandlerFor(keeper, ann), id, "prove", map[string]any{}); !errors.Is(err, ErrForbidden) || w.stateOf(id) != "new" {
+		t.Errorf("prove for ann with no row: %v, state %q, want ErrForbidden and new", err, w.stateOf(id))
+	}
+	w.setRows(allowAllRows)
+	if err := w.act(AsHandlerFor(keeper, ann), id, "prove", map[string]any{}); err != nil || w.stateOf(id) != "proved" {
+		t.Errorf("prove for ann with a row: %v, state %q, want nil and proved", err, w.stateOf(id))
+	}
+}
+
+// The visitor behind the handler (AsHandlerFor with the empty Principal) fails closed: the rows judge it.
+func TestAConfirmingWriteForTheVisitorIsJudgedByTheRows(t *testing.T) {
+	t.Parallel()
+	w, keeper, _ := attestWorld(t, nil)
+	id := w.attest(keeper)
+	w.setRows(createOnlyRows)
+	if err := w.act(AsHandlerFor(keeper, Principal{}), id, "prove", map[string]any{}); err == nil || w.stateOf(id) != "new" {
+		t.Errorf("prove for the visitor with no row: %v, state %q, want a refusal and new", err, w.stateOf(id))
+	}
+}
+
+// (3) An Only action that is not in Confirms is judged by the rows, though its handler owns it: Only alone admits nothing.
+func TestAnOnlyActionThatIsNoFactIsJudgedByTheRows(t *testing.T) {
+	t.Parallel()
+	w, keeper, _ := attestWorld(t, nil)
+	id := w.attest(keeper)
+	w.setRows(createOnlyRows)
+	if err := w.act(AsHandler(keeper), id, "lock", nil); !errors.Is(err, ErrForbidden) || w.stateOf(id) != "new" {
+		t.Errorf("the keeper's lock with no row: %v, state %q, want ErrForbidden and new", err, w.stateOf(id))
+	}
+	w.setRows(allowAllRows)
+	if err := w.act(AsHandler(keeper), id, "lock", nil); err != nil || w.stateOf(id) != "locked" {
+		t.Errorf("the keeper's lock with a row: %v, state %q, want nil and locked", err, w.stateOf(id))
+	}
+}
+
+// (4, 5) No mark, or another handler's mark, is refused by the Only key check, whatever the rows say: the stage stands after it.
+func TestAConfirmingActionIsStillTheOwnersAlone(t *testing.T) {
+	t.Parallel()
+	w, keeper, rival := attestWorld(t, nil)
+	id := w.attest(keeper)
+	for _, rows := range []string{createOnlyRows, allowAllRows} {
+		w.setRows(rows)
+		if code, _, b := hdo(t, "POST", w.base+"/attests/"+id+"/prove", `{}`, "If-Match", `"1"`); code != 403 {
+			t.Errorf("ann's route to prove (%s): %d %s, want 403", rows, code, b)
+		}
+		if err := w.act(As(ann), id, "prove", nil); !errors.Is(err, ErrForbidden) {
+			t.Errorf("ann's Do of prove (%s): %v, want ErrForbidden", rows, err)
+		}
+		if err := w.act(AsHandler(rival), id, "prove", nil); !errors.Is(err, ErrForbidden) {
+			t.Errorf("the rival's prove (%s): %v, want ErrForbidden", rows, err)
+		}
+	}
+	if w.stateOf(id) != "new" {
+		t.Errorf("state %q, want new", w.stateOf(id))
+	}
+}
+
+// (6) A Hook's inner write that derives prove, inside the keeper's own Do, has a parent: the rows judge it.
+func TestAHooksInnerWriteThatDerivesAConfirmingActionIsJudgedByTheRows(t *testing.T) {
+	t.Parallel()
+	w, keeper, _ := attestWorld(t, nil)
+	id := w.attest(keeper)
+	w.setRows(createOnlyRows)
+	note := create("attest_note", map[string]any{"target": id})
+	if err := w.do(AsHandler(keeper), note); !errors.Is(err, ErrForbidden) || w.stateOf(id) != "new" {
+		t.Errorf("the note whose Hook proves, with no row: %v, state %q, want ErrForbidden and new", err, w.stateOf(id))
+	}
+	w.setRows(allowAllRows)
+	if err := w.do(AsHandler(keeper), note); err != nil || w.stateOf(id) != "proved" {
+		t.Errorf("the note whose Hook proves, with a row: %v, state %q, want nil and proved", err, w.stateOf(id))
+	}
+}
+
+// (7) A missing record is not found, whatever the rows say: the stage runs after the read of the record.
+func TestAConfirmingWriteOfAMissingRecordIsNotFound(t *testing.T) {
+	t.Parallel()
+	w, keeper, _ := attestWorld(t, nil)
+	w.setRows(denyActionRows)
+	if err := w.act(AsHandler(keeper), "00000000-0000-4000-8000-000000000000", "prove", nil); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the keeper's prove of a missing attest: %v, want ErrNotFound", err)
+	}
+}
+
+// A PUT that makes the edge of prove is judged by the rows: only the PATCH of the action is a fact.
+func TestAPutThatDerivesAConfirmingActionIsJudgedByTheRows(t *testing.T) {
+	t.Parallel()
+	w, keeper, _ := attestWorld(t, nil)
+	id := w.attest(keeper)
+	w.setRows(createOnlyRows)
+	put := func(tx Tx) error {
+		_, err := tx.Update("attest", id, map[string]any{"note": "", "ref": "", "state": "proved"})
+		return err
+	}
+	if err := w.do(AsHandler(keeper), put); !errors.Is(err, ErrForbidden) || w.stateOf(id) != "new" {
+		t.Errorf("the keeper's PUT that proves, with no row: %v, state %q, want ErrForbidden and new", err, w.stateOf(id))
+	}
+	w.setRows(allowAllRows)
+	if err := w.do(AsHandler(keeper), put); err != nil || w.stateOf(id) != "proved" {
+		t.Errorf("the keeper's PUT that proves, with a row: %v, state %q, want nil and proved", err, w.stateOf(id))
+	}
+}
+
+// A confirming write that also holds another owned action's Input is judged by the rows (the effect check of the stage).
+func TestAConfirmingWriteThatHoldsAnotherActionsInputIsJudgedByTheRows(t *testing.T) {
+	t.Parallel()
+	w, keeper, _ := attestWorld(t, nil)
+	id := w.attest(keeper)
+	w.setRows(createOnlyRows)
+	both := func(tx Tx) error {
+		_, err := tx.Patch("attest", id, map[string]any{"state": "proved", "ref": "y"})
+		return err
+	}
+	if err := w.do(AsHandler(keeper), both); !errors.Is(err, ErrForbidden) || w.stateOf(id) != "new" {
+		t.Errorf("the keeper's prove that also sets ref, with no row: %v, state %q, want ErrForbidden and new", err, w.stateOf(id))
+	}
+	w.setRows(allowAllRows)
+	if err := w.do(AsHandler(keeper), both); err != nil || w.stateOf(id) != "proved" {
+		t.Errorf("the keeper's prove that also sets ref, with a row: %v, state %q, want nil and proved", err, w.stateOf(id))
+	}
+}
+
+// (fact_skips_no_guard, Derive) The stage asks the action the request names, which the state decides: prove of a record that is locked is no
+// edge of prove (From new), so the rows judge it and, under deny-all, refuse it.
+func TestAConfirmingActionFromAStateOutsideItsFromIsJudgedByTheRows(t *testing.T) {
+	t.Parallel()
+	w, keeper, _ := attestWorld(t, nil)
+	id := w.attest(keeper)
+	w.setRows(allowAllRows)
+	if err := w.act(AsHandler(keeper), id, "lock", nil); err != nil {
+		t.Fatalf("the keeper's lock: %v", err)
+	}
+	w.setRows(denyActionRows)
+	if err := w.act(AsHandler(keeper), id, "prove", nil); err == nil || w.stateOf(id) != "locked" {
+		t.Errorf("the keeper's prove of a locked attest under deny-all: %v, state %q, want a refusal and locked", err, w.stateOf(id))
+	}
+}
+
+// (fact_skips_no_guard, the version) The stage keeps the If-Match check: a write-back of prove with a stale version is 412 under deny-all.
+func TestAConfirmingWriteBackWithAStaleVersionIsRefused(t *testing.T) {
+	t.Parallel()
+	quickPoll(t)
+	got := make(chan int, 4)
+	w, keeper, _ := attestWorld(t, func(ctx context.Context, api http.Handler, e Event) error {
+		if e.Op != OpCreate {
+			return nil
+		}
+		code, _, _ := apiReq(ctx, api, "POST", "/attests/"+e.RecordID+"/prove", `{"note":"wb"}`, "If-Match", `"7"`)
+		got <- code
+		return nil
+	})
+	w.setRows(denyActionRows)
+	id := w.attest(keeper)
+	if code := <-got; code != 412 {
+		t.Errorf("the write-back's prove with a stale version: %d, want 412", code)
+	}
+	if w.stateOf(id) != "new" {
+		t.Errorf("state %q, want new", w.stateOf(id))
+	}
+}
+
+// (8) New refuses a Confirms entry that is not an Only action of its own handler, and a write operation.
+func TestWithHandlerRefusesABadConfirms(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		a, b []Need // Only and Confirms of handler one; Only of handler two
+		two  []Need
+		want string
+	}{
+		"not in Only":         {[]Need{{"attest", "lock"}}, []Need{{"attest", "prove"}}, nil, "is not in its Only"},
+		"another's Only":      {nil, []Need{{"attest", "prove"}}, []Need{{"attest", "prove"}}, "is not in its Only"},
+		"under the patch":     {[]Need{{"attest", OpPatch}, {"attest", OpCreate}}, []Need{{"attest", "prove"}}, nil, "is not in its Only"},
+		"a write operation":   {[]Need{{"attest", OpCreate}}, []Need{{"attest", OpCreate}}, nil, "names the write operation"},
+		"a patch":             {[]Need{{"attest", OpPatch}, {"attest", OpCreate}}, []Need{{"attest", OpPatch}}, nil, "names the write operation"},
+		"no resource":         {[]Need{{"nope", "prove"}}, []Need{{"nope", "prove"}}, nil, "no resource of the app"},
+		"no action":           {[]Need{{"attest", "nope"}}, []Need{{"attest", "nope"}}, nil, "neither a write operation nor an action"},
+		"good":                {attestOnly, []Need{{"attest", "prove"}}, nil, ""},
+		"good, every action":  {attestOnly, attestOnly, nil, ""},
+		"good, no Only claim": {nil, nil, nil, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, a := plugHandler(Handler{Name: "one", Only: c.a, Confirms: c.b})
+			_, b := plugHandler(Handler{Name: "two", Only: c.two})
+			_, err := pgNew(t, []Interface{Attest{}}, a, b)
+			if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
+				t.Errorf("New: %v, want %q", err, c.want)
+			}
+		})
+	}
+}

@@ -1,0 +1,4094 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/flow/driver"
+	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/outbox"
+	"github.com/agentum-cloud/z0/pgtest"
+)
+
+// ---- flow_decide ----
+
+// The tests of one decision per (run, node, try) across the drives of a run (Lean FlowDecide): a `skipped` row and a wait of the same
+// try never both commit, whichever commits first, and a step row over a wait is that wait's end. Each race holds one drive inside its create's
+// SERIALIZABLE transaction, after the Hook's read of the other table and before its write (fl.WithHold), while the other drive's create commits:
+// both transactions are open at once, so the database aborts the held one (a second try of its create), whose retry reads the row and is refused
+// `decided`, which the driver reads as "the rows changed".
+
+// decideWorld is a flow that waits at `approval` for a refund to be paid, then makes a refund; the handler of the runs drives nothing, so the test
+// is every drive.
+type decideWorld struct {
+	w        *flowWorld
+	fid, vid string
+	def      any
+	steps    []fl.Step
+}
+
+func newDecideWorld(t *testing.T, mk appMaker) *decideWorld {
+	t.Helper()
+	tuneOf(t).FlowStopped.Store(true)
+	t.Cleanup(func() { tuneOf(t).FlowStopped.Store(false) })
+	d := &decideWorld{w: newFlowWorld(t, mk)}
+	d.fid, d.vid = d.w.flow("approve", waitDef(paidUntil, "1h"))
+	d.w.rows(d.fid)
+	r, _ := d.runner("", nil)
+	ver, _, ok := r.Get("/flow_versions/" + d.vid)
+	if !ok {
+		t.Fatal("the version is not there")
+	}
+	d.def = ver["definition"]
+	steps, err := fl.StepsOf(d.def)
+	if err != nil || len(steps) != 2 || steps[0].Wait == nil {
+		t.Fatalf("the steps %v: %v", steps, err)
+	}
+	d.steps = steps
+	return d
+}
+
+// start makes a refund and a run that waits for it.
+func (d *decideWorld) start() (run, rec string) {
+	rec = d.w.refund(`{"amount":100}`)
+	return d.w.startIn(map[string]any{"id": rec}, d.fid, d.vid, "bob", rec, "k-"+rec), rec
+}
+
+// answers are the status and body of each create a runner made.
+type answers struct {
+	mu  sync.Mutex
+	got []string
+}
+
+func (a *answers) last() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.got) == 0 {
+		return ""
+	}
+	return a.got[len(a.got)-1]
+}
+
+// runner is one drive of the run through the engine's api, as a delivery: hold, when set, is the seam its Hooks call after their read; the answers
+// to its creates are kept.
+func (d *decideWorld) runner(run string, hold func()) (*driver.Runner, *answers) {
+	ctx := d.w.app.carry(d.w.t.Context())
+	if hold != nil {
+		ctx = fl.WithHold(ctx, hold)
+	}
+	a := &answers{}
+	api := http.HandlerFunc(func(wr http.ResponseWriter, req *http.Request) {
+		d.w.app.engineAPI.ServeHTTP(wr, req)
+		if rec, ok := wr.(*httptest.ResponseRecorder); ok && req.Method == "POST" {
+			a.mu.Lock()
+			a.got = append(a.got, fmt.Sprintf("%d %s", rec.Code, rec.Body.String()))
+			a.mu.Unlock()
+		}
+	})
+	return &driver.Runner{Engine: d.w.app.flow, Ctx: ctx, API: api, ID: run}, a
+}
+
+// register is the drive's registration of the wait of the run on the refund rec, decided at at (Runner.Register, as the wait step calls it).
+func (d *decideWorld) register(r *driver.Runner, rec string, at time.Time) (bool, error) {
+	rd := fl.Reading{Input: map[string]any{"id": rec}, Done: map[string]map[string]any{}}
+	return r.Register("", d.def, d.steps, d.steps[0], rd, 1, at)
+}
+
+// drive is one drive's write of the decision of `approval`.
+type drive func(r *driver.Runner) (bool, error)
+
+// raced is what a race did: first's answer, second's answer, the tries of second's create and the last answer second was given.
+type raced struct {
+	firstAgain, secondAgain bool
+	firstErr, secondErr     error
+	tries                   int32
+	answer                  string
+}
+
+// race holds second inside its create's transaction, after its Hook's read, runs first to its end, then lets second go.
+func (d *decideWorld) race(t *testing.T, run string, second, first drive) raced {
+	t.Helper()
+	in, out := make(chan struct{}), make(chan struct{})
+	var tries atomic.Int32
+	var open sync.Once
+	t.Cleanup(func() { open.Do(func() { close(out) }) })
+	held, ans := d.runner(run, func() {
+		if tries.Add(1) == 1 {
+			close(in)
+			<-out
+		}
+	})
+	var got raced
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		got.secondAgain, got.secondErr = second(held)
+	}()
+	select {
+	case <-in:
+	case <-done:
+		t.Fatalf("the held drive ended before its Hook read: %v %v %s", got.secondAgain, got.secondErr, ans.last())
+	case <-time.After(pgtest.Patience):
+		t.Fatal("the held drive never reached its Hook's read")
+	}
+	r, _ := d.runner(run, nil)
+	got.firstAgain, got.firstErr = first(r)
+	open.Do(func() { close(out) })
+	select {
+	case <-done:
+	case <-time.After(pgtest.Patience):
+		t.Fatal("the held drive did not end")
+	}
+	got.tries, got.answer = tries.Load(), ans.last()
+	return got
+}
+
+// refusedAfterRetry fails the test unless second was aborted once by the database (its create took two tries), then refused `decided`, which the
+// driver read as "the rows changed" (again, no error): the overlap the laws rest on happened, and the driver made no incident of it.
+func (g raced) refusedAfterRetry(t *testing.T) {
+	t.Helper()
+	if g.tries != 2 || !strings.HasPrefix(g.answer, "422 ") || !strings.Contains(g.answer, `"code":"`+fl.FaultDecided+`"`) || !g.secondAgain || g.secondErr != nil {
+		t.Fatalf("the held drive: %d tries, answered %s, the driver %v %v; want two tries, 422 decided, read again", g.tries, g.answer, g.secondAgain, g.secondErr)
+	}
+}
+
+// T1 (the wait first; Lean FlowDecide.wait_first_skip_refused, two_drives_one_commits): a drive that judged `when` FALSE is held
+// after its read while another registers the wait; its skip is aborted, then refused `decided`, no skipped row of the try exists, the run goes on
+// by the wait and ends in the completed row once the record matches.
+func TestDecideWaitFirstSkipRefused(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		d := newDecideWorld(t, mk)
+		run, rec := d.start()
+		at := driver.StepInstant()
+		g := d.race(t, run, func(r *driver.Runner) (bool, error) { return r.Skip(d.steps[0], 1, at) },
+			func(r *driver.Runner) (bool, error) { return d.register(r, rec, at) })
+		if g.firstAgain || g.firstErr != nil { // a wait made waiting ends the drive: its own row looks at it
+			t.Fatalf("the registration: %v %v", g.firstAgain, g.firstErr)
+		}
+		g.refusedAfterRetry(t)
+		if ws, st := d.w.waits(run), d.w.steps(run); len(ws) != 1 || ws[0]["status"] != fl.WaitWaiting || len(st) != 0 {
+			t.Fatalf("the waits %v, the steps %v: want the one wait and no row", ws, st)
+		}
+		if s := d.w.run(run)["status"]; s != fl.RunRunning {
+			t.Fatalf("the run is %v", s)
+		}
+		tuneOf(t).FlowStopped.Store(false)
+		d.w.pay(rec)
+		if got := d.w.ends(run); got != fl.RunCompleted {
+			t.Fatalf("%s: %v %v", got, d.w.steps(run), d.w.waits(run))
+		}
+		if b, _ := json.Marshal(d.w.steps(run)["approval"]); !strings.Contains(string(b), `"outcome":{"ok":{"outcome":"matched"}}`) || !strings.Contains(string(b), `"status":"completed"`) || len(d.w.refunds()) != 2 {
+			t.Errorf("the row of the wait %s, %d refunds", b, len(d.w.refunds()))
+		}
+	})
+}
+
+// T2 (the skip first; Lean FlowDecide.skip_first_wait_refused): a drive that judged `when` TRUE is held after its read while another skips; its
+// registration is aborted, then refused `decided`, no wait of the try exists, and the run goes past the step.
+func TestDecideSkipFirstWaitRefused(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		d := newDecideWorld(t, mk)
+		run, rec := d.start()
+		at := driver.StepInstant()
+		g := d.race(t, run, func(r *driver.Runner) (bool, error) { return d.register(r, rec, at) },
+			func(r *driver.Runner) (bool, error) { return r.Skip(d.steps[0], 1, at) })
+		if !g.firstAgain || g.firstErr != nil {
+			t.Fatalf("the skip: %v %v", g.firstAgain, g.firstErr)
+		}
+		g.refusedAfterRetry(t)
+		if ws, st := d.w.waits(run), d.w.steps(run); len(ws) != 0 || len(st) != 1 || st["approval"]["status"] != fl.StepSkipped {
+			t.Fatalf("the waits %v, the steps %v: want the skipped row and no wait", ws, st)
+		}
+		tuneOf(t).FlowStopped.Store(false)
+		if r, _ := d.runner(run, nil); r.DriveSafe() != nil {
+			t.Fatal("the drive after the race failed")
+		}
+		if got := d.w.ends(run); got != fl.RunCompleted || d.w.steps(run)["mk"]["status"] != fl.StepCompleted || len(d.w.refunds()) != 2 {
+			t.Fatalf("%s: %v, %d refunds", got, d.w.steps(run), len(d.w.refunds()))
+		}
+	})
+}
+
+// T4 (Lean FlowDecide.skip_only_keeps_wrong_end, end_accepted): a drive whose registration found the record gone is held while it writes the failed
+// row wait_record_gone, and another drive's registration commits matched: the failed row is aborted, then refused `decided`; the completed row of
+// the matched wait, its end, is taken, and the run goes on.
+func TestDecideWrongEndRefused(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		d := newDecideWorld(t, mk)
+		run, rec := d.start()
+		d.w.pay(rec)
+		at := driver.StepInstant()
+		g := d.race(t, run, func(r *driver.Runner) (bool, error) {
+			return r.EndStep(d.steps[0], 1, fl.StepFailed, driver.NoCode(fl.IncidentWaitRecordGone), at)
+		}, func(r *driver.Runner) (bool, error) { return d.register(r, rec, at) })
+		if !g.firstAgain || g.firstErr != nil {
+			t.Fatalf("the registration: %v %v", g.firstAgain, g.firstErr)
+		}
+		g.refusedAfterRetry(t)
+		if ws, st := d.w.waits(run), d.w.steps(run); len(ws) != 1 || ws[0]["status"] != fl.WaitMatched || len(st) != 0 {
+			t.Fatalf("the waits %v, the steps %v: want the matched wait and no row", ws, st)
+		}
+		tuneOf(t).FlowStopped.Store(false)
+		if r, _ := d.runner(run, nil); r.DriveSafe() != nil {
+			t.Fatal("the drive after the race failed")
+		}
+		st := d.w.steps(run)
+		if got := d.w.ends(run); got != fl.RunCompleted || st["approval"]["status"] != fl.StepCompleted || st["mk"]["status"] != fl.StepCompleted {
+			t.Fatalf("%s: %v", got, st)
+		}
+	})
+}
+
+// T1c (Lean FlowDecide.two_drives_one_commits): a skip and a registration of one try, both inside their transactions after their reads (each holds
+// until the other is there too), then let go at once, in no set order: exactly one of them is there, one create took a second try, and neither drive
+// made the run an incident.
+func TestDecideBothOpenOneCommits(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		d := newDecideWorld(t, mk)
+		for i := range 4 {
+			run, rec := d.start()
+			both := make(chan struct{})
+			var met, tries atomic.Int32
+			meet := func() func() {
+				var once sync.Once
+				return func() {
+					tries.Add(1)
+					once.Do(func() {
+						if met.Add(1) == 2 {
+							close(both)
+						}
+						select {
+						case <-both:
+						case <-time.After(pgtest.Patience):
+						}
+					})
+				}
+			}
+			at := driver.StepInstant()
+			skipper, _ := d.runner(run, meet())
+			waiter, _ := d.runner(run, meet())
+			var wg sync.WaitGroup
+			var skipAgain, waitAgain bool
+			var skipErr, waitErr error
+			wg.Add(2)
+			go func() { defer wg.Done(); skipAgain, skipErr = skipper.Skip(d.steps[0], 1, at) }()
+			go func() { defer wg.Done(); waitAgain, waitErr = d.register(waiter, rec, at) }()
+			wg.Wait()
+			ws, st := d.w.waits(run), d.w.steps(run)
+			if len(ws)+len(st) != 1 || len(st) == 1 && st["approval"]["status"] != fl.StepSkipped {
+				t.Fatalf("pair %d: the waits %v, the steps %v: want one decision", i, ws, st)
+			}
+			if met.Load() != 2 || tries.Load() < 3 {
+				t.Fatalf("pair %d: %d drives met, %d tries: the transactions did not overlap", i, met.Load(), tries.Load())
+			}
+			if !skipAgain || skipErr != nil || len(ws) == 1 && (waitAgain || waitErr != nil) || len(ws) == 0 && (!waitAgain || waitErr != nil) {
+				t.Fatalf("pair %d: the skip %v %v, the registration %v %v", i, skipAgain, skipErr, waitAgain, waitErr)
+			}
+			if s := d.w.run(run)["status"]; s != fl.RunRunning {
+				t.Fatalf("pair %d: the run is %v", i, s)
+			}
+		}
+	})
+}
+
+// T3 (Lean FlowDecide.one_decision_per_try, control no_wait_key_two_waits): two registrations of one (run, node, try) leave one wait,
+// and the second is answered 409, which the driver reads again.
+func TestDecideOneWaitPerTry(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		d := newDecideWorld(t, mk)
+		run, rec := d.start()
+		r, ans := d.runner(run, nil)
+		if again, err := d.register(r, rec, driver.StepInstant()); again || err != nil {
+			t.Fatalf("the first registration: %v %v", again, err)
+		}
+		if again, err := d.register(r, rec, driver.StepInstant()); !again || err != nil || !strings.HasPrefix(ans.last(), "409 ") {
+			t.Fatalf("the second registration: %v %v, answered %s", again, err, ans.last())
+		}
+		if ws := d.w.waits(run); len(ws) != 1 {
+			t.Fatalf("the waits: %v", ws)
+		}
+	})
+}
+
+// T5 (Lean FlowDecide.new_try_registers): a wait of try 1 that timed out has its failed row; after the operator's retry, try 2 registers its own
+// wait, matched, and the run ends.
+func TestDecideNewTryRegisters(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		w := newFlowWorld(t, mk)
+		rec := w.refund(`{"amount":100}`)
+		_, run := w.waitOn(waitDef(paidUntil, "1s"), rec)
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v %v", got, w.steps(run), w.waits(run))
+		}
+		w.pay(rec)
+		if code, m := w.call("POST", "/flow_runs/"+run+"/retry", "", "If-Match", w.etag("/flow_runs/"+run)); code != 200 {
+			t.Fatalf("retry: %d %v", code, m)
+		}
+		if got := w.ends(run); got != fl.RunCompleted {
+			t.Fatalf("%s: %v %v", got, w.steps(run), w.waits(run))
+		}
+		byTry := func(rows []map[string]any) map[float64]string {
+			out := map[float64]string{}
+			for _, x := range rows {
+				if x["node"] == "approval" {
+					out[x["try"].(float64)] = fmt.Sprint(x["status"]) + " " + codeOf(x)
+				}
+			}
+			return out
+		}
+		_, page := w.call("GET", "/flow_steps?flow_run_id="+run, "")
+		var rows []map[string]any
+		for _, x := range page["items"].([]any) {
+			rows = append(rows, x.(map[string]any))
+		}
+		if ws, st := byTry(w.waits(run)), byTry(rows); fmt.Sprint(ws) != "map[1:timed_out  2:matched ]" || fmt.Sprint(st) != "map[1:failed wait_timeout 2:completed ]" {
+			t.Errorf("the waits %v, the rows %v", ws, st)
+		}
+	})
+}
+
+// FlowDecide's world deletes no row: no row of flow_steps or flow_waits is deleted, by the engine or by a client, so no
+// delete frees the key of a try or hides it from the other table's read.
+func TestDecideNoRowDeleted(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		rec := w.refund(`{"amount":100}`)
+		w.pay(rec)
+		_, run := w.waitOn(waitDef(paidUntil, "1h"), rec)
+		if got := w.ends(run); got != fl.RunCompleted {
+			t.Fatalf("%s", got)
+		}
+		ctx := w.app.carry(t.Context())
+		for _, p := range []string{"/flow_steps/" + w.steps(run)["approval"]["id"].(string), "/flow_waits/" + w.waits(run)[0]["id"].(string)} {
+			_, h, _ := apiReq(ctx, w.app.engineAPI, "GET", p, "")
+			if code, _, b := apiReq(ctx, w.app.engineAPI, "DELETE", p, "", "If-Match", h.Get("ETag")); code != 422 || !strings.Contains(b, "never deleted") {
+				t.Errorf("the engine's DELETE %s: %d %s", p, code, b)
+			}
+			if code, _ := w.call("DELETE", p, "", "If-Match", h.Get("ETag")); code < 400 {
+				t.Errorf("a client's DELETE %s: %d", p, code)
+			}
+			if code, _, _ := apiReq(ctx, w.app.engineAPI, "GET", p, ""); code != 200 {
+				t.Errorf("%s is gone: %d", p, code)
+			}
+		}
+	})
+}
+
+// ---- flow_defects ----
+
+// Cask has an Optional field, note, that the app of TestATriggerOnAFieldTheAppNoLongerHasIsAFault starts again without.
+type Cask struct{ Schema }
+
+var caskNoNote bool
+
+func (Cask) Fields() []Field {
+	fs := []Field{Int("amount").Min(0).Optional()}
+	if !caskNoNote {
+		fs = append(fs, String("note").MaxLen(20).Optional())
+	}
+	return fs
+}
+
+// FlowInvoice is an app resource whose name starts with flow_: the engine reserves its five resources only.
+type FlowInvoice struct{ Schema }
+
+func (FlowInvoice) Fields() []Field { return []Field{Int("amount").Min(0).Optional()} }
+
+func init() {
+	rowsOf[reflect.TypeOf(Cask{})] = "[" + allowRow + "]"
+	rowsOf[reflect.TypeOf(FlowInvoice{})] = "[" + allowRow + "]"
+}
+
+// TestATriggerOnAFieldTheAppNoLongerHasIsAFault: a version in force whose criteria read a field the app no longer has cannot be judged. A write of
+// its trigger_type is a 500 that commits nothing (never "not met"), and a run started by hand is refused 422 hook_refused with the fault.
+//
+//testhygiene:serial writes caskNoNote, package state other tests share
+func TestATriggerOnAFieldTheAppNoLongerHasIsAFault(t *testing.T) {
+	quickPoll(t)
+	caskNoNote = false
+	t.Cleanup(func() { caskNoNote = false })
+	boot := pgBoot(t, []Interface{Cask{}}, owned, withOpenFlowRules(), asAnnUnlessOwner)
+	w, ts := boot()
+	fid, vid := w.flow("casks", trigDef(`{"type":"cask.create","criteria":{"field":"$input.note","eq":"x"}}`, "1h"))
+	activate(t, w.app, "", Cask{}, refundRows(fid))
+	w.activateVersion(vid)
+	w.make("/casks", `{"note":"x"}`)
+	w.waitRuns(fid, 1) // while the app has the field, the criteria are judged and TRUE starts a run
+	other := w.make("/casks", `{"note":"y"}`)
+
+	caskNoNote = true
+	w2 := restarted(t, w, ts, boot)
+	if code, m := w2.call("POST", "/casks", `{"amount":1}`); code != 500 {
+		t.Errorf("a write the version cannot be judged for: %d %v, want 500", code, m)
+	}
+	if _, page := w2.call("GET", "/casks", ""); len(page["items"].([]any)) != 2 {
+		t.Errorf("the refused write committed: %v", page)
+	}
+	code, m := w2.call("POST", "/flow_runs", `{"flow_version_id":"`+vid+`","record_id":"`+other+`"}`)
+	if got := toJSON(m); code != 422 || m["code"] != "hook_refused" || !strings.Contains(got, "unknown_path") || strings.Contains(got, "criteria_not_met") {
+		t.Errorf("a run by hand: %d %v", code, m)
+	}
+}
+
+// TestAnAppResourceNamedFlowSomethingFiresItsTrigger: only the five resources of the engine start nothing; an app resource named flow_invoice does.
+func TestAnAppResourceNamedFlowSomethingFiresItsTrigger(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := worldOf(t, mk, []Interface{FlowInvoice{}}, owned, withOpenFlowRules(), asAnnUnlessOwner)
+		fid, vid := w.flow("invoices", trigDef(`{"type":"flow_invoice.create"}`, "1h"))
+		activate(t, w.app, "", FlowInvoice{}, refundRows(fid))
+		w.activateVersion(vid)
+		w.make("/flow_invoices", `{"amount":1}`)
+		w.waitRuns(fid, 1)
+	})
+}
+
+// ---- flow_definition ----
+
+// RefundRequest and Payout are the two resources of the refund flow of docs/flow.md, "The definition".
+type RefundRequest struct{ Schema }
+
+// Fields lists the request: its status is a move's, its pin a Secret.
+func (RefundRequest) Fields() []Field {
+	return []Field{
+		Enum("status").Values("new", "approved").Default("new").Strict().Filter(),
+		Int("amount"),
+		String("channel").MaxLen(20).Optional(),
+		String("pin").MaxLen(20).Optional().Secret(),
+		String("hold_id").MaxLen(36).Optional(),
+	}
+}
+
+// Moves: approve.
+func (RefundRequest) Actions() []Action {
+	return []Action{Act("approve").Sets("status", "approved").From("new")}
+}
+
+// Payout is the payment of a request.
+type Payout struct{ Schema }
+
+// Fields lists the payout.
+func (Payout) Fields() []Field { return []Field{Int("amount")} }
+
+// Edges: the request paid.
+func (Payout) Edges() []Edge { return []Edge{To("refund_request", RefundRequest{})} }
+
+// definitionApp serves the refund resources with the flow resources open to ann; it answers the address and a function that saves a
+// definition as a new draft version of one flow and answers the status and the body.
+func definitionApp(t *testing.T) (*httptest.Server, func(def string) (int, string)) {
+	t.Helper()
+	return definitionAppOf(t, RefundRequest{}, Payout{})
+}
+
+// definitionAppOf is definitionApp over other resources.
+func definitionAppOf(t *testing.T, schemas ...Interface) (*httptest.Server, func(def string) (int, string)) {
+	t.Helper()
+	_, ts := postgresApp(t, schemas, withOpenRules(), withOpenFlowRules(), asAnn)
+	code, _, b := hdo(t, "POST", ts.URL+"/flows", `{"name":"refunds"}`)
+	var f struct{ ID string }
+	if err := json.Unmarshal([]byte(b), &f); code != 201 || err != nil {
+		t.Fatalf("flow: %d %s", code, b)
+	}
+	return ts, func(def string) (int, string) {
+		code, _, b := hdo(t, "POST", ts.URL+"/flow_versions", `{"flow_id":"`+f.ID+`","definition":`+def+`}`)
+		return code, b
+	}
+}
+
+// refusedAt says the save was refused (422) and one fault of the answer has the code (any code when "") at the pointer or inside it.
+func refusedAt(t *testing.T, code int, body, wantCode, pointer string) {
+	t.Helper()
+	var a struct {
+		Errors []struct{ Code, Field string }
+	}
+	if err := json.Unmarshal([]byte(body), &a); err != nil || code != 422 {
+		t.Errorf("%d %s, want a 422 with errors at %s", code, body, pointer)
+		return
+	}
+	for _, e := range a.Errors {
+		if strings.HasPrefix(e.Field, pointer) && (wantCode == "" || e.Code == wantCode) {
+			return
+		}
+	}
+	t.Errorf("no fault %q at %s in %s", wantCode, pointer, body)
+}
+
+const (
+	onCreate = `"trigger":{"type":"refund_request.create"},`
+	pay      = `{"stepId":"pay","operationId":"create_payout","requestBody":{"refund_request_id":"$input.id","amount":"$input.amount"}}`
+)
+
+// saveRefusals are the definitions the save refuses, each with the code and the pointer of its fault; the grammar test reads them too.
+var saveRefusals = map[string]struct{ def, code, at string }{
+	"unknown operationId":    {`{"steps":[{"stepId":"a","operationId":"nope"}]}`, "unknown_operation", "/definition/steps/0/operationId"},
+	"an own resource":        {`{"steps":[{"stepId":"a","operationId":"get_flow","parameters":{"id":"x"}}]}`, "module_resource", "/definition/steps/0/operationId"},
+	"a later step":           {`{` + onCreate + `"steps":[{"stepId":"a","operationId":"get_refund_request","parameters":{"id":"$steps.b.x"}},{"stepId":"b","operationId":"get_refund_request","parameters":{"id":"$input.id"},"outputs":{"x":"$response.body#/id"}}]}`, "unknown_path", "/definition/steps/0/parameters/id"},
+	"no trigger, no input":   {`{"steps":[{"stepId":"a","operationId":"get_refund_request","parameters":{"id":"$input.id"}}]}`, "unknown_path", "/definition/steps/0/parameters/id"},
+	"an output not answered": {`{` + onCreate + `"steps":[{"stepId":"a","operationId":"get_refund_request","parameters":{"id":"$input.id"},"outputs":{"x":"$response.body#/nope"}}]}`, "unknown_path", "/definition/steps/0/outputs/x"},
+	"an output of a Secret":  {`{` + onCreate + `"steps":[{"stepId":"a","operationId":"get_refund_request","parameters":{"id":"$input.id"},"outputs":{"x":"$response.body#/pin"}}]}`, "secret_field", "/definition/steps/0/outputs/x"},
+	"delay zero":             {`{"steps":[{"stepId":"a","delay":"0s"}]}`, "bad_duration", "/definition/steps/0/delay"},
+	"delay negative":         {`{"steps":[{"stepId":"a","delay":"-1h"}]}`, "bad_duration", "/definition/steps/0/delay"},
+	"delay not a duration":   {`{"steps":[{"stepId":"a","delay":"soon"}]}`, "bad_duration", "/definition/steps/0/delay"},
+	"self trigger":           {`{"trigger":{"type":"payout.create"},"steps":[{"stepId":"a","operationId":"create_payout","requestBody":{"amount":1}}]}`, "self_trigger", "/definition/steps/0/operationId"},
+	"unknown event":          {`{"trigger":{"type":"refund_request.explode"},"steps":[` + pay + `]}`, "unknown_event", "/definition/trigger/type"},
+	"an own resource event":  {`{"trigger":{"type":"flow_run.create"},"steps":[{"stepId":"a","delay":"1h"}]}`, "module_resource", "/definition/trigger/type"},
+	"criteria off the input": {`{"trigger":{"type":"refund_request.create","criteria":{"field":"amount","gt":1}},"steps":[{"stepId":"a","delay":"1h"}]}`, "", "/definition/trigger/criteria"},
+	"fields on a create":     {`{"trigger":{"type":"refund_request.create","fields":["amount"]},"steps":[{"stepId":"a","delay":"1h"}]}`, "schema", "/definition/trigger/fields"},
+	"fields, a Secret":       {`{"trigger":{"type":"refund_request.update","fields":["pin"]},"steps":[{"stepId":"a","delay":"1h"}]}`, "unknown_path", "/definition/trigger/fields/0"},
+	"fields, no such field":  {`{"trigger":{"type":"refund_request.patch","fields":["nope"]},"steps":[{"stepId":"a","delay":"1h"}]}`, "unknown_path", "/definition/trigger/fields/0"},
+	"expect, a 404":          {`{"steps":[{"stepId":"a","operationId":"get_refund_request","parameters":{"id":"x"},"expect":["not_found"]}]}`, "bad_code", "/definition/steps/0/expect/0"},
+	"expect, the old name":   {`{"steps":[{"stepId":"a","operationId":"get_refund_request","parameters":{"id":"x"},"expect":["move_refused"]}]}`, "bad_code", "/definition/steps/0/expect/0"},
+	// a refusal of the rows is expected by its row alone, never by a code nor by the default
+	"expect, bare not_allowed":        {`{"steps":[{"stepId":"a","operationId":"approve_refund_request","parameters":{"id":"x"},"expect":["not_allowed"]}]}`, "bad_code", "/definition/steps/0/expect/0"},
+	"expect, undetermined":            {`{"steps":[{"stepId":"a","operationId":"approve_refund_request","parameters":{"id":"x"},"expect":["undetermined"]}]}`, "bad_code", "/definition/steps/0/expect/0"},
+	"expect, insufficient_scope":      {`{"steps":[{"stepId":"a","operationId":"approve_refund_request","parameters":{"id":"x"},"expect":["insufficient_scope"]}]}`, "bad_code", "/definition/steps/0/expect/0"},
+	"expect, read_refused":            {`{"steps":[{"stepId":"a","operationId":"approve_refund_request","parameters":{"id":"x"},"expect":["read_refused"]}]}`, "bad_code", "/definition/steps/0/expect/0"},
+	"expect, operation_gone":          {`{"steps":[{"stepId":"a","operationId":"approve_refund_request","parameters":{"id":"x"},"expect":["operation_gone"]}]}`, "bad_code", "/definition/steps/0/expect/0"},
+	"expect, not_landed":              {`{"steps":[{"stepId":"a","operationId":"approve_refund_request","parameters":{"id":"x"},"expect":["not_landed"]}]}`, "bad_code", "/definition/steps/0/expect/0"},
+	"expect, the default row":         {`{"steps":[{"stepId":"a","operationId":"approve_refund_request","parameters":{"id":"x"},"expect":[{"row":"default"}]}]}`, "bad_code", "/definition/steps/0/expect/0/row"},
+	"expect, a row not of a key form": {`{"steps":[{"stepId":"a","operationId":"approve_refund_request","parameters":{"id":"x"},"expect":[{"row":"Locked"}]}]}`, "bad_code", "/definition/steps/0/expect/0/row"},
+	"expect, a row and a member":      {`{"steps":[{"stepId":"a","operationId":"approve_refund_request","parameters":{"id":"x"},"expect":[{"row":"k","table":"t"}]}]}`, "unknown_key", "/definition/steps/0/expect/0/table"},
+	"expect, a row on a wait":         {`{"steps":[{"stepId":"w","expect":[{"row":"k"}],"wait":{"record":{"resource":"refund_request","id":"x"},"until":{"field":"status","eq":"approved"},"timeout":"1h"}}]}`, "bad_code", "/definition/steps/0/expect/0"},
+	"an unknown decision":             {`{"steps":[{"stepId":"a","operationId":"evaluate_decision","parameters":{"id":"no-such-table"}}]}`, "unknown_decision", "/definition/steps/0/parameters/id"},
+	"a Secret read":                   {`{` + onCreate + `"steps":[{"stepId":"a","operationId":"create_payout","requestBody":{"amount":"$input.pin"}}]}`, "secret_field", "/definition/steps/0/requestBody/amount"},
+	"a Secret written":                {`{"steps":[{"stepId":"a","operationId":"create_refund_request","requestBody":{"pin":"1234"}}]}`, "secret_field", "/definition/steps/0/requestBody/pin"},
+	"a schedule of 30 seconds":        {`{"trigger":{"schedule":{"every":"30s"}},"steps":[{"stepId":"a","delay":"1h"}]}`, "bad_duration", "/definition/trigger/schedule/every"},   // the rest is TestScheduleSaveRefusals
+	"an at trigger":                   {`{"trigger":{"at":{"resource":"invoice"}},"steps":[{"stepId":"a","delay":"1h"}]}`, "unknown_resource", "/definition/trigger/at/resource"}, // the rest is TestAtSaveRefusals
+	"a duplicate stepId":              {`{"steps":[{"stepId":"a","delay":"1h"},{"stepId":"a","delay":"1h"}]}`, "duplicate_name", "/definition/steps/1/stepId"},
+	"two actions":                     {`{"steps":[{"stepId":"a","delay":"1h","wait":{}}]}`, "one_action", "/definition/steps/0"},
+	"an unknown member":               {`{"steps":[{"stepId":"a","delay":"1h","sleep":1}]}`, "unknown_key", "/definition/steps/0/sleep"},
+	"the option of a flow":            {`{"one_run_per_record":true,"steps":[{"stepId":"a","delay":"1h"}]}`, "unknown_key", "/definition/one_run_per_record"},
+	"no step":                         {`{"steps":[]}`, "wrong_type", "/definition/steps"},
+	// the each
+	"an each over a get":             {eachSteps(`{"operationId":"get_refund_request"}`, eachPay), "not_supported", "/definition/steps/0/each/operationId"},
+	"an each over no operation":      {eachSteps(`{"operationId":"nope"}`, eachPay), "unknown_operation", "/definition/steps/0/each/operationId"},
+	"an each of 17 steps":            {eachSteps(listRefunds, strings.Repeat(eachPay+",", 16)+eachPay), "too_large", "/definition/steps/0/steps"},
+	"a wait in an each":              {eachSteps(listRefunds, `{"stepId":"w","wait":{}}`), "unknown_key", "/definition/steps/0/steps/0/wait"},
+	"a delay in an each":             {eachSteps(listRefunds, `{"stepId":"w","delay":"1h"}`), "unknown_key", "/definition/steps/0/steps/0/delay"},
+	"an end in an each":              {eachSteps(listRefunds, `{"stepId":"w","operationId":"create_payout","end":{"field":"$item.amount","gt":1}}`), "unknown_key", "/definition/steps/0/steps/0/end"},
+	"an each in an each":             {eachSteps(listRefunds, `{"stepId":"w","each":`+listRefunds+`,"steps":[`+eachPay+`]}`), "unknown_key", "/definition/steps/0/steps/0/each"},
+	"steps without an each":          {`{"steps":[{"stepId":"a","delay":"1h","steps":[` + eachPay + `]}]}`, "schema", "/definition/steps/0/steps"},
+	"an each without steps":          {`{"steps":[{"stepId":"e","each":` + listRefunds + `}]}`, "wrong_type", "/definition/steps/0"},
+	"an each and a call":             {`{"steps":[{"stepId":"e","each":` + listRefunds + `,"operationId":"create_payout","steps":[` + eachPay + `]}]}`, "one_action", "/definition/steps/0"},
+	"an each parameter, not indexed": {eachSteps(`{"operationId":"list_refund_requests","parameters":{"amount":1}}`, eachPay), "unindexed_read", "/definition/steps/0/each/parameters/amount"},
+	"an each parameter, a Secret":    {eachSteps(`{"operationId":"list_refund_requests","parameters":{"pin":"1"}}`, eachPay), "unknown_path", "/definition/steps/0/each/parameters/pin"},
+	"an each parameter reads $item":  {eachSteps(`{"operationId":"list_refund_requests","parameters":{"status":"$item.status"}}`, eachPay), "unknown_path", "/definition/steps/0/each/parameters/status"},
+	"$item outside the body":         {`{"steps":[{"stepId":"p","operationId":"create_payout","requestBody":{"amount":"$item.amount"}}]}`, "unknown_path", "/definition/steps/0/requestBody/amount"},
+	"$item of a Secret":              {eachSteps(listRefunds, `{"stepId":"p","operationId":"create_payout","requestBody":{"amount":"$item.pin"}}`), "unknown_path", "/definition/steps/0/steps/0/requestBody/amount"},
+	"a sub step read after the join": {`{"steps":[{"stepId":"e","each":` + listRefunds + `,"steps":[{"stepId":"p","operationId":"create_payout","requestBody":{"amount":"$item.amount"},"outputs":{"x":"$response.body#/amount"}}]},` + pay + `,{"stepId":"q","operationId":"create_payout","requestBody":{"amount":"$steps.p.x"}}]}`, "unknown_path", "/definition/steps/2/requestBody/amount"},
+	"a sub id of an earlier step":    {`{"steps":[{"stepId":"p","delay":"1h"},{"stepId":"e","each":` + listRefunds + `,"steps":[` + eachPay + `]}]}`, "duplicate_name", "/definition/steps/1/steps/0/stepId"},
+	"a sub id of its each":           {`{"steps":[{"stepId":"p","each":` + listRefunds + `,"steps":[` + eachPay + `]}]}`, "duplicate_name", "/definition/steps/0/steps/0/stepId"},
+	// the list step
+	"a list, no object":            {`{"steps":[{"stepId":"l","operationId":"list_refund_requests","parameters":"status"}]}`, "wrong_type", "/definition/steps/0/parameters"},
+	"a list, an unknown field":     {listStep(`{"nope":1}`), "unknown_path", "/definition/steps/0/parameters/nope"},
+	"a list, not a Filter field":   {listStep(`{"amount":1}`), "unindexed_read", "/definition/steps/0/parameters/amount"},
+	"a list, a Secret":             {listStep(`{"pin":"1"}`), "unknown_path", "/definition/steps/0/parameters/pin"},
+	"a list, a bad operator":       {listStep(`{"status_gt":"new"}`), "unknown_path", "/definition/steps/0/parameters/status_gt"},
+	"a list, sort not a Sort":      {listStep(`{"sort":"amount"}`), "unindexed_read", "/definition/steps/0/parameters/sort"},
+	"a list, sort a Filter field":  {listStep(`{"sort":"-status"}`), "unindexed_read", "/definition/steps/0/parameters/sort"},
+	"a list, sort no field":        {listStep(`{"sort":"nope"}`), "unknown_path", "/definition/steps/0/parameters/sort"},
+	"a list, sort a Secret":        {listStep(`{"sort":"pin"}`), "unknown_path", "/definition/steps/0/parameters/sort"},
+	"a list, sort a reference":     {`{` + onCreate + `"steps":[{"stepId":"l","operationId":"list_refund_requests","parameters":{"sort":"$input.channel"}}]}`, "unknown_path", "/definition/steps/0/parameters/sort"},
+	"a list with expect":           {`{"steps":[{"stepId":"l","operationId":"list_refund_requests","expect":["action_refused"]}]}`, "unknown_key", "/definition/steps/0/expect"},
+	"a list with outputs":          {`{"steps":[{"stepId":"l","operationId":"list_refund_requests","outputs":{"x":"$response.body#/items"}}]}`, "unknown_key", "/definition/steps/0/outputs"},
+	"a list with a body":           {`{"steps":[{"stepId":"l","operationId":"list_refund_requests","requestBody":{"amount":1}}]}`, "unknown_key", "/definition/steps/0/requestBody"},
+	"a list with a compensate":     {`{"steps":[{"stepId":"l","operationId":"list_refund_requests","compensate":{"operationId":"get_refund_request","parameters":{"id":"x"}}}]}`, "unknown_key", "/definition/steps/0/compensate"},
+	"a compensate that lists":      {`{"steps":[{"stepId":"a","operationId":"create_payout","requestBody":{"amount":1},"compensate":{"operationId":"list_refund_requests"}}]}`, "not_supported", "/definition/steps/0/compensate/operationId"},
+	"the ids as one id":            {`{"steps":[{"stepId":"l","operationId":"list_refund_requests"},{"stepId":"g","operationId":"get_refund_request","parameters":{"id":"$steps.l.ids"}}]}`, "kind_mismatch", "/definition/steps/1/parameters/id"},
+	"the first of another, an id":  {`{"steps":[{"stepId":"l","operationId":"list_payouts"},{"stepId":"g","operationId":"get_refund_request","parameters":{"id":"$steps.l.first"}}]}`, "wrong_target", "/definition/steps/1/parameters/id"},
+	"the first of another, a Ref":  {`{"steps":[{"stepId":"l","operationId":"list_payouts"},{"stepId":"p","operationId":"create_payout","requestBody":{"refund_request_id":"$steps.l.first","amount":1}}]}`, "wrong_target", "/definition/steps/1/requestBody/refund_request_id"},
+	"the first of another, a term": {`{"steps":[{"stepId":"l","operationId":"list_payouts"},{"stepId":"p","operationId":"create_payout","requestBody":{"refund_request_id":{"ref":"$steps.l.first"},"amount":1}}]}`, "wrong_target", "/definition/steps/1/requestBody/refund_request_id"},
+	"an edge's output, an id":      {`{"trigger":{"type":"refund_request.create"},"steps":[{"stepId":"p","operationId":"create_payout","requestBody":{"refund_request_id":"$input.id","amount":1},"outputs":{"r":"$response.body#/refund_request_id"}},{"stepId":"g","operationId":"get_payout","parameters":{"id":"$steps.p.r"}}]}`, "wrong_target", "/definition/steps/1/parameters/id"},
+	// a list in an each's body; a record's own id given where another resource's id goes
+	"a list in an each":            {eachSteps(listRefunds, `{"stepId":"m","operationId":"list_refund_requests","parameters":{"status":"$item.status"}}`), "not_supported", "/definition/steps/0/steps/0/operationId"},
+	"$input.id of another, an id":  {`{` + onCreate + `"steps":[{"stepId":"g","operationId":"get_payout","parameters":{"id":"$input.id"}}]}`, "wrong_target", "/definition/steps/0/parameters/id"},
+	"$item.id of another, an id":   {eachSteps(`{"operationId":"list_payouts"}`, `{"stepId":"g","operationId":"get_refund_request","parameters":{"id":"$item.id"}}`), "wrong_target", "/definition/steps/0/steps/0/parameters/id"},
+	"an output of id, of another":  {`{` + onCreate + `"steps":[{"stepId":"a","operationId":"get_refund_request","parameters":{"id":"$input.id"},"outputs":{"r":"$response.body#/id"}},{"stepId":"g","operationId":"get_payout","parameters":{"id":"$steps.a.r"}}]}`, "wrong_target", "/definition/steps/1/parameters/id"},
+	"$input.id of another, a wait": {`{` + onCreate + `"steps":[{"stepId":"w","wait":{"record":{"resource":"payout","id":"$input.id"},"until":{"field":"amount","gt":1},"timeout":"1h"}}]}`, "wrong_target", "/definition/steps/0/wait/record/id"}}
+
+// listStep is a definition of one list step "l" over the refund requests, with the parameters.
+func listStep(params string) string {
+	return `{"steps":[{"stepId":"l","operationId":"list_refund_requests","parameters":` + params + `}]}`
+}
+
+// eachPay is a step of the body of an each that makes a payout of the amount of its item.
+const (
+	eachPay     = `{"stepId":"p","operationId":"create_payout","requestBody":{"amount":"$item.amount"}}`
+	listRefunds = `{"operationId":"list_refund_requests"}`
+)
+
+// eachSteps is a definition of one each step "e" over each, with the body steps.
+func eachSteps(each, steps string) string {
+	return `{"steps":[{"stepId":"e","each":` + each + `,"steps":[` + steps + `]}]}`
+}
+
+// TestEachSaveChecks: an each over a list, with filter parameters of the Filter fields, a body that reads $item and the outputs of the
+// steps before it in the body, and a later step that reads the join, is saved; the refusals are the rows of saveRefusals. A plain step
+// that calls a list is a list step, saved (TestAListStepSaves).
+func TestEachSaveChecks(t *testing.T) {
+	t.Parallel()
+	_, save := definitionApp(t)
+	const ok = `{` + onCreate + `"steps":[{"stepId":"e","each":{"operationId":"list_refund_requests","parameters":{"status":"approved"}},"steps":[` +
+		`{"stepId":"p","operationId":"create_payout","requestBody":{"refund_request_id":"$item.id","amount":"$item.amount"},"outputs":{"x":"$response.body#/amount"}},` +
+		`{"stepId":"q","when":{"field":"$steps.p.x","gt":0},"operationId":"create_payout","requestBody":{"amount":"$steps.p.x"},"compensate":{"operationId":"get_refund_request","parameters":{"id":"$item.id"}}}]},` +
+		`{"stepId":"after","when":{"field":"$steps.e.failed","eq":0},"delay":"1h","end":{"field":"$steps.e.count","gt":2}}]}`
+	if code, body := save(ok); code != 201 {
+		t.Fatalf("an each: %d %s", code, body)
+	}
+	if code, body := save(eachSteps(`{"operationId":"list_refund_requests","parameters":{"status":"$input.channel"}}`, eachPay)); code != 422 { // no trigger: $input has no field
+		t.Errorf("a parameter that reads an input no trigger gives: %d %s", code, body)
+	}
+	_, body := save(eachSteps(`{"operationId":"nope"}`, eachPay))
+	if strings.Contains(body, "create_payout") || strings.Contains(body, "get_refund_request") { // the close ones of an each are lists
+		t.Errorf("an unknown operation of an each names an operation that is no list: %.300s", body)
+	}
+}
+
+// TestSaveRefusals: a save of a version refuses what draft §4 forbids, every fault with the JSON Pointer of its place.
+func TestSaveRefusals(t *testing.T) {
+	t.Parallel()
+	_, save := definitionApp(t)
+	for name, c := range saveRefusals {
+		t.Run(name, func(t *testing.T) {
+			code, body := save(c.def)
+			refusedAt(t, code, body, c.code, c.at)
+		})
+	}
+}
+
+// TestAnUnknownOperationIdListsTheCloseOnes: the refusal keeps its code and its pointer and says which ids a step may call that share the
+// most words with the one it gave (at most 12, only ones the save would accept); a caller the table refuses is told none of them.
+func TestAnUnknownOperationIdListsTheCloseOnes(t *testing.T) {
+	t.Parallel()
+	_, save := definitionApp(t)
+	closeOnes := func(id string) []string {
+		code, body := save(`{"steps":[{"stepId":"a","operationId":"` + id + `"}]}`)
+		refusedAt(t, code, body, "unknown_operation", "/definition/steps/0/operationId")
+		var a struct {
+			Errors []struct{ Code, Detail string }
+		}
+		_ = json.Unmarshal([]byte(body), &a)
+		for _, e := range a.Errors {
+			if e.Code == "unknown_operation" {
+				_, rest, _ := strings.Cut(e.Detail, "close ones: ")
+				rest, _, _ = strings.Cut(rest, ";")
+				return strings.Split(rest, ", ")
+			}
+		}
+		t.Fatalf("no unknown_operation in %s", body)
+		return nil
+	}
+	if l := closeOnes("approve_request_refund"); l[0] != "approve_refund_request" {
+		t.Errorf("the closest of approve_request_refund: %v", l)
+	}
+	l := closeOnes("zzz")
+	if len(l) != 12 {
+		t.Errorf("an id with no word in common lists %d, want 12: %v", len(l), l)
+	}
+	for _, id := range l {
+		if strings.HasPrefix(id, "list_") || strings.HasSuffix(id, "_flow") || strings.Contains(id, "flow_") {
+			t.Errorf("%s is listed and the save would refuse it", id)
+		}
+	}
+	_, ts := postgresApp(t, []Interface{RefundRequest{}, Payout{}}) // no table in force: the create of a version is refused first
+	code, _, body := hdo(t, "POST", ts.URL+"/flow_versions", `{"flow_id":"5b7c0f0e-3a0e-4f35-9d1a-0d6a3a4f9a11","definition":{"steps":[{"stepId":"a","operationId":"nope"}]}}`)
+	if code != 403 || strings.Contains(body, "close ones") || strings.Contains(body, "approve_refund_request") {
+		t.Errorf("a refused caller: %d %.200s", code, body)
+	}
+}
+
+// TestSaveKeepsAStrictFieldWrite: a save refuses only what a run refuses for every value. A create may name the Default and a patch the
+// stored value or an edge, so a step that writes a Strict field is saved and the run answers for the value it gets.
+func TestSaveKeepsAStrictFieldWrite(t *testing.T) {
+	t.Parallel()
+	_, save := definitionApp(t)
+	if code, body := save(`{"steps":[{"stepId":"a","operationId":"create_refund_request","requestBody":{"status":"approved"}}]}`); code != 201 {
+		t.Fatalf("a step writing a Strict field: %d %s, want 201", code, body)
+	}
+}
+
+// TestSaveRefusesWhatCoreOwns: a run is no person, so the activate of a Digest resource, which only core's route makes, is
+// refused at the save as every run refuses it; an action of no owner is saved.
+func TestSaveRefusesWhatCoreOwns(t *testing.T) {
+	t.Parallel()
+	_, save := definitionAppOf(t, StatusKey{}, RefundRequest{})
+	const id = `"00000000-0000-4000-8000-000000000000"`
+	code, body := save(`{"steps":[{"stepId":"a","operationId":"activate_status_key","parameters":{"id":` + id + `}}]}`)
+	refusedAt(t, code, body, "not_supported", "/definition/steps/0/operationId")
+	if code, body := save(`{"steps":[{"stepId":"a","operationId":"approve_refund_request","parameters":{"id":` + id + `}}]}`); code != 201 {
+		t.Errorf("a step that is an action of no owner: %d %s, want 201", code, body)
+	}
+}
+
+// TestWaitSaveChecks: a wait is saved when its record is one of the app, its id a reference of an id's kind, its until reads fields of that
+// record and no instant, and it ends within 90 days; each refusal has the pointer of its place.
+func TestWaitSaveChecks(t *testing.T) {
+	t.Parallel()
+	_, save := definitionApp(t)
+	wait := func(w string) string {
+		return `{` + onCreate + `"steps":[{"stepId":"w","wait":` + w + `}]}`
+	}
+	const rec = `"record":{"resource":"refund_request","id":"$input.id"}`
+	const until = `"until":{"field":"status","eq":"approved"}`
+	if code, body := save(wait(`{` + rec + `,` + until + `,"timeout":"72h"}`)); code != 201 {
+		t.Fatalf("a valid wait: %d %s", code, body)
+	}
+	if code, body := save(wait(`{` + rec + `,` + until + `,"timeout":"2160h"}`)); code != 201 {
+		t.Fatalf("a wait of 90 days: %d %s", code, body)
+	}
+	if code, body := save(wait(`{` + rec + `,` + until + `}`)); code != 201 {
+		t.Fatalf("a wait with the default timeout: %d %s", code, body)
+	}
+	// a wait may list wait_timeout, and a later step then reads its code; without expect the code is no output of the wait
+	expecting := func(expect string) string {
+		return `{` + onCreate + `"steps":[{"stepId":"w",` + expect + `"wait":{` + rec + `,` + until + `}},{"stepId":"d","when":{"field":"$steps.w.code","ne":null},"delay":"1h"}]}`
+	}
+	if code, body := save(expecting(`"expect":["wait_timeout"],`)); code != 201 {
+		t.Fatalf("a wait that lists wait_timeout: %d %s", code, body)
+	}
+	for name, c := range map[string]struct{ def, code, at string }{
+		"the code without expect":     {expecting(``), "unknown_path", "/definition/steps/1/when"},
+		"expect, a gone record":       {expecting(`"expect":["wait_record_gone"],`), "bad_code", "/definition/steps/0/expect/0"},
+		"expect, a refusal of a call": {expecting(`"expect":["action_refused"],`), "bad_code", "/definition/steps/0/expect/0"},
+		"expect, two codes":           {expecting(`"expect":["wait_timeout","wait_timeout"],`), "too_large", "/definition/steps/0/expect"},
+		"expect on a delay":           {`{` + onCreate + `"steps":[{"stepId":"d","delay":"1h","expect":["wait_timeout"]}]}`, "one_action", "/definition/steps/0/expect"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			code, body := save(c.def)
+			refusedAt(t, code, body, c.code, c.at)
+		})
+	}
+	for name, c := range map[string]struct{ def, code, at string }{
+		"no such resource":    {wait(`{"record":{"resource":"nope","id":"$input.id"},` + until + `}`), "unknown_resource", "/definition/steps/0/wait/record/resource"},
+		"an own resource":     {wait(`{"record":{"resource":"flow_run","id":"$input.id"},"until":{"field":"status","eq":"completed"}}`), "module_resource", "/definition/steps/0/wait/record/resource"},
+		"an id that is text":  {wait(`{"record":{"resource":"refund_request","id":"abc"},` + until + `}`), "bad_expression", "/definition/steps/0/wait/record/id"},
+		"an id of a number":   {wait(`{"record":{"resource":"refund_request","id":"$input.amount"},` + until + `}`), "", "/definition/steps/0/wait/record/id"},
+		"an id of an edge":    {`{"trigger":{"type":"payout.create"},"steps":[{"stepId":"w","wait":{"record":{"resource":"payout","id":"$input.refund_request_id"},` + until + `}}]}`, "wrong_target", "/definition/steps/0/wait/record/id"},
+		"until on a Secret":   {wait(`{` + rec + `,"until":{"field":"pin","eq":"x"}}`), "secret_field", "/definition/steps/0/wait/until"},
+		"until on no field":   {wait(`{` + rec + `,"until":{"field":"nope","eq":"x"}}`), "unknown_path", "/definition/steps/0/wait/until"},
+		"until reads now":     {wait(`{` + rec + `,"until":{"field":"created_at","lt":{"now":"-1h"}}}`), "now_in_until", "/definition/steps/0/wait/until"},
+		"no until":            {wait(`{` + rec + `}`), "wrong_type", "/definition/steps/0/wait"},
+		"timeout of 91 days":  {wait(`{` + rec + `,` + until + `,"timeout":"2184h"}`), "bad_duration", "/definition/steps/0/wait/timeout"},
+		"timeout zero":        {wait(`{` + rec + `,` + until + `,"timeout":"0s"}`), "bad_duration", "/definition/steps/0/wait/timeout"},
+		"both members":        {wait(`{` + rec + `,` + until + `,"timeout":"72h","deadline":"2999-01-01T00:00:00Z"}`), "one_of", "/definition/steps/0/wait/deadline"},
+		"a compensate":        {`{` + onCreate + `"steps":[{"stepId":"w","compensate":{"operationId":"get_refund_request"},"wait":{` + rec + `,` + until + `}}]}`, "no_compensate", "/definition/steps/0/compensate"},
+		"a call and a member": {`{` + onCreate + `"steps":[{"stepId":"w","outputs":{},"wait":{` + rec + `,` + until + `}}]}`, "one_action", "/definition/steps/0/outputs"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			code, body := save(c.def)
+			refusedAt(t, code, body, c.code, c.at)
+		})
+	}
+}
+
+// TestOldAndNewSaveChecks: a trigger's criteria may read $old when the write replaced a row (not a create) and $new when it left one (not
+// a delete), by the same rules as $input: a field of the resource that is no Secret. Nothing else of a flow reads them.
+func TestOldAndNewSaveChecks(t *testing.T) {
+	t.Parallel()
+	_, save := definitionApp(t)
+	flow := func(typ, criteria string) string {
+		return `{"trigger":{"type":"refund_request.` + typ + `","criteria":` + criteria + `},"steps":[{"stepId":"a","delay":"1h"}]}`
+	}
+	const crossed = `{"all":[{"field":"$old.amount","gt":10},{"field":"$new.amount","lte":10}]}`
+	for name, def := range map[string]string{
+		"a crossing on a patch":     flow("patch", crossed),
+		"a crossing on an update":   flow("update", crossed),
+		"$new on a create":          flow("create", `{"field":"$new.amount","gt":10}`),
+		"$old on a delete":          flow("delete", `{"field":"$old.amount","gt":10}`),
+		"$old with $input on patch": flow("patch", `{"all":[{"field":"$old.amount","gt":10},{"field":"$input.amount","lte":10}]}`),
+	} {
+		if code, body := save(def); code != 201 {
+			t.Errorf("%s: %d %s", name, code, body)
+		}
+	}
+	for name, c := range map[string]struct{ def, code, at string }{
+		"$old on a create":     {flow("create", `{"field":"$old.amount","gt":10}`), "unknown_path", "/definition/trigger/criteria"},
+		"$new on a delete":     {flow("delete", `{"field":"$new.amount","gt":10}`), "unknown_path", "/definition/trigger/criteria"},
+		"$old, a Secret":       {flow("patch", `{"field":"$old.pin","eq":"x"}`), "secret_field", "/definition/trigger/criteria"},
+		"$new, a Secret":       {flow("patch", `{"field":"$new.pin","eq":"x"}`), "secret_field", "/definition/trigger/criteria"},
+		"$old, no such field":  {flow("patch", `{"field":"$old.nope","eq":"x"}`), "unknown_path", "/definition/trigger/criteria"},
+		"$old in a step":       {`{` + onCreate + `"steps":[{"stepId":"a","when":{"field":"$old.amount","gt":1},"delay":"1h"}]}`, "unknown_path", "/definition/steps/0/when"},
+		"$old in a step input": {`{"trigger":{"type":"refund_request.patch"},"steps":[{"stepId":"a","operationId":"create_payout","requestBody":{"amount":"$old.amount"}}]}`, "bad_expression", "/definition/steps/0/requestBody/amount"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			code, body := save(c.def)
+			refusedAt(t, code, body, c.code, c.at)
+		})
+	}
+}
+
+// TestSaveKeepsTheRefundFlow: the flow of draft §4 is saved, with the type of its trigger written by the save and none a client sends.
+func TestSaveKeepsTheRefundFlow(t *testing.T) {
+	t.Parallel()
+	ts, save := definitionApp(t)
+	code, body := save(`{"trigger":{"type":"refund_request.create","criteria":{"field":"$input.channel","in":["web","phone"]}},"steps":[` +
+		`{"stepId":"hold","operationId":"get_refund_request","parameters":{"id":"$input.id"},"outputs":{"held":"$response.body#/hold_id"},` +
+		`"compensate":{"operationId":"approve_refund_request","parameters":{"id":"$input.id"}}},` +
+		`{"stepId":"approval","when":{"field":"$input.amount","gt":100},"wait":{"record":{"resource":"refund_request","id":"$input.id"},"until":{"field":"status","eq":"approved"},"timeout":"72h"}},` +
+		`{"stepId":"pay","operationId":"create_payout","requestBody":{"refund_request_id":"$input.id","amount":"$input.amount"},"expect":["unique_conflict"],"end":{"field":"$input.amount","gt":10000}},` +
+		`{"stepId":"after","when":{"field":"$input.channel","eq":{"ref":"$steps.pay.code"}},"delay":"1h"}]}`)
+	var v struct {
+		ID          string
+		TriggerType string `json:"trigger_type"`
+	}
+	if err := json.Unmarshal([]byte(body), &v); code != 201 || err != nil || v.TriggerType != "refund_request.create" {
+		t.Fatalf("%d %s", code, body)
+	}
+	// a client never writes the type
+	code, _, body = hdo(t, "POST", ts.URL+"/flow_versions", `{"flow_id":"`+flowOf(t, body)+`","trigger_type":"payout.create","definition":{"steps":[{"stepId":"a","delay":"1h"}]}}`)
+	if code != 400 || !strings.Contains(body, `"generated"`) {
+		t.Errorf("a client's trigger_type: %d %s", code, body)
+	}
+}
+
+func flowOf(t *testing.T, version string) string {
+	t.Helper()
+	var v struct {
+		FlowID string `json:"flow_id"`
+	}
+	if err := json.Unmarshal([]byte(version), &v); err != nil || v.FlowID == "" {
+		t.Fatalf("no flow in %s", version)
+	}
+	return v.FlowID
+}
+
+// TestSaveLocksTableID: a decision table is written by its name and the version keeps its id: renaming the table afterwards changes nothing,
+// and the version is still activated.
+func TestSaveLocksTableID(t *testing.T) {
+	t.Parallel()
+	ts, save := definitionApp(t)
+	code, _, body := hdo(t, "POST", ts.URL+"/decisions", `{"name":"refund-limit"}`)
+	var d struct{ ID string }
+	if err := json.Unmarshal([]byte(body), &d); code != 201 || err != nil {
+		t.Fatalf("decision: %d %s", code, body)
+	}
+	code, body = save(`{"steps":[{"stepId":"check","operationId":"evaluate_decision","parameters":{"id":"refund-limit"},"requestBody":{"action":"get"}}]}`)
+	var v struct {
+		ID         string
+		Definition struct {
+			Steps []struct{ Parameters struct{ ID string } }
+		}
+	}
+	if err := json.Unmarshal([]byte(body), &v); code != 201 || err != nil || v.Definition.Steps[0].Parameters.ID != d.ID {
+		t.Fatalf("the version holds %s, want the id %s of the table: %d %s", v.Definition.Steps[0].Parameters.ID, d.ID, code, body)
+	}
+	_, h, _ := hdo(t, "GET", ts.URL+"/decisions/"+d.ID, "")
+	if code, _, b := hdo(t, "PATCH", ts.URL+"/decisions/"+d.ID, `{"name":"renamed"}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json"); code != 200 {
+		t.Fatalf("rename: %d %s", code, b)
+	}
+	_, _, again := hdo(t, "GET", ts.URL+"/flow_versions/"+v.ID, "")
+	if !strings.Contains(again, d.ID) || strings.Contains(again, "refund-limit") {
+		t.Errorf("after the rename the version reads %s", again)
+	}
+	activateFlowVersion(t, ts.URL, v.ID)
+}
+
+// TestSavesShareNoState: a save that names an output after a field (an output "pin" that is the channel) renames only its own copy of the
+// catalogue: a later save still reads the field by its own name and still finds the Secret pin a Secret.
+func TestSavesShareNoState(t *testing.T) {
+	t.Parallel()
+	_, save := definitionApp(t)
+	for i := range 2 { // twice: the second save meets what the first left, if it left anything
+		if code, body := save(`{` + onCreate + `"steps":[{"stepId":"a","operationId":"get_refund_request","parameters":{"id":"$input.id"},"outputs":{"pin":"$response.body#/channel"}}]}`); code != 201 {
+			t.Fatalf("save %d: %d %s", i, code, body)
+		}
+	}
+	code, body := save(`{` + onCreate + `"steps":[{"stepId":"a","operationId":"create_payout","requestBody":{"amount":"$input.pin"}}]}`)
+	refusedAt(t, code, body, "secret_field", "/definition/steps/0/requestBody/amount")
+	if code, body := save(`{` + onCreate + `"steps":[{"stepId":"a","operationId":"get_refund_request","parameters":{"id":"$input.id"},"outputs":{"c":"$response.body#/channel"}}]}`); code != 201 {
+		t.Errorf("the field channel is still read by its name: %d %s", code, body)
+	}
+}
+
+// onlyCreateDecisions is the option that lets a caller create decision tables and nothing else of them: it may save, it may not read.
+func onlyCreateDecisions(c *config) {
+	ts := []map[string]any{{"name": "create-decision", "resource": "decision",
+		"table": tableOf(`[{"key":"c","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}}]`)}}
+	b, _ := json.Marshal(ts)
+	WithSeed(b)(c)
+}
+
+// TestSaveFindsOnlyTheTablesTheCallerMayRead: a caller who may save flow versions but not read decisions is told "unknown_decision" of a table
+// that is there, by its name and by its id, exactly as of one that is not.
+func TestSaveFindsOnlyTheTablesTheCallerMayRead(t *testing.T) {
+	t.Parallel()
+	_, ts := postgresApp(t, []Interface{RefundRequest{}, Payout{}}, withOpenRules(), withOpenFlowRules(), asAnn)
+	_, tsClosed := postgresApp(t, []Interface{RefundRequest{}, Payout{}}, withOpenFlowRules(), onlyCreateDecisions, asAnn)
+	made := func(url string) (flowID, tableID string) {
+		var f, d struct{ ID string }
+		_, _, b := hdo(t, "POST", url+"/flows", `{"name":"refunds"}`)
+		_ = json.Unmarshal([]byte(b), &f)
+		code, _, b := hdo(t, "POST", url+"/decisions", `{"name":"secret-limits"}`)
+		if err := json.Unmarshal([]byte(b), &d); code != 201 || err != nil {
+			t.Fatalf("decision: %d %s", code, b)
+		}
+		return f.ID, d.ID
+	}
+	saveWith := func(url, flowID, ref string) (int, string) {
+		code, _, b := hdo(t, "POST", url+"/flow_versions", `{"flow_id":"`+flowID+`","definition":{"steps":[{"stepId":"a","operationId":"evaluate_decision","parameters":{"id":"`+ref+`"},"requestBody":{"action":"get"}}]}}`)
+		return code, b
+	}
+	flowID, tableID := made(ts.URL)
+	for _, ref := range []string{"secret-limits", tableID} {
+		if code, body := saveWith(ts.URL, flowID, ref); code != 201 {
+			t.Fatalf("a caller who may read finds %q: %d %s", ref, code, body)
+		}
+	}
+	flowID, tableID = made(tsClosed.URL)
+	for _, ref := range []string{"secret-limits", tableID, "no-such-table", "5b7c0f0e-3a0e-4f35-9d1a-0d6a3a4f9a11"} {
+		code, body := saveWith(tsClosed.URL, flowID, ref)
+		refusedAt(t, code, body, "unknown_decision", "/definition/steps/0/parameters/id")
+		if strings.Contains(body, "secret-limits") || strings.Contains(body, tableID) {
+			t.Errorf("the refusal of %q names the table: %s", ref, body)
+		}
+	}
+}
+
+// TestAnUnreachableExpectWarnsOnlyToItsReader: a save warns expect_unreachable of a call of approve that expects
+// action_refused when no allow row of the table in force of refund_request may judge a patch by a run of the flow, as the judge reads it.
+// A person's edit beside the approve rows (g1 below) warns, so a person's patch row hides nothing; a row of approve and a patch does
+// not, nor a patch row of the flow apart from its approve row. A caller who may not get the decision of refund_request is told nothing either way: the save answers the
+// same whether the hidden table has that row or not. The seed's own save of the flow reads the table it made, so its version warns under
+// that shape whoever may read the table.
+func TestAnUnreachableExpectWarnsOnlyToItsReader(t *testing.T) {
+	t.Parallel()
+	g1 := `[{"key":"staff-writes","when":{"all":[{"field":"$request.action","in":["create","update","patch"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}},` +
+		`{"key":"staff-approves","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}},` +
+		`{"key":"flow","when":{"all":[{"field":"$request.kind","eq":"service"},{"field":"$request.action","in":["get","approve"]}]},"then":{"effect":"allow"}}]`
+	patched := strings.Replace(g1, `"in":["get","approve"]`, `"in":["get","approve","patch"]`, 1)
+	apart := strings.TrimSuffix(g1, "]") + `,{"key":"flow-patches","when":{"all":[{"field":"$request.kind","eq":"service"},{"field":"$request.action","eq":"patch"}]},"then":{"effect":"allow"}}]`
+	def := `{` + onCreate + `"steps":[{"stepId":"a","operationId":"approve_refund_request","parameters":{"id":"$input.id"},"expect":["action_refused"]}]}`
+	for name, c := range map[string]struct {
+		rows        string
+		reads, want bool // the caller may get the decision; ann's save warns
+	}{
+		"a person's edit, read":     {g1, true, true},
+		"a patch row of approve":    {patched, true, false},
+		"a flow's patch apart":      {apart, true, false},
+		"a person's edit, hidden":   {g1, false, false},
+		"a patch row of it, hidden": {patched, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			decisions := withOpenRules()
+			if !c.reads {
+				decisions = onlyCreateDecisions
+			}
+			table, _ := json.Marshal(tableOf(c.rows))
+			seed := seedOf(`{"name":"refunds-access","resource":"refund_request","table":`+string(table)+`}`, `{"name":"seeded","definition":`+def+`}`)
+			_, ts := postgresApp(t, []Interface{RefundRequest{}, Payout{}}, decisions, withOpenFlowRules(), seed, asAnn)
+			_, _, seeded := hdo(t, "GET", ts.URL+"/flow_versions", "")
+			if !strings.Contains(seeded, `"definition"`) || strings.Contains(seeded, fl.WarnExpectUnreachable) != (c.rows == g1) {
+				t.Errorf("the seed's version, with a person's edit %v: %s", c.rows == g1, seeded)
+			}
+			var f struct{ ID string }
+			_, _, b := hdo(t, "POST", ts.URL+"/flows", `{"name":"refunds"}`)
+			_ = json.Unmarshal([]byte(b), &f)
+			code, _, body := hdo(t, "POST", ts.URL+"/flow_versions", `{"flow_id":"`+f.ID+`","definition":`+def+`}`)
+			if code != 201 || strings.Contains(body, fl.WarnExpectUnreachable) != c.want {
+				t.Errorf("ann's save: %d %s, want a warning %v", code, body, c.want)
+			}
+		})
+	}
+}
+
+// TestSaveAsksTheReadOfATableAsTheAgentThatSaves:the question "may the caller read this table" is the caller's with the agent it acts through: a
+// row that refuses the read to whoever acts through bot hides the table from a save made through bot (an app with no WithAuth gives the question
+// the actor of the request, and the agent is part of it).
+func TestSaveAsksTheReadOfATableAsTheAgentThatSaves(t *testing.T) {
+	t.Parallel()
+	noBotReads := func(c *config) {
+		ts := []map[string]any{{"name": "decisions", "resource": "decision", "table": tableOf(`[` + allowRow + `,{"key":"no-bot-reads","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$actor.via","has":"bot"}]},"then":{"effect":"deny"}}]`)}}
+		b, _ := json.Marshal(ts)
+		WithSeed(b)(c)
+	}
+	_, ts := postgresApp(t, []Interface{RefundRequest{}, Payout{}}, withOpenFlowRules(), noBotReads, asTestActor)
+	var f struct{ ID string }
+	_, _, b := hdo(t, "POST", ts.URL+"/flows", `{"name":"refunds"}`)
+	_ = json.Unmarshal([]byte(b), &f)
+	if code, _, b := hdo(t, "POST", ts.URL+"/decisions", `{"name":"secret-limits"}`); code != 201 {
+		t.Fatalf("decision: %d %s", code, b)
+	}
+	save := func(who string) (int, string) {
+		code, _, b := hdo(t, "POST", ts.URL+"/flow_versions", `{"flow_id":"`+f.ID+`","definition":{"steps":[{"stepId":"a","operationId":"evaluate_decision","parameters":{"id":"secret-limits"},"requestBody":{"action":"get"}}]}}`, "X-Test-Actor", who)
+		return code, b
+	}
+	if code, body := save("ann:person"); code != 201 {
+		t.Fatalf("a person who may read finds the table: %d %s", code, body)
+	}
+	code, body := save("ann:agent:bot")
+	refusedAt(t, code, body, "unknown_decision", "/definition/steps/0/parameters/id")
+}
+
+// TestASaveRefusedToTheAgentTellsItNothingOfTheFlows: the question the Hook of flow_versions asks first (may the caller create this) carries the
+// agent, so a row that refuses a create to whoever acts through bot is its answer for a flow that exists and for one that does not: the 422 of the
+// definition, the same text twice or two different ones, is never the bot's to read. An app with no WithAuth gives the question the actor and
+// the agent of the request itself.
+func TestASaveRefusedToTheAgentTellsItNothingOfTheFlows(t *testing.T) {
+	t.Parallel()
+	noBotSaves := func(c *config) {
+		ts := []map[string]any{{"name": "versions", "resource": "flow_version", "table": tableOf(`[` + allowRow + `,{"key":"no-bot","when":{"field":"$actor.via","has":"bot"},"then":{"effect":"deny"}}]`)}}
+		b, _ := json.Marshal(ts)
+		WithSeed(b)(c)
+	}
+	_, ts := postgresApp(t, []Interface{RefundRequest{}, Payout{}}, withOpenFlowRules("flow", "flow_run", "flow_step", "flow_wait"), noBotSaves, asTestActor)
+	var f struct{ ID string }
+	_, _, b := hdo(t, "POST", ts.URL+"/flows", `{"name":"refunds"}`)
+	_ = json.Unmarshal([]byte(b), &f)
+	save := func(who, flow string) (int, string) {
+		code, _, b := hdo(t, "POST", ts.URL+"/flow_versions", `{"flow_id":"`+flow+`","definition":{"steps":[{"stepId":"a","operationId":"create_payout","requestBody":{"amount":1}}]}}`, "X-Test-Actor", who)
+		return code, b
+	}
+	if code, body := save("ann:person", f.ID); code != 201 {
+		t.Fatalf("a person saves: %d %s", code, body)
+	}
+	for _, flow := range []string{f.ID, "0b9c6c3e-5f0e-4a35-8a53-6a1c1d6f3f10"} {
+		if code, body := save("ann:agent:bot", flow); code != 403 || strings.Contains(body, "flow") && !strings.Contains(body, "forbidden") {
+			t.Errorf("an agent the table refuses saves for flow %s: %d %s, want the 403 of the table", flow, code, body)
+		}
+	}
+}
+
+// TestNoFlowIsNamedLikeAnID: a policy names a flow by its name and the judge reads its id, so no flow is named like an id (the twin of
+// TestNoTableIsNamedLikeAnID): the Hook of flows refuses such a name at the create and at a rename.
+func TestNoFlowIsNamedLikeAnID(t *testing.T) {
+	t.Parallel()
+	ts, _ := definitionApp(t)
+	const shaped = "5b7c0f0e-3a0e-4f35-9d1a-0d6a3a4f9a11"
+	code, _, body := hdo(t, "POST", ts.URL+"/flows", `{"name":"`+shaped+`"}`)
+	refusedAt(t, code, body, "bad_name", "/name")
+	var f struct{ ID string }
+	code, _, body = hdo(t, "POST", ts.URL+"/flows", `{"name":"other"}`)
+	if err := json.Unmarshal([]byte(body), &f); code != 201 || err != nil {
+		t.Fatalf("flow: %d %s", code, body)
+	}
+	_, h, _ := hdo(t, "GET", ts.URL+"/flows/"+f.ID, "")
+	code, _, body = hdo(t, "PATCH", ts.URL+"/flows/"+f.ID, `{"name":"`+shaped+`"}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json")
+	refusedAt(t, code, body, "bad_name", "/name")
+}
+
+// TestNoTableIsNamedLikeAnID: a value of the shape of an id is an id only, so a table is never named so: the Hook of decisions refuses such a
+// name at the create and at a rename, and a reference of that shape finds the table of that id, never one of that name.
+func TestNoTableIsNamedLikeAnID(t *testing.T) {
+	t.Parallel()
+	ts, save := definitionApp(t)
+	const shaped = "5b7c0f0e-3a0e-4f35-9d1a-0d6a3a4f9a11"
+	code, _, body := hdo(t, "POST", ts.URL+"/decisions", `{"name":"`+shaped+`"}`)
+	refusedAt(t, code, body, "bad_name", "/name")
+	var d struct{ ID string }
+	code, _, body = hdo(t, "POST", ts.URL+"/decisions", `{"name":"limits"}`)
+	if err := json.Unmarshal([]byte(body), &d); code != 201 || err != nil {
+		t.Fatalf("decision: %d %s", code, body)
+	}
+	_, h, _ := hdo(t, "GET", ts.URL+"/decisions/"+d.ID, "")
+	code, _, body = hdo(t, "PATCH", ts.URL+"/decisions/"+d.ID, `{"name":"`+shaped+`"}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json")
+	refusedAt(t, code, body, "bad_name", "/name")
+	code, body = save(`{"steps":[{"stepId":"a","operationId":"evaluate_decision","parameters":{"id":"` + shaped + `"}}]}`)
+	refusedAt(t, code, body, "unknown_decision", "/definition/steps/0/parameters/id")
+}
+
+// ---- flow_delete_trigger ----
+
+// A delete trigger's run reads the deleted record by the get of a deleted record (the table asked as for a live one, then with
+// IncludeDeleted), as the flow's account; a table that refuses that read makes the same no-run as an unreadable update trigger.
+
+func (w *flowWorld) remove(id string) {
+	w.t.Helper()
+	if code, _, b := hdo(w.t, "DELETE", w.base+"/refunds/"+id, "", "If-Match", w.etag("/refunds/"+id)); code != 200 && code != 204 {
+		w.t.Fatalf("DELETE %s: %d %s", id, code, b)
+	}
+}
+
+// TestADeleteTriggerStartsOneRunOnTheDeletedRow: the run's input is the deleted row, with no document member of the hypermedia answer.
+func TestADeleteTriggerStartsOneRunOnTheDeletedRow(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid := w.crossingFlow("gone", `{"type":"refund.delete","criteria":{"field":"$old.amount","gt":10}}`)
+		small := w.make("/refunds", `{"amount":5}`)
+		big := w.make("/refunds", `{"amount":12,"note":"bye"}`)
+		w.remove(small) // $old.amount is 5: no run
+		w.remove(big)
+		w.waitRuns(fid, 1)
+		w.quiet()
+		runs := w.runsOf(fid, 0)
+		if len(runs) != 1 || runs[0]["record_id"] != big {
+			t.Fatalf("runs %v, want one, for the record that was deleted with amount over 10", runs)
+		}
+		in, _ := runs[0]["input"].(map[string]any)
+		if in["id"] != big || in["note"] != "bye" || in["deleted_at"] == nil || in["amount"] != json.Number("12") && in["amount"] != float64(12) {
+			t.Errorf("input %v, want the deleted row", in)
+		}
+		for k := range in {
+			if k[0] == '_' {
+				t.Errorf("input holds %q, a member of the document", k)
+			}
+		}
+	})
+}
+
+// TestADeleteTriggerOnATableThatRefusesTheRead: the table the flow's account is asked refuses the deleted record (as it refuses the live one): the
+// run is not made and the delivery is done, as for an update trigger whose record the flow cannot read; a record the table allows makes its run.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
+func TestADeleteTriggerOnATableThatRefusesTheRead(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		made := logged(t)
+		fid := w.crossingFlow("gone", `{"type":"refund.delete"}`)
+		activate(t, w.app, "", Refund{}, `[{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}},`+
+			`{"key":"flow","when":{"all":[{"field":"$actor.id","eq":"`+fid+`"},{"field":"note","eq":"ok"}]},"then":{"effect":"allow"}}]`)
+		hidden := w.make("/refunds", `{"amount":12,"note":"hidden"}`)
+		w.remove(hidden)
+		w.quiet() // a delivery that met a transient is not at rest: its retry is due within two polls
+		if runs := w.runsOf(fid, 0); len(runs) != 0 || made("a trigger made no run") != 1 {
+			t.Fatalf("runs %v, no-run lines %d, want none and one", runs, made("a trigger made no run"))
+		}
+		shown := w.make("/refunds", `{"amount":12,"note":"ok"}`)
+		w.remove(shown)
+		if runs := w.waitRuns(fid, 1); runs[0]["record_id"] != shown {
+			t.Errorf("runs %v", runs)
+		}
+	})
+}
+
+// TestARestoreTriggerReadsOld: a restore leaves a live record and replaces the deleted one, which is $old.
+func TestARestoreTriggerReadsOld(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid := w.crossingFlow("back", `{"type":"refund.restore","criteria":{"field":"$old.amount","gt":10}}`)
+		small := w.make("/refunds", `{"amount":5}`)
+		big := w.make("/refunds", `{"amount":12}`)
+		for _, id := range []string{small, big} {
+			w.remove(id)
+			if code, _, b := hdo(t, "POST", w.base+"/refunds/"+id+"/restore", "", "If-Match", `"2"`); code != 200 {
+				t.Fatalf("restore %s: %d %s", id, code, b)
+			}
+		}
+		w.waitRuns(fid, 1)
+		w.quiet()
+		runs := w.runsOf(fid, 0)
+		if len(runs) != 1 || runs[0]["record_id"] != big {
+			t.Fatalf("runs %v, want one, for the record restored with amount over 10", runs)
+		}
+		if in, _ := runs[0]["input"].(map[string]any); in["deleted_at"] != nil {
+			t.Errorf("input %v: a restored record is live", in)
+		}
+	})
+}
+
+// ---- flow_expect ----
+
+// A Shard is paid by a move whose Hook writes another shard: a write of the step's own resource below the step's own judgement.
+type Shard struct{ Schema }
+
+func (Shard) Fields() []Field {
+	return []Field{String("note").MaxLen(20).Optional(), Enum("status").Values("open", "paid").Default("open")}
+}
+func (Shard) Actions() []Action { return []Action{Act("pay").Sets("status", "paid").From("open")} }
+func (Shard) Hook() Hook {
+	return func(ctx context.Context, req Request, _ map[string]any) error {
+		if req.Action != "pay" {
+			return nil
+		}
+		_, err := WriterFrom(ctx).Create("shard", map[string]any{"note": "shadow"})
+		return err
+	}
+}
+
+func init() { rowsOf[reflect.TypeOf(Shard{})] = "[" + allowRow + "]" }
+
+// expectRows are the refund rows of TestARowTheStepExpects: people do everything, the flows of ids do everything, those of reads only get, and
+// three deny rows refuse a pay: locked (an amount over 100, undetermined with none), frozen (the note frozen), and hidden (the note hidden, a
+// get too). locked is named as, a rename.
+func expectRows(ids, reads []string, locked string) string {
+	in := func(l []string) string { b, _ := json.Marshal(l); return string(b) }
+	return `[{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}},` +
+		`{"key":"flows","when":{"field":"$actor.id","in":` + in(ids) + `},"then":{"effect":"allow"}},` +
+		`{"key":"reads","when":{"all":[{"field":"$actor.id","in":` + in(reads) + `},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}},` +
+		`{"key":"` + locked + `","when":{"all":[{"field":"$request.action","eq":"pay"},{"field":"$old.amount","gt":100}]},"then":{"effect":"deny"}},` +
+		`{"key":"frozen","when":{"all":[{"field":"$request.action","eq":"pay"},{"field":"$old.note","eq":"frozen"}]},"then":{"effect":"deny"}},` +
+		`{"key":"hidden","when":{"all":[{"field":"$request.action","in":["get","pay"]},{"field":"note","eq":"hidden"}]},"then":{"effect":"deny"}}]`
+}
+
+// noOf is the outcome.no of the row of node.
+func noOf(w *flowWorld, run, node string) map[string]any {
+	o, _ := w.steps(run)[node]["outcome"].(map[string]any)
+	no, _ := o["no"].(map[string]any)
+	return no
+}
+
+// TestARowTheStepExpects (FlowExpect): a call that lists {"row": k} takes a refusal by the row k of its target's table, judged before
+// the send or in the send's own transaction, as its outcome: failed, kept as not_allowed with the row and the match's mark, read by the later
+// steps as code and row, and nothing written. Every other refusal stays an incident: another row, the default (a lost grant), undetermined by
+// the listed row, the read refused before the send, a nested write of the same table refused by the listed row (a Hook's), another table's
+// refusal naming the key (a Hook's), a 403 with the row on the wire alone, and the row renamed. With no expect the same refusal is judged the
+// same way and is an incident.
+func TestARowTheStepExpects(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := worldOf(t, mk, []Interface{Refund{}, Bill{}, Stub{}, Shard{}}, owned, withOpenFlowRules(), asAnnUnlessOwner)
+		refund := func(body string) string { return w.make("/refunds", body) }
+		a, b, c, d := refund(`{"amount":200,"note":"a"}`), refund(`{"amount":40,"note":"b"}`), refund(`{"amount":40,"note":"frozen"}`), refund(`{"amount":40,"note":"frozen"}`)
+		e, u, h, a2, f := refund(`{"amount":40,"note":"e"}`), refund(`{"note":"u"}`), refund(`{"amount":40,"note":"hidden"}`), refund(`{"amount":200,"note":"a2"}`), refund(`{"amount":40,"note":"f"}`)
+		bill, shard := w.make("/bills", `{}`), w.make("/shards", `{"note":"l"}`)
+
+		// the send's own transaction sees b over 100 (the check before it did not); f's 403 is the wire's alone, naming the row
+		var once sync.Once
+		tap(t, func(next http.Handler, rw http.ResponseWriter, r *http.Request) {
+			switch r.Method + " " + r.URL.Path {
+			case "POST /refunds/" + b + "/pay":
+				once.Do(func() {
+					_, hd, _ := hdo(t, "GET", w.base+"/refunds/"+b, "")
+					if code, _, body := hdo(t, "PATCH", w.base+"/refunds/"+b, `{"amount":200}`, "Content-Type", "application/merge-patch+json", "If-Match", hd.Get("ETag")); code != 200 {
+						t.Errorf("patch b: %d %s", code, body)
+					}
+				})
+			case "POST /refunds/" + f + "/pay":
+				rw.Header().Set("Content-Type", "application/problem+json")
+				rw.WriteHeader(http.StatusForbidden)
+				_ = json.NewEncoder(rw).Encode(map[string]any{"status": 403, "code": "forbidden", "decision": "refund", "row": "locked"})
+				return
+			}
+			next.ServeHTTP(rw, r)
+		})
+
+		pay := func(res, id, expect string) string {
+			return `{"stepId":"pay","operationId":"pay_` + res + `","parameters":{"id":"` + id + `"}` + expect + `}`
+		}
+		after := func(id, row string) string {
+			return `{"stepId":"` + id + `","when":{"all":[{"field":"$steps.pay.code","eq":"not_allowed"},{"field":"$steps.pay.row","eq":"` + row + `"}]},"operationId":"create_refund","requestBody":{"amount":1,"note":"` + id + `"}}`
+		}
+		locked := `,"expect":[{"row":"locked"}]`
+		flows := map[string]string{
+			"before":     defOf(pay("refund", a, locked), after("before", "locked")),
+			"send":       defOf(pay("refund", b, locked), after("send", "locked")),
+			"two":        defOf(pay("refund", c, `,"expect":[{"row":"locked"},{"row":"frozen"}]`), after("two_locked", "locked"), after("two_frozen", "frozen")),
+			"other_row":  defOf(pay("refund", d, locked), after("other_row", "frozen")),
+			"lost":       defOf(pay("refund", e, locked)),
+			"undecided":  defOf(pay("refund", u, locked)),
+			"hidden":     defOf(pay("refund", h, `,"expect":[{"row":"hidden"}]`)),
+			"none":       defOf(pay("refund", a2, "")),
+			"forged":     defOf(pay("refund", f, locked)),
+			"nested":     defOf(pay("shard", shard, locked)),
+			"otherTable": defOf(pay("bill", bill, locked)),
+		}
+		fids, vids, granted := map[string]string{}, map[string]string{}, []string{}
+		for name, def := range flows {
+			fids[name], vids[name] = w.flow(name, def)
+			if name != "lost" {
+				granted = append(granted, fids[name])
+			}
+		}
+		activate(t, w.app, "", Refund{}, expectRows(granted, []string{fids["lost"]}, "locked"))
+		activate(t, w.app, "", Shard{}, `[{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}},`+
+			`{"key":"flow","when":{"all":[{"field":"$actor.id","eq":"`+fids["nested"]+`"},{"field":"$request.action","in":["get","pay","create"]}]},"then":{"effect":"allow"}},`+
+			`{"key":"locked","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","ne":"person"}]},"then":{"effect":"deny"}}]`)
+		activate(t, w.app, "", Bill{}, refundRows(fids["otherTable"]))
+		activate(t, w.app, "", Stub{}, `[`+stubReads+`,{"key":"locked","when":{"field":"$request.action","eq":"create"},"then":{"effect":"deny"}}]`)
+
+		runs := map[string]string{}
+		for name := range flows {
+			runs[name] = w.start(fids[name], vids[name], "bob", "", "k-"+name)
+		}
+		ends := map[string]string{}
+		for name, run := range runs {
+			ends[name] = w.ends(run)
+		}
+
+		// kept: before the send (refused_before_send_goes_on), in the send (gl_lock_race_goes_on), and which of two rows (two_rows_read_apart)
+		for name, want := range map[string]map[string]string{"before": {"before": fl.StepCompleted}, "send": {"send": fl.StepCompleted},
+			"two": {"two_locked": fl.StepSkipped, "two_frozen": fl.StepCompleted}} {
+			run := runs[name]
+			if ends[name] != fl.RunCompleted {
+				t.Errorf("%s: the run is %s: %v", name, ends[name], w.steps(run))
+				continue
+			}
+			no := noOf(w, run, "pay")
+			row := "locked"
+			if name == "two" {
+				row = "frozen"
+			}
+			if statusOf(w, run, "pay") != fl.StepFailed || no["code"] != fl.IncidentNotAllowed || no["row"] != row || no[fl.ExpectedKey] != true || no["status"] != float64(403) || len(no) != 4 { // no table, version or near
+				t.Errorf("%s: the step keeps %v", name, no)
+			}
+			for node, st := range want {
+				if got := statusOf(w, run, node); got != st {
+					t.Errorf("%s: %s is %q, want %q: %v", name, node, got, st, w.steps(run))
+				}
+			}
+		}
+		for _, id := range []string{a, b, c} { // an expected refusal pays nothing
+			if _, m := w.call("GET", "/refunds/"+id, ""); m["status"] != "open" {
+				t.Errorf("the refused refund %s is %v", id, m["status"])
+			}
+		}
+
+		// incidents: the step keeps no mark, whatever row it names
+		for name, row := range map[string]string{"other_row": "frozen", "lost": "", "undecided": "", "hidden": "", "none": "locked", "forged": "", "nested": "", "otherTable": ""} {
+			run := runs[name]
+			no := noOf(w, run, "pay")
+			if ends[name] != fl.RunIncident || statusOf(w, run, "pay") != fl.StepFailed || no[fl.ExpectedKey] != nil || no["row"] != nilIfEmpty(row) {
+				t.Errorf("%s: the run is %s, the step keeps %v", name, ends[name], no)
+			}
+			if name == "other_row" && statusOf(w, run, "other_row") != "" {
+				t.Errorf("other_row: a later step ran: %v", w.steps(run))
+			}
+		}
+		if no := noOf(w, runs["hidden"], "pay"); no["code"] != fl.IncidentReadRefused {
+			t.Errorf("hidden: %v", no)
+		}
+		// expect changes no judgement: the same refusal with and without it, the mark alone apart (Law 4)
+		if b, n := noOf(w, runs["before"], "pay"), noOf(w, runs["none"], "pay"); b["code"] != n["code"] || b["row"] != n["row"] || b["status"] != n["status"] || len(b) != len(n)+1 {
+			t.Errorf("with expect %v, without %v", b, n)
+		}
+
+		// renamed_row_incident: the row is held now; the step that lists locked meets it as another row
+		activate(t, w.app, "", Refund{}, expectRows(granted, []string{fids["lost"]}, "held"))
+		run := w.start(fids["before"], vids["before"], "bob", "", "k-renamed")
+		if got := w.ends(run); got != fl.RunIncident || noOf(w, run, "pay")["row"] != "held" || noOf(w, run, "pay")[fl.ExpectedKey] != nil {
+			t.Errorf("a renamed row: %s %v", got, w.steps(run))
+		}
+	})
+}
+
+// TestAnOkEvaluateReadsNoRow (FlowExpect `lift`: an ok answer's code and row are empty): a table asked with `expect` answers deny
+// by its row short, and the step completes; a later step reads its row as NULL, not the answering row (which the step row keeps), so the
+// branch of a refusal does not run and the run ends completed.
+func TestAnOkEvaluateReadsNoRow(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk, withOpenFlowRules("decision"))
+		_, page := w.call("GET", "/decisions?resource=refund", "")
+		items, _ := page["items"].([]any)
+		if len(items) != 1 {
+			t.Fatalf("the table of the refunds: %v", page)
+		}
+		name, _ := items[0].(map[string]any)["name"].(string)
+		check := `{"stepId":"check","operationId":"evaluate_decision","parameters":{"id":"` + name + `"},"requestBody":{"record_id":"$steps.mk.rid","action":"pay"},` +
+			`"outputs":{"effect":"$response.body#/effect"},"expect":[{"row":"short"}]}`
+		branch := func(id, op string) string {
+			return `{"stepId":"` + id + `","when":{"field":"$steps.check.row","` + op + `":null},"operationId":"create_refund","requestBody":{"amount":1}}`
+		}
+		fid, vid := w.flow("refund", defT(stepMk, check, branch("refused", "ne"), branch("answered", "eq")))
+		activate(t, w.app, "", Refund{}, shortPayDenied(fid))
+		run := w.startIn(map[string]any{"amount": 40}, fid, vid, "bob", "", "k40")
+		if s := w.ends(run); s != fl.RunCompleted {
+			t.Fatalf("%s: %v", s, w.steps(run))
+		}
+		ok, _ := w.steps(run)["check"]["outcome"].(map[string]any)["ok"].(map[string]any)
+		if statusOf(w, run, "check") != fl.StepCompleted || ok["effect"] != "deny" || ok["row"] != "short" {
+			t.Errorf("check: %v", w.steps(run)["check"])
+		}
+		if r, a := statusOf(w, run, "refused"), statusOf(w, run, "answered"); r != fl.StepSkipped || a != fl.StepCompleted {
+			t.Errorf("refused %q, answered %q: %v", r, a, w.steps(run))
+		}
+	})
+}
+
+// TestExpectRowSaveChecks (FlowExpect.saved_no_bare): a call lists {"row": k} beside its codes, and a later step reads its code and row;
+// a step that expects names no output code or row of its own. The refusals are in saveRefusals.
+func TestExpectRowSaveChecks(t *testing.T) {
+	t.Parallel()
+	_, save := definitionApp(t)
+	ok := `{` + onCreate + `"steps":[{"stepId":"a","operationId":"approve_refund_request","parameters":{"id":"$input.id"},"expect":["action_refused",{"row":"needs-two"}]},` +
+		`{"stepId":"b","when":{"all":[{"field":"$steps.a.code","eq":"not_allowed"},{"field":"$steps.a.row","eq":"needs-two"}]},"delay":"1h"}]}`
+	if code, body := save(ok); code != 201 {
+		t.Fatalf("an expect of a row: %d %s", code, body)
+	}
+	for name, def := range map[string]string{
+		"an output named code": `{"steps":[{"stepId":"a","operationId":"get_refund_request","parameters":{"id":"x"},"outputs":{"code":"$response.body#/status"},"expect":[{"row":"k"}]}]}`,
+		"an output named row":  `{"steps":[{"stepId":"a","operationId":"get_refund_request","parameters":{"id":"x"},"outputs":{"row":"$response.body#/status"},"expect":["action_refused"]}]}`,
+	} {
+		code, body := save(def)
+		if !strings.Contains(body, `"code":"bad_name"`) {
+			t.Errorf("%s: %d %s", name, code, body)
+		}
+	}
+}
+
+// ---- flow_fold ----
+
+// A flow folds with the fold of the app, as a table row does: the criteria of its trigger and the `when` of its steps judge
+// `fold` of a literal with WithSearchFold, never with DefaultFold alone. The app's fold maps "đ" to "d" (DefaultFold leaves it), so "Đức" folds to
+// "duc" in the app and to "đuc" by default: a refund noted "duc" starts the flow only in the app that has the fold.
+func TestAFlowFoldsWithTheFoldOfTheApp(t *testing.T) {
+	t.Parallel()
+	own := func(s string) string { return strings.NewReplacer("đ", "d").Replace(model.DefaultFold(s)) }
+	for _, custom := range []bool{false, true} {
+		onPostgres(t, func(t *testing.T, mk appMaker) {
+			var opts []Option
+			if custom {
+				opts = append(opts, WithSearchFold(own))
+			}
+			w := newFlowWorld(t, mk, opts...)
+			def := `{"trigger":{"type":"refund.create","criteria":{"field":"$input.note","eq":{"fold":["Đức"]}}},"steps":[` +
+				`{"stepId":"hold","delay":"1s","when":{"field":"$input.note","eq":{"fold":["Đức"]}}}]}`
+			fid, vid := w.flow("folds", def)
+			w.rows(fid)
+			w.activateVersion(vid)
+			w.make("/refunds", `{"amount":7,"note":"duc"}`)
+			if !custom {
+				w.quiet()
+				if runs := w.runsOf(fid, 0); len(runs) != 0 {
+					t.Fatalf("the default fold makes %v of Đức and the note is duc: %d runs, want none", model.DefaultFold("Đức"), len(runs))
+				}
+				return
+			}
+			run := w.waitRuns(fid, 1)[0]["id"].(string)
+			if got := w.ends(run); got != fl.RunCompleted || w.steps(run)["hold"]["status"] != "completed" {
+				t.Errorf("the run is %s, its steps %v: the `when` must fold as the criteria do", got, w.steps(run))
+			}
+		})
+	}
+}
+
+// ---- flow_list ----
+
+// The list step (docs/flow.md "a list"): a call of a list operation keeps the ids it lists, in the order of its sort, and the first; it reads
+// through the public list as the flow's account, as an each's snapshot does, at most z0.flow.each_max records, and a drive past it never lists again.
+
+// ListRow is a record a list step lists: a batch to filter by, a rank to sort by, a note that no step keeps.
+type ListRow struct{ Schema }
+
+func (ListRow) Fields() []Field {
+	return []Field{String("batch").MaxLen(10).Filter(), Int("rank").Min(0).Sort(), String("note").MaxLen(20)}
+}
+
+func init() { rowsOf[reflect.TypeOf(ListRow{})] = "[" + allowRow + "]" }
+
+const (
+	// pickTop lists the rows of batch b, the highest rank first.
+	pickTop = `{"stepId":"pick","operationId":"list_list_rows","parameters":{"batch":"b","sort":"-rank"}}`
+	// gotRank reads the rank of the first, by its id.
+	gotRank = `{"stepId":"got","operationId":"get_list_row","parameters":{"id":"$steps.pick.first"},"outputs":{"rank":"$response.body#/rank"}}`
+	// mkRank makes a refund of that rank.
+	mkRank = `{"stepId":"mk","operationId":"create_refund","requestBody":{"amount":"$steps.got.rank"}}`
+)
+
+// listWorld is a flowWorld with the list rows, where a list holds at most most records.
+func listWorld(t *testing.T, mk appMaker, most string) *flowWorld {
+	t.Helper()
+	return worldOf(t, mk, []Interface{Refund{}, ListRow{}}, owned, withOpenFlowRules(), asAnnUnlessOwner, plugSettings(sMax), withSource(map[string]string{"z0.flow.each_max": most}))
+}
+
+// listRows makes a list row of each rank in the batch, and answers their ids.
+func (w *flowWorld) listRows(batch string, ranks ...int) []string {
+	w.t.Helper()
+	var ids []string
+	for _, r := range ranks {
+		ids = append(ids, w.make("/list_rows", fmt.Sprintf(`{"batch":%q,"rank":%d,"note":"n%d"}`, batch, r, r)))
+	}
+	return ids
+}
+
+// TestAListStepSaves: a list step with an equality, a range and a sort is saved; a later step reads its first as an id and its ids as a set, another
+// gives the first to an edge of the listed resource, and another filters by a reference and sorts by updated_at. The refusals are the rows of
+// saveRefusals ("a list, ...", "the first of another, ...", "a list in an each": no list step is in an each's body).
+func TestAListStepSaves(t *testing.T) {
+	t.Parallel()
+	_, save := definitionApp(t)
+	const ok = `{` + onCreate + `"steps":[{"stepId":"l","operationId":"list_refund_requests","parameters":{"status":"approved","sort":"-created_at"}},` +
+		`{"stepId":"g","when":{"all":[{"field":"$steps.l.first","ne":null},{"field":"$steps.l.ids","has":{"ref":"$input.id"}}]},"operationId":"get_refund_request","parameters":{"id":"$steps.l.first"}},` +
+		`{"stepId":"p","operationId":"create_payout","requestBody":{"refund_request_id":{"ref":"$steps.l.first"},"amount":1}},` +
+		`{"stepId":"m","operationId":"list_refund_requests","parameters":{"status":"$input.status","sort":"updated_at"}}]}`
+	if code, body := save(ok); code != 201 {
+		t.Fatalf("a list step: %d %s", code, body)
+	}
+}
+
+// TestAListStepKeepsTheIdsOnlyInTheOrderOfItsSort: the row of the step keeps the ids of the batch, highest rank first, and the first, and no other
+// field of a record (the rank and the note stay out); the step after reads the first's rank by its id, and the run pays it.
+func TestAListStepKeepsTheIdsOnlyInTheOrderOfItsSort(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := listWorld(t, mk, "10")
+		ids := w.listRows("b", 2, 9, 5)
+		w.listRows("other", 99)
+		in := `{"stepId":"in","when":{"field":"$steps.pick.ids","has":{"ref":"$steps.pick.first"}},"operationId":"create_refund","requestBody":{"amount":1}}`
+		run := w.eachRun(defOf(pickTop, gotRank, mkRank, in), "k1")
+		if got := w.ends(run); got != fl.RunCompleted {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		want := fmt.Sprintf(`{"ok":{"first":%q,"ids":[%q,%q,%q]}}`, ids[1], ids[1], ids[2], ids[0])
+		if got := mustJSON(w.steps(run)["pick"]["outcome"]); got != want {
+			t.Errorf("the list step kept %s, want %s", got, want)
+		}
+		if got := w.amounts(); !slices.Equal(got, []float64{1, 9}) {
+			t.Errorf("the refunds %v, want the rank of the first, 9, and 1 of the step that reads the ids as a set", got)
+		}
+	})
+}
+
+// TestAListStepReadsAsTheFlow: the list is the flow's, through the read filter of the table in force: a row the flow may not list (its note is
+// hidden) is not in the ids, though it sorts first, and the first is the one it may list.
+func TestAListStepReadsAsTheFlow(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := listWorld(t, mk, "10")
+		ids := w.listRows("b", 1, 2)
+		hidden := w.make("/list_rows", `{"batch":"b","rank":3,"note":"hidden"}`)
+		fid, vid := w.flow("list", defOf(pickTop))
+		w.rows(fid)
+		activate(t, w.app, "", ListRow{}, `[{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}},`+
+			`{"key":"flow","when":{"all":[{"field":"$actor.id","eq":"`+fid+`"},{"field":"note","ne":"hidden"}]},"then":{"effect":"allow"}}]`)
+		run := w.start(fid, vid, "bob", "", "k1")
+		if got := w.ends(run); got != fl.RunCompleted {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		out := mustJSON(w.steps(run)["pick"]["outcome"])
+		if want := fmt.Sprintf(`{"ok":{"first":%q,"ids":[%q,%q]}}`, ids[1], ids[1], ids[0]); out != want || strings.Contains(out, hidden) {
+			t.Errorf("the list step kept %s, want %s: the hidden row is not the flow's to list", out, want)
+		}
+	})
+}
+
+// TestAListStepOverTheBoundIsAnIncidentNeverAPrefix: a list of more records than each_max is the incident each_too_many at the step, its one row,
+// and no step after it runs; a list of exactly the bound keeps every id.
+func TestAListStepOverTheBoundIsAnIncidentNeverAPrefix(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := listWorld(t, mk, "2")
+		w.listRows("b", 1, 2, 3)
+		w.listRows("fit", 1, 2)
+		run := w.eachRun(defOf(pickTop, gotRank, mkRank), "k1")
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		if r := w.run(run); r["incident_code"] != fl.IncidentEachTooMany || r["node"] != "pick" {
+			t.Errorf("the incident is %v at %v", r["incident_code"], r["node"])
+		}
+		if st := w.steps(run); len(st) != 1 || codeOf(st["pick"]) != fl.IncidentEachTooMany || len(w.refunds()) != 0 {
+			t.Errorf("rows %v, %d refunds: nothing runs past a list that is too long", st, len(w.refunds()))
+		}
+		run = w.eachRun(defOf(strings.Replace(pickTop, `"b"`, `"fit"`, 1), gotRank, mkRank), "k2")
+		if got := w.ends(run); got != fl.RunCompleted || !slices.Equal(w.amounts(), []float64{2}) {
+			t.Errorf("%s: %v, rows %v", got, w.amounts(), w.steps(run))
+		}
+		var o struct{ Ok struct{ IDs []string } }
+		if out := mustJSON(w.steps(run)["pick"]["outcome"]); json.Unmarshal([]byte(out), &o) != nil || len(o.Ok.IDs) != 2 {
+			t.Errorf("a list of the bound keeps %s, want its two ids", out)
+		}
+	})
+}
+
+// TestAListStepIsOneSnapshot (Lean FlowEach.snapshot_whole_or_incident: the list is the answer of one instant, whole):
+// a list of more than one page (200), sorted by a field that a write changes between the first page and the second, keeps every id once, in the
+// order the first page's instant had: the record moved past the cursor is not read again on the second page.
+func TestAListStepIsOneSnapshot(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := listWorld(t, mk, "300")
+		ranks := make([]int, 205)
+		for i := range ranks {
+			ranks[i] = i + 1
+		}
+		ids := w.listRows("b", ranks...)
+		top := ids[len(ids)-1] // the highest rank: the first of the first page
+		var moved atomic.Bool
+		tap(t, func(next http.Handler, rw http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(rw, r)
+			if r.Method == "GET" && r.URL.Path == "/list_rows" && r.URL.Query().Get("cursor") == "" && moved.CompareAndSwap(false, true) {
+				if _, err := w.pool.Exec(t.Context(), `UPDATE list_rows SET rank = 0 WHERE id = $1`, top); err != nil { // after the cursor now
+					t.Error(err)
+				}
+			}
+		})
+		run := w.eachRun(defOf(pickTop), "k1")
+		if got := w.ends(run); got != fl.RunCompleted {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		var o struct{ Ok struct{ IDs []string } }
+		if err := json.Unmarshal([]byte(mustJSON(w.steps(run)["pick"]["outcome"])), &o); err != nil {
+			t.Fatal(err)
+		}
+		want := slices.Clone(ids)
+		slices.Reverse(want)
+		if !moved.Load() || !slices.Equal(o.Ok.IDs, want) {
+			t.Errorf("moved %v: the list kept %d ids, want the %d of the first page's instant, each once, the moved one first", moved.Load(), len(o.Ok.IDs), len(want))
+		}
+	})
+}
+
+// TestARefusedListIsAnIncident: a list step has no expect, so a refused list is an incident at the step, its one failed row keeping the status
+// and the code: a 403 is not_allowed, any other refusal read_refused; nothing after it runs.
+func TestARefusedListIsAnIncident(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		var mu sync.Mutex
+		status := 0
+		tap(t, func(next http.Handler, rw http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			s := status
+			mu.Unlock()
+			if r.Method == "GET" && r.URL.Path == "/list_rows" {
+				problem(rw, s, "refused")
+				return
+			}
+			next.ServeHTTP(rw, r)
+		})
+		w := listWorld(t, mk, "10")
+		w.listRows("b", 1)
+		for i, c := range []struct {
+			status int
+			why    string
+		}{{http.StatusForbidden, fl.IncidentNotAllowed}, {http.StatusNotFound, fl.IncidentReadRefused}} {
+			mu.Lock()
+			status = c.status
+			mu.Unlock()
+			run := w.eachRun(defOf(pickTop, gotRank, mkRank), fmt.Sprint("k", i))
+			if got := w.ends(run); got != fl.RunIncident {
+				t.Fatalf("%s: %v", got, w.steps(run))
+			}
+			if r := w.run(run); r["incident_code"] != c.why || r["node"] != "pick" {
+				t.Errorf("a list refused %d: the incident is %v at %v, want %s", c.status, r["incident_code"], r["node"], c.why)
+			}
+			if st := w.steps(run); len(st) != 1 || st["pick"]["status"] != fl.StepFailed || codeOf(st["pick"]) != c.why {
+				t.Errorf("a list refused %d: rows %v", c.status, st)
+			}
+		}
+		if n := len(w.refunds()); n != 0 {
+			t.Errorf("%d refunds after a refused list", n)
+		}
+	})
+}
+
+// TestAnEmptyListHasANullFirst: a list of no record is no refusal: the step is completed with no id and a NULL first, a `when` on the first decides
+// the steps after it (the one that reads an id is skipped, the one for none runs), and the run is done.
+func TestAnEmptyListHasANullFirst(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := listWorld(t, mk, "10")
+		w.listRows("other", 1)
+		some := `{"stepId":"some","when":{"field":"$steps.pick.first","ne":null},"operationId":"create_refund","requestBody":{"amount":1}}`
+		none := `{"stepId":"none","when":{"field":"$steps.pick.first","eq":null},"operationId":"create_refund","requestBody":{"amount":7}}`
+		run := w.eachRun(defOf(pickTop, some, none), "k1")
+		if got := w.ends(run); got != fl.RunCompleted {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		st := w.steps(run)
+		if got := mustJSON(st["pick"]["outcome"]); got != `{"ok":{"first":null,"ids":[]}}` || st["pick"]["status"] != fl.StepCompleted {
+			t.Errorf("an empty list kept %v %s", st["pick"]["status"], got)
+		}
+		if st["some"]["status"] != fl.StepSkipped || !slices.Equal(w.amounts(), []float64{7}) {
+			t.Errorf("some is %v, refunds %v: want it skipped and the refund of none", st["some"]["status"], w.amounts())
+		}
+	})
+}
+
+// TestAListStepIsNeverListedAgain: the step after the list is refused once (the vendor), and the run is an incident; a row made since sorts first.
+// The retry goes on from the stored ids: the list is read once in all, and the refund is the rank of the first it kept, not of the new row.
+func TestAListStepIsNeverListedAgain(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		var mu sync.Mutex
+		lists, fail := 0, true
+		tap(t, func(next http.Handler, rw http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			if r.Method == "GET" && r.URL.Path == "/list_rows" {
+				lists++
+			}
+			refuse := fail && r.Method == "POST" && r.URL.Path == "/refunds"
+			mu.Unlock()
+			if refuse {
+				problem(rw, 400, "invalid_record")
+				return
+			}
+			next.ServeHTTP(rw, r)
+		})
+		w := listWorld(t, mk, "10")
+		w.listRows("b", 4, 8)
+		run := w.eachRun(defOf(pickTop, gotRank, mkRank), "k1")
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		if r := w.run(run); r["incident_code"] != "invalid_record" || r["node"] != "mk" {
+			t.Fatalf("incident %v at %v", r["incident_code"], r["node"])
+		}
+		w.listRows("b", 50) // made after the list
+		mu.Lock()
+		fail = false
+		mu.Unlock()
+		if code, m := w.call("POST", "/flow_runs/"+run+"/retry", "", "If-Match", w.etag("/flow_runs/"+run)); code != 200 {
+			t.Fatalf("retry: %d %v", code, m)
+		}
+		if got := w.ends(run); got != fl.RunCompleted {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if lists != 1 || !slices.Equal(w.amounts(), []float64{8}) || len(w.stepRows(run, "pick")) != 1 {
+			t.Errorf("%d reads of the list, refunds %v, %d rows of the list step: want one read, the rank 8 it kept, one row", lists, w.amounts(), len(w.stepRows(run, "pick")))
+		}
+	})
+}
+
+// ---- flow_moves ----
+
+// The moves of a run an operator makes and the run's token (docs/flow.md, "Retry and terminate"): retry, terminate, and the refusal of a send that meets a
+// run that no longer runs.
+
+// recA and recB are two records a flow of one run per record starts from.
+const (
+	recA = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+	recB = "9f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f"
+)
+
+// move asks the move of the run as ann and answers its status.
+func (w *flowWorld) move(run, name string) int {
+	w.t.Helper()
+	code, m := w.call("POST", "/flow_runs/"+run+"/"+name, "", "If-Match", w.etag("/flow_runs/"+run))
+	if code != 200 {
+		w.t.Logf("the move %s: %d %v", name, code, m)
+	}
+	return code
+}
+
+// stepRows are the rows of one node of the run, by try.
+func (w *flowWorld) stepRows(run, node string) []map[string]any {
+	w.t.Helper()
+	_, page := w.call("GET", "/flow_steps?limit=100&flow_run_id="+run, "")
+	items, _ := page["items"].([]any)
+	var out []map[string]any
+	for _, x := range items {
+		if m, _ := x.(map[string]any); m["node"] == node {
+			out = append(out, m)
+		}
+	}
+	slices.SortFunc(out, func(a, b map[string]any) int { return int(a["try"].(float64)) - int(b["try"].(float64)) })
+	return out
+}
+
+// effects are the refunds a step made (amount 40), which the refund waited for (amount 100) is not.
+func (w *flowWorld) effects() (n int) {
+	for _, r := range w.refunds() {
+		if r["amount"] == float64(40) {
+			n++
+		}
+	}
+	return n
+}
+
+// refuseSends answers every POST /refunds with a refusal of the api (422, a code of its own) until the returned function is called, and notes the keys.
+func refuseSends(t *testing.T, keys *[]string) (allow func()) {
+	var mu sync.Mutex
+	refuse := true
+	tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || !strings.HasPrefix(r.URL.Path, "/refunds") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		mu.Lock()
+		*keys = append(*keys, r.Header.Get("Idempotency-Key"))
+		no := refuse
+		mu.Unlock()
+		if no {
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_, _ = w.Write([]byte(`{"code":"nope"}`))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+	return func() { mu.Lock(); refuse = false; mu.Unlock() }
+}
+
+// TestRetryTryPlusOne: the step of an incident is sent again as try 2 under the key run:step:2 (a new row, the refused one stays), and the run goes on to
+// its end; the first try had no effect.
+func TestRetryTryPlusOne(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		var keys []string
+		allow := refuseSends(t, &keys)
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("refund", defOf(mkStep))
+		w.rows(fid)
+		run := w.start(fid, vid, "bob", "", "k1")
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		allow()
+		if code := w.move(run, "retry"); code != 200 {
+			t.Fatalf("retry: %d", code)
+		}
+		eventually(t, "the run is done", func() bool { return w.run(run)["status"] == fl.RunCompleted })
+		rows := w.stepRows(run, "mk")
+		if len(rows) != 2 || rows[0]["try"] != float64(1) || rows[0]["status"] != fl.StepFailed || rows[1]["try"] != float64(2) || rows[1]["status"] != fl.StepCompleted {
+			t.Fatalf("the rows of the step: %v", rows)
+		}
+		if want := []string{run + ":mk:1", run + ":mk:2"}; !slices.Equal(keys, want) {
+			t.Errorf("keys %v, want %v", keys, want)
+		}
+		if n := w.effects(); n != 1 {
+			t.Errorf("%d effects", n)
+		}
+		if w.run(run)["try"] != float64(2) {
+			t.Errorf("the run is at try %v", w.run(run)["try"])
+		}
+		if w.run(run)["compensation_started"] != false { // a retry of an incident that never compensated goes forward and leaves the mark alone
+			t.Errorf("the mark is %v", w.run(run)["compensation_started"])
+		}
+	})
+}
+
+// TestRetryOfAnUnknownStepRefused: a step whose send landed and whose answer never came, past its key window, is `outcome_unknown`. A retry would make a
+// new try under a new key with no read that can find the effect, and pay twice: it is refused, and the effect is made once.
+func TestRetryOfAnUnknownStepRefused(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		tuneOf(t).FlowPoll.Set(40 * time.Millisecond)
+		tuneOf(t).FlowKeyWindow.Set(300 * time.Millisecond)
+		t.Cleanup(func() { tuneOf(t).FlowPoll.Set(0); tuneOf(t).FlowKeyWindow.Set(0) })
+		var mu sync.Mutex
+		first := true
+		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
+			if r.Method != "POST" || r.URL.Path != "/refunds" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			mu.Lock()
+			lands := first
+			first = false
+			mu.Unlock()
+			if lands {
+				next.ServeHTTP(httptest.NewRecorder(), r) // the first send lands and its answer is lost; the later ones never arrive
+			}
+			w.WriteHeader(http.StatusServiceUnavailable)
+		})
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("refund", defOf(mkStep))
+		w.rows(fid)
+		run := w.start(fid, vid, "bob", "", "k1")
+		w.until(run, fl.RunIncident)
+		if rows := w.stepRows(run, "mk"); len(rows) != 1 || rows[0]["status"] != fl.StepFailed || !strings.Contains(mustJSON(rows[0]["outcome"]), fl.IncidentOutcomeUnknown) {
+			t.Fatalf("the step is not unknown: %v", rows)
+		}
+		code, m := w.call("POST", "/flow_runs/"+run+"/retry", "", "If-Match", w.etag("/flow_runs/"+run))
+		if code != 422 || !strings.Contains(mustJSON(m), fl.IncidentOutcomeUnknown) {
+			t.Errorf("retry: %d %v", code, m)
+		}
+		time.Sleep(300 * time.Millisecond)
+		if r := w.run(run); r["status"] != fl.RunIncident || r["try"] != float64(1) || len(w.stepRows(run, "mk")) != 1 || w.effects() != 1 {
+			t.Errorf("the run is %v at try %v, %d rows of the step, %d effects", r["status"], r["try"], len(w.stepRows(run, "mk")), w.effects())
+		}
+	})
+}
+
+// TestRetryReadsBeforeTheNewTry: a retry reads the record the step acts on again before it makes the new try: the version the new row keeps is the
+// one the record has now, so a call that needs If-Match is not sent with the version of the first try.
+func TestRetryReadsBeforeTheNewTry(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		var keys []string
+		allow := refuseSends(t, &keys)
+		w := newFlowWorld(t, mk)
+		target := w.make("/refunds", `{"amount":40}`)
+		fid, vid := w.flow("refund", defOf(payStep(target)))
+		w.rows(fid)
+		run := w.start(fid, vid, "bob", "", "k1")
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		_, h, _ := hdo(t, "GET", w.base+"/refunds/"+target, "")
+		if code, _, b := hdo(t, "PATCH", w.base+"/refunds/"+target, `{"note":"seen"}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json"); code != 200 {
+			t.Fatalf("PATCH: %d %s", code, b)
+		}
+		allow()
+		if code := w.move(run, "retry"); code != 200 {
+			t.Fatalf("retry: %d", code)
+		}
+		eventually(t, "the run is done", func() bool { return w.run(run)["status"] == fl.RunCompleted })
+		rows := w.stepRows(run, "pay")
+		if len(rows) != 2 || rows[0]["if_match"] == rows[1]["if_match"] {
+			t.Fatalf("the rows keep the version of the record they read: %v", rows)
+		}
+		if _, m := w.call("GET", "/refunds/"+target, ""); m["status"] != "paid" {
+			t.Errorf("the refund is %v", m["status"])
+		}
+	})
+}
+
+// TestRetryTimedOutWait: the retry of a wait that timed out registers a new wait, try 2, with a fresh deadline; the run then goes on when the record
+// is paid. The first wait stays as it ended.
+func TestRetryTimedOutWait(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		w := newFlowWorld(t, mk)
+		rec := w.refund(`{"amount":100}`)
+		_, run := w.waitOn(waitDef(paidUntil, "1s"), rec)
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v %v", got, w.steps(run), w.waits(run))
+		}
+		first := w.waits(run)[0]
+		if code := w.move(run, "retry"); code != 200 {
+			t.Fatalf("retry: %d", code)
+		}
+		eventually(t, "a second wait", func() bool { return len(w.waits(run)) == 2 })
+		w.pay(rec)
+		eventually(t, "the run is done", func() bool { return w.run(run)["status"] == fl.RunCompleted })
+		ws := w.waits(run)
+		slices.SortFunc(ws, func(a, b map[string]any) int { return int(a["try"].(float64)) - int(b["try"].(float64)) })
+		if len(ws) != 2 || ws[0]["status"] != fl.WaitTimedOut || ws[1]["status"] != fl.WaitMatched || ws[1]["try"] != float64(2) {
+			t.Fatalf("the waits: %v", ws)
+		}
+		d1, _ := time.Parse(time.RFC3339Nano, first["deadline"].(string))
+		d2, _ := time.Parse(time.RFC3339Nano, ws[1]["deadline"].(string))
+		if !d2.After(d1) {
+			t.Errorf("the new deadline %v is not after the old %v", d2, d1)
+		}
+		if rows := w.stepRows(run, "approval"); len(rows) != 2 || rows[0]["status"] != fl.StepFailed || rows[1]["status"] != fl.StepCompleted {
+			t.Errorf("the rows of the wait step: %v", rows)
+		}
+		if n := w.effects(); n != 1 {
+			t.Errorf("%d effects", n)
+		}
+	})
+}
+
+// TestTerminateWhileWaiting: terminate of a run that waits ends it and cancels its wait in the same write; a later approval wakes nothing and
+// no step is made.
+func TestTerminateWhileWaiting(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		w := newFlowWorld(t, mk)
+		rec := w.refund(`{"amount":100}`)
+		_, run := w.waitOn(waitDef(paidUntil, "1h"), rec)
+		eventually(t, "the run waits", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
+		if code := w.move(run, "terminate"); code != 200 {
+			t.Fatalf("terminate: %d", code)
+		}
+		if got, ws := w.run(run)["status"], w.waitStatus(run); got != fl.RunTerminated || ws != fl.WaitCancelled {
+			t.Fatalf("the run is %v, its wait %v", got, ws)
+		}
+		w.pay(rec)
+		time.Sleep(600 * time.Millisecond) // several polls
+		if got, ws := w.run(run)["status"], w.waitStatus(run); got != fl.RunTerminated || ws != fl.WaitCancelled || len(w.steps(run)) != 0 || w.effects() != 0 {
+			t.Errorf("a later approval changed the run %v, its wait %v, steps %v, effects %d", got, ws, w.steps(run), w.effects())
+		}
+	})
+}
+
+// TestTerminateWindows: a terminate that commits between the settle of a wait and the send makes no effect, wherever it falls: before the settle,
+// between the settle and the row of the step, between the row and the send; after the send the effect is there, once. The effects are counted by
+// what the step made; the send that meets the stopped run is refused and its step stays unknown.
+func TestTerminateWindows(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		at    string
+		want  int
+		check func(t *testing.T, w *flowWorld, run string)
+	}{
+		{"before the settle", 0, nil},
+		{"between the settle and the step row", 0, func(t *testing.T, w *flowWorld, run string) {
+			if rows := w.stepRows(run, "mk"); len(rows) != 0 {
+				t.Errorf("a step row was made for a stopped run: %v", rows)
+			}
+		}},
+		{"between the step row and the send", 0, func(t *testing.T, w *flowWorld, run string) {
+			if rows := w.stepRows(run, "mk"); len(rows) != 1 || rows[0]["status"] != fl.StepActive || rows[0]["outcome"] != nil {
+				t.Errorf("the step stays unknown: %v", rows)
+			}
+		}},
+		{"after the send", 1, nil},
+	} {
+		t.Run(c.at, func(t *testing.T) {
+			onPostgres(t, func(t *testing.T, mk appMaker) {
+				quickPoll(t)
+				var mu sync.Mutex
+				var run string
+				var world *flowWorld
+				var fired bool
+				once := func() bool { mu.Lock(); defer mu.Unlock(); f := fired; fired = true; return !f }
+				stop := func() {
+					mu.Lock()
+					id, w := run, world
+					mu.Unlock()
+					if code := w.move(id, "terminate"); code != 200 {
+						t.Errorf("terminate: %d", code)
+					}
+				}
+				tap(t, func(next http.Handler, wr http.ResponseWriter, r *http.Request) {
+					body, _ := io.ReadAll(r.Body)
+					r.Body = io.NopCloser(bytes.NewReader(body))
+					switch {
+					case c.at == "between the settle and the step row" && r.Method == "POST" && r.URL.Path == "/flow_steps" && bytes.Contains(body, []byte(`"mk"`)) && once():
+						stop()
+					case c.at == "between the step row and the send" && r.Method == "POST" && r.URL.Path == "/refunds" && once():
+						stop()
+					case c.at == "after the send" && r.Method == "POST" && r.URL.Path == "/refunds" && once():
+						next.ServeHTTP(wr, r)
+						stop()
+						return
+					}
+					next.ServeHTTP(wr, r)
+				})
+				w := newFlowWorld(t, mk)
+				rec := w.refund(`{"amount":100}`)
+				_, id := w.waitOn(waitDef(paidUntil, "1h"), rec)
+				mu.Lock()
+				run, world = id, w
+				mu.Unlock()
+				eventually(t, "the run waits", func() bool { return w.waitStatus(id) == fl.WaitWaiting })
+				if c.at == "before the settle" {
+					stop()
+				}
+				w.pay(rec)
+				eventually(t, "the run is stopped", func() bool { return w.run(id)["status"] == fl.RunTerminated })
+				time.Sleep(600 * time.Millisecond)
+				if got := w.run(id)["status"]; got != fl.RunTerminated {
+					t.Errorf("the run is %v", got)
+				}
+				if n := w.effects(); n != c.want {
+					t.Errorf("%d effects, want %d", n, c.want)
+				}
+				if c.check != nil {
+					c.check(t, w, id)
+				}
+			})
+		})
+	}
+}
+
+// runCtx is the context of a call of the run: its flow's account, the claims of its token, the guard of its run and of the step row the call is of:
+// the row of the node there is, or one made here active at try 1, as the driver makes it before it sends (none when the run is not there).
+func runCtx(w *flowWorld, flow, run, key, node string) context.Context {
+	rowNode := node
+	if key == fl.KeyKindUndo {
+		rowNode = fl.UndoPrefix + node
+	}
+	var row string
+	ctx := w.t.Context()
+	if err := w.pool.QueryRow(ctx, `SELECT id::text FROM flow_steps WHERE flow_run_id = $1 AND node = $2 ORDER BY try DESC LIMIT 1`, run, rowNode).Scan(&row); err != nil {
+		_ = w.pool.QueryRow(ctx, `INSERT INTO flow_steps (id, version, created_at, updated_at, node, try, status, flow_run_id, decided_at)
+			SELECT gen_random_uuid(), 1, now(), now(), $2, 1, 'active', id, now() FROM flow_runs WHERE id = $1 RETURNING id::text`, run, rowNode).Scan(&row)
+	}
+	_, auth := runCall(map[string]any{"id": run, "flow_id": flow, "started_by": "bob"}, key, node, row)
+	return WithAuthority(w.app.carry(ctx), auth)
+}
+
+// TestRunTokenMissingRunRefused: the token of a run that is not there takes no effect: the write is refused (422 hook_refused, the fault run_not_running) and nothing is made.
+func TestRunTokenMissingRunRefused(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		w.rows("flowx")
+		code, _, b := apiReq(runCtx(w, "flowx", model.NewID(), "forward", "mk"), w.app.engineAPI, "POST", "/refunds", `{"amount":41}`, "Idempotency-Key", "k")
+		if code != 422 || !strings.Contains(b, `"code":"run_not_running"`) || len(w.refunds()) != 0 {
+			t.Fatalf("%d %s, refunds %v", code, b, w.refunds())
+		}
+	})
+}
+
+// RunProbe is the resource of TestVerifierRunClaimsDropped: it has no rows of its own (rowsOf), so each case seeds its table.
+type RunProbe struct{ Schema }
+
+func (RunProbe) Fields() []Field { return []Field{Int("amount").Optional()} }
+
+// TestVerifierRunClaimsDropped: a token a verifier accepts that says it is a run's (token_kind run, the run_id of no run, a key and a node) is no run:
+// admission drops those claims and keeps the others, and leaves the verifier's map alone. A row on $request.token eq run does not match it (403),
+// and the write is judged as any token's, with no run asked (201 under an allow-all table, never 422 run_not_running).
+func TestVerifierRunClaimsDropped(t *testing.T) {
+	t.Parallel()
+	given := map[string]any{"token_kind": "run", "run_id": model.NewID(), "key": "forward", "node": "mk", "trigger_key": "e:v", "sub": "s"}
+	v := func(context.Context, string) (Principal, error) {
+		return Principal{Actor: "flowx", Kind: KindService, Audience: restAud, Claims: given}, nil
+	}
+	p, status := authConfig{verify: v}.admit(t.Context(), "tok", authRes)
+	if status != 0 || len(p.Claims) != 1 || p.Claims["sub"] != "s" || len(given) != 6 {
+		t.Errorf("admitted %d with the claims %v; the verifier's map is now %v", status, p.Claims, given)
+	}
+	access := func(context.Context, string) (Principal, error) {
+		return Principal{Actor: "ann", Audience: restAud, Claims: map[string]any{"token_kind": "access"}}, nil
+	}
+	if p, _ := (authConfig{verify: access}).admit(t.Context(), "tok", authRes); p.Claims["token_kind"] != "access" {
+		t.Errorf("another token kind is dropped: %v", p.Claims)
+	}
+	for _, c := range []struct {
+		rows string
+		want int
+	}{
+		{`[{"key":"run","when":{"field":"$request.token","eq":"run"},"then":{"effect":"allow"}}]`, 403},
+		{"[" + allowRow + "]", 201},
+	} {
+		f := newAuth(t, v, []Interface{RunProbe{}}, seedTables(table{RunProbe{}, c.rows})...)
+		req := httptest.NewRequest("POST", "/run_probes", strings.NewReader(`{"amount":1}`))
+		req.Host = "localhost"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "k")
+		req.Header.Set("Authorization", "Bearer tok")
+		w := httptest.NewRecorder()
+		f.app.ServeHTTP(w, req)
+		if w.Code != c.want {
+			t.Errorf("rows %s: %d %s, want %d", c.rows, w.Code, w.Body, c.want)
+		}
+	}
+}
+
+// TestRefusalNotStored: the refusal of a send that meets a stopped run is not kept as the answer of its Idempotency-Key: the same key sent under the
+// token of a run that runs is applied, not answered with the refusal again.
+func TestRefusalNotStored(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("hold", defOf(`{"stepId":"hold","delay":"1h"}`))
+		w.rows(fid)
+		stopped, live := w.start(fid, vid, "bob", recA, "k1"), w.start(fid, vid, "bob", recB, "k2")
+		if code := w.move(stopped, "terminate"); code != 200 {
+			t.Fatalf("terminate: %d", code)
+		}
+		send := func(run string) (int, string) {
+			code, _, b := apiReq(runCtx(w, fid, run, "forward", "mk"), w.app.engineAPI, "POST", "/refunds", `{"amount":40}`, "Idempotency-Key", "same-key")
+			return code, b
+		}
+		if code, b := send(stopped); code != 422 || !strings.Contains(b, "run_not_running") {
+			t.Fatalf("the stopped run: %d %s", code, b)
+		}
+		if code, b := send(live); code != 201 || w.effects() != 1 {
+			t.Fatalf("the same key under a run that runs: %d %s, %d effects", code, b, w.effects())
+		}
+	})
+}
+
+// TestStoredAnswerIsReplayedForAStoppedRun: an answer kept under an Idempotency-Key is replayed before the token is checked: the run that sent it was
+// terminated, and the same key under its token answers 201 again, with the same body, and makes no second effect.
+func TestStoredAnswerIsReplayedForAStoppedRun(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("hold", defOf(`{"stepId":"hold","delay":"1h"}`))
+		w.rows(fid)
+		run := w.start(fid, vid, "bob", recA, "k1")
+		send := func() (int, string) {
+			code, _, b := apiReq(runCtx(w, fid, run, "forward", "mk"), w.app.engineAPI, "POST", "/refunds", `{"amount":40}`, "Idempotency-Key", "K")
+			return code, b
+		}
+		first, body := send()
+		if first != 201 || w.effects() != 1 {
+			t.Fatalf("the send of a run that runs: %d %s, %d effects", first, body, w.effects())
+		}
+		if code := w.move(run, "terminate"); code != 200 {
+			t.Fatalf("terminate: %d", code)
+		}
+		if code, again := send(); code != 201 || again != body || w.effects() != 1 {
+			t.Errorf("the key of a stopped run: %d %s, %d effects, want 201 with the same body and one effect", code, again, w.effects())
+		}
+	})
+}
+
+// TestPanicOneRunNotOthers: the driver that panics for one run makes that run an incident and goes on with the others.
+func TestPanicOneRunNotOthers(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		var mu sync.Mutex
+		first := true
+		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
+			if r.Method == "POST" && r.URL.Path == "/refunds" {
+				mu.Lock()
+				boom := first
+				first = false
+				mu.Unlock()
+				if boom {
+					panic("boom")
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("refund", defOf(mkStep))
+		w.rows(fid)
+		a, b := w.start(fid, vid, "bob", recA, "k1"), w.start(fid, vid, "bob", recB, "k2")
+		got := []string{w.ends(a), w.ends(b)}
+		slices.Sort(got)
+		if !slices.Equal(got, []string{fl.RunCompleted, fl.RunIncident}) || w.effects() != 1 {
+			t.Fatalf("the runs ended %v, %d effects", got, w.effects())
+		}
+	})
+}
+
+// TestAStepsCallCarriesTheRunsTokenKind: the call of a step is made under token_kind run (As would drop it): the api sees it in the Principal
+// of the call, and the run's key and node with it, which is what lets the write that takes effect ask its run (TestTerminateWindows).
+func TestAStepsCallCarriesTheRunsTokenKind(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		var mu sync.Mutex
+		var got map[string]any
+		tap(t, func(next http.Handler, wr http.ResponseWriter, r *http.Request) {
+			if auth, ok := r.Context().Value(authorityKey{}).(Authority); ok && r.Method == "POST" && r.URL.Path == "/refunds" {
+				if actx, ok := auth.ctx(r.Context()); ok { // the authority the api applies, applied here to see the Principal it gives
+					p, _ := PrincipalFrom(actx)
+					mu.Lock()
+					got = p.Claims
+					mu.Unlock()
+				}
+			}
+			next.ServeHTTP(wr, r)
+		})
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("refund", defOf(mkStep))
+		w.rows(fid)
+		run := w.start(fid, vid, "bob", "", "k1")
+		w.until(run, fl.RunCompleted)
+		mu.Lock()
+		defer mu.Unlock()
+		if got["token_kind"] != "run" || got["run_id"] != run || got["node"] != "mk" {
+			t.Errorf("the claims of the call: %v", got)
+		}
+	})
+}
+
+// TestARunCallOfAChainThatIsNoTextHasNoAuthority: the authority of a run's call is the run's account as As would build it, so a chain that is no
+// text (a starter that is not UTF-8) makes no context, and a run of a valid chain does.
+func TestARunCallOfAChainThatIsNoTextHasNoAuthority(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		by string
+		ok bool
+	}{{"bob", true}, {"\xff", false}} {
+		_, auth := runCall(map[string]any{"id": "r", "flow_id": "f", "started_by": c.by}, fl.KeyKindForward, "mk", "")
+		if _, ok := auth.ctx(t.Context()); ok != c.ok {
+			t.Errorf("started by %q: the authority answers %v, want %v", c.by, ok, c.ok)
+		}
+	}
+}
+
+// ---- flow_names ----
+
+// TestAnOldNameOfTheFlowEngineIsRefused: a name the flow engine no longer has (CHANGELOG, v0.5.0, Breaking) is a fault that names it, in the rows of a
+// table, in a filter of a list and in the body of an action: never a row or a filter that matches nothing. The new name beside it is taken.
+func TestAnOldNameOfTheFlowEngineIsRefused(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newAuthWorld(t, mk)
+		row := func(when string) string { return `[{"key":"r","when":` + when + `,"then":{"effect":"allow"}}]` }
+		for _, c := range []struct{ resource, old, now string }{
+			{"flow_run", `{"field":"why","eq":"driver"}`, `{"field":"incident_code","eq":"driver"}`},
+			{"flow_run", `{"field":"undoing","eq":true}`, `{"field":"compensation_started","eq":true}`},
+			{"flow_run", `{"field":"one_per_record","eq":true}`, `{"field":"one_run_per_record","eq":true}`},
+			{"flow_run", `{"field":"status","eq":"done"}`, `{"field":"status","eq":"completed"}`},
+			{"flow_run", `{"field":"status","in":["running","done"]}`, `{"field":"status","in":["running","completed"]}`},
+			{"flow_wait", `{"field":"target_id","eq":"x"}`, `{"field":"record_id","eq":"x"}`},
+			{"flow_wait", `{"field":"woken_by","ne":null}`, `{"field":"wake_event_id","ne":null}`},
+			{"flow_wait", `{"field":"status","eq":"timeout"}`, `{"field":"status","eq":"timed_out"}`},
+		} {
+			if code, b := w.saveRows(c.resource, row(c.old)); code != 422 || !strings.Contains(b, "/rows/0/when") {
+				t.Errorf("a row of %s with %s: %d %s", c.resource, c.old, code, b)
+			}
+			if code, b := w.saveRows(c.resource, row(c.now)); code != 201 {
+				t.Errorf("a row of %s with %s: %d %s", c.resource, c.now, code, b)
+			}
+		}
+		// in the where of what a table counts too: a deny row on the count would never fire
+		for _, c := range []struct{ resource, old, now string }{{"flow_run", "done", "completed"}, {"flow_wait", "timeout", "timed_out"}} {
+			save := func(status string) (int, string) {
+				table := tableOf(`[{"key":"r","when":{"field":"$input.n","gt":0},"then":{"effect":"deny"}}]`)
+				table["inputs"] = json.RawMessage(`[{"name":"n","value":{"count":{"resource":"` + c.resource + `","where":{"field":"status","eq":"` + status + `"}}}}]`)
+				return w.saveTable("flow_run", table)
+			}
+			if code, b := save(c.old); code != 422 || !strings.Contains(b, "bad_value at /inputs/0/value/count/where/eq") {
+				t.Errorf("a count of %s with status %s: %d %s", c.resource, c.old, code, b)
+			}
+			if code, b := save(c.now); code != 201 {
+				t.Errorf("a count of %s with status %s: %d %s", c.resource, c.now, code, b)
+			}
+		}
+		for old, now := range map[string]string{
+			"/flow_runs?status=done":        "/flow_runs?status=completed",
+			"/flow_waits?status=timeout":    "/flow_waits?status=timed_out",
+			"/flow_waits?target_id=" + recA: "/flow_waits?record_id=" + recA,
+		} {
+			if code, _, b := w.as("ann", "GET", old, ""); code != 400 {
+				t.Errorf("GET %s: %d %s", old, code, b)
+			}
+			if code, _, b := w.as("ann", "GET", now, ""); code != 200 {
+				t.Errorf("GET %s: %d %s", now, code, b)
+			}
+		}
+		fid, vid := w.flow("hold", defOf(`{"stepId":"hold","delay":"1h"}`))
+		run := w.start(fid, vid, "bob", "", "k1")
+		body := `{"status":"incident","why":"driver"}`
+		if code, _, b := apiReq(w.app.carry(t.Context()), w.app.engineAPI, "PATCH", "/flow_runs/"+run, body, "If-Match", w.etag("/flow_runs/"+run), "Content-Type", "application/merge-patch+json"); code != 400 || !strings.Contains(b, `"/why"`) {
+			t.Errorf("the engine's own patch with %s: %d %s", body, code, b)
+		}
+		if code, _, b := w.as("ann", "POST", "/flow_runs/"+run+"/settle", `{"settled":{"node":"hold","landed":false}}`, "If-Match", w.etag("/flow_runs/"+run)); code != 400 || !strings.Contains(b, `"/settled"`) {
+			t.Errorf("a settle with the body of before: %d %s", code, b)
+		}
+	})
+}
+
+// ---- flow_pointer ----
+
+// The version in force of a flow is the pointer of the flow (active_version_id), written by its activate action alone. The flow engine reads
+// that pointer in each of its four places: a manual start, a write that triggers a flow, the row of a schedule and the create of a due instant's run.
+
+// point puts the version in force: the activate action of the flow, with the ETag the flow has now.
+func (w *flowWorld) point(fid, vid string) {
+	w.t.Helper()
+	_, h, _ := hdo(w.t, "GET", w.base+"/flows/"+fid, "")
+	if code, _, b := hdo(w.t, "POST", w.base+"/flows/"+fid+"/activate", `{"active_version_id":"`+vid+`"}`, "If-Match", h.Get("ETag")); code != 200 {
+		w.t.Fatalf("activate %s of %s: %d %s", vid, fid, code, b)
+	}
+}
+
+// stampOf is the activated_at of the flow: the instant of its latest activation, which is the At of the row that activation left.
+func (w *flowWorld) stampOf(fid string) time.Time {
+	w.t.Helper()
+	_, f := w.call("GET", "/flows/"+fid, "")
+	at, err := time.Parse(time.RFC3339Nano, driver.Str(f, fl.FieldActivatedAt))
+	if err != nil {
+		w.t.Fatalf("the flow %s has no activated_at: %v", fid, f)
+	}
+	return at
+}
+
+// deliverRow is the delivery of the row the activation made at `at` left for the version vid of the flow, as a runner makes it.
+func (w *flowWorld) deliverRow(fid, vid string, at time.Time) error {
+	w.t.Helper()
+	r := &driver.Runner{Engine: w.app.flow, Ctx: w.app.carry(w.t.Context()), API: w.app.engineAPI}
+	return r.Fire(Event{RecordID: fid, At: at}, vid)
+}
+
+// versionsOf are the versions of the runs of the flow, by record.
+func versionsOf(runs []map[string]any) map[string]string {
+	out := map[string]string{}
+	for _, r := range runs {
+		out[driver.Str(r, "record_id")] = driver.Str(r, "flow_version_id")
+	}
+	return out
+}
+
+// TestATriggerFlowRunsTheVersionInForce: a write that matches the trigger of the version in force makes its run, and after an activation changes
+// the pointer the next write makes the run of the new version and never of the old one; the rollback (the old version put in force again) is the
+// same, and no write makes a run of two versions of one flow.
+func TestATriggerFlowRunsTheVersionInForce(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid := w.make("/flows", `{"name":"created","one_run_per_record":false}`) // a record may have several runs, so two versions firing would show
+		v1 := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+trigDef(`{"type":"refund.create"}`, "1h")+`}`)
+		v2 := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+trigDef(`{"type":"refund.create"}`, "2h")+`}`)
+		w.rows(fid)
+		w.point(fid, v1)
+		r1 := w.make("/refunds", `{"amount":1}`)
+		w.waitRuns(fid, 1)
+		_, h, _ := hdo(t, "GET", w.base+"/flows/"+fid, "")
+		code, _, b := hdo(t, "POST", w.base+"/flows/"+fid+"/activate", `{"active_version_id":"`+v1+`"}`, "If-Match", h.Get("ETag"))
+		mustHave(t, "an activate of the version in force", code, b, 422, `"code":"already_active"`)
+		w.point(fid, v2) // v1 is no longer in force
+		r2 := w.make("/refunds", `{"amount":2}`)
+		w.waitRuns(fid, 2)
+		w.point(fid, v1) // the rollback
+		r3 := w.make("/refunds", `{"amount":3}`)
+		w.waitRuns(fid, 3)
+		w.quiet()
+		runs := w.runsOf(fid, 0)
+		if got := versionsOf(runs); len(runs) != 3 || got[r1] != v1 || got[r2] != v2 || got[r3] != v1 {
+			t.Errorf("the runs %v: want %s of version %s, %s of %s, %s of %s", got, r1, v1, r2, v2, r3, v1)
+		}
+	})
+}
+
+// TestAVersionNotInForceMakesNoRun: a version that is no longer in force, and one that never was, makes no run, though its trigger is the very one of
+// the write; a flow none of whose versions is in force makes none; the control is the same write after the activation.
+func TestAVersionNotInForceMakesNoRun(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid := w.make("/flows", `{"name":"retired","one_run_per_record":false}`)
+		v1 := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+trigDef(`{"type":"refund.patch"}`, "1h")+`}`)  // in force first, then replaced
+		v2 := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+trigDef(`{"type":"refund.create"}`, "1h")+`}`) // never in force until the control
+		draft := w.make("/flows", `{"name":"draft","one_run_per_record":false}`)                                           // no version in force at all
+		w.make("/flow_versions", `{"flow_id":"`+draft+`","definition":`+trigDef(`{"type":"refund.create"}`, "1h")+`}`)
+		activate(t, w.app, "", Refund{}, `[{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}},`+
+			`{"key":"flows","when":{"field":"$actor.id","in":["`+fid+`","`+draft+`"]},"then":{"effect":"allow"}}]`)
+		w.point(fid, v1)
+		rec := w.make("/refunds", `{"amount":1}`) // refund.create: only v2 (not in force) has it
+		w.edit("PATCH", rec, `{"amount":2}`)      // refund.patch: v1 is in force, so it runs
+		w.waitRuns(fid, 1)
+		w.point(fid, v2) // v1 is retired
+		w.edit("PATCH", rec, `{"amount":3}`)
+		w.quiet()
+		if runs := w.runsOf(fid, 0); len(runs) != 1 || runs[0]["flow_version_id"] != v1 {
+			t.Fatalf("runs %v: want one, of v1, for the patch it was in force for", runs)
+		}
+		if runs := w.runsOf(draft, 0); len(runs) != 0 {
+			t.Errorf("a flow with no version in force made runs: %v", runs)
+		}
+		w.make("/refunds", `{"amount":4}`) // the control: v2 is in force now
+		w.waitRuns(fid, 2)
+		w.quiet()
+		if runs := w.runsOf(fid, 0); len(runs) != 2 || len(w.runsOf(draft, 0)) != 0 {
+			t.Errorf("after the activation of v2: %v", runs)
+		}
+	})
+}
+
+// TestAManualStartNamesTheVersionInForce: a person starts a run of the version in force, by its id or by the flow's; another version of the flow,
+// a draft or one that was replaced, is refused as not_active (a fault of the Hook, so 422 with the code, never a run).
+func TestAManualStartNamesTheVersionInForce(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, v1 := w.flow("manual", defOf(delayed))
+		v2 := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+defOf(delayed)+`}`)
+		w.rows(fid)
+		w.point(fid, v1)
+		refused := func(body string) {
+			t.Helper()
+			if code, m := w.call("POST", "/flow_runs", body); code != 422 || !strings.Contains(toJSON(m["errors"]), "not_active") {
+				t.Errorf("start %s: %d %v, want 422 not_active", body, code, m)
+			}
+		}
+		refused(`{"flow_version_id":"` + v2 + `"}`) // a draft
+		code, m := w.call("POST", "/flow_runs", `{"flow_version_id":"`+v1+`"}`)
+		if code != 201 || m["flow_version_id"] != v1 {
+			t.Fatalf("start of the version in force: %d %v", code, m)
+		}
+		w.point(fid, v2)
+		refused(`{"flow_version_id":"` + v1 + `"}`) // replaced
+		// v1 is not in force, but the live run it made names it: it is not deleted (409 referenced) until the run ends
+		_, h, _ := hdo(t, "GET", w.base+"/flow_versions/"+v1, "")
+		if code, _, b := hdo(t, "DELETE", w.base+"/flow_versions/"+v1, "", "If-Match", h.Get("ETag")); code != 409 || !strings.Contains(b, "referenced") {
+			t.Errorf("delete of a version a live run names: %d %.200s, want 409 referenced", code, b)
+		}
+		code, m = w.call("POST", "/flow_runs", `{"flow_id":"`+fid+`"}`)
+		if code != 201 || m["flow_version_id"] != v2 {
+			t.Fatalf("start of the flow: %d %v, want a run of %s", code, m, v2)
+		}
+	})
+}
+
+// scheduleRows counts the rows of the outbox that the activations of the version left for its schedule (handler z0_flow, tag schedule:<vid>).
+func (w *flowWorld) scheduleRows(vid string) (n int) {
+	w.t.Helper()
+	if err := w.pool.QueryRow(w.t.Context(), `SELECT count(*) FROM z0_outbox WHERE handler = $1 AND $2 = ANY(tags)`, fl.HandlerName, driver.ScheduleTag+":"+vid).Scan(&n); err != nil {
+		w.t.Fatal(err)
+	}
+	return n
+}
+
+// driverRuns lets the runner of the app deliver the rows of the version's schedule under the engine's clock, and waits until the flow has n runs: a
+// row that was delivered under the earlier clock waits for the next real hour, so each pass makes the pending ones due now. It never calls fire.
+func (w *flowWorld) driverRuns(fid, vid string, n int) (runs []map[string]any) {
+	w.t.Helper()
+	eventually(w.t, "the runner makes the run of the schedule row", func() bool {
+		_, err := w.pool.Exec(w.t.Context(), `UPDATE z0_outbox SET due_at = now() WHERE handler = $1 AND status = 'pending' AND due_at > now() AND $2 = ANY(tags)`, fl.HandlerName, driver.ScheduleTag+":"+vid)
+		runs = w.runsOf(fid, 0)
+		return err == nil && len(runs) >= n
+	})
+	return runs
+}
+
+// TestAScheduledFlowRunsTheVersionInForce: the activation that changes the pointer leaves the row of the new version's schedule, which the runner
+// delivers and which makes the run of the last due instant of the new version; the row of the version it replaced ends and makes none, and so does
+// the older row of a version put in force again; the create of the run of a due instant refuses a version not in force and an instant before the
+// start of the flow's schedule. The versions differ in their schedule (v1 every hour, v2 every two).
+func TestAScheduledFlowRunsTheVersionInForce(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		w.setNow(time.Now().Add(-time.Hour)) // the rows the first activation leaves deliver at once and make no run
+		fid, v1 := w.flow("nightly", hourly)
+		v2 := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+strings.Replace(hourly, `"every":"1h"`, `"every":"2h"`, 1)+`}`)
+		w.rows(fid)
+		w.point(fid, v1)
+		act1 := w.stampOf(fid)
+		w.quiet()
+
+		// The pointer moves BEFORE the clock: the row v1 left waits for its next due instant on the real clock, so an hour boundary may fall due
+		// between the two steps, and a v1 row delivered under the advanced clock while v1 is in force makes a (correct) run of v1. Moved first, v2
+		// is in force whenever that row is delivered and it ends. The activation of v2 left its own row (tagged by Match); the runner delivers it
+		// under the new clock, and its first delivery under the old clock made no run.
+		w.point(fid, v2)
+		if n := w.scheduleRows(v2); n != 1 {
+			t.Fatalf("the activation of v2 left %d schedule rows, want 1", n)
+		}
+		act2 := w.stampOf(fid)
+		w.setNow(time.Now().Add(3*time.Hour + time.Minute)) // one or two due instants of v2 are past: its row makes the run of the last
+		if runs := w.driverRuns(fid, v2, 1); runs[0]["flow_version_id"] != v2 {
+			t.Fatalf("the run of the new version: %v", runs)
+		}
+		w.quiet()
+		if err := w.deliverRow(fid, v1, act1); err != nil { // the row of the replaced version, delivered late
+			t.Errorf("the row of the replaced version answered %v, want it done", err)
+		}
+		create := func(vid string, due time.Time) (int, string) {
+			code, _, b := apiReq(w.app.carry(t.Context()), w.app.engineAPI, "POST", "/flow_runs", `{"flow_id":"`+fid+`","flow_version_id":"`+vid+`","trigger_key":"`+scheduleKey(fid, due)+`"}`)
+			return code, b
+		}
+		later := hourAfter(time.Now().Add(9 * time.Hour))
+		if code, b := create(v1, later); code != 422 || !strings.Contains(b, "not_active") {
+			t.Errorf("the due instant of a version not in force: %d %s, want 422 not_active", code, b)
+		}
+		if code, b := create(v2, hourAfter(act2).Add(-2*time.Hour)); code != 422 || !strings.Contains(b, "before_start") { // the start of the schedule is act1's, kept by the handover
+			t.Errorf("a due instant before the start of the schedule: %d %s, want 422 before_start", code, b)
+		}
+		if got := w.keys(fid); len(got) != 1 {
+			t.Fatalf("runs %v after the late row and the refused creates, want the one of v2", got)
+		}
+
+		// The clock goes back first, as in phase 1: the clock is still at +3h1m, so the fresh row of v1's second activation would be due at once, and
+		// a runner that delivered it before the clock moves on would make a run of v1 at an instant that is not v2's. At now-1h that row has no instant
+		// (its activation is after the clock) and waits.
+		w.setNow(time.Now().Add(-time.Hour))
+		w.point(fid, v1) // v1 over v2: the rollback, before the clock for the reason above (v2's row may fall due on the real clock in between)
+		if n := w.scheduleRows(v1); n != 2 {
+			t.Fatalf("the two activations of v1 left %d schedule rows, want 2", n)
+		}
+		w.setNow(time.Now().Add(5*time.Hour + time.Minute))
+		runs := w.driverRuns(fid, v1, 2) // the older row of v1 is made due too: its activation is not the latest, so it ends
+		w.quiet()
+		if got := versionsOf(runs); len(runs) != 2 || driver.Str(runs[0], "flow_version_id") == driver.Str(runs[1], "flow_version_id") {
+			t.Fatalf("runs %v, want one of v2 and one of v1", got)
+		}
+		for _, row := range []struct {
+			name, vid string
+			at        time.Time
+		}{{"v2 replaced by the rollback", v2, act2}, {"v1's row of its first activation, put in force again since", v1, act1}} {
+			if err := w.deliverRow(fid, row.vid, row.at); err != nil {
+				t.Errorf("the row of %s answered %v, want it done", row.name, err)
+			}
+		}
+		if got := w.keys(fid); len(got) != 2 {
+			t.Errorf("runs %v: a row that ended made one", got)
+		}
+		if err := w.deliverRow(fid, v1, w.stampOf(fid)); err == nil { // RetryAt: the row of the version in force waits for its next instant
+			t.Error("the row of the version in force was done, want it kept for its next instant")
+		}
+	})
+}
+
+// ---- flow_rows_once ----
+
+// The driver reads the rows of a run's steps once for a delivery and keeps them up to date from its own writes: a run of one step and a run of four
+// list /flow_steps the same number of times. (A write another drive made first is met by the Hook or the version and the rows are read again:
+// TestSendRaceReadsAgain, TestSendRaceUndoReadsAgain.)
+func TestADeliveryListsTheStepsAConstantNumberOfTimes(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		var lists atomic.Int32
+		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodGet && r.URL.Path == "/flow_steps" {
+				lists.Add(1)
+			}
+			next.ServeHTTP(w, r)
+		})
+		w := newFlowWorld(t, mk)
+		listsOf := func(n int) int32 {
+			steps := make([]string, n)
+			for i := range steps {
+				steps[i] = `{"stepId":"mk` + strconv.Itoa(i) + `","operationId":"create_refund","requestBody":{"amount":40}}`
+			}
+			fid, vid := w.flow("refund"+strconv.Itoa(n), defOf(steps...))
+			w.rows(fid)
+			w.quiet()
+			lists.Store(0)
+			if run := w.start(fid, vid, "ann", "", "k"+strconv.Itoa(n)); w.ends(run) != fl.RunCompleted {
+				t.Fatalf("%d steps: %v", n, w.steps(run))
+			}
+			w.quiet()
+			return lists.Load()
+		}
+		one, four := listsOf(1), listsOf(4)
+		if one < 1 || four != one {
+			t.Errorf("a run of one step listed its rows %d times, a run of four %d times: want the same", one, four)
+		}
+	})
+}
+
+// ---- flow_steps ----
+
+// The steps: `when`, `end`, the values, the evaluate step and `expect`, as docs/flow.md, "The definition", says them (laws: FlowSteps v3).
+
+const trigUpdate = `"trigger":{"type":"refund.update"},`
+
+// decidedNow is the member a test's own step or wait row gives as the instant it was decided at (required).
+const decidedNow = `"decided_at":"2026-12-19T00:00:00Z"`
+
+// defT is a definition started by the update of a refund, whose input is that refund.
+func defT(steps ...string) string {
+	return `{` + trigUpdate + `"steps":[` + strings.Join(steps, ",") + `]}`
+}
+
+const (
+	// the refund of the draft's example: give (mk), hold when the amount is above 100, expire when the amount is above 100 and the hold is open, pay.
+	stepMk     = `{"stepId":"mk","operationId":"create_refund","requestBody":{"amount":40},"outputs":{"rid":"$response.body#/id"}}`
+	stepHold   = `{"stepId":"hold","when":{"field":"$input.amount","gt":100},"operationId":"create_refund","requestBody":{"amount":1},"outputs":{"hid":"$response.body#/id","hs":"$response.body#/status"}}`
+	stepExpire = `{"stepId":"expire","when":{"all":[{"field":"$input.amount","gt":100},{"field":"$steps.hold.hs","eq":"open"}]},"operationId":"create_refund","requestBody":{"amount":2}}`
+	stepPayMk  = `{"stepId":"pay","operationId":"pay_refund","parameters":{"id":"$steps.mk.rid"}}`
+)
+
+// whys records the reason of every incident the engine logs (the `why` of FlowSteps), in order, for the test.
+func whys(t *testing.T) func() []string {
+	t.Helper()
+	var mu sync.Mutex
+	var got []string
+	was := slog.Default()
+	slog.SetDefault(slog.New(recorder{func(r slog.Record) {
+		r.Attrs(func(a slog.Attr) bool {
+			if a.Key == "incident_code" {
+				mu.Lock()
+				got = append(got, a.Value.String())
+				mu.Unlock()
+			}
+			return true
+		})
+	}}))
+	t.Cleanup(func() { slog.SetDefault(was) })
+	return func() []string { mu.Lock(); defer mu.Unlock(); return append([]string(nil), got...) }
+}
+
+type recorder struct{ f func(slog.Record) }
+
+func (recorder) Enabled(context.Context, slog.Level) bool { return true }
+func (r recorder) Handle(_ context.Context, rec slog.Record) error {
+	r.f(rec)
+	return nil
+}
+func (r recorder) WithAttrs([]slog.Attr) slog.Handler { return r }
+func (r recorder) WithGroup(string) slog.Handler      { return r }
+
+// statusOf is the status of the row of a node, "" for none.
+func statusOf(w *flowWorld, run, node string) string {
+	s, _ := w.steps(run)[node]["status"].(string)
+	return s
+}
+
+func paidRefunds(w *flowWorld) (paid, all int) {
+	for _, r := range w.refunds() {
+		all++
+		if r["status"] == "paid" {
+			paid++
+		}
+	}
+	return
+}
+
+// TestRefund50SkipsAndPays: a refund of 50 skips the hold (its `when` is FALSE) and the expire (an `all` with a FALSE conjunct and one that reads
+// the skipped hold is FALSE, not undetermined) and pays; one of 150 runs all four.
+func TestRefund50SkipsAndPays(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("refund", defT(stepMk, stepHold, stepExpire, stepPayMk))
+		w.rows(fid)
+		run := w.startIn(map[string]any{"amount": 50}, fid, vid, "bob", "", "k50")
+		if got := w.ends(run); got != fl.RunCompleted {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		for node, want := range map[string]string{"mk": fl.StepCompleted, "hold": fl.StepSkipped, "expire": fl.StepSkipped, "pay": fl.StepCompleted} {
+			if got := statusOf(w, run, node); got != want {
+				t.Errorf("%s is %q, want %q", node, got, want)
+			}
+		}
+		if paid, all := paidRefunds(w); paid != 1 || all != 1 {
+			t.Errorf("paid %d of %d refunds, want 1 of 1", paid, all)
+		}
+		run = w.startIn(map[string]any{"amount": 150}, fid, vid, "bob", "", "k150")
+		if got := w.ends(run); got != fl.RunCompleted {
+			t.Fatalf("150: %s: %v", got, w.steps(run))
+		}
+		for _, node := range []string{"mk", "hold", "expire", "pay"} {
+			if got := statusOf(w, run, node); got != fl.StepCompleted {
+				t.Errorf("150: %s is %q", node, got)
+			}
+		}
+		if paid, all := paidRefunds(w); paid != 2 || all != 4 {
+			t.Errorf("paid %d of %d refunds, want 2 of 4", paid, all)
+		}
+	})
+}
+
+// TestUndeterminedWhenIsIncident: a `when` that reads only a step that was skipped cannot be computed: the run is an incident (why: when), the
+// step has no row and does nothing.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
+func TestUndeterminedWhenIsIncident(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		got := whys(t)
+		w := newFlowWorld(t, mk)
+		look := `{"stepId":"look","when":{"field":"$steps.hold.hs","eq":"open"},"operationId":"create_refund","requestBody":{"amount":3}}`
+		fid, vid := w.flow("refund", defT(stepHold, look))
+		w.rows(fid)
+		run := w.startIn(map[string]any{"amount": 50}, fid, vid, "bob", "", "k1")
+		if s := w.ends(run); s != fl.RunIncident {
+			t.Fatalf("%s: %v", s, w.steps(run))
+		}
+		if statusOf(w, run, "hold") != fl.StepSkipped || w.steps(run)["look"] != nil || len(w.refunds()) != 0 {
+			t.Errorf("rows %v refunds %v", w.steps(run), w.refunds())
+		}
+		if g := got(); len(g) != 1 || g[0] != fl.IncidentWhen {
+			t.Errorf("why %v", g)
+		}
+	})
+}
+
+// TestValueReadingSkippedIsIncident: a parameter that reads a step that did not run cannot be sent: the run is an incident (why: value), nothing is
+// made.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
+func TestValueReadingSkippedIsIncident(t *testing.T) {
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		got := whys(t)
+		w := newFlowWorld(t, mk)
+		pay := `{"stepId":"pay","operationId":"pay_refund","parameters":{"id":"$steps.hold.hid"}}`
+		fid, vid := w.flow("refund", defT(stepHold, pay))
+		w.rows(fid)
+		run := w.startIn(map[string]any{"amount": 50}, fid, vid, "bob", "", "k1")
+		if s := w.ends(run); s != fl.RunIncident {
+			t.Fatalf("%s: %v", s, w.steps(run))
+		}
+		if w.steps(run)["pay"] != nil || len(w.refunds()) != 0 {
+			t.Errorf("rows %v refunds %v", w.steps(run), w.refunds())
+		}
+		if g := got(); len(g) != 1 || g[0] != fl.IncidentValue {
+			t.Errorf("why %v", g)
+		}
+	})
+}
+
+// shortPayDenied is the rows of the refunds where the table answers deny for the payment of a refund under 100, to the flow too.
+func shortPayDenied(grant string) string {
+	deny := `{"key":"short","when":{"all":[{"field":"$request.action","eq":"pay"},{"field":"amount","lt":100}]},"then":{"effect":"deny"}}`
+	return "[" + deny + "," + refundRows(grant)[1:]
+}
+
+// evalWorld is a world whose flow asks the table of the refunds before it pays ("chờ đủ phiếu"): the run ends completed, quietly, when the table says deny.
+func evalWorld(t *testing.T, mk appMaker) (w *flowWorld, flowID, version string) {
+	t.Helper()
+	w = newFlowWorld(t, mk, withOpenFlowRules("decision"))
+	_, page := w.call("GET", "/decisions?resource=refund", "")
+	items, _ := page["items"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("the table of the refunds: %v", page)
+	}
+	name, _ := items[0].(map[string]any)["name"].(string)
+	create := `{"stepId":"mk","operationId":"create_refund","requestBody":{"amount":"$input.amount"},"outputs":{"rid":"$response.body#/id"}}`
+	check := `{"stepId":"check","operationId":"evaluate_decision","parameters":{"id":"` + name + `"},"requestBody":{"record_id":"$steps.mk.rid","action":"pay"},` +
+		`"outputs":{"effect":"$response.body#/effect"},"end":{"field":"$steps.check.effect","eq":"deny"}}`
+	flowID, version = w.flow("refund", defT(create, check, stepPayMk))
+	activate(t, w.app, "", Refund{}, shortPayDenied(flowID))
+	return w, flowID, version
+}
+
+// TestEvaluateDenyEndIsDone: the table says deny, so `end` is TRUE: the run is done, the payment never made, no incident; where it says allow the run pays.
+func TestEvaluateDenyEndIsDone(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w, fid, vid := evalWorld(t, mk)
+		run := w.startIn(map[string]any{"amount": 40}, fid, vid, "bob", "", "k40")
+		if s := w.ends(run); s != fl.RunCompleted {
+			t.Fatalf("%s: %v", s, w.steps(run))
+		}
+		if statusOf(w, run, "pay") != "" || statusOf(w, run, "check") != fl.StepCompleted {
+			t.Errorf("rows %v", w.steps(run))
+		}
+		if paid, all := paidRefunds(w); paid != 0 || all != 1 {
+			t.Errorf("paid %d of %d", paid, all)
+		}
+		run = w.startIn(map[string]any{"amount": 500}, fid, vid, "bob", "", "k500")
+		if s := w.ends(run); s != fl.RunCompleted {
+			t.Fatalf("500: %s: %v", s, w.steps(run))
+		}
+		if paid, _ := paidRefunds(w); paid != 1 || statusOf(w, run, "pay") != fl.StepCompleted {
+			t.Errorf("paid %d, rows %v", paid, w.steps(run))
+		}
+	})
+}
+
+// TestEvaluateStoresRowAndVersion: the step of a table keeps what its `outputs` ask, and the row that answered and the version of the table.
+func TestEvaluateStoresRowAndVersion(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w, fid, vid := evalWorld(t, mk)
+		run := w.startIn(map[string]any{"amount": 40}, fid, vid, "bob", "", "k40")
+		if s := w.ends(run); s != fl.RunCompleted {
+			t.Fatalf("%s: %v", s, w.steps(run))
+		}
+		out, _ := w.steps(run)["check"]["outcome"].(map[string]any)
+		ok, _ := out["ok"].(map[string]any)
+		if ok["effect"] != "deny" || ok["row"] != "short" || ok["version_id"] == nil || ok["version_id"] == "" {
+			t.Errorf("the outcome keeps %v", out)
+		}
+	})
+}
+
+// TestEvaluateKeepsIdsOnly: the row of an evaluate step keeps the key of the row that answered and the id of the version, as strings, and nothing the
+// answer says of the table: a reader of flow_steps may not read the decisions.
+func TestEvaluateKeepsIdsOnly(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
+			if r.Method != "POST" || !strings.HasSuffix(r.URL.Path, "/evaluate") {
+				next.ServeHTTP(w, r)
+				return
+			}
+			rec := httptest.NewRecorder()
+			next.ServeHTTP(rec, r)
+			var m map[string]any
+			_ = json.Unmarshal(rec.Body.Bytes(), &m)
+			m["row"] = map[string]any{"key": "short", "then": map[string]any{"effect": "deny"}, "note": "table-content"} // the content of a row
+			m["table"] = "table-content"
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(rec.Code)
+			_ = json.NewEncoder(w).Encode(m)
+		})
+		w, fid, vid := evalWorld(t, mk)
+		run := w.startIn(map[string]any{"amount": 40}, fid, vid, "bob", "", "k40")
+		if s := w.ends(run); s != fl.RunCompleted {
+			t.Fatalf("%s: %v", s, w.steps(run))
+		}
+		out, _ := w.steps(run)["check"]["outcome"].(map[string]any)
+		ok, _ := out["ok"].(map[string]any)
+		b, _ := json.Marshal(out)
+		if strings.Contains(string(b), "table-content") {
+			t.Errorf("the step keeps what the table says: %s", b)
+		}
+		if _, isMap := ok["row"].(map[string]any); isMap || ok["effect"] != "deny" || ok["version_id"] == nil {
+			t.Errorf("the outcome keeps %s", b)
+		}
+	})
+}
+
+// TestSkipIsOneWrite: a step whose `when` is FALSE is written once, already skipped: where the second write of a skip never lands, the run still
+// goes on and the step is skipped.
+func TestSkipIsOneWrite(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
+			if r.Method == "PATCH" && strings.HasPrefix(r.URL.Path, "/flow_steps/") {
+				w.WriteHeader(http.StatusServiceUnavailable) // the crash after the first write
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("refund", defT(stepHold))
+		w.rows(fid)
+		run := w.startIn(map[string]any{"amount": 50}, fid, vid, "bob", "", "k1")
+		if s := w.ends(run); s != fl.RunCompleted || statusOf(w, run, "hold") != fl.StepSkipped {
+			t.Fatalf("%s: %v", s, w.steps(run))
+		}
+	})
+}
+
+// TestARowThatExistsDecides: `when` is judged only for a step with no row; a row that is there (made when `when` was TRUE) is never judged again,
+// whatever `when` says now: the step is sent, not skipped.
+func TestARowThatExistsDecides(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("refund", defT(stepHold))
+		w.rows(fid)
+		tuneOf(t).FlowStopped.Store(true)
+		t.Cleanup(func() { tuneOf(t).FlowStopped.Store(false) })
+		run := w.startIn(map[string]any{"amount": 50}, fid, vid, "bob", "", "k1") // `when` (amount above 100) is FALSE
+		ctx := w.app.carry(t.Context())
+		// a row is decided at an instant it keeps, required: one without it is refused at the write, never met later as an incident
+		if code, _, b := apiReq(ctx, w.app.engineAPI, "POST", "/flow_steps", `{"flow_run_id":"`+run+`","node":"hold","try":1,"status":"active"}`); code != 400 || !strings.Contains(b, `"code":"required","detail":"field \"decided_at\" is required","field":"/decided_at"`) {
+			t.Fatalf("a row with no instant: %d %s", code, b)
+		}
+		if code, _, b := apiReq(ctx, w.app.engineAPI, "POST", "/flow_steps", `{"flow_run_id":"`+run+`","node":"hold","try":1,"status":"active",`+decidedNow+`}`); code != 201 {
+			t.Fatalf("the row: %d %s", code, b)
+		}
+		tuneOf(t).FlowStopped.Store(false)
+		// the run's own delivery may land after the driver is let go and drive it too (a send under one key meets itself and asks to come again): the
+		// drive may then be told to wait, and the state it leaves is the same
+		var wait *outbox.WaitError
+		if err := (&driver.Runner{Engine: w.app.flow, Ctx: ctx, API: w.app.engineAPI, ID: run}).Drive(); err != nil && !errors.As(err, &wait) {
+			t.Fatal(err)
+		}
+		eventually(t, "the step is sent once", func() bool { return statusOf(w, run, "hold") == fl.StepCompleted })
+		if len(w.refunds()) != 1 {
+			t.Errorf("rows %v refunds %v", w.steps(run), w.refunds())
+		}
+	})
+}
+
+// TestTwoRunnersOneAnswer: a runner that read a step before another runner wrote its answer is refused by the step's own rule (422 answered), not
+// by the version (412). That is the other runner being first: the step is answered, the drive reads the rows again, the run ends and the step was
+// sent once. (A delivery that lands late, with the test's drive or another delivery on the same run, makes this window real.)
+func TestTwoRunnersOneAnswer(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("refund", defT(stepHold))
+		w.rows(fid)
+		tuneOf(t).FlowStopped.Store(true)
+		t.Cleanup(func() { tuneOf(t).FlowStopped.Store(false) })
+		run := w.startIn(map[string]any{"amount": 50}, fid, vid, "bob", "", "k1")
+		ctx := w.app.carry(t.Context())
+		if code, _, b := apiReq(ctx, w.app.engineAPI, "POST", "/flow_steps", `{"flow_run_id":"`+run+`","node":"hold","try":1,"status":"active",`+decidedNow+`}`); code != 201 {
+			t.Fatalf("the row: %d %s", code, b)
+		}
+		var once sync.Once
+		api := http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			if r.Method == "PATCH" && strings.HasPrefix(r.URL.Path, "/flow_steps/") {
+				once.Do(func() { // the other runner sends and answers the step after this one read it and before it writes
+					if err := (&driver.Runner{Engine: w.app.flow, Ctx: ctx, API: w.app.engineAPI, ID: run}).Drive(); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+			w.app.engineAPI.ServeHTTP(rw, r)
+		})
+		if err := (&driver.Runner{Engine: w.app.flow, Ctx: ctx, API: api, ID: run}).Drive(); err != nil {
+			t.Fatal(err)
+		}
+		if s := w.ends(run); s != fl.RunCompleted || statusOf(w, run, "hold") != fl.StepCompleted || len(w.refunds()) != 1 {
+			t.Errorf("%s: rows %v refunds %v", s, w.steps(run), w.refunds())
+		}
+	})
+}
+
+// tapPay answers the next payments of a refund with status in place of the api (a refusal the state does not explain).
+func tapPay(t *testing.T, status int, code string) {
+	t.Helper()
+	tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || !strings.HasSuffix(r.URL.Path, "/pay") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": status, "code": code})
+	})
+}
+
+// again pays the refund `rid` of an earlier step, which is paid already, and `after` says which way the run goes on.
+func againDef(expect string) string {
+	again := `{"stepId":"again","operationId":"pay_refund","parameters":{"id":"$steps.mk.rid"}` + expect + `}`
+	when := ""
+	if expect != "" {
+		when = `"when":{"field":"$steps.again.code","eq":"action_refused"},`
+	}
+	after := `{"stepId":"after",` + when + `"operationId":"create_refund","requestBody":{"amount":9}}`
+	return defT(stepMk, stepPayMk, again, after)
+}
+
+// TestExpectedConflictIsOutcome: the refund is answered already; the step lists action_refused, so the refusal is its normal outcome: the step is
+// failed with the code, the later `when` reads $steps.again.code, the run goes on and is done.
+func TestExpectedConflictIsOutcome(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("escalate", againDef(`,"expect":["action_refused"]`))
+		w.rows(fid)
+		run := w.startIn(map[string]any{"amount": 1}, fid, vid, "bob", "", "k1")
+		if s := w.ends(run); s != fl.RunCompleted {
+			t.Fatalf("%s: %v", s, w.steps(run))
+		}
+		b, _ := json.Marshal(w.steps(run)["again"]["outcome"])
+		if statusOf(w, run, "again") != fl.StepFailed || !strings.Contains(string(b), `"code":"action_refused"`) || statusOf(w, run, "after") != fl.StepCompleted {
+			t.Errorf("rows %v", w.steps(run))
+		}
+	})
+}
+
+// TestUnexpectedConflictIsIncident: the same refusal, but the step lists another code (or none): the run is an incident and the later step is not run.
+func TestUnexpectedConflictIsIncident(t *testing.T) {
+	t.Parallel()
+	for name, expect := range map[string]string{"none": "", "another code": `,"expect":["unique_conflict"]`} {
+		t.Run(name, func(t *testing.T) {
+			onPostgres(t, func(t *testing.T, mk appMaker) {
+				w := newFlowWorld(t, mk)
+				fid, vid := w.flow("escalate", againDef(expect))
+				w.rows(fid)
+				run := w.startIn(map[string]any{"amount": 1}, fid, vid, "bob", "", "k1")
+				if s := w.ends(run); s != fl.RunIncident {
+					t.Fatalf("%s: %v", s, w.steps(run))
+				}
+				if statusOf(w, run, "again") != fl.StepFailed || w.steps(run)["after"] != nil {
+					t.Errorf("rows %v", w.steps(run))
+				}
+			})
+		})
+	}
+}
+
+// TestForbiddenNeverExpected: a 403 at the send is never a normal outcome, whatever the step lists: the run is an incident.
+func TestForbiddenNeverExpected(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		tapPay(t, http.StatusForbidden, "forbidden")
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("escalate", defT(stepMk, `{"stepId":"again","operationId":"pay_refund","parameters":{"id":"$steps.mk.rid"},"expect":["action_refused","precondition_failed"]}`,
+			`{"stepId":"after","operationId":"create_refund","requestBody":{"amount":9}}`))
+		w.rows(fid)
+		run := w.startIn(map[string]any{"amount": 1}, fid, vid, "bob", "", "k1")
+		if s := w.ends(run); s != fl.RunIncident {
+			t.Fatalf("%s: %v", s, w.steps(run))
+		}
+		b, _ := json.Marshal(w.steps(run)["again"]["outcome"])
+		if statusOf(w, run, "again") != fl.StepFailed || !strings.Contains(string(b), `"code":"forbidden"`) || w.steps(run)["after"] != nil {
+			t.Errorf("rows %v", w.steps(run))
+		}
+	})
+}
+
+// ---- flow_stored ----
+
+// maskedRefunds is the table of the refunds for a flow whose get shows the fields of shown (a JSON list) and hides the rest: people do
+// everything, the flow reads, and it does what the row given says (the action, with the fields it lists: a JSON list, "" for none).
+func maskedRefunds(fid, shown, action, fields string) map[string]any {
+	then := `"effect":"allow"`
+	if fields != "" {
+		then += `,"fields":` + fields
+	}
+	rows := []string{
+		`{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}}`,
+		`{"key":"flow-reads","when":{"all":[{"field":"$actor.id","eq":"` + fid + `"},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow","fields":` + shown + `}}`,
+		`{"key":"flow-does","when":{"all":[{"field":"$actor.id","eq":"` + fid + `"},{"field":"$request.action","eq":"` + action + `"}]},"then":{` + then + `}}`,
+	}
+	t := tableOf("[" + strings.Join(rows, ",") + "]")
+	t["outputs"] = []any{map[string]any{"name": "effect", "values": []string{"deny", "allow"}}, map[string]any{"name": "fields", "type": "list"}}
+	return t
+}
+
+// A flow's step is asked of the rules as the real request is: on the record as stored, not on the copy its account's get shows. An account whose
+// get hides fields patches under a row that lists fields, and moves a record under a row that names the move only; neither step is refused for
+// the fields the get hid (a patch is the stored record with the patch laid over it).
+func TestAFlowStepOfAnAccountWhoseGetHidesFieldsRunsAsTheRealRequest(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		for _, c := range []struct {
+			name, shown, action, fields, step, field string // the step names the refund by %s
+			want                                     any
+		}{
+			{"patch", `["amount"]`, "patch", `["note"]`, `{"stepId":"fix","operationId":"patch_refund","parameters":{"id":"%s"},"requestBody":{"note":"m"}}`, "note", "m"},
+			{"move", `["note"]`, "pay", "", `{"stepId":"pay","operationId":"pay_refund","parameters":{"id":"%s"}}`, "status", "paid"},
+		} {
+			t.Run(c.name, func(t *testing.T) {
+				w := newFlowWorld(t, mk)
+				id := w.make("/refunds", `{"amount":40,"note":"a"}`)
+				fid, vid := w.flow("refund", defOf(fmt.Sprintf(c.step, id)))
+				activateTable(t, w.app, "", Refund{}, maskedRefunds(fid, c.shown, c.action, c.fields))
+				run := w.start(fid, vid, "bob", "", "k1")
+				if got := w.ends(run); got != fl.RunCompleted {
+					t.Fatalf("%s: %v", got, w.steps(run))
+				}
+				if _, r := w.call("GET", "/refunds/"+id, ""); r[c.field] != c.want {
+					t.Errorf("the step made no effect: %v", r)
+				}
+			})
+		}
+	})
+}
+
+// ---- flow_terms ----
+
+// The values of a step as terms, and the one instant of a step (docs/flow.md, "The definition"; laws: FlowSteps).
+
+// Booking is what the steps of these tests make: a quantity its create requires, a due instant and a JSON field.
+type Booking struct{ Schema }
+
+func (Booking) Fields() []Field {
+	return []Field{Int("qty"), Time("due").Optional(), JSON("meta").Optional()}
+}
+
+func init() { rowsOf[reflect.TypeOf(Booking{})] = "[" + allowRow + "]" }
+
+// termWorld is a world of the refunds and the bookings.
+func termWorld(t *testing.T, mk appMaker, extra ...Option) *flowWorld {
+	t.Helper()
+	return worldOf(t, mk, []Interface{Refund{}, Booking{}}, append([]Option{owned, withOpenFlowRules(), asAnnUnlessOwner}, extra...)...)
+}
+
+// grant lets the flow fid do everything to the refunds and the bookings (a person too).
+func (w *flowWorld) grant(fid string) {
+	w.rows(fid)
+	activate(w.t, w.app, "", Booking{}, refundRows(fid))
+}
+
+// bookings are the bookings there are.
+func (w *flowWorld) bookings() []map[string]any {
+	_, page := w.call("GET", "/bookings", "")
+	items, _ := page["items"].([]any)
+	var out []map[string]any
+	for _, x := range items {
+		out = append(out, x.(map[string]any))
+	}
+	return out
+}
+
+// flowOf makes a flow of the steps, started by the update of a refund, and grants it.
+func (w *flowWorld) flowOf(name string, steps ...string) (fid, vid string) {
+	w.t.Helper()
+	fid, vid = w.flow(name, defT(steps...))
+	w.grant(fid)
+	return fid, vid
+}
+
+// runOf is flowOf and a run of the flow on the input.
+func (w *flowWorld) runOf(name string, input map[string]any, steps ...string) string {
+	w.t.Helper()
+	fid, vid := w.flowOf(name, steps...)
+	return w.startIn(input, fid, vid, "bob", "", "k-"+name)
+}
+
+// decidedAt is the instant the row of the node of the run keeps.
+func (w *flowWorld) decidedAt(run, node string) time.Time {
+	w.t.Helper()
+	return fl.DecidedAt(w.steps(run)[node])
+}
+
+const (
+	// priceStep makes a refund of 7 and keeps its amount as the price.
+	priceStep = `{"stepId":"p","operationId":"create_refund","requestBody":{"amount":7},"outputs":{"price":"$response.body#/amount"}}`
+	// product is the order story: the quantity of the input times the price.
+	product = `{"*":[{"ref":"$input.amount"},{"ref":"$steps.p.price"}]}`
+)
+
+// orderStep makes an order of the quantity qty.
+func orderStep(qty string) string {
+	return `{"stepId":"o","operationId":"create_booking","requestBody":{"qty":` + qty + `}}`
+}
+
+// incidentAt waits for the run to be an incident and fails the test unless its why and node are those given and the node has no row.
+func (w *flowWorld) incidentAt(run, why, node string) {
+	w.t.Helper()
+	if s := w.ends(run); s != fl.RunIncident {
+		w.t.Fatalf("%s: %v", s, w.steps(run))
+	}
+	if r := w.run(run); r["incident_code"] != why || r["node"] != node || w.steps(run)[node] != nil {
+		w.t.Errorf("the incident %v %v, rows %v, want %s at %s with no row", r["incident_code"], r["node"], w.steps(run), why, node)
+	}
+}
+
+// FlowSteps order_story and per_head_story: {"*": [$input.qty, $steps.p.price]} with 3 and 7 sends 21 and the run is done; with the
+// price step skipped the run is an incident `value` at the order, which has no row and sends nothing; a division by a quantity of 0 is the same
+// incident, never a default.
+// Law: FlowSteps.uncomputable_value_is_incident
+func TestAStepValueIsATerm(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := termWorld(t, mk)
+		done := w.runOf("order", map[string]any{"amount": 3}, priceStep, orderStep(product))
+		if s := w.ends(done); s != fl.RunCompleted {
+			t.Fatalf("%s: %v", s, w.steps(done))
+		}
+		if os := w.bookings(); len(os) != 1 || os[0]["qty"] != float64(21) {
+			t.Fatalf("the orders %v, want one of 21", os)
+		}
+		skipped := `{"stepId":"p","when":{"field":"$input.amount","gt":100},"operationId":"create_refund","requestBody":{"amount":7},"outputs":{"price":"$response.body#/amount"}}`
+		w.incidentAt(w.runOf("skipped", map[string]any{"amount": 3}, skipped, orderStep(product)), fl.IncidentValue, "o")
+		w.incidentAt(w.runOf("heads", map[string]any{"amount": 0}, orderStep(`{"/":[300,{"ref":"$input.amount"}]}`)), fl.IncidentValue, "o")
+		if os := w.bookings(); len(os) != 1 {
+			t.Errorf("an incident sent an order: %v", os)
+		}
+	})
+}
+
+// A term over an empty field of a step that completed is NULL and is sent as null: a refund is made with no amount and the
+// run is done; sent to a field the operation requires, the operation's own validation refuses it, and the run is an incident at that call,
+// which made nothing.
+func TestATermOverAnEmptyFieldIsSentAsNull(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := termWorld(t, mk)
+		empty := `{"stepId":"p","operationId":"create_refund","requestBody":{"note":"empty"},"outputs":{"price":"$response.body#/amount"}}`
+		twice := `{"*":[{"ref":"$steps.p.price"},2]}`
+		run := w.runOf("null", map[string]any{"amount": 3}, empty, `{"stepId":"r","operationId":"create_refund","requestBody":{"note":"sent","amount":`+twice+`}}`)
+		if s := w.ends(run); s != fl.RunCompleted {
+			t.Fatalf("%s: %v", s, w.steps(run))
+		}
+		var sent []map[string]any
+		for _, r := range w.refunds() {
+			if r["note"] == "sent" {
+				sent = append(sent, r)
+			}
+		}
+		if len(sent) != 1 || sent[0]["amount"] != nil {
+			t.Errorf("the refund the null made: %v", sent)
+		}
+		run = w.runOf("required", map[string]any{"amount": 3}, empty, orderStep(twice))
+		if s := w.ends(run); s != fl.RunIncident || statusOf(w, run, "o") != fl.StepFailed || w.run(run)["node"] != "o" || len(w.bookings()) != 0 {
+			t.Errorf("%s at %v: rows %v, orders %v", s, w.run(run)["node"], w.steps(run), w.bookings())
+		}
+	})
+}
+
+// An object in a value is a term, and {"literal": x} is x. An object with an operator key in a JSON field is refused at the save as the
+// term it is; written {"literal": ...} it is sent as that object.
+func TestALiteralObjectIsSentAsItIs(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := termWorld(t, mk)
+		fid := w.make("/flows", `{"name":"meta"}`)
+		bad := defT(`{"stepId":"o","operationId":"create_booking","requestBody":{"qty":1,"meta":{"ref":"x"}}}`)
+		if code, m := w.call("POST", "/flow_versions", `{"flow_id":"`+fid+`","definition":`+bad+`}`); code == 201 || !strings.Contains(mustJSON(m), `"bad_reference"`) ||
+			!strings.Contains(mustJSON(m), `/definition/steps/0/requestBody/meta`) {
+			t.Errorf("an operator key in a JSON field: %d %v, want the term refused at its pointer", code, m)
+		}
+		run := w.runOf("literal", map[string]any{"amount": 3}, `{"stepId":"o","operationId":"create_booking","requestBody":{"qty":1,"meta":{"literal":{"ref":"x","*":[1,2]}}}}`)
+		if s := w.ends(run); s != fl.RunCompleted {
+			t.Fatalf("%s: %v", s, w.steps(run))
+		}
+		if os := w.bookings(); len(os) != 1 || !reflect.DeepEqual(os[0]["meta"], map[string]any{"ref": "x", "*": []any{float64(1), float64(2)}}) {
+			t.Errorf("the orders %v", os)
+		}
+	})
+}
+
+// A body that holds {"now": "24h"} is bound at the step's instant: the send whose answer is lost and the
+// send again under the same key, at a later clock, carry the same body, and its due is the row's instant plus 24 hours.
+// Law: FlowSteps.redrive_same_body
+func TestAResendCarriesTheBodyOfTheStepsInstant(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		var mu sync.Mutex
+		var bodies []string
+		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
+			if r.Method != "POST" || r.URL.Path != "/bookings" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			mu.Lock()
+			bodies = append(bodies, bodyOf(r))
+			first := len(bodies) == 1
+			mu.Unlock()
+			if first { // lost on the way: nothing landed, and the driver does not know it
+				time.Sleep(5 * time.Millisecond)
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+		w := termWorld(t, mk)
+		run := w.runOf("due", map[string]any{"amount": 3}, `{"stepId":"o","operationId":"create_booking","requestBody":{"qty":1,"due":{"now":"24h"}}}`)
+		if s := w.ends(run); s != fl.RunCompleted {
+			t.Fatalf("%s: %v", s, w.steps(run))
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		want := model.TimeText(w.decidedAt(run, "o").Add(24 * time.Hour))
+		if len(bodies) != 2 || bodies[0] != bodies[1] || !strings.Contains(bodies[0], want) {
+			t.Errorf("the sends %q, want two of one body with the due %s", bodies, want)
+		}
+	})
+}
+
+// FlowSteps.end_rejudged_flips: a step whose `end` is "X before now" is decided done before X; the drive after X (a delay holds
+// the run past it) reads the step back at its own instant, so the run goes on to the last step and is not ended at that step.
+// Law: FlowSteps.redrive_extends
+func TestAnEndReadBackKeepsItsAnswer(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := termWorld(t, mk)
+		a := `{"stepId":"a","operationId":"create_refund","requestBody":{"amount":1},"end":{"field":"$input.created_at","lt":{"now":"0s"}}}`
+		fid, vid := w.flowOf("end", a, `{"stepId":"b","delay":"3s"}`, `{"stepId":"c","operationId":"create_refund","requestBody":{"amount":2}}`)
+		x := time.Now().Add(2 * time.Second) // after the set-up, which may take a while on a loaded machine
+		run := w.startIn(map[string]any{"amount": 3, "created_at": model.TimeText(x)}, fid, vid, "bob", "", "k1")
+		if s := w.ends(run); s != fl.RunCompleted {
+			t.Fatalf("%s: %v", s, w.steps(run))
+		}
+		if statusOf(w, run, "c") != fl.StepCompleted || !w.decidedAt(run, "a").Before(x) || time.Now().Before(x) {
+			t.Errorf("the run ended at a: rows %v", w.steps(run))
+		}
+	})
+}
+
+// The rules judge the body the step sends: a row of the orders that lets the flow make one only when its due is more than 23 hours
+// away allows the call at the first drive, and the body judged is the body sent.
+func TestTheRulesJudgeTheBodySent(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		var mu sync.Mutex
+		var judged []any
+		var sent []map[string]any
+		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
+			if r.Method == "POST" && r.URL.Path == "/bookings" {
+				var m map[string]any
+				_ = json.Unmarshal([]byte(bodyOf(r)), &m)
+				mu.Lock()
+				sent = append(sent, m)
+				mu.Unlock()
+			}
+			next.ServeHTTP(w, r)
+		})
+		var fid string
+		w := termWorld(t, mk, withSpy("booking", func(_ context.Context, req Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			if req.Actor == fid && req.Op == OpCreate && fid != "" {
+				judged = append(judged, req.New["due"])
+			}
+		}))
+		f, vid := w.flow("judged", defT(`{"stepId":"o","operationId":"create_booking","requestBody":{"qty":1,"due":{"now":"24h"}}}`))
+		mu.Lock()
+		fid = f
+		mu.Unlock()
+		w.rows(fid)
+		activate(t, w.app, "", Booking{}, `[{"key":"flow","when":{"all":[{"field":"$actor.id","eq":"`+fid+`"},{"field":"due","gt":{"now":"23h"}}]},"then":{"effect":"allow"}}]`)
+		run := w.startIn(map[string]any{"amount": 3}, fid, vid, "bob", "", "k1")
+		if s := w.ends(run); s != fl.RunCompleted {
+			t.Fatalf("%s: %v", s, w.steps(run))
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(judged) < 2 || len(sent) != 1 || judged[0] != sent[0]["due"] || judged[len(judged)-1] != sent[0]["due"] {
+			t.Errorf("judged %v, sent %v: the rules judged another body", judged, sent)
+		}
+	})
+}
+
+// FlowSteps.wait_when_rejudged_pays: a wait whose `when` is "X after now" is registered before X and polled after it: it is not judged
+// again, so it stays waiting and is never skipped; at its timeout the run is an incident, and the payout after it never runs.
+// Law: FlowSteps.when_kept_at_stored_instant
+func TestAWaitIsNotJudgedAgainWhileItWaits(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		w := termWorld(t, mk)
+		refund := w.refund(`{"amount":1}`)
+		wait := `{"stepId":"approval","when":{"field":"$input.created_at","gt":{"now":"0s"}},` +
+			`"wait":{"record":{"resource":"refund","id":"$input.id"},"until":` + paidUntil + `,"timeout":"5s"}}`
+		fid, vid := w.flowOf("wait", wait, mkStep)
+		x := time.Now().Add(3 * time.Second) // after the set-up, which may take a while on a loaded machine
+		run := w.startIn(map[string]any{"id": refund, "created_at": model.TimeText(x)}, fid, vid, "bob", refund, "k1")
+		if s := w.ends(run); s != fl.RunIncident || w.run(run)["incident_code"] != fl.IncidentWaitTimeout || time.Now().Before(x) {
+			t.Fatalf("%s %v: %v", s, w.run(run)["incident_code"], w.steps(run))
+		}
+		ws := w.waits(run)
+		if len(ws) != 1 || !fl.DecidedAt(ws[0]).Before(x) || !fl.DecidedAt(ws[0]).Equal(w.decidedAt(run, "approval")) || w.steps(run)["mk"] != nil || w.liveRefunds(40) != 0 {
+			t.Errorf("the wait %v, rows %v, refunds %v", ws, w.steps(run), w.refunds())
+		}
+	})
+}
+
+// The undo of a step reads the instant of its own row: an undo whose answer is lost is sent again, at a later clock, with the body bound
+// at that instant. A retried step is a new row, decided anew: it sends its new instant.
+func TestAnUndoAndARetryReadTheirOwnInstant(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		var mu sync.Mutex
+		var patches, creates []string
+		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == "PATCH" && strings.HasPrefix(r.URL.Path, "/bookings/"):
+				mu.Lock()
+				patches = append(patches, bodyOf(r))
+				first := len(patches) == 1
+				mu.Unlock()
+				if first {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+			case r.Method == "POST" && r.URL.Path == "/bookings" && strings.Contains(bodyOf(r), `"due"`):
+				mu.Lock()
+				creates = append(creates, bodyOf(r))
+				first := len(creates) == 1
+				mu.Unlock()
+				if first { // a refusal: the run is an incident, and retry makes the next try
+					w.Header().Set("Content-Type", "application/problem+json")
+					w.WriteHeader(http.StatusUnprocessableEntity)
+					_, _ = w.Write([]byte(`{"code":"nope"}`))
+					return
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+		w := termWorld(t, mk)
+		undo := `{"stepId":"a","operationId":"create_booking","requestBody":{"qty":1},"outputs":{"oid":"$response.body#/id"},` +
+			`"compensate":{"operationId":"patch_booking","parameters":{"id":"$steps.a.oid"},"requestBody":{"due":{"now":"1h"}}}}`
+		paid := w.paidRefund()
+		run := w.runOf("undo", map[string]any{"amount": 3}, undo, refused(paid))
+		if s := w.ends(run); s != fl.RunIncident {
+			t.Fatalf("%s: %v", s, w.steps(run))
+		}
+		if code := w.move(run, "compensate"); code != 200 {
+			t.Fatalf("compensate: %d", code)
+		}
+		w.until(run, fl.RunCompensated)
+		mu.Lock()
+		want := model.TimeText(w.decidedAt(run, fl.UndoPrefix+"a").Add(time.Hour))
+		if len(patches) != 2 || patches[0] != patches[1] || !strings.Contains(patches[0], want) {
+			t.Errorf("the undos %q, want two of one body with the due %s", patches, want)
+		}
+		mu.Unlock()
+
+		retried := w.runOf("retry", map[string]any{"amount": 3}, `{"stepId":"x","operationId":"create_booking","requestBody":{"qty":2,"due":{"now":"1h"}}}`)
+		if s := w.ends(retried); s != fl.RunIncident {
+			t.Fatalf("%s: %v", s, w.steps(retried))
+		}
+		time.Sleep(10 * time.Millisecond) // the next try's instant is another
+		if code := w.move(retried, "retry"); code != 200 {
+			t.Fatalf("retry: %d", code)
+		}
+		w.until(retried, fl.RunCompleted)
+		mu.Lock()
+		defer mu.Unlock()
+		rows := w.stepRows(retried, "x")
+		want = model.TimeText(fl.DecidedAt(rows[len(rows)-1]).Add(time.Hour))
+		if len(creates) != 2 || creates[0] == creates[1] || !strings.Contains(creates[1], want) || len(rows) != 2 {
+			t.Errorf("the tries %q, want the second with the due %s of its own row; rows %v", creates, want, rows)
+		}
+	})
+}
+
+// An each's filters are values too. A term computes its filter at the each's instant ("b" and the note of a step: the batch b1); one that
+// reads a step that did not complete is an incident `value` at the each, and so is one that is NULL (a filter on NULL lists nothing it means):
+// neither makes the list.
+func TestAnEachFilterIsAValue(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := eachWorld(t, mk, "100")
+		w.eachRows("b1", 5, 6)
+		each := func(batch string) string {
+			return `{"stepId":"e","each":{"operationId":"list_each_rows","parameters":{"batch":` + batch + `}},"steps":[` + itemMk + `]}`
+		}
+		noted := func(note string) string {
+			return `{"stepId":"p","operationId":"create_refund","requestBody":{"amount":1` + note + `},"outputs":{"note":"$response.body#/note","amount":"$response.body#/amount"}}`
+		}
+		b1 := `{"concat":["b",{"ref":"$steps.p.note"}]}`
+		run := w.eachRun(defOf(noted(`,"note":"1"`), each(b1)), "k1")
+		if s := w.ends(run); s != fl.RunCompleted || !slices.Equal(snapAmounts(w, run), []int{5, 6}) {
+			t.Fatalf("%s: %v", s, w.steps(run))
+		}
+		skipped := `{"stepId":"q","when":{"field":"$steps.p.amount","gt":100},"operationId":"create_refund","requestBody":{"amount":2},"outputs":{"note":"$response.body#/note"}}`
+		for key, def := range map[string]string{
+			"null":    defOf(noted(""), each(`{"ref":"$steps.p.note"}`)),
+			"skipped": defOf(noted(`,"note":"1"`), skipped, each(`{"concat":["b",{"ref":"$steps.q.note"}]}`)),
+		} {
+			run := w.eachRun(def, key)
+			if s := w.ends(run); s != fl.RunIncident || w.run(run)["incident_code"] != fl.IncidentValue || w.run(run)["node"] != "e" || w.steps(run)["e:items"] != nil {
+				t.Errorf("%s: %s %v at %v, rows %v", key, s, w.run(run)["incident_code"], w.run(run)["node"], w.steps(run))
+			}
+		}
+	})
+}
+
+// ---- flow_threshold ----
+
+// The criteria of an event trigger read the row a write replaced as $old and the row it left as $new ($input is the same as $new), so a
+// flow can start on a threshold crossing, not on a level.
+
+const crossing = `{"all":[{"field":"$old.amount","gt":10},{"field":"$new.amount","lte":10}]}`
+
+// crossingFlow makes a flow that may have several runs for a record (so a live run never hides an event), with the trigger, activated.
+func (w *flowWorld) crossingFlow(name, trigger string) (fid string) {
+	w.t.Helper()
+	fid = w.make("/flows", `{"name":"`+name+`","one_run_per_record":false}`)
+	vid := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+trigDef(trigger, "1h")+`}`)
+	w.rows(fid)
+	w.activateVersion(vid)
+	return fid
+}
+
+// TestThresholdCrossingStartsOneRun: 12 to 8 crosses 10 and starts one run; 8 to 5 (already under) and 12 to 11 (still over) start none.
+func TestThresholdCrossingStartsOneRun(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid := w.crossingFlow("crossing", `{"type":"refund.patch","criteria":`+crossing+`}`)
+		a := w.make("/refunds", `{"amount":12}`)
+		w.edit("PATCH", a, `{"amount":8}`)
+		w.waitRuns(fid, 1)
+		w.edit("PATCH", a, `{"amount":5}`)
+		b := w.make("/refunds", `{"amount":12}`)
+		w.edit("PATCH", b, `{"amount":11}`)
+		w.quiet()
+		if runs := w.runsOf(fid, 0); len(runs) != 1 || runs[0]["record_id"] != a {
+			t.Errorf("runs %v, want one, for the record that crossed", runs)
+		}
+	})
+}
+
+// TestConcurrentCrossingsStartOneRun: two patches of one record, 12 to 9 and 12 to 8, race on one ETag; the loser is refused 412, reads again and
+// patches again, so its $old is the row the winner left, and only the first write crossed: one run.
+func TestConcurrentCrossingsStartOneRun(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid := w.crossingFlow("crossing", `{"type":"refund.patch","criteria":`+crossing+`}`)
+		rec := w.make("/refunds", `{"amount":12}`)
+		tag := w.etag("/refunds/" + rec)
+		var wg sync.WaitGroup
+		for _, body := range []string{`{"amount":9}`, `{"amount":8}`} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				code, _, b := hdo(t, "PATCH", w.base+"/refunds/"+rec, body, "If-Match", tag, "Content-Type", "application/merge-patch+json")
+				if code == 412 { // the other won: read again
+					code, _, b = hdo(t, "PATCH", w.base+"/refunds/"+rec, body, "If-Match", w.etag("/refunds/"+rec), "Content-Type", "application/merge-patch+json")
+				}
+				if code != 200 {
+					t.Errorf("PATCH %s: %d %s", body, code, b)
+				}
+			}()
+		}
+		wg.Wait()
+		w.quiet()
+		if runs := w.runsOf(fid, 0); len(runs) != 1 {
+			t.Errorf("%d runs, want 1", len(runs))
+		}
+	})
+}
+
+// TestFieldsAndOldTogether: `fields` still asks that a listed field changed; $old is read after it.
+func TestFieldsAndOldTogether(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid := w.crossingFlow("both", `{"type":"refund.patch","fields":["amount"],"criteria":{"field":"$old.amount","gt":10}}`)
+		rec := w.make("/refunds", `{"amount":12}`)
+		w.edit("PATCH", rec, `{"note":"x"}`) // $old.amount is 12, but amount did not change
+		w.quiet()
+		if runs := w.runsOf(fid, 0); len(runs) != 0 {
+			t.Fatalf("a patch of another field started %v", runs)
+		}
+		w.edit("PATCH", rec, `{"amount":8}`)
+		w.waitRuns(fid, 1)
+		w.edit("PATCH", rec, `{"amount":7}`) // $old.amount is 8 now
+		w.quiet()
+		if runs := w.runsOf(fid, 0); len(runs) != 1 {
+			t.Errorf("%d runs, want 1", len(runs))
+		}
+	})
+}
+
+// TestHandStartHasNoOld: a start by hand follows no write, so $old is undetermined and the criteria are not met (422 criteria_not_met); a flow
+// that reads only $new starts, as one that reads $input does.
+func TestHandStartHasNoOld(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		oldFlow := w.crossingFlow("old", `{"type":"refund.patch","criteria":{"field":"$old.amount","gt":10}}`)
+		newFlow := w.crossingFlow("new", `{"type":"refund.patch","criteria":{"field":"$new.amount","gt":10}}`)
+		w.rowsFor(oldFlow, newFlow)
+		rec := w.make("/refunds", `{"amount":12}`)
+		if code, m := w.call("POST", "/flow_runs", `{"flow_id":"`+oldFlow+`","record_id":"`+rec+`"}`); code != 422 || !strings.Contains(toJSON(m["errors"]), "criteria_not_met") {
+			t.Errorf("a $old flow by hand: %d %v", code, m)
+		}
+		if code, m := w.call("POST", "/flow_runs", `{"flow_id":"`+newFlow+`","record_id":"`+rec+`"}`); code != 201 {
+			t.Errorf("a $new flow by hand: %d %v", code, m)
+		}
+	})
+}
+
+// ---- flowname ----
+
+// A flow named in a table ({"flow": name}) is resolved wherever a table judges, the start's own judging by the seed tables included,
+// and on the stamps of a record.
+
+// startBadger starts the app of Mailing with the plugin badger and the seed entries on the database u, with the owners given ("" for none),
+// and closes it; the error says what the start wrote.
+func startBadger(t *testing.T, u, owners string, entries ...string) error {
+	t.Helper()
+	c := newConfig(badgerOpts(entries...))
+	rs, err := c.resources([]Interface{Mailing{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var e syncBuffer
+	a, err := newApp(t.Context(), rs, envOf("DATABASE_URL", u, "Z0_OWNER", owners), &e, c)
+	if a != nil {
+		a.Close()
+	}
+	if err != nil {
+		return fmt.Errorf("%w %s", err, e.String())
+	}
+	return nil
+}
+
+// A seed table with a row naming a seed flow is in force at the first start, holding the flow's id, and the start's own judging by the seed
+// tables (the seed record here, made as the plugin) reads it resolved: the row that does not name the flow admits the record. With no owner
+// and with one (the two first installs of Declare).
+func TestASeedTableNamingAFlowJudgesTheFirstInstall(t *testing.T) {
+	t.Parallel()
+	flowGets := `{"key":"flow-gets","when":{"all":[{"field":"$actor.id","in":[{"flow":"reads_badge"}]},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}`
+	entries := []string{badgeTable(flowGets, badgerCreates), badgeRecord, flowEntry("reads_badge", "seed_badge")}
+	for name, owners := range map[string]string{"no owner": "", "an owner": "ann"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			u := pgDB(t, []Interface{Mailing{}}, badgerOpts(entries...)...)
+			if err := startBadger(t, u, owners, entries...); err != nil {
+				t.Fatalf("the first install: %v", err)
+			}
+			if got := badgeCodes(t, u); len(got) != 1 || got[0] != "A-1" {
+				t.Errorf("the seed record: %v, want [A-1]", got)
+			}
+			if n := namesOf(t, u, oneText(t, u, `SELECT id::text FROM flows WHERE name = 'reads_badge'`)); n != 1 {
+				t.Errorf("tables in force holding the flow's id: %d, want 1", n)
+			}
+		})
+	}
+}
+
+// A seed row that names a flow no seed makes stops the first install: the save of the seed table refuses it (unknown_flow, the version
+// Hook's resolve, internal/decision/decisions.go, spec Check), so nothing is made. The start's own judging never reads such a table as open:
+// a name it cannot resolve keeps the table closed (TestShippedTableNamingAFlow in internal/decision).
+func TestASeedRowNamingAnUnknownFlowStopsTheInstall(t *testing.T) {
+	t.Parallel()
+	deny := `{"key":"not-nope","when":{"all":[{"field":"$actor.id","eq":{"flow":"nope"}},{"field":"$request.action","eq":"create"}]},"then":{"effect":"deny"}}`
+	entries := []string{badgeTable(deny, badgerCreates), badgeRecord}
+	u := pgDB(t, []Interface{Mailing{}}, badgerOpts(entries...)...)
+	err := startBadger(t, u, "", entries...)
+	if err == nil || !strings.Contains(err.Error(), "unknown_flow") || !strings.Contains(err.Error(), "seed_badge") {
+		t.Fatalf("the start: %v, want refused with unknown_flow naming seed_badge", err)
+	}
+	if got := badgeCodes(t, u); len(got) != 0 {
+		t.Errorf("the refused install made %v", got)
+	}
+}
+
+// Rows name the flow that wrote a record on its stamps, created_by eq {"flow"} and $old.created_by in [{"flow"}]: they match the
+// remittance the flow's run wrote, and neither one a service client wrote nor one a person wrote (created_kind eq service matches
+// every service client).
+func TestARowNamesTheFlowThatWroteARecord(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		w := newAuthWorld(t, mk)
+		fid, vid := w.flow("refunds", cbDef(cbRemit1))
+		svcReads := `{"key":"svc-reads","when":{"all":[{"field":"$request.kind","eq":"service"},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}`
+		activate(t, w.app, "", Chargeback{}, "["+strings.Join(append(chargebackBase(fid), svcReads), ",")+"]")
+		activate(t, w.app, "", Remittance{}, `[`+
+			`{"key":"run-kept","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"created_by","eq":{"flow":"refunds"}}]},"then":{"effect":"deny"}},`+
+			`{"key":"run-frozen","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$old.created_by","in":["nobody",{"flow":"refunds"}]}]},"then":{"effect":"deny"}},`+
+			`{"key":"anyone","when":{"field":"$request.kind","in":["person","service"]},"then":{"effect":"allow"}}]`)
+		w.activateVersion(vid)
+		cb := w.chargeback("bob:person", 5)
+		if got := w.ends(w.theRun(fid)); got != fl.RunCompleted {
+			t.Fatalf("the run: %s", got)
+		}
+		for _, who := range []string{"svc:service", "ann:person"} {
+			if code, _, b := w.as(who, "POST", "/remittances", `{"chargeback_id":"`+cb+`","amount":2}`); code != 201 {
+				t.Fatalf("%s makes a remittance: %d %s", who, code, b)
+			}
+		}
+		by := map[string]string{} // the remittance by who wrote it
+		for _, r := range w.remittances() {
+			by[r["created_by"].(string)] = "/remittances/" + r["id"].(string)
+		}
+		if len(by) != 3 || by[fid] == "" {
+			t.Fatalf("the remittances by writer: %v", by)
+		}
+		try := func(method, path, body string) (int, string) {
+			t.Helper()
+			code, _, b := w.as("ann:person", method, path, body, "If-Match", w.etag(path))
+			var out struct{ Row string }
+			_ = json.Unmarshal([]byte(b), &out)
+			return code, out.Row
+		}
+		if code, row := try("PATCH", by[fid], `{"amount":3}`); code != 403 || row != "run-frozen" {
+			t.Errorf("a patch of the run's remittance: %d %q, want 403 run-frozen", code, row)
+		}
+		if code, row := try("DELETE", by[fid], ""); code != 403 || row != "run-kept" {
+			t.Errorf("a delete of the run's remittance: %d %q, want 403 run-kept", code, row)
+		}
+		for _, who := range []string{"svc", "ann"} {
+			if code, row := try("PATCH", by[who], `{"amount":3}`); code != 200 {
+				t.Errorf("a patch of %s's remittance: %d %q, want 200", who, code, row)
+			}
+			if code, row := try("DELETE", by[who], ""); code != 204 {
+				t.Errorf("a delete of %s's remittance: %d %q, want 204", who, code, row)
+			}
+		}
+	})
+}
+
+// ---- flows ----
+
+// flowResources are the seven resources the flow engine keeps its records in, by name.
+var flowResources = []string{"flow", "flow_version", "flow_run", "flow_step", "flow_wait", "flow_scan", "flow_task"}
+
+// withOpenFlowRules opens the named flow resources (all seven when none is named) to every request: an allow-all table each, put beside the
+// seed the options before it gave.
+func withOpenFlowRules(names ...string) Option {
+	if len(names) == 0 {
+		names = flowResources
+	}
+	return func(c *config) {
+		var ts []map[string]any
+		for _, r := range names {
+			ts = append(ts, map[string]any{"name": "allow-" + r, "resource": r, "table": tableOf("[" + allowRow + "]")})
+		}
+		b, _ := json.Marshal(ts)
+		WithSeed(b)(c)
+	}
+}
+
+// asAnn makes every request of a test app come from the person ann: the hooks of core's rows ask the rules about an actor.
+var asAnn = WithMiddleware(func(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(model.WithActor(r.Context(), model.Actor{ID: "ann", Kind: KindPerson})))
+	})
+})
+
+// TestASettlerFitsTheStepRow: the step row records who settled it as the run records who started it: settled_by is as wide as started_by (an
+// actor id; an OpenID subject is at most 255 characters), and settled_kind, 40 characters in the OpenAPI document, holds every kind of principal.
+func TestASettlerFitsTheStepRow(t *testing.T) {
+	t.Parallel()
+	width := func(fs []Field, name string) int {
+		t.Helper()
+		for _, f := range fs {
+			if m, _, err := f.build(); err == nil && m.Name == name {
+				return m.MaxLength
+			}
+		}
+		t.Fatalf("no field %s", name)
+		return 0
+	}
+	by, started, kind := width(flowStep{}.Fields(), fl.FieldSettledBy), width(flowRun{}.Fields(), "started_by"), width(flowStep{}.Fields(), fl.FieldSettledKind)
+	if by != started || by != 255 || kind != 40 {
+		t.Errorf("settled_by %d, started_by %d, settled_kind %d; want 255, 255, 40", by, started, kind)
+	}
+	for _, k := range []model.Kind{model.KindPerson, model.KindAgent, model.KindService} {
+		if len(k) > kind {
+			t.Errorf("the kind %s does not fit settled_kind", k)
+		}
+	}
+}
+
+// TestFlowResourcesClosed: the seven flow resources are core's, and with no table in force every road to them is 403, whichever the method.
+func TestFlowResourcesClosed(t *testing.T) {
+	t.Parallel()
+	_, ts := postgresApp(t, []Interface{Bare{}})
+	id := "5b7c0f0e-3a0e-4f35-9d1a-0d6a3a4f9a11"
+	for plural, c := range map[string]struct {
+		moves []string
+		body  string
+	}{
+		"flows":         {[]string{"activate"}, `{"name":"a"}`},
+		"flow_versions": {nil, `{"flow_id":"` + id + `","definition":{}}`},
+		"flow_runs":     {[]string{"retry", "pause", "resume", "compensate", "terminate", "settle"}, `{"flow_id":"` + id + `","flow_version_id":"` + id + `"}`},
+		"flow_steps":    {nil, `{"flow_run_id":"` + id + `","node":"n","try":1,` + decidedNow + `}`},
+		"flow_waits":    {nil, `{"flow_run_id":"` + id + `","node":"w","try":1,"resource":"wicket","record_id":"` + id + `","until":{},"deadline":"2026-12-07T00:00:00Z","deadline_kind":"duration",` + decidedNow + `}`},
+		"flow_scans":    {nil, `{"flow_version_id":"` + id + `"}`},
+		"flow_tasks":    {nil, `{"flow_id":"` + id + `","schedule_started_at":"2026-12-07T00:00:00Z","due_at":"2026-12-07T01:00:00Z"}`},
+	} {
+		moves := c.moves
+		roads := []struct{ method, path, body string }{
+			{"GET", "/" + plural, ""}, {"GET", "/" + plural + "/" + id, ""}, {"POST", "/" + plural, c.body}, {"PUT", "/" + plural + "/" + id, c.body},
+			{"PATCH", "/" + plural + "/" + id, `{"node":"a"}`}, {"DELETE", "/" + plural + "/" + id, ""}, {"POST", "/" + plural + "/" + id + "/restore", ""},
+		}
+		for _, m := range moves {
+			roads = append(roads, struct{ method, path, body string }{"POST", "/" + plural + "/" + id + "/" + m, ""})
+		}
+		for _, r := range roads {
+			h := []string{"If-Match", `"1"`}
+			if r.method == "PATCH" {
+				h = append(h, "Content-Type", "application/merge-patch+json")
+			}
+			code, _, body := hdo(t, r.method, ts.URL+r.path, r.body, h...)
+			// a road to a record that is not there may answer 404 (no table can have made one), never a record
+			byID := strings.Contains(r.path, id) && r.method != "GET"
+			// an immutable version has no road to write it: the method is not taken
+			noRoad := (plural == "flow_versions" || plural == "flow_tasks") && (r.method == "PUT" || r.method == "PATCH") && code == 405
+			if code != 403 && !noRoad && (!byID || code != 404) || strings.Contains(body, `"id":"`) {
+				t.Errorf("%s %s: %d %.200s, want 403", r.method, r.path, code, body)
+			}
+		}
+	}
+}
+
+// policy_test.go pins the immutable version and the activate of the parent, for decisions and for flows.
+
+// apiReq is one request through the api of a handler; it returns the status, the headers and the body.
+func apiReq(ctx context.Context, api http.Handler, method, path, body string, h ...string) (int, http.Header, string) {
+	req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	for i := 0; i < len(h); i += 2 {
+		req.Header.Set(h[i], h[i+1])
+	}
+	w := httptest.NewRecorder()
+	api.ServeHTTP(w, req)
+	return w.Code, w.Header(), w.Body.String()
+}
+
+// flowFixture makes a flow and a version of it, as ann.
+func flowFixture(t *testing.T, base, name string) (flow, version string) {
+	t.Helper()
+	made := func(path, body string) string {
+		code, _, b := hdo(t, "POST", base+path, body)
+		var r struct{ ID string }
+		if err := json.Unmarshal([]byte(b), &r); code != 201 || err != nil {
+			t.Fatalf("POST %s: %d %s", path, code, b)
+		}
+		return r.ID
+	}
+	flow = made("/flows", `{"name":"`+name+`"}`)
+	return flow, made("/flow_versions", `{"flow_id":"`+flow+`","definition":{"steps":[{"stepId":"d","delay":"1h"}]}}`)
+}
+
+// engineApp serves an App with the five flow resources open to every request, calls setup with its address, and runs one handler of each
+// name in names, one after another, once each, on the first write of a Wicket, with its own api; it returns once all have run.
+func engineApp(t *testing.T, mk appMaker, names []string, setup func(base string), handlers map[string]func(ctx context.Context, api http.Handler)) *httptest.Server {
+	t.Helper()
+	var opts []Option
+	var wg sync.WaitGroup
+	var prev chan struct{}
+	tuneOf(t).FlowStopped.Store(true) // these tests write the rows of a run themselves; core's own handler z0_flow would drive them
+	t.Cleanup(func() { tuneOf(t).FlowStopped.Store(false) })
+	for _, n := range names {
+		if n == fl.HandlerName { // core's handler is registered by the app: its api is the one that runs below, last
+			continue
+		}
+		wg.Add(1)
+		var once sync.Once
+		wait, done := prev, make(chan struct{})
+		prev = done
+		opts = append(opts, withHandler(Handler{Name: n, Resources: []string{"wicket"}, Func: func(ctx context.Context, api http.Handler, _ Event) error {
+			once.Do(func() {
+				if wait != nil {
+					<-wait
+				}
+				handlers[n](ctx, api)
+				close(done)
+				wg.Done()
+			})
+			return nil
+		}}))
+	}
+	app, ts := mk(t, []Interface{Wicket{}}, append(append([]Option{withTuning(tuneOf(t))}, opts...), withOpenFlowRules(), asAnn)...)
+	setup(ts.URL)
+	if c, b := send(t, "POST", ts.URL+"/wickets", `{"title":"wake"}`, ""); c != 201 {
+		t.Fatalf("%d %s", c, b)
+	}
+	ok := make(chan struct{})
+	go func() { wg.Wait(); close(ok) }()
+	select {
+	case <-ok:
+	case <-time.After(pgtest.Patience):
+		t.Fatal("the handlers did not run")
+	}
+	if f := handlers[fl.HandlerName]; slices.Contains(names, fl.HandlerName) {
+		f(app.carry(t.Context()), app.engineAPI)
+	}
+	return ts
+}
+
+// TestFlowRunsEngineOnly: a run, a step and a wait are written by the handler z0_flow through its api and by nobody else: not a client, not
+// another handler, not that handler without the mark (WithoutInternal). A client's move of a run is a patch of its status and nothing else.
+func TestFlowRunsEngineOnly(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		var fid, vid string
+		const target = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+		var run, step, wait string
+		got := map[string]int{}
+		var mu sync.Mutex
+		note := func(k string, c int) { mu.Lock(); got[k] = c; mu.Unlock() }
+		body := func(rid string) map[string]string {
+			return map[string]string{
+				"flow_runs":  `{"flow_id":"` + fid + `","flow_version_id":"` + vid + `","trigger_key":"k-` + rid + `"}`,
+				"flow_steps": `{"flow_run_id":"` + rid + `","node":"n","try":1,` + decidedNow + `}`,
+				"flow_waits": `{"flow_run_id":"` + rid + `","node":"w","try":1,"resource":"wicket","record_id":"` + target + `","until":{"field":"title","eq":"x"},"deadline":"2026-12-07T00:00:00Z","deadline_kind":"duration",` + decidedNow + `}`,
+			}
+		}
+		id := func(b string) string { var r struct{ ID string }; _ = json.Unmarshal([]byte(b), &r); return r.ID }
+		ts := engineApp(t, mk, []string{"other", "z0_flow"}, func(base string) { fid, vid = flowFixture(t, base, "engine") }, map[string]func(context.Context, http.Handler){
+			"other": func(ctx context.Context, api http.Handler) { // an Internal request of another handler: refused
+				for _, p := range []string{"flow_runs", "flow_steps", "flow_waits"} {
+					c, _, _ := apiReq(ctx, api, "POST", "/"+p, body("5b7c0f0e-3a0e-4f35-9d1a-0d6a3a4f9a11")[p])
+					note("other "+p, c)
+				}
+			},
+			"z0_flow": func(ctx context.Context, api http.Handler) {
+				c, _, b := apiReq(ctx, api, "POST", "/flow_runs", body("")["flow_runs"])
+				note("engine flow_runs", c)
+				run = id(b)
+				c, _, b = apiReq(ctx, api, "POST", "/flow_steps", body(run)["flow_steps"])
+				note("engine flow_steps", c)
+				step = id(b)
+				c, _, b = apiReq(ctx, api, "POST", "/flow_waits", body(run)["flow_waits"])
+				note("engine flow_waits", c)
+				wait = id(b)
+				c, _, _ = apiReq(WithAuthority(ctx, As(Principal{})), api, "POST", "/flow_runs", body("")["flow_runs"])
+				note("unmarked", c)
+			},
+		})
+		for _, k := range []string{"engine flow_runs", "engine flow_steps"} {
+			if got[k] != 201 {
+				t.Errorf("%s: %d, want 201", k, got[k])
+			}
+		}
+		// the engine's wait is judged by the Hook of the wait: the node of this fixture is no wait step of its version, so the create is refused as one
+		// of a wait that is not there; the waits the engine does make are in flow_wait_test.go
+		if got["engine flow_waits"] != 422 {
+			t.Errorf("engine flow_waits: %d, want 422 (not_a_wait)", got["engine flow_waits"])
+		}
+		for _, k := range []string{"other flow_runs", "other flow_steps", "other flow_waits", "unmarked"} {
+			if got[k] < 400 || got[k] >= 500 {
+				t.Errorf("%s: %d, want a refusal", k, got[k])
+			}
+		}
+		// a client creates, patches and deletes none of them
+		for p, rid := range map[string]string{"flow_runs": run, "flow_steps": step, "flow_waits": wait} {
+			if code, _, b := hdo(t, "POST", ts.URL+"/"+p, body(run)[p]); code < 400 || code >= 500 {
+				t.Errorf("a client created %s: %d %s", p, code, b)
+			}
+			_, h, _ := hdo(t, "GET", ts.URL+"/"+p+"/"+rid, "")
+			for _, r := range []struct{ method, body string }{{"PATCH", `{"node":"x"}`}, {"DELETE", ""}} {
+				path := "/" + p + "/" + rid
+				if code, _, b := hdo(t, r.method, ts.URL+path, r.body, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json"); code < 400 || code >= 500 {
+					t.Errorf("a client made %s %s: %d %s", r.method, path, code, b)
+				}
+			}
+		}
+		_, h, _ := hdo(t, "GET", ts.URL+"/flow_runs/"+run, "")
+		patch := func(body string) int {
+			code, _, _ := hdo(t, "PATCH", ts.URL+"/flow_runs/"+run, body, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json")
+			return code
+		}
+		if code := patch(`{"status":"completed"}`); code < 400 || code >= 500 {
+			t.Errorf("a client ended a run: %d (no move leads there)", code)
+		}
+		if code := patch(`{"status":"paused","node":"x"}`); code < 400 || code >= 500 {
+			t.Errorf("a client paused a run and changed its node: %d", code)
+		}
+		if code, _, b := hdo(t, "POST", ts.URL+"/flow_runs/"+run+"/pause", "", "If-Match", h.Get("ETag")); code != 200 || !strings.Contains(b, `"status":"paused"`) {
+			t.Errorf("the move pause: %d %s", code, b)
+		}
+	})
+}
+
+// TestOneLiveRunIndex: a flow has one live run (running, paused, incident or compensating) for a record, among the runs that ask for it; a
+// run that is done frees the slot; with the flag off, or for another flow, there is no limit. The second is the 409 unique_conflict of the
+// index of PostgreSQL (the partial index).
+func TestOneLiveRunIndex(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		const rec1, rec2 = "7c9e6679-7425-40de-944b-e07fc1f90ae7", "9f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f"
+		got := map[string]string{}
+		var fa, va, fb, vb, fc, vc string
+		engineApp(t, mk, []string{fl.HandlerName}, func(base string) {
+			fa, va = flowFixture(t, base, "one")
+			fb, vb = flowFixture(t, base, "two")
+			code, _, b := hdo(t, "POST", base+"/flows", `{"name":"three","one_run_per_record":false}`) // the option is the flow's: the body of a run cannot turn it off
+			var f struct{ ID string }
+			if err := json.Unmarshal([]byte(b), &f); code != 201 || err != nil {
+				t.Fatalf("POST /flows: %d %s", code, b)
+			}
+			fc = f.ID
+			code, _, b = hdo(t, "POST", base+"/flow_versions", `{"flow_id":"`+fc+`","definition":{"steps":[{"stepId":"d","delay":"1h"}]}}`)
+			if err := json.Unmarshal([]byte(b), &f); code != 201 || err != nil {
+				t.Fatalf("POST /flow_versions: %d %s", code, b)
+			}
+			vc = f.ID
+		}, map[string]func(context.Context, http.Handler){
+			fl.HandlerName: func(ctx context.Context, api http.Handler) {
+				create := func(key, flow, version, rec string, one bool) (string, string) {
+					flag := "false"
+					if one {
+						flag = "true"
+					}
+					c, _, b := apiReq(ctx, api, "POST", "/flow_runs", `{"flow_id":"`+flow+`","flow_version_id":"`+version+`","record_id":"`+rec+`","one_run_per_record":`+flag+`,"trigger_key":"`+key+`"}`)
+					var r struct{ ID, Code string }
+					_ = json.Unmarshal([]byte(b), &r)
+					got[key] = http.StatusText(c)
+					if c == 201 {
+						got[key] = "201"
+					}
+					if c == 409 {
+						got[key] = "409 " + r.Code
+					}
+					return r.ID, got[key]
+				}
+				setStatus := func(id, status string) {
+					_, h, _ := apiReq(ctx, api, "GET", "/flow_runs/"+id, "")
+					if c, _, b := apiReq(ctx, api, "PATCH", "/flow_runs/"+id, `{"status":"`+status+`"}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json"); c != 200 {
+						t.Errorf("status %s: %d %s", status, c, b)
+					}
+				}
+				first, _ := create("a1", fa, va, rec1, true)
+				create("a2", fa, va, rec1, true)  // the second live run of one (flow, record): 409
+				create("b1", fb, vb, rec1, true)  // another flow, the same record
+				create("c1", fc, vc, rec2, false) // the flow's option is off:
+				create("c2", fc, vc, rec2, false) // no limit
+				setStatus(first, fl.RunPaused)
+				create("a3", fa, va, rec1, true) // a paused run is live
+				setStatus(first, fl.RunIncident)
+				create("a4", fa, va, rec1, true) // so is an incident
+				setStatus(first, fl.RunCompleted)
+				create("a5", fa, va, rec1, true) // a done run frees the slot
+				create("a6", fa, va, rec1, true) // and the new one holds it
+			},
+		})
+		want := map[string]string{"a1": "201", "a2": "409 unique_conflict", "b1": "201", "c1": "201", "c2": "201", "a3": "409 unique_conflict", "a4": "409 unique_conflict", "a5": "201", "a6": "409 unique_conflict"}
+		for k, w := range want {
+			if got[k] != w {
+				t.Errorf("run %s: %q, want %q", k, got[k], w)
+			}
+		}
+	})
+}
+
+// TestOnePerRecordDefault: a flow asks for one live run per record unless it says otherwise (the column is TRUE at its creation), and the option
+// changes only while no run of the flow is live (running, paused, incident or compensating); a run that is done frees it.
+func TestOnePerRecordDefault(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		var fid, vid string
+		got := map[string]string{}
+		engineApp(t, mk, []string{fl.HandlerName}, func(base string) { fid, vid = flowFixture(t, base, "opt") }, map[string]func(context.Context, http.Handler){
+			fl.HandlerName: func(ctx context.Context, api http.Handler) {
+				_, _, b := apiReq(ctx, api, "GET", "/flows/"+fid, "")
+				var f struct {
+					One bool `json:"one_run_per_record"`
+				}
+				_ = json.Unmarshal([]byte(b), &f)
+				got["default"] = strconv.FormatBool(f.One)
+				set := func(key string, on bool) {
+					_, h, _ := apiReq(ctx, api, "GET", "/flows/"+fid, "")
+					c, _, b := apiReq(ctx, api, "PATCH", "/flows/"+fid, `{"one_run_per_record":`+strconv.FormatBool(on)+`}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json")
+					got[key] = strconv.Itoa(c)
+					if c == 422 && strings.Contains(b, "run_live") {
+						got[key] = "run_live"
+					}
+				}
+				set("off, no run", false)
+				set("on again", true)
+				_, _, b = apiReq(ctx, api, "POST", "/flow_runs", `{"flow_id":"`+fid+`","flow_version_id":"`+vid+`","record_id":"7c9e6679-7425-40de-944b-e07fc1f90ae7","one_run_per_record":true,"trigger_key":"r1"}`)
+				var r struct{ ID string }
+				_ = json.Unmarshal([]byte(b), &r)
+				for _, s := range []string{"", fl.RunPaused, fl.RunIncident} {
+					if s != "" {
+						_, h, _ := apiReq(ctx, api, "GET", "/flow_runs/"+r.ID, "")
+						apiReq(ctx, api, "PATCH", "/flow_runs/"+r.ID, `{"status":"`+s+`"}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json")
+					}
+					set("off while "+s, false)
+				}
+				_, h, _ := apiReq(ctx, api, "GET", "/flow_runs/"+r.ID, "")
+				apiReq(ctx, api, "PATCH", "/flow_runs/"+r.ID, `{"status":"completed"}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json")
+				set("off after done", false)
+			},
+		})
+		want := map[string]string{"default": "true", "off, no run": "200", "on again": "200", "off while ": "run_live", "off while paused": "run_live", "off while incident": "run_live", "off after done": "200"}
+		for k, w := range want {
+			if got[k] != w {
+				t.Errorf("%s: %q, want %q", k, got[k], w)
+			}
+		}
+	})
+}

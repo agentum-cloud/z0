@@ -220,7 +220,7 @@ func (Ledger) Hook() z0.Hook {
 }
 ```
 
-(`Ledger` is tested as it stands: `auth_scope_test.go`.) A hook runs on a write only: a read needs a row on `$request.scopes`, or the check of z0. A request with no principal (the `mcp` command on stdio has none) asks nothing of this hook, so the table must refuse it, never allow it because no scope was found to check.
+(`Ledger` is tested as it stands: `scopes_test.go`.) A hook runs on a write only: a read needs a row on `$request.scopes`, or the check of z0. A request with no principal (the `mcp` command on stdio has none) asks nothing of this hook, so the table must refuse it, never allow it because no scope was found to check.
 
 It refuses like any refusal: nothing is written and nothing changes. Only the shape of the 403 differs, for a
 record the actor can get and a create: the code `insufficient_scope`, a `scope` member (the scopes, separated by

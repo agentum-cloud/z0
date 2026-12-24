@@ -7,19 +7,457 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/flow/driver"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/pgtest"
 )
+
+// ---- authority ----
+
+// The cases of the law one_authority_two_transports that no other test holds, and the one rule of a caller's marked question.
+
+// apiAs sends a POST of body to /plural through the api of the handler app_mod of a, as auth when auth is set, and answers the status.
+func apiAs(a *App, ctx context.Context, auth *Authority, plural, body string) int {
+	if auth != nil {
+		ctx = WithAuthority(ctx, *auth)
+	}
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/"+plural, strings.NewReader(body))
+	req.Host = "localhost"
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	handlerAPI(a.h, "app_mod").ServeHTTP(w, req)
+	return w.Code
+}
+
+// stamp is what a write leaves: the record's created_by, created_kind and created_via, and its outbox row's actor and internal_by.
+type stamp struct{ by, kind, via, actor, internalBy string }
+
+func stampOf(t *testing.T, pool *pgxpool.Pool, table, body string) stamp {
+	t.Helper()
+	var s stamp
+	if err := pool.QueryRow(t.Context(), `SELECT coalesce(r.created_by, ''), coalesce(r.created_kind, ''), coalesce(r.created_via, ''),
+		coalesce(o.actor, ''), coalesce(o.internal_by, '') FROM `+table+` r JOIN z0_outbox o ON o.record_id = r.id AND o.handler = 'app_mod'
+		WHERE r.body = $1`, body).Scan(&s.by, &s.kind, &s.via, &s.actor, &s.internalBy); err != nil {
+		t.Fatalf("the stamp of %s %q: %v", table, body, err)
+	}
+	return s
+}
+
+// askedOf is the request the rule of mod_rowed was asked for the record whose body is body.
+func askedOf(body string) (Request, bool) {
+	modSeen.mu.Lock()
+	defer modSeen.mu.Unlock()
+	for _, r := range modSeen.asked {
+		if r.New["body"] == body {
+			return r, true
+		}
+	}
+	return Request{}, false
+}
+
+// one_authority_two_transports: As, AsHandler and AsHandlerFor, each on the Do and on the api write-back, allowed (mod_rowed) and
+// refused (mod_bare): the same verdict, the same stamp and outbox row, and the same request asked of the rule.
+//
+//testhygiene:serial writes modSeen, package state other tests share
+func TestOneAuthorityIsOneRequestOnBothTransports(t *testing.T) {
+	h, opt := plugHandler(Handler{Name: "app_mod", Func: (&sink{}).handle})
+	a, pool := modApp(t, opt)
+	ctx := a.Context(t.Context())
+	pat := Principal{Actor: "pat", Kind: KindPerson, Via: "bot"}
+	for _, c := range []struct {
+		name string
+		auth Authority
+		want stamp
+	}{
+		{"as", As(pat), stamp{"pat", "person", "bot", "pat", ""}},
+		{"handler", AsHandler(h), stamp{"", "", "", "", "app_mod"}},
+		{"for", AsHandlerFor(h, pat), stamp{"pat", "person", "bot", "pat", "app_mod"}},
+	} {
+		for _, res := range []struct {
+			name, plural string
+			ok           bool
+		}{{"mod_rowed", "mod_roweds", true}, {"mod_bare", "mod_bares", false}} {
+			doBody, apiBody := "do-"+c.name, "api-"+c.name
+			doErr := Do(ctx, c.auth, create(res.name, map[string]any{"body": doBody}))
+			code := apiAs(a, ctx, &c.auth, res.plural, `{"body":"`+apiBody+`"}`)
+			if res.ok && (doErr != nil || code != http.StatusCreated) || !res.ok && (!errors.Is(doErr, ErrForbidden) || code != http.StatusForbidden) {
+				t.Errorf("%s on %s: the Do %v, the api %d; want both allowed: %v", c.name, res.name, doErr, code, res.ok)
+				continue
+			}
+			if !res.ok {
+				continue
+			}
+			if d, p := stampOf(t, pool, res.plural, doBody), stampOf(t, pool, res.plural, apiBody); d != c.want || p != c.want {
+				t.Errorf("%s: the Do stamped %+v, the api %+v, want %+v on both", c.name, d, p, c.want)
+			}
+			d, okD := askedOf(doBody)
+			p, okP := askedOf(apiBody)
+			if !okD || !okP || d.Actor != p.Actor || d.Kind != p.Kind || d.Via != p.Via || d.Handler != p.Handler {
+				t.Errorf("%s: the rule was asked %+v by the Do and %+v by the api", c.name, d, p)
+			}
+		}
+	}
+}
+
+// AuthOpen admits a person by the kind alone; AuthConfirm wants a person who acts for themselves (the confirm row of docs/policy-reference.md).
+type (
+	AuthOpen    struct{ Schema }
+	AuthConfirm struct{ Schema }
+)
+
+func (AuthOpen) Fields() []Field    { return []Field{String("body").MaxLen(20).Default("")} }
+func (AuthConfirm) Fields() []Field { return []Field{String("body").MaxLen(20).Default("")} }
+
+// A handler acting for a person (Do of AsHandlerFor, its api write-back) and a module's Do of As carry the person's kind with
+// no narrowing, so a row on the kind alone admits all three; the confirm row (the direct row) refuses all three, with a login token kind in the
+// claims of the Principal too (As and AsHandlerFor drop it). The request's own Principal passes it: TestOnlyAVerifierSaysALogin.
+func TestAPersonRowAdmitsAHandlerForAPersonAndTheConfirmRowWantsALogin(t *testing.T) {
+	t.Parallel()
+	h, opt := plugHandler(Handler{Name: "app_mod"})
+	schemas := []Interface{AuthOpen{}, AuthConfirm{}}
+	a, err := pgNew(t, schemas, append(seedTables(
+		table{AuthOpen{}, `[{"key":"p","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}}]`},
+		table{AuthConfirm{}, `[{"key":"p","when":{"all":[{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}]},"then":{"effect":"allow"}}]`}),
+		opt)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	ctx := a.Context(t.Context())
+	bare := Principal{Actor: "pat", Kind: KindPerson}
+	own := Principal{Actor: "pat", Kind: KindPerson, Claims: map[string]any{"token_kind": "session"}}
+	for _, c := range []struct {
+		p                Principal
+		plural, resource string
+		ok               bool
+	}{{bare, "auth_opens", "auth_open", true}, {own, "auth_opens", "auth_open", true}, {bare, "auth_confirms", "auth_confirm", false}, {own, "auth_confirms", "auth_confirm", false}} {
+		forP := AsHandlerFor(h, c.p)
+		doAs := Do(ctx, As(c.p), create(c.resource, map[string]any{}))
+		doFor := Do(ctx, forP, create(c.resource, map[string]any{}))
+		api := apiAs(a, ctx, &forP, c.plural, `{}`)
+		if c.ok && (doAs != nil || doFor != nil || api != http.StatusCreated) ||
+			!c.ok && (!errors.Is(doAs, ErrForbidden) || !errors.Is(doFor, ErrForbidden) || api != http.StatusForbidden) {
+			t.Errorf("%s by %v: Do(As) %v, Do(AsHandlerFor) %v, api %d; want allowed: %v", c.resource, c.p.Claims, doAs, doFor, api, c.ok)
+		}
+	}
+}
+
+// A delivery's Do and its api write-back are of the request that made the event (Event.RequestID); a Do on a bare context mints an id of
+// its own, a new one each time.
+//
+//testhygiene:serial writes modSeen, package state other tests share
+func TestADeliveryWritesUnderItsEventsRequestID(t *testing.T) {
+	got := make(chan string, 1)
+	var h Handler
+	h, opt := plugHandler(Handler{Name: "app_mod", Resources: []string{"mod_note"}, Func: func(ctx context.Context, api http.Handler, e Event) error {
+		if e.Op != OpCreate {
+			return nil
+		}
+		if err := Do(ctx, AsHandler(h), create("mod_line", map[string]any{"memo": "do"})); err != nil {
+			return err
+		}
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/mod_lines", strings.NewReader(`{"memo":"api"}`))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		api.ServeHTTP(w, req)
+		if w.Code != http.StatusCreated {
+			return errors.New(w.Body.String())
+		}
+		got <- e.RequestID
+		return nil
+	}})
+	a, pool := modApp(t, opt, withHandler(Handler{Name: "rec", Func: (&sink{}).handle}))
+	ctx := a.Context(t.Context())
+	if err := Do(ctx, As(ann), create("mod_note", map[string]any{"body": "go"})); err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	select {
+	case id = <-got:
+	case <-time.After(pgtest.Patience):
+		t.Fatal("the handler did not write")
+	}
+	for _, f := range []string{"bare-1", "bare-2"} {
+		if err := Do(ctx, As(ann), create("mod_line", map[string]any{"memo": f})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	idOf := func(memo string) string {
+		var s string
+		if err := pool.QueryRow(t.Context(), `SELECT coalesce(o.request_id, '') FROM z0_outbox o JOIN mod_lines l ON l.id = o.record_id AND o.handler = 'rec'
+			WHERE l.memo = $1`, memo).Scan(&s); err != nil {
+			t.Fatalf("the outbox row of %q: %v", memo, err)
+		}
+		return s
+	}
+	if id == "" || idOf("do") != id || idOf("api") != id {
+		t.Errorf("the event's request id %q; the Do wrote under %q, the api under %q", id, idOf("do"), idOf("api"))
+	}
+	if b1, b2 := idOf("bare-1"), idOf("bare-2"); b1 == "" || b2 == "" || b1 == b2 || b1 == id {
+		t.Errorf("two Dos on a bare context wrote under %q and %q, want two new ids", b1, b2)
+	}
+}
+
+// A Principal with no actor and a token (a kind, a login claim) is refused everywhere: the Do of As and of AsHandlerFor, the api
+// under either, and Allowed.
+//
+//testhygiene:serial writes modSeen, package state other tests share
+func TestAnActorlessPrincipalWithATokenCannotAct(t *testing.T) {
+	h, opt := plugHandler(Handler{Name: "app_mod", Func: (&sink{}).handle})
+	a, _ := modApp(t, opt)
+	ctx := a.Context(t.Context())
+	p := Principal{Kind: KindPerson, Claims: map[string]any{"token_kind": "session"}} // mod_rowed's person row would admit it
+	for name, auth := range map[string]Authority{"As": As(p), "AsHandlerFor": AsHandlerFor(h, p)} {
+		if err := Do(ctx, auth, create("mod_rowed", map[string]any{})); err == nil || !strings.Contains(err.Error(), "cannot act here") {
+			t.Errorf("the Do of %s: %v, want a refusal", name, err)
+		}
+		if code := apiAs(a, ctx, &auth, "mod_roweds", `{}`); code != http.StatusForbidden {
+			t.Errorf("the api under %s: %d, want 403", name, code)
+		}
+	}
+	if err := Allowed(ctx, Request{Resource: "mod_rowed", Op: OpCreate, New: map[string]any{"body": "x"}}, p); !errors.Is(err, ErrForbidden) {
+		t.Errorf("Allowed: %v, want ErrForbidden", err)
+	}
+}
+
+// One rule: a caller's question is never marked. Allowed drops the Internal and the Handler a caller puts in req, so a row on
+// $request.handler does not answer it (mod_gated) and the question is still asked, not refused (mod_rowed's person row). z0's own
+// question, allowedAs, the one MayCreate's create question takes, keeps the mark: the row on $request.handler answers yes.
+//
+//testhygiene:serial writes modSeen, package state other tests share
+func TestAllowedDropsACallersMarkAndZ0sOwnQuestionKeepsIt(t *testing.T) {
+	_, opt := plugHandler(Handler{Name: "app_mod"})
+	a, _ := modApp(t, opt)
+	ctx := a.Context(t.Context())
+	gated := Request{Resource: "mod_gated", Op: OpCreate, New: map[string]any{"memo": "x"}, Handler: "app_mod"}
+	if err := Allowed(ctx, gated, Principal{Actor: "pat"}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("a caller's marked question on the handler's row: %v, want ErrForbidden", err)
+	}
+	rowed := Request{Resource: "mod_rowed", Op: OpCreate, New: map[string]any{"body": "x"}, Handler: "app_mod"}
+	if err := Allowed(ctx, rowed, Principal{Actor: "pat", Kind: KindPerson}); err != nil {
+		t.Errorf("a caller's marked question a person's row admits: %v, want yes (the mark dropped, not refused)", err)
+	}
+	if err := allowedAs(ctx, gated, Principal{Actor: "pat"}); err != nil {
+		t.Errorf("z0's own marked question of an actor on the handler's row: %v, want yes", err)
+	}
+}
+
+// A question asked inside a Do of AsHandler is never the handler's own, though the ctx of the Do carries the mark: a person and a
+// visitor are refused on the row of $request.handler, and the handler's own create is admitted (the control).
+//
+//testhygiene:serial writes modSeen, package state other tests share
+func TestAQuestionInAHandlersDoIsNotTheHandlers(t *testing.T) {
+	h, opt := plugHandler(Handler{Name: "app_mod"})
+	a, _ := modApp(t, opt)
+	ctx := a.Context(t.Context())
+	err := Do(ctx, AsHandler(h), func(tx Tx) error {
+		gated := Request{Resource: "mod_gated", Op: OpCreate, New: map[string]any{"memo": "x"}}
+		for name, p := range map[string]Principal{"a person": {Actor: "pat", Kind: KindPerson}, "a visitor": {}} {
+			if err := Allowed(tx.Context(), gated, p); !errors.Is(err, ErrForbidden) {
+				t.Errorf("%s asked inside the handler's Do: %v, want ErrForbidden", name, err)
+			}
+		}
+		_, err := tx.Create("mod_gated", gated.New)
+		return err
+	})
+	if err != nil {
+		t.Errorf("the handler's own create: %v, want yes", err)
+	}
+}
+
+// The masked read of a Hook of a write made by AsHandlerFor(h, p) is p's read, not the handler's: a record whose only get row is
+// $request.handler = h is not found.
+//
+//testhygiene:serial writes modSeen, package state other tests share
+func TestAMaskedReadInAHandlersWriteIsNotTheHandlers(t *testing.T) {
+	h, opt := plugHandler(Handler{Name: "app_mod"})
+	a, _ := modApp(t, opt)
+	ctx := a.Context(t.Context())
+	var id string
+	if err := Do(ctx, AsHandler(h), func(tx Tx) error {
+		rec, err := tx.Create("mod_gated", map[string]any{"memo": "x"})
+		id, _ = rec["id"].(string)
+		return err
+	}); err != nil || id == "" {
+		t.Fatalf("the gated record: %q, %v", id, err)
+	}
+	modSeen.mu.Lock()
+	modSeen.readID, modSeen.readFound = id, true // true unless the Hook ran and found nothing
+	modSeen.mu.Unlock()
+	if err := Do(ctx, AsHandlerFor(h, ann), create("mod_hooked", map[string]any{"body": "readgated"})); err != nil {
+		t.Fatal(err)
+	}
+	modSeen.mu.Lock()
+	found := modSeen.readFound
+	modSeen.mu.Unlock()
+	if found {
+		t.Error("the masked read in the Hook of a handler's write found the record the handler's row admits, want not found")
+	}
+}
+
+// z0's own question, end to end: the create question of a version, asked through the real path (the judge's own Asker, as a
+// Hook asks it), carries the Authority of the write it predicts, so the question and the write agree under each authority. The table of
+// decision_version has a row for $request.handler = app_mod; an AsHandler write has no actor id, and its question must not become a visitor's.
+//
+//testhygiene:serial writes modSeen, package state other tests share
+func TestMayCreateAndTheWriteAgreeUnderEachAuthority(t *testing.T) {
+	m, opt := plugHandler(Handler{Name: "app_mod"})
+	a, _ := modApp(t, opt, owned)
+	ctx := a.Context(t.Context())
+	owner := Principal{Actor: tableOwner, Kind: KindPerson}
+	var did string
+	if err := Do(ctx, As(owner), func(tx Tx) error {
+		ds, err := tx.List("decision", 1, Eq("resource", "mod_line"))
+		if err == nil && len(ds) == 1 {
+			did, _ = ds[0]["id"].(string)
+		}
+		return err
+	}); err != nil || did == "" {
+		t.Fatalf("the decision of mod_line: %q, %v", did, err)
+	}
+	activate(t, a, "", decision{}, `[{"key":"owners","when":{"field":"$actor.id","in":["`+tableOwner+`"]},"then":{"effect":"allow"}},`+
+		`{"key":"mod","when":{"all":[{"field":"$request.handler","eq":"app_mod"},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}]`) // the edge of a version reads its decision
+	activate(t, a, "", decisionVersion{}, `[{"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","delete"]},`+
+		`{"field":"$actor.id","in":["`+tableOwner+`"]}]},"then":{"effect":"allow"}},`+
+		`{"key":"mod","when":{"field":"$request.handler","eq":"app_mod"},"then":{"effect":"allow"}}]`)
+	for name, c := range map[string]struct {
+		auth Authority
+		yes  bool
+	}{
+		"AsHandler":    {AsHandler(m), true},
+		"AsHandlerFor": {AsHandlerFor(m, owner), true},
+		"an owner":     {As(owner), true},
+		"a person":     {As(ann), false},
+		"a visitor":    {As(Principal{}), false},
+	} {
+		err := Do(ctx, c.auth, create("decision_version", map[string]any{"decision_id": did, "table": tableOf("[]")}))
+		if c.yes && err != nil || !c.yes && !errors.Is(err, ErrForbidden) {
+			t.Errorf("%s: the write of a version answered %v, want yes %v (the question and the write must agree)", name, err, c.yes)
+		}
+	}
+}
+
+// AuthFresh admits a request whose login is known: one that has an amr or an age of its login.
+type AuthFresh struct{ Schema }
+
+func (AuthFresh) Fields() []Field { return []Field{String("body").MaxLen(20).Default("")} }
+
+// loginClaims are the claims a verifier gives a person's login.
+func loginClaims() map[string]any {
+	return map[string]any{"token_kind": "session", "amr": []string{"pwd", "otp"}, "auth_time": time.Now().Unix()}
+}
+
+// loginApp is an app with the rows of AuthConfirm (a login, the direct row) and AuthFresh (a known amr or login age), and with edge set behind
+// a verifier whose token "login" is pat's login (the api of a handler is then no door for a test: the edge asks for the token). saved answers
+// the Principal the edge gave the last request.
+func loginApp(t *testing.T, edge bool) (a *App, h Handler, saved func() Principal) {
+	t.Helper()
+	h, opt := plugHandler(Handler{Name: "app_mod"})
+	var mu sync.Mutex
+	var last Principal
+	verify := func(_ context.Context, tok string) (Principal, error) {
+		if tok != "login" {
+			return Principal{}, ErrInvalidToken
+		}
+		return Principal{Actor: "pat", Kind: KindPerson, Audience: restAud, Claims: loginClaims()}, nil
+	}
+	capture := WithMiddleware(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if p, ok := PrincipalFrom(r.Context()); ok {
+				mu.Lock()
+				last = p
+				mu.Unlock()
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	opts := append(seedTables(
+		table{AuthConfirm{}, `[{"key":"p","when":{"all":[{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}]},"then":{"effect":"allow"}}]`},
+		table{AuthFresh{}, `[{"key":"amr","when":{"field":"$request.amr","ne":null},"then":{"effect":"allow"}},` +
+			`{"key":"age","when":{"field":"$request.auth_age","ne":null},"then":{"effect":"allow"}}]`}), opt)
+	if edge {
+		opts = append(opts, WithAuth(authRes, verify, "https://idp.example.com"), capture)
+	}
+	a, err := pgNew(t, []Interface{AuthConfirm{}, AuthFresh{}}, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a, h, func() Principal { mu.Lock(); defer mu.Unlock(); return last }
+}
+
+// post sends a POST of {} to path with the bearer token of the verifier, through the whole edge, and answers the status.
+func post(a *App, path, bearer string) int {
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{}`))
+	req.Host = "localhost"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	w := httptest.NewRecorder()
+	a.ServeHTTP(w, req)
+	return w.Code
+}
+
+// Only a verifier of a request says a login happened. The Principal the request's own edge built passes the confirm row and
+// the rows on the amr and the login age; the same Principal given to As or AsHandlerFor (a replay: a handler saved it, a later delivery acts
+// as it) is no login, and neither is a Principal code made with the claims by hand. Do and the api under the Authority agree.
+func TestOnlyAVerifierSaysALogin(t *testing.T) {
+	t.Parallel()
+	a, _, saved := loginApp(t, true)
+	if code := post(a, "/auth_confirms", "login"); code != http.StatusCreated {
+		t.Fatalf("the confirm row refused the request's own login: %d", code)
+	}
+	if code := post(a, "/auth_freshes", "login"); code != http.StatusCreated {
+		t.Fatalf("the rows on the amr and the age refused the request's own login: %d", code)
+	}
+	replay := saved()
+	if replay.Claims["token_kind"] != "session" {
+		t.Fatalf("the edge's Principal carries no login: %v", replay.Claims)
+	}
+	plain, h, _ := loginApp(t, false) // the api of a handler under an Authority: an app with no edge to ask for a token
+	ctx := plain.Context(t.Context())
+	byHand := Principal{Actor: "pat", Kind: KindPerson, Claims: loginClaims()}
+	for pname, p := range map[string]Principal{"a replay": replay, "by hand": byHand} {
+		for aname, auth := range map[string]Authority{"As": As(p), "AsHandlerFor": AsHandlerFor(h, p)} {
+			for _, c := range []struct{ resource, plural string }{{"auth_confirm", "auth_confirms"}, {"auth_fresh", "auth_freshes"}} {
+				if err := Do(ctx, auth, create(c.resource, map[string]any{})); !errors.Is(err, ErrForbidden) {
+					t.Errorf("%s, Do(%s) of %s: %v, want ErrForbidden", pname, aname, c.resource, err)
+				}
+				if code := apiAs(plain, ctx, &auth, c.plural, `{}`); code != http.StatusForbidden {
+					t.Errorf("%s, the api under %s of %s: %d, want 403", pname, aname, c.resource, code)
+				}
+			}
+		}
+	}
+}
+
+// Allowed asks and executes nothing, so it keeps the claims of the Principal it is given: the request's own Principal is answered yes by the
+// rows of a login, as the request itself would be (the module that asks may skip the question anyway).
+func TestAllowedKeepsTheLoginClaims(t *testing.T) {
+	t.Parallel()
+	a, _, _ := loginApp(t, false)
+	ctx := a.Context(t.Context())
+	p := Principal{Actor: "pat", Kind: KindPerson, Claims: loginClaims()}
+	for _, r := range []string{"auth_confirm", "auth_fresh"} {
+		if err := Allowed(ctx, Request{Resource: r, Op: OpCreate, New: map[string]any{}}, p); err != nil {
+			t.Errorf("Allowed of %s with a login: %v, want yes", r, err)
+		}
+	}
+}
+
+// ---- flow_authority ----
 
 // A run that has waited acts as it did before it waited, on its pinned version: the flow's account on behalf of its starter, judged by the
 // rows of today. Whoever's write woke it lends it nothing, and what an agent may do stays bounded through the wait (scenario 18).
@@ -922,4 +1360,1150 @@ func TestActivationOfRefDraftAfterDelete(t *testing.T) {
 			t.Errorf("activate the draft of a flow that is gone: %d %s", code, b)
 		}
 	})
+}
+
+// ---- flow_driver ----
+
+// Refund is the resource the runs of these tests act on: it is made, and it is paid by a move.
+type Refund struct{ Schema }
+
+func (Refund) Fields() []Field {
+	return []Field{Int("amount").Min(0).Optional(), String("note").MaxLen(20).Optional(), Enum("status").Values("open", "paid").Default("open")}
+}
+func (Refund) Actions() []Action { return []Action{Act("pay").Sets("status", "paid").From("open")} }
+
+func init() { rowsOf[reflect.TypeOf(Refund{})] = "[" + allowRow + "]" }
+
+// refundRows are the rows of the refunds: a person may do everything, and the flow of id grant only what those rows say.
+func refundRows(grant string) string {
+	rows := `{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}}`
+	if grant != "" {
+		rows += `,{"key":"flow","when":{"field":"$actor.id","eq":"` + grant + `"},"then":{"effect":"allow"}}`
+	}
+	return "[" + rows + "]"
+}
+
+// asAnnUnlessOwner makes the requests of the test clients ann's, and leaves the actor a request already has (the owner of the tables, who activate acts as).
+var asAnnUnlessOwner = WithMiddleware(func(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if model.ActorFrom(r.Context()).ID == "" {
+			r = r.WithContext(model.WithActor(r.Context(), model.Actor{ID: "ann", Kind: KindPerson}))
+		}
+		next.ServeHTTP(w, r)
+	})
+})
+
+// flowWorld is an App with the refunds, the five flow resources open to everyone and the refund table the test changes; every request is ann's.
+type flowWorld struct {
+	t    *testing.T
+	app  *App
+	base string
+	pool *pgxpool.Pool // the app's own, read for the outbox (quiet)
+}
+
+func newFlowWorld(t *testing.T, mk appMaker, extra ...Option) *flowWorld {
+	t.Helper()
+	return worldOf(t, mk, []Interface{Refund{}}, append([]Option{owned, withOpenFlowRules(), asAnnUnlessOwner}, extra...)...)
+}
+
+// pollOf gives the world of t the 50 ms flowPoll that quiet is sound for, unless the test set its own: a world retries at once, and quiet counts that
+// retry as busy. Every world is built through it (worldOf, pgBoot).
+func pollOf(t *testing.T) {
+	t.Helper()
+	if tuneOf(t).FlowPoll.Get(0) == 0 {
+		tuneOf(t).FlowPoll.Set(50 * time.Millisecond)
+		t.Cleanup(func() { tuneOf(t).FlowPoll.Set(0) })
+	}
+}
+
+// worldOf serves the app mk makes of the schemas and options as a flowWorld, which holds the app's pool.
+func worldOf(t *testing.T, mk appMaker, schemas []Interface, opts ...Option) *flowWorld {
+	t.Helper()
+	pollOf(t)
+	w := &flowWorld{t: t}
+	take := func(c *config) { w.pool = c.pool }                                                // last, so after the WithPool of the maker
+	a, ts := mk(t, schemas, append(append([]Option{withTuning(tuneOf(t))}, opts...), take)...) // the test's seams first: an option such as quick sets them
+	w.app, w.base = a, ts.URL
+	return w
+}
+
+// quiet waits until the outbox holds no row that is due, due within two polls, or claimed: every delivery that was started has ended and made what it
+// makes, and a delivery that met a transient (its retry is due in one poll) is not at rest, so a test that says "nothing was made" says it of a
+// world at rest, not of one that has not got to it yet. A test that waits for a retry due later than two polls waits on its condition or drives the clock.
+//
+// The look a waiting wait's own row takes every P is rest: it is due at its created_at plus whole periods, where a retry is due one poll after it failed.
+// (To count it as due within two polls made quiet pass only while the runner's rounds and the looks were out of step, seconds later or never.)
+func (w *flowWorld) quiet() {
+	w.t.Helper()
+	window, look := (2 * w.app.tune.poll()).Seconds(), w.app.tune.waitPoll().Microseconds()
+	eventually(w.t, "the outbox has no row due or claimed", func() bool {
+		var n int
+		err := w.pool.QueryRow(w.t.Context(), `SELECT count(*) FROM z0_outbox WHERE status = 'claimed' OR (status = 'pending' AND due_at <= now() + make_interval(secs => $1)
+			AND NOT coalesce('poll' = ANY(tags) AND attempts = 0 AND due_at > now() AND (extract(epoch FROM due_at - created_at) * 1000000)::bigint % nullif($2::bigint, 0) = 0, false))`, window, look).Scan(&n)
+		return err == nil && n == 0
+	})
+}
+
+// call makes a request as ann and answers the status and the decoded body.
+func (w *flowWorld) call(method, path, body string, h ...string) (int, map[string]any) {
+	w.t.Helper()
+	code, _, b := hdo(w.t, method, w.base+path, body, h...)
+	var m map[string]any
+	_ = json.Unmarshal([]byte(b), &m)
+	return code, m
+}
+
+func (w *flowWorld) make(path, body string) string {
+	w.t.Helper()
+	code, m := w.call("POST", path, body)
+	if code != 201 {
+		w.t.Fatalf("POST %s %s: %d %v", path, body, code, m)
+	}
+	return m["id"].(string)
+}
+
+// flow makes a flow and a version of the definition.
+func (w *flowWorld) flow(name, def string) (flowID, version string) {
+	w.t.Helper()
+	flowID = w.make("/flows", `{"name":"`+name+`"}`)
+	return flowID, w.make("/flow_versions", `{"flow_id":"`+flowID+`","definition":`+def+`}`)
+}
+
+func (w *flowWorld) rows(grant string) { activate(w.t, w.app, "", Refund{}, refundRows(grant)) }
+
+// start makes a run of the version, as a trigger does: through the api of the engine's handler. It answers the run, or "" when the run is skipped
+// (a live run of the flow already holds the record).
+func (w *flowWorld) start(flowID, version, starter, record, key string) string {
+	w.t.Helper()
+	return w.startIn(nil, flowID, version, starter, record, key)
+}
+
+// startIn is start with the input of the run: the record that started it, as its steps read it ($input.x).
+func (w *flowWorld) startIn(input map[string]any, flowID, version, starter, record, key string) string {
+	w.t.Helper()
+	ctx := w.app.carry(w.t.Context())
+	code, _, b := apiReq(ctx, w.app.engineAPI, "GET", "/flows/"+flowID, "")
+	var f struct {
+		One bool `json:"one_run_per_record"`
+	}
+	if err := json.Unmarshal([]byte(b), &f); code != 200 || err != nil {
+		w.t.Fatalf("flow %s: %d %s", flowID, code, b)
+	}
+	in := map[string]any{"flow_id": flowID, "flow_version_id": version, "started_by": starter, "record_id": record, "trigger_key": key, "one_run_per_record": f.One}
+	if input != nil {
+		in["input"] = input
+	}
+	body, _ := json.Marshal(in)
+	code, _, b = apiReq(ctx, w.app.engineAPI, "POST", "/flow_runs", string(body))
+	switch code {
+	case 201:
+		var r struct{ ID string }
+		_ = json.Unmarshal([]byte(b), &r)
+		return r.ID
+	case 409:
+		return ""
+	}
+	w.t.Fatalf("start: %d %s", code, b)
+	return ""
+}
+
+func (w *flowWorld) run(id string) map[string]any {
+	_, m := w.call("GET", "/flow_runs/"+id, "")
+	return m
+}
+
+// steps are the rows of the run by node.
+func (w *flowWorld) steps(run string) map[string]map[string]any {
+	_, page := w.call("GET", "/flow_steps?flow_run_id="+run, "")
+	out := map[string]map[string]any{}
+	items, _ := page["items"].([]any)
+	for _, x := range items {
+		m, _ := x.(map[string]any)
+		out[m["node"].(string)] = m
+	}
+	return out
+}
+
+// ends waits for the run to leave running, and answers its status.
+func (w *flowWorld) ends(run string) string {
+	w.t.Helper()
+	for end := time.Now().Add(pgtest.Patience); time.Now().Before(end); time.Sleep(25 * time.Millisecond) {
+		if s, _ := w.run(run)["status"].(string); s != fl.RunRunning {
+			return s
+		}
+	}
+	w.t.Fatalf("the run did not end: %v %v", w.run(run), w.steps(run))
+	return ""
+}
+
+func (w *flowWorld) refunds() []map[string]any {
+	_, page := w.call("GET", "/refunds", "")
+	items, _ := page["items"].([]any)
+	var out []map[string]any
+	for _, x := range items {
+		out = append(out, x.(map[string]any))
+	}
+	return out
+}
+
+const (
+	mkStep  = `{"stepId":"mk","operationId":"create_refund","requestBody":{"amount":40}}`
+	delayed = `{"stepId":"wait","delay":"1s"}`
+)
+
+func payStep(id string) string {
+	return `{"stepId":"pay","operationId":"pay_refund","parameters":{"id":"` + id + `"}}`
+}
+func defOf(steps ...string) string { return `{"steps":[` + strings.Join(steps, ",") + `]}` }
+
+// TA1 (old TestARunActsAsItsFlowForItsStarter): the account of a run is its flow's id, a service with the token kind run and no scopes; the
+// starter is its Via. old -> new: p.Via != run -> p.Via != "bob"; p.OnBehalfOf != "bob" is gone (no such field); len(p.Claims) != 2 -> the claims are
+// token_kind and run_id, and for a call the kind of its key and its step.
+func TestARunActsAsItsFlowForItsStarter(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		var mu sync.Mutex
+		var seen []Request
+		var principals []Principal
+		w := newFlowWorld(t, mk, withSpy("refund", func(ctx context.Context, req Request) {
+			p, _ := PrincipalFrom(ctx)
+			mu.Lock()
+			defer mu.Unlock()
+			seen, principals = append(seen, req), append(principals, p)
+		}))
+		pay := w.make("/refunds", `{"amount":40}`)
+		fid, vid := w.flow("refund", defOf(mkStep, payStep(pay)))
+		w.rows(fid)
+		run := w.start(fid, vid, "bob", "", "k1")
+		if got := w.ends(run); got != fl.RunCompleted {
+			t.Fatalf("%s: %v %v", got, w.run(run), w.steps(run))
+		}
+		mu.Lock()
+		seen, principals = slices.Clone(seen), slices.Clone(principals) // the spy takes mu again for the read below
+		mu.Unlock()
+		var asked int
+		for i, req := range seen {
+			p := principals[i]
+			if p.Actor != fid { // the people's requests of this test are ann's
+				continue
+			}
+			asked++
+			if p.Via != "bob" || p.Kind != KindService || len(p.Scopes) != 0 || p.CheckScopes || len(p.Claims) != 4 || p.Claims["token_kind"] != "run" || p.Claims["run_id"] != run || p.Claims["key"] != fl.KeyKindForward || p.Claims["node"] == "" ||
+				req.Handler != "" || req.At.IsZero() {
+				t.Fatalf("%+v handler %q", p, req.Handler)
+			}
+		}
+		if asked < 2 {
+			t.Fatalf("the rules were asked %d times for the flow: %v", asked, seen)
+		}
+		if _, m := w.call("GET", "/refunds/"+pay, ""); m["status"] != "paid" {
+			t.Fatalf("the refund is %v", m["status"])
+		}
+	})
+}
+
+// TA2 (old TestAFlowHoldsOnlyWhatARowNamesItFor) and TestNoRowIs403ThenIncident: a flow holds nothing until a row names its id; the call the rules
+// refuse has one failed row, the run is an incident and nothing was made.
+func TestAFlowHoldsOnlyWhatARowNamesItFor(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		w.rows("")
+		fid, vid := w.flow("refund", defOf(mkStep))
+		run := w.start(fid, vid, "bob", "", "k1")
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s", got)
+		}
+		if st := w.steps(run); len(st) != 1 || st["mk"]["status"] != fl.StepFailed || codeOf(st["mk"]) != fl.IncidentNotAllowed {
+			t.Errorf("a step the rules refuse has one failed row: %v", st)
+		}
+		if n := len(w.refunds()); n != 0 {
+			t.Errorf("%d refunds were made", n)
+		}
+	})
+}
+
+// TA3 (old TestThePublisherPlaysNoPart): what the run may do is what the rows name its flow for, whoever published its version.
+func TestThePublisherPlaysNoPart(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("refund", defOf(mkStep))
+		activate(w.t, w.app, "", Refund{}, `[{"key":"flow","when":{"field":"$actor.id","eq":"`+fid+`"},"then":{"effect":"allow"}},`+
+			`{"key":"read","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}}]`) // not even ann may make a refund
+		if code, _ := w.call("POST", "/refunds", `{"amount":1}`); code != 403 {
+			t.Fatalf("ann (the publisher): %d", code)
+		}
+		run := w.start(fid, vid, "ann", "", "k1")
+		if got := w.ends(run); got != fl.RunCompleted || len(w.refunds()) != 1 {
+			t.Fatalf("%s %v", got, w.refunds())
+		}
+	})
+}
+
+// TA4 (old TestTheGrantFollowsTheIdNotTheName): a renamed flow keeps its rows; a flow made again under the name has none.
+func TestTheGrantFollowsTheIdNotTheName(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("refund", defOf(mkStep))
+		w.rows(fid)
+		_, h, _ := hdo(t, "GET", w.base+"/flows/"+fid, "")
+		if code, _, b := hdo(t, "PATCH", w.base+"/flows/"+fid, `{"name":"renamed"}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json"); code != 200 {
+			t.Fatalf("rename: %d %s", code, b)
+		}
+		if run := w.start(fid, vid, "ann", "", "k1"); w.ends(run) != fl.RunCompleted {
+			t.Fatalf("renamed: %v", w.steps(run))
+		}
+		again, v2 := w.flow("refund", defOf(mkStep))
+		if run := w.start(again, v2, "ann", "", "k2"); w.ends(run) != fl.RunIncident {
+			t.Fatalf("a flow made again under the name holds the rows of the old one")
+		}
+	})
+}
+
+// TestRefusalIsIncidentStepsKept: a call the api refuses (the refund is paid already) is kept on its step as status, code and field codes, never
+// the sentence; the run is an incident and the steps before it stay.
+func TestRefusalIsIncidentStepsKept(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		paid := w.make("/refunds", `{"amount":40}`)
+		_, h, _ := hdo(t, "GET", w.base+"/refunds/"+paid, "")
+		if code, _, b := hdo(t, "POST", w.base+"/refunds/"+paid+"/pay", "", "If-Match", h.Get("ETag")); code != 200 {
+			t.Fatalf("pay: %d %s", code, b)
+		}
+		fid, vid := w.flow("refund", defOf(mkStep, `{"stepId":"again","operationId":"pay_refund","parameters":{"id":"`+paid+`"}}`))
+		w.rows(fid)
+		run := w.start(fid, vid, "bob", "", "k1")
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		st := w.steps(run)
+		if st["mk"]["status"] != fl.StepCompleted || st["again"]["status"] != fl.StepFailed {
+			t.Fatalf("%v", st)
+		}
+		b, _ := json.Marshal(st["again"]["outcome"])
+		if !strings.Contains(string(b), `"code":"action_refused"`) || strings.Contains(string(b), "detail") {
+			t.Errorf("the outcome keeps %s", b)
+		}
+	})
+}
+
+// tap wraps the api of the engine's handler for the next delivery: f sees each request and may answer in place of the api.
+func tap(t *testing.T, f func(next http.Handler, w http.ResponseWriter, r *http.Request)) {
+	t.Helper()
+	was := tuneOf(t).FlowTap.Load()
+	wrap := func(h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { f(h, w, r) })
+	}
+	tuneOf(t).FlowTap.Store(&wrap)
+	t.Cleanup(func() { tuneOf(t).FlowTap.Store(was) })
+}
+
+// TestUnknownOutcomeResendsSameKey: a send whose answer is lost (the effect landed, the caller was told 503) is sent again under the same
+// Idempotency-Key: one refund, and the run goes on.
+func TestUnknownOutcomeResendsSameKey(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		var mu sync.Mutex
+		var keys []string
+		var lost bool
+		tuneOf(t).FlowPoll.Set(50 * time.Millisecond)
+		t.Cleanup(func() { tuneOf(t).FlowPoll.Set(0) })
+		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
+			if r.Method != "POST" || r.URL.Path != "/refunds" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			mu.Lock()
+			keys = append(keys, r.Header.Get("Idempotency-Key"))
+			first := !lost
+			lost = true
+			mu.Unlock()
+			if first {
+				next.ServeHTTP(httptest.NewRecorder(), r) // it lands
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("refund", defOf(mkStep))
+		w.rows(fid)
+		run := w.start(fid, vid, "bob", "", "k1")
+		if got := w.ends(run); got != fl.RunCompleted {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(keys) != 2 || keys[0] == "" || keys[0] != keys[1] || keys[0] != run+":mk:1" {
+			t.Errorf("keys %v", keys)
+		}
+		if n := len(w.refunds()); n != 1 {
+			t.Errorf("%d refunds", n)
+		}
+	})
+}
+
+// TestDelaySurvivesRestart: the row of a delay step is its timer, made once by whichever runner first reaches it: a second runner (another
+// delivery of the run, as after a restart) finds it and waits for the same instant; the run ends once, after the delay.
+func TestDelaySurvivesRestart(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		const delay = 5 * time.Second // the second runner below must come before it ends, on a loaded machine too
+		fid, vid := w.flow("refund", defOf(`{"stepId":"wait","delay":"5s"}`, mkStep))
+		w.rows(fid)
+		t0 := time.Now()
+		run := w.start(fid, vid, "bob", "", "k1")
+		eventually(t, "the row of the delay", func() bool { return w.steps(run)["wait"] != nil })
+		second := &driver.Runner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.engineAPI, ID: run}
+		if err := second.Drive(); err == nil {
+			t.Error("the second runner did not wait")
+		}
+		if n := len(w.steps(run)); n != 1 || len(w.refunds()) != 0 {
+			t.Fatalf("the second runner made rows or refunds: %v %v", w.steps(run), w.refunds())
+		}
+		if got := w.ends(run); got != fl.RunCompleted || time.Since(t0) < delay || len(w.refunds()) != 1 {
+			t.Fatalf("%s after %v: %v", got, time.Since(t0), w.refunds())
+		}
+	})
+}
+
+// TestOneRunPerRecordIsCopiedAndASecondTriggerIsSkipped: a run copies the option of its flow when it is made; while a run of the
+// flow is live for a record a second trigger makes none, and a newer version that is activated meanwhile changes nothing; a flow that turned the
+// option off has a run for each trigger.
+func TestOneRunPerRecordIsCopiedAndASecondTriggerIsSkipped(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		const rec = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+		fid, v1 := w.flow("one", defOf(`{"stepId":"hold","delay":"1h"}`))
+		activate := w.activateVersion
+		activate(v1)
+		first := w.start(fid, v1, "bob", rec, "k1")
+		if first == "" || w.run(first)["one_run_per_record"] != true {
+			t.Fatalf("the first run %q: %v", first, w.run(first))
+		}
+		if second := w.start(fid, v1, "bob", rec, "k2"); second != "" {
+			t.Errorf("a second trigger made the run %s", second)
+		}
+		v2 := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+defOf(`{"stepId":"hold","delay":"2h"}`)+`}`)
+		activate(v2)
+		if third := w.start(fid, v2, "bob", rec, "k3"); third != "" {
+			t.Errorf("after the new version was activated a trigger made the run %s", third)
+		}
+		many := w.make("/flows", `{"name":"many","one_run_per_record":false}`)
+		mv := w.make("/flow_versions", `{"flow_id":"`+many+`","definition":`+defOf(`{"stepId":"hold","delay":"1h"}`)+`}`)
+		a, b := w.start(many, mv, "bob", rec, "m1"), w.start(many, mv, "bob", rec, "m2")
+		if a == "" || b == "" || w.run(a)["one_run_per_record"] != false {
+			t.Errorf("a flow that allows many: %q %q %v", a, b, w.run(a))
+		}
+	})
+}
+
+// A Bill is paid by a move whose Hook writes a Stub: the write of the Hook is made as whoever made the move.
+type Bill struct{ Schema }
+
+func (Bill) Fields() []Field {
+	return []Field{Enum("status").Values("open", "paid").Default("open")}
+}
+func (Bill) Actions() []Action { return []Action{Act("pay").Sets("status", "paid").From("open")} }
+func (Bill) Hook() Hook {
+	return func(ctx context.Context, req Request, _ map[string]any) error {
+		if req.Action != "pay" {
+			return nil
+		}
+		_, err := WriterFrom(ctx).Create("stub", map[string]any{"note": "paid"})
+		return err
+	}
+}
+
+type Stub struct{ Schema }
+
+func (Stub) Fields() []Field { return []Field{String("note").MaxLen(20).Default("")} }
+
+func init() {
+	rowsOf[reflect.TypeOf(Bill{})] = "[" + allowRow + "]"
+	rowsOf[reflect.TypeOf(Stub{})] = "[" + allowRow + "]"
+}
+
+// stubReads let anyone read the stubs and nothing else.
+const stubReads = `{"key":"read","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}}`
+
+// TA5 (old TestAHooksWriteInAStepIsJudgedAsTheFlow): the write a Hook makes while a step's call runs is judged as the flow, not as a person and not
+// as the core: its rows ask the flow's id and its Outer is the request of the move that hook belongs to. Where the rows of the stub name the flow the
+// run pays; where they do not, the hook's write is refused, the move is rolled back and the step keeps the refusal.
+func TestAHooksWriteInAStepIsJudgedAsTheFlow(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		var mu sync.Mutex
+		var seen []Request
+		w := worldOf(t, mk, []Interface{Bill{}, Stub{}}, owned, withOpenFlowRules(), asAnnUnlessOwner, withSpy("stub", func(_ context.Context, req Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			seen = append(seen, req)
+		}))
+		a := w.app
+		fid, vid := w.flow("bills", defOf(`{"stepId":"pay","operationId":"pay_bill","parameters":{"id":"`+w.make("/bills", `{}`)+`"}}`))
+		activate(t, a, "", Bill{}, refundRows(fid))
+		activate(t, a, "", Stub{}, `[{"key":"flow","when":{"field":"$actor.id","eq":"`+fid+`"},"then":{"effect":"allow"}},`+stubReads+`]`)
+		if code, _ := w.call("POST", "/stubs", `{}`); code != 403 {
+			t.Fatalf("ann may make a stub herself: %d", code)
+		}
+		mu.Lock()
+		seen = nil
+		mu.Unlock()
+		run := w.start(fid, vid, "bob", "", "k1")
+		if got := w.ends(run); got != fl.RunCompleted {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		mu.Lock()
+		if len(seen) != 1 {
+			t.Fatalf("the rows of the stub were asked %d times: %v", len(seen), seen)
+		}
+		got := seen[0]
+		mu.Unlock()
+		if got.Actor != fid || got.Via != "bob" || got.Kind != KindService || got.Op != OpCreate || got.Outer == nil || got.Outer.Resource != "bill" ||
+			got.Outer.Action != "pay" || got.Outer.Actor != fid || got.Outer.Outer != nil {
+			t.Fatalf("the hook's write was judged as %+v (outer %+v)", got, got.Outer)
+		}
+		if _, page := w.call("GET", "/stubs", ""); len(page["items"].([]any)) != 1 {
+			t.Fatalf("stubs: %v", page)
+		}
+
+		// the rows of the stub no longer name the flow: the hook's write is refused, so the move is too
+		activate(t, a, "", Stub{}, `[`+stubReads+`]`)
+		bill2 := w.make("/bills", `{}`)
+		fid2, v2 := w.flow("bills2", defOf(`{"stepId":"pay","operationId":"pay_bill","parameters":{"id":"`+bill2+`"}}`))
+		activate(t, a, "", Bill{}, refundRows(fid2))
+		run2 := w.start(fid2, v2, "bob", "", "k2")
+		if got := w.ends(run2); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run2))
+		}
+		if st := w.steps(run2)["pay"]; st["status"] != fl.StepFailed {
+			t.Fatalf("the step: %v", st)
+		}
+		if _, m := w.call("GET", "/bills/"+bill2, ""); m["status"] != "open" {
+			t.Fatalf("the bill is %v: the refused hook write did not roll the move back", m["status"])
+		}
+		if _, page := w.call("GET", "/stubs", ""); len(page["items"].([]any)) != 1 {
+			t.Fatalf("stubs: %v", page)
+		}
+	})
+}
+
+// TestTheSendClockDefaults: with no seam set, W is 23 hours and one send's deadline 30 seconds (docs/flow.md, "Retry and terminate"), so L, from which an
+// unknown outcome may be settled, is a minute; each seam set changes its own, and Set(0) gives the default back.
+func TestTheSendClockDefaults(t *testing.T) {
+	t.Parallel()
+	var none *tuning
+	if got := none.sending(); got != (fl.Sending{Window: 23 * time.Hour, Deadline: 30 * time.Second}) || got.Landing() != time.Minute {
+		t.Errorf("the defaults %+v, L %v", got, got.Landing())
+	}
+	tu := new(tuning)
+	tu.FlowKeyWindow.Set(time.Hour)
+	tu.FlowSendDeadline.Set(time.Second)
+	if got := tu.sending(); got != (fl.Sending{Window: time.Hour, Deadline: time.Second}) {
+		t.Errorf("the seams set: %+v", got)
+	}
+	tu.FlowSendDeadline.Set(0)
+	if got := tu.sending(); got.Deadline != 30*time.Second {
+		t.Errorf("Set(0): %+v", got)
+	}
+}
+
+// TestTheKeyWindowEndsInOutcomeUnknown: a send whose answer never comes is sent again under the same key only while now + L < its first send + the
+// window the receiving app remembers the key (flowKeyWindow, shortened here; L twice the deadline of a send), by the database's clock; past it the step
+// is failed `outcome_unknown` and the run is an incident: a person decides. Every send is stamped on the row.
+func TestTheKeyWindowEndsInOutcomeUnknown(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		var mu sync.Mutex
+		var keys []string
+		tuneOf(t).FlowPoll.Set(40 * time.Millisecond)
+		tuneOf(t).FlowKeyWindow.Set(2500 * time.Millisecond)
+		tuneOf(t).FlowSendDeadline.Set(100 * time.Millisecond) // L = 200 ms
+		t.Cleanup(func() { tuneOf(t).FlowPoll.Set(0); tuneOf(t).FlowKeyWindow.Set(0); tuneOf(t).FlowSendDeadline.Set(0) })
+		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
+			if r.Method != "POST" || r.URL.Path != "/refunds" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			mu.Lock()
+			keys = append(keys, r.Header.Get("Idempotency-Key"))
+			mu.Unlock()
+			w.WriteHeader(http.StatusServiceUnavailable) // never lands, never answers
+		})
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("refund", defOf(mkStep))
+		w.rows(fid)
+		t0 := time.Now()
+		run := w.start(fid, vid, "bob", "", "k1")
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		if time.Since(t0) < 2300*time.Millisecond { // W - L
+			t.Errorf("the run ended inside the key window: %v", time.Since(t0))
+		}
+		st := w.steps(run)["mk"]
+		b, _ := json.Marshal(st["outcome"])
+		if st["status"] != fl.StepFailed || !strings.Contains(string(b), `"code":"outcome_unknown"`) {
+			t.Fatalf("the step: %v", st)
+		}
+		first, err1 := time.Parse(time.RFC3339Nano, driver.Str(st, fl.FieldSentAt))
+		last, err2 := time.Parse(time.RFC3339Nano, driver.Str(st, fl.FieldLastSentAt))
+		mu.Lock()
+		defer mu.Unlock()
+		if len(keys) < 2 || st[fl.FieldSends] != float64(len(keys)) || err1 != nil || err2 != nil || !last.After(first) || last.Add(200*time.Millisecond).After(first.Add(2500*time.Millisecond)) {
+			t.Errorf("the send was not repeated inside the window: %v; the row %v", keys, st)
+		}
+		for _, k := range keys {
+			if k != run+":mk:1" {
+				t.Errorf("key %q", k)
+			}
+		}
+		if n := len(w.refunds()); n != 0 {
+			t.Errorf("%d refunds", n)
+		}
+	})
+}
+
+// TestRetiredVersionFinishes: a run keeps the version it started with, though a newer one is active (and it retired its own) meanwhile.
+func TestRetiredVersionFinishes(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		fid, v1 := w.flow("refund", defOf(delayed, mkStep))
+		w.rows(fid)
+		v2 := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":`+defOf(`{"stepId":"other","delay":"1h"}`)+`}`)
+		move := w.activateVersion
+		move(v1)
+		run := w.start(fid, v1, "bob", "", "k1")
+		move(v2) // v1 is retired while its run waits
+		if got := w.ends(run); got != fl.RunCompleted || len(w.refunds()) != 1 {
+			t.Fatalf("%s %v", got, w.steps(run))
+		}
+	})
+}
+
+// rwf-4: SetStatus writes the incident_code as driver.IncidentCodeText cuts it: a run moved to incident with a code that a 40-byte cut would split in
+// a rune keeps it whole or drops it, never as invalid text (a cut at the write, not in IncidentCodeText, would make U+FFFD of it).
+func TestSetStatusWritesTheIncidentCodeCutAtARune(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		tuneOf(t).FlowStopped.Store(true)
+		t.Cleanup(func() { tuneOf(t).FlowStopped.Store(false) })
+		w := newFlowWorld(t, mk)
+		fid, vid := w.flow("incident_code", defOf(`{"stepId":"hold","delay":"1h"}`))
+		w.rows(fid)
+		run := w.start(fid, vid, "bob", "", "k1")
+		r := &driver.Runner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.engineAPI, ID: run}
+		_, tag, ok := r.Get("/flow_runs/" + run)
+		if !ok {
+			t.Fatal("the run is not there")
+		}
+		if err := r.SetStatus(tag, fl.RunIncident, "", strings.Repeat("a", 39)+"đ"); err != nil {
+			t.Fatalf("SetStatus: %v", err)
+		}
+		if got := w.run(run)["incident_code"]; got != strings.Repeat("a", 39) {
+			t.Errorf("the incident_code is %q, want the 39 letters", got)
+		}
+	})
+}
+
+// The incident_code of a run is cut at 40 bytes, at a rune: a two-byte rune that the cut would split is dropped whole.
+func TestIncidentCodeIsCutAtARune(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ in, want string }{
+		{"short", "short"},
+		{strings.Repeat("a", 40), strings.Repeat("a", 40)},
+		{strings.Repeat("a", 39) + "đ", strings.Repeat("a", 39)},
+		{strings.Repeat("a", 38) + "đb", strings.Repeat("a", 38) + "đ"},
+	} {
+		if got := driver.IncidentCodeText(c.in); got != c.want || !utf8.ValidString(got) {
+			t.Errorf("IncidentCodeText(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// ---- flow_seed ----
+
+// TestFlowSeedOpens: the first tables of an app that has owners open the seven flow resources as the draft says: the owner reads and authors flows and
+// versions, activates one, starts a run by hand and reads runs, steps, waits and scans, and writes the last three never; anyone else is refused on every
+// road; an app with no decision tables (no owner, no seed) has all six closed, the owner of the other app included.
+func TestFlowSeedOpens(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		_, ts := mk(t, []Interface{Chargeback{}}, owned, asTestActor) // no withOpenFlowRules: the flow tables are the core seed's alone
+		as := func(who, method, path, body string, h ...string) (int, string) {
+			code, _, b := hdo(t, method, ts.URL+path, body, append([]string{"X-Test-Actor", who}, h...)...)
+			return code, b
+		}
+		owner := tableOwner + ":person"
+		made := func(path, body string) string {
+			t.Helper()
+			code, b := as(owner, "POST", path, body)
+			var r struct{ ID string }
+			if err := json.Unmarshal([]byte(b), &r); code != 201 || err != nil {
+				t.Fatalf("the owner makes %s: %d %s", path, code, b)
+			}
+			return r.ID
+		}
+		fid := made("/flows", `{"name":"seeded"}`)
+		vid := made("/flow_versions", `{"flow_id":"`+fid+`","definition":{"steps":[{"stepId":"hold","delay":"1h"}]}}`)
+		code, b := as(owner, "GET", "/flow_versions/"+vid, "")
+		if code != 200 {
+			t.Fatalf("the owner reads a version: %d %s", code, b)
+		}
+		_, h, _ := hdo(t, "GET", ts.URL+"/flows/"+fid, "", "X-Test-Actor", owner)
+		if code, b := as(owner, "POST", "/flows/"+fid+"/activate", `{"active_version_id":"`+vid+`"}`, "If-Match", h.Get("ETag")); code != 200 {
+			t.Fatalf("the owner activates: %d %s", code, b)
+		}
+		run := made("/flow_runs", `{"flow_id":"`+fid+`"}`)
+		for _, p := range []string{"/flows", "/flow_versions", "/flow_runs/" + run, "/flow_steps", "/flow_waits", "/flow_scans"} {
+			if code, b := as(owner, "GET", p, ""); code != 200 {
+				t.Errorf("the owner reads %s: %d %s", p, code, b)
+			}
+		}
+		// runs, steps, waits and scans are the engine's: the owner reads them and writes none (a run moves only by a row an app adds)
+		for _, c := range []struct{ path, body string }{
+			{"/flow_steps", `{"flow_run_id":"` + run + `","node":"hold","try":1,` + decidedNow + `}`},
+			{"/flow_waits", `{"flow_run_id":"` + run + `","node":"w","try":1,"resource":"chargeback","record_id":"` + run + `","until":{},"deadline":"2026-12-07T00:00:00Z","deadline_kind":"duration",` + decidedNow + `}`},
+			{"/flow_scans", `{"flow_version_id":"` + vid + `"}`},
+		} {
+			if code, b := as(owner, "POST", c.path, c.body); code != 403 {
+				t.Errorf("the owner makes %s: %d %s", c.path, code, b)
+			}
+		}
+		for _, mv := range []string{"retry", "pause", "resume", "compensate", "terminate"} { // a move is a row an app adds: the table speaks before the state, so none names the run's state
+			if code, b := as(owner, "POST", "/flow_runs/"+run+"/"+mv, "", "If-Match", `"1"`); code != 403 {
+				t.Errorf("the owner asks %s: %d %s, want 403", mv, code, b)
+			}
+		}
+		if _, b := as(owner, "GET", "/flow_runs/"+run, ""); !strings.Contains(b, `"status":"running"`) {
+			t.Errorf("a move changed the run: %s", b)
+		}
+		for _, p := range []string{"/flows", "/flow_versions", "/flow_runs", "/flow_steps", "/flow_waits", "/flow_scans", "/flows/" + fid, "/flow_runs/" + run} {
+			if code, _ := as("eve:person", "GET", p, ""); code != 403 {
+				t.Errorf("another person reads %s: %d", p, code)
+			}
+		}
+		if code, _ := as("eve:person", "POST", "/flows", `{"name":"other"}`); code != 403 {
+			t.Errorf("another person makes a flow: %d", code)
+		}
+
+		_, ts2 := mk(t, []Interface{Chargeback{}}, asTestActor) // no owner declared: nothing is seeded
+		for _, p := range []string{"/flows", "/flow_versions", "/flow_runs", "/flow_steps", "/flow_waits", "/flow_scans"} {
+			if code, _, b := hdo(t, "GET", ts2.URL+p, "", "X-Test-Actor", owner); code != 403 || strings.Contains(b, `"id"`) {
+				t.Errorf("an app with no owner opens %s to the owner: %d %s", p, code, b)
+			}
+		}
+	})
+}
+
+// ---- seed_flow ----
+
+// A seed document carries flows beside tables. A flow is made once at the first install, its definition is saved as a
+// version after the tables, and it is put in force only when every resource it calls has a table of that start; else it is a draft.
+
+var seedFlowSchemas = []Interface{Alpha{}, Lobby{}}
+
+// alphaTableEntry is the seed entry of alpha's table, with the extra rows given (a JSON object each).
+func alphaTableEntry(rows ...string) string {
+	b, _ := json.Marshal(tableOf("[" + strings.Join(append([]string{allowRow}, rows...), ",") + "]"))
+	return `{"name":"alphas","resource":"alpha","table":` + string(b) + `}`
+}
+
+// flowEntry is the seed entry of the flow name whose one step calls get_<resource>.
+func flowEntry(name, resource string) string {
+	return fmt.Sprintf(`{"name":%q,"definition":{"trigger":{"type":"%[2]s.create"},"steps":[{"stepId":"a","operationId":"get_%[2]s","parameters":{"id":"$input.id"}}]}}`, name, resource)
+}
+
+func seedOf(entries ...string) Option {
+	return WithSeed([]byte("[" + strings.Join(entries, ",") + "]"))
+}
+
+// startSeeded starts the app of seedFlowSchemas over the database u with the owners given and the options; the error says what the start wrote.
+func startSeeded(t *testing.T, u, owners string, opts ...Option) error {
+	t.Helper()
+	return startSeededOf(t, seedFlowSchemas, u, owners, opts...)
+}
+
+// startSeededOf is startSeeded for the schemas given.
+func startSeededOf(t *testing.T, schemas []Interface, u, owners string, opts ...Option) error {
+	t.Helper()
+	rs, err := resources(schemas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var e syncBuffer
+	a, err := newApp(t.Context(), rs, envOf("DATABASE_URL", u, "Z0_OWNER", owners), &e, newConfig(opts))
+	if a != nil {
+		t.Cleanup(a.Close)
+	}
+	if err != nil {
+		return fmt.Errorf("%w %s", err, e.String())
+	}
+	return nil
+}
+
+// serveSeeded starts the app of seedFlowSchemas over the database u as startSeeded does and serves it, every request made by the person owner.
+func serveSeeded(t *testing.T, u, owner string, opts ...Option) *httptest.Server {
+	t.Helper()
+	rs, err := resources(seedFlowSchemas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	as := WithMiddleware(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(w, r.WithContext(model.WithActor(r.Context(), model.Actor{ID: owner, Kind: KindPerson})))
+		})
+	})
+	var e syncBuffer
+	a, err := newApp(t.Context(), rs, envOf("DATABASE_URL", u, "Z0_OWNER", owner), &e, newConfig(append(opts, as)))
+	if err != nil {
+		t.Fatalf("%v %s", err, e.String())
+	}
+	ts := httptest.NewServer(a)
+	t.Cleanup(func() { ts.Close(); a.Close() })
+	return ts
+}
+
+func seedFlowDB(t *testing.T) string {
+	t.Helper()
+	u := scratch(t)
+	exec(t, u, seededDDL(t, seedFlowSchemas))
+	return u
+}
+
+// flowVersions counts the versions of the flow name that are in force ("active": the pointer of the flow) or are not ("draft"), and says
+// whether the flow points at one of them.
+func flowVersions(t *testing.T, u, name, status string) (n, pointed int) {
+	t.Helper()
+	q := `SELECT count(*) FROM flow_versions v JOIN flows f ON f.id = v.flow_id WHERE f.name = $1 AND (f.active_version_id IS NOT DISTINCT FROM v.id) = ($2 = 'active')`
+	return countOf(t, u, q, name, status), countOf(t, u, q+` AND f.active_version_id = v.id`, name, status)
+}
+
+// A flow whose calls all have a table of the start goes in force with its tables: the flow points at its version.
+func TestASeedFlowGoesInForceWithItsTables(t *testing.T) {
+	t.Parallel()
+	u := seedFlowDB(t)
+	if err := startSeeded(t, u, "ann", seedOf(alphaTableEntry(), flowEntry("reads_alpha", "alpha"))); err != nil {
+		t.Fatal(err)
+	}
+	if n, pointed := flowVersions(t, u, "reads_alpha", "active"); n != 1 || pointed != 1 {
+		t.Errorf("active versions %d, pointed at %d, want 1 and 1", n, pointed)
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM flows WHERE name = 'reads_alpha'`); n != 1 {
+		t.Errorf("flows of the name: %d, want 1", n)
+	}
+}
+
+// A flow that calls a resource no table of the start rules is saved as a draft: the owner activates it once the table is there.
+func TestASeedFlowCallingAnUnseededResourceIsADraft(t *testing.T) {
+	t.Parallel()
+	u := seedFlowDB(t)
+	if err := startSeeded(t, u, "ann", seedOf(alphaTableEntry(), flowEntry("reads_lobby", "lobby"))); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := flowVersions(t, u, "reads_lobby", "draft"); n != 1 {
+		t.Errorf("draft versions %d, want 1", n)
+	}
+	if n, _ := flowVersions(t, u, "reads_lobby", "active"); n != 0 {
+		t.Errorf("active versions %d, want 0: the start put in force a flow whose table is not seeded", n)
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM flows WHERE name = 'reads_lobby' AND active_version_id IS NOT NULL`); n != 0 {
+		t.Errorf("the flow points at a version: %d", n)
+	}
+}
+
+// A table of the same start names the flow by its name and stores the id the flow was minted with.
+func TestASeedTableNamesASeedFlowByName(t *testing.T) {
+	t.Parallel()
+	u := seedFlowDB(t)
+	named := `{"key":"flow","when":{"field":"$actor.id","eq":{"flow":"reads_alpha"}},"then":{"effect":"allow"}}`
+	if err := startSeeded(t, u, "ann", seedOf(alphaTableEntry(named), flowEntry("reads_alpha", "alpha"))); err != nil {
+		t.Fatal(err)
+	}
+	id := oneText(t, u, `SELECT id FROM flows WHERE name = 'reads_alpha'`)
+	if n := namesOf(t, u, id); n != 1 {
+		t.Errorf("active tables that hold the id of the flow: %d, want 1", n)
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE "table"::text LIKE '%reads_alpha%'`); n != 0 {
+		t.Errorf("a version keeps the name of a flow: %d", n)
+	}
+}
+
+// A seed flow whose step computes a decision table by its name: the seed's own read of the table is core's step, which no rule judges, so the
+// flow goes in force with the table the same start made.
+func TestASeedFlowWithADecisionStepGoesInForce(t *testing.T) {
+	t.Parallel()
+	u := seedFlowDB(t)
+	check := `{"name":"checks","definition":{"steps":[{"stepId":"a","operationId":"evaluate_decision","parameters":{"id":"alphas"},"requestBody":{"action":"get"}}]}}`
+	if err := startSeeded(t, u, "ann", seedOf(alphaTableEntry(), check)); err != nil {
+		t.Fatal(err)
+	}
+	if n, pointed := flowVersions(t, u, "checks", "active"); n != 1 || pointed != 1 {
+		t.Errorf("active versions %d, pointed at %d, want 1 and 1", n, pointed)
+	}
+}
+
+// versionsOfAlpha counts the versions of alpha's permission table that are in force ("active") or are not ("draft"), "" for every one.
+func versionsOfAlpha(t *testing.T, u, status string) int {
+	t.Helper()
+	return countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id::text = v.decision_id::text WHERE d.resource = 'alpha' AND ($1 = '' OR (d.active_version_id IS NOT DISTINCT FROM v.id) = ($1 = 'active'))`, status)
+}
+
+// A later seed, with the flow changed, never makes a second flow of the name: the owners' next start keeps the id and the version in force and
+// saves the new definition as a draft of the same flow, once.
+func TestALaterSeedIsADraftOfTheSameFlow(t *testing.T) {
+	t.Parallel()
+	u := seedFlowDB(t)
+	if err := startSeeded(t, u, "ann", seedOf(alphaTableEntry(), flowEntry("reads_alpha", "alpha"))); err != nil {
+		t.Fatal(err)
+	}
+	id := oneText(t, u, `SELECT id FROM flows WHERE name = 'reads_alpha'`)
+	active := oneText(t, u, `SELECT active_version_id::text FROM flows WHERE name = 'reads_alpha'`)
+	later := strings.Replace(flowEntry("reads_alpha", "alpha"), `"stepId":"a"`, `"stepId":"b"`, 1)
+	if err := startSeeded(t, u, "bob", seedOf(alphaTableEntry(), later)); err != nil {
+		t.Fatal(err)
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM flows WHERE name = 'reads_alpha' AND id::text = $1 AND active_version_id::text = $2`, id, active); n != 1 {
+		t.Errorf("the flow's id or the version in force changed")
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM flows`); n != 1 {
+		t.Errorf("flows: %d, want 1", n)
+	}
+	if n, _ := flowVersions(t, u, "reads_alpha", "active"); n != 1 {
+		t.Errorf("active versions %d, want 1", n)
+	}
+	if n, _ := flowVersions(t, u, "reads_alpha", "draft"); n != 1 {
+		t.Errorf("draft versions %d, want 1: the later definition", n)
+	}
+	// A second start of the same seed adds nothing; nor does a hand-over to carol, which re-offers nothing: a hand-over leaves the flow's draft
+	// as it is, and a decision draft it discards counts as the owners' discard (not offered again until the seed changes).
+	for _, owners := range []string{"bob", "carol"} {
+		if err := startSeeded(t, u, owners, seedOf(alphaTableEntry(), later)); err != nil {
+			t.Fatal(err)
+		}
+		if n := countOf(t, u, `SELECT count(*) FROM flow_versions`); n != 2 {
+			t.Errorf("after the start of %s: %d flow versions, want 2", owners, n)
+		}
+	}
+	// The draft is a version like any other. An owner activates it on the flow (the flow's pointer, one write) and a record its trigger
+	// watches starts a run of it, which ends completed.
+	ts := serveSeeded(t, u, "carol")
+	draft := oneText(t, u, `SELECT v.id::text FROM flow_versions v JOIN flows f ON f.id = v.flow_id WHERE f.active_version_id::text IS DISTINCT FROM v.id::text`)
+	_, h, _ := hdo(t, "GET", ts.URL+"/flows/"+id, "")
+	if code, _, b := hdo(t, "POST", ts.URL+"/flows/"+id+"/activate", `{"active_version_id":"`+draft+`"}`, "If-Match", h.Get("ETag")); code != 200 {
+		t.Fatalf("activate the draft: %d %s", code, b)
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM flows WHERE id::text = $1 AND active_version_id::text = $2`, id, draft); n != 1 {
+		t.Fatalf("the flow does not point at the draft")
+	}
+	if code, _, b := hdo(t, "POST", ts.URL+"/alphas", `{"n":"x"}`); code != 201 {
+		t.Fatalf("create an alpha: %d %s", code, b)
+	}
+	eventually(t, "a run of the activated draft is completed", func() bool {
+		return countOf(t, u, `SELECT count(*) FROM flow_runs WHERE flow_version_id::text = $1 AND status = 'completed'`, draft) == 1
+	})
+}
+
+// A start with no owner, after the first one, offers a changed seed as a draft of the table in force (the no-owner branch of Declare calls
+// patchSeed; the mutant that skips it leaves no draft), once: the same seed again adds none.
+func TestALaterStartWithNoOwnerOffersTheChangedSeed(t *testing.T) {
+	t.Parallel()
+	u := seedFlowDB(t)
+	extra := `{"key":"one","when":{"field":"$request.action","eq":"get"},"then":{"effect":"allow"}}`
+	if err := startSeeded(t, u, "", seedOf(alphaTableEntry())); err != nil {
+		t.Fatal(err)
+	}
+	active := oneText(t, u, `SELECT active_version_id::text FROM decisions WHERE resource = 'alpha'`)
+	for range 2 {
+		if err := startSeeded(t, u, "", seedOf(alphaTableEntry(extra))); err != nil {
+			t.Fatal(err)
+		}
+		if n, all := versionsOfAlpha(t, u, "draft"), versionsOfAlpha(t, u, ""); n != 1 || all != 2 {
+			t.Fatalf("a later start with no owner: %d drafts, %d versions, want 1 and 2", n, all)
+		}
+	}
+	if now := oneText(t, u, `SELECT active_version_id::text FROM decisions WHERE resource = 'alpha'`); now != active {
+		t.Errorf("the version in force changed: %s, was %s", now, active)
+	}
+}
+
+// A later seed table is a draft of the table in force; one already saved is not offered again until the seed changes again.
+func TestALaterSeedTableIsADraft(t *testing.T) {
+	t.Parallel()
+	u := seedFlowDB(t)
+	start := func(owners string, rows ...string) {
+		t.Helper()
+		if err := startSeeded(t, u, owners, seedOf(alphaTableEntry(rows...))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	extra := func(key string) string {
+		return `{"key":"` + key + `","when":{"field":"$request.action","eq":"get"},"then":{"effect":"allow"}}`
+	}
+	start("ann")
+	active := oneText(t, u, `SELECT active_version_id::text FROM decisions WHERE resource = 'alpha'`)
+	start("ann")
+	if n := versionsOfAlpha(t, u, ""); n != 1 {
+		t.Fatalf("a restart of the same seed: %d versions, want 1", n)
+	}
+	start("ann", extra("one"))
+	start("ann", extra("one"))
+	if n := versionsOfAlpha(t, u, "draft"); n != 1 {
+		t.Fatalf("the changed seed: %d drafts, want 1 (and not two after a second start)", n)
+	}
+	if now := oneText(t, u, `SELECT active_version_id::text FROM decisions WHERE resource = 'alpha'`); now != active {
+		t.Errorf("the version in force changed: %s, was %s", now, active)
+	}
+	start("bob", extra("one")) // a version is never discarded; the draft of this stored form is a version still, and is not offered again
+	if n, all := versionsOfAlpha(t, u, "draft"), versionsOfAlpha(t, u, ""); n != 1 || all != 2 {
+		t.Errorf("a patch offered again: %d drafts, %d versions, want 1 and 2", n, all)
+	}
+	start("bob", extra("two"))
+	if n := versionsOfAlpha(t, u, "draft"); n != 2 {
+		t.Errorf("a seed changed again: %d drafts, want 2 (the first and the new)", n)
+	}
+}
+
+// A flow the owner renamed is not the seed's any more: the name is the key, so the next start makes a flow of the seed's name again, as a draft,
+// and leaves the renamed one as it was.
+func TestASeedFlowRenamedByItsOwnerIsMintedAgain(t *testing.T) {
+	t.Parallel()
+	u := seedFlowDB(t)
+	seed := seedOf(alphaTableEntry(), flowEntry("reads_alpha", "alpha"))
+	if err := startSeeded(t, u, "ann", seed); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, u, `UPDATE flows SET name = 'mine' WHERE name = 'reads_alpha'`)
+	if err := startSeeded(t, u, "ann", seed); err != nil {
+		t.Fatal(err)
+	}
+	if n, pointed := flowVersions(t, u, "mine", "active"); n != 1 || pointed != 1 {
+		t.Errorf("the renamed flow: active %d, pointed %d, want 1 and 1", n, pointed)
+	}
+	if n, _ := flowVersions(t, u, "reads_alpha", "draft"); n != 1 {
+		t.Errorf("the new flow of the seed's name: %d drafts, want 1", n)
+	}
+	if n, _ := flowVersions(t, u, "reads_alpha", "active"); n != 0 {
+		t.Errorf("the new flow is in force: %d", n)
+	}
+	if err := startSeeded(t, u, "ann", seed); err != nil {
+		t.Fatal(err)
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM flows`); n != 2 {
+		t.Errorf("flows after a third start: %d, want 2", n)
+	}
+	if n, _ := flowVersions(t, u, "reads_alpha", "draft"); n != 1 {
+		t.Errorf("drafts of the new flow after a third start: %d, want 1", n)
+	}
+}
+
+// A hand-over completes over a seed flow the owners renamed. A seed table names the flow, and the owner lookup's resolve writes the resource that
+// table rules (as identity's makes a user), judged by the seed's own tables: the flow of the seed's name is made again before the resolve, so the
+// table holds and the resolve is not refused. The renamed flow stays as it is.
+// Law: Kinds.handover_ignores_edits
+func TestAHandOverOverARenamedSeedFlowCompletes(t *testing.T) {
+	t.Parallel()
+	u := seedFlowDB(t)
+	named := `{"key":"flow","when":{"field":"$actor.id","eq":{"flow":"reads_alpha"}},"then":{"effect":"allow"}}`
+	opts := func() []Option { // each start registers the lookup's handler anew
+		return append(lookupOf(func(tx Tx, key string) (string, error) {
+			_, err := tx.Create("alpha", map[string]any{"n": key})
+			return "id-" + key, err
+		}), seedOf(alphaTableEntry(named), flowEntry("reads_alpha", "alpha")))
+	}
+	if err := startSeeded(t, u, "ann", opts()...); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, u, `UPDATE flows SET name = 'mine' WHERE name = 'reads_alpha'`)
+	if err := startSeeded(t, u, "bob", opts()...); err != nil {
+		t.Fatalf("the hand-over to bob: %v", err)
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM alphas WHERE n = 'bob'`); n != 1 {
+		t.Errorf("the resolve of bob wrote %d alphas, want 1", n)
+	}
+	if n, _ := flowVersions(t, u, "reads_alpha", "draft"); n != 1 {
+		t.Errorf("the flow of the seed's name: %d drafts, want 1", n)
+	}
+	if n, pointed := flowVersions(t, u, "mine", "active"); n != 1 || pointed != 1 {
+		t.Errorf("the renamed flow: active %d, pointed %d, want 1 and 1", n, pointed)
+	}
+}
+
+// A flow name given twice, in two documents, stops the start (exit 2) naming both entries; a table of the same name is no clash.
+func TestASeedFlowNameGivenTwice(t *testing.T) {
+	t.Parallel()
+	a, b := seedOf(flowEntry("same", "alpha")), seedOf(flowEntry("same", "lobby"))
+	_, err := pgNew(t, seedFlowSchemas, a, b)
+	if err == nil || !strings.Contains(err.Error(), `"same"`) || !strings.Contains(err.Error(), "WithSeed 1") || !strings.Contains(err.Error(), "WithSeed 2") {
+		t.Fatalf("the start: %v", err)
+	}
+	var o, e syncBuffer
+	if code := run(t.Context(), []string{"serve"}, pgEnv(t, seedFlowSchemas), nil, &o, &e, seedFlowSchemas, a, b); code != 2 || !strings.Contains(e.String(), "WithSeed") {
+		t.Errorf("exit %d, %q", code, e.String())
+	}
+	if _, err := pgNew(t, seedFlowSchemas, seedOf(flowEntry("alphas", "alpha")), seedOf(alphaTableEntry())); err != nil {
+		t.Errorf("a flow and a table of one name: %v", err)
+	}
+}
+
+// A flow of the seed that calls, in its undo or in an each, a resource no table of the start rules is a draft as well as one whose step does.
+func TestASeedFlowCallingAnUnseededResourceInUndoOrEachIsADraft(t *testing.T) {
+	t.Parallel()
+	for name, step := range map[string]string{
+		"compensate": `{"stepId":"a","operationId":"get_alpha","parameters":{"id":"$input.id"},"compensate":{"operationId":"get_lobby","parameters":{"id":"00000000-0000-4000-8000-000000000001"}}}`, // an alpha's id is no lobby's (wrong_target)
+		"each":       `{"stepId":"e","each":{"operationId":"list_lobbies"},"steps":[{"stepId":"p","operationId":"get_lobby","parameters":{"id":"$item.id"}}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			u := seedFlowDB(t)
+			flow := `{"name":"f","definition":{"trigger":{"type":"alpha.create"},"steps":[` + step + `]}}`
+			if err := startSeeded(t, u, "ann", seedOf(alphaTableEntry(), flow)); err != nil {
+				t.Fatal(err)
+			}
+			if n, _ := flowVersions(t, u, "f", "draft"); n != 1 {
+				t.Errorf("draft versions %d, want 1", n)
+			}
+			if n, _ := flowVersions(t, u, "f", "active"); n != 0 {
+				t.Errorf("active versions %d, want 0: the start put in force a flow that calls an unseeded resource", n)
+			}
+		})
+	}
+}
+
+// What the owners do with their data never stops a later start: a seed flow names a decision table, the owners rename it or delete it, and the
+// next start of the same seed still comes up, with no new draft and the flow's version in force unchanged.
+func TestAnOwnerEditNeverStopsALaterStart(t *testing.T) {
+	t.Parallel()
+	for name, edit := range map[string]string{
+		"rename": `UPDATE decisions SET name = 'renamed' WHERE name = 'alphas'`,
+		"delete": `UPDATE decisions SET deleted_at = now() WHERE name = 'alphas'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			u := seedFlowDB(t)
+			check := `{"name":"checks","definition":{"steps":[{"stepId":"a","operationId":"evaluate_decision","parameters":{"id":"alphas"},"requestBody":{"action":"get"}}]}}`
+			seed := seedOf(alphaTableEntry(), check)
+			if err := startSeeded(t, u, "ann", seed); err != nil {
+				t.Fatal(err)
+			}
+			active := oneText(t, u, `SELECT active_version_id::text FROM flows WHERE name = 'checks'`)
+			exec(t, u, edit)
+			if err := startSeeded(t, u, "ann", seed); err != nil {
+				t.Fatalf("the start after the edit: %v", err)
+			}
+			if n := countOf(t, u, `SELECT count(*) FROM flow_versions`); n != 1 {
+				t.Errorf("flow versions %d, want 1: no new draft", n)
+			}
+			if n := countOf(t, u, `SELECT count(*) FROM flows WHERE name = 'checks' AND active_version_id::text = $1`, active); n != 1 {
+				t.Errorf("the version in force of the flow changed")
+			}
+		})
+	}
 }

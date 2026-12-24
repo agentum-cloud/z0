@@ -386,6 +386,16 @@ func TestThePicturesAreTheirSource(t *testing.T) {
 	}
 }
 
+// TestTheRootHasOneTestFileForEachSubject: GitHub lists every file of the root above the README, so a new test goes into the file of its subject,
+// not into a file of its own (docs/contributing.md).
+func TestTheRootHasOneTestFileForEachSubject(t *testing.T) {
+	t.Parallel()
+	files, err := filepath.Glob("../../*_test.go")
+	if err != nil || len(files) == 0 || len(files) > 40 {
+		t.Errorf("%d test files in the root (%v), want 1 to 40: add to the file of the subject", len(files), err)
+	}
+}
+
 // testNames is the tests of every module of the repository, read from the syntax of its _test.go files.
 func testNames(t *testing.T) map[string]bool {
 	t.Helper()

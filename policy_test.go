@@ -4,16 +4,2112 @@
 package z0
 
 import (
+	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
+	"io/fs"
+	"log/slog"
+	"maps"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/internal/rest"
+	"github.com/agentum-cloud/z0/pgtest"
 )
+
+// ---- allow ----
+
+// rowsOf are the rows of the table of each test resource. The resources about a feature, not about authorization, have the allow-all
+// row, so these tests run as a deployed app does (an app with a table); a resource whose tests are about authorization has the rows
+// that say the rule. Tests of authorization that switch rows give their own tables.
+var rowsOf = map[reflect.Type]string{}
+
+// spyOf are the spies of the test resources that record what their table was asked: allowAllSeed sets each with the rows,
+// which alone answer.
+var spyOf = map[reflect.Type]func(context.Context, Request){}
+
+// ownRows let an actor do anything to the records whose field holds their id, and a visitor nothing (no id).
+func ownRows(field string) string {
+	return `[{"key":"own","when":{"field":"` + field + `","eq":{"ref":"$actor.id"}},"then":{"effect":"allow"}}]`
+}
+
+// noDeleteRows refuse a delete and allow the rest.
+const noDeleteRows = `[{"key":"no-delete","when":{"field":"$request.action","eq":"delete"},"then":{"effect":"deny"}},` + allowRow + `]`
+
+func init() {
+	for _, s := range []Interface{Order{}, Voucher{}, VoucherLine{}, Tuned{}, Gauge{}, Driver{}, Counter{}, Chit{}, Berth{}, Sku{}, Shipment{},
+		Quote{}, QuoteLine{}, Note{}, Strongbox{}, Sale{}, Invoice{}, Hooked{}, Ovr{}, Spy{}, Pinned{}, Pairing{}, Counted{}, Contract{}, Cart{},
+		CartLine{}, Bundle{}, Wrong{}, StrictWrong{}, Customer{}, Strongroom{}, Relay{}, RelayLeg{}, Swallow{}, Claim{}, Peek{},
+		Plain{}, Stamped{}, Sealer{}, Forgetful{}, Dept{}, DeptLink{}, Transfer{}, Journal{}, Deal{}, Filer{}, Purchase{}, Steered{}, Cellar{}, Deed{}, Jotting{},
+		Memoir{}, Leaflet{}, Mint{}, Seal{}, Flyer{}, Turnstile{}, TurnLog{}, Sheet{}} {
+		rowsOf[reflect.TypeOf(s)] = "[" + allowRow + "]"
+	}
+	spyOf[reflect.TypeOf(Journal{})] = journalSpy   // actions_test
+	spyOf[reflect.TypeOf(Deal{})] = dealSpy         // kind_test
+	spyOf[reflect.TypeOf(Purchase{})] = purchaseSpy // moves_test, moves_surface_test (rows switched by activate)
+	spyOf[reflect.TypeOf(Steered{})] = steeredSpy   // moves_test
+	spyOf[reflect.TypeOf(Cellar{})] = cellarSpy     // secret_test
+	spyOf[reflect.TypeOf(Verdict{})] = verdictSpy   // allowed_test
+	for _, t := range []table{                      // the ported rules, each with the file of its test
+		{Job{}, ownRows("owner")},    // hook_test
+		{Parcel{}, ownRows("owner")}, // moves_surface_test
+		{Coffer{}, ownRows("owner")}, // hook_scope_test
+		{Note2{}, noDeleteRows},      // policy_test
+		{Owned{}, `[{"key":"not-a-patch","when":{"field":"$request.action","ne":"patch"},"then":{"effect":"allow"}},` + // moves_test
+			`{"key":"own-patch","when":{"field":"created_by","eq":{"ref":"$actor.id"}},"then":{"effect":"allow"}}]`},
+		{Ward{}, `[{"key":"bot-reads-only","when":{"all":[{"field":"$actor.id","ne":null},{"field":"$actor.id","eq":"bot"},` + // handler_test
+			`{"field":"$request.action","in":["create","update","patch","delete","restore"]}]},"then":{"effect":"deny"}},` + allowRow + `]`},
+		{Verdict{}, verdictRows}, // allowed_test
+		{Portal{}, portalRows},   // allowed_test
+		{Article{}, articleRows}, // anonymous_test, the visitor's read a row marked anonymous
+		{Sealed{}, sealedRows},
+		{Poster{}, posterRows}, // anonymous_test
+		{Leaflet{}, leafletRows},
+		{Chest{}, chestRows},
+		{Rack{}, visitorReadsOnly("list")},
+		{Plate{}, visitorReadsOnly("get")},
+		{Page{}, pageRows}, // policy_test
+		{Remark{}, ownRows("author")},
+		{Ledger2{}, `[{"key":"new-out-of-tree","when":{"all":[{"field":"$new.status","ne":null},{"field":"$new.status","eq":"approved"}]},"then":{"effect":"deny"}},` + // part_test
+			allowRow + `]`}} {
+		rowsOf[reflect.TypeOf(t.of)] = t.rows
+	}
+}
+
+// seededDDL is the DDL of schemas with their allow-all tables (and so the owner table they need), for a database a seeded app
+// then serves.
+func seededDDL(t *testing.T, schemas []Interface) string {
+	t.Helper()
+	var o, e syncBuffer
+	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &o, &e, schemas, allowAllSeed(schemas)...); code != 0 {
+		t.Fatalf("ddl: %d %s", code, e.String())
+	}
+	return o.String()
+}
+
+// allowAllSeed is the option that seeds the table of rowsOf for each of schemas, when every one of them has one; else none (the app's
+// other resources keep their own rules, and a table in force would close them).
+func allowAllSeed(schemas []Interface) []Option {
+	var ts []table
+	var spies []Option
+	for _, s := range schemas {
+		rows, ok := rowsOf[reflect.TypeOf(s)]
+		if !ok {
+			return nil
+		}
+		ts = append(ts, table{s, rows})
+		if f, ok := spyOf[reflect.TypeOf(s)]; ok {
+			r, _, _ := resourceOf(s)
+			spies = append(spies, withSpy(r.Name, f))
+		}
+	}
+	return append(seedTables(ts...), spies...)
+}
+
+// allowRow is the row that lets every request through.
+const allowRow = `{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`
+
+// allowTables seeds an allow-all table for each of schemas, and no other.
+func allowTables(schemas ...Interface) []Option {
+	var ts []table
+	for _, s := range schemas {
+		ts = append(ts, table{s, "[" + allowRow + "]"})
+	}
+	return seedTables(ts...)
+}
+
+// table is the rows of the table of one resource, a JSON array (PRIORITY: a deny row that fires wins; no row, deny).
+type table struct {
+	of   Interface
+	rows string
+}
+
+// seedTables seeds the tables ts, and no other: a test's rule, as rows.
+func seedTables(ts ...table) []Option {
+	var tables []map[string]any
+	for _, t := range ts {
+		r, _, err := resourceOf(t.of)
+		if err != nil {
+			return nil
+		}
+		tables = append(tables, map[string]any{"name": "allow-" + r.Name, "resource": r.Name, "table": tableOf(t.rows)})
+	}
+	b, _ := json.Marshal(tables)
+	return []Option{WithSeed(b)} // no owner: the decision resources stay closed, as in an app with no table
+}
+
+// tableOf is the permission table of rows: the first allow or deny by priority (deny first), deny by default.
+func tableOf(rows string) map[string]any {
+	return map[string]any{"hit": "PRIORITY", "outputs": []any{map[string]any{"name": "effect", "values": []string{"deny", "allow"}}},
+		"default": map[string]any{"effect": "deny"}, "rows": json.RawMessage(rows)}
+}
+
+// tableOwner owns the tables of a test that changes its rows while it runs (owned is the option that says so); ownerBearer is its token
+// for the verifier of scopes_test (an "n-" actor, whose scopes are not checked).
+const tableOwner = "n-owner"
+
+var ownerBearer = base64.RawURLEncoding.EncodeToString([]byte(tableOwner + "|"))
+
+// owned is the option that says an app of a test has tableOwner as its owner. It sets nothing: owners come from Z0_OWNER alone, and a
+// parallel test cannot t.Setenv, so ownedEnv reads the option and gives the app an environment that names the owner.
+var owned Option = func(*config) {}
+
+// processEnv is the environment of the process, with Z0_OWNER=tableOwner when opts holds owned.
+func processEnv(opts []Option) func(string) string { return ownedEnv(os.Getenv, opts) }
+
+// ownedEnv is getenv, with Z0_OWNER=tableOwner when opts holds owned.
+func ownedEnv(getenv func(string) string, opts []Option) func(string) string {
+	for _, o := range opts {
+		if reflect.ValueOf(o).Pointer() == reflect.ValueOf(owned).Pointer() {
+			return func(k string) string {
+				if k == "Z0_OWNER" {
+					return tableOwner
+				}
+				return getenv(k)
+			}
+		}
+	}
+	return getenv
+}
+
+// activate puts rows in force as a new version of the table of of, through the API of h, as the tables' owner does: how an app changes
+// its rules while it runs. bearer is the owner's token on an app with WithAuth; with none, the owner is the actor
+// of the request's context.
+func activate(t *testing.T, h http.Handler, bearer string, of Interface, rows string) {
+	t.Helper()
+	activateTable(t, h, bearer, of, tableOf(rows))
+}
+
+// activateTable is activate for a whole table (with its inputs): doc is the table as tableOf makes it, with the members a test adds.
+func activateTable(t *testing.T, h http.Handler, bearer string, of Interface, doc map[string]any) {
+	t.Helper()
+	call := func(method, path, body, match string) map[string]any {
+		t.Helper()
+		ctx := model.WithActor(t.Context(), model.Actor{ID: tableOwner, Kind: KindPerson})
+		req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
+		req.Host = "localhost"
+		req.Header.Set("Content-Type", "application/json")
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		if match != "" {
+			req.Header.Set("If-Match", match)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code/100 != 2 {
+			t.Fatalf("activate: %s %s: %d %s", method, path, w.Code, w.Body)
+		}
+		var out map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return out
+	}
+	r, _, err := resourceOf(of)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds, _ := call("GET", "/decisions?resource="+r.Name, "", "")["items"].([]any)
+	if len(ds) != 1 {
+		t.Fatalf("the decision of %s: %v", r.Name, ds)
+	}
+	d, _ := ds[0].(map[string]any)["id"].(string)
+	table, _ := json.Marshal(doc)
+	v, _ := call("POST", "/decision_versions", `{"decision_id":"`+d+`","table":`+string(table)+`}`, "")["id"].(string)
+	rev, _ := call("GET", "/decisions/"+d, "", "")["version"].(float64) // the pointer of the decision moves by its activate, with the revision it was read at
+	call("POST", "/decisions/"+d+"/activate", `{"active_version_id":"`+v+`"}`, `"`+strconv.Itoa(int(rev))+`"`)
+}
+
+// denyAction refuses the action (an operation or a move) and allows the rest.
+func denyAction(action string) string {
+	return `[` + denyRow(action) + `,` + allowRow + `]`
+}
+
+// denyRow is the row that refuses the action.
+func denyRow(action string) string {
+	return `{"key":"deny-` + action + `","when":{"field":"$request.action","eq":"` + action + `"},"then":{"effect":"deny"}}`
+}
+
+// ---- allowed ----
+
+// A Verdict is judged by a rule with the floor of a real policy: only a person, an agent or a service with an actor may do anything, and an
+// agent may not delete. The rule keeps what it was asked.
+type Verdict struct{ Schema }
+
+func (Verdict) Fields() []Field { return []Field{String("body").MaxLen(20).Default("")} }
+
+type verdictAsk struct {
+	Req Request
+	P   Principal
+	Has bool
+}
+
+// what a rule meets in the context of a question: kept by a body of "keep<n>" (the context, one body for each test: keepBody) and "write" (what
+// a Writer and a Reader answer)
+var kept struct {
+	sync.Mutex
+	ctxs               map[string]context.Context
+	writerErr, readErr error
+}
+
+var keepSeq atomic.Int32
+
+// keepBody is a body of its own for a question whose rule keeps the context: keptQuestionCtx(body) is that context, and no other test's.
+func keepBody() string { return "keep" + strconv.Itoa(int(keepSeq.Add(1))) }
+
+func keptQuestionCtx(body string) context.Context {
+	kept.Lock()
+	defer kept.Unlock()
+	return kept.ctxs[body]
+}
+
+var verdictLog struct {
+	sync.Mutex
+	asks []verdictAsk
+}
+
+func verdictAsks() []verdictAsk {
+	verdictLog.Lock()
+	defer verdictLog.Unlock()
+	defer func() { verdictLog.asks = nil }()
+	return verdictLog.asks
+}
+
+// verdictRows are Verdict's floor: an agent never deletes; a person, an agent or a service with an actor may do the rest.
+const verdictRows = `[{"key":"agent-no-delete","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"$request.kind","eq":"agent"}]},"then":{"effect":"deny"}},` +
+	`{"key":"floor","when":{"all":[{"field":"$actor.id","ne":null},{"field":"$request.kind","in":["person","agent","service"]}]},"then":{"effect":"allow"}}]`
+
+// verdictSpy records what Verdict's table is asked and the principal of its context, and what that context offers: kept by a body of
+// "keep" (the context) and "write" (what a Writer and a Reader answer). verdictRows answer.
+func verdictSpy(ctx context.Context, req Request) {
+	p, has := PrincipalFrom(ctx)
+	verdictLog.Lock()
+	verdictLog.asks = append(verdictLog.asks, verdictAsk{req, p, has})
+	verdictLog.Unlock()
+	body, _ := req.New["body"].(string)
+	switch {
+	case strings.HasPrefix(body, "keep"):
+		kept.Lock()
+		if kept.ctxs == nil {
+			kept.ctxs = map[string]context.Context{}
+		}
+		kept.ctxs[body] = ctx
+		kept.Unlock()
+	case body == "write":
+		_, werr := WriterFrom(ctx).Create("verdict", map[string]any{"body": "injected"})
+		_, rerr := ReaderFrom(ctx).List("verdict", 1)
+		kept.Lock()
+		kept.writerErr, kept.readErr = werr, rerr
+		kept.Unlock()
+	}
+}
+
+// A Portal is a resource whose hook asks about a Verdict for a second principal, as a flow step would.
+type Portal struct{ Schema }
+
+func (Portal) Fields() []Field { return []Field{String("title").MaxLen(20).Default("")} }
+
+// portalRows let any actor do anything.
+const portalRows = `[{"key":"an-actor","when":{"field":"$actor.id","ne":null},"then":{"effect":"allow"}}]`
+
+var portalAnswers struct {
+	sync.Mutex
+	got map[string]error
+	ctx context.Context
+}
+
+func (Portal) Hook() Hook {
+	return func(ctx context.Context, _ Request, rec map[string]any) error {
+		title, _ := rec["title"].(string)
+		var p Principal
+		switch title {
+		case "ann", "read": // a person who holds no scope of the outer token
+			p = Principal{Actor: "ann", Kind: KindPerson}
+		case "system":
+			p = Principal{Actor: "ann", Kind: Kind("system")}
+		case "nest": // a write of the hook, whose own hook asks inside the chain
+			_, err := WriterFrom(ctx).Create("portal", map[string]any{"title": "inner"})
+			return err
+		case "inner":
+			err := Allowed(ctx, Request{Resource: "verdict", Op: OpCreate, New: map[string]any{"body": "outer"}}, Principal{Actor: "ann", Kind: KindPerson})
+			portalAnswers.Lock()
+			portalAnswers.got["inner"] = err
+			portalAnswers.Unlock()
+			return nil
+		case "par": // several questions at once, each through a rule that reads, while the hook reads too
+			var wg sync.WaitGroup
+			var failed atomic.Int32
+			for range 4 {
+				wg.Go(func() {
+					if Allowed(ctx, Request{Resource: "verdict", Op: OpCreate, New: map[string]any{"body": "read"}}, Principal{Actor: "ann", Kind: KindPerson}) != nil {
+						failed.Add(1)
+					}
+					if _, err := ReaderFrom(ctx).List("verdict", 1); err != nil {
+						failed.Add(1)
+					}
+				})
+			}
+			wg.Wait()
+			if failed.Load() != 0 {
+				return errors.New("a question failed")
+			}
+			return nil
+		case "writer": // a rule that tries to write through the hook's Writer
+			p = Principal{Actor: "ann", Kind: KindPerson}
+		default:
+			return nil
+		}
+		body := map[string]any{"body": map[string]string{"writer": "write", "read": "read"}[title]}
+		if title == "ann" || title == "system" {
+			body["body"] = "x"
+		}
+		err := Allowed(ctx, Request{Resource: "verdict", Op: OpCreate, New: body}, p)
+		portalAnswers.Lock()
+		portalAnswers.got[title], portalAnswers.ctx = err, ctx
+		portalAnswers.Unlock()
+		return err
+	}
+}
+
+func verdictPrincipal(tok string) (Principal, error) {
+	p := Principal{Actor: "u-" + tok, Scopes: []string{"portals:create"}, Audience: bothAud, Claims: map[string]any{"token_kind": tok}, CheckScopes: tok == "scoped"}
+	switch tok {
+	case "person":
+		p.Kind = KindPerson
+	case "agent", "scoped": // scoped is an agent whose token is checked against the names of the schema
+		p.Kind = KindAgent
+	case "service":
+		p.Kind = KindService
+	case "delegated":
+		p.Kind, p.Via = KindPerson, "bot"
+	case "unknown":
+	case "system":
+		p.Kind = Kind("system")
+	default:
+		return Principal{}, ErrInvalidToken
+	}
+	return p, nil
+}
+
+func verdictVerifier(_ context.Context, tok string) (Principal, error) { return verdictPrincipal(tok) }
+
+// The answer of Allowed is the answer of the real request of the same principal, whatever its shape, and the rule is asked the same request
+// with the same principal: the one builder, no second path.
+//
+//testhygiene:serial writes portalAnswers, package state other tests share; writes verdictLog, package state other tests share
+func TestAllowedAnswersAsTheRealRequestWould(t *testing.T) {
+	f := newAuth(t, verdictVerifier, []Interface{Verdict{}, Portal{}})
+	for _, tok := range []string{"person", "agent", "service", "delegated", "unknown", "system", "scoped"} {
+		for _, op := range []Op{OpCreate, OpDelete} {
+			p, _ := verdictPrincipal(tok)
+			verdictAsks()
+			var real int
+			id, tag := "00000000-0000-4000-8000-000000000001", ""
+			call := func(as, method, path, body, match string) *httptest.ResponseRecorder {
+				req := httptest.NewRequest(method, path, strings.NewReader(body))
+				req.Host, req.Header = "localhost", http.Header{"Authorization": {"Bearer " + as}, "Content-Type": {"application/json"}}
+				if match != "" {
+					req.Header.Set("If-Match", match)
+				}
+				w := httptest.NewRecorder()
+				f.app.ServeHTTP(w, req)
+				return w
+			}
+			if op == OpDelete { // a stored record to delete, made by a person
+				w := call("person", "POST", "/verdicts", `{"body":"x"}`, "")
+				var rec struct{ ID string }
+				_ = json.Unmarshal(w.Body.Bytes(), &rec)
+				id, tag = rec.ID, w.Header().Get("ETag")
+			}
+			rq := Request{Resource: "verdict", Op: op, ID: "x"}
+			if op == OpCreate {
+				rq.New = map[string]any{"body": "x"}
+			} else {
+				rq.Old = map[string]any{"body": "x", "id": id}
+			}
+			verdictAsks()                                   // forget the asks of the record made above
+			err := Allowed(f.app.carry(t.Context()), rq, p) // asked first: once deleted, the record is not found
+			ours := verdictAsks()
+			if op == OpCreate {
+				real = call(tok, "POST", "/verdicts", `{"body":"x"}`, "").Code
+			} else {
+				real = call(tok, "DELETE", "/verdicts/"+id, "", tag).Code
+			}
+			realAsks := verdictAsks()
+			if real == 204 && !errors.Is(Allowed(f.app.carry(t.Context()), rq, p), ErrForbidden) {
+				t.Errorf("%s: a deleted record can still be asked about", tok)
+			}
+			verdictAsks()
+			if refused := real == 403 || real == 404; refused != errors.Is(err, ErrForbidden) || real != 201 && real != 204 && !refused {
+				t.Errorf("%s %s: the real request answered %d, Allowed %v", tok, op, real, err)
+			}
+			if len(ours) == 0 {
+				t.Fatalf("%s %s: the rule was not asked", tok, op)
+			}
+			if len(realAsks) == 0 {
+				continue // a delete of an absent id never reaches the rule: nothing to compare
+			}
+			a, b := realAsks[0], ours[0]
+			if a.Req.Kind != b.Req.Kind || a.Req.Actor != b.Req.Actor || a.Req.Via != b.Req.Via || a.Req.Anonymous != b.Req.Anonymous || a.Req.Op != b.Req.Op ||
+				a.Req.Resource != b.Req.Resource || !reflect.DeepEqual(a.P.Scopes, b.P.Scopes) || !reflect.DeepEqual(a.P.Claims, b.P.Claims) ||
+				!reflect.DeepEqual(a.P.Audience, b.P.Audience) || a.Has != b.Has {
+				t.Errorf("%s %s: the rule met %+v by the API and %+v by Allowed", tok, op, a, b)
+			}
+		}
+	}
+}
+
+// The floor: a kind no token has, an unknown one, an empty actor and an invalid one are refused; a kind wider than the principal's cannot be
+// claimed in the request, and an actor named in it is not the principal.
+//
+//testhygiene:serial writes portalAnswers, package state other tests share; writes verdictLog, package state other tests share
+func TestAllowedKeepsTheFloorAndNeverWidens(t *testing.T) {
+	f := newAuth(t, verdictVerifier, []Interface{Verdict{}, Portal{}})
+	ctx := f.app.carry(t.Context())
+	ask := Request{Resource: "verdict", Op: OpCreate, New: map[string]any{"body": "x"}}
+	for name, p := range map[string]Principal{
+		"system":        {Actor: "a", Kind: Kind("system")},
+		"unknown":       {Actor: "a"},
+		"a made-up one": {Actor: "a", Kind: "admin"},
+		"empty actor":   {Kind: KindPerson},
+		"nul in actor":  {Actor: "a\x00", Kind: KindPerson},
+		"bad utf8":      {Actor: "a\xff", Kind: KindPerson},
+		"bad via":       {Actor: "a", Via: "b\x00", Kind: KindPerson},
+		"chain mark":    {Actor: "a" + model.ViaSep + "b", Kind: KindPerson}, // an actor id is one id: its mark would split it into two of a run's chain
+	} {
+		if err := Allowed(ctx, ask, p); !errors.Is(err, ErrForbidden) {
+			t.Errorf("%s: %v, want a refusal", name, err)
+		}
+	}
+	verdictAsks()
+	wide := ask
+	wide.Kind, wide.Actor, wide.Via, wide.Anonymous = KindPerson, "root", "other", true
+	if err := Allowed(ctx, wide, Principal{Actor: "a", Kind: KindAgent}); err != nil {
+		t.Fatalf("an agent creating a verdict: %v", err)
+	}
+	if got := verdictAsks()[0].Req; got.Kind != KindAgent || got.Actor != "a" || got.Via != "" || got.Anonymous {
+		t.Errorf("the rule met %+v, want the kind, the actor and the agent of the principal", got)
+	}
+	// closed: a context with no app, an unknown resource, a resource with no rule
+	if err := Allowed(context.Background(), ask, Principal{Actor: "a", Kind: KindPerson}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("no app: %v", err)
+	}
+	if err := Allowed(ctx, Request{Resource: "nothing", Op: OpGet}, Principal{Actor: "a", Kind: KindPerson}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("no such resource: %v", err)
+	}
+	// the context the caller holds carries no principal after the call, and the answer is all it returns
+	if _, ok := PrincipalFrom(ctx); ok {
+		t.Error("the caller's context carries a principal")
+	}
+}
+
+// Inside a Hook it answers about a second principal; the outer request's own token (and its scope check) is not the second principal's, and
+// the question asked after the hook has returned is refused.
+//
+//testhygiene:serial writes portalAnswers, package state other tests share
+func TestAllowedInsideAHook(t *testing.T) {
+	portalAnswers.got = map[string]error{}
+	f := newAuth(t, verdictVerifier, []Interface{Verdict{}, Portal{}})
+	post := func(title, tok string) int {
+		req := httptest.NewRequest("POST", "/portals", strings.NewReader(`{"title":"`+title+`"}`))
+		req.Host, req.Header = "localhost", http.Header{"Authorization": {"Bearer " + tok}, "Content-Type": {"application/json"}}
+		w := httptest.NewRecorder()
+		f.app.ServeHTTP(w, req)
+		return w.Code
+	}
+	// the outer token is an agent whose scope check would refuse a verdict (it holds only portals:create)
+	if c := post("ann", "scoped"); c != 201 {
+		t.Errorf("a hook that asks for a person: %d, want 201 (the outer token's scopes are not ann's)", c)
+	}
+	// a rule asked inside the hook gets no Writer and no Reader of it: it cannot write as the hook's actor
+	if c := post("writer", "scoped"); c != 201 {
+		t.Errorf("a hook that asks with a rule that writes: %d", c)
+	}
+	kept.Lock()
+	if !errors.Is(kept.writerErr, ErrNoWriter) || !errors.Is(kept.readErr, model.ErrNoReader) {
+		t.Errorf("the rule of a question met a Writer (%v) or a Reader (%v)", kept.writerErr, kept.readErr)
+	}
+	kept.Unlock()
+	if c := post("system", "scoped"); c != 422 {
+		t.Errorf("a hook that asks for the system: %d, want 422", c)
+	}
+	portalAnswers.Lock()
+	defer portalAnswers.Unlock()
+	if portalAnswers.got["ann"] != nil || !errors.Is(portalAnswers.got["system"], ErrForbidden) {
+		t.Errorf("answers %v", portalAnswers.got)
+	}
+	if err := Allowed(portalAnswers.ctx, Request{Resource: "verdict", Op: OpCreate, New: map[string]any{"body": "x"}}, Principal{Actor: "a", Kind: KindPerson}); err == nil {
+		t.Error("a question asked with the context of a hook that has returned was answered yes")
+	}
+}
+
+// A Handler of the app asks as well, outside any request.
+func TestAllowedInAHandler(t *testing.T) {
+	t.Parallel()
+	got := make(chan error, 1)
+	h := Handler{Name: "asker", Resources: []string{"portal"}, Func: func(ctx context.Context, _ http.Handler, _ Event) error {
+		select {
+		case got <- Allowed(ctx, Request{Resource: "verdict", Op: OpCreate, New: map[string]any{"body": "x"}}, Principal{Actor: "ann", Kind: KindPerson}):
+		default:
+		}
+		return nil
+	}}
+	a, err := pgNew(t, []Interface{Verdict{}, Portal{}}, append(allowAllSeed([]Interface{Verdict{}, Portal{}}), withHandler(h))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	if c, b := asUser(a, "ann", "POST", "/portals", `{"title":"t"}`); c != 201 {
+		t.Fatalf("%d %s", c, b)
+	}
+	select {
+	case err := <-got:
+		if err != nil {
+			t.Errorf("the handler's question: %v", err)
+		}
+	case <-time.After(pgtest.Patience):
+		t.Fatal("the handler did not run")
+	}
+}
+
+// portalServer serves Verdict and Portal on a scratch PostgreSQL.
+func portalServer(t *testing.T) (http.Handler, *pgxpool.Pool) {
+	t.Helper()
+	portalAnswers.got = map[string]error{}
+	schemas := []Interface{Verdict{}, Portal{}}
+	pool, err := pgxpool.New(t.Context(), fromDDL(t, seededDDL(t, schemas)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	a, err := New(schemas, append(allowAllSeed(schemas), WithPool(pool))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	return a, pool
+}
+
+func createPortal(h http.Handler, title string) int {
+	req := httptest.NewRequest("POST", "/portals", strings.NewReader(`{"title":"`+title+`"}`))
+	req.Host = "localhost"
+	req.Header.Set("Content-Type", "application/json")
+	req = req.WithContext(model.WithActor(req.Context(), model.Actor{ID: "u", Kind: KindPerson}))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	return w.Code
+}
+
+// On PostgreSQL a Hook that asks about 1,000 requests at once, each inside its SERIALIZABLE transaction, writes nothing (no verdict row) and
+// fails none; pg_locks is sampled DURING each run: the question takes no lock beyond what the plain create takes (no waiting lock, no
+// relation lock stronger than a write's, no tuple or advisory lock), and the time with and without it is logged.
+//
+//testhygiene:serial writes portalAnswers, package state other tests share
+func TestAllowedInAHookWritesNothingOnPostgres(t *testing.T) {
+	h, pool := portalServer(t)
+	var bad atomic.Int32
+	run := func(title string) (d time.Duration, strong, waiting, siread, samples int) {
+		stop := make(chan struct{})
+		sampled := make(chan struct{})
+		conn, err := pgx.Connect(t.Context(), pool.Config().ConnString()) // its own connection: the pool is busy with the creates
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = conn.Close(context.Background()) }()
+		go func() { // the other backends' locks, every few milliseconds
+			defer close(sampled)
+			for {
+				var s, w, r int
+				err := conn.QueryRow(t.Context(), `select
+				  count(*) filter (where locktype in ('relation','tuple','advisory') and mode not in ('AccessShareLock','RowShareLock','RowExclusiveLock','SIReadLock')),
+				  count(*) filter (where not granted),
+				  count(*) filter (where mode = 'SIReadLock')
+				  from pg_locks l join pg_database d on d.oid = l.database
+				  join pg_stat_activity a on a.pid = l.pid and a.backend_type = 'client backend' -- autovacuum's ShareUpdateExclusiveLock is not a write's
+				  where d.datname = current_database() and l.pid <> pg_backend_pid()`).Scan(&s, &w, &r)
+				if err != nil {
+					t.Errorf("the lock sample: %v", err)
+					return
+				}
+				strong, waiting, siread = max(strong, s), max(waiting, w), max(siread, r)
+				samples++
+				select {
+				case <-stop:
+					return
+				case <-time.After(time.Millisecond):
+				}
+			}
+		}()
+		start := time.Now()
+		var wg sync.WaitGroup
+		for range 1000 {
+			wg.Go(func() {
+				if createPortal(h, title) != 201 {
+					bad.Add(1)
+				}
+			})
+		}
+		wg.Wait()
+		d = time.Since(start)
+		close(stop)
+		<-sampled
+		return d, strong, waiting, siread, samples
+	}
+	d0, strong0, wait0, sir0, n0 := run("plain")
+	d1, strong1, wait1, sir1, n1 := run("read")
+	if bad.Load() != 0 {
+		t.Fatalf("%d of 2000 creates failed", bad.Load())
+	}
+	var verdicts, portals int
+	if err := pool.QueryRow(t.Context(), `select (select count(*) from verdicts), (select count(*) from portals)`).Scan(&verdicts, &portals); err != nil {
+		t.Fatal(err)
+	}
+	if verdicts != 0 || portals != 2000 {
+		t.Errorf("verdicts %d (want 0), portals %d (want 2000): the question wrote", verdicts, portals)
+	}
+	if strong1 > strong0 || strong1 > 0 {
+		t.Errorf("the question held a lock stronger than a write's: %d, without it %d", strong1, strong0)
+	}
+	t.Logf("1000 concurrent creates without the question %v, with it %v; strong locks %d/%d, waiting %d/%d, SIRead %d/%d (without/with), %d/%d samples",
+		d0, d1, strong0, strong1, wait0, wait1, sir0, sir1, n0, n1)
+}
+
+// A Hook that asks from several goroutines at once, through a rule that reads, shares the one connection of its transaction: the questions
+// and the hook's own reads go one at a time (run under -race: no data race, no "conn busy").
+//
+//testhygiene:serial writes portalAnswers, package state other tests share
+func TestAllowedFromSeveralGoroutinesOfAHook(t *testing.T) {
+	h, _ := portalServer(t)
+	var wg sync.WaitGroup
+	var bad atomic.Int32
+	for range 20 {
+		wg.Go(func() {
+			if createPortal(h, "par") != 201 {
+				bad.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if bad.Load() != 0 {
+		t.Errorf("%d of 20 creates failed", bad.Load())
+	}
+}
+
+// The MCP door, which reaches the API in this process, refuses the context of a question as well.
+func TestTheContextOfAQuestionDoesNotActThroughMCP(t *testing.T) {
+	t.Parallel()
+	a, err := pgNew(t, []Interface{Verdict{}, Portal{}}, allowAllSeed([]Interface{Verdict{}, Portal{}})...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	keep := keepBody()
+	if err := Allowed(a.carry(t.Context()), Request{Resource: "verdict", Op: OpCreate, New: map[string]any{"body": keep}}, Principal{Actor: "ceo", Kind: KindPerson}); err != nil {
+		t.Fatal(err)
+	}
+	k := keptQuestionCtx(keep)
+	rpc := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"run","arguments":{"href":"","control":"batch","input":{"operations":[{"resource":"verdicts","op":"create","body":{"body":"x"}}]}}}}`
+	post := func(ctx context.Context) string {
+		req := httptest.NewRequestWithContext(ctx, "POST", "/mcp", strings.NewReader(rpc))
+		req.Host, req.Header = "localhost", http.Header{"Content-Type": {"application/json"}, "Accept": {"application/json, text/event-stream"}}
+		w := httptest.NewRecorder()
+		a.ServeHTTP(w, req)
+		return w.Body.String()
+	}
+	if got := post(model.WithActor(t.Context(), model.Actor{ID: "ceo", Kind: KindPerson})); !strings.Contains(got, `201`) {
+		t.Fatalf("the probe does not reach the API through /mcp with an ordinary context: %s", got)
+	}
+	if got := post(k); strings.Contains(got, `"status":201`) || !strings.Contains(got, `403`) {
+		t.Errorf("a request from the context of a question through /mcp: %s", got)
+	}
+}
+
+// A rule that keeps the context of a question cannot make a request from it as the principal of the question: not through ServeHTTP of an
+// app with no authentication, which would trust the actor of the context, and not through the api of a handler.
+func TestTheContextOfAQuestionNeverActs(t *testing.T) {
+	t.Parallel()
+	var apiCode atomic.Int32
+	keep := keepBody()
+	h := Handler{Name: "acts", Resources: []string{"portal"}, Func: func(ctx context.Context, api http.Handler, _ Event) error {
+		k := keptQuestionCtx(keep)
+		w := httptest.NewRecorder()
+		api.ServeHTTP(w, httptest.NewRequestWithContext(k, "POST", "/verdicts", strings.NewReader(`{"body":"x"}`)))
+		apiCode.Store(int32(w.Code))
+		return nil
+	}}
+	a, err := pgNew(t, []Interface{Verdict{}, Portal{}}, append(allowAllSeed([]Interface{Verdict{}, Portal{}}), withHandler(h))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	ceo := Principal{Actor: "ceo", Kind: KindPerson}
+	if err := Allowed(a.carry(t.Context()), Request{Resource: "verdict", Op: OpCreate, New: map[string]any{"body": keep}}, ceo); err != nil {
+		t.Fatal(err)
+	}
+	k := keptQuestionCtx(keep)
+	req := httptest.NewRequestWithContext(k, "POST", "/verdicts", strings.NewReader(`{"body":"x"}`))
+	req.Host, req.Header = "localhost", http.Header{"Content-Type": {"application/json"}}
+	w := httptest.NewRecorder()
+	a.ServeHTTP(w, req)
+	if w.Code != 403 {
+		t.Errorf("a request made from the context of a question answered %d %s, want 403", w.Code, w.Body)
+	}
+	if c, b := asUser(a, "ann", "POST", "/portals", `{"title":"t"}`); c != 201 {
+		t.Fatalf("%d %s", c, b)
+	}
+	until(t, "the handler to run", func() bool { return apiCode.Load() != 0 })
+	if apiCode.Load() != 403 {
+		t.Errorf("the api of a handler took the context of a question: %d", apiCode.Load())
+	}
+}
+
+// A question has the shape of a real request of its operation: a rule's scope with no record to test is not a yes.
+func TestAllowedRefusesWhatNoRealRequestIs(t *testing.T) {
+	t.Parallel()
+	f := newAuth(t, verdictVerifier, []Interface{Verdict{}, Portal{}})
+	ctx := f.app.carry(t.Context())
+	p := Principal{Actor: "a", Kind: KindPerson}
+	rec := map[string]any{"body": "x"}
+	q := func(op Op, old, new map[string]any) Request {
+		return Request{Resource: "verdict", Op: op, Old: old, New: new}
+	}
+	for name, c := range map[string]struct {
+		req Request
+		ok  bool
+	}{
+		"get":                      {q(OpGet, rec, nil), true},
+		"update":                   {q(OpUpdate, rec, rec), true},
+		"patch":                    {q(OpPatch, rec, rec), true},
+		"delete":                   {q(OpDelete, rec, nil), true},
+		"restore":                  {q(OpRestore, rec, nil), true},
+		"create":                   {q(OpCreate, nil, rec), true},
+		"list":                     {q(OpList, nil, nil), true},
+		"get of no record":         {q(OpGet, nil, nil), false},
+		"delete of no record":      {q(OpDelete, nil, nil), false},
+		"restore of no record":     {q(OpRestore, nil, nil), false},
+		"update of no old":         {q(OpUpdate, nil, rec), false},
+		"update of no new":         {q(OpUpdate, rec, nil), false},
+		"patch of no new":          {q(OpPatch, rec, nil), false},
+		"create with an old":       {q(OpCreate, rec, rec), false},
+		"create of no new":         {q(OpCreate, nil, nil), false},
+		"list with an old":         {q(OpList, rec, nil), false},
+		"list with a new":          {q(OpList, nil, rec), false},
+		"get with a new":           {q(OpGet, rec, rec), false},
+		"delete with a new":        {q(OpDelete, rec, rec), false},
+		"a move on a create":       {Request{Resource: "verdict", Op: OpCreate, New: rec, Action: "m"}, false},
+		"deleted ones on a delete": {Request{Resource: "verdict", Op: OpDelete, Old: rec, IncludeDeleted: true}, false},
+		"writers on a create":      {Request{Resource: "verdict", Op: OpCreate, New: rec, Writers: []Author{{Actor: "a"}}}, false},
+		"writers on a list":        {Request{Resource: "verdict", Op: OpList, Writers: []Author{{Actor: "a"}}}, false},
+		"an outer chain":           {Request{Resource: "verdict", Op: OpCreate, New: rec, Outer: &Request{Actor: "boss", Kind: KindPerson}}, false},
+		// a caller's mark is dropped, not refused: the plain create is asked (TestAllowedDropsACallersMarkAndZ0sOwnQuestionKeepsIt)
+		"a handler name": {Request{Resource: "verdict", Op: OpCreate, New: rec, Handler: "h"}, true},
+		"an unknown op":  {Request{Resource: "verdict", Op: "frob", Old: rec, New: rec}, false},
+	} {
+		if err := Allowed(ctx, c.req, p); (err == nil) != c.ok {
+			t.Errorf("%s: %v, want ok=%v", name, err, c.ok)
+		}
+	}
+}
+
+// A hook of a real request that asks takes no second connection: with a pool smaller than the callers every request is answered (a View of
+// its own would wait for a connection the request holds).
+//
+//testhygiene:serial writes portalAnswers, package state other tests share
+func TestAllowedFromAHookTakesNoSecondConnection(t *testing.T) {
+	portalAnswers.got = map[string]error{}
+	schemas := []Interface{Verdict{}, Portal{}}
+	cfg, err := pgxpool.ParseConfig(scratch(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.MaxConns = 4
+	pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if _, err := pool.Exec(t.Context(), seededDDL(t, schemas)); err != nil {
+		t.Fatal(err)
+	}
+	a, err := New(schemas, append(allowAllSeed(schemas), WithPool(pool))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	var wg sync.WaitGroup
+	var bad atomic.Int32
+	for range 16 { // 4 times the pool
+		wg.Go(func() {
+			ctx, cancel := context.WithTimeout(model.WithActor(t.Context(), model.Actor{ID: "u", Kind: KindPerson}), pgtest.Patience) // a deadlock on the pool would wait for ever
+			defer cancel()
+			req := httptest.NewRequestWithContext(ctx, "POST", "/portals", strings.NewReader(`{"title":"read"}`))
+			req.Host, req.Header = "localhost", http.Header{"Content-Type": {"application/json"}}
+			w := httptest.NewRecorder()
+			a.ServeHTTP(w, req)
+			if w.Code != 201 {
+				bad.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if bad.Load() != 0 {
+		t.Errorf("%d of 16 requests whose hook asks were not answered 201 (pool of 4)", bad.Load())
+	}
+}
+
+// The context a rule kept from a question reaches no code of the app that reads a principal: not the middleware (which a module's
+// password, e-mail and key paths are), not a public handler, on an app with or without WithAuth and WithAnonymous. App.ServeHTTP refuses it
+// first; the visitor and the public paths drop the principal as well, which a call that skips ServeHTTP shows.
+func TestTheContextOfAQuestionReachesNoMiddleware(t *testing.T) {
+	t.Parallel()
+	seen := make(chan string, 8)
+	probe := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			p, ok := PrincipalFrom(r.Context())
+			seen <- map[bool]string{true: p.Actor, false: ""}[ok]
+			next.ServeHTTP(w, r)
+		})
+	}
+	public := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, ok := PrincipalFrom(r.Context())
+		seen <- map[bool]string{true: "public:" + p.Actor, false: ""}[ok]
+	})
+	ceo := Principal{Actor: "ceo", Kind: KindPerson, Scopes: []string{"any:scope"}, Claims: map[string]any{"token_id": "forged"}}
+	for name, opts := range map[string][]Option{
+		"no auth":            {WithMiddleware(probe), plugPublic(public, "/pub")},
+		"auth and anonymous": {WithAuth(authRes, verdictVerifier, "https://idp.example.com"), WithAnonymous(), WithMiddleware(probe), plugPublic(public, "/pub")},
+		"auth, no anonymous": {WithAuth(authRes, verdictVerifier, "https://idp.example.com"), WithMiddleware(probe), plugPublic(public, "/pub")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			// the tables of Verdict and Portal; Article has none, so it is closed
+			a, err := pgNew(t, []Interface{Verdict{}, Portal{}, Article{}}, append(allowAllSeed([]Interface{Verdict{}, Portal{}}), opts...)...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(a.Close)
+			keep := keepBody()
+			if err := Allowed(a.carry(t.Context()), Request{Resource: "verdict", Op: OpCreate, New: map[string]any{"body": keep}}, ceo); err != nil {
+				t.Fatal(err)
+			}
+			k := keptQuestionCtx(keep)
+			for len(seen) > 0 {
+				<-seen
+			}
+			for _, path := range []string{"/verdicts", "/pub"} {
+				for _, entry := range []struct {
+					name string
+					h    http.Handler
+					want int
+				}{{"ServeHTTP", a, 403}, {"the chain", a.h, 0}} {
+					if entry.want == 0 && name == "no auth" {
+						continue // with no authentication the chain trusts the context it is given; only ServeHTTP, the one public entry, stands before it
+					}
+					req := httptest.NewRequestWithContext(k, "GET", path, nil)
+					req.Host = "localhost"
+					w := httptest.NewRecorder()
+					entry.h.ServeHTTP(w, req)
+					if entry.want != 0 && w.Code != entry.want {
+						t.Errorf("%s %s: %d, want %d", entry.name, path, w.Code, entry.want)
+					}
+					if entry.want != 0 && len(seen) != 0 {
+						t.Errorf("%s %s: the middleware ran for a question's context", entry.name, path)
+					}
+					// a call that skips ServeHTTP: no code that reads a principal sees p (the chain answers 401 where it needs a token)
+					for len(seen) > 0 {
+						if got := <-seen; got != "" && got != "public:" {
+							t.Errorf("%s %s: the app's code saw the principal %q", entry.name, path, got)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+// A context that carries a principal (and is no question's) reaches no middleware and no public handler on a public path: z0's own public
+// paths (/healthz, /_explorer, the metadata), under WithAuth, and the paths of WithPublic, with and without it. A path of the API keeps
+// the principal it is given only through the authentication that made it. A principal a middleware puts in the context does not reach the
+// public handler either.
+func TestAPublicPathSeesNoPrincipalOfTheContext(t *testing.T) {
+	t.Parallel()
+	seen := make(chan string, 8)
+	name := func(ctx context.Context) string {
+		if p, ok := PrincipalFrom(ctx); ok {
+			return p.Actor
+		}
+		return "-"
+	}
+	probe := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			seen <- "middleware:" + name(r.Context())
+			if r.URL.Path == "/pub" { // a middleware that authenticates by its own means and puts a principal in the context
+				r = r.WithContext(authConfig{}.into(r.Context(), Principal{Actor: "mw", Kind: KindPerson}))
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+	public := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { seen <- "public:" + name(r.Context()) })
+	for _, withAuth := range []bool{false, true} {
+		opts := []Option{WithMiddleware(probe), plugPublic(public, "/pub")}
+		paths := []string{"/pub"}
+		if withAuth {
+			opts = append(opts, WithAuth(authRes, verdictVerifier, "https://idp.example.com"))
+			paths = append(paths, "/healthz", "/_explorer", "/.well-known/oauth-protected-resource")
+		}
+		a, err := pgNew(t, []Interface{Verdict{}, Portal{}}, append(allowAllSeed([]Interface{Verdict{}, Portal{}}), opts...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(a.Close)
+		for _, path := range paths {
+			ctx := authConfig{}.into(t.Context(), Principal{Actor: "ceo", Kind: KindPerson, Scopes: []string{"any:scope"}, Claims: map[string]any{"token_id": "forged"}})
+			req := httptest.NewRequestWithContext(ctx, "GET", path, nil)
+			req.Host = "localhost"
+			a.ServeHTTP(httptest.NewRecorder(), req)
+			for len(seen) > 0 {
+				if got := <-seen; got == "middleware:ceo" || got == "public:ceo" || got == "public:mw" {
+					t.Errorf("auth %v, %s: %s saw the principal of the context", withAuth, path, got)
+				}
+			}
+		}
+	}
+}
+
+// ---- allowed_in ----
+
+// AllowedIn asks the rules through a transaction the caller opened: the question takes no connection of the pool, so a caller that holds the only one
+// (a module's issue, which a pool of n deadlocks under n concurrent callers if its question takes a second) is answered; Allowed from the same
+// place waits for a connection that is never free.
+//
+// Law: SessionAsk.asked_keeps_cut
+func TestAllowedInTakesNoSecondConnection(t *testing.T) {
+	t.Parallel()
+	schemas := []Interface{Order{}}
+	opts := allowAllSeed(schemas)
+	cfg, err := pgxpool.ParseConfig(pgDB(t, schemas, opts...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.MaxConns = 1
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	app, err := newApp(context.Background(), resourcesOf(t, schemas...), envOf(), io.Discard, newConfig(append(opts, WithPool(pool))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+
+	ctx := app.carry(context.Background())
+	who := Principal{Actor: "ann", Kind: KindPerson}
+	req := Request{Resource: "order", Op: OpCreate, New: map[string]any{}}
+	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable}) // the one connection
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := AllowedIn(ctx, tx, req, who); err != nil {
+		t.Errorf("AllowedIn with the only connection held by its transaction: %v", err)
+	}
+	for name, q := range map[string]Request{"a resource that is not there": {Resource: "ghost", Op: OpCreate, New: map[string]any{}}, "a shape no request has": {Resource: "order", Op: OpCreate}} {
+		if err := AllowedIn(ctx, tx, q, who); !errors.Is(err, ErrForbidden) {
+			t.Errorf("%s: %v, want a refusal", name, err)
+		}
+	}
+	if err := AllowedIn(context.Background(), tx, req, who); !errors.Is(err, ErrForbidden) {
+		t.Errorf("a context that is no app's: %v, want a refusal", err)
+	}
+	var noTx pgx.Tx
+	if err := AllowedIn(ctx, noTx, req, who); !errors.Is(err, ErrForbidden) { // a refusal, never a panic on the nil transaction
+		t.Errorf("a nil transaction: %v, want a refusal", err)
+	}
+	// the control: the same question through Allowed needs a connection of its own, and the transaction holds the only one
+	short, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
+	defer cancel()
+	if err := Allowed(short, req, who); err == nil || errors.Is(err, ErrForbidden) {
+		t.Errorf("Allowed with the only connection held: %v, want a failure to ask that is no refusal", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := Allowed(ctx, req, who); err != nil {
+		t.Errorf("Allowed after the transaction ended: %v", err)
+	}
+}
+
+// ---- allowed_numbers ----
+
+// Till has no table and one Int field: z0.Allowed is asked of records a Go caller builds.
+type Till struct{ Schema }
+
+func (Till) Fields() []Field { return []Field{Int("total")} }
+func (Till) Unstored() bool  { return true }
+
+// z0.Allowed takes a record a Go caller builds as the JSON body a client would send: a number of any Go kind in an Int field is
+// judged as that number (it panicked on a Go int), in New and in an Old no store holds; a Go string there answers as the same string
+// in a JSON body, a value JSON cannot hold is a refusal, and nothing panics.
+func TestAllowedTakesGoNumbersAsTheJSONBody(t *testing.T) {
+	t.Parallel()
+	seed := []byte(`[{"name":"tills","resource":"till","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
+		`"default":{"effect":"deny"},"rows":[` +
+		`{"key":"small","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$new.total","lt":100}]},"then":{"effect":"allow"}},` +
+		`{"key":"was-small","when":{"all":[{"field":"$request.action","eq":"update"},{"field":"$old.total","lt":100}]},"then":{"effect":"allow"}}]}}]`)
+	a, err := pgNew(t, []Interface{Till{}}, WithSeed(seed))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := a.carry(t.Context())
+	ann := Principal{Actor: "ann", Kind: KindPerson}
+	ask := func(op Op, old, nu map[string]any) error {
+		return Allowed(ctx, Request{Resource: "till", Op: op, Old: old, New: nu}, ann)
+	}
+	for _, c := range []struct {
+		name       string
+		small, big any
+	}{
+		{"json.Number", json.Number("5"), json.Number("500")},
+		{"int", 5, 500},
+		{"int64", int64(5), int64(500)},
+		{"uint16", uint16(5), uint16(500)},
+		{"float64", 5.0, 500.0},
+	} {
+		for v, want := range map[any]bool{c.small: true, c.big: false} {
+			if err := ask(OpCreate, nil, map[string]any{"total": v}); (err == nil) != want || err != nil && !errors.Is(err, ErrForbidden) {
+				t.Errorf("%s: a create of total %v: %v, want allowed %v", c.name, v, err, want)
+			}
+			if err := ask(OpUpdate, map[string]any{"id": "t1", "total": v}, map[string]any{"total": json.Number("1")}); (err == nil) != want || err != nil && !errors.Is(err, ErrForbidden) {
+				t.Errorf("%s: an update of a till of total %v: %v, want allowed %v", c.name, v, err, want)
+			}
+		}
+	}
+	var body map[string]any
+	if err := json.Unmarshal([]byte(`{"total":"5"}`), &body); err != nil {
+		t.Fatal(err)
+	}
+	asJSON, asGo := ask(OpCreate, nil, body), ask(OpCreate, nil, map[string]any{"total": "5"})
+	if !errors.Is(asJSON, ErrForbidden) || !errors.Is(asGo, ErrForbidden) {
+		t.Errorf("a string in an Int field: %v from a JSON body, %v from Go; want both refused", asJSON, asGo)
+	}
+	for name, v := range map[string]any{"an infinity": math.Inf(1), "a channel": make(chan int)} {
+		if err := ask(OpCreate, nil, map[string]any{"total": v}); !errors.Is(err, ErrForbidden) {
+			t.Errorf("%s in New: %v, want a refusal", name, err)
+		}
+		if err := ask(OpUpdate, map[string]any{"id": "t1", "total": v}, map[string]any{"total": 1}); !errors.Is(err, ErrForbidden) {
+			t.Errorf("%s in Old: %v, want a refusal", name, err)
+		}
+	}
+}
+
+// ---- allowed_stored ----
+
+// Stash is a record its owner alone may use (the rows read the stored field).
+type Stash struct{ Schema }
+
+// stashID is the typed id an app may keep for a stash.
+type stashID string
+
+func (Stash) Fields() []Field { return []Field{String("owner").MaxLen(20)} }
+
+func init() { rowsOf[reflect.TypeOf(Stash{})] = ownRows("owner") }
+
+// storedWorld is an app over PostgreSQL whose token is the actor's id, and what a test needs to make records and to ask about them.
+type storedWorld struct {
+	t   *testing.T
+	app *App
+}
+
+func newStoredWorld(t *testing.T, schemas ...Interface) storedWorld {
+	t.Helper()
+	asToken := func(_ context.Context, tok string) (Principal, error) {
+		return Principal{Actor: tok, Kind: KindPerson, Audience: bothAud, Claims: map[string]any{"token_kind": "person"}}, nil
+	}
+	return storedWorld{t, newAuth(t, asToken, schemas).app}
+}
+
+// call is a request of the actor tok; it answers the status, the id of the record in the body and its ETag.
+func (w storedWorld) call(tok, method, path, body, match string) (int, string, string) {
+	w.t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Host, req.Header = "localhost", http.Header{"Authorization": {"Bearer " + tok}, "Content-Type": {"application/json"}}
+	if method == "PATCH" {
+		req.Header.Set("Content-Type", "application/merge-patch+json")
+	}
+	if match != "" {
+		req.Header.Set("If-Match", match)
+	}
+	rec := httptest.NewRecorder()
+	w.app.ServeHTTP(rec, req)
+	var out struct{ ID string }
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	return rec.Code, out.ID, rec.Header().Get("ETag")
+}
+
+// do is a request that must answer want, with the If-Match of the record as it is now when path names one.
+func (w storedWorld) do(tok, method, path, body string, want int) string {
+	w.t.Helper()
+	match := ""
+	if method == "PATCH" || method == "DELETE" || strings.HasSuffix(path, "/restore") {
+		_, _, match = w.call(tok, "GET", strings.TrimSuffix(path, "/restore"), "", "")
+	}
+	code, id, _ := w.call(tok, method, path, body, match)
+	if code != want {
+		w.t.Fatalf("%s %s by %s: %d, want %d", method, path, tok, code, want)
+	}
+	return id
+}
+
+// ask is z0.Allowed of req for the person actor.
+func (w storedWorld) ask(actor string, req Request) error {
+	w.t.Helper()
+	err := Allowed(w.app.carry(w.t.Context()), req, Principal{Actor: actor, Kind: KindPerson})
+	if err != nil && !errors.Is(err, ErrForbidden) {
+		w.t.Fatalf("%s asks %+v: %v", actor, req, err)
+	}
+	return err
+}
+
+func (w storedWorld) expect(name, actor string, req Request, yes bool) {
+	w.t.Helper()
+	if err := w.ask(actor, req); (err == nil) != yes {
+		w.t.Errorf("%s: %v, want yes=%v", name, err, yes)
+	}
+}
+
+// Allowed judges the record the store holds, once: Old (and a masked or stale copy of it, which a flow's step passes) says only which record.
+func TestAllowedJudgesTheStoredRecordNotTheGivenOld(t *testing.T) {
+	t.Parallel()
+	w := newStoredWorld(t, Stash{})
+	mine, bobs := w.do("ann", "POST", "/stashes", `{"owner":"ann"}`, 201), w.do("bob", "POST", "/stashes", `{"owner":"bob"}`, 201)
+	raw, ok := model.UUIDBytes(bobs)
+	if !ok {
+		t.Fatalf("%s is no id", bobs)
+	}
+	bobBytes := [16]byte(raw)
+	old := func(id, owner string) map[string]any { return map[string]any{"id": id, "owner": owner} }
+	for _, c := range []struct {
+		name, actor string
+		req         Request
+		yes         bool
+	}{
+		{"get, stored ann's, claimed bob's, by ann", "ann", Request{Op: OpGet, Old: old(mine, "bob")}, true},
+		{"get, stored ann's, claimed bob's, by bob", "bob", Request{Op: OpGet, Old: old(mine, "bob")}, false},
+		{"get, stored ann's, the field masked out of Old", "ann", Request{Op: OpGet, Old: map[string]any{"id": mine}}, true},
+		{"get, stored bob's, claimed ann's, by ann", "ann", Request{Op: OpGet, Old: old(bobs, "ann")}, false},
+		{"delete, stored ann's, claimed bob's, by ann", "ann", Request{Op: OpDelete, Old: old(mine, "bob")}, true},
+		{"update, stored ann's, claimed bob's, by ann", "ann", Request{Op: OpUpdate, Old: old(mine, "bob"), New: map[string]any{"owner": "ann"}}, true},
+		{"update, stored ann's, leaving ann", "ann", Request{Op: OpUpdate, Old: old(mine, "ann"), New: map[string]any{"owner": "bob"}}, false},
+		{"update, stored bob's, claimed ann's, by ann", "ann", Request{Op: OpUpdate, Old: old(bobs, "ann"), New: map[string]any{"owner": "ann"}}, false},
+		// a patch is the stored record with New laid over it: what Old and New hide of the record is unchanged (a flow's step asks with the masked read)
+		{"patch, stored ann's, Old and New hold the id only", "ann", Request{Op: OpPatch, Old: map[string]any{"id": mine}, New: map[string]any{"id": mine}}, true},
+		{"patch, stored ann's, the patch leaves ann", "ann", Request{Op: OpPatch, Old: map[string]any{"id": mine}, New: map[string]any{"id": mine, "owner": "bob"}}, false},
+		{"patch, stored bob's, Old and New hold the id only, by ann", "ann", Request{Op: OpPatch, Old: map[string]any{"id": bobs}, New: map[string]any{"id": bobs}}, false},
+		// an id that is not text names no stored record: the question is refused, never judged on the Old it carries
+		{"get, bob's id as a named string type, Old says ann's", "ann", Request{Op: OpGet, Old: map[string]any{"id": stashID(bobs), "owner": "ann"}}, false},
+		{"get, bob's id as 16 bytes, Old says ann's", "ann", Request{Op: OpGet, Old: map[string]any{"id": bobBytes, "owner": "ann"}}, false},
+		{"get, ann's id as a named string type, by ann", "ann", Request{Op: OpGet, Old: map[string]any{"id": stashID(mine), "owner": "ann"}}, false},
+	} {
+		c.req.Resource = "stash"
+		w.expect(c.name, c.actor, c.req, c.yes)
+	}
+}
+
+// A deleted record is refused unless a restore or a get that sets IncludeDeleted asks; then it is judged as stored, as the list of the
+// deleted ones answers.
+func TestAllowedOfADeletedRecordWithIncludeDeletedJudgesIt(t *testing.T) {
+	t.Parallel()
+	w := newStoredWorld(t, Stash{})
+	id := w.do("ann", "POST", "/stashes", `{"owner":"ann"}`, 201)
+	w.do("ann", "DELETE", "/stashes/"+id, "", 204)
+	claimed := map[string]any{"id": id, "owner": "bob"}
+	for _, c := range []struct {
+		name, actor string
+		req         Request
+		yes         bool
+	}{
+		{"get", "ann", Request{Op: OpGet, Old: claimed}, false},
+		{"get with the deleted ones, by ann", "ann", Request{Op: OpGet, IncludeDeleted: true, Old: claimed}, true},
+		{"get with the deleted ones, by bob", "bob", Request{Op: OpGet, IncludeDeleted: true, Old: claimed}, false},
+		{"update", "ann", Request{Op: OpUpdate, Old: claimed, New: map[string]any{"owner": "ann"}}, false},
+		{"restore, by ann", "ann", Request{Op: OpRestore, Old: claimed}, true},
+		{"restore, by bob", "bob", Request{Op: OpRestore, Old: claimed}, false},
+	} {
+		c.req.Resource = "stash"
+		w.expect(c.name, c.actor, c.req, c.yes)
+	}
+}
+
+// A stored record's writers are the stored ones, whatever the question says: Alice wrote a part of the folio, so she may not approve it,
+// though the question names no writer or other ones.
+func TestAllowedWithStaleWritersJudgesTheStoredWriters(t *testing.T) {
+	t.Parallel()
+	w := newStoredWorld(t, Folio{}, FolioLine{})
+	f := w.do("carol", "POST", "/folios", `{"title":"t"}`, 201)
+	w.do("carol", "PATCH", "/folios/"+f, `{"status":"submitted"}`, 200)
+	w.do("alice", "PATCH", "/folios/"+f, `{"title":"u"}`, 200)
+	submitted := map[string]any{"id": f, "status": "submitted"}
+	approved := map[string]any{"id": f, "status": "approved"}
+	for _, c := range []struct {
+		name, actor string
+		writers     []Author
+		yes         bool
+	}{
+		{"alice, no writers named", "alice", nil, false},
+		{"alice, the writers omit her", "alice", []Author{{Actor: "carol"}}, false},
+		{"carol, the writers name dan only", "carol", []Author{{Actor: "dan"}}, false},
+		{"dan wrote nothing, the question says he did", "dan", []Author{{Actor: "dan"}}, true},
+		{"dan, no writers named", "dan", nil, true},
+	} {
+		w.expect(c.name, c.actor, Request{Resource: "folio", Op: OpPatch, Old: submitted, New: approved, Writers: c.writers}, c.yes)
+	}
+}
+
+// An Unstored resource has no record to read: a get with IncludeDeleted and a restore are judged on the record given (no read of a table
+// that is not there).
+func TestAllowedOfAnUnstoredResourceReadsNoTable(t *testing.T) {
+	t.Parallel()
+	a, err := pgNew(t, []Interface{Lobby{}, Mailing{}}, WithSeed(lobbySeed(allowRow)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	old := map[string]any{"id": "6f1c2c1e-9c0b-4a8e-9a43-0d6b3f7a1b2c", "title": "x"}
+	for _, req := range []Request{{Op: OpGet, IncludeDeleted: true, Old: old}, {Op: OpRestore, Old: old}, {Op: OpDelete, Old: old}} {
+		req.Resource = "lobby"
+		if err := Allowed(a.carry(t.Context()), req, Principal{Actor: "ann", Kind: KindPerson}); err != nil {
+			t.Errorf("%s: %v", req.Op, err)
+		}
+	}
+}
+
+// The question's new record of a patch is the one the real write makes: the caller's system keys stripped, version one more, updated_* of the
+// asked writer. A row on a stamp of the new record answers the question as it answers the real PATCH.
+func TestAllowedOfAPatchJudgesTheNewRecordTheWriteMakes(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, cond string
+		sent       map[string]any // the caller's New; the real PATCH sends the note alone, as the real write strips the rest
+		yes        bool
+	}{
+		{"version below 2", `{"field":"$new.version","lt":2}`, nil, false},
+		{"version as the old one", `{"field":"$new.version","eq":{"ref":"$old.version"}}`, nil, false},
+		{"updated_at as the old one", `{"field":"$new.updated_at","eq":{"ref":"$old.updated_at"}}`, nil, false},
+		{"version is 2", `{"field":"$new.version","eq":2}`, nil, true},
+		{"version is 2, the caller sends version 1", `{"field":"$new.version","eq":2}`, map[string]any{"version": 1}, true},
+		{"version is 1, the caller sends version 1", `{"field":"$new.version","eq":1}`, map[string]any{"version": 1}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			a, ts := postgresAppWith(t, nil, []Interface{Wslip{}}, wSeed(wRow("read", "allow", readA, ""), wRow("edit", "allow", patchA, "", c.cond)))
+			id := newWslip(t, ts, wBody)
+			_, h, _ := hdo(t, "GET", ts.URL+"/wslips/"+id, "")
+			note := map[string]any{"note": "m"}
+			maps.Copy(note, c.sent)
+			err := Allowed(a.carry(t.Context()), Request{Resource: "wslip", Op: OpPatch, Old: map[string]any{"id": id}, New: note}, Principal{Actor: "ann", Kind: KindPerson})
+			real, _, out := hdo(t, "PATCH", ts.URL+"/wslips/"+id, `{"note":"m"}`, "Content-Type", "application/merge-patch+json", "If-Match", h.Get("ETag"))
+			if (err == nil) != c.yes || (real == 200) != c.yes || !c.yes && real != 403 {
+				t.Errorf("Allowed: %v, real PATCH: %d %.80s; want yes=%v from both", err, real, out, c.yes)
+			}
+		})
+	}
+}
+
+// ---- allowed_undetermined ----
+
+// z0.Allowed tells "no row decided" (ErrUndetermined, which also matches ErrForbidden) from "a row refused" (ErrForbidden only).
+func TestAllowedUndetermined(t *testing.T) {
+	t.Parallel()
+	const (
+		denyCreate = `{"key":"no-create","when":{"all":[{"field":"$request.action","eq":"create"}]},"then":{"effect":"deny"}}`
+		allowGet   = `{"key":"gets","when":{"all":[{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}`
+	)
+	ask := Request{Resource: "lobby", Op: OpCreate, New: map[string]any{"title": "x"}}
+	ann := Principal{Actor: "ann", Kind: KindPerson}
+	for _, c := range []struct {
+		name                 string
+		opts                 []Option
+		forbidden, undecided bool
+	}{
+		{"no table in force", nil, true, true},
+		{"no row matches the request", []Option{WithSeed(lobbySeed(allowGet))}, true, true},
+		{"a table with no row", []Option{WithSeed(lobbySeed())}, true, true},
+		{"a deny row matches", []Option{WithSeed(lobbySeed(denyCreate, anyoneCreates))}, true, false},
+		{"an allow row matches", []Option{WithSeed(lobbySeed(anyoneCreates))}, false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a, _ := seededOn(t, "postgres", c.opts...)
+			err := Allowed(a.carry(t.Context()), ask, ann)
+			if got := errors.Is(err, ErrForbidden); got != c.forbidden {
+				t.Errorf("ErrForbidden: %v, want %v (%v)", got, c.forbidden, err)
+			}
+			if got := errors.Is(err, ErrUndetermined); got != c.undecided {
+				t.Errorf("ErrUndetermined: %v, want %v (%v)", got, c.undecided, err)
+			}
+			if c.forbidden != (err != nil) {
+				t.Errorf("error %v, want an error: %v", err, c.forbidden)
+			}
+		})
+	}
+}
+
+// ---- condition_bind ----
+
+// A GrantOrder is read by a manager of its region: a row of grantRows for each manager reads the region of the record, as data.
+type GrantOrder struct{ Schema }
+
+func (GrantOrder) Fields() []Field {
+	return []Field{String("region").MaxLen(10).Filter(), Decimal("amount", 10, 2).Optional()}
+}
+
+// grantRows: the admin does anything; a manager gets and lists the orders of the one region it manages, and creates nothing.
+const grantRows = `[{"key":"admin","when":{"field":"$actor.id","eq":"admin"},"then":{"effect":"allow"}},` +
+	`{"key":"mgr-x","when":{"all":[{"field":"$actor.id","eq":"mgr-x"},{"field":"$request.action","in":["get","list"]},{"field":"region","eq":"x"}]},"then":{"effect":"allow"}},` +
+	`{"key":"mgr-y","when":{"all":[{"field":"$actor.id","eq":"mgr-y"},{"field":"$request.action","in":["get","list"]},{"field":"region","eq":"y"}]},"then":{"effect":"allow"}}]`
+
+// The row of a manager of region x lists, reads and refuses by the scope the compiler makes of it: only region x's orders come back, a
+// region y order is not found. The stores agree on any such filter (the BoundCondition store suite).
+func TestGrantConditionScopesTheOrdersOfARegion(t *testing.T) {
+	t.Parallel()
+	a, err := pgNew(t, []Interface{GrantOrder{}}, append(allowAllSeed([]Interface{GrantOrder{}}), WithMiddleware(stampUser(&trail{}, "auth")))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(a)
+	t.Cleanup(func() { ts.Close(); a.Close() })
+	do := func(user, method, path, body string) (int, string) {
+		req, _ := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-User", user)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(b)
+	}
+	ids := map[string]string{}
+	for _, r := range []string{"x", "y", "x"} {
+		c, b := do("admin", "POST", "/grant_orders", `{"region":"`+r+`"}`)
+		if c != 201 {
+			t.Fatalf("create: %d %s", c, b)
+		}
+		ids[r+string(rune('0'+len(ids)))] = idOf(t, b)
+	}
+	_, list := do("mgr-x", "GET", "/grant_orders", "")
+	if n := strings.Count(list, `"region":"x"`); n != 2 || strings.Contains(list, `"region":"y"`) {
+		t.Errorf("a manager of x lists %d orders of x and some of y: %s", n, list)
+	}
+	for k, id := range ids {
+		want := 404
+		if strings.HasPrefix(k, "x") {
+			want = 200
+		}
+		if c, _ := do("mgr-x", "GET", "/grant_orders/"+id, ""); c != want {
+			t.Errorf("a manager of x reads the order %s: %d, want %d", k, c, want)
+		}
+	}
+}
+
+// ---- decisions_core ----
+
+// TestCoreServesTheDecisionTablesWithoutAModule: an app of its own resources, with no module, has core's two decision resources:
+// under an open rule each lists its records; under none, they and a resource with neither a table in force nor a Policy answer 403.
+func TestCoreServesTheDecisionTablesWithoutAModule(t *testing.T) {
+	t.Parallel()
+	_, open := postgresApp(t, []Interface{Bare{}}, withOpenRules())
+	for _, p := range []string{"/decisions", "/decision_versions"} {
+		if code, _, body := hdo(t, "GET", open.URL+p, ""); code != 200 {
+			t.Errorf("GET %s under an open rule: %d %.200s", p, code, body)
+		}
+	}
+	_, closed := postgresApp(t, []Interface{Bare{}})
+	for _, p := range []string{"/decisions", "/decision_versions", "/bares"} {
+		if code, _, body := hdo(t, "GET", closed.URL+p, ""); code != 403 {
+			t.Errorf("GET %s with no table in force and no Policy: %d %.200s, want 403", p, code, body)
+		}
+	}
+}
+
+// ---- last_owner ----
+
+// A Lodge titled "last" stands for the last live owner: a rule of the database (lodgeLastOwner) raises core's SQLSTATE of the last owner on its
+// delete, as contrib/identity's trigger does on a user's.
+type Lodge struct{ Schema }
+
+func (Lodge) Fields() []Field { return []Field{String("title"), String("owner")} }
+
+// The rows of a lodge are Vestibule's and one more: dan may delete any lodge and get none.
+func init() {
+	rowsOf[reflect.TypeOf(Lodge{})] = strings.TrimSuffix(vestibuleRows, "]") +
+		`,{"key":"dan-deletes","when":{"all":[{"field":"$actor.id","eq":"dan"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}]`
+}
+
+// lodgeLastOwner is the rule: the delete of a lodge titled "last" raises Z0O01.
+const lodgeLastOwner = `CREATE FUNCTION lodge_last() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+  IF OLD.title = 'last' THEN RAISE EXCEPTION 'the last one' USING ERRCODE = 'Z0O01'; END IF;
+  RETURN NEW; END $$;
+CREATE TRIGGER lodge_last BEFORE UPDATE OF deleted_at ON lodges FOR EACH ROW WHEN (OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL)
+  EXECUTE FUNCTION lodge_last()`
+
+// The SQLSTATE of the last owner is answered 409 last_owner, in REST and in /batch, and nothing is stored. The rule runs in the write's statement,
+// after the rows: a caller they refuse gets their refusal, and a caller who cannot get the record its 404, the same answers as for a delete the
+// rule lets through; a caller whose rows allow the delete and not the get (dan) gets the 409. A Go caller of Do gets ErrLastOwner.
+func TestARuleOfTheLastOwnerIsA409AfterTheRows(t *testing.T) {
+	t.Parallel()
+	schemas := []Interface{Lodge{}}
+	seed := allowAllSeed(schemas)
+	var out, errs syncBuffer
+	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, seed...); code != 0 {
+		t.Fatalf("ddl: %d %s", code, errs.String())
+	}
+	pool, err := pgxpool.New(context.Background(), fromDDL(t, out.String(), lodgeLastOwner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	a, err := New(schemas, append(seed, WithPool(pool), withTuning(tuneOf(t)))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	do := func(method, path, actor, body string) (int, string) {
+		r := httptest.NewRequest(method, "http://localhost"+path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		if method == "DELETE" {
+			r.Header.Set("If-Match", `"1"`)
+		}
+		w := httptest.NewRecorder()
+		a.ServeHTTP(w, r.WithContext(WithActor(r.Context(), actor)))
+		return w.Code, w.Body.String()
+	}
+	made := func(actor, title string) string {
+		code, body := do("POST", "/lodges", actor, `{"title":"`+title+`","owner":"`+actor+`"}`)
+		var rec struct{ ID string }
+		if err := json.Unmarshal([]byte(body), &rec); code != 201 || err != nil {
+			t.Fatalf("%s makes a lodge: %d %s", actor, code, body)
+		}
+		return rec.ID
+	}
+	annLast, annFine, bobLast, bobFine := made("ann", "last"), made("ann", "fine"), made("bob", "last"), made("bob", "fine")
+	for _, c := range []struct{ name, actor, last, fine string }{{"the rule refuses", "cal", annLast, annFine}, {"outside the scope", "ann", bobLast, bobFine}} {
+		want, wbody := do("DELETE", "/lodges/"+c.fine, c.actor, "")
+		got, body := do("DELETE", "/lodges/"+c.last, c.actor, "")
+		if got != want || got < 400 || strings.Contains(body, "last_owner") {
+			t.Errorf("%s: %d %s, want the answer %d %s", c.name, got, body, want, wbody)
+		}
+	}
+	if code, body := do("DELETE", "/lodges/"+annLast, "ann", ""); code != 409 || !strings.Contains(body, `"last_owner"`) {
+		t.Errorf("the rows allow the delete of the last: %d %s, want 409 last_owner", code, body)
+	}
+	if code, body := do("GET", "/lodges/"+annLast, "dan", ""); code < 400 {
+		t.Fatalf("dan gets the lodge: %d %s, want a refusal", code, body)
+	}
+	if code, body := do("DELETE", "/lodges/"+annLast, "dan", ""); code != 409 || !strings.Contains(body, `"last_owner"`) {
+		t.Errorf("rows that allow the delete and not the get: %d %s, want 409 last_owner", code, body)
+	}
+	batch := `{"operations":[{"resource":"lodges","op":"delete","id":"` + annFine + `","if_match":1},{"resource":"lodges","op":"delete","id":"` + annLast + `","if_match":1}]}`
+	if code, body := do("POST", "/batch", "ann", batch); code != 409 || !strings.Contains(body, `"last_owner"`) {
+		t.Errorf("a /batch that deletes the last: %d %s, want 409 last_owner", code, body)
+	}
+	for _, id := range []string{annLast, annFine} {
+		if code, body := do("GET", "/lodges/"+id, "ann", ""); code != 200 {
+			t.Errorf("a refused delete was stored: %d %s", code, body)
+		}
+	}
+	err = Do(a.Context(context.Background()), As(Principal{Actor: "ann", Kind: KindPerson}), func(tx Tx) error { _, e := tx.Delete("lodge", annLast); return e })
+	if !errors.Is(err, ErrLastOwner) {
+		t.Errorf("a Do's delete of the last: %v, want ErrLastOwner", err)
+	}
+}
+
+// ---- owner_declare ----
+
+// The deploy declares the owners (Z0_OWNER, else WithDecisionTables), once per set, at the first step of the start; nothing operates.
+// Each test names the item of the PostgreSQL list of the Lean law (z0-laws Kinds.lean, D1 to D9) it carries. Core alone: owners are actor ids.
+
+// ownerStart starts the app of initSchemas over the database u with Z0_OWNER=owners and the options given (no seed of its own), and says
+// what it wrote on stderr. The app is closed with the test.
+func ownerStart(t *testing.T, u, owners string, opts ...Option) (*App, string, error) {
+	t.Helper()
+	rs, err := resources(initSchemas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var e syncBuffer
+	a, err := newApp(t.Context(), rs, envOf("DATABASE_URL", u, "Z0_OWNER", owners), &e, newConfig(opts))
+	if a != nil {
+		t.Cleanup(a.Close)
+	}
+	return a, e.String(), err
+}
+
+// mustStart is ownerStart that fails the test on an error, with the app's own table (Alpha) as its seed.
+func mustStart(t *testing.T, u, owners string, opts ...Option) *App {
+	t.Helper()
+	a, errs, err := ownerStart(t, u, owners, append(allowAllSeed(initSchemas), opts...)...)
+	if err != nil {
+		t.Fatalf("start with %q: %v %s", owners, err, errs)
+	}
+	return a
+}
+
+// oneText is the one text the query answers.
+func oneText(t *testing.T, u, query string) (s string) {
+	t.Helper()
+	c, err := pgx.Connect(t.Context(), u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close(context.Background()) }()
+	if err := c.QueryRow(t.Context(), query).Scan(&s); err != nil {
+		t.Fatalf("%s: %v", query, err)
+	}
+	return s
+}
+
+// namesOf counts the versions in force (the pointers of the decisions) whose table names id.
+func namesOf(t *testing.T, u, id string) int {
+	t.Helper()
+	return countOf(t, u, `SELECT count(*) FROM decision_versions WHERE id IN (SELECT active_version_id FROM decisions) AND deleted_at IS NULL AND "table"::text LIKE $1`, `%"`+id+`"%`)
+}
+
+// startedTables is the number of core's tables the start of ownerStart puts in force: its resources are made by resources alone, with no
+// handler's, so core's view of the outbox (an app with a handler's) is not among them.
+func startedTables(t *testing.T) int {
+	t.Helper()
+	return coreTables(t, model.ResOutboxMessage)
+}
+
+// D1, D3, D8, D9 (an actor-id owner without identity): the first boot declares ann and puts core's
+// tables in force for her beside the app's own; a restart with the same set, in another order or with blanks, writes nothing; bob's set
+// hands over: core's tables name bob, none names ann, and the app's table stays as it was. The stored form is pinned.
+func TestAnActorIdOwnerWithoutIdentity(t *testing.T) {
+	t.Parallel()
+	u := initDB(t)
+	core := startedTables(t)
+	mustStart(t, u, "ann").Close()
+	if n := namesOf(t, u, "ann"); n != core {
+		t.Fatalf("tables naming ann after the first boot: %d, want %d", n, core)
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions`); n != core+1 {
+		t.Fatalf("versions after the first boot: %d, want core's %d and the app's one", n, core)
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM z0_owner WHERE owners = '["ann"]' AND length(owners_key) = 64`); n != 1 {
+		t.Fatalf("the declaration of ann is not stored as [\"ann\"] with its key")
+	}
+	mustStart(t, u, " ann , ann,").Close() // D3: the same set
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions`); n != core+1 {
+		t.Errorf("versions after a restart: %d, want %d", n, core+1)
+	}
+	mustStart(t, u, "bob,ann").Close()
+	mustStart(t, u, "ann,bob").Close() // D1: another order is the same set
+	if n := countOf(t, u, `SELECT count(*) FROM z0_owner`); n != 2 {
+		t.Errorf("owner rows: %d, want [ann] and [ann,bob]", n)
+	}
+	mustStart(t, u, "bob").Close() // D8: the hand-over
+	if n := namesOf(t, u, "bob"); n != core {
+		t.Errorf("tables naming bob: %d, want %d", n, core)
+	}
+	if n := namesOf(t, u, "ann"); n != 0 {
+		t.Errorf("tables naming ann after the hand-over: %d", n)
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'alpha'`); n != 1 {
+		t.Errorf("versions of the app's own table: %d, want 1 (D9)", n)
+	}
+	_, errs, err := ownerStart(t, u, "ann", allowAllSeed(initSchemas)...) // D3: an old replica writes nothing and says so
+	if err != nil || !strings.Contains(errs, "not the last") {
+		t.Errorf("old replica: %v %q", err, errs)
+	}
+	if n := namesOf(t, u, "bob"); n != core {
+		t.Errorf("an old replica changed the tables: %d name bob", n)
+	}
+}
+
+// The developer's seed wins over core's default: a WithSeed that opens the flow table keeps it after the
+// declaration; core puts in force the ones it was not given a table for.
+func TestAnAppSeedOfACoreResourceWinsOverCore(t *testing.T) {
+	t.Parallel()
+	u := initDB(t)
+	for range 2 { // the first boot, and a hand-over to the same owner and another: the app's table stays
+		mustStart(t, u, "ann", withOpenFlowRules("flow")).Close()
+		mustStart(t, u, "ann,bob", withOpenFlowRules("flow")).Close()
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'flow' AND d.active_version_id = v.id AND v."table"::text LIKE '%"ann"%'`); n != 0 {
+		t.Errorf("active flow tables naming the owners: %d, want 0 (the app's allow-all stays)", n)
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'flow' AND d.active_version_id = v.id`); n != 1 {
+		t.Errorf("active flow tables: %d, want the app's one", n)
+	}
+}
+
+// A hand-over puts the app's seed table of a core resource back in force: the app's table of
+// flow lets only dev read; ann, the owner, rewrites it through the API to let every request through; bob is declared. The table in force of
+// flow is then the app seed's again, not ann's edit: the pointer of the decision names the seed's version.
+func TestAHandOverPutsTheAppSeedOfACoreResourceBack(t *testing.T) {
+	t.Parallel()
+	u := initDB(t)
+	appFlows := WithSeed([]byte(`[{"name":"the-apps-flows","resource":"flow","table":{"hit":"PRIORITY",` +
+		`"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[{"key":"dev-reads","when":{"all":[` +
+		`{"field":"$request.action","in":["get","list"]},{"field":"$actor.id","eq":"dev"}]},"then":{"effect":"allow"}}]}}]`))
+	as := func(a *App, who string, fn func(Tx) error) error {
+		return Do(a.Context(t.Context()), As(Principal{Actor: who, Kind: KindPerson}), fn)
+	}
+	a := mustStart(t, u, "ann", appFlows)
+	flows := oneText(t, u, `SELECT id::text FROM decisions WHERE resource = 'flow'`)
+	var edit string
+	if err := as(a, "ann", func(tx Tx) error {
+		v, err := tx.Create("decision_version", map[string]any{"decision_id": flows, "table": tableOf("[" + allowRow + "]"), "reason": "ann's edit"})
+		edit, _ = v["id"].(string)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := as(a, "ann", func(tx Tx) error {
+		_, err := tx.Action("decision", flows, "activate", map[string]any{"active_version_id": edit})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE decision_id::text = $1 AND id IN (SELECT active_version_id FROM decisions) AND reason = $2`, flows, "ann's edit"); n != 1 {
+		t.Fatalf("ann's edit is in force before the hand-over: %d", n)
+	}
+	a.Close()
+	mustStart(t, u, "bob", appFlows).Close()
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE decision_id::text = $1 AND id IN (SELECT active_version_id FROM decisions) AND "table"::text LIKE '%dev-reads%'`, flows); n != 1 {
+		t.Errorf("active tables of flow from the app's seed: %d, want 1", n)
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE decision_id::text = $1 AND id IN (SELECT active_version_id FROM decisions) AND reason = $2`, flows, "ann's edit"); n != 0 {
+		t.Errorf("ann's edit of flow after the hand-over: %d active, want 0 (the app's table, not ann's edit)", n)
+	}
+}
+
+// The seeds emit their outbox events: a handler on decision_version gets the versions the first boot put in force.
+func TestASeedEmitsItsOutboxEvent(t *testing.T) {
+	t.Parallel()
+	u := initDB(t)
+	got := make(chan Event, 32)
+	_, opt := plugHandler(Handler{Name: "seen", Resources: []string{"decision_version"}, Func: func(_ context.Context, _ http.Handler, e Event) error {
+		got <- e
+		return nil
+	}})
+	mustStart(t, u, "ann", opt)
+	creates := 0
+	for deadline := time.After(pgtest.Patience); creates < 8; {
+		select {
+		case e := <-got:
+			if e.Op == OpCreate {
+				creates++
+			}
+		case <-deadline:
+			t.Fatalf("the handler got %d creates of decision_version, want 8", creates)
+		}
+	}
+}
+
+// seenBy is a handler on the two decision resources and a wait for n of the events it gets, as "resource/op/action" (the outbox does not keep
+// the order across rows, so a test compares sets and counts).
+func seenBy() (Option, func(t *testing.T, n int) []string) {
+	got := make(chan Event, 256)
+	_, opt := plugHandler(Handler{Name: "seen", Resources: []string{"decision", "decision_version"}, Func: func(_ context.Context, _ http.Handler, e Event) error {
+		got <- e
+		return nil
+	}})
+	return opt, func(t *testing.T, n int) []string {
+		t.Helper()
+		var out []string
+		for deadline := time.After(pgtest.Patience); len(out) < n; {
+			select {
+			case e := <-got:
+				out = append(out, e.Resource+"/"+string(e.Op)+"/"+e.Action)
+			case <-deadline:
+				t.Fatalf("the handler got %d events, want %d: %v", len(out), n, out)
+			}
+		}
+		return out
+	}
+}
+
+// Lean seed line 5: the seed puts a table in force through the versions' own life, so its outbox events are the API's: a first boot
+// makes, for each table, the create of the decision and of its version and the activate of the decision (the pointer moves by the
+// parent's action alone; nothing is retired). The same activation through the API makes the same events (its create of the draft included),
+// so the sets are equal.
+func TestASeedActivationEmitsTheAPIEvents(t *testing.T) {
+	t.Parallel()
+	u := initDB(t)
+	opt, next := seenBy()
+	a := mustStart(t, u, "ann", opt)
+	count := map[string]int{}
+	tables := startedTables(t) + 1 // core's and the app's own
+	for _, e := range next(t, 3*tables) {
+		count[e]++
+	}
+	for _, k := range []string{"decision/create/", "decision_version/create/", "decision/patch/activate"} {
+		if count[k] != tables {
+			t.Errorf("first boot: %d events %s, want %d (all: %v)", count[k], k, tables, count)
+		}
+	}
+	alpha := oneText(t, u, `SELECT id::text FROM decisions WHERE resource = 'alpha'`)
+	as := func(fn func(Tx) error) {
+		t.Helper()
+		if err := Do(a.Context(t.Context()), As(Principal{Actor: "ann", Kind: KindPerson}), fn); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var draft string
+	as(func(tx Tx) error {
+		v, err := tx.Create("decision_version", map[string]any{"decision_id": alpha, "table": tableOf("[" + allowRow + "]"), "reason": "api"})
+		draft, _ = v["id"].(string)
+		return err
+	})
+	as(func(tx Tx) error {
+		_, err := tx.Action("decision", alpha, "activate", map[string]any{"active_version_id": draft})
+		return err
+	})
+	api := map[string]bool{}
+	for _, e := range next(t, 2) {
+		api[e] = true
+	}
+	a.Close()
+	opt2, next2 := seenBy()
+	mustStart(t, u, "bob", opt2) // the hand-over: core's tables put back, each a version and an activation
+	handover := map[string]bool{}
+	for _, e := range next2(t, 2*startedTables(t)) {
+		handover[e] = true
+	}
+	if len(api) != 2 || len(handover) != 2 {
+		t.Fatalf("the API's events %v, the hand-over's %v: want two kinds each", api, handover)
+	}
+	for k := range api {
+		if !handover[k] {
+			t.Errorf("the API makes %s and the seed's hand-over does not: %v", k, handover)
+		}
+	}
+}
+
+// D5, Lean seed line 4: the Needs of a handler run inside the activation of a seed table, in the transaction of the declaration: a
+// seed that leaves a Need unmet is refused with the whole start, and no owner row is left.
+func TestASeedThatLeavesANeedUnmetIsRefusedAtItsActivation(t *testing.T) {
+	t.Parallel()
+	u := initDB(t)
+	_, opt := plugHandler(Handler{Name: "needy", Needs: []Need{{"alpha", OpCreate}}, Func: func(context.Context, http.Handler, Event) error { return nil }})
+	getOnly := WithSeed([]byte(`[{"name":"alphas","resource":"alpha","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
+		`"default":{"effect":"deny"},"rows":[{"key":"reads","when":{"field":"$request.action","eq":"get"},"then":{"effect":"allow"}}]}}]`))
+	if _, errs, err := ownerStart(t, u, "ann", getOnly, opt); err == nil {
+		t.Fatalf("the start went on with a Need unmet: %s", errs)
+	}
+	if n := countOf(t, u, `SELECT (SELECT count(*) FROM z0_owner) + (SELECT count(*) FROM decisions)`); n != 0 {
+		t.Errorf("a refused start wrote %d rows", n)
+	}
+}
+
+// Lean seed line 3: the version's check runs on a seed, so a table that warns carries its warnings as the API's save of it would.
+func TestASeededVersionIsStampedByItsCheck(t *testing.T) {
+	t.Parallel()
+	u := initDB(t)
+	_, opt := plugHandler(Handler{Name: "seen", Func: func(context.Context, http.Handler, Event) error { return nil }})
+	warns := WithSeed([]byte(`[{"name":"alphas","resource":"alpha","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
+		`"default":{"effect":"deny"},"rows":[{"key":"h","when":{"field":"$request.handler","eq":"seen"},"then":{"effect":"allow"}}]}}]`))
+	if _, errs, err := ownerStart(t, u, "ann", warns, opt); err != nil {
+		t.Fatalf("%v %s", err, errs)
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'alpha' AND v.warnings::text LIKE '%handler_alone%'`); n != 1 {
+		t.Errorf("seed versions of alpha carrying handler_alone: %d, want 1", n)
+	}
+}
+
+// Lean seed line 2: the step mark of the declaration is made by engine.SeedDirect alone, and nothing outside core's declaration calls it
+// (an app, a module or a Hook has no path to it).
+func TestNoAppPathReachesSeedDirect(t *testing.T) {
+	t.Parallel()
+	allowed := map[string]bool{"internal/engine/handle.go": true, "internal/decision/decisions_seed.go": true}
+	err := filepath.WalkDir(".", func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() && (d.Name() == "node_modules" || d.Name() == ".git") {
+			return filepath.SkipDir
+		}
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") || allowed[filepath.ToSlash(p)] {
+			return err
+		}
+		src, err := os.ReadFile(p)
+		if err == nil && strings.Contains(string(src), "SeedDirect") {
+			t.Errorf("%s names SeedDirect: only core's declaration makes the step mark", p)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// D2: a start whose tables fail the check writes no owner row (and nothing else).
+func TestARefusedStartWritesNoOwnerRow(t *testing.T) {
+	t.Parallel()
+	u := initDB(t)
+	bad := WithSeed([]byte(`[{"name":"alphas","resource":"alpha","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
+		`"default":{"effect":"deny"},"rows":[{"key":"x","when":{"field":"no_such_field","eq":1},"then":{"effect":"allow"}}]}}]`))
+	if _, errs, err := ownerStart(t, u, "ann", bad); err == nil {
+		t.Fatalf("the start went on: %s", errs)
+	}
+	if n := countOf(t, u, `SELECT (SELECT count(*) FROM z0_owner) + (SELECT count(*) FROM decisions)`); n != 0 {
+		t.Errorf("a refused start wrote %d rows", n)
+	}
+}
+
+// D2: two starts of one new set on one empty database write one row and one version per table.
+func TestOwnerStartsTogetherWriteOnce(t *testing.T) {
+	t.Parallel()
+	u := initDB(t)
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i := range errs {
+		wg.Go(func() { _, _, errs[i] = ownerStart(t, u, "ann", allowAllSeed(initSchemas)...) })
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM z0_owner`); n != 1 {
+		t.Errorf("owner rows: %d", n)
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions`); n != startedTables(t)+1 {
+		t.Errorf("versions: %d, want core's %d and the app's one", n, startedTables(t))
+	}
+}
+
+// D6: no resource answers for the owner table, as an owner asks.
+func TestNoRouteAnswersForTheOwnerTable(t *testing.T) {
+	t.Parallel()
+	a := mustStart(t, initDB(t), "ann")
+	for _, p := range []string{"/z0_owner", "/z0_owners", "/owners", "/owner"} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequestWithContext(WithActor(t.Context(), "ann"), http.MethodGet, p, nil)
+		r.Host = "localhost"
+		a.ServeHTTP(w, r)
+		if w.Code != http.StatusNotFound {
+			t.Errorf("GET %s: %d", p, w.Code)
+		}
+	}
+}
+
+// D6: the commands that wrote the tables or the settings outside the API are gone.
+func TestTheForceCommandsAreGone(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{{"policy", "force-activate"}, {"settings", "force"}} {
+		if code, _, errs := do(t, envOf(), initSchemas, args...); code != 2 || !strings.Contains(errs, "unknown command") {
+			t.Errorf("%v: %d %q", args, code, errs)
+		}
+	}
+}
+
+// D4 is tested with the approval requests: the declaration cancels the open ones (ApprovalRequest.declare_voids_requests).
+// A draft is a plain version, never discarded, so no test of a draft voided by a declaration is here.
+
+// D7, D9 (core alone): the owner's API edit of the app's table stays in force across a restart of the same set and across a hand-over.
+func TestAHandOverLeavesTheSeedAndAPITables(t *testing.T) {
+	t.Parallel()
+	u := initDB(t)
+	a := mustStart(t, u, "ann")
+	alpha := oneText(t, u, `SELECT id::text FROM decisions WHERE resource = 'alpha'`)
+	var edited string
+	if err := Do(a.Context(t.Context()), As(Principal{Actor: "ann", Kind: KindPerson}), func(tx Tx) error {
+		v, err := tx.Create("decision_version", map[string]any{"decision_id": alpha, "table": tableOf("[" + allowRow + "]"), "reason": "ann's edit"})
+		if err != nil {
+			return err
+		}
+		edited, _ = v["id"].(string)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Do(a.Context(t.Context()), As(Principal{Actor: "ann", Kind: KindPerson}), func(tx Tx) error {
+		_, err := tx.Action("decision", alpha, "activate", map[string]any{"active_version_id": edited})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
+	for _, owners := range []string{"ann", "bob"} {
+		mustStart(t, u, owners).Close()
+		if got := oneText(t, u, `SELECT active_version_id::text FROM decisions WHERE resource = 'alpha'`); got != edited {
+			t.Errorf("after the start of %s the version in force of alpha is %s, want ann's edit %s", owners, got, edited)
+		}
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'alpha'`); n != 2 {
+		t.Errorf("versions of alpha: %d, want the seed's and ann's", n)
+	}
+}
+
+// ownerAs runs fn as the person who in a.
+func ownerAs(t *testing.T, a *App, who string, fn func(Tx) error) error {
+	t.Helper()
+	return Do(a.Context(t.Context()), As(Principal{Actor: who, Kind: KindPerson}), fn)
+}
+
+// D8 (core): at the hand-over the old owner's management writes end: ann made a draft before; after bob is declared she can no longer create
+// a version, activate her draft, or create a decision or a flow, and bob can.
+func TestAnOldOwnerLosesManagementAtTheHandOver(t *testing.T) {
+	t.Parallel()
+	u := initDB(t)
+	a := mustStart(t, u, "ann")
+	alpha := oneText(t, u, `SELECT id::text FROM decisions WHERE resource = 'alpha'`)
+	var draft string
+	if err := ownerAs(t, a, "ann", func(tx Tx) error {
+		v, err := tx.Create("decision_version", map[string]any{"decision_id": alpha, "table": tableOf("[" + allowRow + "]")})
+		draft, _ = v["id"].(string)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
+	a = mustStart(t, u, "bob")
+	for name, fn := range map[string]func(Tx) error{
+		"create a version": func(tx Tx) error {
+			_, err := tx.Create("decision_version", map[string]any{"decision_id": alpha, "table": tableOf("[" + allowRow + "]")})
+			return err
+		},
+		"activate her draft": func(tx Tx) error {
+			_, err := tx.Action("decision", alpha, "activate", map[string]any{"active_version_id": draft})
+			return err
+		},
+		"create a decision": func(tx Tx) error { _, err := tx.Create("decision", map[string]any{"name": "ann-made"}); return err },
+		"create a flow":     func(tx Tx) error { _, err := tx.Create("flow", map[string]any{"name": "ann-flow"}); return err },
+	} {
+		// her own draft is one she may no longer read, so it is a record that is not there for her: the same answer as a person is given
+		if err := ownerAs(t, a, "ann", fn); !errors.Is(err, ErrForbidden) && (name != "activate her draft" || !errors.Is(err, ErrNotFound)) {
+			t.Errorf("ann after the hand-over, %s: %v, want ErrForbidden", name, err)
+		}
+	}
+	if err := ownerAs(t, a, "bob", func(tx Tx) error {
+		_, err := tx.Create("decision_version", map[string]any{"decision_id": alpha, "table": tableOf("[" + allowRow + "]")})
+		return err
+	}); err != nil {
+		t.Errorf("bob's create of a version: %v", err)
+	}
+}
+
+// A start of the old set (an old replica) writes nothing and warns; bob, still the owner, hands back through the API: a new
+// table of decision that names ann, activated by bob, after which ann creates a decision and bob does not.
+func TestAnOldReplicaChangesNothingAndTheOwnerHandsBack(t *testing.T) {
+	t.Parallel()
+	u := initDB(t)
+	mustStart(t, u, "ann").Close()
+	a := mustStart(t, u, "bob")
+	if _, errs, err := ownerStart(t, u, "ann", allowAllSeed(initSchemas)...); err != nil || !strings.Contains(errs, "not the last") {
+		t.Fatalf("old replica: %v %q", err, errs)
+	}
+	if b, n := namesOf(t, u, "bob"), namesOf(t, u, "ann"); b != startedTables(t) || n != 0 {
+		t.Fatalf("after the old replica: %d tables name bob, %d name ann", b, n)
+	}
+	rule := oneText(t, u, `SELECT id::text FROM decisions WHERE resource = 'decision'`)
+	back := tableOf(`[{"key":"owners","when":{"field":"$actor.id","in":["ann"]},"then":{"effect":"allow"}}]`)
+	var handed string
+	if err := ownerAs(t, a, "bob", func(tx Tx) error {
+		v, err := tx.Create("decision_version", map[string]any{"decision_id": rule, "table": back})
+		handed, _ = v["id"].(string)
+		return err
+	}); err != nil {
+		t.Fatalf("bob writes the table that hands back: %v", err)
+	}
+	if err := ownerAs(t, a, "bob", func(tx Tx) error {
+		_, err := tx.Action("decision", rule, "activate", map[string]any{"active_version_id": handed})
+		return err
+	}); err != nil {
+		t.Fatalf("bob activates it: %v", err)
+	}
+	create := func(name string) func(Tx) error {
+		return func(tx Tx) error { _, err := tx.Create("decision", map[string]any{"name": name}); return err }
+	}
+	if err := ownerAs(t, a, "ann", create("by-ann")); err != nil {
+		t.Errorf("ann after the hand-back: %v", err)
+	}
+	if err := ownerAs(t, a, "bob", create("by-bob")); !errors.Is(err, ErrForbidden) {
+		t.Errorf("bob after the hand-back: %v, want ErrForbidden", err)
+	}
+}
+
+// The declaration is the first committed step of a start. A start refused after it (here a WithStart error) keeps the row and the
+// hand-over; the redeploy of the same set then writes nothing.
+func TestARefusedStartAfterTheDeclarationKeepsIt(t *testing.T) {
+	t.Parallel()
+	u := initDB(t)
+	mustStart(t, u, "ann").Close()
+	refuse := plugStart(func(context.Context) error { return errors.New("the start is refused") })
+	if _, _, err := ownerStart(t, u, "bob", append(allowAllSeed(initSchemas), refuse)...); err == nil {
+		t.Fatal("the start went on")
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM z0_owner`); n != 2 {
+		t.Errorf("owner rows after the refused start: %d, want ann's and bob's", n)
+	}
+	if n := namesOf(t, u, "bob"); n != startedTables(t) {
+		t.Errorf("tables naming bob: %d, want %d", n, startedTables(t))
+	}
+	before := countOf(t, u, `SELECT count(*) FROM decision_versions`)
+	mustStart(t, u, "bob").Close()
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions`); n != before {
+		t.Errorf("the redeploy wrote %d versions", n-before)
+	}
+}
+
+// The order of the declarations is the database's clock, not the process's: two rows written in turn, the second newer, whatever their ids
+// (the first has the larger id, which broke a tie of at), so the first is not the last when it is declared again.
+func TestTheNewestDeclarationIsOrderedByTheDatabaseClock(t *testing.T) {
+	t.Parallel()
+	u := initDB(t)
+	a := mustStart(t, u, "") // no owner: the table exists and holds no row
+	st := a.store.(*postgres.Store)
+	declare := func(id, key string) (last bool) {
+		t.Helper()
+		if err := st.Do(t.Context(), func(tx model.Tx) (err error) {
+			_, last, err = tx.DeclareOwners(model.OwnerRow{ID: id, Owners: `["x"]`, OwnersKey: key})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return last
+	}
+	first, second := "ffffffff-ffff-4fff-8fff-ffffffffffff", "00000000-0000-4000-8000-000000000000"
+	if !declare(first, "k1") || !declare(second, "k2") {
+		t.Fatal("a row that was written is the last one when it is written")
+	}
+	if declare(first, "k1") {
+		t.Error("the first set, declared again after the second, is the last one: the order is not the clock of the database")
+	}
+}
+
+// The reason of each version a declaration puts in force names the declaration, its owners_key and its request id.
+func TestTheSeedVersionNamesItsDeclaration(t *testing.T) {
+	t.Parallel()
+	u := initDB(t)
+	mustStart(t, u, "ann").Close()
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions v, z0_owner o WHERE position(o.owners_key in v.reason) > 0 AND position(o.request_id in v.reason) > 0`); n != startedTables(t)+1 {
+		t.Errorf("versions whose reason names the declaration: %d, want core's %d and the app's one", n, startedTables(t))
+	}
+}
+
+// ---- policy ----
 
 // A Doc belongs to a team; a Member puts a user in a team.
 type Doc struct{ Schema }
@@ -276,5 +2372,1828 @@ func TestAWriteToARecordTheActorCannotSeeIsNotFound(t *testing.T) {
 	}
 	if c, b := asUser(a, "alice", "GET", "/pages/"+id, ""); c != 200 || !strings.Contains(b, `"keep"`) || !strings.Contains(b, `"version":1`) {
 		t.Errorf("alice's page after bob's writes: %d %s", c, b)
+	}
+}
+
+// ---- policy_race ----
+
+// A RaceNote is the record of a write that races the activation of its own table. A step of the test, in the context of the request, runs at two
+// points of the write's transaction: "begun", in the Hook, after a read has fixed what the transaction sees and before the table is asked; and
+// "judged", in the Match of a handler, after the table allowed the record and it was stored, before the commit.
+type RaceNote struct{ Schema }
+
+func (RaceNote) Fields() []Field { return []Field{String("body").MaxLen(40).Default("")} }
+func (RaceNote) Hook() Hook {
+	return func(ctx context.Context, _ Request, _ map[string]any) error {
+		if _, err := ReaderFrom(ctx).List("race_note", 1); err != nil {
+			return err
+		}
+		raceStep(ctx, "begun")
+		return nil
+	}
+}
+
+type raceKey struct{}
+
+func raceStep(ctx context.Context, at string) {
+	if f, ok := ctx.Value(raceKey{}).(func(string)); ok {
+		f(at)
+	}
+}
+
+// A write and the activation of a table that refuses it race in two transactions, in every order. The write is judged by the table its own
+// transaction reads, so the outcome is always that of one after the other: a write that began before the activation committed may commit after it,
+// as the one that came first; one whose transaction PostgreSQL could not put first is run again, and meets the new table.
+func TestAWriteRacingAnActivationIsJudgedByTheTableItReads(t *testing.T) {
+	t.Parallel()
+	match := func(ctx context.Context, _ Request) []string { raceStep(ctx, "judged"); return nil } // no tag: no row for the handler
+	a, err := pgNew(t, []Interface{RaceNote{}}, append(allowTables(RaceNote{}), owned,
+		withHandler(Handler{Name: "race", Func: (&sink{}).handle, Resources: []string{"race_note"}, Match: match}))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := As(Principal{Actor: tableOwner, Kind: KindPerson})
+	post := func(t *testing.T, step func(at string)) *httptest.ResponseRecorder {
+		t.Helper()
+		ctx := WithActor(t.Context(), "ann")
+		if step != nil {
+			ctx = context.WithValue(ctx, raceKey{}, step)
+		}
+		r := httptest.NewRequestWithContext(ctx, http.MethodPost, "/race_notes", strings.NewReader(`{"body":"x"}`))
+		r.Host = "localhost"
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		a.ServeHTTP(w, r)
+		return w
+	}
+	want := func(t *testing.T, what string, w *httptest.ResponseRecorder, code int) {
+		t.Helper()
+		if w.Code != code || code == http.StatusForbidden && !strings.Contains(w.Body.String(), `"row":"deny-create"`) {
+			t.Errorf("%s: %d %s, want %d", what, w.Code, w.Body, code)
+		}
+	}
+	closing := denyAction("create")
+	// draft makes a version that refuses a create, and is the activation of it in the transaction of a Do.
+	draft := func(t *testing.T) func(Tx) error {
+		t.Helper()
+		var d, v string
+		if err := Do(a.Context(t.Context()), owner, func(tx Tx) error {
+			ds, err := tx.List("decision", 1, Eq("resource", "race_note"))
+			if err != nil {
+				return err
+			}
+			d, _ = ds[0]["id"].(string)
+			rec, err := tx.Create("decision_version", map[string]any{"decision_id": d, "table": tableOf(closing)})
+			v, _ = rec["id"].(string)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return func(tx Tx) error {
+			_, err := tx.Action("decision", d, "activate", map[string]any{"active_version_id": v})
+			return err
+		}
+	}
+	notes := func(t *testing.T, tx Tx) int {
+		t.Helper()
+		ns, err := tx.List("race_note", 200)
+		if err != nil {
+			t.Error(err)
+		}
+		return len(ns)
+	}
+
+	// the activation commits inside the write's transaction, before the table is asked and after it
+	for _, at := range []string{"begun", "judged"} {
+		t.Run("the activation commits once the write has "+at, func(t *testing.T) {
+			activate(t, a, "", RaceNote{}, "["+allowRow+"]")
+			ran := 0
+			w := post(t, func(now string) {
+				if now != at {
+					return
+				}
+				if ran++; ran == 1 {
+					activate(t, a, "", RaceNote{}, closing)
+				}
+			})
+			want(t, "the write, which came first", w, http.StatusCreated)
+			if ran != 1 {
+				t.Errorf("the write ran %d times, want 1: nothing it read or wrote conflicts with the activation both ways", ran)
+			}
+			want(t, "the next write", post(t, nil), http.StatusForbidden)
+		})
+	}
+
+	t.Run("the write commits while the activation is open", func(t *testing.T) {
+		activate(t, a, "", RaceNote{}, "["+allowRow+"]")
+		put := draft(t)
+		if err := Do(a.Context(t.Context()), owner, func(tx Tx) error {
+			if err := put(tx); err != nil {
+				return err
+			}
+			want(t, "the write, judged by the table in force and not by the one that is not committed", post(t, nil), http.StatusCreated)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		want(t, "the next write", post(t, nil), http.StatusForbidden)
+	})
+
+	// Here the activation reads the records: its transaction closes the resource because of what it saw. No order of the two could give both
+	// answers, so the database refuses the second commit, and its transaction runs again on what the first one left.
+	t.Run("the activation that saw no write of ann commits first: the write is judged again", func(t *testing.T) {
+		activate(t, a, "", RaceNote{}, "["+allowRow+"]")
+		put, before, ran := draft(t), 0, 0
+		w := post(t, func(now string) {
+			if now != "judged" {
+				return
+			}
+			if ran++; ran > 1 {
+				return
+			}
+			if err := Do(a.Context(t.Context()), owner, func(tx Tx) error { before = notes(t, tx); return put(tx) }); err != nil {
+				t.Errorf("the activation: %v", err)
+			}
+		})
+		want(t, "the write", w, http.StatusForbidden)
+		if ran != 1 { // the second run ends at the table, before the Match
+			t.Errorf("the write was allowed %d times, want once: its second run meets the new table", ran)
+		}
+		if err := Do(a.Context(t.Context()), owner, func(tx Tx) error {
+			if n := notes(t, tx); n != before {
+				t.Errorf("%d notes, want the %d the activation saw", n, before)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("the write commits first: the activation runs again and sees it", func(t *testing.T) {
+		activate(t, a, "", RaceNote{}, "["+allowRow+"]")
+		put := draft(t)
+		var saw []int
+		if err := Do(a.Context(t.Context()), owner, func(tx Tx) error {
+			saw = append(saw, notes(t, tx))
+			if err := put(tx); err != nil {
+				return err
+			}
+			if len(saw) == 1 {
+				want(t, "the write", post(t, nil), http.StatusCreated)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(saw) != 2 || saw[1] != saw[0]+1 {
+			t.Errorf("the activation saw %v notes, want two runs, the second with one more", saw)
+		}
+		want(t, "the next write", post(t, nil), http.StatusForbidden)
+	})
+}
+
+// ---- policy_range ----
+
+// A Ticket has an amount; the actor names the range its rule allows.
+type Ticket struct{ Schema }
+
+func (Ticket) Fields() []Field { return []Field{Int("amount")} }
+
+// ticketRows: each actor named by a range gets the tickets in it, "owner" the tickets it created (and may create), "all" every ticket, any
+// other actor nothing.
+func ticketRows() string {
+	of := func(actor, scope string) string {
+		return `{"key":"` + actor + `","when":{"all":[{"field":"$actor.id","eq":"` + actor + `"},` + scope + `]},"then":{"effect":"allow"}}`
+	}
+	rng := func(op string) string { return `{"field":"amount","` + op + `":10}` }
+	return "[" + strings.Join([]string{
+		of("lt", rng("lt")), of("lte", rng("lte")), of("gt", rng("gt")), of("gte", rng("gte")),
+		of("owner", `{"any":[{"field":"$request.action","eq":"create"},{"field":"created_by","eq":"owner"}]}`),
+		of("all", `{"field":"$request.action","ne":null}`),
+	}, ",") + "]"
+}
+
+func TestRangesAndTheOwnerInAScope(t *testing.T) {
+	t.Parallel()
+	a, err := pgNew(t, []Interface{Ticket{}}, allowAllSeed([]Interface{Ticket{}})...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	for _, amount := range []string{"5", "10", "15"} {
+		if code, body := asUser(a, "all", "POST", "/tickets", `{"amount":`+amount+`}`); code != 201 {
+			t.Fatalf("create %s: %d %s", amount, code, body)
+		}
+	}
+	if code, body := asUser(a, "owner", "POST", "/tickets", `{"amount":99}`); code != 201 {
+		t.Fatalf("create by the owner: %d %s", code, body)
+	}
+	for actor, want := range map[string]int{"lt": 1, "lte": 2, "gt": 2, "gte": 3, "owner": 1, "all": 4} {
+		code, body := asUser(a, actor, "GET", "/tickets", "")
+		if got := strings.Count(body, `"amount"`); code != 200 || got != want {
+			t.Errorf("%s lists %d tickets (%d), want %d", actor, got, code, want)
+		}
+	}
+}
+
+// ticketFilters are the filters a TicketCount may name.
+var ticketFilters = map[string]Filter{
+	"gt":          Gt("amount", 10),
+	"gte":         Gte("amount", 10),
+	"any":         Any(Eq("amount", 5), Gt("amount", 10)),
+	"all":         All(Gte("amount", 10), Eq("amount", 10)),
+	"any of alls": Any(All(Gt("amount", 5), Eq("amount", 5)), All(Gte("amount", 15), Gt("amount", 10))),
+	"any of none": Any(),
+	"all of none": All(),
+}
+
+// A TicketCount counts the tickets its filter keeps: its Hook lists them.
+type TicketCount struct{ Schema }
+
+func (TicketCount) Fields() []Field { return []Field{String("filter").MaxLen(20), Int("n").HookSet()} }
+
+func (TicketCount) Hook() Hook {
+	return func(ctx context.Context, _ Request, rec map[string]any) error {
+		got, err := ReaderFrom(ctx).List("ticket", 200, ticketFilters[rec["filter"].(string)])
+		rec["n"] = json.Number(strconv.Itoa(len(got)))
+		return err
+	}
+}
+
+// The filters a Hook gives a Reader's List: a range has its edge, an Any is an OR (of none: no record), an All an AND (of none: every one).
+func TestTheFiltersOfAReader(t *testing.T) {
+	t.Parallel()
+	types := []Interface{Ticket{}, TicketCount{}}
+	a, err := pgNew(t, types, allowTables(types...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	for _, amount := range []string{"5", "10", "15"} {
+		if code, body := asUser(a, "all", "POST", "/tickets", `{"amount":`+amount+`}`); code != 201 {
+			t.Fatalf("create %s: %d %s", amount, code, body)
+		}
+	}
+	for name, want := range map[string]string{"gt": "1", "gte": "2", "any": "2", "all": "1", "any of alls": "1", "any of none": "0", "all of none": "3"} {
+		if code, body := asUser(a, "all", "POST", "/ticket_counts", `{"filter":"`+name+`"}`); code != 201 || !strings.Contains(body, `"n":`+want) {
+			t.Errorf("%s: %d %s, want %s tickets", name, code, body, want)
+		}
+	}
+}
+
+// ---- policy_trash ----
+
+// A table cannot see `include_deleted` as such, and neither `deleted_at` (no row field names either): the rows that judge a live record
+// judge a deleted one, by its other fields. These two tests are the row-form ports of the tests of the Go rules that read
+// Request.IncludeDeleted: the list that includes deleted records and the get agree, and a refusal says nothing about them.
+
+// A Bin is read by its owner, live or deleted; a write is any actor's.
+type Bin struct{ Schema }
+
+func (Bin) Fields() []Field {
+	return []Field{String("title").MaxLen(50), String("owner").MaxLen(20).Filter()}
+}
+
+// A Vault is written by "writer" and read by its owner "alice" alone.
+type Vault struct{ Schema }
+
+func (Vault) Fields() []Field { return []Field{String("owner").MaxLen(20).Filter()} }
+
+const (
+	binRows = `[{"key":"writes","when":{"all":[{"field":"$actor.id","ne":null},{"field":"$request.action","in":["create","update","patch","delete","restore"]}]},"then":{"effect":"allow"}},` +
+		`{"key":"owner-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"owner","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}]`
+	vaultRows = `[{"key":"writes","when":{"all":[{"field":"$actor.id","eq":"writer"},{"field":"$request.action","in":["create","update","patch","delete","restore"]}]},"then":{"effect":"allow"}},` +
+		`{"key":"alice-reads","when":{"all":[{"field":"$actor.id","eq":"alice"},{"field":"$request.action","in":["get","list"]},{"field":"owner","eq":"alice"}]},"then":{"effect":"allow"}}]`
+)
+
+func init() {
+	rowsOf[reflect.TypeOf(Bin{})] = binRows
+	rowsOf[reflect.TypeOf(Vault{})] = vaultRows
+}
+
+// trashApp serves the schemas on PostgreSQL, over their tables.
+func trashApp(t *testing.T, schemas ...Interface) *App {
+	t.Helper()
+	url := fromDDL(t, seededDDL(t, schemas))
+	a, err := newEnv(envOf("DATABASE_URL", url), schemas, allowAllSeed(schemas)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.Close() })
+	return a
+}
+
+// A list that includes deleted records and a get agree (the law list_iff_get): the viewer reads a deleted bin of theirs by its id when the
+// list with include_deleted shows it, the list without it does not, and the bin of another, deleted or not, is refused as a missing one is.
+func TestAGetOfADeletedRecordAgreesWithTheListOfDeletedOnes(t *testing.T) {
+	t.Parallel()
+	a := trashApp(t, Bin{})
+	mk := func(owner string, del bool) string {
+		_, b := asUser(a, "alice", "POST", "/bins", `{"title":"t","owner":"`+owner+`"}`)
+		id := idOf(t, b)
+		if del {
+			if c, b := asUser(a, "alice", "DELETE", "/bins/"+id, "", "If-Match", `"1.z0"`); c != 204 && c != 200 {
+				t.Fatalf("delete: %d %s", c, b)
+			}
+		}
+		return id
+	}
+	gone, live, others := mk("viewer", true), mk("viewer", false), mk("bob", true)
+	hm := []string{"Accept", "application/vnd.z0+json"}
+	c, b := asUser(a, "viewer", "GET", "/bins?include_deleted=true", "")
+	if c != 200 || !strings.Contains(b, gone) || !strings.Contains(b, live) || strings.Contains(b, others) {
+		t.Errorf("the viewer lists with deleted: %d %s", c, b)
+	}
+	if c, b := asUser(a, "viewer", "GET", "/bins", ""); c != 200 || strings.Contains(b, gone) || !strings.Contains(b, live) {
+		t.Errorf("the viewer lists without deleted: %d %s", c, b)
+	}
+	for what, id := range map[string]string{"deleted": gone, "live": live} {
+		if c, b := asUser(a, "viewer", "GET", "/bins/"+id, "", hm...); c != 200 || !strings.Contains(b, id) {
+			t.Errorf("the viewer gets the %s bin the list shows: %d %s", what, c, b)
+		}
+	}
+	ref, want := asUser(a, "viewer", "GET", "/bins/00000000-0000-4000-8000-000000000000", "", hm...)
+	if c, b := asUser(a, "viewer", "GET", "/bins/"+others, "", hm...); c != ref || b != want || (ref != 403 && ref != 404) {
+		t.Errorf("the viewer gets the deleted bin of bob: %d %s, want the answer of a missing id: %d %s", c, b, ref, want)
+	}
+}
+
+// A get that refuses a record answers the same for every id: a deleted record is not told from a live or an absent one, so the refusal
+// does not say whether a record exists.
+func TestARefusedGetOfADeletedRecordSaysNothingAboutIt(t *testing.T) {
+	t.Parallel()
+	a := trashApp(t, Vault{})
+	mk := func(owner string, del bool) string {
+		_, b := asUser(a, "writer", "POST", "/vaults", `{"owner":"`+owner+`"}`)
+		id := idOf(t, b)
+		if del {
+			if c, b := asUser(a, "writer", "DELETE", "/vaults/"+id, "", "If-Match", `"1.z0"`); c != 204 && c != 200 {
+				t.Fatalf("delete: %d %s", c, b)
+			}
+		}
+		return id
+	}
+	ids := map[string]string{"alice's deleted": mk("alice", true), "bob's deleted": mk("bob", true), "bob's live": mk("bob", false), "absent": "00000000-0000-4000-8000-000000000000"}
+	hm := []string{"Accept", "application/vnd.z0+json"}
+	for _, user := range []string{"bob", "alice", ""} {
+		ref, want := asUser(a, user, "GET", "/vaults/"+ids["absent"], "", hm...) // 403 for who reads nothing, 404 for alice, whose scope leaves the id out
+		if ref != 403 && ref != 404 {
+			t.Fatalf("%q gets an absent id: %d %s", user, ref, want)
+		}
+		for what, id := range ids {
+			c, b := asUser(a, user, "GET", "/vaults/"+id, "", hm...)
+			if user == "alice" && what == "alice's deleted" {
+				if c != 200 {
+					t.Errorf("alice gets her deleted vault: %d %s", c, b)
+				}
+				continue
+			}
+			if c != ref || b != want {
+				t.Errorf("%q gets %s: %d %s, want the answer of an absent id %s", user, what, c, b, want)
+			}
+		}
+	}
+}
+
+// ---- policy_tree ----
+
+// A Folder is read by its owner, by anyone when it is public, and by whoever holds a Share of it; a Share with write also changes it.
+type Folder struct{ Schema }
+
+func (Folder) Fields() []Field {
+	return []Field{String("name").MaxLen(30), String("owner").MaxLen(20).Filter(), Bool("public").Default(false).Filter()}
+}
+
+type Share struct{ Schema }
+
+func (Share) Fields() []Field {
+	return []Field{String("user").MaxLen(20).Filter(), Bool("write").Default(false).Filter()}
+}
+func (Share) Edges() []Edge { return []Edge{To("folder", Folder{})} }
+
+// folderInputs count the shares of the folder judged that the actor holds, and those that let them write.
+const folderInputs = `[{"name":"shared","value":{"count":{"resource":"share","where":{"all":[{"field":"folder_id","eq":{"ref":"$record.id"}},` +
+	`{"field":"user","eq":{"ref":"$actor.id"}}]}}}},` +
+	`{"name":"writable","value":{"count":{"resource":"share","where":{"all":[{"field":"folder_id","eq":{"ref":"$record.id"}},` +
+	`{"field":"user","eq":{"ref":"$actor.id"}},{"field":"write","eq":true}]}}}}]`
+
+// folderRows: a person creates a folder of their own, changes one that is theirs or write-shared with them, and reads one that is theirs,
+// public or shared with them (a restore reads).
+const folderRows = `[{"key":"creates","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","eq":"create"},` +
+	`{"field":"owner","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},` +
+	`{"key":"changes","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","in":["update","patch","delete"]},` +
+	`{"any":[{"field":"owner","eq":{"ref":"$actor.id"}},{"field":"$input.writable","gte":1}]}]},"then":{"effect":"allow"}},` +
+	`{"key":"reads","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","in":["get","list","restore"]},` +
+	`{"any":[{"field":"owner","eq":{"ref":"$actor.id"}},{"field":"public","eq":true},{"field":"$input.shared","gte":1}]}]},"then":{"effect":"allow"}}]`
+
+// shareRows: a share is written by a person and never read (an aggregate reads it raw).
+const shareRows = `[{"key":"written","when":{"all":[{"field":"$actor.present","eq":true},` +
+	`{"field":"$request.action","in":["create","update","patch","delete","restore"]}]},"then":{"effect":"allow"}}]`
+
+func treeServer(t *testing.T) (do func(user, method, path, body string, hdr ...string) (int, string), url string) {
+	t.Helper()
+	a, err := pgNew(t, []Interface{Folder{}, Share{}}, append(seedInputsTables(inputsTable{Folder{}, folderInputs, folderRows}, inputsTable{Share{}, "[]", shareRows}), WithMiddleware(stampUser(&trail{}, "auth")))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(a)
+	t.Cleanup(func() { ts.Close(); a.Close() })
+	return func(user, method, path, body string, hdr ...string) (int, string) {
+		req, _ := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-User", user)
+		for i := 0; i+1 < len(hdr); i += 2 {
+			req.Header.Set(hdr[i], hdr[i+1])
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(b)
+	}, ts.URL
+}
+
+// The scope of a rule that says "mine, or public, or shared with me" is the same on the resource path, in POST /batch and in the
+// MCP tools: a read-shared folder is seen and not changed, a write-shared one is changed, a private one is not found.
+func TestAnyAndExistsScopeEverySurface(t *testing.T) {
+	t.Parallel()
+	do, url := treeServer(t)
+	id := func(body string) string {
+		c, b := do("bob", "POST", "/folders", body)
+		if c != 201 {
+			t.Fatalf("create %s: %d %s", body, c, b)
+		}
+		return idOf(t, b)
+	}
+	pub, priv := id(`{"name":"pub","owner":"bob","public":true}`), id(`{"name":"priv","owner":"bob"}`)
+	ro, rw := id(`{"name":"ro","owner":"bob"}`), id(`{"name":"rw","owner":"bob"}`)
+	for _, s := range []string{`{"user":"alice","folder_id":"` + ro + `"}`, `{"user":"alice","folder_id":"` + rw + `","write":true}`} {
+		if c, b := do("bob", "POST", "/shares", s); c != 201 {
+			t.Fatalf("share %s: %d %s", s, c, b)
+		}
+	}
+	_, list := do("alice", "GET", "/folders", "")
+	for name, want := range map[string]bool{pub: true, ro: true, rw: true, priv: false} {
+		if strings.Contains(list, name) != want {
+			t.Errorf("alice lists %s: %v, want %v", name, !want, want)
+		}
+	}
+	if c, _ := do("alice", "GET", "/folders/"+priv, ""); c != 404 {
+		t.Errorf("a private folder: %d, want 404", c)
+	}
+	// /batch: the rule is asked of each item with its own Old and New
+	batch := `{"operations":[{"resource":"folders","op":"patch","id":"` + rw + `","if_match":1,"body":{"name":"rw2"}}]}`
+	if c, b := do("alice", "POST", "/batch", batch); c != 200 {
+		t.Errorf("batch patch of a write-shared folder: %d %s", c, b)
+	}
+	batch = `{"operations":[{"resource":"folders","op":"patch","id":"` + ro + `","if_match":1,"body":{"name":"ro2"}}]}`
+	if c, b := do("alice", "POST", "/batch", batch); c != 403 {
+		t.Errorf("batch patch of a read-shared folder: %d %s, want 403", c, b)
+	}
+	// MCP: a document offers the controls the scope allows now
+	cs := mcpSessionAs(t, url+"/mcp", "alice")
+	folders := hrefOf(t, cs, "/folders")
+	if text, isErr := tool(t, cs, "open", map[string]any{"href": folders + "/" + ro}); isErr || !strings.Contains(text, `"ro"`) || strings.Contains(text, `"patch"`) {
+		t.Errorf("mcp open of a read-shared folder: %v %s", isErr, text)
+	}
+	if text, isErr := tool(t, cs, "open", map[string]any{"href": folders + "/" + rw}); isErr || !strings.Contains(text, `"patch"`) {
+		t.Errorf("mcp open of a write-shared folder: %v %s", isErr, text)
+	}
+	if text, isErr := tool(t, cs, "open", map[string]any{"href": folders + "/" + priv}); !isErr && strings.Contains(text, `"priv"`) {
+		t.Errorf("mcp open of a private folder: %s", text)
+	}
+}
+
+// ---- rows_helpers ----
+
+// The tables of the test resources: each resource of the files below has the rows of its rule in
+// rowsOf, and the spy of the rule that recorded what it was asked, in spyOf. They are filled here, in one place.
+
+// actorRows let an actor do anything and nobody without one.
+const actorRows = portalRows
+
+// memoScopes are the scopes of a token that reads and writes a Memo.
+var memoScopes = []string{"memos:read", "memos:list", "memos:create"}
+
+// memoRows: read to see (memos:read), write to change (memos:create), and nobody without an actor.
+const memoRows = `[{"key":"no-read","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.scopes","lacks":"memos:read"}]},"then":{"effect":"deny"}},` +
+	`{"key":"no-write","when":{"all":[{"field":"$request.action","in":["create","update","patch","delete","restore"]},{"field":"$request.scopes","lacks":"memos:create"}]},"then":{"effect":"deny"}},` +
+	`{"key":"an-actor","when":{"field":"$actor.id","ne":null},"then":{"effect":"allow"}}]`
+
+// askedRows deny the plain edit of the note "deny" and allow the rest.
+const askedRows = `[{"key":"deny-edit","when":{"all":[{"field":"$request.action","in":["patch","update"]},{"field":"$new.note","eq":"deny"}]},"then":{"effect":"deny"}},` + allowRow + `]`
+
+// askSpy notes each question put to the table of resource, as its Go rule did (internal_test).
+func askSpy(resource string) func(context.Context, Request) {
+	return func(_ context.Context, req Request) { noteAsk(resource, req) }
+}
+
+// wicketSpy notes the questions of Wicket, and whether one met a token of a request in its context.
+func wicketSpy(ctx context.Context, req Request) {
+	noteAsk("wicket", req)
+	if _, ok := PrincipalFrom(ctx); ok && req.Handler != "" && req.New["title"] == "s" { // the one write of that test whose context carries a token
+		wicketSawPrincipal.Store(true)
+	}
+}
+
+// inputsTable is the table of one resource that reads other records: its rows, and the named inputs they read, a JSON array of
+// {"name", "value"} (docs/policy-reference.md "Inputs and aggregates"). The rows of rowsOf have none.
+type inputsTable struct {
+	of           Interface
+	inputs, rows string
+}
+
+// seedInputsTables seeds the tables ts, and no other: seedTables for tables with inputs.
+func seedInputsTables(ts ...inputsTable) []Option {
+	var tables []map[string]any
+	for _, t := range ts {
+		r, _, err := resourceOf(t.of)
+		if err != nil {
+			return nil
+		}
+		tb := tableOf(t.rows)
+		tb["inputs"] = json.RawMessage(t.inputs)
+		tables = append(tables, map[string]any{"name": "allow-" + r.Name, "resource": r.Name, "table": tb})
+	}
+	b, _ := json.Marshal(tables)
+	return []Option{WithSeed(b)} // no owner: the decision resources stay closed, as in seedTables
+}
+
+func init() {
+	for _, c := range []table{
+		{Memo{}, memoRows},               // auth_test
+		{Dryling{}, noDeleteRows},        // batch_dry_run_test
+		{GrantOrder{}, grantRows},        // condition_bind_test
+		{AskedTwice{}, askedRows},        // auth_challenge_test, auth_scope_test
+		{Ledger{}, actorRows},            // auth_scope_test
+		{Brochure{}, brochureRows},       // files_test
+		{Vestibule{}, vestibuleRows},     // hook_as_rule_test
+		{Foyer{}, vestibuleRows},         // hook_as_rule_test
+		{Bond{}, bondRows},               // internal_handlers_test
+		{Keeper{}, "[" + allowRow + "]"}, // internal_handlers_test
+		{Cashbook{}, internalRows},       // internal_test: only the engine's own bookkeeping
+		{Conduit{}, internalRows},        // internal_test
+		{Wicket{}, "[" + allowRow + "]"}, // internal_test
+		{Lockbox{}, "[]"},                // internal_test: a table with no row, closed
+		{Ticket{}, ticketRows()},         // policy_range
+		{Folio{}, folioRows},             // part (the writers: Request.Writers)
+		{Slipnote{}, slipnoteRows},       // unless
+		{ProbeClosed{}, probeClosed},     // startprobe
+		{ProbeGet{}, probeRowOnAction("get")},
+		{ProbeFile{}, probeRowOnAction("create")},
+		{ProbeNarrow{}, probeNarrow},
+		{ProbeRecord{}, probeRecord},
+		{ProbeSaw{}, probeRefuse},
+	} {
+		rowsOf[reflect.TypeOf(c.of)] = c.rows
+	}
+	for _, s := range []Interface{Docket{}, FolioLine{}, Variant{}, Alpha{}, HidOvr{}, ProbeOpen{}} { // operations_node, part, rules, setting_resource, startprobe
+		rowsOf[reflect.TypeOf(s)] = "[" + allowRow + "]"
+	}
+	spyOf[reflect.TypeOf(Bond{})] = askSpy("bond")
+	spyOf[reflect.TypeOf(Cashbook{})] = askSpy("cashbook")
+	spyOf[reflect.TypeOf(Conduit{})] = askSpy("conduit")
+	spyOf[reflect.TypeOf(Wicket{})] = wicketSpy
+	spyOf[reflect.TypeOf(Folio{})] = folioSpy
+	spyOf[reflect.TypeOf(ProbeSaw{})] = func(_ context.Context, req Request) { // a request with no user that is not a visitor reached the table
+		if req.Actor == "" && !req.Anonymous {
+			probeSaw.Store(true)
+		}
+	}
+}
+
+// ---- rules ----
+
+// Alpha is a resource whose table allows every request (rowsOf).
+type Alpha struct{ Schema }
+
+func (Alpha) Plural() string  { return "alphas" }
+func (Alpha) Fields() []Field { return []Field{String("n").MaxLen(5).Optional()} }
+
+// ---- seed_extend ----
+
+// A seed entry marked "extend": true appends its inputs and rows to the table another entry (a plugin's, a module's) or core seeds
+// for its resource, instead of being refused as a second table of it.
+
+// extendEntry is the seed entry name, marked extend, that adds the rows given to the table of resource.
+func extendEntry(name, resource string, rows ...string) string {
+	return fmt.Sprintf(`{"name":%q,"resource":%q,"extend":true,"table":{"rows":[%s]}}`, name, resource, strings.Join(rows, ","))
+}
+
+// listRow is the allow row key that lets a list through.
+func listRow(key string) string {
+	return `{"key":"` + key + `","when":{"field":"$request.action","eq":"list"},"then":{"effect":"allow"}}`
+}
+
+// tableOfIn is the row keys (a JSON array) and the reason of the version of resource's table that is in force ("active") or the newest that is
+// not ("draft").
+func tableOfIn(t *testing.T, u, resource, status string) (keys, reason string) {
+	t.Helper()
+	q := `FROM decisions d JOIN decision_versions v ON v.decision_id::text = d.id::text WHERE d.resource = '` + resource + `' AND ` +
+		map[string]string{"active": `v.id::text = d.active_version_id::text`, "draft": `v.id::text IS DISTINCT FROM d.active_version_id::text`}[status] +
+		` ORDER BY v.created_at DESC LIMIT 1`
+	return oneText(t, u, `SELECT jsonb_path_query_array(v."table"::jsonb, '$.rows[*].key')::text `+q), oneText(t, u, `SELECT coalesce(v.reason, '') `+q)
+}
+
+// draftsOf counts the versions of resource's table that are not in force.
+func draftsOf(t *testing.T, u, resource string) int {
+	t.Helper()
+	return countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id::text = v.decision_id::text WHERE d.resource = $1 AND v.id::text IS DISTINCT FROM d.active_version_id::text`, resource)
+}
+
+// An extend merges onto the table another WithSeed gives (a plugin's: its own WithSeed) and onto core's own (flow_run's, for the
+// owners): the table in force holds the base's rows, then the extend's, and the reason of its version names the extend's entry and rows.
+func TestS1aExtendMergesOntoAPluginOrCoreTable(t *testing.T) {
+	t.Parallel()
+	u := seedFlowDB(t)
+	ext := seedOf(extendEntry("more-alphas", "alpha", listRow("lists"), listRow("lists-too")), extendEntry("more-runs", "flow_run", listRow("run-lists")),
+		extendEntry("last-alphas", "alpha", listRow("lists-last")))
+	if err := startSeeded(t, u, "ann", seedOf(alphaTableEntry()), ext); err != nil {
+		t.Fatal(err)
+	}
+	for res, want := range map[string][2]string{
+		"alpha":    {`["all", "lists", "lists-too", "lists-last"]`, `; rows added by the seed entries "more-alphas" (2 rows), "last-alphas" (1 row)`},
+		"flow_run": {`["owners", "engine", "run-lists"]`, `; rows added by the seed entry "more-runs" (1 row)`},
+	} {
+		if keys, reason := tableOfIn(t, u, res, "active"); keys != want[0] || !strings.HasPrefix(reason, "put in force by the start") || !strings.Contains(reason, want[1]) {
+			t.Errorf("%s in force: rows %s, reason %q; want rows %s and a reason naming %q", res, keys, reason, want[0], want[1])
+		}
+	}
+}
+
+// At start: an extend of a resource that no entry and not core seeds stops the start; an app's unmarked entry of core's resource still
+// replaces core's owner table whole.
+func TestS1cExtendWithNoBaseStopsAndAnAppEntryReplacesCore(t *testing.T) {
+	t.Parallel()
+	if _, err := pgNew(t, seedFlowSchemas, seedOf(extendEntry("more-lobbies", "lobby", listRow("lists")))); err == nil ||
+		!strings.Contains(err.Error(), `extends the table of "lobby", which no entry and not core seeds`) {
+		t.Errorf("an extend with no base: %v", err)
+	}
+	u := seedFlowDB(t)
+	runs, _ := json.Marshal(tableOf("[" + allowRow + "]"))
+	if err := startSeeded(t, u, "ann", seedOf(alphaTableEntry(), `{"name":"runs","resource":"flow_run","table":`+string(runs)+`}`)); err != nil {
+		t.Fatal(err)
+	}
+	if keys, _ := tableOfIn(t, u, "flow_run", "active"); keys != `["all"]` {
+		t.Errorf("flow_run in force: rows %s, want the app's alone", keys)
+	}
+}
+
+// At the first install the merged table is in force; a later start of the same seed adds nothing, and one whose extend changed saves
+// the new merged table once as a draft (its reason naming the extend) and leaves the table in force, on a plugin's table and on core's.
+// A later start that drops every extend offers the base table alone, once, by the same rule on a plugin's table and on core's.
+func TestS1dFirstInstallInForceLaterStartDraft(t *testing.T) {
+	t.Parallel()
+	for res, base := range map[string]string{"alpha": `"all"`, "flow_run": `"owners", "engine"`} {
+		t.Run(res, func(t *testing.T) {
+			t.Parallel()
+			u := seedFlowDB(t)
+			start := func(row string) {
+				t.Helper()
+				if err := startSeeded(t, u, "ann", seedOf(alphaTableEntry()), seedOf(extendEntry("more", res, listRow(row)))); err != nil {
+					t.Fatal(err)
+				}
+			}
+			start("one")
+			if keys, _ := tableOfIn(t, u, res, "active"); keys != `[`+base+`, "one"]` {
+				t.Fatalf("in force at the first install: %s", keys)
+			}
+			active := oneText(t, u, `SELECT active_version_id::text FROM decisions WHERE resource = '`+res+`'`)
+			start("one")
+			if n := draftsOf(t, u, res); n != 0 {
+				t.Errorf("a later start of the same seed: %d drafts, want none", n)
+			}
+			start("two")
+			start("two")
+			if n := draftsOf(t, u, res); n != 1 {
+				t.Errorf("a changed extend: %d drafts, want 1 (and not two after a second start)", n)
+			}
+			if keys, reason := tableOfIn(t, u, res, "draft"); keys != `[`+base+`, "two"]` || !strings.Contains(reason, `; rows added by the seed entry "more" (1 row)`) {
+				t.Errorf("the draft: rows %s, reason %q", keys, reason)
+			}
+			for range 2 { // every extend dropped
+				if err := startSeeded(t, u, "ann", seedOf(alphaTableEntry())); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if n := draftsOf(t, u, res); n != 2 {
+				t.Errorf("every extend dropped: %d drafts, want 2 (and not three after a second start)", n)
+			}
+			if keys, reason := tableOfIn(t, u, res, "draft"); keys != `[`+base+`]` || strings.Contains(reason, "rows added") {
+				t.Errorf("the draft with no extend: rows %s, reason %q", keys, reason)
+			}
+			if now := oneText(t, u, `SELECT active_version_id::text FROM decisions WHERE resource = '`+res+`'`); now != active {
+				t.Errorf("the version in force changed: %s, was %s", now, active)
+			}
+		})
+	}
+}
+
+// The hand-over with an extend of core's table, over the starts with the owners "", ann, bob, ann, bob. With no owner core's table of
+// flow_run is not in force, its extend with it; ann's set puts it in force with the extend's row, naming ann; bob's puts it back naming bob
+// alone; ann's set again (declared before, not the last) and bob's again change nothing. No start saves a draft: the one version not in force
+// is the older set's.
+func TestS1HandOverWithAnExtend(t *testing.T) {
+	t.Parallel()
+	u := seedFlowDB(t)
+	versions := func() int {
+		t.Helper()
+		return countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id::text = v.decision_id::text WHERE d.resource = 'flow_run'`)
+	}
+	for i, c := range []struct {
+		owners, names string
+		versions      int
+	}{{"", "", 0}, {"ann", "ann", 1}, {"bob", "bob", 2}, {"ann", "bob", 2}, {"bob", "bob", 2}} {
+		if err := startSeeded(t, u, c.owners, seedOf(alphaTableEntry()), seedOf(extendEntry("more-runs", "flow_run", listRow("run-lists")))); err != nil {
+			t.Fatalf("start %d (%q): %v", i, c.owners, err)
+		}
+		if n := versions(); n != c.versions {
+			t.Errorf("start %d (%q): %d versions of flow_run's table, want %d", i, c.owners, n, c.versions)
+		}
+		if c.names == "" {
+			continue
+		}
+		if keys, _ := tableOfIn(t, u, "flow_run", "active"); keys != `["owners", "engine", "run-lists"]` {
+			t.Errorf("start %d (%q): flow_run in force: rows %s", i, c.owners, keys)
+		}
+		table := oneText(t, u, `SELECT v."table"::text FROM decisions d JOIN decision_versions v ON v.id::text = d.active_version_id::text WHERE d.resource = 'flow_run'`)
+		if other := map[string]string{"ann": "bob", "bob": "ann"}[c.names]; !strings.Contains(table, `"`+c.names+`"`) || strings.Contains(table, `"`+other+`"`) {
+			t.Errorf("start %d (%q): flow_run in force names %s, want %s alone", i, c.owners, table, c.names)
+		}
+	}
+}
+
+// ---- seed_numbers ----
+
+// Dial has a number field, for a seed row that holds a number.
+type Dial struct{ Schema }
+
+func (Dial) Fields() []Field { return []Field{Int("level").Optional()} }
+
+var dialSchemas = []Interface{Dial{}}
+
+// dialSeed is the seed of the dial's table with one row that holds a number as the seed writes it (3e2: the store keeps 300).
+func dialSeed() Option {
+	rows := "[" + allowRow + `,{"key":"low","when":{"field":"level","lt":3e2},"then":{"effect":"allow"}}]`
+	table, _ := json.Marshal(tableOf(rows))
+	return WithSeed([]byte(`[{"name":"dials","resource":"dial","table":` + string(table) + `}]`))
+}
+
+func versionsOfDial(t *testing.T, u string) int {
+	t.Helper()
+	return countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id::text = v.decision_id::text WHERE d.resource = 'dial'`)
+}
+
+// A seed that writes 3e2 and the store that keeps 300 are one table: restarted twice, the seed adds no draft.
+func TestASeedNumberIsComparedByValue(t *testing.T) {
+	t.Parallel()
+	u := scratch(t)
+	exec(t, u, seededDDL(t, dialSchemas))
+	for i := range 3 {
+		if err := startSeededOf(t, dialSchemas, u, "ann", dialSeed()); err != nil {
+			t.Fatalf("start %d: %v", i, err)
+		}
+	}
+	if n := versionsOfDial(t, u); n != 1 {
+		t.Errorf("%d versions after three starts of one seed, want 1", n)
+	}
+}
+
+// The seed's version is looked for among the newest 500 versions of the table: with 500 older ones of other tables (the seed's the newest of
+// 501) a restart finds it and adds nothing.
+func TestASeedVersionNewestOf501IsFound(t *testing.T) {
+	t.Parallel()
+	u := scratch(t)
+	exec(t, u, seededDDL(t, dialSchemas))
+	if err := startSeededOf(t, dialSchemas, u, "ann", dialSeed()); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, u, `INSERT INTO decision_versions SELECT (jsonb_populate_record(v, jsonb_build_object('id', gen_random_uuid(), 'table', '[]'::jsonb,
+		'created_at', v.created_at - make_interval(secs => g)))).* FROM decision_versions v, generate_series(1, 500) g`)
+	if err := startSeededOf(t, dialSchemas, u, "ann", dialSeed()); err != nil {
+		t.Fatal(err)
+	}
+	if n := versionsOfDial(t, u); n != 501 {
+		t.Errorf("%d versions, want 501: the seed's, the newest, was offered again", n)
+	}
+}
+
+// ---- seed_record ----
+
+// A seed record ({"name", "resource", "record"}) is a first record of a resource a plugin declares: made once at the first install, in
+// the declaration's transaction, as the Handler of that plugin, and judged by the app's own seed tables.
+
+// seedBadge is a resource of the plugin badger below.
+type seedBadge struct{ Schema }
+
+func (seedBadge) Fields() []Field { return []Field{String("code").MaxLen(20).Unique()} }
+
+const (
+	badgerCreates = `{"key":"badger-creates","when":{"all":[{"field":"$request.handler","eq":"badger"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
+	badgeRecord   = `{"name":"first-badge","resource":"seed_badge","record":{"code":"A-1"}}`
+)
+
+func badgeTable(rows ...string) string {
+	return `{"name":"badges","resource":"seed_badge","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}`
+}
+
+// badgerOpts are the options of an app with the plugin badger (it declares seedBadge) and the seed entries given, each a JSON object.
+func badgerOpts(entries ...string) []Option {
+	_, plug := WithPlugin(Plugin{Name: "badger", Schemas: []Interface{seedBadge{}}})
+	return []Option{plug, WithSeed([]byte("[" + strings.Join(entries, ",") + "]"))}
+}
+
+// startOn starts an app of schemas on the database u with opts and closes it at once, and gives its error.
+func startOn(t *testing.T, u string, schemas []Interface, opts []Option) error {
+	t.Helper()
+	pool, err := pgxpool.New(context.Background(), u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	a, err := New(schemas, append(slices.Clone(opts), WithPool(pool))...)
+	if err == nil {
+		a.Close()
+	}
+	return err
+}
+
+func badgeCodes(t *testing.T, u string) []string {
+	t.Helper()
+	c, err := pgx.Connect(context.Background(), u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close(context.Background()) }()
+	rows, err := c.Query(context.Background(), `SELECT code FROM seed_badges WHERE deleted_at IS NULL ORDER BY code`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return codes
+}
+
+// Go test 1: the record is made at the first install, as the plugin (the table of the seed admits $request.handler = badger), and a later start does not
+// make it again: a change made since stands, and a record deleted since stays deleted.
+func TestASeedRecordIsMadeAtTheFirstInstallOnly(t *testing.T) {
+	t.Parallel()
+	schemas := []Interface{Mailing{}}
+	opts := badgerOpts(badgeTable(badgerCreates), badgeRecord)
+	u := pgDB(t, schemas, opts...)
+	if err := startOn(t, u, schemas, opts); err != nil {
+		t.Fatal(err)
+	}
+	if got := badgeCodes(t, u); len(got) != 1 || got[0] != "A-1" {
+		t.Fatalf("after the first install: %v, want [A-1]", got)
+	}
+	c, err := pgx.Connect(context.Background(), u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close(context.Background()) }()
+	if _, err := c.Exec(context.Background(), `UPDATE seed_badges SET code = 'B-2'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := startOn(t, u, schemas, opts); err != nil {
+		t.Fatal(err)
+	}
+	if got := badgeCodes(t, u); len(got) != 1 || got[0] != "B-2" {
+		t.Errorf("after the second start: %v, want the record as it was left, [B-2]", got)
+	}
+	if _, err := c.Exec(context.Background(), `UPDATE seed_badges SET deleted_at = now()`); err != nil {
+		t.Fatal(err)
+	}
+	if err := startOn(t, u, schemas, opts); err != nil {
+		t.Fatal(err)
+	}
+	if got := badgeCodes(t, u); len(got) != 0 {
+		t.Errorf("a deleted seed record came back at a later start: %v", got)
+	}
+}
+
+// Go test 2: an entry that holds a record and a table is refused (exit 2) by every command that reads the seed, and so is a record of a resource that
+// no plugin declares (an app's own, core's, or none).
+func TestASeedRecordIsRefusedWhenItsEntryOrItsResourceIsWrong(t *testing.T) {
+	t.Parallel()
+	schemas := []Interface{Mailing{}, Lobby{}}
+	both := `{"name":"first-badge","resource":"seed_badge","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[]},"record":{"code":"A-1"}}`
+	notObject := `{"name":"first-badge","resource":"seed_badge","record":[1]}`
+	twice := `{"name":"first-badge","resource":"seed_badge","record":{"code":"A-2"}}`
+	for name, c := range map[string]struct {
+		entries []string
+		want    string
+	}{
+		"a record and a table":       {[]string{both}, "a record has a name, a resource and a record"},
+		"a record that is no object": {[]string{notObject}, "a record has a name, a resource and a record"},
+		"a name given twice":         {[]string{badgeTable(badgerCreates), badgeRecord, twice}, "given twice"},
+		"an app's own resource":      {[]string{`{"name":"x","resource":"lobby","record":{"title":"t"}}`}, "no plugin of the app declares it"},
+		"an unknown resource":        {[]string{`{"name":"x","resource":"nothing","record":{}}`}, "no plugin of the app declares it"},
+	} {
+		opts := badgerOpts(c.entries...)
+		for _, args := range [][]string{{"serve"}, {"ddl"}, {"init", "--owner", "ann"}} {
+			var o, e syncBuffer
+			if code := run(context.Background(), args, pgEnv(t, schemas), nil, &o, &e, schemas, opts...); code != 2 || !strings.Contains(e.String(), c.want) {
+				t.Errorf("%s, %v: exit %d, %q, want 2 and %q", name, args, code, e.String(), c.want)
+			}
+		}
+	}
+}
+
+// Go test 3: a record the seed tables refuse (no row for the plugin's create, or a row that refuses the values) stops the first install, names the
+// entry, and leaves no decision and no record behind; the seed tables judge it, never the tables in force.
+func TestASeedRecordTheSeedTablesRefuseStopsTheInstall(t *testing.T) {
+	t.Parallel()
+	schemas := []Interface{Mailing{}}
+	for name, rows := range map[string][]string{
+		"no row":       nil,
+		"another one":  {`{"key":"other","when":{"field":"$request.handler","eq":"badger"},"then":{"effect":"deny"}}`},
+		"a row's data": {`{"key":"only-b","when":{"all":[{"field":"$request.handler","eq":"badger"},{"field":"$request.action","eq":"create"},{"field":"code","eq":"B-1"}]},"then":{"effect":"allow"}}`},
+	} {
+		opts := badgerOpts(badgeTable(rows...), badgeRecord)
+		u := pgDB(t, schemas, opts...)
+		err := startOn(t, u, schemas, opts)
+		if err == nil || !strings.Contains(err.Error(), "first-badge") || !strings.Contains(err.Error(), "seed_badge") {
+			t.Errorf("%s: err = %v, want the install refused naming the entry first-badge of seed_badge", name, err)
+		}
+		if got := badgeCodes(t, u); len(got) != 0 {
+			t.Errorf("%s: the refused install left %v", name, got)
+		}
+	}
+}
+
+// Go test 4: the maker of a seed record is the plugin that declares the resource in Schemas, and no other. A plugin whose Handler
+// only Needs an app's own resource, with a row in the seed that admits it, does not become the author of a record of that resource: the start is refused.
+func TestAPluginThatOnlyNeedsAResourceIsNotItsSeedMaker(t *testing.T) {
+	t.Parallel()
+	schemas := []Interface{Mailing{}}
+	readerCreates := `{"key":"reader-creates","when":{"all":[{"field":"$request.handler","eq":"reader"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
+	table := `{"name":"mailings","resource":"mailing","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + readerCreates + `]}}`
+	_, reader := WithPlugin(Plugin{Name: "reader", Handler: Handler{Needs: []Need{{Resource: "mailing", Op: OpCreate}}}})
+	opts := []Option{reader, WithSeed([]byte("[" + table + `,{"name":"first","resource":"mailing","record":{"title":"t"}}]`))}
+	err := startOn(t, pgDB(t, schemas, opts...), schemas, opts)
+	if err == nil || !strings.Contains(err.Error(), "no plugin of the app declares it") || !strings.Contains(err.Error(), "first") {
+		t.Errorf("err = %v, want the record of an app's own resource refused, naming the entry, though a plugin Needs the resource", err)
+	}
+}
+
+// seedVault is a resource of the plugin vaulter below: a label and a Secret pin.
+type seedVault struct{ Schema }
+
+func (seedVault) Fields() []Field {
+	return []Field{String("label").MaxLen(20), String("pin").MaxLen(20).Secret().Optional()}
+}
+
+// Go test 5: a seed record that carries a value for a Secret field is refused at start (exit 2) naming the entry and the field, so no secret
+// sits in the seed document; the same record without it installs.
+func TestASeedRecordNamesNoSecretField(t *testing.T) {
+	t.Parallel()
+	schemas := []Interface{Mailing{}}
+	vaultCreates := `{"key":"vaulter-creates","when":{"all":[{"field":"$request.handler","eq":"vaulter"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
+	table := `{"name":"vaults","resource":"seed_vault","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + vaultCreates + `]}}`
+	optsWith := func(record string) []Option {
+		_, plug := WithPlugin(Plugin{Name: "vaulter", Schemas: []Interface{seedVault{}}})
+		return []Option{plug, WithSeed([]byte("[" + table + `,{"name":"first-vault","resource":"seed_vault","record":` + record + `}]`))}
+	}
+	bad := optsWith(`{"label":"a","pin":"1234-plain"}`)
+	for _, args := range [][]string{{"ddl"}, {"init", "--owner", "ann"}} {
+		var o, e syncBuffer
+		if code := run(context.Background(), args, pgEnv(t, schemas), nil, &o, &e, schemas, bad...); code != 2 || !strings.Contains(e.String(), "first-vault") || !strings.Contains(e.String(), `"pin"`) {
+			t.Errorf("%v: exit %d, %q, want 2 naming the entry first-vault and the field pin", args, code, e.String())
+		}
+	}
+	good := optsWith(`{"label":"a"}`)
+	if err := startOn(t, pgDB(t, schemas, good...), schemas, good); err != nil {
+		t.Errorf("the record without the secret: %v", err)
+	}
+}
+
+// Go test 6: the same type in the app's list and in a plugin's Schemas is one resource: the app's, with no second declaration; the plugin is
+// still the maker of its records.
+func TestAPluginSchemaTheAppListsItselfIsOneResource(t *testing.T) {
+	t.Parallel()
+	schemas := []Interface{Mailing{}, seedBadge{}}
+	opts := badgerOpts(badgeTable(badgerCreates), badgeRecord)
+	u := pgDB(t, schemas, opts...)
+	if err := startOn(t, u, schemas, opts); err != nil {
+		t.Fatalf("the same type in both lists: %v", err)
+	}
+	if got := badgeCodes(t, u); len(got) != 1 || got[0] != "A-1" {
+		t.Errorf("the record of a resource the app lists too: %v, want [A-1]", got)
+	}
+}
+
+// Go test 7: a later start names each seed record as first-install data that it does not make again, so a record added by a later release
+// is not skipped silently.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
+func TestALaterStartSaysItDoesNotMakeEachSeedRecordAgain(t *testing.T) {
+	schemas := []Interface{Mailing{}}
+	opts := badgerOpts(badgeTable(badgerCreates), badgeRecord)
+	u := pgDB(t, schemas, opts...)
+	if err := startOn(t, u, schemas, opts); err != nil {
+		t.Fatal(err)
+	}
+	var logs syncBuffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	if err := startOn(t, u, schemas, opts); err != nil {
+		t.Fatal(err)
+	}
+	if out := logs.String(); !strings.Contains(out, "first-install data") || !strings.Contains(out, "first-badge") {
+		t.Errorf("the later start logged %q, want a line naming the record first-badge as first-install data", out)
+	}
+}
+
+// ---- seed_twice ----
+
+// WithSeed may be given more than once (the app and a module that keeps a resource of its own): the entries are taken in the
+// order given; a resource or a name seeded twice stops the start (exit 2) naming both entries.
+
+var seedSchemas = []Interface{Lobby{}, Mailing{}}
+
+// seededOn opens the app of seedSchemas with opts over a PostgreSQL database of its own (store is not read; the test is skipped when no
+// PostgreSQL answers), with a pool of its own on it, and gives the URL of that database.
+func seededOn(t *testing.T, store string, opts ...Option) (*App, string) {
+	t.Helper()
+	u := scratch(t)
+	var o, e syncBuffer
+	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &o, &e, seedSchemas, opts...); code != 0 {
+		t.Fatalf("ddl: %d %s", code, e.String())
+	}
+	exec(t, u, o.String())
+	pool, err := pgxpool.New(context.Background(), u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	a, err := New(seedSchemas, append(opts, WithPool(pool))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	return a, u
+}
+
+// Two WithSeed, one resource each: both tables are in force after the start, the second does not drop the first.
+func TestSeedTwiceConcatenated(t *testing.T) {
+	t.Parallel()
+	a, _ := seededOn(t, "postgres", WithSeed(lobbySeed(anyoneCreates)), WithSeed(mailingSeed(anyoneCreates)))
+	ann := Principal{Actor: "ann", Kind: KindPerson}
+	for _, resource := range []string{"lobby", "mailing"} {
+		ask := Request{Resource: resource, Op: OpCreate, New: map[string]any{"title": "x"}}
+		if err := Allowed(a.carry(t.Context()), ask, ann); err != nil {
+			t.Errorf("%s: its table is not in force: %v", resource, err)
+		}
+	}
+}
+
+// What `z0 generate dir/...` writes is a []Option of one WithSeed per module seed file: two module files that seed one resource stop the
+// start, and the error names both entries ("WithSeed i, entry k", the i-th comment of the generated Seed).
+func TestSeedOfTwoModulesSameResource(t *testing.T) {
+	t.Parallel()
+	again := []byte(strings.Replace(string(lobbySeed(anyoneCreates)), `"lobbies"`, `"lobbies-b"`, 1))
+	seed := []Option{WithSeed(lobbySeed(anyoneCreates)), WithSeed(again)}
+	_, err := pgNew(t, seedSchemas, seed...)
+	if err == nil || !strings.Contains(err.Error(), "WithSeed 1, entry 1") || !strings.Contains(err.Error(), "WithSeed 2, entry 1") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// One resource seeded twice, or one name given twice, is a setup error (exit 2) of every command that reads the seed, and the message names
+// both entries.
+func TestSeedSameResourceTwice(t *testing.T) {
+	t.Parallel()
+	again := []byte(strings.Replace(string(lobbySeed(anyoneCreates)), `"lobbies"`, `"lobbies-again"`, 1))
+	sameName := []byte(strings.Replace(string(mailingSeed(anyoneCreates)), `"mailings"`, `"lobbies"`, 1))
+	for name, c := range map[string]struct {
+		opts []Option
+		want []string
+	}{
+		"a resource": {[]Option{WithSeed(lobbySeed(anyoneCreates)), WithSeed(again)}, []string{`"lobby"`, `"lobbies"`, `"lobbies-again"`, "WithSeed 1", "WithSeed 2"}},
+		"a name":     {[]Option{WithSeed(lobbySeed(anyoneCreates)), WithSeed(sameName)}, []string{`"lobbies"`, `"lobby"`, `"mailing"`, "WithSeed 1", "WithSeed 2"}},
+	} {
+		if _, err := pgNew(t, seedSchemas, c.opts...); err == nil {
+			t.Errorf("%s: New started", name)
+		} else {
+			for _, w := range c.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("%s: the error does not name %s: %v", name, w, err)
+				}
+			}
+		}
+		for _, args := range [][]string{{"serve"}, {"ddl"}, {"init", "--owner", "ann"}} {
+			var o, e syncBuffer
+			if code := run(context.Background(), args, pgEnv(t, seedSchemas), nil, &o, &e, seedSchemas, c.opts...); code != 2 || !strings.Contains(e.String(), "WithSeed") {
+				t.Errorf("%s, %v: exit %d, %q", name, args, code, e.String())
+			}
+		}
+	}
+}
+
+// ---- unless ----
+
+// A Slipnote is read by anyone but its creator, and, while it has an approver, only when the approver is not the reader.
+type Slipnote struct{ Schema }
+
+func (Slipnote) Fields() []Field {
+	return []Field{String("title").MaxLen(30), String("approver").MaxLen(20).Optional().Filter()}
+}
+
+// slipnoteRows: a reader is denied the record they created or approve (an OR of two atoms, NULL where the approver is empty), a signed-in
+// actor does the rest.
+const slipnoteRows = `[{"key":"not-mine","when":{"all":[{"field":"$request.action","in":["get","list"]},` +
+	`{"any":[{"field":"created_by","eq":{"ref":"$actor.id"}},{"field":"approver","eq":{"ref":"$actor.id"}}]}]},"then":{"effect":"deny"}},` +
+	`{"key":"signed-in","when":{"field":"$actor.present","eq":true},"then":{"effect":"allow"}}]`
+
+// A get and a list give the same answer for every record: a deny that is an OR of two atoms keeps what is definitely not denied, and a
+// record whose deny field is empty is denied.
+func TestUnlessGetAndListAgreeOnEveryRecord(t *testing.T) {
+	t.Parallel()
+	a, err := pgNew(t, []Interface{Slipnote{}}, append(allowAllSeed([]Interface{Slipnote{}}), WithMiddleware(stampUser(&trail{}, "auth")))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(a)
+	t.Cleanup(func() { ts.Close(); a.Close() })
+	do := func(user, method, path, body string) (int, string) {
+		req, _ := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-User", user)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(b)
+	}
+	make1 := func(user, body string) string {
+		c, b := do(user, "POST", "/slipnotes", body)
+		if c != 201 {
+			t.Fatalf("create %s: %d %s", body, c, b)
+		}
+		return idOf(t, b)
+	}
+	// by whom, with which approver: the deny of alice is created_by = alice OR approver = alice
+	mine := make1("alice", `{"title":"mine","approver":"bob"}`)         // creator is alice: true OR false, denied
+	approved := make1("bob", `{"title":"approved","approver":"alice"}`) // false OR true, denied
+	open := make1("bob", `{"title":"open"}`)                            // false OR NULL, unknown, denied
+	cleared := make1("bob", `{"title":"cleared","approver":"carol"}`)   // false OR false, kept
+	got, list := do("alice", "GET", "/slipnotes", "")
+	if got != 200 {
+		t.Fatalf("list: %d %s", got, list)
+	}
+	for id, want := range map[string]bool{mine: false, approved: false, open: false, cleared: true} {
+		code, _ := do("alice", "GET", "/slipnotes/"+id, "")
+		if inList := strings.Contains(list, id); inList != want || (code == 200) != want {
+			t.Errorf("record %s: listed %v, got %d, want kept %v", id, inList, code, want)
+		}
+	}
+}
+
+// ---- unstored ----
+
+// Lobby has no table: only z0.Allowed and the permission tables see it.
+type Lobby struct{ Schema }
+
+func (Lobby) Fields() []Field { return []Field{String("title").MaxLen(20).Default("")} }
+func (Lobby) Unstored() bool  { return true }
+
+func lobbySeed(rows ...string) []byte {
+	return []byte(`[{"name":"lobbies","resource":"lobby","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},` +
+		`{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}]`)
+}
+
+// An Unstored resource has no table in the DDL, no route, no OpenAPI path, no link of the entry (so /mcp, which reads the entry,
+// cannot reach it), and no operation in the catalogue, whose vocabulary still names it.
+func TestUnstoredHasNoTableNoRouteNoPath(t *testing.T) {
+	t.Parallel()
+	code, ddl, e := do(t, pgEnv(t, []Interface{Lobby{}, Mailing{}}), []Interface{Lobby{}, Mailing{}}, "ddl")
+	if code != 0 || strings.Contains(ddl, `"lobbies"`) || !strings.Contains(ddl, `"mailings"`) {
+		t.Errorf("ddl: exit %d, %s\n%s", code, e, ddl)
+	}
+	a, err := pgNew(t, []Interface{Lobby{}, Mailing{}}, WithSeed(lobbySeed(anyoneCreates)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	ts := httptest.NewServer(a)
+	defer ts.Close()
+	get := func(path, accept string) (int, string) {
+		req, _ := http.NewRequest("GET", ts.URL+path, nil)
+		req.Header.Set("Accept", accept)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(b)
+	}
+	if c, b := get("/lobbies", "application/json"); c != http.StatusNotFound {
+		t.Errorf("GET /lobbies: %d %s", c, b)
+	}
+	if c, b := send(t, "POST", ts.URL+"/lobbies", `{"title":"x"}`, ""); c != http.StatusNotFound {
+		t.Errorf("POST /lobbies: %d %s", c, b)
+	}
+	if c, b := send(t, "POST", ts.URL+"/batch", `{"operations":[{"resource":"lobbies","op":"create","body":{"title":"x"}}]}`, ""); c != http.StatusBadRequest {
+		t.Errorf("a batch create of a lobby: %d %s", c, b)
+	}
+	if _, spec := get("/openapi.json", "application/json"); strings.Contains(spec, "lobbies") || strings.Contains(spec, `"lobby"`) || !strings.Contains(spec, "/mailings") {
+		t.Errorf("the OpenAPI document names the lobby, or not the mailing")
+	}
+	if _, doc := get("/", "application/vnd.z0+json"); strings.Contains(doc, "lobb") || !strings.Contains(doc, "/mailings") {
+		t.Errorf("the entry: %s", doc)
+	}
+	_, cat := get("/catalogue.json", "application/json")
+	var c struct {
+		Operations []struct{ Resource string }
+		Resources  []struct{ Name string }
+	}
+	if err := json.Unmarshal([]byte(cat), &c); err != nil {
+		t.Fatal(err)
+	}
+	named := false
+	for _, r := range c.Resources {
+		named = named || r.Name == "lobby"
+	}
+	for _, o := range c.Operations {
+		if o.Resource == "lobby" {
+			t.Errorf("the catalogue lists an operation of the lobby")
+		}
+	}
+	if !named {
+		t.Error("the catalogue's vocabulary does not name the lobby")
+	}
+	cs := mcpSession(t, ts.URL+"/mcp")
+	if text, _ := tool(t, cs, "open", nil); strings.Contains(text, "lobb") {
+		t.Errorf("/mcp reaches the lobby: %s", text)
+	}
+}
+
+// Kiosk is Unstored but declares what needs a table or a route: an edge, a file, Writers and an action.
+type Kiosk struct{ Schema }
+
+func (Kiosk) Fields() []Field {
+	return []Field{File("doc").MaxSize(1024).Accept("text/plain"), Enum("state").Values("a", "b").Default("a")}
+}
+func (Kiosk) Edges() []Edge     { return []Edge{To("mailing", Mailing{})} }
+func (Kiosk) Unstored() bool    { return true }
+func (Kiosk) Writers() bool     { return true }
+func (Kiosk) Actions() []Action { return []Action{Act("close").Sets("state", "b").From("a")} }
+
+// Stay has an edge to the Unstored Lobby, which has no table to refer to.
+type Stay struct{ Schema }
+
+func (Stay) Fields() []Field { return []Field{String("title").MaxLen(20).Default("")} }
+func (Stay) Edges() []Edge   { return []Edge{To("lobby", Lobby{})} }
+
+// New refuses an Unstored resource that is an edge's target or declares an edge, a file, Writers or moves: one fault each,
+// naming all it declares.
+func TestUnstoredRefusesWhatNeedsATable(t *testing.T) {
+	t.Parallel()
+	_, err := pgNew(t, []Interface{Kiosk{}, Mailing{}})
+	if err == nil || strings.Count(err.Error(), "Unstored") != 1 {
+		t.Fatalf("a kiosk: %v", err)
+	}
+	for _, s := range []string{"edge mailing", "file doc", "Writers", "action close"} {
+		if !strings.Contains(err.Error(), s) {
+			t.Errorf("the fault does not name %s: %v", s, err)
+		}
+	}
+	if _, err := pgNew(t, []Interface{Lobby{}, Stay{}}); err == nil || !strings.Contains(err.Error(), "edge lobby of stay") {
+		t.Errorf("an edge to a lobby: %v", err)
+	}
+}
+
+// A permission table judges an Unstored resource through z0.Allowed; with no table in force it is closed.
+func TestUnstoredIsJudgedByItsTable(t *testing.T) {
+	t.Parallel()
+	ask := Request{Resource: "lobby", Op: OpCreate, New: map[string]any{"title": "x"}}
+	ann := Principal{Actor: "ann", Kind: KindPerson}
+	for name, opts := range map[string][]Option{"a row": {WithSeed(lobbySeed(anyoneCreates))}, "no table": nil} {
+		a, err := pgNew(t, []Interface{Lobby{}, Mailing{}}, opts...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = Allowed(a.carry(t.Context()), ask, ann)
+		if want := name == "a row"; (err == nil) != want || !want && !errors.Is(err, ErrForbidden) {
+			t.Errorf("%s: %v", name, err)
+		}
+		a.Close()
+	}
+}
+
+// On PostgreSQL the app starts on the tables of its DDL, which hold none for an Unstored resource, and z0.Allowed refuses it with no
+// table in force.
+func TestUnstoredStartsWithNoTableOnPostgreSQL(t *testing.T) {
+	t.Parallel()
+	u := scratch(t)
+	code, ddl, _ := do(t, envOf(), []Interface{Lobby{}, Mailing{}}, "ddl")
+	if code != 0 {
+		t.Fatalf("ddl: %d", code)
+	}
+	exec(t, u, ddl)
+	pool, err := pgxpool.New(context.Background(), u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	a, err := New([]Interface{Lobby{}, Mailing{}}, WithPool(pool))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	var none bool
+	if err := pool.QueryRow(context.Background(), `SELECT to_regclass('"lobbies"') IS NULL`).Scan(&none); err != nil || !none {
+		t.Errorf("a table of lobbies: %v %v", none, err)
+	}
+	if err := Allowed(a.carry(t.Context()), Request{Resource: "lobby", Op: OpCreate, New: map[string]any{"title": "x"}}, Principal{Actor: "ann", Kind: KindPerson}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("no table in force: %v", err)
+	}
+}
+
+// WriteStepUp is the 401 of RFC 9470 section 3: the challenge and the problem carry acr_values, max_age, or both, and the metadata
+// document under WithAuth.
+func TestWriteStepUp(t *testing.T) {
+	t.Parallel()
+	const mfa = "http://schemas.openid.net/pape/policies/2007/06/multi-factor"
+	for _, c := range []struct {
+		name, acr string
+		age       int
+		meta      bool
+		header    string
+		body      map[string]any
+	}{
+		{"acr", mfa, -1, true, `Bearer error="insufficient_user_authentication", acr_values="` + mfa + `", resource_metadata="https://api.example/.well-known/oauth-protected-resource"`, map[string]any{"acr_values": mfa}},
+		{"max_age", "", 0, true, `Bearer error="insufficient_user_authentication", max_age="0", resource_metadata="https://api.example/.well-known/oauth-protected-resource"`, map[string]any{"max_age": 0.0}},
+		{"both", mfa, 600, false, `Bearer error="insufficient_user_authentication", acr_values="` + mfa + `", max_age="600"`, map[string]any{"acr_values": mfa, "max_age": 600.0}},
+		{"quoted", `a"b\c`, -1, false, `Bearer error="insufficient_user_authentication", acr_values="a\"b\\c"`, map[string]any{"acr_values": `a"b\c`}},
+	} {
+		req := httptest.NewRequest("GET", "/x", nil)
+		if c.meta {
+			req = req.WithContext(rest.WithMetadata(req.Context(), "https://api.example/.well-known/oauth-protected-resource"))
+		}
+		w := httptest.NewRecorder()
+		WriteStepUp(w, req, c.acr, c.age)
+		if w.Code != http.StatusUnauthorized || w.Header().Get("WWW-Authenticate") != c.header || w.Header().Get("Cache-Control") != "no-store" ||
+			w.Header().Get("Content-Type") != "application/problem+json" {
+			t.Errorf("%s: %d %q %v", c.name, w.Code, w.Header().Get("WWW-Authenticate"), w.Header())
+		}
+		var body map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if body["code"] != "insufficient_user_authentication" || body["status"] != 401.0 || body["acr_values"] != c.body["acr_values"] || body["max_age"] != c.body["max_age"] {
+			t.Errorf("%s: the problem %v", c.name, body)
+		}
+	}
+}
+
+// ---- versions ----
+
+// A version of a decision or a flow is immutable; the parent names the version in force by an Immutable edge that only its activate action
+// writes, with If-Match, judged by the parent's table in force.
+
+// verKind is one of the two users of the version frame.
+type verKind struct {
+	name, parent, version, resource, key, content string // paths, the resource of a version, the field naming the parent, the content field
+	a, b                                          string // two contents that differ
+}
+
+var verKinds = []verKind{
+	{"decision", "/decisions", "/decision_versions", "decision_version", "decision_id", "table",
+		`{"hit":"FIRST","outputs":[{"name":"n","type":"int"}],"default":{"n":7},"rows":[]}`, `{"hit":"FIRST","outputs":[{"name":"n","type":"int"}],"default":{"n":8},"rows":[]}`},
+	{"flow", "/flows", "/flow_versions", "flow_version", "flow_id", "definition",
+		`{"steps":[{"stepId":"d","delay":"1h"}]}`, `{"steps":[{"stepId":"b","delay":"2h"}]}`},
+}
+
+// VerPoke is a resource whose create Hook writes a version through its Writer, as a Hook of an app could.
+type VerPoke struct{ Schema }
+
+func (VerPoke) Fields() []Field {
+	return []Field{String("resource").MaxLen(40), String("target").MaxLen(36), JSON("patch")}
+}
+
+func (VerPoke) Hook() Hook {
+	return func(ctx context.Context, req Request, rec map[string]any) error {
+		if req.Op != OpCreate {
+			return nil
+		}
+		patch, _ := rec["patch"].(map[string]any)
+		return WriterFrom(ctx).Patch(rec["resource"].(string), rec["target"].(string), patch)
+	}
+}
+
+// withOpenVerPoke opens ver_poke to every request.
+func withOpenVerPoke() Option {
+	b, _ := json.Marshal([]map[string]any{{"name": "allow-ver_poke", "resource": "ver_poke", "table": tableOf("[" + allowRow + "]")}})
+	return WithSeed(b)
+}
+
+// verEnv is one app of a test, served for one kind, with the person ann.
+type verEnv struct {
+	t   *testing.T
+	app *App
+	url string
+	k   verKind
+	seq int
+}
+
+// newVerEnv is an app with the rules given, or with every rule open.
+func newVerEnv(t *testing.T, mk appMaker, k verKind, rules ...Option) *verEnv {
+	t.Helper()
+	if rules == nil {
+		rules = []Option{withOpenRules(), withOpenFlowRules()}
+	}
+	app, ts := mk(t, []Interface{VerPoke{}}, append(rules, withOpenVerPoke(), asAnn)...)
+	return &verEnv{t: t, app: app, url: ts.URL, k: k}
+}
+
+// noActivate is the rules of an app that lets every request of ann through but the activate of a decision and of a flow.
+func noActivate() []Option {
+	deny := `[{"key":"no-activate","when":{"field":"$request.action","eq":"activate"},"then":{"effect":"deny"}},` + allowRow + `]`
+	var ts []map[string]any
+	for _, r := range append([]string{"decision", "decision_version"}, flowResources...) {
+		rows := "[" + allowRow + "]"
+		if r == "decision" || r == "flow" {
+			rows = deny
+		}
+		ts = append(ts, map[string]any{"name": "allow-" + r, "resource": r, "table": tableOf(rows)})
+	}
+	b, _ := json.Marshal(ts)
+	return []Option{WithSeed(b)}
+}
+
+func (e *verEnv) do(method, path, body string, h ...string) (int, string) {
+	e.t.Helper()
+	code, _, b := hdo(e.t, method, e.url+path, body, h...)
+	return code, b
+}
+
+// match is the If-Match header of the record at path as it is now.
+func (e *verEnv) match(path string) []string {
+	e.t.Helper()
+	_, h, _ := hdo(e.t, "GET", e.url+path, "")
+	return []string{"If-Match", h.Get("ETag")}
+}
+
+func (e *verEnv) raw(path string) string {
+	e.t.Helper()
+	code, b := e.do("GET", path, "")
+	if code != 200 {
+		e.t.Fatalf("GET %s: %d %s", path, code, b)
+	}
+	return b
+}
+
+func (e *verEnv) get(path string) map[string]any {
+	e.t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(e.raw(path)), &m); err != nil {
+		e.t.Fatal(err)
+	}
+	return m
+}
+
+func (e *verEnv) post(path, body string) string {
+	e.t.Helper()
+	code, b := e.do("POST", path, body)
+	var r struct{ ID string }
+	if err := json.Unmarshal([]byte(b), &r); code != 201 || err != nil {
+		e.t.Fatalf("POST %s %s: %d %s", path, body, code, b)
+	}
+	return r.ID
+}
+
+// parent makes a parent with a name of its own.
+func (e *verEnv) parent() string {
+	e.seq++
+	return e.post(e.k.parent, `{"name":"p`+strconv.Itoa(e.seq)+`"}`)
+}
+
+func (e *verEnv) version(p, content string) string {
+	return e.post(e.k.version, `{"`+e.k.key+`":"`+p+`","`+e.k.content+`":`+content+`}`)
+}
+
+func (e *verEnv) pointer(p string) any { return e.get(e.k.parent + "/" + p)["active_version_id"] }
+
+// activate posts the activate action of p with the body and the ETag p has now.
+func (e *verEnv) activate(p, body string) (int, string) {
+	e.t.Helper()
+	return e.do("POST", e.k.parent+"/"+p+"/activate", body, e.match(e.k.parent+"/"+p)...)
+}
+
+func (e *verEnv) activateOK(p, v string) {
+	e.t.Helper()
+	if code, b := e.activate(p, `{"active_version_id":"`+v+`"}`); code != 200 {
+		e.t.Fatalf("activate %s: %d %s", v, code, b)
+	}
+}
+
+func eachKind(t *testing.T, test func(*testing.T, *verEnv)) { eachKindWith(t, nil, test) }
+
+// eachKindWith is eachKind on an app with the rules given.
+func eachKindWith(t *testing.T, rules []Option, test func(*testing.T, *verEnv)) {
+	for _, k := range verKinds {
+		t.Run(k.name, func(t *testing.T) {
+			onPostgres(t, func(t *testing.T, mk appMaker) { test(t, newVerEnv(t, mk, k, rules...)) })
+		})
+	}
+}
+
+func obj(s string) map[string]any {
+	var m map[string]any
+	_ = json.Unmarshal([]byte(s), &m)
+	return m
+}
+
+// TestAVersionIsNeverWritten: a version, in force or not, refuses every write but create and delete, by every road; its row is unchanged.
+func TestAVersionIsNeverWritten(t *testing.T) {
+	t.Parallel()
+	eachKind(t, func(t *testing.T, e *verEnv) {
+		k := e.k
+		p := e.parent()
+		v, w := e.version(p, k.a), e.version(p, k.b)
+		e.activateOK(p, v)
+		for _, id := range []string{v, w} { // the version in force, and one that is not
+			path := k.version + "/" + id
+			before := e.raw(path)
+			refused := func(road string, code int, body string) {
+				t.Helper()
+				if code < 400 || code >= 500 && !strings.Contains(road, "mcp") || strings.Contains(body, `"status":200`) {
+					t.Errorf("%s of %s: %d %.200s, want a refusal", road, id, code, body)
+				}
+			}
+			c, b := e.do("PATCH", path, `{"`+k.content+`":`+k.b+`}`, append(e.match(path), "Content-Type", "application/merge-patch+json")...)
+			refused("PATCH", c, b)
+			c, b = e.do("PUT", path, `{"`+k.key+`":"`+p+`","`+k.content+`":`+k.b+`}`, e.match(path)...)
+			refused("PUT", c, b)
+			c, b = e.do("POST", path+"/restore", "", e.match(path)...)
+			refused("restore", c, b)
+			for _, op := range []string{"patch", "update"} {
+				c, b = e.do("POST", "/batch", `{"operations":[{"resource":"`+k.version[1:]+`","op":"`+op+`","id":"`+id+`","if_match":1,"body":{"`+k.key+`":"`+p+`","`+k.content+`":`+k.b+`}}]}`)
+				refused("batch "+op, c, b)
+			}
+			// MCP: the control is not offered, or refused
+			cs := mcpSession(t, e.url+"/mcp")
+			for _, control := range []string{"update", "patch"} {
+				text, isErr := tool(t, cs, "run", map[string]any{"href": path, "control": control, "input": obj(`{"` + k.content + `":` + k.b + `}`)})
+				if !isErr && strings.Contains(text, `"status":200`) {
+					t.Errorf("MCP %s of %s: %.200s", control, id, text)
+				}
+			}
+			// a Do: Tx.Patch, Tx.Update, Tx.Restore
+			ctx := e.app.Context(t.Context())
+			for name, f := range map[string]func(Tx) error{
+				"Tx.Patch": func(tx Tx) error { _, err := tx.Patch(k.resource, id, obj(`{"`+k.content+`":`+k.b+`}`)); return err },
+				"Tx.Update": func(tx Tx) error {
+					_, err := tx.Update(k.resource, id, obj(`{"`+k.key+`":"`+p+`","`+k.content+`":`+k.b+`}`))
+					return err
+				},
+				"Tx.Restore": func(tx Tx) error { _, err := tx.Restore(k.resource, id); return err },
+			} {
+				if err := Do(ctx, As(Principal{Actor: "ann", Kind: KindPerson}), f); err == nil {
+					t.Errorf("%s of %s: no error", name, id)
+				}
+			}
+			// a Hook's Writer
+			c, b = e.do("POST", "/ver_pokes", `{"resource":"`+k.resource+`","target":"`+id+`","patch":{"`+k.content+`":`+k.b+`}}`)
+			refused("Writer", c, b)
+			if after := e.raw(path); after != before {
+				t.Errorf("the version %s changed:\n%s\n%s", id, before, after)
+			}
+		}
+	})
+}
+
+// TestThePointerMovesByActivateAlone: the pointer is written by the action of the parent: no PATCH, PUT or create names it; the action
+// refuses null, the version in force, another parent's version and a version that is not there.
+func TestThePointerMovesByActivateAlone(t *testing.T) {
+	t.Parallel()
+	eachKind(t, func(t *testing.T, e *verEnv) {
+		k := e.k
+		p, q := e.parent(), e.parent()
+		v, w, other := e.version(p, k.a), e.version(p, k.b), e.version(q, k.a)
+		e.activateOK(p, v)
+		path := k.parent + "/" + p
+		name, _ := e.get(path)["name"].(string)
+		if c, b := e.do("PATCH", path, `{"active_version_id":"`+w+`"}`, append(e.match(path), "Content-Type", "application/merge-patch+json")...); c != 400 || !strings.Contains(b, "immutable") {
+			t.Errorf("PATCH of the pointer: %d %.200s, want 400 immutable", c, b)
+		}
+		if c, b := e.do("PUT", path, `{"name":"`+name+`","active_version_id":"`+w+`"}`, e.match(path)...); c != 400 || !strings.Contains(b, "immutable") {
+			t.Errorf("PUT of the pointer: %d %.200s, want 400 immutable", c, b)
+		}
+		if c, b := e.do("PUT", path, `{"name":"`+name+`"}`, e.match(path)...); c != 400 || !strings.Contains(b, "immutable") { // omitting it is changing it
+			t.Errorf("PUT that omits the pointer: %d %.200s, want 400 immutable", c, b)
+		}
+		for i, id := range []string{v, w, other} { // a create naming any version: of this parent or another's
+			if c, b := e.do("POST", k.parent, `{"name":"c`+strconv.Itoa(i)+`","active_version_id":"`+id+`"}`); c < 400 || c >= 500 {
+				t.Errorf("create naming %s: %d %.200s, want a 4xx", id, c, b)
+			}
+		}
+		for what, body := range map[string]string{
+			"another parent's version": `{"active_version_id":"` + other + `"}`,
+			"null":                     `{"active_version_id":null}`,
+			"the version in force":     `{"active_version_id":"` + v + `"}`,
+			"no version":               `{}`,
+			"a version not there":      `{"active_version_id":"5b7c0f0e-3a0e-4f35-9d1a-0d6a3a4f9a11"}`,
+		} {
+			if c, b := e.activate(p, body); c < 400 || c >= 500 {
+				t.Errorf("activate with %s: %d %.200s, want a 4xx", what, c, b)
+			}
+		}
+		if got := e.pointer(p); got != v {
+			t.Errorf("the pointer is %v, want %s: nothing above moved it", got, v)
+		}
+		e.activateOK(p, w)
+		if got := e.pointer(p); got != w {
+			t.Errorf("the pointer is %v after the activate of %s", got, w)
+		}
+	})
+}
+
+// TestARefusedActivateLearnsNothingOfTheVersion: a caller who may get the parent but whose table refuses activate is answered 403 whatever
+// version it names: one of this parent, another parent's, one that is not there (no 422 that tells them apart).
+func TestARefusedActivateLearnsNothingOfTheVersion(t *testing.T) {
+	t.Parallel()
+	eachKindWith(t, noActivate(), func(t *testing.T, e *verEnv) {
+		k := e.k
+		p, q := e.parent(), e.parent()
+		v, other := e.version(p, k.a), e.version(q, k.a)
+		for what, id := range map[string]string{"its own version": v, "another parent's": other, "none there": "5b7c0f0e-3a0e-4f35-9d1a-0d6a3a4f9a11", "null": ""} {
+			body := `{"active_version_id":"` + id + `"}`
+			if id == "" {
+				body = `{"active_version_id":null}`
+			}
+			if c, b := e.activate(p, body); c != 403 {
+				t.Errorf("activate naming %s: %d %.200s, want 403", what, c, b)
+			}
+		}
+		if got := e.pointer(p); got != nil {
+			t.Errorf("the pointer is %v after refused activates", got)
+		}
+	})
+}
+
+// TestTwoActivatesOneRevision: two activates with one If-Match end with one 200 and one 412; without If-Match the answer is 428.
+func TestTwoActivatesOneRevision(t *testing.T) {
+	t.Parallel()
+	eachKind(t, func(t *testing.T, e *verEnv) {
+		k := e.k
+		for range 6 {
+			p := e.parent()
+			a, b := e.version(p, k.a), e.version(p, k.b)
+			path := k.parent + "/" + p
+			tag := e.match(path)
+			codes := make([]int, 2)
+			var wg sync.WaitGroup
+			for i, v := range []string{a, b} {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					codes[i], _ = e.do("POST", path+"/activate", `{"active_version_id":"`+v+`"}`, tag...)
+				}()
+			}
+			wg.Wait()
+			slices.Sort(codes)
+			if codes[0] != 200 || codes[1] != http.StatusPreconditionFailed {
+				t.Fatalf("two activates of one revision answered %v, want [200 412]", codes)
+			}
+			if got := e.pointer(p); got != a && got != b {
+				t.Errorf("the pointer is %v", got)
+			}
+		}
+		p := e.parent()
+		v := e.version(p, k.a)
+		if c, b := e.do("POST", k.parent+"/"+p+"/activate", `{"active_version_id":"`+v+`"}`); c != http.StatusPreconditionRequired {
+			t.Errorf("activate without If-Match: %d %.200s, want 428", c, b)
+		}
+	})
+}
+
+// TestActivateCrossingDeleteOfV: an activate of V and a delete of V that cross never leave a pointer to a deleted V.
+func TestActivateCrossingDeleteOfV(t *testing.T) {
+	t.Parallel()
+	eachKind(t, func(t *testing.T, e *verEnv) {
+		k := e.k
+		for range 12 {
+			p := e.parent()
+			v1, v2 := e.version(p, k.a), e.version(p, k.b)
+			e.activateOK(p, v1)
+			path, vpath := k.parent+"/"+p, k.version+"/"+v2
+			ptag, vtag := e.match(path), e.match(vpath)
+			var act, del int
+			var wg sync.WaitGroup
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				act, _ = e.do("POST", path+"/activate", `{"active_version_id":"`+v2+`"}`, ptag...)
+			}()
+			go func() { defer wg.Done(); del, _ = e.do("DELETE", vpath, "", vtag...) }()
+			wg.Wait()
+			if act == 200 && del < 300 {
+				t.Errorf("the activate (%d) and the delete (%d) of %s both went through", act, del, v2)
+			}
+			if code, _ := e.do("GET", vpath, ""); e.pointer(p) == v2 && code != 200 {
+				t.Fatalf("the pointer names %s, which answers %d: a pointer to a deleted version", v2, code)
+			}
+		}
+	})
+}
+
+// TestDeleteOfTheVersionInForce: the version in force is 409 referenced; any other is deleted.
+func TestDeleteOfTheVersionInForce(t *testing.T) {
+	t.Parallel()
+	eachKind(t, func(t *testing.T, e *verEnv) {
+		k := e.k
+		p := e.parent()
+		v, w := e.version(p, k.a), e.version(p, k.b)
+		e.activateOK(p, v)
+		if c, b := e.do("DELETE", k.version+"/"+v, "", e.match(k.version+"/"+v)...); c != 409 || !strings.Contains(b, "referenced") {
+			t.Errorf("delete of the version in force: %d %.200s, want 409 referenced", c, b)
+		}
+		if c, b := e.do("DELETE", k.version+"/"+w, "", e.match(k.version+"/"+w)...); c != 204 {
+			t.Errorf("delete of another version: %d %.200s, want 204", c, b)
+		}
+	})
+}
+
+// TestRollbackIsActivateOfAnOldVersion: an old version is put in force again by the same action, then the version after it is not in force.
+func TestRollbackIsActivateOfAnOldVersion(t *testing.T) {
+	t.Parallel()
+	eachKind(t, func(t *testing.T, e *verEnv) {
+		k := e.k
+		p := e.parent()
+		v1, v2 := e.version(p, k.a), e.version(p, k.b)
+		for _, v := range []string{v1, v2, v1} {
+			e.activateOK(p, v)
+			if got := e.pointer(p); got != v {
+				t.Fatalf("the pointer is %v, want %s", got, v)
+			}
+		}
+		if c, _ := e.do("DELETE", k.version+"/"+v2, "", e.match(k.version+"/"+v2)...); c != 204 {
+			t.Errorf("the version rolled back from is not in force: delete answered %d, want 204", c)
+		}
+	})
+}
+
+// TestActivateIsJudgedByTheParentsTable: the table in force of decision judges the activate (a person it does not allow is refused), and the
+// Needs of a handler are asked of the table the activation would put in force.
+//
+//testhygiene:serial writes modSeen, package state other tests share
+func TestActivateIsJudgedByTheParentsTable(t *testing.T) {
+	_, opt := plugHandler(Handler{Name: "app_mod", Needs: []Need{{"mod_rowed", OpCreate}}})
+	a, _ := modApp(t, owned, opt)
+	ctx := a.Context(t.Context())
+	owner, bob := Principal{Actor: tableOwner, Kind: KindPerson}, Principal{Actor: "bob", Kind: KindPerson}
+	table := map[string]any{"hit": "FIRST", "outputs": []any{map[string]any{"name": "n", "type": "int"}}, "default": map[string]any{"n": 7}, "rows": []any{}}
+	var d, v, nd, nv string
+	if err := Do(ctx, As(owner), func(tx Tx) error {
+		rec, err := tx.Create("decision", map[string]any{"name": "judged"})
+		if err != nil {
+			return err
+		}
+		d, _ = rec["id"].(string)
+		ds, err := tx.List("decision", 1, Eq("resource", "mod_rowed"))
+		if err != nil || len(ds) != 1 {
+			return errors.Join(err, errors.New("no decision of mod_rowed"))
+		}
+		nd = ds[0]["id"].(string)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Do(ctx, As(owner), func(tx Tx) error { // a record is written once in a Do: the versions are made in another
+		rec, err := tx.Create("decision_version", map[string]any{"decision_id": d, "table": table})
+		if err != nil {
+			return err
+		}
+		v, _ = rec["id"].(string)
+		bad, err := tx.Create("decision_version", map[string]any{"decision_id": nd, "table": tableOf("[]")}) // no row: the handler's Need is unmet
+		nv, _ = bad["id"].(string)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	activate := func(who Principal, parent, version string) error {
+		return Do(ctx, As(who), func(tx Tx) error {
+			_, err := tx.Action("decision", parent, "activate", map[string]any{"active_version_id": version})
+			return err
+		})
+	}
+	if err := activate(bob, d, v); !errors.Is(err, ErrForbidden) && !errors.Is(err, ErrNotFound) { // bob may not even get the decision
+		t.Errorf("a person the table of decision does not allow activated: %v, want ErrForbidden or ErrNotFound", err)
+	}
+	if err := activate(owner, nd, nv); err == nil {
+		t.Errorf("a table that leaves a Need of a handler unmet was activated")
+	}
+	if err := activate(owner, d, v); err != nil {
+		t.Errorf("the owner's activate: %v", err)
 	}
 }

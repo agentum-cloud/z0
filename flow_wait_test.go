@@ -7,9 +7,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,6 +26,651 @@ import (
 	"github.com/agentum-cloud/z0/internal/outbox"
 	"github.com/agentum-cloud/z0/pgtest"
 )
+
+// ---- flow_each ----
+
+// The each step of the driver (laws FlowEach: snapshot_kept, snapshot_whole_or_incident, item_judged_at_send, items_in_order,
+// completed_item_paid_once, completed_never_resent). The list is the each rows of a batch; each item makes a refund (mk) and pays it (pay).
+
+// EachRow is a record of the list an each runs over.
+type EachRow struct{ Schema }
+
+func (EachRow) Fields() []Field {
+	return []Field{String("batch").MaxLen(10).Filter(), Int("amount").Min(0).Filter(), String("note").MaxLen(20)}
+}
+
+func init() { rowsOf[reflect.TypeOf(EachRow{})] = "[" + allowRow + "]" }
+
+const (
+	itemMk  = `{"stepId":"mk","operationId":"create_refund","requestBody":{"amount":"$item.amount","note":"$item.note"},"outputs":{"rid":"$response.body#/id"}}`
+	itemPay = `{"stepId":"pay","operationId":"pay_refund","parameters":{"id":"$steps.mk.rid"}}`
+)
+
+// BigRow is a record of a list that is more bytes than a snapshot may hold.
+type BigRow struct{ Schema }
+
+func (BigRow) Fields() []Field {
+	return []Field{String("batch").MaxLen(10).Filter(), String("blob").MaxLen(600000)}
+}
+
+func init() { rowsOf[reflect.TypeOf(BigRow{})] = "[" + allowRow + "]" }
+
+// itemMkU is itemMk with the undo that deletes the refund the item made.
+const itemMkU = `{"stepId":"mk","operationId":"create_refund","requestBody":{"amount":"$item.amount","note":"$item.note"},"outputs":{"rid":"$response.body#/id"},` +
+	`"compensate":{"operationId":"delete_refund","parameters":{"id":"$steps.mk.rid"}}}`
+
+// eachWorld is a flowWorld with the each rows, where an each runs over at most most records.
+func eachWorld(t *testing.T, mk appMaker, most string) *flowWorld {
+	t.Helper()
+	return worldOf(t, mk, []Interface{Refund{}, EachRow{}, BigRow{}}, owned, withOpenFlowRules(), asAnnUnlessOwner, plugSettings(sMax), withSource(map[string]string{"z0.flow.each_max": most}))
+}
+
+func (w *flowWorld) eachRows(batch string, amounts ...int) {
+	w.t.Helper()
+	for i, a := range amounts {
+		w.make("/each_rows", fmt.Sprintf(`{"batch":%q,"amount":%d,"note":"n%d"}`, batch, a, i))
+	}
+}
+
+// eachDef is a definition of the each "e" over the each rows of a batch, with the steps after it.
+func eachDef(batch, body string, after ...string) string {
+	return defOf(append([]string{eachStep(batch, body)}, after...)...)
+}
+
+// eachStep is the each step "e" over the each rows of a batch.
+func eachStep(batch, body string) string {
+	return `{"stepId":"e","each":{"operationId":"list_each_rows","parameters":{"batch":"` + batch + `"}},"steps":[` + body + `]}`
+}
+
+// eachRun makes a flow of the definition, grants it the refunds and starts a run.
+func (w *flowWorld) eachRun(def, key string) string {
+	w.t.Helper()
+	fid, vid := w.flow("each"+key, def)
+	w.rows(fid)
+	return w.start(fid, vid, "bob", "", key)
+}
+
+// snapAmounts are the amounts of the items of the snapshot of the each "e", in the order they run.
+func snapAmounts(w *flowWorld, run string) []int {
+	b, _ := json.Marshal(w.steps(run)["e:items"]["outcome"])
+	var o struct {
+		Ok struct{ Items []struct{ Amount int } }
+	}
+	_ = json.Unmarshal(b, &o)
+	var out []int
+	for _, it := range o.Ok.Items {
+		out = append(out, it.Amount)
+	}
+	return out
+}
+
+func bodyOf(r *http.Request) string {
+	b, _ := io.ReadAll(r.Body)
+	r.Body = io.NopCloser(bytes.NewReader(b))
+	return string(b)
+}
+
+func problem(rw http.ResponseWriter, status int, code string) {
+	rw.Header().Set("Content-Type", "application/problem+json")
+	rw.WriteHeader(status)
+	_ = json.NewEncoder(rw).Encode(map[string]any{"status": status, "code": code})
+}
+
+// TestEachOverTheBoundIsAnIncidentNeverAPrefix: a list of more records than each_max is the incident each_too_many, at the each, with no item row and no
+// send; a list of exactly the bound runs every item.
+func TestEachOverTheBoundIsAnIncidentNeverAPrefix(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := eachWorld(t, mk, "3")
+		w.eachRows("big", 1, 2, 3, 4)
+		w.eachRows("fit", 1, 2, 3)
+		run := w.eachRun(eachDef("big", itemMk+","+itemPay), "k1")
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		if r := w.run(run); r["incident_code"] != fl.IncidentEachTooMany || r["node"] != "e" {
+			t.Errorf("the incident is %v at %v", r["incident_code"], r["node"])
+		}
+		if st := w.steps(run); len(st) != 1 || codeOf(st["e:items"]) != fl.IncidentEachTooMany || len(w.refunds()) != 0 {
+			t.Errorf("rows %v, %d refunds: no item runs on a list that is too long", st, len(w.refunds()))
+		}
+		run = w.eachRun(eachDef("fit", itemMk+","+itemPay), "k2")
+		if got := w.ends(run); got != fl.RunCompleted || len(w.refunds()) != 3 {
+			t.Errorf("%s: %d refunds, rows %v", got, len(w.refunds()), w.steps(run))
+		}
+	})
+}
+
+// TestEachRunsOneItemAtATimeInOrder: the requests of the items are made in the order of the snapshot, the steps of one item before the next item.
+func TestEachRunsOneItemAtATimeInOrder(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		var mu sync.Mutex
+		var log []string
+		tap(t, func(next http.Handler, rw http.ResponseWriter, r *http.Request) {
+			if r.Method == "POST" && r.URL.Path == "/refunds" {
+				var b struct{ Amount int }
+				_ = json.Unmarshal([]byte(bodyOf(r)), &b)
+				mu.Lock()
+				log = append(log, fmt.Sprint("mk:", b.Amount))
+				mu.Unlock()
+			} else if r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/pay") {
+				mu.Lock()
+				log = append(log, "pay")
+				mu.Unlock()
+			}
+			next.ServeHTTP(rw, r)
+		})
+		w := eachWorld(t, mk, "10")
+		w.eachRows("b", 10, 20, 30)
+		run := w.eachRun(eachDef("b", itemMk+","+itemPay), "k1")
+		if got := w.ends(run); got != fl.RunCompleted {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		var want []string
+		for _, a := range snapAmounts(w, run) {
+			want = append(want, fmt.Sprint("mk:", a), "pay")
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(want) != 6 || !slices.Equal(log, want) {
+			t.Errorf("requests %v, want %v", log, want)
+		}
+	})
+}
+
+// TestEachOverARangeFilterIsSavedAndRuns: an each's list takes the range filters the list offers (amount_gte, amount_lt on a Filter
+// Int) beside an equality: the save accepts it, and the run lists the records in the range alone.
+func TestEachOverARangeFilterIsSavedAndRuns(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := eachWorld(t, mk, "10")
+		w.eachRows("r", 10, 20, 25, 30)
+		w.eachRows("other", 20)
+		def := defOf(`{"stepId":"e","each":{"operationId":"list_each_rows","parameters":{"batch":"r","amount_gte":15,"amount_lt":30}},"steps":[` + itemMk + `]}`)
+		run := w.eachRun(def, "k1")
+		if got := w.ends(run); got != fl.RunCompleted {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		got := snapAmounts(w, run)
+		slices.Sort(got)
+		if !slices.Equal(got, []int{20, 25}) || len(w.refunds()) != 2 {
+			t.Errorf("items %v, %d refunds; want the amounts in [15, 30) of the batch, 20 and 25", got, len(w.refunds()))
+		}
+	})
+}
+
+// TestEachItemsAreJudgedEachAtItsOwnSend: a row that denies the payment of one item's refund only: the items before it ran, the run is an incident at
+// that item's step with not_allowed, and the items after it never ran.
+func TestEachItemsAreJudgedEachAtItsOwnSend(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := eachWorld(t, mk, "10")
+		w.eachRows("b", 10, 20, 30)
+		fid, vid := w.flow("each", eachDef("b", itemMk+","+itemPay))
+		deny := `{"key":"no-twenty","when":{"all":[{"field":"$request.action","eq":"pay"},{"field":"$old.amount","eq":20}]},"then":{"effect":"deny"}}`
+		activate(t, w.app, "", Refund{}, strings.Replace(refundRows(fid), "[", "["+deny+",", 1))
+		run := w.start(fid, vid, "bob", "", "k1")
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		p := slices.Index(snapAmounts(w, run), 20)
+		if r := w.run(run); r["incident_code"] != fl.IncidentNotAllowed || r["node"] != fmt.Sprintf("e:%d:pay", p) {
+			t.Errorf("the incident is %v at %v, item %d", r["incident_code"], r["node"], p)
+		}
+		if n := len(w.refunds()); n != p+1 {
+			t.Errorf("%d refunds, want %d: the items before the refused one and its own", n, p+1)
+		}
+	})
+}
+
+// TestEachRetryResumesAtTheFailedItem: the vendor refuses item 1's refund. The list is read once, for the run and for its retry (a chit made since is
+// not in it); the items done are never sent again; the failed one goes under the key of the next try, by its position: run:each:i:sub:try.
+func TestEachRetryResumesAtTheFailedItem(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		var mu sync.Mutex
+		var keys []string
+		lists, fail := 0, true
+		tap(t, func(next http.Handler, rw http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			refuse := false
+			if r.Method == "GET" && r.URL.Path == "/each_rows" {
+				lists++
+			}
+			if r.Method == "POST" && r.URL.Path == "/refunds" {
+				keys = append(keys, r.Header.Get("Idempotency-Key"))
+				refuse = fail && strings.Contains(bodyOf(r), `"amount":20`)
+			}
+			mu.Unlock()
+			if refuse {
+				problem(rw, 400, "invalid_record")
+				return
+			}
+			next.ServeHTTP(rw, r)
+		})
+		w := eachWorld(t, mk, "10")
+		w.eachRows("b", 10, 20, 30)
+		run := w.eachRun(eachDef("b", itemMk+","+itemPay), "k1")
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		p := slices.Index(snapAmounts(w, run), 20)
+		if r := w.run(run); r["incident_code"] != "invalid_record" || r["node"] != fmt.Sprintf("e:%d:mk", p) || len(w.refunds()) != p {
+			t.Fatalf("incident %v at %v, %d refunds, item %d", r["incident_code"], r["node"], len(w.refunds()), p)
+		}
+		w.eachRows("b", 99) // made after the snapshot
+		mu.Lock()
+		fail = false
+		mu.Unlock()
+		if code, m := w.call("POST", "/flow_runs/"+run+"/retry", "", "If-Match", w.etag("/flow_runs/"+run)); code != 200 {
+			t.Fatalf("retry: %d %v", code, m)
+		}
+		if got := w.ends(run); got != fl.RunCompleted {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		var want []string
+		for i := range 3 { // an item done is never sent again; a row made after the retry is made at the run's try
+			if i <= p {
+				want = append(want, fmt.Sprintf("%s:e:%d:mk:1", run, i))
+			}
+			if i >= p {
+				want = append(want, fmt.Sprintf("%s:e:%d:mk:2", run, i))
+			}
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if !slices.Equal(keys, want) || lists != 1 || len(w.refunds()) != 3 {
+			t.Errorf("keys %v, want %v; %d reads of the list; %d refunds", keys, want, lists, len(w.refunds()))
+		}
+	})
+}
+
+// TestEachJoinOutputsAreReadLater: the join keeps the count and the failed (an item that ended in a refusal its step expects counts in failed); a
+// later step reads both.
+func TestEachJoinOutputsAreReadLater(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := eachWorld(t, mk, "10")
+		w.eachRows("b", 10, 20, 30)
+		again := `{"stepId":"again","operationId":"pay_refund","parameters":{"id":"$steps.mk.rid"},"expect":["action_refused"]}`
+		sum := `{"stepId":"sum","when":{"field":"$steps.e.failed","eq":3},"operationId":"create_refund","requestBody":{"amount":"$steps.e.count"}}`
+		run := w.eachRun(eachDef("b", itemMk+","+itemPay+","+again, sum), "k1")
+		if got := w.ends(run); got != fl.RunCompleted {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		b, _ := json.Marshal(w.steps(run)["e"]["outcome"])
+		if string(b) != `{"ok":{"count":3,"failed":3}}` {
+			t.Errorf("the join is %s", b)
+		}
+		var sums int
+		for _, r := range w.refunds() {
+			if fmt.Sprint(r["amount"]) == "3" {
+				sums++
+			}
+		}
+		if sums != 1 || len(w.refunds()) != 4 {
+			t.Errorf("%d refunds, %d of the count", len(w.refunds()), sums)
+		}
+	})
+}
+
+// TestEachTwoDeliveriesOneEffectPerItemSub: two runners drive the same run at once: one snapshot, and every item's refund is made once.
+func TestEachTwoDeliveriesOneEffectPerItemSub(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := eachWorld(t, mk, "10")
+		w.eachRows("b", 10, 20, 30)
+		tuneOf(t).FlowStopped.Store(true)
+		t.Cleanup(func() { tuneOf(t).FlowStopped.Store(false) })
+		run := w.eachRun(eachDef("b", itemMk+","+itemPay), "k1")
+		ctx := w.app.carry(t.Context())
+		drive := func() error {
+			return (&driver.Runner{Engine: w.app.flow, Ctx: ctx, API: w.app.engineAPI, ID: run}).Drive()
+		}
+		var wg sync.WaitGroup
+		for range 2 {
+			wg.Add(1)
+			go func() { defer wg.Done(); _ = drive() }()
+		}
+		wg.Wait()
+		_ = drive()
+		if got := w.ends(run); got != fl.RunCompleted || len(w.refunds()) != 3 {
+			t.Fatalf("%s: %d refunds, rows %v", got, len(w.refunds()), w.steps(run))
+		}
+		for _, r := range w.refunds() {
+			if r["status"] != "paid" {
+				t.Errorf("refund %v is not paid", r)
+			}
+		}
+	})
+}
+
+// TestEachCancelledDeliveryThenRestartOneEffectPerItem: the lease of a delivery ends in the middle of the loop (its context is cancelled when the
+// refund of item 1 has landed, so the answer may be lost); the next delivery goes on from the rows: every item has one refund, paid, and a send
+// repeated is under the key of its first (the stored answer), never a new one.
+func TestEachCancelledDeliveryThenRestartOneEffectPerItem(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		var mu sync.Mutex
+		var keys []string
+		var cancelIt func()
+		tap(t, func(next http.Handler, rw http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(rw, r)
+			if r.Method != "POST" || r.URL.Path != "/refunds" {
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			keys = append(keys, r.Header.Get("Idempotency-Key"))
+			if len(keys) == 2 && cancelIt != nil { // the effect of item 1 has landed
+				cancelIt()
+			}
+		})
+		w := eachWorld(t, mk, "10")
+		w.eachRows("b", 10, 20, 30)
+		tuneOf(t).FlowStopped.Store(true)
+		t.Cleanup(func() { tuneOf(t).FlowStopped.Store(false) })
+		run := w.eachRun(eachDef("b", itemMk+","+itemPay), "k1")
+		lease, cancel := context.WithCancel(w.app.carry(t.Context()))
+		defer cancel()
+		mu.Lock()
+		cancelIt = cancel
+		mu.Unlock()
+		_ = (&driver.Runner{Engine: w.app.flow, Ctx: lease, API: w.app.flow.Tapped(w.app.engineAPI), ID: run}).Drive()
+		if got := w.run(run)["status"]; got != fl.RunRunning {
+			t.Fatalf("the cancelled delivery left the run %v, want running: %v", got, w.steps(run))
+		}
+		if err := (&driver.Runner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.flow.Tapped(w.app.engineAPI), ID: run}).Drive(); err != nil {
+			t.Fatalf("the next delivery: %v", err)
+		}
+		if got := w.ends(run); got != fl.RunCompleted || len(w.refunds()) != 3 {
+			t.Fatalf("%s: %d refunds, rows %v", got, len(w.refunds()), w.steps(run))
+		}
+		for _, r := range w.refunds() {
+			if r["status"] != "paid" {
+				t.Errorf("refund %v is not paid", r)
+			}
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if distinct := slices.Compact(slices.Sorted(slices.Values(keys))); len(distinct) != 3 {
+			t.Errorf("the sends went under %v: three keys, one per item", keys)
+		}
+	})
+}
+
+// TestEachBodyWhenSkipsAnItem: a body step with a `when` on the item is judged at each item: amounts 10, 20, 30 and `when $item.amount > 15`
+// skip item 0 (its row is skipped) and make two refunds; the run is done.
+func TestEachBodyWhenSkipsAnItem(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := eachWorld(t, mk, "10")
+		w.eachRows("b", 10, 20, 30)
+		mkBig := `{"stepId":"mk","when":{"field":"$item.amount","gt":15},"operationId":"create_refund","requestBody":{"amount":"$item.amount","note":"$item.note"}}`
+		run := w.eachRun(eachDef("b", mkBig), "k1")
+		if got := w.ends(run); got != fl.RunCompleted {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		small := slices.Index(snapAmounts(w, run), 10)
+		if st := w.steps(run)[fmt.Sprintf("e:%d:mk", small)]; small < 0 || st["status"] != fl.StepSkipped {
+			t.Errorf("the item of 10 (position %d): %v, want skipped", small, st)
+		}
+		if got := w.amounts(); !slices.Equal(got, []float64{20, 30}) {
+			t.Errorf("the refunds: %v, want 20 and 30", got)
+		}
+	})
+}
+
+// TestEachOverTheBytesOfAValueIsAnIncident: a list that is more bytes than a JSON value may hold is the incident each_too_large, at the each, never a
+// prefix and never a write the store refuses: no item runs.
+func TestEachOverTheBytesOfAValueIsAnIncident(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := eachWorld(t, mk, "10")
+		for range 2 {
+			w.make("/big_rows", `{"batch":"x","blob":"`+strings.Repeat("a", 600000)+`"}`)
+		}
+		step := `{"stepId":"e","each":{"operationId":"list_big_rows","parameters":{"batch":"x"}},"steps":[` +
+			`{"stepId":"mk","operationId":"create_refund","requestBody":{"amount":1,"note":"$item.blob"}}]}`
+		run := w.eachRun(defOf(step), "k1")
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		if r := w.run(run); r["incident_code"] != fl.IncidentEachTooLarge || r["node"] != "e" {
+			t.Errorf("the incident is %v at %v", r["incident_code"], r["node"])
+		}
+		if st := w.steps(run); len(st) != 1 || codeOf(st["e:items"]) != fl.IncidentEachTooLarge || len(w.refunds()) != 0 {
+			t.Errorf("rows %v, %d refunds", st, len(w.refunds()))
+		}
+	})
+}
+
+// TestEachOverTheBytesOfThePlanIsAnIncident: 16 body steps with a compensate and ids of 40 characters, in an each of 40: the plan of
+// 736 items is 1,048,064 bytes and fits a JSON value, that of 737 is 1,049,488 and does not. A list of 737 (small items: the snapshot itself fits) is
+// the incident each_too_large at the each at once, no item runs, and not a `driver` incident at the first compensation.
+func TestEachOverTheBytesOfThePlanIsAnIncident(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := eachWorld(t, mk, "1000")
+		w.eachRows("p", make([]int, 737)...)
+		id := func(c string, i int) string { return fmt.Sprintf("%s%039d", c, i) }
+		var body []string
+		for i := range 16 {
+			s := id("b", i)
+			body = append(body, `{"stepId":"`+s+`","operationId":"create_refund","requestBody":{"amount":1},"outputs":{"rid":"$response.body#/id"},`+
+				`"compensate":{"operationId":"delete_refund","parameters":{"id":"$steps.`+s+`.rid"}}}`)
+		}
+		e := id("e", 0)
+		step := `{"stepId":"` + e + `","each":{"operationId":"list_each_rows","parameters":{"batch":"p"}},"steps":[` + strings.Join(body, ",") + `]}`
+		run := w.eachRun(defOf(step), "k1")
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		if r := w.run(run); r["incident_code"] != fl.IncidentEachTooLarge || r["node"] != e {
+			t.Errorf("the incident is %v at %v", r["incident_code"], r["node"])
+		}
+		if st := w.steps(run); len(st) != 1 || codeOf(st[e+":items"]) != fl.IncidentEachTooLarge || len(w.refunds()) != 0 {
+			t.Errorf("%d rows, %d refunds: no item runs on a list whose plan is too large", len(st), len(w.refunds()))
+		}
+	})
+}
+
+// TestThePlanBoundCountsTheSnapshotsOfTheRun (rwf-2): the each that is being snapshotted counts its own n, an each already snapshotted its items (a
+// failed or missing snapshot none), so two each steps share one plan.
+func TestThePlanBoundCountsTheSnapshotsOfTheRun(t *testing.T) {
+	t.Parallel()
+	done := map[string]any{"status": fl.StepCompleted, "outcome": map[string]any{"ok": map[string]any{"items": []any{map[string]any{}, map[string]any{}, map[string]any{}}}}}
+	rows := map[string]map[string]any{
+		fl.SnapshotNode("a"): done,
+		fl.SnapshotNode("b"): {"status": fl.StepFailed, "outcome": map[string]any{"no": map[string]any{"code": fl.IncidentEachTooMany}}},
+	}
+	items := driver.PlanItems(rows, "c", 7)
+	for id, want := range map[string]int{"a": 3, "b": 0, "c": 7, "d": 0} {
+		if got := items(id); got != want {
+			t.Errorf("items of %s: %d, want %d", id, got, want)
+		}
+	}
+}
+
+// TestEachCompensationUndoesItemsLastFirst: compensate undoes the items last first, each item's steps last first, then the steps before the each; the
+// undo of an item reads that item's own outputs ($steps.mk.rid), and goes under the key run:each:i:sub:undo:try.
+func TestEachCompensationUndoesItemsLastFirst(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		calls, _ := tapDeletes(t, false)
+		w := eachWorld(t, mk, "10")
+		w.eachRows("b", 10, 20, 30)
+		fid, vid := w.flow("each", defOf(reserve("a", 1), eachStep("b", itemMkU), refused(w.paidRefund())))
+		w.rows(fid)
+		run := w.start(fid, vid, "bob", "", "k1")
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		var want []undoCall
+		for i := 2; i >= 0; i-- {
+			want = append(want, undoCall{w.outputOf(run, fmt.Sprintf("e:%d:mk", i)), fmt.Sprintf("%s:e:%d:mk:undo:2", run, i)})
+		}
+		want = append(want, undoCall{w.outputOf(run, "a"), run + ":a:undo:2"})
+		if code := w.move(run, "compensate"); code != 200 {
+			t.Fatalf("compensate: %d", code)
+		}
+		w.until(run, fl.RunCompensated)
+		if got := calls(); !slices.Equal(got, want) {
+			t.Errorf("the undos went %v, want %v", got, want)
+		}
+		if plan := w.run(run)["plan"]; !reflect.DeepEqual(plan, []any{"e:2:mk", "e:1:mk", "e:0:mk", "a"}) {
+			t.Errorf("the plan %v", plan)
+		}
+		for _, n := range []string{"a", "e:0:mk", "e:1:mk", "e:2:mk"} {
+			if rows := w.stepRows(run, n); len(rows) != 1 || rows[0]["status"] != fl.StepCompensated {
+				t.Errorf("step %s: %v", n, rows)
+			}
+		}
+		if n := len(w.refunds()); n != 1 { // only the paid one that the refused step failed on
+			t.Errorf("%d refunds are left: %v", n, w.refunds())
+		}
+	})
+}
+
+// TestAnItemUndoReadsItsOwnItem: the undo of an item's step reads that item as $item (a body made of its fields), so the three undos make the three
+// amounts, last item first.
+func TestAnItemUndoReadsItsOwnItem(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		var mu sync.Mutex
+		var made []int
+		tap(t, func(next http.Handler, rw http.ResponseWriter, r *http.Request) {
+			if r.Method == "POST" && r.URL.Path == "/refunds" && strings.Contains(bodyOf(r), `"note":"undo"`) {
+				var b struct{ Amount int }
+				_ = json.Unmarshal([]byte(bodyOf(r)), &b)
+				mu.Lock()
+				made = append(made, b.Amount)
+				mu.Unlock()
+			}
+			next.ServeHTTP(rw, r)
+		})
+		w := eachWorld(t, mk, "10")
+		w.eachRows("b", 10, 20, 30)
+		body := `{"stepId":"mk","operationId":"create_refund","requestBody":{"amount":"$item.amount","note":"$item.note"},` +
+			`"compensate":{"operationId":"create_refund","requestBody":{"amount":"$item.amount","note":"undo"}}}`
+		run := w.eachRun(eachDef("b", body, refused(w.paidRefund())), "k1")
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		if code := w.move(run, "compensate"); code != 200 {
+			t.Fatalf("compensate: %d", code)
+		}
+		w.until(run, fl.RunCompensated)
+		want := snapAmounts(w, run)
+		slices.Reverse(want)
+		mu.Lock()
+		defer mu.Unlock()
+		if !slices.Equal(made, want) {
+			t.Errorf("the undos made %v, want %v", made, want)
+		}
+	})
+}
+
+// TestNothingToUndoSeesItemRows: a run whose only undo is in the body of an each can compensate (it is not nothing_to_undo), and a run whose each has no
+// undo cannot.
+func TestNothingToUndoSeesItemRows(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		_, _ = tapDeletes(t, false)
+		w := eachWorld(t, mk, "10")
+		w.eachRows("b", 10, 20)
+		paid := w.paidRefund()
+		run := w.eachRun(eachDef("b", itemMkU, refused(paid)), "k1")
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		if code := w.move(run, "compensate"); code != 200 {
+			t.Fatalf("compensate of items that have an undo: %d", code)
+		}
+		w.until(run, fl.RunCompensated)
+		run = w.eachRun(eachDef("b", itemMk, refused(paid)), "k2")
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		if code := w.move(run, "compensate"); code != 422 {
+			t.Errorf("compensate of items with no undo: %d", code)
+		}
+	})
+}
+
+// TestPlanRefusedWhileAnItemIsUnknown: an item's step that was sent and has no answer is never left out of the plan (step_unknown), as a step of the
+// run is not (compensate itself is refused first: the run is made compensating past the move's Hook here).
+func TestPlanRefusedWhileAnItemIsUnknown(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		tuneOf(t).FlowPoll.Set(time.Hour) // the driver sends once on each move and then waits
+		t.Cleanup(func() { tuneOf(t).FlowPoll.Set(0) })
+		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
+			if r.Method == "POST" && r.URL.Path == "/refunds" {
+				w.WriteHeader(http.StatusServiceUnavailable) // never lands, never answers
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+		w := eachWorld(t, mk, "10")
+		w.eachRows("b", 10)
+		run := w.eachRun(eachDef("b", itemMkU), "k1")
+		eventually(t, "the item is sent and unknown", func() bool {
+			rows := w.stepRows(run, "e:0:mk")
+			return len(rows) == 1 && rows[0][fl.FieldSentAt] != nil
+		})
+		if code := w.move(run, "compensate"); code != 422 { // an item sent with no answer refuses the move first (FlowSettle)
+			t.Fatalf("compensate: %d", code)
+		}
+		if _, err := w.pool.Exec(t.Context(), `UPDATE flow_runs SET status = 'compensating', compensation_started = true, try = 2 WHERE id = $1`, run); err != nil { // the move, past its Hook
+			t.Fatal(err)
+		}
+		engine := w.app.carry(t.Context())
+		_, h, _ := apiReq(engine, w.app.engineAPI, "GET", "/flow_runs/"+run, "")
+		code, _, b := apiReq(engine, w.app.engineAPI, "PATCH", "/flow_runs/"+run, `{"planned":true}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json")
+		if code != 422 || !strings.Contains(b, "step_unknown") || w.run(run)["planned"] != false {
+			t.Errorf("the plan of a run with an unknown item: %d %s", code, b)
+		}
+	})
+}
+
+// TestEachRetryRefusedWhileAnItemIsUnknown: an item whose send went past the window of its key is failed outcome_unknown, and retry is refused (a new
+// try would send it again under a new key, with the first perhaps landed); terminate ends the run.
+func TestEachRetryRefusedWhileAnItemIsUnknown(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		tuneOf(t).FlowPoll.Set(40 * time.Millisecond)
+		tuneOf(t).FlowKeyWindow.Set(1500 * time.Millisecond)
+		t.Cleanup(func() { tuneOf(t).FlowPoll.Set(0); tuneOf(t).FlowKeyWindow.Set(0) })
+		tap(t, func(next http.Handler, w http.ResponseWriter, r *http.Request) {
+			if r.Method == "POST" && r.URL.Path == "/refunds" && strings.Contains(bodyOf(r), `"amount":20`) {
+				w.WriteHeader(http.StatusServiceUnavailable) // never lands, never answers
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+		w := eachWorld(t, mk, "10")
+		w.eachRows("b", 10, 20)
+		run := w.eachRun(eachDef("b", itemMk), "k1")
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		p := slices.Index(snapAmounts(w, run), 20)
+		if rows := w.stepRows(run, fmt.Sprintf("e:%d:mk", p)); len(rows) != 1 || rows[0]["status"] != fl.StepFailed || !strings.Contains(mustJSON(rows[0]["outcome"]), fl.IncidentOutcomeUnknown) {
+			t.Fatalf("the item is not unknown: %v", rows)
+		}
+		code, m := w.call("POST", "/flow_runs/"+run+"/retry", "", "If-Match", w.etag("/flow_runs/"+run))
+		if code != 422 || !strings.Contains(mustJSON(m), fl.IncidentOutcomeUnknown) {
+			t.Errorf("retry of a run with an unknown item: %d %v", code, m)
+		}
+		if code := w.move(run, "terminate"); code != 200 {
+			t.Errorf("terminate: %d", code)
+		}
+	})
+}
+
+// ---- flow_wait ----
 
 // The tests of the wait step (docs/flow.md, "Waiting"). The record waited for is a refund: `paidUntil` is TRUE once it is paid
 // (a move, which never goes back), `noteOK` while its note says ok (which goes back and forth, for the tests of the level).
@@ -997,4 +1646,590 @@ func TestReadAsRunOutsideAHook(t *testing.T) {
 	if _, found, err := readAsRun(t.Context(), "refund", "r", nil); err == nil || found {
 		t.Errorf("found %v, err %v", found, err)
 	}
+}
+
+// ---- flow_wait_expect ----
+
+// A wait that lists expect: ["wait_timeout"] goes on after its timeout, and the next step's `when` reads $steps.<wait>.code (docs/flow.md,
+// "Waiting"): NULL when the wait matched, "wait_timeout" when it timed out.
+
+const (
+	afterTimeout = `{"stepId":"late","when":{"field":"$steps.approval.code","ne":null},"operationId":"create_refund","requestBody":{"amount":41}}`
+	afterMatched = `{"stepId":"fine","when":{"field":"$steps.approval.code","eq":null},"operationId":"create_refund","requestBody":{"amount":42}}`
+)
+
+// waitExpectDef is waitDef with expect on the wait, and the two branches after it: a refund of 41 once it timed out, one of 42 once it matched.
+func waitExpectDef(until, timeout string) string {
+	return `{"trigger":{"type":"refund.patch"},"steps":[{"stepId":"approval","expect":["wait_timeout"],"wait":{"record":{"resource":"refund","id":"$input.id"},"until":` +
+		until + `,"timeout":"` + timeout + `"}},` + afterTimeout + `,` + afterMatched + `]}`
+}
+
+// amounts are the amounts of the refunds, sorted: 100 is the record waited for, 41 and 42 the effects of the two branches.
+func (w *flowWorld) amounts() []float64 {
+	var out []float64
+	for _, r := range w.refunds() {
+		a, _ := r["amount"].(float64)
+		out = append(out, a)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// TestWaitTimeoutExpectedGoesOn (Lean wait_timeout_expected_goes_on): the wait times out, its row is failed wait_timeout, the run goes on: the step
+// that reads code ne null is sent, the one that reads eq null is skipped, and the run is done.
+func TestWaitTimeoutExpectedGoesOn(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		w := newFlowWorld(t, mk)
+		rec := w.refund(`{"amount":100}`)
+		_, run := w.waitOn(waitExpectDef(paidUntil, "1s"), rec)
+		if got := w.ends(run); got != fl.RunCompleted {
+			t.Fatalf("%s: %v %v", got, w.steps(run), w.waits(run))
+		}
+		st := w.steps(run)
+		if w.waitStatus(run) != fl.WaitTimedOut || st["approval"]["status"] != fl.StepFailed || codeOf(st["approval"]) != fl.IncidentWaitTimeout ||
+			st["late"]["status"] != fl.StepCompleted || st["fine"]["status"] != fl.StepSkipped {
+			t.Errorf("the wait %v, the steps %v", w.waits(run), st)
+		}
+		if got := w.amounts(); !slices.Equal(got, []float64{41, 100}) {
+			t.Errorf("the refunds: %v", got)
+		}
+	})
+}
+
+// eqTimeoutDef is a wait that expects wait_timeout and a step that runs when its code is equal to "wait_timeout": a refund of 43.
+func eqTimeoutDef(timeout string) string {
+	return `{"trigger":{"type":"refund.patch"},"steps":[{"stepId":"approval","expect":["wait_timeout"],"wait":{"record":{"resource":"refund","id":"$input.id"},"until":` +
+		paidUntil + `,"timeout":"` + timeout + `"}},` +
+		`{"stepId":"late_eq","when":{"field":"$steps.approval.code","eq":"wait_timeout"},"operationId":"create_refund","requestBody":{"amount":43}}]}`
+}
+
+// TestWaitCodeEqualsWaitTimeout: after a timeout the step with `eq "wait_timeout"` runs. After a matched wait the code is NULL, and NULL eq a
+// string is unknown, so the `when` is the incident when_unknown at that step, nothing sent (say `eq null` or `ne` to
+// branch on a wait that may have matched).
+func TestWaitCodeEqualsWaitTimeout(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		w := newFlowWorld(t, mk)
+		rec := w.refund(`{"amount":100}`)
+		_, run := w.waitOn(eqTimeoutDef("1s"), rec)
+		if got := w.ends(run); got != fl.RunCompleted || w.steps(run)["late_eq"]["status"] != fl.StepCompleted || !slices.Equal(w.amounts(), []float64{43, 100}) {
+			t.Errorf("after a timeout: the run is %s, the step late_eq %v, the refunds %v", got, w.steps(run)["late_eq"]["status"], w.amounts())
+		}
+	})
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		rec := w.refund(`{"amount":100}`)
+		w.pay(rec)
+		_, run := w.waitOn(eqTimeoutDef("1h"), rec)
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("after a matched wait: %s, the steps %v", got, w.steps(run))
+		}
+		if r := w.run(run); r["incident_code"] != fl.IncidentWhen || r["node"] != "late_eq" || !slices.Equal(w.amounts(), []float64{100}) {
+			t.Errorf("the incident is %v at %v, the refunds %v: want when_unknown at late_eq and no refund", r["incident_code"], r["node"], w.amounts())
+		}
+	})
+}
+
+// TestWaitMatchedKeepsNoCode (Lean wait_matched_no_code): a matched wait that lists expect has no code: the eq null step runs, the ne null step
+// is skipped.
+func TestWaitMatchedKeepsNoCode(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		rec := w.refund(`{"amount":100}`)
+		w.pay(rec)
+		_, run := w.waitOn(waitExpectDef(paidUntil, "1h"), rec)
+		if got := w.ends(run); got != fl.RunCompleted {
+			t.Fatalf("%s: %v %v", got, w.steps(run), w.waits(run))
+		}
+		st := w.steps(run)
+		if st["approval"]["status"] != fl.StepCompleted || st["late"]["status"] != fl.StepSkipped || st["fine"]["status"] != fl.StepCompleted {
+			t.Errorf("the steps %v", st)
+		}
+		if got := w.amounts(); !slices.Equal(got, []float64{42, 100}) {
+			t.Errorf("the refunds: %v", got)
+		}
+	})
+}
+
+// TestWaitDeadlinePastExpected: a deadline already past when the wait is made is a timeout at once, and with expect the run goes on at once.
+func TestWaitDeadlinePastExpected(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := deadlineWorld(t, mk)
+		def := `{"trigger":{"type":"promise.create"},"steps":[{"stepId":"approval","expect":["wait_timeout"],"wait":{"record":{"resource":"promise","id":"$input.id"},"until":` +
+			noteOK + `,"deadline":"$input.promised_at"}},` + afterTimeout + `,` + afterMatched + `]}`
+		_, run, _ := w.promiseRun(def, `{"note":"x","promised_at":"`+fromNow(-time.Hour)+`"}`)
+		if got := w.ends(run); got != fl.RunCompleted || w.waitStatus(run) != fl.WaitTimedOut {
+			t.Fatalf("the run is %s, the waits %v, the steps %v", got, w.waits(run), w.steps(run))
+		}
+		if st := w.steps(run); st["late"]["status"] != fl.StepCompleted || st["fine"]["status"] != fl.StepSkipped {
+			t.Errorf("the steps %v", st)
+		}
+	})
+}
+
+// TestWaitRecordGoneStaysIncident: expect lists wait_timeout only: a record that is deleted while the run waits is still an incident, and neither
+// branch is sent.
+func TestWaitRecordGoneStaysIncident(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		w := newFlowWorld(t, mk)
+		rec := w.refund(`{"amount":100}`)
+		_, run := w.waitOn(waitExpectDef(paidUntil, "1h"), rec)
+		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
+		if code, _, b := hdo(t, "DELETE", w.base+"/refunds/"+rec, "", "If-Match", w.etag("/refunds/"+rec)); code != 204 && code != 200 {
+			t.Fatalf("DELETE: %d %s", code, b)
+		}
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		st := w.steps(run)
+		if w.waitStatus(run) != fl.WaitGone || codeOf(st["approval"]) != fl.IncidentWaitRecordGone || st["late"] != nil || st["fine"] != nil {
+			t.Errorf("the wait %v, the steps %v", w.waits(run), st)
+		}
+	})
+}
+
+// ---- flow_waitrow ----
+
+// The tests of the wait's own row (Lean FlowWait, "What PostgreSQL and the Go must do", items 1 to 8; item 7 is kept by the tests of
+// "flow_wait" above): a create that ends waiting leaves, in its own transaction, an outbox row of the wait's (tag poll), which looks at that wait
+// alone and answers that wait's RetryAt or none; a settle out of waiting leaves the row that drives the run on (tag drive:<run>).
+
+// twoWaits is a flow that waits for its refund twice: `first` until it is paid (listing wait_timeout in expect when expectFirst), then `second`
+// until its note says two, each with its timeout, then makes a refund.
+func twoWaits(first, second string, expectFirst bool) string {
+	x := ""
+	if expectFirst {
+		x = `"expect":["wait_timeout"],`
+	}
+	return `{"trigger":{"type":"refund.patch"},"steps":[` +
+		`{"stepId":"first",` + x + `"wait":{"record":{"resource":"refund","id":"$input.id"},"until":` + paidUntil + `,"timeout":"` + first + `"}},` +
+		`{"stepId":"second","wait":{"record":{"resource":"refund","id":"$input.id"},"until":{"field":"note","eq":"two"},"timeout":"` + second + `"}},` +
+		mkStep + `]}`
+}
+
+// waitAt is the wait of the run at the node, nil when it has none.
+func (w *flowWorld) waitAt(run, node string) map[string]any {
+	for _, x := range w.waits(run) {
+		if x["node"] == node {
+			return x
+		}
+	}
+	return nil
+}
+
+// instantOf is the instant a member of a record holds.
+func instantOf(t *testing.T, m map[string]any, k string) time.Time {
+	t.Helper()
+	at, err := time.Parse(time.RFC3339Nano, driver.Str(m, k))
+	if err != nil {
+		t.Fatalf("%s of %v: %v", k, m, err)
+	}
+	return at
+}
+
+type pollRow struct {
+	status string
+	due    time.Time
+}
+
+// pollRows are the outbox rows of the wait (handler z0_flow, tag poll), whatever their status.
+func (w *flowWorld) pollRows(wait string) []pollRow {
+	w.t.Helper()
+	rows, err := w.pool.Query(w.t.Context(), `SELECT status, due_at FROM z0_outbox WHERE handler = $1 AND record_id = $2::uuid AND 'poll' = ANY(tags)`, fl.HandlerName, wait)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []pollRow
+	for rows.Next() {
+		var r pollRow
+		if err := rows.Scan(&r.status, &r.due); err != nil {
+			w.t.Fatal(err)
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// deliverPoll is one delivery of the row of the wait, as the runner makes it.
+func (w *flowWorld) deliverPoll(wait string) error {
+	return w.app.flow.Deliver(w.app.carry(w.t.Context()), w.app.engineAPI, Event{ID: "poll-" + wait, Resource: model.ResFlowWait, RecordID: wait, Tags: []string{"poll"}})
+}
+
+// TestPolledByOwnRegistration (Lean polled_by_own_registration, own_row_due; control run_row_loses_later_wait): with P
+// at its default of five minutes, the first wait of a run is matched by a wake, and the drive that follows registers a second wait whose timeout is
+// shorter than P: the second times out at its own deadline, not at a look of the run's row or of the first wait's.
+func TestPolledByOwnRegistration(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		rec := w.refund(`{"amount":100}`)
+		_, run := w.waitOn(twoWaits("1h", "2s", false), rec)
+		eventually(t, "the first wait is made", func() bool { return len(w.waits(run)) == 1 })
+		w.pay(rec)
+		if got := w.ends(run); got != fl.RunIncident {
+			t.Fatalf("%s: %v %v", got, w.steps(run), w.waits(run))
+		}
+		second := w.waitAt(run, "second")
+		if second["status"] != fl.WaitTimedOut || codeOf(w.steps(run)["second"]) != fl.IncidentWaitTimeout || w.waitAt(run, "first")["status"] != fl.WaitMatched {
+			t.Fatalf("the waits %v, the steps %v", w.waits(run), w.steps(run))
+		}
+		if late := instantOf(t, second, "updated_at").Sub(instantOf(t, second, "deadline")); late > 10*time.Second*raceScale {
+			t.Errorf("the second wait timed out %v after its deadline: P is five minutes", late)
+		}
+	})
+}
+
+// TestTwoWaitsOwnDeadlines (item 2, the acceptance; Lean two_waits_own_deadlines): with P at five minutes, two waits of one run, each with its
+// own deadline (the first lists wait_timeout in expect, so the run goes on to the second): each times out at its own deadline, seconds after it.
+func TestTwoWaitsOwnDeadlines(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		rec := w.refund(`{"amount":100}`)
+		_, run := w.waitOn(twoWaits("2s", "3s", true), rec)
+		if got := w.ends(run); got != fl.RunIncident || codeOf(w.steps(run)["first"]) != fl.IncidentWaitTimeout || codeOf(w.steps(run)["second"]) != fl.IncidentWaitTimeout {
+			t.Fatalf("%s: %v %v", got, w.steps(run), w.waits(run))
+		}
+		for _, node := range []string{"first", "second"} {
+			x := w.waitAt(run, node)
+			if late := instantOf(t, x, "updated_at").Sub(instantOf(t, x, "deadline")); x["status"] != fl.WaitTimedOut || late < 0 || late > 10*time.Second*raceScale {
+				t.Errorf("the wait %s ended %v %v after its deadline: P is five minutes", node, x["status"], late)
+			}
+		}
+	})
+}
+
+// TestRegWNoPollRow (item 3; Lean regW): a create of a wait that ends at once (matched: the record was paid before the run got there) leaves no
+// row of its own; one that ends waiting leaves exactly one.
+func TestRegWNoPollRow(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		paid := w.refund(`{"amount":100}`)
+		w.pay(paid)
+		fid, vid := w.flow("approve", waitDef(paidUntil, "1h"))
+		w.rows(fid)
+		at := w.startIn(map[string]any{"id": paid}, fid, vid, "bob", paid, "k-"+paid)
+		if got := w.ends(at); got != fl.RunCompleted || w.waitStatus(at) != fl.WaitMatched {
+			t.Fatalf("%s: %v", got, w.waits(at))
+		}
+		if rows := w.pollRows(w.waits(at)[0]["id"].(string)); len(rows) != 0 {
+			t.Errorf("a wait made matched has rows of its own: %v", rows)
+		}
+		open := w.refund(`{"amount":100}`)
+		later := w.startIn(map[string]any{"id": open}, fid, vid, "bob", open, "k-"+open)
+		eventually(t, "the wait is made", func() bool { return w.waitStatus(later) == fl.WaitWaiting })
+		if rows := w.pollRows(w.waits(later)[0]["id"].(string)); len(rows) != 1 {
+			t.Errorf("a wait made waiting has %d rows of its own, want 1", len(rows))
+		}
+	})
+}
+
+// TestDecideWRetryAtByDeadline (item 4; Lean decideW, own_row_due): a delivery of the wait's row before its deadline, `until` FALSE, answers a
+// RetryAt at or before the deadline: the deadline as the Hook stored it when the next period comes after it, else t0 + k·P (t0 the wait's
+// created_at); the wait stays waiting.
+func TestDecideWRetryAtByDeadline(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		tuneOf(t).FlowWaitPoll.Set(time.Hour)
+		t.Cleanup(func() { tuneOf(t).FlowWaitPoll.Set(0) })
+		w := newFlowWorld(t, mk)
+		rec := w.refund(`{"amount":100}`)
+		_, run := w.waitOn(waitDef(paidUntil, "30s"), rec)
+		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
+		x := w.waits(run)[0]
+		id, deadline, t0 := x["id"].(string), instantOf(t, x, "deadline"), instantOf(t, x, "created_at")
+		var wait *outbox.WaitError
+		if err := w.deliverPoll(id); !errors.As(err, &wait) || !wait.At.Equal(deadline) {
+			t.Errorf("P an hour: the delivery answered %v, want RetryAt the deadline %s", err, deadline)
+		}
+		tuneOf(t).FlowWaitPoll.Set(time.Second)
+		if err := w.deliverPoll(id); !errors.As(err, &wait) || wait.At.After(deadline) || !wait.At.After(time.Now()) || wait.At.Sub(t0)%time.Second != 0 {
+			t.Errorf("P a second: the delivery answered %v, want RetryAt a whole number of seconds after %s, ahead and not after %s", err, t0, deadline)
+		}
+		if w.waitStatus(run) != fl.WaitWaiting {
+			t.Errorf("the wait: %v", w.waits(run))
+		}
+	})
+}
+
+// TestRowEnds (item 5; Lean row_ends): after a wake matches the wait, its own row ends at its next delivery, which answers no RetryAt, so no wait
+// out of waiting keeps a row due.
+func TestRowEnds(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		quickPoll(t)
+		w := newFlowWorld(t, mk)
+		rec := w.refund(`{"amount":100}`)
+		_, run := w.waitOn(waitDef(paidUntil, "1h"), rec)
+		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
+		w.pay(rec)
+		if got := w.ends(run); got != fl.RunCompleted {
+			t.Fatalf("%s: %v", got, w.steps(run))
+		}
+		id := w.waits(run)[0]["id"].(string)
+		eventually(t, "the row of the matched wait ends", func() bool {
+			rows := w.pollRows(id)
+			return len(rows) == 1 && rows[0].status == "delivered"
+		})
+		if err := w.deliverPoll(id); err != nil {
+			t.Errorf("a delivery of the row of a matched wait answered %v, want none", err)
+		}
+	})
+}
+
+// TestPollWhilePaused (Lean FlowMoves2, a poll while paused ends and is not rescheduled): the wait's own row of a
+// paused run settles nothing; before the deadline it looks at the deadline, past it once more at deadline + P (a resume while this clock is
+// past the deadline and the database's is not still has that look to come: TestPollSettlesAResumeInsideTheSkew), and it ends at that look;
+// the resume then settles the wait in its own drive (not matched: timeout, the incident wait_timeout).
+func TestPollWhilePaused(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		tuneOf(t).FlowWaitPoll.Set(time.Hour)
+		t.Cleanup(func() { tuneOf(t).FlowWaitPoll.Set(0) })
+		w := newFlowWorld(t, mk)
+		_, run := waiting(t, w, "5s")
+		w.mustMove(run, "pause")
+		x := w.waits(run)[0]
+		id, deadline := x["id"].(string), instantOf(t, x, "deadline")
+		var wait *outbox.WaitError
+		if ahead := time.Now().Before(deadline.Add(-time.Second)); ahead {
+			if err := w.deliverPoll(id); !errors.As(err, &wait) || !wait.At.Equal(deadline) {
+				t.Errorf("paused, before the deadline: %v, want RetryAt the deadline %s", err, deadline)
+			}
+		}
+		const p = 2 * time.Second
+		tuneOf(t).FlowWaitPoll.Set(p) // one P past the deadline comes within the test
+		waitUntil(t, deadline.Add(100*time.Millisecond))
+		if err := w.deliverPoll(id); !errors.As(err, &wait) || !wait.At.Equal(deadline.Add(p)) {
+			t.Errorf("paused, past the deadline by less than P: %v, want RetryAt the deadline + P, %s", err, deadline.Add(p))
+		}
+		waitUntil(t, deadline.Add(p+100*time.Millisecond))
+		if err := w.deliverPoll(id); err != nil {
+			t.Errorf("paused, one P past the deadline: %v, want the row ended", err)
+		}
+		if w.waitStatus(run) != fl.WaitWaiting {
+			t.Fatalf("a paused run's wait was settled: %v", w.waits(run))
+		}
+		w.mustMove(run, "resume")
+		if got := w.ends(run); got != fl.RunIncident || w.waitStatus(run) != fl.WaitTimedOut {
+			t.Errorf("%s: %v", got, w.waits(run))
+		}
+	})
+}
+
+// TestPollSettlesAResumeInsideTheSkew (Lean FlowMoves2.resume_times_out, which needs the wait's own row still
+// pending): the row of a paused run's wait, past its deadline, is due once more at deadline + P. A resume lands in between while the database's
+// clock is still before the deadline (made so: the resume's drive is answered not_due, as that clock would answer it), and its drive
+// leaves the wait to the row: the row's one look settles it, timeout and the incident wait_timeout, at deadline + P and not before.
+func TestPollSettlesAResumeInsideTheSkew(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		const p = 2 * time.Second
+		tuneOf(t).FlowWaitPoll.Set(p)
+		t.Cleanup(func() { tuneOf(t).FlowWaitPoll.Set(0) })
+		w := newFlowWorld(t, mk)
+		_, run := waiting(t, w, "3s")
+		w.mustMove(run, "pause")
+		x := w.waits(run)[0]
+		id, last := x["id"].(string), instantOf(t, x, "deadline").Add(p)
+		var skewed atomic.Bool
+		tap(t, func(next http.Handler, rw http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPatch && r.URL.Path == "/flow_waits/"+id && skewed.CompareAndSwap(true, false) {
+				rw.Header().Set("Content-Type", "application/problem+json")
+				rw.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = fmt.Fprintf(rw, `{"code":"invalid_record","errors":[{"field":"/status","code":%q}]}`, fl.FaultNotDue)
+				return
+			}
+			next.ServeHTTP(rw, r)
+		})
+		eventually(t, "the row of the paused wait is due at deadline + P", func() bool {
+			rows := w.pollRows(id)
+			return len(rows) == 1 && rows[0].status == "pending" && rows[0].due.Sub(last).Abs() < time.Millisecond
+		})
+		skewed.Store(true)
+		w.mustMove(run, "resume")
+		if got := w.ends(run); got != fl.RunIncident || w.waitStatus(run) != fl.WaitTimedOut || skewed.Load() {
+			t.Fatalf("%s: %v, the resume's drive met the clock behind: %v", got, w.waits(run), !skewed.Load())
+		}
+		if at := instantOf(t, w.waits(run)[0], "updated_at"); at.Before(last) {
+			t.Errorf("the wait was settled at %s, before the look at deadline + P, %s", at, last)
+		}
+	})
+}
+
+// TestPollRefusedSettleIsIncident: a settle the Hook refuses for a reason no waiting mends (here the node of the wait is no
+// wait step of the run's version any more, not_a_wait) makes the run an incident `driver` at the wait's node, and the delivery of the wait's row
+// ends: no backoff to a dead row with no incident.
+func TestPollRefusedSettleIsIncident(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk)
+		_, run := waiting(t, w, "1h")
+		def := `{"trigger":{"type":"refund.patch"},"steps":[{"stepId":"approval","delay":"1h"},` + mkStep + `]}`
+		if _, err := w.pool.Exec(t.Context(), `UPDATE flow_versions SET definition = $2::jsonb WHERE id = $1`, w.run(run)["flow_version_id"], def); err != nil { // past its Hook
+			t.Fatal(err)
+		}
+		id := w.waits(run)[0]["id"].(string)
+		eventually(t, "the delivery of the row of a wait whose settle is refused ends", func() bool {
+			var again *outbox.WaitError // the app's own runner moved the run first: called again, as the outbox would
+			err := w.deliverPoll(id)
+			if err != nil && !errors.As(err, &again) {
+				t.Fatalf("the delivery answered %v", err)
+			}
+			return err == nil
+		})
+		if r := w.run(run); r["status"] != fl.RunIncident || r["incident_code"] != fl.IncidentDriver || r["node"] != "approval" {
+			t.Errorf("the run: %v", r)
+		}
+	})
+}
+
+// TestDriveRowEachStepOnce (Lean Outbox.outbox_atomic_all, FlowWait.polled_by_own_registration with any h₂,
+// FlowDecide.one_decision_per_try, two_drives_one_commits): two waits of one run, each settled by its own row, leave one drive row each, written
+// with the settle; two drives of the run at once after each settle, as two deliveries, take every step once: one wait and one step row per node,
+// one effect. The drives overlap by force: the first create of each round's drives (fl.WithHold, after the Hook's read) waits until the other's
+// is there too, as in TestDecideBothOpenOneCommits.
+func TestDriveRowEachStepOnce(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		tuneOf(t).FlowStopped.Store(true) // the handler drives nothing: the test is every drive
+		t.Cleanup(func() { tuneOf(t).FlowStopped.Store(false) })
+		w := newFlowWorld(t, mk)
+		rec := w.refund(`{"amount":100}`)
+		_, run := w.waitOn(twoWaits("1h", "1h", false), rec)
+		runner := func(id string) *driver.Runner {
+			return &driver.Runner{Engine: w.app.flow, Ctx: w.app.carry(t.Context()), API: w.app.engineAPI, ID: id}
+		}
+		drives := func() {
+			both := make(chan struct{})
+			var met atomic.Int32
+			var wg sync.WaitGroup
+			for range 2 {
+				var once sync.Once
+				ctx := fl.WithHold(w.app.carry(t.Context()), func() { // the drive's first create, inside its transaction, meets the other's
+					once.Do(func() {
+						if met.Add(1) == 2 {
+							close(both)
+						}
+						select {
+						case <-both:
+						case <-time.After(pgtest.Patience):
+						}
+					})
+				})
+				wg.Go(func() {
+					for range 20 { // a RetryAt (a contention, a version read again) is delivered again
+						err := (&driver.Runner{Engine: w.app.flow, Ctx: ctx, API: w.app.engineAPI, ID: run}).DriveSafe()
+						if !errors.As(err, new(*outbox.WaitError)) {
+							if err != nil {
+								t.Errorf("a drive: %v", err)
+							}
+							return
+						}
+					}
+				})
+			}
+			wg.Wait()
+			if met.Load() != 2 {
+				t.Errorf("%d drives met inside a create: the drives did not overlap", met.Load())
+			}
+		}
+		settle := func(node string) {
+			id := w.waitAt(run, node)["id"].(string)
+			if err := runner(id).Poll(Event{ID: "poll-" + id, Resource: model.ResFlowWait, RecordID: id, Tags: []string{"poll"}}); err != nil || w.waitAt(run, node)["status"] != fl.WaitMatched {
+				t.Fatalf("the settle of %s: %v, the waits %v", node, err, w.waits(run))
+			}
+		}
+		drives() // both register `first`: one wait, the other reads it
+		w.pay(rec)
+		settle("first")
+		drives()
+		w.patch(rec, `{"note":"two"}`)
+		settle("second")
+		drives()
+		if r := w.run(run); r["status"] != fl.RunCompleted {
+			t.Fatalf("the run: %v, the steps %v", r, w.steps(run))
+		}
+		var rows int
+		if err := w.pool.QueryRow(t.Context(), `SELECT count(*) FROM z0_outbox WHERE handler = $1 AND $2 = ANY(tags)`, fl.HandlerName, "drive:"+run).Scan(&rows); err != nil || rows != 2 {
+			t.Errorf("the drive rows of the run: %d %v, want 2", rows, err)
+		}
+		_, page := w.call("GET", "/flow_steps?flow_run_id="+run, "")
+		if items, _ := page["items"].([]any); len(items) != 3 || len(w.waits(run)) != 2 || w.effects() != 1 {
+			t.Errorf("the steps %v, the waits %v, %d effects: want one row per node and one effect", items, w.waits(run), w.effects())
+		}
+	})
+}
+
+// TestOwnRowMovedByNoOther (Lean polled_by_own_registration with any h₂, Eng.own): the first wait is matched by a wake and the run
+// waits at the second. The delivery of the first wait's row ends that row: it answers no RetryAt (never the second wait's next look), and the
+// second wait's row stays as its create and its own first look made it, due at its created_at + P.
+func TestOwnRowMovedByNoOther(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		const p = 5 * time.Minute // the setting's default
+		w := newFlowWorld(t, mk)
+		rec := w.refund(`{"amount":100}`)
+		_, run := w.waitOn(twoWaits("1h", "1h", false), rec)
+		eventually(t, "the first wait is made", func() bool { return len(w.waits(run)) == 1 })
+		w.pay(rec)
+		var second string
+		eventually(t, "the second wait's row has looked once", func() bool {
+			x := w.waitAt(run, "second")
+			if x == nil {
+				return false
+			}
+			second = x["id"].(string)
+			rows := w.pollRows(second)
+			return len(rows) == 1 && rows[0].status == "pending" && rows[0].due.After(time.Now().Add(time.Minute))
+		})
+		before := w.pollRows(second)[0].due
+		if d := before.Sub(instantOf(t, w.waitAt(run, "second"), "created_at").Add(p)); d < -time.Millisecond || d > time.Millisecond {
+			t.Errorf("the second wait's row is due %s, %v off its created_at + P", before, d)
+		}
+		if err := w.deliverPoll(w.waitAt(run, "first")["id"].(string)); err != nil {
+			t.Errorf("the delivery of the matched first wait's row answered %v, want none", err)
+		}
+		if rows := w.pollRows(second); len(rows) != 1 || rows[0].status != "pending" || !rows[0].due.Equal(before) {
+			t.Errorf("the second wait's row moved: %v, was due %s", rows, before)
+		}
+		if x := w.waitAt(run, "second"); x["status"] != fl.WaitWaiting || x["version"] != float64(1) {
+			t.Errorf("the second wait: %v", x)
+		}
+	})
+}
+
+// TestWaitKeyOneRowOnRetry (item 8; Lean regOk, FlowDecide's key): a create of a wait held in its transaction while a write of the record it
+// reads commits is aborted by the database (40001) and made again: one wait, one row of its own.
+func TestWaitKeyOneRowOnRetry(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		d := newDecideWorld(t, mk)
+		run, rec := d.start()
+		at := driver.StepInstant()
+		g := d.race(t, run, func(r *driver.Runner) (bool, error) { return d.register(r, rec, at) },
+			func(*driver.Runner) (bool, error) { d.w.patch(rec, `{"note":"x"}`); return true, nil })
+		if g.tries < 2 {
+			t.Fatalf("the create took %d tries: the transactions did not overlap", g.tries)
+		}
+		if g.secondAgain || g.secondErr != nil {
+			t.Fatalf("the registration: %v %v, answered %s", g.secondAgain, g.secondErr, g.answer)
+		}
+		ws := d.w.waits(run)
+		if len(ws) != 1 || ws[0]["status"] != fl.WaitWaiting {
+			t.Fatalf("the waits: %v", ws)
+		}
+		if rows := d.w.pollRows(ws[0]["id"].(string)); len(rows) != 1 {
+			t.Errorf("the wait has %d rows of its own, want 1", len(rows))
+		}
+	})
 }

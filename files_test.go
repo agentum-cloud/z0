@@ -14,10 +14,17 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
-	"github.com/agentum-cloud/z0/internal/mcp"
+	"github.com/jackc/pgx/v5/pgxpool"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	z0mcp "github.com/agentum-cloud/z0/internal/mcp"
+	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/pgtest"
 )
+
+// ---- files ----
 
 type Claim struct{ Schema }
 
@@ -163,7 +170,7 @@ func TestMCPShowsTheMetadataOfAFileAndItsControls(t *testing.T) {
 	if err := json.Unmarshal(c.Body.Bytes(), &rec); c.Code != 201 || err != nil {
 		t.Fatalf("create: %d %s", c.Code, c.Body)
 	}
-	srv, err := mcp.New(mcp.InProcessURL+"/", mcp.InProcess(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv, err := z0mcp.New(z0mcp.InProcessURL+"/", z0mcp.InProcess(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Host = "localhost"
 		r.Header.Set("Authorization", bearerOf("rest")[1])
 		f.app.ServeHTTP(w, r)
@@ -189,5 +196,116 @@ func TestMCPShowsTheMetadataOfAFileAndItsControls(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Errorf("the model does not see %s in %s", want, text)
 		}
+	}
+}
+
+// ---- files_sweep ----
+
+// TestTheAppSweepsOldFilesAndCloseStopsIt: an app with a File field runs the sweep every purgeEvery and deletes a file nobody claimed
+// for over a day; Close returns, so the job has stopped; an app with no File field starts none.
+func TestTheAppSweepsOldFilesAndCloseStopsIt(t *testing.T) {
+	t.Parallel()
+	tuneOf(t).purgeEvery.Set(10 * time.Millisecond)
+	t.Cleanup(func() { tuneOf(t).purgeEvery.Set(0) })
+	var pool *pgxpool.Pool
+	a, err := pgNew(t, []Interface{Claim{}}, append(allowAllSeed([]Interface{Claim{}}), func(c *config) { pool = c.pool })...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := a.store.(model.FileStore)
+	id := model.NewID()
+	// a fresh file, stored, then made 48 hours old: one made old while pending could be doomed by a sweep before StoreFile
+	if err := rows.NewFile(t.Context(), model.FileRow{ID: id, Name: "f", ContentType: "image/png", CreatedBy: "ann", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := rows.StoreFile(t.Context(), id, 1, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `UPDATE z0_files SET created_at = created_at - interval '48 hours' WHERE id = $1::uuid`, id); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(pgtest.Patience)
+	for {
+		var meta map[string]model.FileMeta
+		if err := a.store.Do(t.Context(), func(tx model.Tx) (err error) { meta, err = tx.(model.FileTx).FileMeta([]string{id}); return err }); err != nil {
+			t.Fatal(err)
+		}
+		if len(meta) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the sweep did not delete a file of 48 hours")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	done := make(chan struct{})
+	go func() { a.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(pgtest.Patience):
+		t.Fatal("Close did not return: the sweep is still running")
+	}
+	select {
+	case <-a.swept:
+	default:
+		t.Error("the sweep's channel is open after Close")
+	}
+	b, err := pgNew(t, []Interface{Order{}}, allowAllSeed([]Interface{Order{}})...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	select {
+	case <-b.swept:
+	default:
+		t.Error("an app with no File field runs a sweep")
+	}
+}
+
+// ---- files_sweep_close ----
+
+type doomOne struct{ model.FileStore }
+
+func (doomOne) DoomFiles(context.Context, time.Time, time.Time, int) ([]string, error) {
+	return []string{"x"}, nil
+}
+
+func (doomOne) DeleteDoomed(_ context.Context, ids []string) ([]string, error) { return ids, nil }
+
+// stuckStorage's Delete ignores its context and blocks until release is closed.
+type stuckStorage struct {
+	model.Storage
+	in, release chan struct{}
+}
+
+func (s stuckStorage) Delete(context.Context, string) error {
+	s.in <- struct{}{}
+	<-s.release
+	return nil
+}
+
+// TestCloseDoesNotWaitForeverForASweepStuckInDelete: a Storage whose Delete ignores its context holds the sweep; Close waits
+// handlerGrace for it, warns and returns.
+func TestCloseDoesNotWaitForeverForASweepStuckInDelete(t *testing.T) {
+	t.Parallel()
+	tuneOf(t).handlerGrace.Set(100 * time.Millisecond)
+	t.Cleanup(func() { tuneOf(t).handlerGrace.Set(0) })
+	ctx, cancel := context.WithCancel(t.Context())
+	purged := make(chan struct{})
+	close(purged)
+	st := stuckStorage{in: make(chan struct{}, 1), release: make(chan struct{})}
+	t.Cleanup(func() { close(st.release) })
+	a := &App{stopPurge: cancel, purged: purged, swept: make(chan struct{}), stopSettings: func() {}, stopOutbox: func() {}, closeStore: func() {}, tune: tuneOf(t)}
+	go func() {
+		defer close(a.swept)
+		sweepFiles(ctx, doomOne{}, st, 0, time.Millisecond, io.Discard)
+	}()
+	<-st.in // the sweep is inside Delete
+	done := make(chan struct{})
+	go func() { a.Close(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(pgtest.Patience):
+		t.Fatal("Close did not return while the sweep was stuck in Delete")
 	}
 }

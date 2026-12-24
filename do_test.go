@@ -6,11 +6,16 @@ package z0
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,8 +23,13 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/agentum-cloud/z0/internal/engine"
+	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/pgtest"
 )
+
+// ---- do ----
 
 // z0.Do, the one transaction in which a module writes core's resources and its own tables.
 
@@ -639,5 +649,803 @@ func TestDoRerunsOnADuplicateOnceAndOnAVanishedRow(t *testing.T) {
 	})
 	if err != nil || runs != 2 || deleted != 0 {
 		t.Errorf("a list-then-delete overtaken by a delete: %v after %d runs deleting %d, want nil after 2 runs deleting none", err, runs, deleted)
+	}
+}
+
+// ---- do_absent ----
+
+// tx.CreateIfAbsent: a create that makes the record only when no live record holds its unique key, in one statement, the same statements for a
+// taken and a free key.
+
+// AbsentUser has one unique key, the email. Its Hook counts its calls and asks for a write when the note says so; its table refuses a service.
+type AbsentUser struct{ Schema }
+
+func (AbsentUser) Fields() []Field {
+	return []Field{String("email").MaxLen(40).Unique(), String("note").MaxLen(40).Default("")}
+}
+
+func (AbsentUser) Hook() Hook {
+	return func(ctx context.Context, req Request, rec map[string]any) error {
+		absentHooks.Add(1)
+		if rec["note"] == "write" && req.Op == OpCreate {
+			_, err := WriterFrom(ctx).Create("absent_user", map[string]any{"email": "from-the-hook"})
+			return err
+		}
+		return nil
+	}
+}
+
+// AbsentSeat holds its key (the seat) only while it is not released: a partial unique index.
+type AbsentSeat struct{ Schema }
+
+func (AbsentSeat) Fields() []Field {
+	return []Field{String("seat").MaxLen(20), Time("released_at").Optional()}
+}
+func (AbsentSeat) Indexes() []Index { return []Index{Unique("seat").WhereNull("released_at")} }
+
+// AbsentNone declares no unique key, AbsentTwo two.
+type (
+	AbsentNone struct{ Schema }
+	AbsentTwo  struct{ Schema }
+)
+
+func (AbsentNone) Fields() []Field { return []Field{String("name").MaxLen(20).Default("")} }
+func (AbsentTwo) Fields() []Field {
+	return []Field{String("a").MaxLen(20).Unique(), String("b").MaxLen(20).Unique()}
+}
+
+var absentHooks atomic.Int64
+
+const absentUserRows = `[{"key":"no-svc","when":{"field":"$request.kind","eq":"service"},"then":{"effect":"deny"}},` + allowRow + `]`
+
+// sqlLog keeps the text of every statement the connection of the transaction under test starts.
+type sqlLog struct {
+	pid atomic.Uint32
+	mu  sync.Mutex
+	sql []string
+}
+
+func (l *sqlLog) TraceQueryStart(ctx context.Context, conn *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	if p := l.pid.Load(); p != 0 && conn.PgConn().PID() == p {
+		l.mu.Lock()
+		l.sql = append(l.sql, d.SQL)
+		l.mu.Unlock()
+	}
+	return ctx
+}
+
+func (*sqlLog) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// a write rides a batch (an announcement and the write): each statement of it is kept too
+func (*sqlLog) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchStartData) context.Context {
+	return ctx
+}
+func (l *sqlLog) TraceBatchQuery(ctx context.Context, c *pgx.Conn, d pgx.TraceBatchQueryData) {
+	l.TraceQueryStart(ctx, c, pgx.TraceQueryStartData{SQL: d.SQL})
+}
+func (*sqlLog) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData) {}
+
+// absentApp is an App of the Absent resources on a scratch PostgreSQL database, with a trigger that counts every UPDATE of a user, and the
+// log of the statements.
+func absentApp(t *testing.T, opts ...Option) (*App, *pgxpool.Pool, *sqlLog) {
+	t.Helper()
+	schemas := []Interface{AbsentUser{}, AbsentSeat{}, AbsentNone{}, AbsentTwo{}}
+	seed := seedTables(table{AbsentUser{}, absentUserRows}, table{AbsentSeat{}, "[" + allowRow + "]"}, table{AbsentNone{}, "[" + allowRow + "]"}, table{AbsentTwo{}, "[" + allowRow + "]"})
+	var out, errs syncBuffer
+	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, append(slices.Clone(seed), opts...)...); code != 0 {
+		t.Fatalf("ddl: %d %s", code, errs.String())
+	}
+	u := fromDDL(t, out.String(), `CREATE TABLE absent_audit (n int)`,
+		`CREATE FUNCTION absent_note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO absent_audit VALUES (1); RETURN NEW; END $$`,
+		`CREATE TRIGGER absent_upd BEFORE UPDATE ON absent_users FOR EACH ROW EXECUTE FUNCTION absent_note()`)
+	cfg, err := pgxpool.ParseConfig(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := &sqlLog{}
+	cfg.ConnConfig.Tracer = log
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	a, err := New(schemas, append(seed, append([]Option{WithPool(pool), quick}, opts...)...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	return a, pool, log
+}
+
+func absentCreate(ctx context.Context, t *testing.T, auth Authority, resource string, rec map[string]any) (id string, made bool, err error) {
+	t.Helper()
+	err = Do(ctx, auth, func(tx Tx) (err error) { id, made, err = tx.CreateIfAbsent(resource, rec); return err })
+	return id, made, err
+}
+
+// A free key makes the record and answers its id; a taken key makes nothing and answers the id of the record that holds it: the store is as it
+// was (one row, version 1, no UPDATE trigger fired, one outbox row), the body of the second call is not kept, and a key held only by a deleted
+// record is free.
+//
+//testhygiene:serial writes absentHooks, package state other tests share
+func TestCreateIfAbsentMakesOnceAndAnswersTheHolder(t *testing.T) {
+	a, pool, _ := absentApp(t, withHandler(Handler{Name: "rec", Func: (&sink{}).handle}))
+	ctx := a.carry(t.Context())
+	id, made, err := absentCreate(ctx, t, As(ann), "absent_user", map[string]any{"email": "a@x", "note": "first"})
+	if err != nil || !made || id == "" {
+		t.Fatalf("a free key: %q %v %v", id, made, err)
+	}
+	again, made, err := absentCreate(ctx, t, As(ann), "absent_user", map[string]any{"email": "a@x", "note": "second"})
+	if err != nil || made || again != id {
+		t.Fatalf("a taken key: %q %v %v, want the id %q and made false", again, made, err, id)
+	}
+	var version int
+	var note string
+	if err := pool.QueryRow(t.Context(), `SELECT version, note FROM absent_users WHERE id = $1`, id).Scan(&version, &note); err != nil || version != 1 || note != "first" {
+		t.Errorf("the record: version %d note %q (%v), want 1 and first", version, note, err)
+	}
+	if n, rows, audit := rowsIn(t, pool, "absent_users"), rowsIn(t, pool, "z0_outbox"), rowsIn(t, pool, "absent_audit"); n != 1 || rows != 1 || audit != 0 {
+		t.Errorf("%d users, %d outbox rows, %d updates: want 1, 1 and 0", n, rows, audit)
+	}
+
+	if err := Do(ctx, As(ann), func(tx Tx) error { _, err := tx.Delete("absent_user", id); return err }); err != nil {
+		t.Fatal(err)
+	}
+	fresh, made, err := absentCreate(ctx, t, As(ann), "absent_user", map[string]any{"email": "a@x"})
+	if err != nil || !made || fresh == id {
+		t.Errorf("a key held by a deleted record: %q %v %v, want a new record", fresh, made, err)
+	}
+}
+
+// A partial unique key (live rows and the tuple's own condition): the conflict target and the look for the holder both name it, so a seat that
+// is released is free, and a seat that is held answers its holder.
+//
+//testhygiene:serial writes absentHooks, package state other tests share
+func TestCreateIfAbsentGoesByThePartialIndex(t *testing.T) {
+	a, _, _ := absentApp(t)
+	ctx := a.carry(t.Context())
+	id, made, err := absentCreate(ctx, t, As(ann), "absent_seat", map[string]any{"seat": "s1"})
+	if err != nil || !made {
+		t.Fatalf("free seat: %v %v", made, err)
+	}
+	if held, made, err := absentCreate(ctx, t, As(ann), "absent_seat", map[string]any{"seat": "s1"}); err != nil || made || held != id {
+		t.Fatalf("held seat: %q %v %v, want %q", held, made, err, id)
+	}
+	if err := Do(ctx, As(ann), func(tx Tx) error {
+		_, err := tx.Patch("absent_seat", id, map[string]any{"released_at": "2026-01-01T00:00:00Z"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if again, made, err := absentCreate(ctx, t, As(ann), "absent_seat", map[string]any{"seat": "s1"}); err != nil || !made || again == id {
+		t.Errorf("released seat: %q %v %v, want a new record", again, made, err)
+	}
+}
+
+// What the call issues to the database does not tell whether the key was taken: the same statements in the same order, the one insert-or-select
+// statement and the one outbox statement in both, whatever the Match reads; and the rows are not the same only where they must be: one outbox
+// row for the free key, none for the taken one.
+//
+//testhygiene:serial writes absentHooks, package state other tests share
+func TestCreateIfAbsentIssuesTheSameStatementsForATakenAndAFreeKey(t *testing.T) {
+	var reads atomic.Int32
+	a, pool, log := absentApp(t, withHandler(Handler{Name: "rec", Func: (&sink{}).handle, Resources: []string{"absent_user"}, Match: func(ctx context.Context, _ Request) []string {
+		for range reads.Load() {
+			if _, err := ReaderFrom(ctx).List("absent_user", 1); err != nil {
+				panic(err)
+			}
+		}
+		return []string{"m"}
+	}}))
+	ctx := a.carry(t.Context())
+	statements := func(email string) (sql []string, rows int) {
+		before := rowsIn(t, pool, "z0_outbox")
+		err := Do(ctx, As(ann), func(tx Tx) error {
+			log.pid.Store(tx.SQL().Conn().PgConn().PID())
+			log.mu.Lock()
+			log.sql = nil
+			log.mu.Unlock()
+			_, _, err := tx.CreateIfAbsent("absent_user", map[string]any{"email": email})
+			log.mu.Lock()
+			sql = slices.Clone(log.sql)
+			log.mu.Unlock()
+			log.pid.Store(0)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sql, rowsIn(t, pool, "z0_outbox") - before
+	}
+	for _, n := range []int32{0, 1, 3} {
+		reads.Store(n)
+		email := "same" + string(rune('0'+n))
+		free, freeRows := statements(email)
+		taken, takenRows := statements(email)
+		if freeRows != 1 || takenRows != 0 {
+			t.Errorf("%d reads: %d outbox rows for the free key and %d for the taken, want 1 and 0", n, freeRows, takenRows)
+		}
+		if !slices.Equal(free, taken) {
+			t.Errorf("%d reads: the free key issued\n%q\nthe taken key\n%q", n, free, taken)
+		}
+		for name, sql := range map[string][]string{"free": free, "taken": taken} {
+			var ins, out, upd int
+			for _, s := range sql {
+				switch {
+				case strings.Contains(s, "ON CONFLICT"):
+					ins++
+				case strings.Contains(s, "z0_outbox"):
+					out++
+				case strings.HasPrefix(s, "UPDATE"):
+					upd++
+				}
+			}
+			if ins != 1 || out != 1 || upd != 0 {
+				t.Errorf("%d reads, %s key: %d insert-or-select, %d outbox and %d update statements, want 1, 1 and 0 in %q", n, name, ins, out, upd, sql)
+			}
+			if strings.Contains(strings.Join(sql, ";"), "DO UPDATE") {
+				t.Errorf("%s key: the statement updates a taken record", name)
+			}
+		}
+	}
+}
+
+// The judge and the Hook come first for a taken key as for a free one; a resource with no unique key, with two (the call names none) and a Hook
+// that asks for a write (the record may not be made) are refused loudly, and each fails the Do.
+//
+//testhygiene:serial writes absentHooks, package state other tests share
+func TestCreateIfAbsentRefusals(t *testing.T) {
+	a, _, _ := absentApp(t)
+	ctx := a.carry(t.Context())
+	svc := Principal{Actor: "key", Kind: KindService}
+	if _, _, err := absentCreate(ctx, t, As(ann), "absent_user", map[string]any{"email": "taken"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, email := range []string{"taken", "free"} {
+		if _, _, err := absentCreate(ctx, t, As(svc), "absent_user", map[string]any{"email": email}); !errors.Is(err, ErrForbidden) {
+			t.Errorf("a service on the %s key: %v, want ErrForbidden", email, err)
+		}
+	}
+	hooks := absentHooks.Load()
+	for _, email := range []string{"taken", "free"} {
+		_, _, err := absentCreate(ctx, t, As(ann), "absent_user", map[string]any{"email": email, "note": "write"})
+		if err == nil || !strings.Contains(err.Error(), "asked for a write") {
+			t.Errorf("a Hook that asks for a write, %s key: %v, want a refusal", email, err)
+		}
+	}
+	if n := absentHooks.Load() - hooks; n != 2 {
+		t.Errorf("the Hook ran %d times for two calls: it must run for a taken key as for a free one", n)
+	}
+	for resource, want := range map[string]string{"absent_none": "no unique key", "absent_two": "2 unique keys"} {
+		if _, _, err := absentCreate(ctx, t, As(ann), resource, map[string]any{}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want a refusal that says %q", resource, err, want)
+		}
+	}
+}
+
+// A resource with two unique keys: CreateIfAbsentOn goes by the one it names (a key of its own, in any order of a tuple's columns), answers the holder of
+// that key whatever the other key says, refuses a name that is none of its keys with the ones it has, and a record whose other key is taken ends the Do.
+//
+//testhygiene:serial writes absentHooks, package state other tests share
+func TestCreateIfAbsentOnNamesTheKey(t *testing.T) {
+	a, _, _ := absentApp(t)
+	ctx := a.carry(t.Context())
+	on := func(key string, rec map[string]any) (id string, made bool, err error) {
+		err = Do(ctx, As(ann), func(tx Tx) (err error) { id, made, err = tx.CreateIfAbsentOn("absent_two", key, rec); return err })
+		return id, made, err
+	}
+	first, made, err := on("a", map[string]any{"a": "1", "b": "x"})
+	if err != nil || !made {
+		t.Fatalf("a free key a: %q %v %v", first, made, err)
+	}
+	if id, made, err := on("a", map[string]any{"a": "1", "b": "y"}); err != nil || made || id != first {
+		t.Errorf("the key a taken: %q %v %v, want %q and made false", id, made, err, first)
+	}
+	if id, made, err := on("b", map[string]any{"a": "2", "b": "x"}); err != nil || made || id != first {
+		t.Errorf("the key b taken: %q %v %v, want %q and made false (the key b, not a)", id, made, err, first)
+	}
+	if id, made, err := on("b", map[string]any{"a": "2", "b": "y"}); err != nil || !made || id == first {
+		t.Errorf("a free key b: %q %v %v", id, made, err)
+	}
+	if _, _, err := on("b", map[string]any{"a": "1", "b": "z"}); err == nil {
+		t.Error("the key b free and the key a taken: want the unique violation of a")
+	}
+	for _, key := range []string{"", "c", "a,b"} {
+		if _, _, err := on(key, map[string]any{"a": "9", "b": "9"}); err == nil || !strings.Contains(err.Error(), "unique key") {
+			t.Errorf("the key %q: %v, want a refusal that names the keys", key, err)
+		}
+	}
+}
+
+// Two Dos that make the same key: the second one waits for the first, and when the first commits it ends in 40001 and runs again, and its
+// second run finds the key taken (made false, the first one's id).
+//
+//testhygiene:serial writes absentHooks, package state other tests share
+func TestCreateIfAbsentTwoTransactionsOneKey(t *testing.T) {
+	a, pool, _ := absentApp(t)
+	ctx := a.carry(t.Context())
+	var (
+		inserted, release = make(chan struct{}), make(chan struct{})
+		once              sync.Once
+		firstID           string
+		firstMade         bool
+		firstErr, secErr  error
+		runs              atomic.Int32
+		secID             string
+		secMade           bool
+		wg                sync.WaitGroup
+	)
+	wg.Go(func() {
+		firstErr = Do(ctx, As(ann), func(tx Tx) (err error) {
+			firstID, firstMade, err = tx.CreateIfAbsent("absent_user", map[string]any{"email": "race"})
+			once.Do(func() { close(inserted) })
+			<-release
+			return err
+		})
+	})
+	<-inserted
+	wg.Go(func() {
+		secErr = Do(ctx, As(ann), func(tx Tx) (err error) {
+			runs.Add(1)
+			secID, secMade, err = tx.CreateIfAbsent("absent_user", map[string]any{"email": "race"})
+			return err
+		})
+	})
+	deadline := time.Now().Add(pgtest.Patience)
+	for { // the second insert waits for the first one's lock
+		var waiting int
+		if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'WITH ins AS%'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			close(release)
+			t.Fatal("the second insert never waited for the first")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	close(release)
+	wg.Wait()
+	if firstErr != nil || secErr != nil {
+		t.Fatalf("the Dos ended with %v and %v", firstErr, secErr)
+	}
+	if !firstMade || secMade || secID != firstID || runs.Load() != 2 {
+		t.Errorf("first made %v; second made %v id %q (first %q) after %d runs, want true, false, the same id and 2 runs", firstMade, secMade, secID, firstID, runs.Load())
+	}
+	if n := rowsIn(t, pool, "absent_users"); n != 1 {
+		t.Errorf("%d users, want 1", n)
+	}
+}
+
+// ---- do_digest ----
+
+// A DoKey holds a Digest field: z0 draws its value and a Do's write of it answers the value once, to a person with no Via.
+type DoKey struct{ Schema }
+
+func (DoKey) Fields() []Field {
+	return []Field{String("name"), Enum("status").Values("pending", "active").Default("pending").Strict(), String("token").Digest("p_"), String("hint").HintOf("token", 6)}
+}
+func (DoKey) Actions() []Action {
+	return []Action{Act("activate").Sets("status", "active").From("pending"), Act("rename").Input("name")}
+}
+
+// doKeyRow is the stored digest and hint of the key named name (nil for none).
+func doKeyRow(t *testing.T, pool *pgxpool.Pool, name string) (token, hint *string) {
+	t.Helper()
+	if err := pool.QueryRow(t.Context(), `SELECT token, hint FROM do_keys WHERE name = $1`, name).Scan(&token, &hint); err != nil {
+		t.Fatal(err)
+	}
+	return token, hint
+}
+
+// SecretDigest.persons: a Do's create of a Digest resource answers the value, under the digest field's name, to a person with no Via
+// only, as REST's create does; the value hashes to the stored digest. Every other principal gets a pending record (no value, no digest, no
+// hint), and no principal is refused (400 generated) and makes no row.
+//
+//testhygiene:serial writes doSeen, package state other tests share
+func TestADoIsShownTheValueOnlyAsAPersonWithNoVia(t *testing.T) {
+	m, opt := plugHandler(Handler{Name: "do_mod"})
+	a, pool := doApp(t, opt)
+	ctx := a.carry(t.Context())
+	var made map[string]any
+	if err := Do(ctx, As(ann), func(tx Tx) (err error) {
+		made, err = tx.Create("do_key", map[string]any{"name": "ann"})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	val, _ := made["token"].(string)
+	token, hint := doKeyRow(t, pool, "ann")
+	switch {
+	case !keyShape.MatchString(val):
+		t.Fatalf("the answer holds token %q, want p_ and 43 characters", val)
+	case token == nil || *token != model.DigestHex(val):
+		t.Errorf("stored digest %v, want the hex SHA-256 of the value", token)
+	case hint == nil || *hint != val[:6] || made["hint"] != val[:6]:
+		t.Errorf("hint stored %v, answered %v, want %q", hint, made["hint"], val[:6])
+	case made["status"] != "active":
+		t.Errorf("status %v, want the create judged as the activate too: active", made["status"])
+	}
+	pending := map[string]Authority{
+		"agent":                As(Principal{Actor: "bot", Kind: KindAgent}),
+		"service":              As(Principal{Actor: "job", Kind: KindService}),
+		"unknown kind":         As(Principal{Actor: "x"}),
+		"person via an agent":  As(Principal{Actor: "ann", Kind: KindPerson, Via: "bot"}),
+		"person via a person":  As(Principal{Actor: "ann", Kind: KindPerson, Via: "bob"}),
+		"handler for agent":    AsHandlerFor(m, Principal{Actor: "bot", Kind: KindAgent}),
+		"handler for a person": AsHandlerFor(m, ann), // module code acting for a person is not the person: a service via a person (SecretDigest)
+	}
+	for name, auth := range pending {
+		var rec map[string]any
+		if err := Do(ctx, auth, func(tx Tx) (err error) {
+			rec, err = tx.Create("do_key", map[string]any{"name": name})
+			return err
+		}); err != nil {
+			t.Errorf("%s: %v, want a pending record", name, err)
+			continue
+		}
+		if _, has := rec["token"]; has || rec["hint"] != nil {
+			t.Errorf("%s: the answer holds a value or a hint: %v", name, rec)
+		}
+		if token, hint := doKeyRow(t, pool, name); token != nil || hint != nil {
+			t.Errorf("%s: a pending row holds a digest or a hint", name)
+		}
+	}
+	rows := rowsIn(t, pool, "do_keys")
+	for name, auth := range map[string]Authority{"no principal": As(Principal{}), "a handler with no principal": AsHandler(m)} {
+		err := Do(ctx, auth, func(tx Tx) error { _, err := tx.Create("do_key", map[string]any{"name": name}); return err })
+		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "signed-in caller") || rowsIn(t, pool, "do_keys") != rows {
+			t.Errorf("%s: %v (%d rows, was %d), want the generated refusal and no row", name, err, rowsIn(t, pool, "do_keys"), rows)
+		}
+	}
+}
+
+// The value is in no log, outbox row or error text; a Do that fails leaves no value in its error.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log; writes doSeen, package state other tests share
+func TestADoNeverLeaksTheValue(t *testing.T) {
+	a, pool := doApp(t)
+	ctx := a.carry(t.Context())
+	var logs syncBuffer
+	was := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(was) })
+	var made map[string]any
+	err := Do(ctx, As(ann), func(tx Tx) (err error) {
+		if made, err = tx.Create("do_key", map[string]any{"name": "ann"}); err != nil {
+			return err
+		}
+		_, err = tx.Action("do_key", made["id"].(string), "activate", nil) // the key is active: refused, and says nothing of the value
+		return err
+	})
+	val, _ := made["token"].(string)
+	if val == "" || err == nil || strings.Contains(err.Error(), val) {
+		t.Fatalf("value %q, error %v, want a value and an error that does not name it", val, err)
+	}
+	if err := Do(ctx, As(ann), func(tx Tx) (e error) { made, e = tx.Create("do_key", map[string]any{"name": "again"}); return e }); err != nil {
+		t.Fatal(err)
+	}
+	val, _ = made["token"].(string)
+	var n int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM z0_outbox WHERE to_jsonb(z0_outbox)::text LIKE '%' || $1 || '%'`, val).Scan(&n); err != nil || n != 0 {
+		t.Errorf("%d outbox rows hold the value (%v)", n, err)
+	}
+	if strings.Contains(logs.String(), val) {
+		t.Errorf("a log line holds the value")
+	}
+}
+
+// The activate of a Do is core's activate as REST dispatches it (no declared move is needed to name it): by a person with no Via it
+// answers the value, which hashes to the stored digest; by an agent or a person via a person it is a refusal that stores nothing; a second
+// activate makes no value.
+//
+//testhygiene:serial writes doSeen, package state other tests share
+func TestADoActivateShowsTheValueToAPersonOnly(t *testing.T) {
+	a, pool := doApp(t)
+	ctx := a.carry(t.Context())
+	var id string
+	if err := Do(ctx, As(Principal{Actor: "bot", Kind: KindAgent}), func(tx Tx) error {
+		rec, err := tx.Create("do_key", map[string]any{"name": "p"})
+		id, _ = rec["id"].(string)
+		return err
+	}); err != nil || id == "" {
+		t.Fatalf("pending create: %v", err)
+	}
+	for name, who := range map[string]Principal{
+		"agent":               {Actor: "bot", Kind: KindAgent},
+		"person via a person": {Actor: "ann", Kind: KindPerson, Via: "bob"},
+	} {
+		err := Do(ctx, As(who), func(tx Tx) error { _, err := tx.Action("do_key", id, "activate", nil); return err })
+		if token, _ := doKeyRow(t, pool, "p"); !errors.Is(err, ErrForbidden) || token != nil {
+			t.Errorf("%s: %v (digest %v), want a refusal and nothing stored", name, err, token)
+		}
+	}
+	var rec map[string]any
+	if err := Do(ctx, As(ann), func(tx Tx) (err error) { rec, err = tx.Action("do_key", id, "activate", nil); return err }); err != nil {
+		t.Fatal(err)
+	}
+	val, _ := rec["token"].(string)
+	token, hint := doKeyRow(t, pool, "p")
+	if !keyShape.MatchString(val) || token == nil || *token != model.DigestHex(val) || hint == nil || *hint != val[:6] {
+		t.Errorf("activate answered %v, stored %v / %v, want the value, its digest and its hint", rec, token, hint)
+	}
+	err := Do(ctx, As(ann), func(tx Tx) (e error) { rec, e = tx.Action("do_key", id, "activate", nil); return e })
+	if err == nil || rec != nil {
+		t.Errorf("second activate: %v, %v, want a refusal that shows no value", err, rec)
+	}
+}
+
+// A cited Do (an override's first write, Tx.cited) whose action body names created_at of a Digest resource, which z0 makes (the window of a
+// pending key), is answered the engine's invalid, never approval_refused: the engine refuses the body before any request is checked.
+//
+//testhygiene:serial writes doSeen, package state other tests share
+func TestACitedDoThatNamesCreatedAtIsInvalid(t *testing.T) {
+	a, _ := doApp(t)
+	ctx := a.carry(t.Context())
+	var id string
+	if err := Do(ctx, As(ann), func(tx Tx) error {
+		rec, err := tx.Create("do_key", map[string]any{"name": "k"})
+		id, _ = rec["id"].(string)
+		return err
+	}); err != nil || id == "" {
+		t.Fatalf("create: %v", err)
+	}
+	r := a.peers["do_key"]
+	ops := model.Catalogue(r)
+	i := slices.IndexFunc(ops, func(o model.Operation) bool { return o.ID == "rename_do_key" })
+	if i < 0 {
+		t.Fatal("no rename_do_key in the catalogue")
+	}
+	p := &model.Pending{ID: model.NewID(), Op: ops[i], Resource: r.Name, Record: id}
+	cited := model.WithCovered(model.WithPending(ctx, p), ann.Actor, ann.Via)
+	err := Do(cited, As(ann), func(tx Tx) error {
+		_, err := tx.Action("do_key", id, "rename", map[string]any{"name": "k2", "created_at": "2026-01-01T00:00:00Z"})
+		return err
+	})
+	if !errors.Is(err, ErrInvalid) || errors.Is(err, model.ErrApprovalRefused) || !strings.Contains(err.Error(), "created_at") {
+		t.Errorf("a cited Do whose body names created_at: %v, want the engine's invalid at created_at", err)
+	}
+}
+
+// CreateIfAbsent of a Digest resource stays refused (its value would be lost on a taken key), with a text that names Digest.
+//
+//testhygiene:serial writes doSeen, package state other tests share
+func TestADoCreateIfAbsentOfADigestResourceIsRefused(t *testing.T) {
+	a, pool := doApp(t)
+	err := Do(a.carry(t.Context()), As(ann), func(tx Tx) error {
+		_, _, err := tx.CreateIfAbsent("do_key", map[string]any{"name": "k"})
+		return err
+	})
+	if err == nil || !strings.Contains(err.Error(), "Digest") || rowsIn(t, pool, "do_keys") != 0 {
+		t.Errorf("CreateIfAbsent answered %v, want a refusal naming Digest and no row", err)
+	}
+}
+
+// SecretDigest.persons, "flow run": a flow's step that creates a Digest resource acts as the flow's service via the starter, so it
+// makes a pending record: no value in the step's row or the run, no digest and no hint stored.
+func TestAFlowStepThatCreatesADigestResourceMakesAPendingRecord(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := worldOf(t, mk, []Interface{DoKey{}}, owned, withOpenFlowRules(), asAnnUnlessOwner)
+		fid, vid := w.flow("keys", defOf(`{"stepId":"mk","operationId":"create_do_key","requestBody":{"name":"fk"}}`))
+		run := w.start(fid, vid, "bob", "", "k1")
+		if got := w.ends(run); got != fl.RunCompleted {
+			t.Fatalf("%s: %v %v", got, w.run(run), w.steps(run))
+		}
+		var token, hint *string
+		if err := w.pool.QueryRow(t.Context(), `SELECT token, hint FROM do_keys WHERE name = 'fk'`).Scan(&token, &hint); err != nil {
+			t.Fatal(err)
+		}
+		if token != nil || hint != nil {
+			t.Errorf("the flow's record holds a digest %v or a hint %v, want a pending record", token, hint)
+		}
+		if v := valueShape.FindString(fmt.Sprint(w.run(run), w.steps(run))); v != "" {
+			t.Errorf("the run or its steps hold a value: %q", v)
+		}
+	})
+}
+
+// valueShape is a shown value anywhere in a text (keyShape is the whole text).
+var valueShape = regexp.MustCompile(`p_[A-Za-z0-9_-]{43}`)
+
+func init() { rowsOf[reflect.TypeOf(DoKey{})] = "[" + allowRow + "]" }
+
+// ---- do_referenced ----
+
+// referencedApp is an app over a scratch database holding schemas, every row allowed, and the context a Do needs.
+func referencedApp(t *testing.T, schemas []Interface) context.Context {
+	t.Helper()
+	var out, errs syncBuffer
+	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, allowTables(schemas...)...); code != 0 {
+		t.Fatalf("ddl: %d %s", code, errs.String())
+	}
+	u := fromDDL(t, out.String())
+	pool, err := pgxpool.New(context.Background(), u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	a, err := New(schemas, append(allowTables(schemas...), WithPool(pool), quick)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	return a.carry(t.Context())
+}
+
+// A Do deletes as a client's DELETE does: while a live record names the record, the delete is refused as Referenced (check B of the
+// law of references), and once the namer is deleted it goes through.
+func TestADoRefusesToDeleteARecordALiveRecordNames(t *testing.T) {
+	t.Parallel()
+	ctx := referencedApp(t, []Interface{Dept{}, Transfer{}})
+	var dept, transfer string
+	if err := Do(ctx, As(ann), func(tx Tx) error {
+		d, err := tx.Create("dept", map[string]any{})
+		if err != nil {
+			return err
+		}
+		dept, _ = d["id"].(string)
+		tr, err := tx.Create("transfer", map[string]any{"from_id": dept, "to_id": dept})
+		transfer, _ = tr["id"].(string)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := Do(ctx, As(ann), func(tx Tx) error { _, err := tx.Delete("dept", dept); return err })
+	if _, ok := errors.AsType[*engine.Referenced](err); !ok {
+		t.Errorf("a delete of a record a live record names: %v, want Referenced", err)
+	}
+	if err := Do(ctx, As(ann), func(tx Tx) error {
+		if _, err := tx.Delete("transfer", transfer); err != nil {
+			return err
+		}
+		_, err := tx.Delete("dept", dept)
+		return err
+	}); err != nil {
+		t.Errorf("a delete once the namer is deleted: %v", err)
+	}
+}
+
+// A NamedNode may name another of its kind. When one is deleted its Hook asks, through the Writer, for what the plan says.
+type NamedNode struct{ Schema }
+
+type namedPlan struct {
+	del            map[string]string // a node's id: the node its Hook deletes
+	restore, other string            // the node whose Hook restores itself, and the one whose Hook makes a node naming itself
+}
+
+var named atomic.Pointer[namedPlan]
+
+func (NamedNode) Fields() []Field { return nil }
+func (NamedNode) Edges() []Edge   { return []Edge{To("parent", NamedNode{}).Optional()} }
+func (NamedNode) Hook() Hook {
+	return func(ctx context.Context, req Request, rec map[string]any) error {
+		p := named.Load()
+		if req.Op != OpDelete || p == nil {
+			return nil
+		}
+		id, _ := rec["id"].(string)
+		w := WriterFrom(ctx)
+		if p.restore == id {
+			if err := w.Restore("named_node", id); err != nil {
+				return err
+			}
+		}
+		if p.other == id {
+			if _, err := w.Create("named_node", map[string]any{"parent_id": id}); err != nil {
+				return err
+			}
+		}
+		if kid := p.del[id]; kid != "" {
+			return w.Delete("named_node", kid)
+		}
+		return nil
+	}
+}
+
+// Law: Reference.delete_chain_preserves
+// Check B of a delete reads the state after the writes its Hook asked for, in the same
+// transaction (A names B names C, and A is deleted): a Hook that deletes the namers, at any depth, lets the delete go through; a
+// namer it leaves, one level down too, is Referenced and nothing stays written; a node it makes naming the deleted one fails check A
+// at once (the deleted record is stored before its queue runs), and one that restores the record it deletes is refused (a record
+// is written once on a chain).
+//
+//testhygiene:serial writes named, package state other tests share
+func TestADeleteIsCheckedAfterTheWritesItsHookAsksFor(t *testing.T) {
+	ctx := referencedApp(t, []Interface{NamedNode{}})
+	live := func() (n int) {
+		if err := Do(ctx, As(ann), func(tx Tx) error { l, err := tx.List("named_node", 200); n = len(l); return err }); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	type step struct {
+		name string
+		plan func(a, b, c string) namedPlan
+		want string // "referenced" (check B), "check A", "once" (a record written twice on a chain), "refused" (any other refusal), "" when the delete goes through
+	}
+	for _, c := range []step{
+		{"the hook deletes the namers, two levels", func(a, b, c string) namedPlan { return namedPlan{del: map[string]string{a: b, b: c}} }, ""},
+		{"the hook leaves the namer", func(a, b, c string) namedPlan { return namedPlan{} }, "referenced"},
+		{"the hook deletes one namer and leaves the one below", func(a, b, c string) namedPlan { return namedPlan{del: map[string]string{a: b}} }, "referenced"},
+		{"the hook makes a node naming the deleted one", func(a, b, c string) namedPlan { return namedPlan{del: map[string]string{a: b, b: c}, other: a} }, "check A"}, // not check B
+		{"the hook restores the record it deletes", func(a, b, c string) namedPlan {
+			return namedPlan{del: map[string]string{a: b, b: c}, restore: a, other: a}
+		}, "once"}, // a record once per chain: the only way to a live record that is named is closed
+	} {
+		ids := make([]string, 3) // ids[1] names ids[0], ids[2] names ids[1]
+		if err := Do(ctx, As(ann), func(tx Tx) error {
+			for i := range ids {
+				body := map[string]any{}
+				if i > 0 {
+					body["parent_id"] = ids[i-1]
+				}
+				n, err := tx.Create("named_node", body)
+				if err != nil {
+					return err
+				}
+				ids[i], _ = n["id"].(string)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		before := live()
+		plan := c.plan(ids[0], ids[1], ids[2])
+		named.Store(&plan)
+		err := Do(ctx, As(ann), func(tx Tx) error { _, err := tx.Delete("named_node", ids[0]); return err })
+		named.Store(nil)
+		got := ""
+		if _, ok := errors.AsType[*engine.Referenced](err); ok {
+			got = "referenced"
+		} else if h, ok := errors.AsType[*engine.HookRefusal](err); ok && h.Msg == "the hook wrote an invalid named_node" {
+			// check A's Invalid (unknown_reference) of a queued write, as settle answers it. Matched by its text: HookRefusal carries no cause or
+			// code (settle drops the Invalid's faults, and an Invalid at prep gives the same Msg), so the body is kept otherwise valid here.
+			got = "check A"
+		} else if ok && h.Msg == "the hook wrote a record this write already wrote" {
+			got = "once"
+		} else if err != nil {
+			got = "refused"
+		}
+		want := before // a refusal leaves every node, the Hook's writes too
+		if c.want == "" {
+			want = before - 3
+		}
+		if got != c.want || live() != want {
+			t.Errorf("%s: refused with %q, %d live nodes; want %q, %d", c.name, got, live(), c.want, want)
+		}
+	}
+}
+
+// Law: Reference.delete_chain_preserves
+// The client's DELETE of A (A names B names C) whose Hook deletes B and leaves C is refused by check B, 409 referenced, and writes nothing.
+//
+//testhygiene:serial writes named, package state other tests share
+func TestARestDeleteIsCheckedAfterTheWritesItsHookAsksFor(t *testing.T) {
+	_, ts := postgresApp(t, []Interface{NamedNode{}}, append(allowTables(NamedNode{}), asAnn)...)
+	ids := make([]string, 3) // ids[1] names ids[0], ids[2] names ids[1]
+	for i := range ids {
+		body := `{}`
+		if i > 0 {
+			body = `{"parent_id":"` + ids[i-1] + `"}`
+		}
+		c, _, b := hdo(t, "POST", ts.URL+"/named_nodes", body)
+		if c != 201 {
+			t.Fatalf("create: %d %s", c, b)
+		}
+		ids[i] = idOf(t, b)
+	}
+	named.Store(&namedPlan{del: map[string]string{ids[0]: ids[1]}})
+	c, _, b := hdo(t, "DELETE", ts.URL+"/named_nodes/"+ids[0], "", "If-Match", `"1"`)
+	named.Store(nil)
+	if code, _ := problemOf(b); c != 409 || code != "referenced" {
+		t.Errorf("a delete whose Hook leaves a namer: %d %s, want 409 referenced", c, b)
+	}
+	for _, id := range ids {
+		if c, h, b := hdo(t, "GET", ts.URL+"/named_nodes/"+id, ""); c != 200 || h.Get("ETag") != `"1"` {
+			t.Errorf("node %s after the refusal: %d %s %s, want 200 and its first version", id, c, h.Get("ETag"), b)
+		}
 	}
 }

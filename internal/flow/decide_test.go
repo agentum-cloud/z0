@@ -14,7 +14,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// The Hooks' half of one decision per (run, node, try) (Lean FlowDecide; the races themselves are the root's flow_decide_test.go).
+// The Hooks' half of one decision per (run, node, try) (Lean FlowDecide; the races themselves are the root's flow_test.go).
 
 // TestWaitEndIsTheOneMapping: the end of each status of a wait, the one the driver writes and the Hook of a step takes.
 func TestWaitEndIsTheOneMapping(t *testing.T) {
