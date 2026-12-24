@@ -1,13 +1,116 @@
 # z0
 
-**One rule for people and AI agents, checked inside the database transaction.**
+**Let AI build your business app, in code you can still read.**
 
-z0 is a Go framework for business applications on PostgreSQL. You describe your data as Go types. z0 serves the web API, its
-documentation, a page to try it, and tools for AI agents. You write once who may do what, and every request meets that rule,
-whoever sends it.
+You describe your business: what an order is, who may pay it, what happens next. z0 runs the rest: the web API, sign-in, permissions,
+workflows, and a door for AI agents that obeys the same rules as people.
 
-Before v1.0.0 the API may change ([docs/stability.md](docs/stability.md) says what is promised). License: [Apache-2.0](LICENSE). To report a
-security problem, see [SECURITY.md](SECURITY.md); to contribute, [CONTRIBUTING.md](CONTRIBUTING.md).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/declare-once-dark.svg">
+  <img src="docs/diagrams/declare-once-light.svg" width="830" alt="Declare once. On the left you declare an order: its number, status, total and contact, and what can be done to it, pay and ship. From that z0 serves an API with OpenAPI 3.1, links and actions in answers (HATEOAS), and tools for AI agents through an MCP server. Also included: a policy engine that takes your rules as data, a workflow engine that takes your steps as data, and sign-in with OIDC for people and AI. Rules and workflows are changed through the same API and MCP.">
+</picture>
+
+z0 is an open-source web framework in Go, on PostgreSQL. It is not 1.0 yet, and [some things are missing](#what-is-missing).
+Much of it was written with AI, so [it is checked hard](#why-trust-it).
+
+**[Try it](#try-it)** · [See it stop a mistake](#a-mistake-it-stops) · [How much code](#how-much-code-is-that) · [Roadmap](docs/roadmap.md)
+
+## Why z0 exists
+
+AI can build an app in an afternoon. Then who checks the code?
+
+In a general framework, your AI writes every endpoint, every permission check and every test. It spends tokens to write them, and again
+each time it reads them. One forgotten check is a hole. A few months later the code is spaghetti that nobody controls, the AI included.
+
+Most of that code is the same in every business app. So z0 holds it once, where it can be checked properly. Your AI writes only what
+is special about your business, and you spend your time on that, not on technical debt.
+
+## Declare once, get all of this
+
+| You get | What it does for you |
+|---|---|
+| **A web API** with OpenAPI 3.1 | Any website, phone app or program can use your app. Its documentation is made from your types |
+| **Answers that show the next step** (HATEOAS) | Each record says what this caller may do with it now, so a screen never guesses |
+| **An MCP server** | AI agents work in your app with two tools, `open` and `run` |
+| **Sign-in for people and AI** | A module you add: passwords, passkeys, second factors, API keys, OAuth and OpenID Connect. An AI gets in with its person's consent, and only the scopes granted |
+| **A policy engine** | Who may do what is data. Everything is closed until a rule opens it |
+| **A workflow engine** | Steps that wait for days, survive a restart, undo, and run on a schedule |
+| **What bigger companies ask for** | Approval by a second person, a history of changes, encrypted secrets |
+
+Rules and workflows are data, so a person or an AI you allow changes them through the API or MCP while the app runs. In
+[this shop](examples/pos-mcp/README.md) an MCP client sets up all of them.
+
+## One data model for everything
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/one-model-dark.svg">
+  <img src="docs/diagrams/one-model-light.svg" width="830" alt="One data model. A refund request holds an amount of 150, asked by Ann, status new. The same record feeds a rule and a workflow. The rule: a manager approves, never the one who asked. The workflow has four steps, each an operation the API already has: Ann asks for a refund; over 100, it waits for a manager; the refund is paid; the customer gets mail. Rules are checked at every step.">
+</picture>
+
+Often data, permissions and automation live in three systems, and someone must glue them together. In z0 they are one model:
+
+- **Your data is ready for rules.** A rule can read the fields you declare, except secrets, files and free-form JSON.
+- **Your operations are ready for workflows.** Create, read, list, change, delete, or an action of your own such as `approve`: each can
+  be a step. Uploads, downloads and batches cannot.
+
+A person or an AI only connects them. z0 checks each rule and each workflow against your app when it is saved, and every step of a
+workflow must pass the rules too. [examples/refund](examples/refund/README.md) runs the approval and the
+payment above.
+
+## A mistake it stops
+
+Alice writes an order. Somebody else must pay it. You hide her button, but the API still takes the request, and so does her AI agent.
+
+In z0, you or your AI declare what can happen to an order:
+
+```go
+func (Order) Actions() []z0.Action {
+	return []z0.Action{
+		z0.Act("pay").Sets("status", "paid").From("new"),
+		z0.Act("ship").Sets("status", "shipped").From("paid"),
+	}
+}
+
+func (Order) Writers() bool { return true }
+```
+
+`Writers` remembers who wrote the order. Then one rule refuses `pay` to whoever wrote it, or had an agent write it:
+
+```json
+{"key": "four-eyes", "then": {"effect": "deny"}, "when": {"all": [
+  {"field": "$request.action", "eq": "pay"},
+  {"field": "$request.writers", "intersects": {"set": [
+    {"ref": "$actor.id"}, {"ref": "$actor.via"}]}}]}}
+```
+
+Alice tries to pay, or sends her agent. Both get this:
+
+```text
+403 {
+  "code": "forbidden",
+  "decision": "orders",
+  "detail": "a policy refused the request",
+  "row": "four-eyes",
+  "status": 403,
+  "title": "Forbidden"
+}
+```
+
+Bob pays. Your AI wrote no check in any endpoint, so it forgot none. Whoever may change the rules can remove this one, unless
+[a second person must approve](docs/policy.md#approvals). [Run it](examples/orders/README.md).
+
+## How much code is that?
+
+Our [example ERP](examples/erp/README.md) runs twenty business cases, from quotes to payroll, on **1,147 lines of Go, 138 of SQL and
+128 KB of rules and workflows written as JSON**. It stands on more than 50,000 lines of z0 that you neither write nor maintain.
+
+The big codebase still exists, but every app shares it, and it is not yours to carry. The ERP's tests are not counted, it has no screens,
+and its bank is a stand-in. We have not built it in another framework to compare: open it and judge.
+
+## Who it is for
+
+- **You run a business** and build with AI, or with a developer. You can read the rules, and change one without rewriting the app.
+- **You are a developer who codes with AI.** You review business logic, not the hundredth permission check.
 
 ## Try it
 
@@ -28,172 +131,44 @@ DEV_LOGIN=1 go run .  # open http://localhost:8080/_explorer and give the token 
 ```
 
 Open `/invoices` and create an invoice. Then give the token `bob`: he does not see it. That rule is a row of `policy/seed.json`.
-`z0 init` wrote it, with `main.go`, one resource, `AGENTS.md` (the way to z0's guide for an AI agent) and `dev.go`, a trial login.
+
+Now ask your coding agent, in that folder:
+
+> Read AGENTS.md. Add payments to invoices. Everyone signed in may read invoices and record a payment, but whoever wrote an invoice may
+> not record its payment. Apply it to my trial app as ann, and show me ann refused and bob accepted.
 
 **The trial login has no password.** It is for your own machine, off unless `DEV_LOGIN=1`. Never put a proxy or a tunnel in front of
 it, and delete it before you serve anyone.
 
-## The bug you won't ship
+## Why trust it?
 
-Alice writes an order; somebody else must pay it. You hide her button, but the API still takes the request, and so does her AI
-agent. In z0 you declare the order:
+A hole in z0 is a hole in every app on it. It is also fixed once, and your app gets the fix by updating. So:
 
-```go
-// Package schema declares the resources of the orders application.
-package schema
+1. **Automated tests check the code.** [Every promise](docs/stability.md) names its test (TestStabilityIsComplete).
+2. **Math checks the rules.** [z0-laws](https://github.com/agentum-cloud/z0-laws) holds the proofs, in Lean, a language where the
+   computer checks each step.
+3. **We audit the proofs.** A proof can be valid and say nothing useful. [notqed](https://github.com/agentum-cloud/notqed) looks for that.
 
-import "github.com/agentum-cloud/z0"
+> Like Cedar, z0 models its core rules in Lean 4 and proves them with machine-checked proofs, using only Lean's standard axioms. The
+> proofs are about the model; tests check the Go code. Cedar's second step, checking the real code against the model on random inputs, is
+> on our roadmap.
 
-// Order is one order of a customer.
-type Order struct {
-	z0.Schema
-}
+## What is missing
 
-// Fields lists the fields of an order.
-func (Order) Fields() []z0.Field {
-	return []z0.Field{
-		z0.String("number").MaxLen(100).Unique().Filter(),
-		z0.Enum("status").Values("new", "paid", "shipped").Default("new").Strict().Filter(),
-		z0.Int("total").Min(0).Optional().Filter(),
-		z0.Time("placed_at").Optional().Filter(),
-		z0.Email("contact").Optional(),
-		z0.Phone("phone").Optional(),
-		z0.URL("website").Optional(),
-		z0.Domain("domain").Optional(),
-	}
-}
+- No outside security audit yet, and no 1.0: [stability](docs/stability.md) says what may change.
+- No admin UI: there is a page to explore the API, not an admin panel, and [a TypeScript client](contrib/ui/web/packages/sdk/README.md)
+  to build your own screens.
+- z0 enforces the rules you write. It cannot know that you wrote the right ones, or tell a person from an AI that holds that person's
+  own token.
 
-// Edges lists what an order names: its customer, which must be live when the order is written.
-func (Order) Edges() []z0.Edge { return []z0.Edge{z0.To("customer", Customer{})} }
-
-// Actions lists the steps of an order, the only ways its Strict status changes: pay moves a new order to paid (POST /orders/{id}/pay, or
-// a PATCH that makes the same step), ship a paid one to shipped. An order starts new.
-func (Order) Actions() []z0.Action {
-	return []z0.Action{
-		z0.Act("pay").Sets("status", "paid").From("new"),
-		z0.Act("ship").Sets("status", "shipped").From("paid"),
-	}
-}
-
-// Writers keeps who wrote an order, and the agent each acted through, so a row of the policy can read them ($request.writers).
-func (Order) Writers() bool { return true }
-```
-
-`Strict` lets the status change only by a named step, and `Writers` keeps who wrote the order. The rule is one row of a table. It
-refuses `pay` when the caller (`$actor.id`), or an agent they act through (`$actor.via`), is among those who wrote the order:
-
-```json
-{"key": "four-eyes", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "eq": "pay"},
-  {"field": "$request.writers", "intersects": {"set": [{"ref": "$actor.id"}, {"ref": "$actor.via"}]}}]}}
-```
-
-Alice is no longer offered `pay`. The route, a `PATCH` of the status and her agent are refused. Bob pays. This is the answer to
-Alice, to Bob with an old copy of the order, and to Bob without naming his copy:
-
-```text
-403 {
-  "code": "forbidden",
-  "decision": "orders",
-  "detail": "a policy refused the request",
-  "row": "four-eyes",
-  "status": 403,
-  "title": "Forbidden"
-}
-412 {
-  "code": "precondition_failed",
-  "detail": "the record changed since the If-Match version; fetch it again",
-  "status": 412,
-  "title": "Precondition Failed"
-}
-428 {
-  "code": "precondition_required",
-  "detail": "a write needs If-Match with the ETag of the record (read it first; * is not accepted)",
-  "status": 428,
-  "title": "Precondition Required"
-}
-```
-
-The write reads the table in its own transaction (steps that all happen, or none). If the table changes meanwhile, the write follows
-the one it read; the next write meets the new one. Who may change the table can remove the row, unless
-[a second person must approve](docs/policy.md#approvals).
-
-<details><summary>Two more files of this app</summary>
-
-```go
-// Code generated by z0; DO NOT EDIT.
-
-package schema
-
-import "github.com/agentum-cloud/z0"
-
-// All lists every schema type of the package; run go generate after adding or removing one.
-var All = []z0.Interface{Customer{}, Order{}, Product{}}
-```
-
-```go
-// Command orders serves the resources of its schema package. Who may do what is data: policy/seed.json, put in force at the first start.
-package main
-
-import (
-	"fmt"
-	"log"
-	"os"
-
-	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/examples/orders/z0/schema"
-)
-
-//go:generate go tool z0 generate ./z0/schema
-
-func main() {
-	schemas, _, err := engine() // the resources and the three of the policy
-	if err != nil {
-		log.Fatal(err)
-	}
-	opts, err := options(os.Getenv)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "orders:", err)
-		os.Exit(2)
-	}
-	z0.Run(schemas, opts...)
-}
-
-// engine is the resources and the options of the policy: the first start puts the tables of policy/seed.json in force, beside those of the
-// decisions themselves, which the owners manage.
-func engine() ([]z0.Interface, []z0.Option, error) {
-	seed, err := os.ReadFile("policy/seed.json")
-	if err != nil {
-		return nil, nil, err
-	}
-	return schema.All, []z0.Option{z0.WithSeed(seed)}, nil
-}
-
-// options is the engine (the first start puts policy/seed.json in force) and, only when ORDERS_DEV_LOGIN is set, the trial login of dev.go.
-// It reads the environment through getenv (os.Getenv in main), so a test gives it its own.
-func options(getenv func(string) string) ([]z0.Option, error) {
-	_, opts, err := engine()
-	if err != nil {
-		return nil, err
-	}
-	if getenv("ORDERS_DEV_LOGIN") == "" {
-		return opts, nil // no login: a request with no user is refused (put z0.WithAuth here in a real application)
-	}
-	login, err := trialLogin(getenv("Z0_LISTEN"))
-	if err != nil {
-		return nil, err
-	}
-	return append(opts, login...), nil
-}
-```
-
-</details>
-
-[examples/orders](examples/orders/README.md) says how to run it.
+More in [what z0 does not protect](docs/threat-model.md).
 
 ## What works today
 
-**Available**: a change is announced. **Experimental**: works, may change in a minor release. **Roadmap**: not built. A test
-fails when its row stops being true.
+The API, the rules and the agent tools are **Available**: a change is announced. Sign-in, workflows, approvals and most of the rest are
+**Experimental**: tested, but they may change in a minor release.
+
+<details><summary>Every feature, its status and the test that fails when it stops being true</summary>
 
 | What you get | Status | Test |
 |---|---|---|
@@ -222,18 +197,12 @@ fails when its row stops being true.
 | [Or by z0](docs/identity.md): passwords, passkeys, codes, API keys, OAuth provider | Experimental | TestLoginRequiresAVerifiedEmail, TestEveryPasskeyCeremonyRequiresUserVerification, TestMFAStepOnce, TestAKeyIsNeverWiderThanItsMinterAndNeverHoldsTheOldKeysScope, TestACodeIsIssuedOnceADenialConsumesAndAnExpiredOrSignedOutRequestIsGone |
 | [Admin UI](docs/roadmap.md) | Roadmap | none |
 
-## How we know it holds
+</details>
 
-[Every promise](docs/stability.md) names its test (TestStabilityIsComplete). z0 calls no address of its own (TestNoTelemetry).
-[What it does not protect](docs/threat-model.md) is written down, and so is [what is proved](docs/lean.md):
+## More
 
-> Like Cedar, z0 models its core rules in Lean 4 and proves them with machine-checked proofs, using only Lean's standard axioms. The
-> proofs are about the model; tests check the Go code. Cedar's second step, checking the real code against the model on random inputs, is
-> on our roadmap.
-
-## Next
-
-- [Roadmap](docs/roadmap.md): what comes, what does not, and the four conditions of 1.0.
-- Reference: [operating](docs/operating.md), [plugins](docs/plugins.md), [relations](docs/relations.md),
-  [who is who](docs/who-is-who.md), [evaluating](docs/evaluating.md), [ui](docs/ui.md), [a TypeScript client](contrib/ui/web/packages/sdk/README.md), [third party](THIRD_PARTY.md).
+- [Declaring data](docs/schema.md), [rules](docs/policy.md), [workflows](docs/flow.md), [AI agents](docs/mcp.md),
+  [sign-in](docs/identity.md), [operating](docs/operating.md), [plugins](docs/plugins.md), [relations](docs/relations.md),
+  [who is who](docs/who-is-who.md), [evaluating](docs/evaluating.md), [ui](docs/ui.md), [third party](THIRD_PARTY.md).
 - [Report a security problem](SECURITY.md), [contribute](CONTRIBUTING.md), [how a change is checked](docs/contributing.md).
+- License: [Apache-2.0](LICENSE).

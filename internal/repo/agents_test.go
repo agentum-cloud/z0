@@ -110,9 +110,15 @@ func staleIn(t *testing.T, doc string) (faults []string) {
 			faults = append(faults, "no source of policy-reference.md: "+v)
 		}
 	}
-	for _, m := range regexp.MustCompile(`\]\(([^)#]*)#?([^)]*)\)`).FindAllStringSubmatch(doc, -1) {
+	for _, m := range regexp.MustCompile(`(?:\]\(|(?:src|srcset|href)=")([^)#"]*)#?([^)"]*)[)"]`).FindAllStringSubmatch(doc, -1) {
 		file, heading := m[1], m[2]
+		if strings.HasPrefix(file, "https://") { // another site: not asked here
+			continue
+		}
 		b, err := os.ReadFile("../../" + file)
+		if file == "" { // a heading of the page itself
+			b, err = []byte(doc), nil
+		}
 		if err != nil {
 			faults = append(faults, "a link to no file: "+file)
 			continue
@@ -149,6 +155,7 @@ func TestAStaleAgentsMDIsFound(t *testing.T) {
 		"`go run .` `DEV_LOGIN=1 go run .` `go run . migrate diff NAME` `go run . init --owner ann` `go run . serve`",
 		"`go tool z0 init` `go tool z0 generate -check ./z0/schema`", "`Z0_LISTEN`",
 		"[a](docs/schema.md) [b](docs/schema.md#5-migrations-and-the-check-at-start) [c](examples/policy/seed.json)",
+		"## A page\n[a](#a-page) [b](https://example.com/x#y)",
 	} {
 		if f := staleIn(t, ok); len(f) > 0 {
 			t.Errorf("%s: %q", ok, f)
@@ -165,6 +172,8 @@ func TestAStaleAgentsMDIsFound(t *testing.T) {
 		"`Z0_STORE=memory`":                    "no variable of stability.md",
 		"[a](docs/moves.md)":                   "a link to no file",
 		"[a](docs/schema.md#moves)":            "a link to no heading",
+		"[a](#moves)":                          "a link to no heading",
+		`<img src="docs/none.svg">`:            "a link to no file",
 		"[a](examples/orders/README.md)":       "a link into a nested module",
 		strings.Repeat("word ", 1101) + "\n\n": "1101 words",
 		"`$request.type`":                      "no source of policy-reference.md",

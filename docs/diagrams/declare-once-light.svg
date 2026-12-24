@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 830 454" width="830" height="454" role="img">
+<title>Declare once, get all of this</title>
+<style>
+text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; font-size: 18px; fill: #1f2328 }
+.h { font-size: 20px; font-weight: 600 }
+.m { fill: #59636e }
+.c { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 18px }
+.b { fill: #ffffff; stroke: #d1d9e0; stroke-width: 1.5 }
+.a { fill: #ddf4ff; stroke: #0969da; stroke-width: 2 }
+.l { fill: none; stroke: #59636e; stroke-width: 2 }
+</style>
+<!-- what you write -->
+<text class="h" x="8" y="26">You declare</text>
+<rect class="b" x="2" y="42" width="258" height="348" rx="12"/>
+<text class="h" x="20" y="80">Order</text>
+<g class="c">
+<text class="c" x="20" y="122">z0.String("number")</text>
+<text class="c" x="20" y="156">z0.Enum("status")</text>
+<text class="c" x="20" y="190">z0.Int("total")</text>
+<text class="c" x="20" y="224">z0.Email("contact")</text>
+</g>
+<path d="M20 250H242" stroke="#d1d9e0" stroke-width="1.5"/>
+<text class="m" x="20" y="284">What can be done to it</text>
+<text class="c" x="20" y="322">z0.Act("pay")</text>
+<text class="c" x="20" y="356">z0.Act("ship")</text>
+<!-- arrow -->
+<path class="l" d="M268 216H296"/>
+<path d="M294 208L308 216L294 224Z" fill="#59636e"/>
+<!-- served -->
+<text class="h" x="320" y="26">z0 serves</text>
+<rect class="a" x="314" y="42" width="250" height="106" rx="12"/>
+<text class="h" x="332" y="84">An API</text>
+<text class="m" x="332" y="118">with OpenAPI 3.1</text>
+<rect class="a" x="314" y="163" width="250" height="106" rx="12"/>
+<text class="h" x="332" y="205">Links and actions</text>
+<text class="m" x="332" y="239">in answers: HATEOAS</text>
+<rect class="a" x="314" y="284" width="250" height="106" rx="12"/>
+<text class="h" x="332" y="326">Tools for AI agents</text>
+<text class="m" x="332" y="360">an MCP server</text>
+<!-- ready -->
+<text class="h" x="584" y="26">Also included</text>
+<rect class="b" x="578" y="42" width="250" height="106" rx="12"/>
+<text class="h" x="596" y="84">Policy engine</text>
+<text class="m" x="596" y="118">your rules, as data</text>
+<rect class="b" x="578" y="163" width="250" height="106" rx="12"/>
+<text class="h" x="596" y="205">Workflow engine</text>
+<text class="m" x="596" y="239">your steps, as data</text>
+<rect class="b" x="578" y="284" width="250" height="106" rx="12"/>
+<text class="h" x="596" y="326">Sign-in with OIDC</text>
+<text class="m" x="596" y="360">for people and AI</text>
+<text class="m" x="415" y="434" text-anchor="middle">Rules and workflows are changed through the same API and MCP.</text>
+</svg>

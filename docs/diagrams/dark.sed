@@ -1,0 +1,10 @@
+s/C_FG/#f0f6fc/g
+s/C_MUTED/#9198a1/g
+s/C_BORDER/#3d444d/g
+s/C_SUBTLE/#151b23/g
+s/C_BG/#0d1117/g
+s/C_ACCENT_BG/#121d2f/g
+s/C_ACCENT/#4493f8/g
+s/C_OK_BG/#12261e/g
+s/C_OK/#3fb950/g
+s/C_BAD/#f85149/g

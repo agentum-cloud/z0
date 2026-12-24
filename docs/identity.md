@@ -8,7 +8,7 @@ flow against a real PostgreSQL and a real `/mcp`. The module's [README](../contr
 rules of the email key, the tables, the throttle's queries.
 
 **Not in it** (each is later, none is promised): roles and groups, just-in-time creation of users from an identity provider, a user interface (the
-explorer is the only page), login by a code with no password, a list of sessions, multi-factor authentication, internationalized addresses, mail rendering and delivery.
+explorer is the only page), login by a code with no password, internationalized addresses, mail rendering and delivery.
 
 ## Install
 

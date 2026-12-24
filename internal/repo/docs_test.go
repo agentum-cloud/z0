@@ -5,15 +5,18 @@ package repo
 
 import (
 	"encoding/json"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -49,8 +52,8 @@ func read(t *testing.T, path string) string {
 	return string(b)
 }
 
-// Every example file (but the other types) is in the README and in schema.md byte for byte, and every Go block of both is an example file
-// (which go build compiles).
+// Every example file (but the other types) is in schema.md byte for byte, and every Go block of it is an example file (which go build
+// compiles). A Go block of the README is parts of order.go in their order, each a run of whole lines, with an empty line between two.
 func TestGoBlocksAreTheExamples(t *testing.T) {
 	t.Parallel()
 	names := examples(t)
@@ -58,21 +61,31 @@ func TestGoBlocksAreTheExamples(t *testing.T) {
 	for _, e := range names {
 		files = append(files, read(t, e))
 	}
-	for _, doc := range []string{"README.md", "docs/schema.md"} {
-		text := read(t, doc)
-		blocks := goBlock.FindAllStringSubmatch(text, -1)
-		for i, f := range files {
-			found := false
-			for _, b := range blocks {
-				found = found || b[1] == f
-			}
-			if !found && !strings.HasSuffix(names[i], "/product.go") && !strings.HasSuffix(names[i], "/customer.go") && !strings.HasSuffix(names[i], "/dev.go") { // more types, like order.go; the demo login
-				t.Errorf("%s: no Go block is the bytes of %s", doc, names[i])
-			}
-		}
+	blocks := goBlock.FindAllStringSubmatch(read(t, "docs/schema.md"), -1)
+	for i, f := range files {
+		found := false
 		for _, b := range blocks {
-			if !slices.Contains(files, b[1]) {
-				t.Errorf("%s: a Go block is not an example file:\n%s", doc, b[1])
+			found = found || b[1] == f
+		}
+		if !found && !strings.HasSuffix(names[i], "/product.go") && !strings.HasSuffix(names[i], "/customer.go") && !strings.HasSuffix(names[i], "/dev.go") { // more types, like order.go; the demo login
+			t.Errorf("docs/schema.md: no Go block is the bytes of %s", names[i])
+		}
+	}
+	for _, b := range blocks {
+		if !slices.Contains(files, b[1]) {
+			t.Errorf("docs/schema.md: a Go block is not an example file:\n%s", b[1])
+		}
+	}
+	shown := goBlock.FindAllStringSubmatch(read(t, "README.md"), -1)
+	if len(shown) == 0 {
+		t.Error("README.md shows no Go")
+	}
+	for _, b := range shown {
+		rest := read(t, "examples/orders/z0/schema/order.go")
+		for part := range strings.SplitSeq(strings.TrimSpace(b[1]), "\n\n") {
+			var found bool
+			if _, rest, found = strings.Cut("\n"+rest, "\n"+part+"\n"); !found {
+				t.Errorf("README.md: not in order.go, or not after the part before it:\n%s", part)
 			}
 		}
 	}
@@ -133,17 +146,17 @@ func TestPolicyDocIsTheExample(t *testing.T) {
 	}
 }
 
-// The README shows the refusals of the demo of examples/orders as a text block, and that block is the output of the example that makes them
+// The README shows the first refusal of the demo of examples/orders, whole, as its one text block: the output of the example that makes it
 // (examples/orders/demo_test.go), so what the README shows is what happens.
-func TestTheReadmeShowsTheRefusalsOfTheDemo(t *testing.T) {
+func TestTheReadmeShowsTheRefusalOfTheDemo(t *testing.T) {
 	t.Parallel()
 	out := regexp.MustCompile("(?s)// Output:\n(.*?)\n}\n").FindStringSubmatch(read(t, "examples/orders/demo_test.go"))
 	if out == nil {
 		t.Fatal("examples/orders/demo_test.go has no Output comment")
 	}
-	want := regexp.MustCompile(`(?m)^\t// ?`).ReplaceAllString(out[1], "")
-	if !strings.Contains(read(t, "README.md"), "```text\n"+want+"\n```") {
-		t.Errorf("README.md has no text block that is the output of the demo:\n%s", want)
+	want, _, more := strings.Cut(regexp.MustCompile(`(?m)^\t// ?`).ReplaceAllString(out[1], ""), "\n412 ")
+	if doc := read(t, "README.md"); !more || strings.Count(doc, "```text\n") != 1 || !strings.Contains(doc, "```text\n"+want+"\n```") {
+		t.Errorf("README.md's one text block is not the first answer of the demo:\n%s", want)
 	}
 }
 
@@ -242,19 +255,23 @@ func TestTheDocsAvoidTheNeverUseList(t *testing.T) {
 	}
 }
 
-// TestTheReadmeIsShortAndCurrent: a reader sees at most 1,200 words (the one fold, which holds nothing but Go files of the example, is
-// closed on the page), its names, commands and links are not stale (staleIn), and the sentences on the proofs are those of docs/lean.md.
+// TestTheReadmeIsShortAndCurrent: a reader sees at most 1,200 words (not counted: code, the pictures' descriptions, and the one fold, which
+// holds the table of features and nothing else, so no limit or warning is hidden), its names, commands and links are not stale (staleIn), and
+// the sentences on the proofs are those of docs/lean.md.
 func TestTheReadmeIsShortAndCurrent(t *testing.T) {
 	t.Parallel()
 	doc := read(t, "README.md")
-	folds := regexp.MustCompile(`(?s)<details>.*?</details>`).FindAllString(doc, -1)
+	folds := regexp.MustCompile(`(?s)<details><summary>.*?</summary>(.*?)</details>`).FindAllStringSubmatch(doc, -1)
 	if len(folds) != 1 {
 		t.Fatalf("README.md has %d folds, want 1", len(folds))
 	}
-	if rest := strings.TrimSpace(goBlock.ReplaceAllString(folds[0], "")); len(strings.Fields(rest)) > 8 {
-		t.Errorf("the fold of README.md hides more than Go files: %q", rest)
+	for line := range strings.SplitSeq(strings.TrimSpace(folds[0][1]), "\n") {
+		if !strings.HasPrefix(line, "| ") && line != "|---|---|---|" {
+			t.Errorf("the fold of README.md hides more than the table: %q", line)
+		}
 	}
-	if n := len(strings.Fields(strings.Replace(doc, folds[0], "", 1))); n > 1200 {
+	shown := regexp.MustCompile("(?s)```.*?```|<picture>.*?</picture>").ReplaceAllString(strings.Replace(doc, folds[0][0], "", 1), "")
+	if n := len(strings.Fields(shown)); n > 1200 {
 		t.Errorf("README.md shows %d words, at most 1,200", n)
 	}
 	for _, f := range staleIn(t, doc) {
@@ -266,6 +283,106 @@ func TestTheReadmeIsShortAndCurrent(t *testing.T) {
 	lean := strings.SplitN(read(t, "docs/lean.md"), "\n\n", 3)
 	if len(lean) < 3 || !strings.HasPrefix(lean[1], "Like Cedar") || !strings.Contains(plain(doc), plain(lean[1])) {
 		t.Error("README.md does not say the first paragraph of docs/lean.md word for word")
+	}
+}
+
+// codeLines is the lines of the files under dir that end in ext and keep admits, without the empty ones and those that begin with comment.
+func codeLines(t *testing.T, dir, ext, comment string, keep func(path string) bool) (n int) {
+	t.Helper()
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ext) || !keep(filepath.ToSlash(path)) {
+			return err
+		}
+		b, err := os.ReadFile(path) // #nosec G122 -- the repository's own files
+		for line := range strings.SplitSeq(string(b), "\n") {
+			if line = strings.TrimSpace(line); line != "" && !strings.HasPrefix(line, comment) {
+				n++
+			}
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// TestTheSizesOfTheReadme: the size of the example ERP in the README is counted, and so is what it stands on: the packages of z0 it links.
+func TestTheSizesOfTheReadme(t *testing.T) {
+	t.Parallel()
+	const erp = "../../examples/erp"
+	byHand := func(path string) bool { // no test, no test helper (erptest, banktest, opstest), nothing generated
+		return !strings.HasSuffix(path, "_test.go") && !strings.HasSuffix(path, "_gen.go") && !strings.HasSuffix(filepath.ToSlash(filepath.Dir(path)), "test")
+	}
+	size := 0
+	for _, glob := range []string{"/z0/app/seed/*.json", "/z0/app/*/seed/*.json"} {
+		files, err := filepath.Glob(erp + glob)
+		if err != nil || len(files) == 0 {
+			t.Fatalf("%s: %v", glob, err)
+		}
+		for _, f := range files {
+			size += len(read(t, strings.TrimPrefix(filepath.ToSlash(f), "../../")))
+		}
+	}
+	thousands := func(n int) string {
+		if n < 1000 {
+			return strconv.Itoa(n)
+		}
+		return fmt.Sprintf("%d,%03d", n/1000, n%1000)
+	}
+	want := fmt.Sprintf("**%s lines of go, %s of sql and %d kb of rules and workflows written as json**",
+		thousands(codeLines(t, erp, ".go", "//", byHand)), thousands(codeLines(t, erp+"/z0", ".sql", "--", byHand)), (size+500)/1000)
+	if !strings.Contains(plain(read(t, "README.md")), want) {
+		t.Errorf("README.md does not say %q", want)
+	}
+	cmd := exec.CommandContext(t.Context(), "go", "list", "-deps", "-f", `{{if .Module}}{{.ImportPath}} {{.Dir}} {{range .GoFiles}}{{.}},{{end}}{{end}}`, ".")
+	cmd.Dir = erp
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for line := range strings.Lines(string(out)) {
+		p := strings.Fields(line)
+		if len(p) != 3 || !strings.HasPrefix(p[0], "github.com/agentum-cloud/z0") || strings.Contains(p[0], "/examples/") {
+			continue
+		}
+		files := strings.Split(p[2], ",")
+		n += codeLines(t, p[1], ".go", "//", func(path string) bool {
+			return filepath.Dir(path) == filepath.Clean(p[1]) && slices.Contains(files, filepath.Base(path))
+		})
+	}
+	if n <= 50_000 || !strings.Contains(plain(read(t, "README.md")), "more than 50,000 lines of z0") {
+		t.Errorf("the ERP stands on %d lines of z0; README.md says more than 50,000", n)
+	}
+}
+
+// TestThePicturesAreTheirSource: each picture of docs/diagrams is what render.sh makes of its source, and the declaration it shows is one of
+// the example's.
+func TestThePicturesAreTheirSource(t *testing.T) {
+	t.Parallel()
+	sources, err := filepath.Glob("../../docs/diagrams/*.svg.in")
+	if err != nil || len(sources) == 0 {
+		t.Fatalf("no picture: %v", err)
+	}
+	order := read(t, "examples/orders/z0/schema/order.go")
+	for _, src := range sources {
+		base := "docs/diagrams/" + strings.TrimSuffix(filepath.Base(src), ".svg.in")
+		text := read(t, base+".svg.in")
+		for _, theme := range []string{"light", "dark"} {
+			want := text
+			for _, m := range regexp.MustCompile(`(?m)^s/(\w+)/(#\w+)/g$`).FindAllStringSubmatch(read(t, "docs/diagrams/"+theme+".sed"), -1) {
+				want = strings.ReplaceAll(want, m[1], m[2])
+			}
+			if read(t, base+"-"+theme+".svg") != want {
+				t.Errorf("%s-%s.svg is not made from its source: run docs/diagrams/render.sh", base, theme)
+			}
+		}
+		for _, call := range regexp.MustCompile(`z0\.\w+\("\w+"\)`).FindAllString(text, -1) {
+			if !strings.Contains(order, call) {
+				t.Errorf("%s shows %s, which order.go does not say", base, call)
+			}
+		}
 	}
 }
 
