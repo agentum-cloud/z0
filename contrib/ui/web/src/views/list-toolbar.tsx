@@ -20,7 +20,7 @@ import type { Basis } from '../logic/list'
 import type { Column } from '../logic/columns'
 import { fieldLabel } from '../logic/fields'
 import { labelOf, useLabels } from '../logic/refs'
-import { type Facet, type Op, type Query, chosen, describe, offered, prefixOf, prefixes, refChoices, setSort, setTests, sortChoices, sortKeys, sorting, testsOf, usualSort } from '../logic/search'
+import { type Facet, type Op, type Query, chosen, describe, offered, refChoices, searchFacets, searchOf, setSort, setTests, sortChoices, sortKeys, sorting, testsOf, usualSort } from '../logic/search'
 import { layerOf, setLayer, useStep } from '../router'
 
 /** What a part of the toolbar changes: the query from the one the address holds when it happens, and what was changed, so that one thing changed twice is one step back. */
@@ -67,23 +67,23 @@ function useNames(facets: readonly Facet[], query: Query): EditorProps['nameOf']
 export function ListToolbar({ basis, query, change, onReset, resets, narrow }: ToolbarProps) {
   const { can, fields, first: held } = basis
   const { first, more } = useMemo(() => offered(can, fields, held), [can, fields, held])
-  const searched = useMemo(() => prefixes(can, fields), [can, fields])
+  const searched = useMemo(() => searchFacets(can, fields), [can, fields])
   const nameOf = useNames(can.facets, query)
   const [picked, setPicked] = useState<string>()
-  const box = searched.find((facet) => facet.name === picked) ?? searched.find((facet) => prefixOf(facet, query) !== '') ?? searched[0]
+  const box = searched.find((facet) => facet.name === picked) ?? searched.find((facet) => searchOf(facet, query) !== '') ?? searched[0]
   // what the box says is not said again by a chip
-  const rest = useMemo(() => (box === undefined ? query : setTests(query, box, { ...Object.fromEntries(testsOf(box, query)), prefix: '' })), [box, query])
+  const rest = useMemo(() => (box === undefined ? query : setTests(query, box, { ...Object.fromEntries(testsOf(box, query)), contains: '' })), [box, query])
   const search = (facet: Facet, text: string) => {
-    change(`${facet.name} prefix`, (now) => {
-      const other = facet === box || box === undefined ? now : setTests(now, box, { ...Object.fromEntries(testsOf(box, now)), prefix: '' })
-      return setTests(other, facet, { ...Object.fromEntries(testsOf(facet, other)), prefix: text })
+    change(`${facet.name} search`, (now) => {
+      const other = facet === box || box === undefined ? now : setTests(now, box, { ...Object.fromEntries(testsOf(box, now)), contains: '' })
+      return setTests(other, facet, { ...Object.fromEntries(testsOf(facet, other)), contains: text })
     })
   }
   const filters: FiltersProps = {
     query: rest,
     nameOf,
     set(facet, tests) {
-      change(facet.name, (now) => setTests(now, facet, facet === box ? { ...tests, prefix: prefixOf(facet, now) } : tests))
+      change(facet.name, (now) => setTests(now, facet, facet === box ? { ...tests, contains: searchOf(facet, now) } : tests))
     },
   }
   const on =can.facets.filter((facet) => isSet(facet, rest)).length
@@ -92,13 +92,13 @@ export function ListToolbar({ basis, query, change, onReset, resets, narrow }: T
       key={resets}
       facets={searched}
       facet={box}
-      value={prefixOf(box, query)}
+      value={searchOf(box, query)}
       onSearch={(text) => {
         search(box, text)
       }}
       onFacet={(facet) => {
         setPicked(facet.name)
-        if (prefixOf(box, query) !== '') search(facet, prefixOf(box, query))
+        if (searchOf(box, query) !== '') search(facet, searchOf(box, query))
       }}
       className={narrow ? 'flex-1' : 'max-w-64 min-w-52 flex-1'}
     />

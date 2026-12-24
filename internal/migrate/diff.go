@@ -282,6 +282,7 @@ func (d concurrent) PlanChanges(ctx context.Context, name string, changes []sche
 		p.Changes = append([]*migrate.Change{{Cmd: dropOutboxView, Comment: "drop view " + model.OutboxViewName}}, p.Changes...)
 		p.Changes = append(p.Changes, outboxRaw()...)
 	}
+	p.Changes = slices.Concat(trigram(changes), p.Changes)
 	return p, nil
 }
 

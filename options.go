@@ -116,13 +116,18 @@ func WithBasePath(path string) Option { return func(c *config) { c.basePath = pa
 func WithIdleInTransactionTimeout(d time.Duration) Option { return func(c *config) { c.idleTx = d } }
 
 // WithSearchFold replaces the fold of text search: the one function applied to the value of every field that declares [FieldBuilder.Search]
-// when the field is written, and to the text of every ?name_prefix= of a request. The default is no language's: Unicode's compatibility
-// decomposition, full case folding, the combining marks removed and the composed form, so "NGUYỄN" and "nguyen" are one text. An app whose
-// language needs another rule (a letter that is no base letter and a mark, such as đ; accents that must count) gives its own, with its own
-// table as data; z0 ships none. The function must depend on its text alone, give the same text on every call, be its own fold, give valid UTF-8
-// with no NUL, and never panic: New runs it on a few fixed texts and refuses one that does not. The folded text is stored: after a change of
-// the fold the stored texts of a field are the old ones, so a search finds by the old rule, until [App.RefoldSearch] writes them again (once
-// every replica runs the new release). A nil fold keeps the default. Experimental.
+// when the field is written, and to the text of every ?name_contains= of a request. The default is no language's: Unicode's compatibility
+// decomposition, full case folding and the combining marks removed, so "NGUYỄN" and "nguyen" are one text. An app whose language needs
+// another rule (a letter that is no base letter and a mark, such as đ; accents that must count) gives its own, with its own table as data;
+// z0 ships none. It is the function `fold` of the app's rules, flows and [FieldBuilder.GeneratedAs] too, whose default ends with the composed
+// form (NFC).
+//
+// The function must depend on its text alone, give the same text on every call, be its own fold, give valid UTF-8 with no NUL, and never
+// panic. A part of a text must fold to a part of its fold, or a record is not found by that part: no rule for the first or the last letter
+// of a word (a title case, a final sigma), no article dropped, and no composed form at the end, which joins a Korean letter with the one after
+// it. New runs it on a few fixed texts and refuses one that does not hold to this there. The folded text is stored: after a change of the fold the stored texts of
+// a field are the old ones, so a search finds by the old rule, until [App.RefoldSearch] writes them again (once every replica runs the new
+// release). A nil fold keeps the default. Experimental.
 func WithSearchFold(fold func(string) string) Option { return func(c *config) { c.searchFold = fold } }
 
 // maxFoldGrowth is how much longer than its text a fold's answer may be: the widest growth of the default (one letter of Unicode
@@ -131,7 +136,9 @@ const maxFoldGrowth = 32
 
 // searchFoldFault runs the fold of WithSearchFold on a few fixed texts and says what it does that a stored fold cannot be: a panic, a text
 // that differs between two calls, one that is not valid UTF-8 or holds a NUL (PostgreSQL refuses it), one that is not its own fold again,
-// nothing for a text of ASCII letters, or more than maxFoldGrowth times the text and as many bytes. nil when the app gave none.
+// nothing for a text of ASCII letters, more than maxFoldGrowth times the text and as many bytes, or one that does not hold the fold of a
+// part of the text. nil when the app gave none. The texts are in the composed form, as stored values are, so a fold that ends with NFC passes.
+// Law: Contains.contains_part
 func (c config) searchFoldFault() (err error) {
 	if c.searchFold == nil {
 		return nil
@@ -141,7 +148,7 @@ func (c config) searchFoldFault() (err error) {
 			err = fmt.Errorf("WithSearchFold: the fold panics (%T): it must give a text for every text", p)
 		}
 	}()
-	for _, s := range []string{"", "Abc", "ABC xyz 123", "Nguyễn Văn", "Đức", "ﬁle Straße", "日本語", "a%b_c\\d", "́"} {
+	for _, s := range []string{"", "Abc", "ABC xyz 123", "Nguyễn Văn", "Đức", "ﬁle Straße", "ΟΔΥΣΣΕΑΣ", "the end", "日本語", "한국", "a%b_c\\d", "́"} {
 		a, b := c.searchFold(s), c.searchFold(s)
 		switch {
 		case a != b:
@@ -154,6 +161,13 @@ func (c config) searchFoldFault() (err error) {
 			return fmt.Errorf("WithSearchFold: the fold of %q is empty: a text of letters must keep something to search by", s)
 		case len(a) > maxFoldGrowth*len(s)+maxFoldGrowth:
 			return fmt.Errorf("WithSearchFold: the fold of %q is %d bytes, more than %d times its text and %d bytes: a fold of a text is a text of about its size", s, len(a), maxFoldGrowth, maxFoldGrowth)
+		}
+		for rs, i := []rune(s), 0; i < len(rs); i++ {
+			for j := i + 1; j <= len(rs); j++ {
+				if part := string(rs[i:j]); !strings.Contains(a, c.searchFold(part)) {
+					return fmt.Errorf("WithSearchFold: the fold of %q is %q, which is no part of %q, the fold of %q: a part of a text must fold to a part of its fold, or a search does not find it", part, c.searchFold(part), a, s)
+				}
+			}
 		}
 	}
 	return nil

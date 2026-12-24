@@ -184,7 +184,7 @@ A field is made by its type's function; methods chain and say what it allows. It
 | `Optional()` | a write may leave the field out or null; the column allows NULL |
 | `Unique()` | no two live records have the same value; a write that would make one answers 409. A record that leaves the field out or null holds no value, so two of them do not clash |
 | `Filter()` | a list can be filtered by `?name=value` and `?name_ne=value` (an Int, Time, Date or Decimal also by `_gt`, `_gte`, `_lt`, `_lte`; a Ref or an Enum also by `?name_in=a,b,c`; an Optional field also by `?name_null=true` or `false`); adds an index |
-| `Search()` | on a String that is `Filter()`: a list can be searched by the first letters, `?name_prefix=ngu`; adds a column `name_fold` and its index; see Search below. Experimental |
+| `Search()` | on a String that is `Filter()`: a list can be searched by any part of the text, `?name_contains=duong`; adds a column `name_fold`, its index and the PostgreSQL extension `pg_trgm`; see Search below. Experimental |
 | `Sort()` | a list can be sorted by `?sort=name` or `?sort=-name`; adds an index. Only a required Int, Time, Date or Decimal |
 | `HookSet()` | a client body never writes the field: the Hook (or the engine's own writes) does. A body that names it is a 400 `invalid_record` with the code `generated`: on a create with any value (the Default's too, as the body is judged before the defaults go in), on a replace or a patch unless it repeats the stored value, said after the version, the Hook and the table (a caller the table refuses gets its refusal whatever the stored value); so the Hook of a replace or a patch may receive a client's value in the field, and the write is refused after it: a Hook does not take that value as its own state (a HookSet field the caller's mask hides is outside its write, and the Hook gets the stored value: [policy-reference.md](policy-reference.md#the-fields-a-read-shows)); a replace or a patch that leaves it out keeps the stored value, never the Default; an `activate` or a `regenerate` that names it is refused with any value. Since no body writes it, its change is no edit of the request: an action whose Hook changes it is asked of the rows as the action alone, not as a patch beside it. So the Hook owns what it puts there: a Hook that copies a request value (an Input, say) into a HookSet field makes that value writable under the action's rows alone. The same holds for a `Ref`: the token's `<target>:read` is asked only for a Ref the client's body names and changes ([policy-reference.md](policy-reference.md) "Scopes"), so a Hook that sets a Ref from another request value (an Input, a text field it resolves) takes the target's read scope on itself, for example by `z0.InsufficientScope("<target plural>:read")`; the rows of the target judge the edge all the same. Such a Hook resolves the value through the caller's get, never by a raw read alone: it reads the candidate, asks `z0.Allowed(ctx, z0.Request{Resource: "<target>", Op: z0.OpGet, Old: candidate}, z0.PrincipalFrom(ctx))` and answers a refusal as no match, so a hidden target resolves as an absent one. A raw read would tell the caller what it cannot see: the target the record already names is kept and not judged again (the write commits), another hidden one is judged (400). Whether it may stay empty is as for any field: `Optional()` may stay null, a `Default` is where it starts, and with neither it is required after the hook (and a required one needs a Hook). Read-only in the OpenAPI document. Experimental |
 | `Default(v)` | the value a create or an update gives the field when the body has none |
@@ -349,39 +349,62 @@ Every text field (String, Text, Email, Phone, URL, Domain, Enum) follows these r
 
 ### Search
 
-`Search()` on a String that is `Filter()` lets a list be searched by the first letters of the field: `?name_prefix=ngu` lists the records
-whose `name` starts with them, in the case and accents the fold ignores. It is an error of the schema on a Secret, an Enum, a Digest, a Generated field (the database gives its value after z0 has folded
+`Search()` on a String that is `Filter()` lets a list be searched by any part of the field: `?name_contains=duong` lists the records
+whose `name` holds that text at any place ("Ánh Dương", "Công ty Dương Minh"), in the case and accents the fold ignores. It is one run of
+letters: `anh duong` does not find "Dương Ánh", and there is no ranking and no search over several fields. White space at the two ends of the
+typed text is left out, so a list does not empty while a person types on; the spaces inside count as typed. One letter is enough ("单" finds
+"订单"). It is an error of the schema on a Secret, an Enum, a Digest, a Generated field (the database gives its value after z0 has folded
 what it writes, as a trigger of your own that rewrites a searched field would too: its folded text is that of the value z0 wrote) or
 a field that is not `Filter()`, and a field cannot be named `name_fold` beside a searched `name`. Experimental.
 
-The table keeps the folded text of the value in a column `name_fold` (text, always NULL-able, last) with an index over the live rows
-(`text_pattern_ops`, so the answer does not depend on the collation of the database). It is written in the transaction of every write of
+The table keeps the folded text of the value in a column `name_fold` (text, always NULL-able, last). It is written in the transaction of every write of
 the field (the API, a restore, a batch, a Hook, a Writer, `z0.Do`), filled for the rows that were there before at the start of the
-app, and held by no record, event, outbox row, export, cursor or OpenAPI document. A prefix matches the folded text of the value as the
+app, and held by no record, event, outbox row, export, cursor or OpenAPI document. A search matches the folded text of the value as the
 list shows it: a record that hides the field (a mask) never matches, the page is empty as for a field that is null everywhere, and the
-search control of an actor whose rows show the field on no record offers no prefix on it.
+search control of an actor whose rows show the field on no record offers no search by it.
+
+The column has a GIN index over the live rows (`gin_trgm_ops`, of the PostgreSQL extension `pg_trgm`), which holds the groups of three letters
+of each text. It changes how fast a search is, never what it finds:
+
+- `migrate diff` and `ddl` write `CREATE EXTENSION IF NOT EXISTS pg_trgm` before the first such index. The role that applies the file needs
+  `CREATE` on the database, and is no superuser; where an administrator made the extension before, the line does nothing. An app that declares
+  no `Search()` gets no extension. In a schema of its own (some hosts keep it in `extensions`) it works when that schema is on the
+  `search_path` of the role that applies the file.
+- Without the extension or the index the app starts, says so in one warning for each index, and answers the same by reading every row.
+- A text of one or two letters is in no group of three, so it is found by reading every row too: about 10 ms for 300,000 rows, on the machine it
+  was measured on. A list that takes longer than `z0.store.list_timeout` is the 503 `timeout`.
+- In a database whose `LC_CTYPE` is `C`, the index holds ASCII letters and digits only: a text of other letters is found by reading every row. Make
+  the database with the `LC_CTYPE` of a UTF-8 locale, such as `en_US.UTF-8`, to have them in it.
+- Every write of the field writes the index: in the same measurement an insert took 14 µs where it took 9 with no index.
 
 The fold is one function, applied to the value when it is written and to the typed text. It is a function of its text alone. The default
-is no language's: the compatibility decomposition of Unicode, full case folding, the combining marks removed and the composed form, so
+is no language's: the compatibility decomposition of Unicode, full case folding and the combining marks removed, so
 `NGUYỄN`, `Nguyễn` and `nguyen` are one text; a letter that is no base letter plus a mark (`đ`) stays as it is. An app whose language
 needs another rule gives `WithSearchFold(func(string) string)`, with its own table as data: z0 ships the table of no language. The default
 is the Unicode full case folding of `golang.org/x/text` (`Straße` folds to `strasse`), and its choice for a script such as Cherokee, whose
 letters it does not fold to one case, is the library's: an app with other needs replaces the fold. z0 runs an app's fold on a few fixed texts
 at start and refuses (naming `WithSearchFold`) one that panics, changes between calls, gives invalid text, is not its own fold, empties a
-word or gives a text more than 32 times as long as its input (and 32 bytes more).
+word, gives a text more than 32 times as long as its input (and 32 bytes more), or does not fold a part of a text to a part of its fold.
+
+That last rule is what makes "any part finds it" true, and the few texts do not prove it for every one: a fold of yours has no rule for the first
+or the last letter of a word (a title case, a final sigma), drops no article, and does not end with the composed form (NFC), which
+joins a Korean letter with the one after it, so that `하` would not find `한국`.
+
+The same `WithSearchFold` is the function `fold` of the permission tables and the flows, and the fold of a `GeneratedAs` field. There the default ends
+with the composed form, so that a literal of a rule (`"한국"`) is written as a person types it; only the search leaves it out.
 
 The folded text is stored, so the app that writes it must be the app that searches it. Every replica must run a release that declares the
 `Search()` before the filled column is trusted: a release that does not know the column leaves it NULL on a record it creates (the record is
-missing from every prefix answer until a later start fills it) and keeps the old text when it changes the value (the record answers to its
-old first letters). The same holds after a change of the function given to `WithSearchFold`, or of the version of `golang.org/x/text` the
+missing from every answer of a search until a later start fills it) and keeps the old text when it changes the value (the record answers to its
+old text). The same holds after a change of the function given to `WithSearchFold`, or of the version of `golang.org/x/text` the
 default comes from: the stored texts are the old ones. Once every replica runs the new release, `App.RefoldSearch(ctx, "mug")` writes the folded
-text of every record of that resource again, in batches and while the app serves; it is safe to run twice. The text is at most 256 bytes (400 above),
-`name_prefix` is given once, may go with `name=` (both hold) and is no filter when it folds to nothing. A page of a search is in the order
+text of every record of that resource again, in batches and while the app serves; it is safe to run twice. The text is at most 256 bytes as typed (400 above),
+`name_contains` is given once, may go with `name=` (both hold) and is no filter when it folds to nothing. A page of a search is in the order
 of the list, and a cursor holds the sort key and id of the last record; a write between two pages may repeat a record already given or
 skip one whose text or sort key moved, as in any list.
 
 The filter of an edge (`customer_id`, `customer_id_in`) in the search control says where its choices are: `options` is `{"href", "value", "search"}`,
-the list of the target, the member to send (`id`) and, when the target has a `Title()` field that is `Search()`, its prefix parameter (`name_prefix`), so
+the list of the target, the member to send (`id`) and, when the target has a `Title()` field that is `Search()`, the parameter that searches it (`name_contains`), so
 a client searches the target by what a person types and pages it otherwise. A person who cannot list the target gets no `options` on that filter (the
 same decision as a list of it, once for each target), and one whose list shows the title on no record gets no `search`. A title shown on some records, or a list that is a tenant filter, keeps it: `search` is only an offer, and the
 server finds by the title only the records the person may read. The catalogue (`Operations`) has no person: the
@@ -833,7 +856,8 @@ What `migrate down` does not undo, because Atlas neither inspects nor plans it: 
 
 ### Hand-written files
 
-Atlas, which writes the files, cannot write an extension, a trigger or a row-level security policy. Add them as a file of your own in the
+Atlas, which writes the files, cannot write an extension, a trigger or a row-level security policy. z0 adds the one extension it needs itself
+(`pg_trgm`, for [Search](#search)). Add yours as a file of your own in the
 directory, named so that it sorts after the file it depends on (`<timestamp>_NAME.sql`). `migrate check` then fails with `checksum
 mismatch`, because `atlas.sum` does not know the file: run `migrate hash`. It rewrites `atlas.sum` from the files that are there, writes
 no other file (it never edits a `.sql`), needs neither `Z0_DEV_DATABASE_URL` nor the resources, and in an empty directory writes the sum

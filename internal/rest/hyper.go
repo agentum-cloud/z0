@@ -170,7 +170,7 @@ func searchDocs(r model.Resource) []map[string]any {
 }
 
 // refOptions is where the choices of a filter on a Ref field are, as the options of the field's _fields entry say it, from the root of the
-// service: the list of the target, the member of its records the filter takes (id), and search, the prefix parameter of the target's Title when
+// service: the list of the target, the member of its records the filter takes (id), and search, the _contains parameter of the target's Title when
 // that declares Search (the member is absent when it does not: the picker pages the list). nil for any other parameter, and for a target r
 // does not know (r is not linked).
 func refOptions(r model.Resource, p model.Param) map[string]any {
@@ -186,7 +186,7 @@ func refOptions(r model.Resource, p model.Param) map[string]any {
 	return o
 }
 
-// searchFields is the fields of the search control for an actor: no prefix parameter on a field their rows show on no record (the list still
+// searchFields is the fields of the search control for an actor: no _contains parameter on a field their rows show on no record (the list still
 // answers one, an empty page, as it does for a field that is NULL everywhere); and the options of a Ref filter with the root in the href, none
 // when the actor cannot list the target and no search when the list shows its Title on no record (emb.Picks, from the same snapshot as the
 // page); a Title hidden on some records keeps the search, which finds only the records that show it.
@@ -195,7 +195,7 @@ func (h resourceHandler) searchFields(req *http.Request, emb engine.Embedded) []
 	for _, d := range h.searchDocs {
 		name, _ := d["name"].(string)
 		p := h.params[name]
-		if p.Op == model.Prefix && emb.Hidden[p.Field] {
+		if p.Op == model.Contains && emb.Hidden[p.Field] {
 			continue
 		}
 		if o, ok := d["options"].(map[string]any); ok { // an Enum's options are a list: the same for everyone

@@ -234,9 +234,9 @@ describe('the address', () => {
   })
 
   it('keeps the filters after a second question mark, in what is asked and in what is said', async () => {
-    const asked = open(orders(), '/orders?number_prefix=SO?5&status_in=paid')
+    const asked = open(orders(), '/orders?number_contains=SO?5&status_in=paid')
     await screen.findByRole('table')
-    expect(listReads(asked)).toEqual(['/orders?sort=-created_at', '/orders?number_prefix=SO?5&status_in=paid&sort=-created_at'])
+    expect(listReads(asked)).toEqual(['/orders?sort=-created_at', '/orders?number_contains=SO?5&status_in=paid&sort=-created_at'])
     expect(screen.getByRole('button', { name: /^Status/ }).textContent).toBe('StatusPaid')
     expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('SO?5')
   })
@@ -265,25 +265,25 @@ describe('the address', () => {
 
   it('gets the text of the search box once the person stops typing, and the call of the letters before is given up', async () => {
     const slow = held()
-    const asked = open((a) => (a.query.get('number_prefix') === 'SO' ? slow.answer : a.query.get('number_prefix') === 'SO-3' ? { body: page2 } : orders()(a)))
+    const asked = open((a) => (a.query.get('number_contains') === 'SO' ? slow.answer : a.query.get('number_contains') === 'SO-3' ? { body: page2 } : orders()(a)))
     await screen.findByRole('table')
-    const box = screen.getByRole('searchbox', { name: 'Number starts with…' })
+    const box = screen.getByRole('searchbox', { name: 'Number contains…' })
     for (const text of ['S', 'SO']) fireEvent.change(box, { target: { value: text } })
     expect(listReads(asked)).toEqual(['/orders?sort=-created_at'])
     await waitFor(() => {
-      expect(listReads(asked).slice(1)).toEqual(['/orders?number_prefix=SO&sort=-created_at'])
+      expect(listReads(asked).slice(1)).toEqual(['/orders?number_contains=SO&sort=-created_at'])
     })
     expect(screen.getByRole('table').getAttribute('aria-busy')).toBe('true')
     fireEvent.change(box, { target: { value: 'SO-3' } })
     fireEvent.submit(box) // Enter does not wait
     expect(await screen.findByRole('link', { name: 'SO-3' })).toBeTruthy()
-    expect(asked[asked.findIndex((a) => a.query.get('number_prefix') === 'SO')]?.init.signal?.aborted).toBe(true)
+    expect(asked[asked.findIndex((a) => a.query.get('number_contains') === 'SO')]?.init.signal?.aborted).toBe(true)
     slow.give({ body: page1 }) // the answer of the letters before comes last
     await act(async () => {
       await slow.answer
     })
     expect(screen.queryByRole('link', { name: 'SO-1' })).toBeNull()
-    expect(search()).toBe('?number_prefix=SO-3')
+    expect(search()).toBe('?number_contains=SO-3')
     expect((box as HTMLInputElement).value).toBe('SO-3')
   })
 
@@ -432,7 +432,7 @@ describe('the filters', () => {
     const service = (a: Asked): Answer => {
       if (a.path !== '/customers') return orders()(a)
       if (a.query.has('id_in')) return customers({ [ada]: 'Ada' })
-      if (a.query.get('name_prefix') === 'gr') return customers({ [grace]: 'Grace' })
+      if (a.query.get('name_contains') === 'gr') return customers({ [grace]: 'Grace' })
       return a.query.has('cursor') ? customers({ [linus]: 'Linus' }) : collectionOf('/customers', NAME, [{ id: ada, name: 'Ada' }], '/customers?cursor=2')
     }
     const asked = open(service)
@@ -449,7 +449,7 @@ describe('the filters', () => {
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' })
     expect(search()).toBe(`?customer_id_in=${grace}`)
     expect(screen.getByRole('button', { name: /^Customer/ }).textContent).toBe('CustomerGrace') // no read more: the list had the name
-    expect(asked.filter((a) => a.query.get('name_prefix') === 'gr')).toHaveLength(1)
+    expect(asked.filter((a) => a.query.get('name_contains') === 'gr')).toHaveLength(1)
     expect(asked.some((a) => a.query.get('id_in') === grace)).toBe(false)
   })
 

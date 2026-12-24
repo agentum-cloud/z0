@@ -156,7 +156,7 @@ async function hold(page: Page, key: string): Promise<void> {
 for (const key of ['Enter', 'Space']) {
   test(`${key} held down on the menu of a row opens it and runs nothing; on an entry it runs that one, and on a yes it answers once`, async ({ page }) => {
     const { order } = await make(page)
-    await open(page, 'lan', `/orders?number_prefix=${order.name}`)
+    await open(page, 'lan', `/orders?number_contains=${order.name}`)
     const menu = button(page, `Actions: ${order.name}`)
     await menu.focus()
     await hold(page, key)
@@ -180,13 +180,13 @@ for (const key of ['Enter', 'Space']) {
 
 test('a double click on an entry of the menu of a row, and on a yes, is one press', async ({ page }) => {
   const { order } = await make(page)
-  await open(page, 'lan', `/orders?number_prefix=${order.name}`)
+  await open(page, 'lan', `/orders?number_contains=${order.name}`)
   const menu = button(page, `Actions: ${order.name}`)
   await menu.click()
   await page.getByRole('menuitem', { name: 'Pay' }).dblclick()
   await page.waitForTimeout(400)
   expect(await truth(page, order)).toEqual({ status: 'paid', version: 2, deleted: false })
-  await open(page, 'lan', `/orders?number_prefix=${order.name}`) // (the second click was on the row, whose link it is)
+  await open(page, 'lan', `/orders?number_contains=${order.name}`) // (the second click was on the row, whose link it is)
   await menu.click()
   await page.getByRole('menuitem', { name: 'Delete…' }).click()
   await button(page, `Delete ${order.name}`).dblclick()
@@ -306,7 +306,7 @@ test('no address and no step back runs or asks anything', async ({ page }) => {
 test('a row of the list is changed by its menu where it stands, and the row after it does not come under the pointer', async ({ page }) => {
   const { order } = await make(page)
   const { order: after } = await make(page) // newer, so it is the row before
-  await open(page, 'lan', '/orders?number_prefix=LAN-')
+  await open(page, 'lan', '/orders?number_contains=LAN-')
   const row = page.getByRole('row').filter({ hasText: order.name })
   await expect(row).toBeVisible()
   const menu = page.getByRole('button', { name: `Actions: ${order.name}` })
@@ -314,7 +314,7 @@ test('a row of the list is changed by its menu where it stands, and the row afte
   await page.getByRole('menuitem', { name: 'Pay' }).click()
   await expect(row).toContainText('Paid')
   await expect(menu).toBeFocused()
-  await expect(page).toHaveURL(/\/app\/orders\?number_prefix=LAN-$/) // the menu lies over the link of the row, and is not it
+  await expect(page).toHaveURL(/\/app\/orders\?number_contains=LAN-$/) // the menu lies over the link of the row, and is not it
   const place = await row.boundingBox()
   await menu.click()
   await page.getByRole('menuitem', { name: 'Delete…' }).click()
@@ -382,7 +382,7 @@ test.describe('with a finger', () => {
 
   test('a double tap on an entry that asks is no answer to the question, whose yes opens under the finger', async ({ page }) => {
     const { order } = await make(page)
-    await open(page, 'lan', `/orders?number_prefix=${order.name}`)
+    await open(page, 'lan', `/orders?number_contains=${order.name}`)
     await onPhone(page)
     const [menu, entry, yes] = [button(page, `Actions: ${order.name}`), page.getByRole('menuitem', { name: 'Cancel…' }), button(page, `Cancel ${order.name}`)]
     const middle = async (at: Locator) => {

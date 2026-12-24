@@ -11,7 +11,7 @@ import { fieldLabel, formatValue, isEnum, isNumber, systemField, words } from '.
 import { UUID, refOptions } from './refs'
 
 // The tests a filter can make, and what each adds to the name of its field (section 6.1).
-const SUFFIX = { eq: '', ne: '_ne', null: '_null', gt: '_gt', gte: '_gte', lt: '_lt', lte: '_lte', in: '_in', prefix: '_prefix' } as const
+const SUFFIX = { eq: '', ne: '_ne', null: '_null', gt: '_gt', gte: '_gte', lt: '_lt', lte: '_lte', in: '_in', contains: '_contains' } as const
 export type Op = keyof typeof SUFFIX
 const OPS = Object.keys(SUFFIX) as readonly Op[]
 
@@ -74,8 +74,8 @@ const INSTANT = /^\d{4}-\d\d-\d\d[Tt]\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:[Zz]|[+-]\d\
 // What the API refuses in a text: control characters, and the marks that turn the direction of what follows.
 // eslint-disable-next-line no-control-regex -- the control characters are what this pattern refuses
 const UNREADABLE = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/
-/** The most bytes of a prefix, and the most characters an input takes for one: 85 characters are never more bytes than that. */
-const MAX_PREFIX_BYTES = 256
+/** The most bytes of a text that is searched for, and the most characters an input takes for one: 85 characters are never more bytes than that. */
+const MAX_SEARCH_BYTES = 256
 export const MAX_TYPED = 85
 
 /** One value of a filter, as the API takes it, or undefined when it is none of that type. */
@@ -98,7 +98,7 @@ function one(param: FieldDoc, op: Op, value: string): string | undefined {
     case 'time':
       return ok(INSTANT.test(value) && startOf(value.slice(0, 10)) !== undefined && !Number.isNaN(Date.parse(value)))
     default:
-      return ok(!UNREADABLE.test(value) && (op !== 'prefix' || new TextEncoder().encode(value).length <= MAX_PREFIX_BYTES) && value.length <= (param.maxLength ?? 4000))
+      return ok(!UNREADABLE.test(value) && (op !== 'contains' || new TextEncoder().encode(value).length <= MAX_SEARCH_BYTES) && value.length <= (param.maxLength ?? 4000))
   }
 }
 
@@ -279,18 +279,18 @@ export function offered(can: Searchable, fields: readonly FieldDoc[], held: Read
   const place = (facet: Facet) => (isStamp(facet) ? RANK.length : RANK.indexOf(facet.kind))
   const ranked = [...all].sort((a, b) => place(a) - place(b)) // a stable sort: the order of the declaration within a kind
   const first = ranked.filter((facet) => held.has(facet.name) && !isStamp(facet) && facet.kind !== 'text').slice(0, MAX_FIRST)
-  // a text that is searched by its first letters has the search box: "is exactly" beside it would be a second way to say the same
-  return { first, more: ranked.filter((facet) => !first.includes(facet) && !(facet.kind === 'text' && facet.ops.has('prefix'))) }
+  // a text that is searched has the search box: "is exactly" beside it would be a second way to say the same
+  return { first, more: ranked.filter((facet) => !first.includes(facet) && !(facet.kind === 'text' && facet.ops.has('contains'))) }
 }
 
-/** The fields a list is searched by the first letters of, the one that names a record first. */
-export function prefixes(can: Searchable, fields: readonly FieldDoc[]): readonly Facet[] {
+/** The fields a list is searched by any part of, the one that names a record first. */
+export function searchFacets(can: Searchable, fields: readonly FieldDoc[]): readonly Facet[] {
   const title = fields.find((field) => field.title === true)?.name
-  const found = can.facets.filter((facet) => facet.ops.has('prefix'))
+  const found = can.facets.filter((facet) => facet.ops.has('contains'))
   return [...found.filter((facet) => facet.name === title), ...found.filter((facet) => facet.name !== title)]
 }
 
-export const prefixOf = (facet: Facet, query: Query): string => testsOf(facet, query).get('prefix') ?? ''
+export const searchOf = (facet: Facet, query: Query): string => testsOf(facet, query).get('contains') ?? ''
 
 /** The days a filter of a day field spans, both within it; an end it does not have, or that is not the edge of a day, is absent. */
 export function daysOf(facet: Facet, query: Query): { readonly from?: Day; readonly to?: Day } {
@@ -354,7 +354,7 @@ export function describe(facet: Facet, query: Query, nameOf: (facet: Facet, id: 
     ...(isDay && days.from !== undefined && !tests.has('gte') ? [] : say('gt', isDay ? 'filter.after' : 'filter.over')),
     ...(isDay && days.to !== undefined ? [] : say('lt', isDay ? 'filter.before' : 'filter.under')),
     ...say('ne', 'filter.not'),
-    ...say('prefix', 'filter.prefix'),
+    ...say('contains', 'filter.contains'),
     ...(empty === undefined ? [] : [t(empty === 'true' ? 'filter.empty' : 'filter.not-empty')]),
   ].join(', ')
 }

@@ -439,9 +439,9 @@ func listParams(r model.Resource) []obj {
 			q["description"] = p.Field + " not equal to the value; a record whose " + p.Field + " is empty is one"
 		case model.IsNull:
 			q["description"] = "true: " + p.Field + " is empty; false: it holds a value"
-		case model.Prefix:
-			q["description"] = p.Field + " starts with the text, case and accents aside as the service's fold says; at most " + strconv.Itoa(model.MaxPrefixBytes) + " bytes, and text that folds to nothing is no filter"
-			s["maxLength"] = model.MaxPrefixBytes
+		case model.Contains:
+			q["description"] = p.Field + " holds the text, as one run of letters at any place, case and accents aside as the service's fold says; white space at its two ends is left out; at most " + strconv.Itoa(model.MaxSearchBytes) + " bytes, and text that folds to nothing is no filter"
+			s["maxLength"] = model.MaxSearchBytes
 		}
 		if model.Cmps[p.Op].List { // ?customer_id_in=a,b,c
 			q["description"] = p.Field + " " + model.Cmps[p.Op].Words + " the values"

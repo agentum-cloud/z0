@@ -12689,9 +12689,9 @@
             }
           },
           {
-            "description": "name starts with the text, case and accents aside as the service's fold says; at most 256 bytes, and text that folds to nothing is no filter",
+            "description": "name holds the text, as one run of letters at any place, case and accents aside as the service's fold says; white space at its two ends is left out; at most 256 bytes, and text that folds to nothing is no filter",
             "in": "query",
-            "name": "name_prefix",
+            "name": "name_contains",
             "schema": {
               "maxLength": 256,
               "type": "string"
@@ -27231,9 +27231,9 @@
             }
           },
           {
-            "description": "number starts with the text, case and accents aside as the service's fold says; at most 256 bytes, and text that folds to nothing is no filter",
+            "description": "number holds the text, as one run of letters at any place, case and accents aside as the service's fold says; white space at its two ends is left out; at most 256 bytes, and text that folds to nothing is no filter",
             "in": "query",
-            "name": "number_prefix",
+            "name": "number_contains",
             "schema": {
               "maxLength": 256,
               "type": "string"
@@ -27434,7 +27434,7 @@
             },
             "x-z0-options": {
               "href": "/customers",
-              "search": "name_prefix",
+              "search": "name_contains",
               "value": "id"
             }
           },
@@ -27448,7 +27448,7 @@
             },
             "x-z0-options": {
               "href": "/customers",
-              "search": "name_prefix",
+              "search": "name_contains",
               "value": "id"
             }
           },
@@ -27469,7 +27469,7 @@
             "style": "form",
             "x-z0-options": {
               "href": "/customers",
-              "search": "name_prefix",
+              "search": "name_contains",
               "value": "id"
             }
           }
@@ -29905,9 +29905,9 @@
             }
           },
           {
-            "description": "sku starts with the text, case and accents aside as the service's fold says; at most 256 bytes, and text that folds to nothing is no filter",
+            "description": "sku holds the text, as one run of letters at any place, case and accents aside as the service's fold says; white space at its two ends is left out; at most 256 bytes, and text that folds to nothing is no filter",
             "in": "query",
-            "name": "sku_prefix",
+            "name": "sku_contains",
             "schema": {
               "maxLength": 256,
               "type": "string"
@@ -29930,9 +29930,9 @@
             }
           },
           {
-            "description": "title starts with the text, case and accents aside as the service's fold says; at most 256 bytes, and text that folds to nothing is no filter",
+            "description": "title holds the text, as one run of letters at any place, case and accents aside as the service's fold says; white space at its two ends is left out; at most 256 bytes, and text that folds to nothing is no filter",
             "in": "query",
-            "name": "title_prefix",
+            "name": "title_contains",
             "schema": {
               "maxLength": 256,
               "type": "string"

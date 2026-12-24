@@ -424,7 +424,7 @@ func (a *App) Close() {
 // [FieldBuilder.Search], and of every field whose [FieldBuilder.GeneratedAs] is a fold: the records that hold a folded text already included.
 // Run it once after a change of [WithSearchFold], or of the version of golang.org/x/text the default fold comes from, or of the field a fold
 // reads while a replica of the old release still served, and once every replica runs the release that made the change: until then the
-// stored texts are the old ones and a prefix search finds by the old rule. Run it too after a write from outside z0 to a folded field. It runs in
+// stored texts are the old ones and a search finds by the old rule. Run it too after a write from outside z0 to a folded field. It runs in
 // batches of records, never under a lock on the table, is safe to run again and while the app serves (a record written meanwhile is folded by
 // its own write). Experimental.
 func (a *App) RefoldSearch(ctx context.Context, resource string) error {
@@ -718,7 +718,7 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 		stopBeat := beatEvery(s, names, c.tune.beat(), stderr)
 		closeAll = func() { stopBeat(); leave(s, stderr); closePool() }
 	}
-	if err := s.BackfillFolds(ctx); err != nil { // before the first request: a prefix search never misses a row that was there before its column
+	if err := s.BackfillFolds(ctx); err != nil { // before the first request: a search never misses a row that was there before its column
 		closeAll()
 		return nil, nil, fmt.Errorf("the folded text of the Search fields cannot be filled: %w", err)
 	}

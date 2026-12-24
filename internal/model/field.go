@@ -27,8 +27,8 @@ type Field struct {
 	// Filter lets a list be filtered by this field (?name=value, and for a type
 	// that is Ordered in Types also ?name_gt, _gte, _lt, _lte) and gives it an index.
 	Filter bool
-	// Search, on a String field that is Filter, adds the filter ?name_prefix= (the values that start with the text, after the Fold of
-	// the resource) and the stored column name_fold that answers it, with an index.
+	// Search, on a String field that is Filter, adds the filter ?name_contains= (the values that hold the text at any place, after the Fold
+	// of the resource) and the stored column name_fold that answers it, with an index.
 	Search bool
 	// Sort lets a list be sorted by this field (?sort=name or ?sort=-name) and
 	// gives it an index. Only a required (not Optional) field of a type that is Ordered
@@ -436,10 +436,10 @@ func (f Field) strictFault() error {
 	return nil
 }
 
-// searchFault is the fault of a Search field that is not a plain String Filter: the prefix is a filter of its value.
+// searchFault is the fault of a Search field that is not a plain String Filter: the search is a filter of its value.
 func (f Field) searchFault() error {
 	if f.Search && (f.Type != String || f.Enum != nil || !f.Filter || f.Digest || f.Hint != "") {
-		return fmt.Errorf("a Search field is a plain String that is Filter (not an Enum, a Digest or a hint): the prefix is a filter of its value")
+		return fmt.Errorf("a Search field is a plain String that is Filter (not an Enum, a Digest or a hint): the search is a filter of its value")
 	}
 	if f.Search && f.Generated { // the fold is written with the value, and the database gives a Generated value after z0 has written
 		return fmt.Errorf("the Search field %q cannot be Generated: z0 folds the value it writes, and the database gives this one after", f.Name)
@@ -534,7 +534,7 @@ func (f Field) secretFault() error {
 	case f.Filter || f.Sort || f.Unique && !f.Digest || f.Default != nil || f.Enum != nil: // a Digest is Unique: nobody presents a digest, so a clash says nothing
 		return fmt.Errorf("a Secret field cannot be Filter, Sort, Unique, have a Default or Values: each would show its value")
 	case f.Search:
-		return fmt.Errorf("a Secret field cannot be Search: its folded text and its prefix would show its value")
+		return fmt.Errorf("a Secret field cannot be Search: its folded text and the search would show its value")
 	case f.Generated:
 		return fmt.Errorf("a Secret field cannot be Generated: the database would provide a value no answer may hold")
 	case f.Immutable:

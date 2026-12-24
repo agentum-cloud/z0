@@ -24,8 +24,9 @@ test('an order is found by its status, its customer and its day, with the mouse'
   await expect(chip(page, 'Status')).toHaveText(/Shipped/)
   await chip(page, 'Customer').click()
   const customers = page.getByRole('dialog', { name: 'Customer' })
-  await fill([customers.getByRole('combobox'), 'zo']) // the first letters of "Żółta Łódź", accents aside
+  await fill([customers.getByRole('combobox'), 'graniczona']) // the middle of "Żółta Łódź Spółka z ograniczoną odpowiedzialnością", accents aside
   await expect(customers.getByRole('option')).toHaveCount(1)
+  await expect(customers.getByRole('option')).toContainText('Żółta')
   await customers.getByRole('option').click()
   await page.keyboard.press('Escape')
   await chip(page, 'Placed at').click()
@@ -33,7 +34,7 @@ test('an order is found by its status, its customer and its day, with the mouse'
   await page.getByRole('button', { name: /17 September|September 17/ }).click()
   await page.getByRole('button', { name: 'Apply' }).click()
   await expect(chip(page, 'Placed at')).toHaveText(/1 Sept? 2026 to 17 Sept? 2026/)
-  await fill([page.getByRole('searchbox'), ORDER])
+  await fill([page.getByRole('searchbox', { name: 'Number contains…' }), '-0101']) // the end of its number
   await expect(page.getByText(FOUND, { exact: true })).toBeVisible()
   await page.getByRole('link', { name: ORDER }).click()
   await opened(page)
@@ -215,12 +216,12 @@ test('an answer that comes after a newer one changes nothing', async ({ page }) 
   const wait = new Promise<void>((resolve) => {
     release = resolve
   })
-  await page.route('**/app/api/orders?number_prefix=SO-2026-00&*', async (route) => {
+  await page.route('**/app/api/orders?number_contains=SO-2026-00&*', async (route) => {
     await wait
     await route.continue().catch(() => undefined) // the page gave the call up
   })
   const box = page.getByRole('searchbox')
-  const sent = page.waitForRequest('**/app/api/orders?number_prefix=SO-2026-00&*')
+  const sent = page.waitForRequest('**/app/api/orders?number_contains=SO-2026-00&*')
   await fill([box, 'SO-2026-00'])
   await sent
   await expect(page.getByRole('table')).toHaveAttribute('aria-busy', 'true')
@@ -231,7 +232,7 @@ test('an answer that comes after a newer one changes nothing', async ({ page }) 
   await page.waitForTimeout(500)
   await expect(page.getByText(FOUND, { exact: true })).toBeVisible()
   await expect(box).toHaveValue(ORDER)
-  expect(asked(page).get('number_prefix')).toBe(ORDER)
+  expect(asked(page).get('number_contains')).toBe(ORDER)
 })
 
 test('two people have the columns and the filters of what each may see, in one order', async ({ page, browser, baseURL }) => {
@@ -247,6 +248,13 @@ test('two people have the columns and the filters of what each may see, in one o
   await expect(other.getByRole('columnheader')).toHaveText(['Number', 'Status', 'Updated'])
   await expect(other.getByRole('button', { name: 'Customer' })).toHaveCount(0)
   await context.close()
+})
+
+test('an address that asks for the first letters, as an older page wrote it, is told what is left out and shows the rest', async ({ page }) => {
+  await showAsked(page, 'number_prefix=SO-2026-01&status_in=paid')
+  await expect(page.getByText(/^A part of the address does not fit this list/)).toContainText('number_prefix')
+  await expect(chip(page, 'Status')).toHaveText(/Paid/)
+  await expect(page.getByRole('searchbox')).toHaveValue('')
 })
 
 test('columns are shown and hidden without the address, for this visit', async ({ page }) => {
@@ -274,7 +282,7 @@ test('a hostile address runs nothing, asks for nothing it names, and is said', a
     if (r.url().includes('/app/api/orders')) calls.push(new URL(r.url()).search)
   })
   const evil = '<img src=x onerror=alert(1)>'
-  await showAsked(page, new URLSearchParams([[evil, evil], ['status_in', `${evil},new`], ['customer_id_in', '../../customers'], ['number_prefix', '‮evil'], ['cursor', '//evil.test/x'], ['sort', evil], ['status_in', 'paid']]).toString())
+  await showAsked(page, new URLSearchParams([[evil, evil], ['status_in', `${evil},new`], ['customer_id_in', '../../customers'], ['number_contains', '‮evil'], ['cursor', '//evil.test/x'], ['sort', evil], ['status_in', 'paid']]).toString())
   await expect(page.getByText(/^A part of the address does not fit this list/)).toContainText('<img src=x')
   expect(calls).toEqual(['?sort=-created_at', '?status_in=new&sort=-created_at'])
   expect(await page.locator('main img').count()).toBe(0)

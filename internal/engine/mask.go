@@ -256,7 +256,7 @@ func neverShown(r model.Resource, shown map[string]model.Cond) map[string]bool {
 
 // maskQuery makes the client's filters of q and its sort read a masked field as empty (draft §6): a filter on a field of shown is the
 // filter of the masked value, its value where the field is shown and its value on an empty field where it is hidden. A filter that is not
-// TRUE on an empty field (an eq, a range, an in, a prefix, _null=false) holds only where the field is shown; one that is (_null=true, _ne)
+// TRUE on an empty field (an eq, a range, an in, a contains, _null=false) holds only where the field is shown; one that is (_null=true, _ne)
 // holds wherever it is hidden, the shown test made two-valued as the store's projection makes it ((shown) IS TRUE). Either way no hidden
 // value decides it. The sort value is NULL where it is hidden (Query.SortMask). The store returns the records masked (Query.Mask), so the
 // cursor is made of the masked record.

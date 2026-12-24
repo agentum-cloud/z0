@@ -8,17 +8,25 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
+	"maps"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // ---- mask ----
@@ -506,9 +514,9 @@ func TestAReadGuardNarrowsEveryRoadOfARead(t *testing.T) {
 	}
 }
 
-// ---- prefix_search ----
+// ---- search ----
 
-// Mug has two fields a list can search by their first letters: name, which the tables show, and note, which they hide on some records.
+// Mug has two fields a list can search: name, which the tables show, and note, which they hide on some records.
 type Mug struct{ Schema }
 
 func (Mug) Fields() []Field {
@@ -571,51 +579,90 @@ func sorted(s []string) []string { s = slices.Clone(s); slices.Sort(s); return s
 
 var openMugs = []string{personCreates, mugReaders, mugOpen}
 
-// TestPrefixExact: the prefix reads the masked value and the rows the person may list: a record the read rows refuse never appears, a
-// letter of a pattern is a letter (%, _ and \), the case and the accents of the fold are ignored, and a prefix in NFD finds a value in NFC;
-// and every item of a prefix page is in the unfiltered list.
-func TestPrefixExact(t *testing.T) {
+// TestContainsExact: a search reads the masked value and the rows the person may list: it finds a record by the start, the middle, the end
+// and the whole of its name, as one run of letters (words in another order find nothing), a record the read rows refuse never appears, a
+// letter of a pattern is a letter (%, _ and \), the case and the accents of the fold are ignored, white space at the two ends of the typed
+// text is not looked for, and a text in NFD finds a value in NFC; every item is in the unfiltered list; and PostgreSQL's LIKE and Go's
+// strings.Contains (model.Eval) say the same of every record.
+func TestContainsExact(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		base, ids := mugs(t, mk, openMugs, []mug{
-			{"Nguyễn Văn An", "", 1}, {"Nguyễn Thị Ba", "", 9}, {"Trần Nguyên", "", 1}, {"NGUYEN Cuong", "", 2},
-			{"ab", "", 1}, {"a%", "", 1}, {"a_", "", 1}, {`a\x`, "", 1}, {"Ab", "", 1},
-		})
+		recs := []mug{
+			{"Nguyễn Văn An", "", 1}, {"Nguyễn Thị Ba", "", 9}, {"Trần Nguyên", "", 1}, {"NGUYEN Cuong", "", 2}, {"Ánh Dương", "", 1},
+			{"cb", "", 1}, {"c%", "", 1}, {"c_", "", 1}, {`c\x`, "", 1}, {"Cb", "", 1},
+			{"采购订单", "", 1}, {"订单管理", "", 1}, {"대한국", "", 1}, {"가ㄳ", "", 1},
+		}
+		base, ids := mugs(t, mk, openMugs, recs)
 		all, _ := listMugs(t, base, "limit=200")
-		for q, want := range map[string][]string{
-			"name_prefix=nguyen": {ids[0], ids[3]},
-			"name_prefix=NG":     {ids[0], ids[3]},
-			"name_prefix=" + url.QueryEscape("Nguyễn"): {ids[0], ids[3]}, // NFD, the value is NFC
-			"name_prefix=tran":                     {ids[2]},
-			"name_prefix=a":                        {ids[4], ids[5], ids[6], ids[7], ids[8]},
-			"name_prefix=" + url.QueryEscape("a%"): {ids[5]},
-			"name_prefix=" + url.QueryEscape("a_"): {ids[6]},
-			"name_prefix=" + url.QueryEscape(`a\`): {ids[7]},
-			"name_prefix=ab":                       {ids[4], ids[8]},
-			"name_prefix=zzz":                      nil,
+		if len(all.Items) != len(recs)-1 {
+			t.Fatalf("the unfiltered list has %d records, want all but the one of rank 9", len(all.Items))
+		}
+		for q, want := range map[string][]int{
+			"nguyen":             {0, 2, 3},    // the start, the end
+			"guy":                {0, 2, 3},    // the middle of a word
+			"NG":                 {0, 2, 3, 4}, // the case
+			"Trần":               {2},          // the accents
+			"van":                {0},          // the middle of the value
+			"n v":                {0},          // across a space
+			"NGUYEN VAN AN":      {0},          // the whole of it
+			"van nguyen":         nil,          // the words in another order
+			"nguyen  van":        nil,          // the spaces inside stay as typed
+			"thi":                nil,          // the record the rows refuse
+			"duong ":             {4},          // a space at the end, as a person types on
+			"\tanh duong\n":      {4},          // and other white space
+			"\u00a0duong":        {4},          // a no-break space
+			"\u3000duong\u3000":  {4},          // an ideographic space
+			"n":                  {0, 2, 3, 4}, // one letter
+			"c":                  {3, 5, 6, 7, 8, 9},
+			"%":                  {6},
+			"_":                  {7},
+			`\`:                  {8},
+			"c%":                 {6},
+			"c_":                 {7},
+			`c\`:                 {8},
+			"cb":                 {5, 9},
+			"订单":                 {10, 11},
+			"单":                  {10, 11},
+			"单订":                 nil,
+			"한국":                 {12},
+			"\u1112\u1161\u11ab": {12}, // the letter 한 typed as its three jamo
+			"하":                  {12}, // a syllable not yet whole, as a Korean keyboard gives it
+			"가":                  {13}, // the composed form would join it with the letter after it
+			"zzz":                nil,
+			"Nguyễn":           {0, 2, 3}, // NFD, the value is NFC
 		} {
-			p, _ := listMugs(t, base, q)
-			if got := sorted(idsOf(p)); !slices.Equal(got, sorted(want)) {
-				t.Errorf("?%s: %v, want %v", q, got, sorted(want))
+			p, _ := listMugs(t, base, "name_contains="+url.QueryEscape(q))
+			var found []string
+			for _, i := range want {
+				found = append(found, ids[i])
+			}
+			if got := sorted(idsOf(p)); !slices.Equal(got, sorted(found)) {
+				t.Errorf("?name_contains=%q: %v, want %v", q, got, sorted(found))
 			}
 			for _, id := range idsOf(p) {
 				if !slices.Contains(idsOf(all), id) {
-					t.Errorf("?%s: %s is not in the unfiltered list", q, id)
+					t.Errorf("?name_contains=%q: %s is not in the unfiltered list", q, id)
+				}
+			}
+			f := model.Where{Field: "name", Type: model.String, Cmp: model.Contains, Value: model.DefaultSearchFold(strings.TrimSpace(q)), Fold: model.DefaultSearchFold}
+			for i, r := range recs {
+				if in, err := model.Eval(nil, f, model.Record{"name": r.name}); r.rank != 9 && (err != nil || (in == model.TriTrue) != slices.Contains(want, i)) {
+					t.Errorf("%q in %q: Go says %v (%v), PostgreSQL %t", q, r.name, in, err, slices.Contains(want, i))
 				}
 			}
 		}
-		if p, _ := listMugs(t, base, "name_prefix=nguyen&name=Trần+Nguyên"); len(p.Items) != 0 { // a conjunct of two filters
-			t.Errorf("a prefix and an equality are one AND: %v", idsOf(p))
+		if p, _ := listMugs(t, base, "name_contains=cuong&name=Trần+Nguyên"); len(p.Items) != 0 { // a conjunct of two filters
+			t.Errorf("a search and an equality are one AND: %v", idsOf(p))
 		}
-		if p, _ := listMugs(t, base, "name_prefix=tran&name=Trần+Nguyên"); !slices.Equal(idsOf(p), []string{ids[2]}) {
+		if p, _ := listMugs(t, base, "name_contains=tran&name=Trần+Nguyên"); !slices.Equal(idsOf(p), []string{ids[2]}) {
 			t.Errorf("the conjunct that holds: %v", idsOf(p))
 		}
 	})
 }
 
-// TestPrefixFoldIsOne: fold is a function of the text alone, the same on the value and on the prefix; an app replaces it
+// TestContainsFoldIsOne: fold is a function of the text alone, the same on the value and on the typed text; an app replaces it
 // with one option, and z0 holds no table of a language: the default leaves đ alone.
-func TestPrefixFoldIsOne(t *testing.T) {
+func TestContainsFoldIsOne(t *testing.T) {
 	t.Parallel()
 	for _, s := range []string{"Nguyễn", "NGUYỄN", "nguyễn", "Straße", "ﬁle", "Đức"} {
 		if a, b := foldForTest(s), foldForTest(s); a != b || norm.NFC.String(a) != a {
@@ -628,27 +675,27 @@ func TestPrefixFoldIsOne(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		recs := []mug{{"Đức", "", 1}, {"Duc", "", 1}}
 		base, ids := mugs(t, mk, openMugs, recs)
-		if p, _ := listMugs(t, base, "name_prefix=duc"); !slices.Equal(idsOf(p), []string{ids[1]}) { // the default has no table of a language
+		if p, _ := listMugs(t, base, "name_contains=duc"); !slices.Equal(idsOf(p), []string{ids[1]}) { // the default has no table of a language
 			t.Errorf("default: %v", idsOf(p))
 		}
 		own := func(s string) string {
 			return strings.ToLower(strings.NewReplacer("Đ", "d", "đ", "d").Replace(foldForTest(s)))
 		}
 		base, ids = mugs(t, mk, openMugs, recs, WithSearchFold(own))
-		if p, _ := listMugs(t, base, "name_prefix=DUC"); !slices.Equal(sorted(idsOf(p)), sorted(ids)) {
+		if p, _ := listMugs(t, base, "name_contains=DUC"); !slices.Equal(sorted(idsOf(p)), sorted(ids)) {
 			t.Errorf("own fold: %v, want %v", idsOf(p), ids)
 		}
 	})
 }
 
-// TestPrefixEmpty: an empty prefix, and one that folds to nothing, is no filter, not 400: the unfiltered list, a record with no note
+// TestContainsEmpty: an empty text, one of white space, and one that folds to nothing, is no filter, not 400: the unfiltered list, a record with no note
 // included.
-func TestPrefixEmpty(t *testing.T) {
+func TestContainsEmpty(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		base, ids := mugs(t, mk, openMugs, []mug{{"open", "ngu", 1}, {"shut", "", 1}})
 		all, _ := listMugs(t, base, "")
-		for _, q := range []string{"name_prefix=", "note_prefix=", "name_prefix=" + url.QueryEscape("́")} {
+		for _, q := range []string{"name_contains=", "note_contains=", "note_contains=++", "name_contains=%E3%80%80", "name_contains=" + url.QueryEscape("́")} {
 			if p, _ := listMugs(t, base, q); !slices.Equal(idsOf(p), idsOf(all)) || len(p.Items) != len(ids) {
 				t.Errorf("?%s: %v, want the unfiltered %v", q, idsOf(p), idsOf(all))
 			}
@@ -656,9 +703,9 @@ func TestPrefixEmpty(t *testing.T) {
 	})
 }
 
-// TestPrefixPaging: pages of 1 and of 2 over records of one rank, so equal sort keys, return every match once in the order of the
+// TestContainsPaging: pages of 1 and of 2 over records of one rank, so equal sort keys, return every match once in the order of the
 // unfiltered list; the cursor holds the sort key and the id of the last record and no hidden value.
-func TestPrefixPaging(t *testing.T) {
+func TestContainsPaging(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		var recs []mug
@@ -666,20 +713,20 @@ func TestPrefixPaging(t *testing.T) {
 			recs = append(recs, mug{n, "", 1})
 		}
 		base, _ := mugs(t, mk, openMugs, recs)
-		want, _ := listMugs(t, base, "name_prefix=ngu&sort=rank&limit=200")
+		want, _ := listMugs(t, base, "name_contains=ngu&sort=rank&limit=200")
 		if len(want.Items) != 4 {
 			t.Fatalf("matches: %v", idsOf(want))
 		}
 		for _, size := range []int{1, 2} {
 			var got []string
-			q := fmt.Sprintf("name_prefix=ngu&sort=rank&limit=%d", size)
+			q := fmt.Sprintf("name_contains=ngu&sort=rank&limit=%d", size)
 			for range 10 {
 				p, _ := listMugs(t, base, q)
 				got = append(got, idsOf(p)...)
 				if p.Next == "" {
 					break
 				}
-				q = fmt.Sprintf("name_prefix=ngu&sort=rank&limit=%d&cursor=%s", size, url.QueryEscape(p.Next))
+				q = fmt.Sprintf("name_contains=ngu&sort=rank&limit=%d&cursor=%s", size, url.QueryEscape(p.Next))
 			}
 			if !slices.Equal(got, idsOf(want)) {
 				t.Errorf("pages of %d: %v, want %v", size, got, idsOf(want))
@@ -688,14 +735,14 @@ func TestPrefixPaging(t *testing.T) {
 	})
 }
 
-// TestPrefixHiddenNone: a note the table hides answers 200 and an empty page, the same body as a field that is NULL everywhere, and
+// TestContainsHiddenNone: a note the table hides answers 200 and an empty page, the same body as a field that is NULL everywhere, and
 // changing the hidden value changes no byte; a field that is no Search is 400 as before.
-func TestPrefixHiddenNone(t *testing.T) {
+func TestContainsHiddenNone(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		ask := func(note string) string {
 			base, _ := mugs(t, mk, openMugs, []mug{{"shut", note, 1}})
-			p, body := listMugs(t, base, "note_prefix=ngu")
+			p, body := listMugs(t, base, "note_contains=guy")
 			if len(p.Items) != 0 {
 				t.Errorf("note %q: a hidden note was found: %v", note, p.Items)
 			}
@@ -705,41 +752,47 @@ func TestPrefixHiddenNone(t *testing.T) {
 			t.Errorf("the page tells the hidden value:\n%s\n%s\n%s", a, b, none)
 		}
 		base, _ := mugs(t, mk, openMugs, nil)
-		if code, _, _ := hdo(t, "GET", base+"?rank_prefix=1", "", bearerOf("person")...); code != 400 {
-			t.Errorf("rank_prefix: %d, want 400", code)
+		if code, _, _ := hdo(t, "GET", base+"?rank_contains=1", "", bearerOf("person")...); code != 400 {
+			t.Errorf("rank_contains: %d, want 400", code)
 		}
-		if code, _, _ := hdo(t, "GET", base+"?id_prefix=1", "", bearerOf("person")...); code != 400 {
-			t.Errorf("id_prefix: %d, want 400", code)
+		if code, _, _ := hdo(t, "GET", base+"?id_contains=1", "", bearerOf("person")...); code != 400 {
+			t.Errorf("id_contains: %d, want 400", code)
+		}
+		if code, _, _ := hdo(t, "GET", base+"?name_prefix=ngu", "", bearerOf("person")...); code != 400 { // reserved, and no parameter
+			t.Errorf("name_prefix: %d, want 400", code)
 		}
 	})
 }
 
-// TestPrefixBounds: the text is bounded (400 above), a prefix given twice is 400, and the folded column is in no answer, no document and no
+// TestContainsBounds: the text is bounded (400 above, as typed: the spaces at its ends count), one given twice is 400, and the folded column is in no answer, no document and no
 // OpenAPI.
-func TestPrefixBounds(t *testing.T) {
+func TestContainsBounds(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		base, _ := mugs(t, mk, openMugs, []mug{{"open", "nguyen", 1}})
 		get := func(q string) int { c, _, _ := hdo(t, "GET", base+"?"+q, "", bearerOf("person")...); return c }
-		if c := get("name_prefix=" + strings.Repeat("a", 256)); c != 200 {
+		if c := get("name_contains=" + strings.Repeat("a", 256)); c != 200 {
 			t.Errorf("256 bytes: %d", c)
 		}
-		if c := get("name_prefix=" + strings.Repeat("a", 257)); c != 400 {
+		if c := get("name_contains=" + strings.Repeat("a", 257)); c != 400 {
 			t.Errorf("257 bytes: %d", c)
 		}
-		if c := get("name_prefix=a&name_prefix=b"); c != 400 {
+		if c := get("name_contains=a" + strings.Repeat("+", 256)); c != 400 {
+			t.Errorf("one letter and 256 spaces: %d", c)
+		}
+		if c := get("name_contains=a&name_contains=b"); c != 400 {
 			t.Errorf("twice: %d", c)
 		}
-		if p, _ := listMugs(t, base, "note_prefix=NGU"); len(p.Items) != 1 { // shown on this record: the hidden-note tests find none because it is hidden
+		if p, _ := listMugs(t, base, "note_contains=NGU"); len(p.Items) != 1 { // shown on this record: the hidden-note tests find none because it is hidden
 			t.Errorf("a shown note: %v", idsOf(p))
 		}
-		_, body := listMugs(t, base, "name_prefix=o")
+		_, body := listMugs(t, base, "name_contains=o")
 		if strings.Contains(body, "_fold") {
 			t.Errorf("a list holds the folded column: %s", body)
 		}
 		_, _, doc := hdo(t, "GET", strings.TrimSuffix(base, "/mugs")+"/openapi.json", "", bearerOf("person")...)
-		if strings.Contains(doc, "_fold") || !strings.Contains(doc, "name_prefix") || !strings.Contains(doc, "note_prefix") {
-			t.Errorf("OpenAPI: the folded column, or no prefix parameter")
+		if strings.Contains(doc, "_fold") || !strings.Contains(doc, "name_contains") || !strings.Contains(doc, "note_contains") {
+			t.Errorf("OpenAPI: the folded column, or no search parameter")
 		}
 	})
 }
@@ -765,11 +818,19 @@ func TestSearchRefused(t *testing.T) {
 	}
 }
 
-// TestSearchFoldRefused: a fold that panics, changes between calls, gives invalid text, is not its own fold, empties a word or gives a text
-// far longer than its input is refused at start, naming the option; a good one starts.
+// TestSearchFoldRefused: a fold that panics, changes between calls, gives invalid text, is not its own fold, empties a word, gives a text
+// far longer than its input, or does not fold a part of a text to a part of its fold (a title case, a final sigma, an article dropped) is refused at start, naming the option; a good one starts.
 func TestSearchFoldRefused(t *testing.T) {
 	t.Parallel()
 	calls := 0
+	but := func(text string) func(string) string { // lower case, but for one text
+		return func(s string) string {
+			if s == text {
+				return "z"
+			}
+			return strings.ToLower(s)
+		}
+	}
 	for name, fold := range map[string]func(string) string{
 		"panic":      func(string) string { panic("no") },
 		"changing":   func(s string) string { calls++; return fmt.Sprint(s, calls) },
@@ -778,6 +839,11 @@ func TestSearchFoldRefused(t *testing.T) {
 		"not itself": func(s string) string { return s + "x" },
 		"empty":      func(string) string { return "" },
 		"long":       func(string) string { return strings.Repeat("a", 8192) }, // deterministic and its own fold, but far longer than its text
+		"title case": func(s string) string { return cases.Title(language.Und).String(s) },
+		"sigma":      func(s string) string { return cases.Lower(language.Und).String(s) },
+		"article":    func(s string) string { return strings.TrimPrefix(strings.ToLower(s), "the ") },
+		"a start":    but("Ab"),
+		"one letter": but("b"),
 	} {
 		_, err := pgNew(t, []Interface{Mug{}}, WithSearchFold(fold))
 		if err == nil || !strings.Contains(err.Error(), "WithSearchFold") {
@@ -806,9 +872,9 @@ func normalizeIDs(body string) string {
 	return string(b)
 }
 
-// TestPrefixControlOffersWhatIsShown: the search control of a list names a prefix parameter for a field some record shows to the person,
+// TestContainsControlOffersWhatIsShown: the search control of a list names a _contains parameter for a field some record shows to the person,
 // and none for a field their rows show on no record; the list still answers the parameter (200, an empty page) as before.
-func TestPrefixControlOffersWhatIsShown(t *testing.T) {
+func TestContainsControlOffersWhatIsShown(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		names := func(rows []string) []string {
@@ -824,27 +890,27 @@ func TestPrefixControlOffersWhatIsShown(t *testing.T) {
 			}
 			var out []string
 			for _, f := range doc.Controls.Search.Fields {
-				if strings.HasSuffix(f.Name, "_prefix") {
+				if strings.HasSuffix(f.Name, "_contains") {
 					out = append(out, f.Name)
 				}
 			}
-			if p, _ := listMugs(t, base, "note_prefix=ngu"); len(p.Items) != 0 {
+			if p, _ := listMugs(t, base, "note_contains=ngu"); len(p.Items) != 0 {
 				t.Errorf("a note the rows never show was found: %v", p.Items)
 			}
 			return sorted(out)
 		}
-		if got := names(openMugs); !slices.Equal(got, []string{"name_prefix", "note_prefix"}) {
+		if got := names(openMugs); !slices.Equal(got, []string{"name_contains", "note_contains"}) {
 			t.Errorf("a note shown on some records: %v", got)
 		}
-		if got := names([]string{personCreates, mugReaders}); !slices.Equal(got, []string{"name_prefix"}) {
+		if got := names([]string{personCreates, mugReaders}); !slices.Equal(got, []string{"name_contains"}) {
 			t.Errorf("a note shown on none: %v", got)
 		}
 	})
 }
 
-// TestPrefixThroughMCP: the tools carry the document of the API, so an agent searches by the control's own parameter, and neither the
+// TestContainsThroughMCP: the tools carry the document of the API, so an agent searches by the control's own parameter, and neither the
 // answer of a create nor a page holds the folded column.
-func TestPrefixThroughMCP(t *testing.T) {
+func TestContainsThroughMCP(t *testing.T) {
 	t.Parallel()
 	a, err := pgNew(t, []Interface{Mug{}}, append(allowTables(Mug{}), withOpenRules())...)
 	if err != nil {
@@ -857,16 +923,16 @@ func TestPrefixThroughMCP(t *testing.T) {
 	if text, bad := tool(t, cs, "run", map[string]any{"href": href, "control": "create", "input": map[string]any{"name": "Nguyễn", "rank": 1}}); bad || strings.Contains(text, model.FoldSuffix) {
 		t.Fatalf("create: %v %s", bad, text)
 	}
-	page, bad := tool(t, cs, "open", map[string]any{"href": href + "?name_prefix=NGUY"})
-	if bad || !strings.Contains(page, "Nguyễn") || !strings.Contains(page, `"name_prefix"`) || strings.Contains(page, model.FoldSuffix) {
-		t.Errorf("a prefix page: %v %s", bad, page)
+	page, bad := tool(t, cs, "open", map[string]any{"href": href + "?name_contains=GUY"})
+	if bad || !strings.Contains(page, "Nguyễn") || !strings.Contains(page, `"name_contains"`) || strings.Contains(page, model.FoldSuffix) {
+		t.Errorf("a page of a search: %v %s", bad, page)
 	}
-	if page, bad = tool(t, cs, "open", map[string]any{"href": href + "?name_prefix=zz"}); bad || strings.Contains(page, "Nguyễn") {
-		t.Errorf("another prefix: %v %s", bad, page)
+	if page, bad = tool(t, cs, "open", map[string]any{"href": href + "?name_contains=zz"}); bad || strings.Contains(page, "Nguyễn") {
+		t.Errorf("another search: %v %s", bad, page)
 	}
 }
 
-// ---- prefix_write ----
+// ---- search_write ----
 
 // Scribe writes a Mug for a person through the Writer of its Hook: mode names the write, target the record and text the name.
 type Scribe struct{ Schema }
@@ -949,19 +1015,19 @@ func asPerson(t *testing.T, method, url, body string, want int, h ...string) str
 	return out
 }
 
-// prefixIs checks that ?name_prefix=q finds exactly the records of want.
-func prefixIs(t *testing.T, base, step, q string, want ...string) {
+// searchIs checks that ?name_contains=q finds exactly the records of want.
+func searchIs(t *testing.T, base, step, q string, want ...string) {
 	t.Helper()
-	p, _ := listMugs(t, base, "name_prefix="+q)
+	p, _ := listMugs(t, base, "name_contains="+q)
 	if got := sorted(idsOf(p)); !slices.Equal(got, sorted(want)) {
-		t.Errorf("%s: ?name_prefix=%s found %v, want %v", step, q, got, sorted(want))
+		t.Errorf("%s: ?name_contains=%s found %v, want %v", step, q, got, sorted(want))
 	}
 }
 
-// TestPrefixFollowsEveryWrite: a prefix finds a record by the name it has now and by no name it had, after each kind of write of the
+// TestContainsFollowsEveryWrite: a search finds a record by the name it has now and by no name it had, after each kind of write of the
 // field: create, PUT, PATCH, delete and restore, a batch of them, the Hook's Writer (the five calls), and (on PostgreSQL) a module's Do.
 // The folded column is written with the value, so a write that left it stale would make a search miss or find a record wrongly.
-func TestPrefixFollowsEveryWrite(t *testing.T) {
+func TestContainsFollowsEveryWrite(t *testing.T) {
 	t.Parallel()
 	mugStores(t, func(t *testing.T, a *App, ts *httptest.Server, pool *pgxpool.Pool) {
 		base := ts.URL + "/mugs"
@@ -970,51 +1036,51 @@ func TestPrefixFollowsEveryWrite(t *testing.T) {
 			asPerson(t, "POST", ts.URL+"/scribes", fmt.Sprintf(`{"mode":%q,"target":%q,"text":%q}`, mode, target, text), 201)
 		}
 		id := idOf(t, asPerson(t, "POST", base, `{"name":"Alpha","rank":1}`, 201))
-		prefixIs(t, base, "create", "alp", id)
+		searchIs(t, base, "create", "alp", id)
 
 		asPerson(t, "PUT", base+"/"+id, `{"name":"Bêta","rank":1}`, 200, "If-Match", `"1"`)
-		prefixIs(t, base, "PUT", "alp")
-		prefixIs(t, base, "PUT", "beta", id)
+		searchIs(t, base, "PUT", "alp")
+		searchIs(t, base, "PUT", "beta", id)
 
 		asPerson(t, "PATCH", base+"/"+id, `{"name":"Gamma"}`, 200, "If-Match", `"2"`)
-		prefixIs(t, base, "PATCH", "beta")
-		prefixIs(t, base, "PATCH", "gam", id)
+		searchIs(t, base, "PATCH", "beta")
+		searchIs(t, base, "PATCH", "gam", id)
 
 		asPerson(t, "DELETE", base+"/"+id, "", 204, "If-Match", `"3"`)
-		prefixIs(t, base, "delete", "gam")
+		searchIs(t, base, "delete", "gam")
 		asPerson(t, "POST", base+"/"+id+"/restore", "", 200, "If-Match", `"4"`)
-		prefixIs(t, base, "restore", "gam", id)
+		searchIs(t, base, "restore", "gam", id)
 
 		item := func(op string, v int, body string) string {
 			return fmt.Sprintf(`{"resource":"mugs","op":%q,"id":%q,"if_match":%d%s}`, op, id, v, body)
 		}
 		asPerson(t, "POST", ts.URL+"/batch", `{"operations":[{"resource":"mugs","op":"create","body":{"name":"Delta","rank":1}},`+
 			item("update", 5, `,"body":{"name":"Epsilon","rank":1}`)+`,`+item("patch", 6, `,"body":{"name":"Zeta"}`)+`]}`, 200)
-		prefixIs(t, base, "batch", "gam")
-		prefixIs(t, base, "batch", "eps")
-		prefixIs(t, base, "batch", "zet", id)
-		p, _ := listMugs(t, base, "name_prefix=del")
+		searchIs(t, base, "batch", "gam")
+		searchIs(t, base, "batch", "eps")
+		searchIs(t, base, "batch", "zet", id)
+		p, _ := listMugs(t, base, "name_contains=del")
 		if len(p.Items) != 1 {
 			t.Errorf("batch create: %v", idsOf(p))
 		}
 		delta := idsOf(p)[0]
 		asPerson(t, "POST", ts.URL+"/batch", `{"operations":[`+item("delete", 7, "")+`]}`, 200)
-		prefixIs(t, base, "batch delete", "zet")
+		searchIs(t, base, "batch delete", "zet")
 		asPerson(t, "POST", ts.URL+"/batch", `{"operations":[`+item("restore", 8, "")+`]}`, 200)
-		prefixIs(t, base, "batch restore", "zet", id)
+		searchIs(t, base, "batch restore", "zet", id)
 
 		scribe("update", id, "Eta")
-		prefixIs(t, base, "Writer.Update", "zet")
-		prefixIs(t, base, "Writer.Update", "eta", id)
-		scribe("patch", id, "Theta")
-		prefixIs(t, base, "Writer.Patch", "eta")
-		prefixIs(t, base, "Writer.Patch", "the", id)
+		searchIs(t, base, "Writer.Update", "zet")
+		searchIs(t, base, "Writer.Update", "eta", id)
+		scribe("patch", id, "Sigma")
+		searchIs(t, base, "Writer.Patch", "eta")
+		searchIs(t, base, "Writer.Patch", "igm", id)
 		scribe("delete", id, "")
-		prefixIs(t, base, "Writer.Delete", "the")
+		searchIs(t, base, "Writer.Delete", "igm")
 		scribe("restore", id, "")
-		prefixIs(t, base, "Writer.Restore", "the", id)
+		searchIs(t, base, "Writer.Restore", "igm", id)
 		scribe("create", "", "Iota")
-		p, _ = listMugs(t, base, "name_prefix=iot")
+		p, _ = listMugs(t, base, "name_contains=iot")
 		if len(p.Items) != 1 {
 			t.Errorf("Writer.Create: %v", idsOf(p))
 		}
@@ -1039,24 +1105,24 @@ func TestPrefixFollowsEveryWrite(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Do: %v", err)
 		}
-		prefixIs(t, base, "Do", "the")
-		prefixIs(t, base, "Do", "lam", id)
-		prefixIs(t, base, "Do", "mu", delta)
-		prefixIs(t, base, "Do", "kap", made)
+		searchIs(t, base, "Do", "igm")
+		searchIs(t, base, "Do", "mbda", id)
+		searchIs(t, base, "Do", "mu", delta)
+		searchIs(t, base, "Do", "kap", made)
 		if err := Do(ctx, As(ann), func(tx Tx) error { _, err := tx.Delete("mug", made); return err }); err != nil {
 			t.Fatalf("Do delete: %v", err)
 		}
-		prefixIs(t, base, "Do delete", "kap")
+		searchIs(t, base, "Do delete", "kap")
 		if err := Do(ctx, As(ann), func(tx Tx) error { _, err := tx.Restore("mug", made); return err }); err != nil {
 			t.Fatalf("Do restore: %v", err)
 		}
-		prefixIs(t, base, "Do restore", "kap", made)
+		searchIs(t, base, "Do restore", "kap", made)
 	})
 }
 
-// TestPrefixFoldColumn (PostgreSQL): the folded column holds fold(name) after a create and after a PUT and a PATCH, NULL where the field is
-// NULL; the index of it is a btree of text_pattern_ops over the live rows; and the column is no field of the record.
-func TestPrefixFoldColumn(t *testing.T) {
+// TestContainsFoldColumn (PostgreSQL): the folded column holds fold(name) after a create and after a PUT and a PATCH, NULL where the field is
+// NULL; the index of it is a GIN of gin_trgm_ops over the live rows; and the column is no field of the record.
+func TestContainsFoldColumn(t *testing.T) {
 	t.Parallel()
 	mugStores(t, func(t *testing.T, a *App, ts *httptest.Server, pool *pgxpool.Pool) {
 		if pool == nil {
@@ -1081,14 +1147,11 @@ func TestPrefixFoldColumn(t *testing.T) {
 		check("PUT", "anh")
 		asPerson(t, "PATCH", base+"/"+id, `{"name":"Quỳnh"}`, 200, "If-Match", `"2"`)
 		check("PATCH", "quynh")
-		if got, want := model.DefaultFold("Quỳnh"), "quynh"; got != want {
-			t.Errorf("fold: %q", got)
-		}
 		var def string
 		if err := pool.QueryRow(t.Context(), `SELECT indexdef FROM pg_indexes WHERE tablename = 'mugs' AND indexdef LIKE '%name_fold%'`).Scan(&def); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(def, "btree") || !strings.Contains(def, "text_pattern_ops") || !strings.Contains(def, "deleted_at IS NULL") {
+		if !strings.Contains(def, "INDEX mugs_name_fold_trgm_idx ") || !strings.Contains(def, "USING gin (name_fold gin_trgm_ops) WHERE (deleted_at IS NULL)") {
 			t.Errorf("the index of the folded column: %s", def)
 		}
 		rec := asPerson(t, "GET", base+"/"+id, "", 200)
@@ -1102,9 +1165,9 @@ func TestPrefixFoldColumn(t *testing.T) {
 	})
 }
 
-// TestPrefixBackfill (PostgreSQL): rows that were there before the column held a folded text (its value NULL) are folded when the app
-// starts, before it serves a list: a prefix finds them, and the version and update time of the rows are what they were.
-func TestPrefixBackfill(t *testing.T) {
+// TestContainsBackfill (PostgreSQL): rows that were there before the column held a folded text (its value NULL) are folded when the app
+// starts, before it serves a list: a search finds them, and the version and update time of the rows are what they were.
+func TestContainsBackfill(t *testing.T) {
 	t.Parallel()
 	mugStores(t, func(t *testing.T, a *App, ts *httptest.Server, pool *pgxpool.Pool) {
 		if pool == nil {
@@ -1140,8 +1203,8 @@ func TestPrefixBackfill(t *testing.T) {
 		}
 		ts2 := httptest.NewServer(a2)
 		t.Cleanup(func() { ts2.Close(); a2.Close() })
-		prefixIs(t, ts2.URL+"/mugs", "backfill", "ngu", ids[0], ids[1])
-		prefixIs(t, ts2.URL+"/mugs", "backfill", "tr", ids[2])
+		searchIs(t, ts2.URL+"/mugs", "backfill", "ngu", ids[0], ids[1])
+		searchIs(t, ts2.URL+"/mugs", "backfill", "tr", ids[2])
 		if after := read(); !slices.Equal(before, after) {
 			t.Errorf("the backfill changed the version or the update time: %v then %v", before, after)
 		}
@@ -1174,9 +1237,9 @@ func unfolded(t *testing.T, pool *pgxpool.Pool) (n int) {
 	return n
 }
 
-// TestPrefixBackfillBatches (PostgreSQL): with a batch of 2, 9 rows take five transactions, each of which starts after the id the last one
-// ended on: every row is folded once, a prefix finds them all, and the version and update time stay.
-func TestPrefixBackfillBatches(t *testing.T) {
+// TestContainsBackfillBatches (PostgreSQL): with a batch of 2, 9 rows take five transactions, each of which starts after the id the last one
+// ended on: every row is folded once, a search finds them all, and the version and update time stay.
+func TestContainsBackfillBatches(t *testing.T) {
 	t.Parallel()
 	mugStores(t, func(t *testing.T, a *App, ts *httptest.Server, pool *pgxpool.Pool) {
 		if pool == nil {
@@ -1202,7 +1265,7 @@ func TestPrefixBackfillBatches(t *testing.T) {
 		if n := unfolded(t, pool); n != 0 {
 			t.Errorf("%d rows left unfolded with a batch of 2", n)
 		}
-		prefixIs(t, ts2.URL+"/mugs", "batches", "nguyen", ids...)
+		searchIs(t, ts2.URL+"/mugs", "batches", "nguyen", ids...)
 		var after string
 		if err := pool.QueryRow(t.Context(), `SELECT string_agg(version::text || updated_at::text, ',' ORDER BY id) FROM mugs`).Scan(&after); err != nil || after != stamp {
 			t.Errorf("the backfill changed the version or the update time: %v", err)
@@ -1210,9 +1273,9 @@ func TestPrefixBackfillBatches(t *testing.T) {
 	})
 }
 
-// TestPrefixBackfillTogether (PostgreSQL): replicas that start at once, over rows none has folded, all start (no serialization failure
+// TestContainsBackfillTogether (PostgreSQL): replicas that start at once, over rows none has folded, all start (no serialization failure
 // reaches New) and the rows end folded.
-func TestPrefixBackfillTogether(t *testing.T) {
+func TestContainsBackfillTogether(t *testing.T) {
 	t.Parallel()
 	mugStores(t, func(t *testing.T, a *App, ts *httptest.Server, pool *pgxpool.Pool) {
 		if pool == nil {
@@ -1246,9 +1309,14 @@ type Tome struct{ Schema }
 
 func (Tome) Fields() []Field { return []Field{String("text").MaxLen(500).Filter().Search()} }
 
-// TestPrefixWidestFold: 500 characters that the fold widens the most (U+FDFA gives 18 letters: 1,500 bytes become over 16,000) are
-// written, and found by a prefix, on PostgreSQL: the entry of the folded index stays within what PostgreSQL takes.
-func TestPrefixWidestFold(t *testing.T) {
+// OpenTome is a Tome anyone reads and writes.
+type OpenTome struct{ Tome }
+
+func init() { rowsOf[reflect.TypeOf(OpenTome{})] = "[" + allowRow + "]" }
+
+// TestContainsWidestFold: 500 characters that the fold widens the most (U+FDFA gives 18 letters: 1,500 bytes become over 16,000) are
+// written, and found by a part of them: a GIN index holds groups of three letters, so no text is too long for an entry.
+func TestContainsWidestFold(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		seed := `[{"name":"tomes","resource":"tome","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
@@ -1258,10 +1326,10 @@ func TestPrefixWidestFold(t *testing.T) {
 		if code, _, out := hdo(t, "POST", ts.URL+"/tomes", `{"text":"`+wide+`"}`, bearerOf("person")...); code != 201 {
 			t.Fatalf("the widest text: %d %s", code, out)
 		}
-		code, _, out := hdo(t, "GET", ts.URL+"/tomes?text_prefix="+url.QueryEscape(strings.Repeat("ﷺ", 85)), "", bearerOf("person")...)
+		code, _, out := hdo(t, "GET", ts.URL+"/tomes?text_contains="+url.QueryEscape(strings.Repeat("ﷺ", 85)), "", bearerOf("person")...)
 		var p lockerPage
 		if err := json.Unmarshal([]byte(out), &p); code != 200 || err != nil || len(p.Items) != 1 {
-			t.Errorf("the prefix of the widest text: %d %s", code, out)
+			t.Errorf("a part of the widest text: %d %s", code, out)
 		}
 	})
 }
@@ -1290,19 +1358,156 @@ func TestRefoldSearch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		prefixIs(t, ts2.URL+"/mugs", "before the refold", "duc") // the stored text is "đuc"
+		searchIs(t, ts2.URL+"/mugs", "before the refold", "duc") // the stored text is "đuc"
 		for range 2 {
 			if err := a2.RefoldSearch(ctx, "mug"); err != nil {
 				t.Fatal(err)
 			}
 		}
-		prefixIs(t, ts2.URL+"/mugs", "after the refold", "duc", id)
+		searchIs(t, ts2.URL+"/mugs", "after the refold", "duc", id)
 	})
 }
 
-// TestPrefixFoldIsInNoEvent: the folded column is no part of a record, so no event a handler gets and no row of the outbox holds it (the
+// TestRefoldSearchOfAnOlderDefault: a column written when the default fold of a search still ended with the composed form does not hold the
+// text a person types in Korean, until RefoldSearch writes it again; a value of other letters is found before and after.
+func TestRefoldSearchOfAnOlderDefault(t *testing.T) {
+	t.Parallel()
+	mugStores(t, func(t *testing.T, a *App, ts *httptest.Server, pool *pgxpool.Pool) {
+		base := ts.URL + "/mugs"
+		korean := idOf(t, asPerson(t, "POST", base, `{"name":"대한국","rank":1}`, 201))
+		latin := idOf(t, asPerson(t, "POST", base, `{"name":"Nguyễn","rank":1}`, 201))
+		for id, name := range map[string]string{korean: "대한국", latin: "Nguyễn"} {
+			if _, err := pool.Exec(t.Context(), `UPDATE mugs SET name_fold = $2 WHERE id = $1`, id, model.DefaultFold(name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		searchIs(t, base, "the old fold", url.QueryEscape("한국"))
+		searchIs(t, base, "the old fold", "guy", latin)
+		if err := a.RefoldSearch(t.Context(), "mug"); err != nil {
+			t.Fatal(err)
+		}
+		searchIs(t, base, "after the refold", url.QueryEscape("한국"), korean)
+		searchIs(t, base, "after the refold", "guy", latin)
+	})
+}
+
+// Passport is searched by its name and keeps the fold of it, which rules read, in a field of its own.
+type Passport struct{ Schema }
+
+func (Passport) Fields() []Field {
+	return []Field{String("name").MaxLen(40).Filter().Search(), String("key").GeneratedAs(`{"fold":[{"ref":"$record.name"}]}`)}
+}
+
+// TestTheFoldOfARuleKeepsTheComposedForm: the default fold of a search is another one than the function `fold` of a rule and the fold of a
+// GeneratedAs field, which end with the composed form: a deny row matches the literal 한국 as a person types it, by the field, by `fold` of the
+// literal and by the stored fold, while a search finds the record by a part of it.
+func TestTheFoldOfARuleKeepsTheComposedForm(t *testing.T) {
+	t.Parallel()
+	read := `{"key":"read","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}}`
+	for name, cell := range map[string]string{"none": `{"field":"name","eq":"no"}`, "the field": `{"field":"name","eq":"한국"}`, "fold": `{"field":"name","eq":{"fold":["한국"]}}`,
+		"the stored fold": `{"field":"key","eq":"한국"}`, "the stored fold and fold": `{"field":"key","eq":{"fold":["한국"]}}`} {
+		seed := `[{"name":"passports","resource":"passport","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},` +
+			`"rows":[{"key":"no","when":{"all":[{"field":"$request.action","in":["get","list"]},` + cell + `]},"then":{"effect":"deny"}},` + personCreates + `,` + read + `]}}]`
+		_, ts := postgresApp(t, []Interface{Passport{}}, WithAuth(authRes, kindVerifier, "https://idp.example.com"), WithSeed([]byte(seed)), WithAnonymous())
+		asPerson(t, "POST", ts.URL+"/passports", `{"name":"한국"}`, 201)
+		p, body := listMugs(t, ts.URL+"/passports", "name_contains="+url.QueryEscape("한"))
+		if want := map[bool]int{true: 1, false: 0}[name == "none"]; len(p.Items) != want {
+			t.Errorf("a deny row by %s: %d records, want %d: %s", name, len(p.Items), want, body)
+		}
+	}
+}
+
+// TestSearchIndexAnswersContains: PostgreSQL answers a search from the trigram index, and the rows are the same with it and by reading
+// every row, one and two letters too, which the index cannot narrow.
+func TestSearchIndexAnswersContains(t *testing.T) {
+	t.Parallel()
+	mugStores(t, func(t *testing.T, a *App, ts *httptest.Server, pool *pgxpool.Pool) {
+		ctx := t.Context()
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		if _, err := tx.Exec(ctx, `INSERT INTO mugs (id, version, created_at, updated_at, name, name_fold, rank) SELECT gen_random_uuid(), 1, now(), now(), n, n, 1
+			FROM (SELECT 'mug of ' || md5(g::text) || ' nguyen' AS n FROM generate_series(1, 3000) g)`); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range []string{`SELECT gin_clean_pending_list('mugs_name_fold_trgm_idx')`, `ANALYZE mugs`} { // as an autovacuum leaves them
+			if _, err := tx.Exec(ctx, s); err != nil {
+				t.Fatal(err)
+			}
+		}
+		lines := func(sql string, args ...any) string {
+			t.Helper()
+			rows, err := tx.Query(ctx, sql, args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			if err != nil {
+				t.Fatal(err)
+			}
+			return strings.Join(got, "\n")
+		}
+		const find = `SELECT id::text FROM mugs WHERE deleted_at IS NULL AND "name_fold" LIKE $1 ESCAPE '\' ORDER BY id`
+		by := func(seq, other string) map[string]string {
+			if _, err := tx.Exec(ctx, `SET LOCAL enable_indexscan = off; SET LOCAL enable_seqscan = `+seq+`; SET LOCAL enable_bitmapscan = `+other); err != nil {
+				t.Fatal(err)
+			}
+			out := map[string]string{}
+			for _, q := range []string{"%f00%", "%f0%", "%f%", "%c4 nguyen%", "%nothing%"} {
+				out[q] = lines(find, q)
+			}
+			return out
+		}
+		whole, index := by("on", "off"), by("off", "on")
+		if !maps.Equal(whole, index) || whole["%f00%"] == "" || whole["%nothing%"] != "" {
+			t.Error("the rows found by the index are not those found by reading every row")
+		}
+		if plan := lines(`EXPLAIN ` + strings.Replace(find, "$1", "'%c4ca4%'", 1)); !strings.Contains(plan, "mugs_name_fold_trgm_idx") {
+			t.Errorf("the search does not use the index:\n%s", plan)
+		}
+	})
+}
+
+// TestStartWithoutTrigram: a database with no extension pg_trgm, so without the index of a search, is one warning that says what is
+// needed, and the search answers; where the extension lives in a schema of its own the index is the declared one and nothing is said.
+func TestStartWithoutTrigram(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t)
+	for name, c := range map[string]struct {
+		sql   []string
+		warns int
+	}{
+		"no extension":   {[]string{`DROP EXTENSION pg_trgm CASCADE`}, 1},
+		"another schema": {[]string{`CREATE SCHEMA extensions`, `ALTER EXTENSION pg_trgm SET SCHEMA extensions`}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			u := fromDDL(t, seededDDL(t, []Interface{OpenTome{}}))
+			exec(t, u, c.sql...)
+			a := start(t, envOf("DATABASE_URL", u), []Interface{OpenTome{}})
+			if n := strings.Count(a.stderr.String(), "open_tomes_text_fold_trgm_idx"); n != c.warns || n > 0 && !strings.Contains(a.stderr.String(), "CREATE EXTENSION pg_trgm") {
+				t.Errorf("%d warnings of the index, want %d:\n%s", n, c.warns, a.stderr)
+			}
+			if code := a.post(t, "/open_tomes", `{"text":"Trần Nguyễn"}`); code != 201 {
+				t.Fatalf("create: %d", code)
+			}
+			res, err := http.Get(a.base + "/open_tomes?text_contains=guy")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = res.Body.Close() }()
+			if body, _ := io.ReadAll(res.Body); res.StatusCode != 200 || !strings.Contains(string(body), "Trần Nguyễn") {
+				t.Errorf("the search: %d %s", res.StatusCode, body)
+			}
+		})
+	}
+}
+
+// TestContainsFoldIsInNoEvent: the folded column is no part of a record, so no event a handler gets and no row of the outbox holds it (the
 // REST documents, which the MCP tools carry, are held to the same by the list and OpenAPI tests).
-func TestPrefixFoldIsInNoEvent(t *testing.T) {
+func TestContainsFoldIsInNoEvent(t *testing.T) {
 	t.Parallel()
 	s := &sink{}
 	mugStores(t, func(t *testing.T, a *App, ts *httptest.Server, pool *pgxpool.Pool) {

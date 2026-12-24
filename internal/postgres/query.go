@@ -146,10 +146,11 @@ func params(args *[]any) func(any) string {
 }
 
 // likeEscaper writes \, % and _ as letters of a LIKE pattern whose ESCAPE is \: in one pass, so a backslash is never escaped twice.
+// Law: Contains.contains_like
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
-// likePrefix is the pattern of the values that start with the folded text s: s as letters, then %.
-func likePrefix(s string) string { return likeEscaper.Replace(s) + "%" }
+// likeContains is the pattern of the values that hold the folded text s: s as letters, with a % on each side.
+func likeContains(s string) string { return "%" + likeEscaper.Replace(s) + "%" }
 
 // leaf is the SQL of a comparison of one column of t.
 func leaf(t *table, alias string, f model.Where, arg func(any) string, inTree bool) (string, error) {
@@ -168,7 +169,7 @@ func leaf(t *table, alias string, f model.Where, arg func(any) string, inTree bo
 		}
 		return col + sql, nil
 	}
-	if f.Cmp == model.Prefix { // the folded column of the field: the same text, folded by the same function, when the field was written
+	if f.Cmp == model.Contains { // the folded column of the field: the same text, folded by the same function, when the field was written
 		want, _ := f.Value.(string)
 		fold := f.Field + model.FoldSuffix
 		if want == "" || !t.r.IsFoldColumn(fold) || !t.cols[fold] {
@@ -178,7 +179,7 @@ func leaf(t *table, alias string, f model.Where, arg func(any) string, inTree bo
 		if alias != "" {
 			fcol = alias + "." + fcol
 		}
-		return fcol + ` LIKE ` + arg(likePrefix(want)) + ` ESCAPE '\'`, nil
+		return fcol + ` LIKE ` + arg(likeContains(want)) + ` ESCAPE '\'`, nil
 	}
 	base, neg := f.Cmp.Base()
 	op, ok := model.Cmps[base]

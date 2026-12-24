@@ -12,7 +12,7 @@ const SEARCH = {
     method: 'GET',
     href: '/things',
     fields: [
-      { name: 'name_prefix', type: 'string' },
+      { name: 'name_contains', type: 'string' },
       { name: 'state_in', type: 'string', options: ['on', 'off'], list: true, maxItems: 200 },
       { name: 'sort', type: 'string', options: ['created_at', '-created_at'], default: 'created_at' },
     ],
@@ -48,15 +48,15 @@ describe('readList', () => {
 
   it('checks what the address asks against the document of the list before it sends it', async () => {
     const { asked, read } = reading(() => things([row(1)]))
-    await read('/things?colour=red&state_in=on,%3Cscript%3E&name_prefix=n&sort=created_at')
+    await read('/things?colour=red&state_in=on,%3Cscript%3E&name_contains=n&sort=created_at')
     await read('/things?state_in=off')
-    expect(asked.map((a) => a.href)).toEqual(['/things?sort=-created_at', '/things?name_prefix=n&state_in=on&sort=created_at', '/things?state_in=off&sort=-created_at']) // the document is read once in a visit
+    expect(asked.map((a) => a.href)).toEqual(['/things?sort=-created_at', '/things?name_contains=n&state_in=on&sort=created_at', '/things?state_in=off&sort=-created_at']) // the document is read once in a visit
   })
 
   it('asks for every filter of an address with a second question mark in it', async () => {
     const { asked, read } = reading(() => things([row(1)]))
-    await read('/things?name_prefix=n?5&state_in=on')
-    expect(asked.map((a) => decodeURIComponent(a.href))).toEqual(['/things?sort=-created_at', '/things?name_prefix=n?5&state_in=on&sort=-created_at'])
+    await read('/things?name_contains=n?5&state_in=on')
+    expect(asked.map((a) => decodeURIComponent(a.href))).toEqual(['/things?sort=-created_at', '/things?name_contains=n?5&state_in=on&sort=-created_at'])
   })
 
   it('shows the first page when the service does not take the cursor, and says so; another refusal is an answer', async () => {

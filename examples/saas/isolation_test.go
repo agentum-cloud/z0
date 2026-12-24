@@ -288,13 +288,13 @@ func (f *fx) r4() {
 	})
 }
 
-// r5: a search by the first letters of a title.
+// r5: a search by a part of a title: "plan" is in the titles of both.
 func (f *fx) r5() {
-	titles := func(who, q string) []string { return f.titles(who, "/docs?title_prefix="+q) }
+	titles := func(who, q string) []string { return f.titles(who, "/docs?title_contains="+q) }
 	f.ok("r5", len(titles("mB", "bx")) >= 2 && len(titles("aB", "bx")) >= 4, "B searches its own: %v %v", titles("mB", "bx"), titles("aB", "bx"))
 	f.ok("r5", len(titles("aB", "ax")) == 0 && len(titles("mB", "ax")) == 0, "B searches A's titles: %v", titles("aB", "ax"))
 	f.blind("r5", func() string {
-		return f.vw("aB", "/docs?title_prefix=ax", "/docs?title_prefix=bx", "/docs?title_prefix=bx-plan") + f.vw("mB", "/docs?title_prefix=ax", "/docs?title_prefix=bx")
+		return f.vw("aB", "/docs?title_contains=ax", "/docs?title_contains=bx", "/docs?title_contains=plan") + f.vw("mB", "/docs?title_contains=plan", "/docs?title_contains=ax", "/docs?title_contains=bx")
 	})
 }
 
@@ -430,9 +430,9 @@ func (f *fx) r13() {
 			f.ok("r13", a.code >= 400, "batch %s dry_run=%s answered %d %.150s", name, dry, a.code, a.body)
 		}
 	}
-	f.ok("r13", len(f.titles("aB", "/docs?title_prefix=bx-b")) == 0, "a batch with an item refused left %v", f.titles("aB", "/docs?title_prefix=bx-b"))
+	f.ok("r13", len(f.titles("aB", "/docs?title_contains=bx-b")) == 0, "a batch with an item refused left %v", f.titles("aB", "/docs?title_contains=bx-b"))
 	f.is("r13", "control: a batch of B's own", f.req("aB", "POST", "/batch", fmt.Sprintf(`{"operations":[%s]}`, good)), 200)
-	f.ok("r13", len(f.titles("aB", "/docs?title_prefix=bx-batch")) == 1, "the control batch made %v", f.titles("aB", "/docs?title_prefix=bx-batch"))
+	f.ok("r13", len(f.titles("aB", "/docs?title_contains=bx-batch")) == 1, "the control batch made %v", f.titles("aB", "/docs?title_contains=bx-batch"))
 }
 
 // r15: B sends the Idempotency-Key of A.

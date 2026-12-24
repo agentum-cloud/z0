@@ -956,13 +956,13 @@ func Eval(tx Tx, f Where, rec Record) (Tri, error) {
 		return triOf(rec[f.Field] == nil), nil
 	case NotNull:
 		return triOf(rec[f.Field] != nil), nil
-	case Prefix:
+	case Contains:
 		s, ok := rec[f.Field].(string)
 		if !ok {
 			return TriUnknown, nil
 		}
 		want, _ := f.Value.(string)
-		return triOf(f.Fold != nil && want != "" && strings.HasPrefix(f.Fold(s), want)), nil
+		return triOf(f.Fold != nil && want != "" && strings.Contains(f.Fold(s), want)), nil // Law: Contains.contains_bytes
 	}
 	base, neg := f.Cmp.Base()
 	op, ok := Cmps[base]

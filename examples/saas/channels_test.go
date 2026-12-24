@@ -79,7 +79,7 @@ func (f *fx) r14() {
 	f.same("r14", "list by A's org", open("/docs?org_id="+f.id["A.org"]), open("/docs?org_id="+ghost))
 	f.ok("r14", strings.Contains(open("/docs").body, B) && !strings.Contains(open("/docs").body, A), "the list of B through MCP")
 	f.blind("r14", func() string {
-		return fmt.Sprint(open("/docs"), open("/docs?title_prefix=bx"), open("/docs/"+B), open("/members"))
+		return fmt.Sprint(open("/docs"), open("/docs?title_contains=x-plan"), open("/docs/"+B), open("/members"))
 	})
 }
 

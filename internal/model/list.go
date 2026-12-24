@@ -99,7 +99,7 @@ type Param struct {
 
 // FilterParams lists the filter parameters of r in a fixed order: id_in, created_at and
 // updated_at ranges, then, for each field with Filter, name, _ne, _null for an Optional field (its Type is Bool: the value says
-// empty or not), _prefix for a Search field, _in for a Ref or an Enum, and its ranges.
+// empty or not), _contains for a Search field, _in for a Ref or an Enum, and its ranges.
 // OpenAPI, Validate and the handler all read it.
 func FilterParams(r Resource) []Param {
 	ps := []Param{{Name: "id_in", Field: "id", Type: Ref, Op: In}}
@@ -118,7 +118,7 @@ func FilterParams(r Resource) []Param {
 			ps = append(ps, Param{Name: f.Name + "_null", Field: f.Name, Type: Bool, Op: IsNull})
 		}
 		if f.Search {
-			ps = append(ps, Param{Name: PrefixParam(f.Name), Field: f.Name, Type: String, Op: Prefix})
+			ps = append(ps, Param{Name: SearchParam(f.Name), Field: f.Name, Type: String, Op: Contains})
 		}
 		if Cmps[In].Allows(f.Type, f.Enum != nil, false) {
 			ps = append(ps, Param{Name: f.Name + "_in", Field: f.Name, Type: f.Type, Op: In, Enum: f.Enum})
@@ -149,19 +149,19 @@ func (p Param) Where(v any) Where {
 	return Where{Field: p.Field, Type: p.Type, Cmp: p.Op, Value: v}
 }
 
-// PrefixParam is the name of the filter parameter that finds a record by the first letters of the Search field name.
-// Law: Prefix.prefix_noninterference
-func PrefixParam(name string) string { return name + "_prefix" }
+// SearchParam is the name of the filter parameter that finds a record by any part of the Search field name.
+// Law: Contains.contains_noninterference
+func SearchParam(name string) string { return name + "_contains" }
 
-// TitleSearch is the Title field of r and the prefix parameter that finds a record of r by its first letters: "" for both when r has no
-// Title field, and "" for the parameter when its Title does not declare Search.
+// TitleSearch is the Title field of r and the parameter that finds a record of r by any part of it: "" for both when r has no Title field,
+// and "" for the parameter when its Title does not declare Search.
 func TitleSearch(r Resource) (title, param string) {
 	for _, f := range r.Fields {
 		if !f.Title {
 			continue
 		}
 		if f.Search {
-			return f.Name, PrefixParam(f.Name)
+			return f.Name, SearchParam(f.Name)
 		}
 		return f.Name, ""
 	}

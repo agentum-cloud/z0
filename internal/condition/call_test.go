@@ -196,6 +196,7 @@ func TestCallBinds(t *testing.T) {
 		// fold: the default fold strips accents and case, and only what is folded is compared
 		{`{"field":"region","eq":{"fold":["NGUYỄN"]}}`, map[string]any{"region": "nguyen"}, true},
 		{`{"field":"region","eq":{"fold":["NGUYỄN"]}}`, map[string]any{"region": "Nguyen"}, false},
+		{`{"field":"region","eq":{"fold":["한국"]}}`, map[string]any{"region": "한국"}, true},                      // the fold of a rule ends with the composed form, as a literal is typed
 		{`{"field":"region","eq":{"fold":[{"ref":"$trigger.region"}]}}`, map[string]any{"region": "eu"}, true}, // the trigger holds "EU"
 		// round: half to even
 		{`{"field":"amount","eq":{"round":[2.345,2]}}`, map[string]any{"amount": "2.34"}, true},

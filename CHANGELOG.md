@@ -4,13 +4,18 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ## Unreleased, for v0.7.0
 
+### Breaking
+
+- `Search()` finds any part of a text: `?name_contains=` takes the place of `?name_prefix=` (Experimental, [docs/schema.md](docs/schema.md#search)). `duong` finds "Công ty Ánh Dương", which the first letters did not. It is one run of letters, so words in another order find nothing, and white space at the two ends of the typed text is left out. A request that still sends `name_prefix` is 400 `invalid_query`; a client that reads the name from the `search` control needs no change.
+- A fold given with `WithSearchFold` must fold a part of a text to a part of its fold, or a record is not found by that part: the start refuses one that does not on its few fixed texts (a title case, a final sigma, an article dropped).
+
 ### Added
 
 - The page of `contrib/ui` is a page of work now (Experimental, [docs/ui.md](docs/ui.md)): a sidebar with the lists the person may open, a list of the records of each, and each record. The parts are those of [shadcn/ui](https://ui.shadcn.com), unchanged, in light and dark, on a desk and on a phone. What is not the application's own (the decisions and flows of z0, the resources of a module) is in one group, "System", the last. Until now the page showed titles only.
 - A list of `contrib/ui` is searched, filtered and sorted by what its schema declares (`Search()`, `Filter()`, `Sort()`, edges), with no code ([docs/ui.md](docs/ui.md#the-list)). What it shows is in its address, so it can be bookmarked and sent. Columns can be shown and hidden. On a phone a record is a few lines with their words, and the filters are in a sheet. It opens with the newest record first, and says so.
 - A record of `contrib/ui` can be acted on, from its page and from its row ([docs/ui.md](docs/ui.md#a-record-and-its-actions)): the actions with no input, delete, restore and erase, as the document offers them. What is high impact or takes the record away asks first; a record that was deleted can be restored at once, where it can be at all. When the record was changed meanwhile, the answer was lost or a rule refuses, the page says so and what to do next, and sends nothing by itself. A page that is still open when somebody else signs in from another tab does nothing in their name: each call names the person of the page in the header `Z0-Person`, and is refused (401 `another_person`) when that is not who is signed in. Creating and editing are not there yet.
 - An order of `examples/orders` can be cancelled while it is new: an action with `HighImpact()`. A database made by the example before needs the new value of the status (`go run . ddl`).
-- `RefOptions` of `@agentum-cloud/z0-sdk` has `search`: the parameter that finds a choice of a `ref` filter by the first letters of its name. The server has written it since the filter has `options`.
+- `RefOptions` of `@agentum-cloud/z0-sdk` has `search`: the parameter that finds a choice of a `ref` filter by any part of its name. The server has written it since the filter has `options`.
 - In `examples/orders` an order is found by its number, a customer and a product by their names, and products are sorted by price. A database made by the example before needs the new columns and indexes (`go run . ddl`).
 - The theme reaches the page: `GET /app/theme.css` serves the stored theme that the person may read, and z0's own when there is none. Light, dark or the device's choice is kept in the cookie `z0_mode`. The font, Inter, is served by the app itself.
 - `ui.WithName(name)` says what the application is called, and `ui.WithBreakpoint(px)` the width under which the menu is a sheet (768 by default). The page says who is signed in by the claims `name` and `email` of the session's verifier, else by the actor.
@@ -30,6 +35,11 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 - The menu of `contrib/ui` holds the resources given to `ui.New` first. Give it the application's own list (`schema.All`), not a list with the resources of modules in it.
 - The policy of the page (`Content-Security-Policy`) admits a `<style>` element that carries the nonce of the request, and a font of the app itself. An inline style without the nonce is refused as before.
+
+### Database
+
+- The next `migrate diff` makes the extension `pg_trgm` and replaces the index of each searched field; the role that applies it needs `CREATE` on the database. The new index is built `CONCURRENTLY`. An app with no `Search()` has nothing to do.
+- The default fold of a search no longer ends with the composed form of Unicode (NFC), so a stored fold of a Korean text, or of a text with some vowel signs of Bengali, Tamil, Malayalam, Sinhala, Odia and a few older scripts, is the old one, and a search does not find it. If you have such texts and no `WithSearchFold`, call `App.RefoldSearch(ctx, resource)` once for each resource with a `Search()` field, when every replica runs the new release. Other texts fold as before, and so does the function `fold` of the rules and the flows.
 
 ## contrib/identity v0.6.1 - 2026-12-24
 

@@ -120,6 +120,12 @@ An app that keeps a `Secret()` field, its own or a module's, needs a key of 32 b
 - `<app> migrate check` exits 1 when the files do not reach the declarations.
 - `<app> migrate lint` exits 1 when a file loses data or may fail on the data there.
 
+An app that declares `Search()` needs the PostgreSQL extension `pg_trgm`, and its first migration makes it (`CREATE EXTENSION IF NOT EXISTS
+pg_trgm`). The role that applies the migrations needs `CREATE` on the database for that line (`GRANT CREATE ON DATABASE shop TO migrator`) and no
+superuser; without it PostgreSQL answers `permission denied to create extension`. Where an administrator makes the extension before, the
+role needs nothing more. The role the app runs as never needs anything. Without the extension the app starts, warns once for each searched
+field that its index is missing, and answers a search by reading every row ([schema.md](schema.md#search), "Search").
+
 Renaming a type or a field is, to the migration, a drop and an add, which loses the data. Add the new field as `Optional()` first, copy the
 data, then remove the old one.
 

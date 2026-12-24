@@ -38,13 +38,17 @@ type Index struct {
 	// Exclude says the index is a constraint, EXCLUDE USING btree with = on each column, DEFERRABLE INITIALLY DEFERRED: a unique tuple
 	// checked at COMMIT (an index cannot be deferred). It holds the same rows as a unique index of these columns and predicate.
 	Exclude bool
-	// Ops is the operator class of the index's one column, "" for the default: text_pattern_ops lets a btree answer LIKE 'prefix%'
-	// whatever the collation of the database.
+	// Ops, not empty, makes the index a GIN index of that operator class over its one column: TextOps or JSONOps.
 	Ops string
-	// Contains says the index is a GIN index with jsonb_path_ops over the one jsonb column: it answers column @> value (the masks and the
-	// in_use check of an erase look for the references a stored body holds).
-	Contains bool
 }
+
+// The operator classes of the GIN indexes z0 makes. JSONOps answers column @> value on a jsonb column (the masks and the in_use check of an
+// erase look for the references a stored body holds). TextOps, of the extension pg_trgm, answers column LIKE '%text%': it proposes the rows
+// that hold the groups of three letters of the text, and each is checked again, so the answer is the same without it, only slower.
+const (
+	JSONOps = "jsonb_path_ops"
+	TextOps = "gin_trgm_ops"
+)
 
 // Table is the one description of a table z0 needs: Realm in internal/migrate
 // builds the DDL from it and a Store writes the same columns.
@@ -197,7 +201,7 @@ func (r Resource) Table() Table {
 	}
 	t.Indexes = append(t.Indexes, r.Partials...)
 	for _, name := range r.Contains {
-		t.Indexes = append(t.Indexes, Index{Name: indexName(r.Plural + "_" + name + "_contains_idx"), Columns: []string{name}, Contains: true})
+		t.Indexes = append(t.Indexes, Index{Name: indexName(r.Plural + "_" + name + "_contains_idx"), Columns: []string{name}, Ops: JSONOps})
 	}
 	index("created_at", "id")
 	index("updated_at", "id")
@@ -208,8 +212,9 @@ func (r Resource) Table() Table {
 		if f.Filter && !f.Unique && !Types[f.Type].Unindexed { // the unique index answers name = x
 			index(f.Name, "created_at", "id") // name = x, in the default order
 		}
-		if f.Search { // fold LIKE 'text%', over the live rows the list reads
-			t.Indexes = append(t.Indexes, Index{Name: indexName(r.Plural + "_" + f.Name + FoldSuffix + "_idx"), Columns: []string{f.Name + FoldSuffix}, Live: true, Ops: "text_pattern_ops"})
+		if f.Search { // fold LIKE '%text%', over the live rows the list reads. The name is not that of the btree an older release made
+			// (_fold_idx): a new index is built CONCURRENTLY, and an index changed under its name is not.
+			t.Indexes = append(t.Indexes, Index{Name: indexName(r.Plural + "_" + f.Name + FoldSuffix + "_trgm_idx"), Columns: []string{f.Name + FoldSuffix}, Live: true, Ops: TextOps})
 		}
 		if f.Type == Ref && f.Target == r.Name { // a walk down and the depth check of a write read deleted rows too: a full index
 			t.Indexes = append(t.Indexes, Index{Name: indexName(r.Plural + "_" + f.Name + "_idx"), Columns: []string{f.Name}})
@@ -296,7 +301,7 @@ func (r Resource) Values(rec Record) []any {
 	if r.Writers {
 		put(WritersField, writersCodec)
 	}
-	fold := r.FoldOf()
+	fold, search := r.FoldOf(), r.SearchFoldOf()
 	for _, f := range r.Fields {
 		if f.FoldFrom == "" {
 			put(f.Name, Types[f.Type].codec)
@@ -308,7 +313,7 @@ func (r Resource) Values(rec Record) []any {
 	}
 	for _, f := range r.searchFields() { // the folded text of the value just written: the same write, so the same transaction
 		if s, ok := rec[f.Name].(string); ok {
-			out = append(out, fold(s))
+			out = append(out, search(s))
 		} else {
 			out = append(out, nil)
 		}

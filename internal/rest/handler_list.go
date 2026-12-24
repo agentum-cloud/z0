@@ -67,17 +67,19 @@ func (h resourceHandler) parseQuery(req *http.Request) (model.Query, string, err
 			if !ok {
 				return q, "", fmt.Errorf("unknown query parameter %q", name)
 			}
-			if p.Op == model.Prefix { // the typed text, folded as the stored values are; text that folds to nothing is no filter
-				if len(v) > model.MaxPrefixBytes {
-					return q, "", fmt.Errorf("query parameter %q is longer than %d bytes", name, model.MaxPrefixBytes)
+			if p.Op == model.Contains { // the typed text, folded as the stored values are; text that folds to nothing is no filter
+				if len(v) > model.MaxSearchBytes { // as typed, the spaces at its ends too
+					return q, "", fmt.Errorf("query parameter %q is longer than %d bytes", name, model.MaxSearchBytes)
 				}
 				x, why := paramValue(p, v)
 				if why != "" {
 					return q, "", fmt.Errorf("query parameter %q: %q %s", name, v, why)
 				}
-				fold := h.r.FoldOf()
-				if text := fold(x.(string)); text != "" {
-					q.Filters = append(q.Filters, model.Where{Field: p.Field, Type: p.Type, Cmp: model.Prefix, Value: text, Fold: fold})
+				fold := h.r.SearchFoldOf()
+				// trimmed before the fold: the space a person types before the next word is not looked for
+				// Law: Contains.contains_padded
+				if text := fold(strings.TrimSpace(x.(string))); text != "" {
+					q.Filters = append(q.Filters, model.Where{Field: p.Field, Type: p.Type, Cmp: model.Contains, Value: text, Fold: fold})
 				}
 				continue
 			}

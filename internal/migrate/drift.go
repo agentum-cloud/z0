@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"fmt"
 	"slices"
+	"strings"
 
 	"ariga.io/atlas/sql/postgres"
 	"ariga.io/atlas/sql/schema"
@@ -106,6 +107,7 @@ func Drift(ctx context.Context, db *sql.DB, rs []model.Resource, extra ...model.
 		return nil, err
 	}
 	matchUniques(have, want)
+	bareOps(have)
 	matchGenerated(have, want, generatedColumns(rs))
 	own := declared(rs)
 	if err := normalize(ctx, db, want, own); err != nil {
@@ -288,6 +290,22 @@ func matchUniques(have, want *schema.Schema) {
 	}
 }
 
+// bareOps takes the schema off the operator classes of the indexes of s: Atlas reads "extensions.gin_trgm_ops" where the extension pg_trgm
+// lives in a schema of its own, as some hosts keep it, and the index is the declared one all the same.
+func bareOps(s *schema.Schema) {
+	for _, t := range s.Tables {
+		for _, i := range t.Indexes {
+			for _, p := range i.Parts {
+				for _, a := range p.Attrs {
+					if o, ok := a.(*postgres.IndexOpClass); ok {
+						o.Name = o.Name[strings.LastIndexByte(o.Name, '.')+1:]
+					}
+				}
+			}
+		}
+	}
+}
+
 // sameUnique says a and b are unique indexes over the same columns, whatever their order, with the same predicate.
 func sameUnique(a, b *schema.Index) bool {
 	pred := func(i *schema.Index) (p string) {
@@ -404,6 +422,9 @@ func driftOf(table string, c schema.Change, domains map[string]bool) []Differenc
 	case *schema.AddIndex:
 		if c.I.Unique || isExclude(c.I) {
 			return []Difference{d(c.I.Name, UniqueMissing, "unique index %q of table %q is missing", c.I.Name, table)}
+		}
+		if isTrigram(c.I) {
+			return []Difference{d(c.I.Name, IndexMissing, "index %q of table %q is missing: a search answers the same without it, by reading every row (it needs the extension pg_trgm: CREATE EXTENSION pg_trgm)", c.I.Name, table)}
 		}
 		return []Difference{d(c.I.Name, IndexMissing, "index %q of table %q is missing", c.I.Name, table)}
 	case *schema.AddForeignKey:

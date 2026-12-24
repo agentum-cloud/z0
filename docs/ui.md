@@ -22,7 +22,7 @@ Every list has the tools its resource declares, with no code of the page's own. 
 
 | In the schema | In the list |
 |---|---|
-| `Search()` on a text field | the search box, which finds by the first letters and says which field it searches; with several such fields, a choice |
+| `Search()` on a text field | the search box, which finds any part of the text and says which field it searches; with several such fields, a choice |
 | `Filter()` on an Enum | a filter of which any number of words is ticked |
 | an edge (`z0.To`) | a filter that finds the records it may name. Give the target's `Title()` field `Search()`, and they are found by their name; without it they are paged |
 | `Filter()` on an Int or a Decimal, a Time or a Date | a range; for days a calendar, today, the last 7 and the last 30 |

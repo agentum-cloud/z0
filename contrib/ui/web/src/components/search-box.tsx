@@ -23,7 +23,7 @@ interface SearchBoxProps {
   className?: string
 }
 
-/** The box that finds records by the first letters of a field, and says which field. It asks once the person stops typing, or at once with Enter. */
+/** The box that finds records by any part of a field, and says which field. It asks once the person stops typing, or at once with Enter. */
 export function SearchBox({ facets, facet, onFacet, value, onSearch, className }: SearchBoxProps) {
   const later = useLater()
   const input = useRef<HTMLInputElement>(null)
@@ -42,7 +42,7 @@ export function SearchBox({ facets, facet, onFacet, value, onSearch, className }
       onSearch(isBlank(next) ? '' : next)
     }, now)
   }
-  const label = t('search.starts', { field: facet.label })
+  const label = t('search.contains', { field: facet.label })
   return (
     <search className={cn('min-w-0', className)}>
       <form

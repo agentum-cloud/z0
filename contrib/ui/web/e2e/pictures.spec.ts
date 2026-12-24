@@ -99,7 +99,7 @@ const PICTURES = {
   'row-menu': screen('the actions of a row, open'),
   'row-deleted': async (page: Page) => {
     const made = [await make(page), await make(page), await make(page)]
-    await open(page, 'lan', '/orders?number_prefix=LAN-')
+    await open(page, 'lan', '/orders?number_contains=LAN-')
     const name = made[1]?.order.name ?? ''
     await page.getByRole('button', { name: `Actions: ${name}` }).click()
     await page.getByRole('menuitem', { name: 'Delete…' }).click()

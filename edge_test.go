@@ -1606,13 +1606,13 @@ func searchOf(t *testing.T, base string) map[string]map[string]any {
 func optionsOf(fields map[string]map[string]any, name string) any { return fields[name]["options"] }
 
 var (
-	supplierPick = map[string]any{"href": "/suppliers", "value": "id", "search": "name_prefix"}
+	supplierPick = map[string]any{"href": "/suppliers", "value": "id", "search": "name_contains"}
 	depotPick    = map[string]any{"href": "/depots", "value": "id"} // a Title that is not searched: the picker pages it
 	regionPick   = map[string]any{"href": "/regions", "value": "id"}
 )
 
 // TestRefFilterSaysWhereItsChoicesAre: the Ref filters of the search control (the edge and its _in list) carry options {href, value}, and
-// search, the prefix parameter of the target's Title, only when the target has a Title that declares Search; no other parameter has options.
+// search, the _contains parameter of the target's Title, only when the target has a Title that declares Search; no other parameter has options.
 func TestRefFilterSaysWhereItsChoicesAre(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -1724,7 +1724,7 @@ func (Unit) Fields() []Field { return []Field{String("name").MaxLen(60).Title().
 func (Unit) Edges() []Edge   { return []Edge{To("parent", Unit{}).Optional()} }
 
 // TestARefFilterToItsOwnResourceOffersTheListItself: the target is the resource the list is of, so the target's list is that list: the
-// options name its href and the prefix of its title. (A person who cannot list it is refused the page itself.)
+// options name its href and the search of its title. (A person who cannot list it is refused the page itself.)
 func TestARefFilterToItsOwnResourceOffersTheListItself(t *testing.T) {
 	t.Parallel()
 	seed := func(rows ...string) []byte {
@@ -1749,7 +1749,7 @@ func TestARefFilterToItsOwnResourceOffersTheListItself(t *testing.T) {
 			}
 			return out
 		}
-		want := map[string]any{"href": "/units", "value": "id", "search": "name_prefix"}
+		want := map[string]any{"href": "/units", "value": "id", "search": "name_contains"}
 		f := fieldsOf(personCreates, refReader)
 		for _, name := range []string{"parent_id", "parent_id_in"} {
 			if got := optionsOf(f, name); !reflect.DeepEqual(got, want) {
@@ -1777,7 +1777,7 @@ func refSuppliers(t *testing.T, base string, rows ...[2]string) {
 	}
 }
 
-// refFound asks the search of a Ref filter as a client that follows its options does: the href and the prefix parameter the control names,
+// refFound asks the search of a Ref filter as a client that follows its options does: the href and the parameter the control names,
 // from the root. It returns the items of the page as the person reads them.
 func refFound(t *testing.T, base string, options any, text string) []map[string]any {
 	t.Helper()
@@ -1810,7 +1810,7 @@ func TestARefFilterOffersTheListOfATargetTheActorReadsThroughANarrowerRow(t *tes
 				t.Errorf("%s: options %v, want %v", name, got, supplierPick)
 			}
 		}
-		items := refFound(t, base, optionsOf(f, "supplier_id"), "acme")
+		items := refFound(t, base, optionsOf(f, "supplier_id"), "me")
 		if len(items) != 1 || items[0]["name"] != "Acme Open" {
 			t.Errorf("the search found %v, want only Acme Open", items)
 		}
@@ -1818,7 +1818,7 @@ func TestARefFilterOffersTheListOfATargetTheActorReadsThroughANarrowerRow(t *tes
 }
 
 // TestARefFilterKeepsSearchWhereTheTitleIsHiddenOnSomeRecords: the supplier rows list every supplier and show the name only on those whose
-// phone is "open" (a mask with a condition on the record): search is offered, and a record that hides its name never matches a prefix.
+// phone is "open" (a mask with a condition on the record): search is offered, and a record that hides its name never matches.
 func TestARefFilterKeepsSearchWhereTheTitleIsHiddenOnSomeRecords(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -1830,7 +1830,7 @@ func TestARefFilterKeepsSearchWhereTheTitleIsHiddenOnSomeRecords(t *testing.T) {
 				t.Errorf("%s: options %v, want %v", name, got, supplierPick)
 			}
 		}
-		items := refFound(t, base, optionsOf(f, "supplier_id"), "acme")
+		items := refFound(t, base, optionsOf(f, "supplier_id"), "me")
 		if len(items) != 1 || items[0]["name"] != "Acme Open" {
 			t.Errorf("the search found %v, want only Acme Open", items)
 		}

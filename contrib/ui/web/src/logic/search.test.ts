@@ -17,10 +17,10 @@ import {
   nextSort,
   offered,
   paramLabel,
-  prefixes,
   queryOf,
   readAddress,
   requestHref,
+  searchFacets,
   searchable,
   setCursor,
   setSort,
@@ -63,8 +63,8 @@ const made = searchable(madeFields, {
     { name: 'paid', type: 'bool' },
     { name: 'paid_null', type: 'bool' },
     { name: 'code', type: 'string', maxLength: 10 },
-    { name: 'code_prefix', type: 'string' },
-    { name: 'name_prefix', type: 'string' },
+    { name: 'code_contains', type: 'string' },
+    { name: 'name_contains', type: 'string' },
     { name: 'site_id_in', type: 'ref', list: true, maxItems: 2 },
     { name: 'limit', type: 'int' },
     { name: 'sort', type: 'string', options: ['created_at', '-created_at', 'rate', '-rate'], default: '-created_at' },
@@ -90,21 +90,21 @@ describe('searchable', () => {
 
 describe('readAddress', () => {
   it('reads what the control offers, in one order whatever the order of the address', () => {
-    const { query, dropped } = read(`customer_id_in=${id(2)},${id(1)}&sort=-updated_at&status_in=paid,new&number_prefix=SO-1&total_gte=10&placed_at_null=true&cursor=abc_-9`)
-    expect([...query.filters]).toEqual([['number_prefix', 'SO-1'], ['status_in', 'paid,new'], ['total_gte', '10'], ['placed_at_null', 'true'], ['customer_id_in', `${id(2)},${id(1)}`]])
+    const { query, dropped } = read(`customer_id_in=${id(2)},${id(1)}&sort=-updated_at&status_in=paid,new&number_contains=SO-1&total_gte=10&placed_at_null=true&cursor=abc_-9`)
+    expect([...query.filters]).toEqual([['number_contains', 'SO-1'], ['status_in', 'paid,new'], ['total_gte', '10'], ['placed_at_null', 'true'], ['customer_id_in', `${id(2)},${id(1)}`]])
     expect(query.sort).toBe('-updated_at')
     expect(query.cursor).toBe('abc_-9')
     expect(dropped).toEqual([])
   })
 
   it('leaves out and names a filter the control does not have, and a parameter that is no part of this screen', () => {
-    expect(read('colour=red&status_like=n&phone=1&limit=5&expand=customer&include_deleted=true')).toEqual({ query: NOTHING, dropped: ['colour', 'status_like', 'phone', 'limit', 'expand', 'include_deleted'] })
+    expect(read('colour=red&status_like=n&number_prefix=SO&phone=1&limit=5&expand=customer&include_deleted=true')).toEqual({ query: NOTHING, dropped: ['colour', 'status_like', 'number_prefix', 'phone', 'limit', 'expand', 'include_deleted'] })
   })
 
   it('leaves out and names a value that is none of the type of its filter', () => {
     for (const bad of [
       'status=lost', 'status_in=', 'status_in=%3Cscript%3E', 'total=1.5', 'total=1e3', 'total=99999999999999999999', 'total_null=maybe', 'placed_at_gte=yesterday', 'placed_at_gte=2026-02-31T00:00:00Z', 'placed_at_gte=2026-01-01',
-      'customer_id=../../admin', 'customer_id_in=javascript:alert(1)', 'id_in=1', 'number=', 'number=a%00b', 'number=a%E2%80%AEb', `number=${'x'.repeat(4001)}`, `number_prefix=${'ế'.repeat(86)}`, 'sort=total', 'sort=--created_at', 'cursor=%2F..%2F', 'cursor=',
+      'customer_id=../../admin', 'customer_id_in=javascript:alert(1)', 'id_in=1', 'number=', 'number=a%00b', 'number=a%E2%80%AEb', `number=${'x'.repeat(4001)}`, `number_contains=${'ế'.repeat(86)}`, 'sort=total', 'sort=--created_at', 'cursor=%2F..%2F', 'cursor=',
     ]) {
       const { query, dropped } = read(bad)
       expect(query, bad).toEqual(NOTHING)
@@ -132,7 +132,7 @@ describe('readAddress', () => {
   })
 
   it('has every filter after a second question mark, which is a letter of the value it stands in', () => {
-    expect(queryOf('/app/orders?number_prefix=SO?5&status_in=paid')).toBe('number_prefix=SO?5&status_in=paid')
+    expect(queryOf('/app/orders?number_contains=SO?5&status_in=paid')).toBe('number_contains=SO?5&status_in=paid')
     expect([queryOf('/app/orders'), queryOf('/app/orders?')]).toEqual(['', ''])
   })
 
@@ -149,10 +149,10 @@ describe('readAddress', () => {
 
 describe('writeAddress and requestHref', () => {
   it('write the names of the API, and an address reads back as what wrote it', () => {
-    const query: Query = { filters: new Map([['number_prefix', 'SO & 1'], ['status_in', 'new,paid']]), sort: '-updated_at', cursor: 'abc' }
-    expect(writeAddress('/orders', query)).toBe('/orders?number_prefix=SO+%26+1&status_in=new%2Cpaid&sort=-updated_at&cursor=abc')
+    const query: Query = { filters: new Map([['number_contains', 'SO & 1'], ['status_in', 'new,paid']]), sort: '-updated_at', cursor: 'abc' }
+    expect(writeAddress('/orders', query)).toBe('/orders?number_contains=SO+%26+1&status_in=new%2Cpaid&sort=-updated_at&cursor=abc')
     expect(read(writeAddress('/orders', query).split('?')[1] ?? '').query).toEqual(query)
-    expect(requestHref(control, can, query)).toBe('/orders?number_prefix=SO+%26+1&status_in=new%2Cpaid&sort=-updated_at&cursor=abc')
+    expect(requestHref(control, can, query)).toBe('/orders?number_contains=SO+%26+1&status_in=new%2Cpaid&sort=-updated_at&cursor=abc')
   })
 
   it('leave the usual order out of the address, and say it in the call', () => {
@@ -228,8 +228,8 @@ describe('offered', () => {
   })
 
   it('searches first by the field that names a record', () => {
-    expect(names(prefixes(made, madeFields))).toEqual(['name', 'code'])
-    expect(names(prefixes(can, fields))).toEqual(['number'])
+    expect(names(searchFacets(made, madeFields))).toEqual(['name', 'code'])
+    expect(names(searchFacets(can, fields))).toEqual(['number'])
   })
 })
 
@@ -278,7 +278,7 @@ describe('describe', () => {
     ['total', 'total_null=true', 'Empty'],
     ['total', 'total_null=false', 'Not empty'],
     ['number', 'number=SO-1', 'SO-1'],
-    ['number', 'number_prefix=SO', 'starts with SO'],
+    ['number', 'number_contains=SO', 'contains SO'],
   ])('%s of ?%s is "%s"', (name, address, want) => {
     expect(said(name, address)).toBe(want)
   })

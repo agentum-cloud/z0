@@ -33,7 +33,7 @@ type Resource struct {
 	// declares one (the unexported method partials of a core schema gives them), so no public name carries them. A unique one is a conflict
 	// on its Columns (409 unique_conflict) for two records that both satisfy its Where and hold one value of every column.
 	Partials []Index
-	// Contains are the jsonb fields that get a GIN index for containment (Index.Contains), core's own like Partials: the input of an approval
+	// Contains are the jsonb fields that get a GIN index for containment (JSONOps), core's own like Partials: the input of an approval
 	// request and of a flow run, which an erase searches for the references to the record it removes.
 	Contains []string
 	// Inbound is the other end of the edges that name this resource, filled by Link; nothing else sets it.
@@ -68,8 +68,9 @@ type Resource struct {
 	// PathDepth is K, the most steps a path walks along a self edge of this resource, asked with the context of the write (a setting
 	// of the app); nil is DefaultPathDepth. A write that sets a self edge is refused as TooDeep when it would pass K.
 	PathDepth func(context.Context) int
-	// Fold is the text a prefix search compares (see Fold): written into the column of each field that declares Search and applied to the
-	// prefix of a request. nil is DefaultFold; the app gives one with WithSearchFold.
+	// Fold is the fold the app gives with WithSearchFold: the text a search compares, written into the column of each field that declares
+	// Search and applied to the typed text of a request (SearchFoldOf), and the function `fold` of its rules (FoldOf). nil is the default
+	// of each.
 	Fold  TextFold
 	Peers map[string]Resource
 	// Outbox lists the handlers that hold this resource (name and Match), so every write of it enqueues one row for each in its transaction
@@ -241,9 +242,9 @@ func cmpOr(a, b string) string {
 // identifier; 40 bytes leave room under PostgreSQL's 63 for the suffixes z0 adds.
 var ident = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
 
-// opSuffixes are the suffixes of the filter operators a filtered field may take (in, not equal, is null, prefix) and of the one z0 may
-// add (contains). A filtered field may not end in one, so an operator a field gains later (an _in with an Enum, a _null when it turns
-// Optional, a _prefix with Search, a _contains) cannot turn a field that exists into a clash.
+// opSuffixes are the suffixes of the filter operators a filtered field may take (in, not equal, is null, contains) and of the one z0 may
+// add (prefix). A filtered field may not end in one, so an operator a field gains later (an _in with an Enum, a _null when it turns
+// Optional, a _contains with Search, a _prefix) cannot turn a field that exists into a clash.
 var opSuffixes = []string{"_in", "_ne", "_null", "_prefix", "_contains"}
 
 // reservedQuery are the query names z0 may give to a list (a text search, a choice of fields) and does not implement yet. A filtered

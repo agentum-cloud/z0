@@ -341,7 +341,7 @@ export const SCREENS: readonly Screen[] = [
     name: 'the actions of a row, open',
     show: async (page) => {
       const { order } = await make(page)
-      await open(page, 'lan', `/orders?number_prefix=${order.name}`)
+      await open(page, 'lan', `/orders?number_contains=${order.name}`)
       await page.getByRole('button', { name: `Actions: ${order.name}` }).click()
       await expect(page.getByRole('menu')).toBeVisible()
     },
@@ -449,12 +449,12 @@ export const SCREENS: readonly Screen[] = [
       await expect(page.getByRole('heading', { name: 'The service could not be reached' })).toBeVisible()
     },
   },
-  { name: 'a list with filters on', show: (page) => showAsked(page, 'number_prefix=SO-2026-01&status_in=paid,shipped&total_gte=20000&placed_at_null=false&sort=-updated_at') },
+  { name: 'a list with filters on', show: (page) => showAsked(page, 'number_contains=SO-2026-01&status_in=paid,shipped&total_gte=20000&placed_at_null=false&sort=-updated_at') },
   { name: 'a list at an address that does not fit it', show: (page) => showAsked(page, 'colour=%3Cimg%20src%3Dx%3E&status_in=lost&total_gte=1e9&sort=number') },
   {
     name: 'a list with nothing found',
     show: async (page) => {
-      await open(page, 'alice', '/orders?number_prefix=nothing')
+      await open(page, 'alice', '/orders?number_contains=nothing')
       await expect(page.getByRole('heading', { name: 'Nothing matches these filters' })).toBeVisible()
     },
   },
@@ -487,7 +487,7 @@ export const SCREENS: readonly Screen[] = [
   {
     name: 'a list searched by one of two fields',
     show: async (page) => {
-      await open(page, 'alice', '/products?sku_prefix=NW')
+      await open(page, 'alice', '/products?sku_contains=NW')
       await expect(names(page)).toHaveCount(8)
     },
   },

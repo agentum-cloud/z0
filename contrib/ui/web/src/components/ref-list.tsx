@@ -56,7 +56,7 @@ interface RefListProps {
   nameOf: (id: string) => string
 }
 
-/** The records a Ref may name, found by the first letters of their name on the server when it offers that, and a page at a time either way. */
+/** The records a Ref may name, found by any part of their name on the server when it offers that, and a page at a time either way. */
 export function RefList({ label, from, chosen, onChoose, nameOf }: RefListProps) {
   const hm = useHypermedia()
   const later = useLater()
