@@ -651,6 +651,62 @@ func TestAPersonWithNoSecondFactorIsToldAndMaySetOneUp(t *testing.T) {
 	}
 }
 
+// An enrolment begun from a page ends with the session it was begun from: whoever holds the challenge after a sign-out, the end of the session from
+// another browser, a login that replaced it, the idle limit, or ten minutes after its login, is shown no secret again and turns nothing on. While the
+// session lives, the challenge is good from any browser (the control).
+func TestAnEnrolmentOfAPageEndsWithItsSession(t *testing.T) {
+	t.Parallel()
+	for name, end := range map[string]func(t *testing.T, r *pagesRig, b *tab){
+		"nothing": func(*testing.T, *pagesRig, *tab) {},
+		"a sign-out": func(t *testing.T, _ *pagesRig, b *tab) {
+			if a := b.form(t, "/logout", url.Values{"decision": {"yes"}}); a.code != 200 {
+				t.Fatalf("the sign-out: %d", a.code)
+			}
+		},
+		"its record deleted from another browser": func(t *testing.T, r *pagesRig, b *tab) {
+			var id string
+			if err := r.pool.QueryRow(t.Context(), `SELECT session_id::text FROM token WHERE digest = $1`, z0.DigestOf(b.cookies[sessionCookie])).Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			other := r.signedIn(t, "ann@example.com")
+			if a := other.form(t, "/account/end", url.Values{"id": {id}}); a.code >= 400 {
+				t.Fatalf("the end of the session: %d %s", a.code, a.body)
+			}
+		},
+		"a login that replaced it": func(t *testing.T, _ *pagesRig, b *tab) { b.login(t, "ann@example.com", "/app") },
+		"the idle limit":           func(t *testing.T, _ *pagesRig, b *tab) { b.idle(t, 3*time.Hour) },
+		"an old login":             func(t *testing.T, _ *pagesRig, b *tab) { b.age(t, 11*time.Minute, false) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newPagesRig(t, rigSpec{})
+			r.user(t, "ann@example.com")
+			b := r.signedIn(t, "ann@example.com")
+			a := b.form(t, "/mfa/enrol", url.Values{"request": {"/app/x"}})
+			if a.code != 200 {
+				t.Fatalf("the enrolment: %d %s", a.code, a.body)
+			}
+			secret, challenge := pageSecret(t, a.body), one(t, hiddenChallenge, a.body)
+			end(t, r, b)
+			live := name == "nothing"
+			thief := r.tab()
+			thief.open(t, "/login?return=%2Fapp")
+			send := func(code string) answer {
+				return thief.form(t, "/mfa/enrol", url.Values{"request": {"/app/x"}, "challenge": {challenge}, "code": {code}})
+			}
+			if a = send("000000"); strings.Contains(a.body, `id="totp_secret"`) != live {
+				t.Errorf("the secret is shown again: %d, want %v", a.code, live)
+			}
+			if a = send(r.code(t, secret, 0)); (a.code == 200) != live || (thief.cookies[sessionCookie] != "") != live {
+				t.Errorf("the code: %d, a session %v, want one %v", a.code, thief.cookies[sessionCookie] != "", live)
+			}
+			if n := r.count(t, `SELECT count(*) FROM mfa WHERE confirmed_at IS NOT NULL`); (n == 1) != live {
+				t.Errorf("%d factors on", n)
+			}
+		})
+	}
+}
+
 // Test 9: from a page, end_other_sessions and change_password keep the session of that page and end the others; a person's own routes take the page's
 // session as a login (a passkey's registration, the enrolment of an authenticator), and a key is still made with an access token only.
 // Law: PageLogin.end_others_keeps_caller

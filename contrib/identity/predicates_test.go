@@ -779,7 +779,7 @@ func TestAForcedEnrolmentNeedsAVerifiedAddress(t *testing.T) {
 		uid := signed(t, m, "u"+newUUID()[:8]+"@example.com", goodPassword, verified)
 		var challenge string
 		err := m.serializable(ctx, false, func(tx pgx.Tx) (e error) {
-			challenge, e = m.enrolStep(ctx, tx, uid, []string{amrPassword}, errSessionRefused, time.Minute)
+			challenge, e = m.enrolStep(ctx, tx, uid, []string{amrPassword}, "", errSessionRefused, time.Minute)
 			return e
 		})
 		n := countWhere(t, pool, "token", "actor_id = $1::uuid AND kind = 'enrol'", uid)
@@ -972,7 +972,7 @@ func TestALaggingConfirmIsRefused(t *testing.T) {
 	}
 	var challenge string
 	if err := m.serializable(ctx, false, func(tx pgx.Tx) (e error) {
-		challenge, e = m.pendingStep(ctx, tx, uid, []string{amrPassword}, time.Minute)
+		challenge, e = m.pendingStep(ctx, tx, uid, []string{amrPassword}, "", time.Minute)
 		return e
 	}); err != nil || challenge == "" {
 		t.Errorf("a login of a user whose factor is on asks no second step: %v", err)

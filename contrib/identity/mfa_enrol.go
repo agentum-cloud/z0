@@ -65,8 +65,9 @@ var verifiedRequired = &factorNo{http.StatusForbidden, "verified_email_required"
 // enrolStep is asked, in the transaction that issues, when the rows of session refused a login of a user with no confirmed factor
 // (refused is that refusal). It returns the challenge it wrote, or an error: refused itself when nothing a factor adds would lift it (the rows
 // decided nothing, or deny the login with a factor too), errPasswordLogin, errUnverified or the database's. The lifted question is the same with the
-// methods `pwd otp mfa` at age 0, as askCode asks it. ttl is the life of the row, as pendingStep's.
-func (m *Identity) enrolStep(ctx context.Context, tx pgx.Tx, userID string, amr []string, refused error, ttl time.Duration) (challenge string, err error) {
+// methods `pwd otp mfa` at age 0, as askCode asks it. ttl is the life of the row, as pendingStep's, and session the
+// browser session it is begun from.
+func (m *Identity) enrolStep(ctx context.Context, tx pgx.Tx, userID string, amr []string, session string, refused error, ttl time.Duration) (challenge string, err error) {
 	// Law: StepUp.undetermined_never_challenges
 	if errors.Is(refused, z0.ErrUndetermined) { // never a challenge for a question no row decided
 		return "", refused
@@ -82,16 +83,17 @@ func (m *Identity) enrolStep(ctx context.Context, tx pgx.Tx, userID string, amr 
 	if err = unverified(ctx, tx, userID); err != nil {
 		return "", err
 	}
-	return enrolRow(ctx, tx, userID, amr, ttl)
+	return enrolRow(ctx, tx, userID, amr, session, ttl)
 }
 
-// enrolRow writes, in tx, the challenge of an enrolment of the user whose login has the methods amr (a row of kind enrol, for ttl) and returns it.
-func enrolRow(ctx context.Context, tx pgx.Tx, userID string, amr []string, ttl time.Duration) (challenge string, err error) {
+// enrolRow writes, in tx, the challenge of an enrolment of the user whose login has the methods amr (a row of kind enrol, for ttl) and returns it. session
+// is the browser session it is begun from, with which it ends (liveEnrol), "" for an enrolment forced at a login.
+func enrolRow(ctx context.Context, tx pgx.Tx, userID string, amr []string, session string, ttl time.Duration) (challenge string, err error) {
 	tok, d := newToken(prefixEnrol)
-	err = wrote(tx.Exec(ctx, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at, principal_kind, created_at)
-		SELECT $1, 'enrol', $2, $3, '', '', now(), $4, now() + $5::float8 * interval '1 second', 'person', $6
+	err = wrote(tx.Exec(ctx, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at, principal_kind, created_at, sid)
+		SELECT $1, 'enrol', $2, $3, '', '', now(), $4, now() + $5::float8 * interval '1 second', 'person', $6, nullif($7, '')
 		WHERE identity.can_login($3::uuid) AND $6::timestamptz > identity.cut('S', $3::uuid)`,
-		d, newUUID(), userID, list(amr), ttl.Seconds(), z0.At(ctx)))
+		d, newUUID(), userID, list(amr), ttl.Seconds(), z0.At(ctx), session))
 	return tok, err
 }
 
@@ -101,7 +103,7 @@ func (m *Identity) enrolUser(ctx context.Context, challenge string) (userID, ema
 		return "", "", false, nil
 	}
 	err = m.pool.QueryRow(ctx, `SELECT t.actor_id::text, u.email FROM token t JOIN users u ON u.id = t.actor_id
-		WHERE t.digest = $1 AND`+liveEnrol, z0.DigestOf(challenge), m.acct.loginMaxFailures.Get(ctx)).Scan(&userID, &email) // #nosec G202 -- constants only
+		WHERE t.digest = $1 AND`+liveEnrol, z0.DigestOf(challenge), m.acct.loginMaxFailures.Get(ctx), m.idle(ctx)).Scan(&userID, &email) // #nosec G202 -- constants only
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", false, nil
 	}
@@ -134,13 +136,13 @@ func (m *Identity) enrolSecret(ctx context.Context, challenge string, reuse bool
 	}
 	fresh := make([]byte, totpBytes)
 	_, _ = rand.Read(fresh) // never fails (Go 1.24)
-	d, tries, window := z0.DigestOf(challenge), m.acct.loginMaxFailures.Get(ctx), m.acct.confirmTTL.Get(ctx).Seconds()
+	d, tries, idle, window := z0.DigestOf(challenge), m.acct.loginMaxFailures.Get(ctx), m.idle(ctx), m.acct.confirmTTL.Get(ctx).Seconds()
 	var live, enabled bool
 	var secret []byte
 	err = z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error {
 		tx := dtx.SQL()
 		live, enabled, secret = false, false, fresh
-		if e := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM token t WHERE t.digest = $1 AND`+liveEnrol+`)`, d, tries).Scan(&live); e != nil || !live { // #nosec G202 -- constants only
+		if e := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM token t WHERE t.digest = $1 AND`+liveEnrol+`)`, d, tries, idle).Scan(&live); e != nil || !live { // #nosec G202 -- constants only
 			return e
 		}
 		if e := tx.QueryRow(ctx, factorOnSQL, userID).Scan(&enabled); e != nil || enabled { // a factor of the set came on since the challenge (a passkey)
@@ -225,7 +227,7 @@ func (m *Identity) confirmEnrol(r *http.Request, challenge, code string, issue f
 	case !allowed:
 		return out, loginThrottled, retry, nil
 	}
-	d, tries := z0.DigestOf(challenge), m.acct.loginMaxFailures.Get(ctx)
+	d, tries, idle := z0.DigestOf(challenge), m.acct.loginMaxFailures.Get(ctx), m.idle(ctx)
 	shown, digests := newRecovery()
 	var email string
 	var done bool
@@ -233,7 +235,7 @@ func (m *Identity) confirmEnrol(r *http.Request, challenge, code string, issue f
 		tx := dtx.SQL()
 		email, done = "", false
 		var amr string
-		e := tx.QueryRow(ctx, `SELECT amr FROM token t WHERE t.digest = $1 AND`+liveEnrol, d, tries).Scan(&amr) // #nosec G202 -- constants only
+		e := tx.QueryRow(ctx, `SELECT amr FROM token t WHERE t.digest = $1 AND`+liveEnrol, d, tries, idle).Scan(&amr) // #nosec G202 -- constants only
 		if errors.Is(e, pgx.ErrNoRows) {
 			return nil
 		}
@@ -250,11 +252,11 @@ func (m *Identity) confirmEnrol(r *http.Request, challenge, code string, issue f
 			return e
 		}
 		if !right {
-			_, e = tx.Exec(ctx, `UPDATE token t SET attempts = attempts + 1 WHERE t.digest = $1 AND`+liveEnrol, d, tries) // #nosec G202 -- constants only
+			_, e = tx.Exec(ctx, `UPDATE token t SET attempts = attempts + 1 WHERE t.digest = $1 AND`+liveEnrol, d, tries, idle) // #nosec G202 -- constants only
 			return e
 		}
 		// the challenge is spent: its use ends it (as a rotation's does)
-		if tag, e := tx.Exec(ctx, `UPDATE token t SET used_at = now(), `+endStamp+` WHERE t.digest = $1 AND`+liveEnrol, d, tries); e != nil || tag.RowsAffected() != 1 { // #nosec G202 -- constants only
+		if tag, e := tx.Exec(ctx, `UPDATE token t SET used_at = now(), `+endStamp+` WHERE t.digest = $1 AND`+liveEnrol, d, tries, idle); e != nil || tag.RowsAffected() != 1 { // #nosec G202 -- constants only
 			return cmp.Or(e, errSpent)
 		}
 		var found bool

@@ -460,7 +460,7 @@ func (m *Identity) passkeyOptions(w http.ResponseWriter, r *http.Request) {
 	if pending := asString(b["challenge"]); pending != "" {
 		live := false
 		if shaped(pending, prefixPending) {
-			if err := m.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM token t WHERE t.digest = $1 AND`+livePending+`)`, z0.DigestOf(pending), m.acct.loginMaxFailures.Get(ctx)).Scan(&live); err != nil { // #nosec G202 -- constants only
+			if err := m.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM token t WHERE t.digest = $1 AND`+livePending+`)`, z0.DigestOf(pending), m.acct.loginMaxFailures.Get(ctx), m.idle(ctx)).Scan(&live); err != nil { // #nosec G202 -- constants only
 				busy(w, "the options could not be made", err)
 				return
 			}

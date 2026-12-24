@@ -145,8 +145,8 @@ func (m *Identity) pageLogin(w http.ResponseWriter, r *http.Request, to, acr str
 // ([Identity.enrolSubmit]), as a forced enrolment does. A login older than reauthWindow is no ground for it: the person signs in again first.
 //
 // One Do as the module's handler for the person (SERIALIZABLE): the session, its age, the factor and the address are read in the transaction that writes
-// the challenge, and the rows judge the action enrol_authenticator there, as they judge the API's. Anomaly ruled out: a challenge made on a session that a
-// logout, a cut or a factor turned on meanwhile has ended the ground of (each decides the insert and is written by another transaction).
+// the challenge, and the rows judge the action enrol_authenticator there, as they judge the API's. Anomaly ruled out: a challenge made beside a cut or a
+// factor turned on meanwhile. Admitted: one written just after a sign-out it did not see (READ COMMITTED); it is dead at its first read (liveEnrol).
 func (m *Identity) beginEnrol(w http.ResponseWriter, r *http.Request, to string) {
 	bs, live, err := m.browser(r)
 	switch {
@@ -183,7 +183,7 @@ func (m *Identity) beginEnrol(w http.ResponseWriter, r *http.Request, to string)
 		if e = actUser(dtx, bs.actor, userActionEnrolAuthenticator, nil); e != nil {
 			return e
 		}
-		challenge, e = enrolRow(ctx, tx, bs.actor, now.amr, ttl)
+		challenge, e = enrolRow(ctx, tx, bs.actor, now.amr, now.session, ttl)
 		return e
 	})
 	switch {

@@ -234,11 +234,11 @@ func (m *Identity) issueLogin(dtx z0.Tx, user, hash string, amr []string, ttl ti
 			return "", "", cmp.Or(err, errCannotAct)
 		}
 	}
-	if challenge, err = m.pendingStep(dtx.Context(), dtx.SQL(), user, amr, ttl); err != nil || challenge != "" {
+	if challenge, err = m.pendingStep(dtx.Context(), dtx.SQL(), user, amr, "", ttl); err != nil || challenge != "" {
 		return challenge, "", err
 	}
 	if err = write(dtx, user, amr); errors.Is(err, errSessionRefused) {
-		enrol, err = m.enrolStep(dtx.Context(), dtx.SQL(), user, amr, err, ttl)
+		enrol, err = m.enrolStep(dtx.Context(), dtx.SQL(), user, amr, "", err, ttl)
 	}
 	return "", enrol, err
 }

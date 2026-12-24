@@ -26,6 +26,10 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - The menu of `contrib/ui` holds the resources given to `ui.New` first. Give it the application's own list (`schema.All`), not a list with the resources of modules in it.
 - The policy of the page (`Content-Security-Policy`) admits a `<style>` element that carries the nonce of the request, and a font of the app itself. An inline style without the nonce is refused as before.
 
+### Fixed
+
+- A second step, and the setting up of a second factor, that `contrib/identity` begins from a signed-in browser end with that browser's session: a sign-out, the end of the session elsewhere or its idle limit ends them too, and the setting up also ends ten minutes after the sign-in. Until now each lived its own few minutes (`identity.mfa.login_ttl`). One begun by a password at a login is as before. No migration.
+
 ## v0.6.2 - 2026-12-24
 
 ### Added
