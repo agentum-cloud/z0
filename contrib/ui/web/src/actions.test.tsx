@@ -535,6 +535,23 @@ describe('the rows of a list', () => {
     expect((await screen.findAllByRole('menuitem')).map((item) => item.textContent)).toEqual(['Restore', 'Erase…'])
   })
 
+  it('say what was done of each record: a second message about one takes the place of its first, and of no other', async () => {
+    open((a) => {
+      const of = rows._items.find((item) => a.path.includes(item.id))
+      return { body: { ...(a.init.method === 'DELETE' ? deleted : paid), id: of?.id, number: of?.['number'], _links: of?._links } }
+    }, { path: '/orders' })
+    await choose('Actions: SO-1', 'Pay')
+    await screen.findByText('Done: Pay SO-1')
+    await choose('Actions: SO-2', 'Pay')
+    await screen.findByText('Done: Pay SO-2')
+    expect(screen.getByText('Done: Pay SO-1')).toBeTruthy()
+    await choose('Actions: SO-2', 'Delete…')
+    await agree('Delete SO-2')
+    await screen.findByText('SO-2 is deleted')
+    await waitFor(() => { expect(screen.queryByText('Done: Pay SO-2')).toBeNull() })
+    expect(screen.getByText('Done: Pay SO-1')).toBeTruthy()
+  })
+
   it('run nothing from a key that is held down, which opens the menu and stops there', async () => {
     const { writes } = open(() => ({ body: paid }), { path: '/orders' })
     const menu = await button('Actions: SO-1')

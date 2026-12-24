@@ -60,6 +60,8 @@ test('a deleted order is restored from the toast that says it, and an erase is f
   expect((await truth(page, order))?.deleted).toBe(true)
   await restoreOf(page).click()
   await expect(toast(page, `${order.name} is restored`)).toBeVisible()
+  await page.waitForTimeout(800) // it stays to be read, though the toast whose button was pressed goes
+  await expect(toast(page, `${order.name} is restored`)).toBeVisible()
   await expect(button(page, 'Restore')).toHaveCount(0)
   await expect(button(page, 'Pay')).toBeVisible()
   expect(await truth(page, order)).toEqual({ status: 'new', version: 3, deleted: false })

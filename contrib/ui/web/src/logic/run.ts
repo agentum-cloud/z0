@@ -81,6 +81,8 @@ export function inDialog(jobs: ReadonlyMap<string, Job>): Job | undefined {
 export const runnerOf = perClient((hm: Hypermedia) => {
   const jobs = createStore<ReadonlyMap<string, Job>>(new Map())
   const changes = changesOf(hm)
+  /** The last toast about each record, by its `self`. */
+  const told = new Map<string, string | number>()
   let at: string | undefined
 
   /** The jobs without that of this record. */
@@ -103,8 +105,10 @@ export const runnerOf = perClient((hm: Hypermedia) => {
   function say({ key, action, name, target: { fields } }: Job, now: Doc | undefined): void {
     const restore = now === undefined ? undefined : actionsOf(now).find((one) => one.name === 'restore')
     const field = fields.find((one) => one.name === action.control.sets)
-    toast.success(t(isOwn(action.name) ?`action.done-${action.name}` : 'action.done', { action: action.label, name: clip(name, 60) }), {
-      id: key,
+    // each has an id of its own: one given to a toast whose button was just pressed goes with it, a moment later and unread
+    const before = told.get(key)
+    if (before !== undefined) toast.dismiss(before) // (with no id it takes every toast away)
+    told.set(key, toast.success(t(isOwn(action.name) ?`action.done-${action.name}` : 'action.done', { action: action.label, name: clip(name, 60) }), {
       duration: restore === undefined ? TOAST_MS : RESTORE_MS,
       description: now === undefined || field === undefined || !hasMember(now, field.name) ? undefined : t('action.now', { field: fieldLabel(field), value: valueText(field, now) }),
       action:
@@ -116,7 +120,7 @@ export const runnerOf = perClient((hm: Hypermedia) => {
                 press({ doc: now, fields }, restore, undefined)
               },
             },
-    })
+    }))
   }
 
   /** The record as it is now, for a person who has to know; undefined when it cannot be read. */
