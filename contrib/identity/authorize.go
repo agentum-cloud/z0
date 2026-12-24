@@ -446,7 +446,7 @@ func (m *Identity) proceed(w http.ResponseWriter, r *http.Request, id string, bs
 //
 // The browser session is read first in the step's transaction (browserLive): a session that ended since the request read it (a logout, a cut, a
 // timeout) makes no pending row and no enrolment, and is answered as a dead session is (the login page, or login_required for prompt=none); the
-// user and the methods the step is made with are the live row's.
+// user and the methods the step is made with are the live row's, and the step ends with that session (livePending, liveEnrol).
 // Law: CredTx.consent_needs_live
 func (m *Identity) stepUp(w http.ResponseWriter, r *http.Request, id string, a areq, c client, bs bsession, none string, enrol bool) (answered bool) {
 	var challenge, enrolment string
@@ -459,7 +459,7 @@ func (m *Identity) stepUp(w http.ResponseWriter, r *http.Request, id string, a a
 			dead = e == nil
 			return e
 		}
-		if challenge, e = m.pendingStep(r.Context(), tx, live.actor, live.amr, ttl); e != nil || challenge != "" || !enrol {
+		if challenge, e = m.pendingStep(r.Context(), tx, live.actor, live.amr, live.session, ttl); e != nil || challenge != "" || !enrol {
 			return e
 		}
 		// Enrolling a factor is a credential change, as a new password is: it needs a live session whose login is of the last reauthWindow
@@ -469,7 +469,7 @@ func (m *Identity) stepUp(w http.ResponseWriter, r *http.Request, id string, a a
 			stale = e == nil
 			return e
 		}
-		enrolment, e = m.enrolStep(r.Context(), tx, live.actor, live.amr, errSessionRefused, ttl) // askCode said a factor lifts the refusal
+		enrolment, e = m.enrolStep(r.Context(), tx, live.actor, live.amr, live.session, errSessionRefused, ttl) // askCode said a factor lifts the refusal
 		return e
 	})
 	switch {

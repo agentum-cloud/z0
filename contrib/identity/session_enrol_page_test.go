@@ -4,6 +4,7 @@
 package identity
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -338,4 +339,84 @@ func TestPageEnrolCSRF(t *testing.T) {
 	if n := countWhere(t, p, "mfa", `identity.factor_on(user_id)`); n != 0 {
 		t.Errorf("%d factors confirmed", n)
 	}
+}
+
+// A second step and an enrolment that /authorize begins from a browser session end with that session, for whoever holds the challenge: a sign-out (as each end of its row) and the
+// idle limit, and for the enrolment a login that has grown older than reauthWindow. A
+// browser with no session answers them no more; the same challenge while the session lives is good (the control).
+func TestAStepOfASessionEndsWithIt(t *testing.T) {
+	t.Parallel()
+	const own = `kind = 'browser' AND deleted_at IS NULL`
+	ends := map[string]func(t *testing.T, a *agent, p *pgxpool.Pool){
+		"a sign-out": func(t *testing.T, a *agent, _ *pgxpool.Pool) {
+			if w := a.do("POST", "/logout", url.Values{"csrf": {a.cookies[cookieCSRF]}}); w.Code != http.StatusOK {
+				t.Fatalf("the sign-out: %d", w.Code)
+			}
+		},
+		"the idle limit": func(t *testing.T, _ *agent, p *pgxpool.Pool) {
+			exec(t, p, `UPDATE token SET used_at = now() - interval '3 hours' WHERE `+own)
+		},
+		"nothing": func(*testing.T, *agent, *pgxpool.Pool) {},
+		"an old login": func(t *testing.T, _ *agent, p *pgxpool.Pool) {
+			exec(t, p, `UPDATE token SET auth_time = now() - interval '11 minutes' WHERE `+own)
+		},
+	}
+	for name, end := range ends {
+		for _, factor := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, a factor on %v", name, factor), func(t *testing.T) {
+				t.Parallel()
+				m, p, through, first, second := reuseApp(t, needMFAFor)
+				uid := signed(t, m, "y@example.com", goodPassword, true)
+				a := loggedIn(t, m, through, first, "y@example.com")
+				var secret []byte
+				if factor {
+					secret = factorOf(t, m, p, uid, true)
+				}
+				_, chal := pkce()
+				w := a.do("GET", authz(second, chal), nil)
+				thief := newAgent(t, m) // a browser that holds the challenge and no session
+				thief.through = through
+
+				live := name == "nothing" || factor && name == "an old login" // a second step asks no fresh login: the code is asked again
+				if factor {
+					ch := mfaChalIn.FindStringSubmatch(w.Body.String())
+					if ch == nil {
+						t.Fatalf("no second step: %d %s", w.Code, w.Body.String())
+					}
+					end(t, a, p)
+					id := enrolRequestIn.FindStringSubmatch(w.Body.String())[1]
+					got := thief.do("POST", "/mfa", url.Values{"request": {id}, "csrf": {thief.csrf(t, id)}, "challenge": {ch[1]}, "code": {totpNow(t, p, secret)}})
+					if (got.Code == http.StatusSeeOther) != live || (thief.cookies[cookieSession] != "") != live {
+						t.Errorf("the second step: %d, a session %v, want one %v", got.Code, thief.cookies[cookieSession] != "", live)
+					}
+					return
+				}
+				id, ch, secret := enrolPageOf(t, w, http.StatusOK)
+				end(t, a, p)
+				shown := thief.enrol(id, ch, "000000", thief.csrf(t, id))
+				if strings.Contains(shown.Body.String(), `id="totp_secret"`) != live {
+					t.Errorf("the secret is shown again: %d, want %v", shown.Code, live)
+				}
+				if live == strings.Contains(shown.Body.String(), "start again from the application") {
+					t.Errorf("what the page of the first code says: %s", shown.Body.String())
+				}
+				got := thief.enrol(id, ch, totpNow(t, p, secret), thief.cookies[cookieCSRF]) // the browser's token as it is after that page
+				if (got.Code == http.StatusOK) != live || (thief.cookies[cookieSession] != "") != live {
+					t.Errorf("the code: %d, a session %v, want one %v", got.Code, thief.cookies[cookieSession] != "", live)
+				}
+				if n := countWhere(t, p, "mfa", `user_id = $1 AND identity.factor_on(user_id)`, uid); (n == 1) != live {
+					t.Errorf("%d factors on", n)
+				}
+			})
+		}
+	}
+}
+
+// csrf opens the login page of an authorization request and returns the token the browser was given.
+func (a *agent) csrf(t *testing.T, id string) string {
+	t.Helper()
+	if w := a.do("GET", "/login?request="+url.QueryEscape(id), nil); w.Code != http.StatusOK {
+		t.Fatalf("the login page: %d", w.Code)
+	}
+	return a.cookies[cookieCSRF]
 }

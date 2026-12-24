@@ -102,7 +102,7 @@ var issuePaths = map[string]func(t *testing.T, m *Identity, pool *pgxpool.Pool, 
 	"pending second step": func(t *testing.T, m *Identity, pool *pgxpool.Pool, uid string) issueRun {
 		factorOf(t, m, pool, uid, true)
 		return held(t, pool, func(ctx context.Context, tx pgx.Tx) error {
-			_, e := m.pendingStep(ctx, tx, uid, []string{"pwd"}, time.Minute)
+			_, e := m.pendingStep(ctx, tx, uid, []string{"pwd"}, "", time.Minute)
 			return e
 		})
 	},
@@ -217,7 +217,7 @@ func TestAnEnrolForADisabledUserWritesNothing(t *testing.T) {
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	exec(t, pool, `UPDATE users SET disabled_at = now() WHERE id = $1`, uid)
 	err := m.serializable(ctx, false, func(tx pgx.Tx) error {
-		_, e := m.enrolStep(ctx, tx, uid, []string{"pwd"}, errSessionRefused, time.Minute)
+		_, e := m.enrolStep(ctx, tx, uid, []string{"pwd"}, "", errSessionRefused, time.Minute)
 		return e
 	})
 	if !errors.Is(err, errCannotAct) {

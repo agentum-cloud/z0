@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,10 +25,19 @@ const (
 	prefixPending = "z0mf_"
 	// liveRow is a pending row of token (alias t) that is unused, has judged fewer than $2 tries (identity.mfa.login_max_failures) and is live
 	// (identity.session_live: not revoked or expired, of a user who can act, above the user's cut S).
-	liveRow     = ` t.used_at IS NULL AND t.attempts < $2 AND identity.session_live(t, NULL)`
-	livePending = ` t.kind = 'mfa' AND` + liveRow   // the second step of a login
-	liveEnrol   = ` t.kind = 'enrol' AND` + liveRow // the forced enrolment (mfa_enrol.go): never read as the one above
+	liveRow = ` t.used_at IS NULL AND t.attempts < $2 AND identity.session_live(t, NULL)`
+	// livePending is the second step of a login. One begun from a browser session (t.sid, its family) lives no longer than that session does ($3 the
+	// idle limit of [Identity.idle]); one begun at a first factor has no session (NULL).
+	livePending = ` t.kind = 'mfa' AND` + liveRow + `
+		AND (t.sid IS NULL OR EXISTS (SELECT 1 FROM token b WHERE b.kind = 'browser' AND b.family = t.sid AND identity.session_live(b, $3)))`
 )
+
+// liveEnrol is the enrolment of a login (mfa_enrol.go), never read as the one above. One begun from a browser session lives while the login of that
+// session is fresh (reauthWindow), as the enrolment asked when it began. A read, a wrong code's count and the confirm all have the condition in their own
+// transaction. Anomaly admitted: a confirm in flight may commit after an end of the session that it did not see, as if it had come just before it.
+var liveEnrol = ` t.kind = 'enrol' AND` + liveRow + `
+		AND (t.sid IS NULL OR EXISTS (SELECT 1 FROM token b WHERE b.kind = 'browser' AND b.family = t.sid AND identity.login_fresh(b, $3, ` +
+	strconv.Itoa(int(reauthWindow/time.Second)) + `)))`
 
 // pendingLogin is what an issuing path returns instead of tokens or a session: the first factor passed and the second is asked.
 type pendingLogin struct {
@@ -40,11 +50,12 @@ func (pendingLogin) Error() string { return "identity: the login needs its secon
 // pendingStep is asked by every path that issues a login from a first factor, in the transaction that would issue it: for a user with a
 // confirmed factor it writes the pending row (amr is the first factor) and returns its challenge; for any other user it returns "". ttl is
 // the life of the row: the caller reads identity.mfa.login_ttl once, for the row and for its answer (a setting's snapshot may swap between two reads).
-func (m *Identity) pendingStep(ctx context.Context, tx pgx.Tx, userID string, amr []string, ttl time.Duration) (challenge string, err error) {
+// session is the browser session it is begun from, with which it ends (livePending), "" at a first factor.
+func (m *Identity) pendingStep(ctx context.Context, tx pgx.Tx, userID string, amr []string, session string, ttl time.Duration) (challenge string, err error) {
 	tok, d := newToken(prefixPending)
-	tag, err := tx.Exec(ctx, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at, principal_kind, created_at)
-		SELECT $1, 'mfa', $2, $3, '', '', now(), $4, now() + $5::float8 * interval '1 second', 'person', $6
-		WHERE identity.factor_on($3::uuid) AND identity.can_login($3::uuid) AND $6::timestamptz > identity.cut('S', $3::uuid)`, d, newUUID(), userID, list(amr), ttl.Seconds(), z0.At(ctx))
+	tag, err := tx.Exec(ctx, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at, principal_kind, created_at, sid)
+		SELECT $1, 'mfa', $2, $3, '', '', now(), $4, now() + $5::float8 * interval '1 second', 'person', $6, nullif($7, '')
+		WHERE identity.factor_on($3::uuid) AND identity.can_login($3::uuid) AND $6::timestamptz > identity.cut('S', $3::uuid)`, d, newUUID(), userID, list(amr), ttl.Seconds(), z0.At(ctx), session)
 	if err != nil || tag.RowsAffected() == 0 {
 		return "", err
 	}
@@ -83,9 +94,9 @@ func (m *Identity) secondStep(r *http.Request, challenge, factor string, judge s
 	if !shaped(challenge, prefixPending) {
 		return "", loginRefused, 0, nil
 	}
-	d, tries := z0.DigestOf(challenge), m.acct.loginMaxFailures.Get(ctx)
+	d, tries, idle := z0.DigestOf(challenge), m.acct.loginMaxFailures.Get(ctx), m.idle(ctx)
 	// whose account the attempt counts against; the transaction below reads the row again
-	err = m.pool.QueryRow(ctx, `SELECT t.actor_id::text FROM token t WHERE t.digest = $1 AND`+livePending, d, tries).Scan(&userID) // #nosec G202 -- constants only
+	err = m.pool.QueryRow(ctx, `SELECT t.actor_id::text FROM token t WHERE t.digest = $1 AND`+livePending, d, tries, idle).Scan(&userID) // #nosec G202 -- constants only
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", loginRefused, 0, nil
 	}
@@ -111,7 +122,7 @@ func (m *Identity) secondStep(r *http.Request, challenge, factor string, judge s
 		tx := dtx.SQL()
 		done, j = false, judged{}
 		var amr string
-		e := tx.QueryRow(ctx, `SELECT t.amr FROM token t WHERE t.digest = $1 AND`+livePending, d, tries).Scan(&amr) // #nosec G202 -- constants only
+		e := tx.QueryRow(ctx, `SELECT t.amr FROM token t WHERE t.digest = $1 AND`+livePending, d, tries, idle).Scan(&amr) // #nosec G202 -- constants only
 		if errors.Is(e, pgx.ErrNoRows) {
 			return nil
 		}
@@ -126,13 +137,13 @@ func (m *Identity) secondStep(r *http.Request, challenge, factor string, judge s
 			return e
 		}
 		if !j.ok {
-			if _, e = tx.Exec(ctx, `UPDATE token t SET attempts = attempts + 1 WHERE t.digest = $1 AND`+livePending, d, tries); e != nil { // #nosec G202 -- constants only
+			if _, e = tx.Exec(ctx, `UPDATE token t SET attempts = attempts + 1 WHERE t.digest = $1 AND`+livePending, d, tries, idle); e != nil { // #nosec G202 -- constants only
 				return e
 			}
 			return lockedNotice(tell, j, locale(r)) // in the count's transaction; a refused notice runs it again without (tellDo)
 		}
 		// the pending row is spent: its use ends it (as a rotation's does)
-		tag, e := tx.Exec(ctx, `UPDATE token t SET used_at = now(), `+endStamp+` WHERE t.digest = $1 AND`+livePending, d, tries) // #nosec G202 -- constants only
+		tag, e := tx.Exec(ctx, `UPDATE token t SET used_at = now(), `+endStamp+` WHERE t.digest = $1 AND`+livePending, d, tries, idle) // #nosec G202 -- constants only
 		if e != nil {
 			return e
 		}

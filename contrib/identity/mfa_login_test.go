@@ -233,7 +233,7 @@ func pendingFor(t *testing.T, m *Identity, uid string, n int) (chs []string) {
 	for range n {
 		var ch string
 		if err := m.serializable(context.Background(), false, func(tx pgx.Tx) (e error) {
-			ch, e = m.pendingStep(context.Background(), tx, uid, []string{"pwd"}, time.Minute)
+			ch, e = m.pendingStep(context.Background(), tx, uid, []string{"pwd"}, "", time.Minute)
 			return e
 		}); err != nil || ch == "" {
 			t.Fatal(ch, err)
