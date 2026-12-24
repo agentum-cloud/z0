@@ -44,7 +44,8 @@ A name in backticks in the first column is checked by `internal/repo/stability_t
 | `Z0_TEST_PG` | Not promised | none | test-only |
 | `Z0_TEST_PGBOUNCER` | Not promised | none | test-only |
 | `Z0_UPDATE` | Not promised | none | test-only: rewrites the goldens |
-| `Z0_UI_FIXTURES` | Not promised | none | test-only: rewrites the documents the TypeScript client of `contrib/ui` is tested against || Log lines | Not promised | none | the text and the keys of what z0 logs (two styles: `z0:` lines and timestamped slog) |
+| `Z0_UI_FIXTURES` | Not promised | none | test-only: rewrites the documents the TypeScript client of `contrib/ui` is tested against |
+| Log lines | Not promised | none | the text and the keys of what z0 logs (two styles: `z0:` lines and timestamped slog) |
 
 ## 2 Database contract
 
