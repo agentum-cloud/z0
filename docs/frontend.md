@@ -14,7 +14,7 @@ developers: `z0.WithoutExplorer()` leaves it out.
 |---|---|---|
 | **A server of the front end in the middle**: Next.js, TanStack Start and the like, or a small Node server | A confidential client. That server keeps the tokens and calls the API; the API may be on any host | Works, and is the one we recommend: below |
 | A mobile or desktop app | A public client, and code with PKCE in the system's browser ([RFC 8252](https://www.rfc-editor.org/rfc/rfc8252)) | Works: [identity.md](identity.md#the-authorization-server) |
-| A page on the origin of the API, behind a proxy | A proxy that sends a path such as `/api` to z0, and a public client with PKCE | Works with the token in the page, where an injected script can read it. Not with a session cookie: `contrib/identity` makes none for your pages yet |
+| A page on the origin of the API, behind a proxy | A proxy that sends a path such as `/api` to z0; an address of its own for the sign-in pages, which are at the root of the issuer's host; a public client with PKCE | The calls work, with the token in the page, where an injected script can read it. We have not run the sign-in in this form. Not with a session cookie: `contrib/identity` makes none for your pages yet |
 | A page on another origin that calls the API itself | CORS on the API | **Does not work.** z0 answers no CORS for the API, and `Z0_TRUSTED_ORIGINS` lifts only z0's own check of a write. Use the first shape |
 
 [RFC 10017](https://www.rfc-editor.org/rfc/rfc10017), OAuth for browser-based apps, ranks a server in the middle above tokens in the page. For business apps and personal data it
@@ -43,7 +43,7 @@ A record of the app's first seed declares it:
 ```
 
 `trusted` skips the consent page, so keep it for a front end of your own. The seed is for a new database: in a running app, create
-the client through the API. Then a person whose rows allow it makes the secret, once: `POST /oauth_client_secrets` with
+the client through the API; `CLIENT_ID` is then the `client_id` of the answer. Then a person whose rows allow it makes the secret, once: `POST /oauth_client_secrets` with
 `{"oauth_client_id": "<the id of the record>"}`. Keep it where the front end's server reads its secrets.
 
 ### 2. Sign in
@@ -73,6 +73,7 @@ async function callback(request: IncomingMessage, response: ServerResponse, quer
   const ours = state && verifier && query.get('state') === state && query.get('iss') === provider.issuer
   const code = ours && query.get('code')
   const tokens = code ? await redeem({ grant_type: 'authorization_code', code, redirect_uri: `${FRONTEND}/callback`, code_verifier: verifier }) : undefined
+  response.setHeader('Set-Cookie', loginCookie('')) // the state is for one answer, a good one or not
   if (!tokens?.refresh_token || !tokens.id_token) return page(response, 400, '<p>You are not signed in. <a href="/login">Try again</a></p>')
 
   const id = random() // a new one at each sign-in, so an id somebody planted is worth nothing
@@ -88,7 +89,7 @@ async function callback(request: IncomingMessage, response: ServerResponse, quer
 
 The browser holds only this cookie, `Secure`, `HttpOnly`, `SameSite=Strict` and with no `Domain` (§6.1.3.2). The tokens stay on the server, and
 every answer is `Cache-Control: no-store`. With `Strict`, a person who follows a link from another site sees the sign-in link first; one click
-brings them back.
+brings them back, to the session they have: `/login` starts no second one.
 
 ### 3. Call the API as the person
 
@@ -159,7 +160,9 @@ async function signOut(response: ServerResponse, id: string, session: Session): 
 
 ### Before you serve anyone
 
-Use HTTPS. The example keeps its sessions in memory: a restart signs everybody out, and two instances need a store they share.
+Use HTTPS. On your own machine use Chrome or Firefox: Safari keeps no `Secure` cookie from `http://localhost`, and the sign-in ends at "the form is not valid".
+
+The example keeps its sessions in memory: a restart signs everybody out, and two instances need a store they share. Your server is one client at one address, so raise the setting `identity.revoke.rate` (100 in 15 minutes) for many sign-outs.
 
 ## Types
 

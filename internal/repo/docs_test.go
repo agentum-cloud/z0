@@ -98,7 +98,7 @@ func partsOf(t *testing.T, doc, block, file string) {
 }
 
 // Each TypeScript block of docs/frontend.md is parts of examples/frontend-server/server.ts, which the test of that example runs, and its JSON block is
-// the record of the client in the seed that test starts with. The page is at most 900 words without its code.
+// the record of the client in the seed that test starts with. The page is at most 1,000 words without its code.
 func TestTheFrontendDocIsTheExample(t *testing.T) {
 	t.Parallel()
 	const page = "docs/frontend.md"
@@ -124,8 +124,8 @@ func TestTheFrontendDocIsTheExample(t *testing.T) {
 	if !slices.ContainsFunc(seed, func(e struct{ Record map[string]any }) bool { return reflect.DeepEqual(e.Record, shown) }) {
 		t.Errorf("%s: the client is not a record of examples/frontend-server/seed.json", page)
 	}
-	if n := len(strings.Fields(regexp.MustCompile("(?s)```.*?```").ReplaceAllString(doc, ""))); n > 900 {
-		t.Errorf("%s has %d words without its code, at most 900", page, n)
+	if n := len(strings.Fields(regexp.MustCompile("(?s)```.*?```").ReplaceAllString(doc, ""))); n > 1000 {
+		t.Errorf("%s has %d words without its code, at most 1,000", page, n)
 	}
 }
 

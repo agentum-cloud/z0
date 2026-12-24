@@ -96,6 +96,33 @@ func (r *regRig) create(t *testing.T, body string, auth []string) (cid, id strin
 	return s(out, "client_id"), s(out, "id")
 }
 
+// The rows an app is told to begin with (testdata/tables.json) let an administrator finish a confidential client: they make it, read the client_id it was
+// given, and make its secret, which opens /token. Another person does none of it.
+func TestTheShippedRowsFinishAConfidentialClient(t *testing.T) {
+	t.Parallel()
+	r := newSecretRig(t)
+	admin, adminTok := r.person(t, "admin@example.com")
+	_, annTok := r.person(t, "ann@example.com")
+	mine := func(res string) string {
+		return strings.ReplaceAll(`{"name":"`+res+`","resource":"`+res+`","table":`+identity.Shipped(res)+`}`, "00000000-0000-4000-8000-0000000000ad", admin)
+	}
+	narrow(t, r.srv.URL, mine("oauth_client"), mine("oauth_client_secret"))
+	auth := []string{"Authorization", "Bearer " + adminTok}
+	cid, id := r.create(t, confClient, auth)
+	if c, out, _ := r.do(t, "GET", "/oauth_clients/"+id, "", "", auth...); c != 200 || cid == "" || s(out, "client_id") != cid {
+		t.Fatalf("the administrator reads the client: %d %v, made as %q", c, out, cid)
+	}
+	c, out, _ := r.do(t, "POST", "/oauth_client_secrets", "application/json", `{"oauth_client_id":"`+id+`"}`, auth...)
+	if c != 201 || !r.authed(t, cid, s(out, "secret")) {
+		t.Errorf("the administrator makes the secret: %d %v", c, out)
+	}
+	for method, path := range map[string]string{"GET": "/oauth_clients/" + id, "POST": "/oauth_client_secrets"} {
+		if c, _, _ := r.do(t, method, path, "application/json", `{"oauth_client_id":"`+id+`"}`, "Authorization", "Bearer "+annTok); c < 400 {
+			t.Errorf("another person, %s %s: %d", method, path, c)
+		}
+	}
+}
+
 // Who has a row, and the refusals: a public client, registered by a visitor or made by a person, has no secret row, no
 // activate and no regenerate (it holds no digest, so core's purge of a pending row has nothing of it to take); a secret is made for a live
 // confidential client only (422), once (409), and the value is shown to the person once and opens /token; a body naming a member core makes is 400.

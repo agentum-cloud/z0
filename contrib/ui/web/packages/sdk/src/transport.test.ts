@@ -77,6 +77,10 @@ describe('hrefs', () => {
     })
   }
 
+  it('are refused behind a base whose own path the parser would change', () => {
+    expect(() => resolveHref('https://h//app', '/orders')).toThrow(ForeignHrefError)
+  })
+
   it('never leave the base path or the origin, whatever the input', () => {
     // A path that stays inside the grammar the SDK accepts must resolve under the base.
     for (const ok of ['/orders', '/orders/1/lines?x=%2F..', '/a%2fb', '/a?b=/../c', '/a#/../b', '/app/api/orders', '/app/api/a%2f..%2fb', '/app/apix/orders']) {

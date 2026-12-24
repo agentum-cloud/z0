@@ -63,11 +63,11 @@ interface Session {
   access: string
   expires: number
   refresh: string
-  idToken: string
+  idToken: string // a hint for the sign-out, not checked: check it (OpenID Connect Core 3.1.3.7) before you read a claim of it
   refreshing: Promise<void> | undefined
 }
 
-// ponytail: in the memory of one process, so a restart signs everybody out; two instances need a store they share, with the tokens encrypted.
+// In the memory of one process, so a restart signs everybody out; two instances need a store they share, with the tokens encrypted.
 const sessions = new Map<string, Session>()
 
 function keep(session: Session, tokens: Tokens): void {
@@ -143,6 +143,7 @@ async function callback(request: IncomingMessage, response: ServerResponse, quer
   const ours = state && verifier && query.get('state') === state && query.get('iss') === provider.issuer
   const code = ours && query.get('code')
   const tokens = code ? await redeem({ grant_type: 'authorization_code', code, redirect_uri: `${FRONTEND}/callback`, code_verifier: verifier }) : undefined
+  response.setHeader('Set-Cookie', loginCookie('')) // the state is for one answer, a good one or not
   if (!tokens?.refresh_token || !tokens.id_token) return page(response, 400, '<p>You are not signed in. <a href="/login">Try again</a></p>')
 
   const id = random() // a new one at each sign-in, so an id somebody planted is worth nothing
@@ -199,13 +200,13 @@ async function addNote(response: ServerResponse, id: string, z0: Hypermedia, tex
   redirect(response, '/')
 }
 
-/** What the API refused, in its words. A 401 ends the session here: the person, or an administrator, ended the sign-in. */
+/** What the API refused, in its words. A 401 ends the session here: the person, or an administrator, ended the sign-in. A page of something in front of the API does not. */
 async function refused(response: ServerResponse, id: string, failure: Failure): Promise<void> {
-  if (failure.kind === 'unauthorized') {
+  if (failure.kind === 'unauthorized' && failure.status === 401) {
     await end(id)
     return signedOut(response)
   }
-  page(response, failure.status, `<p>${html(failure.problem.detail ?? failure.problem.title)}. <a href="/">Back</a></p>`)
+  page(response, failure.status < 400 ? 502 : failure.status, `<p>${html(failure.problem.detail ?? failure.problem.title)}. <a href="/">Back</a></p>`)
 }
 
 // ---- the pages ----
@@ -259,7 +260,8 @@ function genuine(form: URLSearchParams, session: Session): boolean {
 async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
   const url = new URL(request.url ?? '/', FRONTEND)
   const route = `${request.method} ${url.pathname}`
-  if (route === 'GET /login') return signIn(response)
+  // Signed in already: a second session would stay alive after the sign-out of the first (a link from another site opens a page without the Strict cookie).
+  if (route === 'GET /login') return sessions.has(readCookie(request, SESSION_COOKIE)) ? redirect(response, '/') : signIn(response)
   if (route === 'GET /callback') return callback(request, response, url.searchParams)
   if (!['GET /', 'POST /notes', 'POST /logout'].includes(route)) return page(response, 404, '<p>There is no such page. <a href="/">Notes</a></p>')
 
@@ -284,4 +286,4 @@ const server = createServer((request, response) => {
   })
 })
 // This machine alone, unless HOST says otherwise: put a proxy that speaks HTTPS in front.
-server.listen(Number(process.env.PORT ?? 3000), process.env.HOST ?? 'localhost', () => console.log(`the front end listens for ${FRONTEND}`))
+server.listen(Number(process.env.PORT ?? 3000), process.env.HOST ?? '127.0.0.1', () => console.log(`the front end listens for ${FRONTEND}`))

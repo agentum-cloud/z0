@@ -24,8 +24,9 @@ pnpm run types && pnpm run typecheck
 API_URL=https://api.example.com FRONTEND_URL=https://app.example.com CLIENT_ID=web CLIENT_SECRET=... node server.ts
 ```
 
-It listens on `localhost:3000` (`HOST` and `PORT` change that); a proxy with HTTPS goes in front. On your own machine use
-`FRONTEND_URL=http://localhost:3000` in Chrome or Firefox: Safari refuses a `Secure` cookie without HTTPS.
+It listens on `127.0.0.1:3000` (`HOST` and `PORT` change that); a proxy with HTTPS goes in front. `API_URL` is the issuer, so the app is at the root of its host.
+On your own machine use `FRONTEND_URL=http://localhost:3000` in Chrome or Firefox: Safari keeps no `Secure` cookie without HTTPS, and the sign-in ends at "the form is not valid: go back and
+try again".
 
 ## The test
 

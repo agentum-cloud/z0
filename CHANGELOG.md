@@ -12,6 +12,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 - `@agentum-cloud/z0-sdk` follows the links of a service under a prefix (`http.StripPrefix`, `z0.WithBasePath`). The server writes the prefix into every `href` and the SDK added it a second time, so a second page and a write went to `/app/api/app/api/orders`: 404. A path that is the base's or lies under it is now taken as it is; any other goes behind the base, as before. An app that began with `baseUrl: ''` for this reason may keep it. A service at `/notes` with a resource `notes` begins with `/notes/notes`.
 - [docs/schema.md](docs/schema.md) said that `Z0_TRUSTED_ORIGINS` is enough for a front end of another origin. It lets a write through z0's own check; the browser still asks for CORS, which z0 does not answer for the API. [docs/ui.md](docs/ui.md) said that `contrib/identity` gives the session of the pages; it does not yet.
+- The tables `contrib/identity` tells an app to begin with (`testdata/tables.json`) let the administrator make a client but not read it, so its `client_id` was not shown and its secret could not be made (400 `unknown_reference`). The row `admin-writes-clients` has `get` and `list` now: add them to yours. Nothing was open that should not be.
 
 ## v0.6.1 - 2026-12-24
 

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -459,7 +460,9 @@ func TestAPersonSignsInWritesReadsAndSignsOut(t *testing.T) {
 		q := u.Query()
 		change(q)
 		u.RawQuery = q.Encode()
-		if a := b.do("GET", u.String(), nil); a.status != 400 || b.cookie("__Host-session") != "" {
+		one := r.browser() // as b is now: a refused answer ends the state, which is for one answer
+		maps.Copy(one.cookies, b.cookies)
+		if a := one.do("GET", u.String(), nil); a.status != 400 || one.cookie("__Host-session") != "" || one.cookie("__Host-login") != "" {
 			t.Errorf("a callback with %s: %d %s", what, a.status, a.body)
 		}
 	}
@@ -470,6 +473,14 @@ func TestAPersonSignsInWritesReadsAndSignsOut(t *testing.T) {
 	bad("the cookie of no sign-in", r.browser(), func(url.Values) {})
 
 	home := b.enter(good)
+	for name, want := range map[string]string{
+		"Content-Security-Policy": "default-src 'none'; form-action 'self' " + r.api + "; base-uri 'none'; frame-ancestors 'none'",
+		"Referrer-Policy":         "no-referrer", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
+	} {
+		if got := home.header.Get(name); got != want {
+			t.Errorf("%s: %q, want %q", name, got, want)
+		}
+	}
 	if home.status != 200 || b.cookie("__Host-login") != "" {
 		t.Fatalf("signed in: %d %s", home.status, home.body)
 	}
@@ -494,6 +505,11 @@ func TestAPersonSignsInWritesReadsAndSignsOut(t *testing.T) {
 	}
 	if a := b.do("POST", r.web+"/notes", url.Values{"text": {strings.Repeat("x", 1001)}, "csrf": {csrf(t, home)}}); a.status != 400 || !strings.Contains(a.body, "Back") {
 		t.Errorf("a note the API refuses: %d %s", a.status, a.body)
+	}
+
+	// a link from another site comes without the Strict cookie, and one click on "Sign in" is of this site again: no second session begins
+	if a := b.do("GET", r.web+"/login", nil); a.status != 303 || a.header.Get("Location") != "/" || a.header.Get("Set-Cookie") != "" {
+		t.Errorf("/login with a live session: %d %v", a.status, a.header)
 	}
 
 	// the sign-out
