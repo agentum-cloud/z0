@@ -68,15 +68,39 @@ const answer = (page: Page, how: 'fails' | 'is cut') =>
     how === 'is cut' ? route.abort() : route.fulfill({ status: 503, contentType: 'application/problem+json', body: JSON.stringify({ code: 'unavailable', status: 503, title: 'Service Unavailable', detail: 'The database is starting.' }) }),
   )
 
+/** The name of each record of a list, which is its link, in a table and on a phone. */
+const names = (page: Page) => page.locator('a[data-row]')
+
 export async function showList(page: Page): Promise<void> {
   await open(page, 'alice', '/orders')
-  await expect(page.getByRole('row')).toHaveCount(51)
-  await expect(page.getByRole('cell', { name: 'Loading' })).toHaveCount(0) // the names of the customers have come
+  await expect(names(page)).toHaveCount(50)
+  await expect(page.getByText('Loading')).toHaveCount(0) // the names of the customers have come
+}
+
+/** The list of the orders at an address that asks something, once its answer has come. */
+export async function showAsked(page: Page, asked: string): Promise<void> {
+  await open(page, 'alice', `/orders?${asked}`)
+  await expect(page.getByRole('main').getByText(/^(\d+ rows?|Rows? \d.*)$/)).toBeVisible()
+  await expect(page.getByText('Loading')).toHaveCount(0)
+}
+
+/** The list of the orders on a phone. */
+export async function showPhoneList(page: Page, asked = ''): Promise<void> {
+  await showAsked(page, asked)
+  await onPhone(page)
+  await expect(page.getByRole('list', { name: 'Records of Orders' })).toBeVisible()
+}
+
+/** Opens the panel of a filter that stands in the toolbar. */
+const showFilter = async (page: Page, name: string) => {
+  await showList(page)
+  await page.getByRole('button', { name, exact: true }).click()
+  await expect(page.getByRole('dialog', { name })).toBeVisible()
 }
 
 export async function showRecord(page: Page): Promise<void> {
   await showList(page)
-  await page.getByRole('row').nth(1).getByRole('link').click()
+  await names(page).first().click()
   await expect(page.getByRole('heading', { level: 2, name: 'Details' })).toBeVisible()
   await expect(page.getByText('Loading')).toHaveCount(0)
 }
@@ -88,7 +112,7 @@ export const SCREENS: readonly Screen[] = [
     name: 'a list with fields the person may not see',
     show: async (page) => {
       await open(page, 'carol', '/orders')
-      await expect(page.getByRole('columnheader')).toHaveText(['Number', 'Status', 'Updated'])
+      await expect(names(page)).toHaveCount(50)
     },
   },
   {
@@ -102,14 +126,14 @@ export const SCREENS: readonly Screen[] = [
     name: 'a list of the system',
     show: async (page) => {
       await open(page, 'alice', '/decisions')
-      await expect(page.getByRole('table')).toBeVisible()
+      await expect(names(page).first()).toBeVisible()
     },
   },
   {
     name: 'a record with a value of JSON',
     show: async (page) => {
       await open(page, 'alice', '/decision_versions')
-      await page.getByRole('row').nth(1).getByRole('link').click()
+      await names(page).first().click()
       await expect(page.locator('dd pre').first()).toBeVisible()
       await expect(page.getByText('Loading')).toHaveCount(0)
     },
@@ -170,13 +194,65 @@ export const SCREENS: readonly Screen[] = [
       await expect(page.getByRole('heading', { name: 'The service could not be reached' })).toBeVisible()
     },
   },
+  { name: 'a list with filters on', show: (page) => showAsked(page, 'number_prefix=SO-2026-01&status_in=paid,shipped&total_gte=20000&placed_at_null=false&sort=-updated_at') },
+  { name: 'a list at an address that does not fit it', show: (page) => showAsked(page, 'colour=%3Cimg%20src%3Dx%3E&status_in=lost&total_gte=1e9&sort=number') },
   {
-    name: 'a next page after the session has ended',
+    name: 'a list with nothing found',
+    show: async (page) => {
+      await open(page, 'alice', '/orders?number_prefix=nothing')
+      await expect(page.getByRole('heading', { name: 'Nothing matches these filters' })).toBeVisible()
+    },
+  },
+  { name: 'the filter of a status, open', show: (page) => showFilter(page, 'Status') },
+  {
+    name: 'the filter of a customer, open',
+    show: async (page) => {
+      await showFilter(page, 'Customer')
+      await expect(page.getByRole('option')).toHaveCount(12)
+    },
+  },
+  { name: 'the filter of a day, open', show: (page) => showFilter(page, 'Placed at') },
+  { name: 'the fields to filter by, open', show: (page) => showFilter(page, 'Add filter') },
+  {
+    name: 'the filter of a number, open',
+    show: async (page) => {
+      await showFilter(page, 'Add filter')
+      await page.getByRole('option', { name: 'Total' }).click()
+      await expect(page.getByLabel('From')).toBeFocused()
+    },
+  },
+  {
+    name: 'the columns, open',
+    show: async (page) => {
+      await showList(page)
+      await page.getByRole('button', { name: 'Columns' }).click()
+      await expect(page.getByRole('menu')).toBeVisible()
+    },
+  },
+  {
+    name: 'a list searched by one of two fields',
+    show: async (page) => {
+      await open(page, 'alice', '/products?sku_prefix=NW')
+      await expect(names(page)).toHaveCount(8)
+    },
+  },
+  { name: 'a list on a phone', show: (page) => showPhoneList(page) },
+  {
+    name: 'the filters of a phone, open',
+    show: async (page) => {
+      await showPhoneList(page, 'status_in=paid')
+      await page.getByRole('button', { name: /^Filters/ }).click()
+      await page.getByRole('dialog').getByRole('button', { name: /^Status/ }).click()
+      await expect(page.getByRole('option', { name: 'Paid' })).toBeVisible()
+    },
+  },
+  {
+    name: 'the choices of a filter after the session has ended, open',
     show: async (page, watch) => {
       watch.forgive(/401/)
       await showList(page)
       await page.context().clearCookies()
-      await page.getByRole('button', { name: 'Load more' }).click()
+      await page.getByRole('button', { name: 'Customer', exact: true }).click()
       await expect(page.getByRole('alert')).toContainText('Your session has ended')
     },
   },
@@ -213,8 +289,8 @@ export const SCREENS: readonly Screen[] = [
   },
 ]
 
-/** The controls of a screen. The links of the rows of a table are data, each the same as the others; any other control in a row is taken from the first. */
-export const CONTROLS = ':is(a[href], button, input, select, textarea, [role^="menuitem"]):not(td a[href], tbody tr:not(:first-child) *)'
+/** The controls of a screen. The links of the rows of a list are data, each the same as the others; any other control in a row (a week of the calendar is one) is taken from the first. */
+export const CONTROLS = ':is(a[href], button, input, select, textarea, [role^="menuitem"], [role="option"]):not([data-row], tbody tr:not(:first-child) *)'
 
 /**
  * What is wrong with the way a screen lies: the page scrolls sideways; two controls lie over each other; a control gives less than 24 by 24 CSS
@@ -230,11 +306,12 @@ export function geometry(page: Page): Promise<string[]> {
       faults.push(`the page is ${String(root.scrollWidth)}px wide in a window of ${String(root.clientWidth)}px: ${wide.map((e) => `${e.tagName}.${e.className}`).join(' | ')}`)
     }
     const scope = document.querySelector('[role="menu"], [role="dialog"]') ?? document.body
-    const controls = [...scope.querySelectorAll<HTMLElement>('a[href], button, [role^="menuitem"]')].filter((e) => e.checkVisibility() && e.getBoundingClientRect().width > 1)
+    const controls = [...scope.querySelectorAll<HTMLElement>('a[href], button, input, [role^="menuitem"], [role="option"]')].filter((e) => e.checkVisibility() && e.getBoundingClientRect().width > 1)
     if (controls.length === 0) faults.push('no control was found: nothing was measured')
     const name = (e: HTMLElement) => `"${(e.getAttribute('aria-label') ?? e.innerText).trim().slice(0, 40)}"`
 
-    const boxes = controls.map((e) => ({ e, r: e.getBoundingClientRect() }))
+    // (an option may be scrolled out of its list, and then lies under what is below the list without being there)
+    const boxes = controls.filter((e) => !e.matches('[role="option"]')).map((e) => ({ e, r: e.getBoundingClientRect() }))
     for (const [i, a] of boxes.entries()) {
       for (const b of boxes.slice(i + 1)) {
         if (a.e.contains(b.e) || b.e.contains(a.e)) continue

@@ -3,7 +3,7 @@
 
 // The pictures of the screens, for a person to look at: `sh scripts/pictures.sh <folder>`. They are no test: nothing compares them.
 import type { Page } from '@playwright/test'
-import { SCREENS, showList, test } from './page'
+import { SCREENS, expect, open, showList, test } from './page'
 
 const folder = process.env['Z0_UI_PICTURES'] ?? ''
 
@@ -19,8 +19,39 @@ const screen = (name: string) => {
   return found.show
 }
 
+/** Opens the filter of a field: its panel on a desk, its part of the sheet where the list is narrow. */
+const filter = (name: string) => async (page: Page) => {
+  await open(page, 'alice', '/orders?status_in=paid,shipped&total_gte=20000')
+  await expect(page.getByText('Rows 1 to 50. There are more.')).toBeVisible()
+  await expect(page.getByText('Loading')).toHaveCount(0)
+  const sheet = page.getByRole('button', { name: /^Filters/ })
+  if (await sheet.isVisible()) await sheet.click()
+  await page.getByRole('button', { name: new RegExp(`^${name}`) }).click()
+  await page.waitForTimeout(400) // the choices are read
+}
+
+const list = async (page: Page, asked = '') => {
+  await open(page, 'alice', `/orders${asked}`)
+  await expect(page.getByText('Rows 1 to 50. There are more.')).toBeVisible()
+  await expect(page.getByText('Loading')).toHaveCount(0)
+}
+
 const PICTURES = {
-  list: screen('a list'),
+  list: (page: Page) => list(page),
+  'filters-on': (page: Page) => list(page, '?status_in=paid,shipped&total_gte=20000&placed_at_null=false&sort=-updated_at'),
+  'filter-status': filter('Status'),
+  'filter-customer': filter('Customer'),
+  'filter-day': filter('Placed at'),
+  'nothing-found': screen('a list with nothing found'),
+  'address-left-out': screen('a list at an address that does not fit it'),
+  'end-of-page': async (page: Page) => {
+    await list(page)
+    await page.getByRole('button', { name: 'Next' }).click()
+    await expect(page.getByText('Rows 51 to 100. There are more.')).toBeVisible()
+    await page.getByRole('button', { name: 'Previous' }).scrollIntoViewIfNeeded()
+  },
+  'two-fields': screen('a list searched by one of two fields'),
+  columns: screen('the columns, open'),
   record: screen('a record'),
   masked: screen('a list with fields the person may not see'),
   empty: screen('an empty list'),
@@ -47,6 +78,7 @@ const PICTURES = {
 for (const [name, show] of Object.entries(PICTURES)) {
   for (const viewport of WINDOWS) {
     if (name === 'folded' && viewport.width < 768) continue // a phone has no folded sidebar
+    if (name === 'columns' && viewport.width < 1440) continue // nor a list with no room for a table a choice of columns
     for (const colorScheme of ['light', 'dark'] as const) {
       test.describe(() => {
         test.use({ viewport, colorScheme, deviceScaleFactor: 2 })

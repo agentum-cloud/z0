@@ -51,17 +51,6 @@ test('the name of a customer on an order opens the customer', async ({ page }) =
   await title(page, name)
 })
 
-test('the list gives all 200 orders, a page at a time', async ({ page }) => {
-  await showList(page)
-  const more = page.getByRole('button', { name: 'Load more' })
-  for (const rows of [101, 151, 201]) {
-    await more.click()
-    await expect(page.getByRole('row')).toHaveCount(rows)
-  }
-  await expect(more).toHaveCount(0)
-  await expect(page.getByText('200 rows')).toBeFocused() // the button is gone, and the focus is not lost with it
-})
-
 test('the sidebar folds to its icons and back by its button and by its edge, and stays as it was left', async ({ page }) => {
   await showList(page)
   expect(await sidebarWidth(page)).toBe(256)
@@ -266,9 +255,10 @@ for (const screen of SCREENS) {
     expect(count).toBeGreaterThan(0)
     for (let i = 0; i < count; i++) {
       const control = (await show()).nth(i)
-      const { name, link, skip, here } = await control.evaluate((e) => ({
+      const { name, link, typed, skip, here } = await control.evaluate((e) => ({
         name: `${e.getAttribute('role') ?? e.tagName} "${(e.getAttribute('aria-label') ?? (e as HTMLElement).innerText).trim()}"`,
         link: e.tagName === 'A',
+        typed: e.tagName === 'INPUT' ? ((e as HTMLInputElement).type === 'date' ? '2026-08-01' : 'SO-7') : undefined, // an input is used by typing in it
         skip: e.getAttribute('href') === '#content',
         here: e.hasAttribute('aria-current'), // the link to the page one is on leads nowhere, rightly
       }))
@@ -277,7 +267,7 @@ for (const screen of SCREENS) {
       await page.waitForTimeout(300)
       const [before, requests] = [await seen(page), asked]
       refused.length = 0
-      await (skip ? page.keyboard.press('Enter') : control.click())
+      await (skip ? page.keyboard.press('Enter') : typed === undefined ? control.click() : control.fill(typed))
       await expect.poll(async () => asked > requests || (await seen(page)) !== before, { message: `${name} does something` }).toBe(true)
       if (!link || skip) continue
       await page.waitForLoadState('networkidle')

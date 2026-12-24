@@ -1,0 +1,342 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// A person finds one order of 200 by what they know of it, by the mouse, by the keyboard alone and on a phone; and what the address promises holds: a
+// load of the page, a copied link and the back button give the same list. The order is the 101st of examples/orders/webui_test.go.
+import type { Locator, Page } from '@playwright/test'
+import { expect, onPhone, open, showAsked, showList, showPhoneList, test } from './page'
+
+const ORDER = 'SO-2026-0101'
+const FOUND = '1 row'
+const DESK = { width: 1440, height: 900 }
+
+const rows = (page: Page) => page.getByRole('row')
+const chip = (page: Page, name: string) => page.getByRole('button', { name: new RegExp(`^${name}`) }).first()
+const opened = (page: Page, name = ORDER) => expect(page.getByRole('heading', { level: 1, name })).toBeVisible()
+const asked = (page: Page) => new URL(page.url()).searchParams
+
+test('an order is found by its status, its customer and its day, with the mouse', async ({ page }) => {
+  await showList(page)
+  await chip(page, 'Status').click()
+  await page.getByRole('option', { name: 'Shipped' }).click()
+  await page.keyboard.press('Escape')
+  await expect(chip(page, 'Status')).toHaveText(/Shipped/)
+  await chip(page, 'Customer').click()
+  const customers = page.getByRole('dialog', { name: 'Customer' })
+  await customers.getByRole('combobox').fill('zo') // the first letters of "Żółta Łódź", accents aside
+  await expect(customers.getByRole('option')).toHaveCount(1)
+  await customers.getByRole('option').click()
+  await page.keyboard.press('Escape')
+  await chip(page, 'Placed at').click()
+  await page.getByLabel('From').fill('2026-09-01') // the calendar goes with it
+  await page.getByRole('button', { name: /17 September|September 17/ }).click()
+  await page.getByRole('button', { name: 'Apply' }).click()
+  await expect(chip(page, 'Placed at')).toHaveText(/1 Sept? 2026 to 17 Sept? 2026/)
+  await page.getByRole('searchbox').fill(ORDER)
+  await expect(page.getByText(FOUND, { exact: true })).toBeVisible()
+  await page.getByRole('link', { name: ORDER }).click()
+  await opened(page)
+})
+
+/** Presses Tab until the focus is on this control. */
+async function tabTo(page: Page, control: Locator): Promise<void> {
+  for (let i = 0; i < 40; i++) {
+    if (await control.evaluate((e) => e === document.activeElement)) return
+    await page.keyboard.press('Tab')
+  }
+  throw new Error('the Tab key does not reach the control')
+}
+
+test('an order is found with the keyboard alone, and the focus is never lost', async ({ page, browserName }) => {
+  test.skip(browserName === 'webkit', 'Safari leaves buttons and links out of the Tab order unless the person asks for them in its settings')
+  await showList(page)
+  await tabTo(page, chip(page, 'Status'))
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('ship')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('option', { name: 'Shipped' })).toHaveAttribute('aria-checked', 'true')
+  await page.keyboard.press('Escape')
+  await expect(chip(page, 'Status')).toBeFocused()
+  await tabTo(page, chip(page, 'Customer'))
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('zo')
+  await expect(page.getByRole('option')).toHaveCount(1)
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('option')).toHaveAttribute('aria-checked', 'true')
+  await page.keyboard.press('Escape')
+  await tabTo(page, page.getByRole('button', { name: 'Add filter' }))
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('total')
+  await page.keyboard.press('Enter')
+  await expect(page.getByLabel('From')).toBeFocused()
+  await page.keyboard.type('12000')
+  await page.keyboard.press('Tab')
+  await page.keyboard.type('13000')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Add filter' })).toBeFocused()
+  await expect(chip(page, 'Total')).toHaveText(/12000 to 13000/)
+  await expect(page.getByText(/^\d+ rows?$/)).toBeVisible()
+
+  // taken away again: the focus stays in the toolbar
+  await tabTo(page, page.getByRole('button', { name: 'Reset' }))
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Shift+Tab')
+  await expect(page.getByRole('button', { name: 'Remove the filter: Total' })).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('button', { name: 'Add filter' })).toBeFocused()
+
+  await tabTo(page, chip(page, 'Placed at'))
+  await page.keyboard.press('Enter')
+  await tabTo(page, page.getByLabel('From'))
+  await page.keyboard.type('17092026')
+  await tabTo(page, page.getByLabel('To', { exact: true }))
+  await page.keyboard.type('17092026')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText(FOUND, { exact: true })).toBeVisible()
+  await expect(chip(page, 'Placed at')).toBeFocused()
+  await tabTo(page, page.getByRole('link', { name: ORDER }))
+  await page.keyboard.press('Enter')
+  await opened(page)
+  await page.goBack()
+  await expect(page.getByRole('link', { name: ORDER })).toBeFocused()
+})
+
+test.describe('with a finger', () => {
+  test.use({ hasTouch: true })
+
+  test('an order is found on a phone, and nothing scrolls sideways', async ({ page }) => {
+    await showPhoneList(page)
+    const wide = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+    expect(await wide()).toBe(0)
+    await page.getByRole('button', { name: /^Filters/ }).tap()
+    const sheet = page.getByRole('dialog')
+    await sheet.getByRole('button', { name: 'Status' }).tap()
+    await sheet.getByRole('option', { name: 'Shipped' }).tap()
+    await sheet.getByRole('button', { name: /^Status/ }).tap()
+    await sheet.getByRole('button', { name: 'Placed at' }).tap()
+    await sheet.getByLabel('From').fill('2026-09-17')
+    await sheet.getByLabel('To', { exact: true }).fill('2026-09-17')
+    await sheet.getByRole('button', { name: 'Apply' }).tap()
+    await expect(sheet.getByText('2 filters are on.')).toBeVisible()
+    await expect(sheet.getByRole('button', { name: /^Placed at/ })).toHaveText(/17 Sept? 2026/)
+    await sheet.getByRole('button', { name: 'Show the list' }).tap()
+    await expect(page.getByRole('button', { name: /^Filters/ })).toHaveText(/2/)
+    expect(await wide()).toBe(0)
+    await page.getByRole('searchbox').fill('so-2026-01')
+    await expect(page.getByText(FOUND, { exact: true })).toBeVisible()
+    await page.getByRole('link', { name: ORDER }).tap()
+    await opened(page)
+  })
+
+  test('the whole of a cut name is read by touch, by the keyboard and by the mouse', async ({ page }) => {
+    const long = `${'Liên hiệp các tổ chức hữu nghị thành phố '.repeat(8)}(hết)`
+    await page.route('**/app/api/customers?id_in=*', async (route) => {
+      // asked for again as the page asks: this header is the browser's to write, so a route does not see it
+      const response = await route.fetch({ headers: { ...route.request().headers(), 'sec-fetch-site': 'same-origin' } })
+      const body = (await response.json()) as { _items: { name: string }[] }
+      const [first] = body._items
+      if (first !== undefined) first.name = long
+      await route.fulfill({ response, json: body })
+    })
+    await showList(page)
+    const cut = page.getByRole('button', { name: 'Show the whole text' }).first()
+    const whole = page.getByRole('dialog', { name: 'Show the whole text' })
+    await cut.tap()
+    await expect(whole).toHaveText(long)
+    await page.keyboard.press('Escape')
+    await expect(cut).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(whole).toHaveText(long)
+    await page.keyboard.press('Escape')
+    await cut.click()
+    await expect(whole).toBeVisible()
+    await expect(page).toHaveURL(/\/app\/orders$/) // the button lies over the link of the row, and is not it
+  })
+})
+
+test('a load of the page and a copied address give the same list, and Back undoes one filter at a time', async ({ page }) => {
+  await showList(page)
+  const first = () => rows(page).nth(1).getByRole('link').innerText()
+  await chip(page, 'Status').click()
+  await page.getByRole('option', { name: 'New' }).click()
+  await page.getByRole('option', { name: 'Paid' }).click()
+  await page.keyboard.press('Escape')
+  await page.getByRole('columnheader', { name: 'Updated' }).getByRole('button').click()
+  await expect(page.getByRole('columnheader', { name: 'Updated' })).toHaveAttribute('aria-sort', 'descending')
+  await expect(page.getByText('Rows 1 to 50. There are more.')).toBeVisible()
+  await page.getByRole('button', { name: 'Next' }).click()
+  await expect(page.getByText('Rows 51 to 100. There are more.')).toBeVisible()
+  const [address, name] = [page.url(), await first()]
+  expect([asked(page).get('status_in'), asked(page).get('sort')]).toEqual(['new,paid', '-updated_at'])
+
+  await page.reload()
+  await expect(page.getByText('Rows 51 to 100. There are more.')).toBeVisible()
+  expect(await first()).toBe(name)
+  await expect(chip(page, 'Status')).toHaveText(/New, Paid/)
+  await expect(page.getByRole('button', { name: 'Previous' })).toBeVisible()
+
+  const other = await page.context().newPage()
+  await other.goto(address)
+  await expect(other.getByText('50 rows, from further down the list')).toBeVisible() // nobody told this page how many are before
+  expect(await rows(other).nth(1).getByRole('link').innerText()).toBe(name)
+  await other.getByRole('button', { name: 'First page' }).click()
+  await expect(other.getByText('Rows 1 to 50. There are more.')).toBeVisible()
+  await other.close()
+
+  await page.goBack()
+  await expect(page.getByText('Rows 1 to 50. There are more.')).toBeVisible()
+  await page.goBack()
+  await expect(page.getByRole('columnheader', { name: 'Updated' })).toHaveAttribute('aria-sort', 'none')
+  await expect(chip(page, 'Status')).toHaveText(/New, Paid/)
+  await page.goBack()
+  await expect(chip(page, 'Status')).toHaveText('Status')
+  await expect(page).toHaveURL(/\/app\/orders$/)
+})
+
+test('the pages give all 200 orders, each once, and begin at their top', async ({ page }) => {
+  await showList(page)
+  const names = new Set<string>()
+  for (const place of ['1 to 50. There are more.', '51 to 100. There are more.', '101 to 150. There are more.', '151 to 200. This is the last page.']) {
+    await expect(page.getByText(`Rows ${place}`)).toBeVisible()
+    expect(await rows(page).nth(1).evaluate((e) => e.getBoundingClientRect().top)).toBeGreaterThanOrEqual(0)
+    for (const name of await page.locator('a[data-row]').allInnerTexts()) names.add(name)
+    if (!place.endsWith('last page.')) await page.getByRole('button', { name: 'Next' }).click()
+  }
+  expect(names.size).toBe(200)
+  await expect(page.getByRole('button', { name: 'Next' })).toHaveCount(0)
+})
+
+test('an answer that comes after a newer one changes nothing', async ({ page }) => {
+  await showList(page)
+  let release: () => void = () => undefined
+  const wait = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route('**/app/api/orders?number_prefix=SO-2026-00', async (route) => {
+    await wait
+    await route.continue().catch(() => undefined) // the page gave the call up
+  })
+  const box = page.getByRole('searchbox')
+  const sent = page.waitForRequest('**/app/api/orders?number_prefix=SO-2026-00')
+  await box.fill('SO-2026-00')
+  await sent
+  await expect(page.getByRole('table')).toHaveAttribute('aria-busy', 'true')
+  await expect(rows(page)).toHaveCount(51) // the rows of before stay
+  await box.fill(ORDER)
+  await expect(page.getByText(FOUND, { exact: true })).toBeVisible()
+  release()
+  await page.waitForTimeout(500)
+  await expect(page.getByText(FOUND, { exact: true })).toBeVisible()
+  await expect(box).toHaveValue(ORDER)
+  expect(asked(page).get('number_prefix')).toBe(ORDER)
+})
+
+test('two people have the columns and the filters of what each may see, in one order', async ({ page, browser, baseURL }) => {
+  await showList(page)
+  await expect(page.getByRole('columnheader')).toHaveText(['Number', 'Customer', 'Status', 'Total', 'Placed at', 'Updated']) // a small laptop: one less than there is room for on a desk
+  await page.setViewportSize(DESK)
+  await expect(page.getByRole('columnheader')).toHaveText(['Number', 'Customer', 'Status', 'Total', 'Placed at', 'Contact', 'Updated'])
+  const context = await browser.newContext({ baseURL: baseURL ?? '', ignoreHTTPSErrors: true })
+  const other = await context.newPage()
+  await open(other, 'carol', '/orders?status_in=paid&total_gte=20000')
+  await expect(other.getByRole('heading', { name: 'Nothing matches these filters' })).toBeVisible() // a hidden field reads as empty
+  await other.getByRole('button', { name: 'Remove the filter: Total' }).click()
+  await expect(other.getByRole('columnheader')).toHaveText(['Number', 'Status', 'Updated'])
+  await expect(other.getByRole('button', { name: 'Customer' })).toHaveCount(0)
+  await context.close()
+})
+
+test('columns are shown and hidden without the address, for this visit', async ({ page }) => {
+  await page.setViewportSize(DESK)
+  await showList(page)
+  const column = (name: string) => page.getByRole('columnheader', { name })
+  await page.getByRole('button', { name: 'Columns' }).click()
+  await page.getByRole('menuitemcheckbox', { name: 'Contact' }).click()
+  await page.getByRole('menuitemcheckbox', { name: 'Phone' }).click()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('columnheader')).toHaveText(['Number', 'Customer', 'Status', 'Total', 'Placed at', 'Phone', 'Updated'])
+  await expect(page).toHaveURL(/\/app\/orders$/)
+  await page.getByRole('link', { name: 'SO-2026-0001' }).click()
+  await opened(page, 'SO-2026-0001')
+  await page.getByRole('navigation', { name: 'Main menu' }).getByRole('link', { name: 'Orders' }).click()
+  await expect(column('Phone')).toBeVisible()
+  await page.reload()
+  await expect(column('Contact')).toBeVisible()
+  await expect(column('Phone')).toHaveCount(0)
+})
+
+test('a hostile address runs nothing, asks for nothing it names, and is said', async ({ page }) => {
+  const calls: string[] = []
+  page.on('request', (r) => {
+    if (r.url().includes('/app/api/orders')) calls.push(new URL(r.url()).search)
+  })
+  const evil = '<img src=x onerror=alert(1)>'
+  await showAsked(page, new URLSearchParams([[evil, evil], ['status_in', `${evil},new`], ['customer_id_in', '../../customers'], ['number_prefix', '‮evil'], ['cursor', '//evil.test/x'], ['sort', evil], ['status_in', 'paid']]).toString())
+  await expect(page.getByText(/^A part of the address does not fit this list/)).toContainText('<img src=x')
+  expect(calls).toEqual(['', '?status_in=new'])
+  expect(await page.locator('main img').count()).toBe(0)
+})
+
+test('a list one comes back to is where it was, by the back button and by the trail', async ({ page }) => {
+  await showAsked(page, 'status_in=paid')
+  const row = page.locator('a[data-row]').nth(40)
+  await row.scrollIntoViewIfNeeded()
+  await page.mouse.wheel(0, 100)
+  await page.waitForTimeout(300)
+  const [name, y] = [await row.innerText(), await page.evaluate(() => window.scrollY)]
+  expect(y).toBeGreaterThan(500)
+  let reads = 0
+  page.on('request', (r) => {
+    if (/\/app\/api\/orders(\?|$)/.test(r.url())) reads++
+  })
+  const isBack = async () => {
+    await expect(row).toBeFocused()
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(y)
+    expect(asked(page).get('status_in')).toBe('paid')
+  }
+  await row.click()
+  await opened(page, name)
+  expect(await page.evaluate(() => window.scrollY)).toBe(0)
+  await page.goBack()
+  await isBack()
+  await row.click()
+  await opened(page, name)
+  await page.getByRole('navigation', { name: 'Where you are' }).getByRole('link', { name: 'Orders' }).click()
+  await isBack()
+  expect(reads).toBe(0)
+})
+
+test('a session that ends on a list comes back to it with its filters', async ({ page, watch }) => {
+  watch.forgive(/401/)
+  await showAsked(page, 'status_in=new%2Cpaid')
+  await page.context().clearCookies()
+  await page.getByRole('button', { name: 'Next' }).click()
+  await expect(page).toHaveURL(/\/login\?return=/)
+  const back = new URL(asked(page).get('return') ?? '', 'https://app.test')
+  expect(back.pathname).toBe('/app/orders')
+  expect(back.searchParams.get('status_in')).toBe('new,paid')
+  expect(back.searchParams.get('cursor')).not.toBeNull()
+})
+
+test('a list that asks for a newer sign-in says so and leads to the login and back to its filters', async ({ page, watch }) => {
+  watch.forgive(/401/)
+  await showList(page)
+  await page.route('**/app/api/orders?*', (route) =>
+    route.fulfill({ status: 401, contentType: 'application/problem+json', headers: { 'WWW-Authenticate': 'Bearer error="insufficient_user_authentication", max_age="300"' }, body: '{"code":"insufficient_user_authentication","status":401,"title":"Unauthorized","max_age":300}' }),
+  )
+  await chip(page, 'Status').click()
+  await page.getByRole('option', { name: 'New' }).click()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('alert')).toContainText('Sign in again to go on')
+  await expect(page.getByRole('link', { name: 'Sign in again' })).toHaveAttribute('href', /return=%2Fapp%2Forders%3Fstatus_in%3Dnew/)
+  await expect(chip(page, 'Status')).toHaveText(/New/) // the filters are still in sight
+})
+
+test('a phone turned on its side keeps the list, and draws it as a table when there is room', async ({ page }) => {
+  await showPhoneList(page)
+  await onPhone(page, { width: 740, height: 390 })
+  await expect(page.getByRole('table')).toBeVisible()
+  await onPhone(page)
+  await expect(page.getByRole('list', { name: 'Records of Orders' })).toBeVisible()
+})
