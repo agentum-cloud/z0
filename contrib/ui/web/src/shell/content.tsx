@@ -38,7 +38,8 @@ export function Content({ path, trail, children }: { path: string; trail: Trail;
           <BreadcrumbList className="flex-nowrap">
             {trail.parent !== undefined && (
               <>
-                <BreadcrumbItem className="min-w-0">
+                {/* the way back keeps its place: a long name of the record is cut first */}
+                <BreadcrumbItem className="max-w-1/2 min-w-0 shrink-0">
                   <BreadcrumbLink asChild className="truncate py-1">
                     <Link to={trail.parent.path}>{trail.parent.title}</Link>
                   </BreadcrumbLink>
