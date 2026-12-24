@@ -170,7 +170,7 @@ describe('an action that runs at once', () => {
     const text = document.createElement('textarea')
     document.body.append(text)
     const goes = (at: Element, key: string) => fireEvent.keyDown(at, { key, repeat: true })
-    expect([goes(box, 'Enter'), goes(await button('Status'), ' '), goes(await button('Status'), 'Enter')]).toEqual([false, false, false]) // (a held Enter sends a form again and again too)
+    expect([goes(box, 'Enter'), goes(await button('Status'), ' '), goes(await button('Status'), 'Enter'), goes(text, 'Escape')]).toEqual([false, false, false, false]) // (a held Enter sends a form again and again too)
     expect([goes(text, 'Enter'), goes(text, ' '), goes(box, ' '), goes(document.body, ' '), goes(await button('Status'), 'ArrowDown')]).toEqual([true, true, true, true, true])
     text.remove()
   })
@@ -392,6 +392,19 @@ describe('when nobody knows whether it was done', () => {
     const text = await said()
     expect(text).toContain('We do not know whether it was done')
     expect(text).not.toContain('Not done')
+  })
+
+  it('leads to the login when "try again" asks for a newer sign-in, though the record could be read', async () => {
+    let now: Doc = order
+    open((_, n) => {
+      if (n > 0) return { status: 401, body: { status: 401, title: 'Unauthorized', code: 'insufficient_user_authentication', max_age: 300 }, headers: { 'WWW-Authenticate': 'Bearer error="insufficient_user_authentication", max_age="300"' } }
+      now = { ...order, version: 2 }
+      return problemOf(503, 'Service Unavailable', 'x', 'outcome_unknown')
+    }, { read: () => now })
+    await press('Pay')
+    await agree('Try again')
+    expect(await screen.findByRole('link', { name: 'Sign in again' })).toBeTruthy()
+    expect(await said()).toContain('We do not know whether it was done')
   })
 })
 

@@ -184,7 +184,7 @@ function telling(job: Job, trouble: Trouble, { go, press }: ReturnType<typeof ru
     }
     case 'unknown': {
       const same = now !== undefined && differences(target.fields, target.doc, now).length === 0
-      const unread = trouble.problem.status === 401 ? <ProblemPanel problem={trouble.problem} /> : <p>{t('trouble.unknown-unread')}</p>
+      const login = trouble.problem.status === 401 // the way to it, whatever the record says: without it each "try again" ends the same
       return {
         title: t('trouble.unknown'),
         away,
@@ -192,7 +192,8 @@ function telling(job: Job, trouble: Trouble, { go, press }: ReturnType<typeof ru
         body: (
           <>
             <p>{t('trouble.unknown-why', said)}</p>
-            {same ? <p>{t(versionOf(now) === versionOf(target.doc) ? 'trouble.unknown-same' : 'trouble.unknown-unseen')}</p> : (different ?? unread)}
+            {same ? <p>{t(versionOf(now) === versionOf(target.doc) ? 'trouble.unknown-same' : 'trouble.unknown-unseen')}</p> : (different ?? (login ? null : <p>{t('trouble.unknown-unread')}</p>))}
+            {login && <ProblemPanel problem={trouble.problem} />}
             <p>{t('trouble.unknown-again')}</p>
           </>
         ),
