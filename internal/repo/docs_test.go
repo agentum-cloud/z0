@@ -81,13 +81,51 @@ func TestGoBlocksAreTheExamples(t *testing.T) {
 		t.Error("README.md shows no Go")
 	}
 	for _, b := range shown {
-		rest := read(t, "examples/orders/z0/schema/order.go")
-		for part := range strings.SplitSeq(strings.TrimSpace(b[1]), "\n\n") {
-			var found bool
-			if _, rest, found = strings.Cut("\n"+rest, "\n"+part+"\n"); !found {
-				t.Errorf("README.md: not in order.go, or not after the part before it:\n%s", part)
-			}
+		partsOf(t, "README.md", b[1], "examples/orders/z0/schema/order.go")
+	}
+}
+
+// partsOf holds a block of doc to file: its parts, each a run of whole lines, with an empty line between two, are in the file in their order.
+func partsOf(t *testing.T, doc, block, file string) {
+	t.Helper()
+	rest := read(t, file)
+	for part := range strings.SplitSeq(strings.TrimSpace(block), "\n\n") {
+		var found bool
+		if _, rest, found = strings.Cut("\n"+rest, "\n"+part+"\n"); !found {
+			t.Errorf("%s: not in %s, or not after the part before it:\n%s", doc, file, part)
 		}
+	}
+}
+
+// Each TypeScript block of docs/frontend.md is parts of examples/frontend-server/server.ts, which the test of that example runs, and its JSON block is
+// the record of the client in the seed that test starts with. The page is at most 900 words without its code.
+func TestTheFrontendDocIsTheExample(t *testing.T) {
+	t.Parallel()
+	const page = "docs/frontend.md"
+	doc := read(t, page)
+	block := func(lang string) [][]string {
+		return regexp.MustCompile("(?s)```"+lang+"\n(.*?)```").FindAllStringSubmatch(doc, -1)
+	}
+	ts, js := block("ts"), block("json")
+	if len(ts) == 0 || len(js) != 1 || strings.Count(doc, "```") != 2*(len(ts)+1) {
+		t.Fatalf("%s has %d ts and %d json blocks, want some, one, and no other", page, len(ts), len(js))
+	}
+	for _, b := range ts {
+		partsOf(t, page, b[1], "examples/frontend-server/server.ts")
+	}
+	var seed []struct{ Record map[string]any }
+	if err := json.Unmarshal([]byte(read(t, "examples/frontend-server/seed.json")), &seed); err != nil {
+		t.Fatal(err)
+	}
+	var shown map[string]any
+	if err := json.Unmarshal([]byte(js[0][1]), &shown); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(seed, func(e struct{ Record map[string]any }) bool { return reflect.DeepEqual(e.Record, shown) }) {
+		t.Errorf("%s: the client is not a record of examples/frontend-server/seed.json", page)
+	}
+	if n := len(strings.Fields(regexp.MustCompile("(?s)```.*?```").ReplaceAllString(doc, ""))); n > 900 {
+		t.Errorf("%s has %d words without its code, at most 900", page, n)
 	}
 }
 

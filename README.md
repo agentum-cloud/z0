@@ -160,7 +160,7 @@ A hole in z0 is a hole in every app on it. It is also fixed once, and your app g
 ## What is missing
 
 - No outside security audit yet, and no 1.0: [stability](docs/stability.md) says what may change.
-- No admin UI: there is a page to explore the API, not an admin panel, and [a TypeScript client](contrib/ui/web/packages/sdk/README.md)
+- No admin UI: a page to explore the API, not an admin panel, and [a TypeScript client](contrib/ui/web/packages/sdk/README.md)
   to build your own screens.
 - z0 enforces the rules you write. It cannot know that you wrote the right ones, or tell a person from an AI that holds that person's
   own token.
@@ -207,6 +207,7 @@ rest, and how a rule is written, **works, but may change** before 1.0 ("Experime
 
 - [Declaring data](docs/schema.md), [rules](docs/policy.md), [workflows](docs/flow.md), [AI agents](docs/mcp.md),
   [sign-in](docs/identity.md), [operating](docs/operating.md), [plugins](docs/plugins.md), [relations](docs/relations.md),
-  [who is who](docs/who-is-who.md), [evaluating](docs/evaluating.md), [ui](docs/ui.md), [third party](THIRD_PARTY.md).
+  [who is who](docs/who-is-who.md), [evaluating](docs/evaluating.md), [ui](docs/ui.md),
+  [front ends](docs/frontend.md), [third party](THIRD_PARTY.md).
 - [Report a security problem](SECURITY.md), [contribute](CONTRIBUTING.md), [how a change is checked](docs/contributing.md).
 - License: [Apache-2.0](LICENSE).
