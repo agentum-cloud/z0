@@ -125,7 +125,8 @@ done
 ## Production
 
 This is a demo. Before real users: a real mail transport; `Z0_RESOURCE` and `Z0_ALLOWED_HOSTS` set to your name; TLS in front (the tokens are bearer secrets);
-`Config.TrustedProxies` behind a proxy, or every client shares one address; a timer that calls `id.Prune`; the roles of the database as in
+`Config.TrustedProxies` behind a proxy, or every client shares one address; a timer that calls `id.Prune`; the client `notes`, which lets
+anyone sign up and returns to `http://localhost:3000/callback`: change both; the roles of the database as in
 [docs/identity.md](../../docs/identity.md), "Operations".
 
 ## The provider through the permission tables

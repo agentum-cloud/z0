@@ -9,7 +9,7 @@ API. It is new and not finished ([stability](stability.md): Experimental).
 | the list of a resource, 50 records at a time, and each record; a field the person may not see is not there | search, filters, sorting, a choice of columns |
 | light and dark, a theme stored as data, Inter hosted by the application | another font of your choice, a screen to edit the theme |
 | a desk and a phone, the keyboard, a screen for each thing that can go wrong | creating, editing, deleting, and the actions of a record: the pages read only |
-| the sign-in and the sign-out of `contrib/identity`, or a session of your own ([below](#the-pages)) | a page to sign up, or to manage one's account |
+| the sign-in and the sign-out of `contrib/identity`, or a session of your own ([below](#the-pages)) | a page to sign up, to get back in after a forgotten password, or to manage one's account |
 
 A picture of each resource in the menu comes later too: every resource has the same icon. The words of the screens are English.
 

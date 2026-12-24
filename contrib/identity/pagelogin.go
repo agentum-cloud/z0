@@ -38,7 +38,7 @@ func WithPagesPrefix(prefix string) Option { return func(o *options) { o.prefix 
 //
 // The verifier admits the cookie of a live browser session and no other token of the module: not an access token, a refresh token or a key. Its
 // Principal is the person, with no scope and none checked (the tables alone judge a person's own login), for Config.Resource, and the claims
-// "token_kind" ("browser"), "token_id" (the id of the row), "sid", "auth_time" (Unix seconds), "amr", "email", and "name" when the application's User has
+// "token_kind" ("session"), "token_id" (the id of the row), "sid", "auth_time" (Unix seconds), "amr", "email", and "name" when the application's User has
 // a field of that name. A session last used a minute ago or more is admitted only after the table of session allows it now, with the methods and the
 // age of its login: a table that refuses it cuts it within a minute, and nothing is ended by that. A question or a write that fails is an error,
 // answered 503: never an admission, and never "not signed in".
@@ -77,7 +77,7 @@ func (m *Identity) verifySession(ctx context.Context, token string) (z0.Principa
 			return z0.Principal{}, invalidToken()
 		}
 	}
-	claims := map[string]any{"token_kind": tokenKindBrowser, "token_id": bs.id, "sid": bs.session, "auth_time": bs.authTime.Unix(), "amr": bs.amr, "email": bs.email}
+	claims := map[string]any{"token_kind": tokenKindSession, "token_id": bs.id, "sid": bs.session, "auth_time": bs.authTime.Unix(), "amr": bs.amr, "email": bs.email}
 	if bs.name != "" {
 		claims["name"] = bs.name
 	}
@@ -118,18 +118,20 @@ func (m *Identity) isReturn(request string) bool {
 	return m.paged.Load() && strings.HasPrefix(request, "/")
 }
 
-// loginAt is the address of the login that returns to the address to.
+// loginReturningTo is the address of the login that returns to the address to.
 func loginReturningTo(to string) string { return loginPath + "?return=" + url.QueryEscape(to) }
 
 // pageLogin is GET /login?return=: the login form, always, a live session too, so that a session the rows refuse meets no loop and a person who must sign
 // in again can. acr is what the page asks of the login (acr_values, RFC 9470), read for one thing: a person signed in here with no second factor, whose
-// page asks for one, is told so and offered to set one up; nothing is forced, and nothing is written.
+// page asks for one, is told so and offered to set one up, or told to sign in again first when the login is too old for that ([Identity.beginEnrol]);
+// nothing is forced, and nothing is written.
 func (m *Identity) pageLogin(w http.ResponseWriter, r *http.Request, to, acr string) {
 	p := Page{Name: "login", Status: http.StatusOK, Request: to}
 	if slices.Contains(strings.Fields(acr), acrMFA) {
 		bs, live, err := m.browser(r)
 		if err == nil && live {
-			err = m.pool.QueryRow(r.Context(), `SELECT NOT identity.factor_on($1)`, bs.actor).Scan(&p.NoFactor)
+			err = m.pool.QueryRow(r.Context(), `SELECT NOT identity.factor_on($4), NOT (`+freshBrowser+`)`, bs.digest, m.idle(r.Context()), reauthWindow.Seconds(), bs.actor).Scan(&p.NoFactor, &p.OldLogin) // #nosec G202 -- constants only
+			p.OldLogin = p.OldLogin && p.NoFactor
 		}
 		if err != nil {
 			m.busyPage(w, err)
@@ -148,16 +150,26 @@ func (m *Identity) pageLogin(w http.ResponseWriter, r *http.Request, to, acr str
 // the challenge, and the rows judge the action enrol_authenticator there, as they judge the API's. Anomaly ruled out: a challenge made beside a cut or a
 // factor turned on meanwhile. Admitted: one written just after a sign-out it did not see (READ COMMITTED); it is dead at its first read (liveEnrol).
 func (m *Identity) beginEnrol(w http.ResponseWriter, r *http.Request, to string) {
+	back := loginReturningTo(to) + "&acr_values=" + url.QueryEscape(acrMFA) // the login says why the person is there
 	bs, live, err := m.browser(r)
 	switch {
 	case err != nil:
 		m.busyPage(w, err)
 		return
 	case !live:
-		redirectSeeOther(w, loginReturningTo(to))
+		redirectSeeOther(w, back)
 		return
 	}
 	ctx, ttl := r.Context(), m.acct.loginTTL.Get(r.Context())
+	switch ok, retry, _, err := m.thr.attempt(ctx, "mfa-enrol", bs.actor, m.addr(r), true); { // the one count of the API's enrol_authenticator
+	case err != nil:
+		m.busyPage(w, err)
+		return
+	case !ok:
+		w.Header().Set("Retry-After", retryAfter(retry))
+		m.errorPage(w, http.StatusTooManyRequests, "too many attempts: try again later")
+		return
+	}
 	var challenge string
 	var again bool
 	err = z0.Do(ctx, z0.AsHandlerFor(m.self, m.who(bs)), func(dtx z0.Tx) error {
@@ -192,11 +204,11 @@ func (m *Identity) beginEnrol(w http.ResponseWriter, r *http.Request, to string)
 	case errors.Is(err, z0.ErrForbidden), errors.Is(err, z0.ErrNotFound):
 		m.errorPage(w, http.StatusForbidden, "the rules of this application do not let you set up a second factor")
 	case errors.Is(err, errCannotAct):
-		redirectSeeOther(w, loginReturningTo(to))
+		redirectSeeOther(w, back)
 	case err != nil:
 		m.busyPage(w, err)
 	case again: // an old login, an ended one, or a factor that is on by now: the login is the way on for each
-		redirectSeeOther(w, loginReturningTo(to))
+		redirectSeeOther(w, back)
 	default:
 		m.enrolPage(w, r, to, challenge, http.StatusOK, false)
 	}

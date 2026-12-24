@@ -88,7 +88,7 @@ when it is used, so a lowered limit refuses the families past it at their next r
 any query; otherwise one indexed `SELECT` by the digest, in the autocommit of the pool: no cache (a revoke stops a token at once), no wait for
 an open write transaction, and a pool or context error is returned as it is (z0 answers 503, never anonymous). A token is valid while its row
 is not revoked or expired and its user is not disabled or deleted (one statement: disabling a user stops all their tokens and keys).
-`Claims["token_kind"]` is `"access"` or `"key"`, `Claims["token_id"]` the id of the row. `Principal.Kind` and `Principal.Via` are the ones the row stores (`principal_kind`, `via`): a login is `z0.KindPerson` with no `Via`, and a row with any other word is refused; for a key it is the key's own `agent` or `service`
+`Claims["token_kind"]` is `"access"` or `"key"` (`"session"` at the pages of the application, `Identity.Session`), `Claims["token_id"]` the id of the row. `Principal.Kind` and `Principal.Via` are the ones the row stores (`principal_kind`, `via`): a login is `z0.KindPerson` with no `Via`, and a row with any other word is refused; for a key it is the key's own `agent` or `service`
 (and an agent key sets `Principal.Via` to the key's id), and `z0.KindUnknown` for a key made before the kind existed (a NULL `kind`): it must be made again, see "Upgrading from v0.3.0" in docs/identity.md. A key's `last_used_at` is written at most once a
 minute, never waiting for a lock, so a hot key is not a hot row. **WithAuth's issuer**: `id.Issuer()` is `Resource + Prefix`; the module
 serves no RFC 8414 metadata there, so a client that tries to discover an authorization server finds none until a module for that exists.

@@ -199,6 +199,7 @@ type Page struct {
 	Failed           bool
 	Username         string   // login, with Failed: the address the person typed, to show again
 	NoFactor         bool     // login: what the person asked for needs a second factor and they have none; a form that posts request and csrf alone to /mfa/enrol sets one up
+	OldLogin         bool     // login, with NoFactor: the sign-in is too old to set one up; the person signs in again first, and the form of NoFactor is not offered
 	Challenge        string   // mfa, mfa_enrol: the pending login, posted back with code (to /mfa, to /mfa/enrol) or credential (to /mfa/passkey)
 	Options          string   // login, mfa: the address ({Prefix}/login/passkey/options) a passkey ceremony asks its options of, with the body {} or {"challenge"}
 	Secret, URI      string   // mfa_enrol: the new authenticator's secret in letters (base32), and its otpauth address
@@ -247,18 +248,31 @@ func (m *Identity) page(w http.ResponseWriter, r *http.Request, p Page) {
 
 // errorPage is shown to the user for what must never be redirected: an unknown client or redirect address, a request that is gone.
 func (m *Identity) errorPage(w http.ResponseWriter, status int, msg string) {
-	m.render(w, status, "error", msg)
+	m.errorPageOf(w, status, msg, "")
 }
 
-// csrf returns the double-submit token for the hidden field and gives it to the browser: the cookie is not sent by another site (SameSite=Strict, the
-// __Host- prefix) and the form field must equal it. A browser that has a token of the right shape keeps it, with a new Max-Age, so that a second page
+// errorText is what the error page shows: the words, and the address of the login that returns to the page asked, "" when none is known.
+type errorText struct{ Message, Login string }
+
+// errorPageOf is errorPage for a form whose field request is known: a login begun by a page of the application keeps, in its link, the address that page asked.
+func (m *Identity) errorPageOf(w http.ResponseWriter, status int, msg, request string) {
+	to := ""
+	if m.isReturn(request) {
+		to = loginReturningTo(m.land(request))
+	}
+	m.render(w, status, "error", errorText{msg, to})
+}
+
+// csrf returns the double-submit token for the hidden field and gives it to the browser: a form of another site does not send the cookie (SameSite=Lax, the
+// __Host- prefix) and the form field must equal it. Not Strict: a login opened by a link of another site or a mail would come without the cookie, get a new
+// one, and break the form of the login already open. A browser that has a token of the right shape keeps it, with a new Max-Age, so that a second page
 // of the login leaves the form of the first good; any other gets a new one.
 func csrf(w http.ResponseWriter, r *http.Request) string {
 	t, _ := newToken("")
 	if ck, err := r.Cookie(cookieCSRF); err == nil && shaped(ck.Value, "") {
 		t = ck.Value
 	}
-	http.SetCookie(w, &http.Cookie{Name: cookieCSRF, Value: t, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: 3600})
+	http.SetCookie(w, &http.Cookie{Name: cookieCSRF, Value: t, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: 3600})
 	return t
 }
 

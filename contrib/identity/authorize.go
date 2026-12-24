@@ -807,7 +807,7 @@ func (m *Identity) loginPage(w http.ResponseWriter, r *http.Request) {
 func (m *Identity) postedRequest(w http.ResponseWriter, r *http.Request) (id string, areqd areq, ok bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	if err := r.ParseForm(); err != nil || !csrfOK(r) {
-		m.errorPage(w, http.StatusBadRequest, "the form is not valid: go back and try again")
+		m.errorPageOf(w, http.StatusBadRequest, "the form is not valid or has expired: go back and try again", r.PostFormValue("request"))
 		return id, areqd, false
 	}
 	if id = r.PostFormValue("request"); m.isReturn(id) {

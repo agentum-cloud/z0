@@ -444,10 +444,8 @@ u, err := ui.New(schema.All, ui.WithName("Notes"), ui.WithSession(id.Session()),
   again at each use, so it does no more than a link to that page would.
 - **Who the person is there.** A cookie of the module, `__Host-z0_session`, which z0 reads under the prefix of the pages alone and from the same origin alone. It opens the pages and nothing
   else: no key, access token or refresh token works in it, and it is no bearer token. The request runs as the person, with no scope to check: your tables decide, as after a
-  login by the API. The claims are `token_kind` (`browser`), `token_id`, `sid`, `auth_time`, `amr`, `email`, and `name` when your `User` has a field `name`.
-- **`$request.token` is empty from a page.** The kind `browser` is not one of its words, so a row that asks for the
-  [direct row](policy-reference.md#the-direct-row) (`$request.token in [session, access, key, oauth]`) refuses a person at a page. For who works from the pages, write the row
-  with `$request.kind eq person` and `not ($actor.via intersects $actor.via)`.
+  login by the API. The claims are `token_kind` (`session`), `token_id`, `sid`, `auth_time`, `amr`, `email`, and `name` when your `User` has a field `name`.
+- **`$request.token` is `session` from a page**, so the [direct row](policy-reference.md#the-direct-row) admits a person who works there as it admits their login by the API.
 - **How long.** `identity.browser.idle_ttl` and `identity.browser.absolute_ttl`. A sign-out, an end of the session elsewhere, a disable, a factor reset or the delete of the user ends it at the next
   request. Your table of `session` is asked at the login, and again whenever a session was last used a minute ago or more: a row that begins to ask a second factor stops the sessions without one within
   about a minute. When that question cannot be answered, the page says 503: nobody is let in, and nobody is signed out.

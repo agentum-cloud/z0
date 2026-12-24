@@ -11,7 +11,7 @@ import "errors"
 // (only a verifier sets them), so what a write must remember of the login (a consent: its amr and its time) is a field the handler writes
 // ([Identity.writeGrant]: consent_amr, consent_auth_time).
 func (bs bsession) claims() map[string]any {
-	return map[string]any{"amr": bs.amr, "auth_time": bs.authTime.Unix(), "token_kind": "session"}
+	return map[string]any{"amr": bs.amr, "auth_time": bs.authTime.Unix(), "token_kind": tokenKindSession}
 }
 
 // The consent itself has no question of its own: the create or widen of the grant is the handler's alone (z0.Handler.Only), made for the

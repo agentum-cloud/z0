@@ -17,10 +17,10 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Changed
 
-- The pages of `contrib/identity` (login, second step, enrolment, recovery codes, consent, sign-out, account, error) have a look: that of z0 UI's default theme, in light and dark, on a phone and a desk. Their ids and fields are the same. A password can be shown. The title of the login is still "Login Form"; its heading is "Sign in". Pages an app writes itself (`WithPageHandler`) are not touched; `Page` has two new fields, `Username` and `NoFactor`.
+- The pages of `contrib/identity` (login, second step, enrolment, recovery codes, consent, sign-out, account, error) have a look: that of z0 UI's default theme, in light and dark, on a phone and a desk. Their ids and fields are the same. A password can be shown. The title of the login is still "Login Form"; its heading is "Sign in". Pages an app writes itself (`WithPageHandler`) are not touched; `Page` has three new fields, `Username`, `NoFactor` and `OldLogin`.
 - A person's own account routes (password, address, second factor, passkeys, the end of the other sessions) take the browser session of the pages as they take an access token. A key is still made with an access token only.
 - The last use of a browser session is written, at most once a minute, only when the table of `session` allows the person then. A session it refuses is not ended, and is no longer kept alive by a visit of `/account`.
-- The CSRF cookie of the sign-in pages is kept from one page to the next, so a second login tab no longer breaks the form of the first.
+- The CSRF cookie of the sign-in pages is kept from one page to the next and is `SameSite=Lax` (it was `Strict`), so a second login tab, one opened from a mail too, no longer breaks the form of the first. A form posted by another site still does not carry it.
 - `examples/identity` is its own authorization server now: a sign-up names the client `notes`, and the token and revocation endpoints are `/token` and `/revoke`. Its README applied each migration with `psql -1`, which refuses the one that makes an index concurrently.
 
 - The menu of `contrib/ui` holds the resources given to `ui.New` first. Give it the application's own list (`schema.All`), not a list with the resources of modules in it.

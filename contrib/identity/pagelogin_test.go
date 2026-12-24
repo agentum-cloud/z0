@@ -94,7 +94,7 @@ func TestThePolicyOfAPageAllowsItsOwnStyleAlone(t *testing.T) {
 	for _, paged := range []bool{false, true} {
 		m.paged.Store(paged)
 		for name, data := range map[string]any{"login": Page{NoFactor: true, Failed: true}, "mfa": Page{Failed: true, Locked: true}, "mfa_enrol": Page{}, "recovery_codes": Page{}, "consent": Page{},
-			"account": accountPage{}, "logout": map[string]any{}, "stayed": nil, "signedout": nil, "error": "gone"} {
+			"account": accountPage{}, "logout": map[string]any{}, "stayed": nil, "signedout": nil, "error": errorText{Message: "gone"}} {
 			w := httptest.NewRecorder()
 			m.render(w, http.StatusOK, name, data)
 			body := w.Body.String()

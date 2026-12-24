@@ -21,7 +21,7 @@ import (
 // Law: Pages.account_takes_browser_session
 func ownLogin(p z0.Principal) bool {
 	kind, _ := p.Claims["token_kind"].(string)
-	return kind == tokenKindAccess || kind == tokenKindBrowser
+	return kind == tokenKindAccess || kind == tokenKindSession
 }
 
 // callerWithAccessToken reads the caller of a person's own change (POST /users/{id}/change_password, request_email_change and end_other_sessions): an access token of

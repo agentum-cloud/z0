@@ -10,7 +10,7 @@
 
 {{define "login"}}{{template "head" "Login Form"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Sign in</h1>
 {{if .NoFactor}}<div class="note" id="no_factor"><p><b>You have no second factor yet.</b> What you asked for needs a sign-in with one: a code of an authenticator app on your phone, after your password.</p>
-<form method="post" action="/mfa/enrol"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><button id="setup_button" class="second" type="submit">Set up a second factor</button></form></div>{{end}}
+{{if .OldLogin}}<p id="old_login">To set one up, sign in again here first: your sign-in is more than ten minutes old. Then ask for the same thing once more.</p></div>{{else}}<form method="post" action="/mfa/enrol"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><button id="setup_button" class="second" type="submit">Set up a second factor</button></form></div>{{end}}{{end}}
 {{if .Failed}}<p id="error" class="error" role="alert">The sign-in failed: the email or the password is wrong, or the passkey was not accepted.</p>{{end}}
 <form method="post" action="/login"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}">
 <div class="field"><label for="username">Email</label><input id="username" name="username" type="email" autocomplete="username webauthn" value="{{.Username}}" required{{if .Failed}} aria-invalid="true" aria-describedby="error"{{else if not .NoFactor}} autofocus{{end}}></div>
@@ -77,4 +77,4 @@
 
 {{define "stayed"}}{{template "head" "Still signed in"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Still signed in</h1><p id="message">You are still signed in.</p>{{template "back"}}{{template "foot"}}{{end}}
 {{define "signedout"}}{{template "head" "Signed out"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Signed out</h1><p id="message">You are signed out of this browser.</p>{{template "again"}}{{template "foot"}}{{end}}
-{{define "error"}}{{template "head" "Error"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>This did not work</h1><p id="message" role="alert">{{.}}</p>{{template "again"}}{{template "foot"}}{{end}}
+{{define "error"}}{{template "head" "Error"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>This did not work</h1><p id="message" role="alert">{{.Message}}</p>{{with .Login}}<p><a class="button second" id="signin_link" href="{{.}}">Sign in</a></p>{{else}}{{template "again"}}{{end}}{{template "foot"}}{{end}}

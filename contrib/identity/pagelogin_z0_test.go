@@ -424,7 +424,7 @@ func TestThePagesTakeOnlyABrowserSession(t *testing.T) {
 	if err := r.pool.QueryRow(t.Context(), `SELECT id::text, family, floor(extract(epoch FROM auth_time))::bigint FROM token WHERE digest = $1`, z0.DigestOf(session)).Scan(&id, &family, &auth); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]any{"token_kind": "browser", "token_id": id, "sid": family, "auth_time": float64(auth), "amr": []any{"pwd"}, "email": "ann@example.com"}
+	want := map[string]any{"token_kind": "session", "token_id": id, "sid": family, "auth_time": float64(auth), "amr": []any{"pwd"}, "email": "ann@example.com"}
 	if fmt.Sprint(p.Claims) != fmt.Sprint(want) || p.Actor != ann || p.Kind != z0.KindPerson || p.Via != "" || len(p.Scopes) != 0 || p.CheckScopes || !slices.Equal(p.Audience, []string{resource}) {
 		t.Errorf("the Principal of a page: %+v, want the claims %v", p, want)
 	}
@@ -604,12 +604,14 @@ func TestAPersonWithNoSecondFactorIsToldAndMaySetOneUp(t *testing.T) {
 	}
 	visitor := r.tab()
 	visitor.open(t, "/login?return=%2Fapp")
-	if a := begin(visitor, url.Values{}); a.code != 303 || a.to != "/login?return=%2Fapp%2Fx" {
+	if a := begin(visitor, url.Values{}); a.code != 303 || a.to != "/login?return=%2Fapp%2Fx"+acr {
 		t.Errorf("with no session: %d %q", a.code, a.to)
 	}
 	r.sql(t, `UPDATE token SET auth_time = now() - interval '11 minutes' WHERE kind = 'browser'`)
-	if a := begin(b, url.Values{}); a.code != 303 || a.to != "/login?return=%2Fapp%2Fx" {
+	if a := begin(b, url.Values{}); a.code != 303 || a.to != "/login?return=%2Fapp%2Fx"+acr {
 		t.Errorf("with an old login: %d %q", a.code, a.to)
+	} else if a = b.open(t, a.to); !strings.Contains(a.body, `id="old_login"`) || strings.Contains(a.body, `id="setup_button"`) || !strings.Contains(a.body, `id="password"`) {
+		t.Errorf("the login does not say it is too old: %d %s", a.code, a.body)
 	}
 	r.sql(t, `UPDATE token SET auth_time = now() WHERE kind = 'browser'`)
 	r.sql(t, `UPDATE users SET email_verified_at = NULL WHERE id = $1`, ann)
@@ -642,7 +644,7 @@ func TestAPersonWithNoSecondFactorIsToldAndMaySetOneUp(t *testing.T) {
 	if a = b.call(t, "POST", "/notes", `{"name":"strong"}`); a.code != 201 {
 		t.Errorf("the operation, with the factor: %d %s", a.code, a.body)
 	}
-	if a = b.open(t, "/login?return=%2Fapp"+acr); strings.Contains(a.body, `id="no_factor"`) {
+	if a = b.open(t, "/login?return=%2Fapp"+acr); strings.Contains(a.body, `id="no_factor"`) || strings.Contains(a.body, `id="old_login"`) {
 		t.Error("a person with a factor is told they have none")
 	}
 	made := enrols()
@@ -777,21 +779,25 @@ func TestAPersonsOwnRoutesTakeThePagesSession(t *testing.T) {
 	}
 }
 
-// The kind browser is none of the kinds a row's $request.token knows: a row that asks for a direct login does not match a page's session, and refuses it.
-// It fails closed: an application whose people work from the pages writes such a row by the kind person and the empty chain of agents.
-func TestARowOnTheTokenKindDoesNotMatchAPagesSession(t *testing.T) {
+// A person at a page is a direct login: a row that asks for one, by the empty chain of agents and the kind of the token, lets them act as it lets the API's
+// login. It opens no key to a page: the module refuses that whatever the row of the keys says.
+func TestTheDirectRowMatchesAPersonAtAPage(t *testing.T) {
 	t.Parallel()
 	r := newPagesRig(t, rigSpec{})
 	r.user(t, "ann@example.com")
 	b := r.signedIn(t, "ann@example.com")
 	const direct = `{"key":"direct","when":{"all":[{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.kind","eq":"person"}%s]},"then":{"effect":"allow"}}`
 	narrow(t, r.srv.URL, tableOf("note", "", fmt.Sprintf(direct, `,{"field":"$request.token","in":["session","access","key","oauth"]}`)))
-	if a := b.call(t, "POST", "/notes", `{"name":"n"}`); a.code != 403 {
-		t.Errorf("a row on the kind of the token: %d %s, want 403", a.code, a.body)
-	}
-	narrow(t, r.srv.URL, tableOf("note", "", fmt.Sprintf(direct, "")))
 	if a := b.call(t, "POST", "/notes", `{"name":"n"}`); a.code != 201 {
-		t.Errorf("a row on the kind and the chain: %d %s, want 201", a.code, a.body)
+		t.Errorf("the direct row: %d %s, want 201", a.code, a.body)
+	}
+	narrow(t, r.srv.URL, tableOf("note", "", fmt.Sprintf(direct, `,{"field":"$request.token","in":["access","key","oauth"]}`)))
+	if a := b.call(t, "POST", "/notes", `{"name":"n"}`); a.code != 403 {
+		t.Errorf("a row that names every other kind: %d %s, want 403", a.code, a.body)
+	}
+	narrow(t, r.srv.URL, tableOf("api_key", "", fmt.Sprintf(direct, `,{"field":"$request.token","in":["session","access","key","oauth"]}`), moduleEndsKeys))
+	if a := b.call(t, "POST", "/api_keys", `{"name":"k","kind":"agent","scopes":"notes:read","audience":"`+resource+`"}`); a.code != 403 || r.count(t, `SELECT count(*) FROM token WHERE kind = 'key'`) != 0 {
+		t.Errorf("a key made from a page under the direct row: %d %s, want 403 and no key", a.code, a.body)
 	}
 }
 
@@ -887,16 +893,43 @@ func TestTwoLoginTabsShareTheirToken(t *testing.T) {
 	field := regexp.MustCompile(`name="csrf" value="([^"]+)"`)
 	first := one(t, field, b.open(t, "/login?return=%2Fapp%2Fa").body)
 	second := b.open(t, "/login?return=%2Fapp%2Fb")
-	if sent := second.h.Get("Set-Cookie"); one(t, field, second.body) != first || !strings.Contains(sent, csrfCookie+"="+first) || !strings.Contains(sent, "Max-Age=3600") {
+	if sent := second.h.Get("Set-Cookie"); one(t, field, second.body) != first || !strings.Contains(sent, csrfCookie+"="+first) || !strings.Contains(sent, "Max-Age=3600") || !strings.Contains(sent, "SameSite=Lax") {
 		t.Errorf("the second page: %q", sent)
 	}
 	if a := b.form(t, "/login", url.Values{"request": {"/app/a"}, "csrf": {first}, "username": {"ann@example.com"}, "password": {pw}}); a.code != 303 || a.to != "/app/a" {
 		t.Errorf("the form of the first tab: %d %q", a.code, a.to)
 	}
+	if a := b.form(t, "/login", url.Values{"request": {"/app/a?x=1"}, "csrf": {"gone"}}); a.code != 400 || !strings.Contains(a.body, `id="signin_link" href="/login?return=%2Fapp%2Fa%3Fx%3D1"`) {
+		t.Errorf("an expired form does not lead back to its address: %d %s", a.code, a.body)
+	}
+	if a := b.form(t, "/login", url.Values{"request": {"//evil.example/app"}, "csrf": {"gone"}}); a.code != 400 || !strings.Contains(a.body, `id="signin_link" href="/login?return=%2Fapp"`) {
+		t.Errorf("an expired form with an address of another site: %d %s", a.code, a.body)
+	}
 	b.cookies[csrfCookie] = "short"
 	if one(t, field, b.open(t, "/login?return=%2Fapp").body) == "short" || b.cookies[csrfCookie] == "short" {
 		t.Error("a cookie of another shape is kept")
 	}
+}
+
+// Beginning an enrolment from a page is counted with the API's enrol_authenticator: over the limit it is a 429 that says when, and makes no challenge.
+func TestBeginningAnEnrolmentIsThrottled(t *testing.T) {
+	t.Parallel()
+	r := newPagesRig(t, rigSpec{})
+	r.user(t, "ann@example.com")
+	b := r.signedIn(t, "ann@example.com")
+	for i := range 40 {
+		a := b.send(t, "POST", "/mfa/enrol", "application/x-www-form-urlencoded", url.Values{"request": {"/app"}, "csrf": {b.cookies[csrfCookie]}}.Encode(), "Sec-Fetch-Site", "same-origin", "Origin", "http://localhost")
+		if a.code == 429 && a.h.Get("Retry-After") != "" {
+			if n := r.count(t, `SELECT count(*) FROM token WHERE kind = 'enrol'`); n != i {
+				t.Errorf("%d challenges of %d begins", n, i)
+			}
+			return
+		}
+		if a.code != 200 {
+			t.Fatalf("begin %d: %d %s", i, a.code, a.body)
+		}
+	}
+	t.Error("40 begins, none refused")
 }
 
 // The claim name is the field name of an application's own User, when it has one.
