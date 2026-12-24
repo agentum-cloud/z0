@@ -2,7 +2,7 @@ module github.com/agentum-cloud/z0/contrib/audit
 
 go 1.27.5
 
-require github.com/agentum-cloud/z0 v0.5.0
+require github.com/agentum-cloud/z0 v0.6.0
 
 require (
 	ariga.io/atlas v1.4.0 // indirect

@@ -235,5 +235,5 @@ fails when its row stops being true.
 
 - [Roadmap](docs/roadmap.md): what comes, what does not, and the four conditions of 1.0.
 - Reference: [operating](docs/operating.md), [plugins](docs/plugins.md), [relations](docs/relations.md),
-  [who is who](docs/who-is-who.md), [evaluating](docs/evaluating.md), [ui](docs/ui.md), [third party](THIRD_PARTY.md).
+  [who is who](docs/who-is-who.md), [evaluating](docs/evaluating.md), [ui](docs/ui.md), [a TypeScript client](contrib/ui/web/packages/sdk/README.md), [third party](THIRD_PARTY.md).
 - [Report a security problem](SECURITY.md), [contribute](CONTRIBUTING.md), [how a change is checked](docs/contributing.md).

@@ -5,7 +5,6 @@ scheduled) or **Not planned** (with the reason). What ships today is in [evaluat
 
 | Item | Status |
 |---|---|
-| `@z0/sdk`, the TypeScript client of the API as a package of its own, with no React | Next: a package archive you keep in your own repository; not published to a registry |
 | An admin UI built from the catalogue of operations (`contrib/ui` has a theme and a page at `/app` today, both Experimental: [ui.md](ui.md), [stability.md](stability.md) §9; its screens are paused) | Later |
 | Random tests of the Go code against the Lean model, the policy engine first (below) | Later |
 | An outside security review (how to report a hole today: [SECURITY.md](../SECURITY.md)) | Later |

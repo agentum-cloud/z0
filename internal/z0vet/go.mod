@@ -3,7 +3,7 @@ module github.com/agentum-cloud/z0/internal/z0vet
 go 1.27.5
 
 require (
-	github.com/agentum-cloud/z0 v0.5.0
+	github.com/agentum-cloud/z0 v0.6.0
 	golang.org/x/tools v0.52.0
 )
 

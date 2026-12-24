@@ -3,8 +3,8 @@ module github.com/agentum-cloud/z0/contrib/identity
 go 1.27.5
 
 require (
-	github.com/agentum-cloud/z0 v0.5.0
-	github.com/agentum-cloud/z0/contrib/mail v0.5.0
+	github.com/agentum-cloud/z0 v0.6.0
+	github.com/agentum-cloud/z0/contrib/mail v0.6.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	golang.org/x/crypto v0.60.0
