@@ -60,7 +60,9 @@ describe('App', () => {
       expect(trail()).toBe('OrdersSO-1')
     })
     expect(within(screen.getByRole('navigation', { name: 'Where you are' })).getAllByRole('link')[0]?.getAttribute('href')).toBe('/app/orders')
-    expect(document.title).toBe('SO-1 · Northwind Orders')
+    await waitFor(() => {
+      expect(document.title).toBe('SO-1 · Northwind Orders') // set by an effect, after the header is drawn
+    })
   })
 
   it('leads from the first page to the first list of the application, with no entry of its own in the history', () => {
