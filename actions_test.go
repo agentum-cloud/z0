@@ -92,7 +92,7 @@ func TestTheActionStringsAreFixed(t *testing.T) {
 		if c/100 != 2 {
 			t.Fatalf("%s: %d %s", op, c, b)
 		}
-		if got := seenSince(); !slices.Contains(got, op) || slices.ContainsFunc(got, func(s string) bool { return !slices.Contains(seven, s) && s != "erase" }) { // the rule is asked about an erase too (erase_test.go)
+		if got := seenSince(); !slices.Contains(got, op) || slices.ContainsFunc(got, func(s string) bool { return !slices.Contains(seven, s) && s != "erase" }) { // the rule is asked about an erase too (retention_test.go)
 			t.Errorf("%s: the rule was asked about %v", op, got)
 		}
 		return b

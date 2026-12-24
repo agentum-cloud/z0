@@ -449,7 +449,7 @@ func TestTheTestsOfTheReadmeExist(t *testing.T) {
 			continue
 		}
 		named := len(name.FindAllString(cells[2], -1))
-		if ok := map[string]bool{"Available": named > 0, "Experimental": named > 0, "Roadmap": named == 0}[cells[1]]; !ok {
+		if ok := map[string]bool{"Stable": named > 0, "Works, may change": named > 0, "Not built yet": named == 0}[cells[1]]; !ok {
 			t.Errorf("the status %q with %d tests: %s", cells[1], named, row)
 		}
 	}

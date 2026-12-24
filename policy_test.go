@@ -2867,7 +2867,7 @@ func TestAnyAndExistsScopeEverySurface(t *testing.T) {
 
 // ---- rows_helpers ----
 
-// The tables of the test resources: each resource of the files below has the rows of its rule in
+// The tables of the test resources: each resource named below has the rows of its rule in
 // rowsOf, and the spy of the rule that recorded what it was asked, in spyOf. They are filled here, in one place.
 
 // actorRows let an actor do anything and nobody without one.

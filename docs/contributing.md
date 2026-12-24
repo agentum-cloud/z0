@@ -58,7 +58,7 @@ npm trusts it by a trusted publisher in the settings of the package: this reposi
 only. Make it on the day of the first release that uses it: npm drops one that has published nothing within two days.
 
 The tests of the root package are one file for each subject (`policy_test.go`, `flow_wait_test.go`), because GitHub shows every file of the root above the
-README. A new test goes into the file of its subject, under the `// ---- name ----` line of what it tests, or under a new one;
+README. A new test goes into the file of its subject, under the `// ---- name ----` line of what it tests, or under a new one (`git blame -C` shows the history of a part);
 TestTheRootHasOneTestFileForEachSubject counts the files.
 
 ## The tools

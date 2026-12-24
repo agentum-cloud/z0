@@ -169,37 +169,37 @@ More: [what z0 does not protect](docs/threat-model.md).
 
 ## What works today
 
-The API, the rules and the agent tools are **Available**: a change is announced. Sign-in, workflows, approvals and most of the rest are
-**Experimental**: tested, but they may change in a minor release.
+All of it is built and tested, except the admin UI. The API, the rules and the agent tools are **Stable**: they change only with a
+warning. The rest **works, but may change** before 1.0 ("Experimental" in [stability](docs/stability.md)).
 
-<details><summary>Every feature, its status and the test that fails when it stops being true</summary>
+<details><summary>Every feature, its status and the test that holds it</summary>
 
 | What you get | Status | Test |
 |---|---|---|
-| [An API from your types](docs/schema.md): filters, pages, batches, OpenAPI | Available | TestListFiltersAndSort, TestBatchDoesEveryOperationInOrder, TestTheOpenAPINamesOfOneResource |
-| [One rule on every path](docs/policy.md), read in the write's transaction | Available | TestAPolicyIsNotBypassedByBatchOrMCP, TestAWriteRacingAnActivationIsJudgedByTheTableItReads |
-| [Closed until a table opens it](docs/policy.md#closed-by-default) | Available | TestAnAppWithNoRuleOpensNothing |
-| [Tools for AI agents (MCP)](docs/mcp.md) | Available | TestTheToolsAndWhatTheyTellAHost |
-| [A browser explorer](docs/hypermedia.md), not an admin panel; its page may change | Available | TestTheRootLinksTheExplorerAndOpenAPIAndSendsABrowserToTheExplorer |
-| [An old copy never overwrites; a request sent twice counts once](docs/lifecycle.md) | Available | TestETagAndIfMatch, TestIdempotentCreateReplays |
-| [Who made and last changed a record](docs/hypermedia.md#4-system-fields) | Available | TestSystemFields |
-| [Secrets in no answer](docs/schema.md#secret) | Available | TestSecretNeverLeaves |
-| [Secrets encrypted in the database](docs/schema.md#secret) | Experimental | TestSecretIsSealedAtRest |
-| [Migrations planned from your types](docs/operating.md#migrations) | Available | TestMigrateDiffThenCheckThenLint |
-| [Answers list the actions you may take](docs/hypermedia.md) | Experimental | TestARuleThatDeniesAMoveRefusesItAndHidesItsControl |
-| [A status changes by named steps](docs/lifecycle.md) | Experimental | TestAStrictFieldOverREST, TestTwoRacingMovesHaveOneWinner |
-| [An agent's write counts as its person's](docs/policy-reference.md#separation-of-duties-the-writers-of-a-record) | Experimental | TestNobodyPaysTheirOwnOrder, TestTheAgentOfTheCreatorIsRefusedToo |
-| [Approval by a second person](docs/policy.md#approvals) | Experimental | TestFourEyesActivation, TestSecondUseRefused |
-| [High-impact actions are marked](docs/mcp.md) | Experimental | TestAHighImpactRowIsMarkedOnEverySurface |
-| [Your code after a save, again if it fails](docs/outbox.md) | Experimental | TestAHandlerGetsOneEventPerWriteAndNoActor, TestAFailingHandlerIsCalledAgainAndItsSiblingIsNot |
-| [Flows that wait, undo and run on schedule](docs/flow.md) | Experimental | TestWaitSurvivesRestart, TestCompensateReverseOrder, TestMissedWindowRunsOnce |
-| [A history of changes](docs/audit.md) | Experimental | TestEveryOperationLeavesOneRow |
-| [Settings within limits](docs/settings.md) | Experimental | TestAWriteIsHeldToTheBoundsAndInForceAtOnce |
-| [A list of every operation](docs/schema.md#the-catalogue) | Experimental | TestTheCatalogueRouteServesTheOperationsInOrder |
-| [Files in PostgreSQL or S3](docs/schema.md#files) | Experimental | TestFilesContract, TestAppFilesInTheBucket |
-| [Sign-in by your identity provider](docs/auth.md) | Experimental | TestAuthTheVerifierCannotLetARequestThroughByFailing, TestDiscovery |
-| [Or by z0](docs/identity.md): passwords, passkeys, codes, API keys, OAuth provider | Experimental | TestLoginRequiresAVerifiedEmail, TestEveryPasskeyCeremonyRequiresUserVerification, TestMFAStepOnce, TestAKeyIsNeverWiderThanItsMinterAndNeverHoldsTheOldKeysScope, TestACodeIsIssuedOnceADenialConsumesAndAnExpiredOrSignedOutRequestIsGone |
-| [Admin UI](docs/roadmap.md) | Roadmap | none |
+| [An API from your types](docs/schema.md): filters, pages, batches, OpenAPI | Stable | TestListFiltersAndSort, TestBatchDoesEveryOperationInOrder, TestTheOpenAPINamesOfOneResource |
+| [One rule on every path](docs/policy.md), read in the write's transaction | Stable | TestAPolicyIsNotBypassedByBatchOrMCP, TestAWriteRacingAnActivationIsJudgedByTheTableItReads |
+| [Closed until a table opens it](docs/policy.md#closed-by-default) | Stable | TestAnAppWithNoRuleOpensNothing |
+| [Tools for AI agents (MCP)](docs/mcp.md) | Stable | TestTheToolsAndWhatTheyTellAHost |
+| [A browser explorer](docs/hypermedia.md), not an admin panel; its page may change | Stable | TestTheRootLinksTheExplorerAndOpenAPIAndSendsABrowserToTheExplorer |
+| [An old copy never overwrites; a request sent twice counts once](docs/lifecycle.md) | Stable | TestETagAndIfMatch, TestIdempotentCreateReplays |
+| [Who made and last changed a record](docs/hypermedia.md#4-system-fields) | Stable | TestSystemFields |
+| [Secrets in no answer](docs/schema.md#secret) | Stable | TestSecretNeverLeaves |
+| [Secrets encrypted in the database](docs/schema.md#secret) | Works, may change | TestSecretIsSealedAtRest |
+| [Migrations planned from your types](docs/operating.md#migrations) | Stable | TestMigrateDiffThenCheckThenLint |
+| [Answers list the actions you may take](docs/hypermedia.md) | Works, may change | TestARuleThatDeniesAMoveRefusesItAndHidesItsControl |
+| [A status changes by named steps](docs/lifecycle.md) | Works, may change | TestAStrictFieldOverREST, TestTwoRacingMovesHaveOneWinner |
+| [An agent's write counts as its person's](docs/policy-reference.md#separation-of-duties-the-writers-of-a-record) | Works, may change | TestNobodyPaysTheirOwnOrder, TestTheAgentOfTheCreatorIsRefusedToo |
+| [Approval by a second person](docs/policy.md#approvals) | Works, may change | TestFourEyesActivation, TestSecondUseRefused |
+| [High-impact actions are marked](docs/mcp.md) | Works, may change | TestAHighImpactRowIsMarkedOnEverySurface |
+| [Your code after a save, again if it fails](docs/outbox.md) | Works, may change | TestAHandlerGetsOneEventPerWriteAndNoActor, TestAFailingHandlerIsCalledAgainAndItsSiblingIsNot |
+| [Flows that wait, undo and run on schedule](docs/flow.md) | Works, may change | TestWaitSurvivesRestart, TestCompensateReverseOrder, TestMissedWindowRunsOnce |
+| [A history of changes](docs/audit.md) | Works, may change | TestEveryOperationLeavesOneRow |
+| [Settings within limits](docs/settings.md) | Works, may change | TestAWriteIsHeldToTheBoundsAndInForceAtOnce |
+| [A list of every operation](docs/schema.md#the-catalogue) | Works, may change | TestTheCatalogueRouteServesTheOperationsInOrder |
+| [Files in PostgreSQL or S3](docs/schema.md#files) | Works, may change | TestFilesContract, TestAppFilesInTheBucket |
+| [Sign-in by your identity provider](docs/auth.md) | Works, may change | TestAuthTheVerifierCannotLetARequestThroughByFailing, TestDiscovery |
+| [Or by z0](docs/identity.md): passwords, passkeys, codes, API keys, OAuth provider | Works, may change | TestLoginRequiresAVerifiedEmail, TestEveryPasskeyCeremonyRequiresUserVerification, TestMFAStepOnce, TestAKeyIsNeverWiderThanItsMinterAndNeverHoldsTheOldKeysScope, TestACodeIsIssuedOnceADenialConsumesAndAnExpiredOrSignedOutRequestIsGone |
+| [Admin UI](docs/roadmap.md) | Not built yet | none |
 
 </details>
 
