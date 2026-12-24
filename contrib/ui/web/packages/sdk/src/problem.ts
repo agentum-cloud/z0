@@ -113,11 +113,6 @@ export function parseProblem(status: number, statusText: string, contentType: st
   return { code: 'unreadable', status, title: statusText }
 }
 
-/** A JSON Pointer (RFC 6901) to a member of the body: where `errors` names a field. */
-export function pointer(...names: readonly string[]): string {
-  return names.map((n) => '/' + n.replaceAll('~', '~0').replaceAll('/', '~1')).join('')
-}
-
 /** The field faults of a problem by the JSON Pointer of the field (`/total`); a fault with no field (a request's, a batch's) is only in `errors`. */
 export function fieldProblems(problem: Problem): ReadonlyMap<string, readonly FieldProblem[]> {
   const out = new Map<string, FieldProblem[]>()

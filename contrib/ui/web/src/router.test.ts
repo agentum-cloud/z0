@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // @vitest-environment jsdom
-import { act, renderHook } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
-import { type Route, appPath, cameBack, matchRoute, navigate, stepNow, toHref, useLocation, useStep } from './router'
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
+import { type Route, appPath, cameBack, goBack, guardLeaving, matchRoute, navigate, stepNow, toHref, useLocation, useStep } from './router'
 
 const PAGES = ['/reports', '/deployments/rollout']
 
@@ -173,6 +173,73 @@ describe('the steps of the history', () => {
       window.history.replaceState(state, '', '/app/orders')
       expect(stepNow(), JSON.stringify(state)).toEqual({ name: '' })
     }
+  })
+
+  describe('while something typed would be lost', () => {
+    const gone = () => new Promise<void>((resolve) => {
+      window.addEventListener('popstate', () => { resolve() }, { once: true })
+    })
+    const settled = () => new Promise((resolve) => setTimeout(resolve, 60))
+
+    it('ask before a link leads away, and lead there once the person says so', () => {
+      window.history.replaceState(null, '', '/app/orders/new')
+      const { result } = renderHook(() => useLocation())
+      let go: (() => void) | undefined
+      let typed = true
+      const release = guardLeaving({ holds: () => typed, ask: (next) => { go = next } })
+      act(() => { navigate('/app/orders') })
+      expect([result.current, window.location.pathname, typeof go]).toEqual(['/app/orders/new', '/app/orders/new', 'function'])
+      act(() => { typed = false; go?.() })
+      expect(result.current).toBe('/app/orders')
+      release()
+      typed = true
+      act(() => { navigate('/app/products') })
+      expect(result.current).toBe('/app/products')
+    })
+
+    it('take back a step of the back button, tell no screen of it, and go once the person says so', async () => {
+      window.history.replaceState(null, '', '/app/orders')
+      navigate('/app/orders/new')
+      const seen: string[] = []
+      const { result } = renderHook(() => {
+        const at = useLocation()
+        seen.push(at)
+        return at
+      })
+      let go: (() => void) | undefined
+      let typed = true
+      const release = guardLeaving({ holds: () => typed, ask: (next) => { go = next } })
+      act(() => { window.history.back() })
+      await act(settled)
+      expect([window.location.pathname, result.current, typeof go]).toEqual(['/app/orders/new', '/app/orders/new', 'function'])
+      expect(new Set(seen)).toEqual(new Set(['/app/orders/new']))
+      typed = false
+      const left = gone()
+      act(() => { go?.() })
+      await act(() => left)
+      expect(result.current).toBe('/app/orders')
+      release()
+    })
+
+    it('leave a step in the page alone, as a skip link makes one', () => {
+      window.history.replaceState(null, '', '/app/orders/new')
+      const ask = vi.fn()
+      const release = guardLeaving({ holds: () => true, ask })
+      window.history.replaceState(null, '', '/app/orders/new#content')
+      window.dispatchEvent(new PopStateEvent('popstate'))
+      expect(ask).not.toHaveBeenCalled()
+      release()
+    })
+  })
+
+  it('lead back to the screen a page was opened from, or, where there is none in this tab, to the one that is given', async () => {
+    window.history.replaceState(null, '', '/app/orders?status_in=new')
+    navigate('/app/orders/1/edit')
+    goBack('/app/orders/1')
+    await waitFor(() => { expect(window.location.search).toBe('?status_in=new') })
+    window.history.replaceState(null, '', '/app/orders/1/edit') // an address that was typed
+    goBack('/app/orders/1')
+    expect(window.location.pathname).toBe('/app/orders/1')
   })
 
   it('knows a page the back button led to from one a link did', () => {

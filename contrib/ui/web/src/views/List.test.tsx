@@ -142,7 +142,7 @@ describe('the rows', () => {
   it('draw a value of a fixed set as a badge and line a number up on the right, as the API gives it', async () => {
     open(orders())
     await screen.findByRole('table')
-    expect(screen.getAllByText('New')[0]?.closest('[data-slot="badge"]')).toBeTruthy()
+    expect(within(screen.getByRole('table')).getAllByText('New')[0]?.closest('[data-slot="badge"]')).toBeTruthy()
     expect(screen.getByRole('columnheader', { name: 'Total' }).className).toContain('text-right')
     expect(screen.getByRole('cell', { name: '10' })).toBeTruthy()
   })

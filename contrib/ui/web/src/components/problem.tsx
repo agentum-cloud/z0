@@ -37,7 +37,7 @@ function SignIn({ href, children }: { href: string; children: string }) {
 }
 
 /** This page, loaded again: with no session the server sends it to the login by itself, and to another person it gives their own. */
-function SignInHere({ problem }: { problem: Problem }) {
+export function SignInHere({ problem }: { problem: Problem }) {
   return <SignIn href={window.location.pathname + window.location.search}>{t(isAnother(problem) ? 'fault.reload' : 'problem.sign-in')}</SignIn>
 }
 

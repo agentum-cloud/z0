@@ -45,8 +45,15 @@ export function isNumber(field: FieldDoc): boolean {
 }
 
 /** Whether a value is drawn as lines of JSON: an object no field type has words for. */
-export function isJSON(value: unknown): value is object {
-  return typeof value === 'object' && value !== null
+export function isJSON(field: FieldDoc, value: unknown): value is object {
+  return typeof value === 'object' && value !== null && !(field.type === 'file' && 'name' in value)
+}
+
+/** A size in the unit a person reads: `1.5 MB`. */
+export function bytes(size: number): string {
+  const units = ['byte', 'kilobyte', 'megabyte', 'gigabyte']
+  const step = Math.min(units.length - 1, size < 1 ? 0 : Math.floor(Math.log2(size) / 10))
+  return new Intl.NumberFormat(undefined, { style: 'unit', unit: units[step] ?? 'byte', unitDisplay: step === 0 ? 'long' : 'short', maximumFractionDigits: 1 }).format(size / 1024 ** step)
 }
 
 export interface Entry {
@@ -65,6 +72,8 @@ export function recordSections(fields: readonly FieldDoc[], doc: object): { read
 
 // The fields the service stamps: every record has them, but for the time of its delete.
 const STAMPS = ['id', 'created_at', 'updated_at', 'deleted_at', 'version'] as const
+/** Whether the service stamps a member on every record (docs/hypermedia.md section 4), those no screen draws among them. */
+export const isStamp = (name: string): boolean => STAMPS.some((stamp) => stamp === name) || ['created_by', 'updated_by', 'deleted_by', 'created_kind', 'created_via'].includes(name)
 
 // The kinds whose value reads as the name of a record: a text (an enum is a string with options), an address, a whole or an exact number.
 // Not a Ref (an id is never a name), a time, a file, a JSON value or a Bool.
@@ -116,7 +125,7 @@ export function recordName(fields: readonly FieldDoc[], doc: object): Name {
 const TIME = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 const DAY = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 
-/** A value as text: Yes or No for a Bool, a time and a day in the language of the browser, an object (a file, a JSON value) as its JSON. */
+/** A value as text: Yes or No for a Bool, a time and a day in the language of the browser, a file as its name and size, another object as its JSON. */
 export function formatValue(field: FieldDoc, value: unknown): string {
   switch (typeof value) {
     case 'string': {
@@ -130,7 +139,9 @@ export function formatValue(field: FieldDoc, value: unknown): string {
     case 'boolean':
       return t(value ? 'value.yes' : 'value.no')
     case 'object':
-      return value === null ? '' : JSON.stringify(value)
+      if (value === null) return ''
+      if (field.type === 'file' && 'name' in value) return 'size' in value ? `${String(value.name)} (${bytes(Number(value.size))})` : String(value.name)
+      return JSON.stringify(value)
     default:
       return ''
   }

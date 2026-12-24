@@ -15,7 +15,7 @@ const title = (page: Page, name: string) => expect(page.getByRole('heading', { l
 
 test('every place of the menu opens its list, and the name of the app leads to the first', async ({ page }) => {
   await open(page, 'alice', '')
-  await title(page, 'Customers') // the first page leads on to the first list
+  await title(page, 'Claims') // the first page leads on to the first list
   for (const place of ['Orders', 'Products', 'Customers']) {
     await menu(page).getByRole('link', { name: place }).click()
     await title(page, place)
@@ -26,7 +26,7 @@ test('every place of the menu opens its list, and the name of the app leads to t
   }
   await menu(page).getByRole('link', { name: 'Orders' }).click()
   await page.getByRole('link', { name: 'Northwind Orders' }).click()
-  await title(page, 'Customers')
+  await title(page, 'Claims')
   await page.goBack()
   await title(page, 'Orders')
 })
@@ -226,7 +226,8 @@ const seen = (page: Page) =>
         for (const name of ['aria-describedby', 'data-radix-popper-side', 'data-radix-popper-align']) e.removeAttribute(name)
         if (e.getAttribute('data-state')?.endsWith('-open') === true) e.setAttribute('data-state', 'closed')
       }
-      return [location.href, document.documentElement.className, document.activeElement?.id === 'content', body.innerHTML].join('\n')
+      const typed = [...document.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input, select, textarea')].map((e) => e.value) // (which is not in the markup)
+      return [location.href, document.documentElement.className, document.activeElement?.id === 'content', ...typed, body.innerHTML].join('\n')
     })
     .catch(() => 'on its way to another page')
 
@@ -243,6 +244,13 @@ for (const screen of SCREENS) {
     const desk = page.viewportSize() ?? { width: 1280, height: 720 }
     const show = async () => {
       await page.unrouteAll({ behavior: 'ignoreErrors' }) // the click before may have a request on its way through a route
+      // and what was typed would be there again: this page keeps no draft
+      await page
+        .evaluate(() => {
+          sessionStorage.clear()
+          Storage.prototype.setItem = () => undefined
+        })
+        .catch(() => undefined) // (the first page has no storage, and one on its way to another has no script)
       // and the page may be on its way to another (a session that ended leads to the login): it is left first, or that way crosses the next one
       await expect(async () => {
         await page.goto('about:blank')
@@ -250,7 +258,7 @@ for (const screen of SCREENS) {
       await page.context().clearCookies()
       await page.setViewportSize(desk) // the screens of a phone leave the window small
       await screen.show(page, watch)
-      return page.locator(PANEL).or(page.locator('body')).last().locator(CONTROLS).filter({ visible: true })
+      return page.locator(PANEL).or(page.locator(screen.part ?? 'body')).last().locator(CONTROLS).filter({ visible: true })
     }
     const count = await (await show()).count()
     expect(count).toBeGreaterThan(0)
@@ -259,16 +267,22 @@ for (const screen of SCREENS) {
       const { name, link, typed, skip, here } = await control.evaluate((e) => ({
         name: `${e.getAttribute('role') ?? e.tagName} "${(e.getAttribute('aria-label') ?? (e as HTMLElement).innerText).trim()}"`,
         link: e.tagName === 'A',
-        typed: e.tagName === 'INPUT' ? ((e as HTMLInputElement).type === 'date' ? '2026-08-01' : 'SO-7') : undefined, // an input is used by typing in it
+        // an input is used by typing in it, a select and a file by choosing
+        typed: e.tagName === 'INPUT' ? ({ date: '2026-08-01', 'datetime-local': '2026-08-01T10:30', file: 'file' }[(e as HTMLInputElement).type] ?? 'SO-7') : e.tagName === 'TEXTAREA' ? 'SO-7' : e.tagName === 'SELECT' ? 'select' : undefined,
         skip: e.getAttribute('href') === '#content',
-        here: e.hasAttribute('aria-current'), // the link to the page one is on leads nowhere, rightly
+        // the link to the page one is on leads nowhere, rightly, and one of a few that is chosen is chosen
+        here: e.hasAttribute('aria-current') || (e.getAttribute('role') === 'radio' && e.getAttribute('aria-checked') === 'true') || (e.textContent === 'Keep mine' && e.getAttribute('aria-pressed') === 'true'),
       }))
       if (here) continue
       await (skip ? control.focus() : control.hover())
       await page.waitForTimeout(300)
       const [before, requests] = [await seen(page), asked]
       refused.length = 0
-      await (skip ? page.keyboard.press('Enter') : typed === undefined ? control.click() : control.fill(typed))
+      if (skip) await page.keyboard.press('Enter')
+      else if (typed === undefined) await control.click()
+      else if (typed === 'file') await control.setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: Buffer.from('x') })
+      else if (typed === 'select') await control.selectOption({ index: 1 })
+      else await control.fill(typed)
       await expect.poll(async () => asked > requests || (await seen(page)) !== before, { message: `${name} does something` }).toBe(true)
       if (!link || skip) continue
       await page.waitForLoadState('networkidle')

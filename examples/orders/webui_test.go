@@ -25,8 +25,40 @@ import (
 // webDir is the web package of contrib/ui: its browser tests are in e2e/.
 const webDir = "../../contrib/ui/web"
 
+// claim is a resource of the browser tests alone, what a customer claims for a product: it has the kinds of field that the resources of the example have
+// not, so that each input of a form is used against the service.
+type claim struct{ z0.Schema }
+
+func (claim) Fields() []z0.Field {
+	return []z0.Field{
+		z0.String("number").MaxLen(20).Unique().Title().Filter().Search(),
+		z0.Enum("reason").Values("damaged", "missing", "late", "other"),
+		z0.Enum("heard_by").Values("phone", "mail").Optional().Filter(),
+		z0.Bool("urgent").Optional(),
+		z0.Bool("insured").Default(false),
+		z0.Int("parcels").Min(1).Max(99).Default(1),
+		z0.Decimal("amount", 10, 2).Min(0).Label("Amount claimed").Comment("Without tax."),
+		z0.Date("bought_on").Optional(),
+		z0.Time("found_at").Optional(),
+		z0.Text("story").Optional().MaxLen(4000),
+		z0.JSON("parts").Optional(),
+		z0.File("photo").Accept("image/png", "image/jpeg").MaxSize(1 << 20).Optional(),
+		z0.String("pin").Secret().Optional().Comment("The word the customer gives on the phone."),
+		z0.String("shop").Immutable().MaxLen(40),
+	}
+}
+
+func (claim) Edges() []z0.Edge { return []z0.Edge{z0.To("product", schema.Product{}).Optional()} }
+
+// claimSeed lets whoever made a claim do anything with it.
+const claimSeed = `[{"name":"claims","resource":"claim","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},
+	"rows":[{"key":"own","then":{"effect":"allow"},"when":{"field":"created_by","eq":{"ref":"$actor.id"}}}]}}]`
+
+// ownSchemas are the resources a person works with here, the first part of the menu.
+var ownSchemas = append(slices.Clone(schema.All), claim{})
+
 // webSchemas are the resources of this app and the two of the theme, which the menu puts with the system's.
-var webSchemas = append(slices.Clone(schema.All), ui.UITheme{}, ui.UIAppearance{})
+var webSchemas = append(slices.Clone(ownSchemas), ui.UITheme{}, ui.UIAppearance{})
 
 // people are who signs in, by the name the test's login takes. alice owns every record and may change the theme and the policy. carol may read orders,
 // their number and status alone, and has no customer of her own. dave holds no scope of a list. lan has the scopes of alice and no record: a browser
@@ -99,12 +131,13 @@ func webApp(t *testing.T) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	u, err := ui.New(schema.All, ui.WithName("Northwind Orders"), ui.WithLogout("/end_session"),
+	u, err := ui.New(ownSchemas, ui.WithName("Northwind Orders"), ui.WithLogout("/end_session"),
 		ui.WithSession(z0.Session{Cookie: "__Host-z0_session", Verify: webVerify, Login: "/login"}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := z0.New(webSchemas, u.Plugin(), webLogin(), z0.WithPool(pool), z0.WithSeed(uiSeed(t)), z0.WithSeed(ui.Seed()), z0.WithAuth(aud, webVerify, "https://idp.test"))
+	app, err := z0.New(webSchemas, u.Plugin(), webLogin(), z0.WithPool(pool), z0.WithSeed(uiSeed(t)), z0.WithSeed([]byte(claimSeed)), z0.WithSeed(ui.Seed()),
+		z0.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32)), z0.WithAuth(aud, webVerify, "https://idp.test"))
 	if err != nil {
 		t.Fatal(err)
 	}

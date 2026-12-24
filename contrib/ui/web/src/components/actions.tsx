@@ -7,10 +7,11 @@ import { Ellipsis, LoaderCircle } from 'lucide-react'
 import { Fragment, useRef, useState, useSyncExternalStore } from 'react'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
-import { type Action, actionsOf } from '../logic/actions'
+import { type Action, actionsOf, editOf } from '../logic/actions'
 import { useHypermedia } from '../logic/client'
 import { type Job, type Target, runnerOf } from '../logic/run'
-import { link } from '../sdk'
+import { type Doc, link } from '../sdk'
+import { Link } from './link'
 import { Button } from './ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from './ui/dropdown-menu'
 
@@ -30,6 +31,8 @@ const WAITING = 'aria-disabled:cursor-default aria-disabled:opacity-60'
 interface ActionMenuProps {
   target: Target
   actions: readonly Action[]
+  /** The page with the form of the record, when the person may change it and there is no other way to it here. */
+  edit?: string | undefined
   running: Job | undefined
   /** What the button is called: it shows three points. */
   label: string
@@ -39,7 +42,7 @@ interface ActionMenuProps {
 }
 
 /** The menu of the actions that have no button of their own. What takes the record away is the last, behind a line. */
-function ActionMenu({ target, actions, running, label, size, variant, className }: ActionMenuProps) {
+function ActionMenu({ target, actions, edit, running, label, size, variant, className }: ActionMenuProps) {
   const { press } = runnerOf(useHypermedia())
   const button = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)
@@ -57,9 +60,14 @@ function ActionMenu({ target, actions, running, label, size, variant, className 
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="max-w-[calc(100vw-2rem)] min-w-40">
+        {edit !== undefined && (
+          <DropdownMenuItem asChild>
+            <Link to={edit}>{t('action.edit')}</Link>
+          </DropdownMenuItem>
+        )}
         {actions.map((action, i) => (
           <Fragment key={action.name}>
-            {action.removes && i > 0 && actions[i - 1]?.removes === false && <DropdownMenuSeparator />}
+            {action.removes && (i > 0 ? actions[i - 1]?.removes === false : edit !== undefined) && <DropdownMenuSeparator />}
             <DropdownMenuItem
               variant={action.removes ? 'destructive' : 'default'}
               onSelect={() => {
@@ -113,10 +121,13 @@ export function RecordActions({ target, bar }: { target: Target; bar: boolean })
   )
 }
 
-/** The actions of a row of a list, all in one menu. It lies over the link of the row. */
-export function RowActions({ target, name }: { target: Target; name: string }) {
+/** Whether anything can be done to the record of a row. */
+export const hasRowActions = (doc: Doc): boolean => editOf(doc) !== undefined || actionsOf(doc).length > 0
+
+/** The edit and the actions of a row of a list, all in one menu. It lies over the link of the row. `path` is the page of the record. */
+export function RowActions({ target, name, path }: { target: Target; name: string; path: string }) {
   const running = useRunning(target)
-  const actions = actionsOf(target.doc)
-  if (actions.length === 0) return null
-  return <ActionMenu target={target} actions={actions} running={running} label={t('action.row', { name })} size="icon-sm" variant="ghost" className="relative z-1 text-muted-foreground" />
+  if (!hasRowActions(target.doc)) return null
+  const edit = editOf(target.doc) === undefined ? undefined : `${path}/edit`
+  return <ActionMenu target={target} actions={actionsOf(target.doc)} edit={edit} running={running} label={t('action.row', { name })} size="icon-sm" variant="ghost" className="relative z-1 text-muted-foreground" />
 }

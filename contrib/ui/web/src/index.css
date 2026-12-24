@@ -58,7 +58,7 @@
     --foot: 5rem;
   }
   /* (of what is not one of them: a padding of the page would scroll it each time one of them is pressed) */
-  [data-home]:has(> [data-over='true']) :is(a, button):not([data-over] *) {
+  :is([data-home], form):has(> [data-over='true']) :is(a, button, input, select, textarea, [tabindex='-1']):not([data-over] *) {
     scroll-margin-bottom: var(--foot);
   }
   /* What the browser draws itself (a scroll bar) is dark with the page. */

@@ -1,9 +1,9 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// The one dialog of the actions, for a record and for a row of a list alike: it asks before an action that cannot be taken back by a press, and it says why
-// one was not done, or that nobody knows, with what to do next. What was done is said by a toast (logic/run.ts).
-import { type ReactNode, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+// The one dialog of the actions, for a record and for a row of a list alike: it asks before an action that cannot be taken back by a press, or for what the
+// action takes, and it says why one was not done, or that nobody knows, with what to do next. What was done is said by a toast (logic/run.ts).
+import { useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react'
 import { t } from '../i18n'
 import { giveBack } from '../lib/focus'
 import { type Action, actionsOf, consequences, differences } from '../logic/actions'
@@ -12,13 +12,19 @@ import { useHypermedia } from '../logic/client'
 import { clip, fieldLabel, hasMember, words } from '../logic/fields'
 import { useRefLabels } from '../logic/refs'
 import { type Job, type Trouble, inDialog, runnerOf } from '../logic/run'
-import { useLocation } from '../router'
-import type { Doc, FieldDoc, Problem } from '../sdk'
+import { leave, useLocation } from '../router'
+import type { Doc, FieldDoc } from '../sdk'
 import { FieldValue } from './field-value'
+import { Form } from './form'
 import { ProblemPanel } from './problem'
-import { RelatedLinks } from './related-links'
+import { Question, type Saying } from './question'
+import { Refused } from './refused'
 import { Toasts } from './toasts'
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from './ui/alert-dialog'
+import { AlertDialog, AlertDialogAction, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from './ui/alert-dialog'
+import { Button } from './ui/button'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog'
+import { Input } from './ui/input'
+import { Label } from './ui/label'
 
 /** The most characters of the name of a record in a title, and on a button. */
 const IN_TITLE = 80
@@ -36,85 +42,136 @@ export function ActionOutcomes() {
   return (
     <>
       <output className="sr-only">{[...all.values()].some(({ phase }) => phase === 'run') ? t('action.running') : ''}</output>
-      {job !== undefined && <ActionDialog key={`${job.key} ${job.phase}`} job={job} />}
+      {job !== undefined && (job.phase === 'ask' && job.action.fields.length > 0 ? <ActionFormDialog key={job.key} job={job} /> : <ActionDialog key={`${job.key} ${job.phase}`} job={job} />)}
+      {job === undefined && <ShownOnce />}
       <Toasts />
     </>
   )
 }
 
-/** What the dialog says and offers. */
-interface Saying {
-  readonly title: string
-  readonly body: ReactNode
-  /** The word of the button that does nothing. */
-  readonly away: string
-  /** The button that does something, when there is something to do. */
-  readonly next?: Next
-}
-
-interface Next {
-  readonly label: string
-  readonly removes: boolean
-  readonly run: () => void
-}
-
-/** How long the button that does something takes no press: a dialog opens under the finger, and the second tap of a double tap comes within it. */
-const UNREAD_MS = 500
-
-/** The button that does something. It is there at once, and pale until the person can have seen what it does. */
-function Yes({ next }: { next: Next }) {
-  const [ready, setReady] = useState(false)
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setReady(true)
-    }, UNREAD_MS)
-    return () => {
-      clearTimeout(timer)
-    }
-  }, [])
+function ActionDialog({ job }: { job: Job }) {
+  const runner = runnerOf(useHypermedia())
   return (
-    <AlertDialogAction
-      variant={next.removes ? 'destructive' : 'default'}
-      aria-disabled={!ready}
-      className="transition-opacity aria-disabled:cursor-wait aria-disabled:opacity-40"
-      onClick={(event) => {
-        if (ready) next.run()
-        else event.preventDefault() // (which keeps the dialog open)
+    <Question
+      saying={job.trouble === undefined ? asking(job, runner.go) : telling(job, job.trouble, runner)}
+      onAway={() => {
+        runner.dismiss(job)
       }}
-    >
-      <bdi>{next.label}</bdi>
-    </AlertDialogAction>
+      onClosed={() => {
+        giveBack(job.from)
+      }}
+    />
   )
 }
 
-function ActionDialog({ job }: { job: Job }) {
+/** An action that takes values: the form of them, in a dialog, over what will happen. */
+function ActionFormDialog({ job }: { job: Job }) {
   const runner = runnerOf(useHypermedia())
-  const { title, body, away, next } = job.trouble === undefined ? asking(job, runner.go) : telling(job, job.trouble, runner)
+  const { action, name, target } = job
+  const dismiss = t('action.dismiss')
   return (
-    <AlertDialog
+    <Dialog
       open
       onOpenChange={() => {
-        runner.dismiss(job)
+        leave(() => {
+          runner.dismiss(job)
+        })
       }}
     >
-      <AlertDialogContent
+      <DialogContent
+        showCloseButton={false}
+        aria-describedby={undefined}
         className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           giveBack(job.from)
         }}
       >
+        <DialogHeader className="min-w-0 text-left">
+          <DialogTitle className="min-w-0 leading-snug wrap-anywhere">
+            <bdi>{action.control.high_impact === true ? t('action.ask', { action: action.label, name: clip(name, IN_TITLE) }) : t('action.verb', { action: action.label, name: clip(name, IN_TITLE) })}</bdi>
+          </DialogTitle>
+        </DialogHeader>
+        <Form
+          draft={`${job.key} ${action.name}`}
+          operation="action"
+          name={name}
+          fields={action.fields}
+          doc={target.doc}
+          shown={target.fields}
+          control={action.control}
+          again={(now) => actionsOf(now).find((one) => one.name === action.name)?.control}
+          word={verb(action, name)}
+          away={action.label === dismiss ? t('action.back') : dismiss}
+          inDialog
+          onDone={(now) => {
+            runner.finish(job, now)
+          }}
+          onAway={() => {
+            runner.dismiss(job)
+          }}
+        >
+          {consequences(action, target.fields, target.doc).map((line) => (
+            <p key={line} className="text-sm wrap-anywhere text-muted-foreground">
+              {line}
+            </p>
+          ))}
+        </Form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** What a service shows once, such as a key it has made: it is on no page afterwards, so it is put away by the button that says so and by nothing else. */
+function ShownOnce() {
+  const { once } = runnerOf(useHypermedia())
+  const shown = useSyncExternalStore(once.subscribe, once.get)
+  const id = useId()
+  const [copied, setCopied] = useState<string>()
+  if (shown === undefined) return null
+  return (
+    <AlertDialog open>
+      <AlertDialogContent
+        onEscapeKeyDown={(event) => {
+          event.preventDefault()
+        }}
+      >
         <AlertDialogHeader className="min-w-0 place-items-start text-left">
           <AlertDialogTitle className="min-w-0 wrap-anywhere">
-            <bdi>{title}</bdi>
+            <bdi>{t('once.title', { name: clip(shown.name, IN_TITLE) })}</bdi>
           </AlertDialogTitle>
-          <AlertDialogDescription asChild>
-            <div className="flex w-full min-w-0 flex-col gap-3 wrap-anywhere">{body}</div>
-          </AlertDialogDescription>
+          <AlertDialogDescription>{t('once.why')}</AlertDialogDescription>
         </AlertDialogHeader>
+        {shown.values.map(([name, value]) => (
+          <div key={name} className="flex min-w-0 flex-col gap-2">
+            <Label htmlFor={`${id} ${name}`}>{words(name)}</Label>
+            <div className="flex gap-2">
+              <Input id={`${id} ${name}`} readOnly value={value} className="font-mono" />
+              <Button
+                variant="outline"
+                onClick={() => {
+                  navigator.clipboard.writeText(value).then(
+                    () => {
+                      setCopied(name)
+                    },
+                    () => undefined, // the browser refused it: the value is there to be copied by hand
+                  )
+                }}
+              >
+                {t(copied === name ? 'once.copied' : 'once.copy')}
+              </Button>
+            </div>
+          </div>
+        ))}
         <AlertDialogFooter>
-          <AlertDialogCancel>{away}</AlertDialogCancel>
-          {next !== undefined && <Yes next={next} />}
+          <AlertDialogAction
+            onClick={() => {
+              setCopied(undefined)
+              once.set(undefined)
+            }}
+          >
+            {t('once.kept')}
+          </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
@@ -205,36 +262,6 @@ function telling(job: Job, trouble: Trouble, { go, press }: ReturnType<typeof ru
       return { title: t('trouble.not-done', said), away, body: <ProblemPanel problem={trouble.problem} /> }
     case 'refused':
       return { title: t('trouble.not-done', said), away, body: <Refused problem={trouble.problem} doc={target.doc} /> }
-  }
-}
-
-/** Why the service refused, in words for the person who asked; a refusal this page has no words for is said in the service's own (the text of a Hook is one). */
-function Refused({ problem, doc }: { problem: Problem; doc: Doc }) {
-  switch (problem.code) {
-    case 'referenced':
-      return (
-        <>
-          <p>{t('trouble.referenced')}</p>
-          <RelatedLinks doc={doc} />
-        </>
-      )
-    case 'last_owner':
-      return <p>{t('trouble.last-owner')}</p>
-    case 'not_found':
-      return <p>{t('trouble.gone')}</p>
-    case 'forbidden':
-    case 'undetermined':
-    case 'insufficient_scope':
-      return (
-        <>
-          <p>{t('trouble.forbidden')}</p>
-          {/* the key of a deny row is named for what the person has to do ("needs-two-approvals", docs/policy.md), so it is said in words */}
-          {problem.row !== undefined && problem.row !== '' && <p>{t('trouble.rule', { rule: words(problem.row.replaceAll('-', '_')) })}</p>}
-          {problem.scope !== undefined && <p>{t('trouble.scope', { scope: problem.scope })}</p>}
-        </>
-      )
-    default:
-      return <ProblemPanel problem={problem} />
   }
 }
 

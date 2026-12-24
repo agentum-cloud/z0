@@ -3,7 +3,7 @@
 
 // The pictures of the screens, for a person to look at: `sh scripts/pictures.sh <folder>`. They are no test: nothing compares them.
 import type { Page } from '@playwright/test'
-import { SCREENS, type Screen, expect, make, open, restoreOf, showList, showOrder, test } from './page'
+import { SCREENS, type Screen, expect, field, make, open, restoreOf, send, showEdit, showList, showOrder, test } from './page'
 
 const folder = process.env['Z0_UI_PICTURES'] ?? ''
 
@@ -106,6 +106,39 @@ const PICTURES = {
     await page.getByRole('button', { name: `Delete ${name}` }).click()
     await expect(restoreOf(page)).toBeVisible()
     await page.waitForTimeout(400)
+  },
+  'form-new': screen('a new order'),
+  'form-every-kind': screen('a new claim, which has every kind of field'),
+  'form-every-kind-below': async (page: Page, watch: Parameters<Screen['show']>[1]) => {
+    await screen('a new claim, which has every kind of field')(page, watch)
+    await field(page, 'Parts').fill('{"serial": 9007199254740993}')
+    await field(page, 'Photo').setInputFiles({ name: 'ảnh vỡ.png', mimeType: 'image/png', buffer: Buffer.alloc(300_000, '\x89PNG\r\n\x1a\n', 'latin1') })
+    await expect(page.getByText(/^ảnh vỡ.png \(/)).toBeVisible()
+    await page.evaluate(() => {
+      window.scrollTo(0, 10_000)
+    })
+  },
+  'form-faults': screen('a form with a fault at every field'),
+  'form-edit': screen('an edit'),
+  'form-both-changed': screen('an edit of a record that somebody changed first'),
+  'form-both-changed-below': async (page: Page, watch: Parameters<Screen['show']>[1]) => {
+    await screen('an edit of a record that somebody changed first')(page, watch)
+    await page.getByText('Somebody else has changed this too').last().scrollIntoViewIfNeeded()
+  },
+  'form-unknown': screen('a form nobody knows the end of'),
+  'form-signed-out': screen('a form whose session has ended'),
+  'form-draft': screen('a form that has back what was typed'),
+  'form-leave': screen('the question before what was typed is left, open'),
+  'form-choices': screen('the choices of a record for a form, open'),
+  'form-action': screen('an action that takes a value, open'),
+  'form-not-offered': screen('an edit of a record that cannot be changed'),
+  'form-refused': async (page: Page, watch: Parameters<Screen['show']>[1]) => {
+    watch.forgive(/403/)
+    await showEdit(page)
+    await field(page, 'Total').fill('7')
+    await page.route('**/app/api/orders/*', (route) => (route.request().method() === 'PATCH' ? route.fulfill({ status: 403, contentType: 'application/problem+json', body: '{"status":403,"title":"Forbidden","code":"forbidden","row":"needs-a-second-person"}' }) : route.continue()))
+    await send(page, 'Save')
+    await expect(page.getByRole('alert')).toBeVisible()
   },
   masked: screen('a list with fields the person may not see'),
   empty: screen('an empty list'),

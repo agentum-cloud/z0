@@ -1,0 +1,634 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// @vitest-environment jsdom
+// The forms, in the whole app, against documents of the kind the example app answers (exchanges.json of the SDK).
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { toast } from 'sonner'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import golden from '../../testdata/config.golden.json'
+import exchanges from '../packages/sdk/src/__fixtures__/exchanges.json'
+import { standInForABrowser } from './__fixtures__/browser'
+import { type Answer, type Asked, collectionOf, problemOf, serve } from './__fixtures__/service'
+import { App } from './app'
+import type { UIConfig } from './config'
+import { navigate } from './router'
+
+const config: UIConfig = { ...golden, menus: [{ group: '', system: false, links: [{ path: '/orders', label: 'Orders' }, { path: '/customers', label: 'Customers' }] }] }
+
+type Members = Record<string, unknown>
+const order = exchanges.record.response.body // SO-1, new, version 1, of a customer
+const list = exchanges['list-page-1'].response.body
+const { id } = order
+const ADA = order.customer_id
+const BOB = '11111111-1111-4111-8111-111111111111'
+const CUSTOMER_FIELDS = [{ name: 'name', type: 'string', title: true, required: true }]
+const CUSTOMER_SEARCH = { search: { method: 'GET', href: '/customers', fields: [{ name: 'name_contains', type: 'string' }] } }
+const customers = [{ id: ADA, name: 'Ada' }, { id: BOB, name: 'Bob & Söhne' }]
+/** The order at a later version, with the headers of its controls. */
+const later = (version: number, members: Members): Members => ({ ...(JSON.parse(JSON.stringify(order).replaceAll('\\"1.z0\\"', `\\"${String(version)}.z0\\"`)) as Members), version, ...members })
+
+beforeEach(() => {
+  standInForABrowser()
+  window.innerWidth = 1280
+  window.sessionStorage.clear()
+  fireEvent.keyDown(window, { key: 'Shift' }) // somebody is at the page, whoever signed out of the one before
+})
+afterEach(() => {
+  toast.dismiss()
+  cleanup()
+})
+
+interface Service {
+  write?: (asked: Asked, n: number) => Answer | Promise<Answer>
+  read?: () => Members
+  fields?: readonly object[]
+  controls?: object
+  mark?: string
+}
+
+const bodyOf = ({ init: { body } }: Asked) => (typeof body === 'string' ? (JSON.parse(body) as unknown) : body)
+
+/** Opens a page of an app whose writes are answered by `write`; the order reads as `read()` says, and a new one takes `fields`. */
+function open(path: string, { write = () => ({ body: order }), read = () => order, fields = list._fields, controls = {}, mark = config.user.mark }: Service = {}) {
+  window.history.replaceState(null, '', `/app${path}`)
+  let n = 0
+  const { transport, asked } = serve((a) => {
+    if (a.init.method !== 'GET') return write(a, n++)
+    if (a.path === '/orders') return { body: { ...list, _fields: fields, _controls: { ...list._controls, ...controls } } }
+    if (a.path.startsWith('/orders/')) return { body: read() }
+    if (a.path === '/customers') {
+      const text = a.query.get('name_contains')?.toLowerCase()
+      const ids = a.query.get('id_in')?.split(',')
+      return collectionOf('/customers', CUSTOMER_FIELDS, customers.filter((one) => (text === undefined || one.name.toLowerCase().includes(text)) && (ids === undefined || ids.includes(one.id))), undefined, CUSTOMER_SEARCH)
+    }
+    return collectionOf(a.path, CUSTOMER_FIELDS, [])
+  })
+  render(<App config={{ ...config, user: { ...config.user, mark } }} transport={transport} />)
+  const sent = () => asked.filter((a) => a.init.method !== 'GET')
+  return { asked, sent, bodies: () => sent().map(bodyOf), keys: () => sent().map((a) => new Headers(a.init.headers).get('Idempotency-Key')) }
+}
+
+const NEW = '/orders/new'
+const EDIT = `/orders/${id}/edit`
+const field = (name: string | RegExp) => screen.findByLabelText(name)
+const button = (name: string | RegExp) => screen.findByRole('button', { name })
+/** Types into a field and leaves it, as a person does. */
+const type = async (name: string | RegExp, text: string) => {
+  const input = await field(name)
+  input.focus()
+  fireEvent.change(input, { target: { value: text } })
+  fireEvent.blur(input)
+  return input
+}
+/** Chooses a customer by a part of their name. */
+const customer = async (part: string, name: string) => {
+  fireEvent.click(await screen.findByRole('combobox', { name: /^Customer/ }))
+  fireEvent.change(await screen.findByPlaceholderText('Type a part of the name'), { target: { value: part } })
+  fireEvent.click(await screen.findByRole('option', { name }))
+}
+/** Presses a button of the form once it takes a press. */
+const press = async (name: string) => {
+  const found = await button(name)
+  await waitFor(() => { expect(found.getAttribute('aria-disabled')).toBe('false') }, { timeout: 3000 })
+  fireEvent.click(found, { detail: 1 })
+}
+const settled = (ms = 30) => act(() => new Promise((resolve) => setTimeout(resolve, ms)))
+/** What is said to be wrong with a field, by the text its input is joined to. */
+const faultOf = (input: HTMLElement) => [input.getAttribute('aria-invalid'), ...(input.getAttribute('aria-describedby') ?? '').split(' ').filter((one) => one.endsWith('wrong')).map((one) => document.getElementById(one)?.textContent)]
+const changed = () => problemOf(412, 'Precondition Failed', 'the record changed since the If-Match version; fetch it again', 'precondition_failed')
+const value = (input: HTMLElement) => (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement || input instanceof HTMLSelectElement ? input.value : '')
+
+describe('a form is there', () => {
+  it('as “New” on a list and “Edit” on a record and in the menu of its row, where the document has the control', async () => {
+    open('/orders')
+    expect((await screen.findByRole('link', { name: 'New in Orders' })).getAttribute('href')).toBe('/app/orders/new')
+    const [menu] = await screen.findAllByRole('button', { name: /^Actions: / })
+    if (menu !== undefined) fireEvent.keyDown(menu, { key: 'Enter' })
+    expect((await screen.findByRole('menuitem', { name: 'Edit' })).getAttribute('href')).toMatch(/^\/app\/orders\/[\da-f-]{36}\/edit$/)
+    cleanup()
+    open(`/orders/${id}`)
+    expect((await screen.findByRole('link', { name: 'Edit' })).getAttribute('href')).toBe(`/app/orders/${id}/edit`)
+  })
+
+  it('and nowhere else: the page of one then says why it has none', async () => {
+    const only = { ...order, _controls: { pay: order._controls.pay } }
+    open(`/orders/${id}`, { read: () => only })
+    await button('Pay')
+    expect(screen.queryByRole('link', { name: 'Edit' })).toBeNull()
+    cleanup()
+    open(EDIT, { read: () => only })
+    expect(await screen.findByRole('heading', { level: 1, name: 'SO-1 cannot be changed now' })).toBeTruthy()
+    cleanup()
+    open(NEW, { controls: { create: undefined } })
+    expect(await screen.findByRole('heading', { level: 1, name: 'You may not add a record here' })).toBeTruthy()
+  })
+})
+
+describe('a new record', () => {
+  it('takes each field by its type, calls what may be left out optional, and asks for nothing an action sets', async () => {
+    open(NEW, { fields: [...list._fields, { name: 'due', type: 'date' },{ name: 'paid', type: 'bool' }, { name: 'size', type: 'string', options: ['s', 'm', 'l', 'xl'], required: true }, { name: 'pin', type: 'string', writeOnly: true }, { name: 'extra', type: 'json' }, { name: 'price', type: 'decimal', precision: 10, scale: 2, minimum: 0 }] })
+    expect(await screen.findByRole('heading', { level: 1, name: 'New in Orders' })).toBeTruthy()
+    const about = async (name: string | RegExp) => {
+      const input = await field(name)
+      return [input.tagName, input.getAttribute('type'), input.getAttribute('inputmode'), input.hasAttribute('required')]
+    }
+    expect(await about('Number')).toEqual(['INPUT', 'text', null, true])
+    expect(await about(/^Total/)).toEqual(['INPUT', 'text', 'numeric', false])
+    expect(await about(/^Price/)).toEqual(['INPUT', 'text', 'decimal', false])
+    expect(await about(/^Placed at/)).toEqual(['INPUT', 'datetime-local', null, false])
+    expect(await about(/^Due/)).toEqual(['INPUT', 'date', null, false])
+    expect(await about(/^Contact/)).toEqual(['INPUT', 'text', 'email', false])
+    expect(await about(/^Phone/)).toEqual(['INPUT', 'text', 'tel', false])
+    expect(await about(/^Note/)).toEqual(['TEXTAREA', null, null, false])
+    expect(await about(/^Pin/)).toEqual(['INPUT', 'password', null, false])
+    expect(await about('Size')).toEqual(['SELECT', null, null, true])
+    const paid = screen.getByRole('radiogroup', { name: /^Paid/ })
+    expect(within(paid).getAllByRole('radio').map((one) => one.getAttribute('aria-checked'))).toEqual(['false', 'false', 'true']) // yes, no, and nothing
+    expect(screen.queryByText('Status')).toBeNull()
+    expect((await field('Number')).closest('[data-slot="field"]')?.textContent).toBe('Number')
+    expect((await field(/^Total/)).closest('[data-slot="field"]')?.textContent).toBe('Totaloptional')
+    expect(document.activeElement).toBe(await field('Number')) // the first field, for who goes on typing
+  })
+
+  it('is not found fault with while it is typed first, nor by passing a field by; then each fault is at its field, and the focus at the first', async () => {
+    const { sent } = open(NEW)
+    const total = await field(/^Total/)
+    total.focus()
+    fireEvent.change(total, { target: { value: 'x' } })
+    await settled()
+    expect(faultOf(total)).toEqual(['false'])
+    fireEvent.blur(total)
+    await waitFor(() => { expect(faultOf(total)).toEqual(['true', 'Write a whole number with no marks in it, such as 1200.']) })
+    fireEvent.change(total, { target: { value: '12' } })
+    await waitFor(() => { expect(faultOf(total)).toEqual(['false']) }) // and from then on as it is typed
+
+    const number = await field('Number')
+    number.focus()
+    fireEvent.blur(number)
+    await settled()
+    expect(faultOf(number)).toEqual(['false'])
+    await press('Create')
+    await waitFor(() => { expect(faultOf(number)).toEqual(['true', 'Fill this in.']) })
+    expect(faultOf(screen.getByRole('combobox', { name: /^Customer/ }))).toEqual(['true', 'Choose one.'])
+    await waitFor(() => { expect(document.activeElement).toBe(number) })
+    expect(sent()).toEqual([])
+  })
+
+  it('is sent with what was given and one key, opens, and is said', async () => {
+    const { bodies, keys, asked } = open(NEW, { write: () => ({ status: 201, body: order }) })
+    await type('Number', 'SO-1')
+    await type(/^Total/, '10')
+    fireEvent.keyDown(screen.getByRole('combobox', { name: /^Customer/ }), { key: 'a' }) // a letter typed on it opens it with that letter
+    const box = await screen.findByPlaceholderText('Type a part of the name')
+    expect(value(box)).toBe('a')
+    fireEvent.change(box, { target: { value: 'ad' } })
+    await waitFor(() => { expect(asked.flatMap((a) => a.query.get('name_contains') ?? [])).toEqual(['a', 'ad']) }) // found by the service, by the parameter its own list has
+    fireEvent.click(await screen.findByRole('option', { name: 'Ada' }))
+    expect(screen.getByRole('combobox', { name: /^Customer/ }).textContent).toBe('Ada')
+    await press('Create')
+    expect(await screen.findByText('SO-1 is created')).toBeTruthy()
+    await waitFor(() => { expect(window.location.pathname).toBe(`/app/orders/${id}`) })
+    expect(bodies()).toEqual([{ number: 'SO-1', total: 10, customer_id: ADA }])
+    expect(keys()[0]).toHaveLength(36)
+  })
+
+  it('is sent once by a double press, a second click of it and a held key', async () => {
+    let answer: (a: Answer) => void = () => undefined
+    const { sent } = open(NEW, { write: () => new Promise((resolve) => { answer = resolve }) })
+    await type('Number', 'SO-1')
+    await customer('ad', 'Ada')
+    await press('Create')
+    const working = await button('Working…')
+    fireEvent.click(working, { detail: 1 })
+    fireEvent.click(working, { detail: 2 })
+    fireEvent.keyDown(await field('Number'), { key: 'Enter', ctrlKey: true })
+    await settled()
+    expect(sent()).toHaveLength(1)
+    answer({ status: 201, body: order })
+    expect(await screen.findByText('SO-1 is created')).toBeTruthy()
+    expect(sent()).toHaveLength(1)
+  })
+
+  it('is followed by the next one for who enters many, with nothing left of the one before and a key of its own', async () => {
+    const { bodies, keys } = open(NEW, { write: () => ({ status: 201, body: order }) })
+    for (const number of ['SO-1', 'SO-2']) {
+      await type('Number', number)
+      await customer('bob', 'Bob & Söhne')
+      await press('Create and add another')
+      await waitFor(async () => { expect(value(await field('Number'))).toBe('') })
+      expect(screen.getByRole('combobox', { name: /^Customer/ }).textContent).toBe('Choose…')
+      await waitFor(async () => { expect(document.activeElement).toBe(await field('Number')) })
+    }
+    expect(window.location.pathname).toBe('/app/orders/new')
+    expect(bodies()).toEqual([{ number: 'SO-1', customer_id: BOB }, { number: 'SO-2', customer_id: BOB }])
+    expect(new Set(keys()).size).toBe(2)
+  })
+
+  it('is sent by Ctrl or Cmd and Enter, and by no Enter alone: a code that is scanned ends with one', async () => {
+    const { sent } = open(NEW, { write: () => ({ status: 201, body: order }) })
+    const number = await type('Number', 'SO-1')
+    await customer('ad', 'Ada')
+    await waitFor(async () => { expect((await button('Create')).getAttribute('aria-disabled')).toBe('false') })
+    fireEvent.keyDown(number, { key: 'Enter' })
+    const form = number.closest('form')
+    if (form !== null) fireEvent.submit(form)
+    await settled()
+    expect(sent()).toEqual([])
+    fireEvent.click(screen.getByRole('combobox', { name: /^Customer/ })) // the choices of a record are open: the keys are theirs
+    fireEvent.keyDown(await screen.findByPlaceholderText('Type a part of the name'), { key: 'Enter', ctrlKey: true })
+    await settled()
+    expect(sent()).toEqual([])
+    fireEvent.keyDown(document.body, { key: 'Enter', metaKey: true }) // the focus is nowhere for a moment after a choice
+    expect(await screen.findByText('SO-1 is created')).toBeTruthy()
+  })
+
+  it('asks for the choices again as the person types, when they could not be read at first', async () => {
+    let down = true
+    const { transport } = serve((a) => {
+      if (a.path === '/orders') return { body: list }
+      if (down) return problemOf(503, 'Service Unavailable', 'x', 'unavailable')
+      return collectionOf('/customers', CUSTOMER_FIELDS, customers, undefined, CUSTOMER_SEARCH)
+    })
+    window.history.replaceState(null, '', `/app${NEW}`)
+    render(<App config={config} transport={transport} />)
+    fireEvent.click(await screen.findByRole('combobox', { name: /^Customer/ }))
+    await screen.findByText('Service Unavailable')
+    down = false
+    fireEvent.change(screen.getByPlaceholderText('Type a part of the name'), { target: { value: 'a' } })
+    expect(await screen.findByRole('option', { name: 'Ada' })).toBeTruthy()
+  })
+
+  it('shows what the service finds wrong at its field, and what belongs to none over the form', async () => {
+    let errors: readonly object[] = [{ code: 'unique_conflict', detail: 'a record with this number already exists', field: '/number' }]
+    const { keys } = open(NEW, { write: () => ({ status: 409, body: { status: 409, title: 'Conflict', code: 'unique_conflict', detail: 'x', errors } }) })
+    const number = await type('Number', 'SO-1')
+    await customer('ad', 'Ada')
+    await press('Create')
+    await waitFor(() => { expect(faultOf(number)).toEqual(['true', 'Another record has this already. It has to be the only one.']) })
+    await waitFor(() => { expect(document.activeElement).toBe(number) })
+    errors = [{ code: 'hook_refused', detail: 'The month is closed.' }]
+    await press('Create')
+    expect((await screen.findByText('The month is closed.')).closest('[role="alert"]')).toBeTruthy()
+    expect(faultOf(number)).toEqual(['false'])
+    expect(new Set(keys()).size).toBe(2) // nothing was done, so each is another try
+    expect(value(number)).toBe('SO-1')
+  })
+
+  it('says why a rule refuses it, by the words of the rule, and keeps what was typed', async () => {
+    open(NEW, { write: () => ({ status: 403, body: { status: 403, title: 'Forbidden', code: 'forbidden', row: 'needs-a-second-person' } }) })
+    await type('Number', 'SO-1')
+    await customer('ad', 'Ada')
+    await press('Create')
+    expect((await screen.findByRole('alert')).textContent).toContain('The rule that says so: Needs a second person')
+    expect(value(await field('Number'))).toBe('SO-1')
+  })
+
+  it('that nobody knows the end of is sent again with its key, and as another request once it was changed', async () => {
+    const { keys } = open(NEW, { write: (_, n) => { if (n < 3) throw new TypeError('Failed to fetch'); return { status: 201, body: order } } })
+    await type('Number', 'SO-1')
+    await customer('ad', 'Ada')
+    await press('Create')
+    const said = await screen.findByRole('alert')
+    expect(said.textContent).toContain('We do not know whether it was done')
+    expect(said.textContent).toContain('If you change anything first, it is another request')
+    await press('Create')
+    await waitFor(() => { expect(keys()).toHaveLength(2) })
+    await screen.findByRole('alert')
+    await type('Number', 'SO-2')
+    await press('Create')
+    await waitFor(() => { expect(keys()).toHaveLength(3) })
+    expect(keys()[0]).toBe(keys()[1])
+    expect(keys()[2]).not.toBe(keys()[1])
+  })
+})
+
+describe('an edit', () => {
+  it('begins from the record, shows what is not written here and why, and sends what was changed with the version that was read', async () => {
+    const { bodies, sent } = open(EDIT, { write: () => ({ body: later(2, { total: 12 }) }) })
+    expect(value(await field('Number'))).toBe('SO-1')
+    expect(screen.getByText('It is not changed here, but by: Pay, Cancel.')).toBeTruthy()
+    await waitFor(() => { expect(screen.getByRole('combobox', { name: /^Customer/ }).textContent).toBe('Ada') })
+    await type(/^Total/, '12')
+    await type(/^Contact/, '')
+    await press('Save')
+    expect(await screen.findByText('SO-1 is saved')).toBeTruthy()
+    expect(bodies()).toEqual([{ total: 12, contact: null }])
+    const [one] = sent()
+    expect([one?.init.method, new Headers(one?.init.headers).get('If-Match')]).toEqual(['PATCH', '"1.z0"'])
+    await waitFor(() => { expect(window.location.pathname).toBe(`/app/orders/${id}`) })
+  })
+
+  it('goes back to the list it was opened from', async () => {
+    open('/orders?status_in=new', { write: () => ({ body: later(2, { total: 12 }) }) })
+    await screen.findByRole('table')
+    act(() => { navigate(`/app${EDIT}`) })
+    await type(/^Total/, '12')
+    await press('Save')
+    await waitFor(() => { expect(window.location.pathname + window.location.search).toBe('/app/orders?status_in=new') })
+  })
+
+  it('that changes nothing is not sent, and says so', async () => {
+    const { sent } = open(EDIT)
+    await field('Number')
+    await press('Save')
+    expect((await screen.findByRole('alert')).textContent).toBe('You have not changed anything yet')
+    expect(sent()).toEqual([])
+  })
+
+  it('is the whole record where the service offers no patch, and says what that means', async () => {
+    const { update } = order._controls
+    const { sent, bodies } = open(EDIT, { read: () => ({ ...order, _controls: { update } }) })
+    await type(/^Total/, '12')
+    expect(screen.getByText(/^Saving writes the whole record/)).toBeTruthy()
+    await press('Save')
+    await waitFor(() => { expect(sent()).toHaveLength(1) })
+    expect([sent()[0]?.init.method, bodies()[0]]).toEqual(['PUT', { number: 'SO-1', status: 'new', total: 12, contact: 'ada@example.com', customer_id: ADA }])
+  })
+
+  it('of a record somebody else has changed meanwhile sends nothing by itself: their changes come in, and where both changed a field the two stand side by side', async () => {
+    let now: Members = order
+    const { sent, bodies } = open(EDIT, {
+      read: () => now,
+      write: (_, n) => {
+        if (n > 0) return { body: later(3, {}) }
+        now = later(2, { total: 99, contact: 'bob@example.com', website: 'https://example.com' })
+        return changed()
+      },
+    })
+    await type(/^Total/, '12')
+    await type(/^Phone/, '+84912345678')
+    await press('Save')
+    const said = await screen.findByRole('alert')
+    expect(said.textContent).toContain('SO-1 has changed since you last saw it')
+    expect(said.textContent).toContain('Changed meanwhile, and here now as it is saved: Contact, Website.')
+    expect([value(await field(/^Total/)), value(await field(/^Phone/)), value(await field(/^Contact/)), value(await field(/^Website/))]).toEqual(['12', '+84912345678', 'bob@example.com', 'https://example.com'])
+    expect(screen.getAllByRole('definition').map((one) => one.textContent)).toEqual(['12', '99'])
+    expect((await button('Keep mine')).getAttribute('aria-pressed')).toBe('true')
+    await settled(50)
+    expect(sent()).toHaveLength(1)
+
+    fireEvent.click(await button('Take theirs'))
+    expect(value(await field(/^Total/))).toBe('99')
+    fireEvent.click(await button('Keep mine'))
+    await press('Save')
+    await waitFor(() => { expect(sent()).toHaveLength(2) })
+    expect(bodies()[1]).toEqual({ total: 12, phone: '+84912345678' })
+    expect(new Headers(sent()[1]?.init.headers).get('If-Match')).toBe('"2.z0"')
+  })
+
+  it('of a record that is not offered any more says so, keeps what was typed, and takes no press', async () => {
+    let now: Members = order
+    const { sent } = open(EDIT, { read: () => now, write: () => { now = { ...later(2, { status: 'paid' }), _controls: {} }; return changed() } })
+    await type(/^Total/, '12')
+    await press('Save')
+    expect((await screen.findByRole('alert')).textContent).toContain('The record does not offer “Save” any more.')
+    expect((await button('Save')).getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(await button('Save'))
+    await settled()
+    expect(sent()).toHaveLength(1)
+  })
+
+  it('whose answer was lost is done when the record holds what was sent', async () => {
+    let now: Members = order
+    open(EDIT, { read: () => now, write: () => { now = later(2, { total: 12 }); throw new TypeError('Failed to fetch') } })
+    await type(/^Total/, '12')
+    await press('Save')
+    expect(await screen.findByText('SO-1 is saved')).toBeTruthy()
+  })
+})
+
+describe('what was typed', () => {
+  const leaving = () => screen.findByRole('alertdialog')
+
+  it('is asked about before a link, the back button and Cancel take it away, and only when something was typed', async () => {
+    open('/orders')
+    await screen.findByRole('table')
+    act(() => { navigate('/app/orders/new') })
+    await field('Number')
+    fireEvent.click(await button('Cancel'))
+    await waitFor(() => { expect(window.location.pathname).toBe('/app/orders') })
+
+    act(() => { navigate('/app/orders/new') })
+    await type('Number', 'SO-9')
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Main menu' })).getByRole('link', { name: 'Customers' }))
+    expect((await leaving()).textContent).toContain('What you typed here is lost if you leave.')
+    fireEvent.click(await button('Stay here'))
+    await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull() })
+    act(() => { window.history.back() })
+    await leaving()
+    fireEvent.click(await button('Stay here'))
+    await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull() })
+    expect([window.location.pathname, value(await field('Number'))]).toEqual(['/app/orders/new', 'SO-9'])
+
+    fireEvent.click(await button('Cancel'))
+    await leaving()
+    const yes = await button('Leave')
+    await waitFor(() => { expect(yes.getAttribute('aria-disabled')).toBe('false') }, { timeout: 3000 })
+    fireEvent.click(yes)
+    await waitFor(() => { expect(window.location.pathname).toBe('/app/orders') })
+    act(() => { navigate('/app/orders/new') })
+    expect(value(await field('Number'))).toBe('') // it was let go
+  })
+
+  it('is asked about by the browser before the tab is closed', async () => {
+    open(NEW)
+    await field('Number')
+    const close = () => fireEvent(window, new Event('beforeunload', { cancelable: true }))
+    expect(close()).toBe(true)
+    await type('Number', 'SO-9')
+    expect(close()).toBe(false)
+  })
+
+  it('is there again after the login, for the same person, with nothing of a secret kept', async () => {
+    const fields = [...list._fields, { name: 'pin', type: 'string', writeOnly: true }]
+    open(NEW, { fields, write: () => problemOf(401, 'Unauthorized', 'x', 'unauthorized') })
+    await type('Number', 'SO-9')
+    await type(/^Pin/, 'hunter2')
+    await customer('ad', 'Ada')
+    await press('Create')
+    const link = await screen.findByRole('link', { name: 'Sign in' })
+    expect(link.getAttribute('href')).toBe('/app/orders/new')
+    link.addEventListener('click', (event) => { event.preventDefault() })
+    fireEvent.click(link)
+    expect(fireEvent(window, new Event('beforeunload', { cancelable: true }))).toBe(true) // nothing is lost, so nothing is asked
+    fireEvent(window, new Event('pagehide'))
+    const kept = window.sessionStorage.getItem('z0.draft')
+    expect(kept).toContain('SO-9')
+    expect(kept).not.toContain('hunter2')
+    cleanup()
+
+    open(NEW, { fields })
+    expect(value(await field('Number'))).toBe('SO-9')
+    expect(value(await field(/^Pin/))).toBe('')
+    expect(screen.getByRole('note').textContent).toContain('What you typed is here again')
+    expect(screen.getByRole('note').textContent).toContain('Not kept, to be given again: Pin')
+    fireEvent.click(await button('Start over'))
+    await waitFor(async () => { expect(value(await field('Number'))).toBe('') })
+    expect(window.sessionStorage.length).toBe(0)
+  })
+
+  it('is taken away when somebody else signs in, and when the person signs out', async () => {
+    open(NEW)
+    await type('Number', 'SO-9')
+    fireEvent(window, new Event('pagehide'))
+    cleanup()
+    expect(window.sessionStorage.length).toBe(1)
+    open('/customers', { mark: 'fedcba9876543210' })
+    await screen.findByRole('heading', { level: 1, name: 'Customers' })
+    expect(window.sessionStorage.length).toBe(0)
+    cleanup()
+
+    open(NEW)
+    await type('Number', 'SO-9')
+    fireEvent.keyDown(await button(/Ada Lovelace/), { key: 'Enter' })
+    const out = await screen.findByRole('menuitem', { name: 'Sign out' })
+    out.addEventListener('click', (event) => { event.preventDefault() })
+    fireEvent.click(out)
+    fireEvent(window, new Event('pagehide'))
+    expect(window.sessionStorage.length).toBe(0)
+  })
+
+  it('and sent before the page was loaded again is the same request, with the same key', async () => {
+    const first = open(NEW, { write: () => { throw new TypeError('Failed to fetch') } })
+    await type('Number', 'SO-9')
+    await customer('ad', 'Ada')
+    await press('Create')
+    await screen.findByRole('alert')
+    fireEvent(window, new Event('pagehide'))
+    cleanup()
+    const again = open(NEW, { write: () => ({ status: 201, body: order }) })
+    expect((await screen.findByRole('note')).textContent).toContain('It is safe to send again as it is')
+    await press('Create')
+    await waitFor(() => { expect(again.sent()).toHaveLength(1) })
+    expect(again.keys()).toEqual(first.keys())
+  })
+
+  it('meets the record as it is when the page comes back, as two people meet', async () => {
+    open(EDIT)
+    await type(/^Total/, '12')
+    fireEvent(window, new Event('pagehide'))
+    cleanup()
+    open(EDIT, { read: () => later(2, { total: 99, contact: 'bob@example.com' }) })
+    expect([value(await field(/^Total/)), value(await field(/^Contact/))]).toEqual(['12', 'bob@example.com'])
+    expect(screen.getAllByRole('definition').map((one) => one.textContent)).toEqual(['12', '99'])
+  })
+})
+
+describe('an action that takes values', () => {
+  const note = { method: 'POST', href: `/orders/${id}/return`, type: 'application/json', high_impact: true, sets: 'status', headers: { 'If-Match': '"1.z0"' }, fields: [{ name: 'return_reason', type: 'text', description: 'What was wrong with it.', strict: true }] }
+  const shipped = { ...order, status: 'shipped', _controls: { return: note } }
+
+  it('asks for them in a dialog, over what will happen, and is done and said as any other', async () => {
+    const { bodies, sent } = open(`/orders/${id}`, { read: () => shipped, write: () => ({ body: { ...shipped, version: 2, status: 'cancelled', _controls: {} } }) })
+    const from = await button('Return…')
+    from.focus()
+    fireEvent.click(from)
+    const dialog = await screen.findByRole('dialog', { name: 'Return SO-1?' })
+    expect(dialog.textContent).toContain('It changes “Status”, which is “Shipped” now.')
+    expect(dialog.textContent).toContain('What was wrong with it.')
+    await type(/^Return reason/, 'Broken\nat the edge')
+    await press('Return SO-1')
+    expect(await screen.findByText('Done: Return SO-1')).toBeTruthy()
+    expect(screen.getByText('Status is now “Cancelled”')).toBeTruthy()
+    expect(bodies()).toEqual([{ return_reason: 'Broken\nat the edge' }])
+    expect(sent()[0]?.path).toBe(`/orders/${id}/return`)
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+  })
+
+  it('is put away by Escape at once, or with a question when something was typed', async () => {
+    const { sent } = open(`/orders/${id}`, { read: () => shipped })
+    fireEvent.click(await button('Return…'))
+    fireEvent.keyDown(await screen.findByRole('dialog'), { key: 'Escape' })
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    fireEvent.click(await button('Return…'))
+    await type(/^Return reason/, 'Broken')
+    fireEvent.keyDown(await screen.findByRole('dialog'), { key: 'Escape' })
+    expect(await screen.findByRole('alertdialog')).toBeTruthy()
+    fireEvent.click(await button('Stay here'))
+    await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull() })
+    expect(value(await field(/^Return reason/))).toBe('Broken')
+    expect(sent()).toEqual([])
+  })
+})
+
+describe('a file', () => {
+  const fields = [{ name: 'photo', type: 'file', accept: ['image/png'], maxSize: 10 }]
+  const controls = { upload_photo: { method: 'POST', href: '/orders/photo/upload' } }
+  const choose = async (name: string, content: string, mime = 'image/png') => {
+    fireEvent.change(await field(/^Photo/), { target: { files: [new File([content], name, { type: mime })] } })
+  }
+
+  it('is looked at before it is sent, sent as it is chosen, waited for, and named by its id', async () => {
+    let answer: (a: Answer) => void = () => undefined
+    const { sent, bodies } = open(NEW, { fields, controls, write: (a) => (a.path.endsWith('/upload') ? new Promise((resolve) => { answer = resolve }) : { status: 201, body: order }) })
+    await choose('a.html', 'x', 'text/html')
+    await waitFor(async () => { expect(faultOf(await field(/^Photo/))).toEqual(['true', 'This takes PNG, and no other kind of file.']) })
+    await choose('a.png', 'more than ten')
+    await waitFor(async () => { expect(faultOf(await field(/^Photo/))[1]).toMatch(/this takes 10 bytes at most/) })
+    expect(sent()).toEqual([])
+
+    await choose('ảnh.png', 'small')
+    expect(await screen.findByText('Sending ảnh.png…')).toBeTruthy()
+    await press('Create')
+    await settled()
+    expect(sent()).toHaveLength(1) // the form waits for the file
+    answer({ status: 201, body: { id: 'f1', name: 'ảnh.png', size: 5, content_type: 'image/png' } })
+    expect(await screen.findByText(/is created$/)).toBeTruthy()
+    expect(bodies()[1]).toEqual({ photo: 'f1' })
+  })
+
+  it('that the service does not take says so at its field, and the form is not sent without it', async () => {
+    const { sent } = open(NEW, { fields, controls, write: () => problemOf(415, 'Unsupported Media Type', 'the body is HTML or XML, which this file’s media type does not say', 'unsupported_media') })
+    await choose('a.png', 'small')
+    await waitFor(async () => { expect(faultOf(await field(/^Photo/))[1]).toMatch(/HTML or XML/) })
+    await press('Create')
+    await settled()
+    expect(sent()).toHaveLength(1)
+  })
+})
+
+describe('what a service shows once', () => {
+  it('is shown until the person says they have it, and nowhere again', async () => {
+    const issued = { ...order, key: 'z0k_secret-value' }
+    open(NEW, { write: () => ({ status: 201, body: issued }) })
+    await type('Number', 'SO-1')
+    await customer('ad', 'Ada')
+    await press('Create')
+    const dialog = await screen.findByRole('alertdialog', { name: 'Keep this now: SO-1' })
+    expect(value(within(dialog).getByLabelText('Key'))).toBe('z0k_secret-value')
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    expect(screen.getByRole('alertdialog')).toBeTruthy()
+    fireEvent.click(await button('I have kept it'))
+    await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull() })
+    expect(document.body.textContent).not.toContain('z0k_')
+  })
+})
+
+describe('a hostile text', () => {
+  it('is text wherever a form shows it', async () => {
+    const hostile = '<img src=x onerror=alert(1)>'
+    let now: Members = { ...order, number: hostile }
+    open(EDIT, {
+      fields: [],
+      read: () => ({ ...now, _fields: [...order._fields.map((one) => (one.name === 'total' ? { ...one, label: hostile, description: hostile } : one))] }),
+      write: () => {
+        now = later(2, { number: hostile, contact: hostile, phone: hostile })
+        return changed()
+      },
+    })
+    await type(/^Contact/, 'x@example.com')
+    await press('Save')
+    await screen.findByRole('alert')
+    expect(document.querySelector('img')).toBeNull()
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(`Edit ${hostile}`)
+    expect(screen.getAllByRole('definition').map((one) => one.textContent)).toContain(hostile)
+  })
+})
+
+it('no address and no hash fills in or sends a form', async () => {
+  const { sent } = open(`${NEW}?number=SO-9&send=1#send`)
+  expect(value(await field('Number'))).toBe('')
+  await settled(50)
+  expect(sent()).toEqual([])
+})

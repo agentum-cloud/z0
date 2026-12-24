@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { defineConfig, devices } from '@playwright/test'
 
-const screens = /(screens|shell|actions|\/list)\.spec\.ts$/
+const screens = /(screens|shell|actions|forms|\/list)\.spec\.ts$/
 const signIn = /sign-in\.spec\.ts$/
 
 export default defineConfig({

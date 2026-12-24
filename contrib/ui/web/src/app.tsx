@@ -6,7 +6,9 @@ import { ActionOutcomes } from './components/action-dialog'
 import type { UIConfig } from './config'
 import { t } from './i18n'
 import { passHeldKeysOver } from './lib/held-keys'
+import { passSecondPressOver } from './lib/second-press'
 import { HypermediaContext, markedAs } from './logic/client'
+import { PersonContext, dropDraftOfOthers } from './logic/drafts'
 import { words } from './logic/fields'
 import { LoginContext } from './logic/step-up'
 import { type Said, TitleContext } from './logic/title'
@@ -36,18 +38,24 @@ export function App({ config, transport }: { config: UIConfig; transport?: Trans
     document.title = `${trail.title} · ${config.name}`
   }, [trail.title, config.name])
   useEffect(() => passHeldKeysOver(document), [])
+  useEffect(() => passSecondPressOver(document), [])
+  useEffect(() => {
+    dropDraftOfOthers(config.user.mark)
+  }, [config.user.mark])
 
   return (
     <PrefixContext value={config.prefix}>
       <HypermediaContext value={hm}>
-        <LoginContext value={config.login}>
-          <TitleContext value={setSaid}>
-            <Shell config={config} menus={menus} path={path ?? ''} trail={trail}>
-              <RoutePage route={route} config={config} menus={menus} listTitle={listTitle} />
-              <ActionOutcomes />
-            </Shell>
-          </TitleContext>
-        </LoginContext>
+        <PersonContext value={config.user.mark}>
+          <LoginContext value={config.login}>
+            <TitleContext value={setSaid}>
+              <Shell config={config} menus={menus} path={path ?? ''} trail={trail}>
+                <RoutePage route={route} config={config} menus={menus} listTitle={listTitle} />
+                <ActionOutcomes />
+              </Shell>
+            </TitleContext>
+          </LoginContext>
+        </PersonContext>
       </HypermediaContext>
     </PrefixContext>
   )
@@ -60,7 +68,9 @@ function trailOf(route: Route, listTitle: (plural: string) => string, record: st
     case 'list':
       return { title: listTitle(route.plural) }
     case 'record':
-      return { title: record ?? t('record.untitled'), parent: { path: `/${route.plural}`, ...last.get(`/${route.plural}`), title: listTitle(route.plural) } }
+    case 'new':
+    case 'edit':
+      return { title: record ?? t(route.kind === 'new' ? 'form.new-short' : 'record.untitled'), parent: { path: `/${route.plural}`, ...last.get(`/${route.plural}`), title: listTitle(route.plural) } }
     default:
       return { title: t('page.missing') }
   }

@@ -4,7 +4,7 @@
 // The client of `application/vnd.z0+json` (docs/hypermedia.md): it follows links and runs controls, and builds no URL of its own.
 import type { Draft } from './draft.ts'
 import { type CollectionDoc, type Control, type Controls, type Doc, type FieldDoc, type WriteMethod, link } from './documents.ts'
-import { canonicalJson, isRecord } from './json.ts'
+import { canonicalJson, isRecord, parseJson } from './json.ts'
 import { type Result, failure, success, unreadable } from './result.ts'
 import { type Transport, resolveHref } from './transport.ts'
 
@@ -58,6 +58,14 @@ export interface Listing<R extends object = object> {
   readonly more?: string
 }
 
+/** A file the service has stored and no record holds yet: its `id` is the value of the `file` field that takes it. */
+export interface StoredFile {
+  readonly id: string
+  readonly name: string
+  readonly size: number
+  readonly content_type: string
+}
+
 export interface Hypermedia {
   /** GET a document: the entry, a record or a collection page. `href` is a path the service gave. */
   get: <R extends object = object>(href: string, options?: CallOptions) => Promise<Result<Doc<R>>>
@@ -69,6 +77,11 @@ export interface Hypermedia {
    * over a header of the control. A body is JSON; `undefined` sends none. An answer with no body (a 204) has `data` undefined.
    */
   run: <R extends object = object>(control: Control<WriteMethod>, body: unknown, draft: Draft, options?: RunOptions) => Promise<Result<Doc<R> | undefined>>
+  /**
+   * Send the bytes of a file to the control `upload_<field>` of a collection, under its own media type and the name `name`. It writes no record: a
+   * create or a patch then names the file by its `id`, and the service deletes in the end a file that none does.
+   */
+  upload: (control: Control<WriteMethod>, file: Blob, name: string, options?: CallOptions) => Promise<Result<StoredFile>>
 }
 
 // The envelope is checked down to the members a screen reads without looking again (a link's `href`, a field's `name` and `type`, a control's
@@ -77,6 +90,7 @@ const isLink = (value: unknown): boolean => isRecord(value) && typeof value.href
 const isField = (value: unknown): boolean => isRecord(value) && typeof value.name === 'string' && typeof value.type === 'string'
 const isFields = (value: unknown): boolean => Array.isArray(value) && value.every(isField)
 const isControl = (value: unknown): boolean => isRecord(value) && typeof value.method === 'string' && typeof value.href === 'string' && (value.fields === undefined || isFields(value.fields))
+const isStoredFile = (value: unknown): value is StoredFile => isRecord(value) && ['id', 'name', 'content_type'].every((member) => typeof value[member] === 'string') && typeof value.size === 'number'
 const allMembers = (value: unknown, ok: (member: unknown) => boolean): boolean => isRecord(value) && Object.values(value).every(ok)
 
 function isDoc<R extends object>(value: unknown): value is Doc<R> {
@@ -98,7 +112,7 @@ function settle<T>(response: Response, text: string, isT: (value: unknown) => va
   if (!response.ok) return failure(response, text) // an opaque redirect has no body: it ends in `unreadable`, which sees it
   let value: unknown
   try {
-    value = JSON.parse(text)
+    value = parseJson(text)
   } catch {
     return unreadable(response)
   }
@@ -118,7 +132,7 @@ export function createHypermedia(transport: Transport, hooks: HypermediaOptions 
   }
 
   /** `url` comes from `resolveHref`: the one place an href of a document is put behind the base. */
-  async function send(method: string, url: string, headers: Headers, body: string | undefined, options: CallOptions): Promise<{ response: Response; text: string }> {
+  async function send(method: string, url: string, headers: Headers, body: string | Blob | undefined, options: CallOptions): Promise<{ response: Response; text: string }> {
     const init: RequestInit = { method, headers }
     if (body !== undefined) init.body = body
     if (options.signal !== undefined) init.signal = options.signal
@@ -174,9 +188,20 @@ export function createHypermedia(transport: Transport, hooks: HypermediaOptions 
     return settle(response, answer, isDoc<R>)
   }
 
+  const upload: Hypermedia['upload'] = async (control, file, name, options = {}) => {
+    const url = resolveHref(transport.baseUrl, control.href)
+    const headers = new Headers(control.headers)
+    headers.set('Accept', 'application/json')
+    headers.set('Content-Type', file.type)
+    headers.set('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`) // (RFC 8187)
+    const { response, text } = await send(control.method, url, headers, file, options)
+    return settle(response, text, isStoredFile)
+  }
+
   return {
     get: async <R extends object>(href: string, call?: CallOptions) => seen(await get<R>(href, call)),
     list: async <R extends object>(href: string, call?: ListOptions) => seen(await list<R>(href, call)),
     run: async <R extends object>(control: Control<WriteMethod>, body: unknown, draft: Draft, call?: RunOptions) => seen(await run<R>(control, body, draft, call)),
+    upload: async (control: Control<WriteMethod>, file: Blob, name: string, call?: CallOptions) => seen(await upload(control, file, name, call)),
   }
 }

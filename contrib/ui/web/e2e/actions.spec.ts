@@ -162,6 +162,8 @@ for (const key of ['Enter', 'Space']) {
     const menu = button(page, `Actions: ${order.name}`)
     await menu.focus()
     await hold(page, key)
+    await expect(page.getByRole('menuitem', { name: 'Edit' })).toBeFocused()
+    await page.keyboard.press('ArrowDown')
     await expect(page.getByRole('menuitem', { name: 'Pay' })).toBeFocused()
     expect(await truth(page, order)).toEqual({ status: 'new', version: 1, deleted: false })
     await hold(page, key)
@@ -355,11 +357,14 @@ test('with the keyboard alone an order is paid, a delete is thought better of, a
   const order = await showOrder(page)
   await page.getByRole('main').getByRole('link', { name: 'Orders' }).focus()
   await page.keyboard.press('Tab')
+  await expect(page.getByRole('link', { name: 'Edit' })).toBeFocused()
+  await page.keyboard.press('Tab')
   await expect(button(page, 'Pay')).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(button(page, 'Ship')).toBeVisible()
   await expect(page.getByRole('article')).toBeFocused() // not on Ship, which another Enter would press
   await page.keyboard.press('Tab')
+  await page.keyboard.press('Tab') // past "Edit"
   await expect(button(page, 'Ship')).toBeFocused()
   await page.keyboard.press('Tab')
   await expect(button(page, 'More actions')).toBeFocused()

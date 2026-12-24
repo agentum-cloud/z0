@@ -11,6 +11,7 @@ import { t } from '../i18n'
 import { PrefixContext, type Route, navigate, toHref } from '../router'
 import { List } from '../views/List'
 import { Record } from '../views/Record'
+import { Edit, New } from '../views/record-form'
 
 interface RoutePageProps {
   route: Route
@@ -19,7 +20,7 @@ interface RoutePageProps {
   listTitle: (plural: string) => string
 }
 
-/** The screen of a route. The form of a record and the pages an application declares have none yet, and nothing links to them: their address is one that does not exist. */
+/** The screen of a route. The pages an application declares have none yet, and nothing links to them: their address is one that does not exist. */
 export function RoutePage({ route, config, menus, listTitle }: RoutePageProps) {
   switch (route.kind) {
     case 'home':
@@ -28,6 +29,10 @@ export function RoutePage({ route, config, menus, listTitle }: RoutePageProps) {
       return <List key={route.plural} plural={route.plural} title={listTitle(route.plural)} />
     case 'record':
       return <Record plural={route.plural} id={route.id} title={listTitle(route.plural)} />
+    case 'new':
+      return <New key={route.plural} plural={route.plural} title={listTitle(route.plural)} />
+    case 'edit':
+      return <Edit key={route.id} plural={route.plural} id={route.id} title={listTitle(route.plural)} />
     default:
       return (
         <Notice

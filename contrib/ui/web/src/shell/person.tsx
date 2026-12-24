@@ -8,6 +8,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from '../components/ui/sidebar'
 import type { UserConfig } from '../config'
 import { t } from '../i18n'
+import { dropDraftForGood } from '../logic/drafts'
 import { MODES, type Mode, readMode, setMode, watchDevice } from '../logic/mode'
 import { PrefixContext } from '../router'
 import { initials } from './menu'
@@ -67,7 +68,7 @@ export function Person({ user, logout }: { user: UserConfig; logout: string | un
                 <DropdownMenuSeparator />
                 <DropdownMenuItem asChild>
                   {/* a plain anchor: the browser opens the page of the application that ends the session, the router does not */}
-                  <a href={logout}>
+                  <a href={logout} onClick={dropDraftForGood}>
                     <LogOut aria-hidden="true" />
                     {t('shell.logout')}
                   </a>

@@ -7,14 +7,15 @@ API. It is new and not finished ([stability](stability.md): Experimental).
 |---|---|
 | a menu of the lists this person may open, with the application's own first and z0's and the modules' in one group, "System" | columns, groups, menus and pages that an application declares in Go |
 | the list of a resource with its search, filters, order and columns ([below](#the-list)), and each record; a field the person may not see is not there | a filter kept under a name, a choice of columns that outlives the visit, choosing several rows |
-| the actions of a record that need no input, its delete, restore and erase, from the record and from its row ([below](#a-record-and-its-actions)) | creating and editing, and the actions that need an input; asking for the approval of a second person, and giving it |
+| the actions of a record, its delete, restore and erase, from the record and from its row ([below](#a-record-and-its-actions)) | asking for the approval of a second person, and giving it |
+| a form for a new record, for an edit and for what an action takes ([below](#the-forms)) | several records in one form (the lines of an order), a new customer from within the form of an order, opening a file |
 | light and dark, a theme stored as data, Inter hosted by the application | another font of your choice, a screen to edit the theme |
 | a desk and a phone, the keyboard, words for each thing that can go wrong | |
 | the sign-in and the sign-out of `contrib/identity`, or a session of your own ([below](#the-pages)) | a page to sign up, to get back in after a forgotten password, or to manage one's account |
 
 A picture of each resource in the menu comes later too: every resource has the same icon. The words of the screens are English.
 
-The rest of this page has four parts: [the list](#the-list), [a record and its actions](#a-record-and-its-actions), the theme, which is data, and [the pages](#the-pages).
+The rest of this page has five parts: [the list](#the-list), [a record and its actions](#a-record-and-its-actions), [the forms](#the-forms), the theme, which is data, and [the pages](#the-pages).
 
 ## The list
 
@@ -48,7 +49,8 @@ A record shows its fields, a link to each list the document names (the orders of
 |---|---|
 | `Act("pay")` with no `Input` | a button "Pay" that runs at once |
 | the same with `HighImpact()` | "Pay…", which asks first |
-| an action with `Input` | nothing yet: the forms come later, as do creating and editing |
+| an action with `Input` | "Return…", which asks for what it takes in a dialog, by the rules of [the forms](#the-forms) |
+| nothing: every resource can be changed | "Edit", where the document has the control `patch`, or `update` and no `patch` |
 | the delete, the restore and the erase every resource has | "Delete…" and "Erase…", which ask first, and "Restore" |
 
 The first two actions have buttons, those that run at once before those that ask; the others are in a menu, and what takes the record away is the last of it. On a phone they stand at the foot of the window. A row has the same actions, all in its menu.
@@ -73,7 +75,46 @@ An action that a rule refuses until a second person approves it is refused like 
 
 A token that lacks the scope of an action is still offered it by the documents, and is refused when it is pressed, with the name of the scope. A sign-in with no scope of the catalogue is judged by the table alone ([policy.md](policy.md#scopes)), so this is seen only where your session limits the scopes of a person.
 
-An action begins with a press and with nothing else: no address, no `#` and no step back runs one.
+An action begins with a press and with nothing else: no address, no `#` and no step back runs one. The second press of a double click or a double tap goes to the control the first one was for, and to nothing that has come in its place.
+
+## The forms
+
+"New" stands on a list, and "Edit" on a record and in the menu of its row, where the document has the control. Both are pages with an address (`/app/orders/new`, `/app/orders/<id>/edit`). What a form asks is read from the `_fields` of the document and from nothing else ([hypermedia.md](hypermedia.md#5-fields)):
+
+| In the schema | In the form |
+|---|---|
+| `String`, `Email`, `Phone`, `URL`, `Domain`, `IP`, `CIDR` | a line; on a phone, with the keys for it. A phone number may be typed with spaces |
+| `Text`, `JSON` | several lines. A JSON text is read as it is typed, and its numbers stay exact however long they are |
+| `Int`, `Decimal` | a number with no marks between the thousands. A decimal is a text from the key to the database, never a float; a person whose numbers have a comma for the point may type one |
+| `Bool`, `Enum` | all the words in sight when there are three at most, else a select. "Nothing" is one of them for an `Optional()` field |
+| `Date`, `Time` | the date input of the browser; a time is by the person's own clock, whose zone is said |
+| an edge (`z0.To`) | the record, found by a part of its name as in the filter of a list. A record the person may not read is "Unavailable"; no id is shown |
+| `File` | what it takes and how large is said, and looked at, before it is sent; it is sent as soon as it is chosen |
+| `Secret()` | a line that hides what is typed. What is stored is never shown: left empty, it stays |
+| `Label`, `Comment` | the label, and the sentence under the field. Write one where a person would ask |
+
+The field that names the record comes first, then the records it names, then the others in the order you declared them. A field that may be left out is called "optional"; one with a `Default` begins with it and is not called required, nor is one that a Hook fills in.
+
+**What is not written here is shown with the reason**, or is not there. A new record is not asked for what an action sets (`Strict()`) or the application fills in (`HookSet()`, `Generated()`). An edit shows both as text, with the actions that do change it, and an `Immutable()` field too; a field that the `writable` of the document leaves out is shown when it has a value, and is absent otherwise, because it may have one that this person cannot see.
+
+**A fault is said at its field, in words**, when the field is left or the form is sent, and never while a value is typed for the first time. The focus goes to the first. What the service refuses lands there too, by the `field` of each of its `errors`; an error that is of no field on the page stands over the form, with the text of your Hook as you wrote it.
+
+**What was typed is not lost:**
+
+| What happened | What the person finds |
+|---|---|
+| somebody else changed the record first (412) | what they changed is in the form now, and what was typed stays. A field that both have changed shows the two side by side, to choose from. Nothing is sent before the person sends it |
+| the session has ended | the way to the login, and after it the same form with what was typed |
+| the answer was lost, or there is no connection | that nobody knows whether it was done, and the same button, which sends the same request with the same `Idempotency-Key`: it is done once at most, after a load of the page too |
+| Back, a link, "Cancel" or Escape by mistake, the tab closed | a question, only when something was typed |
+
+A draft is kept while the page is away, in the storage of that one tab of the browser (`sessionStorage`): the texts of the form, never a secret and never a file, which have to be given again. It is read by the person who typed it and by nobody else: it goes when they sign out, and when another person opens the page.
+
+**One send makes one record.** A form has one `Idempotency-Key` until its content changes, a double press sends once, and Enter in a field sends nothing, because a code that is scanned ends with one: Ctrl or Cmd and Enter sends the form from anywhere in it. A new record then opens; "Create and add another" (with Shift, by the keys) begins the next at once, for who enters many. An edit goes back to where it was opened, and sends what was changed and nothing else, with the version that was read.
+
+Where the service has `update` and no `patch`, an edit sends the whole record, and says so: a field with a value that this person may not see would lose it ([policy-reference.md](policy-reference.md#the-fields-a-read-shows)). Prefer a rule that allows `patch`.
+
+A value that a service shows once, such as the key of a [Digest](schema.md#digest) field, stands in a dialog until the person says that they have kept it.
 
 ## The theme
 

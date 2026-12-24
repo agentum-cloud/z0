@@ -1,8 +1,9 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-import { ArrowDownUp, ChevronLeft, ChevronRight, ChevronsLeft, Inbox, SearchX, TriangleAlert, X } from 'lucide-react'
+import { ArrowDownUp, ChevronLeft, ChevronRight, ChevronsLeft, Inbox, Plus, SearchX, TriangleAlert, X } from 'lucide-react'
 import { type RefObject, use, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Link } from '../components/link'
 import { Notice } from '../components/notice'
 import { ProblemScreen } from '../components/problem'
 import { Button } from '../components/ui/button'
@@ -161,6 +162,7 @@ export function List({ plural, title }: { plural: string; title: string }) {
               {rows.length > 0 && <ColumnMenu columns={columns} visible={visible} onColumn={onColumn} />}
             </>
           )}
+          {basis?.create === true && <NewLink plural={plural} title={title} />}
         </div>
       </div>
       {basis !== undefined && (basis.first.size > 0 || filtered) && <ListToolbar basis={basis} query={query} change={change} onReset={reset} resets={resets} narrow={narrow} />}
@@ -219,6 +221,18 @@ function useMemory(visit: ReturnType<typeof visitOf>, step: Step, path: string, 
     // (the row that was opened is still the one when the rows were read again behind it)
     else if (listed !== undefined && before?.listed !== listed) keep(visit, step.name, { ...(before?.path === address ? before : {}), path: address, listed, y: window.scrollY })
   }, [visit, step, path, address, listed, failed])
+}
+
+/** The way to the form of a new record. */
+function NewLink({ plural, title }: { plural: string; title: string }) {
+  return (
+    <Button asChild size="sm">
+      <Link to={`/${plural}/new`} aria-label={t('form.new', { list: title })}>
+        <Plus aria-hidden="true" />
+        {t('form.new-short')}
+      </Link>
+    </Button>
+  )
 }
 
 const BARS = ['w-1/3', 'w-full', 'w-11/12', 'w-4/5', 'w-5/6', 'w-2/3']

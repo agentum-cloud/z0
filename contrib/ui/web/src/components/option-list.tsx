@@ -18,6 +18,8 @@ interface OptionListProps {
   options: readonly Option[]
   chosen: readonly string[]
   onChoose: (chosen: readonly string[]) => void
+  /** One is chosen, and not any number: there are no boxes to tick, only a tick at the one that is. */
+  one?: boolean | undefined
   /** What is said when no option is left. */
   empty: string
   /** Options that stand first whatever is typed: what was chosen when the list was opened. */
@@ -34,7 +36,7 @@ interface OptionListProps {
 const MORE = 'z0 more'
 
 /** Options of which any number is ticked, found by typing: the filter list of the shadcn data table, with a tick a screen reader hears. */
-export function OptionList({ label, placeholder, options, chosen, onChoose, empty, pinned = [], search, busy = false, more }: OptionListProps) {
+export function OptionList({ label, placeholder, options, chosen, onChoose, one = false, empty, pinned = [], search, busy = false, more }: OptionListProps) {
   const [at, setAt] = useState('')
   /** How many options there were when more were asked for: the first new one is where the person goes on. */
   const [before, setBefore] = useState<number>()
@@ -59,7 +61,7 @@ export function OptionList({ label, placeholder, options, chosen, onChoose, empt
         }}
         className="items-start pointer-coarse:py-2.5"
       >
-        <span aria-hidden="true" className={cn('mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-xs border', on ? 'border-primary bg-primary text-primary-foreground' : 'border-input')}>
+        <span aria-hidden="true" className={cn('mt-0.5 flex size-4 shrink-0 items-center justify-center', !one && 'rounded-xs border', !one && (on ? 'border-primary bg-primary text-primary-foreground' : 'border-input'))}>
           {on && <Check className="size-3.5 text-current" />}
         </span>
         <bdi className="min-w-0 wrap-anywhere">{option.label}</bdi>

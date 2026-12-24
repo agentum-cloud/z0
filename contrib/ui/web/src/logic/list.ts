@@ -11,6 +11,8 @@ import { NEWEST, type Query, type Searchable, queryOf, readAddress, requestHref,
 export interface Basis {
   readonly fields: readonly FieldDoc[]
   readonly can: Searchable
+  /** The person may add a record: the document has the control. */
+  readonly create: boolean
   /** The names of the members the records of the first page hold. */
   readonly first: ReadonlySet<string>
   /** Those of every page read since. */
@@ -46,7 +48,7 @@ export async function readList(hm: Hypermedia, address: string, bases: Map<strin
     if (!page.ok) return page
     const can = searchable(page.data.fields, page.data.controls.search)
     const first = membersOf(page.data.items)
-    basis = { fields: page.data.fields, can, first, seen: first }
+    basis = { fields: page.data.fields, can, create: page.data.controls['create'] !== undefined, first, seen: first }
     bases.set(path, basis)
     const { filters, sort, cursor } = asked(basis)
     // (a service whose control offers no such order is asked again, for an order it has)

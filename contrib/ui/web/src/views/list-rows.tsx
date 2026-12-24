@@ -4,7 +4,7 @@
 // The rows of a list: a table where there is room for one, and where there is not, each record as a few lines with their words.
 import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react'
 import { type ReactNode, useMemo } from 'react'
-import { RowActions } from '../components/actions'
+import { RowActions, hasRowActions } from '../components/actions'
 import { Cut } from '../components/cut'
 import { Link } from '../components/link'
 import { RefName } from '../components/ref-name'
@@ -14,7 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 import { Value } from '../components/value'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
-import { actionsOf, isDeleted } from '../logic/actions'
+import { isDeleted } from '../logic/actions'
 import type { Column } from '../logic/columns'
 import { clip, fieldLabel, formatValue, hasMember, idOf, isBlank, isEnum, isNumber, member, recordName } from '../logic/fields'
 import type { Labels } from '../logic/names'
@@ -81,9 +81,9 @@ function Name({ field, row, plural, onOpen }: { field: FieldDoc | undefined; row
 }
 
 /** What can be done to the record of a row. It is called by the name of the record, whatever columns are drawn. */
-function Menu({ row, fields }: { row: Row; fields: readonly FieldDoc[] }) {
+function Menu({ row, fields, plural }: { row: Row; fields: readonly FieldDoc[]; plural: string }) {
   const name = recordName(fields, row.item)
-  return <RowActions target={{ doc: row.item, fields }} name={name.short === undefined ? clip(name.text) : `${name.text} ${name.short}`} />
+  return <RowActions target={{ doc: row.item, fields }} name={name.short === undefined ? clip(name.text) : `${name.text} ${name.short}`} path={`/${plural}/${idOf(row.item) ?? ''}`} />
 }
 
 const NO_FIELDS: readonly FieldDoc[] = []
@@ -104,8 +104,9 @@ export function Cards({ plural, title, fields, rows, columns, visible, busy, onO
           <li key={row.key} className="relative flex flex-col gap-1.5 px-4 py-3 text-sm">
             <div className="flex min-w-0 items-start justify-between gap-2">
               <Name field={lead} row={row} plural={plural} onOpen={onOpen} />
-              <span className="-my-1 -mr-2 shrink-0">
-                <Menu row={row} fields={fields} />
+              {/* (not into the line below, where the button of a text that is cut may be) */}
+              <span className="-mt-1 -mr-2 shrink-0">
+                <Menu row={row} fields={fields} plural={plural} />
               </span>
             </div>
             {few.length > 0 && (
@@ -140,7 +141,7 @@ interface GridProps extends RowsProps {
 export function Grid({ plural, title, fields, rows, columns, visible, busy, onOpen, sorts, sort, onSort }: GridProps) {
   const drawn = useMemo(() => columns.filter(({ field }) => visible.has(field.name)).map(({ field }) => field), [columns, visible])
   const items = useMemo(() => rows.map((row) => row.item), [rows])
-  const menus = useMemo(() => items.some((item) => actionsOf(item).length > 0), [items])
+  const menus = useMemo(() => items.some(hasRowActions), [items])
   const labels = useRefLabels(drawn, items) // of the columns that are drawn, and of no other
   return (
     <div className="overflow-hidden rounded-lg border bg-card">
@@ -189,7 +190,7 @@ export function Grid({ plural, title, fields, rows, columns, visible, busy, onOp
               ))}
               {menus && (
                 <TableCell className="w-9 py-0 pr-1 pl-0">
-                  <Menu row={row} fields={fields} />
+                  <Menu row={row} fields={fields} plural={plural} />
                 </TableCell>
               )}
             </TableRow>

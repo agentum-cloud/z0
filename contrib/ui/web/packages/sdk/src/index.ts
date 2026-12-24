@@ -27,12 +27,14 @@ export {
   type ListOptions,
   type Listing,
   type RunOptions,
+  type StoredFile,
   DEFAULT_PAGE_CAP,
   HighImpactNotConfirmedError,
   MAX_PAGES,
   UnsupportedMethodError,
   createHypermedia,
 } from './hypermedia.ts'
+export { NullMemberError, keepsNumbers, mergePatch, parseJson, pointer } from './json.ts'
 export {
   type Challenge,
   type FieldCode,
@@ -43,7 +45,6 @@ export {
   KNOWN_FIELD_CODES,
   fieldProblems,
   parseChallenge,
-  pointer,
 } from './problem.ts'
 export type { Conflict, Failure, Rejected, Result, StepUp, Success, Unauthorized } from './result.ts'
 export { type Transport, type TransportOptions, ForeignHrefError, createTransport, resolveHref } from './transport.ts'

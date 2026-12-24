@@ -73,7 +73,7 @@ describe('get and list', () => {
     if (!many.ok) throw new Error('list failed')
     expect(many.data.items.every((o) => o.total === undefined && o.number !== undefined)).toBe(true)
     expectTypeOf<Order['total']>().toEqualTypeOf<number | undefined>()
-    expectTypeOf<Order['status']>().toEqualTypeOf<'new' | 'paid' | 'shipped' | 'cancelled' | undefined>()
+    expectTypeOf<Order['status']>().toEqualTypeOf<'new' | 'paid' | 'shipped' | 'cancelled' | 'returned' | undefined>()
   })
 })
 

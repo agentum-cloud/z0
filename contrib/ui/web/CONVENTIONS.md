@@ -16,13 +16,19 @@ reviewer. A change that needs an exception writes the reason next to the code an
 - **The nonce of a `<style>` element** is given to one part, `react-remove-scroll` (`src/lib/nonce.ts`): Radix puts it behind an open Sheet or
   DropdownMenu. Take `shareNonce` out of `main.tsx` and `bin/check --web-e2e` reports `style-src-elem blocked inline` when the sheet opens. Another
   part that needs the nonce is named here with the test that shows it. The Command, the Popover and the Calendar need none. The Select of the registry
-  would: Radix writes a `<style>` for its scroll bar, and the copy has no prop for the nonce. A choice of a few is a menu or `Choices`.
+  would: Radix writes a `<style>` for its scroll bar, and the copy has no prop for the nonce. A choice of a few is a menu, `Choices`, or in a form the
+  `NativeSelect` and the `RadioGroup`.
   The toasts (`sonner`) write their stylesheet into a `<style>` element and take no nonce, so the build takes that out and `src/index.css` has it
   (`vite.config.ts`; `src/build.test.ts` fails without it). Their place is `src/components/toasts.tsx`, ours, which says why it is no copy.
 - **An action of a record runs in one place** (`src/logic/run.ts`), from a press of a person. A screen draws `RecordActions` or `RowActions` and adds no
-  way of its own; what is asked and said is the one dialog of the page (`src/components/action-dialog.tsx`). Two rules hold for every control that writes,
-  and no control has a guard of its own for them: a key that is held down presses once (`src/lib/held-keys.ts`, for the whole page), and the button of
-  the dialog that does something takes no press before the person can have read it (`Yes`).
+  way of its own; what is asked and said is the one dialog of the page (`src/components/action-dialog.tsx`). Three rules hold for every control that writes,
+  and no control has a guard of its own for them: a key that is held down presses once (`src/lib/held-keys.ts`, for the whole page), the second press of a
+  double click or a double tap is never one of what has come in the place of the first (`src/lib/second-press.ts`, for the whole page), and the button of
+  a dialog that does something takes no press before the person can have read it (`useCanBeRead`).
+- **A form is one component** (`src/components/form.tsx`): a new record, an edit, an action that takes values. What it asks, what an input holds of a value,
+  what is wrong with it and the body that is sent are `src/logic/form.ts`, read from the document; it is sent by `write` of `src/logic/run.ts`. A type of
+  field is one more case of `form-field.tsx`. `react-hook-form` holds what is typed, and `zod` (`zod/mini`, `jitless`: the policy refuses the code it would
+  make from a text) is the check, built for each operation.
 - **A lint rule is turned off for one line** by `eslint-disable-next-line <rule> -- <reason>`. `z0/disable-needs-reason` checks that the rule and the
   reason are there; a directive with no rule name, and a rule config comment `/* eslint <rule>: off */`, are refused.
 - **Variants with `cva`, class merging with `cn()`** (`src/lib/cn.ts`). Behaviour comes from Radix primitives, never from a hand-made
@@ -72,9 +78,10 @@ its own `tsconfig.json`, which has no DOM types.
 - `fetch`, `XMLHttpRequest`, `EventSource`, `WebSocket`, `WebTransport`, `sendBeacon`, `BroadcastChannel`, `postMessage` and any
   `Promise<Response>` outside `packages/sdk` (a type such as `WebSocket | null` is fine). One file is exempt from the last: `src/logic/client.ts`, which
   adds the header `Z0-Person` to each call of the SDK and hands the answer back to it as it came;
-- `localStorage`, `sessionStorage`, `indexedDB`, `document.cookie`, `cookieStore`, `caches` and `navigator.storage`: a draft or a token is
-  never stored in the browser. Two files are exempt: `src/logic/reload.ts` (the time of the last page load to the sign-in, so that a service that
-  keeps answering 401 cannot loop) and `src/logic/mode.ts` (the cookie of the colour mode, which the server reads);
+- `localStorage`, `sessionStorage`, `indexedDB`, `document.cookie`, `cookieStore`, `caches` and `navigator.storage`: a token or a record is
+  never stored in the browser. Three files are exempt: `src/logic/reload.ts` (the time of the last page load to the sign-in, so that a service that
+  keeps answering 401 cannot loop), `src/logic/mode.ts` (the cookie of the colour mode, which the server reads) and `src/logic/drafts.ts` (what was typed
+  in the one form of the tab while the page is away, with no secret and no file in it, for the person who typed it alone);
 - reading a field the API can mask without handling `undefined`.
 
 ## Read by the reviewer, checked by no tool

@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-import { FileQuestion, Trash2 } from 'lucide-react'
+import { FileQuestion, Pencil, Trash2 } from 'lucide-react'
 import { type ReactNode, useMemo, useSyncExternalStore } from 'react'
 import { RecordActions } from '../components/actions'
 import { FieldValue } from '../components/field-value'
@@ -16,7 +16,7 @@ import { Skeleton } from '../components/ui/skeleton'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import { useIsMobile } from '../lib/use-mobile'
-import { actionsOf, isDeleted } from '../logic/actions'
+import { actionsOf, editOf, isDeleted } from '../logic/actions'
 import { changesOf, latest } from '../logic/changes'
 import { useHypermedia } from '../logic/client'
 import { type Entry, fieldLabel, isJSON, recordName, recordSections } from '../logic/fields'
@@ -54,7 +54,7 @@ function Facts({ title, entries, doc, labels }: { title: string; entries: readon
     <Part title={title}>
       <dl className="grid gap-x-8 gap-y-5 text-sm sm:grid-cols-2">
         {entries.map(({ field, value }) => (
-          <div key={field.name} className={cn('flex min-w-0 flex-col gap-1', isJSON(value) && 'sm:col-span-2')}>
+          <div key={field.name} className={cn('flex min-w-0 flex-col gap-1', isJSON(field, value) && 'sm:col-span-2')}>
             <dt className="text-muted-foreground">
               <bdi>{fieldLabel(field)}</bdi>
             </dt>
@@ -68,7 +68,7 @@ function Facts({ title, entries, doc, labels }: { title: string; entries: readon
   )
 }
 
-function Details({ doc }: { doc: Doc }) {
+function Details({ doc, path }: { doc: Doc; path: string }) {
   const fields = doc._fields ?? NO_FIELDS
   const docs = useMemo(() => [doc], [doc])
   const labels = useRefLabels(fields, docs)
@@ -85,7 +85,17 @@ function Details({ doc }: { doc: Doc }) {
           <bdi>{name.text}</bdi>
           {name.short !== undefined && <code className="ml-2 font-mono text-lg text-muted-foreground"> {name.short}</code>}
         </h1>
-        {!phone && <RecordActions target={target} bar={false} />}
+        <div className="flex items-center gap-2">
+          {editOf(doc) !== undefined && (
+            <Button asChild variant="outline">
+              <Link to={`${path}/edit`}>
+                <Pencil aria-hidden="true" />
+                {t('action.edit')}
+              </Link>
+            </Button>
+          )}
+          {!phone && <RecordActions target={target} bar={false} />}
+        </div>
       </div>
       {isDeleted(doc) && (
         <Alert role="note">
@@ -145,7 +155,7 @@ export function Record({ plural, id, title }: { plural: string; id: string; titl
       return <ProblemScreen problem={loaded.problem} again={loaded.again} />
     case 'ready': {
       const doc = latest(known, loaded.data)
-      return doc === undefined ? <Gone plural={plural} title={title} /> : <Details doc={doc} />
+      return doc === undefined ? <Gone plural={plural} title={title} /> : <Details doc={doc} path={`/${plural}/${id}`} />
     }
   }
 }

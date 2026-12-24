@@ -184,7 +184,7 @@ pnpm exec tsc && Z0_URL=https://shop.example.com/api Z0_TOKEN=... node main.js
   base. One case is not told apart: a service at `/notes` that has a resource `notes`. There `/notes` is the service, so begin with `/notes/notes`.
   Never write `'/orders/' + id`: follow `self`, `next`, the edge's link or a control's `href`. `link(doc, 'self')` reads one; `searchHref` builds the
   query of a `search` control.
-- **Results.** `get`, `list` and `run` return `ok: true` with `data`, `etag`, `location` and `replayed`, or `ok: false` with `kind`, `problem` and `fields`:
+- **Results.** `get`, `list`, `run` and `upload` return `ok: true` with `data`, `etag`, `location` and `replayed`, or `ok: false` with `kind`, `problem` and `fields`:
   - `conflict` (412): the answer holds no record. Read the record again from its `self` and run the control of what you read.
   - `step-up` (401 `insufficient_user_authentication`): `maxAge` (a whole number of seconds) and `acrValues` say how fresh the login must be.
   - `unauthorized`: any other 401, a redirect the SDK did not follow, or a page of HTML where JSON was owed. The SDK never tries again without the
@@ -202,7 +202,14 @@ pnpm exec tsc && Z0_URL=https://shop.example.com/api Z0_TOKEN=... node main.js
 - **Versions.** A control of a record carries `If-Match` with the version you read. `run` sends every header a control lists, except `Accept`,
   `Content-Type` and `Idempotency-Key`, which are the SDK's.
 - **Drafts.** Make a draft when a form is drawn and keep it until the change is saved. It carries one request (its method, href and body, keys in any
-  order): a changed body needs a new draft. In a browser `newDraft` needs HTTPS (`crypto.randomUUID`).
+  order): a changed body needs a new draft. In a browser `newDraft` needs HTTPS (`crypto.randomUUID`). `newDraft(key)` is one whose request was sent before
+  the page was loaded again: keep its `key` with what was typed.
+- **Files.** `upload(control, file, name)` sends the bytes of a `File` or a `Blob` to the control `upload_<field>` of a collection. The answer has the `id`
+  that a create or a patch then gives the field. Look at `accept` and `maxSize` of the field first.
+- **JSON values.** A number of a `json` field may be one that JavaScript cannot hold (`9007199254740993`). The SDK keeps it as an object that
+  `JSON.stringify` writes back as it was (`JSON.rawJSON`; where the language has none, `keepsNumbers` is false and such a number is rounded). Read a text a
+  person typed by `parseJson`, for the same reason. A `PATCH` merges inside the value: `mergePatch(before, after)` is what to send, and throws
+  `NullMemberError` for a member that is to become null, which a merge patch cannot say.
 - **Hidden fields.** Every member but `id`, `version`, `created_at` and `updated_at` is optional in the types. Check it; never assert it away (`!`,
   `as`). `_fields` still lists a hidden field, and `_controls` is empty when nothing may be done. A field of `_fields` with `readOnly` is never
   written by the client; `writeOnly` is written and never shown back.

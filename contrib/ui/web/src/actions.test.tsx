@@ -89,13 +89,13 @@ function held() {
 }
 
 describe('which actions a record has', () => {
-  it('are those that need no value: what runs at once first, then what asks, and what takes it away in the menu', async () => {
+  it('are those the document says enough of: what runs at once first, then what asks, for a yes or for values, and what takes it away in the menu', async () => {
     const more = { ...order, _controls: { ...order._controls, approve: { method: 'POST', href: `/orders/${id}/approve` }, note: { method: 'POST', href: `/orders/${id}/note`, type: 'application/json', fields: [{ name: 'text', type: 'string' }] }, evaluate: { method: 'POST', href: `/orders/${id}/evaluate`, type: 'application/json' }, download_file: { method: 'GET', href: `/orders/${id}/file/download` } } }
     open(() => ({ body: paid }), { read: () => more })
     const bar = (await button('Pay')).parentElement
     expect(within(bar ?? document.body).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(['Pay', 'Approve', 'More actions']) // in the order of the document
     fireEvent.keyDown(await button('More actions'), { key: 'Enter' })
-    expect((await screen.findAllByRole('menuitem')).map((item) => item.textContent)).toEqual(['Cancel…', 'Delete…'])
+    expect((await screen.findAllByRole('menuitem')).map((item) => item.textContent)).toEqual(['Cancel…', 'Note…', 'Delete…']) // (`evaluate` takes a body the document says nothing of)
   })
 
   it('are none for a person who may do none, and nothing is drawn of them', async () => {

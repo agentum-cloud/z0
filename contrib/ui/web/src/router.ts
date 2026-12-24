@@ -94,7 +94,39 @@ interface Going {
   readonly step?: Step | undefined
 }
 
-const here = (): string => window.location.pathname + window.location.search
+/** What keeps the page while something was typed in it, and the step it is on. */
+interface Guard {
+  /** Whether something would be lost now. */
+  readonly holds: () => boolean
+  /** Asks the person, and calls `go` when they want to leave all the same. */
+  readonly ask: (go: () => void) => void
+}
+
+/** The guard, with the step it stands on as the browser has it. */
+let guard: (Guard & { readonly state: unknown; readonly href: string }) | undefined
+/** What is asked once a step of the browser that would have left the guarded page is taken back. Until then the page is still where it was. */
+let undoing: { readonly state: unknown; readonly href: string; readonly then: () => void } | undefined
+
+const here = (): string => undoing?.href ?? window.location.pathname + window.location.search
+const stateHere = (): unknown => (undoing === undefined ? (window.history.state as unknown) : undoing.state)
+
+/** How many steps of this app are before a step, in the tab: it is in the state of each, and one the browser made itself (an address that was typed) has none. */
+const placeOf = (state: unknown): number => (typeof state === 'object' && state !== null && 'place' in state && typeof state.place === 'number' ? state.place : 0)
+
+/** Asks before the page is left, by a link of the app or by the back button, for as long as something would be lost. Gives the function that stops it. */
+export function guardLeaving(asked: Guard): () => void {
+  const mine = { ...asked, state: stateHere(), href: here() }
+  guard = mine
+  return () => {
+    if (guard === mine) guard = undefined
+  }
+}
+
+/** Runs `go`, which takes away what the person typed, or asks them first. */
+export function leave(go: () => void): void {
+  if (guard?.holds() === true) guard.ask(go)
+  else go()
+}
 
 /** The step under a panel that lies over the screen, and its address. */
 interface Layer {
@@ -114,11 +146,34 @@ export function layerOf({ note }: Step): Layer | undefined {
 let steps = 0
 let back = false
 /** Where the page is, for the moment after it has left. */
-let at = { step: readStep(window.history.state), href: here() }
+let at: { readonly step: Step; readonly href: string } = { step: readStep(window.history.state), href: here() }
 let closing = false
 // The first listener there is, so no screen has drawn the address of before when a panel is left by the back button: what was changed in the panel
 // stays, as a step after the one under it. (A listener of the panel itself would be too late: Chromium calls those of a window in the order they came.)
-window.addEventListener('popstate', () => {
+window.addEventListener('popstate', (event) => {
+  if (undoing !== undefined) {
+    const { then } = undoing
+    undoing = undefined
+    event.stopImmediatePropagation()
+    then()
+    return
+  }
+  const far = placeOf(window.history.state) - placeOf(guard?.state)
+  if (guard?.holds() === true && here() !== guard.href && far !== 0) {
+    const { ask, state, href } = guard
+    event.stopImmediatePropagation() // no screen hears of it: the page has not left
+    undoing = {
+      state,
+      href,
+      then: () => {
+        ask(() => {
+          window.history.go(far)
+        })
+      },
+    }
+    window.history.go(-far)
+    return
+  }
   back = true
   closing = false
   const left = at
@@ -130,23 +185,37 @@ window.addEventListener('popstate', () => {
 export const cameBack = (): boolean => back
 
 /** Goes to `href`, an address `toHref` made: the history gets an entry (or, with `replace`, the one it is on) and every `useLocation` reads again. */
-export function navigate(href: string, { replace = false, note, step }: Going = {}): void {
+export function navigate(href: string, going: Going = {}): void {
+  if (guard?.holds() === true && href !== here()) {
+    guard.ask(() => {
+      navigate(href, going)
+    })
+    return
+  }
+  const { replace = false, note, step } = going
   back = false
   steps++
   // the time the page was loaded is in the name: the steps of the page before a reload are still in the history
-  const state: Step = step ?? { name: `${String(performance.timeOrigin)} ${String(steps)}`, ...(note === undefined ? {} : { note }) }
-  if (replace) window.history.replaceState(state, '', href)
-  else window.history.pushState(state, '', href)
-  at = { step: state, href: here() }
+  const now: Step = step ?? { name: `${String(performance.timeOrigin)} ${String(steps)}`, ...(note === undefined ? {} : { note }) }
+  const place = placeOf(window.history.state)
+  if (replace) window.history.replaceState({ ...now, place }, '', href)
+  else window.history.pushState({ ...now, place: place + 1 }, '', href)
+  at = { step: now, href: here() }
   for (const listener of listeners) listener()
 }
 
+/** Goes back to the screen this one was opened from, as it was left there; with none in this tab, to `href`, in place of this one. */
+export function goBack(href: string): void {
+  if (placeOf(window.history.state) > 0) window.history.back()
+  else navigate(href, { replace: true })
+}
+
 /** The step the page is on, for a function that runs later than the render it was made in. */
-export const stepNow = (): Step => readStep(window.history.state)
+export const stepNow = (): Step => readStep(stateHere())
 
 /** The step the page is on. */
 export function useStep(): Step {
-  const state = useSyncExternalStore(subscribe, () => window.history.state as unknown)
+  const state = useSyncExternalStore(subscribe, stateHere)
   return useMemo(() => readStep(state), [state])
 }
 

@@ -1,0 +1,288 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// One field of a form, drawn by its type: its label, its input, what it takes, and what is wrong with it, each joined to the input for a screen reader.
+import { type ComponentProps, type ReactNode, useId, useMemo, useRef } from 'react'
+import { type Control as FormControl, useController } from 'react-hook-form'
+import { t } from '../i18n'
+import { cn } from '../lib/cn'
+import { actionsOf } from '../logic/actions'
+import { fieldLabel, formatValue, isEnum, words } from '../logic/fields'
+import { HALF, type Held, type Slot, hintOf, isSame, read } from '../logic/form'
+import { labelOf, refOf, useRefLabels } from '../logic/refs'
+import { type Doc, type FieldDoc, parseJson } from '../sdk'
+import { Choices } from './choices'
+import { FieldValue } from './field-value'
+import { FilePicker } from './file-picker'
+import { RefPicker } from './ref-picker'
+import { Field, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet, FieldTitle } from './ui/field'
+import { Input } from './ui/input'
+import { NativeSelect, NativeSelectOption } from './ui/native-select'
+import { RadioGroup, RadioGroupItem } from './ui/radio-group'
+import { Textarea } from './ui/textarea'
+
+/** What somebody else has made of a field meanwhile, and what this person had typed. */
+export interface Clash {
+  readonly mine: Held
+  readonly theirs: Held
+}
+
+interface FormFieldProps {
+  slot: Slot
+  control: FormControl<Record<string, Held>>
+  /** The record that is changed; a new one has none. */
+  doc: Doc | undefined
+  /** The list of the records, which takes a file. */
+  collection: string
+  clash: Clash | undefined
+  onSending: (sending: Promise<void>) => void
+}
+
+/** What was typed keeps its colour when there is a fault: the red of the field is too pale to read on the ground of an input in the dark. */
+const TYPED = 'text-foreground'
+
+/** The most words of which one is chosen that are all in sight. */
+const IN_SIGHT = 3
+/** Of the length a text may have, how much is typed before the count is said. */
+const NEARLY = 0.8
+
+/** The keys a phone shows for a field. A number that may be negative needs the sign, which the keys of digits have not. */
+function keysOf({ field, kind }: Slot): ComponentProps<'input'>['inputMode'] {
+  if (kind === 'int' || kind === 'decimal') return (field.minimum ?? -1) < 0 ? 'text' : kind === 'int' ? 'numeric' : 'decimal'
+  return ({ email: 'email', phone: 'tel', url: 'url', domain: 'url' } as const)[field.type]
+}
+
+/** The label of a field. What needs no value says so, and what needs one says nothing: most do. */
+function Label({ slot }: { slot: Slot }): ReactNode {
+  return (
+    <>
+      <bdi className="wrap-anywhere">{fieldLabel(slot.field)}</bdi>
+      {slot.empty && <span className="font-normal text-muted-foreground">{t('form.optional')}</span>}
+    </>
+  )
+}
+
+/** A value beside another: what a person typed, or what somebody else has saved. */
+function Shown({ slot, held }: { slot: Slot; held: Held }) {
+  const { field } = slot
+  const value = typeof held === 'string' ? (read(slot, held).value ?? held) : held
+  const doc = useMemo(() => ({ [field.name]: value }), [field.name, value])
+  const labels = useRefLabels(
+    useMemo(() => [field], [field]),
+    useMemo(() => [doc], [doc]),
+  )
+  const ref = refOf(field, doc)
+  if (held === '') return t('value.none')
+  if (ref !== undefined) {
+    const label = labelOf(labels, ref.href, ref.id)
+    return label.state === 'known' ? label.text : t(label.state === 'pending' ? 'list.loading' : 'ref.unavailable')
+  }
+  return textOf(field, value)
+}
+
+const textOf = (field: FieldDoc, value: unknown): string => (isEnum(field) ? words(formatValue(field, value)) : formatValue(field, value))
+
+/** Both have changed the field: the two side by side, and which of them the form holds. */
+function BothChanged({ slot, clash, held, onPick }: { slot: Slot; clash: Clash; held: Held; onPick: (held: Held) => void }) {
+  const sides = [
+    ['mine', clash.mine],
+    ['theirs', clash.theirs],
+  ] as const
+  return (
+    <div className={cn(TYPED, 'flex flex-col gap-3 rounded-md border border-warning p-3 text-sm')}>
+      <p className="font-medium">{t('form.both')}</p>
+      <dl className="grid gap-3 sm:grid-cols-2">
+        {sides.map(([side, one]) => (
+          <div key={side} className="min-w-0">
+            <dt className="text-muted-foreground">{t(`form.${side}`)}</dt>
+            <dd className="max-h-40 overflow-y-auto wrap-anywhere whitespace-pre-wrap">
+              <bdi>
+                <Shown slot={slot} held={one} />
+              </bdi>
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <Choices
+        label={t('form.which', { field: fieldLabel(slot.field) })}
+        choices={sides.map(([side]) => ({ value: side, label: t(`form.take-${side}`) }))}
+        value={sides.find(([, one]) => isSame(one, held))?.[0]}
+        onPick={(side) => {
+          if (side !== undefined) onPick(side === 'mine' ? clash.mine : clash.theirs)
+        }}
+      />
+    </div>
+  )
+}
+
+/** What a JSON text is so far, said quietly while it is typed. */
+function jsonSoFar(text: string): string {
+  if (text.trim() === '') return t('form.hint-json')
+  try {
+    parseJson(text)
+  } catch {
+    return t('form.json-part')
+  }
+  return t('form.json-whole')
+}
+
+export function FormField(props: FormFieldProps) {
+  const { slot, doc } = props
+  return slot.why === undefined ? <Written {...props} /> : doc === undefined ? null : <ReadOnly slot={slot} doc={doc} />
+}
+
+const oneOf = (field: FieldDoc): readonly string[] => (Array.isArray(field.options) ? (field.options as readonly unknown[]).map(String) : [])
+
+function Written({ slot, control, doc, collection, clash, onSending }: FormFieldProps) {
+  const { field, kind, empty } = slot
+  const id = useId()
+  const {
+    field: { value, onChange, onBlur, ref },
+    fieldState: { error },
+  } = useController({ name: field.name, control })
+  /** A field that was only passed by is not found fault with before the form is sent. */
+  const typed = useRef(false)
+  const change = (held: Held) => {
+    typed.current = true
+    onChange(held)
+  }
+  const left = () => {
+    if (typed.current) onBlur()
+  }
+  const text = typeof value === 'string' ? value : ''
+  const [about, wrong] = [`${id}about`, `${id}wrong`]
+  const { maxLength } = field
+  const count = maxLength !== undefined && (kind === 'text' || kind === 'long') && text.length > maxLength * NEARLY ? Array.from(text).length : undefined
+  const falls = doc === undefined && value === '' && field.default !== undefined && kind !== 'bool' ?t('form.falls-to', { value: textOf(field, field.default) }) : undefined
+  const notes = [field.description, hintOf(slot, doc === undefined), kind === 'json' && error === undefined ? jsonSoFar(text) : undefined, slot.unseen === true && value === '' ? t('form.unseen') : undefined, falls, count === undefined ? undefined : t('form.count', { count, max: maxLength ?? 0 })].filter((note) => note !== undefined && note !== '')
+  const describedBy = [notes.length > 0 ? about : '', error === undefined ? '' : wrong].join(' ').trim()
+  const joined = { 'aria-invalid': error !== undefined, ...(describedBy === '' ? {} : { 'aria-describedby': describedBy }) }
+  const needed = field.required === true
+
+  const below = (
+    <>
+      {notes.length > 0 && (
+        <FieldDescription id={about}>
+          <bdi className="wrap-anywhere">{notes.join(' ')}</bdi>
+        </FieldDescription>
+      )}
+      {error?.message !== undefined && (
+        <FieldError id={wrong}>
+          <bdi className="wrap-anywhere">{error.message}</bdi>
+        </FieldError>
+      )}
+      {clash !== undefined && <BothChanged slot={slot} clash={clash} held={value} onPick={change} />}
+    </>
+  )
+
+  const options = kind === 'bool' ? ['true', 'false'] : oneOf(field)
+  const wordOf = (option: string): string => (option === '' ? t('form.nothing') : kind === 'bool' ? t(option === 'true' ? 'value.yes' : 'value.no') : words(option))
+  if ((kind === 'choice' || kind === 'bool') && options.length <= IN_SIGHT) {
+    return (
+      <FieldSet className="min-w-0 gap-3">
+        <FieldLegend variant="label" id={id} className="mb-0 flex gap-2">
+          <Label slot={slot} />
+        </FieldLegend>
+        <RadioGroup ref={ref} value={text} onValueChange={change} onBlur={left} aria-labelledby={id} aria-required={needed} {...joined} className="flex flex-wrap gap-x-6 gap-y-3">
+          {[...options, ...(text !== '' && !options.includes(text) ? [text] : []), ...(empty ? [''] : [])].map((option) => (
+            <div key={option} className="flex items-center gap-2">
+              <RadioGroupItem id={`${id}${option}`} value={option} aria-invalid={error !== undefined} className="relative after:absolute after:-inset-1.5" />
+              <FieldLabel htmlFor={`${id}${option}`} className="py-1 font-normal">
+                <bdi>{wordOf(option)}</bdi>
+              </FieldLabel>
+            </div>
+          ))}
+        </RadioGroup>
+        {below}
+      </FieldSet>
+    )
+  }
+
+  const input = { id, ref, ...joined }
+  const day = {
+    ...input,
+    required: needed,
+    value: text === HALF ? '' : text,
+    onChange: (event: { currentTarget: HTMLInputElement }) => {
+      change(event.currentTarget.value)
+    },
+    // half a day has no value, and its input says nothing of it but this
+    onKeyUp: (event: { currentTarget: HTMLInputElement }) => {
+      const held = event.currentTarget.validity.badInput ? HALF : event.currentTarget.value
+      if (held !== text) change(held)
+    },
+    onBlur: left,
+    className: cn(TYPED, 'sm:max-w-60'),
+  }
+  const drawn = () => {
+    switch (kind) {
+      case 'choice':
+        return (
+          <NativeSelect {...input} required={needed} value={text} onBlur={left} onChange={(event) => { change(event.currentTarget.value) }} className={cn(TYPED, 'text-base md:text-sm')}>
+            {(empty || text === '') && <NativeSelectOption value="">{t(empty ? 'form.nothing' : 'form.choose')}</NativeSelectOption>}
+            {[...options, ...(text !== '' && !options.includes(text) ? [text] : [])].map((option) => (
+              <NativeSelectOption key={option} value={option}>
+                {words(option)}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        )
+      case 'ref':
+        return <RefPicker {...input} field={field} value={text} onChange={change} empty={empty} aria-required={needed} />
+      case 'file':
+        return <FilePicker id={id} {...joined} inputRef={ref} slot={slot} collection={collection} value={value} onSending={onSending} onChange={(held) => { change(held); onBlur() }} required={needed} />
+      case 'date':
+        return <Input {...day} type="date" max="9999-12-31" />
+      case 'time':
+        return <Input {...day} type="datetime-local" max="9999-12-31T23:59:59" step={text.length > 16 ? 1 : 60} />
+      case 'long':
+      case 'json':
+        return <Textarea {...input} required={needed} value={text} spellCheck={kind === 'long'} onBlur={left} onChange={(event) => { change(event.currentTarget.value) }} className={cn(TYPED, 'max-h-96 min-h-24', kind === 'json' && 'font-mono')} />
+      default:
+        return (
+          <Input
+            {...input}
+            type={field.writeOnly === true ? 'password' : 'text'}
+            inputMode={keysOf(slot)}
+            autoComplete={field.writeOnly === true ? 'new-password' : 'off'}
+            autoCapitalize={field.type === 'string' ? undefined : 'none'}
+            spellCheck={field.type === 'string' ? undefined : false}
+            required={needed}
+            value={text}
+            onBlur={left}
+            onChange={(event) => { change(event.currentTarget.value) }}
+            className={cn(TYPED, (kind === 'int' || kind === 'decimal') && 'tabular-nums sm:max-w-60')}
+          />
+        )
+    }
+  }
+  return (
+    <Field data-invalid={error !== undefined} className="min-w-0">
+      <FieldLabel htmlFor={id}>
+        <Label slot={slot} />
+      </FieldLabel>
+      {drawn()}
+      {below}
+    </Field>
+  )
+}
+
+/** A field that this form does not write: its value, and why. */
+function ReadOnly({ slot: { field, why = 'may-not' }, doc }: { slot: Slot; doc: Doc }) {
+  const labels = useRefLabels(
+    useMemo(() => [field], [field]),
+    useMemo(() => [doc], [doc]),
+  )
+  const by = actionsOf(doc).filter(({ control, fields }) => control.sets === field.name || fields.some(({ name }) => name === field.name))
+  return (
+    <Field className="min-w-0 gap-1.5">
+      <FieldTitle>
+        <bdi className="wrap-anywhere">{fieldLabel(field)}</bdi>
+      </FieldTitle>
+      <div className="min-w-0 text-sm wrap-anywhere">
+        <FieldValue field={field} doc={doc} labels={labels} />
+      </div>
+      <FieldDescription>{why === 'strict' && by.length > 0 ? t('form.why-strict-by', { actions: by.map(({ label }) => label).join(', ') }) : t(`form.why-${why}`)}</FieldDescription>
+    </Field>
+  )
+}

@@ -58,7 +58,7 @@ export interface Made {
 }
 
 /** Asks the API as the page does, with the session of the page; these headers are the browser's to write. */
-async function call(page: Page, method: string, path: string, data?: object, version?: number): Promise<{ readonly status: number; readonly body: Record<string, unknown> }> {
+export async function call(page: Page, method: string, path: string, data?: object, version?: number): Promise<{ readonly status: number; readonly body: Record<string, unknown> }> {
   const answer = await page.request.fetch(`/app/api${path}`, {
     method,
     headers: { 'sec-fetch-site': 'same-origin', ...(version === undefined ? {} : { 'If-Match': `"${String(version)}"` }) },
@@ -109,6 +109,56 @@ export async function showOrder(page: Page): Promise<Made> {
   return order
 }
 
+/** A field of the form on screen, by the beginning of its label (which says "optional" after it, where it is). */
+export const field = (page: Page, label: string) => page.getByRole('main').or(page.getByRole('dialog')).last().getByLabel(new RegExp(`^${label}( ?optional)?$`))
+
+/** The button that sends a form, once it takes a press. */
+export async function send(page: Page, name: string): Promise<void> {
+  await page.getByRole('button', { name, exact: true }).click()
+}
+
+/** Chooses the record a field names, by a part of its name. */
+export async function pick(page: Page, label: string, part: string, name: string | RegExp): Promise<void> {
+  await page.getByRole('combobox', { name: new RegExp(`^${label}`) }).click()
+  const box = page.getByPlaceholder('Type a part of the name')
+  await expect(async () => {
+    await box.fill(part) // (WebKit moves the focus a moment after a panel has opened, and what a test types at that moment goes nowhere: people.ts, fill)
+    await expect(box).toHaveValue(part, { timeout: 500 })
+  }).toPass({ timeout: 10_000 })
+  await page.getByRole('option', { name }).click()
+  await expect(box).toHaveCount(0)
+}
+
+/** Opens a page with a form, as lan, and waits until it has put the focus: in the first field, but on a phone. */
+async function showForm(page: Page, path: string): Promise<void> {
+  await open(page, 'lan', path)
+  await expect(field(page, 'Number')).toBeVisible()
+  if ((page.viewportSize()?.width ?? 0) >= 768) await expect(field(page, 'Number')).toBeFocused()
+  await expect(page.getByText('Loading')).toHaveCount(0)
+}
+
+/** Opens the form of a new order for lan, who has a customer. */
+export async function showNew(page: Page): Promise<{ readonly order: Made; readonly customer: Made }> {
+  const made = await make(page)
+  await showForm(page, '/orders/new')
+  return made
+}
+
+/** Opens the edit of an order of lan's. */
+export async function showEdit(page: Page): Promise<Made> {
+  const { order } = await make(page)
+  await showForm(page, `${order.path}/edit`)
+  return order
+}
+
+/** Makes an order that was shipped. */
+export async function shipped(page: Page): Promise<Made> {
+  const { order } = await make(page)
+  await act(page, order, 'POST', '/pay')
+  await act(page, order, 'POST', '/ship')
+  return order
+}
+
 /** Opens the menu of the other actions of the record on screen and takes one. */
 export async function choose(page: Page, action: string): Promise<void> {
   await page.getByRole('button', { name: 'More actions' }).click()
@@ -132,8 +182,13 @@ export async function onPhone(page: Page, size = { width: 390, height: 844 }): P
 
 const NOWHERE = '/orders/00000000-0000-4000-8000-000000000000'
 
+/** The part of a page with a form that no other screen has. */
+const FORM = 'main article'
+
 export interface Screen {
   readonly name: string
+  /** The part of the page whose controls are pressed, where the others are those of another screen. */
+  readonly part?: string
   /** Opens the screen and waits until it is whole. */
   readonly show: (page: Page, watch: Watch) => Promise<void>
 }
@@ -364,6 +419,137 @@ export const SCREENS: readonly Screen[] = [
     },
   },
   {
+    name: 'a new order',
+    show: async (page) => {
+      await showNew(page)
+    },
+  },
+  {
+    name: 'a new claim, which has every kind of field',
+    part: FORM,
+    show: async (page) => {
+      await showForm(page, '/claims/new')
+    },
+  },
+  {
+    name: 'a form with a fault at every field',
+    part: 'main [data-slot="field-group"]', // (its button finds the same faults again)
+    show: async (page) => {
+      await open(page, 'lan', '/claims/new')
+      for (const [label, text] of [['Parcels', '0'], ['Amount claimed', '1,5'], ['Parts', '{"a": 1,']] as const) await field(page, label).fill(text)
+      await send(page, 'Create')
+      await expect(page.getByText('Fill this in.')).toHaveCount(2)
+      await expect(field(page, 'Number')).toBeFocused()
+    },
+  },
+  {
+    name: 'an edit',
+    part: FORM,
+    show: async (page) => {
+      await showEdit(page)
+    },
+  },
+  {
+    name: 'an edit of a record that somebody changed first',
+    part: FORM,
+    show: async (page, watch) => {
+      watch.forgive(/412/)
+      const order = await showEdit(page)
+      await field(page, 'Total').fill('50000')
+      await field(page, 'Note').fill('Leave it at the gate.')
+      await act(page, order, 'PATCH', '', { total: 51_900, contact: null, note: 'Ring twice. '.repeat(20) })
+      await send(page, 'Save')
+      await expect(page.getByRole('alert')).toContainText('has changed since you last saw it')
+    },
+  },
+  {
+    name: 'an edit of a record that cannot be changed',
+    part: 'main',
+    show: async (page) => {
+      const order = await shipped(page)
+      await open(page, 'lan', `${order.path}/edit`)
+      // (the table of the browser tests has no row that keeps a paid order, so the document is given with no control)
+      await expect(field(page, 'Number')).toBeVisible()
+      await page.route(`**/app/api${order.path}`, async (route) => {
+        const response = await route.fetch({ headers: { ...route.request().headers(), 'sec-fetch-site': 'same-origin' } })
+        await route.fulfill({ response, json: { ...((await response.json()) as object), _controls: {} } })
+      }, { times: 1 })
+      await page.reload()
+      await heading(page, `${order.name} cannot be changed now`)
+    },
+  },
+  {
+    name: 'a form nobody knows the end of',
+    part: FORM,
+    show: async (page, watch) => {
+      watch.forgive(/503/)
+      const { customer } = await showNew(page)
+      await field(page, 'Number').fill(`LAN-${randomUUID().slice(0, 8)}`)
+      await pick(page, 'Customer', customer.name.slice(-8), customer.name)
+      await page.route('**/app/api/orders', (route) => (route.request().method() === 'POST' ? route.fulfill({ status: 503, contentType: 'application/problem+json', body: '{"status":503,"code":"outcome_unknown","title":""}' }) : route.continue()))
+      await send(page, 'Create')
+      await expect(page.getByRole('alert')).toContainText('We do not know whether it was done')
+    },
+  },
+  {
+    name: 'a form whose session has ended',
+    part: FORM,
+    show: async (page, watch) => {
+      watch.forgive(/401/)
+      await showEdit(page)
+      await field(page, 'Total').fill('7')
+      await page.context().clearCookies({ name: '__Host-z0_session' })
+      await send(page, 'Save')
+      await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible()
+    },
+  },
+  {
+    name: 'a form that has back what was typed',
+    part: FORM,
+    show: async (page) => {
+      await showNew(page)
+      await field(page, 'Number').fill('LAN-again')
+      page.once('dialog', (dialog) => void dialog.accept())
+      await page.reload()
+      await expect(page.getByRole('note')).toContainText('What you typed is here again')
+    },
+  },
+  {
+    name: 'the question before what was typed is left, open',
+    show: async (page) => {
+      await showNew(page)
+      await field(page, 'Number').fill('LAN-lost')
+      await page.getByRole('button', { name: 'Cancel' }).click()
+      await question(page)
+    },
+  },
+  {
+    name: 'the choices of a record for a form, open',
+    show: async (page) => {
+      await open(page, 'alice', '/orders/new')
+      await page.getByRole('combobox', { name: /^Customer/ }).click()
+      await expect(page.getByRole('option')).toHaveCount(12)
+    },
+  },
+  {
+    name: 'an action that takes a value, open',
+    show: async (page) => {
+      await showMade(page, await shipped(page))
+      await page.getByRole('button', { name: 'Return…' }).click()
+      await expect(page.getByRole('dialog')).toBeVisible()
+      await expect(page.locator('[role="dialog"] [aria-disabled="true"]')).toHaveCount(0)
+    },
+  },
+  {
+    name: 'a new order on a phone',
+    part: FORM,
+    show: async (page) => {
+      await showNew(page)
+      await onPhone(page)
+      await expect(page.getByRole('button', { name: 'Create', exact: true })).toBeInViewport()
+    },
+  },
+  {
     name: 'a list with fields the person may not see',
     show: async (page) => {
       await open(page, 'carol', '/orders')
@@ -411,7 +597,7 @@ export const SCREENS: readonly Screen[] = [
   {
     name: 'an address that does not exist',
     show: async (page) => {
-      await open(page, 'alice', '/orders/new')
+      await open(page, 'alice', '/orders/new/one')
       await heading(page, 'This page does not exist')
     },
   },
@@ -544,8 +730,8 @@ export const SCREENS: readonly Screen[] = [
   },
 ]
 
-/** The controls of a screen. The links of the rows of a list are data, each the same as the others; any other control in a row (a week of the calendar is one) is taken from the first. */
-export const CONTROLS = ':is(a[href], button, input, select, textarea, [role^="menuitem"], [role="option"]):not([data-row], tbody tr:not(:first-child) *, ul[aria-label^="Records of"] > li:not(:first-child) *)'
+/** The controls of a screen, but for the inputs Radix hides behind its own. The links of the rows of a list are data, each the same as the others; any other control in a row (a week of the calendar is one) is taken from the first. */
+export const CONTROLS = ':is(a[href], button, input, select, textarea, [role^="menuitem"], [role="option"]):not([aria-hidden="true"], [data-row], tbody tr:not(:first-child) *, ul[aria-label^="Records of"] > li:not(:first-child) *)'
 
 /** What lies over a screen and keeps the focus: then it is the screen. */
 export const PANEL = ':is([role="menu"], [role="dialog"], [role="alertdialog"])'
@@ -564,13 +750,25 @@ export function geometry(page: Page): Promise<string[]> {
       faults.push(`the page is ${String(root.scrollWidth)}px wide in a window of ${String(root.clientWidth)}px: ${wide.map((e) => `${e.tagName}.${e.className}`).join(' | ')}`)
     }
     const scope = document.querySelector(panel) ?? document.body
-    const controls = [...scope.querySelectorAll<HTMLElement>('a[href], button, input, [role^="menuitem"], [role="option"]')].filter((e) => e.checkVisibility() && e.getBoundingClientRect().width > 1)
+    const controls = [...scope.querySelectorAll<HTMLElement>(':is(a[href], button, input, select, textarea, [role^="menuitem"], [role="option"]):not([aria-hidden="true"])')].filter((e) => e.checkVisibility() && e.getBoundingClientRect().width > 1)
     if (controls.length === 0) faults.push('no control was found: nothing was measured')
     const OVER = '[data-over="true"], [data-sonner-toaster]'
     const name = (e: HTMLElement) => `"${(e.getAttribute('aria-label') ?? e.innerText).trim().slice(0, 40)}"`
 
     // (an option may be scrolled out of its list, and then lies under what is below the list without being there)
-    const boxes = controls.filter((e) => !e.matches('[role="option"]')).map((e) => ({ e, r: e.getBoundingClientRect() }))
+    // (nor is a link of a menu longer than the window, which scrolls: only what its scrolling part shows of it counts)
+    const shown = (e: HTMLElement) => {
+      const r = e.getBoundingClientRect()
+      const box = { left: r.left, right: r.right, top: r.top, bottom: r.bottom }
+      for (let up = e.parentElement; up !== null && up !== document.body; up = up.parentElement) {
+        if (!/auto|scroll/.test(getComputedStyle(up).overflowY)) continue
+        const over = up.getBoundingClientRect()
+        box.top = Math.max(box.top, over.top)
+        box.bottom = Math.min(box.bottom, over.bottom)
+      }
+      return box
+    }
+    const boxes = controls.filter((e) => !e.matches('[role="option"]')).map((e) => ({ e, r: shown(e) }))
     for (const [i, a] of boxes.entries()) {
       for (const b of boxes.slice(i + 1)) {
         if (a.e.contains(b.e) || b.e.contains(a.e)) continue

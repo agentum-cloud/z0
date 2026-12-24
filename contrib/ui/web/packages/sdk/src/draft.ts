@@ -14,8 +14,12 @@ export class DraftChangedError extends Error {
 
 export class Draft {
   /** A UUID version 4, made once when the draft is made and sent with every try of its request. */
-  readonly key: string = crypto.randomUUID()
+  readonly key: string
   #request: string | undefined
+
+  constructor(key: string) {
+    this.key = key
+  }
 
   /** Fixes the request of the draft at its first use; a different request afterwards throws. */
   bind(request: string): void {
@@ -26,8 +30,9 @@ export class Draft {
 
 /**
  * Make one when the form is drawn (or a button is pressed) and keep it until the change is saved or the person changes the draft:
- * a double click or a resend after a lost answer then writes once. After any change of the body, make a new one.
+ * a double click or a resend after a lost answer then writes once. After any change of the body, make a new one. `key` is that of a draft whose request
+ * was sent before the page was loaded again, so that the same request is still that one.
  */
-export function newDraft(): Draft {
-  return new Draft()
+export function newDraft(key: string = crypto.randomUUID()): Draft {
+  return new Draft(key)
 }

@@ -79,8 +79,8 @@ describe('App', () => {
     expect(title()).toBe('This app has no resources yet')
   })
 
-  it('has a screen for an address that does not exist, a form that is not there yet among them, with a way out', () => {
-    for (const path of ['/app/orders/a%2Fb', '/login', '/app/orders/new', `/app/orders/${record.id}/edit`, '/app/reports']) {
+  it('has a screen for an address that does not exist, a page of the application that is not there yet among them, with a way out', () => {
+    for (const path of ['/app/orders/a%2Fb', '/login', '/app/orders/new/x', '/app/reports']) {
       open(path)
       expect(title(), path).toBe('This page does not exist')
       expect(screen.getByRole('link', { name: 'Go to the first page' })).toBeTruthy()

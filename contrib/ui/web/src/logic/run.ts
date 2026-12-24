@@ -1,15 +1,16 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// The one place an action runs, from a record or from a row of a list. It begins with a press and with nothing else: no address, no hash and no step of
-// the history leads here. It belongs to the page and not to the screen, so a person who goes on to another record still learns how it ended.
+// The one place an action runs, from a record or from a row of a list, and a form is sent. It begins with a press and with nothing else: no address, no
+// hash and no step of the history leads here. It belongs to the page and not to the screen, so a person who goes on to another record still learns how it
+// ended.
 import { toast } from 'sonner'
 import { t } from '../i18n'
 import { giveBack } from '../lib/focus'
-import { type Doc, type Draft, type Failure, type FieldDoc, type Hypermedia, type Problem, type Result, link, newDraft } from '../sdk'
+import { type Control, type Doc, type Draft, type Failure, type FieldDoc, type Hypermedia, type Problem, type Result, type WriteMethod, link, newDraft } from '../sdk'
 import { type Action, actionsOf, isOwn, valueText } from './actions'
 import { changesOf, note, versionOf } from './changes'
-import { clip, fieldLabel, hasMember, recordName } from './fields'
+import { clip, fieldLabel, hasMember, isStamp, member, recordName } from './fields'
 import { unreachable } from './load'
 import { createStore, perClient } from './store'
 
@@ -32,8 +33,31 @@ type TroubleKind = 'changed' | 'unknown' | 'busy' | 'sign-in' | 'refused'
 export interface Trouble {
   readonly kind: TroubleKind
   readonly problem: Problem
+  /** The faults of the body, by the JSON Pointer of the field. */
+  readonly fields: Failure['fields']
   /** The record as it was read afterwards; `gone` when it is not there, absent when it was not or could not be read. */
   readonly now?: Doc | 'gone'
+}
+
+/** One write, and what is known of it. */
+interface Sending {
+  readonly control: Control<WriteMethod>
+  readonly body: unknown
+  readonly draft: Draft
+  /** The person was asked, or had the form of it before them. */
+  readonly confirmed: boolean
+  /** The record it changes; a create has none. */
+  readonly doc?: Doc | undefined
+  /** How the try before ended, of the same draft. */
+  readonly before?: Trouble | undefined
+}
+
+type Ending = { readonly done: true; readonly now: Doc | undefined } | { readonly done: false; readonly trouble: Trouble }
+
+/** What a service shows once, and of which record. */
+interface Once {
+  readonly name: string
+  readonly values: readonly (readonly [name: string, value: string])[]
 }
 
 /** One press: what was asked of which record, and how far it is. */
@@ -80,6 +104,7 @@ export function inDialog(jobs: ReadonlyMap<string, Job>): Job | undefined {
 
 export const runnerOf = perClient((hm: Hypermedia) => {
   const jobs = createStore<ReadonlyMap<string, Job>>(new Map())
+  const once = createStore<Once | undefined>(undefined)
   const changes = changesOf(hm)
   /** The last toast about each record, by its `self`. */
   const told = new Map<string, string | number>()
@@ -124,41 +149,67 @@ export const runnerOf = perClient((hm: Hypermedia) => {
   }
 
   /** The record as it is now, for a person who has to know; undefined when it cannot be read. */
-  async function readAgain({ key, target }: Job): Promise<Doc | 'gone' | undefined> {
+  async function readAgain(doc: Doc): Promise<Doc | 'gone' | undefined> {
     let read: Result<Doc>
     try {
-      read = await hm.get(key)
+      read = await hm.get(link(doc, 'self') ?? '')
     } catch {
       return undefined
     }
     if (!read.ok && read.problem.code !== GONE) return undefined
     const now = read.ok ? read.data : undefined
-    if (now === undefined || versionOf(now) > versionOf(target.doc)) note(changes, target.doc, now)
+    if (now === undefined || versionOf(now) > versionOf(doc)) note(changes, doc, now)
     return now ?? 'gone'
   }
 
-  async function run(job: Job): Promise<void> {
-    put({ ...job, phase: 'run' })
+  /** The one place a write leaves this page, an action's and a form's, and where its answer becomes words. */
+  async function write({ control, body, draft, confirmed, doc, before }: Sending): Promise<Ending> {
     let result: Result<Doc | undefined> | undefined
     try {
-      // `confirmed` only when the person was asked: the SDK refuses a high-impact control without it
-      result = await hm.run(job.action.control, undefined, job.draft, { confirmed: job.action.asks })
+      result = await hm.run(control, body, draft, { confirmed })
     } catch {
       // no answer: the write may have been done before the connection was cut
     }
     if (result?.ok === true) {
-      note(changes, job.target.doc, result.data)
-      drop(job)
-      say(job, result.data)
-      giveBack(job.from)
-      return
+      if (doc !== undefined) note(changes, doc, result.data)
+      return { done: true, now: result.data }
     }
     // a "try again" that finds the session gone says nothing of the press whose answer was lost
-    const kind = job.trouble?.kind === 'unknown' && troubleKind(result) === 'sign-in' ? 'unknown' : troubleKind(result)
+    const kind = before?.kind === 'unknown' && troubleKind(result) === 'sign-in' ? 'unknown' : troubleKind(result)
     const problem = result?.problem ?? unreachable()
-    if (problem.code === GONE) note(changes, job.target.doc, undefined)
-    const now = kind === 'changed' || kind === 'unknown' ? await readAgain(job) : undefined
-    put({ ...job, phase: 'said', trouble: { kind, problem, ...(now === undefined ? {} : { now }) } })
+    if (doc !== undefined && problem.code === GONE) note(changes, doc, undefined)
+    const now = doc !== undefined && (kind === 'changed' || kind === 'unknown') ? await readAgain(doc) : undefined
+    return { done: false, trouble: { kind, problem, fields: result?.fields ?? new Map<string, never>(), ...(now === undefined ? {} : { now }) } }
+  }
+
+  /** What was made with a record and is in this one answer alone (the key of an API key): the members the record has not when it is read again. */
+  async function showOnce(doc: Doc | undefined, fields: readonly FieldDoc[]): Promise<void> {
+    if (doc === undefined) return
+    const known = new Set(fields.map(({ name }) => name))
+    const more = Object.keys(doc).flatMap((name): readonly (readonly [string, string])[] => {
+      const value = member(doc, name)
+      return typeof value === 'string' && !known.has(name) && !isStamp(name) ? [[name, value]] : []
+    })
+    if (more.length === 0) return
+    const now = await readAgain(doc)
+    const values = more.filter(([name]) => typeof now !== 'object' || !hasMember(now, name))
+    if (values.length > 0) once.set({ name: recordName(fields, doc).text, values })
+  }
+
+  /** An action was done: the screens draw what the record is now, and the person is told. */
+  function finish(job: Job, now: Doc | undefined): void {
+    drop(job)
+    say(job, now)
+    giveBack(job.from)
+    void showOnce(now, job.target.fields)
+  }
+
+  async function run(job: Job): Promise<void> {
+    put({ ...job, phase: 'run' })
+    // `confirmed` only when the person was asked: the SDK refuses a high-impact control without it
+    const ending = await write({ control: job.action.control, body: undefined, draft: job.draft, confirmed: job.action.asks, doc: job.target.doc, before: job.trouble })
+    if (ending.done) finish(job, ending.now)
+    else put({ ...job, phase: 'said', trouble: ending.trouble })
   }
 
   /** A press of an action. While the one before is on its way for the same record, it is passed over. */
@@ -172,7 +223,11 @@ export const runnerOf = perClient((hm: Hypermedia) => {
 
   return {
     jobs,
+    once,
     press,
+    write,
+    finish,
+    showOnce,
     /** The answer "yes" to what was asked, or "try again" for the same press. */
     go: (job: Job) => {
       void run(job)
