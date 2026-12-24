@@ -106,6 +106,15 @@ export const SCREENS: readonly Screen[] = [
     },
   },
   {
+    name: 'a record with a value of JSON',
+    show: async (page) => {
+      await open(page, 'alice', '/decision_versions')
+      await page.getByRole('row').nth(1).getByRole('link').click()
+      await expect(page.locator('dd pre').first()).toBeVisible()
+      await expect(page.getByText('Loading')).toHaveCount(0)
+    },
+  },
+  {
     name: 'the group of the system, open',
     show: async (page) => {
       await showList(page)
@@ -204,8 +213,8 @@ export const SCREENS: readonly Screen[] = [
   },
 ]
 
-/** The controls of a screen that a person can reach: with a sheet or a menu open, only its own. The links of the rows of a table are data, not controls. */
-export const CONTROLS = ':is(a[href], button, input, select, textarea, [role^="menuitem"]):not(td *)'
+/** The controls of a screen. The links of the rows of a table are data, each the same as the others; any other control in a row is taken from the first. */
+export const CONTROLS = ':is(a[href], button, input, select, textarea, [role^="menuitem"]):not(td a[href], tbody tr:not(:first-child) *)'
 
 /**
  * What is wrong with the way a screen lies: the page scrolls sideways; two controls lie over each other; a control gives less than 24 by 24 CSS

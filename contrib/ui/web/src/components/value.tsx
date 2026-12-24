@@ -7,7 +7,7 @@ import { Badge } from './ui/badge'
 
 /** The value of a field as a person reads it: one of a fixed set of words is a badge, anything else is its text, kept in its own direction. */
 export function Value({ field, value }: { field: FieldDoc; value: unknown }) {
-  if (isJSON(value)) return <pre className="max-h-96 overflow-auto rounded-md bg-muted p-3 font-mono text-xs break-words whitespace-pre-wrap">{JSON.stringify(value, null, 2)}</pre>
+  if (isJSON(value)) return <pre className="rounded-md bg-muted p-3 font-mono text-xs break-words whitespace-pre-wrap">{JSON.stringify(value, null, 2)}</pre>
   const text = formatValue(field, value)
   if (isEnum(field) && text !== '') {
     return (
