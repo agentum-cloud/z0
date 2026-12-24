@@ -92,8 +92,14 @@ export default defineConfig(
   // The two of our files that keep something in the browser, and their tests: the time of the last page load to the sign-in, so that a service that
   // keeps answering 401 cannot load the page in a loop (reload.ts), and the cookie of the colour mode, which the server reads (mode.ts).
   {
-    files: ['src/logic/{reload,mode}.ts', 'src/logic/{reload,mode,person}.test.ts', 'src/shell/shell.test.tsx'],
+    files: ['src/logic/{reload,mode}.ts', 'src/logic/{reload,mode}.test.ts', 'src/shell/shell.test.tsx'],
     rules: { 'z0/no-web-storage': 'off' },
+  },
+
+  // The one file of ours that a Response goes through: it adds a header to each call of the SDK and hands the answer back to the SDK as it came.
+  {
+    files: ['src/logic/client.ts'],
+    rules: { 'z0/no-response-promise-outside-sdk': 'off' },
   },
 
   // The SDK holds every request and every Response; its tests read recorded exchanges.

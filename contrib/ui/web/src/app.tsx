@@ -5,7 +5,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { ActionOutcomes } from './components/action-dialog'
 import type { UIConfig } from './config'
 import { t } from './i18n'
-import { HypermediaContext } from './logic/client'
+import { passHeldKeysOver } from './lib/held-keys'
+import { HypermediaContext, markedAs } from './logic/client'
 import { words } from './logic/fields'
 import { LoginContext } from './logic/step-up'
 import { type Said, TitleContext } from './logic/title'
@@ -22,7 +23,7 @@ import { Shell } from './shell/shell'
  * is made here, once, from `config.api`; a test gives the `transport` it wants.
  */
 export function App({ config, transport }: { config: UIConfig; transport?: Transport | undefined }) {
-  const hm = useMemo(() => createHypermedia(transport ?? createTransport({ baseUrl: config.api })), [config.api, transport])
+  const hm = useMemo(() => createHypermedia(markedAs(config.user.mark, transport ?? createTransport({ baseUrl: config.api }))), [config.api, config.user.mark, transport])
   const menus = useMemo(() => cleanMenu(config.prefix, config.menus), [config.prefix, config.menus])
   const address = useLocation().split('?', 1)[0] ?? ''
   const path = appPath(address, config.prefix)
@@ -34,6 +35,7 @@ export function App({ config, transport }: { config: UIConfig; transport?: Trans
   useEffect(() => {
     document.title = `${trail.title} · ${config.name}`
   }, [trail.title, config.name])
+  useEffect(() => passHeldKeysOver(document), [])
 
   return (
     <PrefixContext value={config.prefix}>

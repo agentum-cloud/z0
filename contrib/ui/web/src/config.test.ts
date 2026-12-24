@@ -38,6 +38,7 @@ describe('parseConfig', () => {
       ['menus[0].system', (c) => (c['menus'] = [{ group: '', links: [] }])],
       ['name', (c) => delete c['name']],
       ['user.name', (c) => (c['user'] = {})],
+      ['user.mark', (c) => (c['user'] = { name: 'Ada' })],
       ['breakpoint', (c) => (c['breakpoint'] = 0)],
       ['pages[0].need.action', (c) => (c['pages'] = [{ path: '/p', title: 't', need: { resource: 'r' }, component: 'c' }])],
       ['labels.Header', (c) => (c['labels'] = { Header: 1 })],

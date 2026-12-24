@@ -3,7 +3,7 @@
 
 // The pictures of the screens, for a person to look at: `sh scripts/pictures.sh <folder>`. They are no test: nothing compares them.
 import type { Page } from '@playwright/test'
-import { SCREENS, type Screen, expect, make, open, showList, showOrder, test } from './page'
+import { SCREENS, type Screen, expect, make, open, restoreOf, showList, showOrder, test } from './page'
 
 const folder = process.env['Z0_UI_PICTURES'] ?? ''
 
@@ -75,7 +75,15 @@ const PICTURES = {
     await page.waitForTimeout(400)
   },
   'ask-high-impact': screen('the question before an action with a high impact, open'),
+  // as it is for its first half second, which is over before a picture is taken: the button is pale by this attribute alone
+  'ask-unread': async (page: Page, watch: Parameters<Screen['show']>[1]) => {
+    await screen('the question before an action with a high impact, open')(page, watch)
+    await page.getByRole('button', { name: /^Cancel LAN-/ }).evaluate((yes) => {
+      yes.setAttribute('aria-disabled', 'true')
+    })
+  },
   'ask-delete': screen('the question before a delete, open'),
+  'ask-delete-belongs': screen('the question before a delete of a record that others name, open'),
   'ask-erase': screen('the question before an erase, open'),
   deleted: async (page: Page, watch: Parameters<Screen['show']>[1]) => {
     await screen('a record that was deleted a moment ago')(page, watch)
@@ -87,6 +95,7 @@ const PICTURES = {
   'trouble-refused': screen('an action a rule refuses, open'),
   'trouble-referenced': screen('a delete that another record refuses, open'),
   'trouble-sign-in': screen('an action that asks for a new sign-in, open'),
+  'trouble-another-person': screen('an action on the page of somebody who is not signed in any more, open'),
   'row-menu': screen('the actions of a row, open'),
   'row-deleted': async (page: Page) => {
     const made = [await make(page), await make(page), await make(page)]
@@ -95,7 +104,7 @@ const PICTURES = {
     await page.getByRole('button', { name: `Actions: ${name}` }).click()
     await page.getByRole('menuitem', { name: 'Delete…' }).click()
     await page.getByRole('button', { name: `Delete ${name}` }).click()
-    await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible()
+    await expect(restoreOf(page)).toBeVisible()
     await page.waitForTimeout(400)
   },
   masked: screen('a list with fields the person may not see'),

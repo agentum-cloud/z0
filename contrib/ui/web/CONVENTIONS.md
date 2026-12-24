@@ -20,7 +20,9 @@ reviewer. A change that needs an exception writes the reason next to the code an
   The toasts (`sonner`) write their stylesheet into a `<style>` element and take no nonce, so the build takes that out and `src/index.css` has it
   (`vite.config.ts`; `src/build.test.ts` fails without it). Their place is `src/components/toasts.tsx`, ours, which says why it is no copy.
 - **An action of a record runs in one place** (`src/logic/run.ts`), from a press of a person. A screen draws `RecordActions` or `RowActions` and adds no
-  way of its own; what is asked and said is the one dialog of the page (`src/components/action-dialog.tsx`).
+  way of its own; what is asked and said is the one dialog of the page (`src/components/action-dialog.tsx`). Two rules hold for every control that writes,
+  and no control has a guard of its own for them: a key that is held down presses once (`src/lib/held-keys.ts`, for the whole page), and the button of
+  the dialog that does something takes no press before the person can have read it (`Yes`).
 - **A lint rule is turned off for one line** by `eslint-disable-next-line <rule> -- <reason>`. `z0/disable-needs-reason` checks that the rule and the
   reason are there; a directive with no rule name, and a rule config comment `/* eslint <rule>: off */`, are refused.
 - **Variants with `cva`, class merging with `cn()`** (`src/lib/cn.ts`). Behaviour comes from Radix primitives, never from a hand-made
@@ -68,7 +70,8 @@ its own `tsconfig.json`, which has no DOM types.
   `eval` and `new Function` (or `Function` under another name);
 - a colour literal (hex, `rgb(`, `hsl(`, `oklch(`, a Tailwind `-[#...]`): use a token;
 - `fetch`, `XMLHttpRequest`, `EventSource`, `WebSocket`, `WebTransport`, `sendBeacon`, `BroadcastChannel`, `postMessage` and any
-  `Promise<Response>` outside `packages/sdk` (a type such as `WebSocket | null` is fine);
+  `Promise<Response>` outside `packages/sdk` (a type such as `WebSocket | null` is fine). One file is exempt from the last: `src/logic/client.ts`, which
+  adds the header `Z0-Person` to each call of the SDK and hands the answer back to it as it came;
 - `localStorage`, `sessionStorage`, `indexedDB`, `document.cookie`, `cookieStore`, `caches` and `navigator.storage`: a draft or a token is
   never stored in the browser. Two files are exempt: `src/logic/reload.ts` (the time of the last page load to the sign-in, so that a service that
   keeps answering 401 cannot loop) and `src/logic/mode.ts` (the cookie of the colour mode, which the server reads);

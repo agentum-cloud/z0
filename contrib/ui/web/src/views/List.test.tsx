@@ -80,8 +80,8 @@ describe('the rows', () => {
       expect(screen.getAllByText('Ada')).toHaveLength(2)
     })
     expect(document.body.textContent).not.toContain(customerId)
-    // the document of the list and its rows, then ONE id_in read for the two rows that name the same customer; the links the service gives carry its root, which the address has once
-    expect(asked.map((a) => a.url)).toEqual(['http://app.test/app/api/orders', 'http://app.test/app/api/orders?sort=-created_at', `http://app.test/app/api/customers?id_in=${customerId}&limit=200`])
+    // ONE read of the list, then ONE id_in read for the two rows that name the same customer; the links the service gives carry its root, which the address has once
+    expect(asked.map((a) => a.url)).toEqual(['http://app.test/app/api/orders?sort=-created_at', `http://app.test/app/api/customers?id_in=${customerId}&limit=200`])
     expect(screen.getByRole('link', { name: 'SO-1' }).getAttribute('href')).toBe(`/app/orders/${firstId}`)
   })
 
@@ -123,7 +123,7 @@ describe('the rows', () => {
       navigate('/app/orders?status_in=new')
     })
     await waitFor(() => {
-      expect(listReads(asked)).toEqual(['/orders', '/orders?sort=-created_at', '/orders?status_in=new&sort=-created_at'])
+      expect(listReads(asked)).toEqual(['/orders?sort=-created_at', '/orders?status_in=new&sort=-created_at'])
       expect(screen.getByRole('table').getAttribute('aria-busy')).toBe('false')
     })
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
@@ -227,7 +227,7 @@ describe('the address', () => {
   it('is what the list shows: it is checked first, then asked for, and what does not fit is left out and said', async () => {
     const asked = open(orders(), '/orders?status_in=paid,%3Cscript%3E&colour=red&sort=-updated_at')
     await screen.findByRole('table')
-    expect(listReads(asked)).toEqual(['/orders', '/orders?sort=-created_at', '/orders?status_in=paid&sort=-updated_at'])
+    expect(listReads(asked)).toEqual(['/orders?sort=-created_at', '/orders?status_in=paid&sort=-updated_at'])
     expect(screen.getByRole('alert').textContent).toBe('A part of the address does not fit this list and is left out: Status, colour') // said to a screen reader too
     expect(screen.getByRole('button', { name: /^Status/ }).textContent).toBe('StatusPaid')
     expect(screen.getByRole('columnheader', { name: 'Updated' }).getAttribute('aria-sort')).toBe('descending')
@@ -236,7 +236,7 @@ describe('the address', () => {
   it('keeps the filters after a second question mark, in what is asked and in what is said', async () => {
     const asked = open(orders(), '/orders?number_prefix=SO?5&status_in=paid')
     await screen.findByRole('table')
-    expect(listReads(asked)).toEqual(['/orders', '/orders?sort=-created_at', '/orders?number_prefix=SO?5&status_in=paid&sort=-created_at'])
+    expect(listReads(asked)).toEqual(['/orders?sort=-created_at', '/orders?number_prefix=SO?5&status_in=paid&sort=-created_at'])
     expect(screen.getByRole('button', { name: /^Status/ }).textContent).toBe('StatusPaid')
     expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('SO?5')
   })
@@ -269,9 +269,9 @@ describe('the address', () => {
     await screen.findByRole('table')
     const box = screen.getByRole('searchbox', { name: 'Number starts with…' })
     for (const text of ['S', 'SO']) fireEvent.change(box, { target: { value: text } })
-    expect(listReads(asked)).toEqual(['/orders', '/orders?sort=-created_at'])
+    expect(listReads(asked)).toEqual(['/orders?sort=-created_at'])
     await waitFor(() => {
-      expect(listReads(asked).slice(2)).toEqual(['/orders?number_prefix=SO&sort=-created_at'])
+      expect(listReads(asked).slice(1)).toEqual(['/orders?number_prefix=SO&sort=-created_at'])
     })
     expect(screen.getByRole('table').getAttribute('aria-busy')).toBe('true')
     fireEvent.change(box, { target: { value: 'SO-3' } })
@@ -356,7 +356,7 @@ describe('the pages', () => {
     press('Previous')
     await screen.findByText('Rows 1 to 2. There are more.')
     expect(window.location.search).toBe('')
-    expect(asked.filter((a) => a.path === '/orders')).toHaveLength(6) // the document, then five pages
+    expect(asked.filter((a) => a.path === '/orders')).toHaveLength(5) // a page, a read
   })
 
   it('begin again when a filter or the order changes: a cursor of other filters is never sent', async () => {

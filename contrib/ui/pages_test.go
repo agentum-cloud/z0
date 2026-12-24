@@ -296,11 +296,11 @@ func TestTheAPIOfThePageAnswersThroughTheSessionAndRefusesWithout(t *testing.T) 
 	}
 }
 
-// The page marks whose it is, for a page of somebody else that is still open in another tab: the same for one person at every load, another for
-// another person, and not their name.
+// The page holds a mark of the person it was given to and sends it with every call. When somebody else has signed in since, the call is refused before
+// the API sees it, a read and a write: the API would do it in the name of the new person. A call with no mark is another page's, and goes on.
 //
 //testhygiene:serial t.Setenv: the environment is the process's
-func TestThePageMarksWhoseItIsAndNamesNobody(t *testing.T) {
+func TestACallOfAPageThatWasGivenToSomebodyElseNeverReachesTheAPI(t *testing.T) {
 	named := func(ctx context.Context, tok string) (z0.Principal, error) {
 		p, err := verify(ctx, "person")
 		p.Actor = tok
@@ -310,22 +310,50 @@ func TestThePageMarksWhoseItIsAndNamesNobody(t *testing.T) {
 	mark := func(who string) string {
 		t.Helper()
 		a := s.do("GET", "/app", "__Host-z0_session="+who, navigation)
-		for _, c := range (&http.Response{Header: a.header}).Cookies() {
-			if c.Name == "z0_person" {
-				if c.Path != "/app" || !c.Secure || c.HttpOnly || c.SameSite != http.SameSiteLaxMode || strings.Contains(c.Value, who) {
-					t.Errorf("the mark of %s is %v", who, c)
-				}
-				return c.Value
-			}
+		if c := a.header.Values("Set-Cookie"); len(c) != 0 {
+			t.Errorf("the page sets a cookie: %q", c)
 		}
-		t.Fatalf("no mark on the page of %s: %q", who, a.header.Values("Set-Cookie"))
-		return ""
+		var c struct {
+			User struct{ Mark string } `json:"user"`
+		}
+		if m := configIn.FindStringSubmatch(a.body); m == nil || json.Unmarshal([]byte(m[1]), &c) != nil {
+			t.Fatalf("no config in the page of %s", who)
+		}
+		return c.User.Mark
 	}
-	if first := mark("person"); first == "" || first != mark("person") || first == mark("another") {
-		t.Errorf("the mark %q changes with a load, or not with the person", first)
+	mine, theirs := mark("person"), mark("another")
+	if mine == "" || mine != mark("person") || mine == theirs {
+		t.Fatalf("the mark %q changes with a load, or not with the person (%q)", mine, theirs)
 	}
-	if a := s.do("GET", "/app/api/ui_themes", signedIn, fetch); a.header.Get("Set-Cookie") != "" {
-		t.Errorf("an answer of the API sets a cookie: %q", a.header.Get("Set-Cookie"))
+	for _, c := range []struct {
+		name, method, target, mark, session string
+		status                              int
+		code                                string
+	}{
+		{"the person of the page reads", "GET", "/app/api/ui_themes", mine, "person", 200, ""},
+		{"another reads", "GET", "/app/api/ui_themes", mine, "another", 401, "another_person"},
+		{"another changes", "DELETE", "/app/api/ui_themes/none", mine, "another", 401, "another_person"},
+		{"the person of the page changes", "DELETE", "/app/api/ui_themes/none", mine, "person", 404, "not_found"}, // what the API says of it
+		{"a page of the application's own, which sends none", "GET", "/app/api/ui_themes", "", "another", 200, ""},
+		{"a session nobody knows", "GET", "/app/api/ui_themes", mine, "", 401, "unauthorized"},
+	} {
+		h := map[string]string{"If-Match": `"1"`}
+		if c.mark != "" {
+			h["Z0-Person"] = c.mark
+		}
+		cookie := ""
+		if c.session != "" {
+			cookie = "__Host-z0_session=" + c.session
+		}
+		a := s.do(c.method, c.target, cookie, fetch, h)
+		var p struct{ Code string }
+		_ = json.Unmarshal([]byte(a.body), &p)
+		if a.status != c.status || p.Code != c.code {
+			t.Errorf("%s: %s %s = %d %q; want %d %q\n%s", c.name, c.method, c.target, a.status, p.Code, c.status, c.code, a.body)
+		}
+		if c.code == "another_person" && (a.header.Get("Content-Type") != "application/problem+json" || a.header.Get("WWW-Authenticate") == "" || a.header.Get("Cache-Control") != "no-store") {
+			t.Errorf("%s: the refusal has the headers %v", c.name, a.header)
+		}
 	}
 }
 

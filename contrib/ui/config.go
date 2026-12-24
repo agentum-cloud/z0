@@ -33,10 +33,12 @@ type config struct {
 	Labels     map[string]string         `json:"labels"`
 }
 
-// userConfig is who is signed in, in words for that person: the name, and the address when the name is not the address.
+// userConfig is who is signed in, in words for that person: the name, and the address when the name is not the address. Mark is whom the page was
+// given to, which every call of the page sends back (see markOf).
 type userConfig struct {
 	Name   string `json:"name"`
 	Detail string `json:"detail,omitempty"`
+	Mark   string `json:"mark"`
 }
 
 type resourceConfig struct {

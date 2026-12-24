@@ -5,17 +5,14 @@
 // The actions of a record and of a row, in the whole app, against the documents the example app answered (exchanges.json of the SDK).
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { toast } from 'sonner'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import golden from '../../testdata/config.golden.json'
 import exchanges from '../packages/sdk/src/__fixtures__/exchanges.json'
 import { standInForABrowser } from './__fixtures__/browser'
 import { type Answer, type Asked, collectionOf, problemOf, serve } from './__fixtures__/service'
 import { App } from './app'
 import type { UIConfig } from './config'
-import { anotherPerson } from './logic/person'
 import { navigate } from './router'
-
-vi.mock('./logic/person', () => ({ anotherPerson: vi.fn(() => false) }))
 
 const config: UIConfig = { ...golden, menus: [{ group: '', system: false, links: [{ path: '/orders', label: 'Orders' }, { path: '/customers', label: 'Customers' }] }] }
 
@@ -37,7 +34,6 @@ beforeEach(() => {
 afterEach(() => {
   toast.dismiss()
   cleanup()
-  vi.mocked(anotherPerson).mockReset().mockReturnValue(false)
 })
 
 const isWrite = ({ init }: Asked) => init.method !== 'GET'
@@ -72,6 +68,13 @@ const choose = async (menu: string, entry: string) => {
   fireEvent.click(await screen.findByRole('menuitem', { name: entry }))
   return trigger
 }
+/** Presses the button of a dialog that does something, once it takes a press. */
+const agree = async (name: string | RegExp) => {
+  const yes = await button(name)
+  await waitFor(() => { expect(yes.getAttribute('aria-disabled')).not.toBe('true') }, { timeout: 3000 })
+  fireEvent.click(yes)
+}
+const toastOf = async (text: string) => within((await screen.findByText(text)).closest('li') ?? document.body)
 const dialog = () => screen.findByRole('alertdialog')
 const said = async () => (await dialog()).textContent
 const settled = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)))
@@ -145,7 +148,7 @@ describe('an action that runs at once', () => {
     slow.give({ body: paid })
     expect(await screen.findByText('Done: Pay SO-1')).toBeTruthy()
     expect(screen.getByText('Status is now “Paid”')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull() // the answer holds no restore
+    expect(screen.queryByRole('button', { name: 'Restore' })).toBeNull() // the answer holds none
     expect(await button('Ship')).toBeTruthy() // the record is drawn from the answer
     expect(screen.queryByRole('button', { name: 'Pay' })).toBeNull()
     await waitFor(() => { expect(document.activeElement).toBe(screen.getByRole('article')) }) // and not on the action that has come in the place of the one before
@@ -159,6 +162,17 @@ describe('an action that runs at once', () => {
     expect(fireEvent.keyDown(pay, { key: 'Enter' })).toBe(true)
     await settled()
     expect(writes()).toEqual([])
+  })
+
+  it('is not run by a key that is held down on anything that is pressed; lines, letters and a scroll go on', async () => {
+    open(() => ({ body: paid }), { path: '/orders' })
+    const box = await screen.findByRole('searchbox')
+    const text = document.createElement('textarea')
+    document.body.append(text)
+    const goes = (at: Element, key: string) => fireEvent.keyDown(at, { key, repeat: true })
+    expect([goes(box, 'Enter'), goes(await button('Status'), ' '), goes(await button('Status'), 'Enter')]).toEqual([false, false, false]) // (a held Enter sends a form again and again too)
+    expect([goes(text, 'Enter'), goes(text, ' '), goes(box, ' '), goes(document.body, ' '), goes(await button('Status'), 'ArrowDown')]).toEqual([true, true, true, true, true])
+    text.remove()
   })
 
   it('goes on when the person goes to another page, and is said there', async () => {
@@ -178,7 +192,8 @@ describe('an action that asks first', () => {
     const cancel = await press('Cancel…')
     const text = await said()
     expect(text).toContain('Cancel SO-1?')
-    expect(text).toContain('high impact')
+    expect(text).toContain('This may not be possible to take back.')
+    expect(text).not.toMatch(/high impact|the app/i) // the words of the schema, and not of the person
     expect(text).toContain('It changes “Status”, which is “New” now.')
     // two buttons that begin with "Cancel" would be a trap: the one that does nothing has another word
     expect(within(await dialog()).getAllByRole('button').map((b) => b.textContent)).toEqual(['Go back', 'Cancel SO-1'])
@@ -189,33 +204,56 @@ describe('an action that asks first', () => {
     expect(writes()).toEqual([])
 
     await press('Cancel…')
-    fireEvent.click(await button('Cancel SO-1'))
+    await agree('Cancel SO-1')
     expect(await screen.findByText('Status is now “Cancelled”')).toBeTruthy()
     expect(writes()).toEqual(['POST /orders/ID/cancel'])
   })
 
-  it('is a delete too, which offers to undo it when the answer can be restored, and not otherwise', async () => {
+  it('takes no yes before the person can have read the question, and shows that it is not ready', async () => {
+    const { writes } = open(() => ({ body: { ...paid, status: 'cancelled' } }))
+    await press('Cancel…')
+    const yes = await button('Cancel SO-1')
+    expect(yes.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(yes) // the second tap of a double tap, which was for the button that asks
+    await settled()
+    expect(writes()).toEqual([])
+    expect(await said()).toContain('Cancel SO-1?') // still asked
+    await agree('Cancel SO-1')
+    expect(await screen.findByText('Done: Cancel SO-1')).toBeTruthy()
+    expect(writes()).toEqual(['POST /orders/ID/cancel'])
+  })
+
+  it('is a delete too, which offers a restore when the answer has one, and not otherwise', async () => {
     const { sent, writes } = open((a) => ({ body: a.init.method === 'DELETE' ? deleted : restored }))
     await choose('More actions', 'Delete…')
     expect(within(await dialog()).getAllByRole('button').map((b) => b.textContent)).toEqual(['Cancel', 'Delete SO-1'])
     expect(document.activeElement?.textContent).toBe('Cancel')
-    fireEvent.click(await button('Delete SO-1'))
-    expect(await screen.findByText('SO-1 is deleted')).toBeTruthy()
+    const text = await said()
+    expect(text).toContain('you are offered “Restore” afterwards')
+    expect(text).not.toContain('belong to it') // no record names an order
+    await agree('Delete SO-1')
+    const told = await toastOf('SO-1 is deleted')
     expect(screen.getByText('This record is deleted')).toBeTruthy()
-    expect(await button('Restore')).toBeTruthy()
-    fireEvent.click(await button('Undo'))
-    expect(await screen.findByText('SO-1 is restored')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull() // a restore of the record alone is no undo of a delete that took others with it
+    fireEvent.click(told.getByRole('button', { name: 'Restore' }))
+    const back = await toastOf('SO-1 is restored')
     expect(writes()).toEqual(['DELETE /orders/ID', 'POST /orders/ID/restore'])
     expect(sent().map((a) => headers(a).get('If-Match'))).toEqual(['"1.z0"', '"2.z0"'])
     expect(await button('Pay')).toBeTruthy()
-    await waitFor(() => { expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull() })
+    expect(back.queryByRole('button', { name: 'Restore' })).toBeNull()
+  })
+
+  it('says of a delete that what belongs to the record may go too and does not come back, where the document names a list of the record', async () => {
+    open(() => ({ body: deleted }), { read: () => about(exchanges['customer-created'].response.body) })
+    await choose('More actions', 'Delete…')
+    expect(await said()).toContain('What belongs to it may be deleted with it, and a restore does not bring that back.')
   })
 
   it('says of an erase that it is for good, and the page of the record then says that it is gone', async () => {
     const { writes } = open(() => ({ status: 204, body: undefined }), { read: () => deleted })
     await choose('More actions', 'Erase…')
     expect(await said()).toContain('It is removed for good, with its files. Nobody can bring it back.')
-    fireEvent.click(await button('Erase SO-1'))
+    await agree('Erase SO-1')
     expect(await screen.findByRole('heading', { level: 1, name: 'This record is not here any more' })).toBeTruthy()
     expect(screen.getByRole('link', { name: 'Go to Orders' }).getAttribute('href')).toBe('/app/orders')
     expect(await screen.findByText('SO-1 is erased for good')).toBeTruthy()
@@ -254,7 +292,7 @@ describe('when somebody changed the record first', () => {
     expect(writes()).toHaveLength(1)
     expect(within(screen.getByRole('article', { hidden: true })).getByText('99')).toBeTruthy() // the page behind it is the record of now
 
-    fireEvent.click(await button('Pay SO-1'))
+    await agree('Pay SO-1')
     expect(await screen.findByText('Done: Pay SO-1')).toBeTruthy()
     const [one, two] = sent().map(headers)
     expect([one?.get('If-Match'), two?.get('If-Match')]).toEqual(['"1.z0"', '"3.z0"'])
@@ -268,9 +306,9 @@ describe('when somebody changed the record first', () => {
       return problemOf(412, 'Precondition Failed', 'x', 'precondition_failed')
     }, { read: () => now })
     await press('Cancel…')
-    fireEvent.click(await button('Cancel SO-1'))
-    expect(await said()).toContain('Nothing that you can see is different.')
-    fireEvent.click(await button('Cancel SO-1'))
+    await agree('Cancel SO-1')
+    await screen.findByText('Nothing that you can see is different.')
+    await agree('Cancel SO-1')
     expect(await said()).toContain('Cancel SO-1?')
     expect(writes()).toHaveLength(1)
     cleanup()
@@ -308,7 +346,7 @@ describe('when nobody knows whether it was done', () => {
       expect(facts.getAllByRole('term')[0]?.textContent).toBe('Status')
       expect(facts.getAllByRole('definition').slice(0, 2).map((e) => e.textContent)).toEqual(['before:New', 'now:Paid'])
       expect(screen.queryByText(/^Done/)).toBeNull()
-      fireEvent.click(await button('Try again'))
+      await agree('Try again')
       expect(await screen.findByText('Done: Pay SO-1')).toBeTruthy()
       const [one, two] = sent().map(headers)
       expect([two?.get('If-Match'), two?.get('Idempotency-Key')]).toEqual([one?.get('If-Match'), one?.get('Idempotency-Key')])
@@ -328,13 +366,40 @@ describe('when nobody knows whether it was done', () => {
     await press('Pay')
     expect(await said()).toContain('The record could not be read either. Check the connection.')
   })
+
+  it('says that it was written since when it was, though in nothing that this person can see', async () => {
+    let now: Doc = order
+    open(() => {
+      now = { ...order, version: 2 }
+      return problemOf(503, 'Service Unavailable', 'x', 'outcome_unknown')
+    }, { read: () => now })
+    await press('Pay')
+    const text = await said()
+    expect(text).toContain('it was written since, in nothing that you can see')
+    expect(text).not.toContain('as it was')
+  })
+
+  it('still says so when "try again" finds the session ended: that says nothing of the press before', async () => {
+    let down = false
+    open((_, n) => {
+      if (n > 0) return problemOf(401, 'Unauthorized', 'x', 'unauthorized')
+      down = true
+      throw new TypeError('Failed to fetch')
+    }, { read: () => { if (down) throw new TypeError('Failed to fetch'); return order } })
+    await press('Pay')
+    await agree('Try again')
+    expect(await screen.findByText(/Your session has ended/)).toBeTruthy()
+    const text = await said()
+    expect(text).toContain('We do not know whether it was done')
+    expect(text).not.toContain('Not done')
+  })
 })
 
 describe('when the service refuses', () => {
   const refusal = async (answer: Answer, read?: () => unknown) => {
     const { writes } = open(() => answer, read === undefined ? {} : { read })
     await choose('More actions', 'Delete…')
-    fireEvent.click(await button(/^Delete (SO-1|Ada)$/))
+    await agree(/^Delete (SO-1|Ada)$/)
     await waitFor(() => { expect(screen.queryByText(/^Not done/)).toBeTruthy() })
     await settled()
     expect(writes()).toHaveLength(1)
@@ -386,18 +451,53 @@ describe('when the service refuses', () => {
     expect(within(weak).getByRole('link', { name: 'Sign in again' }).getAttribute('href')).toBe(`/login?return=${encodeURIComponent(`/app/orders/${id}`)}&acr_values=mfa`)
   })
 
-  it('asks for nothing, and says nothing of the answer, once somebody else has signed in', async () => {
-    const { writes } = open(() => ({ body: paid }))
-    const pay = await button('Pay')
-    vi.mocked(anotherPerson).mockReturnValue(true)
-    fireEvent.click(pay)
-    await settled()
-    expect(writes()).toEqual([])
-    vi.mocked(anotherPerson).mockReturnValueOnce(false)
-    fireEvent.click(pay)
-    await settled()
-    expect(writes()).toHaveLength(1)
-    expect(screen.queryByText(/^Done/)).toBeNull()
+  it('keeps a record in sight when something in front of the service answers a 404 of its own', async () => {
+    let lost = false
+    open(() => {
+      lost = true
+      return { status: 404, body: 'Not Found' }
+    }, { read: () => { if (lost) throw new TypeError('Failed to fetch'); return order } })
+    await press('Pay')
+    expect(await said()).toContain('Not done: Pay SO-1')
+    expect(screen.getByRole('heading', { level: 1, hidden: true }).textContent).toBe('SO-1')
+    cleanup()
+
+    let read: () => Answer = () => ({ body: order }) // and the same of the read after an answer that was lost
+    window.history.replaceState(null, '', `/app/orders/${id}`)
+    const { transport } = serve((a) => {
+      if (!isWrite(a)) return a.path.startsWith('/orders/') ? read() : collectionOf(a.path, [], [])
+      read = () => ({ status: 404, body: 'Not Found' })
+      return problemOf(503, 'Service Unavailable', 'x', 'outcome_unknown')
+    })
+    render(<App config={config} transport={transport} />)
+    await press('Pay')
+    expect(await said()).toContain('The record could not be read either.')
+    expect(screen.getByRole('heading', { level: 1, hidden: true }).textContent).toBe('SO-1')
+  })
+})
+
+describe('when somebody else has signed in since the page was opened', () => {
+  const another = problemOf(401, 'Unauthorized', 'the session is not that of the person this page was given to', 'another_person')
+
+  it('names the person of the page with every call, a read and a write', async () => {
+    const { asked } = open(() => ({ body: paid }))
+    await press('Pay')
+    await screen.findByText('Done: Pay SO-1')
+    expect(asked.length).toBeGreaterThan(2)
+    expect(new Set(asked.map((a) => headers(a).get('Z0-Person')))).toEqual(new Set([golden.user.mark]))
+  })
+
+  it('says that nothing was done and why, with the way to the page of who is signed in now: from a button and from a question that was open', async () => {
+    for (const ask of [() => press('Pay'), async () => { await press('Cancel…'); await agree('Cancel SO-1') }]) {
+      const { writes } = open(() => another)
+      await ask()
+      const text = await screen.findByText(/^Not done/).then(said)
+      expect(text).toContain('Somebody else has signed in')
+      expect(text).not.toContain('Your session has ended')
+      expect(within(await dialog()).getByRole('link', { name: 'Load the page again' }).getAttribute('href')).toBe(`/app/orders/${id}`)
+      expect(writes()).toHaveLength(1)
+      cleanup()
+    }
   })
 })
 
@@ -414,12 +514,66 @@ describe('the rows of a list', () => {
     expect(within(row(1)).getByText('New')).toBeTruthy()
 
     await choose('Actions: SO-2', 'Delete…')
-    fireEvent.click(await button('Delete SO-2'))
+    await agree('Delete SO-2')
     expect(await screen.findByText('SO-2 is deleted')).toBeTruthy()
     expect(within(row(2)).getByText('Deleted')).toBeTruthy() // where it was: the row after it is not under the pointer
     expect(within(row(2)).getByRole('link', { name: 'SO-2' })).toBeTruthy()
     fireEvent.keyDown(await button('Actions: SO-2'), { key: 'Enter' })
     expect((await screen.findAllByRole('menuitem')).map((item) => item.textContent)).toEqual(['Restore', 'Erase…'])
+  })
+
+  it('run nothing from a key that is held down, which opens the menu and stops there', async () => {
+    const { writes } = open(() => ({ body: paid }), { path: '/orders' })
+    const menu = await button('Actions: SO-1')
+    menu.focus()
+    fireEvent.keyDown(menu, { key: 'Enter' })
+    const pay = await screen.findByRole('menuitem', { name: 'Pay' })
+    for (const key of ['Enter', ' ']) fireEvent.keyDown(pay, { key, repeat: true })
+    await settled()
+    expect(writes()).toEqual([])
+    expect(screen.getByRole('menuitem', { name: 'Pay' })).toBeTruthy()
+  })
+
+  it('tell the answer about one record after the question about another, which stays: its yes is never the yes of something else', async () => {
+    const [slow, slower] = [held(), held()]
+    const [, second] = rows._items
+    const { writes } = open((a) => (a.path.includes(String(second?.id)) ? slow.answer : slower.answer), { path: '/orders', read: () => { throw new TypeError('Failed to fetch') } })
+    await choose('Actions: SO-2', 'Pay')
+    await choose('Actions: SO-1', 'Delete…')
+    expect(await said()).toContain('Delete SO-1?')
+    slow.give(problemOf(412, 'Precondition Failed', 'x', 'precondition_failed'))
+    await settled()
+    expect(await said()).toContain('Delete SO-1?')
+    fireEvent.click(await button('Cancel'))
+    await waitFor(async () => { expect(await said()).toContain('SO-2 has changed since you last saw it') })
+    expect(writes()).toHaveLength(1)
+    fireEvent.click(await button('Close'))
+    await noDialog()
+
+    // and it is not lost when the person leaves the question by the back button
+    await choose('Actions: SO-1', 'Pay')
+    await choose('Actions: SO-2', 'Delete…')
+    slower.give(problemOf(412, 'Precondition Failed', 'x', 'precondition_failed'))
+    await settled()
+    act(() => {
+      navigate('/app/customers')
+    })
+    await waitFor(async () => { expect(await said()).toContain('SO-1 has changed since you last saw it') })
+  })
+
+  it('tell two answers one after the other, the first to come first', async () => {
+    const answers = [held(), held()] as const
+    const [first] = rows._items
+    open((a) => answers[a.path.includes(String(first?.id)) ? 0 : 1].answer, { path: '/orders', read: () => { throw new TypeError('Failed to fetch') } })
+    await choose('Actions: SO-1', 'Pay')
+    await choose('Actions: SO-2', 'Pay')
+    answers[1].give(problemOf(412, 'Precondition Failed', 'x', 'precondition_failed'))
+    await waitFor(async () => { expect(await said()).toContain('SO-2 has changed') })
+    answers[0].give(problemOf(412, 'Precondition Failed', 'x', 'precondition_failed'))
+    await settled()
+    expect(await said()).toContain('SO-2 has changed') // the one that is being read stays
+    fireEvent.click(await button('Close'))
+    await waitFor(async () => { expect(await said()).toContain('SO-1 has changed') })
   })
 
   it('show what was done on the record to who goes back to them, before the list is read again', async () => {

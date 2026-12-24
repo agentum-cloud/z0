@@ -219,7 +219,7 @@ export function sortKeys(can: Searchable): readonly string[] {
   return Array.isArray(options) ? (options as readonly unknown[]).filter((key) => typeof key === 'string').filter((key) => !key.startsWith('-')) : []
 }
 
-const NEWEST = '-created_at'
+export const NEWEST = '-created_at'
 
 /** The order of a list whose address names none: the newest record first where the API offers it, because that is the one looked for; else the API's own. */
 export function usualSort(can: Searchable): string | undefined {

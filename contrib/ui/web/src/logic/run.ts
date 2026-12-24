@@ -11,7 +11,6 @@ import { type Action, actionsOf, isOwn, valueText } from './actions'
 import { changesOf, note, versionOf } from './changes'
 import { clip, fieldLabel, hasMember, recordName } from './fields'
 import { unreachable } from './load'
-import { anotherPerson } from './person'
 import { createStore, perClient } from './store'
 
 /** A record as it is on screen; a row of a list has its fields in the document of the list. */
@@ -63,39 +62,58 @@ function troubleKind(failure: Failure | undefined): TroubleKind {
   return failure.status >= 400 && failure.status < 500 ? 'refused' : 'unknown'
 }
 
-/** How long a toast stays: longer with "Undo" in it, which has to be read and reached. */
+/** The service says of a record that it is not there; a 404 with no such code is of something in front of it, and says nothing of the record. */
+const GONE = 'not_found'
+
+/** How long a toast stays: longer with "Restore" in it, which has to be read and reached. */
 const TOAST_MS = 5_000
-const UNDO_MS = 12_000
+const RESTORE_MS = 12_000
+
+/**
+ * The one job the dialog of the page is about: a question that is open, which the answer about another record never takes the place of, or else the
+ * answer that came first. The others wait for it to be put away.
+ */
+export function inDialog(jobs: ReadonlyMap<string, Job>): Job | undefined {
+  const all = [...jobs.values()]
+  return all.find(({ phase }) => phase === 'ask') ?? all.find(({ phase }) => phase === 'said')
+}
 
 export const runnerOf = perClient((hm: Hypermedia) => {
   const jobs = createStore<ReadonlyMap<string, Job>>(new Map())
   const changes = changesOf(hm)
   let at: string | undefined
 
-  const put = (job: Job) => {
-    jobs.set(new Map(jobs.get()).set(job.key, job))
-  }
-  const drop = (job: Job) => {
+  /** The jobs without that of this record. */
+  const others = (job: Job) => {
     const next = new Map(jobs.get())
     next.delete(job.key)
-    jobs.set(next)
+    return next
+  }
+  const put = (job: Job) => {
+    jobs.set(others(job).set(job.key, job)) // as the last: the jobs are in the order in which something became of them
+  }
+  const drop = (job: Job) => {
+    jobs.set(others(job))
   }
 
-  /** Says what was done, with the way back when the answer has one. A toast about a record takes the place of the one before: its "Undo" is of an older version. */
+  /**
+   * Says what was done, with a restore when the answer has one. It is not called an undo: what was deleted with the record stays deleted. A toast about a
+   * record takes the place of the one before, whose "Restore" is of an older version.
+   */
   function say({ key, action, name, target: { fields } }: Job, now: Doc | undefined): void {
-    const undo = now === undefined ? undefined : actionsOf(now).find((one) => one.name === 'restore')
+    const restore = now === undefined ? undefined : actionsOf(now).find((one) => one.name === 'restore')
     const field = fields.find((one) => one.name === action.control.sets)
     toast.success(t(isOwn(action.name) ?`action.done-${action.name}` : 'action.done', { action: action.label, name: clip(name, 60) }), {
       id: key,
-      duration: undo === undefined ? TOAST_MS : UNDO_MS,
+      duration: restore === undefined ? TOAST_MS : RESTORE_MS,
       description: now === undefined || field === undefined || !hasMember(now, field.name) ? undefined : t('action.now', { field: fieldLabel(field), value: valueText(field, now) }),
       action:
-        now === undefined || undo === undefined
+        now === undefined || restore === undefined
           ? undefined
           : {
-              label: t('action.undo'),
+              label: restore.label,
               onClick: () => {
-                press({ doc: now, fields }, undo, undefined)
+                press({ doc: now, fields }, restore, undefined)
               },
             },
     })
@@ -109,7 +127,7 @@ export const runnerOf = perClient((hm: Hypermedia) => {
     } catch {
       return undefined
     }
-    if (!read.ok && read.status !== 404) return undefined
+    if (!read.ok && read.problem.code !== GONE) return undefined
     const now = read.ok ? read.data : undefined
     if (now === undefined || versionOf(now) > versionOf(target.doc)) note(changes, target.doc, now)
     return now ?? 'gone'
@@ -124,7 +142,6 @@ export const runnerOf = perClient((hm: Hypermedia) => {
     } catch {
       // no answer: the write may have been done before the connection was cut
     }
-    if (anotherPerson()) return
     if (result?.ok === true) {
       note(changes, job.target.doc, result.data)
       drop(job)
@@ -132,9 +149,10 @@ export const runnerOf = perClient((hm: Hypermedia) => {
       giveBack(job.from)
       return
     }
-    const kind = troubleKind(result)
+    // a "try again" that finds the session gone says nothing of the press whose answer was lost
+    const kind = job.trouble?.kind === 'unknown' && troubleKind(result) === 'sign-in' ? 'unknown' : troubleKind(result)
     const problem = result?.problem ?? unreachable()
-    if (problem.status === 404) note(changes, job.target.doc, undefined)
+    if (problem.code === GONE) note(changes, job.target.doc, undefined)
     const now = kind === 'changed' || kind === 'unknown' ? await readAgain(job) : undefined
     put({ ...job, phase: 'said', trouble: { kind, problem, ...(now === undefined ? {} : { now }) } })
   }
@@ -142,7 +160,7 @@ export const runnerOf = perClient((hm: Hypermedia) => {
   /** A press of an action. While the one before is on its way for the same record, it is passed over. */
   function press(target: Target, action: Action, from: HTMLElement | undefined): void {
     const key = link(target.doc, 'self')
-    if (key === undefined || jobs.get().get(key)?.phase === 'run' || anotherPerson()) return
+    if (key === undefined || jobs.get().get(key)?.phase === 'run') return
     const job: Job = { key, target, action, name: recordName(target.fields, target.doc).text, draft: newDraft(), phase: 'ask', from }
     if (action.asks) put(job)
     else void run(job)
@@ -159,10 +177,11 @@ export const runnerOf = perClient((hm: Hypermedia) => {
     dismiss: (job: Job) => {
       if (jobs.get().get(job.key) === job) drop(job)
     },
-    /** The page is at this address. When it is another one, what was asked at the one before is not asked here. What is on its way goes on. */
+    /** The page is at this address. When it is another one, what the dialog asked or said at the one before goes with it. What is on its way goes on, and an answer that waited is told here. */
     arrive: (address: string) => {
-      if (at !== undefined && at !== address) for (const job of jobs.get().values()) if (job.phase !== 'run') drop(job)
+      const job = at === undefined || at === address ? undefined : inDialog(jobs.get())
       at = address
+      if (job !== undefined) drop(job)
     },
   }
 })

@@ -4,7 +4,7 @@
 // The actions of a record, as buttons and as a menu. Which there are is said by its document (logic/actions.ts), how each runs by logic/run.ts, and what is
 // asked and said on the way by the one dialog of the page (action-dialog.tsx).
 import { Ellipsis, LoaderCircle } from 'lucide-react'
-import { Fragment, type KeyboardEvent, useRef, useState, useSyncExternalStore } from 'react'
+import { Fragment, useRef, useState, useSyncExternalStore } from 'react'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import { type Action, actionsOf } from '../logic/actions'
@@ -26,11 +26,6 @@ function useRunning({ doc }: Target): Job | undefined {
 
 /** Not `disabled` while an action runs: a focused button that becomes disabled loses the focus. The runner passes a press over then. */
 const WAITING = 'aria-disabled:cursor-default aria-disabled:opacity-60'
-
-// A key that is held down presses a button again and again, and a double click presses the button that the answer to the first click has put in its place.
-const notHeld = (event: KeyboardEvent) => {
-  if (event.repeat) event.preventDefault()
-}
 
 interface ActionMenuProps {
   target: Target
@@ -102,8 +97,8 @@ export function RecordActions({ target, bar }: { target: Target; bar: boolean })
             size={bar ? 'lg' : 'default'}
             aria-disabled={running !== undefined}
             className={cn(WAITING, 'min-w-24', bar && 'min-w-0 flex-1')}
-            onKeyDown={notHeld}
             onClick={(event) => {
+              // (a double click presses the button that the answer to the first click has put in its place)
               if (event.detail < 2) press(target, action, event.currentTarget)
             }}
           >

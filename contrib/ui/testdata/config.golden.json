@@ -1,7 +1,7 @@
 {
   "version": 1,
   "name": "Northwind Orders",
-  "user": { "name": "Ada Lovelace", "detail": "ada@example.com" },
+  "user": { "name": "Ada Lovelace", "detail": "ada@example.com", "mark": "0123456789abcdef" },
   "breakpoint": 768,
   "prefix": "/app",
   "api": "/app/api",

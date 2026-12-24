@@ -276,7 +276,7 @@ test('a hostile address runs nothing, asks for nothing it names, and is said', a
   const evil = '<img src=x onerror=alert(1)>'
   await showAsked(page, new URLSearchParams([[evil, evil], ['status_in', `${evil},new`], ['customer_id_in', '../../customers'], ['number_prefix', '‮evil'], ['cursor', '//evil.test/x'], ['sort', evil], ['status_in', 'paid']]).toString())
   await expect(page.getByText(/^A part of the address does not fit this list/)).toContainText('<img src=x')
-  expect(calls).toEqual(['', '?sort=-created_at', '?status_in=new&sort=-created_at'])
+  expect(calls).toEqual(['?sort=-created_at', '?status_in=new&sort=-created_at'])
   expect(await page.locator('main img').count()).toBe(0)
 })
 
@@ -320,7 +320,8 @@ test('a person who has signed out elsewhere comes back to the login, not to the 
   await expect(page).toHaveURL(/\/login\?return=%2Fapp%2Forders$/)
 })
 
-test('a page of a person who is not signed in any more loads again as the new one, before a record of theirs is drawn in it', async ({ page }) => {
+test('a page of a person who is not signed in any more loads again as the new one, before a record of theirs is drawn in it', async ({ page, watch }) => {
+  watch.forgive(/401/)
   await showRecord(page)
   const drawn: string[] = []
   await page.exposeFunction('z0Drawn', (text: string) => drawn.push(text))
@@ -343,7 +344,12 @@ test('a page of a person who is not signed in any more loads again as the new on
 })
 
 test('a list opens with the newest first and says so, with nothing of it in the address, and the oldest can be asked for', async ({ page }) => {
+  const calls: string[] = []
+  page.on('request', (r) => {
+    if (r.url().includes('/app/api/orders')) calls.push(new URL(r.url()).search)
+  })
   await showList(page)
+  expect(calls).toEqual(['?sort=-created_at']) // in one read
   await expect(page.getByText('Newest first', { exact: true })).toBeVisible()
   await expect(page).toHaveURL(/\/app\/orders$/)
   await expect(rows(page).nth(1).getByRole('link')).toHaveText('SO-2026-0200')

@@ -115,6 +115,15 @@ export async function choose(page: Page, action: string): Promise<void> {
   await page.getByRole('menuitem', { name: action }).click()
 }
 
+/** The button "Restore" of the toast that says what was deleted; the record on screen has one too. */
+export const restoreOf = (page: Page) => page.getByRole('listitem').getByRole('button', { name: 'Restore' })
+
+/** Somebody else signs in from another tab, by a login that ends on no page of the app: the session of the browser is theirs, and nothing else says so. */
+export async function signInElsewhere(page: Page, who: Who): Promise<void> {
+  const cookies = await page.context().cookies()
+  await page.context().addCookies(cookies.map((cookie) => (cookie.name === '__Host-z0_session' ? { ...cookie, value: who } : cookie)))
+}
+
 /** Makes the window a phone's, and waits until the page has seen it: the sidebar of a desk is gone. */
 export async function onPhone(page: Page, size = { width: 390, height: 844 }): Promise<void> {
   await page.setViewportSize(size)
@@ -133,7 +142,7 @@ const heading = (page: Page, name: string) => expect(page.getByRole('heading', {
 
 /** The answer of the API to the first read of the orders, in place of the app's. */
 const answer = (page: Page, how: 'fails' | 'is cut') =>
-  page.route('**/app/api/orders', (route) =>
+  page.route(/\/app\/api\/orders(\?|$)/, (route) =>
     how === 'is cut' ? route.abort() : route.fulfill({ status: 503, contentType: 'application/problem+json', body: JSON.stringify({ code: 'unavailable', status: 503, title: 'Service Unavailable', detail: 'The database is starting.' }) }),
   )
 
@@ -178,9 +187,10 @@ export async function showRecord(page: Page): Promise<void> {
 const refuse = (page: Page, problem: { readonly status: number } & Record<string, unknown>) =>
   page.route('**/app/api/orders/*/pay', (route) => route.fulfill({ status: problem.status, contentType: 'application/problem+json', body: JSON.stringify({ title: '', ...problem }) }))
 
-/** Waits for the dialog of the actions, and until the menu it was asked from has gone. */
+/** Waits for the dialog of the actions, until the menu it was asked from has gone, and until its yes takes a press. */
 const question = async (page: Page) => {
   await expect(page.getByRole('alertdialog')).toBeVisible()
+  await expect(page.locator('[role="alertdialog"] [aria-disabled="true"]')).toHaveCount(0)
   await expect(page.locator('[role="menu"]')).toHaveCount(0)
 }
 
@@ -224,7 +234,16 @@ export const SCREENS: readonly Screen[] = [
       const order = await showOrder(page)
       await choose(page, 'Delete…')
       await page.getByRole('button', { name: `Delete ${order.name}` }).click()
-      await expect(page.getByRole('button', { name: 'Undo' })).toBeVisible()
+      await expect(restoreOf(page)).toBeVisible()
+    },
+  },
+  {
+    name: 'the question before a delete of a record that others name, open',
+    show: async (page) => {
+      const { customer } = await make(page)
+      await showMade(page, customer)
+      await choose(page, 'Delete…')
+      await question(page)
     },
   },
   {
@@ -275,6 +294,17 @@ export const SCREENS: readonly Screen[] = [
       await refuse(page, { status: 401, code: 'insufficient_user_authentication', max_age: 300 })
       await page.getByRole('button', { name: 'Pay' }).click()
       await question(page)
+    },
+  },
+  {
+    name: 'an action on the page of somebody who is not signed in any more, open',
+    show: async (page, watch) => {
+      watch.forgive(/401/)
+      await showRecord(page)
+      await choose(page, 'Delete…')
+      await signInElsewhere(page, 'carol') // who may read this order, so the way out leads to a page
+      await page.getByRole('button', { name: /^Delete SO-/ }).click()
+      await expect(page.getByRole('alertdialog')).toContainText('Somebody else has signed in')
     },
   },
   {

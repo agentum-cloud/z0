@@ -79,6 +79,10 @@ func (u *UI) pages(api http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch p := r.URL.Path; {
 		case strings.HasPrefix(p, apiPrefix+"/"):
+			if anothersPage(r) {
+				refuseAnothersPage(w)
+				return
+			}
 			strip.ServeHTTP(w, r)
 		case p == apiPrefix:
 			http.NotFound(w, r)
@@ -101,8 +105,8 @@ func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Req
 	c := u.config                                   // a copy: the menu is this person's, and the next request starts from the same config
 	if p, ok := z0.PrincipalFrom(r.Context()); ok { // a page is never reached without one
 		c.User = userOf(p)
+		c.User.Mark = markOf(p)
 		c.Menus = menusAs(r.Context(), p, slices.Concat(u.entries, system(r)), z0.Allowed)
-		http.SetCookie(w, personMark(p, u.prefix))
 	}
 	doc, err := marshalConfig(c)
 	if err != nil {
@@ -125,12 +129,33 @@ func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Req
 	_, _ = io.WriteString(w, marks.Replace(u.page.before)+string(doc)+marks.Replace(u.page.after))
 }
 
-// personMark is the cookie that says whose page the browser was given last, so that a page left open in another tab sees that somebody else has signed
-// in since, and loads again before it draws or changes anything (web/src/logic/person.ts). It is no credential and no name: a digest of the actor, which
-// the script of the page reads and the server never does.
-func personMark(p z0.Principal, prefix string) *http.Cookie {
+// personHeader is the header in which the script of the page sends back the mark of its config (web/src/logic/client.ts), with every call.
+const personHeader = "Z0-Person"
+
+// markOf is the mark of the person a page is given to: a digest of the actor, the same at every load. It is no credential and no secret.
+func markOf(p z0.Principal) string {
 	sum := sha256.Sum256([]byte(p.Actor))
-	return &http.Cookie{Name: "z0_person", Value: hex.EncodeToString(sum[:8]), Path: prefix, Secure: true, SameSite: http.SameSiteLaxMode}
+	return hex.EncodeToString(sum[:8])
+}
+
+// anothersPage says r is a call of a page that was given to somebody else than the person of the session. The browser has one session for all its tabs:
+// when another person signs in from a second tab, the first still shows the records of the one before, and what is pressed there would be done as the new
+// one. It keeps a person from a mistake and stops no attack: a call without the header (a page of the application's own, the SDK alone) goes on, and
+// what a person may do is judged by the API alone.
+func anothersPage(r *http.Request) bool {
+	mark := r.Header.Get(personHeader)
+	p, ok := z0.PrincipalFrom(r.Context())
+	return ok && mark != "" && mark != markOf(p)
+}
+
+// refuseAnothersPage answers such a call as the API answers one with no session (401), with a code of its own: the page then loads again as the new person.
+func refuseAnothersPage(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("Content-Type", "application/problem+json")
+	h.Set("Cache-Control", "no-store")
+	h.Set("WWW-Authenticate", "Bearer")
+	w.WriteHeader(http.StatusUnauthorized)
+	_, _ = io.WriteString(w, `{"type":"about:blank","title":"Unauthorized","status":401,"code":"another_person","detail":"somebody else has signed in since this page was opened: load it again"}`+"\n")
 }
 
 // userOf is what the shell says of who is signed in: the claims name and email of the verifier (OpenID Connect's), else the actor.

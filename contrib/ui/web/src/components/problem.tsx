@@ -3,6 +3,7 @@
 
 import { CircleAlert, FileQuestion, Lock, LogIn } from 'lucide-react'
 import { t } from '../i18n'
+import { ANOTHER_PERSON } from '../logic/client'
 import { problemTitle, wayOut } from '../logic/problem'
 import { type StepUp, useStepUp } from '../logic/step-up'
 import type { Problem } from '../sdk'
@@ -13,6 +14,7 @@ import { Button } from './ui/button'
 
 /** The words of the server about a problem, and its status for whoever is asked for help. */
 function Words({ problem }: { problem: Problem }) {
+  if (isAnother(problem)) return null // the page says it in its own words
   return (
     <>
       {problem.detail !== undefined && (
@@ -34,10 +36,15 @@ function SignIn({ href, children }: { href: string; children: string }) {
   )
 }
 
-/** With no session the server sends a page to the login by itself. */
-function SignInHere() {
-  return <SignIn href={window.location.pathname + window.location.search}>{t('problem.sign-in')}</SignIn>
+/** This page, loaded again: with no session the server sends it to the login by itself, and to another person it gives their own. */
+function SignInHere({ problem }: { problem: Problem }) {
+  return <SignIn href={window.location.pathname + window.location.search}>{t(isAnother(problem) ? 'fault.reload' : 'problem.sign-in')}</SignIn>
 }
+
+const isAnother = (problem: Problem): boolean => problem.code === ANOTHER_PERSON
+const titleOf = (problem: Problem): string => (isAnother(problem) ? t('problem.another.title') : problemTitle(problem))
+/** What to do about a 401, beside its button. */
+const hintOf = (problem: Problem): string => t(isAnother(problem) ? 'problem.another.hint' : 'problem.hint.sign-in')
 
 function SignInAgain({ step }: { step: StepUp }) {
   return <SignIn href={step.href}>{t('problem.step-up.action')}</SignIn>
@@ -72,14 +79,14 @@ export function ProblemPanel({ problem }: { problem: Problem }) {
     <Alert>
       <CircleAlert aria-hidden="true" />
       <AlertTitle className="line-clamp-none">
-        <bdi>{problemTitle(problem)}</bdi>
+        <bdi>{titleOf(problem)}</bdi>
       </AlertTitle>
       <AlertDescription>
         <Words problem={problem} />
         {problem.status === 401 && (
           <>
-            <p>{t('problem.hint.sign-in')}</p>
-            <SignInHere />
+            <p>{hintOf(problem)}</p>
+            <SignInHere problem={problem} />
           </>
         )}
       </AlertDescription>
@@ -100,7 +107,7 @@ export function ProblemScreen({ problem, again, level }: { problem: Problem; aga
   const way = wayOut(problem)
   const icon = way === 'sign-in' ? LogIn : problem.status === 403 ? Lock : problem.status === 404 ? FileQuestion : CircleAlert
   const action = {
-    'sign-in': <SignInHere />,
+    'sign-in': <SignInHere problem={problem} />,
     leave: (
       <Button asChild variant="outline">
         <Link to="/">{t('page.first')}</Link>
@@ -109,9 +116,9 @@ export function ProblemScreen({ problem, again, level }: { problem: Problem; aga
     again: <Button onClick={again}>{t('problem.again')}</Button>,
   }[way]
   return (
-    <Notice icon={icon} title={problemTitle(problem)} action={action} alert {...(level === undefined ? {} : { level })}>
+    <Notice icon={icon} title={titleOf(problem)} action={action} alert {...(level === undefined ? {} : { level })}>
       <Words problem={problem} />
-      {problem.status === 401 && <p>{t('problem.hint.sign-in')}</p>}
+      {problem.status === 401 && <p>{hintOf(problem)}</p>}
       {problem.status === 403 && <p>{t('problem.hint.forbidden')}</p>}
       {problem.status === 404 && <p>{t('problem.hint.missing')}</p>}
     </Notice>

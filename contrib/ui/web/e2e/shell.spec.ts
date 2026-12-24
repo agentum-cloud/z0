@@ -132,10 +132,10 @@ test('a session that ended sends the person to the login, and back to the page t
 
 test('a failed load is read again by its button', async ({ page, watch }) => {
   watch.forgive(/503/)
-  await page.route('**/app/api/products', (route) => route.fulfill({ status: 503, contentType: 'application/problem+json', body: '{"code":"unavailable","status":503,"title":"Service Unavailable"}' }))
+  await page.route(/\/app\/api\/products\?/, (route) => route.fulfill({ status: 503, contentType: 'application/problem+json', body: '{"code":"unavailable","status":503,"title":"Service Unavailable"}' }))
   await open(page, 'alice', '/products')
   await expect(page.getByRole('alert')).toContainText('Service Unavailable')
-  await page.unroute('**/app/api/products')
+  await page.unrouteAll()
   await page.getByRole('button', { name: 'Try again' }).click()
   await expect(page.getByRole('row')).toHaveCount(9)
 })

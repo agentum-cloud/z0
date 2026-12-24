@@ -3,8 +3,8 @@
 
 // Somebody opens an order, reads it, and pays, ships, cancels or deletes it, many times a day: each press does what it says once, and the person is told.
 // What the page says is held against what the service has (`truth`). Every test changes an order it has made.
-import type { Page } from '@playwright/test'
-import { act, choose, expect, make, onPhone, open, showMade, showOrder, test, truth } from './page'
+import type { Locator, Page } from '@playwright/test'
+import { act, choose, expect, make, onPhone, open, restoreOf, showMade, showOrder, signInElsewhere, test, truth } from './page'
 
 const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name })
 const question = (page: Page) => page.getByRole('alertdialog')
@@ -51,16 +51,16 @@ test('an order is cancelled only after a question that names it, whose first but
   expect(await truth(page, order)).toEqual({ status: 'cancelled', version: 2, deleted: false })
 })
 
-test('a delete is undone from its toast, and an erase is for good', async ({ page }) => {
+test('a deleted order is restored from the toast that says it, and an erase is for good', async ({ page }) => {
   const order = await showOrder(page)
   await choose(page, 'Delete…')
   await expect(button(page, 'Cancel')).toBeFocused()
   await button(page, `Delete ${order.name}`).click()
   await expect(page.getByText('This record is deleted')).toBeVisible()
   expect((await truth(page, order))?.deleted).toBe(true)
-  await button(page, 'Undo').click()
+  await restoreOf(page).click()
   await expect(toast(page, `${order.name} is restored`)).toBeVisible()
-  await expect(button(page, 'Undo')).toHaveCount(0)
+  await expect(button(page, 'Restore')).toHaveCount(0)
   await expect(button(page, 'Pay')).toBeVisible()
   expect(await truth(page, order)).toEqual({ status: 'new', version: 3, deleted: false })
 
@@ -141,6 +141,98 @@ test('a double click and a key that is held down run one action, and not the one
   await page.keyboard.up('Enter')
   await page.waitForTimeout(400)
   expect(await truth(page, held)).toEqual({ status: 'paid', version: 2, deleted: false })
+})
+
+/** Holds a key down as a keyboard does, which presses it again and again, and lets it go. */
+async function hold(page: Page, key: string): Promise<void> {
+  for (let i = 0; i < 25; i++) {
+    await page.keyboard.down(key)
+    await page.waitForTimeout(40)
+  }
+  await page.keyboard.up(key)
+  await page.waitForTimeout(300)
+}
+
+for (const key of ['Enter', 'Space']) {
+  test(`${key} held down on the menu of a row opens it and runs nothing; on an entry it runs that one, and on a yes it answers once`, async ({ page }) => {
+    const { order } = await make(page)
+    await open(page, 'lan', `/orders?number_prefix=${order.name}`)
+    const menu = button(page, `Actions: ${order.name}`)
+    await menu.focus()
+    await hold(page, key)
+    await expect(page.getByRole('menuitem', { name: 'Pay' })).toBeFocused()
+    expect(await truth(page, order)).toEqual({ status: 'new', version: 1, deleted: false })
+    await hold(page, key)
+    await expect(toast(page, 'Done: Pay')).toBeVisible()
+    expect(await truth(page, order)).toEqual({ status: 'paid', version: 2, deleted: false })
+    await expect(menu).toBeFocused()
+
+    await page.keyboard.press('Enter')
+    await page.getByRole('menuitem', { name: 'Delete…' }).click()
+    const yes = button(page, `Delete ${order.name}`)
+    await expect(yes).toBeEnabled()
+    await yes.focus()
+    await hold(page, key)
+    await expect(question(page)).toHaveCount(0)
+    expect(await truth(page, order)).toEqual({ status: 'paid', version: 3, deleted: true })
+  })
+}
+
+test('a double click on an entry of the menu of a row, and on a yes, is one press', async ({ page }) => {
+  const { order } = await make(page)
+  await open(page, 'lan', `/orders?number_prefix=${order.name}`)
+  const menu = button(page, `Actions: ${order.name}`)
+  await menu.click()
+  await page.getByRole('menuitem', { name: 'Pay' }).dblclick()
+  await page.waitForTimeout(400)
+  expect(await truth(page, order)).toEqual({ status: 'paid', version: 2, deleted: false })
+  await open(page, 'lan', `/orders?number_prefix=${order.name}`) // (the second click was on the row, whose link it is)
+  await menu.click()
+  await page.getByRole('menuitem', { name: 'Delete…' }).click()
+  await button(page, `Delete ${order.name}`).dblclick()
+  await page.waitForTimeout(400)
+  expect(await truth(page, order)).toEqual({ status: 'paid', version: 3, deleted: true })
+})
+
+test('what is pressed on the page of one person never leaves in the name of another, and the page is then the new one’s', async ({ page, watch }) => {
+  watch.forgive(/401|failed|could not|cannot|blocked|error|lost|network/i)
+  const answers: number[] = []
+  page.on('response', (r) => {
+    if (r.url().includes('/app/api/') && r.request().method() !== 'GET') answers.push(r.status())
+  })
+  const another = async () => {
+    await expect(question(page)).toContainText('Somebody else has signed in')
+    expect(answers.splice(0)).toEqual([401]) // refused before the API, which would say 404: this record is not alice's
+  }
+  // the yes of a question that was open
+  const order = await showOrder(page)
+  await button(page, 'Cancel…').click()
+  await signInElsewhere(page, 'alice')
+  await button(page, `Cancel ${order.name}`).click()
+  await another()
+  await expect(question(page)).toContainText(`Not done: Cancel ${order.name}`)
+  // a press
+  await button(page, 'Close').click()
+  await button(page, 'Pay').click()
+  await another()
+  // "Try again", after an answer that was lost
+  await signInElsewhere(page, 'lan')
+  await button(page, 'Close').click()
+  await page.route('**/pay', (route) => route.abort('connectionreset'))
+  await button(page, 'Pay').click()
+  await expect(question(page)).toContainText('We do not know whether it was done')
+  await page.unrouteAll()
+  await signInElsewhere(page, 'alice')
+  await button(page, 'Try again').click()
+  await another()
+  await expect(question(page)).toContainText('We do not know whether it was done') // nothing is known of the press before
+  // a read
+  await button(page, 'Close').click()
+  await page.getByRole('navigation', { name: 'Main menu' }).getByRole('link', { name: 'Orders' }).click()
+  await expect(button(page, /phuong@example.com/)).toBeVisible()
+  await expect(page.getByRole('link', { name: 'SO-2026-0200' })).toBeVisible()
+  await signInElsewhere(page, 'lan')
+  expect(await truth(page, order)).toEqual({ status: 'new', version: 1, deleted: false })
 })
 
 test('a connection that is cut after the write is not said to have failed: the record is read, and the same press is tried again without a second write', async ({ page, watch }) => {
@@ -229,7 +321,7 @@ test('a row of the list is changed by its menu where it stands, and the row afte
   await button(page, `Delete ${order.name}`).click()
   await expect(row).toContainText('Deleted')
   expect((await row.boundingBox())?.y).toBe(place?.y)
-  await button(page, 'Undo').click()
+  await restoreOf(page).click()
   await expect(row).not.toContainText('Deleted')
   expect(await truth(page, order)).toEqual({ status: 'paid', version: 4, deleted: false })
   expect(await truth(page, after)).toEqual({ status: 'new', version: 1, deleted: false })
@@ -283,8 +375,41 @@ test.describe('with a finger', () => {
     await button(page, 'More actions').tap()
     await page.getByRole('menuitem', { name: 'Delete…' }).tap()
     await button(page, `Delete ${order.name}`).tap()
-    await button(page, 'Undo').tap()
+    await restoreOf(page).tap()
     await expect(toast(page, 'is restored')).toBeVisible()
     expect(await truth(page, order)).toEqual({ status: 'paid', version: 4, deleted: false })
+  })
+
+  test('a double tap on an entry that asks is no answer to the question, whose yes opens under the finger', async ({ page }) => {
+    const { order } = await make(page)
+    await open(page, 'lan', `/orders?number_prefix=${order.name}`)
+    await onPhone(page)
+    const [menu, entry, yes] = [button(page, `Actions: ${order.name}`), page.getByRole('menuitem', { name: 'Cancel…' }), button(page, `Cancel ${order.name}`)]
+    const middle = async (at: Locator) => {
+      const box = await at.boundingBox()
+      if (box === null) throw new Error('it is not there')
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    }
+    await menu.tap()
+    const from = await middle(entry)
+    await entry.tap()
+    const to = await middle(yes)
+    await button(page, 'Go back').tap()
+    await expect(question(page)).toHaveCount(0)
+    await page.evaluate((down) => {
+      document.querySelector('main')?.style.setProperty('margin-top', `${String(down)}px`) // as a list scrolled so far that the entry is where the yes will be
+    }, to.y - from.y)
+    await menu.tap()
+    const { x, y } = await middle(entry)
+    expect(Math.abs(y - to.y)).toBeLessThan(16)
+    await page.touchscreen.tap(x, y)
+    await page.waitForTimeout(150)
+    expect(await yes.evaluate((e, [left, top]) => e.contains(document.elementFromPoint(left, top)), [x, y] as const)).toBe(true) // the second tap is on the yes
+    await page.touchscreen.tap(x, y)
+    await page.waitForTimeout(500)
+    await expect(question(page)).toContainText(`Cancel ${order.name}?`)
+    expect(await truth(page, order)).toEqual({ status: 'new', version: 1, deleted: false })
+    await yes.tap()
+    await expect(toast(page, `Done: Cancel ${order.name}`)).toBeVisible()
   })
 })

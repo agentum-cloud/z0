@@ -5,6 +5,7 @@
 import { t } from '../i18n'
 import { type Control, type Doc, type FieldDoc, type WriteMethod, isWrite } from '../sdk'
 import { fieldLabel, formatValue, hasMember, isEnum, member, systemField, words } from './fields'
+import { relatedOf } from './related'
 
 export interface Action {
   /** The name of the control. */
@@ -44,11 +45,15 @@ export function valueText(field: FieldDoc, doc: Doc): string {
   return isEnum(field) ? words(text) : text
 }
 
-/** What will happen, for the person who is asked. The document says that an action is high impact and which field it changes, and not to what. */
+/**
+ * What will happen, for the person who is asked. The document says that an action is high impact and which field it changes, and not to what; and which
+ * records name this one (its lists), and not whether they go with it (`Cascade()`) or keep it.
+ */
 export function consequences({ name, control }: Action, fields: readonly FieldDoc[], doc: Doc): readonly string[] {
   const field = fields.find((one) => one.name === control.sets)
   return [
     ...(REMOVES.has(name) ? [t(`action.what-${name}`)] : []),
+    ...(name === 'delete' && relatedOf(doc).length > 0 ? [t('action.what-belongs')] : []),
     ...(control.high_impact === true && !REMOVES.has(name) ? [t('action.what-high-impact')] : []),
     ...(field !== undefined && hasMember(doc, field.name) ? [t('action.what-sets', { field: fieldLabel(field), value: valueText(field, doc) })] : []),
   ]

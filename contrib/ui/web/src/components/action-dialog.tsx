@@ -3,14 +3,15 @@
 
 // The one dialog of the actions, for a record and for a row of a list alike: it asks before an action that cannot be taken back by a press, and it says why
 // one was not done, or that nobody knows, with what to do next. What was done is said by a toast (logic/run.ts).
-import { type ReactNode, useEffect, useMemo, useSyncExternalStore } from 'react'
+import { type ReactNode, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { t } from '../i18n'
 import { giveBack } from '../lib/focus'
 import { type Action, actionsOf, consequences, differences } from '../logic/actions'
+import { versionOf } from '../logic/changes'
 import { useHypermedia } from '../logic/client'
 import { clip, fieldLabel, hasMember, words } from '../logic/fields'
 import { useRefLabels } from '../logic/refs'
-import { type Job, type Trouble, runnerOf } from '../logic/run'
+import { type Job, type Trouble, inDialog, runnerOf } from '../logic/run'
 import { useLocation } from '../router'
 import type { Doc, FieldDoc, Problem } from '../sdk'
 import { FieldValue } from './field-value'
@@ -26,15 +27,15 @@ const ON_BUTTON = 24
 /** The dialog and the toasts. They are the page's, not a screen's: a person who has gone on to another record still learns how the last action ended. */
 export function ActionOutcomes() {
   const { jobs, arrive } = runnerOf(useHypermedia())
-  const all = [...useSyncExternalStore(jobs.subscribe, jobs.get).values()]
+  const all = useSyncExternalStore(jobs.subscribe, jobs.get)
   const address = useLocation()
   useEffect(() => {
     arrive(address)
   }, [address, arrive])
-  const job = all.find(({ phase }) => phase !== 'run')
+  const job = inDialog(all)
   return (
     <>
-      <output className="sr-only">{all.some(({ phase }) => phase === 'run') ? t('action.running') : ''}</output>
+      <output className="sr-only">{[...all.values()].some(({ phase }) => phase === 'run') ? t('action.running') : ''}</output>
       {job !== undefined && <ActionDialog key={`${job.key} ${job.phase}`} job={job} />}
       <Toasts />
     </>
@@ -48,7 +49,42 @@ interface Saying {
   /** The word of the button that does nothing. */
   readonly away: string
   /** The button that does something, when there is something to do. */
-  readonly next?: { readonly label: string; readonly removes: boolean; readonly run: () => void }
+  readonly next?: Next
+}
+
+interface Next {
+  readonly label: string
+  readonly removes: boolean
+  readonly run: () => void
+}
+
+/** How long the button that does something takes no press: a dialog opens under the finger, and the second tap of a double tap comes within it. */
+const UNREAD_MS = 500
+
+/** The button that does something. It is there at once, and pale until the person can have seen what it does. */
+function Yes({ next }: { next: Next }) {
+  const [ready, setReady] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setReady(true)
+    }, UNREAD_MS)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [])
+  return (
+    <AlertDialogAction
+      variant={next.removes ? 'destructive' : 'default'}
+      aria-disabled={!ready}
+      className="transition-opacity aria-disabled:cursor-wait aria-disabled:opacity-40"
+      onClick={(event) => {
+        if (ready) next.run()
+        else event.preventDefault() // (which keeps the dialog open)
+      }}
+    >
+      <bdi>{next.label}</bdi>
+    </AlertDialogAction>
+  )
 }
 
 function ActionDialog({ job }: { job: Job }) {
@@ -78,11 +114,7 @@ function ActionDialog({ job }: { job: Job }) {
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>{away}</AlertDialogCancel>
-          {next !== undefined && (
-            <AlertDialogAction variant={next.removes ? 'destructive' : 'default'} onClick={next.run}>
-              <bdi>{next.label}</bdi>
-            </AlertDialogAction>
-          )}
+          {next !== undefined && <Yes next={next} />}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
@@ -150,7 +182,9 @@ function telling(job: Job, trouble: Trouble, { go, press }: ReturnType<typeof ru
             }),
       }
     }
-    case 'unknown':
+    case 'unknown': {
+      const same = now !== undefined && differences(target.fields, target.doc, now).length === 0
+      const unread = trouble.problem.status === 401 ? <ProblemPanel problem={trouble.problem} /> : <p>{t('trouble.unknown-unread')}</p>
       return {
         title: t('trouble.unknown'),
         away,
@@ -158,11 +192,12 @@ function telling(job: Job, trouble: Trouble, { go, press }: ReturnType<typeof ru
         body: (
           <>
             <p>{t('trouble.unknown-why', said)}</p>
-            {different === undefined ? <p>{t('trouble.unknown-unread')}</p> : now !== undefined && differences(target.fields, target.doc, now).length === 0 ? <p>{t('trouble.unknown-same')}</p> : different}
+            {same ? <p>{t(versionOf(now) === versionOf(target.doc) ? 'trouble.unknown-same' : 'trouble.unknown-unseen')}</p> : (different ?? unread)}
             <p>{t('trouble.unknown-again')}</p>
           </>
         ),
       }
+    }
     case 'busy':
       return { title: t('trouble.not-done', said), away, next: again, body: <ProblemPanel problem={trouble.problem} /> }
     case 'sign-in':

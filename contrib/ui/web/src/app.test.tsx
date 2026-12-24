@@ -99,6 +99,15 @@ describe('App', () => {
     expect(reloadToSignIn).toHaveBeenCalledOnce()
   })
 
+  it('loads the page again when somebody else has signed in, and says so when that was done a moment ago', async () => {
+    open('/app/orders', () => problemOf(401, 'Unauthorized', 'x', 'another_person'))
+    const alert = await screen.findByRole('alert')
+    expect(reloadToSignIn).toHaveBeenCalledOnce()
+    expect(alert.textContent).toContain('Somebody else has signed in')
+    expect(alert.textContent).not.toContain('Your session has ended')
+    expect(screen.getByRole('link', { name: 'Load the page again' }).getAttribute('href')).toBe('/app/orders')
+  })
+
   it('never loads the page again for a read beside it: the names of a list whose service says 401', async () => {
     open('/app/orders', (asked) => (asked.path === '/customers' ? problemOf(401, 'Unauthorized', 'x', 'unauthorized') : service(asked)))
     expect(await screen.findAllByText('Unavailable')).toHaveLength(2)
