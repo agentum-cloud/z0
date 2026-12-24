@@ -79,6 +79,15 @@ func TestDiffMakesTheTrigramIndex(t *testing.T) {
 		t.Errorf("a second diff, the extension in a schema of its own, wrote %q, %v", again, err)
 	}
 
+	// an index of a hand that a later file drops is made again by the way back, though the schema of its class is on no search_path
+	hand, _ := downDir(t, "20261201000000_a.sql", "CREATE SCHEMA extensions;\nCREATE EXTENSION pg_trgm SCHEMA extensions;\nCREATE TABLE t (n text);\nCREATE INDEX t_n ON t USING gin (n extensions.gin_trgm_ops);\n",
+		"20261202000000_b.sql", "DROP INDEX t_n;\n")
+	if path, _, err = migrate.Down(ctx, hand, "back", 1, true); err != nil {
+		t.Errorf("the way back of a dropped index whose class is in another schema: %v", err)
+	} else if back := readFile(t, path); !strings.Contains(back, "extensions") {
+		t.Errorf("the class lost its schema:\n%s", back)
+	}
+
 	// the DDL of a new database: the extension comes before the table whose index needs it
 	if ddl, err = migrate.DDL(searched); err != nil {
 		t.Fatal(err)

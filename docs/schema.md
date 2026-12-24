@@ -376,9 +376,9 @@ capital sigma another way):
   was measured on. A list that takes longer than `z0.store.list_timeout` is the 503 `timeout`.
 - In a database whose `LC_CTYPE` is `C`, the index holds ASCII letters and digits only: a text of other letters is found by reading every row. Make
   the database with the `LC_CTYPE` of a UTF-8 locale, such as `en_US.UTF-8`, to have them in it.
-- A value that repeats itself is slow to search, by its length times the length of the text: 2,000 records of one letter written 500 times, searched for 84 of
-  that letter and another one, took 2 s. Where strangers may create records, keep the `MaxLen` of a searched field short, lower
-  `z0.store.list_timeout`, and limit the requests of a person at the proxy.
+- A value that repeats itself is slow to search, by its length times the length of the text: 2,000 records of 2,000 folded signs each (500 of `⁗`, which
+  folds to four), searched for 84 of that sign and a `!`, took 2 s. Where strangers may create records, keep the `MaxLen` of a searched field short,
+  lower `z0.store.list_timeout`, and limit the requests of a person at the proxy.
 - Every write of the field writes the index: in the same measurement an insert took 14 µs where it took 9 with no index.
 
 The fold is one function, applied to the value when it is written and to the typed text. It is a function of its text alone. The default

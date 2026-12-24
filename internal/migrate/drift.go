@@ -107,7 +107,7 @@ func Drift(ctx context.Context, db *sql.DB, rs []model.Resource, extra ...model.
 		return nil, err
 	}
 	matchUniques(have, want)
-	bareOps(have)
+	matchOps(have, want)
 	matchGenerated(have, want, generatedColumns(rs))
 	own := declared(rs)
 	if err := normalize(ctx, db, want, own); err != nil {
@@ -290,16 +290,32 @@ func matchUniques(have, want *schema.Schema) {
 	}
 }
 
-// bareOps takes the schema off the operator classes of the indexes of s: Atlas reads "extensions.gin_trgm_ops" where the extension pg_trgm
-// lives in a schema of its own, as some hosts keep it, and the index is the declared one all the same.
-func bareOps(s *schema.Schema) {
-	for _, t := range s.Tables {
+// matchOps gives the operator class of an index of from the name it has in the index of to with the same name, when the two differ in the schema alone:
+// Atlas reads "extensions.gin_trgm_ops" where the extension pg_trgm lives in a schema of its own, as some hosts keep it, and the index is the declared one
+// all the same. An index that only one side has keeps its class as it was read, which is what makes it again.
+func matchOps(from, to *schema.Schema) {
+	bare := func(name string) string { return name[strings.LastIndexByte(name, '.')+1:] }
+	class := func(p *schema.IndexPart) *postgres.IndexOpClass {
+		for _, a := range p.Attrs {
+			if o, ok := a.(*postgres.IndexOpClass); ok {
+				return o
+			}
+		}
+		return nil
+	}
+	for _, t := range to.Tables {
+		old, ok := from.Table(t.Name)
+		if !ok {
+			continue
+		}
 		for _, i := range t.Indexes {
-			for _, p := range i.Parts {
-				for _, a := range p.Attrs {
-					if o, ok := a.(*postgres.IndexOpClass); ok {
-						o.Name = o.Name[strings.LastIndexByte(o.Name, '.')+1:]
-					}
+			was, ok := old.Index(i.Name)
+			if !ok || len(was.Parts) != len(i.Parts) {
+				continue
+			}
+			for n, p := range i.Parts {
+				if a, b := class(was.Parts[n]), class(p); a != nil && b != nil && bare(a.Name) == bare(b.Name) {
+					a.Name = b.Name
 				}
 			}
 		}
