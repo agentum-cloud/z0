@@ -3,7 +3,7 @@
 
 // scripts/licenses.mjs: reads `pnpm licenses list --prod --json` on stdin and exits 1, naming each package, when one ships under a licence
 // that is not on the list (the same list as bin/licenses for Go). It fails closed: a list that is empty, unreadable or without one of the
-// direct dependencies of `@z0/ui` or `@agentum-cloud/z0-sdk` is a failure, never a pass. Run it as `pnpm run licenses`.
+// direct dependencies of `@agentum-cloud/z0-ui` or `@agentum-cloud/z0-sdk` is a failure, never a pass. Run it as `pnpm run licenses`.
 import { readFileSync } from 'node:fs'
 
 const ALLOWED = new Set(['MIT', 'ISC', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', '0BSD'])

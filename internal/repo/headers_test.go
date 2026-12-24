@@ -109,9 +109,10 @@ func transform(rel, src string) (string, bool) {
 }
 
 // webSource says whether rel is a script or a stylesheet of the app UI package (the source, its lint rules, its config and its scripts):
-// it is ours, so it has the header. Its build (dist/) and its packages (node_modules) are not.
+// it is ours, so it has the header. Its build (dist/), its packages (node_modules) and the parts copied from shadcn (src/components/ui, which
+// has their licence beside them) are not.
 func webSource(rel string) bool {
-	if !strings.HasPrefix(rel, "contrib/ui/web/") || strings.Contains(rel, "/dist/") || strings.Contains(rel, "/node_modules/") {
+	if !strings.HasPrefix(rel, "contrib/ui/web/") || strings.Contains(rel, "/dist/") || strings.Contains(rel, "/node_modules/") || strings.Contains(rel, "/src/components/ui/") {
 		return false
 	}
 	switch filepath.Ext(rel) {

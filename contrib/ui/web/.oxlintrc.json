@@ -9,5 +9,5 @@
     "react/react-in-jsx-scope": "off",
     "react/no-array-index-key": "error"
   },
-  "ignorePatterns": ["/dist", "packages/sdk/src/__fixtures__/api.d.ts"]
+  "ignorePatterns": ["/dist", "/src/components/ui","packages/sdk/src/__fixtures__/api.d.ts"]
 }

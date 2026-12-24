@@ -14,6 +14,14 @@ const NONCE = '__Z0_NONCE__'
 export default defineConfig({
   base: '/app-assets/',
   plugins: [react(), tailwindcss()],
+  // The names the shadcn copies (src/components/ui) import by, so that they stay as the registry gives them (tsconfig.json has the same two): `@/` is
+  // src, and `cn`, the class merger they expect as a package, is ours, which does the same with clsx and tailwind-merge.
+  resolve: {
+    alias: [
+      { find: /^@\//, replacement: `${import.meta.dirname}/src/` },
+      { find: /^cn$/, replacement: `${import.meta.dirname}/src/lib/cn.ts` },
+    ],
+  },
   html: { cspNonce: NONCE },
   build: {
     outDir: '../dist',

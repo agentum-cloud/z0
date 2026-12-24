@@ -1,40 +1,32 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-import { hasKey } from './ast.js'
+/** The name an element is built by: a string, or a template with nothing in it. */
+const literal = (node) => (node?.type === 'Literal' ? node.value : node?.type === 'TemplateLiteral' && node.expressions.length === 0 ? node.quasis[0].value.cooked : undefined)
 
 /**
- * The page's CSP is `style-src 'self'`, but React sets `style` through the CSSOM, which that directive does not block: this rule is the
- * control. A style comes from the Tailwind file, never from the markup. An attribute is refused as `style=...` and as a key of an object
- * spread into the element (`{...{ style }}`); a spread of a value (`{...props}`) is TypeScript's to type.
+ * The page's CSP is `style-src 'self'` with a nonce: a `<style>` element without the nonce is blocked, and the rules of the app are in the
+ * stylesheet the build writes. React's `style` prop is another thing: React sets it through the CSSOM (`element.style`), which the policy does not
+ * govern, and a computed size or a CSS variable has no other way in. `setAttribute('style', ...)`, which the policy blocks, is refused by
+ * `no-dangerous-html` with the other attributes that carry markup, style or script.
  */
 export default {
   meta: {
     type: 'problem',
-    docs: { description: 'No style attribute on a JSX element.' },
-    messages: { style: 'Use a Tailwind class or a token (cn(...)), not the style attribute.' },
+    docs: { description: 'No <style> element.' },
+    messages: { style: 'A <style> element is blocked by the policy of the page: use a class, a token, or the `style` prop for a computed value.' },
     schema: [],
   },
-  create: (context) => {
-    // The attribute is refused on every element, a component too: a component (`<Slot>`, `<Comp>`) forwards `style` to the DOM, and what
-    // holds the value (a variable, a string, a literal) is not a thing a rule can follow. A component's own prop has another name
-    // (`look`, `variant`). The one exception is a registry copy that cannot be rewritten: a reasoned `eslint-disable-next-line`.
-    const building = new Set(['createElement', 'cloneElement'])
-    return {
-      JSXAttribute(node) {
-        if (node.name.name === 'style') context.report({ node, messageId: 'style' })
-      },
-      JSXSpreadAttribute(node) {
-        if (node.argument.type === 'ObjectExpression' && hasKey(node.argument, 'style')) context.report({ node, messageId: 'style' })
-      },
-      // The calls that build an element from a props object: `createElement('div', { style })`, `React.cloneElement(child, { style })`.
-      CallExpression(node) {
-        const callee = node.callee.type === 'MemberExpression' ? node.callee.property : node.callee
-        if (callee.type !== 'Identifier' || !building.has(callee.name)) return
-        for (const argument of node.arguments) {
-          if (argument.type === 'ObjectExpression' && hasKey(argument, 'style')) context.report({ node: argument, messageId: 'style' })
-        }
-      },
-    }
-  },
+  create: (context) => ({
+    JSXOpeningElement(node) {
+      if (node.name.type === 'JSXIdentifier' && node.name.name === 'style') context.report({ node, messageId: 'style' })
+    },
+    // `createElement('style')` of React and of the document, and `createElementNS(ns, 'style')`.
+    CallExpression(node) {
+      const callee = node.callee.type === 'MemberExpression' ? node.callee.property : node.callee
+      if (callee.type !== 'Identifier') return
+      const name = callee.name === 'createElement' ? node.arguments[0] : callee.name === 'createElementNS' ? node.arguments[1] : undefined
+      if (literal(name)?.toLowerCase?.() === 'style') context.report({ node, messageId: 'style' })
+    },
+  }),
 }

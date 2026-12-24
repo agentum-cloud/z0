@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// The layers of the web package (CONVENTIONS.md): sdk < logic < components < pages. A layer imports itself and the layers below it.
+// The layers of the web package (CONVENTIONS.md): sdk < logic < components < views < pages. A layer imports itself and the layers below it.
 // `lib` and `config` are the base under all of them and import nothing of ours; `app` and `main` assemble the page and nothing but `main`
 // imports them. `registry` is the one place that wires pages (it imports them by name, so a page is reached through it); `sdk`, `logic`,
 // `lib` and `config` never import it. Every file of `src` is in one of these places, so a new place is named here and in CONVENTIONS.md
@@ -9,23 +9,23 @@
 const TESTS = '\\.test\\.tsx?$|/__fixtures__/'
 const SHIPPED = '^(src|packages/sdk)/'
 const BASE = '^src/(lib/|locales/|config\\.ts$|i18n\\.ts$|router\\.ts$)'
-const PLACES = [BASE, '^src/(logic|components|shell|pages)/', '^src/(app|main|registry|sdk)\\.tsx?$', '^src/[^/]+\\.test\\.tsx?$', '^src/(index|theme)\\.css$']
+const PLACES = [BASE, '^src/(logic|components|views|shell|pages|__fixtures__)/', '^src/(app|main|registry|sdk)\\.tsx?$', '^src/[^/]+\\.test\\.tsx?$', '^src/(index|theme)\\.css$']
 
 /** @type {import('dependency-cruiser').IConfiguration} */
 module.exports = {
   forbidden: [
     {
       name: 'sdk-imports-nothing-of-ours',
-      comment: 'The SDK is the bottom layer, and the package runs with no @z0/ui and no React, its tests too.',
+      comment: 'The SDK is the bottom layer, and the package runs with no @agentum-cloud/z0-ui and no React, its tests too.',
       severity: 'error',
       from: { path: '^(packages/sdk/|src/sdk\\.ts$)' },
       to: { path: ['^src/', 'node_modules/(@types/)?react(-dom)?/'] },
     },
     {
       name: 'sdk-by-its-name',
-      comment: 'The UI imports the SDK as `@agentum-cloud/z0-sdk`, never by a path: a path would break where the SDK is an installed archive.',
+      comment: 'The UI imports the SDK as `@agentum-cloud/z0-sdk`, never by a path: a path would break where the SDK is an installed archive. A test reads its recorded answers.',
       severity: 'error',
-      from: { path: '^src/' },
+      from: { path: '^src/', pathNot: TESTS },
       to: { path: '^packages/', dependencyTypes: ['local'] },
     },
     {
@@ -53,6 +53,19 @@ module.exports = {
       comment: 'The shell (menu, layouts) draws the pages and the components; none of them imports it. app.tsx mounts it.',
       severity: 'error',
       from: { path: '^src/(logic|components|lib)/', pathNot: TESTS },
+      to: { path: '^src/shell/' },
+    },
+    {
+      name: 'views-are-above-the-components',
+      comment: 'A view (the list, the record) draws the components and the logic; none of them, nor the shell, imports a view. Pages import them.',
+      severity: 'error',
+      from: { path: '^src/(logic|components|lib|shell)/', pathNot: TESTS },
+      to: { path: '^src/views/' },
+    },
+    {
+      name: 'views-do-not-import-the-shell',
+      severity: 'error',
+      from: { path: '^src/views/', pathNot: TESTS },
       to: { path: '^src/shell/' },
     },
     {

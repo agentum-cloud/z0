@@ -35,7 +35,7 @@ export default defineConfig(
 
   // TypeScript and TSX: strict, type-checked, then the React and accessibility rules.
   {
-    files: [...source, 'vite.config.ts'],
+    files: [...source, 'vite.config.ts', 'playwright.config.ts', 'e2e/**/*.ts'],
     extends: [js.configs.recommended, tseslint.configs.strictTypeChecked, reactHooks.configs.flat['recommended-latest'], jsxA11y.flatConfigs.strict],
     languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } },
     rules: {
@@ -73,6 +73,27 @@ export default defineConfig(
       'no-restricted-syntax': ['error', ...restrictedSyntax],
       'no-restricted-globals': ['error', ...restrictedGlobals],
     },
+  },
+
+  // The copies of the shadcn registry (src/components/ui) are kept as the registry gives them, so that a newer one is taken by copying it. These are
+  // the rules they break: a few English words for a screen reader (the app gives its own `aria-label` where the part takes one), the cookie in which
+  // the sidebar keeps whether it is open (a preference, never a credential), the style of their TypeScript, a random width in a skeleton nobody uses.
+  {
+    files: ['src/components/ui/**'],
+    rules: {
+      '@typescript-eslint/no-confusing-void-expression': 'off',
+      '@typescript-eslint/restrict-template-expressions': 'off',
+      'i18next/no-literal-string': 'off',
+      'react-hooks/purity': 'off',
+      'z0/no-web-storage': 'off',
+    },
+  },
+
+  // The two of our files that keep something in the browser, and their tests: the time of the last page load to the sign-in, so that a service that
+  // keeps answering 401 cannot load the page in a loop (reload.ts), and the cookie of the colour mode, which the server reads (mode.ts).
+  {
+    files: ['src/logic/{reload,mode}.ts', 'src/logic/{reload,mode}.test.ts', 'src/shell/shell.test.tsx'],
+    rules: { 'z0/no-web-storage': 'off' },
   },
 
   // The SDK holds every request and every Response; its tests read recorded exchanges.

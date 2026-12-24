@@ -1,23 +1,29 @@
-# Conventions of `@z0/ui` and `@agentum-cloud/z0-sdk`
+# Conventions of `@agentum-cloud/z0-ui` and `@agentum-cloud/z0-sdk`
 
 Binding for every change under `contrib/ui/web`. A rule that a tool can check is checked (`pnpm run web`); the rest is read by the
 reviewer. A change that needs an exception writes the reason next to the code and in the pull request.
 
 ## Components
-- **shadcn/ui is the component base.** A component is added from the shadcn registry into `src/components/ui/` and edited only to bind
-  our tokens (a CSS variable instead of a literal, a variant name). A copy with any other local change is refused: the registry takes it
-  as a prop or a variant, or the component is new and says why.
-- **A registry copy that breaks a z0 rule is rewritten, not exempted.** Some shadcn components break the `z0` rules as shipped (the chart
-  writes a `<style>` with `dangerouslySetInnerHTML`; the sidebar and the progress bar pass `style`). The copy is rewritten to our tokens
-  (CSS variables and classes, no inline style, no raw HTML) when it is added. Only when that is impossible is a reasoned
-  `eslint-disable-next-line <rule> -- <reason>` allowed: it names the rule and why, `z0/disable-needs-reason` checks that the rule and
-  the reason are there (a directive with no rule name, and a rule config comment `/* eslint <rule>: off */`, are refused), and the
-  pull request lists it. A config comment that turns `z0/disable-needs-reason` itself off stops that check from running: the reviewer reads for it. The lint rule `no-inline-style` is the only control of `style` (React applies `style` through the CSSOM, which the
-  CSP `style-src` does not block), so nothing else will catch a copy that slips one in.
+- **shadcn/ui is the component base, and a copy of it is never edited.** Look in its registry before you draw a part by hand. A component is
+  added to `src/components/ui/` by the shadcn CLI (`components.json`, style `new-york-v4`) and stays as the registry gives it, so a newer one is taken
+  by adding it again. What an app needs besides is a class or a prop where it is used, or a component of ours beside it that says why.
+  The copies are exempt from the lint rules they break (`eslint.config.js` lists the rules, and the reason once).
+  - A copy imports `cn` as a package. That name is an alias of our `src/lib/cn.ts` (`tsconfig.json`, `vite.config.ts`).
+  - The hook `use-mobile` is ours (`src/lib/use-mobile.ts`), because the registry's writes the breakpoint in the code.
+  - The CLI also writes to `src/index.css` and adds packages: take back the first, and look at each package before you keep it.
+- **`style` is for a value that is computed** (a width, a CSS variable). React sets it through the CSSOM, which the policy of the page does not
+  govern. A `<style>` element and `setAttribute('style', ...)` are refused.
+- **The nonce of a `<style>` element** is given to one part, `react-remove-scroll` (`src/lib/nonce.ts`): Radix puts it behind an open Sheet or
+  DropdownMenu. Take `shareNonce` out of `main.tsx` and `bin/check --web-e2e` reports `style-src-elem blocked inline` when the sheet opens. Another
+  part that needs the nonce is named here with the test that shows it.
+- **A lint rule is turned off for one line** by `eslint-disable-next-line <rule> -- <reason>`. `z0/disable-needs-reason` checks that the rule and the
+  reason are there; a directive with no rule name, and a rule config comment `/* eslint <rule>: off */`, are refused.
 - **Variants with `cva`, class merging with `cn()`** (`src/lib/cn.ts`). Behaviour comes from Radix primitives, never from a hand-made
   focus trap, popover or listbox. Follow the shadcn version of the day for `data-slot` and refs (ref as a prop).
 - **Composition over props.** A part that varies is a child (`<Card><CardHeader/></Card>`), not a ten-prop switch. A prop that is a
   flag for one caller is a sign the caller wants its own component.
+- **What is drawn works.** A button or a link that leads nowhere yet is not drawn. A control of the API that no screen can run is not drawn either.
+- **An icon is never guessed from a name.** A resource has the one neutral icon until the server says of it what it is a picture of.
 - **Accessibility by role and name first**, ARIA attributes only where no element says it. Every control has a name; focus returns to the
   trigger when a dialog closes; motion respects `prefers-reduced-motion`.
 
@@ -38,9 +44,9 @@ reviewer. A change that needs an exception writes the reason next to the code an
 | the config of the page | `src/config.ts` reads and validates it once |
 
 ## Layers
-`sdk` < `logic` < `components` < `pages`. The `sdk` layer is the package `@agentum-cloud/z0-sdk`: import it by that name and never by a path into
-`packages/sdk`; `src/sdk.ts` only gives its symbols on as those of `@z0/ui`. A layer imports itself and the layers to its left, never one to its right. Nothing imports
-`pages` but the registry. `src/shell` (the frame: menu, size classes, sheet) sits above `components`: it imports them, none of them imports it,
+`sdk` < `logic` < `components` < `views` < `pages`. (A view is the screen of a resource, a list or a record; a page picks a view by its route.) The `sdk` layer is the package `@agentum-cloud/z0-sdk`: import it by that name and never by a path into
+`packages/sdk`; `src/sdk.ts` only gives its symbols on as those of `@agentum-cloud/z0-ui`. A layer imports itself and the layers to its left, never one to its right. Nothing imports
+`pages` but the registry. `src/shell` (the frame: sidebar, header, the person) sits above `components`: it imports them, none of them imports it,
 and it does not import `pages` (it draws the `children` it is given; `app.tsx` mounts it). `src/lib`, `src/config.ts`, `src/i18n.ts`,
 `src/router.ts` and `src/locales` are the base under every layer and import nothing else of ours. `src/registry.ts`
 (widgets, pages and slots by name) is a place of its own: it is the one place that wires pages, so it imports them by name and a page is
@@ -52,29 +58,30 @@ its own `tsconfig.json`, which has no DOM types.
 
 ## Forbidden in `src` and `packages/sdk` (the `z0` ESLint rules and the gate)
 - a literal user-visible string (JSX text, `aria-label`, `title`, `placeholder`) outside the catalogue;
-- the `style` attribute on any JSX element, a component too (it forwards `style` to the DOM, whatever holds the value), a `style` key in
-  the props given to `createElement` or `cloneElement`; a component's own prop gets another name (`look`, `variant`);
+- a `<style>` element, in JSX or by `createElement`;
 - `dangerouslySetInnerHTML`, `srcDoc`, `innerHTML` and `outerHTML` written, `document.write`, `setAttribute` of `srcdoc`, `style` or `on*`,
   `eval` and `new Function` (or `Function` under another name);
 - a colour literal (hex, `rgb(`, `hsl(`, `oklch(`, a Tailwind `-[#...]`): use a token;
 - `fetch`, `XMLHttpRequest`, `EventSource`, `WebSocket`, `WebTransport`, `sendBeacon`, `BroadcastChannel`, `postMessage` and any
   `Promise<Response>` outside `packages/sdk` (a type such as `WebSocket | null` is fine);
 - `localStorage`, `sessionStorage`, `indexedDB`, `document.cookie`, `cookieStore`, `caches` and `navigator.storage`: a draft or a token is
-  never stored in the browser;
+  never stored in the browser. Two files are exempt: `src/logic/reload.ts` (the time of the last page load to the sign-in, so that a service that
+  keeps answering 401 cannot loop) and `src/logic/mode.ts` (the cookie of the colour mode, which the server reads);
 - reading a field the API can mask without handling `undefined`.
 
 ## Read by the reviewer, checked by no tool
 These rules have no check in the gate; the reviewer reads them, and a defect found there is a finding like any other:
-- `prefers-reduced-motion` is respected, and focus returns to the trigger when a dialog closes;
+- the page looks right: the reviewer opens the pictures (`sh scripts/pictures.sh <folder>`) and the running app;
 - no global store, one router, one source of each concern (the table above);
 - English only in code, comments and messages;
 - no cast written to silence the compiler (the strict flags catch some, not all);
-- a colour literal in a `.css` file (`no-colour-literal` reads TypeScript strings only);
+- a colour literal in a `.css` file (`no-colour-literal` reads TypeScript strings only). `src/theme.default.css` is written by `go generate` in
+  `contrib/ui`, never by hand; `src/theme.css` keeps black and white, which the shadcn parts name;
 - a user-visible string outside JSX (`document.title = '...'`, a toast message);
 - a rule config comment that turns a rule off, above all `/* eslint z0/disable-needs-reason: off, z0/no-web-storage: off */`, which the
   rule that checks directives cannot see once it is off: the reviewer reads every `/* eslint ... */` comment of the diff;
 - a deliberate cast or alias that hides a global from the rules: `(window.opener as Window).localStorage`, `window.Function`,
-  `const g = globalThis; g.Function`, and `createElement('div', { style })` built from a props object held in a variable.
+  `const g = globalThis; g.Function`.
 The gate does check: the layers, unused files, exports and dependencies, strict types, the literal strings of JSX and its listed
 attributes, `eval`, `forwardRef` and an index as a list key, the `z0` rules above and copy-paste.
 
@@ -95,5 +102,5 @@ does not add a warning.
   reason.
 - Dependencies are pinned exact and installed from the lockfile only. A new one is requested, with its licence (MIT, ISC, Apache-2.0,
   BSD-2/3, 0BSD).
-- Every TypeScript and JavaScript file carries the copyright header (`bin/headers`).
+- Every TypeScript and JavaScript file carries the copyright header (`bin/headers`), but the shadcn copies, which have their licence beside them.
 - English only: code, comments, messages and docs.
