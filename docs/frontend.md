@@ -5,7 +5,7 @@ For a developer whose front end lives in a repository of its own.
 An app on z0 may have no user interface, z0's, your own, or two: a shop for customers and a back office for staff. All of them meet the
 same rules, because the rules are in the API and not in a screen.
 
-[`contrib/ui`](ui.md) is a module you add; today it holds a theme and a first page, not finished screens. `/_explorer` is a page for
+[`contrib/ui`](ui.md) is a module you add; today its screens read and do not write. `/_explorer` is a page for
 developers: `z0.WithoutExplorer()` leaves it out.
 
 ## Which shape

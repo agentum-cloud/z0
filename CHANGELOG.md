@@ -2,6 +2,20 @@
 
 All notable changes of z0 are here, in the layout of [Keep a Changelog](https://keepachangelog.com/). Versions follow semantic versioning from v1.0.0; before it, a Promised item of [docs/stability.md](docs/stability.md) changes only in a minor release, listed under Breaking, and never in a patch. Every release lists Breaking, Added, Changed, Fixed and Database, and a section with nothing in it is left out.
 
+## Unreleased, for v0.7.0
+
+### Added
+
+- The page of `contrib/ui` is a page of work now (Experimental, [docs/ui.md](docs/ui.md)): a sidebar with the lists the person may open, a list of the records of each, and each record. It reads and does not write yet. The parts are those of [shadcn/ui](https://ui.shadcn.com), unchanged, in light and dark, on a desk and on a phone. What is not the application's own (the decisions and flows of z0, the resources of a module) is in one group, "System", the last. Until now the page showed titles only.
+- The theme reaches the page: `GET /app/theme.css` serves the stored theme that the person may read, and z0's own when there is none. Light, dark or the device's choice is kept in the cookie `z0_mode`. The font, Inter, is served by the app itself.
+- `ui.WithName(name)` says what the application is called, and `ui.WithBreakpoint(px)` the width under which the menu is a sheet (768 by default). The page says who is signed in by the claims `name` and `email` of the session's verifier, else by the actor.
+- `bin/check --web-e2e` opens a real app in Chromium and WebKit and uses it ([docs/contributing.md](docs/contributing.md)).
+
+### Changed
+
+- The menu of `contrib/ui` holds the resources given to `ui.New` first. Give it the application's own list (`schema.All`), not a list with the resources of modules in it.
+- The policy of the page (`Content-Security-Policy`) admits a `<style>` element that carries the nonce of the request, and a font of the app itself. An inline style without the nonce is refused as before.
+
 ## v0.6.2 - 2026-12-24
 
 ### Added

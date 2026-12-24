@@ -5,7 +5,7 @@ scheduled) or **Not planned** (with the reason). What ships today is in [evaluat
 
 | Item | Status |
 |---|---|
-| An admin UI built from the catalogue of operations (`contrib/ui` has a theme and a page at `/app` today, both Experimental: [ui.md](ui.md), [stability.md](stability.md) §9; its screens are paused) | Later |
+| Screens for the people of an application, built from what the API says of it (`contrib/ui` has the menu, the lists and the records today, to read only, Experimental: [ui.md](ui.md), [stability.md](stability.md) §9) | Next |
 | Random tests of the Go code against the Lean model, the policy engine first (below) | Later |
 | An outside security review (how to report a hole today: [SECURITY.md](../SECURITY.md)) | Later |
 | Integration points for payment, tax and CRM services | Not planned here: the integration point is open (handlers, [outbox.md](outbox.md); flows, [flow.md](flow.md)); ready-made adapters live outside this repository |
