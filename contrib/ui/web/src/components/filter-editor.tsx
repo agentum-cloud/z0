@@ -117,15 +117,18 @@ function Several(props: EditorProps) {
   )
 }
 
-/** The frame of a filter that is typed: its inputs, what is wrong with them, and the button that applies it. */
-function Typed({ fault, onApply, children }: { fault: string | undefined; onApply: () => void; children: ReactNode }) {
+/**
+ * The frame of a filter that is typed: its inputs, what is wrong with them, and the button that applies it. `whole` is false when the browser could not
+ * read what an input holds (half a day, the 31st of February): the value of that input is then the empty text, as if nothing were there.
+ */
+function Typed({ fault, onApply, children }: { fault: string | undefined; onApply: (whole: boolean) => void; children: ReactNode }) {
   return (
     <form
       noValidate
       className="flex flex-col gap-3 p-3"
-      onSubmit={(event: SubmitEvent) => {
+      onSubmit={(event: SubmitEvent<HTMLFormElement>) => {
         event.preventDefault()
-        onApply()
+        onApply(event.currentTarget.checkValidity())
       }}
     >
       {children}
@@ -220,6 +223,8 @@ function Exact(props: EditorProps) {
 }
 
 const FULL_DAY = new Intl.DateTimeFormat(undefined, { dateStyle: 'full' })
+/** A day as this person types one; its day is no month, so the order of the two is plain. */
+const TYPED_DAY = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(2026, 8, 17))
 
 /** The spans of days a person asks for most, both ends within them. */
 const SPANS = [
@@ -238,13 +243,13 @@ function Days(props: EditorProps) {
   const spans = SPANS.map((span) => ({ ...span, from: dayOf(addDays(now, 1 - span.days)), to: dayOf(now) }))
   const [begin, end] = [startOf(from), startOf(to)]
   const [month, setMonth] = useState(begin ?? end ?? now)
-  function apply() {
-    if (begin !== undefined && end !== undefined && begin > end) {
-      setFault(t('filter.order-day'))
-      return
+  function apply(whole: boolean) {
+    if (!whole) setFault(t('filter.whole-day', { day: TYPED_DAY }))
+    else if (begin !== undefined && end !== undefined && begin > end) setFault(t('filter.order-day'))
+    else {
+      onChange(dayTests(facet, from, to))
+      onDone()
     }
-    onChange(dayTests(facet, from, to))
-    onDone()
   }
   const pick = (a: Day, b: Day, typed: Day = '') => {
     setFrom(a)

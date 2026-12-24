@@ -6,7 +6,7 @@
 // so a list looks the same whatever address it was opened at.
 import type { FieldDoc, Hypermedia, Listing, Result } from '../sdk'
 import { type Row, addPage } from './rows'
-import { type Query, type Searchable, readAddress, requestHref, searchable, setCursor, writeAddress } from './search'
+import { type Query, type Searchable, queryOf, readAddress, requestHref, searchable, setCursor, writeAddress } from './search'
 
 export interface Basis {
   readonly fields: readonly FieldDoc[]
@@ -31,15 +31,15 @@ function membersOf(items: readonly object[], known: Iterable<string> = []): Read
 }
 
 function listed(basis: Basis, page: Listing, refused: boolean): Listed {
-  const next = page.more === undefined ? undefined : new URLSearchParams(page.more.split('?')[1]).get('cursor')
+  const next = page.more === undefined ? undefined : new URLSearchParams(queryOf(page.more)).get('cursor')
   return { basis, rows: addPage([], page.items, 0), refused, ...(next === undefined || next === null ? {} : { next }) }
 }
 
 /** Reads the list at `address`, a path of the app and its query (`/orders?status_in=new`). `bases` is the memory of the visit. */
 export async function readList(hm: Hypermedia, address: string, bases: Map<string, Basis>, signal: AbortSignal): Promise<Result<Listed>> {
-  const [path = '', search = ''] = address.split('?')
+  const [path = ''] = address.split('?', 1)
   const read = (href: string) => hm.list(href, { pages: 1, signal })
-  const asked = (from: Basis): Query => readAddress(from.can, new URLSearchParams(search)).query
+  const asked = (from: Basis): Query => readAddress(from.can, new URLSearchParams(queryOf(address))).query
   let basis = bases.get(path)
   if (basis === undefined) {
     const page = await read(path)

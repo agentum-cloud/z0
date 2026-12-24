@@ -42,6 +42,13 @@ const PICTURES = {
   'filter-status': filter('Status'),
   'filter-customer': filter('Customer'),
   'filter-day': filter('Placed at'),
+  'filter-half-a-day': async (page: Page) => {
+    await filter('Placed at')(page)
+    await page.getByLabel('From').click()
+    await page.keyboard.type('1709')
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('alert')).toBeVisible()
+  },
   'nothing-found': screen('a list with nothing found'),
   'address-left-out': screen('a list at an address that does not fit it'),
   'end-of-page': async (page: Page) => {
@@ -77,7 +84,7 @@ const PICTURES = {
 
 for (const [name, show] of Object.entries(PICTURES)) {
   for (const viewport of WINDOWS) {
-    if (name === 'folded' && viewport.width < 768) continue // a phone has no folded sidebar
+    if (name === 'folded' && viewport.width < 1440) continue // a phone has no folded sidebar, and on a small tablet it is folded at first
     if (name === 'columns' && viewport.width < 1440) continue // nor a list with no room for a table a choice of columns
     for (const colorScheme of ['light', 'dark'] as const) {
       test.describe(() => {

@@ -3,10 +3,10 @@
 
 import { type RefObject, useLayoutEffect, useState } from 'react'
 
-/** What a part of the page has room for: no table (a phone), a table with a column less (a small laptop), or all of it. */
-export type Room = 'none' | 'some' | 'all'
+/** What a part of the page has room for: no table (a phone), a table with two columns less (a small tablet) or with one (a small laptop), or all of it. */
+export type Room = 'none' | 'few' | 'some' | 'all'
 
-const roomOf = (width: number): Room => (width < 640 ? 'none' : width < 1040 ? 'some' : 'all')
+const roomOf = (width: number): Room => (width < 640 ? 'none' : width < 800 ? 'few' : width < 1040 ? 'some' : 'all')
 
 // What the last one had: a list one comes back to is drawn right the first time, so its scroll and its focus find their place.
 let last: Room | undefined

@@ -92,13 +92,14 @@ export function RefList({ label, from, chosen, onChoose, nameOf }: RefListProps)
     setPaging(false)
   }
 
+  const wanted = (typed: string) => (isBlank(typed) ? '' : typed)
   const type = (typed: string) => {
     setText(typed)
     later(() => {
-      setAsked(isBlank(typed) ? '' : typed)
+      setAsked(wanted(typed))
     }, typed === '')
   }
-  const busy = found?.text !== asked
+  const busy = found?.text !== wanted(text) // from the first letter on, not from the moment it is asked for
   return (
     <>
       <OptionList

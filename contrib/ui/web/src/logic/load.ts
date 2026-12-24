@@ -30,7 +30,8 @@ type Outcome<T> = Result<T> | 'unreachable'
  * A 401 of this read, the one the screen is for, loads the page again: with no session the server then sends the person to the login and back here.
  * It does so once in ten seconds (`reloadToSignIn`); a second 401 is shown. A read beside it (the name of a Ref, the choices of a filter) never reloads.
  *
- * `kept` is the document when the page still has it (a list one comes back to): it is ready at once and nothing is read.
+ * `kept` is the document when the page still has it (a list one comes back to): it is ready at once, and read again behind that. What the read gives
+ * takes its place, a refusal too: the session may have ended meanwhile, or be another person's.
  */
 export function useLoad<T>(path: string, read: (hm: Hypermedia, path: string, signal: AbortSignal) => Promise<Result<T>>, kept?: T): Loaded<T> {
   const hm = useHypermedia()
@@ -39,9 +40,7 @@ export function useLoad<T>(path: string, read: (hm: Hypermedia, path: string, si
   const again = useCallback(() => {
     setAttempt((n) => n + 1)
   }, [])
-  const has = kept !== undefined
   useEffect(() => {
-    if (has) return undefined
     const control = new AbortController()
     const settle = (outcome: Outcome<T>) => {
       if (control.signal.aborted) return
@@ -54,9 +53,8 @@ export function useLoad<T>(path: string, read: (hm: Hypermedia, path: string, si
     return () => {
       control.abort()
     }
-  }, [hm, path, attempt, read, has])
-  if (has) return { state: 'ready', data: kept }
-  if (done?.path !== path || done.attempt !== attempt) return { state: 'loading' }
+  }, [hm, path, attempt, read])
+  if (done?.path !== path || done.attempt !== attempt) return kept === undefined ? { state: 'loading' } : { state: 'ready', data: kept }
   const { outcome } = done
   if (outcome === 'unreachable') return { state: 'failed', problem: unreachable(), again }
   return outcome.ok ? { state: 'ready', data: outcome.data } : { state: 'failed', problem: outcome.problem, again }

@@ -20,6 +20,9 @@ interface ShellProps {
   children: ReactNode
 }
 
+/** The narrowest window with room for the open sidebar (256px), the edges of the page (48px) and a table (640px, lib/use-room.ts): in a narrower one it begins folded. */
+const WIDE = 944
+
 /**
  * The frame of every screen: a skip link first, the menu (a sidebar that folds to icons, or a sheet on a phone), a header and the page. It decides
  * nothing about who may open what: the menu is what the config offers, a page that is not in it still draws, and the API answers for it.
@@ -28,7 +31,7 @@ export function Shell({ config, menus, path, trail, children }: ShellProps) {
   const logout = config.logout !== undefined && isAppPath(config.logout) ? config.logout : undefined
   return (
     <BreakpointContext value={config.breakpoint}>
-      <SidebarProvider defaultOpen={readCookie('sidebar_state') !== 'false'}>
+      <SidebarProvider defaultOpen={(readCookie('sidebar_state') ?? String(window.innerWidth >= WIDE)) !== 'false'}>
         <a href={`#${CONTENT}`} className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-background focus:p-3 focus:ring-2 focus:ring-ring">
           {t('shell.skip')}
         </a>

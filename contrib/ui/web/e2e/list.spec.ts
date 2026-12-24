@@ -4,7 +4,8 @@
 // A person finds one order of 200 by what they know of it, by the mouse, by the keyboard alone and on a phone; and what the address promises holds: a
 // load of the page, a copied link and the back button give the same list. The order is the 101st of examples/orders/webui_test.go.
 import type { Locator, Page } from '@playwright/test'
-import { expect, onPhone, open, showAsked, showList, showPhoneList, test } from './page'
+import { expect, onPhone, open, showAsked, showList, showPhoneList, showRecord, test } from './page'
+import { fill } from './people'
 
 const ORDER = 'SO-2026-0101'
 const FOUND = '1 row'
@@ -23,7 +24,7 @@ test('an order is found by its status, its customer and its day, with the mouse'
   await expect(chip(page, 'Status')).toHaveText(/Shipped/)
   await chip(page, 'Customer').click()
   const customers = page.getByRole('dialog', { name: 'Customer' })
-  await customers.getByRole('combobox').fill('zo') // the first letters of "Żółta Łódź", accents aside
+  await fill([customers.getByRole('combobox'), 'zo']) // the first letters of "Żółta Łódź", accents aside
   await expect(customers.getByRole('option')).toHaveCount(1)
   await customers.getByRole('option').click()
   await page.keyboard.press('Escape')
@@ -32,7 +33,7 @@ test('an order is found by its status, its customer and its day, with the mouse'
   await page.getByRole('button', { name: /17 September|September 17/ }).click()
   await page.getByRole('button', { name: 'Apply' }).click()
   await expect(chip(page, 'Placed at')).toHaveText(/1 Sept? 2026 to 17 Sept? 2026/)
-  await page.getByRole('searchbox').fill(ORDER)
+  await fill([page.getByRole('searchbox'), ORDER])
   await expect(page.getByText(FOUND, { exact: true })).toBeVisible()
   await page.getByRole('link', { name: ORDER }).click()
   await opened(page)
@@ -61,6 +62,7 @@ test('an order is found with the keyboard alone, and the focus is never lost', a
   await page.keyboard.press('Enter')
   await page.keyboard.type('zo')
   await expect(page.getByRole('option')).toHaveCount(1)
+  await expect(page.getByRole('option')).toContainText('Żółta')
   await page.keyboard.press('Enter')
   await expect(page.getByRole('option')).toHaveAttribute('aria-checked', 'true')
   await page.keyboard.press('Escape')
@@ -79,8 +81,6 @@ test('an order is found with the keyboard alone, and the focus is never lost', a
   await expect(page.getByText(/^\d+ rows?$/)).toBeVisible()
 
   // taken away again: the focus stays in the toolbar
-  await tabTo(page, page.getByRole('button', { name: 'Reset' }))
-  await page.keyboard.press('Shift+Tab')
   await page.keyboard.press('Shift+Tab')
   await expect(page.getByRole('button', { name: 'Remove the filter: Total' })).toBeFocused()
   await page.keyboard.press('Enter')
@@ -123,7 +123,7 @@ test.describe('with a finger', () => {
     await sheet.getByRole('button', { name: 'Show the list' }).tap()
     await expect(page.getByRole('button', { name: /^Filters/ })).toHaveText(/2/)
     expect(await wide()).toBe(0)
-    await page.getByRole('searchbox').fill('so-2026-01')
+    await fill([page.getByRole('searchbox'), 'so-2026-01'])
     await expect(page.getByText(FOUND, { exact: true })).toBeVisible()
     await page.getByRole('link', { name: ORDER }).tap()
     await opened(page)
@@ -219,7 +219,7 @@ test('an answer that comes after a newer one changes nothing', async ({ page }) 
   })
   const box = page.getByRole('searchbox')
   const sent = page.waitForRequest('**/app/api/orders?number_prefix=SO-2026-00')
-  await box.fill('SO-2026-00')
+  await fill([box, 'SO-2026-00'])
   await sent
   await expect(page.getByRole('table')).toHaveAttribute('aria-busy', 'true')
   await expect(rows(page)).toHaveCount(51) // the rows of before stay
@@ -294,6 +294,9 @@ test('a list one comes back to is where it was, by the back button and by the tr
     await expect(row).toBeFocused()
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(y)
     expect(asked(page).get('status_in')).toBe('paid')
+    await page.waitForLoadState('networkidle') // what is read behind the rows moves nothing
+    await expect(row).toBeFocused()
+    expect(await page.evaluate(() => window.scrollY)).toBe(y)
   }
   await row.click()
   await opened(page, name)
@@ -304,7 +307,94 @@ test('a list one comes back to is where it was, by the back button and by the tr
   await opened(page, name)
   await page.getByRole('navigation', { name: 'Where you are' }).getByRole('link', { name: 'Orders' }).click()
   await isBack()
-  expect(reads).toBe(0)
+  expect(reads).toBe(2) // once for each time one comes back: the rows of before are only what is shown until then
+})
+
+test('a person who has signed out elsewhere comes back to the login, not to the rows', async ({ page, watch }) => {
+  watch.forgive(/401/)
+  await showRecord(page)
+  await page.context().clearCookies() // as a sign-out in another tab does
+  await page.goBack()
+  await expect(page).toHaveURL(/\/login\?return=%2Fapp%2Forders$/)
+})
+
+test('Enter takes a choice of what was typed, and none of the choices of before', async ({ page }) => {
+  await showList(page)
+  await chip(page, 'Customer').click()
+  await expect(page.getByRole('option')).toHaveCount(12)
+  await expect(page.getByRole('combobox')).toBeFocused()
+  await page.keyboard.type('fabri')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('option')).toHaveCount(1)
+  expect(asked(page).has('customer_id_in')).toBe(false)
+  await page.keyboard.press('Enter')
+  await expect(chip(page, 'Customer')).toHaveText(/Fabrikam/)
+})
+
+test('a day that is typed by halves is said, and nothing is applied without it', async ({ page }) => {
+  await showList(page)
+  await chip(page, 'Placed at').click()
+  const [from, to] = [page.getByLabel('From'), page.getByLabel('To', { exact: true })]
+  await from.click()
+  await page.keyboard.type('1709')
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('alert')).toHaveText('Type a whole day, such as 17/09/2026.')
+  await to.fill('2026-09-20')
+  await page.getByRole('button', { name: 'Apply' }).click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(page).toHaveURL(/\/app\/orders$/)
+  await from.fill('2026-09-17')
+  await page.getByRole('button', { name: 'Apply' }).click()
+  await expect(chip(page, 'Placed at')).toHaveText(/17 Sept? 2026 to 20 Sept? 2026/)
+})
+
+test('letters that are typed while a page is on its way all go into the search box', async ({ page }) => {
+  await showList(page)
+  await page.route('**/app/api/orders?cursor=*', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 700))
+    await route.continue().catch(() => undefined) // the letters may have asked for another list
+  })
+  await page.getByRole('button', { name: 'Next' }).click()
+  const box = page.getByRole('searchbox')
+  await box.click()
+  await page.keyboard.type(ORDER, { delay: 110 })
+  await expect(page.getByText(FOUND, { exact: true })).toBeVisible()
+  await expect(box).toHaveValue(ORDER)
+  await expect(box).toBeFocused()
+})
+
+test('the back button closes the sheet of a phone first and leaves the filters, then takes them away', async ({ page }) => {
+  await showPhoneList(page)
+  const sheet = page.getByRole('dialog')
+  const filters = page.getByRole('button', { name: /^Filters/ })
+  await filters.click()
+  await sheet.getByRole('button', { name: 'Status' }).click()
+  await sheet.getByRole('option', { name: 'Shipped' }).click()
+  await sheet.getByRole('option', { name: 'Paid' }).click()
+  await page.goBack()
+  await expect(sheet).toHaveCount(0)
+  await expect(filters).toHaveText(/1/)
+  await expect(filters).toBeFocused()
+  expect(asked(page).get('status_in')).toBe('shipped,paid')
+  await filters.click()
+  await sheet.getByRole('button', { name: 'Show the list' }).click()
+  await expect(sheet).toHaveCount(0)
+  expect(asked(page).get('status_in')).toBe('shipped,paid')
+  await page.goBack()
+  await expect(page).toHaveURL(/\/app\/orders\??$/)
+  await expect(sheet).toHaveCount(0)
+})
+
+test('what takes the filters away stands beside the columns, however many are on, and a small tablet has a table', async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 1024 })
+  await showAsked(page, 'status_in=paid,shipped&total_gte=20000&placed_at_null=false')
+  await expect(page.getByRole('table')).toBeVisible()
+  expect(await page.getByRole('table').evaluate((e) => e.scrollWidth - (e.parentElement?.clientWidth ?? 0))).toBeLessThanOrEqual(0) // no column is cut
+  for (const width of [768, 1440]) {
+    await page.setViewportSize({ width, height: 900 })
+    const [reset, columns] = [await page.getByRole('button', { name: 'Reset' }).boundingBox(), await page.getByRole('button', { name: 'Columns' }).boundingBox()]
+    expect(reset?.y).toBe(columns?.y)
+  }
 })
 
 test('a session that ends on a list comes back to it with its filters', async ({ page, watch }) => {

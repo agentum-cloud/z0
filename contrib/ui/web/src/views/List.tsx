@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-import { ChevronLeft, ChevronRight, ChevronsLeft, Inbox, Info, SearchX } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ChevronsLeft, Inbox, SearchX, TriangleAlert, X } from 'lucide-react'
 import { type RefObject, use, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Notice } from '../components/notice'
 import { ProblemScreen } from '../components/problem'
@@ -15,9 +15,9 @@ import { MAX_COLUMNS, listColumns } from '../logic/columns'
 import { clip } from '../logic/fields'
 import { type Listed, type Place, placeAfter, placesOf, readList } from '../logic/list'
 import { useLoad } from '../logic/load'
-import { NOTHING, type Query, nextSort, readAddress, setCursor, setSort, sortKeys, sorting, writeAddress } from '../logic/search'
+import { NOTHING, type Query, nextSort, paramLabel, queryOf, readAddress, setCursor, setSort, sortKeys, sorting, writeAddress } from '../logic/search'
 import { keep, visitOf } from '../logic/visit'
-import { PrefixContext, type Step, navigate, stepNow, toHref, useLocation, useStep } from '../router'
+import { PrefixContext, type Step, layerOf, navigate, stepNow, toHref, useLocation, useStep } from '../router'
 import type { Hypermedia } from '../sdk'
 import { type Change, ColumnMenu, ListToolbar } from './list-toolbar'
 import { Cards, Grid } from './list-rows'
@@ -44,7 +44,7 @@ export function List({ plural, title }: { plural: string; title: string }) {
   const visit = visitOf(useHypermedia())
   const prefix = use(PrefixContext)
   const step = useStep()
-  const search = useLocation().split('?')[1] ?? ''
+  const search = queryOf(useLocation())
   const path = `/${plural}`
   const address = search === '' ? path : `${path}?${search}`
   const left = visit.kept.get(step.name)
@@ -56,6 +56,7 @@ export function List({ plural, title }: { plural: string; title: string }) {
   const can = known?.can
   const { query, dropped } = useMemo(() => (can === undefined ? { query: NOTHING, dropped: [] } : readAddress(can, new URLSearchParams(search))), [can, search])
   if (listed !== undefined && shown?.listed !== listed) setShown({ listed, places: placesOf(step.note, listed.refused ? undefined : query.cursor) })
+  if (loaded.state === 'failed' && shown !== undefined) setShown(undefined) // the rows of before may not be this person's any more: "Try again" does not bring them back
   const page = shown // the page of before stays until the next one is here
   const basis = known ?? page?.listed.basis
 
@@ -63,21 +64,26 @@ export function List({ plural, title }: { plural: string; title: string }) {
   const results = useRef<HTMLDivElement>(null)
   const room = useRoom(root)
   const narrow = room === 'none'
-  useMemory(visit, step, path, address, listed, root)
+  useMemory(visit, step, path, address, listed, loaded.state === 'failed', root)
 
-  // A page that was turned begins at its top, where the focus is too: the button that turned it may be gone.
+  // A page that was turned begins at its top, where the focus is too: the button that turned it may be gone. A person who went on to another control
+  // (the search box, with letters on their way) keeps the focus there.
   const turned = useRef(false)
   useEffect(() => {
     const element = results.current
     if (listed === undefined || !turned.current || element === null) return
     turned.current = false
+    const { activeElement } = document
+    if (activeElement !== document.body && !element.contains(activeElement)) return
     element.focus({ preventScroll: true })
     if (element.getBoundingClientRect().top < 0) element.scrollIntoView()
   }, [listed])
 
-  const go = (next: Query, note: unknown, replace = false) => {
+  const go = (next: Query, note: object, replace = false) => {
     const href = toHref(prefix, writeAddress(path, next))
-    if (href !== undefined && href !== window.location.pathname + window.location.search) navigate(href, { replace, note })
+    if (href === undefined || href === window.location.pathname + window.location.search) return
+    const layer = narrow ? layerOf(stepNow()) : undefined
+    navigate(href, layer === undefined ? { replace, note } : { replace: true, note: { ...note, layer } }) // all that is changed in the sheet is one step back
   }
   const change: Change = (what, next) => {
     if (can !== undefined) go(next(readAddress(can, queryNow()).query), { change: what }, changeOf(stepNow()) === what)
@@ -96,7 +102,7 @@ export function List({ plural, title }: { plural: string; title: string }) {
   }
 
   const [chosen, setChosen] = useState(() => visit.columns.get(path) ?? {})
-  const columns = useMemo(() => (basis === undefined ? [] : listColumns(basis.fields, basis.first, basis.seen, room === 'some' ? MAX_COLUMNS - 1 : MAX_COLUMNS)), [basis, room])
+  const columns = useMemo(() => (basis === undefined ? [] : listColumns(basis.fields, basis.first, basis.seen, MAX_COLUMNS - (room === 'few' ? 2 : room === 'some' ? 1 : 0))), [basis, room])
   const visible = useMemo(() => new Set(columns.filter(({ field, shown: first }) => chosen[field.name] ?? first).map(({ field }) => field.name)), [columns, chosen])
   const onColumn = (name: string, on: boolean) => {
     const next = { ...chosen, [name]: on }
@@ -119,10 +125,21 @@ export function List({ plural, title }: { plural: string; title: string }) {
         <h1 className="min-w-0 text-2xl font-semibold tracking-tight break-words">
           <bdi>{title}</bdi>
         </h1>
-        {!narrow && rows.length > 0 && <ColumnMenu columns={columns} visible={visible} onColumn={onColumn} />}
+        {!narrow && (
+          <div className="flex shrink-0 items-center gap-2">
+            {/* here and not after the filters, where it stood on a line of its own when they filled theirs */}
+            {filtered && (
+              <Button variant="ghost" size="sm" onClick={reset}>
+                {t('list.reset')}
+                <X aria-hidden="true" />
+              </Button>
+            )}
+            {rows.length > 0 && <ColumnMenu columns={columns} visible={visible} onColumn={onColumn} />}
+          </div>
+        )}
       </div>
       {basis !== undefined && (basis.first.size > 0 || filtered) && <ListToolbar basis={basis} query={query} change={change} onReset={reset} resets={resets} narrow={narrow} />}
-      {leftOut.length > 0 && <LeftOut names={leftOut} />}
+      {leftOut.length > 0 && can !== undefined && <LeftOut names={[...new Set(leftOut.map((name) => paramLabel(can, name)))]} />}
       <div ref={results} tabIndex={-1} className="flex scroll-mt-4 flex-col gap-4 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring">
         {loaded.state === 'loading' && page === undefined && <Loading />}
         {loaded.state === 'failed' && <ProblemScreen problem={loaded.problem} again={loaded.again} level={2} />}
@@ -135,8 +152,8 @@ export function List({ plural, title }: { plural: string; title: string }) {
                 {...draw}
                 sorts={can === undefined ? [] : sortKeys(can)}
                 sort={can === undefined ? undefined : sorting(can, query)}
-                onSort={(key) => {
-                  change(`sort ${key}`, (now) => (can === undefined ? now : setSort(now, nextSort(can, now, key))))
+                onSort={(field) => {
+                  change(`sort ${field.name}`, (now) => (can === undefined ? now : setSort(now, nextSort(can, now, field))))
                 }}
               />
             )}
@@ -149,8 +166,11 @@ export function List({ plural, title }: { plural: string; title: string }) {
   )
 }
 
-/** Keeps the list as the person leaves it (its rows, how far it was scrolled, the row that was opened) and puts it back when they come back to this step. */
-function useMemory(visit: ReturnType<typeof visitOf>, step: Step, path: string, address: string, listed: Listed | undefined, root: RefObject<HTMLElement | null>) {
+/**
+ * Keeps the list as the person leaves it (its rows, how far it was scrolled, the row that was opened) and puts it back when they come back to this step.
+ * A list that could not be read (`failed`) is not kept.
+ */
+function useMemory(visit: ReturnType<typeof visitOf>, step: Step, path: string, address: string, listed: Listed | undefined, failed: boolean, root: RefObject<HTMLElement | null>) {
   const { name } = step
   useLayoutEffect(() => {
     const kept = visit.kept.get(name)
@@ -169,8 +189,11 @@ function useMemory(visit: ReturnType<typeof visitOf>, step: Step, path: string, 
   }, [visit, name, address, root])
   useEffect(() => {
     visit.last.set(path, { path: address, step })
-    if (listed !== undefined && visit.kept.get(step.name)?.listed !== listed) keep(visit, step.name, { path: address, listed, y: window.scrollY })
-  }, [visit, step, path, address, listed])
+    const before = visit.kept.get(step.name)
+    if (failed) visit.kept.delete(step.name)
+    // (the row that was opened is still the one when the rows were read again behind it)
+    else if (listed !== undefined && before?.listed !== listed) keep(visit, step.name, { ...(before?.path === address ? before : {}), path: address, listed, y: window.scrollY })
+  }, [visit, step, path, address, listed, failed])
 }
 
 const BARS = ['w-1/3', 'w-full', 'w-11/12', 'w-4/5', 'w-5/6', 'w-2/3']
@@ -190,12 +213,13 @@ function Loading() {
 /** The most names of what was left out that are said. */
 const MAX_SAID = 5
 
+/** `role="alert"`: it is there as soon as the list is, and a screen reader passes over a `status` that comes with its text in it. */
 function LeftOut({ names }: { names: readonly string[] }) {
   return (
-    <output className="flex items-start gap-2 text-sm text-muted-foreground">
-      <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+    <p role="alert" className="flex items-start gap-2 text-sm text-warning">
+      <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
       <bdi className="min-w-0 wrap-anywhere">{t('list.left-out', { names: names.slice(0, MAX_SAID).map((name) => clip(name, 40)).join(', ') })}</bdi>
-    </output>
+    </p>
   )
 }
 

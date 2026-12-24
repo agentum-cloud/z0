@@ -42,6 +42,12 @@ describe('readList', () => {
     expect(asked.map((a) => a.href)).toEqual(['/things', '/things?name_prefix=n&state_in=on&sort=-created_at', '/things?state_in=off']) // the document is read once in a visit
   })
 
+  it('asks for every filter of an address with a second question mark in it', async () => {
+    const { asked, read } = reading(() => things([row(1)]))
+    await read('/things?name_prefix=n?5&state_in=on')
+    expect(asked.map((a) => decodeURIComponent(a.href))).toEqual(['/things', '/things?name_prefix=n?5&state_in=on'])
+  })
+
   it('does not read the list twice when nothing of the address fits it', async () => {
     const { asked, read } = reading(() => things([row(1)]))
     expect((await read('/things?colour=red')).ok).toBe(true)

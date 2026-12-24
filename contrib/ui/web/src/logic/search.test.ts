@@ -16,7 +16,9 @@ import {
   describe as say,
   nextSort,
   offered,
+  paramLabel,
   prefixes,
+  queryOf,
   readAddress,
   requestHref,
   searchable,
@@ -118,6 +120,22 @@ describe('readAddress', () => {
     expect(read('status=new&status=paid&sort=updated_at&sort=created_at&cursor=a&cursor=b')).toEqual({ query: { filters: new Map([['status', 'new']]), sort: 'updated_at', cursor: 'a' }, dropped: ['status', 'sort', 'cursor'] })
   })
 
+  it('leaves out one value beside a list of the same field: the API wants both and a chip would say either', () => {
+    expect(read('status=new&status_in=new,paid')).toEqual({ query: { filters: new Map([['status_in', 'new,paid']]) }, dropped: ['status'] })
+    expect(read(`customer_id_in=${id(1)}&customer_id=${id(2)}`)).toEqual({ query: { filters: new Map([['customer_id_in', id(1)]]) }, dropped: ['customer_id'] })
+    expect(read('status=new&status_in=lost')).toEqual({ query: { filters: new Map([['status', 'new']]) }, dropped: ['status_in'] }) // no list is left beside it
+    expect(read('status=new&total=5').dropped).toEqual([])
+  })
+
+  it('has every filter after a second question mark, which is a letter of the value it stands in', () => {
+    expect(queryOf('/app/orders?number_prefix=SO?5&status_in=paid')).toBe('number_prefix=SO?5&status_in=paid')
+    expect([queryOf('/app/orders'), queryOf('/app/orders?')]).toEqual(['', ''])
+  })
+
+  it('has a word of a person for what was left out, and the name itself when the list has none', () => {
+    expect(['status_in', 'total_gte', 'customer_id_in', 'created_at_lt', 'sort', 'cursor', 'colour'].map((name) => paramLabel(can, name))).toEqual(['Status', 'Total', 'Customer', 'Created', 'the order', 'the page', 'colour'])
+  })
+
   it('reads the order the API uses by itself as none asked: one list has one address', () => {
     expect(read('sort=created_at').query).toEqual(NOTHING)
     expect(read('sort=-created_at', made).query).toEqual(NOTHING)
@@ -147,23 +165,25 @@ describe('a change of the filters or of the order', () => {
 
   it('reads status=new and status_in=new as the same choice', () => {
     expect(chosen(facet('status'), read('status=new').query)).toEqual(['new'])
-    expect(chosen(facet('status'), read('status_in=new,paid&status=new').query)).toEqual(['new', 'paid'])
+    expect(chosen(facet('status'), read('status_in=new').query)).toEqual(['new'])
   })
 })
 
 describe('nextSort', () => {
-  const press = (of: typeof can, key: string, times: number) => {
+  const press = (of: typeof can, key: string, times: number, type = 'time') => {
     const seen: (string | undefined)[] = []
     let query: Query = NOTHING
     for (let i = 0; i < times; i++) {
-      query = setSort(query, nextSort(of, query, key))
+      query = setSort(query, nextSort(of, query, { name: key, type }))
       seen.push(query.sort)
     }
     return seen
   }
 
-  it('goes down, up and off', () => {
+  it('goes down, up and off for what is counted, and up, down and off for a text, which is read from A', () => {
     expect(press(can, 'updated_at', 4)).toEqual(['-updated_at', 'updated_at', undefined, '-updated_at'])
+    expect(press(can, 'updated_at', 4, 'string')).toEqual(['updated_at', '-updated_at', undefined, 'updated_at'])
+    expect(press(made, 'rate', 2, 'decimal')).toEqual(['-rate', 'rate'])
   })
 
   it('has no press that changes nothing: the order the API uses by itself is passed over', () => {

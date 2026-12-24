@@ -94,10 +94,36 @@ interface Going {
   readonly step?: Step | undefined
 }
 
+const here = (): string => window.location.pathname + window.location.search
+
+/** The step under a panel that lies over the screen, and its address. */
+interface Layer {
+  readonly step: string
+  readonly href: string
+}
+
+/**
+ * The panel that is open at a step, if one is. A panel is a step of its own, so that the back button closes it first, as a person with a phone expects;
+ * what is changed in it is written into its step (List.tsx). The state of the history can be written by others, so its shape is checked.
+ */
+export function layerOf({ note }: Step): Layer | undefined {
+  const layer = typeof note === 'object' && note !== null && 'layer' in note ? note.layer : undefined
+  return typeof layer === 'object' && layer !== null && 'step' in layer && typeof layer.step === 'string' && 'href' in layer && typeof layer.href === 'string' ? { step: layer.step, href: layer.href } : undefined
+}
+
 let steps = 0
 let back = false
+/** Where the page is, for the moment after it has left. */
+let at = { step: readStep(window.history.state), href: here() }
+let closing = false
+// The first listener there is, so no screen has drawn the address of before when a panel is left by the back button: what was changed in the panel
+// stays, as a step after the one under it. (A listener of the panel itself would be too late: Chromium calls those of a window in the order they came.)
 window.addEventListener('popstate', () => {
   back = true
+  closing = false
+  const left = at
+  at = { step: readStep(window.history.state), href: here() }
+  if (layerOf(left.step)?.step === at.step.name && left.href !== at.href) navigate(left.href)
 })
 
 /** Whether the page of now was reached by the back or the forward button: the browser then puts the scroll where it was. */
@@ -111,6 +137,7 @@ export function navigate(href: string, { replace = false, note, step }: Going = 
   const state: Step = step ?? { name: `${String(performance.timeOrigin)} ${String(steps)}`, ...(note === undefined ? {} : { note }) }
   if (replace) window.history.replaceState(state, '', href)
   else window.history.pushState(state, '', href)
+  at = { step: state, href: here() }
   for (const listener of listeners) listener()
 }
 
@@ -125,5 +152,17 @@ export function useStep(): Step {
 
 /** The path and the query of the page now, which changes with `navigate` and with the back and forward buttons. */
 export function useLocation(): string {
-  return useSyncExternalStore(subscribe, () => window.location.pathname + window.location.search)
+  return useSyncExternalStore(subscribe, here)
+}
+
+/** Opens a panel over the screen, as a step of the history, or closes the one that is open: with nothing changed in it, its step is gone again. */
+export function setLayer(open: boolean): void {
+  const step = stepNow()
+  const layer = layerOf(step)
+  if (open) navigate(here(), { note: { ...(typeof step.note === 'object' ? step.note : {}), layer: { step: step.name, href: here() } } })
+  else if (layer !== undefined && here() !== layer.href) navigate(here(), { replace: true })
+  else if (layer !== undefined && !closing) {
+    closing = true // the way back takes a moment, and a second press must not go one further
+    window.history.back()
+  }
 }

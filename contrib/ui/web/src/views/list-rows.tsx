@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The rows of a list: a table where there is room for one, and where there is not, each record as a few lines with their words.
-import { columnVisibilityFeature, tableFeatures, useTable } from '@tanstack/react-table'
 import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react'
 import { type ReactNode, useMemo } from 'react'
 import { Cut } from '../components/cut'
@@ -110,26 +109,15 @@ export function Cards({ plural, title, rows, columns, visible, busy, onOpen }: R
   )
 }
 
-const features = tableFeatures({ columnVisibilityFeature })
-
 interface GridProps extends RowsProps {
   /** The keys a header can sort by. */
   sorts: readonly string[]
   sort: { readonly key: string; readonly down: boolean } | undefined
-  onSort: (key: string) => void
+  onSort: (field: FieldDoc) => void
 }
 
-/** The table. The server filters, sorts and cuts the pages, so the model of the table has no rows of its own to work on: it holds which columns there are. */
+/** The table. The server filters, sorts and cuts the pages, so it only draws. */
 export function Grid({ plural, title, rows, columns, visible, busy, onOpen, sorts, sort, onSort }: GridProps) {
-  const defs = useMemo(() => columns.map(({ field }) => ({ id: field.name })), [columns])
-  const table = useTable({
-    features,
-    columns: defs,
-    data: rows,
-    getRowId: (row) => row.key,
-    state: { columnVisibility: Object.fromEntries(columns.map(({ field }) => [field.name, visible.has(field.name)])) },
-  })
-  const byName = useMemo(() => new Map(columns.map(({ field }) => [field.name, field])), [columns])
   const drawn = useMemo(() => columns.filter(({ field }) => visible.has(field.name)).map(({ field }) => field), [columns, visible])
   const items = useMemo(() => rows.map((row) => row.item), [rows])
   const labels = useRefLabels(drawn, items) // of the columns that are drawn, and of no other
@@ -137,53 +125,45 @@ export function Grid({ plural, title, rows, columns, visible, busy, onOpen, sort
     <div className="overflow-hidden rounded-lg border bg-card">
       <Table aria-label={t('list.table', { plural: title })} aria-busy={busy} className="transition-opacity aria-busy:opacity-50">
         <TableHeader className="bg-muted/50">
-          {table.getHeaderGroups().map((group) => (
-            <TableRow key={group.id}>
-              {group.headers.map((header) => {
-                const field = byName.get(header.column.id)
-                if (field === undefined) return null
-                const label = <bdi>{fieldLabel(field)}</bdi>
-                const now = sort?.key === field.name ? sort : undefined
-                const Icon = now === undefined ? ChevronsUpDown : now.down ? ArrowDown : ArrowUp
-                const right = isNumber(field)
-                if (!sorts.includes(field.name)) {
-                  return (
-                    <TableHead key={header.id} className={cn('first:pl-4 last:pr-4', right && 'pr-6 text-right')}>
-                      {label}
-                    </TableHead>
-                  )
-                }
+          <TableRow>
+            {drawn.map((field) => {
+              const label = <bdi>{fieldLabel(field)}</bdi>
+              const now = sort?.key === field.name ? sort : undefined
+              const Icon = now === undefined ? ChevronsUpDown : now.down ? ArrowDown : ArrowUp
+              const right = isNumber(field)
+              if (!sorts.includes(field.name)) {
                 return (
-                  <TableHead key={header.id} aria-sort={now === undefined ? 'none' : now.down ? 'descending' : 'ascending'} className={cn('first:pl-4 last:pr-4', right && 'pr-6 text-right')}>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className={cn(right ? '-mr-2.5' : '-ml-2.5')}
-                      onClick={() => {
-                        onSort(field.name)
-                      }}
-                    >
-                      {label}
-                      <Icon aria-hidden="true" className={cn('size-3.5', now === undefined && 'opacity-50')} />
-                    </Button>
+                  <TableHead key={field.name} className={cn('first:pl-4 last:pr-4', right && 'pr-6 text-right')}>
+                    {label}
                   </TableHead>
                 )
-              })}
-            </TableRow>
-          ))}
+              }
+              return (
+                <TableHead key={field.name} aria-sort={now === undefined ? 'none' : now.down ? 'descending' : 'ascending'} className={cn('first:pl-4 last:pr-4', right && 'pr-6 text-right')}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className={cn(right ? '-mr-2.5' : '-ml-2.5')}
+                    onClick={() => {
+                      onSort(field)
+                    }}
+                  >
+                    {label}
+                    <Icon aria-hidden="true" className={cn('size-3.5', now === undefined && 'opacity-50')} />
+                  </Button>
+                </TableHead>
+              )
+            })}
+          </TableRow>
         </TableHeader>
         <TableBody>
-          {table.getRowModel().rows.map((row) => (
-            <TableRow key={row.id} className="relative">
-              {row.getVisibleCells().map((cell, i) => {
-                const field = byName.get(cell.column.id)
-                if (field === undefined) return null
-                return (
-                  <TableCell key={cell.id} className={cn('h-11 first:pl-4 last:pr-4', isNumber(field) && 'pr-6 text-right')}>
-                    {i === 0 ? <Name field={field} row={row.original} plural={plural} onOpen={onOpen} /> : <Cell field={field} row={row.original} labels={labels} />}
-                  </TableCell>
-                )
-              })}
+          {rows.map((row) => (
+            <TableRow key={row.key} className="relative">
+              {drawn.map((field, i) => (
+                <TableCell key={field.name} className={cn('h-11 first:pl-4 last:pr-4', isNumber(field) && 'pr-6 text-right')}>
+                  {i === 0 ? <Name field={field} row={row} plural={plural} onOpen={onOpen} /> : <Cell field={field} row={row} labels={labels} />}
+                </TableCell>
+              ))}
             </TableRow>
           ))}
         </TableBody>

@@ -27,8 +27,8 @@ export async function older(page: Page, who: Person): Promise<void> {
 }
 
 /**
- * Fills fields of the login page until each holds its own text. WebKit moves the caret to the first field a moment after the page is loaded (autofocus), and
- * what a test types into another field at that moment goes into the first one.
+ * Fills fields until each holds its own text. WebKit moves the caret to the first field of the login a moment after the page is loaded (autofocus), and
+ * a panel that closes gives the focus back a moment later: what a test types into another field at that moment goes elsewhere.
  */
 export async function fill(...fields: readonly (readonly [Locator, string])[]): Promise<void> {
   await expect(async () => {

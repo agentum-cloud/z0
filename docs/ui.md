@@ -29,11 +29,13 @@ Every list has the tools its resource declares, with no code of the page's own. 
 | `Sort()` | the header of the column sorts, down, up and off |
 | `Title()` | the first column, which is the link to the record |
 
-The three most useful filters stand over the list (words first, then records, then days), and the others are under "Add filter". On a phone they are in a sheet with the order, and a record is its name with the next three things and their words. A required field that no record of the first page shows is hidden from this person, so the list has no filter for it.
+The three most useful filters stand over the list (words first, then records, then days), and the others are under "Add filter". On a phone they are in a sheet with the order, and a record is its name with the next three things and their words. What was changed in the sheet is one step of the history: the back button closes the sheet and leaves the filters, and pressed again takes them away. On a small tablet the menu begins folded, so that there is room for a table.
+
+A required field that no record of the first page shows is hidden from this person, so the list has no filter for it. Of an `Optional()` field the documents do not say whether it is hidden or empty: the list still offers its filter, and to a person who may not see the field every record is one without a value ("Empty" finds them all, a range finds nothing). No value is told that way, but the answer misleads. Where that matters, give the field no `Filter()`.
 
 **The address is the list.** The filters, the order and the page are in the address under the names of the API (`/app/orders?status_in=new,paid&sort=-updated_at`), so a reload, a bookmark and a link sent to a colleague give the same list, as far as the colleague may read it. What the address asks and the list does not offer is left out, and the page says so. The days of a Time field are those of the person's own clock, written into the address as instants, so a colleague in another time zone reads the same records.
 
-**Pages are turned**, with "Next" and "Previous", and not added below: each page then has an address, and the page stays as light at the tenth as at the first. The API gives no total, so the list says which rows are shown and whether there are more. A list one comes back to from a record is as it was left. Which columns are shown is kept until the page is loaded again, and is not in the address. Numbers are shown as the API gives them; a currency is not guessed.
+**Pages are turned**, with "Next" and "Previous", and not added below: each page then has an address, and the page stays as light at the tenth as at the first. The API gives no total, so the list says which rows are shown and whether there are more. A list one comes back to from a record is as it was left, at once, and is read again behind that: what has changed is drawn in its place, and a session that has ended leads to the login. Which columns are shown is kept until the page is loaded again, and is not in the address. Numbers are shown as the API gives them; a currency is not guessed.
 
 ## The theme
 

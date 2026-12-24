@@ -228,9 +228,17 @@ describe('the address', () => {
     const asked = open(orders(), '/orders?status_in=paid,%3Cscript%3E&colour=red&sort=-updated_at')
     await screen.findByRole('table')
     expect(listReads(asked)).toEqual(['/orders', '/orders?status_in=paid&sort=-updated_at'])
-    expect(screen.getByText('A part of the address does not fit this list and is left out: status_in, colour')).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toBe('A part of the address does not fit this list and is left out: Status, colour') // said to a screen reader too
     expect(screen.getByRole('button', { name: /^Status/ }).textContent).toBe('StatusPaid')
     expect(screen.getByRole('columnheader', { name: 'Updated' }).getAttribute('aria-sort')).toBe('descending')
+  })
+
+  it('keeps the filters after a second question mark, in what is asked and in what is said', async () => {
+    const asked = open(orders(), '/orders?number_prefix=SO?5&status_in=paid')
+    await screen.findByRole('table')
+    expect(listReads(asked)).toEqual(['/orders', '/orders?number_prefix=SO?5&status_in=paid'])
+    expect(screen.getByRole('button', { name: /^Status/ }).textContent).toBe('StatusPaid')
+    expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('SO?5')
   })
 
   it('gets a ticked option, one step of the history for a filter however many are ticked, and Back takes the filter away', async () => {
@@ -251,7 +259,7 @@ describe('the address', () => {
     })
     expect(screen.getByRole('button', { name: /^Status/ }).textContent).toBe('Status')
     await waitFor(() => {
-      expect(listReads(asked).filter((href) => href === '/orders')).toHaveLength(1) // the list was still here
+      expect(listReads(asked).filter((href) => href === '/orders')).toHaveLength(2) // the list was still here, and is asked for again behind it
     })
   })
 
@@ -302,6 +310,28 @@ describe('the address', () => {
       expect(search()).toBe(address)
     }
   })
+
+  it('gets the order of a text from A to Z first, and a phone calls it so', async () => {
+    const control = { search: { method: 'GET', href: '/things', fields: [{ name: 'sort', type: 'string', options: ['created_at', '-created_at', 'name', '-name', 'size', '-size'], default: 'created_at' }] } }
+    const things = () => collectionOf('/things', [...NAME, { name: 'size', type: 'int' }], [{ ...row(1), size: 3 }], undefined, control)
+    open(things, '/things')
+    await screen.findByRole('table')
+    press('Name')
+    expect(search()).toBe('?sort=name')
+    press('Name')
+    expect(search()).toBe('?sort=-name')
+    press('Size')
+    expect(search()).toBe('?sort=-size')
+    cleanup()
+    window.innerWidth = 390
+    open(things, '/things')
+    await screen.findByRole('list', { name: 'Records of Things' })
+    press(/^Filters/)
+    const sheet = within(await screen.findByRole('dialog'))
+    fireEvent.click(sheet.getByRole('button', { name: /^Sort by/ }))
+    const choices = within(sheet.getByRole('group', { name: 'Sort by' })).getAllByRole('button').map((e) => e.textContent)
+    expect(choices).toEqual(['Created, newest first', 'Created, oldest first', 'Name, A to Z', 'Name, Z to A', 'Size, highest first', 'Size, lowest first'])
+  })
 })
 
 describe('the pages', () => {
@@ -348,7 +378,19 @@ describe('the pages', () => {
   it('go on from the first when the API does not take the cursor, and that is said', async () => {
     open((a) => (a.query.has('cursor') ? problemOf(400, 'Bad Request', 'the cursor is of other filters', 'invalid_query') : orders()(a)), '/orders?cursor=abc')
     await screen.findByText('Rows 1 to 2. There are more.')
-    expect(screen.getByText(/left out: cursor$/)).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toMatch(/left out: the page$/)
+  })
+
+  it('leave the focus where the person has put it while the next one is on its way', async () => {
+    const next = held()
+    open((a) => (a.query.has('cursor') ? next.answer : orders()(a)))
+    await screen.findByRole('table')
+    press('Next')
+    const box = screen.getByRole('searchbox')
+    box.focus()
+    next.give({ body: page2 })
+    await screen.findByText('Rows 3 to 4. There are more.')
+    expect(document.activeElement).toBe(box)
   })
 
   it('end when the API gives a cursor that was read already', async () => {
@@ -397,7 +439,10 @@ describe('the filters', () => {
     await screen.findByRole('option', { name: 'Linus' })
     expect(screen.queryByRole('option', { name: 'Load more' })).toBeNull()
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'gr' } })
-    fireEvent.click(await screen.findByRole('option', { name: 'Grace' }))
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' }) // the options are still those of no text: none of them is what was typed
+    expect(search()).toBe('')
+    await screen.findByRole('option', { name: 'Grace', selected: true })
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' })
     expect(search()).toBe(`?customer_id_in=${grace}`)
     expect(screen.getByRole('button', { name: /^Customer/ }).textContent).toBe('CustomerGrace') // no read more: the list had the name
     expect(asked.filter((a) => a.query.get('name_prefix') === 'gr')).toHaveLength(1)
@@ -456,6 +501,21 @@ describe('the filters', () => {
     expect(params.get('created_at_lt')).toBe(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).toISOString().replace('.000Z', 'Z'))
   })
 
+  it('of days say what to type when a day is not whole, and leave none of it out in silence', async () => {
+    open(orders(), '/orders?placed_at_null=false')
+    await screen.findByRole('table')
+    press(/^Placed at/)
+    fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-08-01' } })
+    const whole = vi.spyOn(HTMLFormElement.prototype, 'checkValidity').mockReturnValue(false) // jsdom has no date that is typed by halves
+    press('Apply')
+    const day = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(2026, 8, 17))
+    expect(screen.getByRole('alert').textContent).toBe(`Type a whole day, such as ${day}.`)
+    expect(search()).toBe('?placed_at_null=false')
+    whole.mockRestore()
+    press('Apply')
+    expect(new URLSearchParams(window.location.search).has('placed_at_lt')).toBe(true)
+  })
+
   it('the address holds and no control here makes are chips that can be taken away', async () => {
     open(orders(), `/orders?id_in=${firstId}&status_ne=paid`)
     await screen.findByRole('table')
@@ -505,11 +565,68 @@ describe('the filters', () => {
     fireEvent.click(sheet.getByRole('button', { name: 'Reset' }))
     expect(search()).toBe('?sort=-updated_at')
   })
+
+  it('stay as they were set when the back button closes the sheet, and the next step back takes them away', async () => {
+    window.innerWidth = 390
+    open(orders())
+    await screen.findByRole('list', { name: 'Records of Orders' })
+    const back = () => {
+      act(() => {
+        window.history.back()
+      })
+    }
+    const closed = () => waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+    press(/^Filters/)
+    await screen.findByRole('dialog')
+    back()
+    await closed()
+    expect(window.location.pathname + search()).toBe('/app/orders')
+
+    press(/^Filters/)
+    const sheet = within(await screen.findByRole('dialog'))
+    fireEvent.click(sheet.getByRole('button', { name: /^Status/ }))
+    fireEvent.click(sheet.getByRole('option', { name: 'New' }))
+    fireEvent.click(sheet.getByRole('button', { name: /^Total/ }))
+    fireEvent.click(sheet.getAllByRole('button', { name: 'Not empty' }).at(-1) ?? document.body)
+    expect(search()).toBe('?status_in=new&total_null=false')
+    back()
+    await closed()
+    expect(search()).toBe('?status_in=new&total_null=false')
+    back()
+    await waitFor(() => {
+      expect(search()).toBe('')
+    })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('leave no step behind in the history when the sheet is closed by its button with nothing changed', async () => {
+    window.innerWidth = 390
+    open(orders())
+    await screen.findByRole('list', { name: 'Records of Orders' })
+    act(() => {
+      navigate('/app/orders?status_in=new')
+    })
+    press(/^Filters/)
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Show the list' }))
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+    expect(search()).toBe('?status_in=new')
+    act(() => {
+      window.history.back()
+    })
+    await waitFor(() => {
+      expect(search()).toBe('')
+    })
+  })
 })
 
 describe('the way back', () => {
-  it('finds the list as it was left: its rows with no new read, how far it was scrolled, and the focus on the row that was opened', async () => {
-    const { transport, asked } = serve(orders())
+  it('finds the list as it was left, at once: its rows, how far it was scrolled and the focus on the row that was opened, and reads it again behind them', async () => {
+    let now: ((asked: Asked) => Answer | Promise<Answer>) = orders()
+    const { transport, asked } = serve((a) => now(a))
     const hm = createHypermedia(transport)
     const scrolled = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined)
     window.history.replaceState(null, '', '/app/orders')
@@ -534,12 +651,36 @@ describe('the way back', () => {
       expect(window.location.pathname).toBe('/app/orders')
     })
     const reads = asked.length
-    render(list())
-    expect(screen.getByRole('table')).toBeTruthy() // at once, not after a read
+    const times = scrolled.mock.calls.length
+    const fresh = held()
+    now = () => fresh.answer
+    const second = render(list())
+    expect(screen.getByRole('table').getAttribute('aria-busy')).toBe('false') // at once, not after a read
     expect(screen.getAllByText('Ada')).toHaveLength(2)
     expect(scrolled).toHaveBeenLastCalledWith(0, 321)
     expect(document.activeElement).toBe(screen.getByRole('link', { name: 'SO-2' }))
-    expect(asked).toHaveLength(reads)
+    await waitFor(() => {
+      expect(asked).toHaveLength(reads + 1)
+    })
+    fresh.give({ body: { ...page1, _items: page1._items.map((item) => ({ ...item, status: 'shipped' })) } })
+    await waitFor(() => {
+      expect(screen.getAllByText('Shipped')).toHaveLength(2)
+    })
+    expect(document.activeElement).toBe(screen.getByRole('link', { name: 'SO-2' })) // what came behind moved nothing
+    expect(scrolled.mock.calls).toHaveLength(times + 1)
+
+    // and again, when the list is no longer this person's
+    second.unmount()
+    now = () => problemOf(403, 'Forbidden', 'You may not list orders.')
+    render(list())
+    expect(screen.getByRole('table')).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByRole('link', { name: 'SO-2' }))
+    await screen.findByRole('alert')
+    expect(screen.queryByText('SO-2')).toBeNull()
+    cleanup()
+    render(list())
+    expect(screen.queryByText('SO-2')).toBeNull() // the rows of before are gone, not hidden
+    await screen.findByRole('alert')
     scrolled.mockRestore()
     Object.defineProperty(window, 'scrollY', { configurable: true, value: 0 })
   })

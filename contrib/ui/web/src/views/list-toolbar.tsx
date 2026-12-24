@@ -18,9 +18,10 @@ import { Choices } from '../components/choices'
 import { t } from '../i18n'
 import type { Basis } from '../logic/list'
 import type { Column } from '../logic/columns'
-import { fieldLabel, systemField } from '../logic/fields'
+import { fieldLabel, isNumber, systemField } from '../logic/fields'
 import { labelOf, useLabels } from '../logic/refs'
-import { type Facet, type Op, type Query, chosen, describe, offered, prefixOf, prefixes, refChoices, setSort, setTests, sortKeys, sorting, testsOf } from '../logic/search'
+import { type Facet, type Op, type Query, chosen, describe, fromLowest, offered, prefixOf, prefixes, refChoices, setSort, setTests, sortKeys, sorting, testsOf } from '../logic/search'
+import { layerOf, setLayer, useStep } from '../router'
 
 /** What a part of the toolbar changes: the query from the one the address holds when it happens, and what was changed, so that one thing changed twice is one step back. */
 export type Change = (what: string, next: (query: Query) => Query) => void
@@ -86,7 +87,6 @@ export function ListToolbar({ basis, query, change, onReset, resets, narrow }: T
     },
   }
   const on =can.facets.filter((facet) => isSet(facet, rest)).length
-  const any = query.filters.size > 0
   const searchBox = box !== undefined && (
     <SearchBox
       key={resets}
@@ -100,7 +100,7 @@ export function ListToolbar({ basis, query, change, onReset, resets, narrow }: T
         setPicked(facet.name)
         if (prefixOf(box, query) !== '') search(facet, prefixOf(box, query))
       }}
-      className={narrow ? 'flex-1' : 'w-64'}
+      className={narrow ? 'flex-1' : 'max-w-64 min-w-52 flex-1'}
     />
   )
   if (narrow) {
@@ -109,7 +109,7 @@ export function ListToolbar({ basis, query, change, onReset, resets, narrow }: T
     return (
       <div className="flex items-center gap-2">
         {searchBox}
-        {(all.length > 0 || keys.length > 0) && <FilterSheet filters={filters} facets={all} on={on} any={any} onReset={onReset} basis={basis} query={query} change={change} />}
+        {(all.length > 0 || keys.length > 0) && <FilterSheet filters={filters} facets={all} on={on} onReset={onReset} basis={basis} query={query} change={change} />}
       </div>
     )
   }
@@ -117,12 +117,6 @@ export function ListToolbar({ basis, query, change, onReset, resets, narrow }: T
     <div className="flex flex-wrap items-center gap-2">
       {searchBox}
       <Pills filters={filters} facets={can.facets} first={first} more={more} />
-      {any && (
-        <Button variant="ghost" size="sm" onClick={onReset}>
-          {t('list.reset')}
-          <X aria-hidden="true" />
-        </Button>
-      )}
     </div>
   )
 }
@@ -359,27 +353,25 @@ interface FilterSheetProps extends Pick<ToolbarProps, 'basis' | 'query' | 'chang
   facets: readonly Facet[]
   /** How many are on. */
   on: number
-  /** Whether there is anything to take away, the text of the search box too. */
-  any: boolean
 }
 
-/** The filters and the order on a phone. What is changed acts at once behind the sheet. */
-function FilterSheet({ filters, facets, on, any, onReset, basis, query, change }: FilterSheetProps) {
+/** The filters and the order on a phone. What is changed acts at once behind the sheet, and the back button closes the sheet before it changes anything. */
+function FilterSheet({ filters, facets, on, onReset, basis, query, change }: FilterSheetProps) {
+  const open = layerOf(useStep()) !== undefined
   const { can, fields } = basis
   const { set, nameOf, query: rest } = filters
   const now = sorting(can, query)
   const sorts = sortKeys(can).flatMap((key) => {
-    const field = fields.find((one) => one.name === key) ?? (key === 'created_at' || key === 'updated_at' ? systemField(key) : { name: key, type: '' })
-    const time = field.type === 'time' || field.type === 'date'
-    const label = fieldLabel(field)
-    return [
-      { value: `-${key}`, label: t(time ? 'sort.newest' : 'sort.highest', { field: label }) },
-      { value: key, label: t(time ? 'sort.oldest' : 'sort.lowest', { field: label }) },
-    ]
+    const field = fields.find((one) => one.name === key) ?? (key === 'created_at' || key === 'updated_at' ? systemField(key) : undefined)
+    if (field === undefined) return [] // the document does not say what it is, so nobody can be told: it has no header either
+    const label = { field: fieldLabel(field) }
+    if (fromLowest(field)) return [{ value: key, label: t('sort.a-z', label) }, { value: `-${key}`, label: t('sort.z-a', label) }]
+    const [down, up] = isNumber(field) ? ['sort.highest', 'sort.lowest'] : ['sort.newest', 'sort.oldest']
+    return [{ value: `-${key}`, label: t(down, label) }, { value: key, label: t(up, label) }]
   })
   const sort = now === undefined ? undefined : `${now.down ? '-' : ''}${now.key}`
   return (
-    <Sheet>
+    <Sheet open={open} onOpenChange={setLayer}>
       <SheetTrigger asChild>
         <Button variant="outline" className="shrink-0">
           <ListFilter aria-hidden="true" />
@@ -448,7 +440,8 @@ function FilterSheet({ filters, facets, on, any, onReset, basis, query, change }
           )}
         </div>
         <SheetFooter className="flex-row border-t">
-          {any && (
+          {/* the text of the search box is one too */}
+          {query.filters.size > 0 && (
             <Button variant="outline" className="flex-1" onClick={onReset}>
               {t('list.reset')}
             </Button>

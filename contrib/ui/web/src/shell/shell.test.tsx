@@ -86,6 +86,19 @@ describe('the shell on a desk', () => {
     expect([sidebar(), system().getAttribute('aria-expanded')]).toEqual(['expanded', 'true'])
   })
 
+  it('begins folded where the page would have no room for a table beside it, and otherwise as the person left it', () => {
+    const state = () => document.querySelector('[data-slot="sidebar"]')?.getAttribute('data-state')
+    const was = window.innerWidth
+    window.innerWidth = 768
+    shell()
+    expect(state()).toBe('collapsed')
+    cleanup()
+    document.cookie = 'sidebar_state=true; path=/'
+    shell()
+    expect(state()).toBe('expanded')
+    window.innerWidth = was
+  })
+
   it('draws a hostile label as text', () => {
     shell({ menus: [{ ...OWN, links: [{ path: '/x', label: '<img src=x onerror=alert(1)>' }] }] })
     expect(document.querySelector('img')).toBeNull()

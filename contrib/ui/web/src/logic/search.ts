@@ -121,9 +121,16 @@ export const accepts = (facet: Facet, op: Op, value: string): boolean => {
 
 const CURSOR = /^[\w-]{1,4000}$/
 
+/** The query of an address: all that is after its first question mark. A second one is a letter of the value it stands in. */
+export function queryOf(address: string): string {
+  const at = address.indexOf('?')
+  return at < 0 ? '' : address.slice(at + 1)
+}
+
 /**
- * What the address asks, checked against the control: a name it does not offer, a name given twice, a value that is none of its type. Each is left out
- * and named in `dropped`, which the screen says. (`limit`, `expand` and `include_deleted` are the control's too, and no part of this screen.)
+ * What the address asks, checked against the control: a name it does not offer, a name given twice, a value that is none of its type, one value of a
+ * field beside a list of them (the API wants both, and a chip that says "New, Paid" means either). Each is left out and named in `dropped`, which the
+ * screen says. (`limit`, `expand` and `include_deleted` are the control's too, and no part of this screen.)
  */
 export function readAddress(can: Searchable, address: URLSearchParams): { readonly query: Query; readonly dropped: readonly string[] } {
   const known = new Map(can.facets.flatMap((facet) => [...facet.ops].map(([op, param]) => [param.name, { op, param }] as const)))
@@ -142,9 +149,20 @@ export function readAddress(can: Searchable, address: URLSearchParams): { readon
       if (!got.whole) dropped.add(name)
     }
   }
+  for (const { ops } of can.facets) {
+    const [single, list] = [ops.get('eq')?.name, ops.get('in')?.name]
+    if (single !== undefined && list !== undefined && given.has(list) && given.delete(single)) dropped.add(single)
+  }
   // in the order of the control, whatever the order of the address: one list has one address
   const filters = new Map([...known.keys()].flatMap((name) => (given.has(name) ? [[name, given.get(name) ?? ''] as const] : [])))
   return { query: make(filters, sort === can.sort?.default ? undefined : sort, cursor), dropped: [...dropped] }
+}
+
+/** What a person calls a parameter of the address that was left out: the label of its field, or the name itself when the list has no such filter. */
+export function paramLabel(can: Searchable, name: string): string {
+  if (name === 'sort') return t('list.left-out-sort')
+  if (name === 'cursor') return t('list.left-out-cursor')
+  return can.facets.find(({ ops }) => [...ops.values()].some((param) => param.name === name))?.label ?? name
 }
 
 function make(filters: ReadonlyMap<string, string>, sort: string | undefined, cursor?: string): Query {
@@ -187,12 +205,11 @@ export function setTests(query: Query, facet: Facet, tests: Partial<Record<Op, s
 export const setSort = (query: Query, sort: string | undefined): Query => make(query.filters, sort)
 export const setCursor = (query: Query, cursor: string | undefined): Query => make(query.filters, query.sort, cursor)
 
-/** The ids or the words a list filter has chosen: `status_in=new,paid`, and `status=new`, which says the same of one. */
+/** The ids or the words a list filter has chosen: `status_in=new,paid`, or `status=new`, which says the same of one (an address never has both, `readAddress`). */
 export function chosen(facet: Facet, query: Query): readonly string[] {
   const tests = testsOf(facet, query)
-  const list = tests.get('in')?.split(',') ?? []
   const single = tests.get('eq')
-  return single === undefined || list.includes(single) ? list : [...list, single]
+  return tests.get('in')?.split(',') ?? (single === undefined ? [] : [single])
 }
 
 /** The keys a list can be sorted by. */
@@ -207,10 +224,14 @@ export function sorting(can: Searchable, query: Query): { readonly key: string; 
   return typeof sort !== 'string' ? undefined : { key: sort.replace(/^-/, ''), down: sort.startsWith('-') }
 }
 
-/** The order after a press on the header of `key`: down, up, then off; a step that would change nothing (the order used when none is asked) is passed over. */
-export function nextSort(can: Searchable, query: Query, key: string): string | undefined {
+/** Whether an order by this field begins at its lowest value: a text is read from A to Z, while of numbers and days the highest and the newest are looked for. */
+export const fromLowest = (field: FieldDoc): boolean => !NUMBERS.has(field.type) && !DAYS.has(field.type)
+
+/** The order after a press on the header of a field: down, up, then off (a text up, down, then off); a step that would change nothing (the order used when none is asked) is passed over. */
+export function nextSort(can: Searchable, query: Query, field: FieldDoc): string | undefined {
   const now = query.sort ?? can.sort?.default
-  const steps = [`-${key}`, key, undefined]
+  const [up, down] = [field.name, `-${field.name}`]
+  const steps = fromLowest(field) ? [up, down, undefined] : [down, up, undefined]
   const at = query.sort === undefined ? -1 : steps.indexOf(query.sort)
   for (let i = at + 1; i <= at + steps.length; i++) {
     const step = steps[i % steps.length]

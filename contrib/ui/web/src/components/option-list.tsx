@@ -67,7 +67,17 @@ export function OptionList({ label, placeholder, options, chosen, onChoose, empt
     )
   }
   return (
-    <Command label={label} shouldFilter={search === undefined} value={marked} onValueChange={mark} className="bg-transparent">
+    <Command
+      label={label}
+      shouldFilter={search === undefined}
+      value={marked}
+      onValueChange={mark}
+      // Enter means what was typed, and these options are not of it yet. (That one of them is marked cannot be helped: the Command marks the first by itself.)
+      onKeyDown={(event) => {
+        if (busy && event.key === 'Enter') event.preventDefault()
+      }}
+      className="bg-transparent"
+    >
       <CommandInput placeholder={placeholder} className="h-9" {...(search === undefined ? {} : { value: search.text, onValueChange: search.onType })} />
       <CommandList label={label} aria-busy={busy} className={cn(busy && 'opacity-60')}>
         {pinned.length > 0 && <CommandGroup className="border-b">{pinned.map(item)}</CommandGroup>}
