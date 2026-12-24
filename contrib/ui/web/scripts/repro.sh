@@ -45,7 +45,7 @@ cp pnpm-workspace.yaml "$w/"
 echo "// x" >>"$w/packages/sdk/src/index.ts"
 [ "$(node scripts/source-hash.mjs --print --root="$w")" != "$base" ] || { echo "scripts/repro.sh: a source of packages/sdk does not change the hash"; exit 1; }
 cp packages/sdk/src/index.ts "$w/packages/sdk/src/"
-find "$w" -type f -exec perl -pi -e 's/\n/\r\n/' {} +
+find "$w" -type f ! -name '*.woff2' -exec perl -pi -e 's/\n/\r\n/' {} + # (a font is binary: git does not convert it either)
 [ "$(node scripts/source-hash.mjs --print --root="$w")" = "$base" ] || { echo "scripts/repro.sh: a CRLF checkout of the sources hashes differently"; exit 1; }
 ln -s "$PWD/index.html" "$w/src/link.ts"
 if node scripts/source-hash.mjs --print --root="$w" >/dev/null 2>&1; then echo "scripts/repro.sh: a symbolic link under src was hashed"; exit 1; fi

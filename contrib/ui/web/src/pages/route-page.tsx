@@ -1,29 +1,82 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
+import { FileQuestion, LayoutList } from 'lucide-react'
+import { use, useEffect } from 'react'
+import { Link } from '../components/link'
+import { Notice } from '../components/notice'
+import { Button } from '../components/ui/button'
+import type { MenuConfig, UIConfig } from '../config'
 import { t } from '../i18n'
-import type { Route } from '../router'
+import { PrefixContext, type Route, navigate, toHref } from '../router'
+import { List } from '../views/List'
+import { Record } from '../views/Record'
 
-function title(route: Route): string {
+interface RoutePageProps {
+  route: Route
+  config: UIConfig
+  menus: readonly MenuConfig[]
+  listTitle: (plural: string) => string
+}
+
+/** The screen of a route. The form of a record and the pages an application declares have none yet, and nothing links to them: their address is one that does not exist. */
+export function RoutePage({ route, config, menus, listTitle }: RoutePageProps) {
   switch (route.kind) {
     case 'home':
-      return t('page.home')
+      return <Home config={config} menus={menus} />
     case 'list':
-      return t('page.list', { plural: route.plural })
-    case 'new':
-      return t('page.new', { plural: route.plural })
+      return <List key={route.plural} plural={route.plural} title={listTitle(route.plural)} />
     case 'record':
-      return t('page.record', { id: route.id, plural: route.plural })
-    case 'edit':
-      return t('page.edit', { id: route.id, plural: route.plural })
-    case 'page':
-      return t('page.custom', { path: route.path })
-    case 'missing':
-      return t('page.missing')
+      return <Record plural={route.plural} id={route.id} />
+    default:
+      return (
+        <Notice
+          icon={FileQuestion}
+          title={t('page.missing')}
+          action={
+            <Button asChild variant="outline">
+              <Link to="/">{t('page.first')}</Link>
+            </Button>
+          }
+        >
+          {t('page.missing-hint')}
+        </Notice>
+      )
   }
 }
 
-/** The screen of a route until the real ones exist: its title and nothing else. The list, the record and the form take its place. */
-export function RoutePage({ route }: { route: Route }) {
-  return <h1 className="text-xl font-semibold">{title(route)}</h1>
+/** The first page: the first list of the person's menu, the application's own before the system's. With no list to open it says why, and what to do. */
+function Home({ config, menus }: { config: UIConfig; menus: readonly MenuConfig[] }) {
+  const prefix = use(PrefixContext)
+  const first = (menus.find((menu) => !menu.system) ?? menus[0])?.links[0]
+  const href = first === undefined ? undefined : toHref(prefix, first.path)
+  useEffect(() => {
+    if (href !== undefined) navigate(href, true)
+  }, [href])
+  if (href !== undefined) return null
+  if (Object.keys(config.resources).length === 0) {
+    return (
+      <Notice icon={LayoutList} title={t('home.no-resources')}>
+        {t('home.no-resources-hint')}
+      </Notice>
+    )
+  }
+  return (
+    <Notice
+      icon={LayoutList}
+      title={t('home.no-access')}
+      action={
+        <Button
+          variant="outline"
+          onClick={() => {
+            window.location.reload()
+          }}
+        >
+          {t('fault.reload')}
+        </Button>
+      }
+    >
+      {t('home.no-access-hint', { app: config.name })}
+    </Notice>
+  )
 }

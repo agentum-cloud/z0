@@ -32,7 +32,14 @@ export interface LinkConfig {
 
 export interface MenuConfig {
   group: string
+  /** The group of what is not the application's own (core's, a module's): the shell draws it last and closed. */
+  system: boolean
   links: LinkConfig[]
+}
+
+export interface UserConfig {
+  name: string
+  detail?: string
 }
 
 export interface PageConfig {
@@ -49,6 +56,12 @@ export interface SlotConfig {
 
 export interface UIConfig {
   version: number
+  /** What the application is called. */
+  name: string
+  /** The person of the session, in words for that person. */
+  user: UserConfig
+  /** Narrower than this many CSS pixels the menu is a sheet. */
+  breakpoint: number
   prefix: string
   api: string
   /** A path of the application that a plain GET opens to sign out; absent when the application gave none. */
@@ -61,11 +74,12 @@ export interface UIConfig {
   labels: Record<string, string>
 }
 
-/** The config is not what this bundle reads; `at` names the field. */
+/** The config is not what this bundle reads; `at` names the field, `found` is what the page says there when that is a word or a number. */
 export class ConfigError extends Error {
   constructor(
     readonly at: string,
-    expected: string,
+    readonly expected: string,
+    readonly found?: string,
   ) {
     super(`the page config is not readable at ${at}: expected ${expected}`)
     this.name = 'ConfigError'
@@ -147,7 +161,18 @@ function link(value: unknown, at: string): LinkConfig {
 
 function menu(value: unknown, at: string): MenuConfig {
   const o = object(value, at)
-  return { group: text(o['group'], `${at}.group`), links: list(o['links'], `${at}.links`, link) }
+  return { group: text(o['group'], `${at}.group`), system: flag(o['system'], `${at}.system`), links: list(o['links'], `${at}.links`, link) }
+}
+
+function user(value: unknown, at: string): UserConfig {
+  const o = object(value, at)
+  const detail = o['detail']
+  return { name: text(o['name'], `${at}.name`), ...(detail === undefined ? {} : { detail: text(detail, `${at}.detail`) }) }
+}
+
+function width(value: unknown, at: string): number {
+  if (typeof value !== 'number' || !(value > 0)) throw new ConfigError(at, 'a width in pixels')
+  return value
 }
 
 function page(value: unknown, at: string): PageConfig {
@@ -176,13 +201,16 @@ export function parseConfig(source: string): UIConfig {
   }
   const o = object(value, 'the document')
   const version = o['version']
-  if (version !== PROTOCOL) throw new ConfigError('version', String(PROTOCOL))
+  if (version !== PROTOCOL) throw new ConfigError('version', String(PROTOCOL), typeof version === 'string' || typeof version === 'number' ? String(version) : undefined)
   const logout = o['logout']
   if (logout !== undefined && !(typeof logout === 'string' && isAppPath(logout))) throw new ConfigError('logout', 'a path of the application')
   const prefix = text(o['prefix'], 'prefix')
   if (!isAppPath(prefix)) throw new ConfigError('prefix', 'a clean path of the application')
   return {
     version,
+    name: text(o['name'], 'name'),
+    user: user(o['user'], 'user'),
+    breakpoint: width(o['breakpoint'], 'breakpoint'),
     prefix,
     api: text(o['api'], 'api'),
     ...(logout === undefined ? {} : { logout }),

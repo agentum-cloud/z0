@@ -123,7 +123,8 @@ func TestTheNoticesListEveryProductionPackageOfTheLockfile(t *testing.T) {
 		listed = append(listed, m[1])
 	}
 	slices.Sort(listed)
-	want := productionPackages(t)
+	want := append(productionPackages(t), "shadcn/ui@new-york-v4", "inter@5.3.0") // the two that are copies in web/src, not packages of the lockfile
+	slices.Sort(want)
 	if !slices.Equal(listed, want) {
 		t.Fatalf("the notices list %d packages, the production closure of pnpm-lock.yaml has %d: run `pnpm run build` in contrib/ui/web\nlisted but not in the lockfile: %v\nin the lockfile but not listed: %v",
 			len(listed), len(want), minus(listed, want), minus(want, listed))

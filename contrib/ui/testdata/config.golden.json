@@ -1,5 +1,8 @@
 {
   "version": 1,
+  "name": "Northwind Orders",
+  "user": { "name": "Ada Lovelace", "detail": "ada@example.com" },
+  "breakpoint": 768,
   "prefix": "/app",
   "api": "/app/api",
   "logout": "/end_session",
@@ -16,7 +19,10 @@
       "hidden": false
     }
   },
-  "menus": [{ "group": "Operations", "links": [{ "path": "/purchase_orders", "label": "Purchase orders" }] }],
+  "menus": [
+    { "group": "Operations", "system": false, "links": [{ "path": "/purchase_orders", "label": "Purchase orders" }] },
+    { "group": "", "system": true, "links": [{ "path": "/decisions", "label": "Decisions" }] }
+  ],
   "pages": [{ "path": "/reports", "title": "Reports", "need": { "resource": "purchase_order", "action": "list" }, "component": "reports" }],
   "slots": [{ "name": "shell.header.end", "components": ["clock"] }],
   "labels": { "Header": "Header", "Notes": "Notes" }

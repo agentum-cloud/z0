@@ -9,21 +9,26 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
+
+	"github.com/agentum-cloud/z0"
 )
 
 // What the build leaves in index.html for the handler to write on each request (web/vite.config.ts, web/index.html).
 const (
 	nonceMark = "__Z0_NONCE__" // the nonce of the request, on every script and link the build wrote
 	langMark  = "__Z0_LANG__"  // the language of the page, in <html lang>
+	modeMark  = "__Z0_MODE__"  // the class of <html> the mode of the person gives: "dark", "light", or nothing for system (see modeOf)
 	slotOpen  = `<script type="application/json" id="z0-ui"`
 	slotClose = "</script>"
 )
 
 // csp is the policy of the page: a script runs only with the nonce of the request (never because it is of the same origin, which serves what
-// people stored: a file field's download is a same-origin URL) and the scripts it loads may load others; no plugin, no inline style, no
-// frame, no form to another site. z0 adds frame-ancestors 'none' beside it.
-const csp = "default-src 'self'; script-src 'nonce-%s' 'strict-dynamic'; object-src 'none'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'"
+// people stored: a file field's download is a same-origin URL) and the scripts it loads may load others; no plugin, no style attribute, a
+// <style> element only with the nonce (the lock of the scroll behind an open sheet or menu makes one: web/src/lib/nonce.ts), no frame, no form
+// to another site, and a font only from the bundle's own files (Inter is hosted). z0 adds frame-ancestors 'none' beside it.
+const csp = "default-src 'self'; script-src 'nonce-%[1]s' 'strict-dynamic'; object-src 'none'; style-src 'self' 'nonce-%[1]s'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'"
 
 // pageTemplate is index.html cut where the config goes: the config is data written between the two halves, never searched for the marks.
 type pageTemplate struct{ before, after string }
@@ -44,11 +49,21 @@ func newPageTemplate(html string) (pageTemplate, error) {
 		return pageTemplate{}, errors.New("ui: the config element of the index.html of the bundle must hold {} and end with " + slotClose)
 	}
 	p := pageTemplate{before: html[:start], after: html[start+end:]}
-	for _, mark := range []string{nonceMark, langMark} {
+	for _, mark := range []string{nonceMark, langMark, modeMark} {
 		if !strings.Contains(p.before+p.after, mark) {
 			return pageTemplate{}, fmt.Errorf("ui: the index.html of the bundle does not hold %s", mark)
 		}
 	}
+	return p, nil
+}
+
+// withTheme links the stylesheet of the theme at href as the last thing of the head, after the stylesheet of the bundle, so that the stored
+// theme (unlayered) wins over the default the bundle ships (in a layer). A style-src 'self' policy allows a link, and no inline style is needed.
+func (p pageTemplate) withTheme(href string) (pageTemplate, error) {
+	if !strings.Contains(p.before, "</head>") {
+		return pageTemplate{}, errors.New("ui: the index.html of the bundle has no </head> before its config element")
+	}
+	p.before = strings.Replace(p.before, "</head>", `<link rel="stylesheet" href="`+href+`" /></head>`, 1)
 	return p, nil
 }
 
@@ -58,34 +73,45 @@ func newPageTemplate(html string) (pageTemplate, error) {
 func (u *UI) pages(api http.Handler) http.Handler {
 	apiPrefix := u.prefix + "/api"
 	strip := http.StripPrefix(apiPrefix, api)
+	rest := u.systemOf(api)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch p := r.URL.Path; {
 		case strings.HasPrefix(p, apiPrefix+"/"):
 			strip.ServeHTTP(w, r)
 		case p == apiPrefix:
 			http.NotFound(w, r)
+		case p == u.prefix+themePath:
+			u.serveTheme(w, r, api)
 		default:
-			u.serve(w, r)
+			u.serve(w, r, rest)
 		}
 	})
 }
 
-// serve writes index.html: a fresh nonce on every request, the language of the person, the config. It is never cached.
-func (u *UI) serve(w http.ResponseWriter, r *http.Request) {
+// serve writes index.html: a fresh nonce on every request, the language and the colour mode of the person, the config. It is never cached. system
+// gives the places of the menu that are not the application's own (see [UI.systemOf]).
+func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Request) []menuEntry) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	c := u.config // a copy: the menu is this person's, and the next request starts from the same config
-	c.Menus = u.menus(r)
+	c := u.config                                   // a copy: the menu is this person's, and the next request starts from the same config
+	if p, ok := z0.PrincipalFrom(r.Context()); ok { // a page is never reached without one
+		c.User = userOf(p)
+		c.Menus = menusAs(r.Context(), p, slices.Concat(u.entries, system(r)), z0.Allowed)
+	}
 	doc, err := marshalConfig(c)
 	if err != nil {
 		http.Error(w, "the page config cannot be written", http.StatusInternalServerError)
 		return
 	}
 	nonce, lang := rand.Text(), u.language(r)
-	marks := strings.NewReplacer(nonceMark, nonce, langMark, lang)
+	class := "" // the mode system: the script of the head, which carries the nonce, gives the class the device asks for
+	if m := modeOf(r); m != modeSystem {
+		class = m // "dark" or "light", one of two constants (never the text of the cookie)
+	}
+	marks := strings.NewReplacer(nonceMark, nonce, langMark, lang, modeMark, class)
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
@@ -94,4 +120,17 @@ func (u *UI) serve(w http.ResponseWriter, r *http.Request) {
 	h.Add("Content-Security-Policy", fmt.Sprintf(csp, nonce))
 	h.Set("X-Content-Type-Options", "nosniff")
 	_, _ = io.WriteString(w, marks.Replace(u.page.before)+string(doc)+marks.Replace(u.page.after))
+}
+
+// userOf is what the shell says of who is signed in: the claims name and email of the verifier (OpenID Connect's), else the actor.
+func userOf(p z0.Principal) userConfig {
+	name, _ := p.Claims["name"].(string)
+	email, _ := p.Claims["email"].(string)
+	switch {
+	case strings.TrimSpace(name) != "":
+		return userConfig{Name: name, Detail: email}
+	case email != "":
+		return userConfig{Name: email}
+	}
+	return userConfig{Name: p.Actor}
 }

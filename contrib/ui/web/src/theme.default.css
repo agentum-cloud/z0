@@ -1,0 +1,104 @@
+/* Copyright 2026 Agentum Cloud, LLC
+   SPDX-License-Identifier: Apache-2.0 */
+
+/* Written by `go generate` in contrib/ui from theme/default.json (theme.CSS): do not edit. A test fails when this file is not what the
+   writer produces. The server's /app/theme.css is the same writer on the stored theme and overrides these values. */
+
+:root {
+  --background: #f7f9fb;
+  --foreground: #0e1721;
+  --card: #ffffff;
+  --card-foreground: #0e1721;
+  --popover: #ffffff;
+  --popover-foreground: #0e1721;
+  --primary: #1f2e44;
+  --primary-foreground: #fafafa;
+  --secondary: #ebeff3;
+  --secondary-foreground: #19222e;
+  --muted: #ebeff3;
+  --muted-foreground: #485970;
+  --accent: #e6eaef;
+  --accent-foreground: #131b26;
+  --destructive: #c2181d;
+  --destructive-foreground: #ffffff;
+  --success: #00765c;
+  --success-foreground: #ffffff;
+  --warning: #995600;
+  --warning-foreground: #ffffff;
+  --info: #006aaa;
+  --info-foreground: #ffffff;
+  --border: #dae0e8;
+  --input: #6b82a0;
+  --ring: #476a9c;
+  --chart-1: #3e649c;
+  --chart-2: #cf630d;
+  --chart-3: #008e8e;
+  --chart-4: #5f3389;
+  --chart-5: #a58a07;
+  --sidebar: #f1f4f7;
+  --sidebar-foreground: #19222e;
+  --sidebar-primary: #1f2e44;
+  --sidebar-primary-foreground: #fafafa;
+  --sidebar-accent: #e2e7ed;
+  --sidebar-accent-foreground: #131b26;
+  --sidebar-border: #d7dde5;
+  --sidebar-ring: #476a9c;
+  --radius: 0.5rem;
+  --font-sans-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+  --font-mono-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --shadow-2xs-value: 0px 1px 0px 0px color-mix(in srgb, #000000 5%, transparent);
+  --shadow-xs-value: 0px 1px 2px 0px color-mix(in srgb, #000000 5%, transparent);
+  --shadow-sm-value: 0px 1px 3px 0px color-mix(in srgb, #000000 10%, transparent), 0px 1px 2px -1px color-mix(in srgb, #000000 10%, transparent);
+  --shadow-md-value: 0px 4px 6px -1px color-mix(in srgb, #000000 10%, transparent), 0px 2px 4px -2px color-mix(in srgb, #000000 10%, transparent);
+  --shadow-lg-value: 0px 10px 15px -3px color-mix(in srgb, #000000 10%, transparent), 0px 4px 6px -4px color-mix(in srgb, #000000 10%, transparent);
+  --shadow-xl-value: 0px 20px 25px -5px color-mix(in srgb, #000000 10%, transparent), 0px 8px 10px -6px color-mix(in srgb, #000000 10%, transparent);
+  --shadow-2xl-value: 0px 25px 50px -12px color-mix(in srgb, #000000 25%, transparent);
+}
+
+.dark {
+  --background: #080f17;
+  --foreground: #f2f3f5;
+  --card: #111821;
+  --card-foreground: #f2f3f5;
+  --popover: #151c26;
+  --popover-foreground: #f2f3f5;
+  --primary: #dce6f2;
+  --primary-foreground: #0c1723;
+  --secondary: #212832;
+  --secondary-foreground: #f0f2f4;
+  --muted: #1e262f;
+  --muted-foreground: #9eacbe;
+  --accent: #28303a;
+  --accent-foreground: #f4f5f7;
+  --destructive: #f66d67;
+  --destructive-foreground: #1e0707;
+  --success: #4fcaa8;
+  --success-foreground: #01140e;
+  --warning: #f2af48;
+  --warning-foreground: #190f03;
+  --info: #5abdf2;
+  --info-foreground: #02111b;
+  --border: #2c343e;
+  --input: #7588a0;
+  --ring: #7fa0d1;
+  --chart-1: #85a6d7;
+  --chart-2: #f49752;
+  --chart-3: #3fc0c0;
+  --chart-4: #a36fd9;
+  --chart-5: #f4d660;
+  --sidebar: #0c131c;
+  --sidebar-foreground: #e9ebee;
+  --sidebar-primary: #dce6f2;
+  --sidebar-primary-foreground: #0c1723;
+  --sidebar-accent: #222933;
+  --sidebar-accent-foreground: #f4f5f7;
+  --sidebar-border: #272e38;
+  --sidebar-ring: #7fa0d1;
+  --shadow-2xs-value: 0px 1px 0px 0px color-mix(in srgb, #000000 5%, transparent);
+  --shadow-xs-value: 0px 1px 2px 0px color-mix(in srgb, #000000 5%, transparent);
+  --shadow-sm-value: 0px 1px 3px 0px color-mix(in srgb, #000000 10%, transparent), 0px 1px 2px -1px color-mix(in srgb, #000000 10%, transparent);
+  --shadow-md-value: 0px 4px 6px -1px color-mix(in srgb, #000000 10%, transparent), 0px 2px 4px -2px color-mix(in srgb, #000000 10%, transparent);
+  --shadow-lg-value: 0px 10px 15px -3px color-mix(in srgb, #000000 10%, transparent), 0px 4px 6px -4px color-mix(in srgb, #000000 10%, transparent);
+  --shadow-xl-value: 0px 20px 25px -5px color-mix(in srgb, #000000 10%, transparent), 0px 8px 10px -6px color-mix(in srgb, #000000 10%, transparent);
+  --shadow-2xl-value: 0px 25px 50px -12px color-mix(in srgb, #000000 25%, transparent);
+}

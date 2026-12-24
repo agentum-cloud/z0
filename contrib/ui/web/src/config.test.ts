@@ -25,7 +25,8 @@ describe('parseConfig', () => {
   })
 
   it('refuses a version this bundle does not read', () => {
-    expect(() => parseConfig(changed((c) => (c['version'] = PROTOCOL + 1)))).toThrow(new ConfigError('version', '1'))
+    expect(() => parseConfig(changed((c) => (c['version'] = PROTOCOL + 1)))).toThrow(new ConfigError('version', '1', '2'))
+    expect(() => parseConfig('{}')).toThrow(new ConfigError('version', '1'))
   })
 
   it('names the field that is wrong', () => {
@@ -34,6 +35,10 @@ describe('parseConfig', () => {
       ['assets[1]', (c) => (c['assets'] = ['/a', 4])],
       ['resources.purchase_order.hidden', (c) => (c['resources'] = { purchase_order: { ...typed.resources.purchase_order, hidden: 'no' } })],
       ['menus', (c) => (c['menus'] = {})],
+      ['menus[0].system', (c) => (c['menus'] = [{ group: '', links: [] }])],
+      ['name', (c) => delete c['name']],
+      ['user.name', (c) => (c['user'] = {})],
+      ['breakpoint', (c) => (c['breakpoint'] = 0)],
       ['pages[0].need.action', (c) => (c['pages'] = [{ path: '/p', title: 't', need: { resource: 'r' }, component: 'c' }])],
       ['labels.Header', (c) => (c['labels'] = { Header: 1 })],
     ]

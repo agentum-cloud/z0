@@ -1,0 +1,153 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// What a screen needs to know about the fields of a document: the member of a record by name, the field that names a record, and the
+// system fields every record has.
+import { t } from '../i18n'
+import type { FieldDoc } from '../sdk'
+
+/** The member of a record of that name, or undefined: a field with no value has no member, and a masked one has none either. */
+export function member(doc: object, name: string): unknown {
+  return Object.hasOwn(doc, name) ? Reflect.get(doc, name) : undefined
+}
+
+/** The `id` of a record, when its document has one. */
+export function idOf(doc: object): string | undefined {
+  const id = member(doc, 'id')
+  return typeof id === 'string' ? id : undefined
+}
+
+export function hasMember(doc: object, name: string): boolean {
+  return member(doc, name) !== undefined
+}
+
+/** `purchase_order_id` as "Purchase order id": the words of a name that has no label. */
+export function words(name: string): string {
+  const text = name.replaceAll('_', ' ')
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
+
+/** The words of a field for a person: its label when the schema gave one, its name otherwise (`customer_id`, which is drawn as the customer's name, is "Customer"). */
+export function fieldLabel(field: FieldDoc): string {
+  if (field.label !== undefined && field.label !== '') return field.label
+  return words(field.type === 'ref' ? field.name.replace(/_id$/, '') : field.name)
+}
+
+/** Whether a field is one of a fixed set of words, which a screen draws as a badge. */
+export function isEnum(field: FieldDoc): boolean {
+  return field.type === 'string' && Array.isArray(field.options)
+}
+
+/** Whether a field is a number, which a table lines up on the right. */
+export function isNumber(field: FieldDoc): boolean {
+  return field.type === 'int' || field.type === 'decimal'
+}
+
+export interface Entry {
+  readonly field: FieldDoc
+  readonly value: unknown
+}
+
+/** A record split into what it holds of its own (the title field first) and what the service stamps. A field with no member is in neither. */
+export function recordSections(fields: readonly FieldDoc[], doc: object): { readonly key: readonly Entry[]; readonly system: readonly Entry[] } {
+  const entry = (field: FieldDoc): Entry[] => {
+    const value = member(doc, field.name)
+    return value === undefined ? [] : [{ field, value }]
+  }
+  return { key: titleFirst(fields.filter((field) => field.writeOnly !== true)).flatMap(entry), system: STAMPS.map(systemField).flatMap(entry) }
+}
+
+// The fields every record has, which the service stamps.
+const STAMPS = ['id', 'created_at', 'updated_at', 'version'] as const
+
+// The kinds whose value reads as the name of a record: a text (an enum is a string with options), an address, a whole or an exact number.
+// Not a Ref (an id is never a name), a time, a file, a JSON value or a Bool.
+const NAMING: ReadonlySet<string> = new Set(['string', 'text', 'email', 'int', 'decimal'])
+
+/** Whether a field can name a record on a screen: of a naming kind, not a stamp and not write-only. (Whether the viewer is masked from it is in the rows.) */
+export function canName(field: FieldDoc): boolean {
+  return field.writeOnly !== true && NAMING.has(field.type) && !STAMPS.some((name) => name === field.name)
+}
+
+/** A text with nothing to read: empty, or only white space and format characters (zero-width and direction marks), which draw as nothing. */
+export function isBlank(text: string): boolean {
+  return /^[\p{White_Space}\p{Cf}]*$/u.test(text)
+}
+
+/** The most characters of a name or a value a cell of a table draws; the whole text is in its `title`. */
+const MAX_LABEL = 200
+
+/** `text` cut to `MAX_LABEL` characters (whole characters, never half of one) and an ellipsis; as it is when it is shorter. */
+export function clip(text: string): string {
+  const chars = Array.from(text)
+  return chars.length > MAX_LABEL ? `${chars.slice(0, MAX_LABEL).join('')}…` : text
+}
+
+/** The name a record holds in its own fields: its title field when that can name it, else the first field that can, whose value is there and says something; else undefined. */
+export function nameText(fields: readonly FieldDoc[], doc: object): string | undefined {
+  const title = titleField(fields)
+  for (const field of title === undefined ? fields : [title, ...fields]) {
+    if (!canName(field)) continue
+    const text = formatValue(field, member(doc, field.name))
+    if (!isBlank(text)) return text
+  }
+  return undefined
+}
+
+/** What a screen calls a record: its name, or the word for a record with the first characters of its id (`short`, to be drawn as an id), never the whole id. */
+export interface Name {
+  readonly text: string
+  readonly short?: string
+}
+
+export function recordName(fields: readonly FieldDoc[], doc: object): Name {
+  const text = nameText(fields, doc)
+  if (text !== undefined) return { text }
+  const id = idOf(doc)
+  return id === undefined ? { text: t('record.untitled') } : { text: t('record.untitled'), short: id.slice(0, 8) }
+}
+
+const TIME = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+
+/** A value as text: Yes or No for a Bool, a time in the language of the browser, an object (a file, a JSON value) as its JSON. */
+export function formatValue(field: FieldDoc, value: unknown): string {
+  switch (typeof value) {
+    case 'string': {
+      const date = field.type === 'time' ? new Date(value) : undefined
+      return date === undefined || Number.isNaN(date.getTime()) ? value : TIME.format(date)
+    }
+    case 'number':
+      return String(value)
+    case 'boolean':
+      return t(value ? 'value.yes' : 'value.no')
+    case 'object':
+      return value === null ? '' : JSON.stringify(value)
+    default:
+      return ''
+  }
+}
+
+/** The field the schema marked as the one that names a record, when there is one. */
+export function titleField(fields: readonly FieldDoc[]): FieldDoc | undefined {
+  return fields.find((field) => field.title === true)
+}
+
+/** The fields of a document with the title field first, the others in the order they were declared. */
+function titleFirst(fields: readonly FieldDoc[]): readonly FieldDoc[] {
+  const title = titleField(fields)
+  return title === undefined ? fields : [title, ...fields.filter((field) => field !== title)]
+}
+
+/** A system field of every record (docs/hypermedia.md section 4), with its words for a person. */
+export function systemField(name: 'id' | 'created_at' | 'updated_at' | 'version'): FieldDoc {
+  switch (name) {
+    case 'id':
+      return { name, type: 'string', label: t('system.id') }
+    case 'version':
+      return { name, type: 'int', label: t('system.version') }
+    case 'created_at':
+      return { name, type: 'time', label: t('system.created') }
+    case 'updated_at':
+      return { name, type: 'time', label: t('system.updated') }
+  }
+}

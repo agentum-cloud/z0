@@ -107,7 +107,7 @@ func TestAHostileStringInTheConfigStaysDataInItsElement(t *testing.T) {
 	c.Pages = []pageConfig{{Path: "/x", Title: hostile, Component: hostile}}
 	u.config = c
 	rec := httptest.NewRecorder()
-	u.serve(rec, httptest.NewRequest("GET", "/app", nil))
+	u.serve(rec, httptest.NewRequest("GET", "/app", nil), nil)
 	body := rec.Body.String()
 	start := strings.Index(body, slotOpen)
 	if start < 0 {
@@ -281,17 +281,22 @@ func TestABundleIsReadFromItsManifestAndNothingElseIsServed(t *testing.T) {
 func TestThePageIsCutAtTheEmptyConfigAndMustHoldTheMarks(t *testing.T) {
 	t.Parallel()
 	const slot = `<script type="application/json" id="z0-ui" nonce="__Z0_NONCE__">{}</script>`
-	p, err := newPageTemplate(`<html lang="__Z0_LANG__">` + slot + `</html>`)
-	if err != nil || p.before != `<html lang="__Z0_LANG__"><script type="application/json" id="z0-ui" nonce="__Z0_NONCE__">` || p.after != `</script></html>` {
+	const html = `<html lang="__Z0_LANG__" class="__Z0_MODE__">`
+	p, err := newPageTemplate(html + slot + `</html>`)
+	if err != nil || p.before != html+`<script type="application/json" id="z0-ui" nonce="__Z0_NONCE__">` || p.after != `</script></html>` {
 		t.Fatalf("the cut is %q, %q, %v", p.before, p.after, err)
 	}
+	if _, err := p.withTheme("/app/theme.css"); err == nil {
+		t.Error("a page with no head to link the theme in was accepted")
+	}
 	for name, html := range map[string]string{
-		"no element":          `<html lang="__Z0_LANG__" nonce="__Z0_NONCE__"></html>`,
-		"not empty":           `<html lang="__Z0_LANG__"><script type="application/json" id="z0-ui" nonce="__Z0_NONCE__">{"a":1}</script></html>`,
-		"not closed":          `<html lang="__Z0_LANG__"><script type="application/json" id="z0-ui" nonce="__Z0_NONCE__">{}`,
-		"no nonce mark":       `<html lang="__Z0_LANG__"><script type="application/json" id="z0-ui">{}</script></html>`,
-		"no language mark":    `<html lang="en"><script type="application/json" id="z0-ui" nonce="__Z0_NONCE__">{}</script></html>`,
-		"the tag is not shut": `<html lang="__Z0_LANG__" nonce="__Z0_NONCE__"><script type="application/json" id="z0-ui"`,
+		"no element":          `<html lang="__Z0_LANG__" class="__Z0_MODE__" nonce="__Z0_NONCE__"></html>`,
+		"not empty":           html + `<script type="application/json" id="z0-ui" nonce="__Z0_NONCE__">{"a":1}</script></html>`,
+		"not closed":          html + `<script type="application/json" id="z0-ui" nonce="__Z0_NONCE__">{}`,
+		"no nonce mark":       html + `<script type="application/json" id="z0-ui">{}</script></html>`,
+		"no language mark":    `<html lang="en" class="__Z0_MODE__">` + slot + `</html>`,
+		"no mode mark":        `<html lang="__Z0_LANG__">` + slot + `</html>`,
+		"the tag is not shut": `<html lang="__Z0_LANG__" class="__Z0_MODE__" nonce="__Z0_NONCE__"><script type="application/json" id="z0-ui"`,
 	} {
 		if _, err := newPageTemplate(html); err == nil {
 			t.Errorf("%s: the page was accepted", name)

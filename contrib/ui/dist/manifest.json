@@ -1,11 +1,28 @@
 {
   "index.html": {
-    "file": "index-tXdBDBP_.js",
+    "file": "index-DElb9BCR.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
     "css": [
-      "index-CBj7Lw4K.css"
+      "index-Bd-S8fVc.css"
+    ],
+    "assets": [
+      "inter-latin-wght-normal-Dx4kXJAl.woff2",
+      "inter-latin-ext-wght-normal-DO1Apj_S.woff2",
+      "inter-vietnamese-wght-normal-CBcvBZtf.woff2"
     ]
+  },
+  "src/fonts/inter-latin-ext-wght-normal.woff2": {
+    "file": "inter-latin-ext-wght-normal-DO1Apj_S.woff2",
+    "src": "src/fonts/inter-latin-ext-wght-normal.woff2"
+  },
+  "src/fonts/inter-latin-wght-normal.woff2": {
+    "file": "inter-latin-wght-normal-Dx4kXJAl.woff2",
+    "src": "src/fonts/inter-latin-wght-normal.woff2"
+  },
+  "src/fonts/inter-vietnamese-wght-normal.woff2": {
+    "file": "inter-vietnamese-wght-normal-CBcvBZtf.woff2",
+    "src": "src/fonts/inter-vietnamese-wght-normal.woff2"
   }
 }

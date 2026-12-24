@@ -2,67 +2,142 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import golden from '../../testdata/config.golden.json'
+import exchanges from '../packages/sdk/src/__fixtures__/exchanges.json'
+import { type Answer, type Asked, collectionOf, problemOf, serve } from './__fixtures__/service'
 import { App } from './app'
-import type { UIConfig } from './config'
+import { ConfigFault } from './components/config-fault'
+import { ConfigError, type UIConfig } from './config'
+import { reloadToSignIn } from './logic/reload'
+
+vi.mock('./logic/reload', () => ({ reloadToSignIn: vi.fn(() => false) }))
 
 const config: UIConfig = golden
+const record = exchanges.record.response.body
+const rows = exchanges['list-page-1'].response.body
 
 /** A wide window: no query matches. */
 beforeEach(() => {
-  window.matchMedia = () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }) as unknown as MediaQueryList
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }))
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
 })
 
 afterEach(() => {
   cleanup()
-  Reflect.deleteProperty(window, 'matchMedia')
+  vi.unstubAllGlobals()
+  vi.mocked(reloadToSignIn).mockClear()
 })
 
-function open(path: string) {
-  window.history.replaceState(null, '', path)
-  render(<App config={config} />)
+/** The orders of the example app; every other list is empty. */
+const service = ({ path }: Asked): Answer => {
+  if (path === '/orders') return { body: rows }
+  if (path.startsWith('/orders/')) return { body: record }
+  return collectionOf(path, [{ name: 'name', type: 'string', title: true }], [])
 }
 
+function open(path: string, answer: (asked: Asked) => Answer = service, with_: UIConfig = config) {
+  window.history.replaceState(null, '', path)
+  const { transport } = serve(answer)
+  render(<App config={with_} transport={transport} />)
+}
+
+const title = () => screen.getByRole('heading', { level: 1 }).textContent
+const trail = () => screen.getByRole('navigation', { name: 'Where you are' }).textContent
+
 describe('App', () => {
-  it('draws the page of the address in the shell, with the menu of the config', () => {
+  it('draws the list of the address in the shell, under the name the menu gives it', () => {
     open('/app/purchase_orders')
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('List of purchase_orders')
-    expect(screen.getByRole('link', { name: 'Purchase orders' }).getAttribute('aria-current')).toBe('page')
-    expect(screen.getByRole('main').contains(screen.getByRole('heading', { level: 1 }))).toBe(true)
+    expect(title()).toBe('Purchase orders')
+    expect(within(screen.getByRole('navigation', { name: 'Main menu' })).getByRole('link', { name: 'Purchase orders' }).getAttribute('aria-current')).toBe('page')
+    expect(document.title).toBe('Purchase orders · Northwind Orders')
   })
 
-  it('does not hide a page that the menu does not list: its screen is drawn and the API answers for it', () => {
-    open('/app/secrets/1f2e/edit')
-    expect(screen.queryByRole('link', { name: /secrets/i })).toBeNull()
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Edit record 1f2e of secrets')
+  it('says where a record is by its name, with a link back to its list, in the header and in the title of the tab', async () => {
+    open(`/app/orders/${record.id}`)
+    await waitFor(() => {
+      expect(trail()).toBe('OrdersSO-1')
+    })
+    expect(within(screen.getByRole('navigation', { name: 'Where you are' })).getAllByRole('link')[0]?.getAttribute('href')).toBe('/app/orders')
+    expect(document.title).toBe('SO-1 · Northwind Orders')
   })
 
-  it('draws the declared pages, the home page, and a page that does not exist', () => {
-    open('/app/reports')
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Page /reports')
-    cleanup()
+  it('leads from the first page to the first list of the application, with no entry of its own in the history', () => {
+    const before = window.history.length
     open('/app')
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Home')
-    cleanup()
-    open('/app/orders/a%2Fb')
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('This page does not exist')
-    cleanup()
-    open('/login')
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('This page does not exist')
-  })
-
-  it('follows a click on the menu and the back button, with no page load', () => {
-    open('/app')
-    fireEvent.click(screen.getByRole('link', { name: 'Purchase orders' }))
     expect(window.location.pathname).toBe('/app/purchase_orders')
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('List of purchase_orders')
-    expect(document.activeElement).toBe(screen.getByRole('main'))
+    expect(window.history.length).toBe(before)
+    expect(document.activeElement).toBe(document.body) // nothing was done yet: the first Tab is the skip link
+  })
+
+  it('says why the first page has no list, and what to do', () => {
+    open('/app', service, { ...config, menus: [] })
+    expect(title()).toBe('Nothing is shared with you yet')
+    expect(screen.getByRole('button', { name: 'Load the page again' })).toBeTruthy()
+    cleanup()
+    open('/app', service, { ...config, menus: [], resources: {} })
+    expect(title()).toBe('This app has no resources yet')
+  })
+
+  it('has a screen for an address that does not exist, a form that is not there yet among them, with a way out', () => {
+    for (const path of ['/app/orders/a%2Fb', '/login', '/app/orders/new', `/app/orders/${record.id}/edit`, '/app/reports']) {
+      open(path)
+      expect(title(), path).toBe('This page does not exist')
+      expect(screen.getByRole('link', { name: 'Go to the first page' })).toBeTruthy()
+      cleanup()
+    }
+  })
+
+  it('does not hide a list that the menu does not hold: its screen is drawn and the API answers for it', async () => {
+    open('/app/secrets', () => problemOf(403, 'Forbidden', 'You may not list the secrets.'))
+    expect((await screen.findByRole('alert')).textContent).toContain('You may not list the secrets.')
+  })
+
+  it('sends a person whose session ended to the login by a page load, and offers it when that was done a moment ago', async () => {
+    open('/app/orders', () => problemOf(401, 'Unauthorized', 'This path needs a session.', 'unauthorized'))
+    expect((await screen.findByRole('link', { name: 'Sign in' })).getAttribute('href')).toBe('/app/orders')
+    expect(reloadToSignIn).toHaveBeenCalledOnce()
+  })
+
+  it('never loads the page again for a read beside it: the names of a list whose service says 401', async () => {
+    open('/app/orders', (asked) => (asked.path === '/customers' ? problemOf(401, 'Unauthorized', 'x', 'unauthorized') : service(asked)))
+    expect(await screen.findAllByText('Unavailable')).toHaveLength(2)
+    expect(reloadToSignIn).not.toHaveBeenCalled()
+  })
+
+  it('draws no control the documents grant, because no screen runs one yet', async () => {
+    expect(Object.keys(record._controls)).toEqual(expect.arrayContaining(['patch', 'delete']))
+    for (const path of ['/app/orders', `/app/orders/${record.id}`]) {
+      open(path)
+      await screen.findByRole(path === '/app/orders' ? 'table' : 'article')
+      expect(screen.queryByRole('link', { name: /edit|delete|patch|restore/i })).toBeNull()
+      expect(screen.queryByRole('button', { name: /edit|delete|patch|restore/i })).toBeNull()
+      cleanup()
+    }
+  })
+
+  it('follows a click on the menu and the back button with no page load, and gives the focus to the new page', () => {
+    open('/app/orders', service, { ...config, menus: [{ group: '', system: false, links: [{ path: '/orders', label: 'Orders' }, { path: '/customers', label: 'Customers' }] }] })
+    fireEvent.click(screen.getByRole('link', { name: 'Customers' }))
+    expect(window.location.pathname).toBe('/app/customers')
+    expect(title()).toBe('Customers')
+    expect(document.activeElement?.id).toBe('content')
     act(() => {
-      window.history.replaceState(null, '', '/app')
+      window.history.replaceState(null, '', '/app/orders')
       window.dispatchEvent(new PopStateEvent('popstate'))
     })
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Home')
+    expect(title()).toBe('Orders')
+  })
+})
+
+describe('ConfigFault', () => {
+  it('names the two versions and what to build again, or the field that is not readable', () => {
+    render(<ConfigFault error={new ConfigError('version', '1', '7')} />)
+    expect(screen.getByRole('alert').textContent).toContain('for version 7 of the interface, and the interface it ships reads version 1')
+    expect(screen.getByRole('alert').textContent).toContain('Build the app again')
+    cleanup()
+    render(<ConfigFault error={new ConfigError('menus[0].links', 'an array')} />)
+    expect(screen.getByRole('alert').textContent).toContain('not readable at menus[0].links: expected an array')
   })
 })

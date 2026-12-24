@@ -1,0 +1,58 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// A document read through the SDK for a screen: loading, the document, or the problem the API answered with. It is one read, started when the
+// address changes and given up when the screen goes (`AbortSignal`), the one effect a screen needs to synchronise with the server.
+import { useCallback, useEffect, useState } from 'react'
+import { t } from '../i18n'
+import type { Hypermedia, Problem, Result } from '../sdk'
+import { useHypermedia } from './client'
+import { reloadToSignIn } from './reload'
+
+export type Loaded<T> =
+  | { readonly state: 'loading' }
+  | { readonly state: 'ready'; readonly data: T }
+  /** `again` reads once more: the way out of a failure that may pass. */
+  | { readonly state: 'failed'; readonly problem: Problem; readonly again: () => void }
+
+/** What a screen says when the service could not be reached at all (the SDK throws for that, and only for that). */
+export function unreachable(): Problem {
+  return { code: 'unreadable', status: 0, title: t('problem.network'), detail: t('problem.retry') }
+}
+
+type Outcome<T> = Result<T> | 'unreachable'
+
+/**
+ * `path` is a path the app builds (`/orders/<id>`), which the SDK puts behind the base of the API; `read` is async, so a path the SDK refuses is a
+ * failed screen, not a throw in the effect. `read` must be the same function at every render (declare it outside the component): a new one
+ * would read again.
+ *
+ * A 401 of this read, the one the screen is for, loads the page again: with no session the server then sends the person to the login and back here.
+ * It does so once in ten seconds (`reloadToSignIn`); a second 401 is shown. A read beside it (the name of a Ref, a next page) never reloads.
+ */
+export function useLoad<T>(path: string, read: (hm: Hypermedia, path: string, signal: AbortSignal) => Promise<Result<T>>): Loaded<T> {
+  const hm = useHypermedia()
+  const [attempt, setAttempt] = useState(0)
+  const [done, setDone] = useState<{ readonly path: string; readonly attempt: number; readonly outcome: Outcome<T> }>()
+  const again = useCallback(() => {
+    setAttempt((n) => n + 1)
+  }, [])
+  useEffect(() => {
+    const control = new AbortController()
+    const settle = (outcome: Outcome<T>) => {
+      if (control.signal.aborted) return
+      if (outcome !== 'unreachable' && !outcome.ok && outcome.kind === 'unauthorized' && reloadToSignIn()) return
+      setDone({ path, attempt, outcome })
+    }
+    read(hm, path, control.signal).then(settle, () => {
+      settle('unreachable')
+    })
+    return () => {
+      control.abort()
+    }
+  }, [hm, path, attempt, read])
+  if (done?.path !== path || done.attempt !== attempt) return { state: 'loading' }
+  const { outcome } = done
+  if (outcome === 'unreachable') return { state: 'failed', problem: unreachable(), again }
+  return outcome.ok ? { state: 'ready', data: outcome.data } : { state: 'failed', problem: outcome.problem, again }
+}

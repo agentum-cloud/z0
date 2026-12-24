@@ -39,8 +39,8 @@ func TestAPersonWhoMayNotListAResourceGetsNeitherItsPathNorItsTitle(t *testing.T
 func TestTwoPeopleAskingTogetherNeverShareAMenu(t *testing.T) {
 	s := newMenuSite(t)
 	want := map[string][]string{
-		"accountant": {"/invoice_rows", "/memo_rows", "/note_rows", "/order_rows", "/ui_appearances", "/ui_themes"},
-		"clerk":      {"/memo_rows", "/note_rows", "/order_rows", "/ui_appearances", "/ui_themes"},
+		"accountant": {"/invoice_rows", "/memo_rows", "/note_rows", "/order_rows"},
+		"clerk":      {"/memo_rows", "/note_rows", "/order_rows"},
 	}
 	var wg sync.WaitGroup
 	failures := make(chan string, 1000)
@@ -69,7 +69,7 @@ func TestTwoPeopleAskingTogetherNeverShareAMenu(t *testing.T) {
 				_ = res.Body.Close()
 				m := configIn.FindStringSubmatch(string(b))
 				var doc struct{ Menus []menuGroup }
-				if res.StatusCode != 200 || m == nil || json.Unmarshal([]byte(m[1]), &doc) != nil || len(doc.Menus) != 1 {
+				if res.StatusCode != 200 || m == nil || json.Unmarshal([]byte(m[1]), &doc) != nil || len(doc.Menus) != 2 {
 					failures <- who + ": no menu in the page"
 					return
 				}
@@ -91,6 +91,7 @@ func TestTwoPeopleAskingTogetherNeverShareAMenu(t *testing.T) {
 }
 
 type menuGroup struct {
-	Group string
-	Links []menuLink
+	Group  string
+	System bool
+	Links  []menuLink
 }

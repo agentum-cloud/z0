@@ -7,14 +7,14 @@ import en from './locales/en.json'
 
 describe('t', () => {
   it('reads the English catalogue and fills the variables', () => {
-    expect(t('page.list', { plural: 'orders' })).toBe('List of orders')
-    expect(t('page.record', { id: '42', plural: 'orders' })).toBe('Record 42 of orders')
+    expect(t('list.table', { plural: 'orders' })).toBe('Records of orders')
+    expect(t('fault.field', { at: 'menus', expected: 'an array' })).toContain('not readable at menus: expected an array')
   })
 
   it('picks the plural form of the count', () => {
-    expect(t('menu.entries', { count: 1 })).toBe('1 section')
-    expect(t('menu.entries', { count: 0 })).toBe('0 sections')
-    expect(t('menu.entries', { count: 7 })).toBe('7 sections')
+    expect(t('list.count', { count: 1 })).toBe('1 row')
+    expect(t('list.count', { count: 0 })).toBe('0 rows')
+    expect(t('list.count', { count: 7 })).toBe('7 rows')
   })
 
   it('shows the key of a text the catalogue does not have, and never throws', () => {
@@ -25,13 +25,13 @@ describe('t', () => {
   })
 
   it('leaves a variable the call did not give, and reads only the variables it was given', () => {
-    expect(t('page.list')).toBe('List of {plural}')
-    expect(t('page.list', { plural: 'constructor' })).toBe('List of constructor')
-    expect(t('page.custom', { path: '<b>x</b>' })).toBe('Page <b>x</b>')
+    expect(t('list.table')).toBe('Records of {plural}')
+    expect(t('list.table', { plural: 'constructor' })).toBe('Records of constructor')
+    expect(t('list.table', { plural: '<b>x</b>' })).toBe('Records of <b>x</b>')
   })
 
   it('keeps the keys of the catalogue in one shape: area.name, with a plural suffix where a count is shown', () => {
-    for (const key of Object.keys(en)) expect(key).toMatch(/^[a-z]+\.[a-z]+(_one|_other)?$/)
+    for (const key of Object.keys(en)) expect(key).toMatch(/^[a-z]+(\.[a-z-]+){1,2}(_one|_other)?$/)
   })
 })
 

@@ -8,29 +8,35 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"path"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/agentum-cloud/z0"
 )
 
-// menuEntry is one place the default menu may offer: the link, the group it sits in ("" for the default menu, which declares none) and the
+// menuEntry is one place the menu may offer: the link, whether it is one of the application's own places or of the group of the system, and the
 // resource the viewer must be allowed to list for it to be shown.
 type menuEntry struct {
 	resource string
-	group    string
+	system   bool
 	link     linkConfig
 }
 
-// menuEntries is every entry the application's default menu may hold, one for each resource that has a list route, in the order of the
-// paths. The link is the path of the list under the prefix and the title is the Comment of the resource, else its plural made readable. It
-// holds no viewer: who sees which entry is [UI.menus].
-func menuEntries(ops []z0.Operation) []menuEntry {
+// ownTitles are the titles of this module's two resources, which it knows by name because they are its own. They are the system's wherever the
+// application lists them: [New] reads the base theme from its list.
+var ownTitles = map[string]string{"ui_theme": "Themes", "ui_appearance": "Theme in force"}
+
+// menuEntries is every entry of the application's own resources, those named in own, one for each that has a list route, in the order of the
+// paths; ops holds core's too, which are the system's. The link is the path of the list under the prefix and the title is the Comment of the
+// resource, else its plural made readable. It holds no viewer: who sees which entry is [menusAs].
+func menuEntries(ops []z0.Operation, own []string) []menuEntry {
 	var entries []menuEntry
 	for _, op := range ops {
-		if op.Op != z0.OpList || op.Resource == "" || strings.Count(op.Path, "/") != 1 || strings.ContainsAny(op.Path, "{}") {
+		if op.Op != z0.OpList || !slices.Contains(own, op.Resource) || strings.Count(op.Path, "/") != 1 || strings.ContainsAny(op.Path, "{}") || ownTitles[op.Resource] != "" {
 			continue // a list of a part of a record is not a place of its own
 		}
 		title := op.Description
@@ -40,6 +46,45 @@ func menuEntries(ops []z0.Operation) []menuEntry {
 		entries = append(entries, menuEntry{resource: op.Resource, link: linkConfig{Path: op.Path, Label: title}})
 	}
 	return entries
+}
+
+// systemOf gives the entries of every resource of the app that [New] was not given: core's own and those of the plugins. The app says which they
+// are (the entry document of its API, docs/hypermedia.md section 3.1), so no list of names is kept here. It is asked once, by the first request, and
+// kept, because the resources of an app do not change while it runs; an answer that is not one is logged and asked again by the next request.
+func (u *UI) systemOf(api http.Handler) func(*http.Request) []menuEntry {
+	var mu sync.Mutex
+	var kept []menuEntry
+	return func(r *http.Request) []menuEntry {
+		mu.Lock()
+		defer mu.Unlock()
+		if kept != nil {
+			return kept
+		}
+		var entry struct {
+			Links struct {
+				Item []struct{ Name, Href string }
+			} `json:"_links"`
+		}
+		if !readAs(r, api, "/", "application/vnd.z0+json", &entry) {
+			slog.WarnContext(r.Context(), "ui: the menu could not read the resources of the app, so it has no group of the system")
+			return nil
+		}
+		found := []menuEntry{}
+		for _, item := range entry.Links.Item {
+			plural := path.Base(item.Href) // the href may carry the base path of the service, which the paths of the pages do not
+			title := ownTitles[item.Name]
+			if title == "" {
+				if _, own := u.config.Resources[item.Name]; own {
+					continue
+				}
+				title = readable(plural)
+			}
+			found = append(found, menuEntry{resource: item.Name, system: true, link: linkConfig{Path: "/" + plural, Label: title}})
+		}
+		slices.SortFunc(found, func(a, b menuEntry) int { return strings.Compare(a.link.Label, b.link.Label) })
+		kept = found
+		return kept
+	}
 }
 
 // readable makes a plural a person can read in a menu: "purchase_orders" is "Purchase orders".
@@ -52,22 +97,13 @@ func readable(plural string) string {
 	return string(unicode.ToUpper(r)) + s[n:]
 }
 
-// menus is the menu of the person who asked: the entries whose resource the rules let them list, in groups. Each resource is asked once for
-// the request. A request with no principal (a page is never reached without one) and a question that cannot be answered show nothing; a
-// question that fails for a reason other than a refusal (the database, a cancelled context) is logged, with the name of the resource only.
-func (u *UI) menus(r *http.Request) []menuConfig {
-	p, ok := z0.PrincipalFrom(r.Context())
-	if !ok {
-		return []menuConfig{}
-	}
-	return u.menusAs(r.Context(), p, z0.Allowed)
-}
-
-// menusAs is [UI.menus] for p, with the question to ask ([z0.Allowed]) given.
-func (u *UI) menusAs(ctx context.Context, p z0.Principal, ask func(context.Context, z0.Request, z0.Principal) error) []menuConfig {
+// menusAs is the menu of p: the entries whose resource the rules let p list, the application's own first and then the group of the system, each
+// absent when it holds nothing. Each resource is asked once for the request, with ask ([z0.Allowed]). A question that cannot be answered shows
+// nothing; one that fails for a reason other than a refusal (the database, a cancelled context) is logged, with the name of the resource only.
+func menusAs(ctx context.Context, p z0.Principal, entries []menuEntry, ask func(context.Context, z0.Request, z0.Principal) error) []menuConfig {
 	menus := []menuConfig{}
 	may := map[string]bool{}
-	for _, e := range u.entries {
+	for _, e := range entries {
 		allowed, asked := may[e.resource]
 		if !asked {
 			err := ask(ctx, z0.Request{Resource: e.resource, Op: z0.OpList}, p)
@@ -80,9 +116,9 @@ func (u *UI) menusAs(ctx context.Context, p z0.Principal, ask func(context.Conte
 		if !allowed {
 			continue
 		}
-		i := slices.IndexFunc(menus, func(m menuConfig) bool { return m.Group == e.group })
+		i := slices.IndexFunc(menus, func(m menuConfig) bool { return m.System == e.system })
 		if i < 0 {
-			menus = append(menus, menuConfig{Group: e.group, Links: []linkConfig{}})
+			menus = append(menus, menuConfig{System: e.system, Links: []linkConfig{}})
 			i = len(menus) - 1
 		}
 		menus[i].Links = append(menus[i].Links, e.link)

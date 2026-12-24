@@ -2,203 +2,191 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { MenuConfig } from '../config'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import golden from '../../../testdata/config.golden.json'
+import type { MenuConfig, UIConfig } from '../config'
 import { PrefixContext } from '../router'
-import type { Layout } from './layout'
+import { cleanMenu, initials, isCurrent } from './menu'
 import { Shell } from './shell'
 
-// jsdom has no modal dialog: a test that draws the sheet puts stubs on the prototype, and they go back as they were after each test.
-const dialogOriginals = ['showModal', 'close'].map((name) => [name, Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, name)] as const)
+const OWN: MenuConfig = { group: '', system: false, links: [{ path: '/customers', label: 'Customers' }, { path: '/orders', label: 'Orders' }] }
+const SYSTEM: MenuConfig = { group: '', system: true, links: [{ path: '/decisions', label: 'Decisions' }] }
+
+let width = 1200
+
+// jsdom lays nothing out: the width is what `matchMedia` answers, and Radix measures with an observer that never fires. The cookies are a map of names.
+beforeEach(() => {
+  width = 1200
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: width < Number(/width < (\d+)px/.exec(query)?.[1] ?? 0), addEventListener: () => undefined, removeEventListener: () => undefined }))
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  document.documentElement.className = ''
+})
 
 afterEach(() => {
   cleanup()
-  for (const [name, descriptor] of dialogOriginals) {
-    if (descriptor === undefined) Reflect.deleteProperty(HTMLDialogElement.prototype, name)
-    else Object.defineProperty(HTMLDialogElement.prototype, name, descriptor)
-  }
+  vi.unstubAllGlobals()
+  for (const cookie of ['sidebar_state', 'z0_mode']) document.cookie = `${cookie}=; path=/; max-age=0`
 })
 
-const GROUPS: MenuConfig[] = [
-  { group: 'Lookup', links: [{ path: '/customers', label: 'Customers' }, { path: '/products', label: 'Products' }] },
-  { group: 'Operations', links: [{ path: '/orders', label: 'Orders' }, { path: '/invoices', label: 'Invoices' }, { path: '/payments', label: 'Payments' }] },
-]
-
-/** Six destinations: one more than a phone's bar holds. */
-const MANY: MenuConfig[] = [...GROUPS, { group: 'Reports', links: [{ path: '/reports', label: 'Reports' }] }]
-
-function shell(layout: Layout, path = '/', groups: MenuConfig[] = GROUPS, logout?: string) {
+function shell({ path = '/orders', menus = [OWN, SYSTEM], ...more }: { path?: string; menus?: MenuConfig[] } & Partial<UIConfig> = {}) {
+  const config: UIConfig = { ...golden, ...more }
   return render(
     <PrefixContext value="/app">
-      <Shell layout={layout} groups={groups} path={path} logout={logout}>
+      <Shell config={config} menus={menus} path={path} trail={{ title: 'Orders' }}>
         <h1>content</h1>
       </Shell>
     </PrefixContext>,
   )
 }
 
-/** What a Tab key visits, in order: the focusable elements in document order (nothing here sets a positive tabindex). */
-const tabOrder = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLElement>('a[href], button, [tabindex]:not([tabindex="-1"])')).map((e) => e.textContent)
+const system = () => screen.getByRole('button', { name: 'System' })
 
-describe('Shell on a wide screen', () => {
-  it('draws the sidebar with the groups, and the skip link comes first and leads to main', () => {
-    const { container } = shell('wide')
-    expect(tabOrder(container)).toEqual(['Skip to the content', 'Customers', 'Products', 'Orders', 'Invoices', 'Payments'])
-    const skip = screen.getByRole('link', { name: 'Skip to the content' })
-    expect(skip.getAttribute('href')).toBe('#main')
-    expect(screen.getByRole('main').id).toBe('main')
-    expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Lookup', 'Operations'])
-    expect(screen.getByRole('navigation', { name: 'Main menu' })).toBeTruthy()
+describe('the shell on a desk', () => {
+  it('begins with the skip link, and says the name of the application and where the person is', () => {
+    const { container } = shell()
+    expect(container.querySelector('a')?.getAttribute('href')).toBe('#content')
+    expect(container.querySelector('#content')?.contains(screen.getByRole('heading', { level: 1 }))).toBe(true)
+    expect(screen.getByRole('link', { name: 'Northwind Orders' }).getAttribute('href')).toBe('/app/')
+    expect(within(screen.getByRole('navigation', { name: 'Where you are' })).getByText('Orders')).toBeTruthy()
   })
 
-  it('marks the page shown with aria-current="page", and only that one; the section it is in gets "true"', () => {
-    const marked = (value: string) => screen.getAllByRole('link').filter((a) => a.getAttribute('aria-current') === value).map((a) => a.textContent)
-    const { unmount } = shell('wide', '/orders')
+  it('marks the page shown with aria-current="page", and the list a record is in with "true"', () => {
+    const marked = (value: string) => within(screen.getByRole('navigation', { name: 'Main menu' })).getAllByRole('link').filter((a) => a.getAttribute('aria-current') === value).map((a) => a.textContent)
+    shell()
     expect(marked('page')).toEqual(['Orders'])
-    expect(marked('true')).toEqual([])
-    unmount()
-    shell('wide', '/orders/42')
+    cleanup()
+    shell({ path: '/orders/42' })
     expect(marked('page')).toEqual([])
     expect(marked('true')).toEqual(['Orders'])
   })
 
-  it('moves the focus with the arrow keys, Home and End, and leaves other keys alone', () => {
-    shell('wide')
-    const links = ['Customers', 'Products', 'Orders', 'Invoices', 'Payments'].map((name) => screen.getByRole('link', { name }))
-    links[0]?.focus()
-    const press = (key: string, init: KeyboardEventInit = {}) => fireEvent.keyDown(document.activeElement ?? document.body, { key, ...init })
-    press('ArrowDown')
-    expect(document.activeElement).toBe(links[1])
-    press('ArrowDown')
-    expect(document.activeElement).toBe(links[2])
-    press('ArrowUp')
-    expect(document.activeElement).toBe(links[1])
-    press('End')
-    expect(document.activeElement).toBe(links[4])
-    press('ArrowDown')
-    expect(document.activeElement).toBe(links[0])
-    press('ArrowUp')
-    expect(document.activeElement).toBe(links[4])
-    press('Home')
-    expect(document.activeElement).toBe(links[0])
-    expect(press('a')).toBe(true)
-    expect(press('ArrowDown', { ctrlKey: true })).toBe(true)
-    expect(document.activeElement).toBe(links[0])
+  it('has the group of the system closed at first, open when the page is in it, and none when there is nothing in it', () => {
+    shell()
+    expect(system().getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('link', { name: 'Decisions' })).toBeNull()
+    fireEvent.click(system())
+    expect(screen.getByRole('link', { name: 'Decisions' }).getAttribute('href')).toBe('/app/decisions')
+    cleanup()
+    shell({ path: '/decisions/7' })
+    expect(system().getAttribute('aria-expanded')).toBe('true')
+    cleanup()
+    shell({ menus: [OWN] })
+    expect(screen.queryByRole('button', { name: 'System' })).toBeNull()
   })
 
-  it('draws a hostile label as text and never an address that leaves the app', () => {
-    const hostile: MenuConfig[] = [
-      {
-        group: '<script>alert(1)</script>',
-        links: [
-          { path: '/orders', label: '<img src=x onerror=alert(1)>' },
-          { path: 'javascript:alert(1)', label: 'js' },
-          { path: '//evil.example/x', label: 'evil' },
-          { path: '/../login', label: 'climb' },
-        ],
-      },
-    ]
-    const { container } = shell('wide', '/', hostile)
-    expect(container.querySelector('img, script')).toBeNull()
-    expect(screen.getByText('<img src=x onerror=alert(1)>')).toBeTruthy()
-    const hrefs = screen.getAllByRole('link').map((a) => a.getAttribute('href'))
-    expect(hrefs).toEqual(['#main', '/app/orders'])
+  it('folds to its icons and back, and the group of the system opens the sidebar when it is folded', () => {
+    shell()
+    const sidebar = () => document.querySelector('[data-slot="sidebar"]')?.getAttribute('data-state')
+    const toggle = document.querySelector<HTMLElement>('[data-sidebar="trigger"]')
+    if (toggle === null) throw new Error('no button of the menu')
+    fireEvent.click(toggle)
+    expect([sidebar(), toggle.getAttribute('aria-expanded')]).toEqual(['collapsed', 'false'])
+    fireEvent.click(system())
+    expect([sidebar(), system().getAttribute('aria-expanded')]).toEqual(['expanded', 'true'])
   })
 
-  it('draws no menu from groups that hold nothing a person may open', () => {
-    shell('wide', '/', [])
-    expect(screen.queryAllByRole('link').map((a) => a.textContent)).toEqual(['Skip to the content'])
+  it('draws a hostile label as text', () => {
+    shell({ menus: [{ ...OWN, links: [{ path: '/x', label: '<img src=x onerror=alert(1)>' }] }] })
+    expect(document.querySelector('img')).toBeNull()
+    expect(screen.getByRole('link', { name: '<img src=x onerror=alert(1)>' })).toBeTruthy()
   })
 })
 
-describe('Shell sign-out link', () => {
-  it('draws a plain anchor to the path the config gives, after the menu, and none when the config gives none', () => {
-    const { unmount } = shell('wide', '/', GROUPS, '/end_session')
-    const out = screen.getByRole('link', { name: 'Sign out' })
-    expect(out.getAttribute('href')).toBe('/end_session') // not under the prefix: the application's own page, followed by the browser
-    expect(out.getAttribute('onclick')).toBeNull()
-    expect(screen.getAllByRole('link').at(-1)).toBe(out)
-    unmount()
-    shell('wide')
-    expect(screen.queryByRole('link', { name: 'Sign out' })).toBeNull()
+describe('the shell on a phone', () => {
+  const open = () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Open or close the menu' }))
+    return screen.getByRole('dialog')
+  }
+
+  it('has no sidebar until the button opens the sheet, and a click on a link closes it', async () => {
+    width = 390
+    shell()
+    expect(screen.queryByRole('navigation', { name: 'Main menu' })).toBeNull()
+    fireEvent.click(within(open()).getByRole('link', { name: 'Customers' }))
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
   })
 
-  it('draws no link for an address that leaves the application', () => {
-    for (const bad of ['javascript:alert(1)', '//evil.example/x', 'https://evil.example/x', '/a b', '']) {
-      const { unmount } = shell('wide', '/', GROUPS, bad)
-      expect(screen.queryByRole('link', { name: 'Sign out' }), bad).toBeNull()
-      unmount()
+  it('gives the focus back to its button when the sheet is closed with Escape', async () => {
+    width = 390
+    shell()
+    fireEvent.keyDown(open(), { key: 'Escape' })
+    await waitFor(() => {
+      expect(document.activeElement?.getAttribute('data-sidebar')).toBe('trigger')
+    })
+  })
+
+  it('takes the width at which the menu is a sheet from the config', () => {
+    width = 900
+    shell({ breakpoint: 1024 })
+    expect(document.querySelector('[data-slot="sidebar"]')).toBeNull()
+    cleanup()
+    width = 700
+    shell({ breakpoint: 600 })
+    expect(document.querySelector('[data-slot="sidebar"]')).toBeTruthy()
+  })
+
+  it('keeps the person and the theme in reach when the menu holds nothing', () => {
+    width = 390
+    shell({ menus: [] })
+    expect(within(open()).getByRole('button', { name: /Ada Lovelace/ })).toBeTruthy()
+  })
+})
+
+describe('the person at the foot', () => {
+  const menu = () => {
+    fireEvent.keyDown(screen.getByRole('button', { name: /Ada Lovelace/ }), { key: 'Enter' })
+    return screen.getByRole('menu')
+  }
+
+  it('sets the theme at once and keeps it in the cookie', () => {
+    shell()
+    expect(within(menu()).getAllByRole('menuitemradio').map((item) => [item.textContent, item.getAttribute('aria-checked')])).toEqual([
+      ['Light', 'false'],
+      ['Dark', 'false'],
+      ['System', 'true'],
+    ])
+    const jar = vi.spyOn(document, 'cookie', 'set')
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Dark' }))
+    expect(document.documentElement.className).toBe('dark')
+    expect(jar).toHaveBeenCalledWith(expect.stringMatching(/^z0_mode=dark; Path=\/app; /))
+    jar.mockRestore()
+  })
+
+  it('signs out by a plain link of the application, and has none when the application gave none or one that is no path of it', () => {
+    shell()
+    expect(within(menu()).getByRole('menuitem', { name: 'Sign out' }).getAttribute('href')).toBe('/end_session')
+    for (const logout of [undefined, 'javascript:alert(1)', '//evil.example/x']) {
+      cleanup()
+      const config: UIConfig = { ...golden }
+      delete config.logout
+      render(
+        <PrefixContext value="/app">
+          <Shell config={logout === undefined ? config : { ...config, logout }} menus={[OWN]} path="/orders" trail={{ title: 'Orders' }}>
+            x
+          </Shell>
+        </PrefixContext>,
+      )
+      expect(within(menu()).queryByRole('menuitem', { name: 'Sign out' })).toBeNull()
     }
   })
-
-  it('keeps its name for a screen reader on the rail, and is in the sheet of a phone that has few destinations', () => {
-    const { unmount } = shell('rail', '/', GROUPS, '/end_session')
-    expect(screen.getByRole('link', { name: 'Sign out' }).getAttribute('title')).toBe('Sign out')
-    unmount()
-    Object.assign(HTMLDialogElement.prototype, { showModal: vi.fn(), close: vi.fn() })
-    shell('phone', '/', [{ group: 'Operations', links: GROUPS[1]?.links.slice(0, 2) ?? [] }], '/end_session')
-    expect(screen.getByRole('button', { name: 'More' })).toBeTruthy()
-    const sheet = screen.getByLabelText('All sections', { selector: 'dialog' }) // closed: not in the accessibility tree yet
-    expect(within(sheet).getByRole('link', { name: 'Sign out', hidden: true }).getAttribute('href')).toBe('/end_session')
-  })
-
-  it('draws no heading for the group of the default menu, which has no name', () => {
-    shell('wide', '/', [{ group: '', links: [{ path: '/orders', label: 'Orders' }] }])
-    expect(screen.queryAllByRole('heading', { level: 2 })).toEqual([])
-    expect(screen.getByRole('link', { name: 'Orders' })).toBeTruthy()
-  })
 })
 
-describe('Shell as an icon rail', () => {
-  it('keeps every label for a screen reader and as the title, and shows a glyph', () => {
-    shell('rail')
-    const orders = screen.getByRole('link', { name: 'Orders' })
-    expect(orders.getAttribute('title')).toBe('Orders')
-    expect(within(orders).getByText('O').getAttribute('aria-hidden')).toBe('true')
-    expect(within(orders).getByText('Orders').className).toContain('sr-only')
-    expect(screen.getAllByRole('heading', { level: 2, hidden: true }).every((h) => h.className.includes('sr-only'))).toBe(true)
-  })
-})
-
-describe('Shell on a phone', () => {
-  it('has no sidebar, a bar of four tabs and More when the menu is longer than five', () => {
-    shell('phone', '/products', MANY)
-    expect(screen.queryByRole('navigation', { name: 'Main menu' })).toBeNull()
-    const bar = screen.getByRole('navigation', { name: 'Main sections' })
-    expect(within(bar).getAllByRole('link').map((a) => a.textContent)).toEqual(['Customers', 'Products', 'Orders', 'Invoices'])
-    expect(within(bar).getByRole('link', { name: 'Products' }).getAttribute('aria-current')).toBe('page')
-    expect(within(bar).getByRole('button', { name: 'More' })).toBeTruthy()
+describe('the menu', () => {
+  it('drops a link that leads out of the app and a group left empty, and keeps the order', () => {
+    const link = (path: string) => ({ path, label: path.slice(1) })
+    const hostile = { group: 'Hostile', system: false, links: [link('/../login'), link('/a\\b')] }
+    const mixed = { group: 'Lookup', system: false, links: [link('/customers'), link('//evil.example'), { path: 'javascript:alert(1)', label: 'x' }] }
+    expect(cleanMenu('/app', [mixed, hostile, SYSTEM])).toEqual([{ ...mixed, links: [link('/customers')] }, SYSTEM])
   })
 
-  it('opens the whole menu in a sheet from More, and closes it when a link is followed', () => {
-    const showModal = vi.fn(function (this: HTMLDialogElement) {
-      this.setAttribute('open', '')
-    })
-    const close = vi.fn(function (this: HTMLDialogElement) {
-      this.removeAttribute('open')
-    })
-    Object.assign(HTMLDialogElement.prototype, { showModal, close })
-    window.history.replaceState(null, '', '/app')
-    shell('phone', '/', MANY)
-    fireEvent.click(screen.getByRole('button', { name: 'More' }))
-    expect(showModal).toHaveBeenCalledTimes(1)
-    const sheet = screen.getByRole('dialog', { name: 'All sections' })
-    expect(within(sheet).getAllByRole('link').map((a) => a.textContent)).toEqual(['Customers', 'Products', 'Orders', 'Invoices', 'Payments', 'Reports'])
-    fireEvent.click(within(sheet).getByRole('link', { name: 'Payments' }))
-    expect(close).toHaveBeenCalledTimes(1)
-    expect(window.location.pathname).toBe('/app/payments')
+  it('is not in a list whose name only begins the same way', () => {
+    expect(isCurrent({ path: '/orders', label: 'Orders' }, '/orders_archive')).toBeUndefined()
   })
 
-  it('has no More button when five destinations fit the bar', () => {
-    shell('phone', '/', [{ group: 'Operations', links: GROUPS[1]?.links.slice(0, 2) ?? [] }])
-    expect(screen.queryByRole('button', { name: 'More' })).toBeNull()
-  })
-})
-
-describe('the dialog stubs', () => {
-  // The tests above stub the prototype; this one runs after them in the file and finds it as it was.
-  it('do not outlive the test that made them', () => {
-    for (const [name, descriptor] of dialogOriginals) expect(Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, name), name).toEqual(descriptor)
+  it('shortens a name to its first and last letters, whole characters', () => {
+    expect(['Ada Lovelace', 'Nguyễn Thị Ánh', 'ada@example.com', 'ada.lovelace@example.com', '\u{1F600} x', 'orders', ''].map(initials)).toEqual(['AL', 'NÁ', 'A', 'AL', '\u{1F600}X', 'O', ''])
   })
 })

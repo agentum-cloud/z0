@@ -73,9 +73,10 @@ function subscribe(listener: () => void): () => void {
   }
 }
 
-/** Goes to `href`, an address `toHref` made: the history gets an entry and every `useLocation` reads again. */
-export function navigate(href: string): void {
-  window.history.pushState(null, '', href)
+/** Goes to `href`, an address `toHref` made: the history gets an entry (or, with `replace`, the one it is on) and every `useLocation` reads again. */
+export function navigate(href: string, replace = false): void {
+  if (replace) window.history.replaceState(null, '', href)
+  else window.history.pushState(null, '', href)
   for (const listener of listeners) listener()
 }
 

@@ -1,0 +1,62 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+import { type ReactNode, useEffect, useRef } from 'react'
+import { Link } from '../components/link'
+import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '../components/ui/breadcrumb'
+import { Separator } from '../components/ui/separator'
+import { SidebarInset, SidebarTrigger, useSidebar } from '../components/ui/sidebar'
+import { t } from '../i18n'
+
+/** The id of the content of the page: where the skip link leads, and where the focus goes when the page changes. */
+export const CONTENT = 'content'
+
+/** Where the person is: the list of the page, and the record when the page is one. */
+export interface Trail {
+  readonly title: string
+  readonly parent?: { readonly path: string; readonly title: string }
+}
+
+/** The part beside the menu: a header with the button of the menu and the trail, and the page under it, which takes the focus when it changes. */
+export function Content({ path, trail, children }: { path: string; trail: Trail; children: ReactNode }) {
+  const { isMobile, open, openMobile } = useSidebar()
+  const content = useRef<HTMLDivElement>(null)
+  const shown = useRef(path)
+  useEffect(() => {
+    const from = shown.current
+    if (from === path) return
+    shown.current = path
+    // Not from the first page, which only leads on to the first list: the person has done nothing yet, and the next Tab is the skip link.
+    if (from !== '/' && !openMobile) content.current?.focus()
+  }, [path, openMobile])
+  return (
+    <SidebarInset className="min-w-0">
+      <header className="flex h-14 shrink-0 items-center gap-2 border-b px-4">
+        <SidebarTrigger className="-ml-1 size-8" aria-label={t('shell.toggle')} aria-expanded={isMobile ? openMobile : open} />
+        <Separator orientation="vertical" className="mr-2 data-[orientation=vertical]:h-4" />
+        <Breadcrumb aria-label={t('shell.trail')} className="min-w-0">
+          <BreadcrumbList className="flex-nowrap">
+            {trail.parent !== undefined && (
+              <>
+                <BreadcrumbItem className="min-w-0">
+                  <BreadcrumbLink asChild className="truncate py-1">
+                    <Link to={trail.parent.path}>{trail.parent.title}</Link>
+                  </BreadcrumbLink>
+                </BreadcrumbItem>
+                <BreadcrumbSeparator />
+              </>
+            )}
+            <BreadcrumbItem className="min-w-0">
+              <BreadcrumbPage className="truncate">
+                <bdi>{trail.title}</bdi>
+              </BreadcrumbPage>
+            </BreadcrumbItem>
+          </BreadcrumbList>
+        </Breadcrumb>
+      </header>
+      <div id={CONTENT} ref={content} tabIndex={-1} className="flex min-w-0 flex-1 flex-col p-4 outline-none md:p-6">
+        {children}
+      </div>
+    </SidebarInset>
+  )
+}

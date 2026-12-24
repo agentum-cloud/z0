@@ -106,21 +106,18 @@ func (s *site) page(who string) (body string, doc map[string]json.RawMessage) {
 	return a.body, doc
 }
 
-// menu is the links of the menu of the page the person gets, whatever the group.
-func (s *site) menu(who string) []menuLink {
+// menu is the links of the menu of the page the person gets: the application's own, then the group of the system, which is last.
+func (s *site) menu(who string) (own, system []menuLink) {
 	s.t.Helper()
 	_, doc := s.page(who)
-	var groups []struct {
-		Group string
-		Links []menuLink
-	}
+	var groups []menuGroup
 	if err := json.Unmarshal(doc["menus"], &groups); err != nil {
 		s.t.Fatal(err)
 	}
-	if len(groups) != 1 || groups[0].Group != "" {
-		s.t.Fatalf("the default menu of %s is %s; want one group with no name", who, doc["menus"])
+	if len(groups) != 2 || groups[0].System || !groups[1].System || groups[0].Group != "" {
+		s.t.Fatalf("the menu of %s is %s; want one group of the application's own, then the one of the system", who, doc["menus"])
 	}
-	return groups[0].Links
+	return groups[0].Links, groups[1].Links
 }
 
 func paths(links []menuLink) []string {
@@ -134,18 +131,20 @@ func paths(links []menuLink) []string {
 //testhygiene:serial t.Setenv: the environment is the process's
 func TestTheMenuHoldsWhatThePersonMayListAndNothingElse(t *testing.T) {
 	s := newMenuSite(t)
-	all := []string{"/invoice_rows", "/memo_rows", "/note_rows", "/order_rows", "/ui_appearances", "/ui_themes"}
-	clerk := slices.DeleteFunc(slices.Clone(all), func(p string) bool { return p == "/invoice_rows" })
+	all := []string{"/invoice_rows", "/memo_rows", "/note_rows", "/order_rows"}
+	clerk := all[1:]
+	// the module's own two resources, which the application lists; core's (decisions and flows) are the owners' alone, so neither person has them
+	themes := []menuLink{{"/ui_appearances", "Theme in force"}, {"/ui_themes", "Themes"}}
 	for range 2 { // one request after the other: nothing of the first is left for the second
-		got := s.menu("accountant")
-		if !slices.Equal(paths(got), all) {
-			t.Errorf("the accountant's menu is %v; want %v", paths(got), all)
+		got, system := s.menu("accountant")
+		if !slices.Equal(paths(got), all) || !slices.Equal(system, themes) {
+			t.Errorf("the accountant's menu is %v and the system %v; want %v and %v", paths(got), system, all, themes)
 		}
 		if got[0].Label != invoiceComment || got[3].Label != "Order rows" {
 			t.Errorf("the titles are %q and %q; want the comment of the resource, else its plural made readable", got[0].Label, got[3].Label)
 		}
-		if got := s.menu("clerk"); !slices.Equal(paths(got), clerk) {
-			t.Errorf("the clerk's menu is %v; want %v", paths(got), clerk)
+		if got, system := s.menu("clerk"); !slices.Equal(paths(got), clerk) || !slices.Equal(system, themes) {
+			t.Errorf("the clerk's menu is %v and the system %v; want %v and %v", paths(got), system, clerk, themes)
 		}
 	}
 	// what the clerk may not list is not in the page: not its link, not its title
@@ -177,7 +176,8 @@ func TestAHostileOrVeryLongTitleStaysDataInTheConfig(t *testing.T) {
 		t.Error("the hostile title is in the page as markup")
 	}
 	var labels = map[string]string{}
-	for _, l := range s.menu("clerk") {
+	own, _ := s.menu("clerk")
+	for _, l := range own {
 		labels[l.Path] = l.Label
 	}
 	if labels["/memo_rows"] != memoComment || labels["/note_rows"] != noteComment || len(labels["/note_rows"]) != 500 {

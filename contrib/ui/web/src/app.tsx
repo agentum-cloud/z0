@@ -1,25 +1,59 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
+import { useEffect, useMemo, useState } from 'react'
 import type { UIConfig } from './config'
-import { cn } from './lib/cn'
+import { t } from './i18n'
+import { HypermediaContext } from './logic/client'
+import { words } from './logic/fields'
+import { type Said, TitleContext } from './logic/title'
 import { RoutePage } from './pages/route-page'
-import { PrefixContext, appPath, matchRoute, useLocation } from './router'
-import { useLayout } from './shell/layout'
+import { PrefixContext, type Route, appPath, matchRoute, useLocation } from './router'
+import { type Transport, createHypermedia, createTransport } from './sdk'
+import type { Trail } from './shell/content'
+import { cleanMenu } from './shell/menu'
 import { Shell } from './shell/shell'
 
-/** The root of the app: the router reads the address, the shell draws the frame and the menu, the page of the route fills the `main`. */
-export function App({ config }: { config: UIConfig }) {
-  const layout = useLayout()
-  const path = appPath(useLocation().split('?', 1)[0] ?? '', config.prefix)
+/**
+ * The root of the app: the router reads the address, the shell draws the frame and the menu, the page of the route fills it. The client of the API
+ * is made here, once, from `config.api`; a test gives the `transport` it wants.
+ */
+export function App({ config, transport }: { config: UIConfig; transport?: Transport | undefined }) {
+  const hm = useMemo(() => createHypermedia(transport ?? createTransport({ baseUrl: config.api })), [config.api, transport])
+  const menus = useMemo(() => cleanMenu(config.prefix, config.menus), [config.prefix, config.menus])
+  const address = useLocation().split('?', 1)[0] ?? ''
+  const path = appPath(address, config.prefix)
   const route = path === undefined ? ({ kind: 'missing' } as const) : matchRoute(path, config.pages.map((page) => page.path))
+  const [said, setSaid] = useState<Said>()
+  /** What the menu calls a list, else its plural in words. */
+  const listTitle = (plural: string): string => menus.flatMap((menu) => menu.links).find((link) => link.path === `/${plural}`)?.label ?? words(plural)
+  const trail = trailOf(route, listTitle, said?.at === address ? said.title : undefined)
+  useEffect(() => {
+    document.title = `${trail.title} · ${config.name}`
+  }, [trail.title, config.name])
+
   return (
     <PrefixContext value={config.prefix}>
-      <div className={cn('min-h-screen', 'bg-background text-foreground')} data-api={config.api}>
-        <Shell layout={layout} groups={config.menus} path={path ?? ''} logout={config.logout}>
-          <RoutePage route={route} />
-        </Shell>
-      </div>
+      <HypermediaContext value={hm}>
+        <TitleContext value={setSaid}>
+          <Shell config={config} menus={menus} path={path ?? ''} trail={trail}>
+            <RoutePage route={route} config={config} menus={menus} listTitle={listTitle} />
+          </Shell>
+        </TitleContext>
+      </HypermediaContext>
     </PrefixContext>
   )
+}
+
+function trailOf(route: Route, listTitle: (plural: string) => string, record: string | undefined): Trail {
+  switch (route.kind) {
+    case 'home':
+      return { title: t('page.home') }
+    case 'list':
+      return { title: listTitle(route.plural) }
+    case 'record':
+      return { title: record ?? t('record.untitled'), parent: { path: `/${route.plural}`, title: listTitle(route.plural) } }
+    default:
+      return { title: t('page.missing') }
+  }
 }

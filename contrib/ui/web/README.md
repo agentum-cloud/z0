@@ -3,7 +3,7 @@ Copyright 2026 Agentum Cloud, LLC
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# `@z0/ui` web package
+# `@agentum-cloud/z0-ui` web package
 
 The browser side of the app UI: a React and Vite app built on shadcn/ui and Tailwind v4, talking to z0 only through `@agentum-cloud/z0-sdk`.
 That client is a package of its own in [packages/sdk](packages/sdk/README.md), with no React and no DOM, in this folder's pnpm workspace: one
@@ -26,13 +26,15 @@ pnpm install --frozen-lockfile
 | `pnpm run build` | production build into `../dist` (what the Go module embeds) |
 | `pnpm run test` | Vitest alone (`pnpm --filter @agentum-cloud/z0-sdk run test`: the SDK's tests alone) |
 | `pnpm run types` | the types of the SDK's test fixtures, from the recorded OpenAPI document |
+| `sh scripts/pictures.sh <folder>` | takes a picture of each screen of a real app into the folder: 390, 768 and 1440 pixels, light and dark |
 | `pnpm run headless` | packs the SDK, installs the archive in a folder outside the workspace (from the registry) and runs the program of its README there, in Node alone |
 
 From the repository root, `bin/check --web` runs `web`, `repro` and `licenses` in that order (see `docs/contributing.md`). CI runs `headless` beside it.
+`bin/check --web-e2e` runs the browser tests of `e2e/` against a real app.
 
 ## The SDK's package and its fixtures
 
-`@z0/ui` reads the sources of the SDK (`exports` of its `package.json`). The archive holds `lib/`, which `pnpm pack` builds with `tsc` and removes
+`@agentum-cloud/z0-ui` reads the sources of the SDK (`exports` of its `package.json`). The archive holds `lib/`, which `pnpm pack` builds with `tsc` and removes
 again. The SDK's version is that of the z0 release it ships with. The code blocks of its README are the program that `pnpm run headless`
 compiles and runs, with the assertions of `packages/sdk/headless/check.ts`.
 
@@ -51,17 +53,18 @@ control carries a member the SDK does not list.
 ## The page the Go handler writes
 
 `dist/` is flat and served as `/app-assets/<name>`. On every request the handler writes: the nonce over `__Z0_NONCE__`, the language over
-`__Z0_LANG__` in `<html lang>` (from the locale of the request; no language is written in the bundle), and the page config into the
+`__Z0_LANG__` in `<html lang>` (from the locale of the request; no language is written in the bundle), the colour mode the person chose over
+`__Z0_MODE__`, a link to `/app/theme.css` (the stored theme) at the end of the head, and the page config into the
 `<script id="z0-ui">` element (`src/config.ts` reads and checks it).
 
 ## Layers
 
-`@agentum-cloud/z0-sdk` (network, hypermedia, drafts, problems) < logic < components < pages. A layer imports itself and the layers before it, and
+`@agentum-cloud/z0-sdk` (network, hypermedia, drafts, problems) < logic < components < views < pages. A layer imports itself and the layers before it, and
 nothing imports pages. `src/config.ts` reads the page config once. dependency-cruiser enforces the layers (`.dependency-cruiser.cjs`).
 
 ## The `z0` ESLint rules
 
-`eslint-rules/` is a small local ESLint plugin with eight rules (no inline style, no `dangerouslySetInnerHTML`, no raw network call
+`eslint-rules/` is a small local ESLint plugin with eight rules (no `<style>` element, no `dangerouslySetInnerHTML`, no raw network call
 outside the SDK, no colour literal, no web storage, no `Promise<Response>` outside the SDK, a masked field needs a handled `undefined`,
 an `eslint-disable` needs a written reason).
 Each rule has a Vitest file of valid and invalid cases next to it; `eslint-rules/fixtures/` holds the type fixtures of the two typed rules.

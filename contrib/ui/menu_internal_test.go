@@ -7,7 +7,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -40,9 +44,9 @@ func (l *logged) Handle(_ context.Context, r slog.Record) error {
 //
 //testhygiene:serial slog.SetDefault: it reads the process log
 func TestAMenuQuestionThatFailsIsLoggedAndOnlyThen(t *testing.T) {
-	u, err := New([]z0.Interface{UITheme{}, UIAppearance{}}, WithSession(session()))
-	if err != nil {
-		t.Fatal(err)
+	entries := []menuEntry{
+		{resource: "order", link: linkConfig{Path: "/orders", Label: "Orders"}},
+		{resource: "ui_theme", system: true, link: linkConfig{Path: "/ui_themes", Label: "Themes"}},
 	}
 	record := &logged{}
 	before := slog.Default()
@@ -57,7 +61,7 @@ func TestAMenuQuestionThatFailsIsLoggedAndOnlyThen(t *testing.T) {
 		}
 		return fmt.Errorf("the rules say no: %w", z0.ErrForbidden)
 	}
-	if menus := u.menusAs(t.Context(), z0.Principal{Actor: "alice@example.com"}, ask); len(menus) != 0 {
+	if menus := menusAs(t.Context(), z0.Principal{Actor: "alice@example.com"}, entries, ask); len(menus) != 0 {
 		t.Errorf("the menu is %+v; want nothing, every question failed or was refused", menus)
 	}
 	if len(record.rows) != 1 || record.lvls[0] != slog.LevelWarn || !strings.Contains(record.rows[0], "resource=ui_theme") {
@@ -66,7 +70,7 @@ func TestAMenuQuestionThatFailsIsLoggedAndOnlyThen(t *testing.T) {
 	if strings.Contains(record.rows[0], "hunter2") || strings.Contains(record.rows[0], "alice") || strings.Contains(record.rows[0], "10.0.0.7") {
 		t.Errorf("the log holds the person or the text of the error: %q", record.rows[0])
 	}
-	for _, e := range u.entries {
+	for _, e := range entries {
 		if asked[e.resource] != 1 {
 			t.Errorf("%s was asked %d times; want once", e.resource, asked[e.resource])
 		}
@@ -74,8 +78,89 @@ func TestAMenuQuestionThatFailsIsLoggedAndOnlyThen(t *testing.T) {
 
 	record.rows, record.lvls = nil, nil
 	yes := func(context.Context, z0.Request, z0.Principal) error { return nil }
-	if menus := u.menusAs(t.Context(), z0.Principal{Actor: "alice"}, yes); len(menus) != 1 || len(menus[0].Links) != len(u.entries) || len(record.rows) != 0 {
-		t.Errorf("an answer of yes gave the menu %+v and the log %q; want every link and no log", menus, record.rows)
+	want := []menuConfig{{Links: []linkConfig{entries[0].link}}, {System: true, Links: []linkConfig{entries[1].link}}}
+	if menus := menusAs(t.Context(), z0.Principal{Actor: "alice"}, entries, yes); !reflect.DeepEqual(menus, want) || len(record.rows) != 0 {
+		t.Errorf("an answer of yes gave the menu %+v and the log %q; want %+v and no log", menus, record.rows, want)
+	}
+}
+
+// The group of the system is what the app serves and New was not given, read once from the entry document of the API; the module's own two
+// resources are in it even when the application lists them. An answer that is no entry is no group, and the next request asks again.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
+func TestTheSystemGroupIsWhatTheAppServesAndNewWasNotGiven(t *testing.T) {
+	record := &logged{}
+	before := slog.Default()
+	slog.SetDefault(slog.New(record))
+	t.Cleanup(func() { slog.SetDefault(before) })
+	u, err := New([]z0.Interface{UITheme{}, ownRow{}}, WithSession(session()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(u.entries) != 1 || u.entries[0].system || u.entries[0].link != (linkConfig{Path: "/own_rows", Label: "Own rows"}) {
+		t.Fatalf("the application's own entries are %+v; want the own rows alone", u.entries)
+	}
+	asked, answer := 0, `<html>`
+	system := u.systemOf(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked++
+		if r.URL.Path != "/" || r.Header.Get("Accept") != "application/vnd.z0+json" {
+			t.Errorf("the menu asked %s for %s", r.URL.Path, r.Header.Get("Accept"))
+		}
+		_, _ = io.WriteString(w, answer)
+	}))
+	r := httptest.NewRequest("GET", "/app", nil)
+	if got := system(r); len(got) != 0 || len(record.rows) != 1 {
+		t.Errorf("an answer that is no entry gave %+v and the log %q; want no group and one warning", got, record.rows)
+	}
+	answer = `{"_links":{"item":[{"name":"own_row","href":"/base/own_rows"},{"name":"ui_theme","href":"/base/ui_themes"},{"name":"decision_version","href":"/base/decision_versions"}]}}`
+	want := []menuEntry{
+		{resource: "decision_version", system: true, link: linkConfig{Path: "/decision_versions", Label: "Decision versions"}},
+		{resource: "ui_theme", system: true, link: linkConfig{Path: "/ui_themes", Label: "Themes"}},
+	}
+	for range 3 {
+		if got := system(r); !reflect.DeepEqual(got, want) {
+			t.Fatalf("the group is %+v; want %+v", got, want)
+		}
+	}
+	if asked != 2 {
+		t.Errorf("the API was asked %d times; want 2: once for the answer that was none, once for the one that is kept", asked)
+	}
+}
+
+type ownRow struct{ z0.Schema }
+
+func (ownRow) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(10)} }
+
+func TestTheNameOfAnApplicationIsTheLastWordOfItsModule(t *testing.T) {
+	t.Parallel()
+	for module, want := range map[string]string{
+		"github.com/acme/purchase-orders":    "Purchase orders",
+		"github.com/acme/purchase-orders/v2": "Purchase orders",
+		"shop":                               "Shop",
+		"command-line-arguments":             "z0",
+		"":                                   "z0",
+	} {
+		if got := moduleName(module); got != want {
+			t.Errorf("moduleName(%q) = %q; want %q", module, got, want)
+		}
+	}
+	for _, o := range []Option{WithName(" "), WithBreakpoint(0), WithBreakpoint(-1)} {
+		if _, err := New([]z0.Interface{ownRow{}}, WithSession(session()), o); err == nil {
+			t.Error("New took an empty name or a breakpoint that is no width")
+		}
+	}
+}
+
+func TestThePageSaysWhoIsSignedInByTheClaimsElseTheActor(t *testing.T) {
+	t.Parallel()
+	for want, claims := range map[userConfig]map[string]any{
+		{Name: "Ada Lovelace", Detail: "ada@example.com"}: {"name": "Ada Lovelace", "email": "ada@example.com"},
+		{Name: "ada@example.com"}:                         {"name": " ", "email": "ada@example.com"},
+		{Name: "u-1"}:                                     {"name": 7},
+	} {
+		if got := userOf(z0.Principal{Actor: "u-1", Claims: claims}); got != want {
+			t.Errorf("userOf(%v) = %+v; want %+v", claims, got, want)
+		}
 	}
 }
 

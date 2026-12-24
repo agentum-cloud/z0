@@ -9,6 +9,8 @@ import (
 	"maps"
 	"net/http"
 	"path"
+	"regexp"
+	"runtime/debug"
 	"slices"
 	"strings"
 
@@ -19,6 +21,9 @@ import (
 
 // defaultPrefix is where the pages are served unless [WithPrefix] says another.
 const defaultPrefix = "/app"
+
+// defaultBreakpoint is the width under which the menu is a sheet, unless [WithBreakpoint] says another: a tablet held upright has the sidebar.
+const defaultBreakpoint = 768
 
 // defaultLanguage is the language of the text the bundle ships: the page is in it unless the person asks for another the application
 // supplies.
@@ -33,7 +38,10 @@ type UI struct {
 	page    pageTemplate
 	config  config // the page config every request starts from; a request adds the menu of its person to a copy
 	logout  string
-	entries []menuEntry // what the default menu may offer; the rules say which of them a person sees
+	name    string      // what the application is called, at the top of the menu and in the title of the tab
+	narrow  int         // the breakpoint: narrower than this many CSS pixels the menu is a sheet
+	entries []menuEntry // the application's own places in the menu; the rules say which of them a person sees
+	base    UITheme     // the theme the application gave its schemas (its own tokens and fonts); the zero value when it gave none
 
 	langs   []language.Tag // the languages the page may be in; the first is the default
 	matcher language.Matcher
@@ -55,12 +63,22 @@ func WithPrefix(prefix string) Option { return func(u *UI) { u.prefix = prefix }
 // session. There is none by default and the shell then shows no link; the shell never sends a request of its own to sign out.
 func WithLogout(href string) Option { return func(u *UI) { u.logout = href } }
 
-// New makes the interface of the application whose resources are schemas (the list given to z0.New or z0.Run). It checks what it is given and
+// WithName sets what the application is called: the shell shows it at the top of the menu and in the title of the tab. Without it the name is
+// the last word of the path of the Go module of the program, made readable ("github.com/acme/purchase-orders" is "Purchase orders"), and "z0"
+// for a program built from files with no module.
+func WithName(name string) Option { return func(u *UI) { u.name = name } }
+
+// WithBreakpoint sets the width, in CSS pixels, under which the menu is a sheet that a button opens instead of a sidebar: 768 by default. It is
+// read by the page when it runs, so another value needs no new bundle.
+func WithBreakpoint(px int) Option { return func(u *UI) { u.narrow = px } }
+
+// New makes the interface of the application whose own resources are schemas (schema.All): they are the first group of the menu, and every other
+// resource of the app (core's decisions and flows, a module's users) is in the group "System", the last. It checks what it is given and
 // reads the embedded bundle, and does nothing else: no file is read from the disk, nothing is opened, no request is made. It fails, naming
-// each fault, for a missing session, a prefix that is not a clean path, a prefix that meets the place of the files of the bundle, a nil
-// schema and two schemas of one name. Whether the prefix meets a resource or a path of z0 is for z0.New to refuse, as it does for the PagesPrefix of any [z0.Plugin].
+// each fault, for a missing session, a prefix that is not a clean path, a prefix that meets the place of the files of the bundle, an empty
+// name, a breakpoint that is not positive, a nil schema and two schemas of one name. Whether the prefix meets a resource or a path of z0 is for z0.New to refuse, as it does for the PagesPrefix of any [z0.Plugin].
 func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
-	u := &UI{prefix: defaultPrefix}
+	u := &UI{prefix: defaultPrefix, name: defaultName(), narrow: defaultBreakpoint}
 	u.setLanguages(defaultLanguage)
 	for _, o := range opts {
 		o(u)
@@ -77,11 +95,20 @@ func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
 	if u.logout != "" && !cleanPrefix(u.logout) {
 		errs = append(errs, fmt.Errorf("ui.New: the logout %q must be a clean path of segments of letters, digits and -._~!$&'()*+,;=:@ (no escape), start with / and not end with one, and not be /", u.logout))
 	}
+	if strings.TrimSpace(u.name) == "" {
+		errs = append(errs, errors.New("ui.New: the name of the application is empty"))
+	}
+	if u.narrow <= 0 {
+		errs = append(errs, fmt.Errorf("ui.New: the breakpoint is %d: it is a width in CSS pixels, over 0", u.narrow))
+	}
 	names := make([]string, 0, len(schemas))
 	for i, s := range schemas {
 		if s == nil {
 			errs = append(errs, fmt.Errorf("ui.New: schemas[%d] is nil", i))
 			continue
+		}
+		if t, ok := s.(UITheme); ok {
+			u.base = t
 		}
 		name := z0.ResourceName(s)
 		if slices.Contains(names, name) {
@@ -93,6 +120,9 @@ func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
 	if err == nil {
 		u.bundle = b
 		u.page, err = newPageTemplate(b.page)
+		if err == nil {
+			u.page, err = u.page.withTheme(u.prefix + themePath)
+		}
 	}
 	if err != nil {
 		errs = append(errs, err)
@@ -104,9 +134,11 @@ func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
 	if err != nil {
 		return nil, err
 	}
-	u.entries = menuEntries(ops)
-	u.config = newConfig(u.prefix, slices.Sorted(maps.Keys(u.bundle.paths)), names)
-	u.config.Logout = u.logout
+	u.entries = menuEntries(ops, names)
+	// the config names the scripts and styles the page loads; a font is served (public) and read by the stylesheet, not named by the page
+	pageFiles := slices.DeleteFunc(slices.Sorted(maps.Keys(u.bundle.paths)), func(p string) bool { return !strings.HasSuffix(p, ".js") && !strings.HasSuffix(p, ".css") })
+	u.config = newConfig(u.prefix, pageFiles, names)
+	u.config.Name, u.config.Breakpoint, u.config.Logout = u.name, u.narrow, u.logout
 	return u, nil
 }
 
@@ -117,6 +149,25 @@ func (u *UI) Plugin() z0.Option {
 	_, o := z0.WithPlugin(z0.Plugin{Name: "ui", Pages: u.pages, PagesPrefix: u.prefix, Session: u.session, Routes: []z0.Route{{
 		Method: http.MethodGet, Path: assetsPrefix + "/{file...}", ID: "get_ui_asset", Summary: "A file of the web app: a hashed asset, or the licences of the code it ships", Public: true, Handler: u.bundle}}})
 	return o
+}
+
+// defaultName is the name of an application that gives none: the last word of the path of the Go module of this program.
+func defaultName() string {
+	if b, ok := debug.ReadBuildInfo(); ok {
+		return moduleName(b.Main.Path)
+	}
+	return moduleName("")
+}
+
+// majorVersion is the last element of the path of a module at v2 or later, which is no word of its name.
+var majorVersion = regexp.MustCompile(`/v[0-9]+$`)
+
+// moduleName is the last word of a module path, made readable; "z0" for a program with no module ("" and what `go run file.go` writes).
+func moduleName(module string) string {
+	if module == "" || module == "command-line-arguments" {
+		return "z0"
+	}
+	return readable(strings.ReplaceAll(path.Base(majorVersion.ReplaceAllString(module, "")), "-", "_"))
 }
 
 // setLanguages sets the languages the page may be in, the first being the default; the language of a request is the best match of its

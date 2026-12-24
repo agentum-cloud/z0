@@ -17,16 +17,25 @@ const protocol = 1
 // itself, and the TypeScript side checks the same file `satisfies UIConfig`. Every list and map is never nil, so the document never holds a
 // null (the bundle reads an array or an object there).
 type config struct {
-	Version   int                       `json:"version"`
-	Prefix    string                    `json:"prefix"`
-	API       string                    `json:"api"`
-	Logout    string                    `json:"logout,omitempty"` // a path of the app that a GET opens to sign out; absent when the app gave none
-	Assets    []string                  `json:"assets"`
-	Resources map[string]resourceConfig `json:"resources"`
-	Menus     []menuConfig              `json:"menus"`
-	Pages     []pageConfig              `json:"pages"`
-	Slots     []slotConfig              `json:"slots"`
-	Labels    map[string]string         `json:"labels"`
+	Version    int                       `json:"version"`
+	Name       string                    `json:"name"`       // what the application is called
+	User       userConfig                `json:"user"`       // the person of the session
+	Breakpoint int                       `json:"breakpoint"` // narrower than this many CSS pixels the menu is a sheet
+	Prefix     string                    `json:"prefix"`
+	API        string                    `json:"api"`
+	Logout     string                    `json:"logout,omitempty"` // a path of the app that a GET opens to sign out; absent when the app gave none
+	Assets     []string                  `json:"assets"`
+	Resources  map[string]resourceConfig `json:"resources"`
+	Menus      []menuConfig              `json:"menus"`
+	Pages      []pageConfig              `json:"pages"`
+	Slots      []slotConfig              `json:"slots"`
+	Labels     map[string]string         `json:"labels"`
+}
+
+// userConfig is who is signed in, in words for that person: the name, and the address when the name is not the address.
+type userConfig struct {
+	Name   string `json:"name"`
+	Detail string `json:"detail,omitempty"`
 }
 
 type resourceConfig struct {
@@ -52,9 +61,12 @@ type linkConfig struct {
 	Label string `json:"label"`
 }
 
+// menuConfig is a group of the menu. System marks the group of what is not the application's own: the bundle draws it last, closed, under its
+// own word for it.
 type menuConfig struct {
-	Group string       `json:"group"`
-	Links []linkConfig `json:"links"`
+	Group  string       `json:"group"`
+	System bool         `json:"system"`
+	Links  []linkConfig `json:"links"`
 }
 
 type needConfig struct {

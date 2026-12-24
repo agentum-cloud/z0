@@ -63,7 +63,13 @@ const rule = (c) => `${c.repeat(80)}\n`
 let text =
   'THIRD-PARTY NOTICES\n\n' +
   'The web app of the z0 app interface (contrib/ui) ships the code of the packages below, each under its own licence, the text of which follows its\n' +
-  'name. This file is written by scripts/notices.mjs from the production dependencies of pnpm-lock.yaml.\n\n'
+  'name. This file is written by scripts/notices.mjs from the production dependencies of pnpm-lock.yaml and the parts copied into src.\n\n'
+// What the bundle ships that is a copy in src, not a package of the lockfile: the shadcn parts and the font.
+const copies = [
+  { name: 'shadcn/ui@new-york-v4', license: 'MIT', homepage: 'https://ui.shadcn.com', file: 'src/components/ui/LICENSE.txt' },
+  { name: 'inter@5.3.0', license: 'OFL-1.1', homepage: 'https://rsms.me/inter/', file: 'src/fonts/OFL.txt' },
+]
+for (const c of copies) text += `${rule('=')}Package: ${c.name}\nLicense: ${c.license}\nHomepage: ${c.homepage}\n${rule('-')}${lf(readFileSync(c.file, 'utf8'))}\n\n`
 for (const p of packages) {
   const files = readdirSync(p.dir, { withFileTypes: true })
     .filter((e) => e.isFile() && isNotice(e.name))

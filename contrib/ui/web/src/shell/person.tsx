@@ -1,0 +1,82 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+import { ChevronsUpDown, LogOut, type LucideIcon, Monitor, Moon, Sun } from 'lucide-react'
+import { use, useEffect, useState } from 'react'
+import { Avatar, AvatarFallback } from '../components/ui/avatar'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../components/ui/dropdown-menu'
+import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from '../components/ui/sidebar'
+import type { UserConfig } from '../config'
+import { t } from '../i18n'
+import { MODES, type Mode, readMode, setMode, watchDevice } from '../logic/mode'
+import { PrefixContext } from '../router'
+import { initials } from './menu'
+
+const LABELS: Readonly<Record<Mode, string>> = { light: 'mode.light', dark: 'mode.dark', system: 'mode.system' }
+const ICONS: Readonly<Record<Mode, LucideIcon>> = { light: Sun, dark: Moon, system: Monitor }
+
+/** Who is signed in, and what is theirs to set: light, dark or the device's colours, and the way out when the application gave one. Always in the sidebar, whatever the menu holds. */
+export function Person({ user, logout }: { user: UserConfig; logout: string | undefined }) {
+  const { isMobile } = useSidebar()
+  const prefix = use(PrefixContext)
+  const [mode, setChosen] = useState<Mode>(readMode)
+  useEffect(() => watchDevice(), [])
+  const choose = (value: string) => {
+    const next = MODES.find((m) => m === value)
+    if (next === undefined) return
+    setChosen(next)
+    setMode(next, prefix)
+  }
+  const name = user.name === '' ? t('shell.signed-in') : user.name
+  const who = (
+    <span className="grid min-w-0 flex-1 text-left text-sm leading-tight">
+      <span className="truncate font-medium">{name}</span>
+      {user.detail !== undefined && <span className="truncate text-xs text-muted-foreground">{user.detail}</span>}
+    </span>
+  )
+  return (
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <SidebarMenuButton size="lg" {...(isMobile ? {} : { tooltip: name })} className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground">
+              <Avatar className="rounded-lg" aria-hidden="true">
+                <AvatarFallback className="rounded-lg border border-sidebar-border bg-background font-medium text-foreground">{initials(name)}</AvatarFallback>
+              </Avatar>
+              {who}
+              <ChevronsUpDown aria-hidden="true" className="ml-auto size-4" />
+            </SidebarMenuButton>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent className="w-(--radix-dropdown-menu-trigger-width) min-w-56 rounded-lg" side={isMobile ? 'top' : 'right'} align="end" sideOffset={4}>
+            <DropdownMenuLabel className="font-normal">{who}</DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel className="text-xs text-muted-foreground">{t('mode.label')}</DropdownMenuLabel>
+            <DropdownMenuRadioGroup value={mode} onValueChange={choose} aria-label={t('mode.label')}>
+              {MODES.map((m) => {
+                const Icon = ICONS[m]
+                return (
+                  <DropdownMenuRadioItem key={m} value={m}>
+                    <Icon aria-hidden="true" className="text-muted-foreground" />
+                    {t(LABELS[m])}
+                  </DropdownMenuRadioItem>
+                )
+              })}
+            </DropdownMenuRadioGroup>
+            {logout !== undefined && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem asChild>
+                  {/* a plain anchor: the browser opens the page of the application that ends the session, the router does not */}
+                  <a href={logout}>
+                    <LogOut aria-hidden="true" />
+                    {t('shell.logout')}
+                  </a>
+                </DropdownMenuItem>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </SidebarMenuItem>
+    </SidebarMenu>
+  )
+}

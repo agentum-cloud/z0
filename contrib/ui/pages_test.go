@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -132,7 +133,7 @@ func TestAPersonWithASessionGetsThePageWithAFreshNonceUnderAStrictPolicy(t *test
 	}
 	// the whole header, exactly: a script runs only with this request's nonce (never because it is of the same origin: the origin serves what
 	// people stored), and a script it loads loads others; no plugin; nothing is inline
-	const want = "default-src 'self'; script-src 'nonce-%s' 'strict-dynamic'; object-src 'none'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'"
+	const want = "default-src 'self'; script-src 'nonce-%[1]s' 'strict-dynamic'; object-src 'none'; style-src 'self' 'nonce-%[1]s'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'"
 	if csp != fmt.Sprintf(want, nonce) {
 		t.Errorf("the policy is\n%s\nwant\n%s", csp, fmt.Sprintf(want, nonce))
 	}
@@ -146,7 +147,7 @@ func TestAPersonWithASessionGetsThePageWithAFreshNonceUnderAStrictPolicy(t *test
 		t.Errorf("the page has no nosniff: %q", a.header.Get("X-Content-Type-Options"))
 	}
 	// the nonce is on every script and link the build wrote, and no mark is left
-	if strings.Contains(a.body, "__Z0_") || !strings.Contains(a.body, `<html lang="en">`) {
+	if strings.Contains(a.body, "__Z0_") || !strings.Contains(a.body, `<html lang="en" class="">`) {
 		t.Errorf("a mark is left, or the language is not written:\n%s", a.body)
 	}
 	if n := strings.Count(a.body, `nonce="`+nonce+`"`); n < 3 || strings.Count(a.body, `nonce="`) != n {
@@ -216,6 +217,15 @@ func TestThePageConfigNamesTheFilesAndEachIsServedImmutable(t *testing.T) {
 		if h := s.do("HEAD", p, ""); h.status != 200 || h.body != "" {
 			t.Errorf("HEAD %s = %d with %d bytes", p, h.status, len(h.body))
 		}
+	}
+	// the font the stylesheet names is public too (the page does not name it): the type, the cache and nosniff of a font
+	fonts, err := filepath.Glob("dist/inter-latin-wght-normal-*.woff2")
+	if err != nil || len(fonts) != 1 {
+		t.Fatalf("the bundle holds %v (%v), want one Inter file", fonts, err)
+	}
+	if f := s.do("GET", "/app-assets/"+path.Base(fonts[0]), ""); f.status != 200 || f.header.Get("Content-Type") != "font/woff2" ||
+		f.header.Get("Cache-Control") != "public, max-age=31536000, immutable" || f.header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("GET the font = %d %q %q", f.status, f.header.Get("Content-Type"), f.header.Get("Cache-Control"))
 	}
 	for _, p := range []string{"/app-assets/nope.js", "/app-assets/index.html", "/app-assets/manifest.json", "/app-assets/", "/app-assets"} {
 		// not a public path: z0 answers it as any path outside the API, which has no bearer token (401), never with a file
