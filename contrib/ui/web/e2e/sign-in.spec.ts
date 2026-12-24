@@ -6,7 +6,7 @@
 import { AxeBuilder } from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import { expect, geometry, test } from './page'
-import { PAGES, code, heading, older, password, person, secondFactor, signIn, signOut } from './people'
+import { PAGES, code, fill, heading, older, password, person, secondFactor, signIn, signOut } from './people'
 
 /** What a script of the page asks of the API of the page, with the session of the browser. */
 function ask(page: Page, method: string, path: string, body?: unknown): Promise<number> {
@@ -57,7 +57,7 @@ test('the password can be shown and hidden, and is sent the same', async ({ page
   const who = await person(page)
   await page.goto('/app/notes')
   const field = page.getByLabel('Password', { exact: true })
-  await field.fill('correct')
+  await fill([field, 'correct'])
   await page.getByRole('button', { name: 'Show password' }).click()
   await expect(field).toHaveAttribute('type', 'text')
   await expect(field).toHaveValue('correct')

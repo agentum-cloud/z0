@@ -3,7 +3,7 @@
 
 // What the browser tests of the sign-in share: the people of examples/identity/web_test.go, the forms of the pages of contrib/identity, and those pages.
 import { createHash, createHmac, randomUUID } from 'node:crypto'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { expect } from './page'
 
 const PASSWORD = 'correct horse battery'
@@ -26,10 +26,20 @@ export async function older(page: Page, who: Person): Promise<void> {
   expect((await page.request.post(`/test/older?id=${who.id}`)).status()).toBe(200)
 }
 
+/**
+ * Fills fields of the login page until each holds its own text. WebKit moves the caret to the first field a moment after the page is loaded (autofocus), and
+ * what a test types into another field at that moment goes into the first one.
+ */
+export async function fill(...fields: readonly (readonly [Locator, string])[]): Promise<void> {
+  await expect(async () => {
+    for (const [field, text] of fields) await field.fill(text)
+    for (const [field, text] of fields) await expect(field).toHaveValue(text, { timeout: 500 })
+  }).toPass({ timeout: 10_000 })
+}
+
 /** Fills the form of the login page and sends it. */
 export async function password(page: Page, who: Person, word = PASSWORD): Promise<void> {
-  await page.getByLabel('Email').fill(who.email)
-  await page.getByLabel('Password', { exact: true }).fill(word)
+  await fill([page.getByLabel('Email'), who.email], [page.getByLabel('Password', { exact: true }), word])
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
 }
 
