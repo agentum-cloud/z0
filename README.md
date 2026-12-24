@@ -113,7 +113,7 @@ and its bank and other outside services are stand-ins. We have not built it in a
 
 ## Who it is for
 
-- **You run a business** and build with AI, or with a developer. You can read the rules, and change one without touching the code.
+- **You run a business** and build with AI, or with a developer. You can read and change the rules without touching the code.
 - **You are a developer who codes with AI.** You review business logic, not the hundredth permission check.
 
 ## Try it
@@ -169,7 +169,7 @@ More: [what z0 does not protect](docs/threat-model.md).
 
 ## What works today
 
-All of it is built and tested, except the admin UI. The API, the rules and the agent tools are **Stable**: they change only with a
+All but the admin UI is built and tested. The API, the rules and the agent tools are **Stable**: they change only with a
 warning. The rest **works, but may change** before 1.0 ("Experimental" in [stability](docs/stability.md)).
 
 <details><summary>Every feature, its status and the test that holds it</summary>
