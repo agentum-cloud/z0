@@ -20,7 +20,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
 )
 
@@ -78,13 +77,17 @@ func startOn(t *testing.T, files []string, edit string) error {
 			t.Fatal(err)
 		}
 	}
-	m, err := identity.New(ctx, pool, identity.Config{Prefix: "/auth", Resource: "http://localhost:8080", SignupOpen: true})
+	m, err := users(ctx, pool, "http://localhost:8080")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
+	pages, err := screens(m)
+	if err != nil {
+		t.Fatal(err)
+	}
 	_, mailPlugin := mail.New(sender)
-	app, err := z0.New(resources(), m.Plugin(), mailPlugin, z0.WithSeed(seed), z0.WithPool(pool), z0.WithAuth("http://localhost:8080", m.Verify, m.Issuer()),
+	app, err := z0.New(resources(), m.Plugin(), mailPlugin, pages, z0.WithSeed(seed), z0.WithPool(pool), z0.WithAuth("http://localhost:8080", m.Verify, m.Issuer()),
 		z0.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32)))
 	if err == nil {
 		app.Close()

@@ -230,7 +230,7 @@ func TestE2E(t *testing.T) {
 	}
 
 	// sign up, the code by mail, the proof of the address, which is also a login
-	c, b, _ := do("POST", "/auth/signup", "", "", fmt.Sprintf(`{"email":%q,"password":%q}`, email, pw1))
+	c, b, _ := do("POST", "/auth/signup", "", "", fmt.Sprintf(`{"client_id":"notes","email":%q,"password":%q}`, email, pw1))
 	is("signup answers 202 and a challenge", c, 202, b)
 	has("signup has a challenge", b, `"challenge"`)
 	challenge := str(b, "challenge")
@@ -259,7 +259,7 @@ func TestE2E(t *testing.T) {
 	c, b, _ = do("GET", "/users", acc, "", "")
 	is("nobody lists users", c, 403, b)
 	// a second user sees none of it
-	c, b, _ = do("POST", "/auth/signup", "", "", `{"email":"bob@example.com","password":"bob has a long password"}`)
+	c, b, _ = do("POST", "/auth/signup", "", "", `{"client_id":"notes","email":"bob@example.com","password":"bob has a long password"}`)
 	is("a second user signs up", c, 202, b)
 	c, b, _ = do("POST", "/auth/otp/verify", "", "", fmt.Sprintf(`{"challenge":%q,"email":"bob@example.com","purpose":"verify","code":%q}`, str(b, "challenge"), mail.take(t, "bob@example.com", "verify")))
 	is("and proves the address", c, 200, b)
@@ -332,19 +332,19 @@ func TestE2E(t *testing.T) {
 	is("the 101st live key is refused by the key-limit row: 403", c, 403, b)
 
 	// refresh rotation, revoke
-	c, b, _ = do("POST", "/auth/token", "", "application/x-www-form-urlencoded", form("grant_type", "refresh_token", "refresh_token", ref))
+	c, b, _ = do("POST", "/token", "", "application/x-www-form-urlencoded", form("grant_type", "refresh_token", "refresh_token", ref))
 	is("refresh: a new pair", c, 200, b)
 	acc2, ref2 := str(b, "access_token"), str(b, "refresh_token")
-	c, b, _ = do("POST", "/auth/token", "", "application/x-www-form-urlencoded", form("grant_type", "refresh_token", "refresh_token", ref))
+	c, b, _ = do("POST", "/token", "", "application/x-www-form-urlencoded", form("grant_type", "refresh_token", "refresh_token", ref))
 	is("the used refresh token is refused", c, 400, b)
 	has("invalid_grant", b, "invalid_grant")
-	c, b, _ = do("POST", "/auth/revoke", "", "application/x-www-form-urlencoded", form("token", ref2))
+	c, b, _ = do("POST", "/revoke", "", "application/x-www-form-urlencoded", form("token", ref2))
 	is("revoke", c, 200, b)
 	c, b, hdr := do("GET", "/notes", acc2, "", "")
 	is("the revoked family's access token is dead", c, 401, b)
 	has("unauthorized", b, `"unauthorized"`)
 	has("the challenge says invalid_token", hdr.Get("WWW-Authenticate"), "invalid_token")
-	c, b, _ = do("POST", "/auth/token", "", "application/x-www-form-urlencoded", form("grant_type", "refresh_token", "refresh_token", ref2))
+	c, b, _ = do("POST", "/token", "", "application/x-www-form-urlencoded", form("grant_type", "refresh_token", "refresh_token", ref2))
 	is("the revoked refresh token is dead", c, 400, b)
 	c, b, _ = do("GET", "/notes", key, "", "")
 	is("a revoke does not stop a key", c, 200, b)
@@ -364,7 +364,7 @@ func TestE2E(t *testing.T) {
 	accReset := str(b, "access_token")
 	c, b, _ = do("GET", "/notes", accL, "", "")
 	is("after the reset the access token of a live session is dead", c, 401, b)
-	c, b, _ = do("POST", "/auth/token", "", "application/x-www-form-urlencoded", form("grant_type", "refresh_token", "refresh_token", refL))
+	c, b, _ = do("POST", "/token", "", "application/x-www-form-urlencoded", form("grant_type", "refresh_token", "refresh_token", refL))
 	is("after the reset its refresh token is dead", c, 400, b)
 	has("invalid_grant after the reset", b, "invalid_grant")
 	c, b, _ = do("GET", "/notes", acc, "", "")
@@ -531,7 +531,7 @@ func TestMail(t *testing.T) {
 		return c
 	}
 
-	ch := challenge("/auth/signup", fmt.Sprintf(`{"email":%q,"password":%q}`, email, pw1))
+	ch := challenge("/auth/signup", fmt.Sprintf(`{"client_id":"notes","email":%q,"password":%q}`, email, pw1))
 	if c := login(pw1); c != 401 {
 		t.Fatalf("login before the address is proved: %d, want 401", c)
 	}

@@ -213,5 +213,112 @@
         }
       ]
     }
+  },
+  {
+    "name": "oauth-clients",
+    "resource": "oauth_client",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+      "default": {"effect": "deny"},
+      "rows": [
+        {
+          "key": "module-writes-clients",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.handler", "eq": "identity"},
+            {"field": "$request.action", "in": ["create", "get", "delete"]}
+          ]}
+        }
+      ]
+    }
+  },
+  {
+    "name": "notes",
+    "resource": "oauth_client",
+    "record": {
+      "client_id": "notes",
+      "source": "static",
+      "name": "Notes",
+      "redirect_uris": ["http://localhost:3000/callback"],
+      "allowed_scopes": "openid",
+      "signup_mode": "open"
+    }
+  },
+  {
+    "name": "oauth-grants",
+    "resource": "oauth_grant",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+      "default": {"effect": "deny"},
+      "rows": [
+        {
+          "key": "identity-writes-grant",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.handler", "eq": "identity"},
+            {"field": "$request.action", "in": ["create", "widen"]},
+            {"field": "$request.kind", "eq": "person"},
+            {"field": "actor_id", "eq": {"ref": "$actor.id"}}
+          ]}
+        },
+        {
+          "key": "own-grants",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["get", "list", "delete"]},
+            {"field": "$request.kind", "eq": "person"},
+            {"field": "actor_id", "eq": {"ref": "$actor.id"}}
+          ]}
+        },
+        {
+          "key": "module-ends-grants",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.handler", "eq": "identity"},
+            {"field": "$request.action", "eq": "delete"}
+          ]}
+        }
+      ]
+    }
+  },
+  {
+    "name": "signing-keys",
+    "resource": "signing_key",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+      "default": {"effect": "deny"},
+      "rows": [
+        {
+          "key": "module-signs",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.handler", "eq": "identity"},
+            {"field": "$request.action", "in": ["create", "rotate", "retire"]}
+          ]}
+        }
+      ]
+    }
+  },
+  {
+    "name": "client-documents",
+    "resource": "client_metadata",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+      "default": {"effect": "deny"},
+      "rows": [
+        {
+          "key": "module-writes-documents",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.handler", "eq": "identity"},
+            {"field": "$request.action", "in": ["create", "update", "patch", "erase"]}
+          ]}
+        }
+      ]
+    }
   }
 ]

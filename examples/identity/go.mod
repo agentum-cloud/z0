@@ -6,6 +6,7 @@ require (
 	github.com/agentum-cloud/z0 v0.6.0
 	github.com/agentum-cloud/z0/contrib/identity v0.6.0
 	github.com/agentum-cloud/z0/contrib/mail v0.6.0
+	github.com/agentum-cloud/z0/contrib/ui v0.6.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 )
@@ -45,3 +46,5 @@ replace github.com/agentum-cloud/z0 => ../..
 replace github.com/agentum-cloud/z0/contrib/identity => ../../contrib/identity
 
 replace github.com/agentum-cloud/z0/contrib/mail => ../../contrib/mail
+
+replace github.com/agentum-cloud/z0/contrib/ui => ../../contrib/ui

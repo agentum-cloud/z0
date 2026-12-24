@@ -1,5 +1,6 @@
 // Command identity is a z0 app with users: sign up, verify the email by a code, log in, API keys (also for an AI agent on /mcp),
-// a forgotten password and a change of password. contrib/identity does the work; this file is the wiring.
+// a forgotten password and a change of password. A person works with their notes at /app: z0 UI, behind the sign-in of contrib/identity. The two
+// modules do the work; this file is the wiring.
 package main
 
 import (
@@ -19,7 +20,11 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
+	"github.com/agentum-cloud/z0/contrib/ui"
 )
+
+// appName is what the pages call this app: the sign-in and z0 UI.
+const appName = "Notes"
 
 // User is the module's user with one more column. Hold z0.Schema as well as identity.User, or "z0 generate" does not see the type.
 type User struct {
@@ -63,15 +68,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	scopes, err := z0.Scopes(schemas)
-	if err != nil {
-		log.Fatal(err)
-	}
-	id, err := identity.New(ctx, pool, identity.Config{
-		Prefix:     "/auth", // /auth/signup, /auth/login, /auth/otp, /auth/otp/verify, /auth/token, /auth/revoke, /auth/password, /auth/email
-		Resource:   resource,
-		SignupOpen: true,
-	}, identity.WithScopes(scopes...))
+	id, err := users(ctx, pool, resource)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -83,10 +80,38 @@ func main() {
 		z0.Run(schemas, tables...) // they read the declarations only
 		return
 	}
+	pages, err := screens(id)
+	if err != nil {
+		log.Fatal(err)
+	}
 	z0.Run(schemas, append(append(tables,
+		pages,
 		z0.WithPool(pool),
 		z0.WithAuth(resource, id.Verify, id.Issuer()),
 	), kek()...)...)
+}
+
+// users is the identity module of this app. Issuer turns its pages on (the sign-in at /login, the account at /account) and makes the app an
+// authorization server for other clients; who may sign up is then a client's sign-up mode, "open" for the client notes of seed.json.
+func users(ctx context.Context, pool *pgxpool.Pool, resource string) (*identity.Identity, error) {
+	scopes, err := z0.Scopes(resources())
+	if err != nil {
+		return nil, err
+	}
+	return identity.New(ctx, pool, identity.Config{
+		Prefix:   "/auth", // /auth/signup, /auth/login, /auth/otp, /auth/otp/verify ...
+		Resource: resource,
+		Issuer:   resource, // /login, /account, /authorize, /token, /revoke ...
+	}, identity.WithScopes(scopes...), identity.WithAppName(appName))
+}
+
+// screens is z0 UI at /app: the notes of whoever is signed in, with the session of the sign-in and its sign-out.
+func screens(id *identity.Identity) (z0.Option, error) {
+	u, err := ui.New([]z0.Interface{Note{}}, ui.WithName(appName), ui.WithSession(id.Session()), ui.WithLogout("/end_session"))
+	if err != nil {
+		return nil, err
+	}
+	return u.Plugin(), nil
 }
 
 // kek is the key encryption key of the app, 64 hex digits in APP_KEK: the private signing keys and the codes of the mail plugin are Secret fields,
