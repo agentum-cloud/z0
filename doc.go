@@ -42,7 +42,7 @@
 //
 //   - an id (a UUID v4), a version, and who created and last changed it, and when;
 //   - a write names the version it read (If-Match), so an old copy never overwrites a newer one;
-//   - a write sent twice with one Idempotency-Key is made once;
+//   - a write sent twice within a day with one Idempotency-Key is made once;
 //   - a delete hides the record, and a restore brings it back.
 //
 // A list takes filters, a sort and a cursor, for the fields that say Filter and Sort. POST /batch makes up to 100 changes in one transaction.
@@ -61,12 +61,13 @@
 //
 // # Act on what happened
 //
-// A workflow is data too: it starts from a write, a date or a schedule, waits for days, and undoes its steps ([workflows]). For Go of your own, [WithPlugin]
+// A workflow is data too: it starts from a write, a date or a schedule, waits for days, and can undo the steps that say how ([workflows]). For Go of your own, [WithPlugin]
 // hands each write you name to a [Handler] as an [Event], after the commit and at least once ([events]).
 //
 // # Stability
 //
-// z0 is before v1.0.0. The page [stability] says how firmly each name and route is promised, and which test holds it.
+// z0 is before v1.0.0: the Go names may still change, but for the few that [stability] lists as Promised. That page says the same of the routes, the
+// commands and the tables, and names the test that holds each.
 //
 // [quick start]: https://github.com/agentum-cloud/z0#try-it
 // [example]: https://github.com/agentum-cloud/z0/tree/main/examples/orders

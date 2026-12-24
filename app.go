@@ -112,8 +112,8 @@ func (a *App) carry(ctx context.Context) context.Context {
 // types by hand. The store is PostgreSQL: the pool [WithPool] gives, else the one DATABASE_URL names. New checks a database against the declarations, as Run does at start, and listens on nothing.
 //
 // A request has no actor unless a handler before the App gives its context one with [WithActor]; the actor fills created_by and
-// updated_by, and owns the Idempotency-Keys of its requests. There is no authentication in z0 itself, so whoever reaches the App can
-// read and delete every record. A request has 30 seconds to be answered: that is the deadline of its context, so a statement that runs
+// updated_by, and owns the Idempotency-Keys of its requests. New authenticates nobody by itself:
+// give it [WithAuth], or a handler in front that calls [WithActor]. What each actor may do is the permission tables. A request has 30 seconds to be answered: that is the deadline of its context, so a statement that runs
 // longer is cancelled on the server. Every request must carry a Host that is an IP address, localhost or a name of Z0_ALLOWED_HOSTS (a
 // comma list; the public name of a deployment behind a proxy goes there), else it is refused with 403 invalid_host.
 func New(schemas []Interface, opts ...Option) (*App, error) {

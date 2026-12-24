@@ -12,8 +12,8 @@
 //
 // # z0 init [dir]
 //
-// Writes a first application into dir (the current directory by default), which must have a go.mod. It overwrites nothing: it stops when one of its
-// files is there.
+// Writes a first application into dir (the current directory by default), which must have a go.mod. It overwrites nothing: it stops when dir already
+// has a main.go, dev.go, AGENTS.md, policy or z0.
 //
 //   - main.go runs the application.
 //   - z0/schema/invoice.go is one resource, to change or to copy.

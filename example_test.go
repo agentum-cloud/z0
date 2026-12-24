@@ -40,7 +40,7 @@ func ExampleSchema() {
 
 // New returns an http.Handler: mount it on your own server, behind your own authentication, which names the actor.
 func ExampleNew() {
-	store, drop := z0.PoolFor([]z0.Interface{Invoice{}}, z0.WithSeed([]byte(invoiceSeed))) // your own database: z0.WithPool(pool)
+	store, drop := z0.PoolFor([]z0.Interface{Invoice{}}, z0.WithSeed([]byte(invoiceSeed))) // a database for this test alone; in a program of yours: store := z0.WithPool(pool)
 	defer drop()
 	app, err := z0.New([]z0.Interface{Invoice{}}, store, z0.WithSeed([]byte(invoiceSeed)))
 	if err != nil {
@@ -88,7 +88,7 @@ const ticketSeed = `[{"name":"ticket","resource":"ticket","table":{"hit":"PRIORI
 // An action is a step of a record, with a route of its own. Who may take it is a row of the permission table, not Go: here bob sees the ticket of
 // ann and may not close it.
 func ExampleAct() {
-	store, drop := z0.PoolFor([]z0.Interface{Ticket{}}, z0.WithSeed([]byte(ticketSeed))) // your own database: z0.WithPool(pool)
+	store, drop := z0.PoolFor([]z0.Interface{Ticket{}}, z0.WithSeed([]byte(ticketSeed))) // a database for this test alone; in a program of yours: store := z0.WithPool(pool)
 	defer drop()
 	app, err := z0.New([]z0.Interface{Ticket{}}, store, z0.WithSeed([]byte(ticketSeed)))
 	if err != nil {
