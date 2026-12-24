@@ -6,12 +6,10 @@ on:
 permissions:
   contents: read
 jobs:
-  stage:
+  # runs the code of the packages it installs, so it may do nothing but read the repository
+  pack:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    permissions:
-      contents: read
-      id-token: write # npm's trusted publishing
     defaults:
       run:
         working-directory: contrib/ui/web
@@ -25,11 +23,33 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-          registry-url: https://registry.npmjs.org
           package-manager-cache: false # a release is built from the lockfile, never from a cache
       - name: the ref is the tag of the version
         run: test "$GITHUB_REF" = "refs/tags/v$(node -p "require('./packages/sdk/package.json').version")"
       - run: pnpm install --frozen-lockfile
-      - run: pnpm run headless
       - run: pnpm --filter @agentum-cloud/z0-sdk pack --pack-destination "$RUNNER_TEMP/sdk"
-      - run: npm stage publish "$RUNNER_TEMP"/sdk/*.tgz --access public
+      - run: pnpm run headless
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdk
+          path: ${{ runner.temp }}/sdk/*.tgz
+          if-no-files-found: error
+  # holds npm's trusted publishing, so it runs no code but npm's own: no checkout and no install
+  stage:
+    needs: pack
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: npm # admits only a tag v*, and npm's trusted publisher names it: a changed copy of this file on a branch gets nowhere
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sdk
+          path: sdk
+      - run: npm stage publish ./sdk/*.tgz --access public --ignore-scripts

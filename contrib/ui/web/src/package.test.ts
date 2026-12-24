@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 const read = (name: string): string => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8')
-const manifest = (name: string) => JSON.parse(read(name)) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> }
+const manifest = (name: string) => JSON.parse(read(name)) as { version?: string; dependencies?: Record<string, string>; devDependencies?: Record<string, string> }
 
 // The supply chain (CONVENTIONS.md, Process): what a tool can check about the way packages come in is checked here.
 describe('the packages', () => {
@@ -15,6 +15,11 @@ describe('the packages', () => {
       .filter(([, version]) => !/^\d+\.\d+\.\d+$/.test(version))
       .map(([name, version]) => `${name}@${version}`)
     expect(loose).toEqual(['@agentum-cloud/z0-sdk@workspace:*'])
+  })
+
+  it('has the SDK at the version of the newest release of the CHANGELOG: npm gets it from the tag, and a tag does not move', () => {
+    const { version } = manifest('packages/sdk/package.json')
+    expect(/^## v(\S+)/m.exec(read('../../../CHANGELOG.md'))?.[1]).toBe(version)
   })
 
   it('come in under the pnpm settings of the package: a release age, and no install scripts', () => {

@@ -54,6 +54,8 @@ it after a change of the SDK.
 
 A release of the SDK goes to npm by `.github/workflows/publish-sdk.yml`, run by hand on the tag of the release
 (`gh workflow run publish-sdk.yml --ref v0.6.2`): it stages the archive, and a maintainer approves it on npmjs.com with a second factor.
+npm trusts it by a trusted publisher in the settings of the package: this repository, the file `publish-sdk.yml`, the environment `npm`, and staging
+only. Make it on the day of the first release that uses it: npm drops one that has published nothing within two days.
 
 ## The tools
 
