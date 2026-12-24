@@ -6,6 +6,8 @@ service that talks to a z0 app. It has no React and no DOM: it runs in Node 22 o
 z0 answers a read with the record, its links and the changes this caller may make now. The SDK follows those links and runs those changes, so
 your code builds no URL and guesses no permission.
 
+For a web app, [Your own front end](https://github.com/agentum-cloud/z0/blob/main/docs/frontend.md) says where to run it and how people sign in.
+
 ## Install
 
 ```sh
@@ -177,9 +179,11 @@ pnpm exec tsc && Z0_URL=https://shop.example.com/api Z0_TOKEN=... node main.js
 
 ## Rules
 
-- **Links.** An `href` of a document is a path of the service (`/orders/…`). Give it to the SDK as it is; the transport adds the base. Never write
-  `'/orders/' + id`: follow `self`, `next`, the edge's link or a control's `href`. `link(doc, 'self')` reads one; `searchHref` builds the query of a
-  `search` control.
+- **Links.** An `href` of a document is a path: `/orders/…`, or `/app/api/orders/…` when the service is under the prefix `/app/api`. Give it to the SDK
+  as it is: a path that is the base's or lies under it is taken as it stands, and any other, such as the `/orders` you begin with, goes behind the
+  base. One case is not told apart: a service at `/notes` that has a resource `notes`. There `/notes` is the service, so begin with `/notes/notes`.
+  Never write `'/orders/' + id`: follow `self`, `next`, the edge's link or a control's `href`. `link(doc, 'self')` reads one; `searchHref` builds the
+  query of a `search` control.
 - **Results.** `get`, `list` and `run` return `ok: true` with `data`, `etag`, `location` and `replayed`, or `ok: false` with `kind`, `problem` and `fields`:
   - `conflict` (412): the answer holds no record. Read the record again from its `self` and run the control of what you read.
   - `step-up` (401 `insufficient_user_authentication`): `maxAge` (a whole number of seconds) and `acrValues` say how fresh the login must be.

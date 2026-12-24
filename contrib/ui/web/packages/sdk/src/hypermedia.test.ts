@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, expectTypeOf, it } from 'vitest'
-import { type Control, type WriteMethod, DraftChangedError, createHypermedia, createTransport, fieldProblems, link, newDraft, pointer } from './index.ts'
+import { type Control, type WriteMethod, DraftChangedError, createHypermedia, createTransport, fieldProblems, isWrite, link, newDraft, pointer } from './index.ts'
 import type { components } from './__fixtures__/api.d.ts'
 import { UUID_V4, bodyOf, exchange, replayFetch, urlOf } from './__fixtures__/replay.ts'
 
@@ -75,6 +75,29 @@ describe('get and list', () => {
     expectTypeOf<Order['total']>().toEqualTypeOf<number | undefined>()
     expectTypeOf<Order['status']>().toEqualTypeOf<'new' | 'paid' | 'shipped' | undefined>()
   })
+})
+
+// The documents of the same service behind http.StripPrefix("/app/api", ...): every href in them holds the prefix.
+describe('a service under a prefix', () => {
+  for (const origin of ['http://app.test', '']) {
+    it(`is followed from its entry to a write, at the base "${origin}/app/api"`, async () => {
+      const { fetch, seen } = replayFetch(origin, ['prefix-entry', 'prefix-list-page-1', 'prefix-list-page-2', 'prefix-patch-ok'])
+      const hm = createHypermedia(createTransport({ baseUrl: `${origin}/app/api`, fetch }))
+      const entry = await hm.get('/')
+      if (!entry.ok) throw new Error('get failed')
+      const items = entry.data._links.item as readonly { name: string; href: string }[]
+      const orders = items.find((item) => item.name === 'order')?.href ?? ''
+      expect(orders).toBe('/app/api/orders')
+      const list = await hm.list<Order>(`${orders}?limit=4&sort=created_at`)
+      if (!list.ok) throw new Error('list failed')
+      expect(list.data.items.map((o) => o.number)).toEqual(['SO-1', 'SO-2', 'SO-3', 'SO-4', 'SO-5'])
+      const patch = list.data.items[1]?._controls?.patch
+      if (patch === undefined || !isWrite(patch)) throw new Error('no patch')
+      const paid = await hm.run<Order>(patch, { status: 'paid', total: 25 }, newDraft())
+      expect(paid.ok && paid.data?.status).toBe('paid')
+      expect(seen).toHaveLength(4)
+    })
+  }
 })
 
 describe('run', () => {

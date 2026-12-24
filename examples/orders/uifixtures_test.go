@@ -267,6 +267,15 @@ func TestTheUIFixturesAreTheAnswersOfThisApp(t *testing.T) {
 	r.do("masked-list", "bob", "GET", "/orders?limit=2&sort=created_at", "")
 	r.do("no-token", "", "GET", "/orders", "")
 
+	// the same app under a prefix, as contrib/ui and a proxy that keeps the path serve it: every href it writes holds the prefix
+	under := httptest.NewServer(http.StripPrefix("/app/api", app))
+	t.Cleanup(under.Close)
+	p := &recorder{t: t, base: under.URL, out: r.out}
+	p.do("prefix-entry", "ann", "GET", "/app/api/", "")
+	_, p1 = p.do("prefix-list-page-1", "ann", "GET", "/app/api/orders?limit=4&sort=created_at", "")
+	p.do("prefix-list-page-2", "ann", "GET", next(p1), "")
+	p.do("prefix-patch-ok", "ann", "PATCH", "/app/api/orders/"+ids[1], `{"status":"paid","total":25}`, "If-Match", stale, "Idempotency-Key", "3f4e5d6c-7a8b-4c9d-8e0f-2a3b4c5d6e7f")
+
 	b, err := json.Marshal(r.out)
 	if err != nil {
 		t.Fatal(err)

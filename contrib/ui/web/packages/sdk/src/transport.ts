@@ -42,9 +42,10 @@ const DOT_SEGMENT = /^(?:\.|%2e){1,2}$/i
 const PLACEHOLDER = 'http://z0.invalid'
 
 /**
- * Puts an `href` of a document (a path beginning with `/`, relative to where the service is mounted) behind the base of the transport.
- * It is the only way a URL is made: a caller never joins strings. The href is refused unless the URL it makes is on the base's origin and
- * under the base's path: a link to another origin, a control character and a dot segment (`..`, `%2e%2e`) never get past it.
+ * The URL of an `href`, a path beginning with `/`. A path that is the base's path or lies under it is taken as it is: a service behind a prefix
+ * writes the prefix into every href. Any other path is one of the service (`/orders`) and is put behind the base. It is the only way a URL is
+ * made: a caller never joins strings. The href is refused unless the URL it makes is on the base's origin and under the base's path: a link to
+ * another origin, a control character and a dot segment (`..`, `%2e%2e`) never get past it.
  */
 export function resolveHref(baseUrl: string, href: string): string {
   if (!href.startsWith('/') || href.startsWith('//') || FORBIDDEN.test(href)) throw new ForeignHrefError(href)
@@ -52,7 +53,9 @@ export function resolveHref(baseUrl: string, href: string): string {
   if (path.includes('//') || path.split('/').some((segment) => DOT_SEGMENT.test(segment))) throw new ForeignHrefError(href) // `//` is the mux's clean-path 307
   const base = new URL(baseUrl, PLACEHOLDER)
   const basePath = base.pathname.replace(/\/+$/, '')
-  const url = new URL(basePath + href, base)
-  if (url.origin !== base.origin || !url.pathname.startsWith(basePath + '/')) throw new ForeignHrefError(href)
+  const under = (url: URL): boolean => url.origin === base.origin && (url.pathname === basePath || url.pathname.startsWith(basePath + '/'))
+  const given = new URL(href, base)
+  const url = under(given) ? given : new URL(basePath + href, base)
+  if (!under(url)) throw new ForeignHrefError(href)
   return /^[a-z][a-z0-9+.-]*:/i.test(baseUrl) ? url.href : url.pathname + url.search + url.hash
 }

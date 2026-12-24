@@ -43,17 +43,43 @@ describe('hrefs', () => {
     expect(resolveHref('/app/api', '/orders/..x/y.z')).toBe('/app/api/orders/..x/y.z')
   })
 
+  it('that hold the path of the base already, as a server under a prefix writes them, are taken as they are', () => {
+    const table: [base: string, href: string, url: string][] = [
+      ['/app/api', '/app/api/orders?cursor=a', '/app/api/orders?cursor=a'],
+      ['/app/api/', '/app/api/orders', '/app/api/orders'],
+      ['/app/api', '/app/api/', '/app/api/'],
+      ['/app/api', '/app/api?limit=2', '/app/api?limit=2'],
+      ['http://h:1/app/api', '/app/api/orders/1#a', 'http://h:1/app/api/orders/1#a'],
+      ['http://h:1/app/api/', '/orders', 'http://h:1/app/api/orders'],
+      ['', '/app/api/orders', '/app/api/orders'],
+      ['/', '/app/api/orders', '/app/api/orders'],
+      ['http://h:1', '/app/api/orders', 'http://h:1/app/api/orders'],
+      // Only whole segments, spelled as the base is, are the base's path: anything else is a path of the service, and goes behind it.
+      ['/app/api', '/app/apix/orders', '/app/api/app/apix/orders'],
+      ['/app/api', '/app/orders', '/app/api/app/orders'],
+      ['/app/api', '/app/API/orders', '/app/api/app/API/orders'],
+      ['/app/api', '/app/%61pi/orders', '/app/api/app/%61pi/orders'],
+      ['/app/api', '/orders?back=/app/api/orders', '/app/api/orders?back=/app/api/orders'],
+      // A service at the path of one of its own resources: `/notes` is the service, its notes are `/notes/notes` (README, Links).
+      ['/notes', '/notes', '/notes'],
+      ['/notes', '/notes/notes', '/notes/notes'],
+      ['/notes', '/orders', '/notes/orders'],
+    ]
+    for (const [base, href, url] of table) expect(resolveHref(base, href), `${href} at ${base}`).toBe(url)
+  })
+
   for (const base of ['/app/api', '/app/api/', '', '/', 'http://app.test/app/api']) {
     it(`refuse every probe under the base "${base}"`, () => {
-      for (const bad of refused) {
+      for (const bad of refused.flatMap((probe) => (probe.startsWith('/') ? [probe, `/app/api${probe}`] : [probe]))) {
         expect(() => resolveHref(base, bad), JSON.stringify(bad)).toThrow(ForeignHrefError)
       }
+      expect(() => resolveHref(base, '/app/api/../admin')).toThrow(ForeignHrefError)
     })
   }
 
   it('never leave the base path or the origin, whatever the input', () => {
     // A path that stays inside the grammar the SDK accepts must resolve under the base.
-    for (const ok of ['/orders', '/orders/1/lines?x=%2F..', '/a%2fb', '/a?b=/../c', '/a#/../b']) {
+    for (const ok of ['/orders', '/orders/1/lines?x=%2F..', '/a%2fb', '/a?b=/../c', '/a#/../b', '/app/api/orders', '/app/api/a%2f..%2fb', '/app/apix/orders']) {
       const out = new URL(resolveHref('/app/api', ok), 'https://app.test')
       expect(out.origin).toBe('https://app.test')
       expect(out.pathname.startsWith('/app/api/')).toBe(true)

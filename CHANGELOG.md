@@ -2,6 +2,17 @@
 
 All notable changes of z0 are here, in the layout of [Keep a Changelog](https://keepachangelog.com/). Versions follow semantic versioning from v1.0.0; before it, a Promised item of [docs/stability.md](docs/stability.md) changes only in a minor release, listed under Breaking, and never in a patch. Every release lists Breaking, Added, Changed, Fixed and Database, and a section with nothing in it is left out.
 
+## v0.6.2 (unreleased)
+
+### Added
+
+- A page for a front end of your own, [docs/frontend.md](docs/frontend.md): which shapes work today and which do not, and the one we recommend, a server of the front end that keeps the tokens. [examples/frontend-server](examples/frontend-server/README.md) is that server in one TypeScript file, run against a real app by a test.
+
+### Fixed
+
+- `@agentum-cloud/z0-sdk` follows the links of a service under a prefix (`http.StripPrefix`, `z0.WithBasePath`). The server writes the prefix into every `href` and the SDK added it a second time, so a second page and a write went to `/app/api/app/api/orders`: 404. A path that is the base's or lies under it is now taken as it is; any other goes behind the base, as before. An app that began with `baseUrl: ''` for this reason may keep it. A service at `/notes` with a resource `notes` begins with `/notes/notes`.
+- [docs/schema.md](docs/schema.md) said that `Z0_TRUSTED_ORIGINS` is enough for a front end of another origin. It lets a write through z0's own check; the browser still asks for CORS, which z0 does not answer for the API. [docs/ui.md](docs/ui.md) said that `contrib/identity` gives the session of the pages; it does not yet.
+
 ## v0.6.1 - 2026-12-24
 
 ### Changed

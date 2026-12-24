@@ -35,8 +35,10 @@ accepts either.
 ## 3. Documents
 
 Every document is a JSON object. A member starting with `_` is reserved to this type, and no field of a resource can
-start with one. A document has `_links`, and MAY have `_fields`, `_controls` and `_items`. Every `href` is relative to
-where the service is mounted, so nothing needs the name of a host (`WithBasePath` adds the prefix when a proxy removes it).
+start with one. A document has `_links`, and MAY have `_fields`, `_controls` and `_items`. Every `href` is a
+path from the root of the host, so nothing needs the name of a host. A service under a prefix writes the prefix into each `href`: the one
+`http.StripPrefix` took off, and the one `WithBasePath` names when a proxy removes it. Under `/app/api` the list below is at
+`/app/api/tickets`, and so says its `href`; a client adds nothing. The examples are of a service at the root.
 
 ### 3.1 Entry
 
