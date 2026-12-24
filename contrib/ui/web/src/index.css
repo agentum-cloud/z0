@@ -56,7 +56,10 @@
   }
   html:has([data-over='true']) {
     --foot: 5rem;
-    scroll-padding-bottom: var(--foot);
+  }
+  /* (of what is not one of them: a padding of the page would scroll it each time one of them is pressed) */
+  [data-home]:has(> [data-over='true']) :is(a, button):not([data-over] *) {
+    scroll-margin-bottom: var(--foot);
   }
   /* What the browser draws itself (a scroll bar) is dark with the page. */
   .dark {

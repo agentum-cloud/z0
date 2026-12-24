@@ -269,7 +269,7 @@ test.describe('with a finger', () => {
     const order = await showOrder(page)
     await onPhone(page)
     const pay = button(page, 'Pay')
-    for (const y of [0, 10_000]) {
+    for (const y of [10_000, 0]) {
       await page.evaluate((to) => {
         window.scrollTo(0, to)
       }, y)
@@ -277,6 +277,7 @@ test.describe('with a finger', () => {
     }
     await pay.tap()
     await expect(toast(page, 'Done: Pay')).toBeVisible()
+    expect(await page.evaluate(() => window.scrollY)).toBe(0) // a press of a button that is in sight moves nothing
     const [said, bar] = [await toast(page, 'Done: Pay').boundingBox(), await button(page, 'Ship').boundingBox()]
     expect((said?.y ?? 0) + (said?.height ?? 0)).toBeLessThanOrEqual(bar?.y ?? 0)
     await button(page, 'More actions').tap()
