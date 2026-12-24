@@ -122,6 +122,7 @@ func TestPasswordChange(t *testing.T) {
 // do2 logs in again and returns the answer; a second session of the user.
 func (r *tokRig) do2(t *testing.T, email string) (int, string) {
 	t.Helper()
+	identity.PastMarks(t, r.pool)
 	c, tk, _ := r.do(t, "POST", "/auth/login", "", `{"email":"`+email+`","password":"correct horse battery"}`)
 	if c != 200 {
 		t.Fatal(c, tk)

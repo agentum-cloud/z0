@@ -17,6 +17,8 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -550,4 +552,20 @@ func (m *Identity) AddNextKey(ctx context.Context, alg string) (string, error) {
 // Rotate is the module's own rotation, which the schedule makes.
 func (m *Identity) Rotate(ctx context.Context, alg string) (string, error) {
 	return m.rotateKey(ctx, alg)
+}
+
+// PastMarks waits until the clock of this process has passed every mark of a user. A mark takes the clock of the database and a login the clock of the
+// app, and the two may differ by some milliseconds (a database in a virtual machine); a login that is not above a mark is refused, as it must be. It
+// waits a second at most, so a mark that is wrongly ahead still fails the test.
+func PastMarks(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(2 * time.Millisecond) {
+		var past bool
+		if err := pool.QueryRow(context.Background(), `SELECT coalesce(max(greatest(sessions_valid_after, credentials_changed_at, factors_reset_at)) < $1, true) FROM users`, time.Now()).Scan(&past); err != nil {
+			t.Fatal(err)
+		}
+		if past {
+			return
+		}
+	}
 }

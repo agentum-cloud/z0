@@ -36,6 +36,7 @@ func (r *tokRig) prove(t *testing.T, ch, email, purpose, code, pw string) (int, 
 
 func (r *tokRig) login(t *testing.T, email, pw string) (int, map[string]any) {
 	t.Helper()
+	identity.PastMarks(t, r.pool)
 	c, out, _ := r.do(t, "POST", "/auth/login", "", jsonOf(map[string]string{"email": email, "password": pw}))
 	return c, out
 }

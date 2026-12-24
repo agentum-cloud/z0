@@ -26,6 +26,7 @@ import (
 // browserOf makes a browser session of the user as a login of the pages does, and returns its cookie, digest and family.
 func browserOf(t *testing.T, m *Identity, uid string, old ...string) (cookie, digest, family string) {
 	t.Helper()
+	PastMarks(t, m.pool)
 	req := httptest.NewRequest("GET", "/", nil)
 	for _, c := range old {
 		req.AddCookie(&http.Cookie{Name: cookieSession, Value: c})
