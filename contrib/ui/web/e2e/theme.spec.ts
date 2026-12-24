@@ -18,14 +18,14 @@ const drawn = (page: Page) =>
       return text
     }
     const mark = document.querySelector('[data-sidebar="header"] a span')
-    const more = [...document.querySelectorAll('button')].find((e) => e.textContent === 'Load more')
+    const columns = [...document.querySelectorAll('button')].find((e) => e.textContent === 'Columns')
     const place = document.querySelector('[data-sidebar="menu-button"][data-active="true"]')
-    if (mark === null || more === undefined || place === null) throw new Error('the page lacks a part this test reads')
+    if (mark === null || columns === undefined || place === null) throw new Error('the page lacks a part this test reads')
     return {
       ground: getComputedStyle(document.body).backgroundColor,
-      button: getComputedStyle(more).backgroundColor,
+      button: getComputedStyle(columns).backgroundColor,
       mark: getComputedStyle(mark).backgroundColor,
-      radius: getComputedStyle(more).borderRadius,
+      radius: getComputedStyle(columns).borderRadius,
       place: place.getBoundingClientRect().height,
       gap: getComputedStyle(place).columnGap,
       font: getComputedStyle(document.body).fontFamily,

@@ -465,6 +465,30 @@ describe('the filters', () => {
     expect(search()).toBe('?status_ne=paid')
   })
 
+  it('that stand in the toolbar only while they are on stay as long as their panel is open, and leave the focus beside them', async () => {
+    open(orders(), '/orders?placed_at_null=true')
+    await screen.findByRole('table')
+    press(/^Placed at/)
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Empty' })) // pressed again: taken away, and the panel closes
+    expect(search()).toBe('')
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add filter' }))
+    })
+    expect(screen.queryByRole('button', { name: /^Placed at/ })).toBeNull()
+
+    act(() => {
+      navigate('/app/orders?placed_at_null=true')
+    })
+    press('Remove the filter: Placed at')
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add filter' }))
+    })
+    press('Status')
+    fireEvent.click(screen.getByRole('option', { name: 'New' }))
+    fireEvent.click(screen.getByRole('option', { name: 'New' }))
+    expect(screen.getByRole('dialog', { name: 'Status' })).toBeTruthy()
+  })
+
   it('are in a sheet on a phone, which says how many are on, and so is the order', async () => {
     window.innerWidth = 390
     open(orders(), '/orders?status_in=new&total_gte=1')

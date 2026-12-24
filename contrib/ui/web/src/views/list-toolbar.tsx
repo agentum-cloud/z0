@@ -85,9 +85,7 @@ export function ListToolbar({ basis, query, change, onReset, resets, narrow }: T
       change(facet.name, (now) => setTests(now, facet, facet === box ? { ...tests, prefix: prefixOf(facet, now) } : tests))
     },
   }
-  // those of the address that no control here makes are chips too, and can be taken away
-  const others = can.facets.filter((facet) => !first.includes(facet) && isSet(facet, rest))
-  const on = can.facets.filter((facet) => isSet(facet, rest)).length
+  const on =can.facets.filter((facet) => isSet(facet, rest)).length
   const any = query.filters.size > 0
   const searchBox = box !== undefined && (
     <SearchBox
@@ -106,7 +104,7 @@ export function ListToolbar({ basis, query, change, onReset, resets, narrow }: T
     />
   )
   if (narrow) {
-    const all = [...first, ...others.filter((facet) => !more.includes(facet)), ...more]
+    const all = [...first, ...can.facets.filter((facet) => !first.includes(facet) && !more.includes(facet) && isSet(facet, rest)), ...more]
     const keys = sortKeys(can)
     return (
       <div className="flex items-center gap-2">
@@ -118,7 +116,7 @@ export function ListToolbar({ basis, query, change, onReset, resets, narrow }: T
   return (
     <div className="flex flex-wrap items-center gap-2">
       {searchBox}
-      <Pills filters={filters} first={first} others={others} more={more} />
+      <Pills filters={filters} facets={can.facets} first={first} more={more} />
       {any && (
         <Button variant="ghost" size="sm" onClick={onReset}>
           {t('list.reset')}
@@ -129,13 +127,26 @@ export function ListToolbar({ basis, query, change, onReset, resets, narrow }: T
   )
 }
 
-function Pills({ filters, first, others, more }: { filters: FiltersProps; first: readonly Facet[]; others: readonly Facet[]; more: readonly Facet[] }) {
+/** The filters of a desk. Those of the address that no control here makes are chips too, and can be taken away. */
+function Pills({ filters, facets, first, more }: { filters: FiltersProps; facets: readonly Facet[]; first: readonly Facet[]; more: readonly Facet[] }) {
   const add = useRef<HTMLButtonElement>(null)
+  // a chip that is there because its filter is on stays while its panel is open: the last tick may be taken away to make another
+  const [opened, setOpened] = useState<string>()
+  const others = facets.filter((facet) => !first.includes(facet) && (isSet(facet, filters.query) || facet.name === opened))
   const left = more.filter((facet) => !others.includes(facet))
   return (
     <>
       {[...first, ...others].map((facet) => (
-        <Pill key={facet.name} facet={facet} filters={filters} after={first.includes(facet) ? undefined : add} />
+        <Pill
+          key={facet.name}
+          facet={facet}
+          filters={filters}
+          after={first.includes(facet) ? undefined : add}
+          open={opened === facet.name}
+          onOpen={(open) => {
+            setOpened(open ? facet.name : undefined)
+          }}
+        />
       ))}
       {left.length > 0 && <AddFilter ref={add} facets={left} filters={filters} />}
     </>
@@ -145,8 +156,7 @@ function Pills({ filters, first, others, more }: { filters: FiltersProps; first:
 const PANEL = 'max-h-(--radix-popover-content-available-height) w-84 max-w-[calc(100vw-2rem)] overflow-y-auto p-0'
 
 /** One filter: the button that opens it and says what it does now, and the one that takes it away. `after` has the focus when the filter goes with its button. */
-function Pill({ facet, filters, after }: { facet: Facet; filters: FiltersProps; after: RefObject<HTMLButtonElement | null> | undefined }) {
-  const [open, setOpen] = useState(false)
+function Pill({ facet, filters, after, open, onOpen }: { facet: Facet; filters: FiltersProps; after: RefObject<HTMLButtonElement | null> | undefined; open: boolean; onOpen: (open: boolean) => void }) {
   const button = useRef<HTMLButtonElement>(null)
   const { query, nameOf, set } = filters
   const on = isSet(facet, query)
@@ -169,14 +179,23 @@ function Pill({ facet, filters, after }: { facet: Facet; filters: FiltersProps; 
       {facet.kind === 'none' ? (
         <span className="flex h-8 items-center gap-1.5 rounded-l-md border border-r-0 bg-background px-3 text-sm font-medium shadow-xs dark:border-input dark:bg-input/30">{face}</span>
       ) : (
-        <Popover open={open} onOpenChange={setOpen}>
+        <Popover open={open} onOpenChange={onOpen}>
           <PopoverTrigger asChild>
             <Button ref={button} variant="outline" size="sm" className={on ? 'rounded-r-none border-r-0' : 'border-dashed'}>
               {!on && <CirclePlus aria-hidden="true" className="text-muted-foreground" />}
               {face}
             </Button>
           </PopoverTrigger>
-          <PopoverContent aria-label={facet.label} align="start" className={PANEL}>
+          <PopoverContent
+            aria-label={facet.label}
+            align="start"
+            className={PANEL}
+            onCloseAutoFocus={(event) => {
+              if (button.current !== null) return
+              event.preventDefault() // the chip went with its panel, and the focus has to be somewhere
+              after?.current?.focus()
+            }}
+          >
             <FilterEditor
               facet={facet}
               query={query}
@@ -186,7 +205,7 @@ function Pill({ facet, filters, after }: { facet: Facet; filters: FiltersProps; 
                 set(facet, tests)
               }}
               onDone={() => {
-                setOpen(false)
+                onOpen(false)
               }}
             />
           </PopoverContent>
@@ -199,9 +218,9 @@ function Pill({ facet, filters, after }: { facet: Facet; filters: FiltersProps; 
           className="rounded-l-none text-muted-foreground"
           aria-label={t('filter.remove', { field: facet.label })}
           onClick={() => {
-            const next = after ?? button
-            next.current?.focus()
             set(facet, {})
+            // once it is drawn again: "Add filter" is not there while every filter is on
+            setTimeout(() => (after ?? button).current?.focus())
           }}
         >
           <X aria-hidden="true" />

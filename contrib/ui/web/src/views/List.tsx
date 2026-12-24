@@ -106,7 +106,7 @@ export function List({ plural, title }: { plural: string; title: string }) {
 
   const busy = loaded.state === 'loading' && page !== undefined
   const filtered = query.filters.size > 0
-  const left_out = listed?.refused === true ? [...dropped, 'cursor'] : dropped
+  const leftOut = listed?.refused === true ? [...dropped, 'cursor'] : dropped
   const open = (key: string) => {
     const kept = visit.kept.get(step.name)
     if (kept !== undefined) kept.opened = key
@@ -122,7 +122,7 @@ export function List({ plural, title }: { plural: string; title: string }) {
         {!narrow && rows.length > 0 && <ColumnMenu columns={columns} visible={visible} onColumn={onColumn} />}
       </div>
       {basis !== undefined && (basis.first.size > 0 || filtered) && <ListToolbar basis={basis} query={query} change={change} onReset={reset} resets={resets} narrow={narrow} />}
-      {left_out.length > 0 && <LeftOut names={left_out} />}
+      {leftOut.length > 0 && <LeftOut names={leftOut} />}
       <div ref={results} tabIndex={-1} className="flex scroll-mt-4 flex-col gap-4 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring">
         {loaded.state === 'loading' && page === undefined && <Loading />}
         {loaded.state === 'failed' && <ProblemScreen problem={loaded.problem} again={loaded.again} level={2} />}
