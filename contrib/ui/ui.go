@@ -139,6 +139,9 @@ func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
 	pageFiles := slices.DeleteFunc(slices.Sorted(maps.Keys(u.bundle.paths)), func(p string) bool { return !strings.HasSuffix(p, ".js") && !strings.HasSuffix(p, ".css") })
 	u.config = newConfig(u.prefix, pageFiles, names)
 	u.config.Name, u.config.Breakpoint, u.config.Logout = u.name, u.narrow, u.logout
+	if cleanPrefix(u.session.Login) {
+		u.config.Login = u.session.Login
+	}
 	return u, nil
 }
 

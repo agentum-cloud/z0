@@ -64,6 +64,8 @@ export interface UIConfig {
   breakpoint: number
   prefix: string
   api: string
+  /** The login of the application: `<login>?return=<a page>` signs in and comes back to that page. */
+  login?: string
   /** A path of the application that a plain GET opens to sign out; absent when the application gave none. */
   logout?: string
   assets: string[]
@@ -123,6 +125,12 @@ const APP_PATH = /^\/[\w\-.~!$&'()*+,;=:@/]+$/
  */
 export function isAppPath(value: string): boolean {
   return APP_PATH.test(value) && value.slice(1).split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..')
+}
+
+/** A path of the application, or undefined when the config has none. */
+function appPath(value: unknown, at: string): string | undefined {
+  if (value === undefined || (typeof value === 'string' && isAppPath(value))) return value
+  throw new ConfigError(at, 'a path of the application')
 }
 
 function texts(value: unknown, at: string): string[] {
@@ -202,8 +210,8 @@ export function parseConfig(source: string): UIConfig {
   const o = object(value, 'the document')
   const version = o['version']
   if (version !== PROTOCOL) throw new ConfigError('version', String(PROTOCOL), typeof version === 'string' || typeof version === 'number' ? String(version) : undefined)
-  const logout = o['logout']
-  if (logout !== undefined && !(typeof logout === 'string' && isAppPath(logout))) throw new ConfigError('logout', 'a path of the application')
+  const login = appPath(o['login'], 'login')
+  const logout = appPath(o['logout'], 'logout')
   const prefix = text(o['prefix'], 'prefix')
   if (!isAppPath(prefix)) throw new ConfigError('prefix', 'a clean path of the application')
   return {
@@ -213,6 +221,7 @@ export function parseConfig(source: string): UIConfig {
     breakpoint: width(o['breakpoint'], 'breakpoint'),
     prefix,
     api: text(o['api'], 'api'),
+    ...(login === undefined ? {} : { login }),
     ...(logout === undefined ? {} : { logout }),
     assets: texts(o['assets'], 'assets'),
     resources: table(Object.entries(object(o['resources'], 'resources')).map(([name, entry]) => [name, resource(entry, `resources.${name}`)] as const)),

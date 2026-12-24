@@ -213,7 +213,7 @@ func TestTheConfigCarriesTheLogoutOnlyWhenTheApplicationGaveOne(t *testing.T) {
 	if string(doc["logout"]) != `"/end_session"` {
 		t.Errorf("logout = %s; want \"/end_session\"", doc["logout"])
 	}
-	if _, doc := newMenuSite(t).page("clerk"); doc["logout"] != nil {
-		t.Errorf("the config has a logout nobody gave: %s", doc["logout"])
+	if _, doc := newMenuSite(t).page("clerk"); doc["logout"] != nil || string(doc["login"]) != `"/login"` {
+		t.Errorf("the config has a logout nobody gave: %s, or not the login of the session: %s", doc["logout"], doc["login"])
 	}
 }

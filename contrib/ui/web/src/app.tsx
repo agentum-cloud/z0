@@ -6,6 +6,7 @@ import type { UIConfig } from './config'
 import { t } from './i18n'
 import { HypermediaContext } from './logic/client'
 import { words } from './logic/fields'
+import { LoginContext } from './logic/step-up'
 import { type Said, TitleContext } from './logic/title'
 import { RoutePage } from './pages/route-page'
 import { PrefixContext, type Route, appPath, matchRoute, useLocation } from './router'
@@ -35,11 +36,13 @@ export function App({ config, transport }: { config: UIConfig; transport?: Trans
   return (
     <PrefixContext value={config.prefix}>
       <HypermediaContext value={hm}>
-        <TitleContext value={setSaid}>
-          <Shell config={config} menus={menus} path={path ?? ''} trail={trail}>
-            <RoutePage route={route} config={config} menus={menus} listTitle={listTitle} />
-          </Shell>
-        </TitleContext>
+        <LoginContext value={config.login}>
+          <TitleContext value={setSaid}>
+            <Shell config={config} menus={menus} path={path ?? ''} trail={trail}>
+              <RoutePage route={route} config={config} menus={menus} listTitle={listTitle} />
+            </Shell>
+          </TitleContext>
+        </LoginContext>
       </HypermediaContext>
     </PrefixContext>
   )

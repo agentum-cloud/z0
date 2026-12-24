@@ -5,6 +5,7 @@
   "breakpoint": 768,
   "prefix": "/app",
   "api": "/app/api",
+  "login": "/login",
   "logout": "/end_session",
   "assets": ["/app-assets/index-0123abcd.js", "/app-assets/index-4567ef01.css"],
   "resources": {

@@ -23,6 +23,7 @@ type config struct {
 	Breakpoint int                       `json:"breakpoint"` // narrower than this many CSS pixels the menu is a sheet
 	Prefix     string                    `json:"prefix"`
 	API        string                    `json:"api"`
+	Login      string                    `json:"login,omitempty"`  // the login of the session: Login?return=<a page> comes back to that page; absent when it is no clean path
 	Logout     string                    `json:"logout,omitempty"` // a path of the app that a GET opens to sign out; absent when the app gave none
 	Assets     []string                  `json:"assets"`
 	Resources  map[string]resourceConfig `json:"resources"`

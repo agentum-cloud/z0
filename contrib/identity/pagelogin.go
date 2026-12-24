@@ -56,7 +56,7 @@ func (m *Identity) Session() z0.Session {
 // Law: PageLogin.ask_told_apart
 // The control, a failure taken for a yes: PageLogin.failed_ask_let_through_opens.
 func (m *Identity) verifySession(ctx context.Context, token string) (z0.Principal, error) {
-	if !shaped(token, prefixBrowser) { // any other token of the module, and none of ours: before any query
+	if !shaped(token, prefixBrowser) { //mutant:equivalent drop-cond any other token is no row of kind browser (browserSQL): this only saves the query
 		return z0.Principal{}, invalidToken()
 	}
 	bs, stale, live, err := m.readBrowser(ctx, z0.DigestOf(token))
