@@ -82,6 +82,11 @@ func (m *Identity) enrolStep(ctx context.Context, tx pgx.Tx, userID string, amr 
 	if err = unverified(ctx, tx, userID); err != nil {
 		return "", err
 	}
+	return enrolRow(ctx, tx, userID, amr, ttl)
+}
+
+// enrolRow writes, in tx, the challenge of an enrolment of the user whose login has the methods amr (a row of kind enrol, for ttl) and returns it.
+func enrolRow(ctx context.Context, tx pgx.Tx, userID string, amr []string, ttl time.Duration) (challenge string, err error) {
 	tok, d := newToken(prefixEnrol)
 	err = wrote(tx.Exec(ctx, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at, principal_kind, created_at)
 		SELECT $1, 'enrol', $2, $3, '', '', now(), $4, now() + $5::float8 * interval '1 second', 'person', $6
@@ -305,13 +310,18 @@ func (m *Identity) loginEnrolConfirm(w http.ResponseWriter, r *http.Request) {
 
 // enrolSubmit is POST /mfa/enrol of the provider: the first code of the new authenticator, from the page mfa_enrol. A right code confirms
 // the factor, makes the browser session (the methods pwd otp mfa; the session of the request, if any, ends) and answers the page recovery_codes,
-// the one time the codes are shown, whose form goes on with the request. A wrong code shows the page again with the same secret.
+// the one time the codes are shown, whose form goes on with the request. A wrong code shows the page again with the same secret. With no challenge, in a
+// login begun by a page of the application, it begins the enrolment of the person signed in ([Identity.beginEnrol]).
 func (m *Identity) enrolSubmit(w http.ResponseWriter, r *http.Request) {
 	id, _, ok := m.postedRequest(w, r)
 	if !ok {
 		return
 	}
 	challenge := r.PostFormValue("challenge")
+	if challenge == "" && m.isReturn(id) { // the button of the login page: a person signed in asks to set one up
+		m.beginEnrol(w, r, id)
+		return
+	}
 	write, set := m.newBrowser(r)
 	out, st, wait, err := m.confirmEnrol(r, challenge, strings.TrimSpace(r.PostFormValue("code")), write)
 	switch st {
@@ -320,11 +330,11 @@ func (m *Identity) enrolSubmit(w http.ResponseWriter, r *http.Request) {
 		m.page(w, r, Page{Name: "recovery_codes", Status: http.StatusOK, Request: id, Codes: out.recovery})
 	case loginThrottled:
 		w.Header().Set("Retry-After", retryAfter(wait))
-		errorPage(w, http.StatusTooManyRequests, "too many attempts: try again later")
+		m.errorPage(w, http.StatusTooManyRequests, "too many attempts: try again later")
 	case loginBusy:
-		busyPage(w, err)
+		m.busyPage(w, err)
 	case loginForbidden:
-		errorPage(w, http.StatusForbidden, "this application does not let you sign in")
+		m.errorPage(w, http.StatusForbidden, "this application does not let you sign in")
 	default:
 		m.enrolPage(w, r, id, challenge, http.StatusUnauthorized, true)
 	}
@@ -336,10 +346,10 @@ func (m *Identity) enrolPage(w http.ResponseWriter, r *http.Request, id, challen
 	_, text, uri, err := m.enrolSecret(r.Context(), challenge, true)
 	switch {
 	case errors.Is(err, errEnrolGone), errors.Is(err, errFactorOn):
-		errorPage(w, http.StatusUnauthorized, "this sign-in has expired, or the code was wrong too often: start again from the application")
+		m.errorPage(w, http.StatusUnauthorized, "this sign-in has expired, or the code was wrong too often: start again from the application")
 	case err != nil:
-		busyPage(w, err)
+		m.busyPage(w, err)
 	default:
-		m.page(w, r, Page{Name: "mfa_enrol", Status: status, Request: id, Challenge: challenge, CSRF: csrf(w), Failed: failed, Secret: text, URI: uri})
+		m.page(w, r, Page{Name: "mfa_enrol", Status: status, Request: id, Challenge: challenge, CSRF: csrf(w, r), Failed: failed, Secret: text, URI: uri})
 	}
 }

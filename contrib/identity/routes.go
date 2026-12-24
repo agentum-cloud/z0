@@ -205,10 +205,10 @@ func (m *Identity) pageRoutes() []z0.Route {
 	read, write := guards()
 	get, post := http.MethodGet, http.MethodPost
 	return []z0.Route{
-		public(get, loginPath, "login_page", "The login page of an authorization request", 0, read(m.loginPage)),
+		public(get, loginPath, "login_page", "The login page of an authorization request, or of a page of the application (return)", 0, read(m.loginPage)),
 		public(post, loginPath, "login_submit", "The login form", 0, write(m.loginSubmit), "create_session"),
 		public(post, mfaPath, "mfa_submit", "The form of the second step of a login", 0, write(m.mfaSubmit), "create_session"),
-		public(post, mfaPath+"/enrol", "mfa_enrol_submit", "The form that turns on the second factor of a login", 0, write(m.enrolSubmit), "confirm_authenticator_user", "create_session"),
+		public(post, mfaPath+"/enrol", "mfa_enrol_submit", "The form that turns on the second factor of a login", 0, write(m.enrolSubmit), "enrol_authenticator_user", "confirm_authenticator_user", "create_session"),
 		public(post, loginPath+"/passkey", "login_passkey_submit", "The login page's sign-in with a passkey (the AuthenticationResponseJSON its script made)", 0, write(m.passkeySubmit(false)), "create_session"),
 		public(post, mfaPath+"/passkey", "mfa_passkey_submit", "The second step of a login answered with a passkey (the AuthenticationResponseJSON the page's script made)", 0, write(m.passkeySubmit(true)), "create_session"),
 		public(get, consentPath, "consent_page", "The consent page of an authorization request", 0, read(m.consentPage)),

@@ -16,7 +16,7 @@ import (
 // enrol_authenticator, confirm_authenticator, remove_authenticator, regenerate_recovery_codes, change_password) is held by ONE function, credCheck,
 // whatever the rows of the app say, inside the write's own transaction and at its commit: a client's token, an agent's, a key or another module never writes a person's
 // credential, and a login from before a factor does not add or remove one. Its conditions:
-//  1. a person acts with their own access token: no client's token, no Via, no key, no handler; the login row it presents is read in the write's
+//  1. a person acts with their own login, an access token or the browser session of a page: no client's token, no Via, no key, no handler; the login row it presents is read in the write's
 //     transaction, live and the actor's;
 //  2. the user of the row the write names (read from that row: the passkey's user_id of a DELETE, the user row of an action) is the actor; an
 //     administrator removes a person's credentials only through reset_factors or end_sessions, judged by the rows;
@@ -50,9 +50,8 @@ var (
 // credCheck is conditions 1 to 3 of the check (4 is the trigger's, 5 the routes', 6 the writers'). nil passes.
 // Law: Passkey.cred_write_check
 func credCheck(c credWrite) error {
-	kind, _ := c.p.Claims["token_kind"].(string)
 	switch {
-	case c.p.Kind != z0.KindPerson || c.p.Via != "" || kind != tokenKindAccess || fromClient(c.p) || c.p.Actor == "":
+	case c.p.Kind != z0.KindPerson || c.p.Via != "" || !ownLogin(c.p) || fromClient(c.p) || c.p.Actor == "":
 		return errNotOwnLogin
 	case !strings.EqualFold(c.owner, c.p.Actor):
 		return errNotOwner

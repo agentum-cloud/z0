@@ -53,7 +53,7 @@ func (l logoutReq) dest(bs bsession, live bool) string {
 // (RP-Initiated Logout 4). post_logout_redirect_uri without an id_token_hint is not an error and is not followed (section 3).
 func (m *Identity) readLogout(w http.ResponseWriter, r *http.Request, q url.Values) (l logoutReq, ok bool) {
 	fail := func(what string) (logoutReq, bool) {
-		errorPage(w, http.StatusBadRequest, "the application's logout request is not valid: "+what)
+		m.errorPage(w, http.StatusBadRequest, "the application's logout request is not valid: "+what)
 		return logoutReq{}, false
 	}
 	for _, p := range logoutParams {
@@ -67,12 +67,12 @@ func (m *Identity) readLogout(w http.ResponseWriter, r *http.Request, q url.Valu
 	}
 	keys, err := m.Keys(r.Context())
 	if err != nil {
-		busyPage(w, err)
+		m.busyPage(w, err)
 		return l, false
 	}
 	set, err := jose.NewSet(keys...)
 	if err != nil {
-		busyPage(w, err)
+		m.busyPage(w, err)
 		return l, false
 	}
 	h, valid := parseHint(set, token, m.cfg.Issuer, m.algs())
@@ -89,18 +89,18 @@ func (m *Identity) readLogout(w http.ResponseWriter, r *http.Request, q url.Valu
 	}
 	if err := m.refreshClient(r.Context(), r, h.aud[0]); err != nil {
 		if isTransient(err) {
-			errorPage(w, http.StatusServiceUnavailable, "the client's description could not be read now: try again later")
+			m.errorPage(w, http.StatusServiceUnavailable, "the client's description could not be read now: try again later")
 			return l, false
 		}
 		if fe := (*fetchError)(nil); !errors.As(err, &fe) { // not the document's own failure: the database's, or rows that kept it from being stored
-			busyPage(w, err) // logged; the page says only to try again
+			m.busyPage(w, err) // logged; the page says only to try again
 			return l, false
 		}
 		return fail("the client is unknown")
 	}
 	c, found, err := m.client(r.Context(), m.pool, h.aud[0])
 	if err != nil {
-		busyPage(w, err)
+		m.busyPage(w, err)
 		return l, false
 	}
 	if !found || !slices.Contains(c.postLogout, to) { // exact match, no port or query leeway
@@ -121,7 +121,7 @@ func (m *Identity) readLogout(w http.ResponseWriter, r *http.Request, q url.Valu
 func (m *Identity) endSessionGet(w http.ResponseWriter, r *http.Request) {
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil || len(r.URL.RawQuery) > maxAuthorizeQuery {
-		errorPage(w, http.StatusBadRequest, "the application's logout request is not valid")
+		m.errorPage(w, http.StatusBadRequest, "the application's logout request is not valid")
 		return
 	}
 	l, ok := m.readLogout(w, r, q)
@@ -130,7 +130,7 @@ func (m *Identity) endSessionGet(w http.ResponseWriter, r *http.Request) {
 	}
 	bs, live, err := m.browser(r)
 	if err != nil {
-		busyPage(w, err)
+		m.busyPage(w, err)
 		return
 	}
 	if live && !l.of(bs) {
@@ -144,7 +144,7 @@ func (m *Identity) endSessionGet(w http.ResponseWriter, r *http.Request) {
 		if to := l.dest(bs, live); to != "" {
 			host = redirectHost(to)
 		}
-		render(w, http.StatusOK, "logout", map[string]any{"CSRF": csrf(w), "Fields": fields, "RedirectHost": host})
+		m.render(w, http.StatusOK, "logout", map[string]any{"CSRF": csrf(w, r), "Fields": fields, "RedirectHost": host})
 		return
 	}
 	m.signOut(w, r, l)
@@ -155,7 +155,7 @@ func (m *Identity) endSessionGet(w http.ResponseWriter, r *http.Request) {
 func (m *Identity) endSessionPost(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	if err := r.ParseForm(); err != nil || len(r.PostForm.Encode()) > maxAuthorizeQuery {
-		errorPage(w, http.StatusBadRequest, "the application's logout request is not valid")
+		m.errorPage(w, http.StatusBadRequest, "the application's logout request is not valid")
 		return
 	}
 	w.Header().Set("Location", endSessionPath+"?"+r.PostForm.Encode())
@@ -167,11 +167,11 @@ func (m *Identity) endSessionPost(w http.ResponseWriter, r *http.Request) {
 func (m *Identity) logout(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	if err := r.ParseForm(); err != nil || !csrfOK(r) {
-		errorPage(w, http.StatusBadRequest, "the form is not valid: go back and try again")
+		m.errorPage(w, http.StatusBadRequest, "the form is not valid: go back and try again")
 		return
 	}
 	if d := r.PostForm.Get("decision"); d != "" && d != "yes" {
-		render(w, http.StatusOK, "stayed", nil)
+		m.render(w, http.StatusOK, "stayed", nil)
 		return
 	}
 	l, ok := m.readLogout(w, r, r.PostForm)
@@ -192,7 +192,7 @@ func (m *Identity) logout(w http.ResponseWriter, r *http.Request) {
 func (m *Identity) signOut(w http.ResponseWriter, r *http.Request, l logoutReq) {
 	bs, live, err := m.browser(r)
 	if err != nil {
-		busyPage(w, err)
+		m.busyPage(w, err)
 		return
 	}
 	to := l.dest(bs, live)
@@ -202,7 +202,7 @@ func (m *Identity) signOut(w http.ResponseWriter, r *http.Request, l logoutReq) 
 				_, e := tx.Exec(r.Context(), endBrowserSQL, z0.DigestOf(ck.Value))
 				return e
 			}); err != nil {
-				busyPage(w, err)
+				m.busyPage(w, err)
 				return
 			}
 		}
@@ -213,5 +213,5 @@ func (m *Identity) signOut(w http.ResponseWriter, r *http.Request, l logoutReq) 
 		w.WriteHeader(http.StatusSeeOther)
 		return
 	}
-	render(w, http.StatusOK, "signedout", nil)
+	m.render(w, http.StatusOK, "signedout", nil)
 }

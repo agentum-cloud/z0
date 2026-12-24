@@ -14,12 +14,12 @@ import (
 // It is not behind CrossOriginProtection (a client posts it from its own site) and reads no cookie.
 func (m *Identity) authorizePost(w http.ResponseWriter, r *http.Request) {
 	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/x-www-form-urlencoded" || r.URL.RawQuery != "" {
-		errorPage(w, http.StatusBadRequest, "the request is not valid: send the parameters as a form, and none in the address")
+		m.errorPage(w, http.StatusBadRequest, "the request is not valid: send the parameters as a form, and none in the address")
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxAuthorizeQuery)
 	if err := r.ParseForm(); err != nil {
-		errorPage(w, http.StatusBadRequest, "the request is not valid or is too long")
+		m.errorPage(w, http.StatusBadRequest, "the request is not valid or is too long")
 		return
 	}
 	w.Header().Set("Location", authorizePath+"?"+r.PostForm.Encode())

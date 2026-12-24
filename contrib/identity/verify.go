@@ -19,11 +19,12 @@ import (
 
 // judgeable is a challenge o that a guess may be judged against ($1 its id, $2 the address, $3 the purpose): it exists, is not used, not
 // expired, has judged fewer guesses than the parameter attempts (identity.otp.attempts), is of this address and of EXACTLY this purpose, made above the
-// cut S of its user, and, for a change, is of a session that still lives (the family has a live row, identity.session_live).
-func judgeable(attempts string) string {
+// cut S of its user, and, for a change, is of a session that still lives (the family has a live row, identity.session_live; the parameter idle is the
+// limit of a browser session in seconds, whose page may have asked for the change).
+func judgeable(attempts, idle string) string {
 	return `o.id_digest = $1 AND o.email = $2 AND o.purpose = $3 AND o.used_at IS NULL AND o.expires_at > now() AND o.attempts < ` + attempts + `
   AND o.created_at > identity.cut('S', ` + ownerExpr + `)
-  AND (o.purpose <> 'change' OR EXISTS (SELECT 1 FROM token t WHERE t.family = o.family AND identity.session_live(t, NULL)))`
+  AND (o.purpose <> 'change' OR EXISTS (SELECT 1 FROM token t WHERE t.family = o.family AND identity.session_live(t, ` + idle + `)))`
 }
 
 // lockSQL takes the row of the user of a judgeable challenge, before anything else (see deleteOpenCodes). A guess that cannot be judged
@@ -31,7 +32,7 @@ func judgeable(attempts string) string {
 // row (the family's), as one to a free address does.
 // ponytail: a live reset or verify challenge of no user has no row to take, so only a known one waits behind another writer of its user,
 // for at most identity.otp.attempts guesses a challenge; closing that needs a lock that is not a row, which the project's rules do not allow.
-// $4 is the attempts.
+// $4 is the attempts, $5 the idle limit.
 var lockSQL = `
 SELECT FROM users WHERE id = (SELECT ` + ownerExpr + ownerFrom + `) FOR NO KEY UPDATE`
 
@@ -39,7 +40,7 @@ SELECT FROM users WHERE id = (SELECT ` + ownerExpr + ownerFrom + `) FOR NO KEY U
 const ownerExpr = `coalesce(o.user_id, (SELECT t.actor_id FROM token t WHERE t.family = o.family LIMIT 1))`
 
 var ownerFrom = `
-  FROM otp o WHERE ` + judgeable("$4::int")
+  FROM otp o WHERE ` + judgeable("$4::int", "$5::float8")
 
 // errOtherPerson is a challenge that was of one user when the transaction was started as that person and is of another when it is judged.
 var errOtherPerson = errors.New("identity: the challenge is no more of the user the transaction acts as")
@@ -50,7 +51,7 @@ var errOtherPerson = errors.New("identity: the challenge is no more of the user 
 // with an identity proof, the pair to link.
 var judgeSQL = `
 UPDATE otp o SET attempts = attempts + 1, used_at = CASE WHEN code_digest = $4 THEN now() END
-WHERE ` + judgeable("$5::int") + `
+WHERE ` + judgeable("$5::int", "$6::float8") + `
 RETURNING used_at IS NOT NULL, user_id::text, signup, link_issuer, link_subject`
 
 // kept is what a sign-up's challenge keeps for its verify: the pair of the identity proof (none for a password).
@@ -120,13 +121,13 @@ func (m *Identity) otpVerify(w http.ResponseWriter, r *http.Request) {
 		old    string
 		right  bool
 	)
-	attempts := m.acct.otpAttempts.Get(r.Context())
+	attempts, idle := m.acct.otpAttempts.Get(r.Context()), m.idle(r.Context())
 	// The writes of a proof are the module's own confirmed fact (its actions verify_email and confirm_email_change, made only by its handler, Handler.Confirms: no row),
 	// for the user the code is for: the user is read before the Do, from the challenge, and the Do judges the challenge again and refuses another
 	// user. A challenge that cannot be judged has no user: actor is a stranger's id, no challenge is judged for it and nothing is written.
-	// The read is a plain SELECT of the same statement as lockSQL ($1 to $4), NULL for a challenge that cannot be judged: it says nothing of who is known.
+	// The read is a plain SELECT of the same statement as lockSQL ($1 to $5), NULL for a challenge that cannot be judged: it says nothing of who is known.
 	var person *string
-	if e := m.pool.QueryRow(r.Context(), `SELECT (`+ownerExpr+`)::text`+ownerFrom, idDigest(b.Challenge), key, b.Purpose, attempts).Scan(&person); e != nil && !errors.Is(e, pgx.ErrNoRows) {
+	if e := m.pool.QueryRow(r.Context(), `SELECT (`+ownerExpr+`)::text`+ownerFrom, idDigest(b.Challenge), key, b.Purpose, attempts, idle).Scan(&person); e != nil && !errors.Is(e, pgx.ErrNoRows) {
 		busy(w, "the database could not answer", e)
 		return
 	}
@@ -149,10 +150,10 @@ func (m *Identity) otpVerify(w http.ResponseWriter, r *http.Request) {
 		p, challenge, enrol, refused, failed = pair{}, "", "", nil, nil
 		var signup bool
 		var uid, linkIss, linkSub *string
-		if _, e := tx.Exec(r.Context(), lockSQL, idDigest(b.Challenge), key, b.Purpose, attempts); e != nil { // first
+		if _, e := tx.Exec(r.Context(), lockSQL, idDigest(b.Challenge), key, b.Purpose, attempts, idle); e != nil { // first
 			return e
 		}
-		e := tx.QueryRow(r.Context(), judgeSQL, idDigest(b.Challenge), key, b.Purpose, codeDigest(b.Challenge, b.Code), attempts).Scan(&right, &uid, &signup, &linkIss, &linkSub)
+		e := tx.QueryRow(r.Context(), judgeSQL, idDigest(b.Challenge), key, b.Purpose, codeDigest(b.Challenge, b.Code), attempts, idle).Scan(&right, &uid, &signup, &linkIss, &linkSub)
 		if errors.Is(e, pgx.ErrNoRows) {
 			right = false
 			return nil

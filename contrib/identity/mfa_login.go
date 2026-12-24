@@ -222,12 +222,12 @@ func (m *Identity) mfaSubmit(w http.ResponseWriter, r *http.Request) {
 		m.signedIn(w, r, areqd, id, user)
 	case loginThrottled:
 		w.Header().Set("Retry-After", retryAfter(wait))
-		errorPage(w, http.StatusTooManyRequests, "too many attempts: try again later")
+		m.errorPage(w, http.StatusTooManyRequests, "too many attempts: try again later")
 	case loginBusy:
-		busyPage(w, err)
+		m.busyPage(w, err)
 	case loginForbidden:
-		errorPage(w, http.StatusForbidden, "this application does not let you sign in")
+		m.errorPage(w, http.StatusForbidden, "this application does not let you sign in")
 	default:
-		m.page(w, r, Page{Name: "mfa", Status: http.StatusUnauthorized, Request: id, Challenge: challenge, CSRF: csrf(w), Failed: true, Locked: st == loginLocked})
+		m.page(w, r, Page{Name: "mfa", Status: http.StatusUnauthorized, Request: id, Challenge: challenge, CSRF: csrf(w, r), Failed: true, Locked: st == loginLocked})
 	}
 }

@@ -17,8 +17,8 @@ import (
 )
 
 // The browser session: a cookie holding an opaque id, kept as a row of token of kind browser by its digest (never the id). The
-// provider's pages read it and nothing else does: the API takes a bearer token only, so a request that carries the cookie to the API is
-// anonymous.
+// provider's pages read it, and the pages of the application through [Identity.Session] (z0 reads the cookie under their prefix alone): the API takes a
+// bearer token only, so a request that carries the cookie to it is anonymous.
 const (
 	prefixBrowser = "z0bs_"
 	cookieSession = "__Host-z0_session"
@@ -32,12 +32,35 @@ type bsession struct {
 	amr      []string
 	digest   string
 	session  string // the id of its session record: the sid of the ID tokens of the codes made from it
+	id       string // the id of its row, which is no credential
+	email    string // the address of the user
+	name     string // the user's field name, "" in an application whose User has none
 }
 
 // browserSQL reads a browser session by its digest ($1): live (identity.session_live, $2 the idle limit in seconds), and whether its last use is a
-// minute old.
-const browserSQL = `SELECT t.actor_id::text, t.auth_time, t.amr, t.principal_kind, t.used_at IS NULL OR t.used_at < now() - interval '1 minute', coalesce(t.session_id::text, '')
-	FROM token t WHERE t.digest = $1 AND t.kind = 'browser' AND identity.session_live(t, $2)`
+// minute old. The name is read through to_jsonb: the module's own User has none, an application's may.
+const browserSQL = `SELECT t.actor_id::text, t.auth_time, t.amr, t.principal_kind, t.used_at IS NULL OR t.used_at < now() - interval '1 minute', coalesce(t.session_id::text, ''),
+		t.id::text, u.email, coalesce(to_jsonb(u) ->> 'name', '')
+	FROM token t JOIN users u ON u.id = t.actor_id WHERE t.digest = $1 AND t.kind = 'browser' AND identity.session_live(t, $2)`
+
+// scanBrowser reads row, the answer of browserSQL to digest. live is false for no row, and for a row whose kind this release does not know, which is
+// nobody's (fails closed).
+func scanBrowser(row pgx.Row, digest string) (bs bsession, stale, live bool, err error) {
+	var kind, amr string
+	err = row.Scan(&bs.actor, &bs.authTime, &amr, &kind, &stale, &bs.session, &bs.id, &bs.email, &bs.name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return bsession{}, false, false, nil
+	}
+	if err != nil {
+		return bsession{}, false, false, err
+	}
+	bs.digest, bs.kind, bs.amr = digest, z0.ParseKind(kind), strings.Fields(amr)
+	if bs.kind == z0.KindUnknown {
+		slog.Error("identity: a browser session row stores a kind that is not one")
+		return bs, stale, false, nil
+	}
+	return bs, stale, true, nil
+}
 
 // touchSQL writes the use of a browser session ($1 its digest) only while it is live under the idle limit ($2) read in the use's own transaction:
 // a session that timed out between the read and the write, or whose limit was lowered, is not revived. The trigger identity.session_settle writes the
@@ -54,40 +77,26 @@ const endBrowserSQL = `UPDATE token SET ` + endStamp + ` WHERE digest = $1 AND k
 // browser reads the session of the request's cookie: live (identity.session_live: not revoked, within its absolute end and the idle limit the setting
 // says now, of a user who can act, above the user's cut S). The last use is written at most once a minute, by a write that holds only while the session is
 // live (touchSQL): a use that finds it dead at its write is no use, and the session is not live. ok is false for no cookie or one that is not live.
-// Law: IdentityPredicates.browser_sites_agree
+//
+// It is for the module's own pages. Every use asks the table of session first ([Identity.useBrowser]): one the table refuses is not written, so that no
+// visit of a page of the module keeps alive a session the pages of the application may no longer use, and the module's page goes on, by the questions it
+// asks itself (askCode, issueCode, the grants). A question or a write that fails is logged and the page goes on too. [Identity.verifySession] is the
+// reading that refuses for each.
 func (m *Identity) browser(r *http.Request) (bs bsession, ok bool, err error) {
 	ck, e := r.Cookie(cookieSession)
 	if e != nil || !shaped(ck.Value, prefixBrowser) {
 		return bs, false, nil
 	}
-	ctx := r.Context()
-	bs.digest = z0.DigestOf(ck.Value)
-	var kind, amr string
-	var stale bool
-	// Law: IdentityPredicates.idle_raise_revives
-	err = m.pool.QueryRow(ctx, browserSQL, bs.digest, m.idle(ctx)).Scan(&bs.actor, &bs.authTime, &amr, &kind, &stale, &bs.session)
-	bs.amr = strings.Fields(amr)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return bs, false, nil
+	bs, stale, ok, err := m.readBrowser(r.Context(), z0.DigestOf(ck.Value))
+	if err != nil || !ok || !stale {
+		return bs, ok, err
 	}
-	if err != nil {
-		return bs, false, err
-	}
-	if bs.kind = z0.ParseKind(kind); bs.kind == z0.KindUnknown { // fails closed: a kind this release does not know is nobody's
-		slog.Error("identity: a browser session row stores a kind that is not one")
-		return bs, false, nil
-	}
-	if stale {
-		var used bool
-		if e := m.readCommitted(ctx, func(tx pgx.Tx) error {
-			tag, e := tx.Exec(ctx, touchSQL, bs.digest, m.idle(ctx))
-			used = tag.RowsAffected() == 1
-			return e
-		}); e != nil {
-			slog.Warn("identity: the last use of a browser session was not written", "error", e)
-		} else if !used {
-			return bsession{}, false, nil
-		}
+	switch used, e := m.useBrowser(r.Context(), bs); {
+	case errors.Is(e, errSessionRefused):
+	case e != nil:
+		slog.Warn("identity: the last use of a browser session was not written", "error", e)
+	case !used:
+		return bsession{}, false, nil
 	}
 	return bs, true, nil
 }
@@ -160,14 +169,8 @@ func (m *Identity) startBrowser(w http.ResponseWriter, r *http.Request, actor, h
 // what the request read before it.
 // Law: IdentityPredicates.live_iff
 func browserLive(ctx context.Context, tx pgx.Tx, digest string, idle float64) (bs bsession, live bool, err error) {
-	var kind, amr string
-	var stale bool
-	err = tx.QueryRow(ctx, browserSQL, digest, idle).Scan(&bs.actor, &bs.authTime, &amr, &kind, &stale, &bs.session)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return bs, false, nil
-	}
-	bs.digest, bs.kind, bs.amr = digest, z0.ParseKind(kind), strings.Fields(amr)
-	return bs, err == nil && bs.kind != z0.KindUnknown, err
+	bs, _, live, err = scanBrowser(tx.QueryRow(ctx, browserSQL, digest, idle), digest)
+	return bs, live, err
 }
 
 // freshBrowser reads whether the browser session of a digest ($1) is a live one (identity.session_live, $2 the idle limit) whose login is at most $3

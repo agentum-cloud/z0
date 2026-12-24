@@ -79,7 +79,7 @@ func (m *Identity) answerAddress(redirect string, params url.Values) (string, er
 func (m *Identity) redirectWith(w http.ResponseWriter, redirect string, params url.Values) {
 	loc, err := m.answerAddress(redirect, params)
 	if err != nil {
-		errorPage(w, http.StatusBadRequest, "the client's redirect address is not valid")
+		m.errorPage(w, http.StatusBadRequest, "the client's redirect address is not valid")
 		return
 	}
 	w.Header().Set("Location", loc)
@@ -90,7 +90,7 @@ func (m *Identity) redirectWith(w http.ResponseWriter, redirect string, params u
 // before the client and its redirect address are known good is shown to the user and never redirected.
 func (m *Identity) authorize(w http.ResponseWriter, r *http.Request) {
 	if len(r.URL.RawQuery) > maxAuthorizeQuery { // every stored parameter is inside this: a request is a row of at most this size
-		errorPage(w, http.StatusRequestURITooLong, "the request is too long")
+		m.errorPage(w, http.StatusRequestURITooLong, "the request is too long")
 		return
 	}
 	q := r.URL.Query()
@@ -99,7 +99,7 @@ func (m *Identity) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, k := range []string{"client_id", "redirect_uri"} {
 		if len(q[k]) != 1 {
-			errorPage(w, http.StatusBadRequest, "the request names no client or no redirect address, or names one twice")
+			m.errorPage(w, http.StatusBadRequest, "the request names no client or no redirect address, or names one twice")
 			return
 		}
 	}
@@ -109,18 +109,18 @@ func (m *Identity) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	bs, live, err := m.browser(r)
 	if err != nil {
-		busyPage(w, err)
+		m.busyPage(w, err)
 		return
 	}
 	// The throttle comes before every error of the request too: requestError stores the request of a visitor at a static or trusted client.
 	ok, retry, _, err := m.thr.passIDs(r.Context(), keyed{keyOf("authorize", m.addr(r)), rule{int(m.prov.rate.Get(r.Context())), m.thrSet.window.Get(r.Context())}})
 	switch {
 	case err != nil:
-		busyPage(w, err)
+		m.busyPage(w, err)
 		return
 	case !ok:
 		w.Header().Set("Retry-After", retryAfter(retry))
-		errorPage(w, http.StatusTooManyRequests, "too many requests: try again later")
+		m.errorPage(w, http.StatusTooManyRequests, "too many requests: try again later")
 		return
 	}
 	ru, state := q.Get("redirect_uri"), q.Get("state")
@@ -162,7 +162,7 @@ func (m *Identity) authorize(w http.ResponseWriter, r *http.Request) {
 		known, err := m.issuable(r.Context(), m.pool, q.Get("resource"))
 		switch {
 		case err != nil:
-			busyPage(w, err)
+			m.busyPage(w, err)
 			return
 		case !known:
 			fail("invalid_target", "the resource is not one of this server")
@@ -186,7 +186,7 @@ func (m *Identity) authorize(w http.ResponseWriter, r *http.Request) {
 		none: o.none, reconsent: o.consent, maxAge: o.maxAge, hintSub: o.hintSub, mfa: o.mfa, unknownACR: o.unknownACR}, o.window)
 	switch {
 	case err != nil:
-		busyPage(w, err)
+		m.busyPage(w, err)
 	case !live:
 		redirectTo(w, loginPath, id)
 	default:
@@ -200,21 +200,21 @@ func (m *Identity) requestClient(w http.ResponseWriter, r *http.Request, q url.V
 	if err := m.refreshClient(r.Context(), r, q.Get("client_id")); err != nil {
 		switch {
 		case isTransient(err):
-			errorPage(w, http.StatusServiceUnavailable, "the client's description could not be read now: try again later")
+			m.errorPage(w, http.StatusServiceUnavailable, "the client's description could not be read now: try again later")
 		case errors.As(err, new(*fetchError)):
-			errorPage(w, http.StatusBadRequest, "the client is unknown or its description is not valid")
+			m.errorPage(w, http.StatusBadRequest, "the client is unknown or its description is not valid")
 		default:
-			busyPage(w, err)
+			m.busyPage(w, err)
 		}
 		return c, false
 	}
 	c, found, err := m.client(r.Context(), m.pool, q.Get("client_id"))
 	switch {
 	case err != nil:
-		busyPage(w, err)
+		m.busyPage(w, err)
 		return c, false
 	case !found || !redirectMatch(c.redirects, q.Get("redirect_uri")): // exact string match; only a loopback address may differ by its port (RFC 8252 7.3)
-		errorPage(w, http.StatusBadRequest, "the client is unknown or the redirect address is not one it registered")
+		m.errorPage(w, http.StatusBadRequest, "the client is unknown or the redirect address is not one it registered")
 		return c, false
 	}
 	return c, true
@@ -243,10 +243,10 @@ func redirectTo(w http.ResponseWriter, path, id string) {
 	w.WriteHeader(http.StatusSeeOther)
 }
 
-func busyPage(w http.ResponseWriter, err error) {
+func (m *Identity) busyPage(w http.ResponseWriter, err error) {
 	slog.Error("identity: the provider could not decide", "error", err)
 	w.Header().Set("Retry-After", "5") // a database that could not answer: no setting knows when it will, so a short fixed wait
-	errorPage(w, http.StatusServiceUnavailable, "try again later")
+	m.errorPage(w, http.StatusServiceUnavailable, "try again later")
 }
 
 // storeRequest keeps the request. window, when not nil, is the age in seconds past which a login does not answer it (not_before is now minus it).
@@ -356,16 +356,16 @@ func (m *Identity) proceed(w http.ResponseWriter, r *http.Request, id string, bs
 	ctx := r.Context()
 	a, found, err := m.peekRequest(ctx, id)
 	if err != nil {
-		busyPage(w, err)
+		m.busyPage(w, err)
 		return
 	}
 	c, cfound, err2 := m.client(ctx, m.pool, a.client)
 	switch {
 	case err2 != nil:
-		busyPage(w, err2)
+		m.busyPage(w, err2)
 		return
 	case !found || !cfound || !redirectMatch(c.redirects, a.redirect):
-		errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
+		m.errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
 		return
 	case a.reqErr != "":
 		m.answerStored(w, r, id, a, c)
@@ -397,7 +397,7 @@ func (m *Identity) proceed(w http.ResponseWriter, r *http.Request, id string, bs
 	// that a second step lifts sends the user to it, one that nothing lifts is the end of the request; prompt=none cannot ask for the step.
 	switch v, err := m.askCode(ctx, c, bs); {
 	case err != nil:
-		busyPage(w, err)
+		m.busyPage(w, err)
 		return
 	case v == issueStepUp && a.none:
 		m.promptError(w, r, a, c, "interaction_required", true)
@@ -427,9 +427,9 @@ func (m *Identity) proceed(w http.ResponseWriter, r *http.Request, id string, bs
 	}
 	switch {
 	case errors.Is(err, errNotAllowed):
-		errorPage(w, http.StatusForbidden, "this session is not allowed to give this consent")
+		m.errorPage(w, http.StatusForbidden, "this session is not allowed to give this consent")
 	case err != nil:
-		busyPage(w, err)
+		m.busyPage(w, err)
 	case !ok && a.none:
 		m.promptError(w, r, a, c, "consent_required", true)
 	case !ok:
@@ -476,13 +476,13 @@ func (m *Identity) stepUp(w http.ResponseWriter, r *http.Request, id string, a a
 	case errors.Is(err, errSessionRefused), errors.Is(err, errPasswordLogin): // the rows changed since askCode: nothing a factor lifts
 		m.promptError(w, r, a, c, none, true)
 	case errors.Is(err, errUnverified):
-		errorPage(w, http.StatusForbidden, unverifiedDetail)
+		m.errorPage(w, http.StatusForbidden, unverifiedDetail)
 	case err != nil:
-		busyPage(w, err)
+		m.busyPage(w, err)
 	case stale, dead: // the person logs in again; that login, being fresh, enrols
 		m.reask(w, r, id, a, c)
 	case challenge != "":
-		m.page(w, r, Page{Name: "mfa", Status: http.StatusOK, Request: id, Challenge: challenge, CSRF: csrf(w)})
+		m.page(w, r, Page{Name: "mfa", Status: http.StatusOK, Request: id, Challenge: challenge, CSRF: csrf(w, r)})
 	case enrolment != "":
 		m.enrolPage(w, r, id, enrolment, http.StatusOK, false)
 	case none == "":
@@ -517,18 +517,18 @@ func (m *Identity) finish(w http.ResponseWriter, r *http.Request, id string, bs 
 		}
 		switch {
 		case e != nil:
-			busyPage(w, e)
+			m.busyPage(w, e)
 		case !found || !cfound || !redirectMatch(c.redirects, a.redirect):
-			errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
+			m.errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
 		case errors.Is(err, errSessionRefused): // the rows changed since proceed asked
 			m.promptError(w, r, a, c, "access_denied", true)
 		default:
 			m.reask(w, r, id, a, c)
 		}
 	case errors.Is(err, errRequestGone):
-		errorPage(w, http.StatusBadRequest, "this request has already been used or has expired: start again from the application")
+		m.errorPage(w, http.StatusBadRequest, "this request has already been used or has expired: start again from the application")
 	case err != nil:
-		busyPage(w, err)
+		m.busyPage(w, err)
 	default:
 		w.Header().Set("Location", loc)
 		w.WriteHeader(http.StatusSeeOther) // never 307 (it would send the POST body, the password, on): RFC 9700 4.12
@@ -785,31 +785,40 @@ func (m *Identity) RevokeGrant(ctx context.Context, actor, clientID string) (fou
 
 // ---- the pages ----
 
+// loginPage is GET /login: the login of an authorization request (request), or of a page of the application (return: [Identity.pageLogin]).
 func (m *Identity) loginPage(w http.ResponseWriter, r *http.Request) {
-	id := r.URL.Query().Get("request")
+	q := r.URL.Query()
+	id := q.Get("request")
+	if id == "" && q.Has("return") && m.paged.Load() {
+		m.pageLogin(w, r, m.land(q.Get("return")), q.Get("acr_values"))
+		return
+	}
 	if _, found, err := m.peekRequest(r.Context(), id); err != nil {
-		busyPage(w, err)
+		m.busyPage(w, err)
 	} else if !found {
-		errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
+		m.errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
 	} else {
-		m.page(w, r, Page{Name: "login", Status: http.StatusOK, Request: id, CSRF: csrf(w)})
+		m.page(w, r, Page{Name: "login", Status: http.StatusOK, Request: id, CSRF: csrf(w, r)})
 	}
 }
 
-// postedRequest reads a form of the login pages: its CSRF token and the authorization request it belongs to. It answers the refusal itself.
+// postedRequest reads a form of the login pages: its CSRF token and the authorization request it belongs to, or, for a login begun by a page of the
+// application, the return address, which is the id then, judged again ([Identity.land]), with no request. It answers the refusal itself.
 func (m *Identity) postedRequest(w http.ResponseWriter, r *http.Request) (id string, areqd areq, ok bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	if err := r.ParseForm(); err != nil || !csrfOK(r) {
-		errorPage(w, http.StatusBadRequest, "the form is not valid: go back and try again")
+		m.errorPage(w, http.StatusBadRequest, "the form is not valid: go back and try again")
 		return id, areqd, false
 	}
-	id = r.PostFormValue("request")
+	if id = r.PostFormValue("request"); m.isReturn(id) {
+		return m.land(id), areqd, true
+	}
 	areqd, found, err := m.peekRequest(r.Context(), id)
 	switch {
 	case err != nil:
-		busyPage(w, err)
+		m.busyPage(w, err)
 	case !found:
-		errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
+		m.errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
 	default:
 		return id, areqd, true
 	}
@@ -822,8 +831,11 @@ func (m *Identity) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email, password := r.PostFormValue("username"), r.PostFormValue("password")
+	refused := func() {
+		m.page(w, r, Page{Name: "login", Status: http.StatusUnauthorized, Request: id, CSRF: csrf(w, r), Failed: true, Username: email})
+	}
 	if !passwordSized(password) || len(email) > maxEmail {
-		m.page(w, r, Page{Name: "login", Status: http.StatusUnauthorized, Request: id, CSRF: csrf(w), Failed: true})
+		refused()
 		return
 	}
 	user, hash, st, wait := m.checkLogin(r, email, password)
@@ -833,44 +845,48 @@ func (m *Identity) loginSubmit(w http.ResponseWriter, r *http.Request) {
 		var enrol enrolRequired
 		switch err := m.startBrowser(w, r, user, hash, amrPassword); {
 		case errors.Is(err, errCannotAct): // disabled, cut, or the password changed between the check and the issue: nothing was made
-			m.page(w, r, Page{Name: "login", Status: http.StatusUnauthorized, Request: id, CSRF: csrf(w), Failed: true})
+			refused()
 		case errors.As(err, &step):
-			m.page(w, r, Page{Name: "mfa", Status: http.StatusOK, Request: id, Challenge: step.challenge, CSRF: csrf(w)})
+			m.page(w, r, Page{Name: "mfa", Status: http.StatusOK, Request: id, Challenge: step.challenge, CSRF: csrf(w, r)})
 		case errors.As(err, &enrol): // the rows want a second factor of a user who has none: no session until one is enrolled
 			m.event(r, "login", "enrol_required", "user", user, "amr", amrPassword)
 			m.enrolPage(w, r, id, enrol.challenge, http.StatusOK, false)
 		case errors.Is(err, errPasswordLogin): // never reached by the page (it signs in with the password); a first factor that is not one cannot enrol
-			errorPage(w, http.StatusForbidden, "the rules of this application need a second factor: sign in with your password")
+			m.errorPage(w, http.StatusForbidden, "the rules of this application need a second factor: sign in with your password")
 		case errors.Is(err, errUnverified):
 			m.event(r, "login", "denied", "user", user, "amr", amrPassword)
-			errorPage(w, http.StatusForbidden, unverifiedDetail)
+			m.errorPage(w, http.StatusForbidden, unverifiedDetail)
 		case errors.Is(err, errSessionRefused):
 			m.event(r, "login", "denied", "user", user, "amr", amrPassword)
-			errorPage(w, http.StatusForbidden, "this application does not let you sign in")
+			m.errorPage(w, http.StatusForbidden, "this application does not let you sign in")
 		case err != nil:
-			busyPage(w, err)
+			m.busyPage(w, err)
 		default:
 			m.signedIn(w, r, areqd, id, user)
 		}
 	case loginThrottled:
 		w.Header().Set("Retry-After", retryAfter(wait))
-		errorPage(w, http.StatusTooManyRequests, "too many attempts: try again later")
+		m.errorPage(w, http.StatusTooManyRequests, "too many attempts: try again later")
 	case loginBusy:
-		busyPage(w, errors.New("the login could not be decided"))
+		m.busyPage(w, errors.New("the login could not be decided"))
 	default:
-		m.page(w, r, Page{Name: "login", Status: http.StatusUnauthorized, Request: id, CSRF: csrf(w), Failed: true})
+		refused()
 	}
 }
 
-// signedIn goes on after a login at the pages made the browser session of user.
+// signedIn goes on after a login at the pages made the browser session of user: to the page the login was begun by, or on with the authorization request.
 func (m *Identity) signedIn(w http.ResponseWriter, r *http.Request, areqd areq, id, user string) {
+	if m.isReturn(id) {
+		redirectSeeOther(w, m.land(id))
+		return
+	}
 	if areqd.hintSub != "" && areqd.hintSub != user { // signed in as another user than the id_token_hint names: an error, never a code for this user
 		c, cfound, err := m.client(r.Context(), m.pool, areqd.client)
 		switch {
 		case err != nil:
-			busyPage(w, err)
+			m.busyPage(w, err)
 		case !cfound || !redirectMatch(c.redirects, areqd.redirect): // the address is checked again, as every path that redirects for a stored request does
-			errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
+			m.errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
 		default:
 			m.promptError(w, r, areqd, c, "login_required", true)
 		}
@@ -881,10 +897,14 @@ func (m *Identity) signedIn(w http.ResponseWriter, r *http.Request, areqd areq, 
 
 func (m *Identity) consentPage(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("request")
+	if m.isReturn(id) { // the way on from the page of the recovery codes, for a login begun by a page: there is no consent to ask
+		redirectSeeOther(w, m.land(id))
+		return
+	}
 	bs, ok, err := m.browser(r)
 	switch {
 	case err != nil:
-		busyPage(w, err)
+		m.busyPage(w, err)
 	case !ok:
 		redirectTo(w, loginPath, id)
 	default:
@@ -895,24 +915,24 @@ func (m *Identity) consentPage(w http.ResponseWriter, r *http.Request) {
 func (m *Identity) showConsent(w http.ResponseWriter, r *http.Request, id string, bs bsession) {
 	a, found, err := m.peekRequest(r.Context(), id)
 	if err != nil {
-		busyPage(w, err)
+		m.busyPage(w, err)
 		return
 	}
 	c, cfound, err := m.client(r.Context(), m.pool, a.client)
 	if err != nil {
-		busyPage(w, err)
+		m.busyPage(w, err)
 		return
 	}
 	if !found || !cfound {
-		errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
+		m.errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
 		return
 	}
 	scopes, err := m.askedScopes(r.Context(), bs, c, a.scopes, a.audience) // a raised kind asks about the scopes consented to before too
 	if err != nil {
-		busyPage(w, err)
+		m.busyPage(w, err)
 		return
 	}
-	m.page(w, r, Page{Name: "consent", Status: http.StatusOK, Request: id, CSRF: csrf(w), Client: c.name, Acts: kindWords(c.ceiling), Scopes: words(scopes), Audience: a.audience, Lifetime: m.lifetimeWords(r.Context(), c, scopes), Kind: string(consentKind(c, bs.kind)),
+	m.page(w, r, Page{Name: "consent", Status: http.StatusOK, Request: id, CSRF: csrf(w, r), Client: c.name, Acts: kindWords(c.ceiling), Scopes: words(scopes), Audience: a.audience, Lifetime: m.lifetimeWords(r.Context(), c, scopes), Kind: string(consentKind(c, bs.kind)),
 		Host: clientHost(c), RedirectHost: redirectHost(a.redirect), SelfRegistered: c.source != sourceStatic, LocalOnly: c.source != sourceStatic && localOnly(c.redirects)})
 }
 
@@ -960,14 +980,14 @@ func localOnly(redirects []string) bool {
 func (m *Identity) consentSubmit(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	if err := r.ParseForm(); err != nil || !csrfOK(r) {
-		errorPage(w, http.StatusBadRequest, "the form is not valid: go back and try again")
+		m.errorPage(w, http.StatusBadRequest, "the form is not valid: go back and try again")
 		return
 	}
 	id := r.PostFormValue("request")
 	bs, ok, err := m.browser(r)
 	switch {
 	case err != nil:
-		busyPage(w, err)
+		m.busyPage(w, err)
 		return
 	case !ok:
 		redirectTo(w, loginPath, id)
@@ -975,16 +995,16 @@ func (m *Identity) consentSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	a, found, err := m.peekRequest(r.Context(), id)
 	if err != nil {
-		busyPage(w, err)
+		m.busyPage(w, err)
 		return
 	}
 	c, cfound, err := m.client(r.Context(), m.pool, a.client)
 	switch {
 	case err != nil:
-		busyPage(w, err)
+		m.busyPage(w, err)
 		return
 	case !found || !cfound || !redirectMatch(c.redirects, a.redirect):
-		errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
+		m.errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
 		return
 	case a.reqErr != "": // no consent page was shown for it: its error is the answer
 		m.answerStored(w, r, id, a, c)
@@ -1002,7 +1022,7 @@ func (m *Identity) consentSubmit(w http.ResponseWriter, r *http.Request) {
 			return e
 		})
 		if err != nil { // TestADenyWhoseConsumeFailsRedirectsNothing
-			busyPage(w, err)
+			m.busyPage(w, err)
 			return
 		}
 		p := url.Values{"error": {"access_denied"}}
@@ -1012,7 +1032,7 @@ func (m *Identity) consentSubmit(w http.ResponseWriter, r *http.Request) {
 		m.redirectWith(w, a.redirect, p)
 		return
 	case r.PostFormValue("decision") != "approve":
-		errorPage(w, http.StatusBadRequest, "the form is not valid: go back and try again")
+		m.errorPage(w, http.StatusBadRequest, "the form is not valid: go back and try again")
 		return
 	}
 	// the page named the scopes at the kind it showed (askedScopes): at another kind the person has not seen what the grant would hold, so
@@ -1023,14 +1043,14 @@ func (m *Identity) consentSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	switch err := m.writeGrant(r.Context(), bs, c, a.scopes, a.audience); {
 	case errors.Is(err, errNotAllowed):
-		errorPage(w, http.StatusForbidden, "this session is not allowed to give this consent")
+		m.errorPage(w, http.StatusForbidden, "this session is not allowed to give this consent")
 		return
 	case err != nil:
-		busyPage(w, err)
+		m.busyPage(w, err)
 		return
 	}
 	m.finish(w, r, id, bs, func() {
-		errorPage(w, http.StatusForbidden, "the consent was withdrawn: start again from the application")
+		m.errorPage(w, http.StatusForbidden, "the consent was withdrawn: start again from the application")
 	})
 }
 

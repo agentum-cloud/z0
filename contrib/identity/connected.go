@@ -215,14 +215,14 @@ func (m *Identity) accountUser(w http.ResponseWriter, r *http.Request) (bs bsess
 	bs, live, err := m.browser(r)
 	switch {
 	case err != nil:
-		busyPage(w, err)
+		m.busyPage(w, err)
 		return bs, "", false
 	case !live:
-		errorPage(w, http.StatusUnauthorized, "you are not signed in: sign in through an application first")
+		m.errorPage(w, http.StatusUnauthorized, "you are not signed in: sign in through an application first")
 		return bs, "", false
 	}
 	if err = m.pool.QueryRow(r.Context(), `SELECT family FROM token WHERE digest = $1 AND kind = 'browser'`, bs.digest).Scan(&family); err != nil {
-		busyPage(w, err)
+		m.busyPage(w, err)
 		return bs, "", false
 	}
 	return bs, family, true
@@ -245,7 +245,7 @@ func (m *Identity) accountShow(w http.ResponseWriter, r *http.Request, notice st
 	ctx := r.Context()
 	who := m.who(bs)
 	if !m.mayManage(ctx, who, z0.OpList, nil) {
-		errorPage(w, http.StatusForbidden, "the rules of this application do not let you see your connected applications")
+		m.errorPage(w, http.StatusForbidden, "the rules of this application do not let you see your connected applications")
 		return
 	}
 	pg := accountPage{Notice: notice}
@@ -260,11 +260,11 @@ func (m *Identity) accountShow(w http.ResponseWriter, r *http.Request, notice st
 		pg.Sessions, e = sessionViews(ctx, tx, bs.actor, family, m.idle(ctx))
 		return e
 	}); err != nil {
-		busyPage(w, err)
+		m.busyPage(w, err)
 		return
 	}
-	pg.CSRF = csrf(w)
-	render(w, http.StatusOK, "account", pg)
+	pg.CSRF = csrf(w, r)
+	m.render(w, http.StatusOK, "account", pg)
 }
 
 // accountPost is the part of a POST of the account page that is the same for both: the form, its token, the person. It answers and returns false
@@ -272,7 +272,7 @@ func (m *Identity) accountShow(w http.ResponseWriter, r *http.Request, notice st
 func (m *Identity) accountPost(w http.ResponseWriter, r *http.Request) (bs bsession, family, id string, ok bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	if err := r.ParseForm(); err != nil || !csrfOK(r) {
-		errorPage(w, http.StatusBadRequest, "the form is not valid: go back and try again")
+		m.errorPage(w, http.StatusBadRequest, "the form is not valid: go back and try again")
 		return bs, "", "", false
 	}
 	if bs, family, ok = m.accountUser(w, r); !ok {
@@ -288,16 +288,16 @@ func (m *Identity) accountRevokeApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !uuidShaped(id) {
-		errorPage(w, http.StatusNotFound, "no such application")
+		m.errorPage(w, http.StatusNotFound, "no such application")
 		return
 	}
 	switch found, err := m.withdrawGrant(r.Context(), m.who(bs), id); {
 	case errors.Is(err, z0.ErrForbidden):
-		errorPage(w, http.StatusForbidden, "the rules of this application do not let you disconnect an application")
+		m.errorPage(w, http.StatusForbidden, "the rules of this application do not let you disconnect an application")
 	case err != nil:
-		busyPage(w, err)
+		m.busyPage(w, err)
 	case !found:
-		errorPage(w, http.StatusNotFound, "no such application")
+		m.errorPage(w, http.StatusNotFound, "no such application")
 	default:
 		redirectSeeOther(w, accountPath)
 	}
@@ -346,23 +346,23 @@ func (m *Identity) accountEndSession(w http.ResponseWriter, r *http.Request) {
 	})
 	switch {
 	case errors.Is(err, z0.ErrForbidden):
-		errorPage(w, http.StatusForbidden, "the rules of this application do not let you end a session")
+		m.errorPage(w, http.StatusForbidden, "the rules of this application do not let you end a session")
 		return
 	case errors.Is(err, z0.ErrNotFound):
-		errorPage(w, http.StatusNotFound, noSuchSession.detail)
+		m.errorPage(w, http.StatusNotFound, noSuchSession.detail)
 		return
 	case err != nil:
-		busyPage(w, err)
+		m.busyPage(w, err)
 		return
 	}
 	switch {
 	case no == callerStale:
-		errorPage(w, http.StatusForbidden, "ending another session needs a sign-in of the last 10 minutes: sign out here, sign in again through an application, then end it")
+		m.errorPage(w, http.StatusForbidden, "ending another session needs a sign-in of the last 10 minutes: sign out here, sign in again through an application, then end it")
 	case no != nil:
-		errorPage(w, no.status, no.detail)
+		m.errorPage(w, no.status, no.detail)
 	case strings.EqualFold(id, family):
 		http.SetCookie(w, sessionCookie("", -1))
-		render(w, http.StatusOK, "signedout", nil)
+		m.render(w, http.StatusOK, "signedout", nil)
 	default:
 		redirectSeeOther(w, accountPath)
 	}

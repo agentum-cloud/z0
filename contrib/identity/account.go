@@ -16,16 +16,24 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
+// ownLogin says the token of p is of a kind a login of the module makes: an access token (fromClient says whether an application holds it), or the
+// browser session, which is a Principal only of a request of the application's pages ([Identity.Session]).
+// Law: Pages.account_takes_browser_session
+func ownLogin(p z0.Principal) bool {
+	kind, _ := p.Claims["token_kind"].(string)
+	return kind == tokenKindAccess || kind == tokenKindBrowser
+}
+
 // callerWithAccessToken reads the caller of a person's own change (POST /users/{id}/change_password, request_email_change and end_other_sessions): an access token of
-// the module. A key never changes a password or an address; a refresh token is no Principal at all. It answers 401 or 403 itself and returns
-// false then.
+// the module, or the browser session of the application's pages. A key never changes a password or an address; a refresh token is no Principal at all.
+// It answers 401 or 403 itself and returns false then.
 func callerWithAccessToken(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID string, ok bool) {
 	p, ok = z0.PrincipalFrom(r.Context())
 	tokenID, _ = p.Claims["token_id"].(string)
 	switch {
 	case !ok:
 		problem(w, http.StatusUnauthorized, "unauthorized", "a token is needed", 0)
-	case p.Claims["token_kind"] != tokenKindAccess || tokenID == "":
+	case !ownLogin(p) || tokenID == "":
 		problem(w, http.StatusForbidden, "forbidden", "only an access token makes this change", 0)
 	case fromClient(p): // fail closed: a token that does not say it is a login's is not one
 		problem(w, http.StatusForbidden, "forbidden", "a token issued to an application does not make this change: sign in", 0)
@@ -74,16 +82,17 @@ type tokenRow struct {
 	amr    []string
 }
 
-// tokenOf is the one read, in tx, of the access token tokenID of the user actor, for the routes of a caller: a live row (identity.session_live),
+// tokenOf is the one read, in tx, of the row tokenID of a login of the user actor (an access token, or the browser session of a page), for the routes of a
+// caller: a live row (identity.session_live, idle the limit of a browser session in seconds, which an access token has none of),
 // whether its login is fresh (identity.login_fresh, at most reauthWindow old) and its methods. found is false for a token that is revoked, expired,
 // not the actor's, of a user who is disabled, deleted or no person (identity.can_login: a token a non-person held is never a person's), or at or below
 // the user's cut S.
 // Law: IdentityPredicates.reauth_boundary
-func tokenOf(ctx context.Context, tx pgx.Tx, tokenID, actor string) (t tokenRow, found bool, err error) {
+func tokenOf(ctx context.Context, tx pgx.Tx, tokenID, actor string, idle float64) (t tokenRow, found bool, err error) {
 	var amr string
-	err = tx.QueryRow(ctx, `SELECT t.family, identity.login_fresh(t, NULL, $2), t.amr FROM token t
-		WHERE t.id = $1 AND t.kind = 'access' AND t.client_id IS NULL AND t.actor_id::text = $3 AND identity.session_live(t, NULL) AND identity.can_login(t.actor_id)`,
-		tokenID, reauthWindow.Seconds(), actor).Scan(&t.family, &t.fresh, &amr)
+	err = tx.QueryRow(ctx, `SELECT t.family, identity.login_fresh(t, $4, $2), t.amr FROM token t
+		WHERE t.id = $1 AND t.kind IN ('access', 'browser') AND t.client_id IS NULL AND t.actor_id::text = $3 AND identity.session_live(t, $4) AND identity.can_login(t.actor_id)`,
+		tokenID, reauthWindow.Seconds(), actor, idle).Scan(&t.family, &t.fresh, &amr)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return tokenRow{}, false, nil
 	}
@@ -125,7 +134,7 @@ func (m *Identity) reauth(w http.ResponseWriter, r *http.Request, kind string, p
 		fresh, found, stored = false, false, ""
 		var t tokenRow
 		var e error
-		t, found, e = tokenOf(ctx, tx, tokenID, p.Actor)
+		t, found, e = tokenOf(ctx, tx, tokenID, p.Actor, m.idle(ctx))
 		fresh = t.fresh
 		if e != nil || !found {
 			return e

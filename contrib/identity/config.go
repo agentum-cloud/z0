@@ -112,6 +112,7 @@ type options struct {
 	algs                   []string
 	jwksAge, retiredWindow time.Duration
 	pages                  http.Handler
+	prefix, appName        string   // the prefix of the application's pages, and what the module's pages call the application ("": the host)
 	rpID                   string   // the RP ID of the passkeys ("": the host of Issuer, else of Resource)
 	origins                []string // the origins whose passkey ceremonies are taken (nil: the origin of Issuer, else of Resource)
 }
@@ -197,9 +198,12 @@ func WithMaxKeyTTL(d time.Duration) Option { return func(o *options) { o.maxKey 
 const maxGrace = time.Minute
 
 func newOptions(opts []Option) (options, error) {
-	o := options{access: time.Hour, idle: 30 * 24 * time.Hour, absolute: 90 * 24 * time.Hour, grace: 10 * time.Second, maxKey: 90 * 24 * time.Hour, jwksAge: 10 * time.Minute, retiredWindow: 24 * time.Hour}
+	o := options{access: time.Hour, idle: 30 * 24 * time.Hour, absolute: 90 * 24 * time.Hour, grace: 10 * time.Second, maxKey: 90 * 24 * time.Hour, jwksAge: 10 * time.Minute, retiredWindow: 24 * time.Hour, prefix: defaultPagesPrefix}
 	for _, f := range opts {
 		f(&o)
+	}
+	if err := checkPagesPrefix(o.prefix); err != nil {
+		return o, err
 	}
 	for _, d := range []time.Duration{o.access, o.idle, o.absolute, o.grace} {
 		if d%time.Millisecond != 0 {

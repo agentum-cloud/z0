@@ -13,6 +13,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"html/template"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -51,6 +52,8 @@ type Identity struct {
 	spy       atomic.Pointer[func(z0.Request, z0.Principal)] // a test's double (export_test.go) told of each question the module puts to the rows; nil in an app
 	opened    sync.Map                                       // kid -> *jose.Private: the private keys opened with the key encryption key
 	live      atomic.Bool
+	paged     atomic.Bool        // the application's pages have the module's session (Session): the login takes a return address
+	tmpl      *template.Template // the module's pages, with its words (templates)
 	proofMu   sync.Mutex
 	proofVs   []z0.Verifier                                                 // every verifier of another provider [Identity.Linked] was given (under proofMu): the action link verifies the identity proof with each in turn; none until the first
 	allowed   func(context.Context, z0.Request, z0.Principal) error         // z0.Allowed: the questions the module puts to the rows as the person outside a transaction of its own (an end of session, their own grants, the get of a client); a unit test with no app sets a double
@@ -79,7 +82,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 		return nil, errors.New("identity: Config.SignupOpen is the global switch of a module without the provider: with Config.Issuer the mode of each client (the field signup of oauth_clients, which a static client's seed record gives) decides who may sign up")
 	}
 	m := &Identity{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), mailSlots: make(chan struct{}, 64), allowed: z0.Allowed, askIn: z0.AllowedIn, hash: newHasher()}
-	m.thr = &throttle{m: m}
+	m.thr, m.tmpl = &throttle{m: m}, m.templates()
 	m.self, m.plug = z0.WithPlugin(m.plugin())
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
 	if err != nil {

@@ -77,8 +77,8 @@ const (
 func (APIKey) NoRestore() bool { return true }
 
 // Hook is the gate of the mint, for a create and for the activate of a key (the route's, or the person's create that ends active), kept in code
-// whatever the rows say. The caller is an access token: no module Do (req.Handler), no key, no client's token and no agent behind it (ErrAsRule:
-// 403, after the rows). A create is a person's, or a minter's own kind (an agent's key for an agent, a service's for a service): a person's
+// whatever the rows say. The caller is an access token: no module Do (req.Handler), no key, no client's token, no agent behind it and no browser
+// session of a page, whose row keeps no scope and no audience to bound a key by (ErrAsRule: 403, after the rows). A create is a person's, or a minter's own kind (an agent's key for an agent, a service's for a service): a person's
 // login older than reauthWindow is the 401 step-up (z0.StepUp, held until the rows allow); a non-person has no login to be fresh and is asked
 // for none, and its key ends pending, with no key shown. An activate is a person's alone (core refuses any other kind) and is asked for the same
 // fresh login; which person may activate the key of an agent or a service, its actor or an administrator, is the rows' on api_keys:activate,

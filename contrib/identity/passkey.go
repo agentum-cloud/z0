@@ -699,13 +699,13 @@ func (m *Identity) passkeySubmit(second bool) http.HandlerFunc {
 			m.signedIn(w, r, areqd, id, user)
 		case loginThrottled:
 			w.Header().Set("Retry-After", retryAfter(wait))
-			errorPage(w, http.StatusTooManyRequests, "too many attempts: try again later")
+			m.errorPage(w, http.StatusTooManyRequests, "too many attempts: try again later")
 		case loginBusy:
-			busyPage(w, err)
+			m.busyPage(w, err)
 		case loginForbidden:
-			errorPage(w, http.StatusForbidden, "this application does not let you sign in")
+			m.errorPage(w, http.StatusForbidden, "this application does not let you sign in")
 		default:
-			m.page(w, r, Page{Name: name, Status: http.StatusUnauthorized, Request: id, Challenge: pending, CSRF: csrf(w), Failed: true})
+			m.page(w, r, Page{Name: name, Status: http.StatusUnauthorized, Request: id, Challenge: pending, CSRF: csrf(w, r), Failed: true})
 		}
 	}
 }

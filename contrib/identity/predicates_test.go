@@ -327,7 +327,7 @@ func TestTheLoginIsFreshAtExactlyItsWindow(t *testing.T) {
 			if _, e := tx.Exec(ctx, `UPDATE token SET auth_time = now() - $2::float8 * interval '1 second' WHERE actor_id = $1`, uid, (reauthWindow + past).Seconds()); e != nil {
 				return e
 			}
-			row, found, e := tokenOf(ctx, tx, tokenID, uid)
+			row, found, e := tokenOf(ctx, tx, tokenID, uid, m.idle(ctx))
 			if !found {
 				t.Fatalf("the access token is gone: %v", e)
 			}
@@ -801,11 +801,11 @@ func TestAUseThatWritesNothingIsNotLive(t *testing.T) {
 	exec(t, pool, `UPDATE token SET used_at = now() - interval '90 seconds' WHERE digest = $1`, d) // live, and more than a minute old: the use writes
 	exec(t, pool, `CREATE FUNCTION test_drop_touch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$`)
 	exec(t, pool, `CREATE TRIGGER test_drop_touch BEFORE UPDATE ON token FOR EACH ROW EXECUTE FUNCTION test_drop_touch()`)
-	if _, ok, err := m.browser(withCookie(cookie)); ok || err != nil {
+	if _, ok, err := m.browser(withCookie(cookie).WithContext(appCtx(m))); ok || err != nil {
 		t.Errorf("a use whose write wrote nothing: live %v, %v", ok, err)
 	}
 	exec(t, pool, `DROP TRIGGER test_drop_touch ON token`)
-	if _, ok, err := m.browser(withCookie(cookie)); !ok || err != nil || countWhere(t, pool, "token", "digest = $1 AND used_at > now() - interval '1 minute'", d) != 1 {
+	if _, ok, err := m.browser(withCookie(cookie).WithContext(appCtx(m))); !ok || err != nil || countWhere(t, pool, "token", "digest = $1 AND used_at > now() - interval '1 minute'", d) != 1 {
 		t.Errorf("a use whose write holds: live %v, %v, or its last use did not move", ok, err)
 	}
 }

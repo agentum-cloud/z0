@@ -134,7 +134,7 @@ func TestTheLogoutTheTouchAndTheRequestRunAtReadCommitted(t *testing.T) {
 	cookie, d, _ := browserOf(t, m, uid)
 	exec(t, pool, `UPDATE token SET used_at = now() - interval '90 seconds' WHERE digest = $1`, d)
 	step("the touch", func() {
-		if _, live, err := m.browser(withCookie(cookie)); !live || err != nil {
+		if _, live, err := m.browser(withCookie(cookie).WithContext(appCtx(m))); !live || err != nil {
 			t.Fatalf("the touch: live %v, %v", live, err)
 		}
 	})
@@ -515,7 +515,7 @@ func TestATouchBlockedByAnEndWritesNothing(t *testing.T) {
 	done := make(chan struct{})
 	var live bool
 	var err error
-	go func() { defer close(done); _, live, err = m.browser(withCookie(cookie)) }()
+	go func() { defer close(done); _, live, err = m.browser(withCookie(cookie).WithContext(appCtx(m))) }()
 	waitingOn(t, pool, done)
 	if err := end.Commit(context.Background()); err != nil {
 		t.Fatal(err)

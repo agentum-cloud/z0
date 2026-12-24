@@ -265,7 +265,7 @@ func (a areq) weak(bs bsession, scopes []string) bool {
 // receives a redirect from a visitor who is nobody.
 func (m *Identity) promptError(w http.ResponseWriter, r *http.Request, a areq, c client, code string, signedIn bool) {
 	if !signedIn && !c.trusted && c.source != sourceStatic {
-		errorPage(w, http.StatusBadRequest, "the application asked that no sign-in page be shown, and you are not signed in ("+code+")")
+		m.errorPage(w, http.StatusBadRequest, "the application asked that no sign-in page be shown, and you are not signed in ("+code+")")
 		return
 	}
 	p := url.Values{"error": {code}}

@@ -152,6 +152,22 @@ func (m *Identity) FailIssues(err error) {
 	m.askIn = func(context.Context, pgx.Tx, z0.Request, z0.Principal) error { return err }
 }
 
+// HookIssues lets a test put a function before each question of an issue to the table of session, while the app serves: its error is the question's, and
+// nil asks the rows. Called before the app is built; set changes the function, nil for none.
+func (m *Identity) HookIssues() (set func(func() error)) {
+	var hook atomic.Pointer[func() error]
+	next := m.askIn
+	m.askIn = func(ctx context.Context, tx pgx.Tx, req z0.Request, who z0.Principal) error {
+		if f := hook.Load(); f != nil && *f != nil {
+			if err := (*f)(); err != nil {
+				return err
+			}
+		}
+		return next(ctx, tx, req, who)
+	}
+	return func(f func() error) { hook.Store(&f) }
+}
+
 // SpyConsent tells f of who asks each question about the grants (the connected applications), then asks the rows as the module does.
 func (m *Identity) SpyConsent(f func(z0.Principal)) {
 	next := m.allowed

@@ -27,7 +27,8 @@ func digestField(name string) *z0.FieldBuilder {
 	return z0.String(name).MaxLen(64).Pattern(digestPattern)
 }
 
-// The kinds of a token. The first is also the claim token_kind of an access token.
+// The kinds of a token. Two are also the claim token_kind of a Principal: that of an access token, and that of a browser session at the pages of the
+// application ([Identity.Session]).
 const (
 	tokenKindAccess     = "access"
 	tokenKindRefresh    = "refresh"

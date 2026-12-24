@@ -91,8 +91,7 @@ func (Session) Hook() z0.Hook {
 }
 
 // endsFresh says the request may end the family req.Old["id"] with no new login: it is the caller's own current family (the claim sid), or the
-// caller is a person's own login (an access token, no client, no agent behind it) of at most reauthWindow. A key and a connector's
-// token are never fresh.
+// caller is a person's own login ([freshLogin]) of at most reauthWindow. A key and a connector's token are never fresh.
 func endsFresh(ctx context.Context, req z0.Request) bool {
 	p, ok := z0.PrincipalFrom(ctx)
 	if !ok {
@@ -105,13 +104,11 @@ func endsFresh(ctx context.Context, req z0.Request) bool {
 	return freshLogin(p, req.At)
 }
 
-// freshLogin says p is a person's own login (an access token, no client, no agent behind it) of at most reauthWindow at the instant
-// at: the one rule of a fresh login, which a session's end and a key's mint both ask. A key and a connector's token are never fresh.
+// freshLogin says p is a person's own login (an access token or the browser session of a page, no client, no agent behind it) of at most reauthWindow at
+// the instant at: the one rule of a fresh login, which a session's end and a key's mint both ask. A key and a connector's token are never fresh.
 func freshLogin(p z0.Principal, at time.Time) bool {
-	kind, _ := p.Claims["token_kind"].(string)
-	client, _ := p.Claims["client_id"].(string)
 	authTime, _ := p.Claims["auth_time"].(int64)
-	return kind == tokenKindAccess && client == "" && p.Kind == z0.KindPerson && p.Via == "" &&
+	return ownLogin(p) && !fromClient(p) && p.Kind == z0.KindPerson && p.Via == "" &&
 		!time.Unix(authTime, 0).Before(at.Add(-reauthWindow))
 }
 

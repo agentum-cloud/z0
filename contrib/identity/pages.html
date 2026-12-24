@@ -1,0 +1,80 @@
+{{/* Copyright 2026 Agentum Cloud, LLC
+     SPDX-License-Identifier: Apache-2.0
+
+     The pages of the module (pages.go): html/template escapes every value, there is no external asset, and the one script is passkeyScript, on the
+     login and the second-step pages only. The ids and the words "Login Form", "Signed out" and the texts of #message are a contract: the OpenID
+     conformance suite and browser tests find the pages and their fields by them (username, password, submit_button, deny_button, message). */}}
+{{define "head"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{.}} &middot; {{app}}</title><style>/*style*/</style></head>{{end}}
+{{define "foot"}}</div></main></body></html>{{end}}
+{{define "again"}}{{with signin}}<p><a class="button second" id="signin_link" href="{{.}}">Sign in</a></p>{{end}}{{end}}
+
+{{define "login"}}{{template "head" "Login Form"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Sign in</h1>
+{{if .NoFactor}}<div class="note" id="no_factor"><p><b>You have no second factor yet.</b> What you asked for needs a sign-in with one: a code of an authenticator app on your phone, after your password.</p>
+<form method="post" action="/mfa/enrol"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><button id="setup_button" class="second" type="submit">Set up a second factor</button></form></div>{{end}}
+{{if .Failed}}<p id="error" class="error" role="alert">The sign-in failed: the email or the password is wrong, or the passkey was not accepted.</p>{{end}}
+<form method="post" action="/login"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<div class="field"><label for="username">Email</label><input id="username" name="username" type="email" autocomplete="username webauthn" value="{{.Username}}" required{{if .Failed}} aria-invalid="true" aria-describedby="error"{{else if not .NoFactor}} autofocus{{end}}></div>
+<div class="field password"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required{{if .Failed}} aria-invalid="true" aria-describedby="error" autofocus{{end}}><button id="show_password" class="text" type="button" aria-label="Show password" hidden>Show</button></div>
+<button id="submit_button" type="submit">Sign in</button></form>
+<form id="passkey_form" method="post" action="/login/passkey" data-options="{{.Options}}" hidden><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="credential">
+<div class="or">or</div><button id="passkey_button" class="second" type="submit">Sign in with a passkey</button></form><p id="passkey_error" class="error" role="alert" hidden>The passkey could not be used. Try again, or sign in with your password.</p>
+<script>/*script*/</script>{{template "foot"}}{{end}}
+
+{{define "mfa"}}{{template "head" "Second factor"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Second factor</h1>
+{{if .Locked}}<p id="locked" class="error" role="alert">Too many codes of your authenticator were wrong. Use a recovery code.</p>{{else if .Failed}}<p id="error" class="error" role="alert">The code is wrong, used or expired, or the passkey was not accepted. After a while, start again from the application.</p>{{end}}
+<form method="post" action="/mfa"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="challenge" value="{{.Challenge}}">
+<div class="field"><label for="code">Code</label><input id="code" name="code" type="text" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" required autofocus aria-describedby="code_hint{{if .Locked}} locked{{else if .Failed}} error{{end}}"{{if .Failed}} aria-invalid="true"{{end}}>
+<p id="code_hint" class="muted">The six digits of your authenticator app, or a recovery code.</p></div>
+<button id="submit_button" type="submit">Continue</button></form>
+<form id="passkey_form" method="post" action="/mfa/passkey" data-options="{{.Options}}" hidden><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="challenge" value="{{.Challenge}}"><input type="hidden" name="credential">
+<div class="or">or</div><button id="passkey_button" class="second" type="submit">Use a passkey</button></form><p id="passkey_error" class="error" role="alert" hidden>The passkey could not be used. Try again, or use a code.</p>
+<script>/*script*/</script>{{template "foot"}}{{end}}
+
+{{define "mfa_enrol"}}{{template "head" "Set up a second factor"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Set up a second factor</h1>
+<p>Add this key to an authenticator app on your phone, then type the code the app shows.</p>
+<p><code class="secret" id="totp_secret">{{.Secret}}</code></p>
+<p class="muted">On your phone? <a id="totp_link" href="{{otpauth .URI}}">Open it in an authenticator app on this device</a></p>
+{{if .Failed}}<p id="error" class="error" role="alert">The code is wrong, used or expired. Check the key in the app and try the next code.</p>{{end}}
+<form method="post" action="/mfa/enrol"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="challenge" value="{{.Challenge}}">
+<div class="field"><label for="totp_code">Code of your authenticator</label><input id="totp_code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required{{if .Failed}} autofocus aria-invalid="true" aria-describedby="error"{{end}}></div>
+<button id="enrol_button" type="submit">Turn it on and continue</button></form>{{template "foot"}}{{end}}
+
+{{define "recovery_codes"}}{{template "head" "Recovery codes"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Keep your recovery codes</h1>
+<p>Your second factor is on. If you lose your phone, each of these codes lets you sign in once. They are shown now and never again: write them down or save them somewhere safe.</p>
+<ul id="recovery_codes" class="codes">{{range .Codes}}<li><code>{{.}}</code></li>{{end}}</ul>
+<form method="get" action="/consent"><input type="hidden" name="request" value="{{.Request}}"><button id="continue_button" type="submit">I have saved them, continue</button></form>{{template "foot"}}{{end}}
+
+{{define "consent"}}{{template "head" "Allow access"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Allow access?</h1>
+{{if .SelfRegistered}}<p id="client_host">{{if .Host}}The application at <b>{{.Host}}</b>{{else}}An application{{end}} asks to {{.Acts}}.</p>
+<p id="self_registered" class="note">This application registered itself with this service: nobody has checked who made it.</p>{{if .LocalOnly}}
+<p id="local_only" class="note">It returns only to an address on this device, so another program on this device could pose as this application.</p>{{end}}
+<p id="client_name">It calls itself <i>{{.Client}}</i>.</p>{{else}}<p><b>{{.Client}}</b> asks to {{.Acts}}.</p>{{end}}
+<p>It asks for:</p><ul>{{range .Scopes}}<li>{{.}}</li>{{end}}</ul>
+<p>For: {{range .Audience}}<code>{{.}}</code> {{end}}</p>
+<p id="redirect_host">When you decide, you are sent to <code>{{.RedirectHost}}</code>.</p>
+<p id="lifetime" class="muted">{{.Lifetime}}</p>
+<form method="post" action="/consent"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="kind" value="{{.Kind}}">
+<button id="submit_button" name="decision" value="approve" type="submit">Allow</button>
+<button id="deny_button" class="second" name="decision" value="deny" type="submit">Deny</button></form>
+<form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button id="logout_button" class="text" type="submit">Sign out</button></form>{{template "foot"}}{{end}}
+
+{{define "account"}}{{template "head" "Your account"}}<body><main class="wide"><p class="app">{{app}}</p><div class="card"><h1>Your account</h1>
+{{if .Notice}}<p id="notice" class="note">{{.Notice}}</p>{{end}}
+<h2>Connected applications</h2>{{if not .Apps}}<p id="no_apps" class="muted">No application is connected.</p>{{end}}<ul id="apps" class="rows">
+{{range .Apps}}<li><div><b>{{.Name}}</b> <code>{{.ClientID}}</code> ({{.Source}}): {{range .Scopes}}{{.}} {{end}}for <code>{{.Resource}}</code>; allowed as {{.ConsentKind}} on {{.GrantedAt.Format "2006-01-02"}}{{if .LastUsedAt}}, last used {{.LastUsedAt.Format "2006-01-02 15:04 MST"}}{{end}}</div>
+<form method="post" action="/account/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><button class="second" type="submit">Disconnect</button></form></li>
+{{end}}</ul>
+<h2>Sessions</h2><ul id="sessions" class="rows">
+{{range .Sessions}}<li><div>{{.Type}} since {{.CreatedAt.Format "2006-01-02 15:04 MST"}}{{if .Current}} <b>(this browser)</b>{{end}}</div>
+<form method="post" action="/account/end"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><button class="second" type="submit">{{if .Current}}Sign out{{else}}End{{end}}</button></form></li>
+{{end}}</ul>{{template "foot"}}{{end}}
+
+{{define "logout"}}{{template "head" "Sign out"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Sign out?</h1>
+<p id="question">Do you want to sign out of this browser?</p>{{if .RedirectHost}}<p id="redirect_host">After you sign out, you are sent to <code>{{.RedirectHost}}</code>.</p>{{end}}
+<form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}">{{range $name, $value := .Fields}}<input type="hidden" name="{{$name}}" value="{{$value}}">{{end}}
+<button id="submit_button" name="decision" value="yes" type="submit">Sign out</button>
+<button id="deny_button" class="second" name="decision" value="no" type="submit">Stay signed in</button></form>{{template "foot"}}{{end}}
+
+{{define "stayed"}}{{template "head" "Still signed in"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Still signed in</h1><p id="message">You are still signed in.</p>{{with home}}<p><a class="button second" id="home_link" href="{{.}}">Go back to {{app}}</a></p>{{end}}{{template "foot"}}{{end}}
+{{define "signedout"}}{{template "head" "Signed out"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Signed out</h1><p id="message">You are signed out of this browser.</p>{{template "again"}}{{template "foot"}}{{end}}
+{{define "error"}}{{template "head" "Error"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>This did not work</h1><p id="message" role="alert">{{.}}</p>{{template "again"}}{{template "foot"}}{{end}}

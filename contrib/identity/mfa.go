@@ -69,7 +69,7 @@ func (m *Identity) callerTell(w http.ResponseWriter, r *http.Request, c caller, 
 	var no *factorNo
 	err := m.tellDo(r.Context(), auth, func(dtx z0.Tx, tell func(Message) error) error {
 		gone, stale, no = false, false, nil
-		t, found, err := tokenOf(r.Context(), dtx.SQL(), c.tokenID, c.id)
+		t, found, err := tokenOf(r.Context(), dtx.SQL(), c.tokenID, c.id, m.idle(r.Context()))
 		switch {
 		case err != nil:
 			return err

@@ -83,7 +83,7 @@ func TestTheFloorOfAMarkIsAboveTheFactorAndTheCodeOfAClockThatLeads(t *testing.T
 		exec(t, pool, `INSERT INTO otp (id_digest, code_digest, user_id, email, purpose, expires_at, created_at)
 			VALUES ($1, $1, $2, 'ann@example.com', 'reset', now() + interval '1 hour', now() + interval '1 second')`, d, uid)
 		judged := func() int {
-			return countWhere(t, pool, "otp o", judgeable("10"), d, "ann@example.com", "reset")
+			return countWhere(t, pool, "otp o", judgeable("10", "NULL"), d, "ann@example.com", "reset")
 		}
 		if judged() != 1 {
 			t.Fatal("the code is not judgeable before the mark: the test would prove nothing")

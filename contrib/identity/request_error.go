@@ -43,7 +43,7 @@ func (m *Identity) requestError(w http.ResponseWriter, r *http.Request, c client
 	case operator && !askedNone(q) && len(state) <= maxOpaque:
 		id, err := m.storeRequest(r.Context(), areq{client: c.id, redirect: q.Get("redirect_uri"), state: state, reqErr: code}, nil)
 		if err != nil {
-			busyPage(w, err)
+			m.busyPage(w, err)
 			return
 		}
 		redirectTo(w, loginPath, id)
@@ -53,7 +53,7 @@ func (m *Identity) requestError(w http.ResponseWriter, r *http.Request, c client
 		if desc != "" {
 			msg += ": " + desc
 		}
-		errorPage(w, http.StatusBadRequest, msg)
+		m.errorPage(w, http.StatusBadRequest, msg)
 	}
 }
 
@@ -81,9 +81,9 @@ func (m *Identity) answerStored(w http.ResponseWriter, r *http.Request, id strin
 	})
 	switch {
 	case err != nil:
-		busyPage(w, err)
+		m.busyPage(w, err)
 	case !used:
-		errorPage(w, http.StatusBadRequest, "this request has already been used or has expired: start again from the application")
+		m.errorPage(w, http.StatusBadRequest, "this request has already been used or has expired: start again from the application")
 	default: // a request stored with no state has "", which requestError does not echo
 		m.requestError(w, r, c, true, url.Values{"redirect_uri": {a.redirect}, "state": {a.state}}, a.reqErr, "")
 	}
