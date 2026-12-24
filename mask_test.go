@@ -855,6 +855,11 @@ func TestSearchFoldRefused(t *testing.T) {
 		t.Fatalf("a good fold: %v", err)
 	}
 	a.Close()
+	// an app that searches nothing gives the fold of its rules: a final sigma is no fault there
+	if a, err = pgNew(t, []Interface{Doc{}}, WithSearchFold(func(s string) string { return cases.Lower(language.Und).String(s) })); err != nil {
+		t.Fatalf("a fold of the rules alone: %v", err)
+	}
+	a.Close()
 }
 
 func foldForTest(s string) string { return model.DefaultFold(s) }

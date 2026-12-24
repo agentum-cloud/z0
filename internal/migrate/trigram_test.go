@@ -66,6 +66,19 @@ func TestDiffMakesTheTrigramIndex(t *testing.T) {
 		t.Errorf("the way back:\n%s", back)
 	}
 
+	// the extension in a schema of its own, made by a file written by hand, as some hosts keep it: the operator class is the same one
+	aside, _ := downDir(t, "20261201000000_a.sql", "CREATE SCHEMA extensions;\nCREATE EXTENSION pg_trgm SCHEMA extensions;\n"+ddl)
+	aside.DevURL += map[bool]string{true: "&", false: "?"}[strings.Contains(aside.DevURL, "?")] + "search_path=public,extensions"
+	if file, err = migrate.Diff(ctx, aside, searched, "search"); err != nil || file == "" {
+		t.Fatalf("the extension in a schema of its own: %q, %v", file, err)
+	}
+	if err := migrate.Check(ctx, aside, searched); err != nil {
+		t.Errorf("check, the extension in a schema of its own: %v", err)
+	}
+	if again, err := migrate.Diff(ctx, aside, searched, "again"); err != nil || again != "" {
+		t.Errorf("a second diff, the extension in a schema of its own, wrote %q, %v", again, err)
+	}
+
 	// the DDL of a new database: the extension comes before the table whose index needs it
 	if ddl, err = migrate.DDL(searched); err != nil {
 		t.Fatal(err)

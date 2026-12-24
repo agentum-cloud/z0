@@ -364,7 +364,8 @@ list shows it: a record that hides the field (a mask) never matches, the page is
 search control of an actor whose rows show the field on no record offers no search by it.
 
 The column has a GIN index over the live rows (`gin_trgm_ops`, of the PostgreSQL extension `pg_trgm`), which holds the groups of three letters
-of each text. It changes how fast a search is, never what it finds:
+of each text. It changes how fast a search is, never what it finds (a fold of your own gives small letters: in a database of ICU's rules the index reads a
+capital sigma another way):
 
 - `migrate diff` and `ddl` write `CREATE EXTENSION IF NOT EXISTS pg_trgm` before the first such index. The role that applies the file needs
   `CREATE` on the database, and is no superuser; where an administrator made the extension before, the line does nothing. An app that declares
@@ -375,6 +376,9 @@ of each text. It changes how fast a search is, never what it finds:
   was measured on. A list that takes longer than `z0.store.list_timeout` is the 503 `timeout`.
 - In a database whose `LC_CTYPE` is `C`, the index holds ASCII letters and digits only: a text of other letters is found by reading every row. Make
   the database with the `LC_CTYPE` of a UTF-8 locale, such as `en_US.UTF-8`, to have them in it.
+- A value that repeats itself is slow to search, by its length times the length of the text: 2,000 records of one letter written 500 times, searched for 84 of
+  that letter and another one, took 2 s. Where strangers may create records, keep the `MaxLen` of a searched field short, lower
+  `z0.store.list_timeout`, and limit the requests of a person at the proxy.
 - Every write of the field writes the index: in the same measurement an insert took 14 µs where it took 9 with no index.
 
 The fold is one function, applied to the value when it is written and to the typed text. It is a function of its text alone. The default

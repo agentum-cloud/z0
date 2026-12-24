@@ -137,12 +137,15 @@ const maxFoldGrowth = 32
 // searchFoldFault runs the fold of WithSearchFold on a few fixed texts and says what it does that a stored fold cannot be: a panic, a text
 // that differs between two calls, one that is not valid UTF-8 or holds a NUL (PostgreSQL refuses it), one that is not its own fold again,
 // nothing for a text of ASCII letters, more than maxFoldGrowth times the text and as many bytes, or one that does not hold the fold of a
-// part of the text. nil when the app gave none. The texts are in the composed form, as stored values are, so a fold that ends with NFC passes.
+// part of the text (which only a search asks: an app with no searched field may give such a fold for its rules). nil when the app gave none. The texts are in the composed form, as stored values are, so a fold that ends with NFC passes.
 // Law: Contains.contains_part
-func (c config) searchFoldFault() (err error) {
+func (c config) searchFoldFault(rs []model.Resource) (err error) {
 	if c.searchFold == nil {
 		return nil
 	}
+	searched := slices.ContainsFunc(rs, func(r model.Resource) bool {
+		return slices.ContainsFunc(r.Fields, func(f model.Field) bool { return f.Search })
+	})
 	defer func() {
 		if p := recover(); p != nil {
 			err = fmt.Errorf("WithSearchFold: the fold panics (%T): it must give a text for every text", p)
@@ -162,7 +165,7 @@ func (c config) searchFoldFault() (err error) {
 		case len(a) > maxFoldGrowth*len(s)+maxFoldGrowth:
 			return fmt.Errorf("WithSearchFold: the fold of %q is %d bytes, more than %d times its text and %d bytes: a fold of a text is a text of about its size", s, len(a), maxFoldGrowth, maxFoldGrowth)
 		}
-		for rs, i := []rune(s), 0; i < len(rs); i++ {
+		for rs, i := []rune(s), 0; searched && i < len(rs); i++ {
 			for j := i + 1; j <= len(rs); j++ {
 				if part := string(rs[i:j]); !strings.Contains(a, c.searchFold(part)) {
 					return fmt.Errorf("WithSearchFold: the fold of %q is %q, which is no part of %q, the fold of %q: a part of a text must fold to a part of its fold, or a search does not find it", part, c.searchFold(part), a, s)
@@ -362,7 +365,7 @@ func (c config) check(rs []model.Resource) error {
 		func() error { return c.pagesFault(rs) },
 		func() error { return c.docsFault(rs) },
 		func() error { return c.handlerFault(rs) },
-		c.searchFoldFault,
+		func() error { return c.searchFoldFault(rs) },
 		c.settingsFault,
 		func() error { return c.settingsResFault(rs) },
 		func() error { // a handler names a resource of the app: the tables of the outbox are built from them

@@ -217,6 +217,8 @@ func (d concurrent) fillDefaults(changes []schema.Change) []*migrate.Change {
 func (d concurrent) SchemaDiff(from, to *schema.Schema, opts ...schema.DiffOption) ([]schema.Change, error) {
 	matchGenerated(from, to, d.gen)
 	matchUniques(from, to) // an index or constraint written by hand that enforces the declared tuple is it, whatever its name
+	bareOps(from)
+	bareOps(to) // (both: down compares two states that were read)
 	exprs := exprChanges(from, to)
 	for _, c := range exprs {
 		if c.plain {
