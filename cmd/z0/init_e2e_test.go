@@ -428,35 +428,58 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 	a.want(200, "ann", "GET", "/payments", "")
 
 	// the second JSON block of the guide, added to the table: whoever wrote the invoice records no payment of it
-	pay := func(want int) string {
+	invoices := 0
+	pay := func(want int, payer, writer string) string {
 		t.Helper()
 		var inv struct{ ID string }
-		number := fmt.Sprintf(`{"number":"B-%d","issued":"2026-01-02","amount":"10.00"}`, want)
-		if err := json.Unmarshal([]byte(a.want(201, "ann", "POST", "/invoices", number)), &inv); err != nil {
+		invoices++
+		number := fmt.Sprintf(`{"number":"B-%d","issued":"2026-01-02","amount":"10.00"}`, invoices)
+		if err := json.Unmarshal([]byte(a.want(201, writer, "POST", "/invoices", number)), &inv); err != nil {
 			t.Fatal(err)
 		}
-		return a.want(want, "ann", "POST", "/payments", `{"amount":"10.00","invoice_id":"`+inv.ID+`"}`)
+		return a.want(want, payer, "POST", "/payments", `{"amount":"10.00","invoice_id":"`+inv.ID+`"}`)
 	}
-	pay(201)
-	var entry struct{ Table map[string]any }
+	// addTo puts the table of a seed entry in force with these inputs and, before its own rows, these rows
+	addTo := func(entry string, inputs, rows []any) {
+		t.Helper()
+		var e struct {
+			Resource string
+			Table    map[string]any
+		}
+		if err := json.Unmarshal([]byte(entry), &e); err != nil {
+			t.Fatal(err)
+		}
+		e.Table["rows"] = append(rows, e.Table["rows"].([]any)...)
+		if inputs != nil {
+			e.Table["inputs"] = inputs
+		}
+		id := decisions[slices.IndexFunc(decisions, func(d rec) bool { return d.Resource == e.Resource })].ID
+		body, err := json.Marshal(map[string]any{"decision_id": id, "table": e.Table})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var version rec
+		if err := json.Unmarshal([]byte(a.want(201, "ann", "POST", "/decision_versions", string(body))), &version); err != nil {
+			t.Fatal(err)
+		}
+		_, _, etag := a.do("ann", "GET", "/decisions/"+id, "")
+		a.want(200, "ann", "POST", "/decisions/"+id+"/activate", `{"active_version_id":"`+version.ID+`"}`, "If-Match", etag)
+	}
+	pay(201, "ann", "ann")
 	var more struct{ Inputs, Rows []any }
-	if err := errors.Join(json.Unmarshal([]byte(blocks["json"][0]), &entry), json.Unmarshal([]byte(blocks["json"][1]), &more)); err != nil {
+	var entries []json.RawMessage
+	if err := errors.Join(json.Unmarshal([]byte(blocks["json"][1]), &more), json.Unmarshal(seed, &entries)); err != nil {
 		t.Fatal(err)
 	}
-	entry.Table["inputs"], entry.Table["rows"] = more.Inputs, append(more.Rows, entry.Table["rows"].([]any)...)
-	body, err := json.Marshal(map[string]any{"decision_id": decisions[i].ID, "table": entry.Table})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var version rec
-	if err := json.Unmarshal([]byte(a.want(201, "ann", "POST", "/decision_versions", string(body))), &version); err != nil {
-		t.Fatal(err)
-	}
-	_, _, etag = a.do("ann", "GET", self, "")
-	a.want(200, "ann", "POST", self+"/activate", `{"active_version_id":"`+version.ID+`"}`, "If-Match", etag)
-	if refused := pay(403); !strings.Contains(refused, `"not-my-invoice"`) {
+	addTo(blocks["json"][0], more.Inputs, more.Rows)
+	if refused := pay(403, "ann", "ann"); !strings.Contains(refused, `"not-my-invoice"`) {
 		t.Errorf("another row refused the payment: %s", refused)
 	}
+	pay(400, "ann", "bob") // unknown_reference: she cannot read his invoice
+	addTo(string(entries[0]), nil, []any{map[string]any{"key": "read", "then": map[string]any{"effect": "allow"},
+		"when": map[string]any{"field": "$request.action", "eq": "get"}}})
+	pay(201, "ann", "bob") // the rule is about the invoice named, though ann has written others
+	pay(403, "bob", "bob")
 }
 
 // shBlock is the first sh block of a document of this repository.

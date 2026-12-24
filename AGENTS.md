@@ -69,8 +69,11 @@ func (Payment) Actions() []z0.Action {
 {"inputs": [{"name": "mine", "value": {"count": {"resource": "invoice", "where": {"all": [
   {"field": "id", "eq": {"ref": "$record.invoice_id"}}, {"field": "created_by", "eq": {"ref": "$actor.id"}}]}}}}],
  "rows": [{"key": "not-my-invoice", "then": {"effect": "deny"}, "when": {"all": [
-   {"field": "$request.action", "eq": "create"}, {"field": "$input.mine", "gte": 1}]}}]}
+   {"field": "$request.action", "in": ["create", "update", "patch"]}, {"field": "$input.mine", "gte": 1}]}}]}
 ```
+
+  It counts who created the invoice, not who edited it nor the agent that wrote it for someone
+  ([writers](docs/policy-reference.md#separation-of-duties-the-writers-of-a-record)).
 
 - `$request.kind` tells a `person` from an `agent` or a `service`. "Only a person" is a deny row with `ne` `"person"`.
   It is the kind of the token: outside `/mcp`, an AI that sends a person's token passes as that person ([auth](docs/auth.md)).

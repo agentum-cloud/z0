@@ -47,5 +47,5 @@ text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", 
 <rect class="b" x="412" y="334" width="400" height="72" rx="10"/>
 <text class="h" x="430" y="363">Mail the customer</text>
 <text class="c" x="430" y="390">create_mail</text>
-<text class="m" x="415" y="456" text-anchor="middle">Each step is an operation your API already has.</text>
+<text class="m" x="415" y="456" text-anchor="middle">Each step uses an operation your API already has.</text>
 </svg>

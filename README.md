@@ -15,7 +15,7 @@ workflows, and a door for AI agents that obeys the same rules as people.
   <img src="docs/diagrams/declare-once-light.svg" width="830" alt="Declare once. On the left you declare an order: its number, status, total and contact, and what can be done to it, pay and ship. From that z0 serves an API with OpenAPI 3.1, links and actions in answers (HATEOAS), and tools for AI agents through an MCP server. Also included: a policy engine that takes your rules as data, a workflow engine that takes your steps as data, and sign-in with OIDC for people and AI. Rules and workflows are changed through the same API and MCP.">
 </picture>
 
-z0 is an open-source web framework in Go, on PostgreSQL. It is not 1.0 yet, and [some things are missing](#what-is-missing).
+z0 is an open-source web framework in Go, on PostgreSQL. It is not 1.0, and [some things are missing](#what-is-missing).
 Much of it was written with AI, so [it is checked hard](#why-trust-it).
 
 **[Try it](#try-it)** · [See it stop a mistake](#a-mistake-it-stops) · [How much code](#how-much-code-is-that) · [Roadmap](docs/roadmap.md)
@@ -28,28 +28,28 @@ In a general framework, your AI writes every endpoint, every permission check an
 each time it reads them. One forgotten check is a hole. A few months later the code is spaghetti that nobody controls, the AI included.
 
 Most of that code is the same in every app. So z0 holds it once, where it can be checked properly. Your AI writes only what
-is special about your business, and you spend your time on that, not on technical debt.
+is special about your business, and you work on that, not on technical debt.
 
 ## Declare once, get all of this
 
 | You get | What it does for you |
 |---|---|
 | **A web API** with OpenAPI 3.1 | Any website, phone app or program can use your app. Its documentation is made from your types |
-| **Answers that show the next step** (HATEOAS) | Each record says what this caller may do with it now, so a screen never guesses |
+| **Answers that show the next step** (HATEOAS) | Each record says what this caller may do with it now, so a screen need not guess |
 | **An MCP server** | AI agents work in your app with two tools, `open` and `run` |
 | **Sign-in for people and AI** | A module you add: passwords, passkeys, second factors, API keys, OAuth and OpenID Connect. An AI gets in with its person's consent, and only the scopes granted |
 | **A policy engine** | Who may do what is data. Everything is closed until a rule opens it |
 | **A workflow engine** | Steps that wait for days, survive a restart, undo, and run on a schedule |
-| **What bigger companies ask for** | Approval by a second person, a history of changes, encrypted secrets |
+| **What bigger companies ask for** | Approval by a second person, a history of changes (a module), encrypted secrets |
 
 Rules and workflows are data, so a person or an AI you allow changes them through the API or MCP while the app runs. In
-[this shop](examples/pos-mcp/README.md) an MCP client sets up all of them.
+[this shop](examples/pos-mcp/README.md) an MCP client sets up all.
 
 ## One data model for everything
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/one-model-dark.svg">
-  <img src="docs/diagrams/one-model-light.svg" width="830" alt="One data model. A refund request holds an amount of 150, asked by Ann, status new. The same record feeds a rule and a workflow. The rule: a manager approves, never the one who asked. The workflow has four steps, each an operation the API already has: Ann asks for a refund; over 100, it waits for a manager; the refund is paid; the customer gets mail. Rules are checked at every step.">
+  <img src="docs/diagrams/one-model-light.svg" width="830" alt="One data model. A refund request holds an amount of 150, asked by Ann, status new. The same record feeds a rule and a workflow. The rule: a manager approves, never the one who asked. The workflow has four steps, each with an operation the API already has: Ann asks for a refund; over 100, it waits for a manager; the refund is paid; the customer gets mail. Rules are checked at every step.">
 </picture>
 
 Often data, permissions and automation live in three systems, and someone must glue them together. In z0 they are one model:
@@ -63,7 +63,7 @@ workflow must pass the rules too. [examples/refund](examples/refund/README.md) r
 
 ## A mistake it stops
 
-Alice writes an order. Somebody else must pay it. You hide her button, but the API still takes the request, and so does her AI agent.
+Alice writes an order. Somebody else must pay it. You hide her button, but the API still takes the request, from her or from her AI agent.
 
 In z0, you or your AI declare what can happen to an order:
 
@@ -109,7 +109,7 @@ Our [example ERP](examples/erp/README.md) runs twenty business cases, from quote
 128 KB of rules and workflows written as JSON**. It stands on more than 50,000 lines of z0 that you neither write nor maintain.
 
 The big codebase still exists, but every app shares it, and it is not yours to carry. The ERP's tests are not counted, it has no screens,
-and its bank is a stand-in. We have not built it in another framework to compare: open it and judge.
+and its bank and other outside services are stand-ins. We have not built it in another framework to compare.
 
 ## Who it is for
 
@@ -149,7 +149,7 @@ it, and delete it before you serve anyone.
 A hole in z0 is a hole in every app on it. It is also fixed once, and your app gets the fix by updating. So:
 
 1. **Automated tests check the code.** [Every promise](docs/stability.md) names its test (TestStabilityIsComplete).
-2. **Math checks the rules.** [z0-laws](https://github.com/agentum-cloud/z0-laws) holds the proofs, in Lean, a language where the
+2. **Math checks the core rules.** [z0-laws](https://github.com/agentum-cloud/z0-laws) holds the proofs, in Lean, a language where the
    computer checks each step.
 3. **We audit the proofs.** A proof can be valid and say nothing useful. [notqed](https://github.com/agentum-cloud/notqed) looks for that.
 

@@ -262,8 +262,8 @@ func TestTheReadmeIsShortAndCurrent(t *testing.T) {
 	t.Parallel()
 	doc := read(t, "README.md")
 	folds := regexp.MustCompile(`(?s)<details><summary>.*?</summary>(.*?)</details>`).FindAllStringSubmatch(doc, -1)
-	if len(folds) != 1 {
-		t.Fatalf("README.md has %d folds, want 1", len(folds))
+	if n := strings.Count(doc, "<details"); n != 1 || len(folds) != 1 {
+		t.Fatalf("README.md has %d folds, %d of the form this test reads, want 1", n, len(folds))
 	}
 	for line := range strings.SplitSeq(strings.TrimSpace(folds[0][1]), "\n") {
 		if !strings.HasPrefix(line, "| ") && line != "|---|---|---|" {
@@ -358,7 +358,7 @@ func TestTheSizesOfTheReadme(t *testing.T) {
 }
 
 // TestThePicturesAreTheirSource: each picture of docs/diagrams is what render.sh makes of its source, and the declaration it shows is one of
-// the example's.
+// the example's. The operations of one-model.svg.in and the descriptions of the pictures in the README are not held by a test.
 func TestThePicturesAreTheirSource(t *testing.T) {
 	t.Parallel()
 	sources, err := filepath.Glob("../../docs/diagrams/*.svg.in")
