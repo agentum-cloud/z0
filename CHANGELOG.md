@@ -9,6 +9,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - The page of `contrib/ui` is a page of work now (Experimental, [docs/ui.md](docs/ui.md)): a sidebar with the lists the person may open, a list of the records of each, and each record. It reads and does not write yet. The parts are those of [shadcn/ui](https://ui.shadcn.com), unchanged, in light and dark, on a desk and on a phone. What is not the application's own (the decisions and flows of z0, the resources of a module) is in one group, "System", the last. Until now the page showed titles only.
 - The theme reaches the page: `GET /app/theme.css` serves the stored theme that the person may read, and z0's own when there is none. Light, dark or the device's choice is kept in the cookie `z0_mode`. The font, Inter, is served by the app itself.
 - `ui.WithName(name)` says what the application is called, and `ui.WithBreakpoint(px)` the width under which the menu is a sheet (768 by default). The page says who is signed in by the claims `name` and `email` of the session's verifier, else by the actor.
+- The pages of pkg.go.dev for `z0` and `cmd/z0` are in parts, with links, and there is an example of an action and the rule about it.
 - `bin/check --web-e2e` opens a real app in Chromium and WebKit and uses it ([docs/contributing.md](docs/contributing.md)).
 
 ### Changed

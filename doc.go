@@ -1,55 +1,80 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Package z0 serves a declaration of resources as an HTTP API with its OpenAPI 3.1 description, hypermedia and an explorer.
+// Package z0 serves a business application from a declaration of its data: the web API with its OpenAPI 3.1 description, links and actions in the
+// answers, an MCP server for AI agents, rules, workflows and an explorer.
 //
-// A resource is a struct that embeds [Schema] and lists its [Field]s:
+// Start with the [quick start], or with an [example].
+//
+// # Declare your data
+//
+// A resource is a struct that embeds [Schema] and lists its [Field] values. This is an order, and what can be done to it:
 //
 //	type Order struct{ z0.Schema }
 //
 //	func (Order) Fields() []z0.Field {
 //		return []z0.Field{
 //			z0.String("number").MaxLen(100).Unique().Filter(),
-//			z0.Enum("status").Values("new", "paid").Default("new").Optional(),
-//			z0.Int("total").Optional().Min(0),
+//			z0.Enum("status").Values("new", "paid").Default("new").Strict(),
+//			z0.Int("total").Min(0).Optional(),
 //		}
 //	}
 //
-// A new resource is a new file in the schema package, then go generate ./...: the tool of this module writes schemas_gen.go, the
-// explicit list of every type that embeds [Schema], from the directive in main.go:
+//	func (Order) Actions() []z0.Action {
+//		return []z0.Action{z0.Act("pay").Sets("status", "paid").From("new")}
+//	}
+//
+// It is served at /orders. A resource may also have edges to others ([To]), a [Hook] that fills or refuses a record, and files ([File]).
+// See [declaring data].
+//
+// # Run it
+//
+// The tool of this module lists the types of a package, from a directive in main.go:
 //
 //	//go:generate go tool z0 generate ./z0/schema
 //
-// and the program runs the list (there is no registry):
-//
 //	func main() { z0.Run(schema.All) }
 //
-// CI keeps the list current with go generate ./... && git diff --exit-code.
+// [Run] reads the command line: it serves the API, prints the tables, plans migrations and more ([operating]). [New] gives a [net/http.Handler]
+// for a server of your own.
 //
-// The resource is named after the type (Order is order, its plural is orders); a schema that has a Plural() string method names
-// its own plural.
+// # What every record has
 //
-// Every record has the system fields id (a UUID v4), version (its ETag), created_at, updated_at and deleted_at with the matching
-// _by fields; a client cannot write them (but a create may carry its own id, a UUID v4) and a schema cannot declare a field of the same name. Delete hides a record and restore
-// brings it back. A write of a record, or a batch, sent with an Idempotency-Key is made once however often it is sent. POST /batch makes up
-// to 100 changes, to any resources, in one transaction. Errors are RFC 9457 problems. A list takes filters (?total_gte=5), a sort (?sort=-total) and
-// a cursor; which fields allow it is declared with Filter and Sort, and the indexes come from the same declaration.
+//   - an id (a UUID v4), a version, and who created and last changed it, and when;
+//   - a write names the version it read (If-Match), so an old copy never overwrites a newer one;
+//   - a write sent twice with one Idempotency-Key is made once;
+//   - a delete hides the record, and a restore brings it back.
 //
-// What an actor may do to a resource is its permission table, data and no Go: who may see and change which records, decided inside the
-// transaction of every request, REST, /batch and MCP alike; a resource with no table in force refuses everything (docs/policy.md).
+// A list takes filters, a sort and a cursor, for the fields that say Filter and Sort. POST /batch makes up to 100 changes in one transaction.
+// Errors are RFC 9457 problems.
 //
-// A resource may also declare a Hook() [Hook]: it fills or refuses the record of a create, an update and a patch before the table sees it
-// (docs/schema.md).
+// # Say who may do what
 //
-// [WithPlugin] hands every successful write of the resources you name (of every resource when you name none) to a function of yours as an
-// [Event], written in the transaction of the write and delivered at least once, retried with a back-off, so the function must do its
-// effect once per [Event].ID. The function gets the app's API and writes back through it as an actor it picks with [WithActor], with the
-// Idempotency-Key [Event].ID; a policy decides what that actor may do (docs/outbox.md).
+// Rules are data, not Go: a table of rows for each resource, read in the transaction of every request, whether it comes over the API, a batch or MCP.
+// A resource with no table in force refuses everything. [WithSeed] gives the first tables; after that they change through the API.
+// See [rules].
 //
-// [WithMiddleware] wraps every path in a handler of yours, such as authentication that calls [WithActor]; it runs inside the Host check and
-// the deadline, around every path.
+// # Know who is asking
+//
+// [WithAuth] checks a bearer token by a verifier of yours or of contrib/identity, a module with passwords, passkeys, a second factor, API keys and an
+// OAuth and OpenID provider. See [signing in].
+//
+// # Act on what happened
+//
+// A workflow is data too: it starts from a write, a date or a schedule, waits for days, and undoes its steps ([workflows]). For Go of your own, [WithPlugin]
+// hands each write you name to a [Handler] as an [Event], after the commit and at least once ([events]).
 //
 // # Stability
 //
-// See docs/stability.md: the tier of each surface, the test that pins it, and the rule of change.
+// z0 is before v1.0.0. The page [stability] says how firmly each name and route is promised, and which test holds it.
+//
+// [quick start]: https://github.com/agentum-cloud/z0#try-it
+// [example]: https://github.com/agentum-cloud/z0/tree/main/examples/orders
+// [declaring data]: https://github.com/agentum-cloud/z0/blob/main/docs/schema.md
+// [operating]: https://github.com/agentum-cloud/z0/blob/main/docs/operating.md
+// [rules]: https://github.com/agentum-cloud/z0/blob/main/docs/policy.md
+// [signing in]: https://github.com/agentum-cloud/z0/blob/main/docs/auth.md
+// [workflows]: https://github.com/agentum-cloud/z0/blob/main/docs/flow.md
+// [events]: https://github.com/agentum-cloud/z0/blob/main/docs/outbox.md
+// [stability]: https://github.com/agentum-cloud/z0/blob/main/docs/stability.md
 package z0

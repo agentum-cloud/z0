@@ -63,6 +63,62 @@ func ExampleNew() {
 	// Output: 201 true
 }
 
+// Ticket is a resource with a step: its status changes only by an action.
+type Ticket struct{ z0.Schema }
+
+// Fields lists the fields of a ticket. Strict leaves its status to the actions.
+func (Ticket) Fields() []z0.Field {
+	return []z0.Field{
+		z0.String("title").MaxLen(200),
+		z0.Enum("status").Values("open", "closed").Default("open").Strict(),
+	}
+}
+
+// Actions lists what can be done to a ticket: close moves an open one, once.
+func (Ticket) Actions() []z0.Action {
+	return []z0.Action{z0.Act("close").Sets("status", "closed").From("open")}
+}
+
+// ticketSeed is the permission table of the tickets: anyone signed in sees and opens them, and only the one who opened a ticket closes it.
+const ticketSeed = `[{"name":"ticket","resource":"ticket","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],
+"default":{"effect":"deny"},"rows":[
+{"key":"everyone","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","in":["get","list","create"]}]},"then":{"effect":"allow"}},
+{"key":"own","when":{"all":[{"field":"$request.action","eq":"close"},{"field":"created_by","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}]}}]`
+
+// An action is a step of a record, with a route of its own. Who may take it is a row of the permission table, not Go: here bob sees the ticket of
+// ann and may not close it.
+func ExampleAct() {
+	store, drop := z0.PoolFor([]z0.Interface{Ticket{}}, z0.WithSeed([]byte(ticketSeed))) // your own database: z0.WithPool(pool)
+	defer drop()
+	app, err := z0.New([]z0.Interface{Ticket{}}, store, z0.WithSeed([]byte(ticketSeed)))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer app.Close()
+
+	send := func(actor, method, path, etag, body string) *httptest.ResponseRecorder {
+		w, r := httptest.NewRecorder(), httptest.NewRequest(method, "http://localhost"+path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		if etag != "" {
+			r.Header.Set("If-Match", etag) // the version the caller read
+		}
+		app.ServeHTTP(w, r.WithContext(z0.WithActor(r.Context(), actor)))
+		return w
+	}
+	made := send("ann", "POST", "/tickets", "", `{"title":"The printer is on fire"}`)
+	ticket, etag := made.Header().Get("Location"), made.Header().Get("ETag")
+
+	fmt.Println("bob reads:", send("bob", "GET", ticket, "", "").Code)
+	fmt.Println("bob closes:", send("bob", "POST", ticket+"/close", etag, "{}").Code)
+	closed := send("ann", "POST", ticket+"/close", etag, "{}")
+	fmt.Println("ann closes:", closed.Code, strings.Contains(closed.Body.String(), `"status":"closed"`))
+	// Output:
+	// bob reads: 200
+	// bob closes: 403
+	// ann closes: 200 true
+}
+
 // WithAuth makes z0 a resource server: every path but the public ones needs a bearer token that the verifier accepts. The verifier
 // here knows two static tokens (a small team); an organisation checks the JWT of its IdP instead.
 func ExampleWithAuth() {

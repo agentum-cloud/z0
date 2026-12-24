@@ -1,11 +1,55 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Command z0 is the tool of the z0 library. `z0 init [dir]` writes a first application (main.go, one example schema, its first
-// permission table, a trial login, a pointer for an AI agent, z0/migrations) into a directory that has a go.mod and none of main.go, dev.go, AGENTS.md, policy and z0; `z0 generate [dir]` writes schemas_gen.go, the list of the schema types of the package in
-// dir (default "."), or for `z0 generate dir/...` the schema types of every module package under dir and `Seed`, one z0.WithSeed per
-// <module>/seed/*.json file (run as z0.Run(app.All, app.Seed...)); `z0 generate -check [dir]` writes nothing and exits 1 when the file is out of date, for CI. Exit codes: 0 ok,
-// 1 error, 2 usage.
+// Command z0 starts an application on the [z0 library] and keeps the list of its resources.
+//
+// Add it to a module of yours, and run it by go tool:
+//
+//	go get -tool github.com/agentum-cloud/z0/cmd/z0
+//	go tool z0 init
+//
+// Your application has commands of its own (serve, ddl, migrate and more): they are those of [z0.Run], described in [operating].
+//
+// # z0 init [dir]
+//
+// Writes a first application into dir (the current directory by default), which must have a go.mod. It overwrites nothing: it stops when one of its
+// files is there.
+//
+//   - main.go runs the application.
+//   - z0/schema/invoice.go is one resource, to change or to copy.
+//   - policy/seed.json is the first rule: a person reaches the invoices they created, and no others.
+//   - dev.go is a sign-in for a trial on your own machine, with no password. Delete it before you serve anyone.
+//   - AGENTS.md tells a coding agent where the guide of z0 is.
+//   - z0/migrations is where the migrations go.
+//
+// What to run next is the [quick start].
+//
+// # z0 generate [-check] [dir]
+//
+// Writes schemas_gen.go, the list of every type of the package in dir that embeds z0.Schema. The program gives it to z0.Run. The directive in main.go
+// calls it, so go generate ./... is enough after you add a resource:
+//
+//	//go:generate go tool z0 generate ./z0/schema
+//
+// With dir/... it lists every package under dir, one for each part of a larger application, and adds Seed, one z0.WithSeed for each file
+// <part>/seed/*.json:
+//
+//	//go:generate go tool z0 generate ./z0/app/...
+//
+//	func main() { z0.Run(app.All, app.Seed...) }
+//
+// With -check it writes nothing and exits with 1 when the file is out of date. Run it in CI: a resource that is not in the list is not served.
+//
+// # Exit codes
+//
+//   - 0: done
+//   - 1: an error, or a list that is out of date
+//   - 2: the command line is wrong, or dir cannot take a new application
+//
+// [z0 library]: https://pkg.go.dev/github.com/agentum-cloud/z0
+// [z0.Run]: https://pkg.go.dev/github.com/agentum-cloud/z0#Run
+// [operating]: https://github.com/agentum-cloud/z0/blob/main/docs/operating.md
+// [quick start]: https://github.com/agentum-cloud/z0#try-it
 package main
 
 import (
