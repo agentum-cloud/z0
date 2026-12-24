@@ -252,7 +252,11 @@ for (const screen of SCREENS) {
     })
     const desk = page.viewportSize() ?? { width: 1280, height: 720 }
     const show = async () => {
-      await page.unrouteAll()
+      await page.unrouteAll({ behavior: 'ignoreErrors' }) // the click before may have a request on its way through a route
+      // and the page may be on its way to another (a session that ended leads to the login): it is left first, or that way crosses the next one
+      await expect(async () => {
+        await page.goto('about:blank')
+      }).toPass({ timeout: 10_000 })
       await page.context().clearCookies()
       await page.setViewportSize(desk) // the screens of a phone leave the window small
       await screen.show(page, watch)
