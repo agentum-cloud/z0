@@ -438,7 +438,7 @@ test('what takes the filters away stands beside the columns, however many are on
   await expect(page.getByRole('table')).toBeVisible()
   for (const width of [768, 834, 1024, 1180, 1280]) {
     await page.setViewportSize({ width, height: 1024 })
-    // no column is cut, that of the menus among them
+    // no column is cut, that of the menus among them; the digits are of one width, so the hour of the run does not matter
     await expect.poll(() => page.getByRole('table').evaluate((e) => e.scrollWidth - (e.parentElement?.clientWidth ?? 0)), { message: `at ${String(width)}px` }).toBeLessThanOrEqual(0)
   }
   for (const width of [768, 1440]) {

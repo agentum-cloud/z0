@@ -44,8 +44,8 @@ function Cell({ field, row, labels }: { field: FieldDoc; row: Row; labels: Label
   if (ref !== undefined) return <RefName label={labelOf(labels, ref.href, ref.id)} />
   const value = member(row.item, field.name)
   if (value === undefined || isEnum(field)) return <Value field={field} value={value} />
-  if (isNumber(field)) return <span className="whitespace-nowrap tabular-nums">{formatValue(field, value)}</span>
-  if (field.type === 'time' || field.type === 'date') return <span className="whitespace-nowrap">{formatValue(field, value)}</span>
+  // digits of one width: a column of dates is as wide at 11:11 as at 20:00, so what fits, fits at any hour
+  if (isNumber(field) || field.type === 'time' || field.type === 'date') return <span className="whitespace-nowrap tabular-nums">{formatValue(field, value)}</span>
   return <Cut text={formatValue(field, value)} />
 }
 
@@ -154,13 +154,13 @@ export function Grid({ plural, title, fields, rows, columns, visible, busy, onOp
               const right = isNumber(field)
               if (!sorts.includes(field.name)) {
                 return (
-                  <TableHead key={field.name} className={cn('first:pl-4 last:pr-4', right && 'pr-6 text-right')}>
+                  <TableHead key={field.name} className={cn('first:pl-4 last:pr-4', right && 'pr-3 text-right')}>
                     {label}
                   </TableHead>
                 )
               }
               return (
-                <TableHead key={field.name} aria-sort={now === undefined ? 'none' : now.down ? 'descending' : 'ascending'} className={cn('first:pl-4 last:pr-4', right && 'pr-6 text-right')}>
+                <TableHead key={field.name} aria-sort={now === undefined ? 'none' : now.down ? 'descending' : 'ascending'} className={cn('first:pl-4 last:pr-4', right && 'pr-3 text-right')}>
                   <Button
                     variant="ghost"
                     size="sm"
@@ -183,7 +183,7 @@ export function Grid({ plural, title, fields, rows, columns, visible, busy, onOp
           {rows.map((row) => (
             <TableRow key={row.key} className="relative">
               {drawn.map((field, i) => (
-                <TableCell key={field.name} className={cn('h-11 first:pl-4 last:pr-4', isNumber(field) && 'pr-6 text-right')}>
+                <TableCell key={field.name} className={cn('h-11 first:pl-4 last:pr-4', isNumber(field) && 'pr-3 text-right')}>
                   {i === 0 ? <Name field={field} row={row} plural={plural} onOpen={onOpen} /> : <Cell field={field} row={row} labels={labels} />}
                 </TableCell>
               ))}
