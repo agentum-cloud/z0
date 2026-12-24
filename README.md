@@ -1,5 +1,10 @@
 # z0
 
+[![release](https://img.shields.io/github/v/release/agentum-cloud/z0)](https://github.com/agentum-cloud/z0/releases)
+[![Go reference](https://pkg.go.dev/badge/github.com/agentum-cloud/z0.svg)](https://pkg.go.dev/github.com/agentum-cloud/z0)
+[![npm](https://img.shields.io/npm/v/@agentum-cloud/z0-sdk)](https://www.npmjs.com/package/@agentum-cloud/z0-sdk)
+[![license](https://img.shields.io/github/license/agentum-cloud/z0)](LICENSE)
+
 **Let AI build your business app, in code you can still read.**
 
 You describe your business: what an order is, who may pay it, what happens next. z0 runs the rest: the web API, sign-in, permissions,
@@ -17,12 +22,12 @@ Much of it was written with AI, so [it is checked hard](#why-trust-it).
 
 ## Why z0 exists
 
-AI can build an app in an afternoon. Then who checks the code?
+AI can build an app in an afternoon. Who checks the code?
 
 In a general framework, your AI writes every endpoint, every permission check and every test. It spends tokens to write them, and again
 each time it reads them. One forgotten check is a hole. A few months later the code is spaghetti that nobody controls, the AI included.
 
-Most of that code is the same in every business app. So z0 holds it once, where it can be checked properly. Your AI writes only what
+Most of that code is the same in every app. So z0 holds it once, where it can be checked properly. Your AI writes only what
 is special about your business, and you spend your time on that, not on technical debt.
 
 ## Declare once, get all of this
@@ -54,8 +59,7 @@ Often data, permissions and automation live in three systems, and someone must g
   be a step. Uploads, downloads and batches cannot.
 
 A person or an AI only connects them. z0 checks each rule and each workflow against your app when it is saved, and every step of a
-workflow must pass the rules too. [examples/refund](examples/refund/README.md) runs the approval and the
-payment above.
+workflow must pass the rules too. [examples/refund](examples/refund/README.md) runs this approval and payment.
 
 ## A mistake it stops
 
@@ -109,7 +113,7 @@ and its bank is a stand-in. We have not built it in another framework to compare
 
 ## Who it is for
 
-- **You run a business** and build with AI, or with a developer. You can read the rules, and change one without rewriting the app.
+- **You run a business** and build with AI, or with a developer. You can read the rules, and change one without touching the code.
 - **You are a developer who codes with AI.** You review business logic, not the hundredth permission check.
 
 ## Try it
@@ -161,7 +165,7 @@ A hole in z0 is a hole in every app on it. It is also fixed once, and your app g
 - z0 enforces the rules you write. It cannot know that you wrote the right ones, or tell a person from an AI that holds that person's
   own token.
 
-More in [what z0 does not protect](docs/threat-model.md).
+More: [what z0 does not protect](docs/threat-model.md).
 
 ## What works today
 

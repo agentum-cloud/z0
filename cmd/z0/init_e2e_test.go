@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -339,8 +340,8 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 	for _, m := range regexp.MustCompile("(?s)```(go|json)\n(.*?)```").FindAllStringSubmatch(string(guide), -1) {
 		blocks[m[1]] = append(blocks[m[1]], m[2])
 	}
-	if len(blocks["go"]) != 2 || len(blocks["json"]) != 1 {
-		t.Fatalf("the guide has %d Go and %d JSON blocks, want a resource, a test and a table", len(blocks["go"]), len(blocks["json"]))
+	if len(blocks["go"]) != 2 || len(blocks["json"]) != 2 {
+		t.Fatalf("the guide has %d Go and %d JSON blocks, want a resource, a test, a table and what a rule on the invoice adds to it", len(blocks["go"]), len(blocks["json"]))
 	}
 
 	dsn, dev, exe := pgFor(t, dir), pgtest.Scratch(t, ""), filepath.Join(dir, "app")
@@ -425,6 +426,37 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 	_, _, etag := a.do("ann", "GET", self, "")
 	a.want(200, "ann", "POST", self+"/activate", `{"active_version_id":"`+versions[0].ID+`"}`, "If-Match", etag)
 	a.want(200, "ann", "GET", "/payments", "")
+
+	// the second JSON block of the guide, added to the table: whoever wrote the invoice records no payment of it
+	pay := func(want int) string {
+		t.Helper()
+		var inv struct{ ID string }
+		number := fmt.Sprintf(`{"number":"B-%d","issued":"2026-01-02","amount":"10.00"}`, want)
+		if err := json.Unmarshal([]byte(a.want(201, "ann", "POST", "/invoices", number)), &inv); err != nil {
+			t.Fatal(err)
+		}
+		return a.want(want, "ann", "POST", "/payments", `{"amount":"10.00","invoice_id":"`+inv.ID+`"}`)
+	}
+	pay(201)
+	var entry struct{ Table map[string]any }
+	var more struct{ Inputs, Rows []any }
+	if err := errors.Join(json.Unmarshal([]byte(blocks["json"][0]), &entry), json.Unmarshal([]byte(blocks["json"][1]), &more)); err != nil {
+		t.Fatal(err)
+	}
+	entry.Table["inputs"], entry.Table["rows"] = more.Inputs, append(more.Rows, entry.Table["rows"].([]any)...)
+	body, err := json.Marshal(map[string]any{"decision_id": decisions[i].ID, "table": entry.Table})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var version rec
+	if err := json.Unmarshal([]byte(a.want(201, "ann", "POST", "/decision_versions", string(body))), &version); err != nil {
+		t.Fatal(err)
+	}
+	_, _, etag = a.do("ann", "GET", self, "")
+	a.want(200, "ann", "POST", self+"/activate", `{"active_version_id":"`+version.ID+`"}`, "If-Match", etag)
+	if refused := pay(403); !strings.Contains(refused, `"not-my-invoice"`) {
+		t.Errorf("another row refused the payment: %s", refused)
+	}
 }
 
 // shBlock is the first sh block of a document of this repository.

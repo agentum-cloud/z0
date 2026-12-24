@@ -7,6 +7,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 ### Changed
 
 - The TypeScript client is on npm as `@agentum-cloud/z0-sdk`; in v0.6.0 it was `@z0/sdk`, an archive to build, and that scope of npm belongs to someone else. Upgrading means `pnpm remove @z0/sdk`, `pnpm add @agentum-cloud/z0-sdk` and the new name in each `import`; nothing else of it changed. Before v1.0.0 its names and types may now change in any release, not only in a minor.
+- The [README](README.md) begins with why z0 exists. [AGENTS.md](AGENTS.md), which a coding agent reads, shows a rule about the record an edge names: whoever wrote an invoice does not record its payment.
 
 ## v0.6.0 - 2026-12-24
 

@@ -79,7 +79,7 @@ func anchors(doc string) (as []string) {
 // staleIn is what an agent guide says that the code or the tree does not: a name of package z0 that is not in the golden of its API, a
 // command that is no row of the table of an app or of cmd/z0, a variable stability.md does not list, a link to no file, to a heading that is
 // gone or to a file of a nested module (which is not in the module zip the reader has), a source of a request policy-reference.md does not name, and
-// more than 1,100 words.
+// more than 1,200 words.
 func staleIn(t *testing.T, doc string) (faults []string) {
 	t.Helper()
 	api, vars, rows, tool := read(t, "internal/repo/testdata/api.txt"), read(t, "docs/stability.md"), commandRows(t), toolCommands(t)
@@ -132,8 +132,8 @@ func staleIn(t *testing.T, doc string) (faults []string) {
 			}
 		}
 	}
-	if n := len(strings.Fields(doc)); n > 1100 {
-		faults = append(faults, strconv.Itoa(n)+" words, at most 1,100")
+	if n := len(strings.Fields(doc)); n > 1200 {
+		faults = append(faults, strconv.Itoa(n)+" words, at most 1,200")
 	}
 	return faults
 }
@@ -175,7 +175,7 @@ func TestAStaleAgentsMDIsFound(t *testing.T) {
 		"[a](#moves)":                          "a link to no heading",
 		`<img src="docs/none.svg">`:            "a link to no file",
 		"[a](examples/orders/README.md)":       "a link into a nested module",
-		strings.Repeat("word ", 1101) + "\n\n": "1101 words",
+		strings.Repeat("word ", 1201) + "\n\n": "1201 words",
 		"`$request.type`":                      "no source of policy-reference.md",
 	} {
 		if f := staleIn(t, bad); len(f) != 1 || !strings.Contains(f[0], want) {
