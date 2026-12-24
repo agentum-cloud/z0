@@ -1,0 +1,31 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// Every screen, light and dark: no violation of the policy and no error (the page is watched, page.ts), nothing axe finds, and a geometry that holds on
+// a desk, on the narrowest phone (320px) and at 200 % zoom, which is a window of half the size.
+import { AxeBuilder } from '@axe-core/playwright'
+import { SCREENS, expect, geometry, onPhone, test } from './page'
+
+for (const scheme of ['light', 'dark'] as const) {
+  test.describe(scheme, () => {
+    test.use({ colorScheme: scheme })
+    for (const screen of SCREENS) {
+      test(screen.name, async ({ page, watch }) => {
+        await screen.show(page, watch)
+        await expect(page.locator('html')).toHaveClass(scheme)
+        // Behind an open menu Radix hides the page from a screen reader and keeps the focus in the menu, which axe knows of a dialog and not of a
+        // menu (it asks the page for its landmarks and its heading): then the menu alone is asked.
+        const axe = new AxeBuilder({ page })
+        const menu = page.locator('[role="menu"]')
+        const { violations } = await ((await menu.count()) === 0 ? axe : axe.include('[role="menu"]').disableRules(['region', 'landmark-one-main', 'page-has-heading-one'])).analyze()
+        expect(violations.map((v) => `${v.id}: ${v.nodes.map((node) => `${node.html} ${node.failureSummary ?? ''}`).join(' | ')}`)).toEqual([])
+        for (const size of [undefined, { width: 320, height: 640 }, { width: 640, height: 400 }]) {
+          // a sheet or a menu that is open is measured at its own size: another window is another menu
+          if (size !== undefined && screen.name.endsWith('open')) break
+          if (size !== undefined) await onPhone(page, size)
+          expect(await geometry(page), size === undefined ? 'as it opened' : `in ${String(size.width)}px`).toEqual([])
+        }
+      })
+    }
+  })
+}

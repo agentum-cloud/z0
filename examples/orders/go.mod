@@ -4,6 +4,7 @@ go 1.27.5
 
 require (
 	github.com/agentum-cloud/z0 v0.6.0
+	github.com/agentum-cloud/z0/contrib/ui v0.6.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 )
@@ -36,5 +37,7 @@ require (
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
 
-// z0 is not published yet: the example builds against this checkout. Drop the line when z0 has a tagged version.
+// The example builds against this checkout. In an app of your own, drop the lines. (contrib/ui is for the browser tests alone.)
 replace github.com/agentum-cloud/z0 => ../..
+
+replace github.com/agentum-cloud/z0/contrib/ui => ../../contrib/ui

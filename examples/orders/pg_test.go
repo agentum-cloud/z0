@@ -9,17 +9,23 @@ import (
 	"os/exec"
 	"testing"
 
+	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// TestMain lets the test binary print the DDL of the app: the database of a test is made from it, as a team makes theirs.
+// TestMain lets the test binary print the DDL of the app: the database of a test is made from it, as a team makes theirs. "web" is the app of
+// webui_test.go, which has the two resources of the theme too.
 func TestMain(m *testing.M) {
-	if os.Getenv("ORDERS_DDL") != "" {
+	switch os.Getenv("ORDERS_DDL") {
+	case "":
+		os.Exit(pgtest.Run(m))
+	case "web":
+		z0.Run(webSchemas) // exits
+	default:
 		main() // exits
 	}
-	os.Exit(m.Run())
 }
 
 // database makes a database of its own on the PostgreSQL of Z0_TEST_PG with the tables of the app, returns the pool of the app

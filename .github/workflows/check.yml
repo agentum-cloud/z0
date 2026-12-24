@@ -24,12 +24,13 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
-  # bin/check in parts, each on a machine of its own: --static and --tests of every job are the full gate
+  # bin/check in parts, each on a machine of its own: --static, --tests of every job and --web-e2e are the full gate. --web-e2e takes about 20 s where
+  # the browsers are installed; here it downloads them first (about 300 MB)
   check:
     strategy:
       fail-fast: false
       matrix:
-        part: [--static, --tests root, --tests contrib/identity, --tests examples/erp, --tests examples/saas, --tests rest]
+        part: [--static, --tests root, --tests contrib/identity, --tests examples/erp, --tests examples/saas, --tests rest, --web-e2e]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -43,15 +44,15 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      # Node is for the web package (--static) and for examples/frontend-server (rest), which runs on the oldest Node it names
-      - if: matrix.part == '--static' || matrix.part == '--tests rest'
+      # Node is for the web package (--static, --web-e2e) and for examples/frontend-server (rest), which runs on the oldest Node it names
+      - if: matrix.part == '--static' || matrix.part == '--tests rest' || matrix.part == '--web-e2e'
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: contrib/ui/web/package.json
-      - if: matrix.part == '--static' || matrix.part == '--tests rest'
+      - if: matrix.part == '--static' || matrix.part == '--tests rest' || matrix.part == '--web-e2e'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: ${{ matrix.part == '--static' && 26 || 22 }}
+          node-version: ${{ matrix.part == '--tests rest' && 22 || 26 }}
       - run: docker compose up -d
       - name: the tools of docs/contributing.md
         if: matrix.part == '--static'
@@ -60,8 +61,11 @@ jobs:
           go install golang.org/x/tools/cmd/deadcode@v0.52.0
           go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
           go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
-      - if: matrix.part == '--static' || matrix.part == '--tests rest'
+      - if: matrix.part == '--static' || matrix.part == '--tests rest' || matrix.part == '--web-e2e'
         run: pnpm install --frozen-lockfile
+        working-directory: contrib/ui/web
+      - if: matrix.part == '--web-e2e'
+        run: pnpm exec playwright install --with-deps chromium webkit
         working-directory: contrib/ui/web
       - run: bin/check ${{ matrix.part }}
         env:

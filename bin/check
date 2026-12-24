@@ -9,7 +9,7 @@
 #   bin/check                  the full gate: every static step, every test with -race, every module. The gate of every merge.
 #                              The tests run as jobs: the root and each module, two at a time by default (Z0_FAST_JOBS=n sets n;
 #                              Z0_FAST_JOBS=1 runs them one after the other).
-#   bin/check --static         the full gate without its tests: every static step and bin/scan. With --tests of every job it is the full gate, in
+#   bin/check --static         the full gate without its tests: every static step and bin/scan. With --tests of every job and --web-e2e it is the full gate, in
 #   bin/check --tests <job>... parts that CI runs on machines of their own. A job is root, a module (contrib/identity), or rest: every one that
 #                              has no machine of its own (root, contrib/identity, examples/erp and examples/saas have one).
 #   bin/check --preflight      only the preflight: the eight cheap tests that fail first (the layer rule, the stability pin, the Go API golden,
@@ -32,6 +32,11 @@
 #                              (scripts/licenses.mjs). It needs node_modules there (pnpm install --frozen-lockfile). The full gate runs
 #                              it too, when contrib/ui/web/node_modules exists, and prints "web: skipped" when it does not. Z0_WEB=1 (a merge
 #                              gate sets it) makes a missing node_modules a failure, not a skip.
+#   bin/check --web-e2e        the browser gate of contrib/ui: a real app over TLS on the PostgreSQL of the tests (TestTheAppInABrowser of
+#                              examples/orders), used by Playwright in Chromium and WebKit: the policy, the console, axe, the geometry, the theme,
+#                              the keyboard, every link and button of the shell. About 20 s. It needs node_modules and the two browsers
+#                              (pnpm exec playwright install chromium webkit); without them it says so and is skipped, and Z0_WEB=1 makes that a
+#                              failure. The full gate runs it too, after the tests.
 #
 # Every step prints its name when it starts and its seconds when it ends, and the gate prints its total: the cheap static steps come first,
 # the tests last, so a failure shows as early as it can. The first failure stops the gate.
@@ -45,7 +50,7 @@ export Z0_REQUIRE_S3=1
 export Z0_REQUIRE_MAIL=1
 # PgBouncer in transaction mode in front of that PostgreSQL (compose.yaml); Z0_TEST_PGBOUNCER overrides its address.
 export Z0_TEST_PGBOUNCER="${Z0_TEST_PGBOUNCER:-127.0.0.1:6432}"
-compile=0 preflight=0 web=0 pkg= run=0 static=0 tests=
+compile=0 preflight=0 web=0 e2e=0 pkg= run=0 static=0 tests=
 case "${1:-}" in
 "") ;;
 --compile) compile=1 ;;
@@ -53,9 +58,10 @@ case "${1:-}" in
 --static) static=1 ;;
 --tests) shift; tests="$*"; [ -n "$(echo $tests)" ] || { echo "usage: bin/check --tests <job>..."; exit 2; } ;;
 --web) web=1 ;;
+--web-e2e) e2e=1 ;;
 --pkg) pkg=${2:-}; [ -n "$pkg" ] || { echo "usage: bin/check --pkg <dir>"; exit 2; } ;;
 --run) run=1; shift ;;
-*) echo "usage: bin/check [--static | --tests <job>... | --preflight | --compile | --web | --pkg <dir> | --run <dir>... <TestName>...]"; exit 2 ;;
+*) echo "usage: bin/check [--static | --tests <job>... | --preflight | --compile | --web | --web-e2e | --pkg <dir> | --run <dir>... <TestName>...]"; exit 2 ;;
 esac
 cd "$(dirname "$0")/.."
 Z0_FAST_JOBS=${Z0_FAST_JOBS:-2}
@@ -131,6 +137,24 @@ runnamed() {
 	[ "$label" = preflight ] || grep -E '^(--- PASS|ok )' "$log"
 	rm -f "$log"
 }
+# web_e2e: the browser gate. It is skipped, and says so, where Playwright or a browser of it is missing, unless Z0_WEB=1.
+web_e2e() {
+	step "web browser tests (Chromium, WebKit)"
+	if [ ! -d contrib/ui/web/node_modules ]; then why="no contrib/ui/web/node_modules"; else why=$(cd contrib/ui/web && node scripts/browsers.mjs) && why=; fi
+	if [ -z "$why" ]; then
+		(export Z0_WEB_E2E=1; runnamed "web browser tests" tests examples/orders TestTheAppInABrowser)
+	elif [ "${Z0_WEB:-}" = 1 ]; then
+		echo "bin/check: $why"; exit 1
+	else
+		echo "web browser tests: skipped ($why)"
+	fi
+}
+if [ "$e2e" = 1 ]; then
+	web_e2e
+	step ""
+	echo "bin/check --web-e2e: ok"
+	exit 0
+fi
 if [ "$run" = 1 ]; then
 	step "tests by name"; runnamed "bin/check --run" tests "$@"
 	step ""
@@ -272,6 +296,7 @@ done
 [ "$failed" = 0 ] || { echo "bin/check: a test failed"; exit 1; }
 fi
 if [ -n "$tests" ]; then step ""; echo "bin/check --tests: ok"; exit 0; fi
+[ "$static" = 1 ] || web_e2e # (CI runs it as a part of its own)
 # gosec and govulncheck on every module of the tree (every go.mod); a scanner that did not really scan fails
 # (bin/scan says how, and how to install them)
 step "bin/scan"; bin/scan
