@@ -43,14 +43,15 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      - if: matrix.part == '--static'
+      # Node is for the web package (--static) and for examples/frontend-server (rest), which runs on the oldest Node it names
+      - if: matrix.part == '--static' || matrix.part == '--tests rest'
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: contrib/ui/web/package.json
-      - if: matrix.part == '--static'
+      - if: matrix.part == '--static' || matrix.part == '--tests rest'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26
+          node-version: ${{ matrix.part == '--static' && 26 || 22 }}
       - run: docker compose up -d
       - name: the tools of docs/contributing.md
         if: matrix.part == '--static'
@@ -59,7 +60,7 @@ jobs:
           go install golang.org/x/tools/cmd/deadcode@v0.52.0
           go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
           go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
-      - if: matrix.part == '--static'
+      - if: matrix.part == '--static' || matrix.part == '--tests rest'
         run: pnpm install --frozen-lockfile
         working-directory: contrib/ui/web
       - run: bin/check ${{ matrix.part }}

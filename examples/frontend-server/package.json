@@ -1,0 +1,21 @@
+{
+  "name": "frontend-server",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "types": "openapi-typescript openapi.json -o api.d.ts --default-non-nullable false",
+    "typecheck": "tsc",
+    "start": "node server.ts"
+  },
+  "dependencies": {
+    "@agentum-cloud/z0-sdk": "^0.6.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.18.0",
+    "openapi-typescript": "7.13.0",
+    "typescript": "5.9.3"
+  }
+}

@@ -47,7 +47,8 @@ tests), then builds the app twice into two temporary folders and compares them b
 build with the committed `contrib/ui/dist` and checks `contrib/ui/dist.hash` (a source change needs `pnpm run build` and a commit of both), then
 checks that every production dependency is under MIT, ISC, Apache-2.0, BSD-2-Clause, BSD-3-Clause or 0BSD. The full `bin/check` runs it
 as a step (after the licences) when `contrib/ui/web/node_modules` exists. A machine that never ran `pnpm install --frozen-lockfile` in that
-folder skips it and the gate prints `web: skipped (no contrib/ui/web/node_modules)`. CI installs
+folder skips it and the gate prints `web: skipped (no contrib/ui/web/node_modules)`. The tests of
+`examples/frontend-server` run a program on Node with the packages of that folder, and are skipped where it is not installed. CI installs
 the lockfile and sets `Z0_WEB=1`, which makes a missing `node_modules` a failure, not a skip. CI also runs `pnpm run headless` in that folder: it installs
 the archive of `@agentum-cloud/z0-sdk` in a folder outside the repository and runs the program of its README. It asks the npm registry, so `bin/check` leaves it out; run
 it after a change of the SDK.

@@ -151,7 +151,7 @@ if [ -n "$pkg" ]; then
 fi
 # the nested modules whose tests run (each is a module of its own: ./... of the root does not reach them, and z0 must not depend on a JOSE
 # library); examples/oidc-keycloak is built and vetted, never run (e2e.sh needs docker); examples/identity has its own steps below
-tmods="internal/z0vet contrib/identity contrib/settings contrib/audit contrib/mail contrib/storage-s3 contrib/ui examples/orders examples/outbox examples/pos-mcp examples/refund examples/settings-approval examples/memberships examples/relations examples/saas examples/erp"
+tmods="internal/z0vet contrib/identity contrib/settings contrib/audit contrib/mail contrib/storage-s3 contrib/ui examples/frontend-server examples/orders examples/outbox examples/pos-mcp examples/refund examples/settings-approval examples/memberships examples/relations examples/saas examples/erp"
 # preflight: the eight cheap tests that fail first (the layer rule, the stability pin, the Go API golden, the OpenAPI and
 # the three DDL goldens, identity's SQL file in the example), about 5 s and no PostgreSQL, run before any step that costs minutes. A test that was
 # renamed would drop out silently (go test -run that matches nothing passes), so each of the eight must pass (runnamed; a renamed one: update the list here).
