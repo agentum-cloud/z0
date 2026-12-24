@@ -6618,6 +6618,8 @@ export interface operations {
                 name?: string;
                 /** @description name not equal to the value; a record whose name is empty is one */
                 name_ne?: string;
+                /** @description name starts with the text, case and accents aside as the service's fold says; at most 256 bytes, and text that folds to nothing is no filter */
+                name_prefix?: string;
             };
             header?: never;
             path?: never;
@@ -15023,6 +15025,8 @@ export interface operations {
                 number?: string;
                 /** @description number not equal to the value; a record whose number is empty is one */
                 number_ne?: string;
+                /** @description number starts with the text, case and accents aside as the service's fold says; at most 256 bytes, and text that folds to nothing is no filter */
+                number_prefix?: string;
                 /** @description status equal to the value */
                 status?: "new" | "paid" | "shipped";
                 /** @description status not equal to the value; a record whose status is empty is one */
@@ -16372,7 +16376,7 @@ export interface operations {
                 /** @description the next value of the previous page; it belongs to the sort that made it */
                 cursor?: string;
                 /** @description a - in front sorts downwards; the record id breaks ties */
-                sort?: "created_at" | "-created_at" | "updated_at" | "-updated_at";
+                sort?: "created_at" | "-created_at" | "updated_at" | "-updated_at" | "price" | "-price";
                 /** @description also list the deleted records */
                 include_deleted?: boolean;
                 /** @description id equal to one of the values */
@@ -16397,6 +16401,26 @@ export interface operations {
                 sku?: string;
                 /** @description sku not equal to the value; a record whose sku is empty is one */
                 sku_ne?: string;
+                /** @description sku starts with the text, case and accents aside as the service's fold says; at most 256 bytes, and text that folds to nothing is no filter */
+                sku_prefix?: string;
+                /** @description title equal to the value */
+                title?: string;
+                /** @description title not equal to the value; a record whose title is empty is one */
+                title_ne?: string;
+                /** @description title starts with the text, case and accents aside as the service's fold says; at most 256 bytes, and text that folds to nothing is no filter */
+                title_prefix?: string;
+                /** @description price equal to the value */
+                price?: number;
+                /** @description price not equal to the value; a record whose price is empty is one */
+                price_ne?: number;
+                /** @description price greater than the value */
+                price_gt?: number;
+                /** @description price greater than or equal to the value */
+                price_gte?: number;
+                /** @description price less than the value */
+                price_lt?: number;
+                /** @description price less than or equal to the value */
+                price_lte?: number;
                 /** @description in_stock equal to the value */
                 in_stock?: boolean;
                 /** @description in_stock not equal to the value; a record whose in_stock is empty is one */

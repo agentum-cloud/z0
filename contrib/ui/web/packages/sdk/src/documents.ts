@@ -19,6 +19,8 @@ export type Links = Readonly<Record<string, Link | readonly Link[]>>
 export interface RefOptions {
   readonly href: string
   readonly value: string
+  /** Of a `ref` filter: the parameter of that list that finds a choice by the first letters of its name. Absent, the list is only paged. */
+  readonly search?: string
 }
 
 /** One entry of `_fields` (section 5), or of a `search` control's `fields` (section 6.1). */

@@ -10,7 +10,7 @@ type Customer struct {
 // Fields lists the fields of a customer.
 func (Customer) Fields() []z0.Field {
 	return []z0.Field{
-		z0.String("name").MaxLen(100).Filter(),
+		z0.String("name").MaxLen(100).Title().Filter().Search(),
 		z0.Email("email").Optional(),
 	}
 }

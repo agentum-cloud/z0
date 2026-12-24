@@ -771,7 +771,8 @@
           },
           "name": {
             "maxLength": 100,
-            "type": "string"
+            "type": "string",
+            "x-z0-title": true
           },
           "updated_at": {
             "format": "date-time",
@@ -841,7 +842,8 @@
           },
           "name": {
             "maxLength": 100,
-            "type": "string"
+            "type": "string",
+            "x-z0-title": true
           },
           "updated_at": {
             "format": "date-time",
@@ -882,7 +884,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "x-z0-title": true
           }
         },
         "type": "object"
@@ -929,7 +932,8 @@
           },
           "name": {
             "maxLength": 100,
-            "type": "string"
+            "type": "string",
+            "x-z0-title": true
           },
           "updated_at": {
             "format": "date-time",
@@ -4422,7 +4426,8 @@
           },
           "number": {
             "maxLength": 100,
-            "type": "string"
+            "type": "string",
+            "x-z0-title": true
           },
           "phone": {
             "pattern": "^\\+[1-9][0-9]{1,14}$",
@@ -4530,7 +4535,8 @@
           },
           "number": {
             "maxLength": 100,
-            "type": "string"
+            "type": "string",
+            "x-z0-title": true
           },
           "phone": {
             "pattern": "^\\+[1-9][0-9]{1,14}$",
@@ -4616,7 +4622,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "x-z0-title": true
           },
           "phone": {
             "pattern": "^\\+[1-9][0-9]{1,14}$",
@@ -4716,7 +4723,8 @@
           },
           "number": {
             "maxLength": 100,
-            "type": "string"
+            "type": "string",
+            "x-z0-title": true
           },
           "phone": {
             "pattern": "^\\+[1-9][0-9]{1,14}$",
@@ -5479,8 +5487,9 @@
             "type": "string"
           },
           "title": {
-            "maxLength": 4000,
-            "type": "string"
+            "maxLength": 200,
+            "type": "string",
+            "x-z0-title": true
           },
           "updated_at": {
             "format": "date-time",
@@ -5556,8 +5565,9 @@
             "type": "string"
           },
           "title": {
-            "maxLength": 4000,
-            "type": "string"
+            "maxLength": 200,
+            "type": "string",
+            "x-z0-title": true
           },
           "updated_at": {
             "format": "date-time",
@@ -5609,11 +5619,12 @@
             ]
           },
           "title": {
-            "maxLength": 4000,
+            "maxLength": 200,
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "x-z0-title": true
           }
         },
         "type": "object"
@@ -5666,8 +5677,9 @@
             "type": "string"
           },
           "title": {
-            "maxLength": 4000,
-            "type": "string"
+            "maxLength": 200,
+            "type": "string",
+            "x-z0-title": true
           },
           "updated_at": {
             "format": "date-time",
@@ -12636,6 +12648,15 @@
             "in": "query",
             "name": "name_ne",
             "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "name starts with the text, case and accents aside as the service's fold says; at most 256 bytes, and text that folds to nothing is no filter",
+            "in": "query",
+            "name": "name_prefix",
+            "schema": {
+              "maxLength": 256,
               "type": "string"
             }
           }
@@ -27173,6 +27194,15 @@
             }
           },
           {
+            "description": "number starts with the text, case and accents aside as the service's fold says; at most 256 bytes, and text that folds to nothing is no filter",
+            "in": "query",
+            "name": "number_prefix",
+            "schema": {
+              "maxLength": 256,
+              "type": "string"
+            }
+          },
+          {
             "description": "status equal to the value",
             "in": "query",
             "name": "status",
@@ -27364,6 +27394,7 @@
             },
             "x-z0-options": {
               "href": "/customers",
+              "search": "name_prefix",
               "value": "id"
             }
           },
@@ -27377,6 +27408,7 @@
             },
             "x-z0-options": {
               "href": "/customers",
+              "search": "name_prefix",
               "value": "id"
             }
           },
@@ -27397,6 +27429,7 @@
             "style": "form",
             "x-z0-options": {
               "href": "/customers",
+              "search": "name_prefix",
               "value": "id"
             }
           }
@@ -29540,7 +29573,9 @@
                 "created_at",
                 "-created_at",
                 "updated_at",
-                "-updated_at"
+                "-updated_at",
+                "price",
+                "-price"
               ],
               "type": "string"
             }
@@ -29656,6 +29691,106 @@
             "name": "sku_ne",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "sku starts with the text, case and accents aside as the service's fold says; at most 256 bytes, and text that folds to nothing is no filter",
+            "in": "query",
+            "name": "sku_prefix",
+            "schema": {
+              "maxLength": 256,
+              "type": "string"
+            }
+          },
+          {
+            "description": "title equal to the value",
+            "in": "query",
+            "name": "title",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "title not equal to the value; a record whose title is empty is one",
+            "in": "query",
+            "name": "title_ne",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "title starts with the text, case and accents aside as the service's fold says; at most 256 bytes, and text that folds to nothing is no filter",
+            "in": "query",
+            "name": "title_prefix",
+            "schema": {
+              "maxLength": 256,
+              "type": "string"
+            }
+          },
+          {
+            "description": "price equal to the value",
+            "in": "query",
+            "name": "price",
+            "schema": {
+              "format": "int64",
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "price not equal to the value; a record whose price is empty is one",
+            "in": "query",
+            "name": "price_ne",
+            "schema": {
+              "format": "int64",
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "price greater than the value",
+            "in": "query",
+            "name": "price_gt",
+            "schema": {
+              "format": "int64",
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "price greater than or equal to the value",
+            "in": "query",
+            "name": "price_gte",
+            "schema": {
+              "format": "int64",
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "price less than the value",
+            "in": "query",
+            "name": "price_lt",
+            "schema": {
+              "format": "int64",
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "price less than or equal to the value",
+            "in": "query",
+            "name": "price_lte",
+            "schema": {
+              "format": "int64",
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
             }
           },
           {
