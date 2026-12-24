@@ -183,6 +183,14 @@ exit 0
 // machines of their own (the matrix of .github/workflows/check.yml) together make the same calls, once each: a job no part names fails here.
 func TestFullGateRunsEveryStep(t *testing.T) {
 	t.Parallel()
+	parts := partsOfCI(t)
+	t.Run("one run", func(t *testing.T) { t.Parallel(); fullGateRunsEveryStep(t, [][]string{nil}) })
+	t.Run("the parts of CI", func(t *testing.T) { t.Parallel(); fullGateRunsEveryStep(t, parts) })
+}
+
+// partsOfCI is the arguments of bin/check on each machine of CI: the matrix of .github/workflows/check.yml.
+func partsOfCI(t *testing.T) (parts [][]string) {
+	t.Helper()
 	workflow, err := os.ReadFile("../../.github/workflows/check.yml")
 	if err != nil {
 		t.Fatal(err)
@@ -191,12 +199,10 @@ func TestFullGateRunsEveryStep(t *testing.T) {
 	if matrix == nil {
 		t.Fatal("check.yml has no list `part: [...]`")
 	}
-	var parts [][]string
 	for _, p := range strings.Split(string(matrix[1]), ", ") {
 		parts = append(parts, strings.Fields(p))
 	}
-	t.Run("one run", func(t *testing.T) { t.Parallel(); fullGateRunsEveryStep(t, [][]string{nil}) })
-	t.Run("the parts of CI", func(t *testing.T) { t.Parallel(); fullGateRunsEveryStep(t, parts) })
+	return parts
 }
 
 // fullGateRunsEveryStep runs bin/check once with each list of arguments and wants every call of the full gate once in all the runs together.
@@ -276,6 +282,76 @@ func fullGateRunsEveryStep(t *testing.T, runs [][]string) {
 	}
 	for l, n := range got {
 		t.Errorf("the full gate ran %q %d times, which the test does not expect", l, n)
+	}
+}
+
+// TestTheBrowserGateRunsInEachBrowser runs the real bin/check --web-e2e with stubs: with no browser named, the app and its sign-in are tested in
+// Chromium and in WebKit; with one, in that one, and only it has to be installed. Each go test has the time limit of the other tests, said, and not
+// the ten minutes of go. The parts CI runs on machines of their own (check.yml) are, together, both browsers, once each.
+func TestTheBrowserGateRunsInEachBrowser(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	script, err := os.ReadFile("../../bin/check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ci := slices.DeleteFunc(partsOfCI(t), func(args []string) bool { return args[0] != "--web-e2e" })
+	calls := func(b string) []string {
+		return []string{
+			"node " + b,
+			b + " 7m examples/orders ^(TestTheAppInABrowser)$",
+			b + " 7m examples/identity ^(TestTheSignInInABrowser)$",
+		}
+	}
+	both := append(append([]string{"node chromium webkit"}, calls("chromium")[1:]...), calls("webkit")[1:]...)
+	for _, c := range []struct {
+		name string
+		runs [][]string
+		want []string
+	}{
+		{"both", [][]string{{"--web-e2e"}}, both},
+		{"chromium", [][]string{{"--web-e2e", "chromium"}}, calls("chromium")},
+		{"webkit", [][]string{{"--web-e2e", "webkit"}}, calls("webkit")},
+		{"CI", ci, append(calls("chromium"), calls("webkit")...)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir, stubs := t.TempDir(), t.TempDir()
+			for base, files := range map[string]map[string]string{
+				dir: {"bin/check": string(script), "go.mod": "module m\n", "examples/orders/go.mod": "module o\n", "examples/identity/go.mod": "module i\n", "contrib/ui/web/node_modules/x": ""},
+				stubs: {
+					"go": `#!/bin/sh
+[ "$1" != env ] || { echo "$STUBS"; exit 0; }
+r=; l=; p=; for a; do case $p in -run) r=$a ;; -timeout) l=$a ;; esac; p=$a; done
+echo "$Z0_WEB_BROWSER $l $(basename "$(dirname "$PWD")")/$(basename "$PWD") $r" >>"$LOG"
+` + stubPasses + "\n",
+					"node": "#!/bin/sh\nshift; echo \"node $*\" >>\"$LOG\"\n",
+				},
+			} {
+				for name, body := range files {
+					p := filepath.Join(base, name)
+					if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			for _, args := range c.runs {
+				cmd := exec.Command("sh", append([]string{"bin/check"}, args...)...)
+				cmd.Dir = dir
+				cmd.Env = []string{"PATH=" + stubs + ":/usr/bin:/bin", "STUBS=" + stubs, "LOG=" + filepath.Join(dir, "log"), "Z0_WEB=1", "Z0_TEST_TIMEOUT=7m"}
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("bin/check %v failed:\n%s", args, out)
+				}
+			}
+			log, _ := os.ReadFile(filepath.Join(dir, "log"))
+			if got := strings.Split(strings.TrimSpace(string(log)), "\n"); !slices.Equal(got, c.want) {
+				t.Errorf("the browser gate made the calls\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(c.want, "\n"))
+			}
+		})
 	}
 }
 
@@ -634,7 +710,7 @@ func TestAPartThatRunsNothingIsRefused(t *testing.T) {
 			}
 		}
 	}
-	for _, args := range [][]string{{"--fast"}, {"--tests"}, {"--tests", " "}} {
+	for _, args := range [][]string{{"--fast"}, {"--tests"}, {"--tests", " "}, {"--web-e2e", "firefox"}, {"--web-e2e", "chromium", "webkit"}, {"--web-e2e", ""}} {
 		cmd := exec.Command("sh", append([]string{"bin/check"}, args...)...)
 		cmd.Dir = dir
 		cmd.Env = []string{"PATH=" + stubs + ":/usr/bin:/bin", "STUBS=" + stubs, "LOG=" + filepath.Join(dir, "log")}

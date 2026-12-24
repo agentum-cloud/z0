@@ -166,15 +166,17 @@ func people(t *testing.T, pool *pgxpool.Pool) z0.Option {
 }
 
 // TestTheSignInInABrowser signs people in at this app with a browser (contrib/ui/web/e2e/sign-in.spec.ts, Playwright): `bin/check --web-e2e` sets
-// Z0_WEB_E2E, and any other run of this package skips it. Z0_UI_PICTURES=<folder> takes the pictures of the pages into that folder instead, and
+// Z0_WEB_E2E, and any other run of this package skips it. A run is of one browser: Chromium, or WebKit with Z0_WEB_BROWSER=webkit. Z0_UI_PICTURES=<folder> takes the pictures of the pages into that folder instead, and
 // Z0_WEB_FIREFOX=1 signs in with Firefox, which the gate does not run.
 func TestTheSignInInABrowser(t *testing.T) {
 	t.Parallel()
 	if os.Getenv("Z0_WEB_E2E") == "" {
 		t.Skip("the browser tests run under bin/check --web-e2e")
 	}
-	project := []string{"--project=sign-in", "--project=sign-in-webkit"}
+	project := []string{"--project=sign-in"}
 	switch {
+	case os.Getenv("Z0_WEB_BROWSER") == "webkit":
+		project = []string{"--project=sign-in-webkit"}
 	case os.Getenv("Z0_UI_PICTURES") != "":
 		project = []string{"--project=sign-in-pictures"}
 	case os.Getenv("Z0_WEB_FIREFOX") != "":

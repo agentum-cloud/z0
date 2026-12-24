@@ -176,15 +176,19 @@ func fill(t *testing.T, app http.Handler) {
 }
 
 // TestTheAppInABrowser runs the browser tests of contrib/ui (contrib/ui/web/e2e, Playwright) against this app: `bin/check --web-e2e` sets
-// Z0_WEB_E2E, and any other run of this package skips it. Z0_UI_PICTURES=<folder> takes the pictures of the screens into that folder instead.
+// Z0_WEB_E2E, and any other run of this package skips it. A run is of one browser, on an app of its own: Chromium, with the tests of the theme after the
+// others, or WebKit with Z0_WEB_BROWSER=webkit. Z0_UI_PICTURES=<folder> takes the pictures of the screens into that folder instead.
 func TestTheAppInABrowser(t *testing.T) {
 	t.Parallel()
 	if os.Getenv("Z0_WEB_E2E") == "" {
 		t.Skip("the browser tests run under bin/check --web-e2e")
 	}
-	project := []string{"--project=chromium", "--project=webkit", "--project=theme"}
-	if os.Getenv("Z0_UI_PICTURES") != "" {
+	project := []string{"--project=chromium", "--project=theme"}
+	switch {
+	case os.Getenv("Z0_UI_PICTURES") != "":
 		project = []string{"--project=pictures"}
+	case os.Getenv("Z0_WEB_BROWSER") == "webkit":
+		project = []string{"--project=webkit"}
 	}
 	args := append([]string{"exec", "playwright", "test"}, project...)
 	if only := os.Getenv("Z0_WEB_E2E"); only != "1" { // a part of the title of the tests to run, for the one who writes them

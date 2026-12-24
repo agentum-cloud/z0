@@ -31,8 +31,8 @@ export default defineConfig({
     { name: 'chromium', testMatch: screens, use: devices['Desktop Chrome'] },
     // (Playwright takes a picture in WebKit with a <style> of its own, which the policy of the page blocks: a second fault, not the page's)
     { name: 'webkit', testMatch: screens, use: { ...devices['Desktop Safari'], screenshot: 'off' } },
-    // It changes the theme of the app, which every page reads: after the others.
-    { name: 'theme', testMatch: /theme\.spec\.ts$/, dependencies: ['chromium', 'webkit'], use: devices['Desktop Chrome'] },
+    // It changes the theme of the app, which every page reads: after the others of its run, which are those of Chromium (each browser has an app of its own).
+    { name: 'theme', testMatch: /theme\.spec\.ts$/, dependencies: ['chromium'], use: devices['Desktop Chrome'] },
     { name: 'pictures', testMatch: /\/pictures\.spec\.ts$/, use: devices['Desktop Chrome'] },
     // The sign-in of contrib/identity: another app, TestTheSignInInABrowser of examples/identity. Firefox is run by hand (Z0_WEB_FIREFOX=1).
     { name: 'sign-in', testMatch: signIn, use: devices['Desktop Chrome'] },
