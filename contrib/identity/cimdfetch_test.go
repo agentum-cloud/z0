@@ -191,7 +191,7 @@ func TestFetchSizeAndTimeLimits_Spec_CIMD39(t *testing.T) {
 			select {
 			case <-time.After(50 * time.Millisecond):
 			case <-r.Context().Done():
-				return
+				panic(http.ErrAbortHandler) // a plain return ends the body well, and the fetcher that is leaving may still read that end
 			}
 		}
 		finished.Store(true)
