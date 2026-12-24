@@ -156,7 +156,7 @@ describe('List', () => {
     open(() => collectionOf('/things', [{ name: 'name', type: 'string', title: true }], items, '/things?cursor=2'), 'things')
     await screen.findByRole('table')
     expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
-    expect(screen.getByText(`The first ${String(MAX_ROWS)} rows are shown. Narrow the list to see the others.`)).toBeTruthy()
+    expect(screen.getByText(`The first ${String(MAX_ROWS)} rows are shown. The list has more.`)).toBeTruthy()
   })
 
   it('draws a row once when a later page repeats it, and counts it once', async () => {

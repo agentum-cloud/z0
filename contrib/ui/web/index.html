@@ -1,9 +1,7 @@
 <!doctype html>
 <!-- Copyright 2026 Agentum Cloud, LLC
      SPDX-License-Identifier: Apache-2.0 -->
-<!-- The Go handler writes four things per request: the nonce (__Z0_NONCE__, below), the language of the page over `__Z0_LANG__` (from the
-     locale of the request; no language is written in code), the class of the colour mode over `__Z0_MODE__` ("dark" or "light" when the
-     person chose one, else nothing) and the content of the config script. It also links /app/theme.css as the last thing of the head. -->
+<!-- The Go handler (contrib/ui/pages.go) writes the marks below for each request, the content of the config script and the link of the theme. -->
 <html lang="__Z0_LANG__" class="__Z0_MODE__">
   <head>
     <meta charset="UTF-8" />
@@ -16,7 +14,6 @@
         if (!c.contains('dark') && !c.contains('light')) c.add(matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
       })()
     </script>
-    <!-- The build writes the csp-nonce meta and puts nonce="__Z0_NONCE__" on its tags: the Go handler replaces that text with the request's nonce. -->
     <title>z0</title>
   </head>
   <body>

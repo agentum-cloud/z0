@@ -1,9 +1,10 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Every link and button of the shell is used, by the mouse and by the keyboard, and does what it says.
+// Every link and button of the shell is used, by the mouse and by the keyboard, and does what it says. The last test finds the controls by itself, so one
+// that is drawn and does nothing fails though no test names it.
 import type { Page } from '@playwright/test'
-import { expect, onPhone, open, showList, showRecord, test } from './page'
+import { CONTROLS, SCREENS, type Screen, expect, onPhone, open, showList, showRecord, test } from './page'
 
 const menu = (page: Page) => page.getByRole('navigation', { name: 'Main menu' })
 const toggle = (page: Page) => page.getByRole('main').getByRole('button', { name: 'Open or close the menu' })
@@ -58,7 +59,7 @@ test('the list gives all 200 orders, a page at a time', async ({ page }) => {
     await expect(page.getByRole('row')).toHaveCount(rows)
   }
   await expect(more).toHaveCount(0)
-  await expect(page.getByText('200 rows')).toBeVisible()
+  await expect(page.getByText('200 rows')).toBeFocused() // the button is gone, and the focus is not lost with it
 })
 
 test('the sidebar folds to its icons and back by its button and by its edge, and stays as it was left', async ({ page }) => {
@@ -223,4 +224,48 @@ test('the focus is seen on everything the Tab key reaches, and the first is the 
   await page.keyboard.press('Tab')
   await page.keyboard.press('Enter')
   await expect(page.locator('#content')).toBeFocused()
+})
+
+test('no control of any screen is dead: each one, clicked once, changes the page, asks for something or leads to a page that exists', async ({ page, watch }) => {
+  test.setTimeout(300_000)
+  watch.forgive(/./) // the screens that fail on purpose; the policy and the scripts are still watched
+  let asked = 0
+  page.on('request', () => asked++)
+  const state = () =>
+    page.evaluate(() => [location.href, document.documentElement.className, document.activeElement?.id === 'content', document.body.innerHTML].join('\n')).catch(() => 'on its way to another page')
+  const clicked = new Set<string>()
+  const met = new Set<string>()
+  const window = page.viewportSize() ?? { width: 1280, height: 720 }
+  const show = async (screen: Screen) => {
+    await page.unrouteAll()
+    await page.context().clearCookies()
+    await page.setViewportSize(window) // the screens of a phone leave the window small
+    await screen.show(page, watch)
+  }
+  for (const screen of SCREENS) {
+    await show(screen)
+    const scope = page.locator('[role="menu"], [role="dialog"]').or(page.locator('body')).last()
+    const names = () =>
+      scope.locator(CONTROLS).evaluateAll((all) =>
+        all.filter((e) => e.checkVisibility()).map((e) => ({ name: `${e.getAttribute('role') ?? e.tagName} ${(e.getAttribute('aria-label') ?? (e as HTMLElement).innerText).trim()}${e.hasAttribute('href') ? ` to ${e.getAttribute('href') ?? ''}` : ''}`, here: e.hasAttribute('aria-current') })),
+      )
+    for (const { name, here } of await names()) {
+      met.add(name)
+      if (clicked.has(name) || here) continue // the link to the page one is on leads nowhere, rightly: it is clicked from another screen
+      clicked.add(name)
+      await show(screen)
+      const control = scope.locator(CONTROLS).nth((await names()).findIndex((c) => c.name === name))
+      await (name.startsWith('A Skip to the content') ? control.focus() : control.hover()) // a tooltip is no answer to a click
+      await page.waitForTimeout(400)
+      const [before, requests] = [await state(), asked]
+      await (name.startsWith('A Skip to the content') ? page.keyboard.press('Enter') : control.click())
+      await expect.poll(async () => asked > requests || (await state()) !== before, { message: `"${name}" on "${screen.name}" does something` }).toBe(true)
+      if (name.startsWith('A ') && !name.startsWith('A Skip to the content')) {
+        await page.waitForLoadState('networkidle')
+        await expect(page.getByRole('heading', { name: /^(This page does not exist|Nothing was found here|Not Found)$/ }), `"${name}" on "${screen.name}" leads to a page`).toHaveCount(0)
+      }
+    }
+  }
+  expect([...met].filter((name) => !clicked.has(name))).toEqual([])
+  expect(clicked.size).toBeGreaterThan(20)
 })

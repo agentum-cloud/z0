@@ -27,7 +27,7 @@ func main() {
 		os.Exit(2)
 	}
 	css := header + theme.CSS(theme.Merge(theme.Theme{}, theme.Theme{}, theme.Default()))
-	if err := os.WriteFile(os.Args[1], []byte(css), 0o644); err != nil { //nolint:gosec // a stylesheet of the source tree, read by everyone
+	if err := os.WriteFile(os.Args[1], []byte(css), 0o644); err != nil { // #nosec G306 G703 -- a stylesheet of the source tree, at the path `go generate` gives, read by everyone
 		fmt.Fprintln(os.Stderr, "gentheme:", err)
 		os.Exit(1)
 	}

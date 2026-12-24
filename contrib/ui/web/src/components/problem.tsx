@@ -24,6 +24,15 @@ function Words({ problem }: { problem: Problem }) {
   )
 }
 
+/** The way back in: a page load, not a step of the router: the server sends a page with no session to the login, and back to this address after it. */
+function SignIn() {
+  return (
+    <Button asChild>
+      <a href={window.location.pathname + window.location.search}>{t('problem.sign-in')}</a>
+    </Button>
+  )
+}
+
 /** What the API refused with beside what is already on screen (a next page that did not come), as it said it: its title and detail are the server's words. */
 export function ProblemPanel({ problem }: { problem: Problem }) {
   return (
@@ -34,6 +43,12 @@ export function ProblemPanel({ problem }: { problem: Problem }) {
       </AlertTitle>
       <AlertDescription>
         <Words problem={problem} />
+        {problem.status === 401 && (
+          <>
+            <p>{t('problem.hint.sign-in')}</p>
+            <SignIn />
+          </>
+        )}
       </AlertDescription>
     </Alert>
   )
@@ -44,12 +59,7 @@ export function ProblemScreen({ problem, again, level }: { problem: Problem; aga
   const way = wayOut(problem)
   const icon = way === 'sign-in' ? LogIn : problem.status === 403 ? Lock : problem.status === 404 ? FileQuestion : CircleAlert
   const action = {
-    // a page load, not a step of the router: the server sends a page with no session to the login, and back to this address after it
-    'sign-in': (
-      <Button asChild>
-        <a href={window.location.pathname + window.location.search}>{t('problem.sign-in')}</a>
-      </Button>
-    ),
+    'sign-in': <SignIn />,
     leave: (
       <Button asChild variant="outline">
         <Link to="/">{t('page.first')}</Link>

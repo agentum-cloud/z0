@@ -8,7 +8,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Skeleton } from '../components/ui/skeleton'
 import { Value } from '../components/value'
 import { t } from '../i18n'
-import { type Entry, fieldLabel, recordName, recordSections } from '../logic/fields'
+import { cn } from '../lib/cn'
+import { type Entry, fieldLabel, isJSON, recordName, recordSections } from '../logic/fields'
 import { useLoad } from '../logic/load'
 import { type Labels, labelOf, pathOf, refOf, useRefLabels } from '../logic/refs'
 import { useTitle } from '../logic/title'
@@ -35,7 +36,7 @@ function Facts({ title, entries, doc, labels }: { title: string; entries: readon
           {entries.map(({ field, value }) => {
             const ref = refOf(field, doc)
             return (
-              <div key={field.name} className="flex min-w-0 flex-col gap-1">
+              <div key={field.name} className={cn('flex min-w-0 flex-col gap-1', isJSON(value) && 'sm:col-span-2')}>
                 <dt className="text-muted-foreground">
                   <bdi>{fieldLabel(field)}</bdi>
                 </dt>

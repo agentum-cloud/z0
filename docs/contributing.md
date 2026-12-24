@@ -56,7 +56,7 @@ it after a change of the SDK.
 `bin/check --web-e2e` opens a real app in a browser: the resources of `examples/orders` with the pages of `contrib/ui`, over TLS, on the PostgreSQL of the
 tests. Playwright uses it in Chromium and WebKit as three people of different rights (`contrib/ui/web/e2e`). Every screen, light and dark, must
 have no violation of its `Content-Security-Policy`, no error in the console, nothing that axe finds, no sideways scroll at 320 pixels or at 200 %
-zoom, no control under 24 pixels or over another. Every link and button of the shell is clicked, and the keyboard opens and closes what the
+zoom, no control under 24 pixels or over another. Every link and button that a screen draws is found and clicked, and one that does nothing fails; and the keyboard opens and closes what the
 mouse does. It takes about 20 seconds once the servers of `compose.yaml` run and the browsers are installed:
 
 ```sh

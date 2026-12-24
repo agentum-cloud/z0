@@ -9,7 +9,7 @@ import { type Page, test as base, expect } from '@playwright/test'
 export type Who = 'alice' | 'carol' | 'dave'
 
 interface Watch {
-  /** A line of the console this test causes on purpose: a browser says there that an answer was a 404. */
+  /** A line of the console this test causes on purpose: a browser says there that an answer was a 404. A violation of the policy or an error of a script is never forgiven. */
   readonly forgive: (line: RegExp) => void
 }
 
@@ -33,7 +33,7 @@ export const test = base.extend<{ watch: Watch }>({
         })
       })
       await use({ forgive: (line) => forgiven.push(line) })
-      expect(seen.filter((line) => !forgiven.some((pattern) => pattern.test(line)))).toEqual([])
+      expect(seen.filter((line) => !(line.startsWith('console: ') && forgiven.some((pattern) => pattern.test(line))))).toEqual([])
     },
     { auto: true },
   ],
@@ -106,6 +106,14 @@ export const SCREENS: readonly Screen[] = [
     },
   },
   {
+    name: 'the group of the system, open',
+    show: async (page) => {
+      await showList(page)
+      await page.getByRole('navigation', { name: 'Main menu' }).getByRole('button', { name: 'System' }).click()
+      await expect(page.getByRole('link', { name: 'Decisions' })).toBeVisible()
+    },
+  },
+  {
     name: 'a person who may list nothing',
     show: async (page) => {
       await open(page, 'dave', '')
@@ -154,6 +162,16 @@ export const SCREENS: readonly Screen[] = [
     },
   },
   {
+    name: 'a next page after the session has ended',
+    show: async (page, watch) => {
+      watch.forgive(/401/)
+      await showList(page)
+      await page.context().clearCookies()
+      await page.getByRole('button', { name: 'Load more' }).click()
+      await expect(page.getByRole('alert')).toContainText('Your session has ended')
+    },
+  },
+  {
     name: 'a page written for another version',
     show: async (page) => {
       await open(page, 'dave', '') // signs in: a page reached by the redirect of the login would not meet the route below
@@ -185,6 +203,9 @@ export const SCREENS: readonly Screen[] = [
     },
   },
 ]
+
+/** The controls of a screen that a person can reach: with a sheet or a menu open, only its own. The links of the rows of a table are data, not controls. */
+export const CONTROLS = ':is(a[href], button, input, select, textarea, [role^="menuitem"]):not(td *)'
 
 /**
  * What is wrong with the way a screen lies: the page scrolls sideways; two controls lie over each other; a control gives less than 24 by 24 CSS

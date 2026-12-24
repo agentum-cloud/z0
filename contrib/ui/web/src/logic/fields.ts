@@ -43,6 +43,11 @@ export function isNumber(field: FieldDoc): boolean {
   return field.type === 'int' || field.type === 'decimal'
 }
 
+/** Whether a value is drawn as lines of JSON: an object no field type has words for. */
+export function isJSON(value: unknown): value is object {
+  return typeof value === 'object' && value !== null
+}
+
 export interface Entry {
   readonly field: FieldDoc
   readonly value: unknown

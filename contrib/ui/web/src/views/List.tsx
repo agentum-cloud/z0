@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Inbox } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Link } from '../components/link'
 import { Notice } from '../components/notice'
 import { ProblemPanel, ProblemScreen } from '../components/problem'
@@ -75,12 +75,14 @@ function Rows({ plural, title, first }: { plural: string; title: string; first: 
   const items = useMemo(() => more.rows.map((row) => row.item), [more.rows])
   const labels = useRefLabels(first.fields, items)
   const columns = listColumns(first.fields, items)
+  const count = useRef<HTMLOutputElement>(null)
 
   async function loadMore() {
     if (more.next === undefined || more.busy) return
     setMore((m) => ({ rows: m.rows, pages: m.pages, next: m.next, busy: true }))
     try {
       const r = await hm.list(more.next, { pages: 1 })
+      if (r.ok && r.data.more === undefined) count.current?.focus() // the button goes with the last page: the focus stays beside its place
       setMore((m) => (r.ok ? { rows: addPage(m.rows, r.data.items, m.pages), pages: m.pages + 1, next: r.data.more, busy: false } : { rows: m.rows, pages: m.pages, next: m.next, busy: false, problem: r.problem }))
     } catch {
       setMore((m) => ({ rows: m.rows, pages: m.pages, next: m.next, busy: false, problem: unreachable() }))
@@ -151,7 +153,7 @@ function Rows({ plural, title, first }: { plural: string; title: string; first: 
       </div>
       {more.problem !== undefined && <ProblemPanel problem={more.problem} />}
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <output className="block text-sm text-muted-foreground">
+        <output ref={count} tabIndex={-1} className="block rounded-sm text-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">
           {more.busy ? t('list.busy') : capped && more.next !== undefined ? t('list.capped', { count: more.rows.length }) : t(more.next === undefined ? 'list.count' : 'list.so-far', { count: more.rows.length })}
         </output>
         {!capped && more.next !== undefined && (
