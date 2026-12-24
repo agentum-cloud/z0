@@ -63,7 +63,8 @@ function ActionMenu({ target, actions, running, label, size, variant, className 
             <DropdownMenuItem
               variant={action.removes ? 'destructive' : 'default'}
               onSelect={() => {
-                press(target, action, button.current ?? undefined)
+                // a menu that fades away still takes a click, and the answer to the first press may have put another action under the pointer
+                if (open) press(target, action, button.current ?? undefined)
               }}
             >
               <bdi>{words(action)}</bdi>

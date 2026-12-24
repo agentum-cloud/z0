@@ -194,6 +194,27 @@ test('a double click on an entry of the menu of a row, and on a yes, is one pres
   expect(await truth(page, order)).toEqual({ status: 'paid', version: 3, deleted: true })
 })
 
+test('a second click while the menu of a row fades away is not a press of what has come in the place of the first', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' }) // the menu is seen going, and the answer comes before it is gone
+  const { order } = await make(page)
+  await open(page, 'lan', `/orders?number_contains=${order.name}`)
+  await button(page, `Actions: ${order.name}`).click()
+  const pay = page.getByRole('menuitem', { name: 'Pay' })
+  await pay.hover()
+  await page.waitForTimeout(300) // it has come whole
+  const box = await pay.boundingBox()
+  const [x, y] = [(box?.x ?? 0) + (box?.width ?? 0) / 2, (box?.y ?? 0) + (box?.height ?? 0) / 2]
+  const answered = page.waitForResponse((r) => r.request().method() !== 'GET' && r.ok())
+  await page.mouse.click(x, y)
+  await answered
+  for (let i = 0; i < 4; i++) {
+    await page.mouse.click(x, y)
+    await page.waitForTimeout(15)
+  }
+  await page.waitForTimeout(400)
+  expect(await truth(page, order)).toEqual({ status: 'paid', version: 2, deleted: false })
+})
+
 test('what is pressed on the page of one person never leaves in the name of another, and the page is then the new one’s', async ({ page, watch }) => {
   watch.forgive(/401|failed|could not|cannot|blocked|error|lost|network/i)
   const answers: number[] = []
