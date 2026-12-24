@@ -4,7 +4,7 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { type Route, appPath, matchRoute, navigate, toHref, useLocation } from './router'
+import { type Route, appPath, cameBack, matchRoute, navigate, stepNow, toHref, useLocation, useStep } from './router'
 
 const PAGES = ['/reports', '/deployments/rollout']
 
@@ -143,5 +143,42 @@ describe('navigate and useLocation', () => {
       window.dispatchEvent(new PopStateEvent('popstate'))
     })
     expect(result.current).toBe('/app/products')
+  })
+})
+
+describe('the steps of the history', () => {
+  it('each have a name of their own and the note of the screen, and a step can be gone back to by a link', () => {
+    window.history.replaceState(null, '', '/app/orders')
+    const { result } = renderHook(() => useStep())
+    expect(result.current).toEqual({ name: '' })
+    act(() => {
+      navigate('/app/orders?a=1', { note: { places: [] } })
+    })
+    const first = result.current
+    expect(first).toEqual({ name: stepNow().name, note: { places: [] } })
+    act(() => {
+      navigate('/app/orders?a=2')
+    })
+    expect(result.current.name).not.toBe(first.name)
+    const steps = window.history.length
+    act(() => {
+      navigate('/app/orders?a=1', { step: first, replace: true })
+    })
+    expect(result.current).toEqual(first)
+    expect(window.history.length).toBe(steps)
+  })
+
+  it('takes a state another script wrote for none', () => {
+    for (const state of [7, 'x', { name: 7 }, []]) {
+      window.history.replaceState(state, '', '/app/orders')
+      expect(stepNow(), JSON.stringify(state)).toEqual({ name: '' })
+    }
+  })
+
+  it('knows a page the back button led to from one a link did', () => {
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    expect(cameBack()).toBe(true)
+    navigate('/app/orders')
+    expect(cameBack()).toBe(false)
   })
 })

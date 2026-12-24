@@ -2,30 +2,40 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { standInForABrowser } from '../__fixtures__/browser'
+import { type Answer, type Asked, collectionOf, problemOf, serve } from '../__fixtures__/service'
 import { HypermediaContext } from '../logic/client'
 import { words } from '../logic/fields'
-import { PrefixContext } from '../router'
+import { PrefixContext, navigate } from '../router'
 import { createHypermedia } from '../sdk'
 import exchanges from '../../packages/sdk/src/__fixtures__/exchanges.json'
-import { type Answer, type Asked, collectionOf, problemOf, serve } from '../__fixtures__/service'
-import { List, MAX_ROWS } from './List'
+import { List } from './List'
 
+standInForABrowser()
+beforeEach(() => {
+  window.innerWidth = 1280
+})
 afterEach(cleanup)
 
-// The documents the example app answered (exchanges.json of the SDK), with `number` marked as the title field, which the
-// example's schema does not do.
-const withTitle = <B extends { readonly _fields: readonly { readonly name: string }[] }>(body: B) => ({ ...body, _fields: body._fields.map((f) => (f.name === 'number' ? { ...f, title: true } : f)) })
-const page1 = withTitle(exchanges['list-page-1'].response.body)
-const page2 = withTitle(exchanges['list-page-2'].response.body)
-const page3 = withTitle(exchanges['list-page-3'].response.body)
-const masked = withTitle(exchanges['masked-list'].response.body)
-const customerId = exchanges['list-page-1'].response.body._items[0]?.customer_id ?? ''
-const firstId = exchanges['list-page-1'].response.body._items[0]?.id ?? ''
+// The documents the example app answered (exchanges.json of the SDK).
+const page1 = exchanges['list-page-1'].response.body
+const page2 = exchanges['list-page-2'].response.body
+const page3 = exchanges['list-page-3'].response.body
+const masked = exchanges['masked-list'].response.body
+const customerId = page1._items[0]?.customer_id ?? ''
+const firstId = page1._items[0]?.id ?? ''
+const cursorOf = (href: string) => new URL(`http://x${href}`).searchParams.get('cursor') ?? ''
 const customers = (names: Record<string, string>): Answer => collectionOf('/customers', [{ name: 'name', type: 'string', title: true }], Object.entries(names).map(([id, name]) => ({ id, name })))
 
-function open(answer: (asked: Asked) => Answer | Promise<Answer>, plural = 'orders') {
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+const NAME = [{ name: 'name', type: 'string', title: true }]
+const row = (n: number) => ({ id: id(n), name: `n${String(n)}` })
+
+function open(answer: (asked: Asked) => Answer | Promise<Answer>, address = '/orders') {
+  const plural = address.slice(1).split('?')[0] ?? ''
+  window.history.replaceState(null, '', `/app${address}`)
   const { transport, asked } = serve(answer)
   render(
     <PrefixContext value="/app">
@@ -40,14 +50,28 @@ function open(answer: (asked: Asked) => Answer | Promise<Answer>, plural = 'orde
 /** An orders service: the recorded pages by address, and the customers named by `names`. */
 const orders = (names: Record<string, string> = { [customerId]: 'Ada' }, first: object = page1) => (asked: Asked): Answer => {
   if (asked.path === '/customers') return customers(names)
-  if (asked.query.has('cursor')) return { body: asked.query.get('cursor') === new URL(`http://x${page1._links.next.href}`).searchParams.get('cursor') ? page2 : page3 }
+  if (asked.query.has('cursor')) return { body: asked.query.get('cursor') === cursorOf(page1._links.next.href) ? page2 : page3 }
   return { body: first }
 }
 
 const headers = () => screen.getAllByRole('columnheader').map((h) => h.textContent)
+const search = () => decodeURIComponent(window.location.search)
+const listReads = (asked: readonly Asked[]) => asked.filter((a) => a.path === '/orders').map((a) => decodeURIComponent(a.href))
+const press = (name: string | RegExp) => {
+  fireEvent.click(screen.getByRole('button', { name }))
+}
 
-describe('List', () => {
-  it('draws the title field first, the declared columns the rows hold, updated last, and the name of a Ref, never its id', async () => {
+/** An answer the test gives when it wants to. */
+function held() {
+  let give: (answer: Answer) => void = () => undefined
+  const answer = new Promise<Answer>((resolve) => {
+    give = resolve
+  })
+  return { answer, give: (a: Answer) => { give(a) } }
+}
+
+describe('the rows', () => {
+  it('have the field that names the record first, then the declared columns, updated last, and the name of a Ref, never its id', async () => {
     const asked = open(orders())
     expect(screen.getByRole('status').textContent).toBe('Loading')
     await screen.findByRole('table', { name: 'Records of Orders' })
@@ -56,52 +80,116 @@ describe('List', () => {
       expect(screen.getAllByText('Ada')).toHaveLength(2)
     })
     expect(document.body.textContent).not.toContain(customerId)
-    // one list read, then ONE id_in read for the two rows that name the same customer
-    expect(asked.map((a) => a.path)).toEqual(['/orders', '/customers'])
-    expect(asked[1]?.query.get('id_in')).toBe(customerId)
-    // the options of the field and the links the service gives carry its root (`/app/api/customers`): the address has it once
+    // one list read, then ONE id_in read for the two rows that name the same customer; the links the service gives carry its root, which the address has once
     expect(asked.map((a) => a.url)).toEqual(['http://app.test/app/api/orders', `http://app.test/app/api/customers?id_in=${customerId}&limit=200`])
     expect(screen.getByRole('link', { name: 'SO-1' }).getAttribute('href')).toBe(`/app/orders/${firstId}`)
   })
 
-  it('follows next when asked, appends the rows, and stops offering more at the last page', async () => {
-    const asked = open(orders())
+  it('leave out what the person may not see: no column, and no filter that would find nothing', async () => {
+    open(orders({}, masked))
     await screen.findByRole('table')
-    expect(screen.getAllByRole('row')).toHaveLength(3)
-    fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
-    await waitFor(() => {
-      expect(screen.getAllByRole('row')).toHaveLength(5)
-    })
-    expect(asked.find((a) => a.query.has('cursor'))?.href).toBe(page1._links.next.href)
-    expect(asked.find((a) => a.query.has('cursor'))?.url).toBe(`http://app.test/app/api${page1._links.next.href}`)
-    fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
-    await waitFor(() => {
-      expect(screen.getAllByRole('row')).toHaveLength(6)
-    })
-    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
-    expect(screen.getByText('5 rows')).toBeTruthy()
+    expect(headers()).toEqual(['Number', 'Status', 'Updated'])
+    expect(screen.queryByRole('button', { name: 'Customer' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Status' })).toBeTruthy()
+    press('Add filter')
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Placed at', 'Total', 'Created', 'Updated'])
   })
 
-  it('draws no action of the controls of a row (no screen runs one yet), and no column for them', async () => {
-    open(orders())
+  it('keep their columns when the records found hold less', async () => {
+    const poor = { ...page1, _items: page1._items.map((item) => ({ ...item, total: undefined, contact: undefined })) } // JSON has no member for it
+    open((a) => (a.query.has('status_in') ? { body: poor } : orders()(a)))
     await screen.findByRole('table')
-    expect(screen.queryByRole('link', { name: 'Edit' })).toBeNull()
-    expect(screen.queryByRole('link', { name: 'Delete' })).toBeNull()
-    cleanup()
-    open(orders({}, masked)) // the second person reads rows with no controls at all
-    await screen.findByRole('table')
-    expect(headers()).toEqual(['Number', 'Status', 'Updated']) // the masked fields are no columns
+    const before = headers()
+    act(() => {
+      navigate('/app/orders?status_in=new')
+    })
+    await waitFor(() => {
+      expect(screen.queryByRole('cell', { name: 'ada@example.com' })).toBeNull()
+    })
+    expect(headers()).toEqual(before)
   })
 
-  it('says "Unavailable" for a customer outside the person scope, not the id', async () => {
+  it('ask for no name of a column that is hidden', async () => {
+    const other = { ...page1, _items: page1._items.map((item) => ({ ...item, customer_id: id(9) })) }
+    const asked = open((a) => (a.query.has('status_in') ? { body: other } : orders()(a)))
+    await screen.findAllByText('Ada')
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Columns' }), { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Customer' }))
+    await waitFor(() => {
+      expect(screen.queryByText('Ada')).toBeNull()
+    })
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
+    act(() => {
+      navigate('/app/orders?status_in=new')
+    })
+    await waitFor(() => {
+      expect(listReads(asked)).toEqual(['/orders', '/orders?status_in=new'])
+      expect(screen.getByRole('table').getAttribute('aria-busy')).toBe('false')
+    })
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(asked.filter((a) => a.path === '/customers')).toHaveLength(1)
+    expect(window.location.search).toBe('?status_in=new') // which columns there are is no part of the address
+  })
+
+  it('say "Unavailable" for a customer the person may not read, not the id', async () => {
     open(orders({}))
-    await screen.findByRole('table')
     await waitFor(() => {
       expect(screen.getAllByText('Unavailable')).toHaveLength(2)
     })
     expect(document.body.textContent).not.toContain(customerId)
   })
 
+  it('draw a value of a fixed set as a badge and line a number up on the right, as the API gives it', async () => {
+    open(orders())
+    await screen.findByRole('table')
+    expect(screen.getAllByText('New')[0]?.closest('[data-slot="badge"]')).toBeTruthy()
+    expect(screen.getByRole('columnheader', { name: 'Total' }).className).toContain('text-right')
+    expect(screen.getByRole('cell', { name: '10' })).toBeTruthy()
+  })
+
+  it('give the whole of a cut text to a button beside it, and only then draw one', async () => {
+    const long = `${'Ngô Thị Bích Phương '.repeat(15)}end`
+    open(() => collectionOf('/things', NAME, [{ id: id(1), name: long }, row(2)]), '/things')
+    const link = await screen.findByRole('link', { name: /^Ngô/ })
+    expect(link.textContent).toBe(`${Array.from(long).slice(0, 200).join('')}…`)
+    const [whole, ...others] = screen.getAllByRole('button', { name: 'Show the whole text' })
+    expect(others).toEqual([])
+    if (whole !== undefined) fireEvent.click(whole)
+    expect((await screen.findByRole('dialog')).textContent).toBe(long)
+    expect(link.contains(whole ?? null)).toBe(false) // a button in a link is neither
+  })
+
+  it('draw the words of the server as text, isolate their direction, and still open a record whose name draws as nothing', async () => {
+    const hostile = '<img src=x onerror=alert(1)>'
+    const bidi = 'abc‮gnp.exe'
+    open(() => collectionOf('/things', NAME, [hostile, bidi, '​‍'].map((name, i) => ({ id: id(i), name }))), '/things')
+    expect((await screen.findByRole('link', { name: hostile })).textContent).toBe(hostile)
+    expect(document.querySelector('img')).toBeNull()
+    expect([...document.querySelectorAll('td bdi')].some((e) => e.textContent === bidi)).toBe(true)
+    expect(screen.getByRole('link', { name: 'Open' }).getAttribute('href')).toBe(`/app/things/${id(2)}`)
+  })
+
+  it('are drawn once when a page repeats one', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined) // React reports two children with one key here
+    open(() => collectionOf('/things', NAME, [row(1), row(2), row(1)]), '/things')
+    await screen.findByRole('table')
+    expect(screen.getAllByRole('row')).toHaveLength(3)
+    expect(errors).not.toHaveBeenCalled()
+    errors.mockRestore()
+  })
+
+  it('are a list of records with their words where there is no room for a table', async () => {
+    window.innerWidth = 390
+    open(orders())
+    await screen.findAllByText('Ada')
+    expect(screen.queryByRole('table')).toBeNull()
+    const [first] = within(screen.getByRole('list', { name: 'Records of Orders' })).getAllByRole('listitem')
+    expect(within(first ?? document.body).getAllByRole('term').map((e) => e.textContent)).toEqual(['Customer', 'Status', 'Total'])
+    expect(within(first ?? document.body).getAllByRole('definition').map((e) => e.textContent)).toEqual(['Ada', 'New', '10'])
+  })
+})
+
+describe('what a list says when it has no rows', () => {
   it('shows the problem of a 403, with its title and detail', async () => {
     open(() => problemOf(403, 'Forbidden', 'You may not list orders.'))
     const alert = await screen.findByRole('alert')
@@ -110,110 +198,325 @@ describe('List', () => {
     expect(screen.queryByRole('table')).toBeNull()
   })
 
-  it('says that an empty list is empty, and what will be in it', async () => {
-    open(() => collectionOf('/things', [{ name: 'name', type: 'string', title: true }], []))
+  it('says that an empty list is empty, and draws no tool that would work on nothing', async () => {
+    open(() => ({ body: { ...page1, _items: [], _links: { self: page1._links.self } } }))
     expect((await screen.findByRole('heading', { level: 2 })).textContent).toBe('Nothing here yet')
-    expect(screen.queryByRole('table')).toBeNull()
+    expect(screen.queryAllByRole('button')).toEqual([])
+    expect(screen.queryByRole('searchbox')).toBeNull()
   })
 
-  it('draws a value of a fixed set as a badge and lines a number up on the right', async () => {
+  it('says that nothing matches the filters, and takes them away', async () => {
+    const asked = open((a) => (a.query.has('status_in') ? { body: { ...page1, _items: [], _links: { self: page1._links.self } } } : orders()(a)), '/orders?status_in=shipped&sort=-updated_at')
+    expect((await screen.findByRole('heading', { level: 2 })).textContent).toBe('Nothing matches these filters')
+    fireEvent.click(within(screen.getByRole('heading', { level: 2 }).closest('[data-slot="empty"]') ?? document.body).getByRole('button', { name: 'Reset' }))
+    await screen.findByRole('table')
+    expect(search()).toBe('?sort=-updated_at') // the order is no filter
+    expect(listReads(asked).at(-1)).toBe('/orders?sort=-updated_at')
+  })
+
+  it('keeps the filters in sight when the list of them is refused, so that they can be taken away', async () => {
+    open((a) => (a.query.has('number') ? problemOf(400, 'Bad Request', 'number must be something else', 'invalid_query') : orders()(a)), '/orders?number=x')
+    expect((await screen.findByRole('alert')).textContent).toContain('number must be something else')
+    press('Remove the filter: Number')
+    await screen.findByRole('table')
+    expect(search()).toBe('')
+  })
+})
+
+describe('the address', () => {
+  it('is what the list shows: it is checked first, then asked for, and what does not fit is left out and said', async () => {
+    const asked = open(orders(), '/orders?status_in=paid,%3Cscript%3E&colour=red&sort=-updated_at')
+    await screen.findByRole('table')
+    expect(listReads(asked)).toEqual(['/orders', '/orders?status_in=paid&sort=-updated_at'])
+    expect(screen.getByText('A part of the address does not fit this list and is left out: status_in, colour')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^Status/ }).textContent).toBe('StatusPaid')
+    expect(screen.getByRole('columnheader', { name: 'Updated' }).getAttribute('aria-sort')).toBe('descending')
+  })
+
+  it('gets a ticked option, one step of the history for a filter however many are ticked, and Back takes the filter away', async () => {
+    const asked = open(orders())
+    await screen.findByRole('table')
+    press('Status')
+    fireEvent.click(screen.getByRole('option', { name: 'New' }))
+    const steps = window.history.length
+    fireEvent.click(screen.getByRole('option', { name: 'Paid' }))
+    expect(search()).toBe('?status_in=new,paid')
+    expect(window.history.length).toBe(steps)
+    expect(screen.getByRole('option', { name: 'Paid' }).getAttribute('aria-checked')).toBe('true')
+    act(() => {
+      window.history.back()
+    })
+    await waitFor(() => {
+      expect(search()).toBe('')
+    })
+    expect(screen.getByRole('button', { name: /^Status/ }).textContent).toBe('Status')
+    await waitFor(() => {
+      expect(listReads(asked).filter((href) => href === '/orders')).toHaveLength(1) // the list was still here
+    })
+  })
+
+  it('gets the text of the search box once the person stops typing, and the call of the letters before is given up', async () => {
+    const slow = held()
+    const asked = open((a) => (a.query.get('number_prefix') === 'SO' ? slow.answer : a.query.get('number_prefix') === 'SO-3' ? { body: page2 } : orders()(a)))
+    await screen.findByRole('table')
+    const box = screen.getByRole('searchbox', { name: 'Number starts with…' })
+    for (const text of ['S', 'SO']) fireEvent.change(box, { target: { value: text } })
+    expect(listReads(asked)).toEqual(['/orders'])
+    await waitFor(() => {
+      expect(listReads(asked)).toEqual(['/orders', '/orders?number_prefix=SO'])
+    })
+    expect(screen.getByRole('table').getAttribute('aria-busy')).toBe('true')
+    fireEvent.change(box, { target: { value: 'SO-3' } })
+    fireEvent.submit(box) // Enter does not wait
+    expect(await screen.findByRole('link', { name: 'SO-3' })).toBeTruthy()
+    expect(asked[asked.findIndex((a) => a.query.get('number_prefix') === 'SO')]?.init.signal?.aborted).toBe(true)
+    slow.give({ body: page1 }) // the answer of the letters before comes last
+    await act(async () => {
+      await slow.answer
+    })
+    expect(screen.queryByRole('link', { name: 'SO-1' })).toBeNull()
+    expect(search()).toBe('?number_prefix=SO-3')
+    expect((box as HTMLInputElement).value).toBe('SO-3')
+  })
+
+  it('has no letters that were typed just before a reset', async () => {
+    const asked = open(orders(), '/orders?status_in=new')
+    await screen.findByRole('table')
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zz' } })
+    press('Reset')
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(search()).toBe('')
+    expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('')
+    expect(listReads(asked).some((href) => href.includes('zz'))).toBe(false)
+  })
+
+  it('gets the order of a header that the API can sort by, down, up and off, and no other header is a button', async () => {
     open(orders())
     await screen.findByRole('table')
-    expect(screen.getAllByText('New')[0]?.closest('[data-slot="badge"]')).toBeTruthy()
-    expect(screen.getByRole('columnheader', { name: 'Total' }).className).toContain('text-right')
+    expect(screen.getAllByRole('columnheader').filter((h) => h.hasAttribute('aria-sort')).map((h) => h.textContent)).toEqual(['Updated'])
+    const updated = () => screen.getByRole('columnheader', { name: 'Updated' })
+    expect(updated().getAttribute('aria-sort')).toBe('none')
+    for (const [sort, address] of [['descending', '?sort=-updated_at'], ['ascending', '?sort=updated_at'], ['none', '']]) {
+      fireEvent.click(within(updated()).getByRole('button'))
+      expect(updated().getAttribute('aria-sort')).toBe(sort)
+      expect(search()).toBe(address)
+    }
+  })
+})
+
+describe('the pages', () => {
+  it('are turned by the cursor of the API, count the rows that were read, and end', async () => {
+    const asked = open(orders())
+    await screen.findByRole('table')
+    expect(screen.getByText('Rows 1 to 2. There are more.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Previous' })).toBeNull()
+    press('Next')
+    await screen.findByText('Rows 3 to 4. There are more.')
+    expect(new URLSearchParams(window.location.search).get('cursor')).toBe(cursorOf(page1._links.next.href))
+    expect(document.activeElement?.contains(screen.getByRole('table'))).toBe(true) // the focus is where the new page begins
+    press('Next')
+    await screen.findByText('Row 5. This is the last page.')
+    expect(screen.queryByRole('button', { name: 'Next' })).toBeNull()
+    press('Previous')
+    await screen.findByText('Rows 3 to 4. There are more.')
+    press('Previous')
+    await screen.findByText('Rows 1 to 2. There are more.')
+    expect(window.location.search).toBe('')
+    expect(asked.filter((a) => a.path === '/orders')).toHaveLength(5)
   })
 
-  it('keeps 200 rows with very long names inside the table: the text is cut with its full value in the title', async () => {
-    const long = `${'Ngô Thị Bích Phương '.repeat(15)}end`
-    const items = Array.from({ length: 200 }, (_, i) => ({ id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, name: `${long}${String(i)}` }))
-    const { container } = render(<></>)
-    expect(container).toBeTruthy()
-    cleanup()
-    open(() => collectionOf('/things', [{ name: 'name', type: 'string', title: true }], items), 'things')
+  it('begin again when a filter or the order changes: a cursor of other filters is never sent', async () => {
+    const asked = open(orders())
     await screen.findByRole('table')
-    expect(screen.getAllByRole('row')).toHaveLength(201)
-    const name = screen.getByTitle(`${long}7`)
-    expect(name.textContent).toBe(`${Array.from(`${long}7`).slice(0, 200).join('')}…`)
-    expect(name.className).toContain('truncate')
-    expect(document.querySelector('[style]')).toBeNull() // no inline style: layout is by class alone (jsdom measures no layout)
-    expect(document.querySelector('[data-slot="table-container"]')?.className).toContain('overflow-x-auto')
-  })
-
-  it('draws the words of the server as text, and a hostile next link is refused, not followed', async () => {
-    const hostile = '<img src=x onerror=alert(1)>'
-    const rows = [{ id: firstId, name: hostile }]
-    const asked = open((a) => (a.path === '/things' ? collectionOf('/things', [{ name: 'name', type: 'string', title: true }], rows, 'https://evil.test/things?cursor=1') : problemOf(404, 'Not Found', 'x')), 'things')
-    await screen.findByRole('table')
-    expect(document.querySelector('img')).toBeNull()
-    expect(screen.getByRole('link', { name: hostile })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
-    expect((await screen.findByRole('alert')).textContent).toContain('The service could not be reached')
-    expect(asked.map((a) => a.href)).toEqual(['/things'])
-  })
-
-  it('stops offering more at MAX_ROWS', async () => {
-    const items = Array.from({ length: MAX_ROWS }, (_, i) => ({ id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, name: `n${String(i)}` }))
-    open(() => collectionOf('/things', [{ name: 'name', type: 'string', title: true }], items, '/things?cursor=2'), 'things')
-    await screen.findByRole('table')
-    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
-    expect(screen.getByText(`The first ${String(MAX_ROWS)} rows are shown. The list has more.`)).toBeTruthy()
-  })
-
-  it('draws a row once when a later page repeats it, and counts it once', async () => {
-    const fields = [{ name: 'name', type: 'string', title: true }]
-    const row = (n: number) => ({ id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, name: `n${String(n)}` })
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined) // React reports two children with one key here
-    open((a) => collectionOf('/things', fields, a.query.has('cursor') ? [row(1), row(2), row(3)] : [row(1), row(2)], a.query.has('cursor') ? undefined : '/things?cursor=2'), 'things')
-    await screen.findByRole('table')
-    fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
-    await screen.findByRole('link', { name: 'n3' })
-    expect(screen.getAllByRole('row')).toHaveLength(4)
-    expect(screen.getByText('3 rows')).toBeTruthy()
-    expect(errors).not.toHaveBeenCalled()
-    errors.mockRestore()
-  })
-
-  it('isolates the direction of a name, takes a name of zero-width characters as none, and cuts a very long one with its whole text in the title', async () => {
-    const fields = [{ name: 'name', type: 'string', title: true }]
-    const bidi = 'abc‮gnp.exe'
-    const long = 'x'.repeat(10_000)
-    const rows = [bidi, '​‍', long].map((name, i) => ({ id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, name }))
-    open(() => collectionOf('/things', fields, rows), 'things')
-    await screen.findByRole('table')
-    expect(screen.getByTitle(bidi).querySelector('bdi')?.textContent).toBe(bidi)
-    expect(screen.getByRole('link', { name: 'Open' }).getAttribute('href')).toBe(`/app/things/${rows[1]?.id ?? ''}`) // a row of no name is still a link
-    expect(screen.getByTitle(long).textContent).toBe(`${'x'.repeat(200)}…`)
-    cleanup()
-    open(orders({ [customerId]: '​' })) // a customer named by nothing that draws is no name
+    press('Next')
+    await screen.findByText('Rows 3 to 4. There are more.')
+    press('Updated')
     await waitFor(() => {
-      expect(screen.getAllByText('Unavailable')).toHaveLength(2)
+      expect(listReads(asked).at(-1)).toBe('/orders?sort=-updated_at')
     })
+    expect(await screen.findByText('Rows 1 to 2. There are more.')).toBeTruthy()
   })
 
-  it('keeps the button that loads more focusable while a page loads, ignores a second click, and says so on its status line and the table', async () => {
-    const fields = [{ name: 'name', type: 'string', title: true }]
-    const row = (n: number) => ({ id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, name: `n${String(n)}` })
-    let release: (answer: Answer) => void = () => undefined
-    const pending = new Promise<Answer>((resolve) => {
-      release = resolve
-    })
-    const asked = open((a) => (a.query.has('cursor') ? pending : collectionOf('/things', fields, [row(1)], '/things?cursor=2')), 'things')
+  it('of a copied address say that nobody knows what is before them, and lead to the first', async () => {
+    open(orders(), page2._links.self.href.replace('limit=2&', ''))
+    await screen.findByText('2 rows, from further down the list')
+    expect(screen.queryByRole('button', { name: 'Previous' })).toBeNull()
+    press('First page')
+    await screen.findByText('Rows 1 to 2. There are more.')
+  })
+
+  it('go on from the first when the API does not take the cursor, and that is said', async () => {
+    open((a) => (a.query.has('cursor') ? problemOf(400, 'Bad Request', 'the cursor is of other filters', 'invalid_query') : orders()(a)), '/orders?cursor=abc')
+    await screen.findByText('Rows 1 to 2. There are more.')
+    expect(screen.getByText(/left out: cursor$/)).toBeTruthy()
+  })
+
+  it('end when the API gives a cursor that was read already', async () => {
+    open((a) => collectionOf('/things', NAME, a.query.has('cursor') ? [row(2)] : [row(1)], '/things?cursor=again'), '/things')
     await screen.findByRole('table')
-    const button = screen.getByRole('button', { name: 'Load more' })
+    press('Next')
+    await screen.findByText('Row 2. This is the last page.')
+    expect(screen.queryByRole('button', { name: 'Next' })).toBeNull()
+  })
+
+  it('keep the old rows, quieter, and the button in its place while the next page is on its way, and pass a second press over', async () => {
+    const next = held()
+    const asked = open((a) => (a.query.has('cursor') ? next.answer : orders()(a)))
+    await screen.findByRole('table')
+    const button = screen.getByRole('button', { name: 'Next' })
     button.focus()
     fireEvent.click(button)
-    await waitFor(() => {
-      expect(button.getAttribute('aria-disabled')).toBe('true')
-    })
+    expect(button.getAttribute('aria-disabled')).toBe('true')
     expect(button.hasAttribute('disabled')).toBe(false) // a disabled button that has the focus loses it
     expect(document.activeElement).toBe(button)
     expect(screen.getByRole('table').getAttribute('aria-busy')).toBe('true')
-    expect(screen.getByRole('status').textContent).toBe('Loading more')
+    expect(screen.getByRole('link', { name: 'SO-1' })).toBeTruthy()
+    expect(screen.getByText('Loading')).toBeTruthy()
     fireEvent.click(button)
-    release(collectionOf('/things', fields, [row(2)]))
-    await screen.findByRole('link', { name: 'n2' })
+    next.give({ body: page2 })
+    await screen.findByRole('link', { name: 'SO-3' })
     expect(asked.filter((a) => a.query.has('cursor'))).toHaveLength(1)
     expect(screen.getByRole('table').getAttribute('aria-busy')).toBe('false')
-    expect(screen.getByRole('status').textContent).toBe('2 rows')
+  })
+})
+
+describe('the filters', () => {
+  it('find a record by its name on the server, a page at a time, and the chip says the name', async () => {
+    const [ada, grace, linus] = [customerId, id(7), id(8)]
+    const service = (a: Asked): Answer => {
+      if (a.path !== '/customers') return orders()(a)
+      if (a.query.has('id_in')) return customers({ [ada]: 'Ada' })
+      if (a.query.get('name_prefix') === 'gr') return customers({ [grace]: 'Grace' })
+      return a.query.has('cursor') ? customers({ [linus]: 'Linus' }) : collectionOf('/customers', NAME, [{ id: ada, name: 'Ada' }], '/customers?cursor=2')
+    }
+    const asked = open(service)
+    await screen.findByRole('table')
+    press('Customer')
+    await screen.findByRole('option', { name: 'Ada' })
+    fireEvent.click(screen.getByRole('option', { name: 'Load more' }))
+    await screen.findByRole('option', { name: 'Linus' })
+    expect(screen.queryByRole('option', { name: 'Load more' })).toBeNull()
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'gr' } })
+    fireEvent.click(await screen.findByRole('option', { name: 'Grace' }))
+    expect(search()).toBe(`?customer_id_in=${grace}`)
+    expect(screen.getByRole('button', { name: /^Customer/ }).textContent).toBe('CustomerGrace') // no read more: the list had the name
+    expect(asked.filter((a) => a.query.get('name_prefix') === 'gr')).toHaveLength(1)
+    expect(asked.some((a) => a.query.get('id_in') === grace)).toBe(false)
+  })
+
+  it('only page the choices when the API cannot find among them, and say it when they are refused', async () => {
+    const plain = { ...page1, _controls: { ...page1._controls, search: { ...page1._controls.search, fields: page1._controls.search.fields.map((f) => (f.name === 'customer_id_in' ? { ...f, options: { href: '/customers', value: 'id' } } : f)) } } }
+    const asked = open((a) => (a.path === '/customers' && !a.query.has('id_in') ? problemOf(403, 'Forbidden', 'Not yours.') : orders(undefined, plain)(a)))
+    await screen.findByRole('table')
+    press('Customer')
+    expect((await screen.findByRole('alert')).textContent).toContain('Not yours.')
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'gr' } })
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(asked.filter((a) => a.path === '/customers' && !a.query.has('id_in'))).toHaveLength(1)
+  })
+
+  it('of numbers wait for Apply, refuse what is none, and take Empty in their place', async () => {
+    open(orders())
+    await screen.findByRole('table')
+    press('Total')
+    const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+    type('From', '1.5')
+    press('Apply')
+    expect(screen.getByRole('alert').textContent).toBe('Write a whole number, such as 1200.')
+    type('From', '9')
+    type('To', '5')
+    press('Apply')
+    expect(screen.getByRole('alert').textContent).toBe('From is more than To.')
+    expect(search()).toBe('')
+    type('To', '50')
+    press('Apply')
+    expect(search()).toBe('?total_gte=9&total_lte=50')
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+    press(/^Total/)
+    press('Empty')
+    expect(search()).toBe('?total_null=true')
+    press('Remove the filter: Total')
+    expect(search()).toBe('')
+  })
+
+  it('of days take the days typed and the spans asked for most', async () => {
+    open(orders())
+    await screen.findByRole('table')
+    press('Add filter')
+    fireEvent.click(screen.getByRole('option', { name: 'Created' }))
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-08-01' } })
+    press('Apply')
+    expect(search()).toBe(`?created_at_gte=${new Date(2026, 7, 1).toISOString().replace('.000Z', 'Z')}`)
+    press(/^Created/)
+    press('Today')
+    const [now, params] = [new Date(), new URLSearchParams(window.location.search)]
+    expect(params.get('created_at_gte')).toBe(new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString().replace('.000Z', 'Z'))
+    expect(params.get('created_at_lt')).toBe(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).toISOString().replace('.000Z', 'Z'))
+  })
+
+  it('the address holds and no control here makes are chips that can be taken away', async () => {
+    open(orders(), `/orders?id_in=${firstId}&status_ne=paid`)
+    await screen.findByRole('table')
+    expect(screen.getByRole('button', { name: /^Status/ }).textContent).toBe('Statusnot Paid')
+    expect(screen.getByText('1 chosen')).toBeTruthy()
+    press('Remove the filter: Id')
+    expect(search()).toBe('?status_ne=paid')
+  })
+
+  it('are in a sheet on a phone, which says how many are on, and so is the order', async () => {
+    window.innerWidth = 390
+    open(orders(), '/orders?status_in=new&total_gte=1')
+    await screen.findByRole('list', { name: 'Records of Orders' })
+    press(/^Filters/)
+    const sheet = within(await screen.findByRole('dialog'))
+    expect(sheet.getByText('2 filters are on.')).toBeTruthy()
+    fireEvent.click(sheet.getByRole('button', { name: /^Status/ }))
+    fireEvent.click(sheet.getByRole('option', { name: 'New' }))
+    expect(search()).toBe('?total_gte=1')
+    fireEvent.click(sheet.getByRole('button', { name: /^Sort by/ }))
+    fireEvent.click(sheet.getByRole('button', { name: 'Updated, newest first' }))
+    expect(search()).toBe('?total_gte=1&sort=-updated_at')
+    fireEvent.click(sheet.getByRole('button', { name: 'Reset' }))
+    expect(search()).toBe('?sort=-updated_at')
+  })
+})
+
+describe('the way back', () => {
+  it('finds the list as it was left: its rows with no new read, how far it was scrolled, and the focus on the row that was opened', async () => {
+    const { transport, asked } = serve(orders())
+    const hm = createHypermedia(transport)
+    const scrolled = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined)
+    window.history.replaceState(null, '', '/app/orders')
+    const list = () => (
+      <PrefixContext value="/app">
+        <HypermediaContext value={hm}>
+          <List plural="orders" title="Orders" />
+        </HypermediaContext>
+      </PrefixContext>
+    )
+    const view = render(list())
+    await screen.findAllByText('Ada')
+    Object.defineProperty(window, 'scrollY', { configurable: true, value: 321 })
+    fireEvent.scroll(window)
+    fireEvent.click(screen.getByRole('link', { name: 'SO-2' }))
+    expect(window.location.pathname).toMatch(/^\/app\/orders\/.+/)
+    view.unmount()
+    act(() => {
+      window.history.back()
+    })
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/app/orders')
+    })
+    const reads = asked.length
+    render(list())
+    expect(screen.getByRole('table')).toBeTruthy() // at once, not after a read
+    expect(screen.getAllByText('Ada')).toHaveLength(2)
+    expect(scrolled).toHaveBeenLastCalledWith(0, 321)
+    expect(document.activeElement).toBe(screen.getByRole('link', { name: 'SO-2' }))
+    expect(asked).toHaveLength(reads)
+    scrolled.mockRestore()
+    Object.defineProperty(window, 'scrollY', { configurable: true, value: 0 })
   })
 })

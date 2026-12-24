@@ -5,10 +5,11 @@
 // and the names are read with ONE `id_in` list read for each target resource (docs/hypermedia.md section 6.1), never one read for a row.
 // An id the read does not return (outside the viewer's rows, deleted, or a target that refuses the list) has no name, and a screen says so:
 // it never shows the id as if it were a name.
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import type { FieldDoc, Hypermedia, RefOptions } from '../sdk'
 import { useHypermedia } from './client'
 import { idOf, member, nameText } from './fields'
+import { type Labels, namesOf } from './names'
 
 /** The most ids of one `id_in` filter (`maxItems` of the field in the `search` control). */
 export const MAX_IDS = 200
@@ -20,17 +21,14 @@ export const MAX_IDS = 200
  */
 export const MAX_PAGES_PER_READ = 5
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 /** The ids a page holds for each target: the `href` of the target's list, then its ids. */
 export type Wanted = ReadonlyMap<string, ReadonlySet<string>>
 
-/** What was read: target, id, name. A name is undefined when the target did not give that id (or no name of it). */
-export type Labels = ReadonlyMap<string, ReadonlyMap<string, string | undefined>>
-
 export type Label = { readonly state: 'pending' } | { readonly state: 'unavailable' } | { readonly state: 'known'; readonly text: string }
 
-function refOptions(field: FieldDoc): RefOptions | undefined {
+export function refOptions(field: FieldDoc): RefOptions | undefined {
   const options = field.options
   // Only a Ref whose choices are the ids of the target can be read with `id_in`.
   return field.type === 'ref' && typeof options === 'object' && 'href' in options && options.value === 'id' ? options : undefined
@@ -98,12 +96,6 @@ export async function readLabels(hm: Hypermedia, want: Wanted, known: Labels, si
   return new Map(targets.filter(([, found]) => found.size > 0))
 }
 
-function merge(labels: Labels, fresh: Labels): Labels {
-  const out = new Map(labels)
-  for (const [href, found] of fresh) out.set(href, new Map([...(labels.get(href) ?? []), ...found]))
-  return out
-}
-
 export function labelOf(labels: Labels, href: string, id: string): Label {
   const target = labels.get(href)
   if (target?.has(id) !== true) return { state: 'pending' }
@@ -112,21 +104,29 @@ export function labelOf(labels: Labels, href: string, id: string): Label {
 }
 
 /**
- * The names of the Ref fields of the records on screen. The labels read so far are kept for as long as the screen is, so a page that is
- * loaded after another asks only for the ids it has not seen.
+ * The names of these ids. The names read so far are kept while the page is open (names.ts), so a page that is loaded after another asks only for the ids it has not
+ * seen, and a list one comes back to has its names at once. An id that had no name is asked for once more by each screen: the read may have failed.
  */
-export function useRefLabels(fields: readonly FieldDoc[], docs: readonly object[]): Labels {
+export function useLabels(want: Wanted): Labels {
   const hm = useHypermedia()
-  const want = useMemo(() => wanted(fields, docs), [fields, docs])
-  const [labels, setLabels] = useState<Labels>(() => new Map())
+  const names = namesOf(hm)
+  const asked = useRef(new Set<string>())
   useEffect(() => {
+    const known = new Map([...names.get()].map(([href, ids]) => [href, new Map([...ids].filter(([id, text]) => text !== undefined || asked.current.has(id)))]))
     const control = new AbortController()
-    void readLabels(hm, want, labels, control.signal).then((fresh) => {
-      if (!control.signal.aborted && fresh.size > 0) setLabels((prev) => merge(prev, fresh))
+    void readLabels(hm, want, known, control.signal).then((fresh) => {
+      if (control.signal.aborted || fresh.size === 0) return
+      for (const ids of fresh.values()) for (const id of ids.keys()) asked.current.add(id)
+      names.add(fresh)
     })
     return () => {
       control.abort()
     }
-  }, [hm, want, labels])
-  return labels
+  }, [hm, want, names])
+  return useSyncExternalStore(names.subscribe, names.get)
+}
+
+/** The names of the Ref fields of the records on screen. */
+export function useRefLabels(fields: readonly FieldDoc[], docs: readonly object[]): Labels {
+  return useLabels(useMemo(() => wanted(fields, docs), [fields, docs]))
 }

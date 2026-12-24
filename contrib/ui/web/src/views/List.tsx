@@ -1,63 +1,181 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-import { Inbox } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
-import { Link } from '../components/link'
+import { ChevronLeft, ChevronRight, ChevronsLeft, Inbox, Info, SearchX } from 'lucide-react'
+import { type RefObject, use, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Notice } from '../components/notice'
-import { ProblemPanel, ProblemScreen } from '../components/problem'
-import { RefName } from '../components/ref-name'
+import { ProblemScreen } from '../components/problem'
 import { Button } from '../components/ui/button'
 import { Skeleton } from '../components/ui/skeleton'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../components/ui/table'
-import { Value } from '../components/value'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
+import { useRoom } from '../lib/use-room'
 import { useHypermedia } from '../logic/client'
-import { listColumns } from '../logic/columns'
-import { clip, fieldLabel, formatValue, idOf, isBlank, isEnum, isNumber, member } from '../logic/fields'
-import { unreachable, useLoad } from '../logic/load'
-import { labelOf, refOf, useRefLabels } from '../logic/refs'
-import { type Row, addPage } from '../logic/rows'
-import type { Doc, FieldDoc, Hypermedia, Listing, Problem } from '../sdk'
+import { MAX_COLUMNS, listColumns } from '../logic/columns'
+import { clip } from '../logic/fields'
+import { type Listed, type Place, placeAfter, placesOf, readList } from '../logic/list'
+import { useLoad } from '../logic/load'
+import { NOTHING, type Query, nextSort, readAddress, setCursor, setSort, sortKeys, sorting, writeAddress } from '../logic/search'
+import { keep, visitOf } from '../logic/visit'
+import { PrefixContext, type Step, navigate, stepNow, toHref, useLocation, useStep } from '../router'
+import type { Hypermedia } from '../sdk'
+import { type Change, ColumnMenu, ListToolbar } from './list-toolbar'
+import { Cards, Grid } from './list-rows'
 
-/** The most rows a list holds on screen; past it the person narrows the list instead of loading more. */
-export const MAX_ROWS = 1000
+const read = (hm: Hypermedia, address: string, signal: AbortSignal) => readList(hm, address, visitOf(hm).bases, signal)
 
-// `async`: a path the SDK refuses rejects, and the screen says the service could not be reached, instead of throwing in an effect.
-async function readFirstPage(hm: Hypermedia, path: string, signal: AbortSignal) {
-  return hm.list(path, { pages: 1, signal })
+/** A page of the list on screen, and where it is. */
+interface Shown {
+  readonly listed: Listed
+  readonly places: readonly Place[]
 }
 
-interface More {
-  /** The rows on screen, the first page's too. */
-  readonly rows: readonly Row[]
-  /** How many pages were read. */
-  readonly pages: number
-  /** The `next` link of the last page read; undefined when there is no more. */
-  readonly next: string | undefined
-  readonly busy: boolean
-  readonly problem?: Problem
+const FIRST: readonly Place[] = [{ cursor: '', start: 0 }]
+
+const queryNow =() => new URLSearchParams(window.location.search)
+
+/** What the last change of this step was, so that the next one of the same thing takes its place in the history: ten letters are one step back. */
+function changeOf(step: Step): unknown {
+  return typeof step.note === 'object' && step.note !== null && 'change' in step.note ? step.note.change : undefined
 }
 
-/** The list of a resource: a table of its rows as the API gives them, each row a link to its record. `title` is what the menu calls the list. */
+/** The list of a resource. What it shows is what its address says, and nothing else says it. `title` is what the menu calls the list. */
 export function List({ plural, title }: { plural: string; title: string }) {
-  const loaded = useLoad(`/${plural}`, readFirstPage)
+  const visit = visitOf(useHypermedia())
+  const prefix = use(PrefixContext)
+  const step = useStep()
+  const search = useLocation().split('?')[1] ?? ''
+  const path = `/${plural}`
+  const address = search === '' ? path : `${path}?${search}`
+  const left = visit.kept.get(step.name)
+  const loaded = useLoad(address, read, left?.path === address ? left.listed : undefined)
+  const listed = loaded.state === 'ready' ? loaded.data : undefined
+
+  const [shown, setShown] = useState<Shown>()
+  const known = visit.bases.get(path)
+  const can = known?.can
+  const { query, dropped } = useMemo(() => (can === undefined ? { query: NOTHING, dropped: [] } : readAddress(can, new URLSearchParams(search))), [can, search])
+  if (listed !== undefined && shown?.listed !== listed) setShown({ listed, places: placesOf(step.note, listed.refused ? undefined : query.cursor) })
+  const page = shown // the page of before stays until the next one is here
+  const basis = known ?? page?.listed.basis
+
+  const root = useRef<HTMLElement>(null)
+  const results = useRef<HTMLDivElement>(null)
+  const room = useRoom(root)
+  const narrow = room === 'none'
+  useMemory(visit, step, path, address, listed, root)
+
+  // A page that was turned begins at its top, where the focus is too: the button that turned it may be gone.
+  const turned = useRef(false)
+  useEffect(() => {
+    const element = results.current
+    if (listed === undefined || !turned.current || element === null) return
+    turned.current = false
+    element.focus({ preventScroll: true })
+    if (element.getBoundingClientRect().top < 0) element.scrollIntoView()
+  }, [listed])
+
+  const go = (next: Query, note: unknown, replace = false) => {
+    const href = toHref(prefix, writeAddress(path, next))
+    if (href !== undefined && href !== window.location.pathname + window.location.search) navigate(href, { replace, note })
+  }
+  const change: Change = (what, next) => {
+    if (can !== undefined) go(next(readAddress(can, queryNow()).query), { change: what }, changeOf(stepNow()) === what)
+  }
+  const turn = (places: readonly Place[] | undefined) => {
+    const cursor = places?.at(-1)?.cursor
+    if (cursor === undefined || busy) return
+    turned.current = true
+    go(setCursor(query, cursor === '' ? undefined : cursor), { places })
+  }
+  const [resets, setResets] = useState(0)
+  const reset = () => {
+    setResets((n) => n + 1) // a new search box: letters typed a moment ago are not asked for after the reset
+    go({ ...NOTHING, ...(query.sort === undefined ? {} : { sort: query.sort }) }, { change: 'reset' })
+    results.current?.focus({ preventScroll: true })
+  }
+
+  const [chosen, setChosen] = useState(() => visit.columns.get(path) ?? {})
+  const columns = useMemo(() => (basis === undefined ? [] : listColumns(basis.fields, basis.first, basis.seen, room === 'some' ? MAX_COLUMNS - 1 : MAX_COLUMNS)), [basis, room])
+  const visible = useMemo(() => new Set(columns.filter(({ field, shown: first }) => chosen[field.name] ?? first).map(({ field }) => field.name)), [columns, chosen])
+  const onColumn = (name: string, on: boolean) => {
+    const next = { ...chosen, [name]: on }
+    visit.columns.set(path, next)
+    setChosen(next)
+  }
+
+  const busy = loaded.state === 'loading' && page !== undefined
+  const filtered = query.filters.size > 0
+  const left_out = listed?.refused === true ? [...dropped, 'cursor'] : dropped
+  const open = (key: string) => {
+    const kept = visit.kept.get(step.name)
+    if (kept !== undefined) kept.opened = key
+  }
+  const rows = page?.listed.rows ?? []
+  const draw = { plural, title, rows, columns, visible, busy, onOpen: open }
   return (
-    <section className="flex min-w-0 flex-1 flex-col gap-4">
-      <h1 className="text-2xl font-semibold tracking-tight break-words">
-        <bdi>{title}</bdi>
-      </h1>
-      {loaded.state === 'loading' && <Loading />}
-      {loaded.state === 'failed' && <ProblemScreen problem={loaded.problem} again={loaded.again} level={2} />}
-      {loaded.state === 'ready' && <Rows plural={plural} title={title} first={loaded.data} />}
+    <section ref={root} className="flex min-w-0 flex-1 flex-col gap-4">
+      <div className="flex min-h-8 items-start justify-between gap-4">
+        <h1 className="min-w-0 text-2xl font-semibold tracking-tight break-words">
+          <bdi>{title}</bdi>
+        </h1>
+        {!narrow && rows.length > 0 && <ColumnMenu columns={columns} visible={visible} onColumn={onColumn} />}
+      </div>
+      {basis !== undefined && (basis.first.size > 0 || filtered) && <ListToolbar basis={basis} query={query} change={change} onReset={reset} resets={resets} narrow={narrow} />}
+      {left_out.length > 0 && <LeftOut names={left_out} />}
+      <div ref={results} tabIndex={-1} className="flex scroll-mt-4 flex-col gap-4 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        {loaded.state === 'loading' && page === undefined && <Loading />}
+        {loaded.state === 'failed' && <ProblemScreen problem={loaded.problem} again={loaded.again} level={2} />}
+        {loaded.state !== 'failed' && page !== undefined && rows.length > 0 && (
+          <>
+            {narrow ? (
+              <Cards {...draw} />
+            ) : (
+              <Grid
+                {...draw}
+                sorts={can === undefined ? [] : sortKeys(can)}
+                sort={can === undefined ? undefined : sorting(can, query)}
+                onSort={(key) => {
+                  change(`sort ${key}`, (now) => (can === undefined ? now : setSort(now, nextSort(can, now, key))))
+                }}
+              />
+            )}
+          </>
+        )}
+        {loaded.state !== 'failed' && page !== undefined && rows.length === 0 && <Nothing filtered={filtered} later={page.places.length > 1 || page.places[0]?.cursor !== ''} busy={busy} onReset={reset} onFirst={() => { turn(FIRST) }} />}
+        {loaded.state !== 'failed' && page !== undefined && rows.length > 0 && <Pager page={page} busy={busy} onTurn={turn} />}
+      </div>
     </section>
   )
 }
 
+/** Keeps the list as the person leaves it (its rows, how far it was scrolled, the row that was opened) and puts it back when they come back to this step. */
+function useMemory(visit: ReturnType<typeof visitOf>, step: Step, path: string, address: string, listed: Listed | undefined, root: RefObject<HTMLElement | null>) {
+  const { name } = step
+  useLayoutEffect(() => {
+    const kept = visit.kept.get(name)
+    if (kept?.path === address) {
+      window.scrollTo(0, kept.y)
+      for (const link of root.current?.querySelectorAll<HTMLElement>('a[data-row]') ?? []) if (link.dataset['row'] === kept.opened) link.focus({ preventScroll: true })
+    }
+    const scrolled = () => {
+      const now = visit.kept.get(name)
+      if (now?.path === address) now.y = window.scrollY
+    }
+    window.addEventListener('scroll', scrolled, { passive: true })
+    return () => {
+      window.removeEventListener('scroll', scrolled)
+    }
+  }, [visit, name, address, root])
+  useEffect(() => {
+    visit.last.set(path, { path: address, step })
+    if (listed !== undefined && visit.kept.get(step.name)?.listed !== listed) keep(visit, step.name, { path: address, listed, y: window.scrollY })
+  }, [visit, step, path, address, listed])
+}
+
 const BARS = ['w-1/3', 'w-full', 'w-11/12', 'w-4/5', 'w-5/6', 'w-2/3']
 
-/** The place of the table while its first page is on its way. */
+/** The place of the list while its first page is on its way. */
 function Loading() {
   return (
     <div className="flex flex-col gap-3 rounded-lg border bg-card p-4">
@@ -69,100 +187,75 @@ function Loading() {
   )
 }
 
-function Rows({ plural, title, first }: { plural: string; title: string; first: Listing }) {
-  const hm = useHypermedia()
-  const [more, setMore] = useState<More>(() => ({ rows: addPage([], first.items, 0), pages: 1, next: first.more, busy: false }))
-  const items = useMemo(() => more.rows.map((row) => row.item), [more.rows])
-  const labels = useRefLabels(first.fields, items)
-  const columns = listColumns(first.fields, items)
-  const count = useRef<HTMLOutputElement>(null)
+/** The most names of what was left out that are said. */
+const MAX_SAID = 5
 
-  async function loadMore() {
-    if (more.next === undefined || more.busy) return
-    setMore((m) => ({ rows: m.rows, pages: m.pages, next: m.next, busy: true }))
-    try {
-      const r = await hm.list(more.next, { pages: 1 })
-      if (r.ok && r.data.more === undefined) count.current?.focus() // the button goes with the last page: the focus stays beside its place
-      setMore((m) => (r.ok ? { rows: addPage(m.rows, r.data.items, m.pages), pages: m.pages + 1, next: r.data.more, busy: false } : { rows: m.rows, pages: m.pages, next: m.next, busy: false, problem: r.problem }))
-    } catch {
-      setMore((m) => ({ rows: m.rows, pages: m.pages, next: m.next, busy: false, problem: unreachable() }))
-    }
-  }
-
-  function cell(field: FieldDoc, item: Doc, opens: boolean) {
-    const ref = refOf(field, item)
-    if (ref !== undefined) return <RefName label={labelOf(labels, ref.href, ref.id)} />
-    const value = member(item, field.name)
-    const text = formatValue(field, value)
-    if (isBlank(text) && opens) return t('list.open') // the row still has a link, though the name of the record is hidden from this person
-    if (isEnum(field)) return <Value field={field} value={value} />
-    return (
-      <span className={cn('block max-w-40 truncate xl:max-w-64', isNumber(field) && 'ml-auto tabular-nums')} title={text}>
-        <bdi>{clip(text)}</bdi>
-      </span>
-    )
-  }
-
-  if (more.rows.length === 0) {
-    return (
-      <Notice icon={Inbox} title={t('list.empty')} level={2}>
-        {t('list.empty-hint')}
-      </Notice>
-    )
-  }
-  const capped = more.rows.length >= MAX_ROWS
+function LeftOut({ names }: { names: readonly string[] }) {
   return (
-    <>
-      <div className="overflow-hidden rounded-lg border bg-card">
-        <Table aria-label={t('list.table', { plural: title })} aria-busy={more.busy}>
-          <TableHeader className="bg-muted/50">
-            <TableRow>
-              {columns.map((field) => (
-                <TableHead key={field.name} className={cn('first:pl-4 last:pr-4', isNumber(field) && 'pr-6 text-right')}>
-                  <bdi>{fieldLabel(field)}</bdi>
-                </TableHead>
-              ))}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {more.rows.map(({ key, item }) => {
-              const id = idOf(item)
-              const record = id === undefined ? undefined : `/${plural}/${id}`
-              return (
-                <TableRow key={key} className="relative">
-                  {columns.map((field, i) => (
-                    <TableCell key={field.name} className={cn('h-11 first:pl-4 last:pr-4', isNumber(field) && 'pr-6 text-right')}>
-                      {i === 0 && record !== undefined ? (
-                        // the link covers its row (`after:`), so a click anywhere in the row opens the record
-                        <Link
-                          to={record}
-                          className="rounded-sm font-medium outline-none after:absolute after:inset-0 hover:underline focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-inset"
-                        >
-                          {cell(field, item, true)}
-                        </Link>
-                      ) : (
-                        cell(field, item, false)
-                      )}
-                    </TableCell>
-                  ))}
-                </TableRow>
-              )
-            })}
-          </TableBody>
-        </Table>
-      </div>
-      {more.problem !== undefined && <ProblemPanel problem={more.problem} />}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <output ref={count} tabIndex={-1} className="block rounded-sm text-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          {more.busy ? t('list.busy') : capped && more.next !== undefined ? t('list.capped', { count: more.rows.length }) : t(more.next === undefined ? 'list.count' : 'list.so-far', { count: more.rows.length })}
-        </output>
-        {!capped && more.next !== undefined && (
-          // Not `disabled`: a focused button that becomes disabled loses the focus, and a keyboard user loses the place. `loadMore` ignores a click while busy.
-          <Button variant="outline" aria-disabled={more.busy} aria-busy={more.busy} className="aria-disabled:opacity-50" onClick={() => void loadMore()}>
-            {t('list.more')}
-          </Button>
-        )}
-      </div>
-    </>
+    <output className="flex items-start gap-2 text-sm text-muted-foreground">
+      <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+      <bdi className="min-w-0 wrap-anywhere">{t('list.left-out', { names: names.slice(0, MAX_SAID).map((name) => clip(name, 40)).join(', ') })}</bdi>
+    </output>
+  )
+}
+
+function Nothing({ filtered, later, busy, onReset, onFirst }: { filtered: boolean; later: boolean; busy: boolean; onReset: () => void; onFirst: () => void }) {
+  const [icon, title, hint, action] = later
+    ? [Inbox, 'list.nothing-later', 'list.nothing-later-hint', <Button key="first" variant="outline" onClick={onFirst}>{t('list.first')}</Button>] as const
+    : filtered
+      ? [SearchX, 'list.nothing', 'list.nothing-hint', <Button key="reset" variant="outline" onClick={onReset}>{t('list.reset')}</Button>] as const
+      : [Inbox, 'list.empty', 'list.empty-hint', undefined] as const
+  return (
+    <div aria-busy={busy} className="transition-opacity aria-busy:opacity-50">
+      <output className="sr-only">{t(busy ? 'list.loading' : title)}</output>
+      <Notice icon={icon} title={t(title)} level={2} action={action}>
+        {t(hint)}
+      </Notice>
+    </div>
+  )
+}
+
+/** How many rows there are as far as is known, and the ways to the other pages. The API gives no total and no number of a page, so none is said. */
+function Pager({ page, busy, onTurn }: { page: Shown; busy: boolean; onTurn: (places: readonly Place[] | undefined) => void }) {
+  const { listed, places } = page
+  const after = placeAfter(places, listed)
+  const before = places.length > 1 ? places.slice(0, -1) : undefined
+  const start = places.at(-1)?.start
+  const count = listed.rows.length
+  const alone = before === undefined && after === undefined
+  const said =
+    start === undefined
+      ? t('list.somewhere', { count })
+      : alone
+        ? t('list.count', { count })
+        : `${count === 1 ? t('list.row', { at: start + 1 }) : t('list.rows', { from: start + 1, to: start + count })} ${t(after === undefined ? 'list.last' : 'list.more')}`
+  // Not `disabled` while a page loads: a focused button that becomes disabled loses the focus, and a keyboard user the place. A press is passed over then.
+  const button = { variant: 'outline', size: 'sm', 'aria-disabled': busy, className: 'aria-disabled:opacity-50' } as const
+  return (
+    <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-2">
+      <output className="text-sm text-muted-foreground">{busy ? t('list.loading') : said}</output>
+      {!(alone && start !== undefined) && (
+        <nav aria-label={t('list.pages')} className="flex items-center gap-2">
+          {places[0]?.cursor !== '' && (
+            <Button {...button} onClick={() => { onTurn(FIRST) }}>
+              <ChevronsLeft aria-hidden="true" />
+              {t('list.first')}
+            </Button>
+          )}
+          {before !== undefined && (
+            <Button {...button} onClick={() => { onTurn(before) }}>
+              <ChevronLeft aria-hidden="true" />
+              {t('list.previous')}
+            </Button>
+          )}
+          {after !== undefined && (
+            <Button {...button} onClick={() => { onTurn(after) }}>
+              {t('list.next')}
+              <ChevronRight aria-hidden="true" />
+            </Button>
+          )}
+        </nav>
+      )}
+    </div>
   )
 }

@@ -15,7 +15,8 @@ reviewer. A change that needs an exception writes the reason next to the code an
   govern. A `<style>` element and `setAttribute('style', ...)` are refused.
 - **The nonce of a `<style>` element** is given to one part, `react-remove-scroll` (`src/lib/nonce.ts`): Radix puts it behind an open Sheet or
   DropdownMenu. Take `shareNonce` out of `main.tsx` and `bin/check --web-e2e` reports `style-src-elem blocked inline` when the sheet opens. Another
-  part that needs the nonce is named here with the test that shows it.
+  part that needs the nonce is named here with the test that shows it. The Command, the Popover and the Calendar need none. The Select of the registry
+  would: Radix writes a `<style>` for its scroll bar, and the copy has no prop for the nonce. A choice of a few is a menu or `Choices`.
 - **A lint rule is turned off for one line** by `eslint-disable-next-line <rule> -- <reason>`. `z0/disable-needs-reason` checks that the rule and the
   reason are there; a directive with no rule name, and a rule config comment `/* eslint <rule>: off */`, are refused.
 - **Variants with `cva`, class merging with `cn()`** (`src/lib/cn.ts`). Behaviour comes from Radix primitives, never from a hand-made

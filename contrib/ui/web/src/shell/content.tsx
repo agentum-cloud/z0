@@ -7,6 +7,7 @@ import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbP
 import { Separator } from '../components/ui/separator'
 import { SidebarInset, SidebarTrigger, useSidebar } from '../components/ui/sidebar'
 import { t } from '../i18n'
+import { type Step, cameBack } from '../router'
 
 /** The id of the content of the page: where the skip link leads, and where the focus goes when the page changes. */
 export const CONTENT = 'content'
@@ -14,7 +15,8 @@ export const CONTENT = 'content'
 /** Where the person is: the list of the page, and the record when the page is one. */
 export interface Trail {
   readonly title: string
-  readonly parent?: { readonly path: string; readonly title: string }
+  /** The list, at the address it was last seen at in this visit; `step` is where in the history that was, so that the list is as it was left. */
+  readonly parent?: { readonly path: string; readonly title: string; readonly step?: Step | undefined }
 }
 
 /** The part beside the menu: a header with the button of the menu and the trail, and the page under it, which takes the focus when it changes. */
@@ -26,8 +28,11 @@ export function Content({ path, trail, children }: { path: string; trail: Trail;
     const from = shown.current
     if (from === path) return
     shown.current = path
-    // Not from the first page, which only leads on to the first list: the person has done nothing yet, and the next Tab is the skip link.
-    if (from !== '/' && !openMobile) content.current?.focus()
+    // Not from the first page, which only leads on to the first list: the person has done nothing yet, and the next Tab is the skip link. Nor from a page
+    // that has put the focus in a place of its own: a list one comes back to, on the row that was opened.
+    if (from === '/' || openMobile || content.current?.contains(document.activeElement) === true) return
+    content.current?.focus({ preventScroll: true })
+    if (!cameBack()) window.scrollTo(0, 0)
   }, [path, openMobile])
   return (
     <SidebarInset className="min-w-0">
@@ -41,7 +46,9 @@ export function Content({ path, trail, children }: { path: string; trail: Trail;
                 {/* the way back keeps its place: a long name of the record is cut first */}
                 <BreadcrumbItem className="max-w-1/2 min-w-0 shrink-0">
                   <BreadcrumbLink asChild className="truncate py-1">
-                    <Link to={trail.parent.path}>{trail.parent.title}</Link>
+                    <Link to={trail.parent.path} step={trail.parent.step}>
+                      {trail.parent.title}
+                    </Link>
                   </BreadcrumbLink>
                 </BreadcrumbItem>
                 <BreadcrumbSeparator />

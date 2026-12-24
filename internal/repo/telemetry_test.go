@@ -36,6 +36,7 @@ var notACall = map[string]string{
 	"www.w3.org":      "the XML namespaces of the embedded page, names, never fetched",
 	"react.dev":       "the link in the text of React's error messages, in the embedded page",
 	"tailwindcss.com": "the licence comment of the embedded stylesheet",
+	"https://github.com/date-fns/date-fns/blob/master/docs/unicodeTokens.md": "the link in the text of an error of date-fns, which the calendar of the embedded page uses",
 }
 
 // urlIn is a URL of any scheme in any case, or a scheme-relative //host: its scheme (or the character before the slashes), its authority.

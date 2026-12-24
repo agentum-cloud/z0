@@ -5,6 +5,7 @@
 // system fields every record has.
 import { t } from '../i18n'
 import type { FieldDoc } from '../sdk'
+import { startOf } from './days'
 
 /** The member of a record of that name, or undefined: a field with no value has no member, and a masked one has none either. */
 export function member(doc: object, name: string): unknown {
@@ -79,13 +80,13 @@ export function isBlank(text: string): boolean {
   return /^[\p{White_Space}\p{Cf}]*$/u.test(text)
 }
 
-/** The most characters of a name or a value a cell of a table draws; the whole text is in its `title`. */
+/** The most characters of a name or a value a row of a list draws; a button beside it shows the whole (components/cut.tsx). */
 const MAX_LABEL = 200
 
-/** `text` cut to `MAX_LABEL` characters (whole characters, never half of one) and an ellipsis; as it is when it is shorter. */
-export function clip(text: string): string {
+/** `text` cut to `most` characters (whole characters, never half of one) and an ellipsis; as it is when it is shorter. */
+export function clip(text: string, most = MAX_LABEL): string {
   const chars = Array.from(text)
-  return chars.length > MAX_LABEL ? `${chars.slice(0, MAX_LABEL).join('')}…` : text
+  return chars.length > most ? `${chars.slice(0, most).join('')}…` : text
 }
 
 /** The name a record holds in its own fields: its title field when that can name it, else the first field that can, whose value is there and says something; else undefined. */
@@ -113,11 +114,14 @@ export function recordName(fields: readonly FieldDoc[], doc: object): Name {
 }
 
 const TIME = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+const DAY = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
 
-/** A value as text: Yes or No for a Bool, a time in the language of the browser, an object (a file, a JSON value) as its JSON. */
+/** A value as text: Yes or No for a Bool, a time and a day in the language of the browser, an object (a file, a JSON value) as its JSON. */
 export function formatValue(field: FieldDoc, value: unknown): string {
   switch (typeof value) {
     case 'string': {
+      const day = field.type === 'date' ? startOf(value) : undefined
+      if (day !== undefined) return DAY.format(day)
       const date = field.type === 'time' ? new Date(value) : undefined
       return date === undefined || Number.isNaN(date.getTime()) ? value : TIME.format(date)
     }

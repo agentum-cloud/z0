@@ -8,6 +8,7 @@ import { HypermediaContext } from './logic/client'
 import { words } from './logic/fields'
 import { LoginContext } from './logic/step-up'
 import { type Said, TitleContext } from './logic/title'
+import { type Visit, visitOf } from './logic/visit'
 import { RoutePage } from './pages/route-page'
 import { PrefixContext, type Route, appPath, matchRoute, useLocation } from './router'
 import { type Transport, createHypermedia, createTransport } from './sdk'
@@ -28,7 +29,7 @@ export function App({ config, transport }: { config: UIConfig; transport?: Trans
   const [said, setSaid] = useState<Said>()
   /** What the menu calls a list, else its plural in words. */
   const listTitle = (plural: string): string => menus.flatMap((menu) => menu.links).find((link) => link.path === `/${plural}`)?.label ?? words(plural)
-  const trail = trailOf(route, listTitle, said?.at === address ? said.title : undefined)
+  const trail = trailOf(route, listTitle, said?.at === address ? said.title : undefined, visitOf(hm).last)
   useEffect(() => {
     document.title = `${trail.title} · ${config.name}`
   }, [trail.title, config.name])
@@ -48,14 +49,14 @@ export function App({ config, transport }: { config: UIConfig; transport?: Trans
   )
 }
 
-function trailOf(route: Route, listTitle: (plural: string) => string, record: string | undefined): Trail {
+function trailOf(route: Route, listTitle: (plural: string) => string, record: string | undefined, last: Visit['last']): Trail {
   switch (route.kind) {
     case 'home':
       return { title: t('page.home') }
     case 'list':
       return { title: listTitle(route.plural) }
     case 'record':
-      return { title: record ?? t('record.untitled'), parent: { path: `/${route.plural}`, title: listTitle(route.plural) } }
+      return { title: record ?? t('record.untitled'), parent: { path: `/${route.plural}`, ...last.get(`/${route.plural}`), title: listTitle(route.plural) } }
     default:
       return { title: t('page.missing') }
   }

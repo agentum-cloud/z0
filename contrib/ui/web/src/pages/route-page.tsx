@@ -51,7 +51,7 @@ function Home({ config, menus }: { config: UIConfig; menus: readonly MenuConfig[
   const first = (menus.find((menu) => !menu.system) ?? menus[0])?.links[0]
   const href = first === undefined ? undefined : toHref(prefix, first.path)
   useEffect(() => {
-    if (href !== undefined) navigate(href, true)
+    if (href !== undefined) navigate(href, { replace: true })
   }, [href])
   if (href !== undefined) return null
   if (Object.keys(config.resources).length === 0) {

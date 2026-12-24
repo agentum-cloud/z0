@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import golden from '../../testdata/config.golden.json'
 import exchanges from '../packages/sdk/src/__fixtures__/exchanges.json'
+import { standInForABrowser } from './__fixtures__/browser'
 import { type Answer, type Asked, collectionOf, problemOf, serve } from './__fixtures__/service'
 import { App } from './app'
 import { ConfigFault } from './components/config-fault'
@@ -21,7 +22,7 @@ const rows = exchanges['list-page-1'].response.body
 /** A wide window: no query matches. */
 beforeEach(() => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }))
-  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  standInForABrowser()
 })
 
 afterEach(() => {
@@ -130,6 +131,17 @@ describe('App', () => {
       window.dispatchEvent(new PopStateEvent('popstate'))
     })
     expect(title()).toBe('Orders')
+  })
+
+  it('leads from a record back to its list with the filters it had, and the focus on the row that was opened; the menu leads to the whole list', async () => {
+    open('/app/orders?status_in=new', service, { ...config, menus: [{ group: '', system: false, links: [{ path: '/orders', label: 'Orders' }] }] })
+    fireEvent.click(await screen.findByRole('link', { name: 'SO-1' }))
+    await screen.findByRole('article')
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Where you are' })).getByRole('link', { name: 'Orders' }))
+    expect(window.location.search).toBe('?status_in=new')
+    expect(document.activeElement).toBe(screen.getByRole('link', { name: 'SO-1' }))
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Main menu' })).getByRole('link', { name: 'Orders' }))
+    expect(window.location.search).toBe('')
   })
 })
 

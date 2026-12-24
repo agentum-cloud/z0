@@ -3,7 +3,7 @@
 
 // The one router: `history` and `popstate`, no library. A route is read from the path under the prefix of the app (`/app`); links stay real
 // anchors and this module only decides which clicks the app takes over (components/link.tsx) and where `navigate` may go.
-import { createContext, useSyncExternalStore } from 'react'
+import { createContext, useMemo, useSyncExternalStore } from 'react'
 import { isAppPath } from './config'
 
 export type Route =
@@ -73,11 +73,54 @@ function subscribe(listener: () => void): () => void {
   }
 }
 
+/** One step of the browser's history: its name, which no other step of this page has, and what a screen noted beside its address. */
+export interface Step {
+  readonly name: string
+  readonly note?: unknown
+}
+
+// The browser keeps the state of a step for as long as the tab lives, a load of the page included. The first step of a page has none.
+const FIRST: Step = { name: '' }
+
+function readStep(state: unknown): Step {
+  return typeof state === 'object' && state !== null && 'name' in state && typeof state.name === 'string' ? { name: state.name, ...('note' in state ? { note: state.note } : {}) } : FIRST
+}
+
+interface Going {
+  /** The entry the history is on gets the address, and there is no new one. */
+  readonly replace?: boolean
+  readonly note?: unknown
+  /** The step this one goes back to, with its note: the screen is as it was left there. */
+  readonly step?: Step | undefined
+}
+
+let steps = 0
+let back = false
+window.addEventListener('popstate', () => {
+  back = true
+})
+
+/** Whether the page of now was reached by the back or the forward button: the browser then puts the scroll where it was. */
+export const cameBack = (): boolean => back
+
 /** Goes to `href`, an address `toHref` made: the history gets an entry (or, with `replace`, the one it is on) and every `useLocation` reads again. */
-export function navigate(href: string, replace = false): void {
-  if (replace) window.history.replaceState(null, '', href)
-  else window.history.pushState(null, '', href)
+export function navigate(href: string, { replace = false, note, step }: Going = {}): void {
+  back = false
+  steps++
+  // the time the page was loaded is in the name: the steps of the page before a reload are still in the history
+  const state: Step = step ?? { name: `${String(performance.timeOrigin)} ${String(steps)}`, ...(note === undefined ? {} : { note }) }
+  if (replace) window.history.replaceState(state, '', href)
+  else window.history.pushState(state, '', href)
   for (const listener of listeners) listener()
+}
+
+/** The step the page is on, for a function that runs later than the render it was made in. */
+export const stepNow = (): Step => readStep(window.history.state)
+
+/** The step the page is on. */
+export function useStep(): Step {
+  const state = useSyncExternalStore(subscribe, () => window.history.state as unknown)
+  return useMemo(() => readStep(state), [state])
 }
 
 /** The path and the query of the page now, which changes with `navigate` and with the back and forward buttons. */
