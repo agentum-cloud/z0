@@ -12,7 +12,7 @@ export type Executor = 'form' | 'confirm'
 
 /**
  * The executors the UI has, by the name of the control. It is empty today: the form (`update`, `patch`) and the confirmation of a delete
- * are built in the next stories, and each adds its names here with its screen. A Map, so a name such as `constructor` is never found.
+ * are not built yet, and each adds its names here with its screen. A Map, so a name such as `constructor` is never found.
  */
 const EXECUTORS: ReadonlyMap<string, Executor> = new Map()
 
