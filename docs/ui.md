@@ -6,14 +6,34 @@ API. It is new and not finished ([stability](stability.md): Experimental).
 | There is | There is not yet |
 |---|---|
 | a menu of the lists this person may open, with the application's own first and z0's and the modules' in one group, "System" | columns, groups, menus and pages that an application declares in Go |
-| the list of a resource, 50 records at a time, and each record; a field the person may not see is not there | search, filters, sorting, a choice of columns |
+| the list of a resource with its search, filters, order and columns ([below](#the-list)), and each record; a field the person may not see is not there | a filter kept under a name, a choice of columns that outlives the visit, choosing several rows |
 | light and dark, a theme stored as data, Inter hosted by the application | another font of your choice, a screen to edit the theme |
 | a desk and a phone, the keyboard, a screen for each thing that can go wrong | creating, editing, deleting, and the actions of a record: the pages read only |
 | the sign-in and the sign-out of `contrib/identity`, or a session of your own ([below](#the-pages)) | a page to sign up, to get back in after a forgotten password, or to manage one's account |
 
 A picture of each resource in the menu comes later too: every resource has the same icon. The words of the screens are English.
 
-The rest of this page has two parts: the theme, which is data, and [the pages](#the-pages).
+The rest of this page has three parts: [the list](#the-list), the theme, which is data, and [the pages](#the-pages).
+
+## The list
+
+Every list has the tools its resource declares, with no code of the page's own. The page reads them from the `search` control of the list ([hypermedia.md](hypermedia.md#61-search)), so what you declare in the schema is what a person gets:
+
+| In the schema | In the list |
+|---|---|
+| `Search()` on a text field | the search box, which finds by the first letters and says which field it searches; with several such fields, a choice |
+| `Filter()` on an Enum | a filter of which any number of words is ticked |
+| an edge (`z0.To`) | a filter that finds the records it may name. Give the target's `Title()` field `Search()`, and they are found by their name; without it they are paged |
+| `Filter()` on an Int or a Decimal, a Time or a Date | a range; for days a calendar, today, the last 7 and the last 30 |
+| `Filter()` on a Bool; `Optional()` with any `Filter()` | yes and no; empty and not empty |
+| `Sort()` | the header of the column sorts, down, up and off |
+| `Title()` | the first column, which is the link to the record |
+
+The three most useful filters stand over the list (words first, then records, then days), and the others are under "Add filter". On a phone they are in a sheet with the order, and a record is its name with the next three things and their words. A required field that no record of the first page shows is hidden from this person, so the list has no filter for it.
+
+**The address is the list.** The filters, the order and the page are in the address under the names of the API (`/app/orders?status_in=new,paid&sort=-updated_at`), so a reload, a bookmark and a link sent to a colleague give the same list, as far as the colleague may read it. What the address asks and the list does not offer is left out, and the page says so. The days of a Time field are those of the person's own clock, written into the address as instants, so a colleague in another time zone reads the same records.
+
+**Pages are turned**, with "Next" and "Previous", and not added below: each page then has an address, and the page stays as light at the tenth as at the first. The API gives no total, so the list says which rows are shown and whether there are more. A list one comes back to from a record is as it was left. Which columns are shown is kept until the page is loaded again, and is not in the address. Numbers are shown as the API gives them; a currency is not guessed.
 
 ## The theme
 
