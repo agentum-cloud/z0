@@ -28,7 +28,8 @@ export default defineConfig({
   },
   projects: [
     { name: 'chromium', testMatch: screens, use: devices['Desktop Chrome'] },
-    { name: 'webkit', testMatch: screens, use: devices['Desktop Safari'] },
+    // (Playwright takes a picture in WebKit with a <style> of its own, which the policy of the page blocks: a second fault, not the page's)
+    { name: 'webkit', testMatch: screens, use: { ...devices['Desktop Safari'], screenshot: 'off' } },
     // It changes the theme of the app, which every page reads: after the others.
     { name: 'theme', testMatch: /theme\.spec\.ts$/, dependencies: ['chromium', 'webkit'], use: devices['Desktop Chrome'] },
     { name: 'pictures', testMatch: /pictures\.spec\.ts$/, use: devices['Desktop Chrome'] },
