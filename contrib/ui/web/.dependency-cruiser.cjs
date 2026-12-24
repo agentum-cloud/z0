@@ -5,7 +5,7 @@
 // `lib` and `config` are the base under all of them and import nothing of ours; `app` and `main` assemble the page and nothing but `main`
 // imports them. `registry` is the one place that wires pages (it imports them by name, so a page is reached through it); `sdk`, `logic`,
 // `lib` and `config` never import it. Every file of `src` is in one of these places, so a new place is named here and in CONVENTIONS.md
-// before it is used. The sdk layer is the package `@z0/sdk` (`packages/sdk`), and `src/sdk.ts`, which only gives it on.
+// before it is used. The sdk layer is the package `@agentum-cloud/z0-sdk` (`packages/sdk`), and `src/sdk.ts`, which only gives it on.
 const TESTS = '\\.test\\.tsx?$|/__fixtures__/'
 const SHIPPED = '^(src|packages/sdk)/'
 const BASE = '^src/(lib/|locales/|config\\.ts$|i18n\\.ts$|router\\.ts$)'
@@ -23,7 +23,7 @@ module.exports = {
     },
     {
       name: 'sdk-by-its-name',
-      comment: 'The UI imports the SDK as `@z0/sdk`, never by a path: a path would break where the SDK is an installed archive.',
+      comment: 'The UI imports the SDK as `@agentum-cloud/z0-sdk`, never by a path: a path would break where the SDK is an installed archive.',
       severity: 'error',
       from: { path: '^src/' },
       to: { path: '^packages/', dependencyTypes: ['local'] },

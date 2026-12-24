@@ -49,8 +49,11 @@ checks that every production dependency is under MIT, ISC, Apache-2.0, BSD-2-Cla
 as a step (after the licences) when `contrib/ui/web/node_modules` exists. A machine that never ran `pnpm install --frozen-lockfile` in that
 folder skips it and the gate prints `web: skipped (no contrib/ui/web/node_modules)`. CI installs
 the lockfile and sets `Z0_WEB=1`, which makes a missing `node_modules` a failure, not a skip. CI also runs `pnpm run headless` in that folder: it installs
-the archive of `@z0/sdk` in a folder outside the repository and runs the program of its README. It asks the npm registry, so `bin/check` leaves it out; run
+the archive of `@agentum-cloud/z0-sdk` in a folder outside the repository and runs the program of its README. It asks the npm registry, so `bin/check` leaves it out; run
 it after a change of the SDK.
+
+A release of the SDK goes to npm by `.github/workflows/publish-sdk.yml`, run by hand on the tag of the release
+(`gh workflow run publish-sdk.yml --ref v0.6.2`): it stages the archive, and a maintainer approves it on npmjs.com with a second factor.
 
 ## The tools
 

@@ -11,7 +11,7 @@ import type { AddressInfo } from 'node:net'
 import { type TestContext, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { type Doc, type Failure, type Result, ForeignHrefError } from '@z0/sdk'
+import { type Doc, type Failure, type Result, ForeignHrefError } from '@agentum-cloud/z0-sdk'
 import { type Order, change, connect, explain, line, orderLines, orderNumber } from './client.js'
 
 interface Exchange {
@@ -34,7 +34,7 @@ function refused(result: Result<unknown>): Failure {
 }
 
 test('an import of a file the package does not declare fails', async () => {
-  const inner: string = '@z0/sdk/lib/transport.js'
+  const inner: string = '@agentum-cloud/z0-sdk/lib/transport.js'
   await assert.rejects(import(inner), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' })
 })
 

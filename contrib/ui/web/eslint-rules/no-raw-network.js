@@ -8,7 +8,7 @@ export default {
   meta: {
     type: 'problem',
     docs: { description: 'No fetch, XMLHttpRequest, EventSource, WebSocket, WebTransport, sendBeacon, BroadcastChannel or postMessage outside the SDK.' },
-    messages: { network: 'Call the SDK (@z0/sdk): a request made here skips its base, its headers and its rules.' },
+    messages: { network: 'Call the SDK (@agentum-cloud/z0-sdk): a request made here skips its base, its headers and its rules.' },
     schema: [],
   },
   create: forbidGlobals(['fetch', 'XMLHttpRequest', 'EventSource', 'WebSocket', 'WebTransport', 'sendBeacon', 'BroadcastChannel', 'postMessage'], 'network'),

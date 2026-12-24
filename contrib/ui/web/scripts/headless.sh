@@ -2,7 +2,7 @@
 # Copyright 2026 Agentum Cloud, LLC
 # SPDX-License-Identifier: Apache-2.0
 
-# scripts/headless.sh: an app outside this workspace installs `@z0/sdk` from its archive and runs, with no React and no DOM. Packs the SDK, makes
+# scripts/headless.sh: an app outside this workspace installs `@agentum-cloud/z0-sdk` from its archive and runs, with no React and no DOM. Packs the SDK, makes
 # a folder of its own, installs the archive from a lockfile, takes the program out of packages/sdk/README.md (each `ts` block and the `tsconfig.json`,
 # into the file its first line names), compiles it with the types of Node alone, runs packages/sdk/headless/check.ts and removes the folder. It asks the registry
 # for the few packages it installs. Run from contrib/ui/web (pnpm run headless).
@@ -15,9 +15,9 @@ die() { echo "scripts/headless.sh: $1"; exit 1; }
 # tsc and pnpm write their errors on stdout: shown when the command fails, else kept quiet
 quiet() { "$@" >"$dir/log" 2>&1 || { cat "$dir/log"; exit 1; }; }
 
-quiet pnpm --filter @z0/sdk pack --pack-destination "$dir/vendor"
+quiet pnpm --filter @agentum-cloud/z0-sdk pack --pack-destination "$dir/vendor"
 tarball=$(cd "$dir/vendor" && echo *.tgz)
-grep -qF "vendor/$tarball" "$sdk/README.md" || die "the README installs another version than $tarball"
+grep -qxF "pnpm add $(node -p "require('$sdk/package.json').name")" "$sdk/README.md" || die "the README installs another package"
 other=$(tar -tzf "$dir/vendor/$tarball" | grep -vE '^package/(LICENSE|README\.md|package\.json|lib/[a-z]+\.(js|d\.ts))$' || true)
 [ -z "$other" ] || die "the archive holds more than the built files, the manifest, the README and the licence: $other"
 tar -tzf "$dir/vendor/$tarball" | grep -qx package/LICENSE || die "the archive has no licence"
@@ -32,7 +32,7 @@ cat >"$dir/package.json" <<EOF
   "private": true,
   "type": "module",
   "packageManager": "$(node -p "require('./package.json').packageManager")",
-  "dependencies": { "@z0/sdk": "file:vendor/$tarball" },
+  "dependencies": { "@agentum-cloud/z0-sdk": "file:vendor/$tarball" },
   "devDependencies": { "@types/node": "$(version @types/node)", "typescript": "$(version typescript)" }
 }
 EOF

@@ -1,4 +1,4 @@
-# Conventions of `@z0/ui` and `@z0/sdk`
+# Conventions of `@z0/ui` and `@agentum-cloud/z0-sdk`
 
 Binding for every change under `contrib/ui/web`. A rule that a tool can check is checked (`pnpm run web`); the rest is read by the
 reviewer. A change that needs an exception writes the reason next to the code and in the pull request.
@@ -30,7 +30,7 @@ reviewer. A change that needs an exception writes the reason next to the code an
 ## One place per concern
 | Concern | Place |
 |---|---|
-| network, hypermedia, drafts, problems | the package `@z0/sdk` in `packages/sdk` (the only code that calls `fetch`; imports nothing of ours and no React) |
+| network, hypermedia, drafts, problems | the package `@agentum-cloud/z0-sdk` in `packages/sdk` (the only code that calls `fetch`; imports nothing of ours and no React) |
 | widgets, pages and slots by name | the registry (`src/registry.ts`) |
 | colours, radii, fonts, spacing | the theme: CSS variables (tokens) and Tailwind's names for them |
 | text the person reads | the i18n catalogue (`t(key)`); English is the default; no language is written in code |
@@ -38,7 +38,7 @@ reviewer. A change that needs an exception writes the reason next to the code an
 | the config of the page | `src/config.ts` reads and validates it once |
 
 ## Layers
-`sdk` < `logic` < `components` < `pages`. The `sdk` layer is the package `@z0/sdk`: import it by that name and never by a path into
+`sdk` < `logic` < `components` < `pages`. The `sdk` layer is the package `@agentum-cloud/z0-sdk`: import it by that name and never by a path into
 `packages/sdk`; `src/sdk.ts` only gives its symbols on as those of `@z0/ui`. A layer imports itself and the layers to its left, never one to its right. Nothing imports
 `pages` but the registry. `src/shell` (the frame: menu, size classes, sheet) sits above `components`: it imports them, none of them imports it,
 and it does not import `pages` (it draws the `children` it is given; `app.tsx` mounts it). `src/lib`, `src/config.ts`, `src/i18n.ts`,

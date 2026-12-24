@@ -3,7 +3,7 @@
 
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react'
-import type { Problem } from '@z0/sdk'
+import type { Problem } from '@agentum-cloud/z0-sdk'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ProblemPanel } from './problem'
 

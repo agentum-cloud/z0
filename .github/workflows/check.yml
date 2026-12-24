@@ -67,7 +67,7 @@ jobs:
           Z0_WEB: 1
           Z0_FAST_JOBS: 1
           Z0_TEST_TIMEOUT: 90m
-      # the archive of @z0/sdk in an app outside the workspace, on the oldest Node it names (engines); it asks the registry, so bin/check does not run it
+      # the archive of @agentum-cloud/z0-sdk in an app outside the workspace, on the oldest Node it names (engines); it asks the registry, so bin/check does not run it
       - if: matrix.part == '--static'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

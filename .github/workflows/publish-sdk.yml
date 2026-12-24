@@ -1,0 +1,35 @@
+# Sends the archive of the TypeScript client to npm's staging area, where a maintainer approves it with a second factor. Run by hand on the tag of
+# a release: gh workflow run publish-sdk.yml --ref v0.6.2. npm trusts this repository and this file's name, so no token is kept anywhere.
+name: publish-sdk
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # npm's trusted publishing
+    defaults:
+      run:
+        working-directory: contrib/ui/web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: contrib/ui/web/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false # a release is built from the lockfile, never from a cache
+      - name: the ref is the tag of the version
+        run: test "$GITHUB_REF" = "refs/tags/v$(node -p "require('./packages/sdk/package.json').version")"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run headless
+      - run: pnpm --filter @agentum-cloud/z0-sdk pack --pack-destination "$RUNNER_TEMP/sdk"
+      - run: npm stage publish "$RUNNER_TEMP"/sdk/*.tgz --access public

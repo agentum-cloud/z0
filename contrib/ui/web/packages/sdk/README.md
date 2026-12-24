@@ -1,4 +1,4 @@
-# `@z0/sdk`
+# `@agentum-cloud/z0-sdk`
 
 The TypeScript client of a [z0](https://github.com/agentum-cloud/z0) API. Use it to write your own user interface, a command line tool or a
 service that talks to a z0 app. It has no React and no DOM: it runs in Node 22 or later and in a browser, and it only needs `fetch`.
@@ -8,22 +8,14 @@ your code builds no URL and guesses no permission.
 
 ## Install
 
-The package is not on a registry. Make an archive of it and keep that in your own repository:
-
 ```sh
-git clone https://github.com/agentum-cloud/z0 && cd z0/contrib/ui/web
-pnpm install --frozen-lockfile
-pnpm --filter @z0/sdk pack --pack-destination <your app>/vendor
-```
-
-```sh
-cd <your app>
-pnpm add ./vendor/z0-sdk-0.6.0.tgz
+pnpm add @agentum-cloud/z0-sdk
 pnpm add -D typescript@5 @types/node openapi-typescript@7
 pnpm pkg set type=module
 ```
 
-Commit `vendor/` and your lockfile. The lockfile holds a hash of the archive, so `pnpm install --frozen-lockfile` refuses an altered one.
+The version is that of the z0 release the package ships with. Before v1.0.0 its names and types may change in any release, each time with a line in the
+[CHANGELOG](https://github.com/agentum-cloud/z0/blob/main/CHANGELOG.md), so keep the version pinned in your lockfile.
 
 `openapi-typescript` 7 does not run on TypeScript 7, so the line above names TypeScript 5. The examples below compile with this file:
 
@@ -74,7 +66,7 @@ import {
   createTransport,
   isWrite,
   newDraft,
-} from '@z0/sdk'
+} from '@agentum-cloud/z0-sdk'
 import type { components, paths } from './api.js'
 
 export type Order = components['schemas']['order']

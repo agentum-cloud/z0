@@ -1,10 +1,14 @@
 {
-  "name": "@z0/sdk",
-  "version": "0.6.0",
-  "private": true,
+  "name": "@agentum-cloud/z0-sdk",
+  "version": "0.6.1",
   "type": "module",
   "description": "The TypeScript client of a z0 API: transport, hypermedia, drafts and problems, with no React and no DOM.",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/agentum-cloud/z0.git",
+    "directory": "contrib/ui/web/packages/sdk"
+  },
   "engines": {
     "node": ">=22"
   },
@@ -12,6 +16,7 @@
     ".": "./src/index.ts"
   },
   "publishConfig": {
+    "access": "public",
     "exports": {
       ".": "./lib/index.js"
     }

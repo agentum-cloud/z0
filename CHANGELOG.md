@@ -2,6 +2,12 @@
 
 All notable changes of z0 are here, in the layout of [Keep a Changelog](https://keepachangelog.com/). Versions follow semantic versioning from v1.0.0; before it, a Promised item of [docs/stability.md](docs/stability.md) changes only in a minor release, listed under Breaking, and never in a patch. Every release lists Breaking, Added, Changed, Fixed and Database, and a section with nothing in it is left out.
 
+## v0.6.1 - 2026-12-24
+
+### Changed
+
+- The TypeScript client is on npm as `@agentum-cloud/z0-sdk`; in v0.6.0 it was `@z0/sdk`, an archive to build, and that scope of npm belongs to someone else. Upgrading means `pnpm add @agentum-cloud/z0-sdk` and the new name in each `import`; nothing else of it changed.
+
 ## v0.6.0 - 2026-12-24
 
 ### Breaking

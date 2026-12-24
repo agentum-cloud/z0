@@ -1,7 +1,7 @@
 # Copyright 2026 Agentum Cloud, LLC
 # SPDX-License-Identifier: Apache-2.0
 
-# The workspace: `@z0/ui` (this folder) and the client it is built on, `@z0/sdk`, under one lockfile. A second package is named in the
+# The workspace: `@z0/ui` (this folder) and the client it is built on, `@agentum-cloud/z0-sdk`, under one lockfile. A second package is named in the
 # gate as well (package.json, tsconfig.json, eslint.config.js, .dependency-cruiser.cjs, knip.json, .jscpd.json, scripts/, ../dist_test.go).
 packages:
   - packages/sdk

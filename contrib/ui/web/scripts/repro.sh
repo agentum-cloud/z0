@@ -18,9 +18,9 @@ pnpm exec vite build --outDir "$a" --emptyOutDir >/dev/null
 node scripts/notices.mjs "$a"
 cp -R index.html package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json vite.config.ts src packages "$c/"
 # the copy has the installed packages of this folder, and the SDK of the copy: a link to the whole of node_modules would build this folder's
-mkdir -p "$c/node_modules/@z0"
-find "$PWD/node_modules" -mindepth 1 -maxdepth 1 ! -name @z0 -exec ln -s {} "$c/node_modules/" \;
-ln -s ../../packages/sdk "$c/node_modules/@z0/sdk"
+mkdir -p "$c/node_modules/@agentum-cloud"
+find "$PWD/node_modules" -mindepth 1 -maxdepth 1 ! -name @agentum-cloud -exec ln -s {} "$c/node_modules/" \;
+ln -s ../../packages/sdk "$c/node_modules/@agentum-cloud/z0-sdk"
 # pnpm picks its store by the volume of the folder it runs in: the copy's must be the store node_modules was installed from
 store=$(sed -n 's/^storeDir: *//p' node_modules/.modules.yaml | tr -d "'\"")
 [ "$(cd "$c" && pnpm store path)" = "$store" ] || { echo "scripts/repro.sh: TMPDIR ($tmp) is not on the volume of node_modules: pnpm would look for the packages in another store; set TMPDIR to a folder on that volume"; exit 1; }

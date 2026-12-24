@@ -14,7 +14,7 @@ describe('the packages', () => {
       .flatMap(({ dependencies, devDependencies }) => [...Object.entries(dependencies ?? {}), ...Object.entries(devDependencies ?? {})])
       .filter(([, version]) => !/^\d+\.\d+\.\d+$/.test(version))
       .map(([name, version]) => `${name}@${version}`)
-    expect(loose).toEqual(['@z0/sdk@workspace:*'])
+    expect(loose).toEqual(['@agentum-cloud/z0-sdk@workspace:*'])
   })
 
   it('come in under the pnpm settings of the package: a release age, and no install scripts', () => {
