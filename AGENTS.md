@@ -19,7 +19,7 @@ type Payment struct{ z0.Schema }
 
 func (Payment) Fields() []z0.Field {
 	return []z0.Field{
-		z0.Decimal("amount", 10, 2).Check(`{"field": "amount", "gt": 0}`), // more than 0; Min(0) would take 0
+		z0.Decimal("amount", 10, 2).Check(`{"field": "amount", "gt": 0}`), // Min(0) would take 0
 		z0.Enum("status").Values("received", "refunded").Default("received").Strict().Filter(),
 		z0.Text("refund_reason").Optional(),
 	}
@@ -34,16 +34,14 @@ func (Payment) Actions() []z0.Action {
 func (Payment) Writers() bool { return true } // keeps who wrote it, for a rule to ask
 ```
 
-   Declare no `owner`: z0 writes who made a record in `created_by`, and a body cannot change it. A name in a body that is no field is a 400, and
-   that is right: do not strip it.
+   Declare no `owner`: z0 writes who made a record in `created_by`, whatever the body says. A name in a body that is no field is a 400: do not strip it.
 
 2. **`go generate ./...`** lists it. Forgotten, the resource is silently not served. In CI: `go tool z0 generate -check ./z0/schema`.
-3. **`go run . migrate diff NAME`** writes the SQL. It needs `Z0_DEV_DATABASE_URL`, an empty scratch database, never `DATABASE_URL`. The first
-   file holds every table, core's too: on a database made by `go run . ddl` (the quickstart), write and commit `go run . migrate diff initial`
-   before you change the schema, and do not apply that file there: mark it as applied in the team's tool. z0 never runs DDL: apply each later file with the team's tool. Then
-   `go run . migrate lint` and `go run . migrate check`. A rename is a drop and an add: the data is lost
-   ([migrations](docs/schema.md#5-migrations-and-the-check-at-start)).
-4. **Give it a permission table**, else every request to it is a 403. This entry goes into the list of `policy/seed.json`:
+3. **`go run . migrate diff NAME`** writes the SQL. z0 never runs it: apply each file with the team's tool. It needs `Z0_DEV_DATABASE_URL`, an empty
+   scratch database, never `DATABASE_URL`. The first file holds every table: on a database made by `go run . ddl`, write and commit
+   `go run . migrate diff initial` before you change the schema, and mark it as applied there. Then `go run . migrate lint` and
+   `go run . migrate check`. A rename is a drop and an add: the data is lost ([migrations](docs/schema.md#5-migrations-and-the-check-at-start)).
+4. **Give it a permission table**, else every request to it is a 403 and the start warns `closed, no table`. It goes into the list of `policy/seed.json`:
 
 ```json
 {"name": "payment", "resource": "payment", "table": {
@@ -61,18 +59,20 @@ func (Payment) Writers() bool { return true } // keeps who wrote it, for a rule 
 - z0 has no roles and no policy method. A deny row wins, and fires on an unknown value too; what no row allows is refused
   ([policy](docs/policy.md)).
 - **A seed is first data only.** The first start on a database puts it in force. Later, a start saves an edited or added entry as a
-  version that is *not* in force, your new resource's too, and says so in the log. While you develop, make the database again. Else the app's owner
-  (named once, by `go run . init --owner ID`) activates it: `GET /decisions` finds the decision, `GET /decision_versions?decision_id=<id>` the
-  version, then `POST /decisions/{id}/activate` with `If-Match` and `{"active_version_id": "<id>"}`.
-- **An agent activates with a person's yes.** Over `/mcp`, or with a key, `activate` is a 403 `a-person-confirms`: make an `approval_request`
-  for it, ask the owner to approve, and cite it ([approvals](docs/policy.md#approvals)).
-- **Never run `init --owner` with another ID to get past a refusal.** It hands the decision tables to that ID, shuts the owner out and drops the rows
-  they added to core's tables. Naming the old owner again does not undo it. Ask the owner.
+  version that is *not* in force, your new resource's too, and says so in the log. While you develop, make your own scratch database again,
+  never one that holds data ([commands](docs/start.md#3-say-who-may-do-it)). Else the app's owner (named once, by `go run . init --owner ID`)
+  activates it: `GET /decisions` finds the decision, `GET /decision_versions?decision_id=<id>` the version, then
+  `POST /decisions/{id}/activate` with `If-Match` and `{"active_version_id": "<id>"}`.
+- **An agent activates with a person's yes** where the sign-in says who is a person; without it, a 403 `a-person-confirms`. `POST /approval_requests`
+  `{"operation": "activate_decision", "record_id": "<decision>", "input": {"active_version_id": "<id>"}, "expires_at": "<time>"}`, ask the owner to
+  approve, then activate with the header `Approval-Request: <id>` (over `/mcp`, `approval_request` of `run`).
+- **Never run `init --owner` with another ID to get past a refusal.** It shuts the owner out and drops the rows they added
+  to core's tables, and naming them again does not undo it. Ask the owner.
 - To change a table in force, `POST /decision_versions` `{"decision_id", "table"}`, then activate. A version is never edited; a rollback activates
   an old one. Never write these tables with SQL.
 - **A rule about the record an edge names** counts it in an input ([aggregates](docs/policy-reference.md#the-record-in-an-aggregate)). The table
-  above lets ann record a payment of her own invoice. These two members refuse that; whoever may pay instead must be able to read the invoice,
-  so its table needs a row for them:
+  above lets ann record a payment of her own invoice. These two members refuse that; whoever may pay needs a row of the invoice's table
+  to read it:
 
 ```json
 {"inputs": [{"name": "mine", "value": {"count": {"resource": "invoice", "where": {"all": [
@@ -81,16 +81,19 @@ func (Payment) Writers() bool { return true } // keeps who wrote it, for a rule 
    {"field": "$request.action", "in": ["create", "update", "patch"]}, {"field": "$input.mine", "gte": 1}]}}]}
 ```
 
-- **"Not whoever wrote it"** is a row too, with `Writers()` on the resource. This one refuses a refund to whoever wrote the payment, to the
-  person an agent wrote it for and to that agent ([writers](docs/policy-reference.md#separation-of-duties-the-writers-of-a-record)):
+- **"Not whoever wrote it"** is a row too, with `Writers()` on the resource. The first row refuses a refund to whoever wrote the payment, their
+  agent included ([writers](docs/policy-reference.md#separation-of-duties-the-writers-of-a-record)). The table above lets nobody else refund:
+  whoever may needs a row to `get` and `refund` it, like the second:
 
 ```json
-{"key": "not-your-own", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "eq": "refund"},
-  {"field": "$request.writers", "intersects": {"set": [{"ref": "$actor.id"}, {"ref": "$actor.via"}]}}]}}
+{"rows": [{"key": "not-your-own", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "eq": "refund"},
+  {"field": "$request.writers", "intersects": {"set": [{"ref": "$actor.id"}, {"ref": "$actor.via"}]}}]}},
+ {"key": "refunds", "then": {"effect": "allow"}, "when": {"all": [
+   {"field": "$actor.id", "eq": "bob"}, {"field": "$request.action", "in": ["get", "refund"]}]}}]}
 ```
 
 - `$request.kind` tells a `person` from an `agent` or a `service`. "Only a person" is a deny row with `ne` `"person"`.
-  It is the kind of the token: outside `/mcp`, an AI that sends a person's token passes as that person ([auth](docs/auth.md)).
+  Outside `/mcp`, an AI with a person's token passes as that person ([auth](docs/auth.md)).
 - A 403 names the deny `row` that fired: change the request or the table, not the code.
 
 ## Steps, edges, effects
@@ -98,8 +101,7 @@ func (Payment) Writers() bool { return true } // keeps who wrote it, for a rule 
 - A step of a record is a declared action. `refund` is `POST /payments/{id}/refund`, with its own scope (`payments:refund`), and rows read its
   name in `$request.action`. A PATCH that makes the same step *is* that action. `Strict()` leaves no other way
   ([actions](docs/schema.md#actions)).
-- `HighImpact()` marks what pays, deletes, sends outside or cannot be taken back, so a client asks its person first, with the `Comment` of the
-  action. It refuses nothing.
+- `HighImpact()` marks what pays, deletes, sends outside or cannot be taken back, so a client asks its person first. It refuses nothing.
 - An edge `invoice` makes the field `invoice_id`: do not declare it. A body that names a record the caller cannot get is a 400
   `unknown_reference`.
 - A check no row can say is a [Hook](docs/schema.md#hooks). It runs in the transaction and may run again: no mail, no HTTP call. Those go in a
@@ -108,8 +110,8 @@ func (Payment) Writers() bool { return true } // keeps who wrote it, for a rule 
 ## What a client meets
 
 - A write to a record needs `If-Match` with the `ETag` it read: 428 without, 412 when stale. No option turns this off. Do not fill it in on the
-  server, in a middleware say: a client that forgot it would overwrite what it never saw. To retry safely, send an `Idempotency-Key`.
-- An unknown field or query parameter is a 400 and an unknown route a 404, never ignored. A record the caller may not see is a 404.
+  server: a client that forgot it would overwrite what it never saw. To retry safely, send an `Idempotency-Key`.
+- An unknown query parameter is a 400. A record the caller may not see is a 404.
 - With `Accept: application/vnd.z0+json`, a record lists its `_controls`. One the user may not use now is absent: build no URL
   ([hypermedia](docs/hypermedia.md#6-controls)). `GET /catalogue.json` lists every operation.
 
@@ -117,7 +119,6 @@ func (Payment) Writers() bool { return true } // keeps who wrote it, for a rule 
 
 - *does not match the declarations*: apply the migration. `Z0_SCHEMA_CHECK=warn` only hides the fault.
 - *let a request with no user in*: add a sign-in ([auth](docs/auth.md)). `DEV_LOGIN=1` and `Z0_ALLOW_NO_SIGN_IN=1` are for a trial.
-- `closed, no table` is a warning: that resource answers 403 until a table is in force.
 
 ## Test
 

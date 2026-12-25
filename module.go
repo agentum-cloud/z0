@@ -243,14 +243,14 @@ func unadmitted(m *handlerMark, resource string, admitted func(string, model.Op)
 			if err != nil {
 				return nil, err
 			}
-			why, cure := fmt.Sprintf("no row of the table of %s admits it to %s", n.Resource, n.Op), fmt.Sprintf("write one for $request.handler = %q", m.Name)
+			why, waits := fmt.Sprintf("no row of the table of %s admits it to %s", n.Resource, n.Op), ""
 			if none != "" {
 				why = fmt.Sprintf("%s, so nothing admits it to %s", none, n.Op)
 			}
-			if newest != "" {
-				cure = "the newest version of the table, " + newest + ", is not in force: an owner activates it"
+			if newest != "" { // whose it is, and what it holds, nobody has looked at: it is named and not advised
+				waits = " (the newest version of the table, " + newest + ", waits and is not in force: read whether it has the row)"
 			}
-			missing = append(missing, fmt.Errorf("the handler %q has no row: %s; %s", m.Name, why, cure))
+			missing = append(missing, fmt.Errorf("the handler %q has no row: %s; write one for $request.handler = %q%s", m.Name, why, m.Name, waits))
 		default:
 			missing = append(missing, fmt.Errorf("the handler %q is denied: a row of the table of %s refuses it to %s", m.Name, n.Resource, n.Op))
 		}

@@ -90,6 +90,7 @@ type Judge struct {
 	needs     func(ctx context.Context, resource string) error                 // Options.Needs
 	flowCalls func(context.Context, model.Request, any) (any, []string, error) // Options.SeedFlow
 	seed      []seedTable                                                      // the entries of Options.Seed, in the order given
+	waiting   []waitingSeed                                                    // what Declare found of them that is not in force, for SayWaiting (the start alone calls both)
 	mu        sync.Mutex
 	seen      map[string]compiledTable // by resource
 }

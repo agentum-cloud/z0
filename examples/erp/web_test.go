@@ -75,7 +75,7 @@ func webApp(t *testing.T) string {
 
 	// the last: from here on a rule is put in force only with the approval of the other owner
 	rule, table := decision(w, "decision")
-	table["inputs"] = json.RawMessage(`[{"name":"votes","value":{"count":{"resource":"approval","where":{"all":[{"field":"approval_request_id","eq":{"ref":"$request.approval_request"}},{"field":"verdict","eq":"approve"},{"field":"by_author","eq":false}]}}}}]`)
+	table["inputs"] = append(table["inputs"].([]any), json.RawMessage(`{"name":"votes","value":{"count":{"resource":"approval","where":{"all":[{"field":"approval_request_id","eq":{"ref":"$request.approval_request"}},{"field":"verdict","eq":"approve"},{"field":"by_author","eq":false}]}}}}`)) // beside the ones core's rows read
 	table["rows"] = append(table["rows"].([]any), json.RawMessage(`{"key":"needs-a-second-owner","when":{"all":[{"field":"$request.action","eq":"activate"},{"any":[{"field":"$request.approval_request","eq":null},{"field":"$input.votes","lt":1}]}]},"then":{"effect":"deny"}}`))
 	b, _ := json.Marshal(map[string]any{"decision_id": rule, "table": table, "reason": "A rule is put in force by two owners"})
 	v := w.Make(w.Owner(), "/decision_versions", string(b))

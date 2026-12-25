@@ -3653,8 +3653,8 @@ func TestTheStartSaysWhyAHandlerHasNoRow(t *testing.T) {
 		return WithSeed(table)
 	}
 	waits := func(u string) string {
-		return "; the newest version of the table, " + oneText(t, u, `SELECT v.id::text FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'alpha' ORDER BY v.created_at DESC LIMIT 1`) +
-			", is not in force: an owner activates it"
+		return write + " (the newest version of the table, " + oneText(t, u, `SELECT v.id::text FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'alpha' ORDER BY v.created_at DESC LIMIT 1`) +
+			", waits and is not in force: read whether it has the row)"
 	}
 
 	u := initDB(t)
@@ -3676,6 +3676,122 @@ func TestTheStartSaysWhyAHandlerHasNoRow(t *testing.T) {
 	if got := refused(u, seed("["+allowRow+"]")); !strings.Contains(got, has+"no row of the table of alpha admits it to create"+waits(u)) {
 		t.Errorf("with a table that lacks it and one that waits: %s", got)
 	}
+	nobody := `[{"key":"nobody","then":{"effect":"deny"}}]`
+	if got := refused(u, seed(nobody)); !strings.Contains(got, has+"no row of the table of alpha admits it to create"+waits(u)) || strings.Contains(got, "activates") {
+		t.Errorf("with one that waits and shuts everybody out, which nobody may be told to activate: %s", got)
+	}
+}
+
+// The way in for a handler that needs a row the table in force lacks, as docs/operating.md says it: the release that knows the handler and lists no
+// Needs starts, an owner puts the table with its row in force there, and the release that lists them starts. The release before refuses the row.
+func TestTheRowOfANewHandlerTakesTwoReleases(t *testing.T) {
+	t.Parallel()
+	u := initDB(t)
+	people := `{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}}`
+	writer := `{"key":"writer","when":{"all":[{"field":"$request.handler","eq":"writer"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
+	first, _ := json.Marshal([]map[string]any{{"name": "alphas", "resource": "alpha", "table": tableOf("[" + people + "]")}})
+	activate := func(a *App) error {
+		return ownerAs(t, a, "ann", func(tx Tx) error {
+			alpha := oneText(t, u, `SELECT id::text FROM decisions WHERE resource = 'alpha'`)
+			v, err := tx.Create("decision_version", map[string]any{"decision_id": alpha, "table": tableOf("[" + people + "," + writer + "]")})
+			if err != nil {
+				return err
+			}
+			_, err = tx.Action("decision", alpha, "activate", map[string]any{"active_version_id": v["id"]})
+			return err
+		})
+	}
+	start := func(opts ...Option) (*App, error) {
+		a, _, err := ownerStart(t, u, "ann", append(opts, WithSeed(first))...)
+		return a, err
+	}
+	before, err := start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := activate(before); err == nil {
+		t.Error("the release that does not know the handler took its row")
+	}
+	_, needs := plugHandler(Handler{Name: "writer", Needs: []Need{{"alpha", OpCreate}}})
+	if _, err := start(needs); err == nil {
+		t.Fatal("the release that needs the row started without it")
+	}
+	_, knows := plugHandler(Handler{Name: "writer"})
+	between, err := start(knows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := activate(between); err != nil {
+		t.Fatalf("the release that knows the handler: %v", err)
+	}
+	if _, err := start(needs); err != nil {
+		t.Errorf("the release that needs the row, which is in force: %v", err)
+	}
+}
+
+// The line of a flow: a first start that leaves it out for a table that is missing says so and names the resource, and so does the next; a flow whose
+// definition changed is the older version's still; a hand-over says it once. With nobody declared the line says who has to be first.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
+func TestEveryStartSaysThatASeedFlowIsNotInForce(t *testing.T) {
+	var logs syncBuffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	from := 0
+	start := func(u, owners string, want int, entries ...string) string { // the lines of the seed that waits
+		t.Helper()
+		if err := startSeeded(t, u, owners, seedOf(entries...)); err != nil {
+			t.Fatal(err)
+		}
+		out, said, n := logs.String()[from:], "", 0
+		from += len(out)
+		for l := range strings.Lines(out) {
+			if strings.Contains(l, "is saved and is NOT in force") {
+				said += l
+				n++
+			}
+		}
+		if n != want {
+			t.Errorf("the start of %q says %d lines, want %d: %s", owners, n, want, said)
+		}
+		return said
+	}
+	holds := func(said string, wants ...string) {
+		t.Helper()
+		for _, want := range wants {
+			if !strings.Contains(said, want) {
+				t.Errorf("the line does not say %q: %s", want, said)
+			}
+		}
+	}
+	version := func(u string) string {
+		return oneText(t, u, `SELECT id::text FROM flow_versions ORDER BY created_at DESC LIMIT 1`)
+	}
+
+	u := seedFlowDB(t)
+	for range 2 {
+		said := start(u, "ann", 1, alphaTableEntry(), flowEntry("reads_lobby", "lobby"))
+		holds(said, "flow=reads_lobby", "version="+version(u), "a flow does not run", "no table in force (lobby)", "an owner activates the version")
+		if strings.Contains(said, "make the database again") || strings.Contains(said, "init --owner") {
+			t.Errorf("the line advises what does not help: %s", said)
+		}
+	}
+
+	u = seedFlowDB(t)
+	start(u, "ann", 0, alphaTableEntry(), flowEntry("reads_alpha", "alpha"))
+	start(u, "ann", 0, alphaTableEntry(), flowEntry("reads_alpha", "alpha"))
+	later := strings.Replace(flowEntry("reads_alpha", "alpha"), `"stepId":"a"`, `"stepId":"b"`, 1)
+	for _, owners := range []string{"ann", "ann", "bob"} {
+		holds(start(u, owners, 1, alphaTableEntry(), later), "flow=reads_alpha", "version="+version(u), "the older version in force still holds", "make the database again")
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM flow_versions`); n != 2 {
+		t.Errorf("%d versions of the flow, want the first and the later one", n)
+	}
+
+	u = seedFlowDB(t)
+	holds(start(u, "", 1, alphaTableEntry(), flowEntry("reads_lobby", "lobby")), "flow=reads_lobby", "No owner is declared yet: <app> init --owner OWNER")
+	holds(start(u, "", 2, alphaTableEntry(`{"key":"one","when":{"field":"$request.action","eq":"get"},"then":{"effect":"allow"}}`), flowEntry("reads_lobby", "lobby")), "table=alpha", "No owner is declared yet")
 }
 
 // ---- seed_twice ----

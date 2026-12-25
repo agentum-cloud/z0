@@ -81,9 +81,9 @@ flow and approval resources and nothing else; every other table is the app's.
 ## Scopes
 
 Scopes and rows are two layers. A scope says which operation a token may ask for: one exact name per operation, derived from the
-schema (`orders:read`, `orders:pay`; `z0.Scopes` lists them). A row says who may act on which records. A key, and a token of an outside
-provider, needs both: without the scope it gets `403 insufficient_scope`. A person's own login is judged by the rows alone. A scope never
-grants what the table denies, and no scope implies another. Which tokens are checked: [reference](policy-reference.md#scopes).
+schema (`orders:read`, `orders:pay`; `z0.Scopes` lists them). A row says who may act on which records. A key, and a token
+an application or an outside provider holds, needs both, else `403 insufficient_scope`. A person's own login is judged by the rows alone. A
+scope never grants what the table denies ([which tokens are checked](policy-reference.md#scopes)).
 
 ## Reads: the rows filter, the fields mask
 
@@ -138,21 +138,17 @@ is this write, binds it as `$request.approval_request`, and marks it `used` when
   {"any": [{"field": "$request.approval_request", "eq": null}, {"field": "$input.votes", "lt": 1}]}]}}
 ```
 
-The `eq null` atom makes an uncited run a 403 `needs-approval`, not a 403 `undetermined`.
-
 Core's first tables have one such row, `a-person-confirms`: an agent, a key or a service that puts a table or a flow in force cites a request that
-a person approved, the owner it works for too. A person in person needs nobody ([the row](policy-reference.md#the-first-policy)).
+a person approved, the owner it works for too ([the row](policy-reference.md#a-person-confirms-what-an-ai-puts-in-force)).
 
-A person whom the votes would let in is told so: the record has the write in `_approvable`, and the 403 says `"approvable": true`
-([policy-reference.md](policy-reference.md#approvals)). z0 UI asks for the approval, shows it to the others and offers the write once they
-have given it ([ui.md](ui.md#rules-and-approvals)).
+Whom the votes would let in is told so: `_approvable` of the record, `"approvable": true` of the 403
+([reference](policy-reference.md#approvals)). z0 UI asks for the approval and shows it to the others ([ui.md](ui.md#rules-and-approvals)).
 
 ## Modules and overrides
 
 A module's handler writes as itself: no actor, and `$request.handler` names it. A row that admits it names the handler and the actions, never
 the handler alone ([a sample](policy-reference.md#a-modules-rows)).
-The start refuses to run while a `Need` of a registered handler has no row, and an activation that would leave one without a row is refused. What a
-plugin's route may do is in [plugins.md](plugins.md).
+The start refuses to run while a `Need` of a registered handler has no row, and an activation that would leave one without a row is refused.
 
 ## What a save refuses and warns
 

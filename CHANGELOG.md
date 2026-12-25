@@ -17,6 +17,8 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - **An AI puts no rule and no workflow in force by itself any more**, in an app whose first tables come from this release. Core's tables of `decision` and `flow` have the row `a-person-confirms`: an `activate` by an agent, a key, a service, or a token that acts through an agent or a client needs a cited request that a person approved; the owner it works for may be that person ([docs/policy-reference.md](docs/policy-reference.md#a-person-confirms-what-an-ai-puts-in-force)). A person who activates in person is asked nothing, as before.
   - An app that runs keeps its tables. To have the row, an owner saves a version of both tables with it; a hand-over to a new set of owners puts it in force too.
   - Where a token says no kind (a verifier that leaves `Principal.Kind` empty, `contrib/identity/oidc` without `WithKindClaim`, no sign-in at all) z0 cannot tell an AI from a person, and nothing changes: set the kind to have the rule.
+  - An owner whose only sign-in is an application of their own through `contrib/identity` acts through that application, so they neither activate nor vote there any more: they put rules in force in z0 UI, or by the module's own login.
+  - A table of your own that is made from the rows of core's needs core's `inputs` too.
   - A seed that extends core's table of `decision` or `flow` with an input `confirmations` or a row `a-person-confirms` of its own stops the start: rename it.
 
 ### Added
@@ -79,7 +81,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Fixed
 
-- A page asked with no session under a prefix (`WithBasePath`, or `http.StripPrefix` around the app) was sent to `/login` at the root of the host. It is sent to the login under the prefix, with the way back.
+- A page asked with no session under a prefix (`WithBasePath`, or `http.StripPrefix` around the app) was sent to `/login` at the root of the host. It is sent to the login under the prefix, with the way back, for a sign-in of your own; that of `contrib/identity` needs a host of its own, as before.
 - The install sample of `contrib/identity`, in [docs/identity.md](docs/identity.md) and in its README, did not compile. A test compiles both now. `examples/identity` lists its own types alone for `z0.Run`: a type of the module that is listed there takes the place of the plugin's and loses the options the module was made with.
 - A control that takes no field (`activate` of a pending [Digest](docs/schema.md#digest) record, `regenerate`) had `"fields": null` in the hypermedia document, where [docs/hypermedia.md](docs/hypermedia.md) says a list: it is `[]` now. `@agentum-cloud/z0-sdk` refused the whole list of records for it, and reads the null of an older service as an empty list.
 - The control and the catalogue row of an action that a `Route` serves had the `Input` of the action, not the `Body` of the route: `reset_factors` of a user asked for an instant that nothing reads. Every client that sends a key with each write, z0 UI among them, was refused (400).

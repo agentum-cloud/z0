@@ -69,6 +69,56 @@ func TestSignupOpenIsASetting(t *testing.T) {
 	until(t, "signup closed", func() bool { c, _ := r.signupStatus(t, "b@example.com", "correct horse battery"); return c == 404 })
 }
 
+// identity.throttle.window of a day holds for a day: five wrong passwords of three hours ago still stop the sixth try after the prune of the
+// attempts has run, and rows older than any count are gone. With nothing stored the prune takes what is older than two hours, as ever.
+func TestAThrottleWindowOfADayOutlivesThePrune(t *testing.T) {
+	t.Parallel()
+	r := newStoredRig(t, nil, nil)
+	r.set(t, "identity.throttle.window", "86400000")
+	settle()
+	for i := range 5 {
+		if c, _ := r.login(t, "ann@example.com", "a wrong password"); c != 401 {
+			t.Fatalf("try %d: %d", i+1, c)
+		}
+	}
+	age := func(d string) {
+		t.Helper()
+		if _, err := r.pool.Exec(context.Background(), `UPDATE attempt SET at = at - $1::interval`, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prune := func(want int) {
+		t.Helper()
+		if err := r.m.PruneAttempts(); err != nil {
+			t.Fatal(err)
+		}
+		if n := r.count(t, `SELECT count(*) FROM attempt`); (n > 0) != (want > 0) {
+			t.Fatalf("%d attempts after the prune, want some %v", n, want > 0)
+		}
+	}
+	age("3 hours")
+	prune(1)
+	if c, _ := r.login(t, "ann@example.com", "a wrong password"); c != 429 {
+		t.Errorf("the sixth try inside the day: %d, want 429", c)
+	}
+	age("26 hours")
+	prune(0)
+
+	d := newStoredRig(t, nil, nil)
+	if c, _ := d.login(t, "ann@example.com", "a wrong password"); c != 401 {
+		t.Fatal(c)
+	}
+	if _, err := d.pool.Exec(context.Background(), `UPDATE attempt SET at = at - interval '3 hours'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.m.PruneAttempts(); err != nil {
+		t.Fatal(err)
+	}
+	if n := d.count(t, `SELECT count(*) FROM attempt`); n != 0 {
+		t.Errorf("%d attempts of three hours ago are left with the period of 15 minutes", n)
+	}
+}
+
 // identity.login.allow_unverified, both ways, and the Config field when nothing is stored.
 func TestAllowUnverifiedLoginIsASetting(t *testing.T) {
 	t.Parallel()

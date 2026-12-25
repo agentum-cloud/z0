@@ -57,6 +57,24 @@ test('an order is entered with the keyboard alone, and the next after it', async
   for (const number of [first, second]) expect(await having(page, '/orders', number)).toMatchObject([{ total: 1250, status: 'new', customer_id: customer.path.replace('/customers/', '') }])
 })
 
+test('while the choices of a record are open the page behind takes no focus, and has it back after', async ({ page }) => {
+  await showNew(page)
+  await page.getByRole('combobox', { name: /^Customer/ }).click()
+  await expect(page.getByRole('option')).not.toHaveCount(0)
+  const inside = () => page.evaluate(() => document.activeElement?.closest('[data-slot="popover-content"]') != null)
+  await expect.poll(inside).toBe(true)
+  for (const key of ['Tab', 'Tab', 'Tab', 'Shift+Tab', 'Shift+Tab', 'Shift+Tab', 'Shift+Tab']) {
+    await page.keyboard.press(key)
+    expect(await inside(), key).toBe(true)
+  }
+  await page.evaluate(() => {
+    for (const e of document.querySelectorAll<HTMLElement>('main input, main button, main a')) e.focus()
+  })
+  await expect.poll(inside).toBe(true)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('combobox', { name: /^Customer/ })).toBeFocused()
+})
+
 test('the way back from a new order is to the list it was begun from, which has it', async ({ page }) => {
   const { customer, order } = await make(page)
   await open(page, 'lan', `/orders?customer_id_in=${customer.path.replace('/customers/', '')}`)

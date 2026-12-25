@@ -924,6 +924,26 @@ func TestNoRoadGoesRoundThePersonWhoConfirms(t *testing.T) {
 	if text, isErr := tool(t, cs, "run", run); !isErr || !strings.Contains(text, "not offered now") {
 		t.Errorf("an activation over /mcp: %v %s", isErr, text)
 	}
+
+	// the one road there is, to its end: the agent asks, the owner says yes in person, and the agent's run cites it
+	made, isErr := tool(t, cs, "run", map[string]any{"href": hrefOf(t, cs, "/approval_requests"), "control": "create", "input": map[string]any{
+		"operation": "activate_decision", "record_id": d, "input": map[string]any{"active_version_id": v}, "expires_at": inAnHour()}})
+	var asked struct{ Document struct{ ID string } }
+	if err := json.Unmarshal([]byte(made), &asked); err != nil || isErr || asked.Document.ID == "" {
+		t.Fatalf("the agent asks for the yes: %v %s", isErr, made)
+	}
+	run["approval_request"] = asked.Document.ID
+	if text, isErr := tool(t, cs, "run", run); !isErr {
+		t.Errorf("a run on a request nobody has answered: %s", text)
+	}
+	if code, b := f.vote(apAlice, asked.Document.ID); code != 201 {
+		t.Fatalf("Alice's yes: %d %s", code, b)
+	}
+	if text, isErr := tool(t, cs, "run", run); isErr || !strings.Contains(text, `"status":200`) {
+		t.Errorf("the run that cites Alice's yes: %v %s", isErr, text)
+	}
+	d = f.make(apAlice, "/decisions", `{"name":"d2"}`)
+	v = f.make(apCarol, "/decision_versions", `{"decision_id":"`+d+`","table":`+emptyTable+`}`)
 	alice := Principal{Actor: "n-alice", Kind: KindPerson}
 	agent := Principal{Actor: "n-alice", Kind: KindAgent, Via: "n-x"}
 	for _, c := range []struct {
@@ -946,8 +966,8 @@ func TestNoRoadGoesRoundThePersonWhoConfirms(t *testing.T) {
 	}
 }
 
-// An app that does not say what a caller is (no sign-in, or a verifier that names no kind) knows no person who could say yes: its owner puts a table
-// in force as ever, and is not shut out.
+// A caller of no kind is not asked for a yes: in an app with no sign-in nobody could give it, and its owner would be shut out. The table cannot see
+// whether other callers have a kind, so a token of no kind activates beside persons too (docs/policy-reference.md says what follows).
 func TestAnOwnerOfAnAppWithNoSignInActivates(t *testing.T) {
 	t.Parallel()
 	f := ownedApp(t, nil)

@@ -160,13 +160,16 @@ the owner whose AI it is: the row counts the approving votes of persons and does
   {"any": [{"field": "$request.approval_request", "eq": null}, {"field": "$input.confirmations", "lt": 1}]}]}}
 ```
 
-- **Where nobody says what a caller is, the row holds nobody.** The kind is `unknown` in an app with no sign-in, with a middleware that calls `z0.WithActor`, and with a verifier that leaves `Principal.Kind` empty
-  (`contrib/identity/oidc` without `WithKindClaim`). No vote there is a person's either, so a row that refused an unknown caller would shut the owner out for good. An AI that holds the owner's login passes as the
-  owner there, as in every other rule: set the kind ([auth.md](auth.md#who-is-calling-the-kind)), and the row holds from the next request.
+- **A caller of no kind is not asked for a yes.** The kind is `unknown` in an app with no sign-in, with a middleware that calls `z0.WithActor`, and for a token whose verifier leaves `Principal.Kind` empty
+  (`contrib/identity/oidc` without `WithKindClaim`). In an app where every caller is unknown nobody could give the yes, and a row that asked for it would shut the owner out for good; a table cannot see
+  whether that is so. The same holds where only some are: beside `contrib/identity`, whose logins are persons and vote, a token of an outside provider given to `id.Linked` with no kind claim, or a key
+  made before keys had a kind, activates alone. So an AI that comes with such a token passes for its owner, on `/mcp` too. Name the kind ([auth.md](auth.md#with-an-openid-connect-provider)), and the row
+  holds from the next request.
 - **An owner who wants an AI to do it alone** puts a version of the table without the row in force.
 - **Whoever the table of `approval` lets vote may say the yes.** Core's own lets the owners. An app that opens the votes to more people for approvals of its own should keep these two operations to its owners there.
 - **An app that runs already** keeps the tables it has: a start changes none of them, and a hand-over puts the new ones in force. To have the row, an owner saves a version of the tables of `decision` and `flow` with
   the input and the row above, and activates it.
+- **Copy the inputs with the rows.** A table of your own made from the rows of core's keeps core's `inputs` too, beside your own: a row that reads an input the table does not have is refused at the save (422).
 
 ## What each operation does
 

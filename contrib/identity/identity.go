@@ -39,6 +39,7 @@ type Identity struct {
 	dummy     string
 	stop      context.CancelFunc
 	done      chan struct{}
+	app       atomic.Pointer[context.Context] // the context of the app that started last: the settings in force, for the pruning goroutine
 	life      lifetimes
 	keys      keySettings
 	thrSet    throttleSettings

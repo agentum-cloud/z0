@@ -71,7 +71,10 @@ that are running, then it leaves the registry of instances. A program killed bef
 the message is delivered a second time ([outbox.md](outbox.md)).
 
 **A rolling deploy** has the old and the new instances on one database for a while. A table in force that names a field the old ones do not know
-closes its resource on them, so put a policy with a new field in force only when no old instance is left. And keep one instance up: the timers of
+closes its resource on them, so put a policy with a new field in force only when no old instance is left. A release whose
+handler needs a row the table in force lacks does not start, and the release that runs refuses a row that names a handler it does not know. So it takes
+two releases: the first registers the handler with no `Needs`, an owner puts the table with its row in force, and the second lists the `Needs`.
+And keep one instance up: the timers of
 flows, the schedules, the mail and every other handler run inside the program, so nothing of it happens while none runs.
 
 ## Behind a pooler

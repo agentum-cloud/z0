@@ -484,21 +484,22 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 
 	// the check of the first Go block, and the third JSON block: whoever wrote the payment does not refund it
 	a.want(422, "ann", "POST", "/payments", `{"amount":"0.00","invoice_id":"`+lastInvoice+`"}`)
-	refund := func(want int) string {
+	refund := func(want int, who string) string {
 		t.Helper()
 		var p struct{ ID string }
 		if err := json.Unmarshal([]byte(a.want(201, "ann", "POST", "/payments", `{"amount":"10.00","invoice_id":"`+lastInvoice+`"}`)), &p); err != nil {
 			t.Fatal(err)
 		}
-		return a.want(want, "ann", "POST", "/payments/"+p.ID+"/refund", `{}`, "If-Match", `"1"`)
+		return a.want(want, who, "POST", "/payments/"+p.ID+"/refund", `{}`, "If-Match", `"1"`)
 	}
-	refund(200)
-	var writers any
+	refund(200, "ann")
+	var writers struct{ Rows []any }
 	if err := json.Unmarshal([]byte(blocks["json"][2]), &writers); err != nil {
 		t.Fatal(err)
 	}
-	addTo(blocks["json"][0], nil, []any{writers})
-	if refused := refund(403); !strings.Contains(refused, `"not-your-own"`) {
+	addTo(blocks["json"][0], nil, writers.Rows)
+	refund(200, "bob") // the row that lets another person refund
+	if refused := refund(403, "ann"); !strings.Contains(refused, `"not-your-own"`) {
 		t.Errorf("another row refused the refund: %s", refused)
 	}
 }

@@ -14,11 +14,12 @@ export function lookAtAll(screens: readonly Screen[]): void {
         test(screen.name, async ({ page, watch }) => {
           await screen.show(page, watch)
           await expect(page.locator('html')).toHaveClass(scheme)
-          // Behind an open menu Radix hides the page from a screen reader and keeps the focus in the menu, which axe knows of a dialog and not of a
-          // menu (it asks the page for its landmarks and its heading): then the menu alone is asked.
+          // Behind an open menu, and behind the choices of a record in a form, Radix hides the page from a screen reader and keeps the focus in what is open
+          // (forms.spec.ts asks it to leave), which axe knows of a dialog that fills the page and not of these (it asks the page for its landmarks and its
+          // heading): then what is open is asked alone.
           const axe = new AxeBuilder({ page })
-          const menu = page.locator('[role="menu"]')
-          const { violations } = await ((await menu.count()) === 0 ? axe : axe.include('[role="menu"]').disableRules(['region', 'landmark-one-main', 'page-has-heading-one'])).analyze()
+          const open = (await page.locator('[role="menu"]').count()) > 0 ? '[role="menu"]' : (await page.locator('button[role="combobox"][aria-expanded="true"]').count()) > 0 ? '[data-slot="popover-content"]' : undefined
+          const { violations } = await (open === undefined ? axe : axe.include(open).disableRules(['region', 'landmark-one-main', 'page-has-heading-one'])).analyze()
           expect(violations.map((v) => `${v.id}: ${v.nodes.map((node) => `${node.html} ${node.failureSummary ?? ''}`).join(' | ')}`)).toEqual([])
           for (const size of [undefined, { width: 320, height: 640 }, { width: 640, height: 400 }]) {
             // a sheet or a menu that is open is measured at its own size: another window is another menu

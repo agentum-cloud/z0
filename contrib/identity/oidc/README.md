@@ -1,10 +1,14 @@
 # contrib/identity/oidc: a z0 Verifier for the tokens of an OpenID Connect provider
 
 ```go
-verify, err := oidc.New(ctx, "https://idp.example.com/realms/acme") // discovery of <issuer>/.well-known/openid-configuration
+verify, err := oidc.New(ctx, "https://idp.example.com/realms/acme", // discovery of <issuer>/.well-known/openid-configuration
+	oidc.WithKindClaim("principal_kind")) // the claim in which your provider writes person, agent or service
 if err != nil { log.Fatal(err) }
 z0.Run(schema.All, z0.WithAuth("https://api.example.com", verify, "https://idp.example.com/realms/acme"))
 ```
+
+Give each client that claim at the provider, `person` for the one people sign in with. Without it every caller is `unknown`, and an AI passes for its owner, on `/mcp` too: it puts a rule in force with
+nobody's yes (docs/policy-reference.md, "A person confirms what an AI puts in force").
 
 `New` returns a `z0.Verifier`: the JWT access token of your IdP (Keycloak, Auth0, Entra, ZITADEL, Dex, ...) becomes a `z0.Principal`.
 It is the package `github.com/agentum-cloud/z0/contrib/identity/oidc`, written on the standard library: no third-party JOSE or OpenID

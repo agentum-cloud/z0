@@ -50,10 +50,13 @@ Keycloak, Auth0, Entra, ZITADEL or any provider with a discovery document:
 
 ```go
 issuer := "https://idp.example.com/realms/acme" // what the tokens hold in iss, to the last character
-verify, err := oidc.New(ctx, issuer)
+verify, err := oidc.New(ctx, issuer, oidc.WithKindClaim("principal_kind")) // the claim in which your provider writes person, agent or service
 if err != nil { log.Fatal(err) }
 z0.Run(schema.All, z0.WithAuth("https://api.example.com", verify, issuer))
 ```
+
+**Name the kind.** Give each client a fixed claim at the provider: `person` for the application people sign in with, `agent` for an AI's. Without it every caller is `unknown`, a row about persons does not
+do what it says, and an AI passes for its owner, on `/mcp` too: it puts a rule in force with nobody's yes ([policy-reference.md](policy-reference.md#a-person-confirms-what-an-ai-puts-in-force)).
 
 It checks the signature (RS256, ES256 and EdDSA; never `none` or HS256) against the key set of the provider, `iss` exactly, `exp` and `nbf` (30 s of skew) and
 a `sub`, which becomes the actor (text without control characters or only white space). It refuses the tokens of other kinds that it can tell: a `typ` of `logout+jwt`,
@@ -119,7 +122,7 @@ reaches the `WithMiddleware` functions without the session cookie too.
   (a login, a consent page) sends the same two headers itself.
 - An `Authorization` header of any scheme under the prefix is the API's: a 401 or a 400, never a fall back to the cookie.
 - There is no visitor under the prefix, with `WithAnonymous` too: no credential is `303` to `Login?return=<path>` for a navigating `GET` or
-  `HEAD`, else 401. Under a prefix (`WithBasePath`, or `http.StripPrefix` around the app) both the login and the path are given under it. A path that is not clean (`/app/../orders`) is 404.
+  `HEAD`, else 401. Under a prefix (`WithBasePath`, or `http.StripPrefix` around the app) both the login and the path are given under it, for a sign-in of your own; that of `contrib/identity` needs a host of its own ([identity.md](identity.md)). A path that is not clean (`/app/../orders`) is 404.
 - `pages(api)` is called once; `api` serves a request made in this process, as the page's principal, never as a
   handler. It refuses `/mcp`, and every call that is not a read when the page was reached by `GET` or `HEAD`, so a link from another site
   never makes a page write. The page runs inside the `WithMiddleware` chain, and every answer under the prefix is `Cache-Control: no-store` with

@@ -64,6 +64,7 @@ func OwnerSet(ids []string) []string {
 // resolve, at the first install only (no decision ever was) and after the tables and the flows; an error rolls the install back, naming the entry.
 func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers map[string]model.Resource, resolve func(ctx context.Context, key string) (string, error),
 	makeRecord func(ctx context.Context, resource string, rec map[string]any) error) (inserted, last bool, err error) {
+	j.waiting = nil // a transaction that runs again finds them anew
 	ever, err := tx.List(model.ResDecision, model.Query{IncludeDeleted: true, SortField: "created_at", SortType: model.Time, Limit: 1})
 	if err != nil {
 		return false, false, err
@@ -407,8 +408,15 @@ func (j *Judge) putFlows(ctx context.Context, tx model.Tx, peers map[string]mode
 			_, ok := have[r]
 			ready = ready && ok
 		}
-		if !ready {
-			continue // a draft: what it calls has no table of this start
+		if !ready { // a draft: what it calls has no table of this start
+			none, err := tableless(tx, called)
+			if err != nil {
+				return err
+			}
+			if err := j.wait(tx, "flow", t.Name, model.Record{"id": ids[t.Name]}, versionlife.Str(v, "id"), none); err != nil {
+				return err
+			}
+			continue
 		}
 		if _, err := seedHandle(ctx, tx, peers, by).Action(model.ResFlow, ids[t.Name], model.ActionActivate, map[string]any{"active_version_id": versionlife.Str(v, "id")}); err != nil {
 			return fmt.Errorf("policy: the seed flow %s: %w", t.Name, err)
@@ -495,10 +503,22 @@ func (j *Judge) patchFlow(ctx context.Context, tx model.Tx, peers map[string]mod
 	} else if f, err = seedHandle(ctx, tx, peers, by).Create(model.ResFlow, map[string]any{"name": t.Name}); err != nil {
 		return fmt.Errorf("policy: the seed flow %s: %w", t.Name, err)
 	}
-	stored, _, err := j.checkFlow(ctx, tx, peers, by, def)
+	stored, called, err := j.checkFlow(ctx, tx, peers, by, def)
+	wait := func(id string) error {
+		var none []string
+		if versionlife.Str(f, "active_version_id") == "" { // with a version in force nothing it calls kept it out
+			var err error
+			if none, err = tableless(tx, called); err != nil {
+				return err
+			}
+		}
+		return j.wait(tx, "flow", t.Name, f, id, none)
+	}
 	if err == nil { // an error is the save's to tell
 		if had, waits, err := heldVersion(tx, model.ResFlowVersion, "flow_id", f, "definition", stored); had != "" || err != nil {
-			sayWaiting("flow", t.Name, f, had, waits)
+			if waits {
+				return wait(had)
+			}
 			return err
 		}
 	}
@@ -506,23 +526,59 @@ func (j *Judge) patchFlow(ctx context.Context, tx model.Tx, peers map[string]mod
 	if err != nil {
 		return fmt.Errorf("policy: the seed flow %s: %w", t.Name, err)
 	}
-	sayWaiting("flow", t.Name, f, versionlife.Str(v, "id"), true)
-	return nil
+	return wait(versionlife.Str(v, "id"))
 }
 
-// sayWaiting logs, at every start, that what the seed of this program says of name is the version id of parent (the decision of a table, or a
-// flow), and that it waits: it is newer than the version in force, or none is. A later version that an owner puts in force ends it.
-func sayWaiting(what, name string, parent model.Record, id string, waits bool) {
-	if !waits {
-		return
+// waitingSeed is an entry of the seed whose version (id, of parent: the decision of a table, or a flow) waits: it is newer than the version in
+// force (active), or none is.
+type waitingSeed struct {
+	what, name         string
+	parent, id, active string
+	tableless          []string // the resources a flow with no version in force calls that have no table in force: why the start left it out
+	ownerless          bool     // no set of owners was ever declared: nobody can activate it
+}
+
+// wait keeps, for [Judge.SayWaiting], that the version id of parent holds what the seed says of name and waits.
+func (j *Judge) wait(tx model.Tx, what, name string, parent model.Record, id string, tableless []string) error {
+	if slices.ContainsFunc(j.waiting, func(w waitingSeed) bool { return w.id == id }) { // a hand-over passes over the flows twice
+		return nil
 	}
-	active := versionlife.Str(parent, "active_version_id")
-	now := "the older version in force still holds"
-	if active == "" {
-		now = "no version is in force, so a table is closed and a flow does not run"
+	owners, err := tx.OwnerIDs()
+	j.waiting = append(j.waiting, waitingSeed{what, name, versionlife.Str(parent, "id"), id, versionlife.Str(parent, "active_version_id"), tableless, owners == ""})
+	return err
+}
+
+// SayWaiting logs what the last [Judge.Declare] found of the seed that is not in force, one line for each entry, at every start, until an owner puts
+// a later version in force. The caller asks for it when the transaction has committed: one that runs again would name a version that is not there.
+func (j *Judge) SayWaiting() {
+	for _, w := range j.waiting {
+		now := "the older version in force still holds"
+		if w.active == "" {
+			now = "no version is in force, so a table is closed and a flow does not run"
+		}
+		cure := "While you develop, make the database again; else an owner activates the version"
+		if len(w.tableless) > 0 {
+			cure = "The flow calls what has no table in force (" + strings.Join(w.tableless, ", ") + "): put a table of each in force, then an owner activates the version"
+		}
+		if w.ownerless {
+			cure += ". No owner is declared yet: <app> init --owner OWNER"
+		}
+		slog.Warn("policy: the seed of this program is saved and is NOT in force: "+now+". "+cure, w.what, w.name, "id", w.parent, "version", w.id, "in_force", w.active)
 	}
-	slog.Warn("policy: the seed of this program is saved and is NOT in force: "+now+". While you develop, make the database again; else an owner activates the version",
-		what, name, "id", versionlife.Str(parent, "id"), "version", id, "in_force", active)
+}
+
+// tableless is the resources among called whose permission table has no version in force, sorted.
+func tableless(tx model.Tx, called []string) (none []string, err error) {
+	for _, r := range slices.Compact(slices.Sorted(slices.Values(called))) {
+		ds, err := tx.List(model.ResDecision, eqQuery("resource", r))
+		if err != nil {
+			return nil, err
+		}
+		if len(ds) == 0 || versionlife.Str(ds[0], "active_version_id") == "" {
+			none = append(none, r)
+		}
+	}
+	return none, nil
 }
 
 // laterSeed is the seed of a later start: j.seed with each extend of core's table replaced by that table of core's with the rows of the extends
@@ -589,7 +645,9 @@ func (j *Judge) patchTable(ctx context.Context, tx model.Tx, peers map[string]mo
 		stored, fs, _ := resolveFlowRefs(doc, func(n string) (string, bool) { return j.flowID(seedCtx(ctx, tx, peers, by), n, true) })
 		if fs.err() == nil { // a fault is the save's to tell
 			if had, waits, err := heldVersion(tx, model.ResDecisionVersion, "decision_id", d, "table", stored); had != "" || err != nil {
-				sayWaiting("table", t.Resource, d, had, waits)
+				if waits {
+					return j.wait(tx, "table", t.Resource, d, had, nil)
+				}
 				return err
 			}
 		}
@@ -601,8 +659,7 @@ func (j *Judge) patchTable(ctx context.Context, tx model.Tx, peers map[string]mo
 	if d == nil {
 		d = model.Record{"id": v["decision_id"]}
 	}
-	sayWaiting("table", t.Resource, d, versionlife.Str(v, "id"), true)
-	return nil
+	return j.wait(tx, "table", t.Resource, d, versionlife.Str(v, "id"), nil)
 }
 
 // heldVersion is the newest version of parent (its id under key) that holds want in field, among the newest 500 live ones, "" when none does: a

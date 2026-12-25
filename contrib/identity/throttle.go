@@ -115,7 +115,7 @@ const (
 	insertAttemptsSQL = `INSERT INTO attempt (id, key, at)
 		SELECT gen_random_uuid(), k, now() FROM unnest($1::text[]) AS k, (SELECT set_config('synchronous_commit', 'on', true)) s RETURNING id::text`
 	forgiveAttemptsSQL = `DELETE FROM attempt WHERE id = ANY($1::uuid[])`
-	pruneAttemptsSQL   = `DELETE FROM attempt WHERE at < now() - interval '2 hours'`
+	pruneAttemptsSQL   = `DELETE FROM attempt WHERE at < now() - make_interval(secs => $1)`
 )
 
 // attemptTx is the level of the three writes: READ COMMITTED, said in the BEGIN itself.
@@ -142,10 +142,22 @@ func (t *throttle) forgiveAttempts(ctx context.Context, ids []string) error {
 	})
 }
 
-// pruneAttempts deletes the rows no window counts any more.
+// kept is how long a row is kept: the longer of two hours and the period in force (identity.throttle.window, up to a day) plus an hour. The windows of
+// the other rules are an hour at most, and the hour on top is for a count that began before the delete.
+func (t *throttle) kept(ctx context.Context) time.Duration {
+	return max(2*time.Hour, t.m.thrSet.window.Get(ctx)+time.Hour)
+}
+
+// pruneAttempts deletes the rows no window counts any more ([throttle.kept]), and none before an app has started: its settings say the period in
+// force, and without them a day would be taken for the default.
 func (t *throttle) pruneAttempts(ctx context.Context) error {
+	app := t.m.app.Load()
+	if app == nil {
+		return nil
+	}
+	kept := t.kept(*app).Seconds()
 	return pgx.BeginTxFunc(ctx, t.m.pool, attemptTx, func(tx pgx.Tx) error {
-		_, e := tx.Exec(ctx, pruneAttemptsSQL)
+		_, e := tx.Exec(ctx, pruneAttemptsSQL, kept)
 		return e
 	})
 }
@@ -182,8 +194,7 @@ func keyOf(parts ...string) string {
 	return hex.EncodeToString(h[:])
 }
 
-// prune deletes the rows that no window counts any more (the longest is an hour; the wait is two, so a count that began before
-// the delete is not shortened). It runs every period until ctx ends, one statement at READ COMMITTED each time: it deletes only rows no
+// prune deletes the rows that no window counts any more ([throttle.kept]). It runs every period until ctx ends, one statement at READ COMMITTED each time: it deletes only rows no
 // count looks at and no SERIALIZABLE transaction reads, so there is no read-then-write anomaly to rule out, and a 40P01 against another
 // replica's prune is logged and the next tick runs it again.
 func (t *throttle) prune(ctx context.Context, every time.Duration) {

@@ -25,6 +25,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // ---- edge ----
@@ -1517,24 +1518,30 @@ func TestALinkOnADenseGraphIsCheckedFast(t *testing.T) {
 		       FROM generate_series(1, 50000)) l WHERE c <> p ON CONFLICT DO NOTHING`,
 		fmt.Sprintf(ins, "dept_links", ", child_id, parent_id", "gen_random_uuid()", ", "+uid("9", "i + 1")+", "+uid("9", "i"), 0, 63),
 		`ANALYZE depts, dept_links`)
-	link := func(child, parent string) int {
-		code, _ := send(t, "POST", ts.URL+"/dept_links", `{"child_id":"`+child+`","parent_id":"`+parent+`"}`, "")
-		return code
+	link := func(child, parent string) (int, string) {
+		return send(t, "POST", ts.URL+"/dept_links", `{"child_id":"`+child+`","parent_id":"`+parent+`"}`, "")
 	}
+	var code int
+	var body string
 	reads.on.Store(true)
-	code := link(id(8, 1), id(8, 2))
+	for end := time.Now().Add(pgtest.Patience); ; { // on a loaded machine the write may clash with the server's own work until its budget is spent
+		reads.n.Store(0) // the statements of one try are counted, not the tries
+		if code, body = link(id(8, 1), id(8, 2)); code != 409 || !strings.Contains(body, `"contention"`) || time.Now().After(end) {
+			break
+		}
+	}
 	reads.on.Store(false)
 	if code != 201 {
-		t.Fatalf("a link on the dense graph: %d", code)
+		t.Fatalf("a link on the dense graph: %d %s", code, body)
 	}
 	if n := reads.n.Load(); n != 3 { // the walk up from the parent, the walk down from the child, the insert
 		t.Errorf("a link on the dense graph ran %d statements that name dept_links, want 3", n)
 	}
-	if code := link(id(9, 0), id(8, 3)); code != 422 { // c0 has 64 levels below it: 1 + 1 + 64 > 64
-		t.Errorf("a link above a chain of K: %d", code)
+	if code, body := link(id(9, 0), id(8, 3)); code != 422 { // c0 has 64 levels below it: 1 + 1 + 64 > 64
+		t.Errorf("a link above a chain of K: %d %s", code, body)
 	}
-	if code := link(id(8, 4), id(9, 64)); code != 422 { // 64 levels above c64
-		t.Errorf("a link under a chain of K: %d", code)
+	if code, body := link(id(8, 4), id(9, 64)); code != 422 { // 64 levels above c64
+		t.Errorf("a link under a chain of K: %d %s", code, body)
 	}
 }
 

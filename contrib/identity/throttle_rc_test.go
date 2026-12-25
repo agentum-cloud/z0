@@ -23,6 +23,7 @@ import (
 // prunedOnce runs the prune loop until the key has no rows (the seeded old ones go; a younger one would stay) and stops it.
 func prunedOnce(t *testing.T, m *Identity, key string) {
 	t.Helper()
+	served(m) // the prune asks the settings of an app
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); m.thr.prune(ctx, 10*time.Millisecond) }()
@@ -47,6 +48,7 @@ func TestTheAttemptWritesRunAtReadCommitted(t *testing.T) {
 	t.Parallel()
 	pgtest.Own(t) // the test changes a setting of the database and adds a trigger
 	m := newModule(t, newDB(t, nil), nil)
+	served(m)
 	ctx := context.Background()
 	key := keyOf("rc-old")
 	seed(t, m, key, 3, 3*time.Hour) // the rows of the prune, before the trigger
@@ -114,6 +116,7 @@ func TestTheAttemptWritesRunAtReadCommitted(t *testing.T) {
 func TestNoSerializableTransactionReadsTheAttempts(t *testing.T) {
 	t.Parallel()
 	m := newModule(t, newDB(t, nil), nil)
+	served(m)
 	ctx := context.Background()
 	app, err := m.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
 	if err != nil {

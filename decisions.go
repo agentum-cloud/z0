@@ -195,6 +195,9 @@ func declare(ctx context.Context, a *App, c config, owners []string, stderr io.W
 		closed, err = c.judge.Start(tx)
 		return err
 	})
+	if err == nil {
+		c.judge.SayWaiting()
+	}
 	if err == nil && len(owners) > 0 && !inserted && !last {
 		_, _ = fmt.Fprintf(stderr, "z0: warning: the owners %s were declared before and are not the last set declared: nothing is changed (an old release?)\n", strings.Join(owners, ", "))
 	}

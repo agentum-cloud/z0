@@ -544,6 +544,9 @@ const TOTPStepSQL = totpStepSQL
 // Prune is the module's job of the hourly loop, run by a test on its own (the loop calls it as the plugin's Prune).
 func (m *Identity) Prune(ctx context.Context) (int64, error) { return m.prune(ctx) }
 
+// PruneAttempts is one tick of the pruning goroutine, which has no context of an app.
+func (m *Identity) PruneAttempts() error { return m.thr.pruneAttempts(context.Background()) }
+
 // AddNextKey is the module's own create of the next key, which the scheduled rotation makes.
 func (m *Identity) AddNextKey(ctx context.Context, alg string) (string, error) {
 	return m.addNextKey(ctx, alg)
