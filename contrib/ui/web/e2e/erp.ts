@@ -274,6 +274,54 @@ export const SCREENS: readonly Screen[] = [
   },
 ]
 
+let contract: Promise<string> | undefined
+/** The path of a contract of sam's, made once. */
+const contractOf = (page: Page): Promise<string> =>
+  (contract ??= first(page, 'sam', '/customers')
+    .then((customer) => call(page, 'sam', 'POST', '/contracts', { customer_id: customer['id'], subject: 'Tables for the year', value: '12000.00', ends_at: '2027-12-01T00:00:00Z' }))
+    .then(({ id }) => `/contracts/${String(id)}`))
+
+/** The screens on which the application has said what stands where. */
+export const DECLARED: readonly Screen[] = [
+  {
+    name: 'a menu with every group open',
+    part: 'nav [data-sidebar="menu-sub"]', // (each group is as the last)
+    show: async (page) => {
+      await open(page, 'sam', '/approval_requests')
+      const groups = page.getByRole('navigation', { name: 'Main menu' }).getByRole('button', { expanded: false })
+      for (let left = await groups.count(); left > 0; left--) await groups.first().click()
+      await expect(groups).toHaveCount(0)
+    },
+  },
+  {
+    name: 'a list with the columns that were said',
+    part: 'main',
+    show: async (page) => {
+      await contractOf(page)
+      await open(page, 'sam', '/contracts')
+      await expect(page.getByRole('link', { name: 'Tables for the year' }).first()).toBeVisible()
+      await settled(page)
+    },
+  },
+  {
+    name: 'a record in groups',
+    part: 'main',
+    show: async (page) => {
+      await open(page, 'sam', await contractOf(page))
+      await expect(page.getByRole('heading', { name: 'Agreement' })).toBeVisible()
+    },
+  },
+  {
+    name: 'a form in groups',
+    part: 'main',
+    show: async (page) => {
+      await open(page, 'sam', '/leads/new')
+      await expect(page.getByRole('heading', { name: 'What they told us' })).toBeVisible()
+      await expect(page.getByRole('heading', { name: 'Follow-up' })).toHaveCount(0) // (nothing of it is asked of a new one)
+    },
+  },
+]
+
 /** A version whose words are those of the one in force, for a comparison is written the other way round, and the request to put it in force. */
 export async function askAlike(page: Page): Promise<string> {
   const version = await newVersion(page, 'quote', { was: '{"field":"discount_pct","gt":10}', will: '{"not":{"field":"discount_pct","lte":10}}' }, 'The same, written in another way')

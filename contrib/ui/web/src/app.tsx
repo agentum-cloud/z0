@@ -3,7 +3,7 @@
 
 import { type ComponentType, useEffect, useMemo, useState } from 'react'
 import { ActionOutcomes } from './components/action-dialog'
-import type { MenuConfig, UIConfig } from './config'
+import type { UIConfig } from './config'
 import { t } from './i18n'
 import { passHeldKeysOver } from './lib/held-keys'
 import { passSecondPressOver } from './lib/second-press'
@@ -11,7 +11,7 @@ import { MeContext } from './logic/actors'
 import { HypermediaContext, markedAs } from './logic/client'
 import { PersonContext, dropDraftOfOthers } from './logic/drafts'
 import { words } from './logic/fields'
-import { onesOf, titlesOf } from './logic/names'
+import { onesOf, saidOf, titlesOf } from './logic/names'
 import { LoginContext } from './logic/step-up'
 import { type Said, TitleContext } from './logic/title'
 import { type Visit, visitOf } from './logic/visit'
@@ -38,17 +38,23 @@ const NO_PAGES: Readonly<Record<string, ComponentType>> = {}
  */
 export function App({ config, pages = NO_PAGES, transport }: AppProps) {
   const menus = useMemo(() => cleanMenu(config.prefix, config.menus), [config.prefix, config.menus])
-  /** The places of the menu that are lists; the others are pages of the application. */
-  const lists = useMemo(() => menus.flatMap((menu) => menu.links).filter((link) => link.one !== ''), [menus])
+  /** Every list this person may open: those of the menu, whose other places are pages of the application, and those that are left out of it. */
+  const lists = useMemo(() => {
+    const links = menus.flatMap((menu) => menu.links).filter((link) => link.one !== '')
+    return [...links, ...Object.values(config.resources).flatMap(({ link }) => (links.some(({ path }) => path === link.path) ? [] : [link]))]
+  }, [menus, config.resources])
   const hm = useMemo(() => {
     const client = createHypermedia(markedAs(config.user.mark, transport ?? createTransport({ baseUrl: config.api })))
     for (const { path, one, label } of lists) {
       onesOf(client).set(path, one)
       titlesOf(client).set(path, label)
     }
+    for (const said of Object.values(config.resources)) saidOf(client).set(said.link.path, said)
     return client
-  }, [config.api, config.user.mark, transport, lists])
+  }, [config.api, config.user.mark, transport, lists, config.resources])
   const me = useMemo(() => ({ id: config.user.id, lists: new Set(lists.map((link) => link.path)) }), [config.user.id, lists])
+  /** The paths of the lists that are the application's own, in the menu or not (registry.ts). */
+  const own = useMemo(() => new Set([...menus.filter(({ system }) => !system).flatMap(({ links }) => links), ...Object.values(config.resources).flatMap(({ system, link }) => (system ? [] : [link]))].map(({ path }) => path)), [menus, config.resources])
   const address = useLocation().split('?', 1)[0] ?? ''
   const path = appPath(address, config.prefix)
   const [refused] = useState(() => (config.refused === true ? window.location.pathname : undefined))
@@ -59,7 +65,7 @@ export function App({ config, pages = NO_PAGES, transport }: AppProps) {
   const listTitle = (plural: string): string => linkOf(plural)?.label ?? words(plural)
   const oneOf = (plural: string): string => linkOf(plural)?.one ?? t('form.one')
   const trail: Trail =
-    route.kind === 'page' ? { title: config.pages.find((page) => page.path === route.path)?.title ?? '' } : trailOf(route, menus, listTitle, said?.at === address ? said.title : undefined, visitOf(hm).last)
+    route.kind === 'page' ? { title: config.pages.find((page) => page.path === route.path)?.title ?? '' } : trailOf(route, own, listTitle, said?.at === address ? said.title : undefined, visitOf(hm).last)
   useEffect(() => {
     document.title = `${trail.title} · ${config.name}`
   }, [trail.title, config.name])
@@ -76,8 +82,8 @@ export function App({ config, pages = NO_PAGES, transport }: AppProps) {
           <LoginContext value={config.login}>
             <TitleContext value={setSaid}>
               <MeContext value={me}>
-                <Shell config={config} menus={menus} path={path ?? ''} place={placeOf(route, menus)} trail={trail}>
-                  <RoutePage route={route} config={config} pages={pages} menus={menus} listTitle={listTitle} oneOf={oneOf} />
+                <Shell config={config} menus={menus} path={path ?? ''} place={placeOf(route, own)} trail={trail}>
+                  <RoutePage route={route} config={config} pages={pages} menus={menus} own={own} listTitle={listTitle} oneOf={oneOf} />
                   <ActionOutcomes />
                 </Shell>
               </MeContext>
@@ -90,12 +96,12 @@ export function App({ config, pages = NO_PAGES, transport }: AppProps) {
 }
 
 /** Where the menu shows a record that is under another list than its own (registry.ts). */
-function placeOf(route: Route, menus: readonly MenuConfig[]): string | undefined {
-  const under = route.kind === 'record' ? viewsOf(route.plural, menus).under : undefined
+function placeOf(route: Route, own: ReadonlySet<string>): string | undefined {
+  const under = route.kind === 'record' ? viewsOf(route.plural, own).under : undefined
   return route.kind === 'record' && under !== undefined ? `/${under}/${route.id}` : undefined
 }
 
-function trailOf(route: Exclude<Route, { kind: 'page' }>, menus: readonly MenuConfig[], listTitle: (plural: string) => string, record: string | undefined, last: Visit['last']): Trail {
+function trailOf(route: Exclude<Route, { kind: 'page' }>, own: ReadonlySet<string>, listTitle: (plural: string) => string, record: string | undefined, last: Visit['last']): Trail {
   switch (route.kind) {
     case 'home':
       return { title: t('page.home') }
@@ -104,7 +110,7 @@ function trailOf(route: Exclude<Route, { kind: 'page' }>, menus: readonly MenuCo
     case 'record':
     case 'new':
     case 'edit': {
-      const { under = route.plural } = viewsOf(route.plural, menus)
+      const { under = route.plural } = viewsOf(route.plural, own)
       return { title: record ?? t(route.kind === 'new' ? 'form.new-short' : 'record.untitled'), parent: { path: `/${under}`, ...last.get(`/${under}`), title: listTitle(under) } }
     }
     case 'refused':

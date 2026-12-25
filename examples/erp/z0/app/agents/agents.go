@@ -24,9 +24,9 @@ func (AgentProfile) Fields() []z0.Field {
 	return []z0.Field{
 		z0.Enum("mode").Values("plan", "ask", "auto").Default("ask").Filter().Comment("plan: drafts only; ask: a person sends; auto: the agent sends up to its cap."),
 		z0.Enum("status").Values("active", "suspended").Default("active").Strict().Filter(),
-		z0.Int("daily_cap").Min(0).Default(0).Comment("Messages the agent may send itself in 24 hours."),
-		z0.Decimal("pay_envelope", 14, 2).Optional().Comment("The largest payment run the agent releases alone; over it a person's vote. None: it releases nothing, not even with a vote."),
-		z0.Decimal("pay_budget", 14, 2).Optional().Comment("What the agent may release in 24 hours, summed by the server. None: it releases nothing, not even with a vote."),
+		z0.Int("daily_cap").Label("Messages in a day").Min(0).Default(0).Comment("Messages the agent may send itself in 24 hours."),
+		z0.Decimal("pay_envelope", 14, 2).Label("Largest payment run").Optional().Comment("The largest payment run the agent releases alone; over it a person's vote. None: it releases nothing, not even with a vote."),
+		z0.Decimal("pay_budget", 14, 2).Label("Payments in a day").Optional().Comment("What the agent may release in 24 hours, summed by the server. None: it releases nothing, not even with a vote."),
 	}
 }
 

@@ -22,28 +22,30 @@ interface RoutePageProps {
   /** The screens of the application's own pages, by their paths. */
   pages: Readonly<Record<string, ComponentType>>
   menus: readonly MenuConfig[]
+  /** The paths of the application's own lists. */
+  own: ReadonlySet<string>
   listTitle: (plural: string) => string
   /** What one record of a list is called in a sentence. */
   oneOf: (plural: string) => string
 }
 
 /** The screen of a route. */
-export function RoutePage({ route, config, pages, menus, listTitle, oneOf }: RoutePageProps) {
-  const { under: instead, only } = route.kind === 'list' || route.kind === 'new' || route.kind === 'edit' ? viewsOf(route.plural, menus) : {}
+export function RoutePage({ route, config, pages, menus, own, listTitle, oneOf }: RoutePageProps) {
+  const { under: instead, only } = route.kind === 'list' || route.kind === 'new' || route.kind === 'edit' ? viewsOf(route.plural, own) : {}
   if (only === true && (route.kind !== 'list' || instead !== undefined)) {
     const other: Route = route.kind === 'edit' ? { kind: 'record', plural: route.plural, id: route.id } : { kind: 'list', plural: instead ?? ('plural' in route ? route.plural : '') }
-    return <RoutePage route={other} config={config} pages={pages} menus={menus} listTitle={listTitle} oneOf={oneOf} />
+    return <RoutePage route={other} config={config} pages={pages} menus={menus} own={own} listTitle={listTitle} oneOf={oneOf} />
   }
   switch (route.kind) {
     case 'home':
       return <Home config={config} menus={menus} />
     case 'list': {
-      const { list: Own } = viewsOf(route.plural, menus)
+      const { list: Own } = viewsOf(route.plural, own)
       if (Own !== undefined) return <Own plural={route.plural} title={listTitle(route.plural)} />
       return <List key={route.plural} plural={route.plural} title={listTitle(route.plural)} one={oneOf(route.plural)} />
     }
     case 'record': {
-      const { record: Own = Record, under = route.plural } = viewsOf(route.plural, menus)
+      const { record: Own = Record, under = route.plural } = viewsOf(route.plural, own)
       return <Own key={route.plural} plural={route.plural} id={route.id} title={listTitle(under)} />
     }
     case 'new':
@@ -96,7 +98,7 @@ function Home({ config, menus }: { config: UIConfig; menus: readonly MenuConfig[
     if (href !== undefined) navigate(href, { replace: true })
   }, [href])
   if (href !== undefined) return null
-  if (Object.keys(config.resources).length === 0) {
+  if (config.empty) {
     return (
       <Notice icon={LayoutList} title={t('home.no-resources')}>
         {t('home.no-resources-hint')}

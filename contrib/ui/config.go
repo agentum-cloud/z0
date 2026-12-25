@@ -3,10 +3,7 @@
 
 package ui
 
-import (
-	"encoding/json"
-	"slices"
-)
+import "encoding/json"
 
 // protocol is the version of the page config this module writes and the bundle reads (PROTOCOL in web/src/config.ts): a bundle refuses a page
 // of another version. An application builds its own bundle ([Bundle]) with a release of the npm package that may not be this module's, so a change
@@ -28,7 +25,8 @@ type config struct {
 	Logout     string                    `json:"logout,omitempty"`  // a path of the app that a GET opens to sign out; absent when the app gave none
 	Account    string                    `json:"account,omitempty"` // a path of the app with the person's own account; absent when the app gave none
 	Assets     []string                  `json:"assets"`
-	Resources  map[string]resourceConfig `json:"resources"`
+	Empty      bool                      `json:"empty"`     // the application gave no resource of its own
+	Resources  map[string]resourceConfig `json:"resources"` // by name, those the person may list (see [UI.resourcesFor])
 	Menus      []menuConfig              `json:"menus"`
 	Pages      []pageConfig              `json:"pages"`
 	Refused    bool                      `json:"refused,omitempty"` // the address that was asked for is a page this person does not have (see Page): it is answered 403, and not named
@@ -47,11 +45,13 @@ type userConfig struct {
 }
 
 type resourceConfig struct {
+	Link    linkConfig        `json:"link"` // its list, which the menu may not have (Hidden)
 	Columns []string          `json:"columns"`
 	Groups  []groupConfig     `json:"groups"`
 	Lines   []linesConfig     `json:"lines"`
 	Widgets map[string]string `json:"widgets"`
 	Hidden  bool              `json:"hidden"`
+	System  bool              `json:"system"` // it is not one of the application's own (WithSystem)
 }
 
 type groupConfig struct {
@@ -71,9 +71,10 @@ type linkConfig struct {
 }
 
 // menuConfig is a group of the menu. System marks the group of what is not the application's own: the bundle draws it last, closed, under its
-// own word for it.
+// own word for it. Icon is one of the names of web/src/locales/icons.json, or empty.
 type menuConfig struct {
 	Group  string       `json:"group"`
+	Icon   string       `json:"icon"`
 	System bool         `json:"system"`
 	Links  []linkConfig `json:"links"`
 }
@@ -93,24 +94,22 @@ type slotConfig struct {
 // U+2029 as   and  , so no value, whatever the application declared, closes the element or opens a comment in it.
 func marshalConfig(c config) ([]byte, error) { return json.Marshal(c) }
 
-// newConfig is the config of an application that declares nothing: one entry for each resource, with the defaults the bundle draws from the
-// documents of the API.
-func newConfig(prefix string, assets []string, resources []string) config {
-	c := config{
+// newConfig is the config of an application before anything is said of it: no list of it is nil.
+func newConfig(prefix string) config {
+	return config{
 		Version:   protocol,
 		Prefix:    prefix,
 		API:       prefix + "/api",
-		Assets:    slices.Clone(assets),
-		Resources: make(map[string]resourceConfig, len(resources)),
+		Assets:    []string{},
+		Resources: map[string]resourceConfig{},
 		Menus:     []menuConfig{},
 		Pages:     []pageConfig{},
 		Slots:     []slotConfig{},
 		Labels:    map[string]string{},
 	}
-	for _, name := range resources {
-		c.Resources[name] = resourceConfig{
-			Columns: []string{}, Groups: []groupConfig{}, Lines: []linesConfig{}, Widgets: map[string]string{},
-		}
-	}
-	return c
+}
+
+// resourceConfigOf is what the config says of a resource of which the application says nothing: the bundle draws it from the documents of the API.
+func resourceConfigOf(link linkConfig) resourceConfig {
+	return resourceConfig{Link: link, Columns: []string{}, Groups: []groupConfig{}, Lines: []linesConfig{}, Widgets: map[string]string{}}
 }

@@ -23,7 +23,7 @@ func (Ticket) Fields() []z0.Field {
 		z0.String("subject").MaxLen(200).Title(),
 		z0.Enum("customer_tier").Values("standard", "gold", "vip").Immutable().Filter(),
 		z0.Enum("priority").Values("p1", "p2", "p3").Optional().Strict().Filter(),
-		z0.Time("respond_due_at").Optional().Strict().Filter().Comment("When the ticket must be answered: set by prioritize, read by the flow support-escalate."),
+		z0.Time("respond_due_at").Label("Answer by").Optional().Strict().Filter().Comment("When the ticket must be answered: set by prioritize, read by the flow support-escalate."),
 		z0.Enum("category").Values("billing", "technical", "legal", "refund", "other").Optional().Strict().Filter(),
 		z0.Enum("status").Values("new", "replied", "escalated").Default("new").Strict().Filter(),
 	}
@@ -56,7 +56,7 @@ func (Lead) Fields() []z0.Field {
 		z0.Email("email").MaxLen(254).Filter().Immutable(),
 		z0.String("email_domain").GeneratedAs(`{"split_part":[{"ref":"$record.email"},"@",2]}`).Comment("The part of the address after the @, in lower case: an Email is kept so."),
 		z0.Int("company_size").Min(0).Comment("People at the company, as the form declares it."),
-		z0.Int("budget_k").Min(0).Default(0).Comment("The budget the form declares, in thousands."),
+		z0.Int("budget_k").Label("Budget in thousands").Min(0).Default(0).Comment("The budget the form declares, in thousands."),
 		z0.Int("score").GeneratedAs(`{"+":[{"min":[{"ref":"$record.company_size"},50]},{"min":[{"ref":"$record.budget_k"},50]}]}`).Comment("0 to 100: the sum of the criteria, computed by the database."),
 		z0.Enum("segment").Values("b2c", "b2b", "enterprise").Optional().Strict().Filter(),
 		z0.Enum("status").Values("new", "contacted", "qualified").Default("new").Strict().Filter(),
@@ -97,6 +97,9 @@ func (SalesRep) Actions() []z0.Action {
 
 // FreeMailDomain is a domain of free mail (gmail.com): a lead whose address is at one is a consumer (b2c).
 type FreeMailDomain struct{ z0.Schema }
+
+// Comment is what the list is called.
+func (FreeMailDomain) Comment() string { return "Domains of free mail" }
 
 // Fields of a domain.
 func (FreeMailDomain) Fields() []z0.Field {

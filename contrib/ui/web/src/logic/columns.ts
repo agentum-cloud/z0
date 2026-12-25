@@ -26,9 +26,23 @@ export interface Column {
  * The rows decide only whether there is a column at all. `_fields` lists a masked field too, but the rows have no member for it, so a column of empty
  * cells would only say that something is hidden. `first` are the fields the first page of the list holds, whatever the filters are now, and decide what is
  * drawn at first, at most `most` of the resource's own; a field that only a later page holds is offered (`seen`) and moves nothing.
+ *
+ * `said` are the columns the application names, which then come before all others, in its order, and are the ones that are drawn, at most `most` of them. The
+ * first that is drawn leads, whatever it is. One that no row holds is no column, as above; when none is held the list is as if nothing were said.
  */
-export function listColumns(fields: readonly FieldDoc[], first: ReadonlySet<string>, seen: ReadonlySet<string> = first, most = MAX_COLUMNS): readonly Column[] {
-  const can = fields.filter((field) => field.writeOnly !== true && (field.title === true || !NOT_FOR_A_TABLE.has(field.type)) && (first.has(field.name) || seen.has(field.name)))
+export function listColumns(fields: readonly FieldDoc[], first: ReadonlySet<string>, seen: ReadonlySet<string> = first, most = MAX_COLUMNS, said: readonly string[] = []): readonly Column[] {
+  const usual = usualColumns(fields, first, seen, most, said)
+  const named = said.flatMap((name) => usual.find(({ field }) => field.name === name)?.field ?? [])
+  const drawn = named.filter(({ name }) => first.has(name)).slice(0, most)
+  const [lead] = drawn
+  if (lead === undefined) return usual
+  const others = usual.map(({ field }) => field).filter((field) => !named.includes(field))
+  return [lead, ...named.filter((field) => field !== lead), ...others].map((field) => ({ field, shown: drawn.includes(field) }))
+}
+
+/** The columns of a list of which the application says nothing; a kind that is none is one when it is `said`. */
+function usualColumns(fields: readonly FieldDoc[], first: ReadonlySet<string>, seen: ReadonlySet<string>, most: number, said: readonly string[]): readonly Column[] {
+  const can = fields.filter((field) => field.writeOnly !== true && (field.title === true || said.includes(field.name) || !NOT_FOR_A_TABLE.has(field.type)) && (first.has(field.name) || seen.has(field.name)))
   const early = can.filter((field) => first.has(field.name))
   const lead = early.find((field) => field === titleField(fields) && canName(field)) ?? early.find(canName) ?? early.find(canLead) ?? early[0] ?? can[0]
   const rest = can.filter((field) => field !== lead)

@@ -14,7 +14,7 @@ import { App } from './app'
 import type { UIConfig } from './config'
 import { navigate } from './router'
 
-const config: UIConfig = { ...golden, menus: [{ group: '', system: false, links: [{ path: '/orders', label: 'Orders', one: 'order' }, { path: '/customers', label: 'Customers', one: 'customer' }] }] }
+const config: UIConfig = { ...golden, menus: [{ group: '', icon: '', system: false, links: [{ path: '/orders', label: 'Orders', one: 'order' }, { path: '/customers', label: 'Customers', one: 'customer' }] }] }
 
 const id = exchanges.record.response.body.id
 type Doc = Record<string, unknown> & { _controls: Record<string, object> }

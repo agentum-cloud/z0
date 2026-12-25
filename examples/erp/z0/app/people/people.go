@@ -84,6 +84,9 @@ func (OnboardingTask) Actions() []z0.Action {
 // ItTicket is a request to IT for a new employee (a laptop).
 type ItTicket struct{ z0.Schema }
 
+// Comment is what the list is called.
+func (ItTicket) Comment() string { return "IT tickets" }
+
 // Fields of a ticket.
 func (ItTicket) Fields() []z0.Field {
 	return []z0.Field{z0.String("item").MaxLen(100).Title(), z0.Enum("status").Values("open", "closed").Default("open").Strict().Filter()}
@@ -148,7 +151,7 @@ type GroupMember struct{ z0.Schema }
 func (GroupMember) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("team").MaxLen(50).Filter().Immutable(),
-		z0.Time("enrol_due_at").Optional().Comment("For mfa-required: when the reminder goes to a member with no second factor yet."),
+		z0.Time("enrol_due_at").Label("Reminder").Optional().Comment("For mfa-required: when the reminder goes to a member with no second factor yet."),
 	}
 }
 

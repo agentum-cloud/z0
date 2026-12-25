@@ -61,7 +61,7 @@ type Product struct{ z0.Schema }
 // Fields of a product.
 func (Product) Fields() []z0.Field {
 	return []z0.Field{
-		z0.String("sku").MaxLen(40).Unique().Filter(),
+		z0.String("sku").Label("SKU").MaxLen(40).Unique().Filter(),
 		z0.String("name").MaxLen(200).Title(),
 		z0.Decimal("price", 12, 2),
 		z0.Bool("active").Default(true).Filter(),

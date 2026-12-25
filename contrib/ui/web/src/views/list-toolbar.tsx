@@ -11,7 +11,7 @@ import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../components/ui/collapsible'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '../components/ui/command'
-import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '../components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '../components/ui/dropdown-menu'
 import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popover'
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from '../components/ui/sheet'
 import { Choices } from '../components/choices'
@@ -19,7 +19,7 @@ import { t } from '../i18n'
 import type { Basis } from '../logic/list'
 import type { Column } from '../logic/columns'
 import { fieldLabel } from '../logic/fields'
-import { labelOf, useLabels } from '../logic/refs'
+import { labelOf, textOfLabel, useLabels } from '../logic/refs'
 import { type Facet, type Op, type Query, chosen, describe, offered, refChoices, searchFacets, searchOf, setSort, setTests, sortChoices, sortKeys, sorting, testsOf, usualSort } from '../logic/search'
 import { layerOf, setLayer, useStep } from '../router'
 
@@ -59,8 +59,7 @@ function useNames(facets: readonly Facet[], query: Query): EditorProps['nameOf']
   const labels = useLabels(want)
   return (facet, id) => {
     const from = refChoices(facet)
-    const label = from === undefined ? undefined : labelOf(labels, from.href, id)
-    return label?.state === 'known' ? label.text : t(label?.state === 'pending' ? 'list.loading' : 'ref.unavailable')
+    return textOfLabel(from === undefined ? { state: 'unavailable' } : labelOf(labels, from.href, id))
   }
 }
 
@@ -312,10 +311,12 @@ interface ColumnMenuProps {
   columns: readonly Column[]
   visible: ReadonlySet<string>
   onColumn: (name: string, visible: boolean) => void
+  /** Shows the columns the list begins with again; undefined while it has them. */
+  onUsual: (() => void) | undefined
 }
 
 /** Which columns the table draws, for as long as the page is open. The first cannot go: it is the way to the record. */
-export function ColumnMenu({ columns, visible, onColumn }: ColumnMenuProps) {
+export function ColumnMenu({ columns, visible, onColumn, onUsual }: ColumnMenuProps) {
   const others = columns.slice(1)
   if (others.length === 0) return null
   return (
@@ -343,6 +344,14 @@ export function ColumnMenu({ columns, visible, onColumn }: ColumnMenuProps) {
             <bdi>{fieldLabel(field)}</bdi>
           </DropdownMenuCheckboxItem>
         ))}
+        {onUsual !== undefined && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem inset onSelect={onUsual}>
+              {t('list.columns-reset')}
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   )

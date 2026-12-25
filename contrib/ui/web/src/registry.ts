@@ -4,7 +4,6 @@
 // The one place that says which resource has a screen of its own; every other is drawn by the general ones (views/List.tsx, views/Record.tsx). It is by the
 // name of the list in the address, which is core's own for these and the same in every app.
 import type { ComponentType } from 'react'
-import type { MenuConfig } from './config'
 import { ApprovalView, ApprovalsView } from './views/approval'
 import { FlowView, FlowsView } from './views/flow'
 import { RunView, RunsView } from './views/flow-run'
@@ -38,5 +37,5 @@ const VIEWS: Readonly<Record<string, Views>> = {
 
 const NONE: Views = {}
 
-/** A list of the application's own is drawn by the general screens, also when it is called as one of these is: an app without the module of the settings may have its own. */
-export const viewsOf = (plural: string, menus: readonly MenuConfig[]): Views => (Object.hasOwn(VIEWS, plural) && !menus.some(({ system, links }) => !system && links.some(({ path }) => path === `/${plural}`)) ? (VIEWS[plural] ?? NONE) : NONE)
+/** A list of the application's own (`own` has their paths) is drawn by the general screens, also when it is called as one of these is: an app without the module of the settings may have its own. */
+export const viewsOf = (plural: string, own: ReadonlySet<string>): Views => (Object.hasOwn(VIEWS, plural) && !own.has(`/${plural}`) ? (VIEWS[plural] ?? NONE) : NONE)

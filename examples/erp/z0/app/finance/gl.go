@@ -147,6 +147,9 @@ func (CloseTask) Actions() []z0.Action {
 // FxRate is the closing rate of a currency for a period: the close revalues each currency that has one.
 type FxRate struct{ z0.Schema }
 
+// Comment is what the list is called.
+func (FxRate) Comment() string { return "FX rates" }
+
 // Fields of a rate.
 func (FxRate) Fields() []z0.Field {
 	return []z0.Field{z0.String("currency").MaxLen(3).Filter(), z0.Decimal("rate", 18, 8)}

@@ -77,6 +77,34 @@ describe('listColumns', () => {
     expect(drawn(later)).toEqual(['name', 'town'])
   })
 
+  describe('of which the application names some', () => {
+    const fields = [field('number', 'string', { title: true }), field('body', 'text'), field('pin', 'string', { writeOnly: true }), field('total', 'int'), field('customer_id', 'ref')]
+    const rows = new Set(['number', 'body', 'pin', 'total', 'customer_id', 'updated_at', 'created_at'])
+    const said = (columns: readonly string[], first = rows, most = columns.length, seen = first) => listColumns(fields, first, seen, most, columns)
+
+    it('draws those in their order, whatever leads and whatever its kind, and offers the others behind them', () => {
+      const columns = said(['customer_id', 'body', 'created_at', 'number'])
+      expect(drawn(columns)).toEqual(['customer_id', 'body', 'created_at', 'number'])
+      expect(names(columns)).toEqual(['customer_id', 'body', 'created_at', 'number', 'total', 'updated_at'])
+    })
+
+    it('draws as many of them as there is room for', () => {
+      expect(drawn(said(['total', 'number', 'customer_id'], rows, 2))).toEqual(['total', 'number'])
+    })
+
+    it('has none that no row holds, for it is hidden from this person or gone, and never a secret; with none left it is as usual', () => {
+      const masked = new Set(['number', 'total'])
+      expect(drawn(said(['customer_id', 'total', 'pin', 'gone', 'number'], masked))).toEqual(['total', 'number'])
+      expect(listColumns(fields, masked, masked, 1, ['customer_id'])).toEqual(listColumns(fields, masked, masked, 1))
+    })
+
+    it('begins with one that is drawn, when the first is held by a later page only', () => {
+      const columns = said(['customer_id', 'total'], new Set(['number', 'total']), 2, new Set(['number', 'total', 'customer_id']))
+      expect(names(columns)).toEqual(['total', 'customer_id', 'number'])
+      expect(drawn(columns)).toEqual(['total'])
+    })
+  })
+
   it('has no column when there is no row', async () => {
     const { fields } = await page('list-page-1')
     expect(listColumns(fields, new Set())).toEqual([])

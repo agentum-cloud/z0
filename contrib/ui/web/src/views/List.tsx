@@ -18,6 +18,7 @@ import { MAX_COLUMNS, listColumns } from '../logic/columns'
 import { clip } from '../logic/fields'
 import { type Listed, type Place, placeAfter, placesOf, readList } from '../logic/list'
 import { useLoad } from '../logic/load'
+import { saidOf } from '../logic/names'
 import { latestRows } from '../logic/rows'
 import { NOTHING, type Query, nextSort, paramLabel, queryOf, readAddress, setCursor, setSort, sortKeys, sortText, sorting, writeAddress } from '../logic/search'
 import { keep, visitOf } from '../logic/visit'
@@ -43,12 +44,16 @@ function changeOf(step: Step): unknown {
   return typeof step.note === 'object' && step.note !== null && 'change' in step.note ? step.note.change : undefined
 }
 
+const NONE: readonly string[] = []
+
 /**
  * The list of a resource. What it shows is what its address says, and nothing else says it. `title` is what the menu calls the list, and `one` a record of it.
  * `at` is the path of the page of the application it stands on, whose address then says it; without one the page is the list's own.
+ * It has the columns the application names, where it names some (`saidOf`).
  */
 export function List({ plural, title, one, at }: { plural: string; title: string; one: string; at?: string }) {
   const hm = useHypermedia()
+  const said = saidOf(hm).get(`/${plural}`)?.columns ?? NONE
   const visit = visitOf(hm)
   const prefix = use(PrefixContext)
   const step = useStep()
@@ -110,12 +115,18 @@ export function List({ plural, title, one, at }: { plural: string; title: string
   }
 
   const [chosen, setChosen] = useState(() => visit.columns.get(path) ?? {})
-  const columns = useMemo(() => (basis === undefined ? [] : listColumns(basis.fields, basis.first, basis.seen, MAX_COLUMNS - (room === 'few' ? 2 : room === 'some' ? 1 : 0))), [basis, room])
-  const visible = useMemo(() => new Set(columns.filter(({ field, shown: first }) => chosen[field.name] ?? first).map(({ field }) => field.name)), [columns, chosen])
+  const most = room === 'few' ? MAX_COLUMNS - 2 : room === 'some' ? MAX_COLUMNS - 1 : said.length > 0 ? said.length : MAX_COLUMNS // (where there is room, all the application names)
+  const columns = useMemo(() => (basis === undefined ? [] : listColumns(basis.fields, basis.first, basis.seen, most, said)), [basis, most, said])
+  // the first is always there: it is the way to the record, and what the person hid of another day may lead now
+  const visible = useMemo(() => new Set(columns.filter(({ field, shown: first }, i) => i === 0 || (chosen[field.name] ?? first)).map(({ field }) => field.name)), [columns, chosen])
   const onColumn = (name: string, on: boolean) => {
     const next = { ...chosen, [name]: on }
     visit.columns.set(path, next)
     setChosen(next)
+  }
+  const onUsual = columns.every(({ field, shown: first }) => visible.has(field.name) === first) ? undefined : () => {
+    visit.columns.delete(path)
+    setChosen({})
   }
 
   const busy = loaded.state === 'loading' && page !== undefined
@@ -150,7 +161,7 @@ export function List({ plural, title, one, at }: { plural: string; title: string
                 <X aria-hidden="true" />
               </Button>
             )}
-            {rows.length > 0 && <ColumnMenu columns={columns} visible={visible} onColumn={onColumn} />}
+            {rows.length > 0 && <ColumnMenu columns={columns} visible={visible} onColumn={onColumn} onUsual={onUsual} />}
           </>
         )}
         {basis?.create === true && <NewLink plural={plural} one={one} short={narrow} />}

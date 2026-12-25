@@ -6,6 +6,7 @@
 // An id the read does not return (outside the viewer's rows, deleted, or a target that refuses the list) is "Unavailable": nothing of the id is shown. A
 // record that it does return and that has no name is the word for one of its list and the first characters of its id, as on its own page.
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
+import { t } from '../i18n'
 import type { FieldDoc, Hypermedia, RefOptions } from '../sdk'
 import { useHypermedia } from './client'
 import { idOf, member, textOfName } from './fields'
@@ -102,6 +103,9 @@ export function labelOf(labels: Labels, href: string, id: string): Label {
   const text = target.get(id)
   return text === undefined ? { state: 'unavailable' } : { state: 'known', text }
 }
+
+/** A label as a text: the name, or in words why there is none. */
+export const textOfLabel = (label: Label): string => (label.state === 'known' ? label.text : t(label.state === 'pending' ? 'list.loading' : 'ref.unavailable'))
 
 /**
  * The names of these ids. The names read so far are kept while the page is open (names.ts), so a page that is loaded after another asks only for the ids it has not

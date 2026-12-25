@@ -9,21 +9,24 @@
   "logout": "/end_session",
   "account": "/account",
   "assets": ["/app-assets/index-0123abcd.js", "/app-assets/index-4567ef01.css"],
+  "empty": false,
   "resources": {
     "purchase_order": {
-      "columns": ["number", "supplier", "total", "status"],
+      "link": { "path": "/purchase_orders", "label": "Purchase orders", "one": "purchase order" },
+      "columns": ["number", "supplier_id", "total", "status"],
       "groups": [
-        { "label": "Header", "members": ["supplier", "date", "currency"] },
+        { "label": "Header", "members": ["supplier_id", "date", "currency"] },
         { "label": "Notes", "members": ["note"] }
       ],
       "lines": [{ "edge": "lines", "columns": ["product", "quantity", "price"] }],
       "widgets": { "note": "textarea" },
-      "hidden": false
+      "hidden": false,
+      "system": false
     }
   },
   "menus": [
-    { "group": "Operations", "system": false, "links": [{ "path": "/purchase_orders", "label": "Purchase orders", "one": "purchase order" }] },
-    { "group": "", "system": true, "links": [{ "path": "/decisions", "label": "Decisions", "one": "decision" }] }
+    { "group": "Operations", "icon": "cart", "system": false, "links": [{ "path": "/purchase_orders", "label": "Purchase orders", "one": "purchase order" }] },
+    { "group": "", "icon": "", "system": true, "links": [{ "path": "/decisions", "label": "Decisions", "one": "decision" }] }
   ],
   "pages": [{ "path": "/reports", "title": "Reports" }],
   "slots": [{ "name": "shell.header.end", "components": ["clock"] }],

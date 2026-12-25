@@ -18,7 +18,7 @@ func (Contract) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("subject").MaxLen(200).Optional().Title().Comment("What is agreed, in a few words: the contract is called by it."),
 		z0.Decimal("value", 14, 2).Check(`{"field":"value","gte":0}`),
-		z0.Bool("non_standard").Default(false).Comment("Terms off the company's template: the approval needs a legal review."),
+		z0.Bool("non_standard").Label("Terms of its own").Default(false).Comment("Terms off the company's template: the approval needs a legal review."),
 		z0.Time("ends_at").Filter(),
 		z0.Enum("status").Values("draft", "submitted", "approved", "signed").Default("draft").Strict().Filter(),
 		z0.Enum("renewal").Values("no", "due").Default("no").Strict().Filter(),
@@ -48,7 +48,7 @@ type SignatureRequest struct{ z0.Schema }
 // Fields of a signature request.
 func (SignatureRequest) Fields() []z0.Field {
 	return []z0.Field{
-		z0.String("ref").MaxLen(64).Optional().Strict(),
+		z0.String("ref").Label("Reference").MaxLen(64).Optional().Strict(),
 		z0.Enum("status").Values("pending", "sent", "signed").Default("pending").Strict().Filter(),
 	}
 }

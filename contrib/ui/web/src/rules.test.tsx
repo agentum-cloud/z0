@@ -29,8 +29,8 @@ const config: UIConfig = {
   ...golden,
   user: { ...golden.user, id: ME },
   menus: [
-    { group: '', system: false, links: [{ path: '/quotes', label: 'Quotes', one: 'quote' }, { path: '/customers', label: 'Customers', one: 'customer' }] },
-    { group: '', system: true, links: [{ path: '/approval_requests', label: 'Approvals', one: 'request for approval' }, { path: '/decisions', label: 'Rules', one: 'rule' }, { path: '/users', label: 'Users', one: 'user' }] },
+    { group: '', icon: '', system: false, links: [{ path: '/quotes', label: 'Quotes', one: 'quote' }, { path: '/customers', label: 'Customers', one: 'customer' }] },
+    { group: '', icon: '', system: true, links: [{ path: '/approval_requests', label: 'Approvals', one: 'request for approval' }, { path: '/decisions', label: 'Rules', one: 'rule' }, { path: '/users', label: 'Users', one: 'user' }] },
   ],
 }
 

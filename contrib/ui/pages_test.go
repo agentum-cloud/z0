@@ -179,12 +179,13 @@ func TestThePageConfigNamesTheFilesAndEachIsServedImmutable(t *testing.T) {
 		Prefix    string                     `json:"prefix"`
 		API       string                     `json:"api"`
 		Assets    []string                   `json:"assets"`
+		Empty     bool                       `json:"empty"`
 		Resources map[string]json.RawMessage `json:"resources"`
 	}
 	if err := json.Unmarshal([]byte(m[1]), &c); err != nil {
 		t.Fatalf("the config is not JSON: %v\n%s", err, m[1])
 	}
-	if c.Version != 1 || c.Prefix != "/app" || c.API != "/app/api" || len(c.Resources) != 2 || c.Resources["ui_theme"] == nil {
+	if c.Version != 1 || c.Prefix != "/app" || c.API != "/app/api" || !c.Empty || c.Resources == nil { // (the theme is the module's own, not a resource of the application)
 		t.Errorf("the config is %s", m[1])
 	}
 	var named []string

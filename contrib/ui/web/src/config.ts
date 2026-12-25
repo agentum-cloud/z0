@@ -18,11 +18,15 @@ export interface LinesConfig {
 }
 
 export interface ResourceConfig {
+  /** Its list, which the menu may not have. */
+  link: LinkConfig
   columns: string[]
   groups: GroupConfig[]
   lines: LinesConfig[]
   widgets: Record<string, string>
   hidden: boolean
+  /** It is not the application's own: it stands with the system's. */
+  system: boolean
 }
 
 export interface LinkConfig {
@@ -34,6 +38,8 @@ export interface LinkConfig {
 
 export interface MenuConfig {
   group: string
+  /** The name of its icon (locales/icons.json), or the empty text. */
+  icon: string
   /** The group of what is not the application's own (core's, a module's): the shell draws it last and closed. */
   system: boolean
   links: LinkConfig[]
@@ -76,6 +82,9 @@ export interface UIConfig {
   /** A path of the application with the person's own account; absent when the application gave none. */
   account?: string
   assets: string[]
+  /** The application has no resource of its own. */
+  empty: boolean
+  /** Those this person may list, by name. */
   resources: Record<string, ResourceConfig>
   menus: MenuConfig[]
   pages: PageConfig[]
@@ -163,11 +172,13 @@ function lines(value: unknown, at: string): LinesConfig {
 function resource(value: unknown, at: string): ResourceConfig {
   const o = object(value, at)
   return {
+    link: link(o['link'], `${at}.link`),
     columns: texts(o['columns'], `${at}.columns`),
     groups: list(o['groups'], `${at}.groups`, group),
     lines: list(o['lines'], `${at}.lines`, lines),
     widgets: textMap(o['widgets'], `${at}.widgets`),
     hidden: flag(o['hidden'], `${at}.hidden`),
+    system: flag(o['system'], `${at}.system`),
   }
 }
 
@@ -178,7 +189,7 @@ function link(value: unknown, at: string): LinkConfig {
 
 function menu(value: unknown, at: string): MenuConfig {
   const o = object(value, at)
-  return { group: text(o['group'], `${at}.group`), system: flag(o['system'], `${at}.system`), links: list(o['links'], `${at}.links`, link) }
+  return { group: text(o['group'], `${at}.group`), icon: text(o['icon'], `${at}.icon`), system: flag(o['system'], `${at}.system`), links: list(o['links'], `${at}.links`, link) }
 }
 
 function user(value: unknown, at: string): UserConfig {
@@ -231,6 +242,7 @@ export function parseConfig(source: string): UIConfig {
     ...(logout === undefined ? {} : { logout }),
     ...(account === undefined ? {} : { account }),
     assets: texts(o['assets'], 'assets'),
+    empty: flag(o['empty'], 'empty'),
     resources: table(Object.entries(object(o['resources'], 'resources')).map(([name, entry]) => [name, resource(entry, `resources.${name}`)] as const)),
     menus: list(o['menus'], 'menus', menu),
     pages: list(o['pages'], 'pages', page),

@@ -17,7 +17,7 @@ import (
 type StockMove struct{ z0.Schema }
 
 // Fields of a move.
-func (StockMove) Fields() []z0.Field { return []z0.Field{z0.Int("qty")} }
+func (StockMove) Fields() []z0.Field { return []z0.Field{z0.Int("qty").Label("Quantity")} }
 
 // Edges: the product moved.
 func (StockMove) Edges() []z0.Edge { return []z0.Edge{z0.To("product", master.Product{})} }
@@ -53,7 +53,7 @@ func (StockLevel) Fields() []z0.Field {
 	return []z0.Field{
 		z0.Int("on_hand").Generated().Comment("The sum of the product's live moves, kept by the database."),
 		z0.Int("reorder_point").Min(0).Comment("A move that takes on hand from above it to it or below reorders."),
-		z0.Int("reorder_qty").Min(1),
+		z0.Int("reorder_qty").Label("Reorder quantity").Min(1),
 		z0.String("last_move").MaxLen(36).Optional().Comment("The last move, set by its Hook."),
 	}
 }
@@ -65,7 +65,7 @@ func (StockLevel) Edges() []z0.Edge { return []z0.Edge{z0.To("product", master.P
 type Reorder struct{ z0.Schema }
 
 // Fields of a reorder.
-func (Reorder) Fields() []z0.Field { return []z0.Field{z0.Int("qty").Min(1)} }
+func (Reorder) Fields() []z0.Field { return []z0.Field{z0.Int("qty").Label("Quantity").Min(1)} }
 
 // Edges: the level that crossed.
 func (Reorder) Edges() []z0.Edge { return []z0.Edge{z0.To("stock_level", StockLevel{})} }

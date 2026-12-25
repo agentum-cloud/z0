@@ -14,7 +14,7 @@ import { App } from './app'
 import type { UIConfig } from './config'
 import { navigate } from './router'
 
-const config: UIConfig = { ...golden, menus: [{ group: '', system: false, links: [{ path: '/orders', label: 'Orders', one: 'order' }, { path: '/customers', label: 'Customers', one: 'customer' }] }] }
+const config: UIConfig = { ...golden, menus: [{ group: '', icon: '', system: false, links: [{ path: '/orders', label: 'Orders', one: 'order' }, { path: '/customers', label: 'Customers', one: 'customer' }] }] }
 
 type Members = Record<string, unknown>
 const order = exchanges.record.response.body // SO-1, new, version 1, of a customer
@@ -45,12 +45,13 @@ interface Service {
   fields?: readonly object[]
   controls?: object
   mark?: string
+  groups?: UIConfig['resources'][string]['groups']
 }
 
 const bodyOf = ({ init: { body } }: Asked) => (typeof body === 'string' ? (JSON.parse(body) as unknown) : body)
 
 /** Opens a page of an app whose writes are answered by `write`; the order reads as `read()` says, and a new one takes `fields`. */
-function open(path: string, { write = () => ({ body: order }), read = () => order, fields = list._fields, controls = {}, mark = config.user.mark }: Service = {}) {
+function open(path: string, { write = () => ({ body: order }), read = () => order, fields = list._fields, controls = {}, mark = config.user.mark, groups = [] }: Service = {}) {
   window.history.replaceState(null, '', `/app${path}`)
   let n = 0
   const { transport, asked } = serve((a) => {
@@ -64,7 +65,8 @@ function open(path: string, { write = () => ({ body: order }), read = () => orde
     }
     return collectionOf(a.path, CUSTOMER_FIELDS, [])
   })
-  render(<App config={{ ...config, user: { ...config.user, mark } }} transport={transport} />)
+  const resources = { order: { link: { path: '/orders', label: 'Orders', one: 'order' }, columns: [], groups, lines: [], widgets: {}, hidden: false, system: false } }
+  render(<App config={{ ...config, resources, user: { ...config.user, mark } }} transport={transport} />)
   const sent = () => asked.filter((a) => a.init.method !== 'GET')
   return { asked, sent, bodies: () => sent().map(bodyOf), keys: () => sent().map((a) => new Headers(a.init.headers).get('Idempotency-Key')) }
 }
@@ -1024,4 +1026,47 @@ it('no address and no hash fills in or sends a form', async () => {
   expect(value(await field('Number'))).toBe('')
   await settled(50)
   expect(sent()).toEqual([])
+})
+
+describe('the groups an application has made', () => {
+  const groups = [
+    { label: 'Whom it is for', members: ['contact', 'customer_id'] },
+    { label: 'What nobody here may see', members: ['salary'] }, // (masked from this person: the documents they read have no such field)
+    { label: 'Money', members: ['total'] },
+  ]
+  /** What stands under each heading of the page, by the labels in `of`. */
+  const under = (of: string) => screen.getAllByRole('heading', { level: 2 }).map((h) => [h.textContent, [...(h.closest('section, [data-slot="card"]')?.querySelectorAll(of) ?? [])].map((e) => e.firstElementChild?.textContent)])
+
+  it('are the parts of the record and of its form, the same ones; what is in none comes last, and one with nothing in it is not there', async () => {
+    open(`/orders/${id}`, { groups })
+    await screen.findByRole('link', { name: 'Ada' })
+    expect(under('dt')).toEqual([
+      ['Whom it is for', ['Contact', 'Customer']],
+      ['Money', ['Total']],
+      ['Other', ['Number', 'Status']],
+      ['About this record', ['Id', 'Created', 'Updated', 'Version']],
+    ])
+    cleanup()
+    open(NEW, { groups })
+    await field(/^Number/)
+    const asked = under('label')
+    expect(asked.map(([heading]) => heading)).toEqual(['Whom it is for', 'Money', 'Other'])
+    expect(asked.slice(0, 2)).toEqual([['Whom it is for', ['Contact', 'Customer']], ['Money', ['Total']]])
+    expect(document.activeElement).toBe(await field(/^Contact/)) // the first that is drawn
+    cleanup()
+    open(EDIT, { groups: groups.slice(1, 2) }) // of no group there is anything: the form is as it is without
+    await field(/^Number/)
+    expect(screen.queryAllByRole('heading', { level: 2 })).toEqual([])
+  })
+
+  it('are no place for a fault to hide in: the focus goes to the first there is, in the last group too', async () => {
+    const { sent } = open(NEW, { groups })
+    await customer('Ada', 'Ada')
+    await press('Create')
+    const number = await field(/^Number/)
+    await waitFor(() => { expect(document.activeElement).toBe(number) })
+    expect(faultOf(number)[0]).toBe('true')
+    expect(number.closest('section')?.querySelector('h2')?.textContent).toBe('Other')
+    expect(sent()).toEqual([])
+  })
 })

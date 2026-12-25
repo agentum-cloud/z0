@@ -33,7 +33,8 @@ An ERP on z0, built to measure z0 as shipped: twenty cases of an ERP, every rule
 - `z0/app/<module>/`: one package per business module, its schemas and its `seed/*.json` (tables and seed flows). `go generate` runs
   `z0 generate ./z0/app/...`, which writes `z0/app/schemas_gen.go`: `app.All` and `app.Seed`, one `WithSeed` per seed file. Never edit it by hand.
 - `z0/app/app.go`: the assembly `main.go` and the tests share: the identity module as the authorization server (`app.Identity`), the
-  resources (`app.Schemas`), the plugins (identity, audit, settings, mail: `app.Plugins`) and the pages of z0 UI at `/app` (`app.Screens`).
+  resources (`app.Schemas`) and the plugins (identity, audit, settings, mail: `app.Plugins`).
+- `z0/app/screens.go`: z0 UI at `/app` (`app.Screens`): the groups of the menu, the columns of the lists and the sections of the records.
 - `z0/app/seed/identity.json`: the tables of identity's resources (user, api_key, mail, oauth_client, oauth_grant, signing_key,
   client_metadata) and the three static clients: `erp-web` (the staff, mode `invitation_only`), `erp-shop` (the customers, mode `open`) and
   `erp-assistant` (ceiling `agent`, a person's consent by a code grant).

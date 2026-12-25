@@ -1,10 +1,10 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// The colour mode the person chose: `light`, `dark` or `system` (the device decides). It is kept in the cookie `z0_mode`, which this file
-// writes and the server reads when it serves the page (the class of `<html>`). The cookie is a preference, never a credential: it is not
-// HttpOnly so that the page can read it, it lives one year, and it is sent under the prefix of the pages only. The second file of the page
-// that touches `document.cookie` (eslint.config.js).
+// What a person has set of the page itself, each in a cookie that this file writes. The colour mode, `light`, `dark` or `system` (the device decides), is in
+// `z0_mode`, which the server reads when it serves the page (the class of `<html>`); the groups of the menu that were left open are in `z0_menu`, which only the
+// page reads. A cookie of these is a preference, never a credential: it is not HttpOnly so that the page can read it, it lives one year, and it is sent under
+// the prefix of the pages only. The second file of the page that touches `document.cookie` (eslint.config.js).
 export const MODES = ['light', 'dark', 'system'] as const
 export type Mode = (typeof MODES)[number]
 
@@ -13,7 +13,7 @@ const YEAR = String(365 * 24 * 60 * 60)
 
 const isMode = (value: string | undefined): value is Mode => MODES.some((mode) => mode === value)
 
-/** The value of a cookie the page may read: the mode, and whether the sidebar is open (`sidebar_state`, which the shadcn sidebar writes). */
+/** The value of a cookie the page may read: one of this file, and whether the sidebar is open (`sidebar_state`, which the shadcn sidebar writes). */
 export function readCookie(cookie: string): string | undefined {
   return document.cookie
     .split(';')
@@ -51,9 +51,32 @@ export function watchDevice(root: HTMLElement = document.documentElement): () =>
   }
 }
 
-/** Remembers the mode for a year under the prefix of the pages, and applies it. */
-export function setMode(mode: Mode, prefix: string): void {
+/** Keeps a preference for a year under the prefix of the pages. */
+function keepCookie(name: string, value: string, prefix: string): void {
   const secure = location.protocol === 'https:' ? '; Secure' : ''
-  document.cookie = `${COOKIE}=${mode}; Path=${prefix}; Max-Age=${YEAR}; SameSite=Lax${secure}`
+  document.cookie = `${name}=${value}; Path=${prefix}; Max-Age=${YEAR}; SameSite=Lax${secure}`
+}
+
+/** Remembers the mode, and applies it. */
+export function setMode(mode: Mode, prefix: string): void {
+  keepCookie(COOKIE, mode, prefix)
   applyMode(mode)
+}
+
+const MENU = 'z0_menu'
+
+/**
+ * The groups of the menu this person has left open, by their place in their menu. They are of the person whose mark (`user.mark`) is written with them, and
+ * nobody else's: another menu has other groups at those places. No name of a group is written, for the browser keeps it after the person has gone.
+ */
+export function readOpenGroups(mark: string): ReadonlySet<number> {
+  const [of, ...places] = (readCookie(MENU) ?? '').split('.')
+  return new Set(of === mark ? places.map(Number).filter(Number.isInteger) : [])
+}
+
+export function keepOpenGroup(mark: string, place: number, open: boolean, prefix: string): void {
+  const places = new Set(readOpenGroups(mark))
+  if (open) places.add(place)
+  else places.delete(place)
+  keepCookie(MENU, [mark, ...places].join('.'), prefix)
 }

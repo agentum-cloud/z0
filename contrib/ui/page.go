@@ -4,7 +4,6 @@
 package ui
 
 import (
-	"errors"
 	"fmt"
 	"io/fs"
 	"slices"
@@ -77,8 +76,7 @@ func (n need) request(p z0.Principal) z0.Request {
 }
 
 // checkPages is what is wrong with the pages of the application; ops are the operations of the schemas New was given, and of core.
-func (u *UI) checkPages(ops []z0.Operation) error {
-	var errs []error
+func (u *UI) checkPages(ops []z0.Operation) (errs []error) {
 	seen := map[string]bool{}
 	for _, p := range u.added {
 		fault := func(format string, a ...any) {
@@ -119,7 +117,7 @@ func (u *UI) checkPages(ops []z0.Operation) error {
 			}
 		}
 	}
-	return errors.Join(errs...)
+	return errs
 }
 
 // pageEntries are the places of the pages in the menu.

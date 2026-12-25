@@ -103,13 +103,15 @@ func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Req
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	c := u.config                                   // a copy: the menu is this person's, and the next request starts from the same config
+	c := u.config // a copy: the menu and the resources are this person's, and the next request starts from the same config
+	c.Resources = map[string]resourceConfig{}
 	if p, ok := z0.PrincipalFrom(r.Context()); ok { // a page is never reached without one
 		c.User = userOf(p)
 		c.User.ID, c.User.Mark = p.Actor, markOf(p)
 		others, pages := system(r)
-		shown := shownTo(r.Context(), p, slices.Concat(pageEntries(pages), u.entries, others), z0.Allowed)
-		c.Menus, c.Pages = menusOf(shown), pagesOf(shown)
+		may := mayOf(r.Context(), p, z0.Allowed)
+		shown := shownTo(slices.Concat(pageEntries(pages), u.entries, others), may)
+		c.Menus, c.Pages, c.Resources = menusOf(shown), pagesOf(shown), u.resourcesFor(may)
 		c.Refused = refused(strings.TrimPrefix(r.URL.Path, u.prefix), pages, c.Pages)
 	}
 	doc, err := marshalConfig(c)

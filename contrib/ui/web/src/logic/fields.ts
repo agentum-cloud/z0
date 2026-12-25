@@ -81,6 +81,26 @@ export function bytes(size: number): string {
   return new Intl.NumberFormat(undefined, { style: 'unit', unit: units[step] ?? 'byte', unitDisplay: step === 0 ? 'long' : 'short', maximumFractionDigits: 1 }).format(size / 1024 ** step)
 }
 
+/** A part of a record or of its form, under a heading; the only one, of a resource whose application names none, has no label. */
+export interface Section<T> {
+  readonly label?: string
+  readonly items: readonly T[]
+}
+
+/**
+ * What is drawn of a record, or asked in its form, in the groups the application has made of its members. A group is there when something of it is: what this
+ * person may not see is not among the items, and a heading over nothing would say that it is hidden. What is in no group comes last, under a word of ours.
+ */
+export function sectionsOf<T>(groups: readonly { readonly label: string; readonly members: readonly string[] }[], items: readonly T[], nameOf: (item: T) => string): readonly Section<T>[] {
+  const named = groups
+    .map(({ label, members }) => ({ label, items: members.flatMap((name) => items.filter((item) => nameOf(item) === name)) }))
+    .filter((section) => section.items.length > 0)
+  const grouped = new Set(named.flatMap((section) => section.items))
+  const others = items.filter((item) => !grouped.has(item))
+  if (others.length === 0) return named
+  return [...named, named.length === 0 ? { items: others } : { label: t('record.other'), items: others }]
+}
+
 export interface Entry {
   readonly field: FieldDoc
   readonly value: unknown

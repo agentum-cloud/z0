@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The names of records other records point at, as far as they were read: one memory for every part of the screen that says one.
+import type { ResourceConfig } from '../config'
 import { t } from '../i18n'
 import { type Doc, type FieldDoc, type Hypermedia, link } from '../sdk'
 import { type Name, recordName, textOf } from './fields'
@@ -27,6 +28,8 @@ export const namesOf = perClient(() => {
 export const onesOf = perClient(() => new Map<string, string>())
 /** What the menu calls each list, by its path. */
 export const titlesOf = perClient(() => new Map<string, string>())
+/** What the application says of each list and of its records (the columns, the groups), by the path of the list, on whatever page they stand. */
+export const saidOf = perClient(() => new Map<string, ResourceConfig>())
 
 /** The path of the list that a link to it, or to one of its records, is of, whatever root the service put in front: `/quotes`. */
 const listIn = (href: string): string => `/${href.split('/').findLast((part) => part !== '' && !/^[0-9a-f-]{36}$/.test(part)) ?? ''}`

@@ -5,17 +5,18 @@
 // place that writes (logic/run.ts), and what was typed in it is never lost without a word: not when somebody else changed the record, not when the session
 // or the connection ended, not by a wrong press.
 import { LoaderCircle } from 'lucide-react'
-import { type ComponentProps, type ReactNode, use, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type ComponentProps, type ReactNode, use, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { toast } from 'sonner'
+import type { GroupConfig } from '../config'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import { useIsMobile } from '../lib/use-mobile'
 import { type Action, differences } from '../logic/actions'
 import { useHypermedia } from '../logic/client'
 import { PersonContext, draftOf, dropDraft, isHidden, keepDraft } from '../logic/drafts'
-import { clip, fieldLabel, fieldOf } from '../logic/fields'
-import { type Held, type Operation, type Values, bodyOf, changedIn, join, placed, resolverOf, slotOf, slotsOf, valuesOf } from '../logic/form'
+import { clip, fieldLabel, fieldOf, sectionsOf } from '../logic/fields'
+import { type Held, type Operation, type Slot, type Values, bodyOf, changedIn, join, placed, resolverOf, slotOf, slotsOf, valuesOf } from '../logic/form'
 import { type Sent, isAgain, runnerOf } from '../logic/run'
 import { guardLeaving } from '../router'
 import { type Control, type Doc, type FieldDoc, type WriteMethod, link } from '../sdk'
@@ -35,6 +36,8 @@ interface FormProps {
   name?: string
   /** What the form asks. */
   fields: readonly FieldDoc[]
+  /** The sections it asks them in; what is in none is asked last. */
+  groups?: readonly GroupConfig[] | undefined
   /** The record that is changed, and every field it is shown with. */
   doc?: Doc
   shown?: readonly FieldDoc[]
@@ -90,9 +93,24 @@ interface Start {
   readonly sent?: Sent | undefined
 }
 
+const NO_GROUPS: readonly GroupConfig[] = []
+
+/** Fields under one heading, which stands beside them where there is room. It does not fold: nothing that is asked is out of sight, nor what is wrong with it. */
+function Part({ label, children }: { label: string; children: ReactNode }) {
+  const id = useId()
+  return (
+    <section aria-labelledby={id} className="grid gap-x-8 gap-y-5 border-t pt-7 first:border-t-0 first:pt-0 @2xl/field-group:grid-cols-[10rem_minmax(0,1fr)]">
+      <h2 id={id} className="font-semibold wrap-anywhere">
+        <bdi>{label}</bdi>
+      </h2>
+      <FieldGroup>{children}</FieldGroup>
+    </section>
+  )
+}
+
 const clashesOf = (theirs: Values, mine: Values): Readonly<Record<string, Clash>> => Object.fromEntries(Object.entries(theirs).map(([name, held]) => [name, { theirs: held, mine: mine[name] ?? '' }]))
 
-export function Form({ draft, operation, name = '', fields, doc, shown = fields, control, again, word, another, makes, away, inDialog = false, onDone, onAway, children }: FormProps) {
+export function Form({ draft, operation, name = '', fields, groups = NO_GROUPS, doc, shown = fields, control, again, word, another, makes, away, inDialog = false, onDone, onAway, children }: FormProps) {
   const runner = runnerOf(useHypermedia())
   const person = use(PersonContext)
   const phone = useIsMobile()
@@ -101,7 +119,9 @@ export function Form({ draft, operation, name = '', fields, doc, shown = fields,
 
   /** The record and the control the form is of now: another version after somebody else has changed it, and no control once it is not offered. */
   const [at, setAt] = useState<{ readonly doc: Doc | undefined; readonly control: Control<WriteMethod> | undefined }>({ doc, control })
-  const slots = useMemo(() => slotsOf(operation, fields, at.doc, at.control?.writable), [operation, fields, at])
+  const sections = useMemo(() => sectionsOf(groups, slotsOf(operation, fields, at.doc, at.control?.writable), ({ field }) => field.name), [groups, operation, fields, at])
+  /** Every field in the order they are drawn in: the first with a fault is the first a person comes to. */
+  const slots = useMemo(() => sections.flatMap(({ items }) => items), [sections])
   const [start] = useState((): Start => {
     const first = valuesOf(slots, doc)
     const kept = draftOf(person, draft)
@@ -337,6 +357,21 @@ export function Form({ draft, operation, name = '', fields, doc, shown = fields,
     }
   }, [])
 
+  const drawn = (slot: Slot) => (
+    <FormField
+      key={slot.field.name}
+      slot={slot}
+      control={form.control}
+      doc={at.doc}
+      collection={(at.doc === undefined ? undefined : link(at.doc, 'collection')) ?? control.href}
+      first={first[slot.field.name] ?? ''}
+      clash={clashes[slot.field.name]}
+      onSending={(sending) => {
+        files.current.add(sending)
+        void sending.finally(() => files.current.delete(sending))
+      }}
+    />
+  )
   const size = phone ? 'lg' : 'default'
   const waits = running || !ready || at.control === undefined
   const isLost = notice?.kind === 'trouble' && notice.trouble.kind === 'lost'
@@ -392,23 +427,18 @@ export function Form({ draft, operation, name = '', fields, doc, shown = fields,
           </div>
         )}
         {operation === 'update' && <p className="text-sm text-muted-foreground">{t('form.whole')}</p>}
-        <div inert={running} className="min-w-0">
+        <div inert={running} className={cn('min-w-0', sections.some(({ label }) => label !== undefined) && 'max-w-4xl!')}>
           <FieldGroup key={round}>
-            {slots.map((slot) => (
-              <FormField
-                key={slot.field.name}
-                slot={slot}
-                control={form.control}
-                doc={at.doc}
-                collection={(at.doc === undefined ? undefined : link(at.doc, 'collection')) ?? control.href}
-                first={first[slot.field.name] ?? ''}
-                clash={clashes[slot.field.name]}
-                onSending={(sending) => {
-                  files.current.add(sending)
-                  void sending.finally(() => files.current.delete(sending))
-                }}
-              />
-            ))}
+            {sections.map(({ label, items }) => {
+              const asked = items.map(drawn)
+              return label === undefined ? (
+                asked
+              ) : (
+                <Part key={items[0]?.field.name} label={label}>
+                  {asked}
+                </Part>
+              )
+            })}
           </FieldGroup>
         </div>
         {/* (at the foot of the page, where the buttons stay in reach however long the form is) */}

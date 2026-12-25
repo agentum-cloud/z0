@@ -48,6 +48,9 @@ type UI struct {
 	added   []page // the pages the application adds, in the order given
 	files   fs.FS  // the application's own build, when built
 	built   bool
+	said    declared // what the application says of its screens, before it is checked
+	own     []string // the application's own resources: those of the schemas that are not the system's
+	hidden  []string // the resources that are left out of the menu
 
 	langs   []language.Tag // the languages the page may be in; the first is the default
 	matcher language.Matcher
@@ -93,8 +96,9 @@ func WithSystem(schemas ...z0.Interface) Option {
 // the target of each of their edges. It checks what it is given and
 // reads the bundle, the embedded one or that of [Bundle], and does nothing else: nothing is opened, no request is made. It fails, naming
 // each fault, for a missing session, a prefix that is not a clean path, a prefix that meets the place of the files of the bundle, an empty
-// name, a breakpoint that is not positive, a nil schema, two schemas of one name, a schema of WithSystem that is not one of schemas, and a [Page] or a
-// [Bundle] that cannot work. Whether the prefix meets a resource or a path of z0 is for z0.New to refuse, as it does for the PagesPrefix of any [z0.Plugin].
+// name, a breakpoint that is not positive, a nil schema, two schemas of one name, a schema of WithSystem that is not one of schemas, a [Page] or a [Bundle]
+// that cannot work, and a name in a [Resource], a [Menu] or a [MenuIcon] that is none, with the nearest one there is. Whether the prefix meets a resource
+// or a path of z0 is for z0.New to refuse, as it does for the PagesPrefix of any [z0.Plugin].
 func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
 	u := &UI{prefix: defaultPrefix, name: defaultName(), narrow: defaultBreakpoint}
 	u.setLanguages(defaultLanguage)
@@ -136,13 +140,13 @@ func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
 		}
 		names = append(names, name)
 	}
-	own := slices.Clone(names)
+	u.own = slices.DeleteFunc(slices.Clone(names), func(name string) bool { _, ours := ownTitles[name]; return ours })
 	for i, s := range u.system {
 		if s == nil || !slices.Contains(names, z0.ResourceName(s)) {
 			errs = append(errs, fmt.Errorf("ui.New: WithSystem: %T (number %d) is not one of the schemas New was given", s, i+1))
 			continue
 		}
-		own = slices.DeleteFunc(own, func(name string) bool { return name == z0.ResourceName(s) })
+		u.own = slices.DeleteFunc(u.own, func(name string) bool { return name == z0.ResourceName(s) })
 	}
 	b, err := defaultBundle()
 	if err == nil && u.built {
@@ -160,20 +164,22 @@ func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
 	if err != nil {
 		errs = append(errs, err)
 	}
+	u.config = newConfig(u.prefix)
+	if !slices.Contains(schemas, nil) { // a nil one is a fault already, and has no operations
+		ops, err := z0.Operations(schemas)
+		if err != nil {
+			errs = append(errs, err)
+		} else {
+			errs = append(errs, u.declare(ops, names)...)
+			errs = append(errs, u.checkPages(ops)...)
+		}
+	}
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)
 	}
-	ops, err := z0.Operations(schemas)
-	if err != nil {
-		return nil, err
-	}
-	if err := u.checkPages(ops); err != nil {
-		return nil, err
-	}
-	u.entries = menuEntries(ops, own)
 	// the config names the scripts and styles the page loads; a font is served (public) and read by the stylesheet, not named by the page
-	pageFiles := slices.DeleteFunc(slices.Sorted(maps.Keys(u.bundle.paths)), func(p string) bool { return !strings.HasSuffix(p, ".js") && !strings.HasSuffix(p, ".css") })
-	u.config = newConfig(u.prefix, pageFiles, own)
+	u.config.Assets = slices.DeleteFunc(slices.Sorted(maps.Keys(u.bundle.paths)), func(p string) bool { return !strings.HasSuffix(p, ".js") && !strings.HasSuffix(p, ".css") })
+	u.config.Empty = len(u.own) == 0
 	u.config.Name, u.config.Breakpoint, u.config.Logout, u.config.Account = u.name, u.narrow, u.logout, u.account
 	if cleanPrefix(u.session.Login) {
 		u.config.Login = u.session.Login

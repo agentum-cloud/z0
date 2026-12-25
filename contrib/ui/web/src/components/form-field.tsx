@@ -11,7 +11,7 @@ import { actionsOf } from '../logic/actions'
 import { partsOf, typedOf, unitsOf } from '../logic/duration'
 import { fieldLabel, formatValue, isEnum, words } from '../logic/fields'
 import { HALF, type Held, type Slot, hintOf, isSame, read } from '../logic/form'
-import { labelOf, refOf, useRefLabels } from '../logic/refs'
+import { labelOf, refOf, textOfLabel, useRefLabels } from '../logic/refs'
 import { type Doc, type FieldDoc, parseJson } from '../sdk'
 import { Choices } from './choices'
 import { FieldValue } from './field-value'
@@ -83,10 +83,7 @@ export function Shown({ slot, held }: { slot: Slot; held: Held }) {
   )
   const ref = refOf(field, doc)
   if (held === '') return t('value.none')
-  if (ref !== undefined) {
-    const label = labelOf(labels, ref.href, ref.id)
-    return label.state === 'known' ? label.text : t(label.state === 'pending' ? 'list.loading' : 'ref.unavailable')
-  }
+  if (ref !== undefined) return textOfLabel(labelOf(labels, ref.href, ref.id))
   return textOf(field, value)
 }
 

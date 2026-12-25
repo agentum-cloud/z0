@@ -45,10 +45,10 @@ func (Invoice) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("number").MaxLen(40).Generated().Unique().Filter().Comment("INV-<year>-<n>, given at issue by the SQL of the module, with no gap."),
 		z0.Date("issued_on").Optional().Immutable().Comment("The accounting date of the issue, given by issue (the day of the issue when left out); its year picks the number series."),
-		z0.Time("due_at").Optional().Filter().Comment("When the customer must have paid; the dunning flow reminds them after it."),
+		z0.Time("due_at").Label("Due").Optional().Filter().Comment("When the customer must have paid; the dunning flow reminds them after it."),
 		z0.Decimal("total", 14, 2).Optional().HookSet().Comment("The sum of the lines, set by issue."),
 		z0.Enum("status").Values("draft", "issued", "paid", "cancelled").Default("draft").Strict().Filter(),
-		z0.Int("dunning_level").Default(0).Min(0).Strict().Comment("How many reminders the customer was sent."),
+		z0.Int("dunning_level").Label("Reminders sent").Default(0).Min(0).Strict().Comment("How many reminders the customer was sent."),
 	}
 }
 
@@ -104,7 +104,7 @@ type InvoiceLine struct{ z0.Schema }
 func (InvoiceLine) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("description").MaxLen(200),
-		z0.Int("qty").Min(1),
+		z0.Int("qty").Label("Quantity").Min(1),
 		z0.Decimal("unit_price", 12, 2).Min(0),
 		z0.Decimal("amount", 14, 2).GeneratedAs(`{"*":[{"ref":"$record.qty"},{"ref":"$record.unit_price"}]}`),
 	}

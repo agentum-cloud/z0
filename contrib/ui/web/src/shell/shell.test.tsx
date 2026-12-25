@@ -5,13 +5,15 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import golden from '../../../testdata/config.golden.json'
+import icons from '../locales/icons.json'
 import type { MenuConfig, UIConfig } from '../config'
 import { PrefixContext } from '../router'
+import { ICONS } from './icons'
 import { cleanMenu, initials, isCurrent, letters } from './menu'
 import { Shell } from './shell'
 
-const OWN: MenuConfig = { group: '', system: false, links: [{ path: '/customers', label: 'Customers', one: 'customer' }, { path: '/orders', label: 'Orders', one: 'order' }] }
-const SYSTEM: MenuConfig = { group: '', system: true, links: [{ path: '/decisions', label: 'Decisions', one: 'decision' }] }
+const OWN: MenuConfig = { group: '', icon: '', system: false, links: [{ path: '/customers', label: 'Customers', one: 'customer' }, { path: '/orders', label: 'Orders', one: 'order' }] }
+const SYSTEM: MenuConfig = { group: '', icon: '', system: true, links: [{ path: '/decisions', label: 'Decisions', one: 'decision' }] }
 
 let width = 1200
 
@@ -27,6 +29,8 @@ afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
   for (const cookie of ['sidebar_state', 'z0_mode']) document.cookie = `${cookie}=; path=/; max-age=0`
+  document.cookie = 'z0_menu=; path=/app; max-age=0'
+  window.history.replaceState(null, '', '/')
 })
 
 function shell({ path = '/orders', menus = [OWN, SYSTEM], ...more }: { path?: string; menus?: MenuConfig[] } & Partial<UIConfig> = {}) {
@@ -106,6 +110,56 @@ describe('the shell on a desk', () => {
     shell({ menus: [{ ...OWN, links: [{ path: '/x', label: '<img src=x onerror=alert(1)>', one: 'x' }] }] })
     expect(document.querySelector('img')).toBeNull()
     expect(screen.getByRole('link', { name: '<img src=x onerror=alert(1)>' })).toBeTruthy()
+  })
+})
+
+describe('the groups an application has made of its menu', () => {
+  const SELL: MenuConfig = { group: 'Sell', icon: 'cart', system: false, links: [{ path: '/quotes', label: 'Quotes', one: 'quote' }, { path: '/orders', label: 'Orders', one: 'order' }] }
+  const STOCK: MenuConfig = { group: 'Stock and shelves', icon: '', system: false, links: [{ path: '/products', label: 'Products', one: 'product' }] }
+  const LEFT: MenuConfig = { group: '', icon: '', system: false, links: [{ path: '/customers', label: 'Customers', one: 'customer' }] }
+  const menus = [SELL, STOCK, LEFT, SYSTEM]
+  const group = (name: string) => screen.getByRole('button', { name })
+  const open = () => ['Sell', 'Stock and shelves', 'System'].filter((name) => group(name).getAttribute('aria-expanded') === 'true')
+  const menu = () => within(screen.getByRole('navigation', { name: 'Main menu' }))
+
+  it('stand before what is in none and before the system, and the one the page is in is open', () => {
+    shell({ menus })
+    expect([...screen.getByRole('navigation', { name: 'Main menu' }).querySelectorAll('button, a')].map((e) => e.textContent)).toEqual(['Sell', 'Quotes', 'Orders', 'Stock and shelves', 'Customers', 'System'])
+    expect(open()).toEqual(['Sell'])
+  })
+
+  it('open and close, and are the next time as this person has left them, and as they were for another', () => {
+    window.history.replaceState(null, '', '/app/customers') // (a cookie of the pages is read under their prefix alone)
+    shell({ menus, path: '/customers' })
+    expect(open()).toEqual([])
+    fireEvent.click(group('Stock and shelves'))
+    fireEvent.click(group('System'))
+    fireEvent.click(group('Sell'))
+    fireEvent.click(group('Sell'))
+    expect(open()).toEqual(['Stock and shelves', 'System'])
+    expect(document.cookie).not.toContain('shelves') // no word of the menu stays in the browser
+    cleanup()
+    shell({ menus, path: '/orders' })
+    expect(open()).toEqual(['Sell', 'Stock and shelves', 'System'])
+    cleanup()
+    shell({ menus, path: '/customers' }) // the page was in "Sell", which nobody opened
+    expect(open()).toEqual(['Stock and shelves', 'System'])
+    cleanup()
+    shell({ menus, path: '/customers', user: { ...golden.user, mark: 'fedcba9876543210' } })
+    expect(open()).toEqual([])
+  })
+
+  it('have their icon, or the letters of their name where the menu is folded, and each name of Go has a picture', () => {
+    shell({ menus, path: '/customers' })
+    expect(group('Sell').querySelectorAll('svg')).toHaveLength(2) // and the arrow
+    expect(group('Stock and shelves').querySelectorAll('svg')).toHaveLength(1)
+    const toggle = document.querySelector<HTMLElement>('[data-sidebar="trigger"]')
+    if (toggle === null) throw new Error('no button of the menu')
+    fireEvent.click(toggle)
+    expect(group('Stock and shelves').firstElementChild?.textContent).toBe('SS')
+    fireEvent.click(group('Stock and shelves'))
+    expect(menu().getByRole('link', { name: 'Products' })).toBeTruthy()
+    expect(Object.keys(ICONS)).toEqual(icons)
   })
 })
 
@@ -197,8 +251,8 @@ describe('the person at the foot', () => {
 describe('the menu', () => {
   it('drops a link that leads out of the app and a group left empty, and keeps the order', () => {
     const link = (path: string) => ({ path, label: path.slice(1), one: 'x' })
-    const hostile = { group: 'Hostile', system: false, links: [link('/../login'), link('/a\\b')] }
-    const mixed = { group: 'Lookup', system: false, links: [link('/customers'), link('//evil.example'), { path: 'javascript:alert(1)', label: 'x', one: 'x' }] }
+    const hostile = { group: 'Hostile', icon: '', system: false, links: [link('/../login'), link('/a\\b')] }
+    const mixed = { group: 'Lookup', icon: '', system: false, links: [link('/customers'), link('//evil.example'), { path: 'javascript:alert(1)', label: 'x', one: 'x' }] }
     expect(cleanMenu('/app', [mixed, hostile, SYSTEM])).toEqual([{ ...mixed, links: [link('/customers')] }, SYSTEM])
   })
 

@@ -4,10 +4,12 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import golden from '../../../testdata/config.golden.json'
 import { standInForABrowser } from '../__fixtures__/browser'
 import { type Answer, type Asked, collectionOf, problemOf, serve } from '../__fixtures__/service'
 import { HypermediaContext } from '../logic/client'
 import { words } from '../logic/fields'
+import { saidOf } from '../logic/names'
 import { PrefixContext, navigate } from '../router'
 import { createHypermedia } from '../sdk'
 import exchanges from '../../packages/sdk/src/__fixtures__/exchanges.json'
@@ -33,13 +35,15 @@ const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')
 const NAME = [{ name: 'name', type: 'string', title: true }]
 const row = (n: number) => ({ id: id(n), name: `n${String(n)}` })
 
-function open(answer: (asked: Asked) => Answer | Promise<Answer>, address = '/orders') {
+function open(answer: (asked: Asked) => Answer | Promise<Answer>, address = '/orders', said?: readonly string[]) {
   const plural = address.slice(1).split('?')[0] ?? ''
   window.history.replaceState(null, '', `/app${address}`)
   const { transport, asked } = serve(answer)
+  const hm = createHypermedia(transport)
+  if (said !== undefined) saidOf(hm).set(`/${plural}`, { ...golden.resources.purchase_order, columns: [...said] })
   render(
     <PrefixContext value="/app">
-      <HypermediaContext value={createHypermedia(transport)}>
+      <HypermediaContext value={hm}>
         <List plural={plural} title={words(plural)} one="record" />
       </HypermediaContext>
     </PrefixContext>,
@@ -54,7 +58,7 @@ const orders = (names: Record<string, string> = { [customerId]: 'Ada' }, first: 
   return { body: first }
 }
 
-const headers = () => screen.getAllByRole('columnheader').map((h) => h.textContent)
+const headers = (hidden = false) => screen.getAllByRole('columnheader', { hidden }).map((h) => h.textContent)
 const search = () => decodeURIComponent(window.location.search)
 const listReads = (asked: readonly Asked[]) => asked.filter((a) => a.path === '/orders').map((a) => decodeURIComponent(a.href))
 const press = (name: string | RegExp) => {
@@ -129,6 +133,44 @@ describe('the rows', () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
     expect(asked.filter((a) => a.path === '/customers')).toHaveLength(1)
     expect(window.location.search).toBe('?status_in=new') // which columns there are is no part of the address
+  })
+
+  it('have the columns the application names, in its order, the first of them the way to the record whatever it is', async () => {
+    const said = ['customer_id', 'created_at', 'number']
+    open(orders(), '/orders', said)
+    await screen.findByRole('table')
+    expect(headers()).toEqual(['Customer', 'Created', 'Number'])
+    await waitFor(() => {
+      expect(screen.getAllByRole('link', { name: 'Ada' }).map((a) => a.getAttribute('href'))).toContain(`/app/orders/${firstId}`)
+    })
+    expect(document.body.textContent).not.toContain(customerId)
+    cleanup()
+    window.innerWidth = 390
+    open(orders(), '/orders', said)
+    await screen.findAllByRole('link', { name: 'Ada' })
+    expect(screen.getAllByRole('term').map((e) => e.textContent).slice(0, 2)).toEqual(['Created', 'Number'])
+    cleanup()
+    window.innerWidth = 1280
+    open(orders({}, masked), '/orders', said) // whoever may not see the customer has no column of it, nor a word that there is one
+    await screen.findByRole('table')
+    expect(headers()).toEqual(['Created', 'Number'])
+  })
+
+  it('have the columns the person has chosen before those the application names, until these are asked for again', async () => {
+    open(orders(), '/orders', ['number', 'total'])
+    await screen.findByRole('table')
+    const menu = async () => {
+      fireEvent.keyDown(screen.getByRole('button', { name: 'Columns' }), { key: 'Enter' })
+      return within(await screen.findByRole('menu'))
+    }
+    const first = await menu()
+    expect(first.queryByRole('menuitem', { name: 'Back to the default' })).toBeNull() // they are the default
+    fireEvent.click(first.getByRole('menuitemcheckbox', { name: 'Total' }))
+    fireEvent.click(first.getByRole('menuitemcheckbox', { name: 'Status' }))
+    expect(headers(true)).toEqual(['Number', 'Status']) // (behind the menu, which is open)
+    fireEvent.click(first.getByRole('menuitem', { name: 'Back to the default' }))
+    await waitFor(() => { expect(headers()).toEqual(['Number', 'Total']) })
+    expect((await menu()).queryByRole('menuitem', { name: 'Back to the default' })).toBeNull()
   })
 
   it('say "Unavailable" for a customer the person may not read, not the id', async () => {

@@ -41,7 +41,7 @@ type RequisitionLine struct{ z0.Schema }
 // Fields of a requisition line.
 func (RequisitionLine) Fields() []z0.Field {
 	return []z0.Field{
-		z0.Int("qty").Min(1),
+		z0.Int("qty").Label("Quantity").Min(1),
 		z0.Decimal("unit_price", 12, 2).Check(`{"field":"unit_price","gte":0}`),
 	}
 }
@@ -79,9 +79,9 @@ type PurchaseOrderLine struct{ z0.Schema }
 // Fields of an order line.
 func (PurchaseOrderLine) Fields() []z0.Field {
 	return []z0.Field{
-		z0.Int("qty").Min(1),
+		z0.Int("qty").Label("Quantity").Min(1),
 		z0.Decimal("unit_price", 12, 2).Check(`{"field":"unit_price","gte":0}`),
-		z0.Int("billed_qty").Min(1).Optional().Strict(),
+		z0.Int("billed_qty").Label("Billed quantity").Min(1).Optional().Strict(),
 		z0.Decimal("billed_price", 12, 2).Check(`{"field":"billed_price","gte":0}`).Optional().Strict(),
 		z0.Decimal("billed_amount", 14, 2).GeneratedAs(`{"*":[{"ref":"$record.billed_qty"},{"ref":"$record.billed_price"}]}`).
 			Comment("billed_qty times billed_price, the database's: what the vendor bill's approve sums."),
@@ -105,7 +105,7 @@ func (PurchaseOrderLine) Actions() []z0.Action {
 type Receipt struct{ z0.Schema }
 
 // Fields of a receipt.
-func (Receipt) Fields() []z0.Field { return []z0.Field{z0.Int("qty").Min(1)} }
+func (Receipt) Fields() []z0.Field { return []z0.Field{z0.Int("qty").Label("Quantity").Min(1)} }
 
 // Edges: the order line received.
 func (Receipt) Edges() []z0.Edge {

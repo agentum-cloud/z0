@@ -21,7 +21,7 @@ import { useHypermedia } from '../logic/client'
 import { PersonContext, draftOf, typedIn } from '../logic/drafts'
 import { clip, idOf, textOfName } from '../logic/fields'
 import { type Loaded, useLoad } from '../logic/load'
-import { nameOfRecord } from '../logic/names'
+import { nameOfRecord, saidOf } from '../logic/names'
 import { runnerOf } from '../logic/run'
 import { useTitle } from '../logic/title'
 import { PrefixContext, goBack, leave, navigate, toHref } from '../router'
@@ -134,6 +134,7 @@ export function New({ plural, title, one, within }: { plural: string; title: str
         draft={draft}
         operation="create"
         fields={fields}
+        groups={saidOf(hm).get(`/${plural}`)?.groups}
         control={create}
         word={t('form.create')}
         {...(within === undefined ? { another: t('form.another') } : {})}
@@ -186,7 +187,8 @@ interface EditOfProps {
 function EditOf({ doc, path, draft, title, within, onAnew }: EditOfProps) {
   const prefix = use(PrefixContext)
   const fields = doc._fields ?? []
-  const called = textOfName(nameOfRecord(useHypermedia(), fields, doc))
+  const hm = useHypermedia()
+  const called = textOfName(nameOfRecord(hm, fields, doc))
   const control = editOf(doc)
   if (control === undefined) return <NotOffered level={levelOf(within)} draft={draft} fields={fields} title={t('form.no-edit', { name: clip(called, 80) })} hint={t('form.no-edit-hint', { plural: title })} to={path} back={t('form.no-edit-back')} />
   const back = () => {
@@ -199,6 +201,7 @@ function EditOf({ doc, path, draft, title, within, onAnew }: EditOfProps) {
         operation={control.method === 'PATCH' ? 'patch' : 'update'}
         name={called}
         fields={fields}
+        groups={saidOf(hm).get(path.replace(/\/[^/]*$/, ''))?.groups}
         doc={doc}
         control={control}
         again={editOf}

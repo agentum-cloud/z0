@@ -17,6 +17,8 @@ A module of its own (`github.com/agentum-cloud/z0/contrib/ui`) so that z0 core g
 | `WithName(name)`, `WithBreakpoint(px)` | what the application is called (default: the last word of the path of the program's Go module) and the width under which the menu is a sheet (default 768). |
 | `Page(path, title, Need(resource, op))` | a page of the application's own, for whoever the rules allow op on resource (`z0.OpList` or `z0.OpCreate`); no `Need` is an error. |
 | `Bundle(fsys)` | the application's own build, by the Vite preset of `@agentum-cloud/z0-ui`, in the place of the embedded one; checked by `New`. |
+| `Menu(label, resources...)`, `MenuIcon(label, icon)` | a group of the menu, and its icon by name. |
+| `Resource(name, opts...)` | how a resource is shown: `Columns(members...)` of its list, `Groups(Group(label, members...)...)` of its record and its form, `Hidden()` for no entry in the menu. `New` refuses a name that is none, with the nearest there is. |
 | `(*UI).Plugin()` | what the application gives `z0.New`: `Plugin.Pages` at the prefix, and a public `Route` for the files of the bundle under `/app-assets/`. |
 
 The bundle is `dist/` (the build of `web/`, committed; `dist.hash` is the hash of its sources and `TestTheBundleIsTheBuildOfTheSources` fails when they moved on; `dist.sums` is the SHA-256 of each file, and `dist/THIRD-PARTY-NOTICES.txt`, written by the build from the lockfile, carries the licences of the code the bundle ships and is served at `/app-assets/THIRD-PARTY-NOTICES.txt`). The config of the page is `testdata/config.golden.json` on both sides. See [docs/ui.md](../../docs/ui.md), "The pages".

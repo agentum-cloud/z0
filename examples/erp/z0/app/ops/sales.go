@@ -42,7 +42,7 @@ type QuoteLine struct{ z0.Schema }
 
 // Fields of a quote line.
 func (QuoteLine) Fields() []z0.Field {
-	return []z0.Field{z0.Int("qty").Min(1), z0.Decimal("unit_price", 12, 2).Generated()}
+	return []z0.Field{z0.Int("qty").Label("Quantity").Min(1), z0.Decimal("unit_price", 12, 2).Generated()}
 }
 
 // Edges: the quote (a part of it: a line written moves the quote's version) and the product.
@@ -93,7 +93,7 @@ type SalesOrderLine struct{ z0.Schema }
 
 // Fields of an order line.
 func (SalesOrderLine) Fields() []z0.Field {
-	return []z0.Field{z0.Int("qty").Min(1), z0.Decimal("unit_price", 12, 2).Generated()}
+	return []z0.Field{z0.Int("qty").Label("Quantity").Min(1), z0.Decimal("unit_price", 12, 2).Generated()}
 }
 
 // Edges: the order (a part of it) and the product.
@@ -106,7 +106,7 @@ func (SalesOrderLine) Edges() []z0.Edge {
 type Reservation struct{ z0.Schema }
 
 // Fields of a reservation.
-func (Reservation) Fields() []z0.Field { return []z0.Field{z0.Int("qty").Min(1)} }
+func (Reservation) Fields() []z0.Field { return []z0.Field{z0.Int("qty").Label("Quantity").Min(1)} }
 
 // Edges: the order, its line and the product held.
 func (Reservation) Edges() []z0.Edge {
@@ -118,12 +118,15 @@ func (Reservation) Edges() []z0.Edge {
 // (also one never sent, when an incident's run is compensated).
 type PaymentIntent struct{ z0.Schema }
 
+// Comment is what the list is called.
+func (PaymentIntent) Comment() string { return "Shop payments" }
+
 // Fields of a payment intent.
 func (PaymentIntent) Fields() []z0.Field {
 	return []z0.Field{
 		z0.Decimal("amount", 14, 2).Generated(),
-		z0.String("ref").MaxLen(64).Optional().Strict(),
-		z0.Time("expires_at").Optional().Strict(),
+		z0.String("ref").Label("Reference").MaxLen(64).Optional().Strict(),
+		z0.Time("expires_at").Label("Link expires").Optional().Strict(),
 		z0.Enum("status").Values("pending", "sent", "captured", "expired").Default("pending").Strict().Filter(),
 	}
 }
@@ -146,7 +149,7 @@ type Shipment struct{ z0.Schema }
 // Fields of a shipment.
 func (Shipment) Fields() []z0.Field {
 	return []z0.Field{
-		z0.String("ref").MaxLen(64).Optional().Strict(),
+		z0.String("ref").Label("Reference").MaxLen(64).Optional().Strict(),
 		z0.Enum("status").Values("pending", "sent", "delivered").Default("pending").Strict().Filter(),
 	}
 }

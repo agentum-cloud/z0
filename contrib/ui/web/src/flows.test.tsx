@@ -23,8 +23,8 @@ const config: UIConfig = {
   ...golden,
   user: { ...golden.user, id: ME },
   menus: [
-    { group: '', system: false, links: [link('/quotes', 'Quotes', 'quote'), link('/payouts', 'Payouts', 'payout')] },
-    { group: '', system: true, links: [link('/approval_requests', 'Approvals', 'request for approval'), link('/decisions', 'Rules', 'rule'), link('/flows', 'Flows', 'flow'), link('/flow_runs', 'Flow runs', 'flow run'), link('/settings', 'Settings', 'setting'), link('/users', 'Users', 'user')] },
+    { group: '', icon: '', system: false, links: [link('/quotes', 'Quotes', 'quote'), link('/payouts', 'Payouts', 'payout')] },
+    { group: '', icon: '', system: true, links: [link('/approval_requests', 'Approvals', 'request for approval'), link('/decisions', 'Rules', 'rule'), link('/flows', 'Flows', 'flow'), link('/flow_runs', 'Flow runs', 'flow run'), link('/settings', 'Settings', 'setting'), link('/users', 'Users', 'user')] },
   ],
 }
 

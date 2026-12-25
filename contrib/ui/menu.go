@@ -26,6 +26,8 @@ import (
 type menuEntry struct {
 	resource string
 	needs    []need
+	group    string // the label of its [Menu], and the icon of that; empty when it is in none
+	icon     string
 	system   bool
 	link     linkConfig
 }
@@ -64,20 +66,21 @@ func systemPlace(resource string) int {
 	return len(systemFirst)
 }
 
-// menuEntries is every entry of the application's own resources, those named in own, one for each that has a list route, in the order of the
+// menuEntries is every entry of the resources named in own, one for each that has a list route, in the order of the
 // paths; ops holds core's too, which are the system's. The link is the path of the list under the prefix and the title is the Comment of the
 // resource, else its plural made readable. It holds no viewer: who sees which entry is [shownTo].
 func menuEntries(ops []z0.Operation, own []string) []menuEntry {
 	var entries []menuEntry
 	for _, op := range ops {
-		if _, ours := ownTitles[op.Resource]; ours || op.Op != z0.OpList || !slices.Contains(own, op.Resource) || strings.Count(op.Path, "/") != 1 || strings.ContainsAny(op.Path, "{}") {
+		if op.Op != z0.OpList || !slices.Contains(own, op.Resource) || strings.Count(op.Path, "/") != 1 || strings.ContainsAny(op.Path, "{}") {
 			continue // a list of a part of a record is not a place of its own
 		}
-		title := op.Description
-		if title == "" {
-			title = readable(strings.TrimPrefix(op.Path, "/"))
+		title := cmp.Or(op.Description, readable(strings.TrimPrefix(op.Path, "/")))
+		one := oneOf(op.Resource, title)
+		if words, ours := ownTitles[op.Resource]; ours {
+			title, one = words[0], words[1]
 		}
-		entries = append(entries, menuEntry{resource: op.Resource, link: linkConfig{Path: op.Path, Label: title, One: spaced(op.Resource)}})
+		entries = append(entries, menuEntry{resource: op.Resource, link: linkConfig{Path: op.Path, Label: title, One: one}})
 	}
 	return entries
 }
@@ -116,13 +119,13 @@ func (u *UI) systemOf(api http.Handler) func(*http.Request) ([]menuEntry, []page
 			return at >= 0
 		})
 		for _, item := range entry.Links.Item {
-			if slices.Contains(systemUnder, item.Name) {
+			if slices.Contains(systemUnder, item.Name) || slices.Contains(u.hidden, item.Name) {
 				continue
 			}
 			plural := path.Base(item.Href) // the href may carry the base path of the service, which the paths of the pages do not
 			words, ours := ownTitles[item.Name]
 			if !ours {
-				if _, own := u.config.Resources[item.Name]; own {
+				if slices.Contains(u.own, item.Name) {
 					continue
 				}
 				words = [2]string{readable(plural), spaced(item.Name)}
@@ -171,12 +174,23 @@ func readable(plural string) string {
 	return string(unicode.ToUpper(r)) + s[n:]
 }
 
-// shownTo are the entries p is shown: those whose every question the rules answer with yes. Each question is asked once for the request, with ask
-// ([z0.Allowed]). One that cannot be answered shows nothing; one that fails for a reason other than a refusal (the database, a cancelled context) is
-// logged, with the name of the resource only.
-func shownTo(ctx context.Context, p z0.Principal, entries []menuEntry, ask func(context.Context, z0.Request, z0.Principal) error) []menuEntry {
+// oneOf is what one record of a resource is called in a sentence: its name as words, one of which is in capitals where the title of its list has it so ("IT
+// tickets" are each an "IT ticket").
+func oneOf(resource, title string) string {
+	words := strings.Split(spaced(resource), " ")
+	for i, w := range words {
+		if capitals := strings.ToUpper(w); len(w) > 1 && slices.Contains(strings.Fields(title), capitals) {
+			words[i] = capitals
+		}
+	}
+	return strings.Join(words, " ")
+}
+
+// mayOf says whether the rules answer a question about p with yes. Each is asked once for the request, with ask ([z0.Allowed]). One that cannot be answered is
+// a no; one that fails for a reason other than a refusal (the database, a cancelled context) is logged, with the name of the resource only.
+func mayOf(ctx context.Context, p z0.Principal, ask func(context.Context, z0.Request, z0.Principal) error) func(need) bool {
 	may := map[need]bool{}
-	allowed := func(n need) bool {
+	return func(n need) bool {
 		yes, asked := may[n]
 		if !asked {
 			err := ask(ctx, n.request(p), p)
@@ -188,25 +202,42 @@ func shownTo(ctx context.Context, p z0.Principal, entries []menuEntry, ask func(
 		}
 		return yes
 	}
+}
+
+// shownTo are the entries a person is shown: those whose every question is answered with yes.
+func shownTo(entries []menuEntry, may func(need) bool) []menuEntry {
 	var shown []menuEntry
 	for _, e := range entries {
-		if !slices.ContainsFunc(e.asks(), func(n need) bool { return !allowed(n) }) {
+		if !slices.ContainsFunc(e.asks(), func(n need) bool { return !may(n) }) {
 			shown = append(shown, e)
 		}
 	}
 	return shown
 }
 
-// menusOf is the menu of the entries a person is shown: the application's own first and then the group of the system, each absent when it holds nothing.
+// menusOf is the menu of the entries a person is shown, in their order: the pages of the application, the groups it has made, its resources that are in none, and
+// the group of the system. The pages and the resources in no group are one, where no group stands between them. What holds nothing is not there.
 func menusOf(shown []menuEntry) []menuConfig {
 	menus := []menuConfig{}
 	for _, e := range shown {
-		i := slices.IndexFunc(menus, func(m menuConfig) bool { return m.System == e.system })
-		if i < 0 {
-			menus = append(menus, menuConfig{System: e.system, Links: []linkConfig{}})
-			i = len(menus) - 1
+		i := len(menus) - 1
+		if i < 0 || menus[i].System != e.system || menus[i].Group != e.group {
+			menus = append(menus, menuConfig{Group: e.group, Icon: e.icon, System: e.system, Links: []linkConfig{}})
+			i++
 		}
 		menus[i].Links = append(menus[i].Links, e.link)
 	}
 	return menus
+}
+
+// resourcesFor is what the config says of the resources that a person may list. Of the others it says nothing, not even that they are there: the names of the
+// columns and the groups are the application's words.
+func (u *UI) resourcesFor(may func(need) bool) map[string]resourceConfig {
+	theirs := map[string]resourceConfig{}
+	for name, r := range u.config.Resources {
+		if may(need{name, z0.OpList}) {
+			theirs[name] = r
+		}
+	}
+	return theirs
 }

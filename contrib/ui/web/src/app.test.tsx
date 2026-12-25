@@ -75,8 +75,16 @@ describe('App', () => {
     expect(title()).toBe('Nothing is shared with you yet')
     expect(screen.getByRole('button', { name: 'Load the page again' })).toBeTruthy()
     cleanup()
-    open('/app', service, { ...config, menus: [], resources: {} })
+    open('/app', service, { ...config, menus: [], empty: true })
     expect(title()).toBe('This app has no resources yet')
+  })
+
+  it('calls a list that is left out of the menu, and a record of it, as the application does', async () => {
+    const tickets = { ...golden.resources.purchase_order, link: { path: '/it_tickets', label: 'IT tickets', one: 'IT ticket' }, hidden: true }
+    open('/app/it_tickets', () => ({ body: { ...rows, _items: [] } }), { ...config, resources: { it_ticket: tickets } })
+    expect(title()).toBe('IT tickets')
+    expect(await screen.findByRole('link', { name: 'New IT ticket' })).toBeTruthy()
+    expect(within(screen.getByRole('navigation', { name: 'Main menu' })).queryByRole('link', { name: 'IT tickets' })).toBeNull()
   })
 
   it('has a screen for an address that does not exist, a page of the application that is not there yet among them, with a way out', () => {
@@ -115,7 +123,7 @@ describe('App', () => {
   })
 
   it('follows a click on the menu and the back button with no page load, and gives the focus to the new page', () => {
-    open('/app/orders', service, { ...config, menus: [{ group: '', system: false, links: [{ path: '/orders', label: 'Orders', one: 'order' }, { path: '/customers', label: 'Customers', one: 'customer' }] }] })
+    open('/app/orders', service, { ...config, menus: [{ group: '', icon: '', system: false, links: [{ path: '/orders', label: 'Orders', one: 'order' }, { path: '/customers', label: 'Customers', one: 'customer' }] }] })
     fireEvent.click(screen.getByRole('link', { name: 'Customers' }))
     expect(window.location.pathname).toBe('/app/customers')
     expect(title()).toBe('Customers')
@@ -128,7 +136,7 @@ describe('App', () => {
   })
 
   it('leads from a record back to its list with the filters it had, and the focus on the row that was opened; the menu leads to the whole list', async () => {
-    open('/app/orders?status_in=new', service, { ...config, menus: [{ group: '', system: false, links: [{ path: '/orders', label: 'Orders', one: 'order' }] }] })
+    open('/app/orders?status_in=new', service, { ...config, menus: [{ group: '', icon: '', system: false, links: [{ path: '/orders', label: 'Orders', one: 'order' }] }] })
     fireEvent.click(await screen.findByRole('link', { name: 'SO-1' }))
     await screen.findByRole('article')
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Where you are' })).getByRole('link', { name: 'Orders' }))

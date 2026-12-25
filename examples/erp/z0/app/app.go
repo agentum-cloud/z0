@@ -18,7 +18,6 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
 	"github.com/agentum-cloud/z0/contrib/settings"
-	"github.com/agentum-cloud/z0/contrib/ui"
 	"github.com/agentum-cloud/z0/examples/erp/z0/app/finance"
 	"github.com/agentum-cloud/z0/examples/erp/z0/app/ops"
 )
@@ -36,16 +35,6 @@ func Identity(ctx context.Context, pool *pgxpool.Pool, resource string) (*identi
 
 // Schemas are the resources of the app: the modules' and identity's.
 func Schemas(id *identity.Identity) []z0.Interface { return slices.Concat(All, id.Resources()) }
-
-// Screens is z0 UI at /app, with the session of identity's sign-in, its sign-out and the page of the person's own account. It is given every resource
-// of the app, for an edge of a module names identity's user; identity's own stand with core's in the group "System" of the menu.
-func Screens(id *identity.Identity) (z0.Option, error) {
-	u, err := ui.New(Schemas(id), ui.WithName("ERP"), ui.WithSystem(id.Resources()...), ui.WithSession(id.Session()), ui.WithLogout("/end_session"), ui.WithAccount("/account"))
-	if err != nil {
-		return nil, err
-	}
-	return u.Plugin(), nil
-}
 
 // Plugins are the plugins of the app: identity, the audit trail, the settings an owner changes, the mail, handed to send, and each module's that ships SQL or a handler. An app runs z0.Run(Schemas(id), Seed...,
 // Plugins(id, send)...): Seed first, so a refusal at start counts its WithSeed from there.

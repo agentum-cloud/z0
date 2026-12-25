@@ -19,7 +19,7 @@ import { useHypermedia } from '../logic/client'
 import type { Column } from '../logic/columns'
 import { clip, fieldLabel, formatValue, hasMember, idOf, isBlank, isEnum, isNumber, member, textOfName } from '../logic/fields'
 import { type Labels, nameOfRecord } from '../logic/names'
-import { labelOf, refOf, useRefLabels } from '../logic/refs'
+import { labelOf, refOf, textOfLabel, useRefLabels } from '../logic/refs'
 import type { Row } from '../logic/rows'
 import type { FieldDoc } from '../sdk'
 
@@ -51,9 +51,10 @@ function Cell({ field, row, labels }: { field: FieldDoc; row: Row; labels: Label
 }
 
 /** The name of a record, which is its link: the link covers its row (`after:`), so a click anywhere in the row opens the record. */
-function Name({ field, row, plural, onOpen }: { field: FieldDoc | undefined; row: Row } & Pick<RowsProps, 'plural' | 'onOpen'>) {
+function Name({ field, row, labels, plural, onOpen }: { field: FieldDoc | undefined; row: Row; labels: Labels } & Pick<RowsProps, 'plural' | 'onOpen'>) {
   const id = idOf(row.item)
-  const text = field === undefined ? '' : formatValue(field, member(row.item, field.name))
+  const ref = field === undefined ? undefined : refOf(field, row.item) // (a list may begin with whom its records are of)
+  const text = ref !== undefined ? textOfLabel(labelOf(labels, ref.href, ref.id)) : field === undefined ? '' : formatValue(field, member(row.item, field.name))
   const name = isBlank(text) ? t('list.open') : text // the row still has a link, though the name of the record is hidden from this person
   const deleted = isDeleted(row.item) // by an action of a moment ago: the row stays where it was until the list is read again, so that no other row is under the pointer
   return (
@@ -87,16 +88,15 @@ function Menu({ row, fields, plural }: { row: Row; fields: readonly FieldDoc[]; 
   return <RowActions target={{ doc: row.item, fields }} name={clip(name)} path={`/${plural}/${idOf(row.item) ?? ''}`} />
 }
 
-const NO_FIELDS: readonly FieldDoc[] = []
-
 /** How many things beside its name a record has where there is no room for a table. */
 const FEW = 3
 
 /** Each record as its name and the next few things that are drawn of it, with their words. */
 export function Cards({ plural, title, fields, rows, columns, visible, busy, onOpen }: RowsProps) {
-  const [lead, ...others] = useMemo(() => columns.filter(({ field }) => visible.has(field.name)).map(({ field }) => field), [columns, visible])
+  const drawn = useMemo(() => columns.filter(({ field }) => visible.has(field.name)).map(({ field }) => field), [columns, visible])
+  const [lead, ...others] = drawn
   const items = useMemo(() => rows.map((row) => row.item), [rows])
-  const labels = useRefLabels(others.length === 0 ? NO_FIELDS : others, items)
+  const labels = useRefLabels(drawn, items)
   return (
     <ul aria-label={t('list.table', { plural: title })} aria-busy={busy} className="divide-y overflow-hidden rounded-lg border bg-card transition-opacity aria-busy:opacity-50">
       {rows.map((row) => {
@@ -104,7 +104,7 @@ export function Cards({ plural, title, fields, rows, columns, visible, busy, onO
         return (
           <li key={row.key} className="relative flex flex-col gap-1.5 px-4 py-3 text-sm">
             <div className="flex min-w-0 items-start justify-between gap-2">
-              <Name field={lead} row={row} plural={plural} onOpen={onOpen} />
+              <Name field={lead} row={row} labels={labels} plural={plural} onOpen={onOpen} />
               {/* (not into the line below, where the button of a text that is cut may be) */}
               <span className="-mt-1 -mr-2 shrink-0">
                 <Menu row={row} fields={fields} plural={plural} />
@@ -186,7 +186,7 @@ export function Grid({ plural, title, fields, rows, columns, visible, busy, onOp
             <TableRow key={row.key} className="relative">
               {drawn.map((field, i) => (
                 <TableCell key={field.name} className={cn('h-11 first:pl-4 last:pr-4', isNumber(field) && 'pr-3 text-right')}>
-                  {i === 0 ? <Name field={field} row={row} plural={plural} onOpen={onOpen} /> : <Cell field={field} row={row} labels={labels} />}
+                  {i === 0 ? <Name field={field} row={row} labels={labels} plural={plural} onOpen={onOpen} /> : <Cell field={field} row={row} labels={labels} />}
                 </TableCell>
               ))}
               {menus && (

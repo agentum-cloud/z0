@@ -61,7 +61,7 @@ func TestTheGoConfigIsTheGoldenFile(t *testing.T) {
 
 func TestAnApplicationThatDeclaresNothingGetsOneEntryPerResourceAndNeverANull(t *testing.T) {
 	t.Parallel()
-	u, err := New([]z0.Interface{UITheme{}, UIAppearance{}}, WithSession(session()))
+	u, err := New([]z0.Interface{UITheme{}, ownRow{}, moduleRow{}}, WithSession(session()), WithSystem(moduleRow{}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,9 +76,12 @@ func TestAnApplicationThatDeclaresNothingGetsOneEntryPerResourceAndNeverANull(t 
 	if err := json.Unmarshal(doc, &c); err != nil {
 		t.Fatal(err)
 	}
-	want := resourceConfig{Columns: []string{}, Groups: []groupConfig{}, Lines: []linesConfig{}, Widgets: map[string]string{}}
-	if c.Version != 1 || c.Prefix != "/app" || c.API != "/app/api" || !reflect.DeepEqual(c.Resources, map[string]resourceConfig{"ui_theme": want, "ui_appearance": want}) {
+	want := resourceConfig{Link: linkConfig{Path: "/own_rows", Label: "Own rows", One: "own row"}, Columns: []string{}, Groups: []groupConfig{}, Lines: []linesConfig{}, Widgets: map[string]string{}}
+	if c.Version != 1 || c.Prefix != "/app" || c.API != "/app/api" || !reflect.DeepEqual(c.Resources, map[string]resourceConfig{"own_row": want}) || c.Empty {
 		t.Fatalf("the config is %s", doc)
+	}
+	if u, err := New([]z0.Interface{UITheme{}}, WithSession(session())); err != nil || !u.config.Empty {
+		t.Errorf("an application with no resource of its own is not said to be empty: %v", err)
 	}
 	// the files are a stylesheet and a script, whatever their hashes make the order
 	exts := map[string]int{}
@@ -102,7 +105,7 @@ func TestAHostileStringInTheConfigStaysDataInItsElement(t *testing.T) {
 		t.Fatal(err)
 	}
 	hostile := "</script><script>alert(1)</script><!-- &amp;     <img onerror=x>"
-	c := newConfig("/app", nil, []string{"ui_theme"})
+	c := newConfig("/app")
 	c.Labels = map[string]string{hostile: hostile}
 	c.Pages = []pageConfig{{Path: "/x", Title: hostile}}
 	u.config = c

@@ -18,7 +18,7 @@ import { Heading, type Item, Link, RecordActions, RecordDetails, RecordForm, Rec
 const config: UIConfig = {
   ...golden,
   pages: [{ path: '/desk', title: 'Front desk' }],
-  menus: [{ group: '', system: false, links: [{ path: '/desk', label: 'Front desk', one: '' }, { path: '/orders', label: 'Orders', one: 'order' }] }],
+  menus: [{ group: '', icon: '', system: false, links: [{ path: '/desk', label: 'Front desk', one: '' }, { path: '/orders', label: 'Orders', one: 'order' }] }],
 }
 const order = exchanges.record.response.body // SO-1, new, version 1
 const list = exchanges['list-page-1'].response.body
