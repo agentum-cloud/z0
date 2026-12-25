@@ -1,0 +1,398 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package model
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// The catalogue: the operations of a resource, written once, as data. The routes of the Handler, the OpenAPI description and the
+// controls of a hypermedia answer read it, so they cannot disagree on which operations there are, which method and path each has,
+// what state of a record it needs, which headers it takes and what it can answer. What runs an operation is not here: the REST layer
+// attaches it to each row. The MCP server never reads it: it reads the hypermedia documents.
+
+// MaxBatch is the most operations a batch holds.
+const MaxBatch = 100
+
+// Target says what an operation is done to.
+type Target int
+
+const (
+	OnCollection Target = iota // the collection of a resource: /orders
+	OnRecord                   // one record of it: /orders/{id}
+)
+
+// RecState is the state of a record an operation needs.
+type RecState int
+
+const (
+	StateAny     RecState = iota // no record is needed, or any one will do
+	StateLive                    // a record that is not deleted
+	StateDeleted                 // a record that is deleted (a live one is answered as it is)
+)
+
+// BodyKind is what an operation reads from the request body.
+type BodyKind int
+
+const (
+	BodyNone   BodyKind = iota
+	BodyCreate          // the fields of a record, and the id it may choose
+	BodyRecord          // the fields of a record
+	BodyPatch           // a JSON Merge Patch of them
+	BodyMove            // an object of the input fields of a move (and the field it ends in, for a MoveAny)
+	BodyBatch           // a list of operations
+	BodyFile            // the raw bytes of a file (an upload)
+	BodyRead            // the object a ReadOp reads
+)
+
+// A ReadOp is a read-only operation of a resource on one live record: POST /{plural}/{id}/{name} with a JSON object, judged as the move
+// Name on the record unchanged (a refusal of a record the caller cannot get is not found), then Run answers in the snapshot of the
+// request, or in the transaction of a batch, where it sees the earlier operations. It writes nothing; it is a control of the record, an op
+// of /batch and a path of OpenAPI.
+type ReadOp struct {
+	Name, Summary string
+	// Body and Answer are the OpenAPI schemas of the object read and of the answer; Schemas the components they name.
+	Body, Answer, Schemas map[string]any
+	// Run is the answer for rec: rd reads the snapshot, req is the request of the caller (actor, kind, instant, id), allowed asks a rule
+	// in the same snapshot as z0.Allowed does. An *Answer is answered as it is; any other error as a write's.
+	Run func(ctx context.Context, rd Reader, req Request, allowed func(Request) error, rec, body Record) (Record, error)
+}
+
+// An Answer is an answer of a ReadOp that is not its success: the status, the code, the detail and the members beside them.
+type Answer struct {
+	Status       int
+	Code, Detail string
+	Members      map[string]any
+}
+
+func (a *Answer) Error() string { return a.Code + ": " + a.Detail }
+
+// The codes of a refusal of a decision table ([Refuse]): a deny row, or one that cannot be computed.
+const (
+	CodeRefused      = "forbidden"
+	CodeUndetermined = "undetermined"
+)
+
+// ResultKind is what an operation answers with.
+type ResultKind int
+
+const (
+	ResultNone   ResultKind = iota // an answer with no body
+	ResultRecord                   // one record
+	ResultPage                     // a page of a list
+	ResultBatch                    // the results of a batch
+	ResultFile                     // the bytes of a file (a download or an open)
+)
+
+// Applies says when an Outcome applies to a resource.
+type Applies int
+
+const (
+	Always       Applies = iota
+	IfUnique             // the resource has a Unique field
+	IfNotUnique          // it has none
+	IfReferenced         // another resource has an edge to it
+	IfEdge               // the resource has an edge: its get takes expand
+)
+
+// Holds says whether an outcome with this condition applies to r.
+func (a Applies) Holds(r Resource) bool {
+	switch a {
+	case IfUnique:
+		return len(r.UniqueIndexes()) > 0
+	case IfNotUnique:
+		return len(r.UniqueIndexes()) == 0
+	case IfReferenced:
+		return len(r.Inbound) > 0
+	case IfEdge:
+		return len(ExpandNames(r)) > 0
+	}
+	return true
+}
+
+// Outcome is a status an operation can answer with besides its success, and what it means. A 415 (the body is not JSON), a 412 (the
+// version is stale) and a 422 (the Idempotency-Key was used with another request) follow from the Body, the Version and the
+// Idempotent of the operation and are not listed.
+type Outcome struct {
+	Status int
+	Text   string
+	When   Applies
+	Code   string // the code of the problem document it carries (see Operation.Errors)
+}
+
+// The meanings of the outcomes the rows share.
+const (
+	TextNotFound   = "not found"
+	TextInvalid    = "invalid"
+	TextClash      = "a Unique field already has this value"
+	TextTaken      = "the id the client chose, or a Unique field's value, is already taken (a deleted record keeps its id)"
+	TextBusy       = "the record kept changing; try again"
+	TextReferenced = "a live record still names it"
+	TextStillNamed = "a record, deleted or not, still names it"
+	TextInUse      = "a flow run that is still going works on it"
+	TextBadHeader  = "the If-Match header cannot be used"
+)
+
+// Operation is one thing that can be done to a resource.
+type Operation struct {
+	Name       string // "update"; with the resource, the key "order.update"
+	ID         string // the operationId of OpenAPI
+	Method     string
+	Path       string // after "/{plural}": "", "/{id}", "/{id}/restore"
+	Summary    string
+	On         Target
+	Needs      RecState
+	Writes     bool
+	Body       BodyKind
+	Op         Op // the op the rule of a resource is asked for this row; "" for batch and an upload
+	Result     ResultKind
+	Success    int
+	SuccessMsg string
+	Version    bool // takes If-Match
+	Idempotent bool // takes Idempotency-Key
+	Returns    bool // with z0 Hypermedia it answers 200 with the record, where plain JSON answers 204
+	Hooked     bool // the Hook of the resource runs on its record: a refusal is a 422
+	Outcomes   []Outcome
+	Move       *Move   // the move this row is, nil for any other
+	Read       *ReadOp // the read-only operation this row is, nil for any other
+	Field      string  // for an upload: the File field it is for
+	Inline     bool    // for the read of a File field: the open, which shows the bytes inline (and only a raster), not the download
+
+	Effect Effect   // what it does to the world: read, write, high_impact (a move that carries HighImpact) or external (reserved)
+	From   []string // for a move: the values of its field it can start from (empty for a move from any value)
+	To     string   // for a move: the value it ends in ("" for a move that takes it from the body)
+	Scope  string   // the scope name a token needs for it ("orders:approve"), "" for batch, which needs those of its operations
+	Errors []string // the codes of the problem documents it can answer, sorted: its outcomes, and what its Body, Version, Idempotent, Hooked and Writes imply; never the codes every request can meet (docs/schema.md, The catalogue)
+}
+
+// Effect is what an operation does to the world.
+type Effect string
+
+const (
+	EffectRead       Effect = "read"        // it changes nothing
+	EffectWrite      Effect = "write"       // it changes records of the application, and a restore can take it back
+	EffectHighImpact Effect = "high_impact" // a move declared HighImpact, or a delete (and its erase) the schema lists in HighImpact()
+	EffectExternal   Effect = "external"    // reserved: a call that leaves the transaction and needs an idempotency key; no declaration sets it yet
+	EffectPure       Effect = "pure"        // reserved: no authority, no write, no outside call, no clock, the same output for the same input; no declaration sets it yet
+)
+
+// Key is the name of the operation among all resources: "order.update".
+func (op Operation) Key(r Resource) string { return r.Name + "." + op.Name }
+
+// Catalogue lists the operations of r, in a fixed order: the table, then the moves.
+func Catalogue(r Resource) []Operation {
+	rows := table(r)
+	var moves []Move // an action and the activate are patches: an Immutable resource has none (Changes); a ReadOnly one keeps its moves, which a module serves
+	if r.Changes(OpPatch) || r.ReadOnly {
+		moves = r.Moves
+		if _, digest := r.DigestField(); digest && !slices.ContainsFunc(moves, func(m Move) bool { return m.Name == ActivateMove }) {
+			moves = append(slices.Clone(moves), Move{Name: ActivateMove}) // the core move of a Digest resource: it makes the value of a pending record
+		}
+		if d, digest := r.DigestField(); digest {
+			if _, rotates := r.PreviousField(d); rotates && !slices.ContainsFunc(moves, func(m Move) bool { return m.Name == RegenerateMove }) {
+				moves = append(slices.Clone(moves), Move{Name: RegenerateMove}) // the core move of a Digest with a previous digest: a new value, the old one open for a window
+			}
+		}
+	}
+	for _, m := range moves {
+		rows = append(rows, moveRow(r, m))
+	}
+	for _, q := range r.Reads {
+		rows = append(rows, Operation{
+			Name: q.Name, Op: OpPatch, ID: q.Name + "_" + r.Name, Method: "POST", Path: "/{id}/" + q.Name, Summary: q.Summary, On: OnRecord, Read: &q,
+			Needs: StateLive, Body: BodyRead, Result: ResultRecord, Success: 200, SuccessMsg: q.Name,
+			Outcomes: []Outcome{{400, TextInvalid, Always, "invalid_body"}, {404, TextNotFound, Always, "not_found"}, {422, "the answer cannot be computed", Always, CodeUndetermined}},
+		})
+	}
+	for _, f := range r.FileFields() {
+		rows = append(rows, uploadRow(r, f), fileReadRow(r, f, "download"), fileReadRow(r, f, "open"))
+	}
+	for i, o := range rows {
+		move := ""
+		edge := slices.ContainsFunc(r.Fields, func(f Field) bool { return f.Type == Ref })
+		if o.Move != nil {
+			edge = slices.ContainsFunc(r.Fields, func(f Field) bool { return f.Type == Ref && slices.Contains(o.Move.Input, f.Name) })
+			move = o.Move.Name
+			rows[i].From, rows[i].To = slices.Clone(o.Move.From), o.Move.To
+		}
+		if o.Read != nil || o.Field != "" { // a Read, and an upload, a download or an open: the row's own name
+			move = o.Name
+		}
+		rows[i].Scope = r.ScopeName(o.Op, move)
+		rows[i].describe(r, edge)
+	}
+	return rows
+}
+
+// describe sets what follows from the row: its Effect and its Errors. edge says its body can name a record of another resource.
+func (op *Operation) describe(r Resource, edge bool) {
+	op.Effect = EffectRead
+	if op.Writes || op.Body == BodyFile { // an upload writes a file, not a record: it is no row of a batch
+		op.Effect = EffectWrite
+	}
+	if op.Move != nil && op.Move.HighImpact || op.Move == nil && (op.Name == string(OpDelete) || op.Name == string(OpErase)) && slices.Contains(r.HighImpact, OpDelete) { // an erase is the last half of a delete: never easier
+		op.Effect = EffectHighImpact
+	}
+	var codes []string
+	for _, o := range op.Outcomes {
+		if o.When.Holds(r) {
+			codes = append(codes, o.Code)
+		}
+	}
+	add := func(when bool, c ...string) {
+		if when {
+			codes = append(codes, c...)
+		}
+	}
+	add(op.Method == "GET", "too_many_parameters") // a filter and a scope that bind over 65,535 values together
+	add(op.Method == "GET", "timeout")             // a read the database cancelled at its statement timeout
+	add(op.Method == "GET", "invalid_query")       // a list refuses a parameter it does not know; a get answers 200 to one, but ?expand=x is refused, an edge or not
+	add(op.Body != BodyNone && op.Body != BodyFile, "invalid_body", "unsupported_media")
+	add(op.Version, "precondition_failed", "precondition_required")
+	add(op.Version || op.Idempotent, "invalid_header")
+	add(op.Idempotent, "key_reused")
+	add(edge && (op.Body == BodyCreate || op.Body == BodyRecord || op.Body == BodyPatch || op.Body == BodyMove), CodeUnknownReference)
+	add(op.Hooked && r.Hook != nil, "hook_refused")                                                     // a resource with no Hook never answers it
+	add(op.Writes, "contention", "timeout", "outcome_unknown", "database_refused", CodeApprovalRefused) // the last: a write may cite an approval_request; "timeout": the first try outlasted the budget
+	add(op.Body == BodyFile, "invalid_body", "unsupported_media", "body_too_large", "contention", "timeout", "outcome_unknown", "forbidden", "undetermined", "insufficient_scope")
+	add(op.Body == BodyBatch, "invalid_operation", "precondition_required", "invalid_record", "forbidden", "undetermined") // what the operations it holds answer
+	add(op.Body == BodyBatch && r.Hook != nil, "hook_refused")
+	add(op.Body == BodyBatch && edge, "referenced", CodeUnknownReference)
+	slices.Sort(codes)
+	op.Errors = slices.Compact(codes)
+}
+
+func table(r Resource) []Operation {
+	op := func(name, id, method, path string, o Operation) Operation {
+		o.Name, o.Op, o.ID, o.Method, o.Path = name, Op(name), id, method, path
+		if o.Summary == "" {
+			o.Summary = words(id)
+		}
+		if o.Path == "" {
+			o.On = OnCollection
+		} else {
+			o.On = OnRecord
+		}
+		return o
+	}
+	notFound := Outcome{404, TextNotFound, Always, "not_found"}
+	rows := []Operation{
+		op("list", "list_"+r.Plural, "GET", "", Operation{
+			Result: ResultPage, Success: 200, SuccessMsg: "a page of " + r.Plural,
+			Outcomes: []Outcome{{400, "invalid parameter", Always, "invalid_query"}},
+		}),
+		op("create", "create_"+r.Name, "POST", "", Operation{
+			Writes: true, Body: BodyCreate, Hooked: true, Result: ResultRecord, Success: 201, SuccessMsg: "created", Idempotent: true,
+			Outcomes: []Outcome{{400, TextInvalid, Always, "invalid_record"}, {409, TextTaken, Always, "unique_conflict"}},
+		}),
+		op("get", "get_"+r.Name, "GET", "/{id}", Operation{
+			Needs: StateLive, Result: ResultRecord, Success: 200, SuccessMsg: r.Name,
+			Outcomes: []Outcome{{400, "invalid parameter", IfEdge, "invalid_query"}, notFound},
+		}),
+		op("update", "update_"+r.Name, "PUT", "/{id}", Operation{
+			Needs: StateLive, Writes: true, Body: BodyRecord, Hooked: true, Result: ResultRecord, Success: 200, SuccessMsg: "updated", Version: true, Idempotent: true,
+			Outcomes: []Outcome{{400, TextInvalid, Always, "invalid_record"}, notFound, {409, TextClash, IfUnique, "unique_conflict"}},
+		}),
+		op("patch", "patch_"+r.Name, "PATCH", "/{id}", Operation{
+			Summary: "JSON Merge Patch: a field is set, null removes it, absent is kept",
+			Needs:   StateLive, Writes: true, Body: BodyPatch, Hooked: true, Result: ResultRecord, Success: 200, SuccessMsg: "patched", Version: true, Idempotent: true,
+			Outcomes: []Outcome{{400, TextInvalid, Always, "invalid_record"}, notFound, {409, TextClash, IfUnique, "unique_conflict"}, {409, TextBusy, IfNotUnique, "contention"}},
+		}),
+		op("delete", "delete_"+r.Name, "DELETE", "/{id}", Operation{ //nolint:dupl // one row per verb: the two rows repeat by design
+			Summary: "hide the record; restore brings it back",
+			Needs:   StateLive, Writes: true, Hooked: true, Result: ResultNone, Success: 204, SuccessMsg: "deleted", Version: true, Returns: true, Idempotent: true,
+			Outcomes: []Outcome{{400, TextBadHeader, Always, "invalid_header"}, notFound, {409, TextReferenced, IfReferenced, "referenced"}},
+		}),
+		op("restore", "restore_"+r.Name, "POST", "/{id}/restore", Operation{ //nolint:dupl // one row per verb: the two rows repeat by design
+			Summary: "bring a deleted record back",
+			Needs:   StateDeleted, Writes: true, Hooked: true, Result: ResultRecord, Success: 200, SuccessMsg: "restored", Version: true, Idempotent: true,
+			Outcomes: []Outcome{{400, TextBadHeader, Always, "invalid_header"}, notFound, {409, TextClash, IfUnique, "unique_conflict"}},
+		}),
+		op("erase", "erase_"+r.Name, "POST", "/{id}/erase", Operation{
+			Summary: "remove a deleted record for good; its files are released and its history keeps the field names, who and when",
+			Needs:   StateDeleted, Writes: true, Result: ResultNone, Success: 204, SuccessMsg: "erased", Version: true, Idempotent: true,
+			Outcomes: []Outcome{{400, TextBadHeader, Always, "invalid_header"}, notFound, {409, TextStillNamed, IfReferenced, "referenced"}, {409, TextInUse, Always, "in_use"}},
+		}),
+	}
+	if !r.Changes(OpRestore) { // an Immutable resource: list, create, get and delete; a deleted record never comes back
+		rows[5].Summary = "hide the record for good"
+	}
+	return slices.DeleteFunc(rows, func(o Operation) bool { return !r.Changes(o.Op) })
+}
+
+// BatchOperation is the one write that belongs to no resource: POST /batch, with every resource's operations in its body. rs are the
+// resources of the app: the batch lists the codes of a Hook and of an edge only when one of them has one.
+func BatchOperation(rs []Resource) Operation {
+	op := Operation{
+		Name: "batch", ID: "batch", Method: "POST", Path: "/batch", On: OnCollection,
+		Summary: fmt.Sprintf("Make up to %d changes to any resources, all or none", MaxBatch),
+		Writes:  true, Body: BodyBatch, Result: ResultBatch, Success: 200, SuccessMsg: "every operation was done", Idempotent: true,
+		Outcomes: []Outcome{
+			{400, "the request or an operation is not valid; errors lists the operations at fault, and nothing was done", Always, "invalid_batch"},
+			{404, "an operation names a record that is not there; nothing was done", Always, "not_found"},
+			{409, "an operation clashes with a Unique field or a taken id, or the records kept changing; nothing was done", Always, "unique_conflict"},
+			{412, "an operation's if_match is not the version of its record; nothing was done", Always, "precondition_failed"},
+		},
+	}
+	// describe reads a Hook from a resource and an edge from its flag: the batch has the whole app's
+	var app Resource
+	for _, r := range rs {
+		if r.Hook != nil {
+			app.Hook = r.Hook
+		}
+	}
+	op.describe(app, slices.ContainsFunc(rs, func(r Resource) bool {
+		return slices.ContainsFunc(r.Fields, func(f Field) bool { return f.Type == Ref })
+	}))
+	return op
+}
+
+// moveRow is the row of a declared move: POST /{id}/{name} on a live record, with If-Match, a body of the Input fields only (none
+// when the move has no input and does not end in a value of the body's choosing), and the write of engine.OpMove. Its Op stays patch
+// for the rule; the From check is the engine's, after the rule and the version.
+func moveRow(r Resource, m Move) Operation {
+	body := BodyNone
+	if _, digest := r.DigestField(); len(m.Input) > 0 || m.Any || digest && (m.Name == ActivateMove || m.Name == RegenerateMove) {
+		body = BodyMove // the activate and regenerate of a Digest resource take no member, but read their body: one that names a field is refused
+	}
+	return Operation{
+		Name: m.Name, Op: OpPatch, ID: m.ID(r), Method: "POST", Path: "/{id}/" + m.Name, Summary: words(m.ID(r)), On: OnRecord, Move: &m,
+		Needs: StateLive, Writes: true, Body: body, Hooked: true, Result: ResultRecord, Success: 200, SuccessMsg: m.Name, Version: true, Idempotent: true,
+		Outcomes: []Outcome{{400, "the body is not valid, or the record cannot take the action from where it is (action_refused)", Always, "invalid_record"}, {404, TextNotFound, Always, "not_found"}, {409, TextClash, IfUnique, "unique_conflict"}, {409, TextBusy, IfNotUnique, "contention"}},
+	}
+}
+
+// words reads "list_orders" as "List orders".
+func words(id string) string {
+	w := strings.ReplaceAll(id, "_", " ")
+	return strings.ToUpper(w[:1]) + w[1:]
+}
+
+// uploadRow is the row of the upload of a File field: POST /{plural}/{field}/upload with the raw bytes, answered 201 with the
+// file's metadata. It writes no record (Writes is false: no batch holds it, no control offers it).
+func uploadRow(r Resource, f Field) Operation {
+	return Operation{
+		Name: "upload_" + f.Name, ID: "upload_" + r.Name + "_" + f.Name, Method: "POST", Path: "/" + f.Name + "/upload", On: OnCollection,
+		Summary: "upload the bytes of the file field " + f.Name + " (the raw body; Content-Disposition names the file)",
+		Body:    BodyFile, Field: f.Name, Success: 201, SuccessMsg: "the file is stored; its metadata",
+	}
+}
+
+// fileReadRow is the row of the download (kind "download") or the open (kind "open") of a File field: GET /{plural}/{id}/{field}/download
+// answers the bytes under the stored type as an attachment; /open shows them inline, and only a raster (the open answers 406 for any
+// other stored type). It is the get of the record first: whoever cannot read the record cannot read its file.
+func fileReadRow(r Resource, f Field, kind string) Operation {
+	row := Operation{
+		Name: kind + "_" + f.Name, ID: kind + "_" + r.Name + "_" + f.Name, Method: "GET", Path: "/{id}/" + f.Name + "/" + kind, On: OnRecord,
+		Summary: kind + " the file of the field " + f.Name, Op: OpGet, Needs: StateLive, Result: ResultFile, Success: 200, SuccessMsg: "the bytes of the file", Field: f.Name, Inline: kind == "open",
+		Outcomes: []Outcome{{404, TextNotFound, Always, "not_found"}},
+	}
+	if kind == "open" {
+		row.Outcomes = append(row.Outcomes, Outcome{406, "the stored type is not one a browser shows safely: use download", Always, "not_acceptable"})
+	}
+	return row
+}

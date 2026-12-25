@@ -1,0 +1,53 @@
+[
+  {
+    "name": "public-read-order",
+    "resource": "order",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "default": {
+        "effect": "deny"
+      },
+      "rows": [
+        {
+          "key": "anyone-reads",
+          "anonymous": true,
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "get",
+                  "list"
+                ]
+              },
+              {
+                "any": [
+                  {
+                    "field": "$request.anonymous",
+                    "eq": true
+                  },
+                  {
+                    "field": "$actor.present",
+                    "eq": true
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+]

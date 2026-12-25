@@ -1,0 +1,178 @@
+// Command identity is a z0 app with users: sign up, verify the email by a code, log in, API keys (also for an AI agent on /mcp),
+// a forgotten password and a change of password. contrib/identity does the work; this file is the wiring.
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	_ "embed"
+	"fmt"
+	"log"
+	"net"
+	"net/smtp"
+	"os"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/contrib/mail"
+)
+
+// User is the module's user with one more column. Hold z0.Schema as well as identity.User, or "z0 generate" does not see the type.
+type User struct {
+	z0.Schema
+	identity.User
+}
+
+// Fields are the module's fields and ours.
+func (User) Fields() []z0.Field {
+	return append(identity.User{}.Fields(), z0.String("display_name").MaxLen(100).Optional())
+}
+
+// Note belongs to whoever made it.
+type Note struct{ z0.Schema }
+
+// Fields lists the fields of a note.
+func (Note) Fields() []z0.Field { return []z0.Field{z0.String("text").MaxLen(1000)} }
+
+// resources are the app's types. z0.Scopes(resources()) is the one list of scope names: one for each operation (notes:read, notes:list,
+// notes:create...), which identity.WithScopes takes, so a key or a client token holds exactly the names z0 checks.
+func resources() []z0.Interface {
+	return []z0.Interface{User{}, Note{}, identity.APIKey{}, identity.Invitation{}, identity.SigningKey{}, identity.OAuthClient{}, identity.OAuthClientSecret{}, identity.OAuthGrant{}, identity.Session{}, identity.LoginIdentity{}, identity.ClientMetadata{}}
+}
+
+// seed is who may do what, as permission tables (seed.json; the module has no rule of its own, so without its tables the users and the
+// keys are closed): a note is only your own (a login has every scope and a key the ones it was made with; z0 itself holds a key to the
+// scope of each operation, so a row need not ask for it); a user reads their own record and nothing else; a user reads and lists their own
+// keys and, with the scope api_keys:update or api_keys:delete, renames or deletes one; a key is core's create (POST /api_keys), judged by the
+// table of api_key (a person's own access token may make a key) and by the Hook of identity.APIKey.
+//
+//go:embed seed.json
+var seed []byte
+
+func main() {
+	schemas := resources()
+	_, mailPlugin := mail.New(sender)
+	tables := []z0.Option{
+		mailPlugin,
+		z0.WithSeed(seed),
+	}
+	if len(os.Args) > 1 && (os.Args[1] == "migrate" || os.Args[1] == "ddl") {
+		z0.Run(schemas, tables...) // they read the declarations only, and identity.New needs the tables they are about to make
+		return
+	}
+	resource := env("Z0_RESOURCE", "http://localhost:8080") // the address clients use: the audience of the tokens
+	ctx := context.Background()
+	pool, err := pgxpool.New(ctx, os.Getenv("DATABASE_URL")) // the primary: the login throttle counts its own commits
+	if err != nil {
+		log.Fatal(err)
+	}
+	scopes, err := z0.Scopes(schemas)
+	if err != nil {
+		log.Fatal(err)
+	}
+	id, err := identity.New(ctx, pool, identity.Config{
+		Prefix:     "/auth", // /auth/signup, /auth/login, /auth/otp, /auth/otp/verify, /auth/token, /auth/revoke, /auth/password, /auth/email
+		Resource:   resource,
+		SignupOpen: true,
+	}, identity.WithScopes(scopes...))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer id.Close()
+	z0.Run(schemas, append(append([]z0.Option{id.Plugin()}, tables...),
+		z0.WithPool(pool),
+		z0.WithAuth(resource, id.Verify, id.Issuer()),
+	)...)
+}
+
+// sender is the Transport of the mail plugin, where a code goes: the SMTP server at Z0_SMTP_ADDR (default 127.0.0.1:1025, the Mailpit of compose.yaml, whose inbox is
+// http://127.0.0.1:8025), or, when Z0_SMTP_ADDR is "print", the terminal of the app. Never print with a real server: a code is a password
+// for ten minutes. Mailpit accepts any sender and any login, so there is no credential here. A real server needs smtp.PlainAuth and TLS
+// (send uses STARTTLS when the server offers it), both from your own configuration, never from a file of the repository.
+// A verify or a reset mail must say what the code is for and end with that last line (docs/identity.md).
+func sender(ctx context.Context, m mail.Message) error {
+	addr := env("Z0_SMTP_ADDR", "127.0.0.1:1025")
+	if addr == "print" {
+		_, err := fmt.Printf("mail to=%s purpose=%s code=%s\n", m.To, m.Purpose, m.Code)
+		return err
+	}
+	subject, what := m.Purpose, "This is a message about your account."
+	switch m.Purpose {
+	case "verify":
+		subject, what = "Verify your email address", "Your code to verify your email address"
+	case "reset":
+		subject, what = "Reset your password", "Your code to reset your password"
+	case "factor_locked":
+		subject, what = "Your authenticator is locked", "Too many wrong codes: sign in with a recovery code. If it was not you, change your password"
+	}
+	body := what + "\r\n"
+	if m.Code != "" {
+		body = fmt.Sprintf("%s: %s\r\nIt is valid for %d minutes.\r\n", what, m.Code, int(m.ExpiresIn.Minutes()))
+	}
+	if m.Purpose != "factor_locked" { // that one is a warning, not something to ignore
+		body += "If you did not ask for this, ignore this message.\r\n"
+	}
+	msg := "From: noreply@example.test\r\nTo: " + m.To + "\r\nSubject: " + subject + "\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + body
+	return send(ctx, addr, "noreply@example.test", m.To, []byte(msg))
+}
+
+// send is smtp.SendMail with a deadline on the whole exchange: SendMail has none, so a server that never answers would hold
+// one delivery past its 90 s lease.
+func send(ctx context.Context, addr, from, to string, msg []byte) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return err
+	}
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return err
+	}
+	deadline, _ := ctx.Deadline()
+	if err := conn.SetDeadline(deadline); err != nil {
+		_ = conn.Close()
+		return err
+	}
+	c, err := smtp.NewClient(conn, host)
+	if err != nil {
+		_ = conn.Close()
+		return err
+	}
+	defer func() { _ = c.Close() }()
+	if err := c.Hello("localhost"); err != nil {
+		return err
+	}
+	if ok, _ := c.Extension("STARTTLS"); ok {
+		if err := c.StartTLS(&tls.Config{ServerName: host}); err != nil {
+			return err
+		}
+	}
+	if err := c.Mail(from); err != nil {
+		return err
+	}
+	if err := c.Rcpt(to); err != nil {
+		return err
+	}
+	w, err := c.Data()
+	if err != nil {
+		return err
+	}
+	if _, err := w.Write(msg); err != nil {
+		return err
+	}
+	if err := w.Close(); err != nil {
+		return err
+	}
+	return c.Quit()
+}
+
+func env(name, def string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return def
+}

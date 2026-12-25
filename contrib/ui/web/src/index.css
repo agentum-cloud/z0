@@ -1,0 +1,6 @@
+/* Copyright 2026 Agentum Cloud, LLC
+   SPDX-License-Identifier: Apache-2.0 */
+
+/* The classes come from `src` only: the lint rule tests next to it hold class names with colour literals on purpose. */
+@import 'tailwindcss' source('./');
+@import './theme.css';

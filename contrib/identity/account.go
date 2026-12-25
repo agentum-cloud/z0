@@ -1,0 +1,292 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// bearer reads the caller of a person's own change (POST /users/{id}/change_password, change_email and end_other_sessions): an access token of
+// the module. A key never changes a password or an address; a refresh token is no Principal at all. It answers 401 or 403 itself and returns
+// false then.
+func bearer(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID string, ok bool) {
+	p, ok = z0.PrincipalFrom(r.Context())
+	tokenID, _ = p.Claims["token_id"].(string)
+	switch {
+	case !ok:
+		problem(w, http.StatusUnauthorized, "unauthorized", "a token is needed", 0)
+	case p.Claims["token_kind"] != "access" || tokenID == "":
+		problem(w, http.StatusForbidden, "forbidden", "only an access token makes this change", 0)
+	case fromClient(p): // fail closed: a token that does not say it is a login's is not one
+		problem(w, http.StatusForbidden, "forbidden", "a token issued to an application does not make this change: sign in", 0)
+	default:
+		return p, tokenID, true
+	}
+	return p, "", false
+}
+
+// ownBearer is [bearer] for the overrides of the action of a user on themselves: the id of the path must be the caller's, else 404 (the same
+// answer for another's id and an unknown one), before any body is read.
+func ownBearer(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID string, ok bool) {
+	if p, tokenID, ok = bearer(w, r); !ok {
+		return p, "", false
+	}
+	if !strings.EqualFold(r.PathValue("id"), p.Actor) {
+		problem(w, http.StatusNotFound, "not_found", "no such user", 0)
+		return p, "", false
+	}
+	return p, tokenID, true
+}
+
+// ownPerson is [ownBearer] for the overrides of the second factor: the caller is a person's own login with no Via (the predicate of
+// model.Actor.Persons, internal/model/digest.go:111, which a contrib cannot import: bearer has refused a key, a client's token and a token that
+// is no access token), else 403 with nothing written and nothing answered: the secret and the codes are a person's alone.
+func ownPerson(w http.ResponseWriter, r *http.Request) (p z0.Principal, tokenID string, ok bool) {
+	if p, tokenID, ok = ownBearer(w, r); !ok {
+		return p, "", false
+	}
+	if p.Kind != z0.KindPerson || p.Via != "" {
+		problem(w, http.StatusForbidden, "forbidden", "only a person's own login has a second factor", 0)
+		return p, "", false
+	}
+	return p, tokenID, true
+}
+
+// reauthWindow is how recent a login (auth_time) must be for a password or email change without the current password (ASVS 6.2.3).
+const reauthWindow = 10 * time.Minute
+
+// tokenRow is the caller's access token as tokenOf reads it: its family and whether its login (auth_time, which a refresh copies and never
+// renews) is within reauthWindow.
+type tokenRow struct {
+	family string
+	fresh  bool
+}
+
+// tokenOf is the one read, in tx, of the access token tokenID of the user actor, for the routes of a caller. found is false
+// for a token that is revoked, expired, not the actor's or of a user who is disabled or deleted.
+func tokenOf(ctx context.Context, tx pgx.Tx, tokenID, actor string) (t tokenRow, found bool, err error) {
+	err = tx.QueryRow(ctx, `SELECT t.family::text, coalesce(t.auth_time > now() - $2::float8 * interval '1 second', false)
+		FROM identity.token t JOIN users u ON u.id = t.actor
+		WHERE t.id = $1 AND t.kind = 'access' AND t.client_id IS NULL AND t.actor::text = $3 AND t.revoked_at IS NULL AND t.expires_at > now()
+		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL AND t.created_at > `+cutS("t.actor"), tokenID, reauthWindow.Seconds(), actor).Scan(&t.family, &t.fresh)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return tokenRow{}, false, nil
+	}
+	return t, err == nil, err
+}
+
+// staleLogin is the 401 step-up of RFC 9470 for a login older than reauthWindow.
+func staleLogin(w http.ResponseWriter, r *http.Request) {
+	z0.WriteStepUp(w, r, "", int(reauthWindow.Seconds()))
+}
+
+func tokenGone(w http.ResponseWriter) {
+	problem(w, http.StatusUnauthorized, "invalid_token", "the token is no longer valid", 0)
+}
+
+// caller is who asks for a sensitive change, once it passed the throttle and proved itself.
+type caller struct {
+	id, tokenID string
+	email       string // the address of the user, as stored
+	viaCurrent  bool   // the current password was given and matched: no fresh login is needed
+}
+
+// reauth throttles and checks the caller of a sensitive change: the current password (it must match when given), or a fresh login. It
+// answers itself and returns false when it refuses. The throttle is counted before a hash; a stale caller with no password costs none.
+func (m *Module) reauth(w http.ResponseWriter, r *http.Request, kind string, p z0.Principal, tokenID, current string) (c caller, ok bool) {
+	if len(current) > maxPassword {
+		problem(w, http.StatusBadRequest, "invalid_record", passwordSizeRule, 0)
+		return c, false
+	}
+	if !m.gate(w, r, kind, p.Actor, true) {
+		return c, false
+	}
+	ctx := r.Context()
+	c = caller{id: p.Actor, tokenID: tokenID}
+	var fresh, found bool
+	var stored string
+	err := m.serializable(ctx, true, func(tx pgx.Tx) error {
+		fresh, found, stored = false, false, ""
+		var t tokenRow
+		var e error
+		t, found, e = tokenOf(ctx, tx, tokenID, p.Actor)
+		fresh = t.fresh
+		if e != nil || !found {
+			return e
+		}
+		return tx.QueryRow(ctx, `SELECT u.email, coalesce(w.hash, '') FROM users u LEFT JOIN identity.password w ON w.user_id = u.id WHERE u.id = $1`,
+			p.Actor).Scan(&c.email, &stored)
+	})
+	switch {
+	case err != nil:
+		busy(w, "the database could not answer", err)
+		return c, false
+	case !found:
+		tokenGone(w)
+		return c, false
+	case current == "" && !fresh:
+		staleLogin(w, r)
+		return c, false
+	case current == "":
+		return c, true
+	}
+	h := stored
+	if h == "" {
+		h = m.dummy // the same work whether or not there is a password
+	}
+	match, _, err := m.hash.check(ctx, current, h)
+	switch {
+	case errors.Is(err, errBadHash):
+		slog.Error("identity: a stored hash is refused", "user", p.Actor)
+		match = false
+	case err != nil:
+		hashFailed(w, err)
+		return c, false
+	}
+	if !match || stored == "" {
+		m.event(r, "reauth", "refused", "user", p.Actor, "kind", kind)
+		problem(w, http.StatusForbidden, "invalid_credentials", "the current password is wrong", 0)
+		return c, false
+	}
+	m.event(r, "reauth", "ok", "user", p.Actor, "kind", kind)
+	c.viaCurrent = true
+	return c, true
+}
+
+// passwordBody is the body of POST /users/{id}/change_password: the route's document and the handler's read are this one declaration. The
+// floor of the Body is the least the setting identity.password.min_length can be (the running minimum is [Module.passwordOK]'s) and the
+// ceiling is in characters, below the 1024 bytes [maxPassword] that [Module.reauth] and the hash keep.
+var passwordBody = z0.Body{
+	z0.String("current").MaxLen(maxPassword).Optional().Secret(),
+	z0.String("new").MinLen(minPassword).MaxLen(maxPassword).Secret(),
+}
+
+// changePassword is the override of the action change_password of the user, POST /users/{id}/change_password (an access token of the person's
+// own login): the current password or a fresh login, a new password of 8 to 1024 bytes. One transaction reads the token again, makes the action
+// (the rows of the app judge it) with the instant of the credential change (credentials_changed_at, as a reset: Accounts.credReset), sets the hash and
+// revokes the user's other sessions (the caller's family stays). The keys, the consents and the links to other providers' sign-ins made before the
+// instant are deleted in the same transaction ([Module.cutRows]; a refused delete fails the change whole): a password changed because another held
+// it must not leave that one's key or sign-in. The same transaction revokes every live token of an application of the person ([revokeClientTokens]), so they
+// end at the commit and the person consents again; the deleted grants only tidy (the trigger grant_ended). The address is told through the mail plugin: the notice is a row of `mail` in the same transaction. 204. The password is in no record, event, outbox row or error.
+func (m *Module) changePassword(w http.ResponseWriter, r *http.Request) {
+	p, tokenID, ok := ownBearer(w, r)
+	if !ok {
+		return
+	}
+	b, ok := passwordBody.Read(w, r)
+	if !ok {
+		return
+	}
+	current, next := asString(b["current"]), asString(b["new"])
+	if !m.passwordOK(r.Context(), next) {
+		problem(w, http.StatusBadRequest, "invalid_record", m.passwordRule(r.Context()), 0)
+		return
+	}
+	c, ok := m.reauth(w, r, "password", p, tokenID, current)
+	if !ok {
+		return
+	}
+	hash, err := m.hash.make(r.Context(), next) // before the transaction: it can run many times
+	if err != nil {
+		hashFailed(w, err)
+		return
+	}
+	ctx := r.Context()
+	if done, _ := m.callerTx(w, r, c, true, "the database could not answer", z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
+		tx := dtx.SQL()
+		// the token is read before this lock by a plain SELECT, which takes none: the order of deleteOpenCodes holds
+		if _, e := tx.Exec(ctx, `SELECT FROM users WHERE id = $1 FOR NO KEY UPDATE`, c.id); e != nil {
+			return nil, e
+		}
+		// ONE patch of the user, as a reset makes it: the instant of the credential change (credentials_changed_at), which at the commit ends the
+		// person's keys, consents and links of before (cutK); the rows judge the action first, so a refused one has written nothing
+		stamp, e := m.credentialsStamp(ctx, tx, c.id)
+		if e != nil {
+			return nil, e
+		}
+		if e = actUser(dtx, c.id, "change_password", map[string]any{"credentials_changed_at": stamp}); e != nil {
+			return nil, e
+		}
+		if _, e := tx.Exec(ctx, `INSERT INTO identity.password (user_id, hash, changed_at) VALUES ($1, $2, now())
+			ON CONFLICT (user_id) DO UPDATE SET hash = EXCLUDED.hash, changed_at = now()`, c.id, hash); e != nil {
+			return nil, e
+		}
+		if _, e := revokeOthers(ctx, tx, c.id, t.family); e != nil {
+			return nil, e
+		}
+		if e = revokeClientTokens(ctx, tx, c.id); e != nil { // the applications' tokens end at the commit, whatever the deletes after it do
+			return nil, e
+		}
+		if e = deleteOpenCodes(ctx, tx, c.id); e != nil {
+			return nil, e
+		}
+		if e = m.cutRows(dtx, c.id); e != nil { // the keys, consents and links of before, deleted at the commit of the stamp
+			return nil, e
+		}
+		return nil, m.notice(dtx, Message{To: c.email, Purpose: PurposePasswordChanged, Locale: locale(r)}) // in the transaction of the change: it is never lost
+	}); !done {
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// emailBody is the body of POST /users/{id}/change_email, read and documented as one declaration; [EmailKey] is the rule of the address.
+var emailBody = z0.Body{
+	z0.String("email").MaxLen(maxEmail),
+	z0.String("current").MaxLen(maxPassword).Optional().Secret(),
+}
+
+// changeEmail is the override of the action change_email of the user, POST /users/{id}/change_email (an access token of the person's own
+// login): the current password or a fresh login, and the new address. It makes the action (the rows of the app judge it), sends a
+// verify code to the NEW address (the challenge keeps the family of the caller's session: it is judged only while that session lives) and answers 202 {challenge, expires_in} whether that address is free or taken (for a taken one the
+// challenge belongs to no user). The address changes when the code is verified at POST {Prefix}/otp/verify.
+func (m *Module) changeEmail(w http.ResponseWriter, r *http.Request) {
+	p, tokenID, ok := ownBearer(w, r)
+	if !ok {
+		return
+	}
+	b, ok := emailBody.Read(w, r)
+	if !ok {
+		return
+	}
+	address, current := asString(b["email"]), asString(b["current"])
+	key, err := EmailKey(address)
+	if err != nil {
+		problem(w, http.StatusBadRequest, "invalid_record", "the email is not accepted", 0)
+		return
+	}
+	c, ok := m.reauth(w, r, "email", p, tokenID, current)
+	if !ok || !m.sendGate(w, r, key) {
+		return
+	}
+	ch := m.challenge(r.Context())
+	ctx := r.Context()
+	var sent bool
+	if done, _ := m.callerTx(w, r, c, true, "the database could not answer", z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
+		sent = false
+		if e := actUser(dtx, c.id, "change_email", nil); e != nil { // the rows judge it first: a refused one has written nothing
+			return nil, e
+		}
+		return nil, dtx.SQL().QueryRow(ctx, `INSERT INTO identity.otp (id_digest, code_digest, user_id, email, purpose, family, address, expires_at, created_at)
+			SELECT $1, $2, CASE WHEN NOT EXISTS (SELECT 1 FROM users WHERE email_key = $3 AND deleted_at IS NULL) THEN $4::uuid END, $3, 'change', $6::uuid, $7::text,
+			  now() + $5::float8 * interval '1 second', $8
+			RETURNING user_id IS NOT NULL`, ch.id, ch.digest, key, c.id, ch.ttl.Seconds(), t.family, address, z0.At(ctx)).Scan(&sent)
+	}); !done {
+		return
+	}
+	if sent {
+		m.mail(r.Context(), Message{To: address, Purpose: PurposeVerify, Code: ch.code, ExpiresIn: ch.ttl, Locale: locale(r)})
+	}
+	ch.answer(w)
+}

@@ -1,0 +1,66 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package postgres
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+
+	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+// fail turns the violation of a unique index into the ConflictError of its field or fields, and a CHECK or a RAISE EXCEPTION of the
+// app into a DatabaseRefusal. The error keeps the database's, so the retry rule in run still sees its code.
+func (t *table) fail(err error) error {
+	if pe, ok := errors.AsType[*pgconn.PgError](err); ok && pe.Code == "23505" {
+		if cols, ok := t.unique[pe.ConstraintName]; ok {
+			return model.Conflict(cols, err)
+		}
+	}
+	return refusal(err)
+}
+
+// refuse is refusal for the error of a whole transaction: a unique index or an exclusion constraint of the store that the database
+// checked at COMMIT (a deferred tuple, 23P01; or 23505) is the ConflictError of its columns, as fail makes it of a statement's.
+func (s *Store) refuse(err error) error {
+	if pe, ok := errors.AsType[*pgconn.PgError](err); ok && (pe.Code == "23505" || pe.Code == "23P01") {
+		if cols, ok := s.unique[pe.ConstraintName]; ok {
+			return model.Conflict(cols, err)
+		}
+	}
+	return refusal(err)
+}
+
+// stillNamed is refusal for the error of an erase: a foreign key (23503) that still names the row is model.ErrStillNamed, the
+// error keeps the database's.
+func stillNamed(err error) error {
+	if pe, ok := errors.AsType[*pgconn.PgError](err); ok && pe.Code == "23503" {
+		return fmt.Errorf("%w: %w", model.ErrStillNamed, err)
+	}
+	return refusal(err)
+}
+
+// refusal turns a RAISE EXCEPTION (P0001) of the app's trigger or function, or a CHECK (23514), into a DatabaseRefusal, and an exclusion
+// violation (23P01) into the ConflictError of its constraint; any other error is returned as it is, so the retry classes (40001, 40P01,
+// 23505) are never mapped here, and a 23P01 only when run has retried it (the error keeps the database's, so run still sees it). run calls it on the error of a whole
+// transaction too, for a rule that refuses at COMMIT (a deferred constraint trigger). Never pe.Detail or pe.Where: for a 23514 Detail is
+// "Failing row contains (...)", every column, a Secret too.
+func refusal(err error) error {
+	if _, ok := errors.AsType[*model.DatabaseRefusal](err); ok {
+		return err
+	}
+	pe, ok := errors.AsType[*pgconn.PgError](err)
+	switch {
+	case !ok:
+	case pe.Code == "P0001": // the author's own words
+		return &model.DatabaseRefusal{Msg: pe.Message, Err: err}
+	case pe.Code == "23514": // the name of the constraint; one with none (a RAISE with that ERRCODE) has the author's message
+		return &model.DatabaseRefusal{Msg: cmp.Or(pe.ConstraintName, pe.Message), Err: err}
+	case pe.Code == "23P01": // an exclusion constraint of the app, still there after the retry: a clash like a unique index's, named by the constraint
+		return model.Conflict([]string{cmp.Or(pe.ConstraintName, pe.TableName, "record")}, err)
+	}
+	return err
+}

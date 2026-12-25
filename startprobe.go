@@ -1,0 +1,87 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"strings"
+	"time"
+
+	"github.com/agentum-cloud/z0/internal/engine"
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// allowNoSignIn is the environment variable that lets an app whose rules admit a request with no user listen outside loopback: a trial
+// in a container. It is the deployment's decision, so it is not an option of the code.
+const allowNoSignIn = "Z0_ALLOW_NO_SIGN_IN"
+
+// openResource is a resource some rule lets a request with no user do something on, with the operations (and moves) it names.
+type openResource struct {
+	plural, name string
+	ops          []string
+}
+
+// openResources asks the table of every resource, once, in one read-only transaction of the store, whether a request with no user may do
+// anything (engine.NoUserOps). Under WithAuth it asks nothing: the verifier must name an actor (an empty one is a 500, never let in), so
+// a rule never sees such a request, and a visitor (WithAnonymous) is the gate of its own.
+func (a *App) openResources(ctx context.Context, rs []model.Resource, c config) (open []openResource, err error) {
+	if c.auth != nil {
+		return nil, nil
+	}
+	defer func() { // a panic of the judge on a table at start is a refusal to start, not a crash (the type only: never a value of the app)
+		if p := recover(); p != nil {
+			open, err = nil, fmt.Errorf("the start probe: a table panicked the judge (%T): the start cannot say whether a request with no user is let in", p)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
+	now := time.Now()
+	err = a.store.View(ctx, func(tx model.Tx) error {
+		memo := engine.NewMemo()
+		for _, r := range rs {
+			r = a.peers[r.Name] // the resource as the engine serves it: the judge is its one rule, and it reads its peers
+			ops, err := engine.NoUserOps(ctx, tx, r, now, memo)
+			if err != nil {
+				return err // the database or the clock, not a rule: the start cannot say, so it fails
+			}
+			if len(ops) > 0 {
+				open = append(open, openResource{plural: r.Plural, name: r.Name, ops: ops})
+			}
+		}
+		return nil
+	})
+	return open, err
+}
+
+// described is what the start messages say of the open resources: "invoices, orders" and "rule of Invoice: list, get; rule of Order: get".
+func described(open []openResource) (plurals, rules string) {
+	var ps, rs []string
+	for _, o := range open {
+		ps = append(ps, o.plural)
+		rs = append(rs, fmt.Sprintf("rule of %s: %s", o.name, strings.Join(o.ops, ", ")))
+	}
+	return strings.Join(ps, ", "), strings.Join(rs, "; ")
+}
+
+// noSignIn decides the start of a serve on addr from the open resources and the value of Z0_ALLOW_NO_SIGN_IN (already checked to be
+// empty or 1): what to print on stderr, and whether to refuse. Closed prints nothing, anywhere; open on loopback warns; open elsewhere
+// refuses, or warns again at every start with the acknowledgement. The fix comes before the escape hatch.
+func noSignIn(open []openResource, addr, ack string) (text string, refuse bool) {
+	if len(open) == 0 {
+		return "", false
+	}
+	plurals, rules := described(open)
+	host, _, _ := net.SplitHostPort(addr)
+	switch {
+	case loopback(host):
+		return fmt.Sprintf("z0: warning: %s let a request with no user in (%s); fine on this machine, refused outside it\n", plurals, rules), false
+	case ack == "1":
+		return fmt.Sprintf("z0: warning: %s=1: %s are open to anyone who reaches %s\n", allowNoSignIn, plurals, addr), false
+	}
+	return fmt.Sprintf("z0: %s let a request with no user in (%s), and z0 would listen on %s.\n"+
+		"  fix: add a login (WithAuth, docs/auth.md; contrib/identity) and make a table refuse a request with no user (docs/policy.md)\n"+
+		"  for a trial only: %s=1\n", plurals, rules, addr, allowNoSignIn), true
+}

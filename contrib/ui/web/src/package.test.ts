@@ -1,0 +1,29 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+
+const read = (name: string): string => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8')
+const manifest = JSON.parse(read('package.json')) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> }
+
+// The supply chain (CONVENTIONS.md, Process): what a tool can check about the way packages come in is checked here.
+describe('the packages', () => {
+  it('are pinned to an exact version', () => {
+    const loose = Object.entries({ ...manifest.dependencies, ...manifest.devDependencies })
+      .filter(([, version]) => !/^\d+\.\d+\.\d+$/.test(version))
+      .map(([name, version]) => `${name}@${version}`)
+    expect(loose).toEqual([])
+  })
+
+  it('come in under the pnpm settings of the package: a release age, and no install scripts', () => {
+    const settings = read('pnpm-workspace.yaml')
+    expect(settings).toMatch(/^minimumReleaseAge: [1-9]\d*$/m)
+    expect(settings).toMatch(/^onlyBuiltDependencies: \[\]$/m)
+    expect(settings).toMatch(/^strictDepBuilds: true$/m)
+    // `pnpm add` writes an exact version; a run first checks the install matches the lockfile; the engine of package.json is enforced.
+    expect(settings).toMatch(/^savePrefix: ''$/m)
+    expect(settings).toMatch(/^verifyDepsBeforeRun: error$/m)
+    expect(settings).toMatch(/^engineStrict: true$/m)
+  })
+})

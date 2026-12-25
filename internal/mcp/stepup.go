@@ -1,0 +1,71 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"sync/atomic"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// This file lifts the step-up challenge of a hop to the answer of /mcp (MCP authorization, "runtime insufficient scope"). The SDK has
+// no 403 for one tool call, so the call becomes a JSON-RPC error and the HTTP server of /mcp gives that answer the status and the header.
+
+// codeInsufficientScope is the JSON-RPC code of a tool call refused for the scopes of the token: in the server range, below the codes
+// the MCP specification reserves, and none of the SDK's (which holds -32001 to -32005: -32003 is its "client is closing", and its
+// client reads it so). The data of the error is what the tool result would have held: the status and the problem.
+const codeInsufficientScope = -32010
+
+// StepUp holds a WWW-Authenticate value: the challenge of a 403 insufficient_scope, "" while there is none.
+type StepUp struct{ v atomic.Value }
+
+// Challenge is the value held.
+func (s *StepUp) Challenge() string { c, _ := s.v.Load().(string); return c }
+
+type (
+	stepUpKey struct{} // the *StepUp of one request of /mcp
+	hopKey    struct{} // the *StepUp of one tool call: what its last hop answered
+)
+
+// WithStepUp is ctx for a request of /mcp whose server can answer 403: after a tool call whose last hop was refused for scopes, the
+// StepUp holds the challenge, and the call is answered as a JSON-RPC error. Without it (stdio) the call keeps its tool result.
+func WithStepUp(ctx context.Context) (context.Context, *StepUp) {
+	s := &StepUp{}
+	return context.WithValue(ctx, stepUpKey{}, s), s
+}
+
+// hop notes the challenge of a hop of the tool call of ctx, "" when its answer is no scope refusal: only the last hop counts.
+func hop(ctx context.Context, status int, challenge string) {
+	if s, ok := ctx.Value(hopKey{}).(*StepUp); ok {
+		if status != 403 || !strings.HasPrefix(challenge, `Bearer error="insufficient_scope"`) {
+			challenge = ""
+		}
+		s.v.Store(challenge)
+	}
+}
+
+func stepUp(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		out, ok := ctx.Value(stepUpKey{}).(*StepUp)
+		if !ok || method != "tools/call" {
+			return next(ctx, method, req)
+		}
+		last := &StepUp{} // its own: the calls of a JSON-RPC batch run side by side
+		res, err := next(context.WithValue(ctx, hopKey{}, last), method, req)
+		tr, _ := res.(*mcp.CallToolResult)
+		if err != nil || tr == nil || len(tr.Content) != 1 || last.Challenge() == "" {
+			return res, err
+		}
+		text, ok := tr.Content[0].(*mcp.TextContent)
+		if !ok {
+			return res, err
+		}
+		out.v.Store(last.Challenge())
+		return nil, &jsonrpc.Error{Code: codeInsufficientScope, Message: "insufficient_scope", Data: json.RawMessage(text.Text)}
+	}
+}

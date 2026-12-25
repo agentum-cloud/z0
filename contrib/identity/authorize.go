@@ -1,0 +1,941 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/jackc/pgx/v5"
+	"golang.org/x/net/idna"
+
+	"github.com/agentum-cloud/z0"
+)
+
+const (
+	prefixCode = "z0cd_"
+	// maxAuthorizeQuery is the most /authorize reads of a request (4 KiB: a login, a state, a nonce and a challenge fit many times over), and
+	// maxOpaque the most of a state or a nonce. Beyond them the answer is an error page or invalid_request, and nothing is stored.
+	maxAuthorizeQuery = 4096
+	maxOpaque         = 512
+)
+
+var (
+	errRequestGone = errors.New("identity: the authorization request is gone")
+	errNoGrant     = errors.New("identity: the user has not consented to this")
+	errReauth      = errors.New("identity: the request needs a newer login or another user")
+)
+
+// areq is an authorization request as /authorize stored it.
+type areq struct {
+	client, redirect        string
+	scopes, audience        []string
+	challenge, state, nonce string
+	none, reconsent         bool       // prompt=none, prompt=consent
+	notBefore               *time.Time // a login older than this is not used (prompt=login, max_age)
+	maxAge                  *int64     // max_age in seconds, judged again when the code is issued (never 0: that is prompt=login)
+	hintSub                 string     // the subject an id_token_hint names
+	mfa                     bool       // acr_values asks a multi-factor login (acrMFA)
+}
+
+// validB64 says s is n base64url characters, as a SHA-256 or a random id is.
+func validB64(s string, n int) bool {
+	_, err := base64.RawURLEncoding.Strict().DecodeString(s)
+	return err == nil && len(s) == n
+}
+
+// answerAddress is the redirect address with the parameters added and iss (RFC 9207) always. The registered query is kept as it was written
+// (RFC 6749 3.1.2: its order, its encoding, a parameter with no value) and the parameters follow it.
+func (m *Module) answerAddress(redirect string, params url.Values) (string, error) {
+	u, err := url.Parse(redirect)
+	if err != nil {
+		return "", err
+	}
+	p := url.Values{"iss": {m.cfg.Issuer}}
+	for k, v := range params {
+		p[k] = v
+	}
+	if u.RawQuery != "" {
+		u.RawQuery += "&"
+	}
+	u.RawQuery += p.Encode()
+	return u.String(), nil
+}
+
+// redirectWith answers 303 to the redirect address with the parameters added.
+func (m *Module) redirectWith(w http.ResponseWriter, redirect string, params url.Values) {
+	loc, err := m.answerAddress(redirect, params)
+	if err != nil {
+		errorPage(w, http.StatusBadRequest, "the client's redirect address is not valid")
+		return
+	}
+	w.Header().Set("Location", loc)
+	w.WriteHeader(http.StatusSeeOther) // never 307 (it would send the POST body, the password, on): RFC 9700 4.12
+}
+
+// authorize is GET /authorize: the request of a client for a code (RFC 6749 3.1, PKCE RFC 7636, resource indicators RFC 8707). What fails
+// before the client and its redirect address are known good is shown to the user and never redirected.
+func (m *Module) authorize(w http.ResponseWriter, r *http.Request) {
+	if len(r.URL.RawQuery) > maxAuthorizeQuery { // every stored parameter is inside this: a request is a row of at most this size
+		errorPage(w, http.StatusRequestURITooLong, "the request is too long")
+		return
+	}
+	q := r.URL.Query()
+	for k, v := range q { // RFC 6749 3.1: a parameter with an empty value is treated as omitted
+		q[k] = slices.DeleteFunc(v, func(s string) bool { return s == "" })
+	}
+	for _, k := range []string{"client_id", "redirect_uri"} {
+		if len(q[k]) != 1 {
+			errorPage(w, http.StatusBadRequest, "the request names no client or no redirect address, or names one twice")
+			return
+		}
+	}
+	c, ok := m.requestClient(w, r, q)
+	if !ok {
+		return
+	}
+	bs, live, err := m.browser(r)
+	if err != nil {
+		busyPage(w, err)
+		return
+	}
+	ru, state := q.Get("redirect_uri"), q.Get("state")
+	// An error of the request goes back to the client only when requestError says so (a signed-in user, a client the operator made or trusts);
+	// otherwise it is a PAGE for the user: the issuer never sends an error to an address a registrant chose (RFC 9700 4.11.2).
+	fail := func(code, desc string) { m.requestError(w, r, c, live, q, code, desc) }
+	for _, k := range []string{"response_type", "scope", "state", "code_challenge", "code_challenge_method", "nonce", "resource"} {
+		if len(q[k]) > 1 && k != "resource" {
+			fail("invalid_request", k+" is sent twice")
+			return
+		}
+	}
+	chal := q.Get("code_challenge")
+	switch {
+	case q.Get("request") != "" || q.Get("request_uri") != "":
+		fail("request_not_supported", "")
+		return
+	case q.Get("response_type") == "": // RFC 6749 4.1.2.1: a missing parameter is invalid_request
+		fail("invalid_request", "response_type is missing")
+		return
+	case q.Get("response_type") != "code":
+		fail("unsupported_response_type", "")
+		return
+	case len(q.Get("state")) > maxOpaque || len(q.Get("nonce")) > maxOpaque:
+		fail("invalid_request", "state and nonce are at most 512 bytes")
+		return
+	case chal == "" && (c.pkce || c.method == authNone), chal != "" && (q.Get("code_challenge_method") != "S256" || !validB64(chal, 43)): // plain is refused for every client
+		fail("invalid_request", "PKCE with code_challenge_method S256 is required")
+		return
+	case len(q["resource"]) > 1:
+		fail("invalid_target", "the resource is not one of this server")
+		return
+	}
+	if len(q["resource"]) == 1 {
+		q.Set("resource", normalResource(q.Get("resource")))
+		known, err := m.issuable(r.Context(), m.pool, q.Get("resource"))
+		switch {
+		case err != nil:
+			busyPage(w, err)
+			return
+		case !known:
+			fail("invalid_target", "the resource is not one of this server")
+			return
+		}
+	}
+	aud := []string{m.cfg.Resource} // no resource: the API of this server (the account routes refuse a client's token whatever it names)
+	if res := q.Get("resource"); res != "" {
+		aud = []string{res}
+	}
+	scopes := m.grantable(c, strings.Fields(q.Get("scope")))
+	if len(scopes) == 0 {
+		fail("invalid_scope", "")
+		return
+	}
+	ok, retry, _, err := m.thr.passIDs(r.Context(), keyed{keyOf("authorize", m.addr(r)), rule{int(m.prov.rate.Get(r.Context())), m.thrSet.window.Get(r.Context())}})
+	switch {
+	case err != nil:
+		busyPage(w, err)
+		return
+	case !ok:
+		w.Header().Set("Retry-After", retryAfter(retry))
+		errorPage(w, http.StatusTooManyRequests, "too many requests: try again later")
+		return
+	}
+	o, ok := m.openIDParams(w, r, q, c, live)
+	if !ok {
+		return
+	}
+	id, err := m.storeRequest(r.Context(), areq{client: c.id, redirect: ru, scopes: scopes, audience: aud, challenge: chal, state: state, nonce: q.Get("nonce"),
+		none: o.none, reconsent: o.consent, maxAge: o.maxAge, hintSub: o.hintSub, mfa: o.mfa}, o.window)
+	switch {
+	case err != nil:
+		busyPage(w, err)
+	case !live:
+		redirectTo(w, loginPath, id)
+	default:
+		m.proceed(w, r, id, bs, func() { redirectTo(w, consentPath, id) })
+	}
+}
+
+// requestClient is the client of an authorization request with a redirect address it registered: a client identifier URL is read first (the
+// document, from the cache or the network). It answers itself, with a page and never a redirect, and returns false when it cannot.
+func (m *Module) requestClient(w http.ResponseWriter, r *http.Request, q url.Values) (c client, ok bool) {
+	if err := m.refreshClient(r.Context(), r, q.Get("client_id")); err != nil {
+		switch {
+		case isTransient(err):
+			errorPage(w, http.StatusServiceUnavailable, "the client's description could not be read now: try again later")
+		case errors.As(err, new(*fetchError)):
+			errorPage(w, http.StatusBadRequest, "the client is unknown or its description is not valid")
+		default:
+			busyPage(w, err)
+		}
+		return c, false
+	}
+	c, found, err := m.client(r.Context(), m.pool, q.Get("client_id"))
+	switch {
+	case err != nil:
+		busyPage(w, err)
+		return c, false
+	case !found || !redirectMatch(c.redirects, q.Get("redirect_uri")): // exact string match; only a loopback address may differ by its port (RFC 8252 7.3)
+		errorPage(w, http.StatusBadRequest, "the client is unknown or the redirect address is not one it registered")
+		return c, false
+	}
+	return c, true
+}
+
+// grantable is what the client may carry out of what it asked: the scopes it asked for that it is allowed (all it is allowed when it asked
+// for none).
+func (m *Module) grantable(c client, asked []string) []string {
+	if len(asked) == 0 {
+		return m.keptScopes(c, c.scopes)
+	}
+	return slices.Compact(slices.Sorted(slices.Values(m.keptScopes(c, asked))))
+}
+
+// keptScopes is what of scopes a grant or a token of the client may carry: the ones the client is allowed and the application declares. The one
+// rule of every place that narrows scopes: the request, the consent, the code, the redemption and the refresh.
+func (m *Module) keptScopes(c client, scopes []string) []string {
+	declared := m.declaredScopes()
+	return slices.DeleteFunc(slices.Clone(scopes), func(s string) bool {
+		return !slices.Contains(c.scopes, s) || !slices.Contains(declared, s)
+	})
+}
+
+func redirectTo(w http.ResponseWriter, path, id string) {
+	w.Header().Set("Location", path+"?request="+url.QueryEscape(id))
+	w.WriteHeader(http.StatusSeeOther)
+}
+
+func busyPage(w http.ResponseWriter, err error) {
+	slog.Error("identity: the provider could not decide", "error", err)
+	w.Header().Set("Retry-After", "5") // a database that could not answer: no setting knows when it will, so a short fixed wait
+	errorPage(w, http.StatusServiceUnavailable, "try again later")
+}
+
+// storeRequest keeps the request. window, when not nil, is the age in seconds past which a login does not answer it (not_before is now minus it).
+func (m *Module) storeRequest(ctx context.Context, a areq, window *float64) (id string, err error) {
+	id = randomID(32)
+	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
+		_, e := tx.Exec(ctx, `INSERT INTO identity.auth_request (digest, client_id, redirect_uri, scopes, audience, code_challenge, state, nonce, expires_at,
+				prompt_none, reconsent, not_before, max_age, hint_sub, acr_mfa)
+			VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''), NULLIF($7, ''), NULLIF($8, ''), now() + $9::float8 * interval '1 second',
+				$10, $11, CASE WHEN $12::float8 IS NULL THEN NULL ELSE now() - $12::float8 * interval '1 second' END, $13, NULLIF($14, ''), $15)`,
+			digestOf(id), a.client, a.redirect, a.scopes, a.audience, a.challenge, a.state, a.nonce, m.prov.request.Get(ctx).Seconds(), a.none, a.reconsent, window, a.maxAge, a.hintSub, a.mfa)
+		return e
+	})
+	return id, err
+}
+
+// reqCols are the columns of a request and dest the places they are read into, for the two statements that read one.
+const reqCols = `client_id, redirect_uri, scopes, audience, coalesce(code_challenge, ''), coalesce(state, ''), coalesce(nonce, ''), prompt_none, reconsent, not_before, max_age, coalesce(hint_sub, ''), acr_mfa`
+
+func (a *areq) dest() []any {
+	return []any{&a.client, &a.redirect, &a.scopes, &a.audience, &a.challenge, &a.state, &a.nonce, &a.none, &a.reconsent, &a.notBefore, &a.maxAge, &a.hintSub, &a.mfa}
+}
+
+// peekRequest reads a live request without consuming it.
+func (m *Module) peekRequest(ctx context.Context, id string) (a areq, found bool, err error) {
+	if !validB64(id, 43) {
+		return a, false, nil
+	}
+	err = m.pool.QueryRow(ctx, `SELECT `+reqCols+` FROM identity.auth_request WHERE digest = $1 AND consumed_at IS NULL AND expires_at > now()`, digestOf(id)).Scan(a.dest()...)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return a, false, nil
+	}
+	return a, err == nil, err
+}
+
+// grantStale is the condition on oauth_grants that a grant was last written (created or widened: updated_at) at or before the user's last credential
+// change or factor reset (cutK), or that its user is disabled: such a grant is dead for every reader. Every cut deletes the user's grants in its own
+// transaction and a consent at or below the cut is refused, so the first branch is the readers' backstop; a disable deletes nothing, so a disable refuses
+// every grant while it lasts and an enable gives it back.
+var grantStale = `(oauth_grants.updated_at <= ` + cutK("oauth_grants.actor_id") + ` OR EXISTS (SELECT 1 FROM users su WHERE su.id = oauth_grants.actor_id AND su.disabled_at IS NOT NULL))`
+
+// covers says the live grant of the user for the client and the resource of the request (a grant is for one resource: a scope consented
+// for another never counts) holds every scope of the request.
+// kind is the kind a token would have now (the lower of the client's ceiling and the session's): a grant consented at a lower kind does not cover it.
+func covers(ctx context.Context, q queryer, actor, client string, scopes, aud []string, kind z0.Kind) (bool, error) {
+	g, found, err := liveGrant(ctx, q, actor, client, byAudience, strings.Join(aud, " "))
+	if err != nil || !found {
+		return false, err
+	}
+	return len(g.within(slices.Clone(scopes))) == len(scopes) && z0.NarrowKind(kind, z0.ParseKind(g.kind)) == kind, nil
+}
+
+// grantRow is a live grant as the provider reads it.
+type grantRow struct{ id, scopes, audience, kind string }
+
+// within is what of scopes the grant holds (it deletes in place).
+func (g grantRow) within(scopes []string) []string {
+	held := strings.Fields(g.scopes)
+	return slices.DeleteFunc(scopes, func(s string) bool { return !slices.Contains(held, s) })
+}
+
+// What liveGrant finds a grant by: the resource it is for (a grant is for one), or its id (a token hangs on it).
+const (
+	byAudience = "audience = $3"
+	byID       = "id = $3::uuid"
+)
+
+// liveGrant is the one read of the live grant of actor for client that by names (byAudience or byID, arg its value): not revoked, not deleted, not
+// stale (grantStale). found is false when there is none. [Module.writeGrant] keeps its own SELECT: it refuses a consent at or below the cut first.
+func liveGrant(ctx context.Context, q queryer, actor, client, by, arg string) (g grantRow, found bool, err error) {
+	err = q.QueryRow(ctx, `SELECT id::text, scopes, audience, consent_kind FROM oauth_grants WHERE actor_id = $1 AND client_id = $2 AND `+by+` AND revoked_at IS NULL AND deleted_at IS NULL AND NOT `+grantStale,
+		actor, client, arg).Scan(&g.id, &g.scopes, &g.audience, &g.kind)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return g, false, nil
+	}
+	return g, err == nil, err
+}
+
+// proceed goes on with a request for the user of a live browser session: a code when a grant covers it (a trusted client gets its grant
+// here, with no page), otherwise ask is called, which sends the user to the consent page or shows it.
+func (m *Module) proceed(w http.ResponseWriter, r *http.Request, id string, bs bsession, ask func()) {
+	ctx := r.Context()
+	a, found, err := m.peekRequest(ctx, id)
+	if err != nil {
+		busyPage(w, err)
+		return
+	}
+	c, cfound, err2 := m.client(ctx, m.pool, a.client)
+	switch {
+	case err2 != nil:
+		busyPage(w, err2)
+		return
+	case !found || !cfound || !redirectMatch(c.redirects, a.redirect):
+		errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
+		return
+	}
+	lax := a
+	lax.mfa = false
+	switch {
+	case a.weak(bs) && !lax.unfit(bs) && !a.none && slices.Contains(bs.amr, "pwd"): // only the second factor is missing (a mail code never makes mfa)
+		m.stepUp(w, r, id, a, c, bs, "unmet_authentication_requirements", false)
+		return
+	case a.unfit(bs): // the login is older than max_age or prompt=login allows, not the user of the id_token_hint, or not multi-factor as acr_values asks
+		m.reask(w, r, id, a, c)
+		return
+	}
+	// The rows of session judge a code made from a session that was made before them (RFC 6749 4.1.2.1: access_denied; ASVS 6.3.4). A refusal
+	// that a second step lifts sends the user to it, one that nothing lifts is the end of the request; prompt=none cannot ask for the step.
+	switch v, err := m.askCode(ctx, c, bs); {
+	case err != nil:
+		busyPage(w, err)
+		return
+	case v == issueStepUp && a.none:
+		m.promptError(w, r, a, c, "interaction_required", true)
+		return
+	case v == issueStepUp:
+		m.stepUp(w, r, id, a, c, bs, "access_denied", true) // a user with no factor is sent to enrol one
+		return
+	case v == issueDenied:
+		m.promptError(w, r, a, c, "access_denied", true)
+		return
+	}
+	kept := m.keptScopes(c, a.scopes) // the scopes a code would carry: a client narrowed since the request is not asked again for what it lost
+	if len(kept) == 0 && a.none {     // nothing of what was asked is left to give, and no page may ask (OpenID Connect Core 3.1.2.6)
+		m.promptError(w, r, a, c, "invalid_scope", true)
+		return
+	}
+	ok, err := covers(ctx, m.pool, bs.actor, c.id, kept, a.audience, consentKind(c, bs.kind))
+	if ok && !c.trusted && !identityProven(c, a.redirect) {
+		ok = false // RFC 8252 8.6: a public client on a loopback or private-use address could be any program: it is asked every time
+	}
+	if a.reconsent {
+		ok = false // prompt=consent: the page is shown again, a trusted client's included
+	}
+	if err == nil && !ok && c.trusted && !a.reconsent {
+		if err = m.writeGrant(ctx, bs, c, a.scopes, a.audience); err == nil {
+			ok = true
+		}
+	}
+	switch {
+	case errors.Is(err, errNotAllowed):
+		errorPage(w, http.StatusForbidden, "this session is not allowed to give this consent")
+	case err != nil:
+		busyPage(w, err)
+	case !ok && a.none:
+		m.promptError(w, r, a, c, "consent_required", true)
+	case !ok:
+		ask()
+	default:
+		m.finish(w, r, id, bs, ask)
+	}
+}
+
+// stepUp answers a request that asks a multi-factor login (RFC 9470 5) of a password session: the second-step page, whose answer makes a new
+// session (mfaSubmit), or for a user with no factor the error none (unmet_authentication_requirements when acr_values asked) or, when the
+// rows of session asked (enrol), the enrolment page, whose answer makes the session (enrolSubmit).
+func (m *Module) stepUp(w http.ResponseWriter, r *http.Request, id string, a areq, c client, bs bsession, none string, enrol bool) {
+	var challenge, enrolment string
+	var stale bool
+	ttl := m.acct.pendingTTL.Get(r.Context())
+	err := m.serializable(r.Context(), false, func(tx pgx.Tx) (e error) {
+		enrolment, stale = "", false
+		if challenge, e = m.pendingStep(r.Context(), tx, bs.actor, bs.amr, ttl); e != nil || challenge != "" || !enrol {
+			return e
+		}
+		// Enrolling a factor is a credential change, as a new password is: it needs a login of the last reauthWindow, not an old session's say-so.
+		// The database clock, as issueCode judges max_age.
+		if e = tx.QueryRow(r.Context(), `SELECT $1::timestamptz <= now() - $2::float8 * interval '1 second'`, bs.authTime, reauthWindow.Seconds()).Scan(&stale); e != nil || stale {
+			return e
+		}
+		enrolment, e = m.enrolStep(r.Context(), tx, bs.actor, bs.amr, errSessionRefused, ttl) // askCode said a factor lifts the refusal
+		return e
+	})
+	switch {
+	case errors.Is(err, errSessionRefused), errors.Is(err, errPasswordLogin): // the rows changed since askCode: nothing a factor lifts
+		m.promptError(w, r, a, c, none, true)
+	case errors.Is(err, errNoMFA):
+		mfaUnavailablePage(w, bs.actor)
+	case err != nil:
+		busyPage(w, err)
+	case stale: // the person logs in again; that login, being fresh, enrols
+		m.reask(w, r, id, a, c)
+	case challenge != "":
+		m.page(w, r, Page{Name: "mfa", Status: http.StatusOK, Request: id, Challenge: challenge, CSRF: csrf(w)})
+	case enrolment != "":
+		m.enrolPage(w, r, id, enrolment, http.StatusOK, false)
+	default:
+		m.promptError(w, r, a, c, none, true)
+	}
+}
+
+// reask answers a request the session cannot answer: the login page, and never a page for prompt=none, which gets login_required (promptError says
+// where).
+func (m *Module) reask(w http.ResponseWriter, r *http.Request, id string, a areq, c client) {
+	if a.none {
+		m.promptError(w, r, a, c, "login_required", true)
+		return
+	}
+	redirectTo(w, loginPath, id)
+}
+
+// finish makes the code and redirects to the client. A grant that vanished in between (a revoke) sends the user to ask again.
+func (m *Module) finish(w http.ResponseWriter, r *http.Request, id string, bs bsession, ask func()) {
+	loc, err := m.issueCode(r.Context(), id, bs)
+	switch {
+	case errors.Is(err, errNoGrant):
+		ask()
+	case errors.Is(err, errReauth), errors.Is(err, errSessionRefused): // the request was not consumed: it is read again for the answer
+		a, found, e := m.peekRequest(r.Context(), id)
+		c, cfound := client{}, false
+		if e == nil && found {
+			c, cfound, e = m.client(r.Context(), m.pool, a.client)
+		}
+		switch {
+		case e != nil:
+			busyPage(w, e)
+		case !found || !cfound || !redirectMatch(c.redirects, a.redirect):
+			errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
+		case errors.Is(err, errSessionRefused): // the rows changed since proceed asked
+			m.promptError(w, r, a, c, "access_denied", true)
+		default:
+			m.reask(w, r, id, a, c)
+		}
+	case errors.Is(err, errRequestGone):
+		errorPage(w, http.StatusBadRequest, "this request has already been used or has expired: start again from the application")
+	case err != nil:
+		busyPage(w, err)
+	default:
+		w.Header().Set("Location", loc)
+		w.WriteHeader(http.StatusSeeOther) // never 307 (it would send the POST body, the password, on): RFC 9700 4.12
+	}
+}
+
+// issueCode consumes the request and inserts the code in ONE transaction (a replay of the finished login finds the request consumed and gets
+// no second code). It reads the client, the grant and the session again in that transaction, never what /authorize read.
+func (m *Module) issueCode(ctx context.Context, id string, bs bsession) (loc string, err error) {
+	tok, digest := newToken(prefixCode)
+	fam := newUUID()
+	err = m.serializable(ctx, false, func(tx pgx.Tx) error {
+		loc = ""
+		var a areq
+		e := tx.QueryRow(ctx, `UPDATE identity.auth_request SET consumed_at = now() WHERE digest = $1 AND consumed_at IS NULL AND expires_at > now()
+			RETURNING `+reqCols, digestOf(id)).Scan(a.dest()...)
+		if errors.Is(e, pgx.ErrNoRows) {
+			return errRequestGone
+		}
+		if e != nil {
+			return e
+		}
+		fresh, live, e := browserLive(ctx, tx, bs.digest)
+		if e != nil {
+			return e
+		}
+		if live {
+			bs = fresh // what this transaction reads, not what the request read: a step-up that changes the row in between is seen
+		}
+		c, ok, e := m.client(ctx, tx, a.client)
+		if e != nil {
+			return e
+		}
+		if !live || !ok || !redirectMatch(c.redirects, a.redirect) {
+			return errRequestGone
+		}
+		if a.unfit(bs) { // rolls the consumption back: the user signs in again
+			return errReauth
+		}
+		if a.maxAge != nil { // the login must be young enough NOW, by the database clock: a user may have sat on the consent page past max_age
+			var stale bool
+			if e = tx.QueryRow(ctx, `SELECT $1::timestamptz < now() - $2::bigint * interval '1 second'`, bs.authTime, *a.maxAge).Scan(&stale); e != nil {
+				return e
+			}
+			if stale {
+				return errReauth
+			}
+		}
+		gr, found, e := liveGrant(ctx, tx, bs.actor, c.id, byAudience, strings.Join(a.audience, " "))
+		if e != nil {
+			return e
+		}
+		if !found {
+			return errNoGrant // rolls the consumption back: the user may consent and go on
+		}
+		scopes := gr.within(m.keptScopes(c, a.scopes))
+		aud := a.audience // the grant is the one of this resource
+		kind := consentKind(c, bs.kind)
+		if len(scopes) == 0 || len(aud) == 0 || z0.NarrowKind(kind, z0.ParseKind(gr.kind)) != kind { // a ceiling raised since the consent asks the question again
+			return errNoGrant
+		}
+		// the rows of session, in this transaction, at its now(); a refusal rolls the consumption back
+		if e = m.askSession(ctx, tx, browserAsk(c, bs, kind)); e != nil {
+			return e
+		}
+		// canActSQL is a belt: browserLive above already refuses a disabled user in this transaction, so no test reaches the fragment alone
+		e = wrote(tx.Exec(ctx, `INSERT INTO identity.token (digest, id, kind, family, actor, scopes, audience, auth_time, amr, expires_at, principal_kind, client_id, grant_id,
+				redirect_uri, code_challenge, nonce, created_at)
+			SELECT $1, gen_random_uuid(), 'code', $2, $3, $4, $5, $6, $7, now() + $8::float8 * interval '1 second', $9, $10, $11::uuid, $12, NULLIF($13, ''), NULLIF($14, ''), $15
+			WHERE `+canActSQL("$3"),
+			digest, fam, bs.actor, scopes, aud, bs.authTime, bs.amr, m.prov.code.Get(ctx).Seconds(), string(kind), c.id, gr.id, a.redirect, a.challenge, a.nonce, z0.At(ctx)))
+		if errors.Is(e, errCannotAct) {
+			return errRequestGone // the user is disabled or gone: the consumption rolls back, nothing is issued
+		}
+		if e != nil {
+			return e
+		}
+		p := url.Values{"code": {tok}}
+		if a.state != "" {
+			p.Set("state", a.state)
+		}
+		loc, e = m.answerAddress(a.redirect, p)
+		return e
+	})
+	return loc, err
+}
+
+// writeGrant records the user's consent: the live grant of (user, client, resource) gains the scopes, or one is made (a grant is for ONE
+// resource, as the request is: aud). A revoked grant is never reused: its row stays revoked and a new one is made. EVERY grant is written
+// here: a trusted client skips the consent page, never the consent question.
+//
+// The write is ONE z0.Do by the handler for the person (z0.AsHandlerFor: their kind, narrowed to the client's ceiling; the claims of the session
+// are dropped, only a verifier sets them): the engine creates the grant, or widens the scopes and the consent kind of the live one (the action
+// widen). What the rows may know of the login is written into the record, by the handler and from the verified browser session: consent_amr (its
+// methods, sorted, separated by spaces) and consent_auth_time, on the create and on every widen, so a row reads $new.consent_amr and
+// $new.consent_auth_time (they are Immutable, so no request of the API sets them). Both are the handler's
+// alone (z0.Handler.Only, grantOnly), so no request of the API makes them, and the row of oauth_grant that admits this write (for the handler
+// identity, the person, their own grant) IS the consent question: asked by the write itself, on every run of the transaction, with the
+// record it writes, so a question and a write never disagree. A row that refuses, or hides the live grant, is errNotAllowed and is logged:
+// the consent fails and nothing is written.
+func (m *Module) writeGrant(ctx context.Context, bs bsession, c client, scopes, aud []string) error {
+	actor, clientID, audience := bs.actor, c.id, strings.Join(aud, " ")
+	kind := consentKind(c, bs.kind)
+	who := m.who(bs)
+	who.Kind = kind
+	op := z0.OpCreate
+	err := z0.Do(ctx, z0.AsHandlerFor(m.self, who), func(tx z0.Tx) error {
+		// the client is read live, in this transaction (a client's row is a Hook-ended record: the delete of the client ends every grant it can see, and a
+		// consent racing it conflicts with it at SERIALIZABLE and runs again, finding the client gone); a document client is no row
+		edge := ""
+		if c.source != sourceCIMD {
+			switch cl, found, err := readClient(tx.Context(), tx.SQL(), clientID); {
+			case err != nil:
+				return err
+			case !found:
+				return errNotAllowed
+			default:
+				edge = cl.row
+			}
+		}
+		if err := refuseAtCut(tx, actor); err != nil { // a create or a widen at or below the cut: it could never act
+			return err
+		}
+		var gid, gs string
+		// the live grant, never a deleted one: a cut deleted every grant of before, so a consent after it makes a new row
+		switch err := tx.SQL().QueryRow(tx.Context(), `SELECT id::text, scopes FROM oauth_grants WHERE actor_id = $1 AND client_id = $2 AND audience = $3 AND revoked_at IS NULL AND deleted_at IS NULL`,
+			actor, clientID, audience).Scan(&gid, &gs); {
+		case errors.Is(err, pgx.ErrNoRows):
+			gid, gs = "", ""
+		case err != nil:
+			return err
+		}
+		written := m.recordScopes(c, strings.Fields(gs), scopes)
+		rec := map[string]any{"scopes": strings.Join(written, " "), "consent_kind": string(kind),
+			"consent_amr": strings.Join(slices.Sorted(slices.Values(bs.amr)), " "), "consent_auth_time": bs.authTime}
+		op = z0.OpCreate
+		if gid != "" {
+			op = "widen"
+		} else {
+			rec["actor_id"], rec["client_id"], rec["audience"] = actor, clientID, audience
+			if edge != "" { // the client row the grant names, so ?expand=oauth_client carries its name; a document client has none
+				rec["oauth_client_id"] = edge
+			}
+		}
+		if f := m.spy.Load(); f != nil {
+			(*f)(z0.Request{Resource: "oauth_grant", Op: op, New: rec, Actor: who.Actor, Kind: who.Kind}, who)
+		}
+		if gid != "" {
+			_, err := tx.Action("oauth_grant", gid, "widen", rec)
+			return err
+		}
+		_, err := tx.Create("oauth_grant", rec)
+		return err
+	})
+	if errors.Is(err, z0.ErrForbidden) || errors.Is(err, z0.ErrNotFound) {
+		slog.Warn("identity: the rows of oauth_grant refused a consent, so nothing was written", "resource", "oauth_grant", "op", op, "error", err)
+		return errors.Join(errNotAllowed, err)
+	}
+	return err
+}
+
+// consentKind is the kind a consent is given at: what the client may act as, narrowed to the kind of the session (a browser session's, or the
+// one a code carries).
+func consentKind(c client, sessionKind z0.Kind) z0.Kind {
+	return z0.NarrowKind(z0.ParseKind(c.ceiling), sessionKind)
+}
+
+// recordScopes is the scopes of the record a consent writes for a resource: the scopes the live grant of it holds that the client may still
+// have, and the new ones the client may have too (a client narrowed since the request loses them), in order and once each.
+func (m *Module) recordScopes(c client, stored, asked []string) []string {
+	return slices.Compact(slices.Sorted(slices.Values(m.keptScopes(c, slices.Concat(stored, asked)))))
+}
+
+// askedScopes is what the consent page names: the scopes of the request, and, when the kind a token would have now rises above the kind the
+// live grant of the resource was consented at, the scopes of the grant too (the ones the client may still have): the higher kind is given to
+// all of them or to none, never to scopes the user only consented to at the lower kind.
+func (m *Module) askedScopes(ctx context.Context, bs bsession, c client, scopes, aud []string) ([]string, error) {
+	g, found, err := liveGrant(ctx, m.pool, bs.actor, c.id, byAudience, strings.Join(aud, " "))
+	if err != nil {
+		return nil, err
+	}
+	if kind := consentKind(c, bs.kind); !found || z0.NarrowKind(kind, z0.ParseKind(g.kind)) == kind {
+		return m.keptScopes(c, scopes), nil // only what a code could carry: a client narrowed since the request is not asked for what it lost
+	}
+	return m.recordScopes(c, strings.Fields(g.scopes), scopes), nil
+}
+
+// RevokeGrant withdraws the grants of a user for a client, the one of each resource, and revokes every family hung on them (the code, the access and the refresh tokens
+// and every rotation of them) in ONE transaction. A redemption or a rotation racing it conflicts and runs again, so nothing is left live.
+// It reports whether a live grant was found. ctx is the app's (a request's, or App.Context's). No end user acts here (the operator or the host
+// does), so each grant is deleted by the engine as the module itself (z0.AsHandler), and the row of the app for $request.handler = identity
+// judges it (docs/identity.md "The rows the module needs"). A refusal of the rows or a grant they hide is an ERROR (it matches z0.ErrForbidden
+// or z0.ErrNotFound) and is logged: nothing was ended, the grants and their tokens are still live, and the caller must know; it is never found false.
+func (m *Module) RevokeGrant(ctx context.Context, actor, clientID string) (found bool, err error) {
+	if clientID == "" {
+		return false, nil
+	}
+	return m.revokeAs(ctx, actor, clientID)
+}
+
+// ---- the pages ----
+
+func (m *Module) loginPage(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("request")
+	if _, found, err := m.peekRequest(r.Context(), id); err != nil {
+		busyPage(w, err)
+	} else if !found {
+		errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
+	} else {
+		m.page(w, r, Page{Name: "login", Status: http.StatusOK, Request: id, CSRF: csrf(w)})
+	}
+}
+
+// postedRequest reads a form of the login pages: its CSRF token and the authorization request it belongs to. It answers the refusal itself.
+func (m *Module) postedRequest(w http.ResponseWriter, r *http.Request) (id string, areqd areq, ok bool) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	if err := r.ParseForm(); err != nil || !csrfOK(r) {
+		errorPage(w, http.StatusBadRequest, "the form is not valid: go back and try again")
+		return id, areqd, false
+	}
+	id = r.PostFormValue("request")
+	areqd, found, err := m.peekRequest(r.Context(), id)
+	switch {
+	case err != nil:
+		busyPage(w, err)
+	case !found:
+		errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
+	default:
+		return id, areqd, true
+	}
+	return id, areqd, false
+}
+
+func (m *Module) loginSubmit(w http.ResponseWriter, r *http.Request) {
+	id, areqd, ok := m.postedRequest(w, r)
+	if !ok {
+		return
+	}
+	email, password := r.PostFormValue("username"), r.PostFormValue("password")
+	if !passwordSized(password) || len(email) > maxEmail {
+		m.page(w, r, Page{Name: "login", Status: http.StatusUnauthorized, Request: id, CSRF: csrf(w), Failed: true})
+		return
+	}
+	user, st, wait := m.checkLogin(r, email, password)
+	switch st {
+	case loginOK:
+		var step pendingLogin
+		var enrol enrolRequired
+		switch err := m.startBrowser(w, r, user, amrPassword); {
+		case errors.As(err, &step):
+			m.page(w, r, Page{Name: "mfa", Status: http.StatusOK, Request: id, Challenge: step.challenge, CSRF: csrf(w)})
+		case errors.As(err, &enrol): // the rows want a second factor of a user who has none: no session until one is enrolled
+			m.event(r, "login", "enrol_required", "user", user, "amr", "pwd")
+			m.enrolPage(w, r, id, enrol.challenge, http.StatusOK, false)
+		case errors.Is(err, errPasswordLogin): // never reached by the page (it signs in with the password); a first factor that is not one cannot enrol
+			errorPage(w, http.StatusForbidden, "the rules of this application need a second factor: sign in with your password")
+		case errors.Is(err, errNoMFA):
+			mfaUnavailablePage(w, user)
+		case errors.Is(err, errSessionRefused):
+			m.event(r, "login", "denied", "user", user, "amr", "pwd")
+			errorPage(w, http.StatusForbidden, "this application does not let you sign in")
+		case err != nil:
+			busyPage(w, err)
+		default:
+			m.signedIn(w, r, areqd, id, user)
+		}
+	case loginThrottled:
+		w.Header().Set("Retry-After", retryAfter(wait))
+		errorPage(w, http.StatusTooManyRequests, "too many attempts: try again later")
+	case loginBusy:
+		busyPage(w, errors.New("the login could not be decided"))
+	default:
+		m.page(w, r, Page{Name: "login", Status: http.StatusUnauthorized, Request: id, CSRF: csrf(w), Failed: true})
+	}
+}
+
+// signedIn goes on after a login at the pages made the browser session of user.
+func (m *Module) signedIn(w http.ResponseWriter, r *http.Request, areqd areq, id, user string) {
+	if areqd.hintSub != "" && areqd.hintSub != user { // signed in as another user than the id_token_hint names: an error, never a code for this user
+		c, cfound, err := m.client(r.Context(), m.pool, areqd.client)
+		switch {
+		case err != nil:
+			busyPage(w, err)
+		case !cfound || !redirectMatch(c.redirects, areqd.redirect): // the address is checked again, as every path that redirects for a stored request does
+			errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
+		default:
+			m.promptError(w, r, areqd, c, "login_required", true)
+		}
+		return
+	}
+	redirectTo(w, consentPath, id) // the consent route goes on: a code when a grant covers the request, the page otherwise
+}
+
+func (m *Module) consentPage(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("request")
+	bs, ok, err := m.browser(r)
+	switch {
+	case err != nil:
+		busyPage(w, err)
+	case !ok:
+		redirectTo(w, loginPath, id)
+	default:
+		m.proceed(w, r, id, bs, func() { m.showConsent(w, r, id, bs) })
+	}
+}
+
+func (m *Module) showConsent(w http.ResponseWriter, r *http.Request, id string, bs bsession) {
+	a, found, err := m.peekRequest(r.Context(), id)
+	if err != nil {
+		busyPage(w, err)
+		return
+	}
+	c, cfound, err := m.client(r.Context(), m.pool, a.client)
+	if err != nil {
+		busyPage(w, err)
+		return
+	}
+	if !found || !cfound {
+		errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
+		return
+	}
+	scopes, err := m.askedScopes(r.Context(), bs, c, a.scopes, a.audience) // a raised kind asks about the scopes consented to before too
+	if err != nil {
+		busyPage(w, err)
+		return
+	}
+	m.page(w, r, Page{Name: "consent", Status: http.StatusOK, Request: id, CSRF: csrf(w), Client: c.name, Acts: kindWords(c.ceiling), Scopes: words(scopes), Audience: a.audience, Lifetime: m.lifetimeWords(r.Context(), c, scopes), Kind: string(consentKind(c, bs.kind)),
+		Host: clientHost(c), RedirectHost: redirectHost(a.redirect), SelfRegistered: c.source != sourceStatic, LocalOnly: c.source != sourceStatic && localOnly(c.redirects)})
+}
+
+// clientHost is the host a client is known by: the address of a document client; a registered one has none.
+func clientHost(c client) string {
+	if u, err := url.Parse(c.id); err == nil && c.source == sourceCIMD {
+		return u.Host
+	}
+	return ""
+}
+
+// redirectHost is where the user lands: the host of the redirect address, the scheme for a private-use one. A host with letters beyond ASCII is shown
+// in its ASCII (punycode) form, as the name that is resolved: shown as it is, a look-alike (a Cyrillic а for the Latin one) would pass for another host
+// (CIMD 10.6, MCP-auth-sec-20).
+func redirectHost(redirect string) string {
+	u, err := url.Parse(redirect)
+	switch {
+	case err != nil:
+		return ""
+	case u.Host == "":
+		return u.Scheme + ":"
+	case strings.IndexFunc(u.Host, func(r rune) bool { return r > unicode.MaxASCII }) < 0:
+		return u.Host
+	}
+	h, err := idna.Punycode.ToASCII(u.Hostname())
+	if err != nil {
+		h = strconv.QuoteToASCII(u.Hostname()) // never as it is
+	}
+	if strings.Contains(h, ":") {
+		h = "[" + h + "]"
+	}
+	if p := u.Port(); p != "" {
+		h += ":" + p
+	}
+	return h
+}
+
+// localOnly says every redirect address of a client is on the device of the user: a loopback address or a private-use scheme. Another program on the
+// device can then take the place of the application, and nothing on the server's side can tell them apart (MCP security considerations, "Localhost
+// Redirect URI Risks": MCP-auth-sec-19).
+func localOnly(redirects []string) bool {
+	return len(redirects) > 0 && !slices.ContainsFunc(redirects, func(r string) bool { return strings.HasPrefix(r, "https://") })
+}
+
+func (m *Module) consentSubmit(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	if err := r.ParseForm(); err != nil || !csrfOK(r) {
+		errorPage(w, http.StatusBadRequest, "the form is not valid: go back and try again")
+		return
+	}
+	id := r.PostFormValue("request")
+	bs, ok, err := m.browser(r)
+	switch {
+	case err != nil:
+		busyPage(w, err)
+		return
+	case !ok:
+		redirectTo(w, loginPath, id)
+		return
+	}
+	a, found, err := m.peekRequest(r.Context(), id)
+	if err != nil {
+		busyPage(w, err)
+		return
+	}
+	c, cfound, err := m.client(r.Context(), m.pool, a.client)
+	switch {
+	case err != nil:
+		busyPage(w, err)
+		return
+	case !found || !cfound || !redirectMatch(c.redirects, a.redirect):
+		errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
+		return
+	case a.unfit(bs):
+		m.reask(w, r, id, a, c)
+		return
+	case r.PostFormValue("decision") == "deny":
+		if err := m.serializable(r.Context(), false, func(tx pgx.Tx) error {
+			_, e := tx.Exec(r.Context(), `UPDATE identity.auth_request SET consumed_at = now() WHERE digest = $1 AND consumed_at IS NULL AND expires_at > now()`, digestOf(id))
+			return e
+		}); err != nil {
+			busyPage(w, err)
+			return
+		}
+		p := url.Values{"error": {"access_denied"}}
+		if a.state != "" {
+			p.Set("state", a.state)
+		}
+		m.redirectWith(w, a.redirect, p)
+		return
+	case r.PostFormValue("decision") != "approve":
+		errorPage(w, http.StatusBadRequest, "the form is not valid: go back and try again")
+		return
+	}
+	// the page named the scopes at the kind it showed (askedScopes): at another kind the person has not seen what the grant would hold, so
+	// they see the page again and nothing is written (a form with no kind, one from before the field existed, is shown the page too)
+	if r.PostFormValue("kind") != string(consentKind(c, bs.kind)) {
+		m.showConsent(w, r, id, bs)
+		return
+	}
+	switch err := m.writeGrant(r.Context(), bs, c, a.scopes, a.audience); {
+	case errors.Is(err, errNotAllowed):
+		errorPage(w, http.StatusForbidden, "this session is not allowed to give this consent")
+		return
+	case err != nil:
+		busyPage(w, err)
+		return
+	}
+	m.finish(w, r, id, bs, func() {
+		errorPage(w, http.StatusForbidden, "the consent was withdrawn: start again from the application")
+	})
+}
+
+func retryAfter(d time.Duration) string {
+	return strconv.Itoa(int((d + time.Second - 1) / time.Second))
+}
+
+// lifetimeWords says how long a consent and the tokens of it last (RFC 6749 10.2, ASVS V10.7.2): the consent until it is withdrawn, an access
+// token for its lifetime, and with offline_access the refresh tokens for their idle and absolute limits.
+func (m *Module) lifetimeWords(ctx context.Context, c client, scopes []string) string {
+	public := c.method == authNone
+	out := "This consent lasts until it is withdrawn. Each access it gives lasts " + durWords(m.capped(ctx, m.accessTTL(ctx), public, m.life.publicAccess)) + "."
+	if slices.Contains(scopes, "offline_access") {
+		out += " The application may renew it while it is used at least every " + durWords(m.capped(ctx, m.refreshIdle(ctx), public, m.life.publicIdle)) +
+			", and at most for " + durWords(m.capped(ctx, m.refreshAbsolute(ctx), public, m.life.publicAbsolute)) + " after you signed in."
+	}
+	return out
+}
+
+// durWords is d in the largest whole unit: "5 minutes", "2 hours", "30 days".
+func durWords(d time.Duration) string {
+	for _, u := range []struct {
+		d    time.Duration
+		name string
+	}{{24 * time.Hour, "day"}, {time.Hour, "hour"}, {time.Minute, "minute"}} {
+		if d >= u.d && d%u.d == 0 {
+			n := int(d / u.d)
+			if n == 1 {
+				return "1 " + u.name
+			}
+			return strconv.Itoa(n) + " " + u.name + "s"
+		}
+	}
+	return d.String()
+}

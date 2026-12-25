@@ -1,0 +1,217 @@
+[
+  {
+    "name": "notes",
+    "resource": "note",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+      "default": {"effect": "deny"},
+      "rows": [
+        {
+          "key": "read-own",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["get", "list"]},
+            {"field": "created_by", "eq": {"ref": "$actor.id"}}
+          ]}
+        },
+        {
+          "key": "login-own",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["get", "list", "create", "update", "patch", "delete", "restore"]},
+            {"not": {"field": "$actor.via", "intersects": {"ref": "$actor.via"}}}, {"field": "$request.token", "in": ["session", "access", "key", "oauth"]},
+            {"field": "$request.kind", "eq": "person"},
+            {"any": [{"field": "$request.action", "eq": "create"}, {"field": "created_by", "eq": {"ref": "$actor.id"}}]}
+          ]}
+        },
+        {
+          "key": "create",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "eq": "create"},
+            {"field": "$actor.present", "eq": true}
+          ]}
+        },
+        {
+          "key": "write-own",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["update", "patch", "delete", "restore"]},
+            {"field": "created_by", "eq": {"ref": "$actor.id"}}
+          ]}
+        }
+      ]
+    }
+  },
+  {
+    "name": "users",
+    "resource": "user",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}, {"name": "fields", "type": "list"}],
+      "default": {"effect": "deny"},
+      "rows": [
+        {
+          "key": "own-record",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "eq": "get"},
+            {"field": "id", "eq": {"ref": "$actor.id"}}
+          ]}
+        },
+        {
+          "key": "identity-writes-user",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.handler", "eq": "identity"},
+            {"field": "$request.action", "eq": "create"}
+          ]}
+        },
+        {
+          "key": "identity-own-user",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.handler", "eq": "identity"},
+            {"field": "$request.action", "in": ["end_other_sessions", "change_password", "change_email", "enrol_factor", "regenerate_recovery", "start_link", "link"]},
+            {"field": "id", "eq": {"ref": "$actor.id"}}
+          ]}
+        },
+        {
+          "key": "identity-reads-users",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.handler", "eq": "identity"},
+            {"field": "$request.action", "eq": "get"}
+          ]}
+        },
+        {
+          "key": "identity-resets-factors",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.handler", "eq": "identity"},
+            {"field": "$request.action", "eq": "factor_reset"}
+          ]}
+        }
+      ]
+    }
+  },
+  {
+    "name": "api-keys",
+    "resource": "api_key",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+      "default": {"effect": "deny"},
+      "inputs": [{"name": "keys", "value": {"count": {"resource": "api_key", "where": {"field": "actor_id", "eq": {"ref": "$record.actor_id"}}}}}],
+      "rows": [
+        {
+          "key": "key-limit",
+          "then": {"effect": "deny"},
+          "when": {"all": [
+            {"field": "$request.action", "eq": "create"},
+            {"field": "$input.keys", "gte": 100}
+          ]}
+        },
+        {
+          "key": "login-required",
+          "then": {"effect": "deny"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["create", "activate"]},
+            {"field": "$request.auth_age", "gt": 600}
+          ]}
+        },
+        {
+          "key": "own-read",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["get", "list"]},
+            {"field": "actor_id", "eq": {"ref": "$actor.id"}}
+          ]}
+        },
+        {
+          "key": "own-change",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["update", "patch", "delete"]},
+            {"field": "actor_id", "eq": {"ref": "$actor.id"}}
+          ]}
+        },
+        {
+          "key": "login-changes-own",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["update", "patch", "delete"]},
+            {"not": {"field": "$actor.via", "intersects": {"ref": "$actor.via"}}}, {"field": "$request.token", "in": ["session", "access", "key", "oauth"]},
+            {"field": "$request.kind", "eq": "person"},
+            {"field": "actor_id", "eq": {"ref": "$actor.id"}}
+          ]}
+        },
+        {
+          "key": "person-mints",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "eq": "create"},
+            {"field": "$request.kind", "eq": "person"},
+            {"not": {"field": "$actor.via", "intersects": {"ref": "$actor.via"}}}, {"field": "$request.token", "in": ["session", "access", "key", "oauth"]},
+            {"field": "$request.token", "eq": "access"}
+          ]}
+        },
+        {
+          "key": "person-activates",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "eq": "activate"},
+            {"field": "$request.kind", "eq": "person"},
+            {"not": {"field": "$actor.via", "intersects": {"ref": "$actor.via"}}}, {"field": "$request.token", "in": ["session", "access", "key", "oauth"]},
+            {"field": "$request.token", "eq": "access"},
+            {"field": "actor_id", "eq": {"ref": "$actor.id"}}
+          ]}
+        },
+        {
+          "key": "module-ends-keys",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.handler", "eq": "identity"},
+            {"field": "$request.action", "eq": "delete"}
+          ]}
+        }
+      ]
+    }
+  },
+  {
+    "name": "mail",
+    "resource": "mail",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+      "default": {"effect": "deny"},
+      "rows": [
+        {
+          "key": "identity-creates-mail",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.handler", "eq": "identity"},
+            {"field": "$request.action", "eq": "create"}
+          ]}
+        },
+        {
+          "key": "flow-creates-mail",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$actor.id", "eq": {"flow": "identity_invite"}},
+            {"field": "$request.action", "eq": "create"}
+          ]}
+        },
+        {
+          "key": "mail-ends-mail",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.handler", "eq": "mail"},
+            {"field": "$request.action", "in": ["patch", "update"]}
+          ]}
+        }
+      ]
+    }
+  }
+]

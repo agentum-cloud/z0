@@ -1,0 +1,439 @@
+{
+  "product": {
+    "hit": "PRIORITY",
+    "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+    "default": {"effect": "deny"},
+    "rows": [
+      {
+        "key": "cashier",
+        "when": {
+          "all": [
+            {
+              "all": [
+                {"field": "$actor.present", "eq": false},
+                {"field": "$request.anonymous", "eq": false}
+              ]
+            },
+            {"field": "$request.action", "in": ["get", "list", "create"]}
+          ]
+        },
+        "then": {"effect": "allow"}
+      },
+      {
+        "key": "maintain-catalogue",
+        "when": {
+          "all": [
+            {
+              "all": [
+                {"field": "$actor.present", "eq": false},
+                {"field": "$request.anonymous", "eq": false}
+              ]
+            },
+            {"field": "$request.action", "in": ["patch"]},
+            {"field": "$new.stock_received", "gte": {"ref": "$old.stock_received"}}
+          ]
+        },
+        "then": {"effect": "allow"}
+      }
+    ]
+  },
+  "customer": {
+    "hit": "PRIORITY",
+    "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+    "default": {"effect": "deny"},
+    "rows": [
+      {
+        "key": "cashier",
+        "when": {
+          "all": [
+            {
+              "all": [
+                {"field": "$actor.present", "eq": false},
+                {"field": "$request.anonymous", "eq": false}
+              ]
+            },
+            {"field": "$request.action", "in": ["get", "list", "create", "patch"]}
+          ]
+        },
+        "then": {"effect": "allow"}
+      },
+      {
+        "key": "checkout-flow",
+        "when": {
+          "all": [{"field": "$actor.id", "eq": "@flow"}, {"field": "$request.action", "in": ["get"]}]
+        },
+        "then": {"effect": "allow"}
+      }
+    ]
+  },
+  "sale": {
+    "hit": "PRIORITY",
+    "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+    "default": {"effect": "deny"},
+    "inputs": [
+      {
+        "name": "line_count",
+        "value": {
+          "count": {"resource": "sale_item", "where": {"field": "sale_id", "eq": {"ref": "$record.id"}}}
+        }
+      },
+      {
+        "name": "lines_subtotal",
+        "value": {
+          "sum": {
+            "resource": "sale_item",
+            "where": {"field": "sale_id", "eq": {"ref": "$record.id"}},
+            "field": "subtotal_cents"
+          }
+        }
+      },
+      {
+        "name": "lines_cost",
+        "value": {
+          "sum": {
+            "resource": "sale_item",
+            "where": {"field": "sale_id", "eq": {"ref": "$record.id"}},
+            "field": "cost_cents"
+          }
+        }
+      }
+    ],
+    "rows": [
+      {
+        "key": "cashier",
+        "when": {
+          "all": [
+            {
+              "all": [
+                {"field": "$actor.present", "eq": false},
+                {"field": "$request.anonymous", "eq": false}
+              ]
+            },
+            {"field": "$request.action", "in": ["get", "list", "create"]}
+          ]
+        },
+        "then": {"effect": "allow"}
+      },
+      {
+        "key": "validated-cart",
+        "when": {
+          "all": [
+            {
+              "all": [
+                {"field": "$actor.present", "eq": false},
+                {"field": "$request.anonymous", "eq": false}
+              ]
+            },
+            {"field": "$request.action", "in": ["submit"]},
+            {"field": "$input.line_count", "gte": 1},
+            {"field": "$input.line_count", "lte": 80},
+            {"field": "$new.subtotal_cents", "eq": {"ref": "$input.lines_subtotal"}},
+            {"field": "$new.cost_cents", "eq": {"ref": "$input.lines_cost"}},
+            {
+              "field": "$new.total_cents",
+              "eq": {"+": [{"ref": "$new.subtotal_cents"}, {"ref": "$new.tax_cents"}]}
+            },
+            {
+              "field": "$new.tax_cents",
+              "lte": {"/": [{"+": [{"*": [{"ref": "$new.subtotal_cents"}, 8]}, 50]}, 100]}
+            },
+            {
+              "field": "$new.tax_cents",
+              "gt": {"/": [{"-": [{"*": [{"ref": "$new.subtotal_cents"}, 8]}, 50]}, 100]}
+            },
+            {"field": "$new.points", "lte": {"/": [{"ref": "$new.total_cents"}, 100]}},
+            {
+              "field": "$new.points",
+              "gt": {"/": [{"-": [{"ref": "$new.total_cents"}, 100]}, 100]}
+            }
+          ]
+        },
+        "then": {"effect": "allow"}
+      },
+      {
+        "key": "checkout-flow",
+        "when": {
+          "all": [
+            {"field": "$actor.id", "eq": "@flow"},
+            {"field": "$request.action", "in": ["get", "mark_paid"]}
+          ]
+        },
+        "then": {"effect": "allow"}
+      }
+    ]
+  },
+  "sale_item": {
+    "hit": "PRIORITY",
+    "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+    "default": {"effect": "deny"},
+    "inputs": [
+      {
+        "name": "draft_sale",
+        "value": {
+          "count": {
+            "resource": "sale",
+            "where": {
+              "all": [
+                {"field": "id", "eq": {"ref": "$record.sale_id"}},
+                {"field": "status", "eq": "draft"}
+              ]
+            }
+          }
+        }
+      },
+      {
+        "name": "price",
+        "value": {
+          "max": {
+            "resource": "product",
+            "where": {"field": "id", "eq": {"ref": "$record.product_id"}},
+            "field": "price_cents"
+          }
+        }
+      },
+      {
+        "name": "cost",
+        "value": {
+          "max": {
+            "resource": "product",
+            "where": {"field": "id", "eq": {"ref": "$record.product_id"}},
+            "field": "cost_cents"
+          }
+        }
+      },
+      {
+        "name": "received",
+        "value": {
+          "max": {
+            "resource": "product",
+            "where": {"field": "id", "eq": {"ref": "$record.product_id"}},
+            "field": "stock_received"
+          }
+        }
+      },
+      {
+        "name": "prior_lines",
+        "value": {
+          "count": {
+            "resource": "sale_item",
+            "where": {"field": "product_id", "eq": {"ref": "$record.product_id"}}
+          }
+        }
+      },
+      {
+        "name": "reserved",
+        "value": {
+          "sum": {
+            "resource": "sale_item",
+            "where": {"field": "product_id", "eq": {"ref": "$record.product_id"}},
+            "field": "quantity"
+          }
+        }
+      }
+    ],
+    "rows": [
+      {
+        "key": "cashier",
+        "when": {
+          "all": [
+            {
+              "all": [
+                {"field": "$actor.present", "eq": false},
+                {"field": "$request.anonymous", "eq": false}
+              ]
+            },
+            {"field": "$request.action", "in": ["get", "list"]}
+          ]
+        },
+        "then": {"effect": "allow"}
+      },
+      {
+        "key": "editable-draft",
+        "when": {
+          "all": [
+            {
+              "all": [
+                {"field": "$actor.present", "eq": false},
+                {"field": "$request.anonymous", "eq": false}
+              ]
+            },
+            {"field": "$request.action", "in": ["delete"]},
+            {"field": "$input.draft_sale", "eq": 1}
+          ]
+        },
+        "then": {"effect": "allow"}
+      },
+      {
+        "key": "reserve-stock",
+        "when": {
+          "all": [
+            {
+              "all": [
+                {"field": "$actor.present", "eq": false},
+                {"field": "$request.anonymous", "eq": false}
+              ]
+            },
+            {"field": "$request.action", "in": ["create"]},
+            {"field": "$input.draft_sale", "eq": 1},
+            {"field": "$new.unit_price_cents", "eq": {"ref": "$input.price"}},
+            {"field": "$new.unit_cost_cents", "eq": {"ref": "$input.cost"}},
+            {
+              "field": "$new.subtotal_cents",
+              "eq": {"*": [{"ref": "$new.quantity"}, {"ref": "$new.unit_price_cents"}]}
+            },
+            {
+              "field": "$new.cost_cents",
+              "eq": {"*": [{"ref": "$new.quantity"}, {"ref": "$new.unit_cost_cents"}]}
+            },
+            {
+              "any": [
+                {
+                  "all": [
+                    {"field": "$input.prior_lines", "eq": 0},
+                    {"field": "$new.quantity", "lte": {"ref": "$input.received"}}
+                  ]
+                },
+                {
+                  "all": [
+                    {"field": "$input.prior_lines", "gt": 0},
+                    {
+                      "field": "$new.quantity",
+                      "lte": {"-": [{"ref": "$input.received"}, {"ref": "$input.reserved"}]}
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "then": {"effect": "allow"}
+      }
+    ]
+  },
+  "loyalty_credit": {
+    "hit": "PRIORITY",
+    "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+    "default": {"effect": "deny"},
+    "inputs": [
+      {
+        "name": "award",
+        "value": {
+          "max": {
+            "resource": "sale",
+            "where": {
+              "all": [
+                {
+                  "all": [
+                    {"field": "id", "eq": {"ref": "$record.sale_id"}},
+                    {"field": "status", "eq": "paid"}
+                  ]
+                },
+                {"field": "customer_id", "eq": {"ref": "$record.customer_id"}}
+              ]
+            },
+            "field": "points"
+          }
+        }
+      }
+    ],
+    "rows": [
+      {
+        "key": "cashier",
+        "when": {
+          "all": [
+            {
+              "all": [
+                {"field": "$actor.present", "eq": false},
+                {"field": "$request.anonymous", "eq": false}
+              ]
+            },
+            {"field": "$request.action", "in": ["get", "list"]}
+          ]
+        },
+        "then": {"effect": "allow"}
+      },
+      {
+        "key": "credit-paid-sale",
+        "when": {
+          "all": [
+            {"field": "$actor.id", "eq": "@flow"},
+            {"field": "$request.action", "in": ["create"]},
+            {"field": "$new.points", "eq": {"ref": "$input.award"}}
+          ]
+        },
+        "then": {"effect": "allow"}
+      }
+    ]
+  },
+  "receipt": {
+    "hit": "PRIORITY",
+    "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+    "default": {"effect": "deny"},
+    "inputs": [
+      {
+        "name": "paid_sale",
+        "value": {
+          "count": {
+            "resource": "sale",
+            "where": {
+              "all": [
+                {"field": "id", "eq": {"ref": "$record.sale_id"}},
+                {"field": "status", "eq": "paid"}
+              ]
+            }
+          }
+        }
+      }
+    ],
+    "rows": [
+      {
+        "key": "cashier",
+        "when": {
+          "all": [
+            {
+              "all": [
+                {"field": "$actor.present", "eq": false},
+                {"field": "$request.anonymous", "eq": false}
+              ]
+            },
+            {"field": "$request.action", "in": ["get", "list"]}
+          ]
+        },
+        "then": {"effect": "allow"}
+      },
+      {
+        "key": "receipt-for-paid-sale",
+        "when": {
+          "all": [
+            {"field": "$actor.id", "eq": "@flow"},
+            {"field": "$request.action", "in": ["create"]},
+            {"field": "$input.paid_sale", "eq": 1}
+          ]
+        },
+        "then": {"effect": "allow"}
+      }
+    ]
+  },
+  "expense": {
+    "hit": "PRIORITY",
+    "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+    "default": {"effect": "deny"},
+    "rows": [
+      {
+        "key": "cashier",
+        "when": {
+          "all": [
+            {
+              "all": [
+                {"field": "$actor.present", "eq": false},
+                {"field": "$request.anonymous", "eq": false}
+              ]
+            },
+            {"field": "$request.action", "in": ["get", "list", "create", "patch", "delete"]}
+          ]
+        },
+        "then": {"effect": "allow"}
+      }
+    ]
+  }
+}

@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"field\":\"a\",\"eq\":1,\"eq\":2}")

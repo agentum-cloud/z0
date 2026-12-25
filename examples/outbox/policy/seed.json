@@ -1,0 +1,45 @@
+[
+  {
+    "name": "owner-only-task",
+    "resource": "task",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "default": {
+        "effect": "deny"
+      },
+      "rows": [
+        {
+          "key": "own",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "field": "created_by",
+            "eq": {
+              "ref": "$actor.id"
+            }
+          }
+        },
+        {
+          "key": "bot",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "field": "$actor.id",
+            "eq": "tasks-bot"
+          }
+        }
+      ]
+    }
+  }
+]

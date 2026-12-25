@@ -1,0 +1,91 @@
+[
+  {
+    "name": "docs",
+    "resource": "doc",
+    "table": {
+      "hit": "PRIORITY",
+      "inputs": [
+        {"name": "mine", "value": {"values": {"resource": "grant", "field": "id", "where": {"all": [
+          {"field": "doc_id", "eq": {"ref": "$record.id"}},
+          {"field": "grantee", "eq": {"ref": "$actor.id"}},
+          {"field": "status", "eq": "active"}
+        ]}}}},
+        {"name": "held", "value": {"count": {"resource": "grant", "where": {"all": [
+          {"field": "doc_id", "eq": {"ref": "$record.id"}},
+          {"field": "grantee", "eq": {"ref": "$actor.id"}},
+          {"field": "status", "eq": "active"}
+        ]}}}},
+        {"name": "up", "value": {"path": {"resource": "grant", "edge": "parent_id", "from": {"ref": "$input.mine"}}}},
+        {"name": "revoked", "value": {"count": {"resource": "grant", "where": {"all": [
+          {"field": "id", "in": {"ref": "$input.up"}},
+          {"field": "status", "eq": "revoked"}
+        ]}}}}
+      ],
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+      "default": {"effect": "deny"},
+      "rows": [
+        {"key": "owner", "then": {"effect": "allow"}, "when": {"field": "created_by", "eq": {"ref": "$actor.id"}}},
+        {"key": "create", "then": {"effect": "allow"}, "when": {"all": [
+          {"field": "$request.action", "eq": "create"},
+          {"field": "$actor.present", "eq": true}
+        ]}},
+        {"key": "granted", "then": {"effect": "allow"}, "when": {"all": [
+          {"field": "$request.action", "in": ["get", "list"]},
+          {"field": "$input.held", "gte": 1},
+          {"field": "$input.revoked", "eq": 0}
+        ]}}
+      ]
+    }
+  },
+  {
+    "name": "grants",
+    "resource": "grant",
+    "table": {
+      "hit": "PRIORITY",
+      "inputs": [
+        {"name": "doc_owned", "value": {"count": {"resource": "doc", "where": {"all": [
+          {"field": "id", "eq": {"ref": "$record.doc_id"}},
+          {"field": "created_by", "eq": {"ref": "$actor.id"}}
+        ]}}}},
+        {"name": "parent_held", "value": {"count": {"resource": "grant", "where": {"all": [
+          {"field": "id", "eq": {"ref": "$record.parent_id"}},
+          {"field": "doc_id", "eq": {"ref": "$record.doc_id"}},
+          {"field": "grantee", "eq": {"ref": "$actor.id"}},
+          {"field": "status", "eq": "active"}
+        ]}}}},
+        {"name": "parent_up", "value": {"path": {"resource": "grant", "edge": "parent_id", "from": {"ref": "$record.parent_id"}}}},
+        {"name": "parent_revoked", "value": {"count": {"resource": "grant", "where": {"all": [
+          {"field": "id", "in": {"ref": "$input.parent_up"}},
+          {"field": "status", "eq": "revoked"}
+        ]}}}}
+      ],
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+      "default": {"effect": "deny"},
+      "rows": [
+        {"key": "never-deleted", "then": {"effect": "deny"}, "when": {"field": "$request.action", "in": ["delete", "restore"]}},
+        {"key": "read", "then": {"effect": "allow"}, "when": {"all": [
+          {"field": "$request.action", "in": ["get", "list"]},
+          {"any": [
+            {"field": "grantee", "eq": {"ref": "$actor.id"}},
+            {"field": "created_by", "eq": {"ref": "$actor.id"}}
+          ]}
+        ]}},
+        {"key": "owner-grants", "then": {"effect": "allow"}, "when": {"all": [
+          {"field": "$request.action", "eq": "create"},
+          {"field": "parent_id", "eq": null},
+          {"field": "$input.doc_owned", "gte": 1}
+        ]}},
+        {"key": "grantee-grants-on", "then": {"effect": "allow"}, "when": {"all": [
+          {"field": "$request.action", "eq": "create"},
+          {"field": "parent_id", "ne": null},
+          {"field": "$input.parent_held", "gte": 1},
+          {"field": "$input.parent_revoked", "eq": 0}
+        ]}},
+        {"key": "grantor-revokes", "then": {"effect": "allow"}, "when": {"all": [
+          {"field": "$request.action", "eq": "revoke"},
+          {"field": "created_by", "eq": {"ref": "$actor.id"}}
+        ]}}
+      ]
+    }
+  }
+]

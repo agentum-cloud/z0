@@ -1,0 +1,367 @@
+[
+  {
+    "name": "owner-only-customer",
+    "resource": "customer",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "default": {
+        "effect": "deny"
+      },
+      "rows": [
+        {
+          "key": "own",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "field": "created_by",
+            "eq": {
+              "ref": "$actor.id"
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "owner-only-order",
+    "resource": "order",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "default": {
+        "effect": "deny"
+      },
+      "rows": [
+        {
+          "key": "own",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "field": "created_by",
+            "eq": {
+              "ref": "$actor.id"
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "owner-only-order_tag",
+    "resource": "order_tag",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "default": {
+        "effect": "deny"
+      },
+      "rows": [
+        {
+          "key": "own",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "field": "created_by",
+            "eq": {
+              "ref": "$actor.id"
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "owner-only-tag",
+    "resource": "tag",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "default": {
+        "effect": "deny"
+      },
+      "rows": [
+        {
+          "key": "own",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "field": "created_by",
+            "eq": {
+              "ref": "$actor.id"
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "client-company",
+    "resource": "client",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "default": {
+        "effect": "deny"
+      },
+      "rows": [
+        {
+          "key": "ann",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$actor.id",
+                "eq": "ann"
+              },
+              {
+                "field": "company",
+                "in": [
+                  "acme",
+                  "beta"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "key": "bob",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$actor.id",
+                "eq": "bob"
+              },
+              {
+                "field": "company",
+                "in": [
+                  "beta"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "job-company",
+    "resource": "job",
+    "table": {
+      "hit": "PRIORITY",
+      "inputs": [
+        {
+          "name": "client",
+          "value": {
+            "count": {
+              "resource": "client",
+              "where": {
+                "all": [
+                  {
+                    "eq": {
+                      "ref": "$record.client_id"
+                    },
+                    "field": "id"
+                  },
+                  {
+                    "eq": {
+                      "ref": "$record.company"
+                    },
+                    "field": "company"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "default": {
+        "effect": "deny"
+      },
+      "rows": [
+        {
+          "key": "ann-read",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "get",
+                  "list",
+                  "delete",
+                  "restore"
+                ]
+              },
+              {
+                "field": "$actor.id",
+                "eq": "ann"
+              },
+              {
+                "field": "company",
+                "in": [
+                  "acme",
+                  "beta"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "key": "ann-write",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "create",
+                  "update",
+                  "patch"
+                ]
+              },
+              {
+                "field": "$actor.id",
+                "eq": "ann"
+              },
+              {
+                "field": "$input.client",
+                "gte": 1
+              },
+              {
+                "field": "company",
+                "in": [
+                  "acme",
+                  "beta"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "key": "bob-read",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "get",
+                  "list",
+                  "delete",
+                  "restore"
+                ]
+              },
+              {
+                "field": "$actor.id",
+                "eq": "bob"
+              },
+              {
+                "field": "company",
+                "in": [
+                  "beta"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "key": "bob-write",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "create",
+                  "update",
+                  "patch"
+                ]
+              },
+              {
+                "field": "$actor.id",
+                "eq": "bob"
+              },
+              {
+                "field": "$input.client",
+                "gte": 1
+              },
+              {
+                "field": "company",
+                "in": [
+                  "beta"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+]

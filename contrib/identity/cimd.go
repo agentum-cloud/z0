@@ -1,0 +1,362 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// registrationSettings are the switches and the bounds of the two ways a client makes itself known: a dynamic registration (RFC 7591) and a Client
+// ID Metadata Document. Both are off by default: an operator who turns one on has chosen to let a stranger's software ask for a consent.
+type registrationSettings struct {
+	dcr, cimd                   *z0.Setting[bool]
+	dcrRate, dcrMax, cimdRate   *z0.Setting[int]
+	cimdMaxDocs, cimdPerAddr    *z0.Setting[int]
+	cimdReserved, dcrPerAddr    *z0.Setting[int]
+	dcrUnused, cimdMin, cimdMax *z0.Setting[time.Duration]
+	cimdStaleLimit              *z0.Setting[time.Duration]
+}
+
+func newRegistrationSettings() registrationSettings {
+	return registrationSettings{
+		dcr:            on("identity.registration.enabled", "Whether POST /register lets a client register itself (RFC 7591). Off by default. Who may is a row of the policy (for oauth_client).", false),
+		cimd:           on("identity.client_metadata.enabled", "Whether a client_id that is an https address is read as a Client ID Metadata Document: the server fetches it. Off by default.", false),
+		dcrRate:        num("identity.registration.rate", "How many registrations one address may make within identity.throttle.window.", 10, 1, 10000),
+		dcrMax:         num("identity.registration.max_clients", "How many dynamically registered clients the server keeps: at the limit the oldest one that nobody consented to is deleted to make room for a new one, and a registration is refused when every one has a consent.", 10000, 1, 10000000),
+		cimdRate:       num("identity.client_metadata.fetch_rate", "How many fetches that are not served from the cache one address, and one document address, may cause within identity.throttle.window.", 30, 1, 10000),
+		cimdMaxDocs:    num("identity.client_metadata.max_documents", "How many client metadata documents the server keeps: at the limit the document fetched longest ago that no consent stands on is dropped to make room for a new one, and a new one is not fetched when every one has a consent.", 10000, 1, 10000000),
+		cimdPerAddr:    num("identity.client_metadata.max_per_address", "How many client metadata documents one address (an IPv4 address, an IPv6 /64) may have in the cache: at the limit its own oldest one without a consent is dropped for a new one.", 100, 1, 10000000),
+		cimdReserved:   num("identity.client_metadata.reserved_slots", "How many of the 8 fetch slots only the refresh of a document that is already cached may use (a new document may use the other ones), so that strangers who fetch documents of their own cannot keep a cached client from being refreshed.", 2, 1, 7),
+		dcrPerAddr:     num("identity.registration.max_per_address", "How many registered clients one address (an IPv4 address, an IPv6 /64) may have: at the limit its own oldest one that nobody consented to is deleted for a new one.", 100, 1, 10000000),
+		dcrUnused:      dur("identity.registration.unused_ttl", "How long a dynamically registered client that nobody consented to is kept.", 7*day, time.Hour, 365*day),
+		cimdMin:        dur("identity.client_metadata.min_ttl", "The shortest time a fetched document is kept, whatever its cache headers say (the time when it says none).", 5*time.Minute, 10*time.Second, time.Hour),
+		cimdStaleLimit: dur("identity.client_metadata.stale_limit", "How long past its expiry a cached document is still served when a limit of this server (the fetch rates, the fetch slots) forbids fetching it again; it is never served past max_ttl either. Each such answer is logged.", time.Hour, time.Minute, day),
+		cimdMax:        dur("identity.client_metadata.max_ttl", "The longest time a fetched document is kept, whatever its cache headers say; also how long a cached document is used when the server of the document does not answer.", day, time.Minute, 7*day),
+	}
+}
+
+func (s registrationSettings) all() []z0.AnySetting {
+	return []z0.AnySetting{s.dcr, s.cimd, s.dcrRate, s.dcrMax, s.cimdRate, s.cimdMaxDocs, s.cimdPerAddr, s.cimdReserved, s.dcrPerAddr, s.dcrUnused, s.cimdMin, s.cimdMax, s.cimdStaleLimit}
+}
+
+func (m *Module) cimdOn(ctx context.Context) bool { return m.reg.cimd.Get(ctx) }
+
+// isClientURL says id is read as a Client Identifier URL (CIMD 3). A generated client id never starts this way (CIMD 9.1), and no other
+// spelling (HTTPS://, a space first) is one: it is looked up as an id and is unknown.
+func isClientURL(id string) bool { return strings.HasPrefix(id, "https://") }
+
+// ownIdentifier says id is an identifier of this server (CIMD 10.1): its issuer, its resource, or an audience, with or without a final slash.
+func (m *Module) ownIdentifier(id string) bool {
+	own := append([]string{m.cfg.Issuer}, m.audiences()...) // the audiences are the resource and its /mcp
+	return slices.ContainsFunc(own, func(o string) bool { return o != "" && strings.TrimSuffix(o, "/") == strings.TrimSuffix(id, "/") })
+}
+
+// client reads the client with this id: a row of oauth_clients, or, for a Client Identifier URL, the cached document (never the network: the
+// fetch is refreshClient, which the two entries /authorize and /token call BEFORE, outside any transaction).
+func (m *Module) client(ctx context.Context, q queryer, id string) (client, bool, error) {
+	if !isClientURL(id) {
+		return readClient(ctx, q, id)
+	}
+	if !m.cimdOn(ctx) {
+		return client{}, false, nil
+	}
+	c := client{id: id, ceiling: "agent", method: authNone, pkce: true, source: sourceCIMD}
+	var redirects, postLogout []byte
+	var scopes string
+	err := q.QueryRow(ctx, `SELECT name, redirect_uris, scopes, post_logout_redirect_uris FROM client_metadata WHERE url = $1 AND stale_until > now() AND deleted_at IS NULL`, id).Scan(&c.name, &redirects, &scopes, &postLogout)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return client{}, false, nil
+	}
+	if err != nil {
+		return client{}, false, err
+	}
+	if err := json.Unmarshal(redirects, &c.redirects); err != nil {
+		return client{}, false, nil
+	}
+	if json.Unmarshal(postLogout, &c.postLogout) != nil {
+		c.postLogout = nil
+	}
+	c.scopes = strings.Fields(scopes)
+	return c, true, nil
+}
+
+// transient and the like make the errors of refreshClient: a *fetchError that is terminal means the client is unknown (invalid_client, a page at
+// /authorize), a transient one that the answer is not known now (503, a page that says try again), any other error is the database's.
+func transientErr(why string) error { return &fetchError{transient: true, why: why} }
+
+// refreshClient makes sure the cache holds a fresh document for id when id is a Client Identifier URL: the one place of the provider that
+// fetches. Not in a transaction. It returns nil when a document usable now is cached (fresh, or stale inside max_ttl when the server of the
+// document cannot be reached, or our own limits forbid a fetch: CIMD 6.1 asks that a transient failure does not discard the cache, and serving what
+// was valid grants nothing new and is bounded by stale_until, whereas an error for every client of a document would be a cheap attack).
+func (m *Module) refreshClient(ctx context.Context, r *http.Request, id string) error {
+	if !isClientURL(id) {
+		return nil
+	}
+	if !m.cimdOn(ctx) {
+		return terminal("client metadata documents are not enabled")
+	}
+	if err := checkClientURL(id, m.fetch.port); err != nil {
+		return err
+	}
+	if m.ownIdentifier(id) {
+		return terminal("a client identifier is not an identifier of this server")
+	}
+	var fresh, usable, inBound, failing, backoff bool
+	// an evicted row (deleted_at) is no cache: nothing is fresh or usable, so the document is fetched again (the row stays as the record of the last accepted redirects)
+	switch err := m.pool.QueryRow(ctx, `SELECT expires_at > now() AND deleted_at IS NULL, stale_until > now() AND deleted_at IS NULL, expires_at + make_interval(secs => $2) > now(), failed_at IS NOT NULL,
+		coalesce(failed_at + make_interval(secs => $3) > now(), false) FROM client_metadata WHERE url = $1`,
+		id, m.reg.cimdStaleLimit.Get(ctx).Seconds(), m.reg.cimdMin.Get(ctx).Seconds()).Scan(&fresh, &usable, &inBound, &failing, &backoff); {
+	case errors.Is(err, pgx.ErrNoRows):
+	case err != nil:
+		return err
+	case fresh, usable && backoff: // a document whose fetch failed a moment ago is not fetched again before min_ttl: the cached one stands in (a negative cache)
+		return nil
+	}
+	// the limits: what a stranger can make the server fetch is bounded per address and in rows. The key is the requester's address alone: a key of the
+	// document address would be charged by every requester, a throttled one too, and so let a stranger use up the budget of another client's document
+	// (a throttle writes its attempt on every key it is given). The refresh of a document that is usable (cached, inside stale_until) has its own key and
+	// its own reserved slots, which a fetch of a new document never uses or charges: a stranger who fetches new documents, however many, cannot keep a
+	// cached client from being refreshed. When a limit of ours still forbids the refresh, the cached document is served as the last resort (what was valid,
+	// grants nothing new, a fetch that does not happen cannot be an SSRF) but only until stale_until and stale_limit past its expiry, and each time it is
+	// logged. A document that was dropped (invalid, another client_id) or is past stale_until is not usable, and a no-store one is never kept past its lifetime.
+	// ponytail: many addresses may each fetch one document address in a window; a negative cache per document if a document server asks for it.
+	refresh := usable && !failing
+	who := keyOf("cimd", m.addr(r))
+	if refresh {
+		who = keyOf("cimd-refresh", m.addr(r))
+	}
+	n, w := int(m.reg.cimdRate.Get(ctx)), m.thrSet.window.Get(ctx)
+	ok, _, err := m.thr.pass(ctx, keyed{who, rule{n, w}})
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return m.staleForOurLimit(id, usable && inBound, "rate", transientErr("too many fetches"))
+	}
+	if !refresh { // a new document may use only the slots that are not reserved; the count is exact (add, then check)
+		if m.cimdNew.Add(1) > int64(cap(m.cimdSlots)-int(m.reg.cimdReserved.Get(ctx))) {
+			m.cimdNew.Add(-1)
+			return m.staleForOurLimit(id, usable && inBound, "slots", transientErr("too many fetches are running"))
+		}
+		defer m.cimdNew.Add(-1)
+	}
+	select { // the slots come before the count, so the rows a burst of requests adds past the limit are at most the slots
+	case m.cimdSlots <- struct{}{}:
+		defer func() { <-m.cimdSlots }()
+	default:
+		return m.staleForOurLimit(id, usable && inBound, "slots", transientErr("too many fetches are running"))
+	}
+	if !usable {
+		if err := m.makeRoom(ctx, who); err != nil {
+			return err
+		}
+	}
+	body, cd, err := m.fetch.get(ctx, id)
+	if err != nil {
+		if isTransient(err) {
+			return m.staleOr(ctx, id, usable, err)
+		}
+		return m.dropDocument(ctx, id, err, false)
+	}
+	var doc map[string]any
+	if json.Unmarshal(body, &doc) != nil || doc == nil {
+		return m.dropDocument(ctx, id, terminal("the document is not a JSON object"), false)
+	}
+	if cid, _ := doc["client_id"].(string); cid != id { // CIMD 4: by simple string comparison; a terminal failure that ends the client's refresh tokens (CIMD 6.1)
+		return m.dropDocument(ctx, id, terminal("the client_id of the document is not the address it was fetched from"), true)
+	}
+	rm, merr := m.checkMeta(doc, true)
+	if merr != nil {
+		return m.dropDocument(ctx, id, terminal("%s", merr.desc), false)
+	}
+	lo, hi := m.reg.cimdMin.Get(ctx), m.reg.cimdMax.Get(ctx)
+	ttl := lo
+	if cd.hasAge && !cd.noStore {
+		ttl = min(max(cd.maxAge, lo), hi)
+	}
+	stale := hi
+	if cd.noStore { // a document served with no-store is never used past its lifetime, whatever the server does
+		stale = ttl
+	}
+	rj, _ := json.Marshal(rm.redirects)
+	scopes := strings.Join(rm.scopes, " ")
+	pj := jsonList(rm.postLogout)              // where a logout may return is no part of what a consent was given to: a change revokes nothing
+	changed := func(tx pgx.Tx) (bool, error) { // what the client may do changed: the consents were given to another document
+		var oldRedirects []byte
+		var oldScopes string
+		switch err := tx.QueryRow(ctx, `SELECT redirect_uris, scopes FROM client_metadata WHERE url = $1`, id).Scan(&oldRedirects, &oldScopes); {
+		case errors.Is(err, pgx.ErrNoRows):
+			return false, nil
+		case err != nil:
+			return false, err
+		}
+		return !sameJSON(oldRedirects, rj) || oldScopes != scopes, nil
+	}
+	return m.storeDocument(ctx, id, changed, func(tx pgx.Tx) error {
+		// an evicted row of the address comes back as the one row of it (the unique index holds the live rows only: an insert beside it would be a second
+		// row, and the comparison with the last accepted document would read either)
+		if _, err := tx.Exec(ctx, `UPDATE client_metadata SET deleted_at = NULL, deleted_by = NULL WHERE url = $1 AND deleted_at IS NOT NULL`, id); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO client_metadata (id, version, created_at, updated_at, url, name, redirect_uris, scopes, fetched_at, expires_at, stale_until, requester, post_logout_redirect_uris)
+			VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, $3::jsonb, $4, now(), now() + make_interval(secs => $5), now() + make_interval(secs => $6), $7, $8::jsonb)
+			ON CONFLICT (url) WHERE deleted_at IS NULL DO UPDATE SET name = EXCLUDED.name, redirect_uris = EXCLUDED.redirect_uris, scopes = EXCLUDED.scopes,
+			  fetched_at = EXCLUDED.fetched_at, expires_at = EXCLUDED.expires_at, stale_until = EXCLUDED.stale_until, failed_at = NULL, post_logout_redirect_uris = EXCLUDED.post_logout_redirect_uris,
+			  version = client_metadata.version + 1, updated_at = now()`,
+			id, rm.name, string(rj), scopes, ttl.Seconds(), stale.Seconds(), who, pj)
+		return err
+	})
+}
+
+// makeRoom makes room for a document that is not cached, or refuses (a transient failure: the answer is not known now). Rows past their use are no part
+// of the count, but they are not left to pile up between two prunes: at the limit the ones no consent stands on are deleted (deadDocuments), so the table
+// holds at most max_documents rows plus the dead ones a consent stands on. At the limit of LIVE rows, or of the rows one requester made, the document
+// fetched longest ago that no live grant and no live token stands on is dropped (a cache entry: its client fetches it again at its next request; fetched_at
+// stands for the last use, because a document in use is fetched again whenever it expires), so a stranger who fills the table cannot keep a new client
+// out; a row a consent stands on is never dropped. Only when every row has a consent is the new document refused.
+// ponytail: a requester is its /64 or IPv4 address, so an owner of a /48 holds 65536 of them: the drop of the oldest row, not the per-address limit, is what
+// keeps the table open to others.
+func (m *Module) makeRoom(ctx context.Context, who string) error {
+	limit, perAddr := int(m.reg.cimdMaxDocs.Get(ctx)), int(m.reg.cimdPerAddr.Get(ctx))
+	var live, all, mine int
+	if err := m.pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE stale_until > now() AND deleted_at IS NULL), count(*), count(*) FILTER (WHERE stale_until > now() AND deleted_at IS NULL AND requester = $1)
+		FROM client_metadata`, who).Scan(&live, &all, &mine); err != nil {
+		return err
+	}
+	if all >= limit && all > live {
+		if err := m.serializable(ctx, false, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, deadDocuments)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	for _, drop := range []struct {
+		full bool
+		of   string // the requester whose row goes, "" for any
+	}{{mine >= perAddr, who}, {live >= limit, ""}} {
+		if !drop.full {
+			continue
+		}
+		var dropped int64
+		if err := m.serializable(ctx, false, func(tx pgx.Tx) error {
+			tag, err := tx.Exec(ctx, oldestDocument, drop.of)
+			dropped = tag.RowsAffected()
+			return err
+		}); err != nil {
+			return err
+		}
+		if dropped == 0 {
+			return transientErr("the server keeps as many documents as it may, and each has a consent")
+		}
+		if drop.of != "" {
+			live-- // a row of this requester that went was a live row of the table too
+		}
+	}
+	return nil
+}
+
+// staleForOurLimit is nil when the cached document may be served although a limit of ours forbids the fetch (usable and inside stale_limit), and logs
+// the serve: a flood of them is how an operator sees an attack on the limits.
+func (m *Module) staleForOurLimit(id string, ok bool, limit string, err error) error {
+	if !ok {
+		return err
+	}
+	slog.Warn("identity: a client metadata document is served stale because a limit forbids fetching it", "client_id", id, "limit", limit)
+	return nil
+}
+
+// staleOr is nil when a cached document is still usable, else err: only a real failure of the document server (the network, a time limit, a 5xx) is
+// answered with the stale document. The failure is written (failed_at): until min_ttl has passed the document is not fetched again, and it no longer
+// uses the reserved slots and the refresh budget.
+func (m *Module) staleOr(ctx context.Context, id string, usable bool, err error) error {
+	if !usable {
+		return err
+	}
+	return m.serializable(ctx, false, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE client_metadata SET failed_at = now(), version = version + 1, updated_at = now() WHERE url = $1`, id)
+		return err
+	})
+}
+
+// dropDocument ends the use of what the cache holds for id after a terminal failure (a document that is invalid is not cached, and one that was
+// valid is no longer served) and returns the failure; with revoke it also withdraws every grant and token of the client (CIMD 6.1: a mismatch).
+// The row stays, no longer served, as the record of the last accepted redirect addresses and scopes: the grants stand on them, and the document
+// that returns is compared with them like any refetch (a client whose document went bad and came back changed does not keep its consents). The
+// prune deletes such a row only when the client holds no live grant or token.
+func (m *Module) dropDocument(ctx context.Context, id string, failure error, revoke bool) error {
+	if err := m.storeDocument(ctx, id, func(pgx.Tx) (bool, error) { return revoke, nil }, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE client_metadata SET expires_at = now(), stale_until = now(), version = version + 1, updated_at = now() WHERE url = $1`, id)
+		return err
+	}); err != nil {
+		return err
+	}
+	return failure
+}
+
+// deadDocuments deletes the client metadata rows past their use (or evicted) that no grant and no live token stands on. These are the cache's own
+// deletes, by SQL: an evicted row is a row nothing stands on any more.
+const deadDocuments = `DELETE FROM client_metadata c WHERE (c.stale_until <= now() OR c.deleted_at IS NOT NULL)
+	AND NOT EXISTS (SELECT 1 FROM public.oauth_grants g WHERE g.client_id = c.url AND g.revoked_at IS NULL AND g.deleted_at IS NULL)
+	AND NOT EXISTS (SELECT 1 FROM identity.token t WHERE t.client_id = c.url AND t.revoked_at IS NULL AND t.expires_at > now())`
+
+// oldestDocument deletes the live document fetched longest ago (of the requester $1 when it is not empty) that no live grant and no live token stands on.
+const oldestDocument = `DELETE FROM client_metadata WHERE url = (SELECT c.url FROM client_metadata c WHERE c.stale_until > now() AND c.deleted_at IS NULL AND ($1 = '' OR c.requester = $1)
+	AND NOT EXISTS (SELECT 1 FROM public.oauth_grants g WHERE g.client_id = c.url AND g.revoked_at IS NULL AND g.deleted_at IS NULL)
+	AND NOT EXISTS (SELECT 1 FROM identity.token t WHERE t.client_id = c.url AND t.revoked_at IS NULL AND t.expires_at > now())
+	ORDER BY c.fetched_at LIMIT 1 FOR UPDATE SKIP LOCKED)`
+
+// storeDocument runs, as the module itself (z0.AsHandler), the change of a client's cache row in ONE transaction: changed says whether the consents
+// given to the client end, and then every grant of it ends ([endGrants]: the engine's set delete, whatever their number), every token that carries
+// its client_id is revoked, and store writes the row. A refusal of the rows or a grant they hide is an ERROR (it matches z0.ErrForbidden or
+// z0.ErrNotFound) and is logged: the grants and their tokens are still live, and the document is not stored as changed.
+func (m *Module) storeDocument(ctx context.Context, id string, changed func(pgx.Tx) (bool, error), store func(pgx.Tx) error) error {
+	err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
+		revoke, err := changed(tx.SQL())
+		if err != nil {
+			return err
+		}
+		if revoke {
+			if _, err = endGrants(tx, z0.Eq("client_id", id)); err != nil {
+				return err
+			}
+			// the same statement as the trigger identity.client_deleted: a token of the client a grant did not carry (a code) ends too
+			if _, err = tx.SQL().Exec(ctx, `UPDATE identity.token SET revoked_at = now() WHERE client_id = $1 AND revoked_at IS NULL`, id); err != nil {
+				return err
+			}
+		}
+		return store(tx.SQL())
+	}, z0.RetryFor(startupBudget)) // the deletes of many grants take seconds on a loaded machine, and core's 2 s lets one clash end them: a bound, not a wait
+	switch {
+	case errors.Is(err, z0.ErrNotFound): // z0 logs a refusal; a row that hides the grant from the module is told here
+		slog.Error("identity: the rows of oauth_grant hide a grant from the module, so it was not ended", "module", moduleName, "resource", "oauth_grant", "op", z0.OpDelete)
+		fallthrough
+	case errors.Is(err, z0.ErrForbidden):
+		return fmt.Errorf("identity: the grants of the client were NOT ended, they and their tokens are still live: %w", err)
+	}
+	return err
+}
+
+func sameJSON(a, b []byte) bool {
+	var x, y any
+	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && jsonEqual(x, y)
+}
+
+func jsonEqual(x, y any) bool {
+	a, _ := json.Marshal(x)
+	b, _ := json.Marshal(y)
+	return string(a) == string(b)
+}
