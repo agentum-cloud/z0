@@ -298,16 +298,17 @@ func TestTheBrowserGateRunsInEachBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	ci := slices.DeleteFunc(partsOfCI(t), func(args []string) bool { return args[0] != "--web-e2e" })
+	const built = "node --write" // examples/ui-page, whose build is not in git: once, before the first browser
 	calls := func(b string) []string {
 		return []string{
-			"node " + b,
+			"node " + b, built,
 			b + " 7m examples/orders ^(TestTheAppInABrowser)$",
 			b + " 7m examples/identity ^(TestTheSignInInABrowser)$",
 			b + " 7m examples/erp ^(TestTheRulesInABrowser)$",
 			b + " 7m examples/ui-page ^(TestTheBoardInABrowser)$",
 		}
 	}
-	both := append(append([]string{"node chromium webkit"}, calls("chromium")[1:]...), calls("webkit")[1:]...)
+	both := append(append([]string{"node chromium webkit", built}, calls("chromium")[2:]...), calls("webkit")[2:]...)
 	for _, c := range []struct {
 		name string
 		runs [][]string

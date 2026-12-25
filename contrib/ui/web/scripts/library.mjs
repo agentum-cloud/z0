@@ -66,8 +66,8 @@ try {
   for (let name = left.pop(); name !== undefined; name = left.pop()) {
     if (done.has(name)) continue
     done.add(name)
-    const text = read(types, `${name}.d.ts`).replaceAll(/(\bfrom |\bimport\(|^import )(['"])((?:\.|@\/|cn['"])[^'"]*|cn)\2/gm, (whole, before, quote, id) => {
-      if (id.endsWith('.css')) return whole
+    // (a stylesheet has no declaration, and an import of one is an error under `noUncheckedSideEffectImports`)
+    const text = read(types, `${name}.d.ts`).replaceAll(/^import ['"].*\.css['"];?\n/gm, '').replaceAll(/(\bfrom |\bimport\(|^import )(['"])((?:\.|@\/|cn['"])[^'"]*|cn)\2/gm, (_, before, quote, id) => {
       const to = (id === 'cn' ? 'lib/cn' : id.startsWith('@/') ? id.slice(2) : posix.join(posix.dirname(name), id)).replace(/\.tsx?$/, '')
       left.push(to)
       const path = posix.relative(posix.dirname(name), to)

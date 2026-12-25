@@ -3,10 +3,10 @@
 
 // scripts/consumer.mjs [--write]: an application outside this workspace installs `@agentum-cloud/z0-ui` and `@agentum-cloud/z0-sdk` from their archives and builds
 // a page of its own. Packs both, looks at what is in them, copies examples/ui-page/web into an empty folder of its own, installs there with pnpm, compiles the
-// page in strict TypeScript and builds it with the preset. The build is the committed examples/ui-page/web/dist, byte for byte, or this fails; with --write
-// (`pnpm run build`) it becomes it. The browser gate opens that folder (TestTheBoardInABrowser of examples/ui-page).
+// page in strict TypeScript, builds it with the preset and looks at the build. With --write the build goes to examples/ui-page/web/dist, in the place of what was
+// built there before, and beside the placeholder that git keeps: `go run .` there serves it, and the browser gate opens it (TestTheBoardInABrowser).
 // It asks no registry: the lockfile of the folder is made of this workspace's, so every other package comes from the store that was filled from it.
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cpSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -88,18 +88,22 @@ run(dir, 'pnpm', 'install', '--frozen-lockfile', '--offline', '--store-dir', sto
 const reacts = readdirSync(join(dir, 'node_modules/.pnpm')).filter((name) => name.startsWith('react@'))
 if (reacts.length !== 1) die(`the application has ${reacts.length} copies of React: ${reacts.join(', ')}`)
 const bin = (name) => join(dir, 'node_modules/.bin', name)
-for (const more of [[], ['--module', 'NodeNext', '--moduleResolution', 'NodeNext']]) run(dir, bin('tsc'), '--skipLibCheck', 'false', ...more)
+for (const more of [[], ['--module', 'NodeNext', '--moduleResolution', 'NodeNext']]) run(dir, bin('tsc'), '--skipLibCheck', 'false', '--noUncheckedSideEffectImports', ...more)
+const developing = spawnSync(bin('vite'), ['build'], { cwd: dir, encoding: 'utf8', env: { ...process.env, NODE_ENV: 'development' } })
+if (developing.status === 0 || !developing.stderr.includes('NODE_ENV=production')) die(`the preset makes a build for development, which holds paths of this disk:\n${developing.stdout}${developing.stderr}`)
 run(dir, bin('vite'), 'build')
 
 // 5. what ui.Bundle takes
-const list = (folder) => readdirSync(folder).sort()
 const [built, kept] = [join(dir, 'dist'), join(example, 'dist')]
-for (const name of list(built)) if (readFileSync(join(built, name), 'latin1').includes(dir)) die(`${name} of the build holds the path of the folder it was built in`)
-if (process.argv.includes('--write')) {
-  rmSync(kept, { recursive: true, force: true })
-  cpSync(built, kept, { recursive: true })
-} else {
-  const same = list(built).join() === list(kept).join() && list(built).every((name) => readFileSync(join(built, name)).equals(readFileSync(join(kept, name))))
-  if (!same) die('the committed examples/ui-page/web/dist is not the build of the sources: run pnpm run build in contrib/ui/web and commit it')
+const made = readdirSync(built).sort()
+for (const name of made) if (readFileSync(join(built, name), 'latin1').includes(dir)) die(`${name} of the build holds the path of the folder it was built in`)
+if (Object.values(readJSON(join(built, 'manifest.json'))).filter((one) => one.isEntry).length !== 1) die('the build has not one entry')
+const notices = readFileSync(join(built, 'THIRD-PARTY-NOTICES.txt'), 'utf8')
+for (const name of ['shadcn/ui', 'inter', sdk.name, ui.name, 'react', 'react-dom', 'radix-ui', 'sonner', 'tailwindcss', 'tw-animate-css']) {
+  if (!new RegExp(`^Package: ${name === 'radix-ui' ? '@radix-ui/react-dialog' : name}@`, 'm').test(notices)) die(`the build ships ${name} and not its licence`)
 }
-console.log(`scripts/consumer.mjs: ${Object.values(vendor).join(' and ')} install, compile and build outside the workspace`)
+if (process.argv.includes('--write')) {
+  for (const name of readdirSync(kept)) if (name !== 'README.txt') rmSync(join(kept, name), { recursive: true })
+  for (const name of made) cpSync(join(built, name), join(kept, name))
+}
+console.log(`scripts/consumer.mjs: ${Object.values(vendor).join(' and ')} install, compile and build outside the workspace${process.argv.includes('--write') ? ', and the build is in examples/ui-page/web/dist' : ''}`)

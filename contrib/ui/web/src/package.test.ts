@@ -29,6 +29,13 @@ describe('the packages', () => {
     expect(Object.keys(ui.peerDependencies)).toEqual(expect.arrayContaining(['react', 'react-dom', 'vite', 'tailwindcss']))
   })
 
+  it('are named by the example at a release that is not behind them: its own build takes the archives, so nothing else would notice', () => {
+    const number = (version = '') => version.replace(/^\^/, '').split('.').reduce((sum, part) => sum * 1000 + Number(part), 0)
+    const named = manifest('../../../examples/ui-page/web/package.json').dependencies?.['@agentum-cloud/z0-ui']
+    expect(named).toMatch(/^\^\d+\.\d+\.\d+$/)
+    expect(number(named)).toBeGreaterThanOrEqual(number(manifest('package.json').version))
+  })
+
   it('come in under the pnpm settings of the package: a release age, and no install scripts', () => {
     const settings = read('pnpm-workspace.yaml')
     expect(settings).toMatch(/^minimumReleaseAge: [1-9]\d*$/m)

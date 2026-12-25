@@ -175,11 +175,11 @@ u, err := ui.New(schema.All, ui.WithSession(sess),
 ```
 
 The page is at `/app/board`, first in the menu of whoever the rules allow what it needs. For anybody else it is not there: its address answers 403 with
-a screen that says so, and neither its path nor its title is in what they are sent. A page is opened with no record in hand, so a `Need` is an operation that is judged without one: `z0.OpList`, or `z0.OpCreate` for a
+a screen that says so, and neither its path nor its title is in the page they are sent. A page is opened with no record in hand, so a `Need` is an operation that is judged without one: `z0.OpList`, or `z0.OpCreate` for a
 page with a form (asked for a record that holds nothing yet but who makes it, so a rule that reads what else is in it cannot say yes). With several, a person needs them all.
 
 **The page is a convenience, and the rules decide.** What it reads and does goes through the API as the person of the session, which judges each call as it does any other. The
-files of your build are public, like z0's own: write no secret into them.
+files of your build are public, like z0's own, and the script holds the paths and the words of all your pages: write no secret into them. The 403 tells whoever guesses an address that there is a page.
 
 **In a folder `web`**, three files. `vite.config.ts`:
 
@@ -210,9 +210,9 @@ it loads. After a change, build and start the app again. Take the npm package of
 | `RecordDetails`, with `record="/repairs/<id>"` | [one record](#a-record-and-its-actions), whole |
 | `RecordForm`, with `list` for a new record or `record` for an edit; `onDone`, `onAway` | [the form](#the-forms): the draft, the one record for one send and the change of somebody else work as in z0's own. A page has one form at a time |
 | `RecordActions`, with an `item`; `card` where it has little room | what this person may do to the record now, with every question and answer |
-| `RecordValue`, with an `item` and a `field` | the value, as z0 draws it; nothing when the person may not see it |
+| `RecordValue`, with an `item` and a `field` | the value, as z0 draws it, another record by its name; nothing when the person may not see it |
 | `useList(href)`, `useRecord(path)` | the records, to draw in your own way. The state is `loading`, `ready` (with `data`) or `failed` (with `problem`), and `again` reads again. An `item` has its `name`, the `path` of its page and the record (`doc`). What an action has changed is in them at once |
-| `useClient()` | the client of the API ([`@agentum-cloud/z0-sdk`](../contrib/ui/web/packages/sdk/README.md)), for anything else |
+| `useClient()` | the client of the API ([`@agentum-cloud/z0-sdk`](../contrib/ui/web/packages/sdk/README.md)), for anything else. What you write through it is not in `useList` before `again()`, nor is a record that `RecordForm` has made. A write needs `newDraft` of that package: install it too, at the same version |
 | `Notice`, `ProblemScreen`, `Skeleton` | nothing to show, what the API refused and what to do about it, a place that is loading |
 | `Button`, `Link` | a button; a link to a page of the app, which asks first when a form would lose something |
 
@@ -226,7 +226,8 @@ Nothing else can be imported, so nothing else changes under you without a line i
 | What is wrong | What happens |
 |---|---|
 | a page with no `Need`; a `Need` of a resource or an operation there is none of, or of one that is judged on a record; a path that is a list's (`/repairs`) or under it, or is given twice; a page and no `Bundle` | `ui.New` returns an error that says which |
-| a build with no manifest or no entry, with a file that is named and not there, with an `index.html` of its own, a source map (it holds the paths of the machine that built it) or no licences of the code it ships | the same. The preset writes a build that has none of these faults, with the licences of every package in it |
+| a page at or under the list of a plugin, which `ui.New` cannot know (`/users`) | the list stays, the page is there for nobody, and an error in the log names both |
+| a build with no manifest or no entry, with a file that is named and not there, with an `index.html` of its own, a file that a browser opens as a page, a source map (it holds the paths of the machine that built it) or no licences of the code it ships | the same. The preset writes a build that has none of these faults, with the licences of every package in it, and stops when it is asked for a build for development |
 | a page that `start` was given no component for | a screen that names its path, for whoever has the page |
 | the build of a release whose page config is another version | a screen that names the two versions |
 | a component that throws | a line in its place that the page has failed; the menu stays |

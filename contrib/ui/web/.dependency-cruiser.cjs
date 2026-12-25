@@ -8,10 +8,10 @@
 // before it is used. The sdk layer is the package `@agentum-cloud/z0-sdk` (`packages/sdk`), and `src/sdk.ts`, which only gives it on.
 const TESTS = '\\.test\\.tsx?$|/__fixtures__/'
 // The build of an application that has pages of its own: it runs in Node, and nothing of the interface imports it.
-const BUILD = '^src/(vite|notices)\\.ts$'
+const BUILD = '^src/(bundle|vite|notices)\\.ts$'
 const SHIPPED = '^(src|packages/sdk)/'
 const BASE = '^src/(lib/|locales/|config\\.ts$|i18n\\.ts$|router\\.ts$)'
-const PLACES = [BASE, '^src/(logic|components|views|shell|pages|__fixtures__)/', '^src/(app|main|registry|sdk|start|parts|index|vite|notices)\\.tsx?$', '^src/[^/]+\\.test\\.tsx?$', '^src/(index|theme)\\.css$']
+const PLACES = [BASE, '^src/(logic|components|views|shell|pages|__fixtures__)/', '^src/(app|main|registry|sdk|start|parts|index|bundle|vite|notices)\\.tsx?$', '^src/[^/]+\\.test\\.tsx?$', '^src/(index|theme)\\.css$']
 
 /** @type {import('dependency-cruiser').IConfiguration} */
 module.exports = {
@@ -113,7 +113,7 @@ module.exports = {
     },
     {
       name: 'the-build-is-apart',
-      comment: 'vite.ts and notices.ts run in Node, in the build of an application; nothing that runs in a browser imports them, nor they it.',
+      comment: 'bundle.ts, vite.ts and notices.ts run in Node, in the build of an application; nothing that runs in a browser imports them, nor they it.',
       severity: 'error',
       from: { path: '^src/', pathNot: [BUILD, TESTS] },
       to: { path: BUILD },

@@ -4,12 +4,13 @@
 // The records a page of an application reads, as z0's own screens have them: a refusal and a session that has ended are said in the same way (load.ts), and
 // a record that an action has changed is what it is now, with nothing read again (changes.ts).
 import { useMemo, useSyncExternalStore } from 'react'
-import type { Doc, FieldDoc, Hypermedia, Result } from '../sdk'
+import { type Doc, type FieldDoc, type Hypermedia, type Result, link } from '../sdk'
 import { changesOf, latest } from './changes'
 import { useHypermedia } from './client'
 import { textOfName } from './fields'
 import { type Loaded, useLoad } from './load'
 import { nameOfRecord } from './names'
+import { useRefLabels } from './refs'
 import { addPage, latestRows } from './rows'
 
 /** A record, with what a screen needs to draw it. */
@@ -57,6 +58,9 @@ async function readPage(hm: Hypermedia, href: string, signal: AbortSignal): Prom
 // `async`: a path the SDK refuses rejects, and the screen says the service could not be reached, instead of throwing in an effect.
 const readOne = async (hm: Hypermedia, path: string, signal: AbortSignal) => hm.get(path, { signal })
 
+const NO_FIELDS: readonly FieldDoc[] = []
+const NO_DOCS: readonly Doc[] = []
+
 function useChanges() {
   const changes = changesOf(useHypermedia())
   return useSyncExternalStore(changes.subscribe, changes.get)
@@ -71,9 +75,12 @@ export function useList<T extends object = object>(href: string): Loaded<Items<T
   const loaded = useLoad(href, readPage)
   const changes = useChanges()
   const page = loaded.state === 'ready' ? loaded.data : undefined
+  const rows = useMemo(() => (page === undefined ? [] : latestRows(changes, page.rows)), [changes, page])
+  // the names of the records these name, read once for the list; `RecordValue` draws them from the memory of the page (names.ts)
+  useRefLabels(page?.fields ?? NO_FIELDS, useMemo(() => rows.map(({ item }) => item), [rows]))
   const data = useMemo(
-    () => (page === undefined ? undefined : { items: latestRows(changes, page.rows).map(({ key, item }) => itemOf(hm, key, item as Doc<T>, page.fields)), more: page.more, create: page.create }),
-    [hm, changes, page],
+    () => (page === undefined ? undefined : { items: rows.map(({ key, item }) => itemOf(hm, key, item as Doc<T>, page.fields)), more: page.more, create: page.create }),
+    [hm, rows, page],
   )
   return loaded.state === 'ready' && data !== undefined ? { ...loaded, data } : (loaded as Exclude<typeof loaded, { state: 'ready' }>)
 }
@@ -83,7 +90,8 @@ export function useRecord<T extends object = object>(path: string): Loaded<Item<
   const hm = useHypermedia()
   const loaded = useLoad(path, readOne)
   const changes = useChanges()
+  const doc = loaded.state === 'ready' ? (latest(changes, loaded.data) as Doc<T> | undefined) : undefined
+  useRefLabels(doc?._fields ?? NO_FIELDS, useMemo(() => (doc === undefined ? NO_DOCS : [doc]), [doc]))
   if (loaded.state !== 'ready') return loaded
-  const doc = latest(changes, loaded.data) as Doc<T> | undefined
-  return { ...loaded, data: doc === undefined ? undefined : itemOf(hm, path, doc, doc._fields ?? []) }
+  return { ...loaded, data: doc === undefined ? undefined : itemOf(hm, link(doc, 'self') ?? path, doc, doc._fields ?? NO_FIELDS) }
 }

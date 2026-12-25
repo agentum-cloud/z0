@@ -109,7 +109,7 @@ func TestTheSystemGroupIsWhatTheAppServesAndNewWasNotGiven(t *testing.T) {
 		_, _ = io.WriteString(w, answer)
 	}))
 	r := httptest.NewRequest("GET", "/app", nil)
-	if got := system(r); len(got) != 0 || len(record.rows) != 1 {
+	if got, _ := system(r); len(got) != 0 || len(record.rows) != 1 {
 		t.Errorf("an answer that is no entry gave %+v and the log %q; want no group and one warning", got, record.rows)
 	}
 	// what waits for a person and what they may do come first, and what is read on the page of another is not there
@@ -128,7 +128,7 @@ func TestTheSystemGroupIsWhatTheAppServesAndNewWasNotGiven(t *testing.T) {
 		{resource: "ui_theme", system: true, link: linkConfig{Path: "/ui_themes", Label: "Themes", One: "theme"}},
 	}
 	for range 3 {
-		if got := system(r); !reflect.DeepEqual(got, want) {
+		if got, _ := system(r); !reflect.DeepEqual(got, want) {
 			t.Fatalf("the group is %+v; want %+v", got, want)
 		}
 	}
@@ -150,7 +150,7 @@ func TestAModulesResourceThatNewHasToBeGivenStandsWithTheSystem(t *testing.T) {
 	if len(u.entries) != 1 || u.entries[0].resource != "work_row" || u.entries[0].system {
 		t.Errorf("the application's own entries are %+v; want the work rows alone", u.entries)
 	}
-	system := u.systemOf(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	system, _ := u.systemOf(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"_links":{"item":[{"name":"module_row","href":"/module_rows"},{"name":"work_row","href":"/work_rows"}]}}`)
 	}))(httptest.NewRequest("GET", "/app", nil))
 	if want := []menuEntry{{resource: "module_row", system: true, link: linkConfig{Path: "/module_rows", Label: "Module rows", One: "module row"}}}; !reflect.DeepEqual(system, want) {

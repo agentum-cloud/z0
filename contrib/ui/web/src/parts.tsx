@@ -3,15 +3,15 @@
 
 // What a page of an application is made of, where z0's own screens are not enough as they are: the same list, record, form and actions, asked for by the paths
 // of the API. A path that is none of these is a mistake in the page, and it throws.
-import { type ComponentProps, type ReactNode, use } from 'react'
+import { type ComponentProps, type ReactNode, use, useSyncExternalStore } from 'react'
 import { CardActions, RecordActions as ActionsOfRecord } from './components/actions'
 import { Link as AnyLink } from './components/link'
-import { Value } from './components/value'
+import { FieldValue } from './components/field-value'
 import { t } from './i18n'
 import { useHypermedia } from './logic/client'
-import { fieldOf, member, words } from './logic/fields'
+import { fieldOf, hasMember, words } from './logic/fields'
 import type { Item } from './logic/items'
-import { onesOf, titlesOf } from './logic/names'
+import { namesOf, onesOf, titlesOf } from './logic/names'
 import { PrefixContext, appPath, useLocation } from './router'
 import type { Doc } from './sdk'
 import { List } from './views/List'
@@ -81,8 +81,12 @@ export function RecordActions({ item, card = false }: { item: Item; card?: boole
   return card ? <CardActions target={item} name={item.name} path={item.path} /> : <ActionsOfRecord target={item} bar={false} />
 }
 
-/** The value of a field of a record, as z0 draws it: a day in the language of the person, a word of a closed list as a badge. Nothing when there is none, or this person may not see it. */
+/**
+ * The value of a field of a record, as z0 draws it: a day in the language of the person, a word of a closed list as a badge, another record by its name, which is
+ * a link to it. Nothing when there is none, or this person may not see it. The item is one of `useList` or `useRecord`, which read the names.
+ */
 export function RecordValue({ item, field }: { item: Item; field: string }) {
-  const value = member(item.doc, field)
-  return value === undefined ? null : <Value field={fieldOf(item.fields, field)} value={value} />
+  const names = namesOf(useHypermedia())
+  const labels = useSyncExternalStore(names.subscribe, names.get)
+  return hasMember(item.doc, field) ? <FieldValue field={fieldOf(item.fields, field)} doc={item.doc} labels={labels} /> : null
 }

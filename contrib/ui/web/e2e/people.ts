@@ -121,6 +121,9 @@ export async function password(page: Page, who: Person, word = PASSWORD): Promis
 
 export const heading = (page: Page, name: string) => expect(page.getByRole('heading', { level: 1, name, exact: true })).toBeVisible()
 
+/** The notes of the person are there: the head and their one note. */
+export const notes = (page: Page) => expect(page.getByRole('row')).toHaveCount(2)
+
 /** Signs in with the password, from the page of the app at `path`. */
 export async function signIn(page: Page, who: Person, path = '/app/notes'): Promise<void> {
   await page.goto(path)

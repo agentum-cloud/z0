@@ -8,7 +8,7 @@ no board in the menu and none at its address.
 |---|---|
 | `main.go` | the app: `ui.Page` names the board and who has it, `ui.Bundle` gives the build |
 | `z0/schema/repair.go`, `policy/seed.json` | what a repair is and what can happen to it, and who may do it |
-| `web/src/board.tsx` | the board, about 140 lines of React |
+| `web/src/board.tsx` | the board, about 120 lines of React |
 | `web/src/main.tsx`, `web/vite.config.ts` | the start of the interface, and its build |
 | `dev.go` | a trial login with no password, for your own machine. In an app of your own the sign-in is [`contrib/identity`](../../docs/identity.md) |
 
@@ -16,7 +16,15 @@ no board in the menu and none at its address.
 
 ## Run it
 
-You need Go 1.27 and PostgreSQL 18. The build of the board is in the repository, so Node is not needed until you change it.
+You need Go 1.27, PostgreSQL 18, Node 26 and pnpm. In a clone of z0, build the board first, with the packages of this checkout; do it again after a change of the page:
+
+```sh
+cd contrib/ui/web
+pnpm install --frozen-lockfile
+pnpm run consumer --write
+```
+
+Then, in this folder:
 
 ```sh
 createdb shop
@@ -57,9 +65,10 @@ pnpm run build
 cd .. && go mod tidy && go run .
 ```
 
-Commit `web/dist` with the sources, and whoever works on the Go side alone needs no Node; or leave it out of git and build it before `go build`. After a change of the page, build and start again.
+Commit `web/dist` with the sources, and whoever works on the Go side alone needs no Node; or leave it out of git, as this example does, with one file in it so that `go build` finds the folder.
+After a change of the page, build and start again.
 
 ## The tests
 
-`go test .` needs PostgreSQL (`Z0_TEST_PG`) and no Node. The browser tests of the board are in `contrib/ui/web/e2e/board.spec.ts`, and `bin/check --web-e2e` runs them.
-`web/dist` is written by `pnpm run build` in `contrib/ui/web`, with the packages as npm will have them, and `bin/check --web` fails when it is not the build of the sources.
+`go test .` needs PostgreSQL (`Z0_TEST_PG`), no Node and no build. The browser tests of the board are in `contrib/ui/web/e2e/board.spec.ts`: `bin/check --web-e2e` builds the board, with the
+packages as npm will have them, and runs them.

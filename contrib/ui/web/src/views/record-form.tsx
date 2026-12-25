@@ -17,7 +17,6 @@ import { Skeleton } from '../components/ui/skeleton'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import { editOf } from '../logic/actions'
-import { changesOf, latest } from '../logic/changes'
 import { useHypermedia } from '../logic/client'
 import { PersonContext, draftOf, typedIn } from '../logic/drafts'
 import { clip, idOf, textOfName } from '../logic/fields'
@@ -32,7 +31,7 @@ import { type Doc, type FieldDoc, type Hypermedia, type Listing, isWrite } from 
 const readList = async (hm: Hypermedia, path: string, signal: AbortSignal) => hm.list(path, { pages: 1, signal })
 const readRecord = async (hm: Hypermedia, path: string, signal: AbortSignal) => hm.get(path, { signal })
 
-/** The page of the application a form stands on, and what it does when the form was sent or put away; what it says nothing of is done as on the form's own page. */
+/** The page of the application a form stands on, and what it does when the form was sent or put away; without `onDone` the person is led to the record, and without `onAway` back to where they came from. */
 export interface Within {
   /** The path of the page: what was typed there is of no other form of the same record. */
   readonly at: string
@@ -146,7 +145,7 @@ export function New({ plural, title, one, within }: { plural: string; title: str
           if (within?.onDone !== undefined) {
             setRound((n) => n + 1) // the page stays, and its form begins anew
             within.onDone(now)
-          } else if (!more) navigate(pathOf(now), { replace: true }) // the way back is to the list, not to the empty form
+          } else if (!more) navigate(pathOf(now), { replace: within === undefined }) // the way back is to the list, or to the page the form stood on, not to the empty form
         }}
         onAway={() => {
           leave(
@@ -166,12 +165,13 @@ export function Edit({ plural, id, title, within }: { plural: string; id: string
   const path = `/${plural}/${id}`
   const draft = draftName(within, `${path}/edit`)
   const loaded = useLoad(path, readRecord)
-  const changes = changesOf(useHypermedia())
-  const [round, setRound] = useState(0)
+  /** The form that was begun anew on a page that stays, and the record it began from: what the answer to the one before said. */
+  const [anew, setAnew] = useState<{ readonly round: number; readonly doc: Doc | undefined }>({ round: 0, doc: undefined })
   if (loaded.state !== 'ready') return <Waiting loaded={loaded} draft={draft} level={levelOf(within)} />
-  // (a form that stays on its page after it was sent begins anew from what the answer said)
-  const doc = latest(changes.get(), loaded.data) ?? loaded.data
-  return <EditOf key={`${id} ${String(round)}`} doc={doc} path={path} draft={draft} title={title} within={within} onAnew={() => { setRound((n) => n + 1) }} />
+  // A form is of the record it began with, whatever is done to the record beside it: the form alone goes on to a newer one, with what was typed (`rebase`). Were
+  // the newest given here, a record that offers no edit any more would take the form away, and what was typed with it.
+  const { round, doc = loaded.data } = anew
+  return <EditOf key={`${id} ${String(round)}`} doc={doc} path={path} draft={draft} title={title} within={within} onAnew={(now) => { setAnew({ round: round + 1, doc: now ?? doc }) }} />
 }
 
 interface EditOfProps {
@@ -180,7 +180,7 @@ interface EditOfProps {
   draft: string
   title: string
   within: Within | undefined
-  onAnew: () => void
+  onAnew: (now: Doc | undefined) => void
 }
 
 function EditOf({ doc, path, draft, title, within, onAnew }: EditOfProps) {
@@ -206,9 +206,10 @@ function EditOf({ doc, path, draft, title, within, onAnew }: EditOfProps) {
         away={t('action.dismiss')}
         onDone={(now) => {
           toast.success(t('form.saved', { name: clip(called, 60) }))
-          if (within?.onDone === undefined) back()
+          if (within === undefined) back()
+          else if (within.onDone === undefined) navigate(toHref(prefix, path) ?? prefix)
           else {
-            onAnew()
+            onAnew(now)
             within.onDone(now)
           }
         }}

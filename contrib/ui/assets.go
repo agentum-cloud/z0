@@ -11,6 +11,7 @@ import (
 	"html"
 	"io/fs"
 	"maps"
+	"mime"
 	"net/http"
 	"net/url"
 	"path"
@@ -58,8 +59,12 @@ func defaultBundle() (*bundle, error) {
 	return b, err
 }
 
-// sourceMap is the line with which a script or a stylesheet names its source map, or holds it.
-var sourceMap = regexp.MustCompile(`(?m)^\s*/[/*][#@]\s*sourceMappingURL=`)
+// sourceMap is the comment with which a script or a stylesheet names its source map, or holds it: on a line of its own, or as the last thing of the file. It is
+// a net for the usual mistake, a build with its source maps on, and not for whoever hides one.
+var sourceMap = regexp.MustCompile(`(?:^|\n)\s*/[/*][#@]\s*sourceMappingURL=|/[/*][#@]\s*sourceMappingURL=\S+\s*(?:\*/)?\s*$`)
+
+// markup are the endings of what a browser draws as a page of its own, "" among them: a file with none is read for what it looks like.
+var markup = []string{"", ".htm", ".html", ".shtml", ".xht", ".xhtml", ".xml"}
 
 // appBundle is the build of the application ([Bundle]) in page, the index.html of the embedded one. The page is this module's whatever is built: a build
 // gives the files it loads and no markup, so no script of another origin and none without the nonce can come with one, and no mark can be missing.
@@ -83,7 +88,11 @@ func appBundle(fsys fs.FS, page string) (*bundle, error) {
 	var styles []string
 	for _, p := range slices.Sorted(maps.Keys(b.paths)) {
 		name := b.paths[p]
-		if !strings.HasSuffix(name, ".js") && !strings.HasSuffix(name, ".css") {
+		ext := strings.ToLower(path.Ext(name))
+		if slices.Contains(markup, ext) {
+			return nil, fmt.Errorf("the bundle has the file %q, which a browser would open as a page, without the policy of z0's own: a build gives scripts, styles, fonts and images", name)
+		}
+		if !slices.Contains([]string{".js", ".mjs", ".css"}, ext) {
 			continue
 		}
 		text, err := fs.ReadFile(fsys, name)
@@ -192,6 +201,9 @@ func (b *bundle) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		if strings.HasSuffix(name, ".woff2") { // the standard library does not know the type by its name
 			kind = "font/woff2"
+		}
+		if kind == "" && mime.TypeByExtension(path.Ext(name)) == "" {
+			kind = "application/octet-stream" // else the type is guessed from what is in it, and may be a page
 		}
 		if kind != "" {
 			w.Header().Set("Content-Type", kind)

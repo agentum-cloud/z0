@@ -85,6 +85,13 @@ func newMenuSite(t *testing.T, opts ...ui.Option) *site {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return serveMenuSite(t, u)
+}
+
+// serveMenuSite serves the app of the menu tests with the pages of u, whatever of its resources u was given.
+func serveMenuSite(t *testing.T, u *ui.UI) *site {
+	t.Helper()
+	schemas := []z0.Interface{ui.UITheme{}, ui.UIAppearance{}, OrderRow{}, InvoiceRow{}, MemoRow{}, NoteRow{}}
 	login := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "login") })
 	newPG(t, "testdata/menu_schema.sql")
 	app, err := z0.New(schemas, append([]z0.Option{u.Plugin()}, z0.WithSeed(ui.Seed()), z0.WithSeed(menuSeed(t)), z0.WithAuth(aud, menuVerify, "https://idp.test"),

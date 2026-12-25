@@ -140,11 +140,14 @@ func constText(info *types.Info, e ast.Expr) (string, bool) {
 	return "%v", false
 }
 
-// embedPatterns is what the //go:embed lines of a comment group name, as the go command reads them: indented in a var group, or a tab after.
+// embedPatterns is what the //go:embed lines of a comment group name, as the go command reads them: indented in a var group, or a tab after. all: is no part
+// of a name: it takes the files too whose name begins with a dot or a _, which the scan reads anyway.
 func embedPatterns(g *ast.CommentGroup) (patterns []string) {
 	for _, c := range g.List {
 		if fs := strings.Fields(c.Text); fs[0] == "//go:embed" {
-			patterns = append(patterns, fs[1:]...)
+			for _, p := range fs[1:] {
+				patterns = append(patterns, strings.TrimPrefix(p, "all:"))
+			}
 		}
 	}
 	return patterns
@@ -322,6 +325,8 @@ func TestTheTelemetryScanReadsEachEmbed(t *testing.T) {
 		{"in a var group", "var (\n\t//go:embed a.html\n\tpage string\n)", 1},
 		{"after a tab", "//go:embed\ta.html\nvar page string", 1},
 		{"a folder and a notice", "//go:embed dir a.txt\nvar files embed.FS", 1},
+		{"a whole folder", "//go:embed all:dir\nvar files embed.FS", 1},
+		{"no file of a whole folder", "//go:embed all:gone\nvar files embed.FS", -1},
 		{"no file", "//go:embed gone.html\nvar page string", -1},
 		{"no directive", "// go:embed a.html\nvar page = `\n//go:embed a.html\n`", 0},
 	} {

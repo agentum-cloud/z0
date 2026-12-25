@@ -600,6 +600,17 @@ esac
 		t.Errorf("left behind: %v", left)
 	}
 
+	// what cannot be taken away does not change how the run ended
+	if err := os.WriteFile(filepath.Join(dir, "rm"), []byte("#!/bin/sh\n/bin/rm \"$@\"\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, code = quick(); code != 7 {
+		t.Errorf("a run whose app fails and whose folder cannot be removed: exit %d, want 7\n%s", code, out)
+	}
+	if err := os.Remove(filepath.Join(dir, "rm")); err != nil {
+		t.Fatal(err)
+	}
+
 	// an interrupt ends the run at once, and the containers of its label are removed
 	if err := os.Remove(log); err != nil {
 		t.Fatal(err)

@@ -5,7 +5,7 @@
 // pages of contrib/identity in examples/identity. (How each page looks, and what axe finds, is sign-in.spec.ts: it goes over PAGES.)
 import type { Page } from '@playwright/test'
 import { expect, test } from './page'
-import { ANOTHER, OWNER, PASSWORD, accept, address, arrange, byOwner, change, codeBefore, fill, forgot, heading, invite, mailed, older, password, person, reset, signIn, signOut } from './people'
+import { ANOTHER, OWNER, PASSWORD, accept, address, arrange, byOwner, change, codeBefore, fill, forgot, heading, invite, mailed, notes, older, password, person, reset, signIn, signOut } from './people'
 
 const said = (page: Page) => page.getByRole('status')
 const field = (page: Page, label: string) => page.getByLabel(label, { exact: true })
@@ -112,6 +112,7 @@ test('a forgotten password: the pages say the same of an address that is known, 
 
   const old = await elsewhere(page)
   await signIn(old, known)
+  await notes(old) // a page that still reads when its session ends loads itself again, and would cross the step below
   await expect(field(page, 'Code from the mail')).toHaveAttribute('autocomplete', 'one-time-code')
   await expect(field(page, 'New password')).toHaveAttribute('autocomplete', 'new-password')
   await reset(page, await mailed(page, known.email, 'reset'), ANOTHER)
@@ -164,6 +165,7 @@ test('the account is a line of the menu, and there the password is changed: this
   const who = await person(page)
   const old = await elsewhere(page)
   await signIn(old, who)
+  await notes(old) // (as above)
   await signIn(page, who)
   await page.getByRole('button', { name: who.email }).click()
   await page.getByRole('menuitem', { name: 'Your account' }).click()

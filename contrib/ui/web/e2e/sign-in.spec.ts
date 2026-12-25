@@ -6,7 +6,7 @@
 import { AxeBuilder } from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import { expect, geometry, test } from './page'
-import { PAGES, code, fill, heading, older, password, person, secondFactor, signIn, signOut } from './people'
+import { PAGES, code, fill, heading, older, notes, password, person, secondFactor, signIn, signOut } from './people'
 
 /** What a script of the page asks of the API of the page, with the session of the browser. */
 function ask(page: Page, method: string, path: string, body?: unknown): Promise<number> {
@@ -24,7 +24,6 @@ test.beforeEach(({ browserName, watch }) => {
   if (browserName === 'firefox') watch.forgive(/favicon\.ico/)
 })
 
-const notes = (page: Page) => expect(page.getByRole('row')).toHaveCount(2) // the head and the one note of the person
 
 test('the password signs in and comes back to the address that was asked', async ({ page }) => {
   const who = await person(page)

@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import golden from '../../testdata/config.golden.json'
 import exchanges from '../packages/sdk/src/__fixtures__/exchanges.json'
 import { standInForABrowser } from './__fixtures__/browser'
-import { type Answer, type Asked, problemOf, serve } from './__fixtures__/service'
+import { type Answer, type Asked, collectionOf, problemOf, serve } from './__fixtures__/service'
 import { App } from './app'
 import type { UIConfig } from './config'
 import { Heading, type Item, Link, RecordActions, RecordDetails, RecordForm, RecordList, RecordValue, start, useClient, useList, useRecord } from './index'
@@ -43,6 +43,7 @@ function open(Own: ComponentType, write: (asked: Asked, n: number) => Answer = (
   const { transport, asked } = serve((a) => {
     if (a.init.method !== 'GET') return write(a, n++)
     if (a.path === '/orders') return { body: list }
+    if (a.path === '/customers') return collectionOf('/customers', [{ name: 'name', type: 'string', title: true }], [{ id: order.customer_id, name: 'Ada' }])
     return a.path.startsWith('/orders/') ? { body: read() } : { body: { _links: { self: { href: a.path } }, _items: [] } }
   })
   render(<App config={config} pages={{ '/desk': Own }} transport={transport} />)
@@ -182,6 +183,28 @@ describe('the records of a page', () => {
   })
 })
 
+describe('a record that names another', () => {
+  it('is drawn with the name, a link to it, read once for the list; one they may not read is no id', async () => {
+    const { asked } = open(() => {
+      const orders = useList('/orders?limit=2')
+      return orders.state !== 'ready' ? orders.state : <ul>{orders.data.items.map((item) => <li key={item.key}><RecordValue item={item} field="customer_id" /></li>)}</ul>
+    })
+    await waitFor(() => { expect(screen.getAllByRole('listitem').some((one) => one.textContent === 'Ada')).toBe(true) })
+    expect(screen.getAllByRole('link', { name: 'Ada' })[0]?.getAttribute('href')).toBe(`/app/customers/${order.customer_id}`)
+    expect(asked.filter(({ path }) => path === '/customers')).toHaveLength(1)
+    expect(document.querySelector('article')?.textContent).not.toMatch(/[\da-f]{8}-[\da-f]{4}/)
+  })
+
+  it('is so in one that is read alone, which has its self link as its key', async () => {
+    open(() => {
+      const one = useRecord(`/orders/${id}`)
+      return one.state !== 'ready' || one.data === undefined ? null : <p>{one.data.key} {one.data.path} <RecordValue item={one.data} field="customer_id" /></p>
+    })
+    expect((await screen.findByText(/^\/app\/api/)).textContent).toContain(`/app/api/orders/${id} /orders/${id} `)
+    expect(await screen.findByRole('link', { name: 'Ada' })).toBeTruthy()
+  })
+})
+
 describe('the list of a page', () => {
   it('has its search and filters in the address of that page', async () => {
     open(() => <><Heading title="Desk" /><RecordList list="/orders" /></>)
@@ -220,6 +243,48 @@ describe('the form of a page', () => {
     await press('Save')
     await waitFor(() => { expect(keys()).toHaveLength(3) })
     expect(new Set(keys()).size).toBe(2)
+  })
+
+  // beside the form the page reads the record itself, so it draws again with each change that is known
+  const Beside = () => {
+    const one = useRecord(`/orders/${id}`)
+    return <><Edit />{one.state === 'ready' && one.data !== undefined && <RecordActions item={one.data} />}</>
+  }
+  /** The order as it is once it is paid: it offers no edit. */
+  const over = { ...order, status: 'paid', version: 2, _controls: {} }
+
+  it('stays with what was typed when somebody else has moved the record on and no edit is offered any more', async () => {
+    let now: object = order
+    const { sent } = open(Beside, () => { now = over; return changed() }, () => now)
+    await type(/^Total/, '7')
+    await press('Save')
+    expect((await screen.findByRole('alert')).textContent).toContain('has changed since you last saw it')
+    expect(screen.getByLabelText<HTMLInputElement>(/^Total/).value).toBe('7')
+    expect(screen.getByRole('button', { name: 'Save' }).getAttribute('aria-disabled')).toBe('true')
+    expect(screen.queryByText(/cannot be changed now/)).toBeNull()
+    expect(sent()).toHaveLength(1)
+  })
+
+  it('stays with what was typed when an action beside it ends the edit', async () => {
+    let now: object = order
+    open(Beside, ({ path }) => { if (!path.endsWith('/pay')) return changed(); now = over; return { body: over } }, () => now)
+    await type(/^Total/, '7')
+    await press('Pay')
+    await waitFor(() => { expect(screen.queryByRole('button', { name: 'Pay' })).toBeNull() })
+    expect(screen.getByLabelText<HTMLInputElement>(/^Total/).value).toBe('7')
+    fireEvent.keyDown(document.body, { key: 'Tab' }) // (with no key between them it would be the second press of a double click)
+    await press('Save') // which the service refuses, and then the form says why and keeps the text
+    expect((await screen.findByRole('alert')).textContent).toContain('has changed since you last saw it')
+    expect(screen.getByLabelText<HTMLInputElement>(/^Total/).value).toBe('7')
+  })
+
+  it('leads to the record when the page says nothing of what comes next, and back from there to the page', async () => {
+    const steps = window.history.length
+    open(Edit, () => ({ body: { ...order, total: 7, version: 2 } }))
+    await type(/^Total/, '7')
+    await press('Save')
+    await waitFor(() => { expect(window.location.pathname).toBe(`/app/orders/${id}`) })
+    expect(window.history.length).toBe(steps + 1)
   })
 
   it('puts what somebody else has changed under what was typed, and sends nothing by itself', async () => {

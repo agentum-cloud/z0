@@ -31,13 +31,15 @@ type PageOption func(*page)
 // Page adds a page of the application's own at path under the prefix ("/board" is /app/board), called title. Its screen is a React component of the
 // application's own build, which [Bundle] gives: start({ pages: { '/board': Board } }) of the npm package @agentum-cloud/z0-ui. The page is the first
 // thing in the menu of whoever has its [Need], and leads their menu when several are given, in the order given. For anybody else it is not there: neither
-// its path nor its title is in what they are sent, and its address answers 403.
+// its path nor its title is in the page they are sent, and its address answers 403, which tells whoever guesses it that there is one.
 //
 // A page is a convenience and guards nothing: what it reads and does goes through the API, which judges each call as it does any other. The files of the
-// bundle are public, so no secret belongs in the source of a page.
+// bundle are public, and its script holds the paths and the words of every page, so no secret belongs in the source of one.
 //
-// [New] refuses a page with no title, one with no [Need], a path that is no clean path or is another page's, a path that is the list of a resource or under
-// it (/orders/board is a record of /orders), and a page with no [Bundle], for the embedded one has the screen of none.
+// [New] refuses a page with no title, one with no [Need], a path that is no clean path or is another page's, a path that is the list of a resource it was
+// given, or of core, or under it (/orders/board is a record of /orders), and a page with no [Bundle], for the embedded one has the screen of none. The lists of
+// a plugin New cannot know: a page at or under one (/users of contrib/identity) is left out for everybody when the app answers its first page, the list stays
+// as it was, and an error in the log names both.
 func Page(path, title string, opts ...PageOption) Option {
 	p := page{path: path, title: title}
 	for _, o := range opts {
@@ -59,6 +61,12 @@ func Need(resource string, op z0.Op) PageOption {
 // one entry, has a page of its own, a source map, which would tell the paths of the machine that built it, or no licences of the code it ships.
 func Bundle(fsys fs.FS) Option { return func(u *UI) { u.files, u.built = fsys, true } }
 
+// first is the first part of the path of p, which is the plural of a resource in the address of a list or a record.
+func (p page) first() string {
+	name, _, _ := strings.Cut(strings.TrimPrefix(p.path, "/"), "/")
+	return name
+}
+
 // request is the question of n by p as a request of z0.Allowed. A record that p would make holds nothing yet but who makes it, which core writes itself.
 func (n need) request(p z0.Principal) z0.Request {
 	req := z0.Request{Resource: n.resource, Op: n.op}
@@ -76,7 +84,7 @@ func (u *UI) checkPages(ops []z0.Operation) error {
 		fault := func(format string, a ...any) {
 			errs = append(errs, fmt.Errorf("ui.New: the page %q "+format, append([]any{p.path}, a...)...))
 		}
-		first, _, _ := strings.Cut(strings.TrimPrefix(p.path, "/"), "/")
+		first := p.first()
 		switch {
 		case !cleanPrefix(p.path):
 			fault("has no clean path: segments of letters, digits and -._~!$&'()*+,;=:@ (no escape), after a / and with none at the end")
@@ -134,8 +142,8 @@ func pagesOf(shown []menuEntry) []pageConfig {
 	return pages
 }
 
-// refused says path, under the prefix, is a page of the application that is not one of has, the pages of this person.
-func (u *UI) refused(path string, has []pageConfig) bool {
-	return slices.ContainsFunc(u.added, func(p page) bool { return p.path == path }) &&
+// refused says path, under the prefix, is one of pages, those of the application, and not one of has, those of this person.
+func refused(path string, pages []page, has []pageConfig) bool {
+	return slices.ContainsFunc(pages, func(p page) bool { return p.path == path }) &&
 		!slices.ContainsFunc(has, func(p pageConfig) bool { return p.Path == path })
 }

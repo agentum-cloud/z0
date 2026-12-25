@@ -96,8 +96,8 @@ func (u *UI) pages(api http.Handler) http.Handler {
 
 // serve writes index.html: a fresh nonce on every request, the language and the colour mode of the person, the config. It is never cached. The address of a
 // [Page] that is not this person's answers 403, and its document does not name the page. system
-// gives the places of the menu that are not the application's own (see [UI.systemOf]).
-func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Request) []menuEntry) {
+// gives the places of the menu that are not the application's own, and the pages it added (see [UI.systemOf]).
+func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Request) ([]menuEntry, []page)) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -107,10 +107,11 @@ func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Req
 	if p, ok := z0.PrincipalFrom(r.Context()); ok { // a page is never reached without one
 		c.User = userOf(p)
 		c.User.ID, c.User.Mark = p.Actor, markOf(p)
-		shown := shownTo(r.Context(), p, slices.Concat(u.entries, system(r)), z0.Allowed)
+		others, pages := system(r)
+		shown := shownTo(r.Context(), p, slices.Concat(pageEntries(pages), u.entries, others), z0.Allowed)
 		c.Menus, c.Pages = menusOf(shown), pagesOf(shown)
+		c.Refused = refused(strings.TrimPrefix(r.URL.Path, u.prefix), pages, c.Pages)
 	}
-	c.Refused = u.refused(strings.TrimPrefix(r.URL.Path, u.prefix), c.Pages)
 	doc, err := marshalConfig(c)
 	if err != nil {
 		http.Error(w, "the page config cannot be written", http.StatusInternalServerError)

@@ -4,7 +4,7 @@
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
-import { BASE, BUNDLE, toastsWithNoStyleElement } from './src/vite.ts'
+import { BASE, BUNDLE, toastsWithNoStyleElement } from './src/bundle.ts'
 
 // The page is served by the Go handler, which writes a fresh nonce over this placeholder on every request.
 const NONCE = '__Z0_NONCE__'

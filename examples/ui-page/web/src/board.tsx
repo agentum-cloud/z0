@@ -22,6 +22,8 @@ export function Board() {
   const repairs = useList<Repair>(REPAIRS)
   if (repairs.state === 'failed') return <ProblemScreen problem={repairs.problem} again={repairs.again} />
   const data = repairs.state === 'ready' ? repairs.data : undefined
+  // what was handed over a moment ago is still among them, as what it is now
+  const here = data?.items.filter(({ doc }) => COLUMNS.some(({ status }) => status === doc.status))
   return (
     <>
       <Heading title="Board">
@@ -31,17 +33,17 @@ export function Board() {
           </Button>
         )}
       </Heading>
-      {data?.items.length === 0 ? (
+      {here?.length === 0 ? (
         <Notice title="No bike is in the shop" level={2}>
           A repair is here from the day it is taken in until the bike is handed over.
         </Notice>
       ) : (
         <div className="grid items-start gap-4 md:grid-cols-3">
           {COLUMNS.map(({ status, title, empty }) => {
-            const here = data?.items.filter(({ doc }) => doc.status === status)
+            const items = here?.filter(({ doc }) => doc.status === status)
             return (
-              <Column key={status} title={title} count={here?.length}>
-                {here === undefined ? <Waiting /> : here.length === 0 ? <p className="px-1 py-2 text-sm text-muted-foreground">{empty}</p> : <Cards title={title} items={here} />}
+              <Column key={status} title={title} count={items?.length}>
+                {items === undefined ? <Waiting /> : items.length === 0 ? <p className="px-1 py-2 text-sm text-muted-foreground">{empty}</p> : <Cards title={title} items={items} />}
               </Column>
             )
           })}

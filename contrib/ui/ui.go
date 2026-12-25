@@ -170,7 +170,7 @@ func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
 	if err := u.checkPages(ops); err != nil {
 		return nil, err
 	}
-	u.entries = append(pageEntries(u.added), menuEntries(ops, own)...)
+	u.entries = menuEntries(ops, own)
 	// the config names the scripts and styles the page loads; a font is served (public) and read by the stylesheet, not named by the page
 	pageFiles := slices.DeleteFunc(slices.Sorted(maps.Keys(u.bundle.paths)), func(p string) bool { return !strings.HasSuffix(p, ".js") && !strings.HasSuffix(p, ".css") })
 	u.config = newConfig(u.prefix, pageFiles, own)

@@ -46,8 +46,8 @@ It runs `pnpm run web` (the TypeScript check, oxlint, ESLint with the local `z0`
 tests), then builds the app twice into two temporary folders and compares them byte for byte (the build must be reproducible), compares the
 build with the committed `contrib/ui/dist` and checks `contrib/ui/dist.hash` (a source change needs `pnpm run build` and a commit of both), then
 checks that every production dependency is under MIT, ISC, Apache-2.0, BSD-2-Clause, BSD-3-Clause or 0BSD. Last, `pnpm run consumer` packs the two npm packages, installs them
-in an empty folder outside the repository, and compiles and builds there the page of `examples/ui-page`: it must be the committed `examples/ui-page/web/dist`, byte for byte, which
-`pnpm run build` writes together with `contrib/ui/dist`. That bundle is committed as z0's own is, so that Go builds, vets and tests the example with no Node; the lockfile of the folder is made of
+in an empty folder outside the repository, and compiles and builds there the page of `examples/ui-page`. The build is looked at and thrown away; with `--write` it
+goes to `examples/ui-page/web/dist`, where git keeps a placeholder alone, so that Go builds, vets and tests the example with no Node. The lockfile of the folder is made of
 the workspace's, so no registry is asked. The full `bin/check` runs it
 as a step (after the licences) when `contrib/ui/web/node_modules` exists. A machine that never ran `pnpm install --frozen-lockfile` in that
 folder skips it and the gate prints `web: skipped (no contrib/ui/web/node_modules)`. The tests of
@@ -61,7 +61,7 @@ tests. Playwright uses it in Chromium and then in WebKit, each with an app of it
 have no violation of its `Content-Security-Policy`, no error in the console, nothing that axe finds, no sideways scroll at 320 pixels or at 200 %
 zoom, no control under 24 pixels or over another. Every link and button that a screen draws is found and clicked, and one that does nothing fails;
 and the keyboard opens and closes what the mouse does. Then `examples/identity` is opened the same way, and people sign in: with a password, a code, a
-passkey (Chromium has an authenticator made of software), over an old session and after one was ended elsewhere. In `examples/erp`, two owners read, ask for, approve and put in force a change of a rule. Last, in `examples/ui-page`, a page of an application's own is used. It takes about nine minutes once the
+passkey (Chromium has an authenticator made of software), over an old session and after one was ended elsewhere. In `examples/erp`, two owners read, ask for, approve and put in force a change of a rule. Last, in `examples/ui-page`, a page of an application's own is used, which is built first from the packed packages. It takes about nine minutes once the
 servers of `compose.yaml` run and the browsers are installed:
 
 ```sh
@@ -70,13 +70,15 @@ cd contrib/ui/web && pnpm install --frozen-lockfile && pnpm exec playwright inst
 
 Where they are missing the step says so and is skipped, unless `Z0_WEB=1`. The full `bin/check` runs it after the tests, and CI runs each
 browser on a machine of its own. `Z0_TEST_TIMEOUT` is the time each of its `go test` has, as for the other tests (40 minutes; CI gives 90). Playwright's WebKit is not Safari: look at a release there too. `sh scripts/pictures.sh <folder>`, in the same folder, takes a picture of each
-screen at 390, 768 and 1440 pixels, light and dark, with `identity` after the folder one of each page of the sign-in, with `erp` one of the rules and the approvals, and with `ui-page` one of a page of an application's own. Firefox is not in the gate: with it
+screen at 390, 768 and 1440 pixels, light and dark, with `identity` after the folder one of each page of the sign-in, with `erp` one of the rules and the approvals, and with `ui-page` one of a page of an application's own (after `pnpm run consumer --write`). Firefox is not in the gate: with it
 installed, `Z0_WEB_E2E=1 Z0_WEB_FIREFOX=1 go test -run TestTheSignInInABrowser .` in `examples/identity` signs in there. Look at the pictures after a change of what is drawn: no test sees that a page is ugly.
 
 A release of the two npm packages, `@agentum-cloud/z0-sdk` and `@agentum-cloud/z0-ui`, goes to npm by `.github/workflows/publish-sdk.yml`, run by hand on the tag of the release
-(`gh workflow run publish-sdk.yml --ref v0.7.0`): it stages the two archives, and a maintainer approves each on npmjs.com with a second factor.
-Before the tag, both have the version of the release in their `package.json`, and `pnpm run build` writes the bundles again: the licences in that of the example name it.
-npm trusts it by a trusted publisher in the settings of each package: this repository, the file `publish-sdk.yml`, the environment `npm`, and staging
+(`gh workflow run publish-sdk.yml --ref v0.7.0`): it stages the two archives, and a maintainer approves each on npmjs.com with a second factor, the
+client first: the interface depends on it at the same version, and cannot be installed before it is there. When one was sent and the other failed, run it again with `-f packages=z0-ui` (or `z0-sdk`):
+npm takes a version once. Before the tag, both have the version of the release in their `package.json`, and `pnpm run build` writes `contrib/ui/dist` again. A name comes to npm by hand, because only a
+package that is there has settings: for the first release of one, a maintainer sends the archive that `pnpm pack` makes at the tag with `npm publish <archive> --access public`, and the other goes by the
+workflow. From then on npm trusts the workflow by a trusted publisher in the settings of each package: this repository, the file `publish-sdk.yml`, the environment `npm`, and staging
 only. Make it on the day of the first release that uses it: npm drops one that has published nothing within two days.
 
 The tests of the root package are one file for each subject (`policy_test.go`, `flow_wait_test.go`), because GitHub shows every file of the root above the

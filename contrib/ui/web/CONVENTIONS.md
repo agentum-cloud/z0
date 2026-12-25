@@ -70,8 +70,8 @@ and it does not import `pages` (it draws the `children` it is given; `app.tsx` m
 reached only through it; `sdk`, `logic`, `lib` and `config` never import it. `src/app.tsx` is the root component and only `src/start.tsx`
 imports it, which `src/main.tsx` (the entry, imported by nothing) calls. `src/index.ts` is the public face of the package and imported by nothing here; `src/parts.tsx` holds what is
 made for it alone, the views asked for by the path of a list or a record. A name is added to the public face only with its line in `library.md`, `docs/ui.md` and `docs/stability.md`.
-`src/vite.ts` and `src/notices.ts` run in Node, in the build, and nothing of the interface imports them. Every file of `src` is in one of these places or in a
-place named in `.dependency-cruiser.cjs` (`PLACES`) first. `src` (but for those two) and `packages/sdk` import no Node built-in and no package missing from their own `package.json`.
+`src/bundle.ts`, `src/vite.ts` and `src/notices.ts` run in Node, in the build, and nothing of the interface imports them. Every file of `src` is in one of these places or in a
+place named in `.dependency-cruiser.cjs` (`PLACES`) first. `src` (but for those three) and `packages/sdk` import no Node built-in and no package missing from their own `package.json`.
 A source of the SDK is under `packages/sdk/src` and imports nothing outside it. dependency-cruiser enforces it, and the SDK is type-checked by
 its own `tsconfig.json`, which has no DOM types.
 

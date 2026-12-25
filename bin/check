@@ -30,7 +30,7 @@
 #                              knip, jscpd, the tests), the production build made twice into temporary folders and compared byte for byte
 #                              (scripts/repro.sh), and the production licences against the list MIT, ISC, Apache-2.0, BSD-2/3, 0BSD
 #                              (scripts/licenses.mjs), and the two npm packages, packed, in an app outside the tree that builds a page of its own,
-#                              examples/ui-page, whose committed build it must be (scripts/consumer.mjs). It needs node_modules there (pnpm install --frozen-lockfile). The full gate runs
+#                              examples/ui-page (scripts/consumer.mjs); the build is looked at and thrown away. It needs node_modules there (pnpm install --frozen-lockfile). The full gate runs
 #                              it too, when contrib/ui/web/node_modules exists, and prints "web: skipped" when it does not. Z0_WEB=1 (a merge
 #                              gate sets it) makes a missing node_modules a failure, not a skip.
 #   bin/check --web-e2e [chromium | webkit]
@@ -155,6 +155,8 @@ web_e2e() {
 	if [ ! -d contrib/ui/web/node_modules ]; then why="no contrib/ui/web/node_modules"; else why=$(cd contrib/ui/web && node scripts/browsers.mjs $browsers) && why=; fi
 	if [ -z "$why" ]; then
 		limit=$Z0_TEST_TIMEOUT
+		# git has no build of the page of examples/ui-page: it is made here, of the packed packages, in the place of any from before
+		step "web build of examples/ui-page"; (cd contrib/ui/web && node scripts/consumer.mjs --write)
 		for b in $browsers; do
 			step "web browser tests in $b"
 			(export Z0_WEB_E2E=1 Z0_WEB_BROWSER="$b"; runnamed "web browser tests in $b" tests examples/orders TestTheAppInABrowser)

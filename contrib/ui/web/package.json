@@ -32,7 +32,7 @@
     "knip": "knip",
     "dup": "jscpd",
     "test": "vitest run --exclude 'e2e/**'",
-    "build": "vite build && node scripts/notices.mjs && node scripts/source-hash.mjs && node scripts/consumer.mjs --write",
+    "build": "vite build && node scripts/notices.mjs && node scripts/source-hash.mjs",
     "repro": "sh scripts/repro.sh",
     "headless": "sh scripts/headless.sh",
     "consumer": "node scripts/consumer.mjs",

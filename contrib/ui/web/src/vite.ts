@@ -2,37 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // `@agentum-cloud/z0-ui/vite`: the build of an application that has pages of its own. It runs in Node, in the build alone, and nothing of the interface imports
-// it. The configuration of the bundle that contrib/ui embeds (vite.config.ts) is made of the same parts, so what z0 serves is built in one way.
+// it. The configuration of the bundle that contrib/ui embeds (vite.config.ts) is made of the same parts (bundle.ts), so what z0 serves is built in one way.
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { type BuildOptions, type Plugin, type PluginOption, normalizePath } from 'vite'
+import { type Plugin, type PluginOption, normalizePath } from 'vite'
+import { BASE, BUNDLE, toastsWithNoStyleElement } from './bundle.ts'
 import { NOTICES, noticeOf, noticesOfCopies, textsOf } from './notices.ts'
-
-/** Where contrib/ui serves the files of a bundle. */
-export const BASE = '/app-assets/'
-
-/**
- * A bundle as contrib/ui takes it: flat (no `assets/` folder and no `.vite` dot folder, which go:embed skips), with names that are hashes of the content, a
- * manifest that says which file is which, and no source map, which holds the paths of the machine that built it.
- */
-export const BUNDLE = { assetsDir: '', emptyOutDir: true, manifest: 'manifest.json', sourcemap: false, target: 'es2023' } satisfies BuildOptions
-
-/**
- * The package of the toasts writes its stylesheet into a <style> element as it is loaded. The policy of the page refuses one with no nonce, and the package takes
- * none, so the call is taken out here and index.css has the stylesheet of the package instead. A version of the package that says it in another way stops the build.
- */
-export const toastsWithNoStyleElement: Plugin = {
-  name: 'z0-toasts-with-no-style-element',
-  transform(code, id) {
-    if (!/\/sonner\/dist\/index\.m?js$/.test(id)) return undefined
-    const without = code.replace(/^__insertCSS\(".*"\);?$/m, '')
-    if (without === code || /createElement\(['"]style/.test(without.replace(/^function __insertCSS[\s\S]*?^}$/m, ''))) this.error('sonner writes its <style> element in a way this build does not know')
-    return { code: without, map: null }
-  },
-}
 
 /** The folder this file is in, which has the stylesheet of the interface beside it: `src` here, the package where it is installed. */
 const HERE = import.meta.dirname
@@ -104,6 +82,8 @@ export function z0ui(): PluginOption {
     }),
     configResolved(config) {
       root = config.root
+      // a build for development holds React's own development code, and the path on this disk of each file that has a component
+      if (!config.isProduction) throw new Error('z0ui builds what an application ships, and NODE_ENV or --mode asks for another build: take it out of the environment, or set NODE_ENV=production')
     },
     transform(code, id) {
       return id.replace(/\?.*$/, '') === normalizePath(join(HERE, 'index.css')) ? { code: `${code}\n@source '${normalizePath(join(root, 'src'))}';\n`, map: null } : undefined

@@ -3,13 +3,16 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -28,12 +31,17 @@ func TestMain(m *testing.M) {
 	os.Exit(pgtest.Run(m))
 }
 
-// shop is the app on a database of its own.
-func shop(t *testing.T) *z0.App {
+// noScreen is a build that has the shape of one and no screen: what the tests with no browser ask is of the app, and needs no Node.
+var noScreen = fstest.MapFS{
+	"manifest.json":           {Data: []byte(`{"main.js":{"file":"main.js","isEntry":true}}`)},
+	"main.js":                 {Data: []byte("0\n")},
+	"THIRD-PARTY-NOTICES.txt": {Data: []byte("none")},
+}
+
+// shop is the app on a database of its own, with this build of the board.
+func shop(t *testing.T, board fs.FS) *z0.App {
 	t.Helper()
-	ddl := exec.Command(os.Args[0], "ddl")
-	ddl.Env = append(os.Environ(), "DEV_LOGIN=1")
-	tables, err := ddl.Output()
+	tables, err := exec.Command(os.Args[0], "ddl").Output()
 	if err != nil {
 		t.Fatalf("ddl: %v", err)
 	}
@@ -46,7 +54,7 @@ func shop(t *testing.T) *z0.App {
 	if err != nil {
 		t.Fatal(err)
 	}
-	screens, err := pages()
+	screens, err := pages(board)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +126,7 @@ func fill(t *testing.T, app http.Handler) {
 // offered the step that is hers.
 func TestTheRowsDecideTheBoard(t *testing.T) {
 	t.Parallel()
-	app := shop(t)
+	app := shop(t, noScreen)
 	fill(t, app)
 	for who, want := range map[string]int{"ann": 200, "ben": 200, "kim": 403} {
 		if code, _ := ask(t, app, who, "GET", "/app/board", nil, 0); code != want {
@@ -145,6 +153,14 @@ func TestTheRowsDecideTheBoard(t *testing.T) {
 	}
 }
 
+// A clone has no build of the board: the program compiles, makes its tables, and says in one line what to do when it is to serve.
+func TestWithNoBuildTheStartSaysWhatToDo(t *testing.T) {
+	t.Parallel()
+	if _, err := pages(fstest.MapFS{"README.txt": {Data: []byte("the placeholder")}}); !errors.Is(err, errNotBuilt) || strings.Contains(err.Error(), "\n") {
+		t.Errorf("pages with the placeholder alone: %v", err)
+	}
+}
+
 // The trial login lets anybody in, so it starts for nobody who did not ask for it, and on this machine alone.
 func TestTheTrialLoginStartsWhereItIsAskedForAlone(t *testing.T) {
 	t.Parallel()
@@ -159,8 +175,8 @@ func TestTheTrialLoginStartsWhereItIsAskedForAlone(t *testing.T) {
 	}
 }
 
-// TestTheBoardInABrowser uses the board with a browser (contrib/ui/web/e2e/board.spec.ts, Playwright): `bin/check --web-e2e` sets Z0_WEB_E2E, and any other run
-// of this package skips it. A run is of one browser: Chromium, or WebKit with Z0_WEB_BROWSER=webkit. Z0_UI_PICTURES=<folder> takes the pictures instead.
+// TestTheBoardInABrowser uses the board with a browser (contrib/ui/web/e2e/board.spec.ts, Playwright): `bin/check --web-e2e` builds the board, sets
+// Z0_WEB_E2E, and any other run of this package skips it. A run is of one browser: Chromium, or WebKit with Z0_WEB_BROWSER=webkit. Z0_UI_PICTURES=<folder> takes the pictures instead.
 func TestTheBoardInABrowser(t *testing.T) {
 	t.Parallel()
 	if os.Getenv("Z0_WEB_E2E") == "" {
@@ -177,7 +193,11 @@ func TestTheBoardInABrowser(t *testing.T) {
 	if only := os.Getenv("Z0_WEB_E2E"); only != "1" { // a part of the title of the tests to run, for the one who writes them
 		args = append(args, "--grep", only)
 	}
-	app := shop(t)
+	board, err := fs.Sub(dist, "web/dist") // the real build: without one this fails, and is not skipped
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := shop(t, board)
 	fill(t, app)
 	srv := httptest.NewTLSServer(app)
 	t.Cleanup(srv.Close)

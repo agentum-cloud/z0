@@ -4,6 +4,12 @@
 name: publish-sdk
 on:
   workflow_dispatch:
+    inputs:
+      packages:
+        description: What to send. Both, but when one of them was sent before the other failed, for npm takes a version once
+        type: choice
+        options: [both, z0-sdk, z0-ui]
+        default: both
 permissions:
   contents: read
 jobs:
@@ -25,8 +31,8 @@ jobs:
         with:
           node-version: 26
           package-manager-cache: false # a release is built from the lockfile, never from a cache
-      - name: the ref is the tag of the version
-        run: test "$GITHUB_REF" = "refs/tags/v$(node -p "require('./packages/sdk/package.json').version")"
+      - name: the ref is the tag of the version of both
+        run: for name in packages/sdk .; do test "$GITHUB_REF" = "refs/tags/v$(node -p "require('./$name/package.json').version")"; done
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @agentum-cloud/z0-sdk --filter @agentum-cloud/z0-ui pack --pack-destination "$RUNNER_TEMP/packages"
       - run: pnpm run headless
@@ -54,5 +60,9 @@ jobs:
         with:
           name: packages
           path: packages
-      # the client first (the names are in order): the interface depends on it at this version
-      - run: for archive in ./packages/*.tgz; do npm stage publish "$archive" --access public --ignore-scripts; done
+      # the client first: the interface depends on it at this version
+      - run: |
+          case "$PACKAGES" in both) names="z0-sdk z0-ui" ;; z0-sdk | z0-ui) names=$PACKAGES ;; *) exit 1 ;; esac
+          for name in $names; do npm stage publish ./packages/agentum-cloud-"$name"-*.tgz --access public --ignore-scripts; done
+        env:
+          PACKAGES: ${{ inputs.packages }}

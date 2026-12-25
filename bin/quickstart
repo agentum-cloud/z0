@@ -34,17 +34,23 @@ fi
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/tmp.XXXXXX")
 label=z0.quickstart=$(basename "$tmp")
 clean() {
+	st=$? # the exit code of the run, whatever becomes of what it leaves
+	set +e
 	ids=$(docker ps -aq --filter "label=$label")
 	# shellcheck disable=SC2086 # one word per container
 	[ -z "$ids" ] || docker rm -fv $ids >/dev/null
 	rm -rf "$tmp"
+	exit "$st"
 }
 trap clean EXIT
 trap 'exit 130' INT TERM HUP
 
 # a repository that holds the commit alone, with no tag: the latest version `go get` finds is the commit
 git init -q --bare -b main "$tmp/z0.git"
-git push -q --no-verify "$tmp/z0.git" "$sha:refs/heads/main"
+# git's own upkeep goes on in the background after the push, and would write while the folder is taken away; the config is the repository's, because the
+# side that receives a push does not read the -c of the one that sends it
+for off in "gc.auto 0" "maintenance.auto false" "receive.autogc false"; do git -C "$tmp/z0.git" config ${off% *} ${off#* }; done
+git -c gc.auto=0 -c maintenance.auto=false push -q --no-verify "$tmp/z0.git" "$sha:refs/heads/main"
 printf '%s\n' "$steps" >"$tmp/steps.sh"
 printf '%s\n' "$serve" >"$tmp/serve.sh"
 cat >"$tmp/run.sh" <<'EOF'

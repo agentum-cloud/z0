@@ -25,11 +25,11 @@ pnpm install --frozen-lockfile
 | `pnpm run web` | the static checks and the tests: tsc, oxlint, ESLint, dependency-cruiser, knip, jscpd, Vitest |
 | `pnpm run repro` | builds twice (the second time from a copy of the package in another folder and time zone) and compares byte for byte |
 | `pnpm run licenses` | every production dependency is under an allowed licence |
-| `pnpm run build` | production build into `../dist` (what the Go module embeds), and of `examples/ui-page` with the packed packages into its `web/dist` |
+| `pnpm run build` | production build into `../dist` (what the Go module embeds) |
 | `pnpm run test` | Vitest alone (`pnpm --filter @agentum-cloud/z0-sdk run test`: the SDK's tests alone) |
 | `pnpm run types` | the types of the SDK's test fixtures, from the recorded OpenAPI document |
 | `sh scripts/pictures.sh <folder>` | takes a picture of each screen of a real app into the folder: 390, 768 and 1440 pixels, light and dark; with `identity` after the folder, of each page of the sign-in, with `ui-page`, of a page of an application's own |
-| `pnpm run consumer` | packs this package and the SDK, installs the archives in an empty folder outside the workspace (from the store, by the lockfile), compiles and builds `examples/ui-page` there, and compares the build with the committed one |
+| `pnpm run consumer` | packs this package and the SDK, installs the archives in an empty folder outside the workspace (from the store, by the lockfile), compiles and builds `examples/ui-page` there, and looks at the build; with `--write` it goes to `examples/ui-page/web/dist`, which git does not keep |
 | `pnpm run headless` | packs the SDK, installs the archive in a folder outside the workspace (from the registry) and runs the program of its README there, in Node alone |
 
 From the repository root, `bin/check --web` runs `web`, `repro` and `licenses` in that order (see `docs/contributing.md`). CI runs `headless` beside it.

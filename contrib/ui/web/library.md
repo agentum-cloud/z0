@@ -11,10 +11,11 @@ the theme, the words for each thing that can go wrong.
 
 ```sh
 pnpm add @agentum-cloud/z0-ui react react-dom
-pnpm add -D vite tailwindcss @tailwindcss/vite @vitejs/plugin-react typescript @types/react @types/react-dom
+pnpm add -D vite tailwindcss @tailwindcss/vite @vitejs/plugin-react typescript@5 @types/react @types/react-dom
 ```
 
-Take the version of the z0 release your app is built with. Before v1.0.0 its names may change in any release, each time with a line in the
+The package is built and tried with TypeScript 5. Take the version of the z0 release your app is built with. When you write through `useClient`, add `@agentum-cloud/z0-sdk` at the same version
+for its `newDraft`. Before v1.0.0 its names may change in any release, each time with a line in the
 [CHANGELOG](https://github.com/agentum-cloud/z0/blob/main/CHANGELOG.md), so keep the version pinned in your lockfile.
 
 ## Three files
@@ -70,9 +71,9 @@ export function Late() {
 | `Heading` | the title of the page, and what stands beside it |
 | `RecordList`, `RecordDetails`, `RecordForm` | a list, a record and a form, as z0 draws them, by their paths: `/orders`, `/orders/<id>` |
 | `RecordActions` | what this person may do to a record now, with the questions and the answers that go with it |
-| `RecordValue` | the value of a field, as z0 draws it |
+| `RecordValue` | the value of a field, as z0 draws it: a record it names by its name |
 | `useList(href)`, `useRecord(path)` | records to draw in your own way: `loading`, `ready` or `failed`, and kept up to date with what an action has changed |
-| `useClient()` | the client of the API, for anything else ([`@agentum-cloud/z0-sdk`](https://www.npmjs.com/package/@agentum-cloud/z0-sdk)) |
+| `useClient()` | the client of the API, for anything else ([`@agentum-cloud/z0-sdk`](https://www.npmjs.com/package/@agentum-cloud/z0-sdk)). What it writes, `useList` has after `again()` |
 | `Notice`, `ProblemScreen`, `Skeleton` | nothing to show, a refusal in words, a place that is loading |
 | `Button`, `Link` | a button, and a link to a page of the app |
 

@@ -85,14 +85,18 @@ func menuEntries(ops []z0.Operation, own []string) []menuEntry {
 // systemOf gives the entries of every resource of the app that [New] was not given: core's own and those of the plugins. The app says which they
 // are (the entry document of its API, docs/hypermedia.md section 3.1), so no list of names is kept here. It is asked once, by the first request, and
 // kept, because the resources of an app do not change while it runs; an answer that is not one is logged and asked again by the next request.
-func (u *UI) systemOf(api http.Handler) func(*http.Request) []menuEntry {
+//
+// With them it gives the pages of the application ([Page]). New has refused one at the list of a resource it was given; one at a list it could not know, a
+// plugin's, is dropped here, because the list was there for whoever may read it: it is no page of this app then, for anybody, and the log says so once.
+func (u *UI) systemOf(api http.Handler) func(*http.Request) ([]menuEntry, []page) {
 	var mu sync.Mutex
 	var kept []menuEntry
-	return func(r *http.Request) []menuEntry {
+	var pages []page
+	return func(r *http.Request) ([]menuEntry, []page) {
 		mu.Lock()
 		defer mu.Unlock()
 		if kept != nil {
-			return kept
+			return kept, pages
 		}
 		var entry struct {
 			Links struct {
@@ -101,9 +105,16 @@ func (u *UI) systemOf(api http.Handler) func(*http.Request) []menuEntry {
 		}
 		if !readAs(r, api, "/", "application/vnd.z0+json", &entry) {
 			slog.WarnContext(r.Context(), "ui: the menu could not read the resources of the app, so it has no group of the system")
-			return nil
+			return nil, u.added
 		}
 		found := []menuEntry{}
+		pages = slices.DeleteFunc(slices.Clone(u.added), func(p page) bool {
+			at := slices.IndexFunc(entry.Links.Item, func(item struct{ Name, Href string }) bool { return path.Base(item.Href) == p.first() })
+			if at >= 0 {
+				slog.ErrorContext(r.Context(), "ui: a page is at or under the list of a resource, so the page is left out: give it a path of its own", "page", p.path, "list", "/"+p.first(), "resource", entry.Links.Item[at].Name)
+			}
+			return at >= 0
+		})
 		for _, item := range entry.Links.Item {
 			if slices.Contains(systemUnder, item.Name) {
 				continue
@@ -125,7 +136,7 @@ func (u *UI) systemOf(api http.Handler) func(*http.Request) []menuEntry {
 			return cmp.Or(cmp.Compare(systemPlace(a.resource), systemPlace(b.resource)), strings.Compare(a.link.Label, b.link.Label))
 		})
 		kept = found
-		return kept
+		return kept, pages
 	}
 }
 

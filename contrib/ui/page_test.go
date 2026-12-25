@@ -6,6 +6,7 @@ package ui_test
 import (
 	"encoding/json"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -141,6 +142,9 @@ func TestABundleIsCheckedAtTheStart(t *testing.T) {
 	if err := start(built(nil)); err != nil {
 		t.Fatal(err)
 	}
+	if err := start(built(map[string][]byte{"later-4d.js": []byte("const mark = '//# sourceMappingURL='\nlater()\n")})); err != nil {
+		t.Errorf("a script that knows the words of a source map and has none: %v", err)
+	}
 	// the folder over the build, as an embed.FS has it
 	above := fstest.MapFS{}
 	for name, file := range built(nil) {
@@ -159,6 +163,9 @@ func TestABundleIsCheckedAtTheStart(t *testing.T) {
 	}
 	if err := os.Symlink(outside, filepath.Join(linked, "main-1a.js")); err != nil {
 		t.Skipf("no symbolic links here: %v", err)
+	}
+	chunk := func(name, text string) fs.FS {
+		return built(map[string][]byte{name: []byte(text), "manifest.json": []byte(`{"main":{"file":"main-1a.js","isEntry":true},"more":{"file":"` + name + `"}}`)})
 	}
 	manifest := func(text string) fs.FS { return built(map[string][]byte{"manifest.json": []byte(text)}) }
 	for name, c := range map[string]struct {
@@ -179,6 +186,12 @@ func TestABundleIsCheckedAtTheStart(t *testing.T) {
 		"a script that names a source map":      {built(map[string][]byte{"main-1a.js": []byte("start()\n//# sourceMappingURL=main-1a.js.map\n")}), "source map"},
 		"a script that holds one":               {built(map[string][]byte{"later-4d.js": []byte("later()\n//# sourceMappingURL=data:application/json;base64,e30=")}), "source map"},
 		"a stylesheet that names a source map":  {built(map[string][]byte{"style-2b.css": []byte("body{}\n/*# sourceMappingURL=style.css.map */")}), "source map"},
+		"a script that ends in one":             {built(map[string][]byte{"later-4d.js": []byte("later() //# sourceMappingURL=later-4d.js.map\n")}), "source map"},
+		"a stylesheet that ends in one":         {built(map[string][]byte{"style-2b.css": []byte("body{} /*# sourceMappingURL=style.css.map */\n")}), "source map"},
+		"a module that names a source map":      {chunk("x-1.mjs", "later()\n//# sourceMappingURL=x-1.mjs.map\n"), "source map"},
+		"a page among the files":                {chunk("help-1.html", "<script>alert(1)</script>"), "would open as a page"},
+		"a page in capitals":                    {chunk("help-1.XHTML", "<html/>"), "would open as a page"},
+		"a file with no ending":                 {chunk("help", "<html></html>"), "would open as a page"},
 		"no licences of the code that it ships": {built(map[string][]byte{"THIRD-PARTY-NOTICES.txt": nil}), "THIRD-PARTY-NOTICES.txt"},
 	} {
 		if err := start(c.files); err == nil || !strings.Contains(err.Error(), "ui.New: Bundle") || !strings.Contains(err.Error(), c.want) {
@@ -193,7 +206,11 @@ func TestABundleIsCheckedAtTheStart(t *testing.T) {
 //testhygiene:serial t.Setenv: the environment is the process's
 func TestTheBundleOfAnApplicationIsServedInThePageOfThisModule(t *testing.T) {
 	embedded := newSite(t).do("GET", "/app", signedIn, navigation)
-	s := newSite(t, ui.Bundle(built(map[string][]byte{"left-over.js": []byte("nobody named this")})))
+	s := newSite(t, ui.Bundle(built(map[string][]byte{"left-over.js": []byte("nobody named this"), "thing-5e.unheard": []byte("<html><script>alert(1)</script></html>"),
+		"manifest.json": []byte(`{"main":{"file":"main-1a.js","isEntry":true,"css":["style-2b.css"],"assets":["inter-3c.woff2","thing-5e.unheard"]},"later":{"file":"later-4d.js"}}`)})))
+	if a := s.do("GET", "/app-assets/thing-5e.unheard", ""); a.status != 200 || a.header.Get("Content-Type") != "application/octet-stream" {
+		t.Errorf("a file of a kind nobody knows = %d %q; want one that no browser draws", a.status, a.header.Get("Content-Type"))
+	}
 	a := s.do("GET", "/app", signedIn, navigation)
 	if a.status != 200 {
 		t.Fatalf("GET /app = %d", a.status)
@@ -223,6 +240,44 @@ func TestTheBundleOfAnApplicationIsServedInThePageOfThisModule(t *testing.T) {
 	for name, status := range files {
 		if got := s.do("GET", "/app-assets/"+name, ""); got.status != status {
 			t.Errorf("GET /app-assets/%s = %d; want %d", name, got.status, status)
+		}
+	}
+}
+
+// The lists of a plugin are not known to New: a page at one is no page, for whoever has its need too, and the list is where it was. The log names both, once.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
+func TestAPageAtTheListOfAPluginGivesWayToTheList(t *testing.T) {
+	var log strings.Builder
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(before) })
+	schemas := []z0.Interface{OrderRow{}, InvoiceRow{}, NoteRow{}} // the app has the memos too, as a plugin's
+	u, err := ui.New(schemas, ui.WithSession(z0.Session{Cookie: "__Host-z0_session", Verify: menuVerify, Login: "/login"}), ui.Bundle(built(nil)),
+		ui.Page("/memo_rows", "My memos", ui.Need("order_row", z0.OpList)), ui.Page("/ui_themes/mine", "My theme", ui.Need("invoice_row", z0.OpList)), ui.Page("/board", "Board", ui.Need("order_row", z0.OpList)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := serveMenuSite(t, u)
+	for range 2 {
+		for _, who := range []string{"clerk", "accountant"} {
+			body, doc := s.page(who)
+			if string(doc["pages"]) != `[{"path":"/board","title":"Board"}]` || strings.Contains(body, "My memos") || strings.Contains(body, "My theme") {
+				t.Errorf("the pages of the %s are %s", who, doc["pages"])
+			}
+			if _, system := s.menu(who); !slices.Contains(paths(system), "/memo_rows") {
+				t.Errorf("the system of the %s is %v; want the memos in it", who, system)
+			}
+			for _, path := range []string{"/memo_rows", "/ui_themes/mine"} {
+				if a := s.do("GET", "/app"+path, "__Host-z0_session="+who, navigation); a.status != 200 || strings.Contains(a.body, `"refused"`) {
+					t.Errorf("GET /app%s as the %s = %d; want the screen of the list", path, who, a.status)
+				}
+			}
+		}
+	}
+	for _, want := range []string{"page=/memo_rows list=/memo_rows resource=memo_row", "page=/ui_themes/mine list=/ui_themes resource=ui_theme"} {
+		if n := strings.Count(log.String(), want); n != 1 {
+			t.Errorf("the log says %q %d times; want once:\n%s", want, n, log.String())
 		}
 	}
 }
