@@ -81,3 +81,11 @@ jobs:
       - if: matrix.part == '--static'
         run: pnpm run headless && pnpm run consumer
         working-directory: contrib/ui/web
+      # what a browser test that failed had before it, the page in words and its picture: a fault that comes once in many runs is read here
+      - if: failure() && startsWith(matrix.part, '--web-e2e')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-${{ strategy.job-index }}
+          path: /tmp/z0-ui-e2e
+          retention-days: 7
+          if-no-files-found: ignore
