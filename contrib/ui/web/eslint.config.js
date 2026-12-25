@@ -94,7 +94,7 @@ export default defineConfig(
   // keeps answering 401 cannot load the page in a loop (reload.ts), the cookie of the colour mode, which the server reads (mode.ts), and what was typed in
   // a form while the page is away, in the storage of the one tab (drafts.ts).
   {
-    files: ['src/logic/{reload,mode,drafts}.ts', 'src/logic/{reload,mode}.test.ts', 'src/shell/shell.test.tsx', 'src/form.test.tsx'],
+    files: ['src/logic/{reload,mode,drafts}.ts', 'src/logic/{reload,mode}.test.ts', 'src/shell/shell.test.tsx', 'src/form.test.tsx', 'src/own-page.test.tsx'],
     rules: { 'z0/no-web-storage': 'off' },
   },
 

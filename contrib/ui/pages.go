@@ -94,7 +94,8 @@ func (u *UI) pages(api http.Handler) http.Handler {
 	})
 }
 
-// serve writes index.html: a fresh nonce on every request, the language and the colour mode of the person, the config. It is never cached. system
+// serve writes index.html: a fresh nonce on every request, the language and the colour mode of the person, the config. It is never cached. The address of a
+// [Page] that is not this person's answers 403, and its document does not name the page. system
 // gives the places of the menu that are not the application's own (see [UI.systemOf]).
 func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Request) []menuEntry) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -106,8 +107,10 @@ func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Req
 	if p, ok := z0.PrincipalFrom(r.Context()); ok { // a page is never reached without one
 		c.User = userOf(p)
 		c.User.ID, c.User.Mark = p.Actor, markOf(p)
-		c.Menus = menusAs(r.Context(), p, slices.Concat(u.entries, system(r)), z0.Allowed)
+		shown := shownTo(r.Context(), p, slices.Concat(u.entries, system(r)), z0.Allowed)
+		c.Menus, c.Pages = menusOf(shown), pagesOf(shown)
 	}
+	c.Refused = u.refused(strings.TrimPrefix(r.URL.Path, u.prefix), c.Pages)
 	doc, err := marshalConfig(c)
 	if err != nil {
 		http.Error(w, "the page config cannot be written", http.StatusInternalServerError)
@@ -126,6 +129,9 @@ func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Req
 	h.Add("Vary", "Accept-Language")
 	h.Add("Content-Security-Policy", fmt.Sprintf(csp, nonce))
 	h.Set("X-Content-Type-Options", "nosniff")
+	if c.Refused {
+		w.WriteHeader(http.StatusForbidden)
+	}
 	_, _ = io.WriteString(w, marks.Replace(u.page.before)+string(doc)+marks.Replace(u.page.after))
 }
 

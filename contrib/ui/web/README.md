@@ -5,6 +5,8 @@ SPDX-License-Identifier: Apache-2.0
 
 # `@agentum-cloud/z0-ui` web package
 
+This page is for who changes the package. Who uses it reads [library.md](library.md), its page on npm.
+
 The browser side of the app UI: a React and Vite app built on shadcn/ui and Tailwind v4, talking to z0 only through `@agentum-cloud/z0-sdk`.
 That client is a package of its own in [packages/sdk](packages/sdk/README.md), with no React and no DOM, in this folder's pnpm workspace: one
 install, one lockfile, and the commands below cover both.
@@ -23,14 +25,22 @@ pnpm install --frozen-lockfile
 | `pnpm run web` | the static checks and the tests: tsc, oxlint, ESLint, dependency-cruiser, knip, jscpd, Vitest |
 | `pnpm run repro` | builds twice (the second time from a copy of the package in another folder and time zone) and compares byte for byte |
 | `pnpm run licenses` | every production dependency is under an allowed licence |
-| `pnpm run build` | production build into `../dist` (what the Go module embeds) |
+| `pnpm run build` | production build into `../dist` (what the Go module embeds), and of `examples/ui-page` with the packed packages into its `web/dist` |
 | `pnpm run test` | Vitest alone (`pnpm --filter @agentum-cloud/z0-sdk run test`: the SDK's tests alone) |
 | `pnpm run types` | the types of the SDK's test fixtures, from the recorded OpenAPI document |
-| `sh scripts/pictures.sh <folder>` | takes a picture of each screen of a real app into the folder: 390, 768 and 1440 pixels, light and dark; with `identity` after the folder, of each page of the sign-in |
+| `sh scripts/pictures.sh <folder>` | takes a picture of each screen of a real app into the folder: 390, 768 and 1440 pixels, light and dark; with `identity` after the folder, of each page of the sign-in, with `ui-page`, of a page of an application's own |
+| `pnpm run consumer` | packs this package and the SDK, installs the archives in an empty folder outside the workspace (from the store, by the lockfile), compiles and builds `examples/ui-page` there, and compares the build with the committed one |
 | `pnpm run headless` | packs the SDK, installs the archive in a folder outside the workspace (from the registry) and runs the program of its README there, in Node alone |
 
 From the repository root, `bin/check --web` runs `web`, `repro` and `licenses` in that order (see `docs/contributing.md`). CI runs `headless` beside it.
 `bin/check --web-e2e` runs the browser tests of `e2e/` against a real app.
+
+## The package of the interface
+
+An application with pages of its own installs `@agentum-cloud/z0-ui`. `src/index.ts` is its public face, each name a promise, and `src/vite.ts` the preset of its build; `src/main.tsx`, the
+entry of the bundle that contrib/ui embeds, starts the same interface with no page. `pnpm pack` runs `scripts/library.mjs`, which writes `lib/`, the folder that is packed: one module, its
+declarations, the stylesheet as Tailwind reads it, the font, and a `package.json` with nothing of how it is made. React, Vite and Tailwind are peers, so an application has one of each; the
+SDK is a dependency at the exact version, which is that of the z0 release both ship with.
 
 ## The SDK's package and its fixtures
 

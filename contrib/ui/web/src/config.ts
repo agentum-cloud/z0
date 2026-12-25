@@ -28,7 +28,7 @@ export interface ResourceConfig {
 export interface LinkConfig {
   path: string
   label: string
-  /** What one record of the list is called in a sentence: "purchase order". */
+  /** What one record of the list is called in a sentence: "purchase order"; the empty text for a page, which is no list. */
   one: string
 }
 
@@ -48,11 +48,10 @@ export interface UserConfig {
   mark: string
 }
 
+/** A page of the application that this person has. Its screen is the component that `start` was given under its path. */
 export interface PageConfig {
   path: string
   title: string
-  need: { resource: string; action: string }
-  component: string
 }
 
 export interface SlotConfig {
@@ -80,6 +79,8 @@ export interface UIConfig {
   resources: Record<string, ResourceConfig>
   menus: MenuConfig[]
   pages: PageConfig[]
+  /** The address the page was asked for is a page of the application that this person does not have: which, is not said. */
+  refused?: boolean
   slots: SlotConfig[]
   labels: Record<string, string>
 }
@@ -193,13 +194,9 @@ function width(value: unknown, at: string): number {
 
 function page(value: unknown, at: string): PageConfig {
   const o = object(value, at)
-  const need = object(o['need'], `${at}.need`)
-  return {
-    path: text(o['path'], `${at}.path`),
-    title: text(o['title'], `${at}.title`),
-    need: { resource: text(need['resource'], `${at}.need.resource`), action: text(need['action'], `${at}.need.action`) },
-    component: text(o['component'], `${at}.component`),
-  }
+  const path = appPath(o['path'], `${at}.path`)
+  if (path === undefined) throw new ConfigError(`${at}.path`, 'a path of the application')
+  return { path, title: text(o['title'], `${at}.title`) }
 }
 
 function slot(value: unknown, at: string): SlotConfig {
@@ -237,6 +234,7 @@ export function parseConfig(source: string): UIConfig {
     resources: table(Object.entries(object(o['resources'], 'resources')).map(([name, entry]) => [name, resource(entry, `resources.${name}`)] as const)),
     menus: list(o['menus'], 'menus', menu),
     pages: list(o['pages'], 'pages', page),
+    ...(o['refused'] === undefined ? {} : { refused: flag(o['refused'], 'refused') }),
     slots: list(o['slots'], 'slots', slot),
     labels: textMap(o['labels'], 'labels'),
   }

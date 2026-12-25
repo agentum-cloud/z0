@@ -42,7 +42,8 @@ describe('parseConfig', () => {
       ['user.name', (c) => (c['user'] = { id: 'n-ada' })],
       ['user.mark', (c) => (c['user'] = { id: 'n-ada', name: 'Ada' })],
       ['breakpoint', (c) => (c['breakpoint'] = 0)],
-      ['pages[0].need.action', (c) => (c['pages'] = [{ path: '/p', title: 't', need: { resource: 'r' }, component: 'c' }])],
+      ['pages[0].title', (c) => (c['pages'] = [{ path: '/p' }])],
+      ['pages[0].path', (c) => (c['pages'] = [{ path: '//evil.example', title: 't' }])],
       ['labels.Header', (c) => (c['labels'] = { Header: 1 })],
     ]
     for (const [at, edit] of cases) {

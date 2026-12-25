@@ -9,7 +9,8 @@ import (
 )
 
 // protocol is the version of the page config this module writes and the bundle reads (PROTOCOL in web/src/config.ts): a bundle refuses a page
-// of another version.
+// of another version. An application builds its own bundle ([Bundle]) with a release of the npm package that may not be this module's, so a change
+// that a bundle of before would misread is another version.
 const protocol = 1
 
 // config is the one document the pages handler writes into the page, in `<script type="application/json" id="z0-ui">`, and the bundle reads
@@ -30,6 +31,7 @@ type config struct {
 	Resources  map[string]resourceConfig `json:"resources"`
 	Menus      []menuConfig              `json:"menus"`
 	Pages      []pageConfig              `json:"pages"`
+	Refused    bool                      `json:"refused,omitempty"` // the address that was asked for is a page this person does not have (see Page): it is answered 403, and not named
 	Slots      []slotConfig              `json:"slots"`
 	Labels     map[string]string         `json:"labels"`
 }
@@ -65,7 +67,7 @@ type linesConfig struct {
 type linkConfig struct {
 	Path  string `json:"path"`
 	Label string `json:"label"`
-	One   string `json:"one"` // what one record of the list is called in a sentence, by the name of its resource: "purchase order"
+	One   string `json:"one"` // what one record of the list is called in a sentence, by the name of its resource: "purchase order"; "" for a page, which is no list
 }
 
 // menuConfig is a group of the menu. System marks the group of what is not the application's own: the bundle draws it last, closed, under its
@@ -76,16 +78,10 @@ type menuConfig struct {
 	Links  []linkConfig `json:"links"`
 }
 
-type needConfig struct {
-	Resource string `json:"resource"`
-	Action   string `json:"action"`
-}
-
+// pageConfig is a page of the application that this person has (see [Page]); its screen is the component the bundle was started with under this path.
 type pageConfig struct {
-	Path      string     `json:"path"`
-	Title     string     `json:"title"`
-	Need      needConfig `json:"need"`
-	Component string     `json:"component"`
+	Path  string `json:"path"`
+	Title string `json:"title"`
 }
 
 type slotConfig struct {

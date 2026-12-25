@@ -104,7 +104,7 @@ func TestAHostileStringInTheConfigStaysDataInItsElement(t *testing.T) {
 	hostile := "</script><script>alert(1)</script><!-- &amp;     <img onerror=x>"
 	c := newConfig("/app", nil, []string{"ui_theme"})
 	c.Labels = map[string]string{hostile: hostile}
-	c.Pages = []pageConfig{{Path: "/x", Title: hostile, Component: hostile}}
+	c.Pages = []pageConfig{{Path: "/x", Title: hostile}}
 	u.config = c
 	rec := httptest.NewRecorder()
 	u.serve(rec, httptest.NewRequest("GET", "/app", nil), nil)
@@ -126,7 +126,7 @@ func TestAHostileStringInTheConfigStaysDataInItsElement(t *testing.T) {
 	if err := json.Unmarshal([]byte(inside), &got); err != nil {
 		t.Fatalf("the config is not one JSON value: %v\n%s", err, inside)
 	}
-	if got.Labels[hostile] != hostile || got.Pages[0].Title != hostile || got.Pages[0].Component != hostile {
+	if got.Labels[hostile] != hostile || got.Pages[0].Title != hostile {
 		t.Errorf("the strings did not come back as written: %+v", got)
 	}
 	if n := strings.Count(body, slotClose); n != strings.Count(u.page.before+u.page.after, slotClose) {
@@ -233,8 +233,8 @@ func TestABundleIsReadFromItsManifestAndNothingElseIsServed(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{"/app-assets/a-1.js": "a-1.js", "/app-assets/a-1.css": "a-1.css", "/app-assets/f-1.woff2": "f-1.woff2", "/app-assets/x-1.js": "x-1.js"}
-	if !reflect.DeepEqual(b.paths, want) {
-		t.Fatalf("paths = %v", b.paths)
+	if !reflect.DeepEqual(b.paths, want) || b.entry != "/app-assets/a-1.js" {
+		t.Fatalf("paths = %v, the entry %q", b.paths, b.entry)
 	}
 
 	with := func(name string, f *fstest.MapFile) fstest.MapFS {
@@ -250,18 +250,20 @@ func TestABundleIsReadFromItsManifestAndNothingElseIsServed(t *testing.T) {
 		return m
 	}
 	// the notices file is there, so only the rule that a manifest may not name it can refuse this bundle
-	naming := with("manifest.json", &fstest.MapFile{Data: []byte(`{"e":{"file":"` + noticesName + `"}}`)})
+	naming := with("manifest.json", &fstest.MapFile{Data: []byte(`{"e":{"file":"a-1.js","isEntry":true,"assets":["` + noticesName + `"]}}`)})
 	naming[noticesName] = &fstest.MapFile{Data: []byte("licences")}
 	bad := map[string]fstest.MapFS{
 		"no manifest":            with("manifest.json", nil),
-		"no page":                with("index.html", nil),
 		"a manifest of nothing":  with("manifest.json", &fstest.MapFile{Data: []byte(`{}`)}),
 		"a manifest of no JSON":  with("manifest.json", &fstest.MapFile{Data: []byte(`nope`)}),
+		"a manifest of no entry": with("manifest.json", &fstest.MapFile{Data: []byte(`{"index.html":{"file":"a-1.js"}}`)}),
+		"an entry of no script":  with("manifest.json", &fstest.MapFile{Data: []byte(`{"index.html":{"file":"a-1.css","isEntry":true}}`)}),
+		"two entries":            with("manifest.json", &fstest.MapFile{Data: []byte(`{"a":{"file":"a-1.js","isEntry":true},"b":{"file":"x-1.js","isEntry":true}}`)}),
 		"a file that is missing": with("a-1.css", nil),
-		"a file in a folder":     with("manifest.json", &fstest.MapFile{Data: []byte(`{"e":{"file":"assets/a.js"}}`)}),
-		"a file that climbs":     with("manifest.json", &fstest.MapFile{Data: []byte(`{"e":{"file":"../a.js"}}`)}),
-		"the page as a file":     with("manifest.json", &fstest.MapFile{Data: []byte(`{"e":{"file":"index.html"}}`)}),
-		"the manifest as a file": with("manifest.json", &fstest.MapFile{Data: []byte(`{"e":{"file":"manifest.json"}}`)}),
+		"a file in a folder":     with("manifest.json", &fstest.MapFile{Data: []byte(`{"e":{"file":"assets/a.js","isEntry":true}}`)}),
+		"a file that climbs":     with("manifest.json", &fstest.MapFile{Data: []byte(`{"e":{"file":"../a.js","isEntry":true}}`)}),
+		"the page as a file":     with("manifest.json", &fstest.MapFile{Data: []byte(`{"e":{"file":"a-1.js","isEntry":true,"assets":["index.html"]}}`)}),
+		"the manifest as a file": with("manifest.json", &fstest.MapFile{Data: []byte(`{"e":{"file":"a-1.js","isEntry":true,"assets":["manifest.json"]}}`)}),
 		"the notices as a file":  naming,
 	}
 	withNotices, err := loadBundle(with(noticesName, &fstest.MapFile{Data: []byte("licences")}))
@@ -290,6 +292,7 @@ func TestThePageIsCutAtTheEmptyConfigAndMustHoldTheMarks(t *testing.T) {
 		t.Error("a page with no head to link the theme in was accepted")
 	}
 	for name, html := range map[string]string{
+		"nothing":             "",
 		"no element":          `<html lang="__Z0_LANG__" class="__Z0_MODE__" nonce="__Z0_NONCE__"></html>`,
 		"not empty":           html + `<script type="application/json" id="z0-ui" nonce="__Z0_NONCE__">{"a":1}</script></html>`,
 		"not closed":          html + `<script type="application/json" id="z0-ui" nonce="__Z0_NONCE__">{}`,

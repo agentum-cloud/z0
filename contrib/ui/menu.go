@@ -22,11 +22,20 @@ import (
 )
 
 // menuEntry is one place the menu may offer: the link, whether it is one of the application's own places or of the group of the system, and the
-// resource the viewer must be allowed to list for it to be shown.
+// resource the viewer must be allowed to list for it to be shown; for a page of the application ([Page]), what they need instead.
 type menuEntry struct {
 	resource string
+	needs    []need
 	system   bool
 	link     linkConfig
+}
+
+// asks are the questions whose yes shows e.
+func (e menuEntry) asks() []need {
+	if e.needs != nil {
+		return e.needs
+	}
+	return []need{{e.resource, z0.OpList}}
 }
 
 // ownTitles are the titles of this module's two resources, and what one record of each is called, which it knows by name because they are its own.
@@ -57,7 +66,7 @@ func systemPlace(resource string) int {
 
 // menuEntries is every entry of the application's own resources, those named in own, one for each that has a list route, in the order of the
 // paths; ops holds core's too, which are the system's. The link is the path of the list under the prefix and the title is the Comment of the
-// resource, else its plural made readable. It holds no viewer: who sees which entry is [menusAs].
+// resource, else its plural made readable. It holds no viewer: who sees which entry is [shownTo].
 func menuEntries(ops []z0.Operation, own []string) []menuEntry {
 	var entries []menuEntry
 	for _, op := range ops {
@@ -151,25 +160,36 @@ func readable(plural string) string {
 	return string(unicode.ToUpper(r)) + s[n:]
 }
 
-// menusAs is the menu of p: the entries whose resource the rules let p list, the application's own first and then the group of the system, each
-// absent when it holds nothing. Each resource is asked once for the request, with ask ([z0.Allowed]). A question that cannot be answered shows
-// nothing; one that fails for a reason other than a refusal (the database, a cancelled context) is logged, with the name of the resource only.
-func menusAs(ctx context.Context, p z0.Principal, entries []menuEntry, ask func(context.Context, z0.Request, z0.Principal) error) []menuConfig {
-	menus := []menuConfig{}
-	may := map[string]bool{}
-	for _, e := range entries {
-		allowed, asked := may[e.resource]
+// shownTo are the entries p is shown: those whose every question the rules answer with yes. Each question is asked once for the request, with ask
+// ([z0.Allowed]). One that cannot be answered shows nothing; one that fails for a reason other than a refusal (the database, a cancelled context) is
+// logged, with the name of the resource only.
+func shownTo(ctx context.Context, p z0.Principal, entries []menuEntry, ask func(context.Context, z0.Request, z0.Principal) error) []menuEntry {
+	may := map[need]bool{}
+	allowed := func(n need) bool {
+		yes, asked := may[n]
 		if !asked {
-			err := ask(ctx, z0.Request{Resource: e.resource, Op: z0.OpList}, p)
+			err := ask(ctx, n.request(p), p)
 			if err != nil && !errors.Is(err, z0.ErrForbidden) {
-				slog.WarnContext(ctx, "ui: the menu could not ask whether a resource may be listed, so its entry is left out", "resource", e.resource)
+				slog.WarnContext(ctx, "ui: the menu could not ask what a person may do with a resource, so what needs it is left out", "resource", n.resource)
 			}
-			allowed = err == nil
-			may[e.resource] = allowed
+			yes = err == nil
+			may[n] = yes
 		}
-		if !allowed {
-			continue
+		return yes
+	}
+	var shown []menuEntry
+	for _, e := range entries {
+		if !slices.ContainsFunc(e.asks(), func(n need) bool { return !allowed(n) }) {
+			shown = append(shown, e)
 		}
+	}
+	return shown
+}
+
+// menusOf is the menu of the entries a person is shown: the application's own first and then the group of the system, each absent when it holds nothing.
+func menusOf(shown []menuEntry) []menuConfig {
+	menus := []menuConfig{}
+	for _, e := range shown {
 		i := slices.IndexFunc(menus, func(m menuConfig) bool { return m.System == e.system })
 		if i < 0 {
 			menus = append(menus, menuConfig{System: e.system, Links: []linkConfig{}})

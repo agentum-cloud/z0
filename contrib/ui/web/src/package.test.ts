@@ -22,6 +22,13 @@ describe('the packages', () => {
     expect(/^## v(\S+)/m.exec(read('../../../CHANGELOG.md'))?.[1]).toBe(version)
   })
 
+  it('has the interface at the version of the SDK, and React as a peer alone: an application has one', () => {
+    const ui = JSON.parse(read('package.json')) as { version?: string; dependencies: object; peerDependencies: object }
+    expect(ui.version).toBe(manifest('packages/sdk/package.json').version)
+    expect(Object.keys(ui.dependencies)).not.toContain('react')
+    expect(Object.keys(ui.peerDependencies)).toEqual(expect.arrayContaining(['react', 'react-dom', 'vite', 'tailwindcss']))
+  })
+
   it('come in under the pnpm settings of the package: a release age, and no install scripts', () => {
     const settings = read('pnpm-workspace.yaml')
     expect(settings).toMatch(/^minimumReleaseAge: [1-9]\d*$/m)

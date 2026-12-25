@@ -1,12 +1,13 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-import type { LucideIcon } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { Inbox } from 'lucide-react'
+import type { ComponentType, ReactNode } from 'react'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from './ui/empty'
 
 interface NoticeProps {
-  icon: LucideIcon
+  /** A picture of the case, one of lucide-react's for example; an empty tray when there is none. */
+  icon?: ComponentType<{ 'aria-hidden': 'true' }>
   title: string
   /** What the person can do about it, in one or two sentences. */
   children: ReactNode
@@ -19,7 +20,7 @@ interface NoticeProps {
 }
 
 /** A screen, or the place of a list, with nothing to show in it: what is the case, and what to do now. */
-export function Notice({ icon: Icon, title, children, action, level = 1, alert = false }: NoticeProps) {
+export function Notice({ icon: Icon = Inbox, title, children, action, level = 1, alert = false }: NoticeProps) {
   const Heading = level === 1 ? 'h1' : 'h2'
   return (
     <Empty className={level === 1 ? undefined : 'flex-none border py-16'} role={alert ? 'alert' : undefined}>

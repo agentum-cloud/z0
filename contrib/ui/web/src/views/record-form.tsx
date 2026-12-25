@@ -1,11 +1,13 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// The two pages with a form: a new record of a list, and the edit of one. Both are read when they are opened, so an edit begins from the record as it is.
+// The two pages with a form: a new record of a list, and the edit of one. Both are read when they are opened, so an edit begins from the record as it is. On a
+// page of the application they are a part of it (`Within`).
 import { Lock } from 'lucide-react'
 import { type ReactNode, use, useState } from 'react'
 import { toast } from 'sonner'
 import { Form } from '../components/form'
+import { Heading } from '../components/heading'
 import { Link } from '../components/link'
 import { LostText } from '../components/lost-text'
 import { Notice } from '../components/notice'
@@ -15,6 +17,7 @@ import { Skeleton } from '../components/ui/skeleton'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import { editOf } from '../logic/actions'
+import { changesOf, latest } from '../logic/changes'
 import { useHypermedia } from '../logic/client'
 import { PersonContext, draftOf, typedIn } from '../logic/drafts'
 import { clip, idOf, textOfName } from '../logic/fields'
@@ -29,18 +32,29 @@ import { type Doc, type FieldDoc, type Hypermedia, type Listing, isWrite } from 
 const readList = async (hm: Hypermedia, path: string, signal: AbortSignal) => hm.list(path, { pages: 1, signal })
 const readRecord = async (hm: Hypermedia, path: string, signal: AbortSignal) => hm.get(path, { signal })
 
+/** The page of the application a form stands on, and what it does when the form was sent or put away; what it says nothing of is done as on the form's own page. */
+export interface Within {
+  /** The path of the page: what was typed there is of no other form of the same record. */
+  readonly at: string
+  /** The record as it is now, when the answer said it. */
+  readonly onDone?: ((now: Doc | undefined) => void) | undefined
+  readonly onAway?: (() => void) | undefined
+}
+
 /** The page of a form: its title, and the form in a column that is read from top to bottom. */
-function Page({ title, children }: { title: string; children: ReactNode }) {
+function Page({ title, within, children }: { title: string; within: Within | undefined; children: ReactNode }) {
   useTitle(title)
   return (
     <article className="flex min-w-0 flex-1 flex-col gap-6">
-      <h1 className="min-w-0 text-2xl font-semibold tracking-tight wrap-anywhere">
-        <bdi>{title}</bdi>
-      </h1>
+      <Heading title={title} level={levelOf(within)} />
       {children}
     </article>
   )
 }
+
+/** A form on a page of the application has the title of the page over it. */
+const levelOf = (within: Within | undefined): 1 | 2 => (within === undefined ? 1 : 2)
+const draftName = (within: Within | undefined, form: string): string => (within === undefined ? form : `${within.at}:${form}`)
 
 const BARS = ['w-full', 'w-1/2', 'w-2/3']
 
@@ -55,11 +69,11 @@ function Typed({ draft, fields = [] }: { draft: string; fields?: readonly FieldD
 }
 
 /** What a page of a form shows until it has its document, and why it has none. */
-function Waiting({ loaded, draft }: { loaded: Exclude<Loaded<unknown>, { state: 'ready' }>; draft: string }) {
+function Waiting({ loaded, draft, level }: { loaded: Exclude<Loaded<unknown>, { state: 'ready' }>; draft: string; level: 1 | 2 }) {
   if (loaded.state === 'failed') {
     return (
       <>
-        <ProblemScreen problem={loaded.problem} again={loaded.again} />
+        <ProblemScreen problem={loaded.problem} again={loaded.again} level={level} />
         {/* (with no answer, or with no session, what was typed is there again once there is one) */}
         {[403, 404].includes(loaded.problem.status) && <Typed draft={draft} />}
       </>
@@ -77,12 +91,13 @@ function Waiting({ loaded, draft }: { loaded: Exclude<Loaded<unknown>, { state: 
 }
 
 /** The person may open the page and not do what it is for: the document offers no control for it. */
-function NotOffered({ title, hint, to, back, draft, fields }: { title: string; hint: string; to: string; back: string; draft: string; fields: readonly FieldDoc[] }) {
+function NotOffered({ title, hint, to, back, draft, fields, level }: { title: string; hint: string; to: string; back: string; draft: string; fields: readonly FieldDoc[]; level: 1 | 2 }) {
   return (
     <>
       <Notice
         icon={Lock}
         title={title}
+        level={level}
         action={
           <Button asChild variant="outline">
             <Link to={to}>{back}</Link>
@@ -97,69 +112,90 @@ function NotOffered({ title, hint, to, back, draft, fields }: { title: string; h
 }
 
 /** A new record. `title` is what the menu calls its list, and `one` a record of it. */
-export function New({ plural, title, one }: { plural: string; title: string; one: string }) {
-  const draft = `/${plural}/new`
+export function New({ plural, title, one, within }: { plural: string; title: string; one: string; within?: Within }) {
+  const draft = draftName(within, `/${plural}/new`)
+  const [round, setRound] = useState(0)
   const loaded = useLoad<Listing>(`/${plural}?limit=1`, readList) // the document of the list says what a new record takes; its rows are not asked for
   const hm = useHypermedia()
   const runner = runnerOf(hm)
   const prefix = use(PrefixContext)
-  if (loaded.state !== 'ready') return <Waiting loaded={loaded} draft={draft} />
+  if (loaded.state !== 'ready') return <Waiting loaded={loaded} draft={draft} level={levelOf(within)} />
   const { fields, controls } = loaded.data
   const create = controls['create']
-  if (create === undefined || !isWrite(create)) return <NotOffered draft={draft} fields={fields} title={t('form.no-new')} hint={t('form.no-new-hint')} to={`/${plural}`} back={t('record.gone-list', { plural: title })} />
+  if (create === undefined || !isWrite(create)) return <NotOffered level={levelOf(within)} draft={draft} fields={fields} title={t('form.no-new')} hint={t('form.no-new-hint')} to={`/${plural}`} back={t('record.gone-list', { plural: title })} />
 
   const pathOf = (doc: Doc | undefined) => {
     const id = doc === undefined ? undefined : idOf(doc)
     return toHref(prefix, id === undefined ? `/${plural}` : `/${plural}/${id}`) ?? prefix
   }
   return (
-    <Page title={t('form.new', { one })}>
+    <Page title={t('form.new', { one })} within={within}>
       <Form
+        key={round}
         draft={draft}
         operation="create"
         fields={fields}
         control={create}
         word={t('form.create')}
-        another={t('form.another')}
+        {...(within === undefined ? { another: t('form.another') } : {})}
         away={t('action.dismiss')}
         onDone={(now, more) => {
           const name = now === undefined ? '' : textOfName(nameOfRecord(hm, fields, now))
           toast.success(t('form.created', { name: clip(name, 60) }), more ? { action: { label: t('list.open'), onClick: () => { navigate(pathOf(now)) } } } : {})
           void runner.showOnce(now, fields)
-          if (!more) navigate(pathOf(now), { replace: true }) // the way back is to the list, not to the empty form
+          if (within?.onDone !== undefined) {
+            setRound((n) => n + 1) // the page stays, and its form begins anew
+            within.onDone(now)
+          } else if (!more) navigate(pathOf(now), { replace: true }) // the way back is to the list, not to the empty form
         }}
         onAway={() => {
-          leave(() => {
-            goBack(toHref(prefix, `/${plural}`) ?? prefix)
-          })
+          leave(
+            within?.onAway ??
+              (() => {
+                goBack(toHref(prefix, `/${plural}`) ?? prefix)
+              }),
+          )
         }}
       />
     </Page>
   )
 }
 
-const editDraft = (path: string): string => `${path}/edit`
-
 /** The edit of a record. `title` is what the menu calls its list. */
-export function Edit({ plural, id, title }: { plural: string; id: string; title: string }) {
-  const loaded = useLoad(`/${plural}/${id}`, readRecord)
-  if (loaded.state !== 'ready') return <Waiting loaded={loaded} draft={editDraft(`/${plural}/${id}`)} />
-  return <EditOf key={id} doc={loaded.data} path={`/${plural}/${id}`} title={title} />
+export function Edit({ plural, id, title, within }: { plural: string; id: string; title: string; within?: Within }) {
+  const path = `/${plural}/${id}`
+  const draft = draftName(within, `${path}/edit`)
+  const loaded = useLoad(path, readRecord)
+  const changes = changesOf(useHypermedia())
+  const [round, setRound] = useState(0)
+  if (loaded.state !== 'ready') return <Waiting loaded={loaded} draft={draft} level={levelOf(within)} />
+  // (a form that stays on its page after it was sent begins anew from what the answer said)
+  const doc = latest(changes.get(), loaded.data) ?? loaded.data
+  return <EditOf key={`${id} ${String(round)}`} doc={doc} path={path} draft={draft} title={title} within={within} onAnew={() => { setRound((n) => n + 1) }} />
 }
 
-function EditOf({ doc, path, title }: { doc: Doc; path: string; title: string }) {
+interface EditOfProps {
+  doc: Doc
+  path: string
+  draft: string
+  title: string
+  within: Within | undefined
+  onAnew: () => void
+}
+
+function EditOf({ doc, path, draft, title, within, onAnew }: EditOfProps) {
   const prefix = use(PrefixContext)
   const fields = doc._fields ?? []
   const called = textOfName(nameOfRecord(useHypermedia(), fields, doc))
   const control = editOf(doc)
-  if (control === undefined) return <NotOffered draft={editDraft(path)} fields={fields} title={t('form.no-edit', { name: clip(called, 80) })} hint={t('form.no-edit-hint', { plural: title })} to={path} back={t('form.no-edit-back')} />
+  if (control === undefined) return <NotOffered level={levelOf(within)} draft={draft} fields={fields} title={t('form.no-edit', { name: clip(called, 80) })} hint={t('form.no-edit-hint', { plural: title })} to={path} back={t('form.no-edit-back')} />
   const back = () => {
     goBack(toHref(prefix, path) ?? prefix)
   }
   return (
-    <Page title={t('form.edit', { name: called })}>
+    <Page title={t('form.edit', { name: called })} within={within}>
       <Form
-        draft={editDraft(path)}
+        draft={draft}
         operation={control.method === 'PATCH' ? 'patch' : 'update'}
         name={called}
         fields={fields}
@@ -168,12 +204,16 @@ function EditOf({ doc, path, title }: { doc: Doc; path: string; title: string })
         again={editOf}
         word={t('form.save')}
         away={t('action.dismiss')}
-        onDone={() => {
+        onDone={(now) => {
           toast.success(t('form.saved', { name: clip(called, 60) }))
-          back()
+          if (within?.onDone === undefined) back()
+          else {
+            onAnew()
+            within.onDone(now)
+          }
         }}
         onAway={() => {
-          leave(back)
+          leave(within?.onAway ?? back)
         }}
       />
     </Page>

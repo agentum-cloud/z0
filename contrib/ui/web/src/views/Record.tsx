@@ -69,7 +69,8 @@ export function Facts({ title, entries, doc, labels }: { title: string; entries:
   )
 }
 
-function Details({ doc, path }: { doc: Doc; path: string }) {
+function Details({ doc, path, level }: { doc: Doc; path: string; level: 1 | 2 }) {
+  const Tag = level === 1 ? 'h1' : 'h2'
   const fields = doc._fields ?? NO_FIELDS
   const docs = useMemo(() => [doc], [doc])
   const labels = useRefLabels(fields, docs)
@@ -82,10 +83,10 @@ function Details({ doc, path }: { doc: Doc; path: string }) {
     // (it has the focus when the button of an action went with the action)
     <article data-home tabIndex={-1} className="flex min-w-0 flex-1 flex-col gap-4 outline-none">
       <div className="flex min-h-9 flex-wrap items-start justify-between gap-x-6 gap-y-3">
-        <h1 className="min-w-0 text-2xl font-semibold tracking-tight wrap-anywhere">
+        <Tag className={cn('min-w-0 font-semibold tracking-tight wrap-anywhere', level === 1 ? 'text-2xl' : 'text-lg')}>
           <bdi>{name.text}</bdi>
-          {name.short !== undefined && <code className="ml-2 font-mono text-lg text-muted-foreground"> {name.short}</code>}
-        </h1>
+          {name.short !== undefined && <code className={cn('ml-2 font-mono text-muted-foreground', level === 1 ? 'text-lg' : 'text-base')}> {name.short}</code>}
+        </Tag>
         <div className="flex items-center gap-2">
           {editOf(doc) !== undefined && (
             <Button asChild variant="outline">
@@ -137,9 +138,10 @@ export function Gone({ plural, title }: { plural: string; title: string }) {
 
 /**
  * One record: its own fields (the title field first), the lists it leads to, and a card last of what the service stamps on every record. A masked field
- * has no row. It is drawn as it was read, or as the answer of an action has said it since. `title` is what the menu calls its list.
+ * has no row. It is drawn as it was read, or as the answer of an action has said it since. `title` is what the menu calls its list; `level` is that of its name,
+ * 2 on a page that has a title of its own.
  */
-export function Record({ plural, id, title }: { plural: string; id: string; title: string }) {
+export function Record({ plural, id, title, level = 1 }: { plural: string; id: string; title: string; level?: 1 | 2 }) {
   const loaded = useLoad(`/${plural}/${id}`, readRecord)
   const changes = changesOf(useHypermedia())
   const known = useSyncExternalStore(changes.subscribe, changes.get)
@@ -154,10 +156,10 @@ export function Record({ plural, id, title }: { plural: string; id: string; titl
         </div>
       )
     case 'failed':
-      return <ProblemScreen problem={loaded.problem} again={loaded.again} />
+      return <ProblemScreen problem={loaded.problem} again={loaded.again} level={level} />
     case 'ready': {
       const doc = latest(known, loaded.data)
-      return doc === undefined ? <Gone plural={plural} title={title} /> : <Details doc={doc} path={`/${plural}/${id}`} />
+      return doc === undefined ? <Gone plural={plural} title={title} /> : <Details doc={doc} path={`/${plural}/${id}`} level={level} />
     }
   }
 }

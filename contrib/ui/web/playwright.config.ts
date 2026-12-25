@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The browser gate (`bin/check --web-e2e`, docs/contributing.md). The app is started by a Go test, TestTheAppInABrowser of examples/orders or
-// TestTheSignInInABrowser of examples/identity, which gives its address in Z0_E2E_URL and runs this: nothing here starts a server.
+// TestTheSignInInABrowser of examples/identity, or one of the others named below, which gives its address in Z0_E2E_URL and runs this: nothing here starts a server.
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { defineConfig, devices } from '@playwright/test'
@@ -43,6 +43,10 @@ export default defineConfig({
     { name: 'rules', testMatch: rules, use: devices['Desktop Chrome'] },
     { name: 'rules-webkit', testMatch: rules, use: { ...devices['Desktop Safari'], screenshot: 'off' } },
     { name: 'rules-pictures', testMatch: /(rules|flows)-pictures\.spec\.ts$/, use: devices['Desktop Chrome'] },
+    // A page of an application's own: TestTheBoardInABrowser of examples/ui-page.
+    { name: 'board', testMatch: /\/board\.spec\.ts$/, use: devices['Desktop Chrome'] },
+    { name: 'board-webkit', testMatch: /\/board\.spec\.ts$/, use: { ...devices['Desktop Safari'], screenshot: 'off' } },
+    { name: 'board-pictures', testMatch: /board-pictures\.spec\.ts$/, use: devices['Desktop Chrome'] },
     { name: 'sign-in-pictures', testMatch: /sign-in-pictures\.spec\.ts$/, use: devices['Desktop Chrome'] },
   ],
 })

@@ -5,7 +5,8 @@ API. It is new and not finished ([stability](stability.md): Experimental).
 
 | There is | There is not yet |
 |---|---|
-| a menu of the lists this person may open, with the application's own first and z0's and the modules' in one group, "System" | columns, groups, menus and pages that an application declares in Go |
+| a menu of the lists this person may open, with the application's own first and z0's and the modules' in one group, "System" | columns, groups and menus that an application declares in Go |
+| [a page of your own](#a-page-of-your-own), written in React with z0's own list, form and actions | a part of your own in the middle of one of z0's screens, or one of them replaced |
 | the list of a resource with its search, filters, order and columns ([below](#the-list)), and each record; a field the person may not see is not there | a filter kept under a name, a choice of columns that outlives the visit, choosing several rows |
 | the actions of a record, its delete, restore and erase, from the record and from its row ([below](#a-record-and-its-actions)) | starting a flow by hand |
 | the rules in sentences, what a new version of one changes, asking for the approval of a second person and giving it ([below](#rules-and-approvals)) | writing a rule in the page; asking for the approval of a new record or of an edit |
@@ -14,9 +15,9 @@ API. It is new and not finished ([stability](stability.md): Experimental).
 | a desk and a phone, the keyboard, words for each thing that can go wrong | |
 | the sign-in and the sign-out of `contrib/identity`, or a session of your own ([below](#the-pages)) | a page to sign up, to get back in after a forgotten password, or to manage one's account |
 
-A picture of each resource in the menu comes later too: every resource has the same icon. The words of the screens are English.
+A picture of each resource in the menu comes later too: every resource has the same icon, and every page of your own another. The words of the screens are English.
 
-The rest of this page has six parts: [the list](#the-list), [a record and its actions](#a-record-and-its-actions), [rules and approvals](#rules-and-approvals), [the forms](#the-forms), the theme, which is data, and [the pages](#the-pages).
+The rest of this page has seven parts: [the list](#the-list), [a record and its actions](#a-record-and-its-actions), [rules and approvals](#rules-and-approvals), [the forms](#the-forms), [a page of your own](#a-page-of-your-own), the theme, which is data, and [the pages](#the-pages).
 
 ## The list
 
@@ -156,6 +157,83 @@ Where the service has `update` and no `patch`, an edit sends the whole record, a
 
 A value that a service shows once, such as the key of a [Digest](schema.md#digest) field, stands in a dialog until the person says that they have kept it.
 
+## A page of your own
+
+When one screen has to be yours, a board, a counter for the front desk, you write that one in React and keep the rest. [`examples/ui-page`](../examples/ui-page/README.md) is
+a whole app with one: a board of repairs, whose cards are moved by the actions of the record. Who writes no page needs none of this, and no Node.
+
+**In Go**, say that there is a page, and who has it:
+
+```go
+//go:embed web/dist
+var dist embed.FS
+
+files, _ := fs.Sub(dist, "web/dist")
+u, err := ui.New(schema.All, ui.WithSession(sess),
+	ui.Bundle(files),
+	ui.Page("/board", "Board", ui.Need("repair", z0.OpList)))
+```
+
+The page is at `/app/board`, first in the menu of whoever the rules allow what it needs. For anybody else it is not there: its address answers 403 with
+a screen that says so, and neither its path nor its title is in what they are sent. A page is opened with no record in hand, so a `Need` is an operation that is judged without one: `z0.OpList`, or `z0.OpCreate` for a
+page with a form (asked for a record that holds nothing yet but who makes it, so a rule that reads what else is in it cannot say yes). With several, a person needs them all.
+
+**The page is a convenience, and the rules decide.** What it reads and does goes through the API as the person of the session, which judges each call as it does any other. The
+files of your build are public, like z0's own: write no secret into them.
+
+**In a folder `web`**, three files. `vite.config.ts`:
+
+```ts
+import { z0ui } from '@agentum-cloud/z0-ui/vite'
+import { defineConfig } from 'vite'
+
+export default defineConfig({ plugins: [z0ui()] })
+```
+
+`src/main.tsx` starts the interface, z0's own screens among it, with the component of each page:
+
+```tsx
+import { start } from '@agentum-cloud/z0-ui'
+import { Board } from './board.tsx'
+
+start({ pages: { '/board': Board } })
+```
+
+and `src/board.tsx` is the page. `vite build` writes `web/dist`. There is no `index.html` to write: the page, its policy and its nonce are z0's, and your build gives the files
+it loads. After a change, build and start the app again. Take the npm package of the release your Go program is built with.
+
+| Name | What it is |
+|---|---|
+| `start({ pages })` | starts the interface, once, with the component of each page by its path |
+| `Heading` | the title of the page, and what stands beside it |
+| `RecordList`, with `list="/repairs"` | [the list](#the-list). What it shows is in the address of your page, so a page has one |
+| `RecordDetails`, with `record="/repairs/<id>"` | [one record](#a-record-and-its-actions), whole |
+| `RecordForm`, with `list` for a new record or `record` for an edit; `onDone`, `onAway` | [the form](#the-forms): the draft, the one record for one send and the change of somebody else work as in z0's own. A page has one form at a time |
+| `RecordActions`, with an `item`; `card` where it has little room | what this person may do to the record now, with every question and answer |
+| `RecordValue`, with an `item` and a `field` | the value, as z0 draws it; nothing when the person may not see it |
+| `useList(href)`, `useRecord(path)` | the records, to draw in your own way. The state is `loading`, `ready` (with `data`) or `failed` (with `problem`), and `again` reads again. An `item` has its `name`, the `path` of its page and the record (`doc`). What an action has changed is in them at once |
+| `useClient()` | the client of the API ([`@agentum-cloud/z0-sdk`](../contrib/ui/web/packages/sdk/README.md)), for anything else |
+| `Notice`, `ProblemScreen`, `Skeleton` | nothing to show, what the API refused and what to do about it, a place that is loading |
+| `Button`, `Link` | a button; a link to a page of the app, which asks first when a form would lose something |
+
+Nothing else can be imported, so nothing else changes under you without a line in the [changelog](../CHANGELOG.md).
+
+**It looks like the rest** when it uses the names of the theme: Tailwind's classes are read from the files under `src`, and a colour, a radius or a shadow is one of
+[the theme](#the-theme) (`bg-card`, `text-muted-foreground`, `rounded-lg`), light and dark. A class that names another colour (`bg-red-500`) is none.
+
+**What cannot work stops the start**, or says so on a page that can be read:
+
+| What is wrong | What happens |
+|---|---|
+| a page with no `Need`; a `Need` of a resource or an operation there is none of, or of one that is judged on a record; a path that is a list's (`/repairs`) or under it, or is given twice; a page and no `Bundle` | `ui.New` returns an error that says which |
+| a build with no manifest or no entry, with a file that is named and not there, with an `index.html` of its own, a source map (it holds the paths of the machine that built it) or no licences of the code it ships | the same. The preset writes a build that has none of these faults, with the licences of every package in it |
+| a page that `start` was given no component for | a screen that names its path, for whoever has the page |
+| the build of a release whose page config is another version | a screen that names the two versions |
+| a component that throws | a line in its place that the page has failed; the menu stays |
+
+The policy of the page is the same as with z0's own build ([below](#the-pages)): a script runs only with the nonce, or loaded by one that has it, and a font, an image or a call goes to
+the app itself. A package that writes a `<style>` element or loads something from elsewhere is refused by the browser, which says so in its console.
+
 ## The theme
 
 The module gives an application the theme of its interface as two resources like any other: the API, OpenAPI, hypermedia, MCP, events and the permission table are the ones every resource has, so an agent uses the same endpoints as a person. The module writes no SQL and has no writer of its own: it declares two `z0.Schema` types and a Hook.
@@ -208,6 +286,7 @@ With `contrib/identity`, `sess` is `id.Session()`: people sign in at the module'
 | `ui.WithAccount(path)` | the page where a person looks after their own account | no "Your account" in the menu |
 | `ui.WithPrefix(path)` | where the pages are | `/app` |
 | `ui.WithBreakpoint(px)` | the width under which the menu is a sheet that a button opens | 768 |
+| `ui.Page(path, title, ui.Need(resource, op))`, `ui.Bundle(files)` | [a page of your own](#a-page-of-your-own), and your build that has it | z0's own screens |
 
 At the foot of the menu is who is signed in: the claims `name` and `email` that the session's verifier gives (those of OpenID Connect), else the actor. If your verifier
 gives neither, a person reads their own id there.
@@ -230,9 +309,9 @@ The person chooses light, dark or the device's setting. The choice is in the coo
 
 The prefix (`ui.WithPrefix`) is a clean path of slash-separated segments of letters, digits and `-._~!$&'()*+,;=:@` (no escape, no space, no non-ASCII), so it is the same text in the page config and in the URL the browser asks; z0 refuses one that is equal to, under or over a resource, a name of z0 or a public path, and `New` refuses one that meets `/app-assets`.
 
-The page carries one JSON document, `<script type="application/json" id="z0-ui">`, which the bundle reads once: the version of the config (`1`; a bundle refuses another, and says so on the page), the name of the application, who is signed in (their name, the id of the actor, by which the page knows what is theirs, and their mark), the breakpoint, the prefix, the API path, the files, and one entry for each resource with the columns, groups, lines and widgets declared for it, the menus, pages, slots and labels, the path of the `login`, and `logout` and `account` when the application gave them. For now an application declares no columns, groups, lines, widgets, pages, slots or labels (the bundle draws every resource from the documents of the API), so those lists are empty; the menu is built by the module (below). The shape is pinned on both sides by `contrib/ui/testdata/config.golden.json`.
+The page carries one JSON document, `<script type="application/json" id="z0-ui">`, which the bundle reads once: the version of the config (`1`; a bundle refuses another, and says so on the page), the name of the application, who is signed in (their name, the id of the actor, by which the page knows what is theirs, and their mark), the breakpoint, the prefix, the API path, the files, and one entry for each resource with the columns, groups, lines and widgets declared for it, the menus, pages, slots and labels, the path of the `login`, and `logout` and `account` when the application gave them. `pages` holds the path and the title of each [page](#a-page-of-your-own) this person has, and `refused` says that the address asked for is one they have not. For now an application declares no columns, groups, lines, widgets, slots or labels (the bundle draws every resource from the documents of the API), so those lists are empty; the menu is built by the module (below). The shape is pinned on both sides by `contrib/ui/testdata/config.golden.json`.
 
-**The menu has two parts.** First come the resources given to `ui.New`, in the order of their paths, so give it the application's own list, `schema.All`. When an edge of yours names a module's resource (the user an employee is), `ui.New` needs that one too: give it, and say with `ui.WithSystem(identity.User{})` that it stands with the system's. Every other resource the application serves (z0's decisions and flows, the users and clients of a module) is in the group "System", the last. It begins with Approvals, Rules, Flows, Flow runs and Settings, and goes on by title; what is read on the page of another record is not in it (the versions of a rule and of a flow, the votes, the steps, waits and scans of a run), though its address opens. The group is closed until the person opens it or the page is in it, and it is absent for a person who may list nothing in it. The theme's two resources are always there, wherever you list them. (An application whose theme has a `Base` gives it to `ui.New` too, `append(slices.Clone(schema.All), th)`: the page then draws that base.) No list of names decides what is the system's: the page handler asks the API of the application which resources it has (`GET /`, [hypermedia.md](hypermedia.md)), once.
+**The menu has two parts.** First come the pages of your own, in the order you give them, and the resources given to `ui.New`, in the order of their paths, so give it the application's own list, `schema.All`. When an edge of yours names a module's resource (the user an employee is), `ui.New` needs that one too: give it, and say with `ui.WithSystem(identity.User{})` that it stands with the system's. Every other resource the application serves (z0's decisions and flows, the users and clients of a module) is in the group "System", the last. It begins with Approvals, Rules, Flows, Flow runs and Settings, and goes on by title; what is read on the page of another record is not in it (the versions of a rule and of a flow, the votes, the steps, waits and scans of a run), though its address opens. The group is closed until the person opens it or the page is in it, and it is absent for a person who may list nothing in it. The theme's two resources are always there, wherever you list them. (An application whose theme has a `Base` gives it to `ui.New` too, `append(slices.Clone(schema.All), th)`: the page then draws that base.) No list of names decides what is the system's: the page handler asks the API of the application which resources it has (`GET /`, [hypermedia.md](hypermedia.md)), once.
 
 **The menu is the viewer's own.** Each of the application's resources that has a list route of one segment (`/orders`, not `/orders/{id}/lines`) may have an entry. On each request the page handler copies the config, takes the Principal of the session, asks `z0.Allowed` whether this person may list the resource (once for each resource, remembered for that request only; nothing is kept from one request to the next), and keeps the entry only when the answer is "allowed". A refusal, a question that cannot be answered and a request with no Principal each leave the entry out, so a resource the person may not list has neither its link nor its title in the page. **The filtered menu is navigation, not confidentiality:** it spares a person links that would only lead to a refusal, and it hides nothing from them. The API description (`/openapi.json`, `/catalogue.json`, and `GET /` under the API path) still names every resource, with its plural and its Comment, to any signed-in person, so a Comment is never a place for a secret. The title of an entry is the resource's `Comment`, else its plural made readable (`purchase_orders` is "Purchase orders"). Core has no resource label, only the Comment, so a long Comment (up to 500 characters) is a long title; a short `Label` is a later change of core. The titles are data in the config (never markup), and the shell draws them as text. The first part has no heading today; declared groups and menus come with the declarations. `config.resources` still names every resource to every viewer, as the entry `GET /` of the API does; it holds no text from the declarations yet, and when it does it will be filtered the way the menu is.
 

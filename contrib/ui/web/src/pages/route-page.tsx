@@ -1,10 +1,12 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-import { FileQuestion, LayoutList } from 'lucide-react'
-import { use, useEffect } from 'react'
+import { FileQuestion, LayoutList, Lock, type LucideIcon } from 'lucide-react'
+import { type ComponentType, use, useEffect } from 'react'
+import { Guarded } from '../components/guarded'
 import { Link } from '../components/link'
 import { Notice } from '../components/notice'
+import { ReloadButton } from '../components/reload-button'
 import { Button } from '../components/ui/button'
 import type { MenuConfig, UIConfig } from '../config'
 import { t } from '../i18n'
@@ -17,18 +19,20 @@ import { Edit, New } from '../views/record-form'
 interface RoutePageProps {
   route: Route
   config: UIConfig
+  /** The screens of the application's own pages, by their paths. */
+  pages: Readonly<Record<string, ComponentType>>
   menus: readonly MenuConfig[]
   listTitle: (plural: string) => string
   /** What one record of a list is called in a sentence. */
   oneOf: (plural: string) => string
 }
 
-/** The screen of a route. The pages an application declares have none yet, and nothing links to them: their address is one that does not exist. */
-export function RoutePage({ route, config, menus, listTitle, oneOf }: RoutePageProps) {
+/** The screen of a route. */
+export function RoutePage({ route, config, pages, menus, listTitle, oneOf }: RoutePageProps) {
   const { under: instead, only } = route.kind === 'list' || route.kind === 'new' || route.kind === 'edit' ? viewsOf(route.plural, menus) : {}
   if (only === true && (route.kind !== 'list' || instead !== undefined)) {
     const other: Route = route.kind === 'edit' ? { kind: 'record', plural: route.plural, id: route.id } : { kind: 'list', plural: instead ?? ('plural' in route ? route.plural : '') }
-    return <RoutePage route={other} config={config} menus={menus} listTitle={listTitle} oneOf={oneOf} />
+    return <RoutePage route={other} config={config} pages={pages} menus={menus} listTitle={listTitle} oneOf={oneOf} />
   }
   switch (route.kind) {
     case 'home':
@@ -46,21 +50,41 @@ export function RoutePage({ route, config, menus, listTitle, oneOf }: RoutePageP
       return <New key={route.plural} plural={route.plural} title={listTitle(route.plural)} one={oneOf(route.plural)} />
     case 'edit':
       return <Edit key={route.id} plural={route.plural} id={route.id} title={listTitle(route.plural)} />
-    default:
+    case 'page': {
+      const Own = Object.hasOwn(pages, route.path) ? pages[route.path] : undefined
+      if (Own === undefined) return <Missing /> // (`start` has looked: no app is drawn with a page that has no screen)
       return (
-        <Notice
-          icon={FileQuestion}
-          title={t('page.missing')}
-          action={
-            <Button asChild variant="outline">
-              <Link to="/">{t('page.first')}</Link>
-            </Button>
-          }
-        >
-          {t('page.missing-hint')}
-        </Notice>
+        // (it has the focus when the button of an action went with the action)
+        <article key={route.path} data-home tabIndex={-1} className="flex min-w-0 flex-1 flex-col gap-4 outline-none">
+          <Guarded>
+            <Own />
+          </Guarded>
+        </article>
       )
+    }
+    case 'refused':
+      return <NoPage icon={Lock} title={t('page.refused')} hint={t('page.refused-hint')} />
+    default:
+      return <Missing />
   }
+}
+
+const Missing = () => <NoPage icon={FileQuestion} title={t('page.missing')} hint={t('page.missing-hint')} />
+
+function NoPage({ icon, title, hint }: { icon: LucideIcon; title: string; hint: string }) {
+  return (
+    <Notice
+      icon={icon}
+      title={title}
+      action={
+        <Button asChild variant="outline">
+          <Link to="/">{t('page.first')}</Link>
+        </Button>
+      }
+    >
+      {hint}
+    </Notice>
+  )
 }
 
 /** The first page: the first list of the person's menu, the application's own before the system's. With no list to open it says why, and what to do. */
@@ -83,16 +107,7 @@ function Home({ config, menus }: { config: UIConfig; menus: readonly MenuConfig[
     <Notice
       icon={LayoutList}
       title={t('home.no-access')}
-      action={
-        <Button
-          variant="outline"
-          onClick={() => {
-            window.location.reload()
-          }}
-        >
-          {t('fault.reload')}
-        </Button>
-      }
+      action={<ReloadButton />}
     >
       {t('home.no-access-hint', { app: config.name })}
     </Notice>

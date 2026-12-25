@@ -4,7 +4,7 @@
 // The menu of the app, in the shape of the shadcn block `sidebar-07`: the name of the application, its own resources, the group "System" (closed at
 // first), and the person at the foot. On a desk it folds to its icons, each with a tooltip; on a phone it is a Sheet, and there a button has none: the
 // tooltip of the button that takes the focus as the sheet opens, though hidden, took the first Escape for itself.
-import { ChevronRight, Settings2, Table2 } from 'lucide-react'
+import { ChevronRight, PanelsTopLeft, Settings2, Table2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from '../components/link'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../components/ui/collapsible'
@@ -86,7 +86,7 @@ export function AppSidebar({ name, user, account, logout, menus, path }: AppSide
 }
 
 /**
- * A group of the application's own resources, one entry for each. The icon is the same for all: the server says of none what it is a picture of. Folded, the
+ * A group of the application's own pages and resources, one entry for each. The icon is the same for all pages, and for all resources: the server says of none what it is a picture of. Folded, the
  * menu would be that icon again and again, so there each has the first letters of its name.
  */
 function Places({ menu, path, onNavigate }: { menu: MenuConfig; path: string; onNavigate: () => void }) {
@@ -104,6 +104,8 @@ function Places({ menu, path, onNavigate }: { menu: MenuConfig; path: string; on
                   <span aria-hidden="true" className="w-4 shrink-0 text-center text-xs font-medium tracking-tighter">
                     {letters(link.label)}
                   </span>
+                ) : link.one === '' ? (
+                  <PanelsTopLeft aria-hidden="true" />
                 ) : (
                   <Table2 aria-hidden="true" />
                 )}

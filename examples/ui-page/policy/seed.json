@@ -1,0 +1,23 @@
+[
+  {
+    "name": "repairs",
+    "resource": "repair",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+      "default": {"effect": "deny"},
+      "rows": [
+        {
+          "key": "the-mechanic-says-it-is-finished",
+          "when": {"all": [{"field": "$request.action", "eq": "finish"}, {"field": "$actor.id", "ne": "ann"}]},
+          "then": {"effect": "deny"}
+        },
+        {
+          "key": "the-shop-works-with-repairs",
+          "when": {"field": "$actor.id", "in": ["ann", "ben"]},
+          "then": {"effect": "allow"}
+        }
+      ]
+    }
+  }
+]

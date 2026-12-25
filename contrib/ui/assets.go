@@ -8,9 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io/fs"
+	"maps"
 	"net/http"
+	"net/url"
 	"path"
+	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -34,7 +39,8 @@ const (
 // bundle is a built web app: the page (index.html) and the files it names, which the manifest of the build lists.
 type bundle struct {
 	fsys    fs.FS
-	page    string            // index.html, with its placeholders
+	page    string            // index.html, with its placeholders; "" when the build has none
+	entry   string            // the URL path of the script that starts the app
 	paths   map[string]string // the URL path of each file served by its hashed name, to its name in fsys
 	notices bool              // fsys has the notices file, served at noticesPath
 }
@@ -52,24 +58,94 @@ func defaultBundle() (*bundle, error) {
 	return b, err
 }
 
-// loadBundle reads the manifest of a Vite build (manifest.json, flat: no folder) and checks that every file it names is there. The files
-// served are those of the manifest, never the folder: a file the build left lying about is not public.
+// sourceMap is the line with which a script or a stylesheet names its source map, or holds it.
+var sourceMap = regexp.MustCompile(`(?m)^\s*/[/*][#@]\s*sourceMappingURL=`)
+
+// appBundle is the build of the application ([Bundle]) in page, the index.html of the embedded one. The page is this module's whatever is built: a build
+// gives the files it loads and no markup, so no script of another origin and none without the nonce can come with one, and no mark can be missing.
+func appBundle(fsys fs.FS, page string) (*bundle, error) {
+	if fsys == nil {
+		return nil, errors.New("the file system is nil")
+	}
+	b, err := loadBundle(fsys)
+	if err != nil {
+		return nil, err
+	}
+	if b.page != "" {
+		return nil, errors.New("the bundle has an index.html, and the page is z0's own: build it with the preset of @agentum-cloud/z0-ui/vite, which writes none")
+	}
+	if !b.notices {
+		return nil, errors.New("the bundle has no " + noticesName + ", which the preset of @agentum-cloud/z0-ui/vite writes: the licences of the code it ships must go with it")
+	}
+	if found, _ := fs.Glob(fsys, "*.map"); len(found) > 0 {
+		return nil, fmt.Errorf("the bundle has the source map %q, which holds your sources and the paths of the machine that built it: build with none", found[0])
+	}
+	var styles []string
+	for _, p := range slices.Sorted(maps.Keys(b.paths)) {
+		name := b.paths[p]
+		if !strings.HasSuffix(name, ".js") && !strings.HasSuffix(name, ".css") {
+			continue
+		}
+		text, err := fs.ReadFile(fsys, name)
+		if err != nil {
+			return nil, err
+		}
+		if sourceMap.Match(text) {
+			return nil, fmt.Errorf("%q of the bundle names or holds a source map, with the paths of the machine that built it: build with none", name)
+		}
+		if strings.HasSuffix(name, ".css") {
+			styles = append(styles, p)
+		}
+	}
+	b.page, err = withFiles(page, b.entry, styles)
+	return b, err
+}
+
+// withFiles is page with the entry and the stylesheets of another build in the place of its own, which are the lines that name a file of the bundle.
+func withFiles(page, entry string, styles []string) (string, error) {
+	href := func(p string) string { return html.EscapeString((&url.URL{Path: p}).EscapedPath()) }
+	var out strings.Builder
+	placed := false
+	for line := range strings.Lines(page) {
+		if !strings.Contains(line, `"`+assetsPrefix+"/") {
+			out.WriteString(line)
+			continue
+		}
+		if placed {
+			continue
+		}
+		placed = true
+		fmt.Fprintf(&out, "    <script type=\"module\" crossorigin src=\"%s\" nonce=\"%s\"></script>\n", href(entry), nonceMark)
+		for _, p := range styles {
+			fmt.Fprintf(&out, "    <link rel=\"stylesheet\" crossorigin href=\"%s\" nonce=\"%s\">\n", href(p), nonceMark)
+		}
+	}
+	if !placed {
+		return "", errors.New("ui: the index.html of the embedded bundle names no file")
+	}
+	return out.String(), nil
+}
+
+// loadBundle reads the manifest of a Vite build (manifest.json, flat: no folder) and checks that it has one entry and that every file it names is there, a
+// file and no link that may lead out of the folder. The files served are those of the manifest, never the folder: a file the build left lying about is not
+// public.
 func loadBundle(fsys fs.FS) (*bundle, error) {
 	raw, err := fs.ReadFile(fsys, "manifest.json")
 	if err != nil {
-		return nil, fmt.Errorf("ui: the bundle has no manifest.json: %w", err)
+		return nil, fmt.Errorf("ui: the bundle has no manifest.json at its top (of an embed.FS, give the folder of the build: fs.Sub): %w", err)
 	}
 	var manifest map[string]struct {
-		File   string   `json:"file"`
-		CSS    []string `json:"css"`
-		Assets []string `json:"assets"`
+		File    string   `json:"file"`
+		IsEntry bool     `json:"isEntry"`
+		CSS     []string `json:"css"`
+		Assets  []string `json:"assets"`
 	}
 	if err := json.Unmarshal(raw, &manifest); err != nil || len(manifest) == 0 {
 		return nil, errors.New("ui: the manifest.json of the bundle is not a Vite manifest with at least one entry")
 	}
 	page, err := fs.ReadFile(fsys, "index.html")
-	if err != nil {
-		return nil, fmt.Errorf("ui: the bundle has no index.html: %w", err)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("ui: the index.html of the bundle cannot be read: %w", err)
 	}
 	b := &bundle{fsys: fsys, page: string(page), paths: map[string]string{}}
 	for key, entry := range manifest {
@@ -77,13 +153,22 @@ func loadBundle(fsys fs.FS) (*bundle, error) {
 			if !fs.ValidPath(name) || path.Base(name) != name || name == "index.html" || name == "manifest.json" || name == noticesName {
 				return nil, fmt.Errorf("ui: the manifest names %q (entry %q): a file of the bundle is a plain name, flat, and not index.html, manifest.json or "+noticesName, name, key)
 			}
-			if info, err := fs.Stat(fsys, name); err != nil || !info.Mode().IsRegular() {
+			if info, err := fs.Lstat(fsys, name); err != nil || !info.Mode().IsRegular() {
 				return nil, fmt.Errorf("ui: the manifest names %q (entry %q) and the bundle has no such file", name, key)
 			}
 			b.paths[assetsPrefix+"/"+name] = name
 		}
+		if entry.IsEntry {
+			if b.entry != "" || !strings.HasSuffix(entry.File, ".js") {
+				return nil, fmt.Errorf("ui: the manifest has the entry %q beside another, or it is no script: a bundle has one script that starts it", key)
+			}
+			b.entry = assetsPrefix + "/" + entry.File
+		}
 	}
-	if info, err := fs.Stat(fsys, noticesName); err == nil && info.Mode().IsRegular() {
+	if b.entry == "" {
+		return nil, errors.New("ui: the manifest of the bundle has no entry (isEntry): nothing would start the page")
+	}
+	if info, err := fs.Lstat(fsys, noticesName); err == nil && info.Mode().IsRegular() {
 		b.notices = true
 	}
 	return b, nil

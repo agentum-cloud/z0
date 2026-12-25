@@ -14,6 +14,8 @@ export type Route =
   | { readonly kind: 'edit'; readonly plural: string; readonly id: string }
   | { readonly kind: 'page'; readonly path: string }
   | { readonly kind: 'missing' }
+  /** A page of the application that is not this person's: the server says so of the address that was asked for. */
+  | { readonly kind: 'refused' }
 
 // A plural or an id is a plain name. A percent sign is not in it, so `%2e%2e` and `%2f` are never read as a segment.
 const NAME = /^[A-Za-z0-9_-]+$/

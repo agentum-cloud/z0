@@ -25,6 +25,8 @@ export const namesOf = perClient(() => {
 
 /** What one record of each list is called in a sentence, "purchase order", by the path of the list, as the menu of this person has it: `<App>` puts it there once. */
 export const onesOf = perClient(() => new Map<string, string>())
+/** What the menu calls each list, by its path. */
+export const titlesOf = perClient(() => new Map<string, string>())
 
 /** The path of the list that a link to it, or to one of its records, is of, whatever root the service put in front: `/quotes`. */
 const listIn = (href: string): string => `/${href.split('/').findLast((part) => part !== '' && !/^[0-9a-f-]{36}$/.test(part)) ?? ''}`

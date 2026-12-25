@@ -92,7 +92,7 @@ function ActionDialog({ job }: { job: Job }) {
         runner.dismiss(job)
       }}
       onClosed={() => {
-        giveBack(job.from)
+        giveBack(job.from, job.key)
       }}
     />
   )
@@ -118,7 +118,7 @@ function ActionFormDialog({ job }: { job: Job }) {
         className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
         onCloseAutoFocus={(event) => {
           event.preventDefault()
-          giveBack(job.from)
+          giveBack(job.from, job.key)
         }}
       >
         <DialogHeader className="min-w-0 text-left">

@@ -3,6 +3,7 @@
 
 import { ArrowDownUp, ChevronLeft, ChevronRight, ChevronsLeft, Inbox, Plus, SearchX, TriangleAlert, X } from 'lucide-react'
 import { type RefObject, use, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Heading } from '../components/heading'
 import { Link } from '../components/link'
 import { Notice } from '../components/notice'
 import { ProblemScreen } from '../components/problem'
@@ -11,13 +12,13 @@ import { Skeleton } from '../components/ui/skeleton'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import { useRoom } from '../lib/use-room'
-import { type Changes, changesOf, latest } from '../logic/changes'
+import { changesOf } from '../logic/changes'
 import { useHypermedia } from '../logic/client'
 import { MAX_COLUMNS, listColumns } from '../logic/columns'
 import { clip } from '../logic/fields'
 import { type Listed, type Place, placeAfter, placesOf, readList } from '../logic/list'
 import { useLoad } from '../logic/load'
-import type { Row } from '../logic/rows'
+import { latestRows } from '../logic/rows'
 import { NOTHING, type Query, nextSort, paramLabel, queryOf, readAddress, setCursor, setSort, sortKeys, sortText, sorting, writeAddress } from '../logic/search'
 import { keep, visitOf } from '../logic/visit'
 import { PrefixContext, type Step, layerOf, navigate, stepNow, toHref, useLocation, useStep } from '../router'
@@ -35,24 +36,18 @@ interface Shown {
 
 const FIRST: readonly Place[] = [{ cursor: '', start: 0 }]
 
-const queryNow =() => new URLSearchParams(window.location.search)
+const queryNow = () => new URLSearchParams(window.location.search)
 
 /** What the last change of this step was, so that the next one of the same thing takes its place in the history: ten letters are one step back. */
 function changeOf(step: Step): unknown {
   return typeof step.note === 'object' && step.note !== null && 'change' in step.note ? step.note.change : undefined
 }
 
-/** The rows with what became of each record since they were read. One that is not there any more is left out; every other stays in its place. */
-function latestRows(changes: Changes, rows: readonly Row[]): readonly Row[] {
-  if (changes.size === 0) return rows
-  return rows.flatMap((row) => {
-    const item = latest(changes, row.item)
-    return item === undefined ? [] : [item === row.item ? row : { key: row.key, item }]
-  })
-}
-
-/** The list of a resource. What it shows is what its address says, and nothing else says it. `title` is what the menu calls the list, and `one` a record of it. */
-export function List({ plural, title, one }: { plural: string; title: string; one: string }) {
+/**
+ * The list of a resource. What it shows is what its address says, and nothing else says it. `title` is what the menu calls the list, and `one` a record of it.
+ * `at` is the path of the page of the application it stands on, whose address then says it; without one the page is the list's own.
+ */
+export function List({ plural, title, one, at }: { plural: string; title: string; one: string; at?: string }) {
   const hm = useHypermedia()
   const visit = visitOf(hm)
   const prefix = use(PrefixContext)
@@ -77,7 +72,7 @@ export function List({ plural, title, one }: { plural: string; title: string; on
   const results = useRef<HTMLDivElement>(null)
   const room = useRoom(root)
   const narrow = room === 'none'
-  useMemory(visit, step, path, address, listed, loaded.state === 'failed', root)
+  useMemory(visit, step, at === undefined ? path : undefined, address, listed, loaded.state === 'failed', root)
 
   // A page that was turned begins at its top, where the focus is too: the button that turned it may be gone. A person who went on to another control
   // (the search box, with letters on their way) keeps the focus there.
@@ -93,7 +88,7 @@ export function List({ plural, title, one }: { plural: string; title: string; on
   }, [listed])
 
   const go = (next: Query, note: object, replace = false) => {
-    const href = toHref(prefix, writeAddress(path, next))
+    const href = toHref(prefix, writeAddress(at ?? path, next))
     if (href === undefined || href === window.location.pathname + window.location.search) return
     const layer = narrow ? layerOf(stepNow()) : undefined
     navigate(href, layer === undefined ? { replace, note } : { replace: true, note: { ...note, layer } }) // all that is changed in the sheet is one step back
@@ -138,33 +133,28 @@ export function List({ plural, title, one }: { plural: string; title: string; on
   const order = can === undefined || basis === undefined || rows.length === 0 ? undefined : sortText(can, basis.fields, query)
   return (
     <section ref={root} className="flex min-w-0 flex-1 flex-col gap-4">
-      <div className="flex min-h-8 items-start justify-between gap-4">
-        <h1 className="min-w-0 text-2xl font-semibold tracking-tight break-words">
-          <bdi>{title}</bdi>
-        </h1>
-        <div className="flex min-h-8 shrink-0 items-center gap-2">
-          {/* it is seldom the order of a column in sight, so no header can say it */}
-          {order !== undefined && (
-            <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
-              <ArrowDownUp aria-hidden="true" className="size-3.5" />
-              {order}
-            </p>
-          )}
-          {!narrow && (
-            <>
-              {/* here and not after the filters, where it stood on a line of its own when they filled theirs */}
-              {filtered && (
-                <Button variant="ghost" size="sm" onClick={reset}>
-                  {t('list.reset')}
-                  <X aria-hidden="true" />
-                </Button>
-              )}
-              {rows.length > 0 && <ColumnMenu columns={columns} visible={visible} onColumn={onColumn} />}
-            </>
-          )}
-          {basis?.create === true && <NewLink plural={plural} one={one} short={narrow} />}
-        </div>
-      </div>
+      <Heading title={title} level={at === undefined ? 1 : 2}>
+        {/* it is seldom the order of a column in sight, so no header can say it */}
+        {order !== undefined && (
+          <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+            <ArrowDownUp aria-hidden="true" className="size-3.5" />
+            {order}
+          </p>
+        )}
+        {!narrow && (
+          <>
+            {/* here and not after the filters, where it stood on a line of its own when they filled theirs */}
+            {filtered && (
+              <Button variant="ghost" size="sm" onClick={reset}>
+                {t('list.reset')}
+                <X aria-hidden="true" />
+              </Button>
+            )}
+            {rows.length > 0 && <ColumnMenu columns={columns} visible={visible} onColumn={onColumn} />}
+          </>
+        )}
+        {basis?.create === true && <NewLink plural={plural} one={one} short={narrow} />}
+      </Heading>
       {basis !== undefined && (basis.first.size > 0 || filtered) && <ListToolbar basis={basis} query={query} change={change} onReset={reset} resets={resets} narrow={narrow} />}
       {leftOut.length > 0 && can !== undefined && <LeftOut names={[...new Set(leftOut.map((name) => paramLabel(can, name)))]} />}
       <div ref={results} data-home tabIndex={-1} className="flex scroll-mt-4 flex-col gap-4 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -195,9 +185,9 @@ export function List({ plural, title, one }: { plural: string; title: string; on
 
 /**
  * Keeps the list as the person leaves it (its rows, how far it was scrolled, the row that was opened) and puts it back when they come back to this step.
- * A list that could not be read (`failed`) is not kept.
+ * A list that could not be read (`failed`) is not kept. `path` is that of a list with a page of its own, to which the records it leads to lead back.
  */
-function useMemory(visit: ReturnType<typeof visitOf>, step: Step, path: string, address: string, listed: Listed | undefined, failed: boolean, root: RefObject<HTMLElement | null>) {
+function useMemory(visit: ReturnType<typeof visitOf>, step: Step, path: string | undefined, address: string, listed: Listed | undefined, failed: boolean, root: RefObject<HTMLElement | null>) {
   const { name } = step
   useLayoutEffect(() => {
     const kept = visit.kept.get(name)
@@ -215,7 +205,7 @@ function useMemory(visit: ReturnType<typeof visitOf>, step: Step, path: string, 
     }
   }, [visit, name, address, root])
   useEffect(() => {
-    visit.last.set(path, { path: address, step })
+    if (path !== undefined) visit.last.set(path, { path: address, step })
     const before = visit.kept.get(step.name)
     if (failed) visit.kept.delete(step.name)
     // (the row that was opened is still the one when the rows were read again behind it)

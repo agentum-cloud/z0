@@ -7,9 +7,11 @@
 // `lib` and `config` never import it. Every file of `src` is in one of these places, so a new place is named here and in CONVENTIONS.md
 // before it is used. The sdk layer is the package `@agentum-cloud/z0-sdk` (`packages/sdk`), and `src/sdk.ts`, which only gives it on.
 const TESTS = '\\.test\\.tsx?$|/__fixtures__/'
+// The build of an application that has pages of its own: it runs in Node, and nothing of the interface imports it.
+const BUILD = '^src/(vite|notices)\\.ts$'
 const SHIPPED = '^(src|packages/sdk)/'
 const BASE = '^src/(lib/|locales/|config\\.ts$|i18n\\.ts$|router\\.ts$)'
-const PLACES = [BASE, '^src/(logic|components|views|shell|pages|__fixtures__)/', '^src/(app|main|registry|sdk)\\.tsx?$', '^src/[^/]+\\.test\\.tsx?$', '^src/(index|theme)\\.css$']
+const PLACES = [BASE, '^src/(logic|components|views|shell|pages|__fixtures__)/', '^src/(app|main|registry|sdk|start|parts|index|vite|notices)\\.tsx?$', '^src/[^/]+\\.test\\.tsx?$', '^src/(index|theme)\\.css$']
 
 /** @type {import('dependency-cruiser').IConfiguration} */
 module.exports = {
@@ -96,11 +98,25 @@ module.exports = {
       to: { path: SHIPPED, pathNot: BASE },
     },
     {
-      name: 'only-main-imports-app',
-      comment: 'app.tsx is the root component: main.tsx mounts it, nothing else reaches up to it.',
+      name: 'only-start-imports-app',
+      comment: 'app.tsx is the root component: start.tsx mounts it, for main.tsx and for an application with pages of its own; nothing else reaches up to it.',
       severity: 'error',
-      from: { path: '^src/', pathNot: ['^src/main\\.tsx$', TESTS] },
+      from: { path: '^src/', pathNot: ['^src/start\\.tsx$', TESTS] },
       to: { path: '^src/app\\.tsx$' },
+    },
+    {
+      name: 'the-public-face-is-imported-by-nothing',
+      comment: 'index.ts is what an application imports; inside, a part is imported from where it is. parts.tsx wraps the views for it, and is above them.',
+      severity: 'error',
+      from: { path: '^src/', pathNot: ['^src/index\\.ts$', TESTS] },
+      to: { path: '^src/(index\\.ts|parts\\.tsx)$' },
+    },
+    {
+      name: 'the-build-is-apart',
+      comment: 'vite.ts and notices.ts run in Node, in the build of an application; nothing that runs in a browser imports them, nor they it.',
+      severity: 'error',
+      from: { path: '^src/', pathNot: [BUILD, TESTS] },
+      to: { path: BUILD },
     },
     {
       name: 'nothing-imports-main',
@@ -125,15 +141,16 @@ module.exports = {
     },
     {
       name: 'no-node-builtin-in-src',
-      comment: 'The bundle runs in a browser; only tests and fixtures read files.',
+      comment: 'The bundle runs in a browser; only tests, fixtures and the build read files.',
       severity: 'error',
-      from: { path: SHIPPED, pathNot: TESTS },
+      from: { path: SHIPPED, pathNot: [TESTS, BUILD] },
       to: { dependencyTypes: ['core'] },
     },
     {
       name: 'no-dev-dependency-in-shipped-code',
+      comment: 'What the build needs (Vite, Tailwind) is a peer of the package, and a development dependency here.',
       severity: 'error',
-      from: { path: SHIPPED, pathNot: TESTS },
+      from: { path: SHIPPED, pathNot: [TESTS, BUILD] },
       to: { dependencyTypes: ['npm-dev'] },
     },
     {

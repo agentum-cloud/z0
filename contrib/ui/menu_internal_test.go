@@ -61,7 +61,7 @@ func TestAMenuQuestionThatFailsIsLoggedAndOnlyThen(t *testing.T) {
 		}
 		return fmt.Errorf("the rules say no: %w", z0.ErrForbidden)
 	}
-	if menus := menusAs(t.Context(), z0.Principal{Actor: "alice@example.com"}, entries, ask); len(menus) != 0 {
+	if menus := menusOf(shownTo(t.Context(), z0.Principal{Actor: "alice@example.com"}, entries, ask)); len(menus) != 0 {
 		t.Errorf("the menu is %+v; want nothing, every question failed or was refused", menus)
 	}
 	if len(record.rows) != 1 || record.lvls[0] != slog.LevelWarn || !strings.Contains(record.rows[0], "resource=ui_theme") {
@@ -79,7 +79,7 @@ func TestAMenuQuestionThatFailsIsLoggedAndOnlyThen(t *testing.T) {
 	record.rows, record.lvls = nil, nil
 	yes := func(context.Context, z0.Request, z0.Principal) error { return nil }
 	want := []menuConfig{{Links: []linkConfig{entries[0].link}}, {System: true, Links: []linkConfig{entries[1].link}}}
-	if menus := menusAs(t.Context(), z0.Principal{Actor: "alice"}, entries, yes); !reflect.DeepEqual(menus, want) || len(record.rows) != 0 {
+	if menus := menusOf(shownTo(t.Context(), z0.Principal{Actor: "alice"}, entries, yes)); !reflect.DeepEqual(menus, want) || len(record.rows) != 0 {
 		t.Errorf("an answer of yes gave the menu %+v and the log %q; want %+v and no log", menus, record.rows, want)
 	}
 }

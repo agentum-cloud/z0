@@ -274,7 +274,7 @@ export const runnerOf = perClient((hm: Hypermedia) => {
   function finish(job: Job, now: Doc | undefined): void {
     drop(job)
     say(job, now)
-    giveBack(job.from)
+    giveBack(job.from, job.key)
     if (job.action.makes === undefined) void showOnce(now, job.target.fields)
     job.action.then?.()
   }

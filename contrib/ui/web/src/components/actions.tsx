@@ -91,9 +91,38 @@ export const FOOT = 'sticky bottom-0 z-10 -mx-4 -mb-4 border-t bg-background px-
 /** The most actions that have a button of their own on a record; what takes the record away never has one. */
 const BUTTONS = 2
 
+interface ActionButtonProps {
+  target: Target
+  action: Action
+  running: Job | undefined
+  size: 'sm' | 'default' | 'lg'
+  variant: 'default' | 'outline'
+  className: string
+}
+
+/** An action that has a button of its own. */
+function ActionButton({ target, action, running, size, variant, className }: ActionButtonProps) {
+  const { press } = runnerOf(useHypermedia())
+  const own = running?.action.name === action.name
+  return (
+    <Button
+      variant={variant}
+      size={size}
+      aria-disabled={running !== undefined}
+      className={cn(WAITING, className)}
+      onClick={(event) => {
+        // (a double click presses the button that the answer to the first click has put in its place)
+        if (event.detail < 2) press(target, action, event.currentTarget)
+      }}
+    >
+      {own && <LoaderCircle aria-hidden="true" className="animate-spin" />}
+      <bdi className="truncate">{own ? t('action.running') : words(action)}</bdi>
+    </Button>
+  )
+}
+
 /** The actions of a record: the first two as buttons, the others in a menu. With `bar`, a phone's, they stand at the foot of the window, where a thumb is. */
 export function RecordActions({ target, bar }: { target: Target; bar: boolean }) {
-  const { press } = runnerOf(useHypermedia())
   const running = useRunning(target)
   const actions = actionsOf(target.doc)
   if (actions.length === 0) return null
@@ -102,27 +131,36 @@ export function RecordActions({ target, bar }: { target: Target; bar: boolean })
   const waits = waitsOf(target.doc).length > 0 // (what the record is there for is to be asked for first: no other action takes its place)
   return (
     <div data-over={bar} className={cn('flex items-center gap-2', bar && [FOOT, 'mt-auto'])}>
-      {first.map((action, i) => {
-        const own = running?.action.name === action.name
-        return (
-          <Button
-            key={action.name}
-            variant={i === 0 && !action.asks && !waits ? 'default' : 'outline'}
-            size={bar ? 'lg' : 'default'}
-            aria-disabled={running !== undefined}
-            className={cn(WAITING, 'min-w-24', bar && 'min-w-0 flex-1')}
-            onClick={(event) => {
-              // (a double click presses the button that the answer to the first click has put in its place)
-              if (event.detail < 2) press(target, action, event.currentTarget)
-            }}
-          >
-            {own && <LoaderCircle aria-hidden="true" className="animate-spin" />}
-            <bdi className="truncate">{own ? t('action.running') : words(action)}</bdi>
-          </Button>
-        )
-      })}
+      {first.map((action, i) => (
+        <ActionButton
+          key={action.name}
+          target={target}
+          action={action}
+          running={running}
+          variant={i === 0 && !action.asks && !waits ? 'default' : 'outline'}
+          size={bar ? 'lg' : 'default'}
+          className={cn('min-w-24', bar && 'min-w-0 flex-1')}
+        />
+      ))}
       {rest.length > 0 && <ActionMenu target={target} actions={rest} running={running} label={t('action.more')} size={bar ? 'icon-lg' : 'icon'} variant="outline" className={bar ? 'ml-auto' : undefined} />}
     </div>
+  )
+}
+
+/** The actions of a record that is one of many beside each other: the first as a button, and the edit and the others in the menu a row has. */
+export function CardActions({ target, name, path }: { target: Target; name: string; path: string }) {
+  const running = useRunning(target)
+  const actions = actionsOf(target.doc)
+  const first = actions.find((action) => !action.removes)
+  const rest = actions.filter((action) => action !== first)
+  const edit = editOf(target.doc) === undefined ? undefined : `${path}/edit`
+  if (first === undefined && rest.length === 0 && edit === undefined) return null
+  return (
+    // (it has the focus when the button of an action went with the action: lib/focus.ts)
+    <fieldset aria-label={t('action.row', { name })} data-record={link(target.doc, 'self')} tabIndex={-1} className="flex items-center justify-between gap-2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      {first === undefined ? <span /> : <ActionButton key={first.name} target={target} action={first} running={running} variant="outline" size="sm" className="min-w-0" />}
+      {(rest.length > 0 || edit !== undefined) && <ActionMenu target={target} actions={rest} edit={edit} running={running} label={t('action.row', { name })} size="icon-sm" variant="ghost" className="text-muted-foreground" />}
+    </fieldset>
   )
 }
 

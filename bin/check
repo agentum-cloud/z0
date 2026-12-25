@@ -29,7 +29,8 @@
 #   bin/check --web            the web package (contrib/ui/web), no Go, no PostgreSQL: pnpm run web (tsc, oxlint, eslint, dependency-cruiser,
 #                              knip, jscpd, the tests), the production build made twice into temporary folders and compared byte for byte
 #                              (scripts/repro.sh), and the production licences against the list MIT, ISC, Apache-2.0, BSD-2/3, 0BSD
-#                              (scripts/licenses.mjs). It needs node_modules there (pnpm install --frozen-lockfile). The full gate runs
+#                              (scripts/licenses.mjs), and the two npm packages, packed, in an app outside the tree that builds a page of its own,
+#                              examples/ui-page, whose committed build it must be (scripts/consumer.mjs). It needs node_modules there (pnpm install --frozen-lockfile). The full gate runs
 #                              it too, when contrib/ui/web/node_modules exists, and prints "web: skipped" when it does not. Z0_WEB=1 (a merge
 #                              gate sets it) makes a missing node_modules a failure, not a skip.
 #   bin/check --web-e2e [chromium | webkit]
@@ -37,7 +38,8 @@
 #                              the PostgreSQL of the tests (TestTheAppInABrowser of examples/orders), used by Playwright: the policy, the console, axe,
 #                              the geometry, the theme (in Chromium), the keyboard, every link and button of the shell; then the sign-in of
 #                              contrib/identity in front of the pages (TestTheSignInInABrowser of examples/identity), and the rules and the approvals of
-#                              a whole app (TestTheRulesInABrowser of examples/erp). It needs node_modules and the browsers (pnpm exec playwright install chromium webkit); without them it says so and is skipped, and Z0_WEB=1 makes that
+#                              a whole app (TestTheRulesInABrowser of examples/erp), and a page of an app's own (TestTheBoardInABrowser of
+#                              examples/ui-page). It needs node_modules and the browsers (pnpm exec playwright install chromium webkit); without them it says so and is skipped, and Z0_WEB=1 makes that
 #                              a failure. The full gate runs it too, after the tests; CI runs each browser on a machine of its own.
 #
 # Every step prints its name when it starts and its seconds when it ends, and the gate prints its total: the cheap static steps come first,
@@ -87,6 +89,7 @@ web() {
 	step "web (tsc, oxlint, eslint, dependency-cruiser, knip, jscpd, tests)"; (cd contrib/ui/web && pnpm run web)
 	step "web build twice, byte compare";                                    (cd contrib/ui/web && pnpm run repro)
 	step "web production licences";                                          (cd contrib/ui/web && pnpm run licenses)
+	step "web packages in an app outside, examples/ui-page";                  (cd contrib/ui/web && pnpm run consumer)
 }
 if [ "$web" = 1 ]; then
 	web
@@ -157,6 +160,7 @@ web_e2e() {
 			(export Z0_WEB_E2E=1 Z0_WEB_BROWSER="$b"; runnamed "web browser tests in $b" tests examples/orders TestTheAppInABrowser)
 			(export Z0_WEB_E2E=1 Z0_WEB_BROWSER="$b"; runnamed "web browser tests of the sign-in in $b" tests examples/identity TestTheSignInInABrowser)
 			(export Z0_WEB_E2E=1 Z0_WEB_BROWSER="$b"; runnamed "web browser tests of the rules in $b" tests examples/erp TestTheRulesInABrowser)
+			(export Z0_WEB_E2E=1 Z0_WEB_BROWSER="$b"; runnamed "web browser tests of a page of an app's own in $b" tests examples/ui-page TestTheBoardInABrowser)
 		done
 		limit=
 	elif [ "${Z0_WEB:-}" = 1 ]; then
@@ -191,7 +195,7 @@ if [ -n "$pkg" ]; then
 fi
 # the nested modules whose tests run (each is a module of its own: ./... of the root does not reach them, and z0 must not depend on a JOSE
 # library); examples/oidc-keycloak is built and vetted, never run (e2e.sh needs docker); examples/identity has its own steps below
-tmods="internal/z0vet contrib/identity contrib/settings contrib/audit contrib/mail contrib/storage-s3 contrib/ui examples/frontend-server examples/orders examples/outbox examples/pos-mcp examples/refund examples/settings-approval examples/memberships examples/relations examples/saas examples/erp"
+tmods="internal/z0vet contrib/identity contrib/settings contrib/audit contrib/mail contrib/storage-s3 contrib/ui examples/frontend-server examples/ui-page examples/orders examples/outbox examples/pos-mcp examples/refund examples/settings-approval examples/memberships examples/relations examples/saas examples/erp"
 # preflight: the eight cheap tests that fail first (the layer rule, the stability pin, the Go API golden, the OpenAPI and
 # the three DDL goldens, identity's SQL file in the example), about 5 s and no PostgreSQL, run before any step that costs minutes. A test that was
 # renamed would drop out silently (go test -run that matches nothing passes), so each of the eight must pass (runnamed; a renamed one: update the list here).

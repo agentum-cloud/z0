@@ -4,8 +4,8 @@
   "ignoreIssues": { "src/components/ui/**": ["exports"] },
   "workspaces": {
     ".": {
-      "entry": ["src/main.tsx", "src/sdk.ts", "src/**/*.test.{ts,tsx}", "eslint-rules/index.js", "eslint-rules/*.test.js", "e2e/*.spec.ts"],
-      "project": ["src/**/*.{ts,tsx,css}", "e2e/*.ts", "eslint-rules/*.js"]
+      "entry": ["src/main.tsx", "src/sdk.ts", "scripts/*.mjs", "src/**/*.test.{ts,tsx}", "eslint-rules/index.js", "eslint-rules/*.test.js", "e2e/*.spec.ts"],
+      "project": ["src/**/*.{ts,tsx,css}", "e2e/*.ts", "eslint-rules/*.js", "scripts/*.mjs"]
     },
     "packages/sdk": {
       "entry": ["src/**/*.test.ts"],

@@ -45,16 +45,21 @@ func (InvoiceRow) Comment() string { return invoiceComment }
 func (MemoRow) Comment() string    { return memoComment }
 func (NoteRow) Comment() string    { return noteComment }
 
-// menuSeed is a table for each resource: a get and a list are allowed to the people the condition names.
+// menuSeed is a table for each resource: a get and a list are allowed to the people the condition names, and what they made is theirs to do anything with,
+// a memo and an order alone.
 func menuSeed(t *testing.T) []byte {
 	t.Helper()
 	signedIn := `{"field":"$actor.present","eq":true}`
 	billing := `{"field":"$request.scopes","has":"invoice_rows:list"}`
 	var entries []string
 	for resource, who := range map[string]string{"order_row": signedIn, "invoice_row": billing, "memo_row": signedIn, "note_row": signedIn} {
+		own := ""
+		if resource == "memo_row" || resource == "order_row" {
+			own = `,{"key":"own","when":{"field":"created_by","eq":{"ref":"$actor.id"}},"then":{"effect":"allow"}}`
+		}
 		entries = append(entries, fmt.Sprintf(`{"name":"menu-%s","resource":"%s","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],`+
-			`"default":{"effect":"deny"},"rows":[{"key":"reads","when":{"all":[%s,{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}]}}`,
-			resource, resource, who))
+			`"default":{"effect":"deny"},"rows":[{"key":"reads","when":{"all":[%s,{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}%s]}}`,
+			resource, resource, who, own))
 	}
 	return []byte("[" + strings.Join(entries, ",") + "]")
 }

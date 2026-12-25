@@ -25,7 +25,7 @@
     { "group": "Operations", "system": false, "links": [{ "path": "/purchase_orders", "label": "Purchase orders", "one": "purchase order" }] },
     { "group": "", "system": true, "links": [{ "path": "/decisions", "label": "Decisions", "one": "decision" }] }
   ],
-  "pages": [{ "path": "/reports", "title": "Reports", "need": { "resource": "purchase_order", "action": "list" }, "component": "reports" }],
+  "pages": [{ "path": "/reports", "title": "Reports" }],
   "slots": [{ "name": "shell.header.end", "components": ["clock"] }],
   "labels": { "Header": "Header", "Notes": "Notes" }
 }

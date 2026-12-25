@@ -15,6 +15,8 @@ A module of its own (`github.com/agentum-cloud/z0/contrib/ui`) so that z0 core g
 | `WithLogout(href)` | the path of the application that a GET opens to sign out (identity's `/end_session`); the shell draws it as a plain link. None by default; `New` refuses a value that is not an absolute clean path of the application. |
 | `WithAccount(href)` | the path of the application where a person looks after their own account (identity's `/account`): the line "Your account" of the menu. None by default; checked as `WithLogout` is. |
 | `WithName(name)`, `WithBreakpoint(px)` | what the application is called (default: the last word of the path of the program's Go module) and the width under which the menu is a sheet (default 768). |
+| `Page(path, title, Need(resource, op))` | a page of the application's own, for whoever the rules allow op on resource (`z0.OpList` or `z0.OpCreate`); no `Need` is an error. |
+| `Bundle(fsys)` | the application's own build, by the Vite preset of `@agentum-cloud/z0-ui`, in the place of the embedded one; checked by `New`. |
 | `(*UI).Plugin()` | what the application gives `z0.New`: `Plugin.Pages` at the prefix, and a public `Route` for the files of the bundle under `/app-assets/`. |
 
 The bundle is `dist/` (the build of `web/`, committed; `dist.hash` is the hash of its sources and `TestTheBundleIsTheBuildOfTheSources` fails when they moved on; `dist.sums` is the SHA-256 of each file, and `dist/THIRD-PARTY-NOTICES.txt`, written by the build from the lockfile, carries the licences of the code the bundle ships and is served at `/app-assets/THIRD-PARTY-NOTICES.txt`). The config of the page is `testdata/config.golden.json` on both sides. See [docs/ui.md](../../docs/ui.md), "The pages".

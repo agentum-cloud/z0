@@ -5,7 +5,7 @@ For a developer whose front end lives in a repository of its own.
 An app on z0 may have no user interface, z0's, your own, or two: a shop for customers and a back office for staff. All of them meet the
 same rules, because the rules are in the API and not in a screen.
 
-[`contrib/ui`](ui.md) is a module you add; today its screens read and do not write. `/_explorer` is a page for
+[`contrib/ui`](ui.md) is a module you add: it draws every list, record and form, and takes the few screens you write yourself. `/_explorer` is a page for
 developers: `z0.WithoutExplorer()` leaves it out.
 
 ## Which shape
@@ -14,7 +14,7 @@ developers: `z0.WithoutExplorer()` leaves it out.
 |---|---|---|
 | **A server of the front end in the middle**: Next.js, TanStack Start and the like, or a small Node server | A confidential client. That server keeps the tokens and calls the API; the API may be on any host | Works, and is the one we recommend: below |
 | A mobile or desktop app | A public client, and code with PKCE in the system's browser ([RFC 8252](https://www.rfc-editor.org/rfc/rfc8252)) | Works: [identity.md](identity.md#the-authorization-server) |
-| Pages the app itself serves: z0 UI, or your bundle in a plugin (`z0.Plugin.Pages`) | `id.Session()` of `contrib/identity` | Works, with a cookie read under their prefix alone (`/app/api`) ([identity.md](identity.md#the-pages-of-your-application-z0-ui)) |
+| Pages the app itself serves: z0 UI, with [a page of your own](ui.md#a-page-of-your-own) in it or not, or your bundle in a plugin (`z0.Plugin.Pages`) | `id.Session()` of `contrib/identity` | Works, with a cookie read under their prefix alone (`/app/api`) ([identity.md](identity.md#the-pages-of-your-application-z0-ui)) |
 | A page on the origin of the API, behind a proxy | A proxy that sends a path such as `/api` to z0; an address of its own for the sign-in pages, which are at the root of the issuer's host; a public client with PKCE | The calls work, with the token in the page, where an injected script can read it. The sign-in was not run in this form. No session cookie |
 | A page on another origin that calls the API itself | CORS on the API | **Does not work.** z0 answers no CORS for the API, and `Z0_TRUSTED_ORIGINS` lifts only z0's own check of a write. Use the first shape |
 
