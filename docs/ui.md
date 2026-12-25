@@ -90,7 +90,7 @@ An action begins with a press and with nothing else: no address, no `#` and no s
 | `Date`, `Time` | the date input of the browser; a time is by the person's own clock, whose zone is said |
 | an edge (`z0.To`) | the record, found by a part of its name as in the filter of a list. A record the person may not read is "Unavailable"; no id is shown |
 | `File` | what it takes and how large is said, and looked at, before it is sent; it is sent as soon as it is chosen |
-| `Secret()` | the input of its type, which hides what is typed until the person asks to see it. The browser is told to keep nothing of it and to check no spelling. What is stored is never shown: left empty, it stays. What is typed in a secret `JSON` is merged into what is there, and the form says so |
+| `Secret()` | the input of its type, which hides what is typed until the person asks to see it: on the screen, not from a screen reader, which may say it aloud. The browser is told to keep nothing of it and to check no spelling. What is stored is never shown: left empty, it stays. What is typed in a secret `JSON` is merged into what is there, and the form says so |
 | `Label`, `Comment` | the label, and the sentence under the field. Write one where a person would ask |
 
 A form is called by the name of the resource: "New purchase order" for the type `PurchaseOrder`. The field that names the record comes first, then the records it names, then the others in the order you declared them. A field that may be left out is called "optional"; one with a `Default` begins with it and is not called required, nor is one that a Hook fills in.
@@ -106,7 +106,7 @@ A form is called by the name of the resource: "New purchase order" for the type 
 | somebody else changed the record first (412) | what they changed is in the form now, and what was typed stays. A field that both have changed shows the two side by side, to choose from. Nothing is sent before the person sends it |
 | a field may not be written any more, or the form is not offered | what was typed in it, with a button to copy it, for as long as the page is open |
 | the session has ended | the way to the login, and after it the same form with what was typed; the dialog of an action opens again |
-| the answer was lost, or there is no connection | that nobody knows whether it was done, and the same button, which sends the same request with the same `Idempotency-Key`: it is done once at most, after a load of the page, a new sign-in or a refusal by something in front of the service too |
+| the answer was lost, or there is no connection | that nobody knows whether it was done, and the same button, which sends the same request with the same `Idempotency-Key`: it is done once at most, after a load of the page, a new sign-in or a refusal by something in front of the service too. When the text was changed since, or a day has passed, it is another request, and the page that comes back says to look first |
 | Back, a link, "Cancel" or Escape by mistake, the tab closed | a question, only when something was typed |
 
 A draft is kept while the page is away, in the storage of that one tab of the browser (`sessionStorage`): the texts of the form, never a secret and never a file, which have to be given again. It is read by the person who typed it and by nobody else: it goes when they sign out, and when another person opens the page. It ends with the tab, but a browser that opens a closed tab again ("Reopen closed tab") gives the storage of the tab back, and the draft with it. On a shared computer, sign out.

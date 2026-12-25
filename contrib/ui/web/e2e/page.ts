@@ -17,13 +17,16 @@ interface Watch {
   readonly forgive: (line: RegExp) => void
 }
 
+/** WebKit says that it does not know this key of the viewport and goes on without it (on Linux in the console); Chromium on a phone needs it. */
+const UNKNOWN_KEY = 'Viewport argument key "interactive-widget" not recognized and ignored.'
+
 export const test = base.extend<{ watch: Watch }>({
   watch: [
     async ({ page }, use) => {
       const seen: string[] = []
       const forgiven: RegExp[] = []
       page.on('console', (message) => {
-        if (message.type() === 'error') seen.push(`console: ${message.text()}`)
+        if (message.type() === 'error' && message.text() !== UNKNOWN_KEY) seen.push(`console: ${message.text()}`)
       })
       page.on('pageerror', (error) => {
         seen.push(`script: ${error.message}`)
@@ -438,7 +441,10 @@ export const SCREENS: readonly Screen[] = [
       await open(page, 'lan', '/claims/new')
       for (const [label, text] of [['Parcels', '0'], ['Amount claimed', '1,5'], ['Parts', '{"a": 1,']] as const) await field(page, label).fill(text)
       await send(page, 'Create')
-      await expect(page.getByText('Fill this in.')).toHaveCount(2)
+      for (const label of ['Number', 'Shop']) {
+        await expect(field(page, label)).toHaveValue('') // (nothing of another form is in it)
+        await expect(field(page, label)).toHaveAccessibleDescription(/Fill this in\.$/)
+      }
       await expect(field(page, 'Number')).toBeFocused()
     },
   },

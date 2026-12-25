@@ -16,7 +16,7 @@ import { useHypermedia } from '../logic/client'
 import { PersonContext, draftOf, dropDraft, isHidden, keepDraft } from '../logic/drafts'
 import { clip, fieldLabel, fieldOf } from '../logic/fields'
 import { type Held, type Operation, type Values, bodyOf, changedIn, join, placed, resolverOf, slotOf, slotsOf, valuesOf } from '../logic/form'
-import { type Sent, isOf, runnerOf } from '../logic/run'
+import { type Sent, isAgain, runnerOf } from '../logic/run'
 import { guardLeaving } from '../router'
 import { type Control, type Doc, type FieldDoc, type WriteMethod, link } from '../sdk'
 import { type Clash, FormField } from './form-field'
@@ -113,7 +113,7 @@ export function Form({ draft, operation, name = '', fields, doc, shown = fields,
     const doubt = sent?.doubt === true && (typed || sent.hidden || operation === 'create' || operation === 'action')
     // (a draft that says nothing which the record does not hold is none)
     if (!typed && left.length === 0 && !doubt) return { first, values: first, theirs: {}, lost: {} }
-    return { ...joined, sent, notice: { kind: 'draft', left, lost: !doubt ? undefined : isOf(sent, control) ? 'safe' : 'look' } }
+    return { ...joined, sent, notice: { kind: 'draft', left, lost: !doubt ? undefined : isAgain(sent, control, () => bodyOf(operation, slots, joined.first, joined.values, doc)) ? 'safe' : 'look' } }
   })
   const [first, setFirst] = useState<Values>(start.first)
   const [clashes, setClashes] = useState(() => clashesOf(start.theirs, start.values))

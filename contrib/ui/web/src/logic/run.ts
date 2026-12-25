@@ -49,12 +49,26 @@ export interface Sent {
   readonly doubt: boolean
   /** It holds a secret or a file, which no storage may keep. */
   readonly hidden: boolean
+  /** When it was sent, by the clock of the browser. */
+  readonly at: number
 }
 
 const requestOf = (control: Control<WriteMethod>, body: unknown): string => JSON.stringify([control.method, control.href, control.headers ?? {}, body])
 
-/** Whether a request was one of this control as it is now: for another version of the record it would be another request. */
-export const isOf = ({ request }: Sent, control: Control<WriteMethod>): boolean => request.startsWith(requestOf(control, 0).slice(0, -2))
+/** How long the service remembers a key (docs/hypermedia.md section 6). */
+const REMEMBERED_MS = 24 * 3_600_000
+
+/**
+ * Whether what would be sent now is that request again, with a key the service still knows: with another body, or for another version of the record, it is
+ * not. Nor is it when no body can be made of what was typed since.
+ */
+export function isAgain({ request, at }: Sent, control: Control<WriteMethod>, body: () => unknown): boolean {
+  try {
+    return Date.now() - at < REMEMBERED_MS && request === requestOf(control, body())
+  } catch {
+    return false
+  }
+}
 
 /** One write, and what is known of it. */
 interface Sending {
@@ -201,7 +215,7 @@ export const runnerOf = perClient((hm: Hypermedia) => {
     const request = requestOf(control, body)
     const before = sent.current?.request === request ? sent.current : undefined
     const draft = newDraft(before?.key)
-    const now = (doubt: boolean): Sent => ({ key: draft.key, request, doubt, hidden })
+    const now = (doubt: boolean): Sent => ({ key: draft.key, request, doubt, hidden, at: before?.at ?? Date.now() })
     sent.current = now(true)
     let result: Result<Doc | undefined> | undefined
     try {
@@ -266,12 +280,14 @@ export const runnerOf = perClient((hm: Hypermedia) => {
    * record when the action is not offered any more, or none when the record is not there; undefined when it is open, or when nobody could say.
    */
   async function resume(self: string, name: string): Promise<readonly FieldDoc[] | undefined> {
+    const page = window.location.pathname
     let read: Result<Doc>
     try {
       read = await hm.get(self)
     } catch {
       return undefined
     }
+    if (window.location.pathname !== page) return undefined // the person has gone on
     if (!read.ok) return [GONE, 'forbidden'].includes(read.problem.code) ? [] : undefined
     const { data: doc } = read
     const fields = doc._fields ?? []

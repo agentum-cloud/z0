@@ -741,6 +741,37 @@ describe('what was typed', () => {
     expect(again.keys()).toEqual(first.keys())
   })
 
+  it('and changed since it was sent, or sent more than a day ago, is another request: the page says to look first', async () => {
+    const lost = async () => {
+      open(NEW, { write: cut })
+      await type('Number', 'SO-9')
+      await customer('ad', 'Ada')
+      await press('Create')
+      await screen.findByRole('alert')
+    }
+    const saysToLook = async () => {
+      pageGoes()
+      open(NEW)
+      const { textContent } = await screen.findByRole('note')
+      expect(textContent).toContain('Look whether it was done before you send it again')
+      expect(textContent).not.toContain('It is safe to send again')
+      cleanup()
+      window.sessionStorage.clear()
+    }
+    await lost()
+    await type('Number', 'SO-9 b')
+    await saysToLook()
+
+    const { now } = Date
+    try {
+      await lost()
+      Date.now = () => now() + 25 * 3_600_000 // the service has forgotten the key
+      await saysToLook()
+    } finally {
+      Date.now = now
+    }
+  })
+
   it('meets the record as it is when the page comes back, as two people meet', async () => {
     open(EDIT)
     await type(/^Total/, '12')
@@ -823,6 +854,18 @@ describe('an action that takes values', () => {
     fireEvent.click(within(over).getByRole('button', { name: 'Close' }))
     await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull() })
     expect(window.sessionStorage.length).toBe(0)
+  })
+
+  it('is not opened again over another page, when the person has gone on before its record was read', async () => {
+    open(`/orders/${id}`, { read: () => shipped })
+    fireEvent.click(await button('Return…'))
+    await type(/^Return reason/, 'Broken')
+    pageGoes()
+    open(`/orders/${id}`, { read: () => shipped })
+    act(() => { navigate('/app/customers') })
+    await screen.findByRole('heading', { level: 1, name: 'Customers' })
+    await settled(50)
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 })
 

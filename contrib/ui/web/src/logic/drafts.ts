@@ -45,7 +45,7 @@ const texts = (value: unknown): Values => (typeof value === 'object' && value !=
 
 function sentIn(value: unknown): Sent | undefined {
   if (typeof value !== 'object' || value === null || !('key' in value) || !('request' in value)) return undefined
-  return { key: String(value.key), request: String(value.request), doubt: 'doubt' in value && value.doubt === true, hidden: 'hidden' in value && value.hidden === true }
+  return { key: String(value.key), request: String(value.request), doubt: 'doubt' in value && value.doubt === true, hidden: 'hidden' in value && value.hidden === true, at: 'at' in value ? Number(value.at) : 0 }
 }
 
 function readKept(): Kept | undefined {
