@@ -36,7 +36,7 @@ not see it.
 
 There is no handler, no SQL and no permission check to write. z0 serves the API from the first two.
 
-`DEV_LOGIN=1` is a trial login **with no password**, for your own machine only. Step 7 replaces it.
+`DEV_LOGIN=1` is a trial login **with no password**, for your own machine only: never put a proxy or a tunnel in front of it. Step 7 replaces it.
 
 ## 2. Say what can happen
 
@@ -94,12 +94,13 @@ they wrote. Replace `policy/seed.json`:
       {"field": "$request.action", "eq": "approve"},
       {"field": "$request.writers", "intersects": {"set": [{"ref": "$actor.id"}, {"ref": "$actor.via"}]}}]}},
     {"key": "signed-in", "then": {"effect": "allow"}, "when": {"all": [
-      {"field": "$actor.present", "eq": true},
+      {"field": "$request.kind", "in": ["person", "agent"]},
       {"field": "$request.action", "in": ["create", "get", "list", "patch", "approve"]}]}}
   ]}}]
 ```
 
-A row has a name, a condition and an effect. A `deny` row wins over every `allow` row.
+A row has a name, a condition and an effect. A `deny` row wins over every `allow` row. The row `signed-in` admits every person who signs in,
+and an AI that works for one: right for the two of them, and too much for a real app.
 
 The table in the database lacks the new column. While you learn, make the database again: stop the app with Ctrl-C, then
 
@@ -147,11 +148,11 @@ Bob approved 150. Nothing stops Ann from making it 900 now:
 as ann -X PATCH localhost:8080/invoices/$ID -H 'If-Match: "2"' -d '{"amount": "900.00"}' | jq .amount
 ```
 
-Put this row first in the `rows` of `policy/seed.json`:
+What is decided should stay. Put this row first in the `rows` of `policy/seed.json`, with a comma after it:
 
 ```json
-{"key": "approved-stays", "then": {"effect": "deny"}, "when": {"all": [
-  {"field": "$request.action", "in": ["patch", "cancel"]}, {"field": "$old.status", "eq": "approved"}]}}
+{"key": "decided-stays", "then": {"effect": "deny"}, "when": {"all": [
+  {"field": "$request.action", "in": ["patch", "cancel"]}, {"field": "$old.status", "in": ["approved", "cancelled"]}]}}
 ```
 
 The file is only the first table of a new database. The rules in force are data in the running app, and Ann owns them (`init --owner ann`).
@@ -160,8 +161,8 @@ She saves a new version, then puts it in force:
 ```sh
 TABLE=$(as ann 'localhost:8080/decisions?name=invoices' | jq -r '.items[0].id')
 use_rules() {
-  new=$(jq --arg t "$TABLE" '{decision_id: $t, table: .[0].table}' policy/seed.json |
-    as ann localhost:8080/decision_versions -d @- | jq -r .id)
+  saved=$(jq --arg t "$TABLE" '{decision_id: $t, table: .[0].table}' policy/seed.json | as ann localhost:8080/decision_versions -d @-)
+  new=$(printf '%s' "$saved" | jq -er .id) || { printf '%s\n' "$saved"; return 1; } # not saved: the answer says why
   now=$(as ann localhost:8080/decisions/$TABLE | jq .version)
   as ann -X POST localhost:8080/decisions/$TABLE/activate -H "If-Match: \"$now\"" -d "{\"active_version_id\": \"$new\"}"
 }
@@ -175,7 +176,7 @@ as ann -X PATCH localhost:8080/invoices/$ID -H 'If-Match: "3"' -d '{"amount": "1
 ```
 
 ```json
-"approved-stays"
+"decided-stays"
 ```
 
 A version is never edited. To go back, activate an older one. Bob cannot do any of this. More: [policy](policy.md).
@@ -198,17 +199,20 @@ a real one says `"72h"`, and the wait survives a restart.
 
 ```sh
 FLOW=$(as ann localhost:8080/flows -d '{"name": "cancel-late", "title": "Cancel what nobody approves"}' | jq -r .id)
-V=$(jq --arg f "$FLOW" '{flow_id: $f, definition: .}' flow.json | as ann localhost:8080/flow_versions -d @- | jq -r .id)
-as ann -X POST localhost:8080/flows/$FLOW/activate -H 'If-Match: "1"' -d "{\"active_version_id\": \"$V\"}"
-echo $FLOW
+use_flow() {
+  new=$(jq --arg f "$FLOW" '{flow_id: $f, definition: .}' flow.json | as ann localhost:8080/flow_versions -d @- | jq -r .id)
+  now=$(as ann localhost:8080/flows/$FLOW | jq .version)
+  as ann -X POST localhost:8080/flows/$FLOW/activate -H "If-Match: \"$now\"" -d "{\"active_version_id\": \"$new\"}"
+}
+use_flow
 ```
 
-A workflow has no rights of its own. It needs a row, like anyone else. Add this one to `rows`, with the id you just saw, and run
-`use_rules` again:
+A workflow has an account of its own, and no rights: it is no person and no agent, so the row `signed-in` does not admit it. Add this row
+to `rows`, and run `use_rules` again:
 
 ```json
 {"key": "cancel-late", "then": {"effect": "allow"}, "when": {"all": [
-  {"field": "$actor.id", "eq": "THE-ID-OF-THE-FLOW"}, {"field": "$request.action", "eq": "cancel"}]}}
+  {"field": "$actor.id", "eq": {"flow": "cancel-late"}}, {"field": "$request.action", "in": ["get", "cancel"]}]}}
 ```
 
 Create an invoice, wait half a minute, and look:
@@ -223,7 +227,13 @@ as ann 'localhost:8080/invoices?number=A-2' | jq '.items[0].status'
 "cancelled"
 ```
 
-`/flow_runs` and `/flow_steps` show what each run did. More: [flows](flow.md).
+`/flow_runs` and `/flow_steps` show what each run did. Now give the wait its real length, or it cancels what you make in the next step:
+
+```sh
+sed -i.bak 's/"20s"/"72h"/' flow.json && use_flow
+```
+
+More: [flows](flow.md).
 
 ## 6. Let an AI agent in
 
@@ -243,7 +253,7 @@ An agent of Bob could approve Ann's invoice. If only a person may, say so. Add t
   {"field": "$request.action", "eq": "approve"}, {"field": "$request.kind", "ne": "person"}]}}
 ```
 
-z0 knows an agent by the door it comes through. An AI that holds a person's own token and calls the API directly passes for that person
+z0 knows an agent by the door it comes through, or by the key that was made for it. An AI that holds a person's own token and calls the API directly passes for that person
 ([who is calling](auth.md#who-is-calling-the-kind)). More: [MCP](mcp.md).
 
 An agent can also write the app with you. `z0 init` left an `AGENTS.md` that leads it to the [guide](../AGENTS.md) of your version.
@@ -251,12 +261,14 @@ An agent can also write the app with you. `z0 init` left an `AGENTS.md` that lea
 ## 7. Before you serve anyone
 
 1. **Sign-in.** Delete `dev.go` and its call in `main.go`. Then either connect the [identity provider](auth.md) you have, or add
-   [users, passkeys and API keys](identity.md) to the app.
-2. **Migrations.** Do not drop a database that holds data. `go run . migrate diff NAME` writes the SQL of a change, and you apply it with the
-   tool of your team ([migrations](schema.md#5-migrations-and-the-check-at-start)).
-3. **Tests.** Test the refusals too. The [guide](../AGENTS.md) has a whole test to copy.
-4. **The server.** TLS, host names, time limits and stopping: [operating an app](operating.md).
-5. **The limits.** z0 is before 1.0 and has had no outside audit. It enforces the rules you write; it cannot know that you wrote the right
+   [users, passkeys and API keys](identity.md) to the app. Begin with a new database, whose owner is a real account
+   (`go run . init --owner ID`): nobody is `ann` any more.
+2. **Rules.** `signed-in` now opens every invoice to every account that can sign in. Say who works with invoices ([policy](policy.md)).
+3. **Migrations.** Do not drop a database that holds data. `go run . migrate diff NAME` writes the SQL of a change; it needs an empty scratch
+   database in `Z0_DEV_DATABASE_URL`. You apply the file with the tool of your team. The [guide](../AGENTS.md#add-a-resource) says how to begin.
+4. **Tests.** Test the refusals too. The [guide](../AGENTS.md) has a whole test to copy.
+5. **The server.** TLS, host names, time limits and stopping: [operating an app](operating.md).
+6. **The limits.** z0 is before 1.0 and has had no outside audit. It enforces the rules you write; it cannot know that you wrote the right
    ones. Read [what it does not protect](threat-model.md) and [what may still change](stability.md).
 
 Where to go next:

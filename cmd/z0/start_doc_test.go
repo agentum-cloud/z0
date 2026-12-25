@@ -4,7 +4,9 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,11 +18,58 @@ import (
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
-// TestTheStartPageRuns: an app made by z0 init becomes the app of docs/start.md from the blocks of the page alone (the Go file, the seed, the
-// three rows and the flow), and answers what the page says at each step: the writer is refused by the row not-your-own with the body shown, the
-// other approves, a new version of the table stops a change of an approved invoice with no restart, the flow cancels what nobody approves once
-// its row is in force, and no agent approves after people-approve. Its first commands are those of docs/schema.md, which this package runs. It
-// needs a PostgreSQL, and the network when the module cache is empty.
+// shell is one sh that runs the blocks of a page as a reader does: what one block sets, the next one has.
+type shell struct {
+	t   *testing.T
+	in  io.Writer
+	out *bufio.Scanner
+}
+
+const ended = "-- the block has ended --"
+
+func newShell(t *testing.T, dir string) shell {
+	t.Helper()
+	sh := exec.CommandContext(t.Context(), "sh")
+	sh.Dir, sh.Stderr = dir, os.Stderr
+	in, err := sh.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := sh.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sh.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sh.Process.Kill(); _ = sh.Wait() })
+	lines := bufio.NewScanner(out)
+	lines.Buffer(nil, 1<<20)
+	return shell{t, in, lines}
+}
+
+// run gives what a block prints.
+func (s shell) run(block string) string {
+	s.t.Helper()
+	if _, err := io.WriteString(s.in, block+"\nprintf '\\n%s\\n' '"+ended+"'\n"); err != nil {
+		s.t.Fatal(err)
+	}
+	var printed []string
+	for s.out.Scan() {
+		if s.out.Text() == ended {
+			return strings.TrimSpace(strings.Join(printed, "\n"))
+		}
+		printed = append(printed, s.out.Text())
+	}
+	s.t.Fatalf("the shell ended in:\n%s\nafter\n%s", block, strings.Join(printed, "\n"))
+	return ""
+}
+
+// TestTheStartPageRuns: an app made by z0 init becomes the app of docs/start.md by the blocks of the page alone, in their order: its Go file, its
+// seed, each command, each row where the page adds it, the flow; and each answer the page shows is the one the command before it printed. Four
+// things differ: the app is built and has a database made before (its first commands are those of docs/schema.md, which this package runs), its
+// address, the wait of the flow is a second in place of 20, and the agent of the page is a call of the MCP server. Beside the page it asks that
+// what the page calls closed is closed. It needs a PostgreSQL, curl and jq, and the network when the module cache is empty.
 func TestTheStartPageRuns(t *testing.T) {
 	t.Parallel()
 	pgtest.Own(t) // the app has a schema of its own
@@ -32,42 +81,24 @@ func TestTheStartPageRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	block := regexp.MustCompile("(?s)```(\\w+)\n(.*?)```")
-	blocks := map[string][]string{}
-	for _, m := range block.FindAllStringSubmatch(string(page), -1) {
-		blocks[m[1]] = append(blocks[m[1]], m[2])
-	}
-	comment := regexp.MustCompile(`(?m)  #.*$`)
-	if first := comment.ReplaceAllString(block.FindStringSubmatch(string(reference))[2], ""); blocks["sh"][0] != first {
-		t.Errorf("the first commands of docs/start.md are not those of docs/schema.md:\n%s\nwant\n%s", blocks["sh"][0], first)
-	}
-	if len(blocks["go"]) != 1 {
-		t.Fatalf("docs/start.md has %d Go blocks, want the resource alone", len(blocks["go"]))
-	}
-	rows := map[string]json.RawMessage{}
-	var seed, flow, refusal string
-	for _, b := range blocks["json"] {
-		var row struct{ Key, Code string }
-		_ = json.Unmarshal([]byte(b), &row) // an answer that is a string, and the seed, are no such object
-		switch {
-		case row.Key != "":
-			rows[row.Key] = json.RawMessage(b)
-		case row.Code != "":
-			refusal = strings.TrimSpace(b)
-		case strings.HasPrefix(b, "["):
-			seed = b
-		case strings.Contains(b, `"trigger"`):
-			flow = b
-		}
-	}
-	if len(rows) != 3 || seed == "" || flow == "" || refusal == "" {
-		t.Fatalf("docs/start.md has %d rows, a seed: %t, a flow: %t, a refusal: %t", len(rows), seed != "", flow != "", refusal != "")
+	fenced := regexp.MustCompile("(?s)```(\\w+)\n(.*?)\n```")
+	blocks := fenced.FindAllStringSubmatch(string(page), -1)
+	if first := regexp.MustCompile(`(?m)  #.*$`).ReplaceAllString(fenced.FindStringSubmatch(string(reference))[2], ""); blocks[0][2] != first {
+		t.Errorf("the first commands of docs/start.md are not those of docs/schema.md:\n%s\nwant\n%s", blocks[0][2], first)
 	}
 
 	dir, gocmd := initShop(t)
-	for name, content := range map[string]string{"z0/schema/invoice.go": blocks["go"][0], "policy/seed.json": seed} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+	write := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
+		}
+	}
+	for _, b := range blocks {
+		if b[1] == "go" {
+			write("z0/schema/invoice.go", b[2]+"\n")
+		} else if b[1] == "json" && strings.HasPrefix(b[2], "[") {
+			write("policy/seed.json", b[2])
 		}
 	}
 	gocmd("build", "-o", "app", ".")
@@ -79,56 +110,17 @@ func TestTheStartPageRuns(t *testing.T) {
 	}
 	url, stop := startBinary(t, dir, exe, "DATABASE_URL="+dsn, "Z0_SCHEMA_CHECK=", "DEV_LOGIN=1")
 	defer stop()
-	a := api{t, url}
-	type rec struct{ ID, Status string }
-	one := func(body string) (r rec) {
-		t.Helper()
-		if err := json.Unmarshal([]byte(body), &r); err != nil {
-			t.Fatalf("%v: %s", err, body)
-		}
-		return r
-	}
+	a, sh := api{t, url}, newShell(t, dir)
+
 	invoice := func(number string) string {
 		t.Helper()
-		return "/invoices/" + one(a.want(201, "ann", "POST", "/invoices", `{"number":"`+number+`","issued":"2026-01-15","amount":"150.00"}`)).ID
-	}
-
-	// 3: who may approve
-	first := invoice("A-1")
-	if got := strings.TrimSpace(a.want(403, "ann", "POST", first+"/approve", `{}`, "If-Match", `"1"`)); got != refusal {
-		t.Errorf("ann's refusal is\n%s\nthe page shows\n%s", got, refusal)
-	}
-	a.want(200, "bob", "POST", first+"/approve", `{}`, "If-Match", `"1"`)
-
-	// 4: a rule changes while the app runs
-	var tables struct{ Items []rec }
-	if err := json.Unmarshal([]byte(a.want(200, "ann", "GET", "/decisions?name=invoices", "")), &tables); err != nil || len(tables.Items) != 1 {
-		t.Fatalf("the table by its name: %+v, %v", tables, err)
-	}
-	decision := tables.Items[0].ID
-	var entries []struct{ Table map[string]any }
-	if err := json.Unmarshal([]byte(seed), &entries); err != nil {
-		t.Fatal(err)
-	}
-	useRow := func(row json.RawMessage) {
-		t.Helper()
-		table := entries[0].Table
-		table["rows"] = append([]any{row}, table["rows"].([]any)...)
-		body, err := json.Marshal(map[string]any{"decision_id": decision, "table": table})
-		if err != nil {
+		var made struct{ ID string }
+		if err := json.Unmarshal([]byte(a.want(201, "ann", "POST", "/invoices", `{"number":"`+number+`","issued":"2026-01-15","amount":"150.00"}`)), &made); err != nil {
 			t.Fatal(err)
 		}
-		version := one(a.want(201, "ann", "POST", "/decision_versions", string(body))).ID
-		_, _, etag := a.do("ann", "GET", "/decisions/"+decision, "")
-		a.want(200, "ann", "POST", "/decisions/"+decision+"/activate", `{"active_version_id":"`+version+`"}`, "If-Match", etag)
+		return "/invoices/" + made.ID
 	}
-	a.want(200, "ann", "PATCH", first, `{"amount":"900.00"}`, "If-Match", `"2"`)
-	useRow(rows["approved-stays"])
-	if out := a.want(403, "ann", "PATCH", first, `{"amount":"1.00"}`, "If-Match", `"3"`); !strings.Contains(out, `"row":"approved-stays"`) {
-		t.Errorf("a change of an approved invoice: %s", out)
-	}
-
-	// 6, before the flow, which would cancel these in a second: an agent is offered what its person may do, and approves nothing once only people may
+	// approves: whether the agent of a person may approve an invoice
 	approves := func(who, invoice string) bool {
 		t.Helper()
 		out := a.want(200, who, "POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"run","arguments":{"href":"`+invoice+
@@ -141,32 +133,69 @@ func TestTheStartPageRuns(t *testing.T) {
 		}
 		return true
 	}
-	next := invoice("A-3")
-	if approves("ann", next) || !approves("bob", next) {
-		t.Error("the agent of ann approves her invoice, or the agent of bob does not")
+	// what is done just before a row is in force
+	before := map[string]func(){
+		"cancel-late": func() { // the flow is in force and no row admits it: it begins no run
+			invoice("A-0")
+			time.Sleep(2 * time.Second) // (a flow that is admitted begins in some milliseconds)
+			if out := a.want(200, "ann", "GET", "/flow_runs", ""); !strings.HasPrefix(out, `{"items":[]`) {
+				t.Errorf("a flow with no row runs: %s", out)
+			}
+		},
+		"people-approve": func() {
+			if made := invoice("A-3"); approves("ann", made) || !approves("bob", made) {
+				t.Error("the agent of ann approves her invoice, or the agent of bob does not")
+			}
+		},
 	}
-	useRow(rows["people-approve"])
-	next = invoice("A-4")
-	if approves("bob", next) {
-		t.Error("an agent approves after people-approve")
-	}
-	a.want(200, "bob", "POST", next+"/approve", `{}`, "If-Match", `"1"`)
-
-	// 5: the flow, with a wait of a second instead of the page's 20
-	flowID := one(a.want(201, "ann", "POST", "/flows", `{"name":"cancel-late","title":"Cancel what nobody approves"}`)).ID
-	short := strings.Replace(flow, `"timeout": "20s"`, `"timeout": "1s"`, 1)
-	if short == flow {
-		t.Fatal("the flow of docs/start.md does not wait 20s")
-	}
-	version := one(a.want(201, "ann", "POST", "/flow_versions", `{"flow_id":"`+flowID+`","definition":`+short+`}`)).ID
-	a.want(200, "ann", "POST", "/flows/"+flowID+"/activate", `{"active_version_id":"`+version+`"}`, "If-Match", `"1"`)
-	useRow(json.RawMessage(strings.Replace(string(rows["cancel-late"]), "THE-ID-OF-THE-FLOW", flowID, 1)))
-	late := invoice("A-2")
-	for end := time.Now().Add(pgtest.Patience); ; time.Sleep(50 * time.Millisecond) {
-		if status := one(a.want(200, "ann", "GET", late, "")).Status; status == "cancelled" {
-			break
-		} else if time.Now().After(end) {
-			t.Fatalf("nobody approved the invoice and it is %q, want cancelled", status)
+	here := strings.NewReplacer("localhost:8080", url, `"20s"`, `"1s"`,
+		"sleep 30", `until [ "$(as ann 'localhost:8080/invoices?number=A-2' | jq -r '.items[0].status')" = cancelled ]; do sleep 0.1; done`)
+	printed, rows, answers, useRules := "", 0, 0, false
+	for _, b := range blocks[1:] {
+		kind, text := b[1], here.Replace(here.Replace(b[2])) // (twice: what stands for the sleep has the address too)
+		var row struct{ Key string }
+		_ = json.Unmarshal([]byte(text), &row) // an answer that is a string is no such object
+		switch {
+		case kind == "go", strings.HasPrefix(text, "["), strings.Contains(text, "dropdb"), strings.HasPrefix(text, "claude "):
+		case kind == "sh":
+			printed = sh.run(text)
+			useRules = useRules || strings.Contains(text, "use_rules()")
+		case strings.Contains(text, `"trigger"`):
+			write("flow.json", text)
+		case row.Key != "":
+			rows++
+			if ask := before[row.Key]; ask != nil {
+				ask()
+			}
+			write("row.json", text)
+			sh.run(`jq --slurpfile row row.json '.[0].table.rows |= $row + .' policy/seed.json > seed.new && mv seed.new policy/seed.json`)
+			if useRules {
+				if out := sh.run("use_rules"); !strings.Contains(out, `"active_version_id"`) {
+					t.Fatalf("the row %s is not in force: %s", row.Key, out)
+				}
+			}
+		default:
+			answers++
+			if !strings.HasSuffix("\n"+printed, "\n"+text) {
+				t.Errorf("the page shows\n%s\nand the command before it printed\n%s", text, printed)
+			}
 		}
 	}
+	if rows != 3 || answers != 4 {
+		t.Errorf("docs/start.md has %d rows and %d answers, want 3 and 4: does this test still read it?", rows, answers)
+	}
+
+	if flow := sh.run("jq -c .steps[0].wait.timeout flow.json"); flow != `"72h"` {
+		t.Errorf("the flow cancels what the agent makes: it waits %s", flow)
+	}
+	last := invoice("A-4")
+	if approves("bob", last) {
+		t.Error("an agent approves after people-approve")
+	}
+	a.want(403, "ann", "POST", last+"/cancel", `{}`, "If-Match", `"1"`)
+	a.want(403, "ann", "DELETE", last, "", "If-Match", `"1"`)
+	if got := sh.run(`jq --arg t "$TABLE" '{decision_id: $t, table: .[0].table}' policy/seed.json | as bob ` + url + `/decision_versions -d @- | jq .status`); got != "403" {
+		t.Errorf("bob saves a version of the rules: %s", got)
+	}
+	a.want(200, "bob", "POST", last+"/approve", `{}`, "If-Match", `"1"`)
 }

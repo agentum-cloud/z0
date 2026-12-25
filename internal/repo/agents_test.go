@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -185,35 +186,39 @@ func TestAStaleAgentsMDIsFound(t *testing.T) {
 	}
 }
 
-// TestTheLinksOfThePagesAreThere: each link of a Markdown page of the tree to a file or a heading of the tree finds it.
+// TestTheLinksOfThePagesAreThere: each Markdown link, `[text](target)`, of each page of the tree to a file or a heading of the tree finds it.
 func TestTheLinksOfThePagesAreThere(t *testing.T) {
 	t.Parallel()
-	seen := 0
-	for _, glob := range []string{"*.md", "docs/*.md", "contrib/*/*.md", "examples/*/*.md"} {
-		pages, err := filepath.Glob("../../" + glob)
+	link, seen := regexp.MustCompile(`\]\(([^)#: ]*)(?:#([^) ]*))?\)`), 0
+	err := filepath.WalkDir("../..", func(page string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || filepath.Ext(page) != ".md" {
+			if d != nil && (d.Name() == "node_modules" || d.Name() == ".git") {
+				return filepath.SkipDir
+			}
+			return err
+		}
+		doc, err := os.ReadFile(page)
 		if err != nil {
-			t.Fatal(err)
+			return err
 		}
-		for _, page := range pages {
-			doc, err := os.ReadFile(page)
-			if err != nil {
-				t.Fatal(err)
+		for _, m := range link.FindAllStringSubmatch(string(doc), -1) {
+			target := page
+			if m[1] != "" {
+				target = filepath.Join(filepath.Dir(page), m[1])
 			}
-			for _, m := range regexp.MustCompile(`\]\(([^)#: ]*)(?:#([^) ]*))?\)`).FindAllStringSubmatch(string(doc), -1) {
-				target := page
-				if m[1] != "" {
-					target = filepath.Join(filepath.Dir(page), m[1])
-				}
-				seen++
-				if _, err := os.Stat(target); err != nil {
-					t.Errorf("%s: a link to no file: %s", page, m[0])
-				} else if m[2] != "" && strings.HasSuffix(target, ".md") {
-					if b, err := os.ReadFile(target); err != nil || !slices.Contains(anchors(string(b)), m[2]) {
-						t.Errorf("%s: a link to no heading: %s", page, m[0])
-					}
+			seen++
+			if _, err := os.Stat(target); err != nil {
+				t.Errorf("%s: a link to no file: %s", page, m[0])
+			} else if m[2] != "" && filepath.Ext(target) == ".md" {
+				if b, err := os.ReadFile(target); err != nil || !slices.Contains(anchors(string(b)), m[2]) {
+					t.Errorf("%s: a link to no heading: %s", page, m[0])
 				}
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 	if seen < 100 {
 		t.Errorf("%d links read, want the hundreds the pages have", seen)
