@@ -17,18 +17,21 @@ import (
 // root is where the service is, for the hrefs of a document: the path that
 // http.StripPrefix took off (the request as sent has it) and the one a proxy took
 // off (WithBasePath says it). It is a path, never a host.
-func (h resourceHandler) root(req *http.Request) string { return rootOf(h.base, req) }
+func (h resourceHandler) root(req *http.Request) string { return Root(h.base, req) }
 
 // collection is the URL of the resource's collection.
 func (h resourceHandler) collection(req *http.Request) string {
 	return h.root(req) + "/" + h.r.Plural
 }
 
-func rootOf(base string, req *http.Request) string {
+// Root is the path the service is reached under: base, which a proxy took off (WithBasePath), then what a handler on this machine took off (the
+// request line holds it still). It reads no header. What was taken off counts only when it is a path as a base path is: a browser reads //name
+// and /\name as another host, and a page is sent to an address that starts with this.
+func Root(base string, req *http.Request) string {
 	uri, _, _ := strings.Cut(req.RequestURI, "?")
-	prefix := ""
-	if p := req.URL.EscapedPath(); strings.HasPrefix(uri, "/") && strings.HasSuffix(uri, p) {
-		prefix = strings.TrimSuffix(uri, p)
+	prefix, cut := strings.CutSuffix(uri, req.URL.EscapedPath())
+	if !cut || !basePathForm.MatchString(prefix) {
+		return base
 	}
 	return base + prefix
 }
@@ -335,7 +338,7 @@ func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, e
 // A browser, which asks for text/html, is sent to the explorer when there is one.
 func entry(rs []model.Resource, base string, pages map[string]extra, linked map[string]string) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		root := rootOf(base, req)
+		root := Root(base, req)
 		links := map[string]any{"self": link(root + "/")}
 		hrefs := map[string]string{}
 		for pattern, p := range pages {

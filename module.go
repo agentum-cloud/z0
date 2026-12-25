@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	dec "github.com/agentum-cloud/z0/internal/decision"
 	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
@@ -148,7 +149,7 @@ func (a *App) start(ctx context.Context, c config, owners []string, rs []model.R
 		}
 	}
 	closedNote(strings.Join(closed, ", "), stderr)
-	if err := a.ready(a.carry(ctx), c); err != nil {
+	if err := a.ready(a.carry(ctx), c, shut); err != nil {
 		errs := []error{err}
 		for _, name := range slices.Sorted(maps.Keys(shut)) {
 			if why := shut[name]; why != "" {
@@ -160,13 +161,13 @@ func (a *App) start(ctx context.Context, c config, owners []string, rs []model.R
 	return nil
 }
 
-// ready checks the rows of each handler's Needs and runs the Start of each plugin.
-func (a *App) ready(ctx context.Context, c config) error {
+// ready checks the rows of each handler's Needs and runs the Start of each plugin. shut are the closed resources, with the reason (see [declare]).
+func (a *App) ready(ctx context.Context, c config, shut map[string]string) error {
 	for _, m := range c.marks {
 		if len(m.Needs) == 0 {
 			continue
 		}
-		if err := a.checkRows(ctx, m); err != nil {
+		if err := a.checkRows(ctx, c.judge, m, shut); err != nil {
 			return wrongSetup(err)
 		}
 	}
@@ -178,12 +179,22 @@ func (a *App) ready(ctx context.Context, c config) error {
 	return nil
 }
 
-// checkRows asks the table in force of each Need of m whether any row admits the handler, and names each that none does.
-func (a *App) checkRows(ctx context.Context, m *handlerMark) error {
+// checkRows asks the table in force of each Need of m whether any row admits the handler, and names each that none does, with what is wrong: no
+// table is in force, this release cannot read it, or it has no such row; and the version of it that waits for an owner, when one does.
+func (a *App) checkRows(ctx context.Context, j *dec.Judge, m *handlerMark, shut map[string]string) error {
 	var missing []error
 	err := Do(ctx, AsHandler(Handler{mark: m}), func(tx Tx) error {
 		var err error
-		missing, err = unadmitted(m, "", tx.d.Admitted) // fn runs again after a serialization failure: missing is set anew
+		missing, err = unadmitted(m, "", tx.d.Admitted, func(resource string) (none string, newest string, err error) { // fn runs again after a serialization failure: missing is set anew
+			if why, is := shut[resource]; is {
+				none = "this release cannot read the table of " + resource + " in force"
+				if why == "" {
+					none = "no table of " + resource + " is in force"
+				}
+			}
+			newest, err = j.Newest(tx.mtx, resource)
+			return none, newest, err
+		})
 		return err
 	})
 	return errors.Join(append(missing, err)...)
@@ -202,7 +213,8 @@ func (c *config) needsAt(ctx context.Context, resource string) error {
 		if !ok {
 			return errors.New("z0: the activation's context is not one of this app: the Needs of its handlers cannot be checked")
 		}
-		got, err := unadmitted(m, resource, func(res string, op model.Op) error { return engine.HookAdmitted(hctx, res, op) })
+		got, err := unadmitted(m, resource, func(res string, op model.Op) error { return engine.HookAdmitted(hctx, res, op) },
+			func(string) (string, string, error) { return "", "", nil }) // the table asked is the version being activated
 		if err != nil {
 			return err
 		}
@@ -212,8 +224,9 @@ func (c *config) needsAt(ctx context.Context, resource string) error {
 }
 
 // unadmitted asks admitted for each Need of m (those on resource; "" asks every one) whether any row admits the handler, and names each that
-// none does; an error that is no refusal (the database's) is returned as it is.
-func unadmitted(m *handlerMark, resource string, admitted func(string, model.Op) error) ([]error, error) {
+// none does; an error that is no refusal (the database's) is returned as it is. state says of the table of a resource that has no such row why it
+// can have none ("": it is in force and was read), and the version of it that waits for an owner ("": none).
+func unadmitted(m *handlerMark, resource string, admitted func(string, model.Op) error, state func(resource string) (none, newest string, err error)) ([]error, error) {
 	var missing []error
 	for _, n := range m.Needs {
 		if resource != "" && n.Resource != resource {
@@ -226,7 +239,18 @@ func unadmitted(m *handlerMark, resource string, admitted func(string, model.Op)
 		case !refused:
 			return nil, err
 		case ref.Undecided || ref.Why != nil && ref.Why.Undecided:
-			missing = append(missing, fmt.Errorf("the handler %q has no row: no row of the table of %s admits it to %s; write one for $request.handler = %q", m.Name, n.Resource, n.Op, m.Name))
+			none, newest, err := state(n.Resource)
+			if err != nil {
+				return nil, err
+			}
+			why, cure := fmt.Sprintf("no row of the table of %s admits it to %s", n.Resource, n.Op), fmt.Sprintf("write one for $request.handler = %q", m.Name)
+			if none != "" {
+				why = fmt.Sprintf("%s, so nothing admits it to %s", none, n.Op)
+			}
+			if newest != "" {
+				cure = "the newest version of the table, " + newest + ", is not in force: an owner activates it"
+			}
+			missing = append(missing, fmt.Errorf("the handler %q has no row: %s; %s", m.Name, why, cure))
 		default:
 			missing = append(missing, fmt.Errorf("the handler %q is denied: a row of the table of %s refuses it to %s", m.Name, n.Resource, n.Op))
 		}

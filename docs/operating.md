@@ -70,6 +70,10 @@ minutes before you kill it.** It waits up to 35 seconds for the requests, then u
 that are running, then it leaves the registry of instances. A program killed before that leaves its message claimed until the lease ends, and
 the message is delivered a second time ([outbox.md](outbox.md)).
 
+**A rolling deploy** has the old and the new instances on one database for a while. A table in force that names a field the old ones do not know
+closes its resource on them, so put a policy with a new field in force only when no old instance is left. And keep one instance up: the timers of
+flows, the schedules, the mail and every other handler run inside the program, so nothing of it happens while none runs.
+
 ## Behind a pooler
 
 z0 keeps no state in a database session: no session-level setting, no session-level advisory lock, no `LISTEN`, no `PREPARE` of its own. So
@@ -113,12 +117,14 @@ An app that keeps a `Secret()` field, its own or a module's, needs a key of 32 b
 ## Migrations
 
 `migrate diff` writes the files and your own tool applies them; `migrate down` writes the way back and never applies it
-([schema.md](schema.md), section 5). Three checks for CI:
+([schema.md](schema.md), section 5). Two checks for CI:
 
 - `go tool z0 generate -check ./z0/schema` exits 1 when `schemas_gen.go` is out of date. A resource added without `go generate` is not
   served, and nothing says so at the start.
 - `<app> migrate check` exits 1 when the files do not reach the declarations.
-- `<app> migrate lint` exits 1 when a file loses data or may fail on the data there.
+
+`<app> migrate lint` says what a new file does to the data: run it, and read it, before you apply the file. It judges every file of the directory each time,
+those applied long ago too, so it is no check for CI: one dropped column would keep it red for good.
 
 An app that declares `Search()` needs the PostgreSQL extension `pg_trgm`, and its first migration makes it (`CREATE EXTENSION IF NOT EXISTS
 pg_trgm`). The role that applies the migrations needs `CREATE` on the database for that line (`GRANT CREATE ON DATABASE shop TO migrator`) and no

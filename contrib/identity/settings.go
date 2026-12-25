@@ -10,7 +10,9 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// dur, num and on declare the live settings of the module. The one bound rule: the bounds stretch to hold the default, so an option that
+// dur, num and on declare the live settings of the module. doc is read by an administrator on the settings page: what the setting does for the
+// people of the app and what happens when it is longer, higher or off, with a danger first. A route, a standard, the key of another setting and a
+// name of Go stand in docs/identity.md (TestTheSettingsSpeakToAnAdministrator). The one bound rule: the bounds stretch to hold the default, so an option that
 // gives the default never makes the start refuse.
 func dur(key, doc string, def, lo, hi time.Duration) *z0.Setting[time.Duration] {
 	return &z0.Setting[time.Duration]{Key: key, Default: def, Min: min(lo, def), Max: max(hi, def), Live: true, Doc: doc}
@@ -34,13 +36,13 @@ type lifetimes struct {
 
 func newLifetimes(o options) lifetimes {
 	return lifetimes{
-		access:         dur("identity.token.access_ttl", "How long an access token lives.", o.access, time.Minute, day),
-		idle:           dur("identity.token.idle_ttl", "How long a refresh token lives unused.", o.idle, time.Hour, 365*day),
-		absolute:       dur("identity.token.absolute_ttl", "How long a login's family of refresh tokens lives at most, counted from the login.", o.absolute, time.Hour, 3*365*day),
-		publicAccess:   dur("identity.token.public_access_ttl", "The most an access token of a public client (no secret: it cannot prove who it is) lives; the shorter of this and identity.token.access_ttl.", 5*time.Minute, time.Minute, day),
-		publicIdle:     dur("identity.token.public_idle_ttl", "The most a refresh token of a public client lives unused; the shorter of this and identity.token.idle_ttl.", 7*day, time.Hour, 365*day),
-		publicAbsolute: dur("identity.token.public_absolute_ttl", "The most a family of refresh tokens of a public client lives, counted from the login; the shorter of this and identity.token.absolute_ttl.", 30*day, time.Hour, 3*365*day),
-		grace:          dur("identity.token.reuse_grace", "How long after its use a refresh token is only refused when an authenticated confidential client presents it; presented later, its family is revoked. A public client's and a login's family have no grace.", o.grace, 0, maxGrace),
+		access:         dur("identity.token.access_ttl", "How long an application a person signed in to can work before it renews its access, which it does by itself. Longer: fewer renewals, and a stolen access works for longer.", o.access, time.Minute, day),
+		idle:           dur("identity.token.idle_ttl", "How long an application can stay unused before the person has to sign in to it again. Longer is more comfortable; a lost phone or laptop stays signed in for longer.", o.idle, time.Hour, 365*day),
+		absolute:       dur("identity.token.absolute_ttl", "The longest a person stays signed in to an application, however much they use it; then they sign in again. Longer: a stolen sign-in can be used for longer.", o.absolute, time.Hour, 3*365*day),
+		publicAccess:   dur("identity.token.public_access_ttl", "How long an application that cannot keep a secret (a phone app, a page in the browser, most AI assistants) can work before it renews its access by itself. It only shortens: when the time for all applications is shorter, that one counts.", 5*time.Minute, time.Minute, day),
+		publicIdle:     dur("identity.token.public_idle_ttl", "How long an application that cannot keep a secret (a phone app, a page in the browser, most AI assistants) can stay unused before the person has to sign in to it again. It only shortens: when the time for all applications is shorter, that one counts.", 7*day, time.Hour, 365*day),
+		publicAbsolute: dur("identity.token.public_absolute_ttl", "The longest a person stays signed in to an application that cannot keep a secret (a phone app, a page in the browser, most AI assistants), however much they use it. It only shortens: when the time for all applications is shorter, that one counts.", 30*day, time.Hour, 3*365*day),
+		grace:          dur("identity.token.reuse_grace", "When an application that proves itself with a secret renews its access twice with the same renewal code, how long the second try is only refused. Later than that it is taken for theft and the person has to sign in to the application again. Longer: a theft is noticed later. For every other application the second try is taken for theft at once.", o.grace, 0, maxGrace),
 	}
 }
 
@@ -66,14 +68,14 @@ type throttleSettings struct {
 
 func newThrottleSettings() throttleSettings {
 	return throttleSettings{
-		attempts: num("identity.throttle.attempts", "How many attempts one email address may make from one IP address within the window (an IP address may make ten times as many, an account twenty times as many in an hour). A successful login is not counted.", 5, 1, 1000),
-		window:   dur("identity.throttle.window", "The window of the attempts of a pair of an email address and an IP address.", 15*time.Minute, time.Minute, day),
-		revokeRate: num("identity.revoke.rate", "How many revocations (POST /revoke, every attempt counted, a good one too) one client may make from one IP address within identity.throttle.window; an IP address may make ten times as many (RFC 7009 5).",
+		attempts: num("identity.throttle.attempts", "How many failed sign-ins for one email address, from one network address, are let through within the counting period; then the person has to wait. Higher: somebody who guesses passwords gets more tries. Lower: people who mistype are stopped sooner. One network address may fail ten times as often over all people, and one person twenty times as often in an hour, wherever the tries come from.", 5, 1, 1000),
+		window:   dur("identity.throttle.window", "The counting period of the limits on tries and requests. Shorter: somebody who guesses passwords gets more tries in a day. Longer: people who used up their tries wait longer.", 15*time.Minute, time.Minute, day),
+		revokeRate: num("identity.revoke.rate", "How many requests to end an access that end nothing one application may send from one network address within the counting period before it has to wait. A request that does end one is never refused, so people can always disconnect an application.",
 			100, 1, 100000),
-		ipRate: num("identity.token.ip_rate", "How many requests that name no client and end or refresh nothing (a refused refresh at POST /token, a POST /revoke of no live token), and token or code misses of a public client at POST /token, one IP address may make within identity.throttle.window, the two routes together; one that refreshes or revokes is never refused.",
+		ipRate: num("identity.token.ip_rate", "How many requests to renew or end an access that come to nothing one network address may send within the counting period before it has to wait. Higher: a stranger can make the server do more useless work. A request that does renew or end one is never refused.",
 			1000, 10, 100000),
-		// at most 100 (NIST SP 800-63B 5.2.2)
-		maxFailures: num("identity.mfa.max_failures", "How many authenticator (TOTP) codes of one person may be wrong before no authenticator code is judged any more (RFC 4226 7.2). The count halves for every full hour since the last wrong code (a locked factor admits about half of this many more tries an hour); a right authenticator code keeps it and a recovery code clears it at once.",
+		// at most 100 (NIST SP 800-63B 5.2.2); the lock and its decay are RFC 4226 7.2 (docs/identity.md, "The lockout")
+		maxFailures: num("identity.mfa.max_failures", "How many wrong codes lock a person's authenticator app for an hour. A recovery code still works, and unlocks it. The count halves with every hour without a wrong code. Higher: somebody who stole a password gets more guesses at the code.",
 			10, 1, 100),
 	}
 }

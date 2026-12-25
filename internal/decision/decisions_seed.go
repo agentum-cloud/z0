@@ -497,14 +497,32 @@ func (j *Judge) patchFlow(ctx context.Context, tx model.Tx, peers map[string]mod
 	}
 	stored, _, err := j.checkFlow(ctx, tx, peers, by, def)
 	if err == nil { // an error is the save's to tell
-		if had, err := hasVersion(tx, model.ResFlowVersion, "flow_id", versionlife.Str(f, "id"), "definition", stored); had || err != nil {
+		if had, waits, err := heldVersion(tx, model.ResFlowVersion, "flow_id", f, "definition", stored); had != "" || err != nil {
+			sayWaiting("flow", t.Name, f, had, waits)
 			return err
 		}
 	}
-	if _, err := seedHandle(ctx, tx, peers, by).Create(model.ResFlowVersion, map[string]any{"flow_id": versionlife.Str(f, "id"), "definition": def}); err != nil {
+	v, err := seedHandle(ctx, tx, peers, by).Create(model.ResFlowVersion, map[string]any{"flow_id": versionlife.Str(f, "id"), "definition": def})
+	if err != nil {
 		return fmt.Errorf("policy: the seed flow %s: %w", t.Name, err)
 	}
+	sayWaiting("flow", t.Name, f, versionlife.Str(v, "id"), true)
 	return nil
+}
+
+// sayWaiting logs, at every start, that what the seed of this program says of name is the version id of parent (the decision of a table, or a
+// flow), and that it waits: it is newer than the version in force, or none is. A later version that an owner puts in force ends it.
+func sayWaiting(what, name string, parent model.Record, id string, waits bool) {
+	if !waits {
+		return
+	}
+	active := versionlife.Str(parent, "active_version_id")
+	now := "the older version in force still holds"
+	if active == "" {
+		now = "no version is in force, so a table is closed and a flow does not run"
+	}
+	slog.Warn("policy: the seed of this program is saved and is NOT in force: "+now+". While you develop, make the database again; else an owner activates the version",
+		what, name, "id", versionlife.Str(parent, "id"), "version", id, "in_force", active)
 }
 
 // laterSeed is the seed of a later start: j.seed with each extend of core's table replaced by that table of core's with the rows of the extends
@@ -570,29 +588,54 @@ func (j *Judge) patchTable(ctx context.Context, tx model.Tx, peers map[string]mo
 		}
 		stored, fs, _ := resolveFlowRefs(doc, func(n string) (string, bool) { return j.flowID(seedCtx(ctx, tx, peers, by), n, true) })
 		if fs.err() == nil { // a fault is the save's to tell
-			if had, err := hasVersion(tx, model.ResDecisionVersion, "decision_id", versionlife.Str(d, "id"), "table", stored); had || err != nil {
+			if had, waits, err := heldVersion(tx, model.ResDecisionVersion, "decision_id", d, "table", stored); had != "" || err != nil {
+				sayWaiting("table", t.Resource, d, had, waits)
 				return err
 			}
 		}
 	}
-	if _, err := saveVersion(ctx, tx, peers, t, d, by, reason); err != nil {
+	v, err := saveVersion(ctx, tx, peers, t, d, by, reason)
+	if err != nil {
 		return fmt.Errorf("policy: the seed table of %s: %w", t.Resource, err)
 	}
+	if d == nil {
+		d = model.Record{"id": v["decision_id"]}
+	}
+	sayWaiting("table", t.Resource, d, versionlife.Str(v, "id"), true)
 	return nil
 }
 
-// hasVersion says one of the newest 500 live versions of the parent (its id under key) holds want in field: a version the seed made lately is
-// within the cap, whatever the number of versions the owners made before it.
-func hasVersion(tx model.Tx, resource, key, parent, field string, want any) (bool, error) {
-	q := eqQuery(key, parent)
+// heldVersion is the newest version of parent (its id under key) that holds want in field, among the newest 500 live ones, "" when none does: a
+// version the seed made lately is within the cap, whatever the number of versions the owners made before it. waits says it is newer than the one in
+// force, or that none is.
+func heldVersion(tx model.Tx, resource, key string, parent model.Record, field string, want any) (id string, waits bool, err error) {
+	q := eqQuery(key, versionlife.Str(parent, "id"))
 	q.Limit, q.Desc = 500, true
 	vs, err := tx.List(resource, q)
-	for _, v := range vs {
+	waits = true
+	for _, v := range vs { // the newest first
+		id = versionlife.Str(v, "id")
+		waits = waits && id != versionlife.Str(parent, "active_version_id")
 		if versionlife.SameJSON(v[field], want) {
-			return true, nil
+			return id, waits, nil
 		}
 	}
-	return false, err
+	return "", false, err
+}
+
+// Newest is the newest version of the table of resource when it is not the one in force, so that it waits for an owner; "" is none.
+func (j *Judge) Newest(tx model.Tx, resource string) (string, error) {
+	ds, err := tx.List(model.ResDecision, eqQuery("resource", resource))
+	if err != nil || len(ds) == 0 {
+		return "", err
+	}
+	q := eqQuery("decision_id", versionlife.Str(ds[0], "id"))
+	q.Desc = true
+	vs, err := tx.List(model.ResDecisionVersion, q)
+	if err != nil || len(vs) == 0 || vs[0]["id"] == ds[0]["active_version_id"] {
+		return "", err
+	}
+	return versionlife.Str(vs[0], "id"), nil
 }
 
 // parseSeed is the entries of doc, a JSON array in the form of seeds/decisions.json.

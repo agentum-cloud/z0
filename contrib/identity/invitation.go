@@ -52,7 +52,7 @@ var inviteOnly = []z0.Need{{Resource: "invitation", Op: inviteActionAccept}}
 
 // newInviteTTL is the setting of the life of an invitation: it is the default of a declaration made with no module (z0 ddl).
 func newInviteTTL() *z0.Setting[time.Duration] {
-	return dur("identity.invitation.ttl", "How long an invitation is good for, from its creation: the token mailed with it is refused after that (the flow marks it expired).", 7*day, time.Hour, 90*day)
+	return dur("identity.invitation.ttl", "How long the link of an invitation works; after that the person has to be invited again. Longer: a mail that was lost or passed on is useful for longer. An invitation that exists keeps the end it has.", 7*day, time.Hour, 90*day)
 }
 
 // Fields of an invitation. status moves only by the four actions (Strict); expires_at, sent_at and token_digest are the Hook's (HookSet).

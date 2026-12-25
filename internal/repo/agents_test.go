@@ -13,9 +13,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // commandRows is the words that name each command of an app: the first word of each row of the table `commands` in cli.go, and what follows it
@@ -80,8 +80,7 @@ func anchors(doc string) (as []string) {
 
 // staleIn is what an agent guide says that the code or the tree does not: a name of package z0 that is not in the golden of its API, a
 // command that is no row of the table of an app or of cmd/z0, a variable stability.md does not list, a link to no file, to a heading that is
-// gone or to a file of a nested module (which is not in the module zip the reader has), a source of a request policy-reference.md does not name, and
-// more than 1,200 words.
+// gone or to a file of a nested module (which is not in the module zip the reader has), and a source of a request policy-reference.md does not name.
 func staleIn(t *testing.T, doc string) (faults []string) {
 	t.Helper()
 	api, vars, rows, tool := read(t, "internal/repo/testdata/api.txt"), read(t, "docs/stability.md"), commandRows(t), toolCommands(t)
@@ -134,18 +133,22 @@ func staleIn(t *testing.T, doc string) (faults []string) {
 			}
 		}
 	}
-	if n := len(strings.Fields(doc)); n > 1200 {
-		faults = append(faults, strconv.Itoa(n)+" words, at most 1,200")
-	}
 	return faults
 }
+
+// maxPage is what an AI agent is shown of a file in one piece by the tools we know: of a longer page it loses the middle without a word.
+const maxPage = 10_000
 
 // TestAgentsMDIsCurrent: AGENTS.md, which an AI agent that writes an app reads in the module of its version, says nothing stale (staleIn).
 // What its blocks do is run by cmd/z0 (TestAgentsMDIsWhatAnInitAppRuns).
 func TestAgentsMDIsCurrent(t *testing.T) {
 	t.Parallel()
-	for _, f := range staleIn(t, read(t, "AGENTS.md")) {
+	doc := read(t, "AGENTS.md")
+	for _, f := range staleIn(t, doc) {
 		t.Errorf("AGENTS.md: %s", f)
+	}
+	if n := utf8.RuneCountInString(doc); n >= maxPage {
+		t.Errorf("AGENTS.md has %d characters, want fewer than %d", n, maxPage)
 	}
 }
 
@@ -164,21 +167,20 @@ func TestAStaleAgentsMDIsFound(t *testing.T) {
 		}
 	}
 	for bad, want := range map[string]string{
-		"`z0.MoveTo`":                          "no name of package z0",
-		"`z0.Ac`":                              "no name of package z0",
-		"`z0.Actor`":                           "no name of package z0", // a member of a struct
-		"`go run . policy force-activate`":     "no command of an app",
-		"`go run . migrate`":                   "no command of an app",
-		"`go run . migrate up`":                "no command of an app",
-		"`go tool z0 new`":                     "no command of cmd/z0",
-		"`Z0_STORE=memory`":                    "no variable of stability.md",
-		"[a](docs/moves.md)":                   "a link to no file",
-		"[a](docs/schema.md#moves)":            "a link to no heading",
-		"[a](#moves)":                          "a link to no heading",
-		`<img src="docs/none.svg">`:            "a link to no file",
-		"[a](examples/orders/README.md)":       "a link into a nested module",
-		strings.Repeat("word ", 1201) + "\n\n": "1201 words",
-		"`$request.type`":                      "no source of policy-reference.md",
+		"`z0.MoveTo`":                      "no name of package z0",
+		"`z0.Ac`":                          "no name of package z0",
+		"`z0.Actor`":                       "no name of package z0", // a member of a struct
+		"`go run . policy force-activate`": "no command of an app",
+		"`go run . migrate`":               "no command of an app",
+		"`go run . migrate up`":            "no command of an app",
+		"`go tool z0 new`":                 "no command of cmd/z0",
+		"`Z0_STORE=memory`":                "no variable of stability.md",
+		"[a](docs/moves.md)":               "a link to no file",
+		"[a](docs/schema.md#moves)":        "a link to no heading",
+		"[a](#moves)":                      "a link to no heading",
+		`<img src="docs/none.svg">`:        "a link to no file",
+		"[a](examples/orders/README.md)":   "a link into a nested module",
+		"`$request.type`":                  "no source of policy-reference.md",
 	} {
 		if f := staleIn(t, bad); len(f) != 1 || !strings.Contains(f[0], want) {
 			t.Errorf("%.40s: %q, want one fault %q", bad, f, want)

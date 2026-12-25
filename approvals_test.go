@@ -841,6 +841,142 @@ func TestSeedPersonOnlyVote(t *testing.T) {
 	mustHave(t, "an agent's vote once the row is gone", code, b, 201)
 }
 
+// ownedApp is an app with core's first tables, whose owners are n-alice, n-bob and n-carol, over the verifier v (none: no sign-in at all).
+func ownedApp(t *testing.T, v Verifier, opts ...Option) *apFix {
+	t.Helper()
+	if v != nil {
+		opts = append(opts, WithAuth(authRes, v, "https://idp.example.com"))
+	}
+	schemas := []Interface{Bare{}}
+	a, err := newEnv(envOf("Z0_OWNER", "n-alice,n-bob,n-carol"), schemas, append([]Option{pgStore(t, schemas, opts...)}, opts...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	return &apFix{t, a}
+}
+
+// putInForce is a parent whose activate puts a version in force: what makes one, and the versions of it.
+var putInForce = []struct{ parents, versions, operation, version string }{
+	{"/decisions", "/decision_versions", "activate_decision", `{"decision_id":"%s","table":` + emptyTable + `}`},
+	{"/flows", "/flow_versions", "activate_flow", `{"flow_id":"%s","definition":{"steps":[{"stepId":"a","delay":"1h"}]}}`},
+}
+
+// Core's first tables: an owner in person puts a table or a flow in force at once, as ever. Whoever acts for an owner and is no person (an agent, a
+// key, a service, a person's token through a client) needs the yes of a person on the request it cites. The
+// owner whose agent it is may give it; a no, a yes for another version and the agent's own vote are none, and the batch asks the same.
+func TestAnActivationAskedByNoPersonWaitsForAPerson(t *testing.T) {
+	t.Parallel()
+	f := ownedApp(t, apVerify)
+	const row = `"a-person-confirms"`
+	for _, c := range putInForce {
+		d := f.make(apAlice, c.parents, `{"name":"d1"}`)
+		v := f.make(apAgentAlice, c.versions, fmt.Sprintf(c.version, d)) // an agent drafts
+		v2 := f.make(apAgentAlice, c.versions, fmt.Sprintf(c.version, d))
+		activate := func(tok, version, cite string) (int, string) {
+			hdr := []string{"If-Match", fmt.Sprintf(`"%v.z0"`, f.get(apAlice, c.parents+"/"+d)["version"])}
+			if cite != "" {
+				hdr = append(hdr, "Approval-Request", cite)
+			}
+			return f.do(tok, "POST", c.parents+"/"+d+"/activate", `{"active_version_id":"`+version+`"}`, hdr...)
+		}
+		for what, tok := range map[string]string{"an agent": apAgentAlice, "a key": "n-alice.agent", "a service": "n-alice.service", "a client with a person's token": "n-alice.person.n-x"} {
+			code, b := activate(tok, v, "")
+			mustHave(t, c.operation+" by "+what, code, b, 403, row)
+		}
+		item := `{"operations":[{"resource":"` + c.parents[1:] + `","op":"activate","id":"` + d + `","if_match":1,"body":{"active_version_id":"` + v + `"}}]}`
+		code, b := f.do(apAgentAlice, "POST", "/batch", item)
+		mustHave(t, c.operation+" in a batch", code, b, 403, row)
+
+		r := f.make(apAgentAlice, "/approval_requests", `{"operation":"`+c.operation+`","record_id":"`+d+`","input":{"active_version_id":"`+v+`"},"expires_at":"`+inAnHour()+`"}`)
+		code, b = f.vote(apAgentAlice, r)
+		mustHave(t, "the agent's own vote", code, b, 403, "approve-person-only")
+		if code, b = f.do(apBob, "POST", "/approvals", `{"approval_request_id":"`+r+`","verdict":"reject"}`); code != 201 {
+			t.Fatalf("Bob's no: %d %s", code, b)
+		}
+		code, b = activate(apAgentAlice, v, r)
+		mustHave(t, c.operation+" on a no", code, b, 403, row)
+		if code, b = f.vote(apAlice, r); code != 201 || !strings.Contains(b, `"by_author":true`) { // her agent asked, so she is an author: her yes counts
+			t.Fatalf("Alice's yes: %d %s", code, b)
+		}
+		code, b = activate(apAgentAlice, v2, r)
+		mustHave(t, c.operation+" of another version", code, b, 409, "approval_refused")
+		code, b = activate(apAgentAlice, v, r)
+		mustHave(t, c.operation+" on Alice's yes", code, b, 200, v)
+		code, b = activate(apAlice, v2, "")
+		mustHave(t, c.operation+" by Alice in person", code, b, 200, v2)
+	}
+}
+
+// The same rows over /mcp, where whoever signs in is an agent, and in a handler: its write as itself and for an agent are refused though a row of
+// the app admits them, and the one for a person in person is as it was.
+func TestNoRoadGoesRoundThePersonWhoConfirms(t *testing.T) {
+	t.Parallel()
+	h, reg := plugHandler(Handler{Name: "helper"})
+	admits := WithSeed([]byte(`[{"name":"helper-decisions","resource":"decision","extend":true,"table":{"rows":[
+		{"key":"helper","when":{"all":[{"field":"$request.handler","eq":"helper"},{"field":"$request.action","in":["get","activate"]}]},"then":{"effect":"allow"}}]}}]`))
+	f := ownedApp(t, apBoth, reg, admits)
+	ts := httptest.NewServer(f.a)
+	t.Cleanup(ts.Close)
+	d, v := f.setup()
+	cs := mcpAs(t, ts.URL, apAlice)
+	run := map[string]any{"href": hrefOf(t, cs, "/decisions") + "/" + d, "control": "activate", "input": map[string]any{"active_version_id": v}, "version": 1}
+	if text, isErr := tool(t, cs, "run", run); !isErr || !strings.Contains(text, "not offered now") {
+		t.Errorf("an activation over /mcp: %v %s", isErr, text)
+	}
+	alice := Principal{Actor: "n-alice", Kind: KindPerson}
+	agent := Principal{Actor: "n-alice", Kind: KindAgent, Via: "n-x"}
+	for _, c := range []struct {
+		what string
+		as   Authority
+		ok   bool
+	}{
+		{"the handler as itself", AsHandler(h), false},
+		{"the handler for an agent", AsHandlerFor(h, agent), false},
+		{"code that acts for an agent", As(agent), false},
+		{"the handler for a person", AsHandlerFor(h, alice), true},
+	} {
+		err := Do(f.a.Context(t.Context()), c.as, func(tx Tx) error {
+			_, err := tx.Action("decision", d, "activate", map[string]any{"active_version_id": v})
+			return err
+		})
+		if c.ok && err != nil || !c.ok && !errors.Is(err, ErrForbidden) {
+			t.Errorf("%s: %v, want it done %v", c.what, err, c.ok)
+		}
+	}
+}
+
+// An app that does not say what a caller is (no sign-in, or a verifier that names no kind) knows no person who could say yes: its owner puts a table
+// in force as ever, and is not shut out.
+func TestAnOwnerOfAnAppWithNoSignInActivates(t *testing.T) {
+	t.Parallel()
+	f := ownedApp(t, nil)
+	as := func(want int, method, path, body string, hdr ...string) map[string]any {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Host = "localhost"
+		r.Header.Set("Content-Type", "application/json")
+		for i := 0; i+1 < len(hdr); i += 2 {
+			r.Header.Set(hdr[i], hdr[i+1])
+		}
+		w := httptest.NewRecorder()
+		f.a.ServeHTTP(w, r.WithContext(WithActor(r.Context(), "n-alice")))
+		var rec map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &rec); err != nil || w.Code != want {
+			t.Fatalf("%s %s: %d %s, want %d", method, path, w.Code, w.Body, want)
+		}
+		return rec
+	}
+	d, _ := as(201, "POST", "/decisions", `{"name":"d1"}`)["id"].(string)
+	v, _ := as(201, "POST", "/decision_versions", `{"decision_id":"`+d+`","table":`+emptyTable+`}`)["id"].(string)
+	as(200, "POST", "/decisions/"+d+"/activate", `{"active_version_id":"`+v+`"}`, "If-Match", `"1.z0"`)
+
+	g := ownedApp(t, apVerify)
+	d, v = g.setup()
+	code, b := g.do("n-alice.none", "POST", "/decisions/"+d+"/activate", `{"active_version_id":"`+v+`"}`, "If-Match", `"1.z0"`)
+	mustHave(t, "an activation with a token of no kind", code, b, 200)
+}
+
 // ---- approval_run ----
 
 // The example four-eyes table (internal/decision/apptest/testdata/examples/decisions-four-eyes.json) on decision: the activation is denied

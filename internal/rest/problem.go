@@ -53,7 +53,7 @@ var problemTable = []Problem{
 	{model.CodeUndetermined, 403, "no", "The permission could not be computed: report the decision and row members to who owns the table."},
 	{model.CodeInsufficientScope, 403, "no", "Get a token with the scope the answer names, then send the request again."},
 	{model.CodePreconditionFailed, 412, "after_read", "Read the record for its current version, check the change still makes sense, then send with the new If-Match."},
-	{model.CodePreconditionRequired, 428, "no", "Send an If-Match with the version of the record, read first; * is not accepted."},
+	{model.CodePreconditionRequired, 428, "no", "Read the record and send its version as If-Match (in a batch, if_match). No option turns this off, and * is not accepted."},
 	{model.CodeUniqueConflict, 409, "no", "Choose a value that no other record has for the field the errors member names."},
 	{model.CodeReferenced, 409, "no", "Delete or change the records that name this one first (to erase it, erase those first)."},
 	{model.CodeInUse, 409, "no", "Wait until the flow run that works on the record ends, then erase it."},

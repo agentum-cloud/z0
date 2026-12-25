@@ -616,6 +616,48 @@ func TestAnOwnerSetWithNoLivePersonWarns(t *testing.T) {
 	}
 }
 
+// Every start says that an owner of the set in force has not proved their address, and the way in, until the code of a mail proves it; no line
+// holds the address.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER and slog.Default: the process's
+func TestAnOwnerWhoHasNotProvedTheirAddressIsSaidAtEachStart(t *testing.T) {
+	var mu sync.Mutex
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) { mu.Lock(); defer mu.Unlock(); return buf.Write(p) }), nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	said := func() string { // the lines of the warning since the last call
+		mu.Lock()
+		defer mu.Unlock()
+		out := ""
+		for l := range strings.Lines(buf.String()) {
+			if strings.Contains(l, "has not proved their email address yet") {
+				out += l
+			}
+		}
+		buf.Reset()
+		return out
+	}
+	d := newDeploy(t, annMail)
+	for _, start := range []string{"the first start", "the next one"} {
+		if got := said(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "level=WARN") || !strings.Contains(got, "/auth/otp") || !strings.Contains(got, "owners=1") || strings.Contains(got, annMail) {
+			t.Errorf("%s: %q", start, got)
+		}
+		d.restart(t, annMail)
+	}
+	r := d.restart(t, annMail)
+	d.codeLogin(t, r, annMail)
+	said()
+	d.restart(t, annMail)
+	if got := said(); got != "" {
+		t.Errorf("after ann proved her address: %s", got)
+	}
+	d.restart(t, keptKey)
+	if got := said(); got != "" {
+		t.Errorf("an owner of another verifier: %s", got)
+	}
+}
+
 // writerFunc is an io.Writer of a function.
 type writerFunc func([]byte) (int, error)
 

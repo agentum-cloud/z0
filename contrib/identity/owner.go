@@ -100,9 +100,15 @@ func (m *Identity) resolveOwner(tx z0.Tx, key string) (string, error) {
 const noLiveOwner = `SELECT coalesce((SELECT NOT EXISTS (SELECT 1 FROM json_array_elements_text(o.ids::json) i(id) JOIN users u ON u.id::text = i.id WHERE identity.can_login(u.id))
 	FROM "z0_owner" o ORDER BY o."at" DESC, o.id DESC LIMIT 1), false)`
 
+// unprovedOwners is how many live persons of the owner set in force have not proved their address: an owner the declaration made, who has never
+// signed in, say.
+const unprovedOwners = `SELECT count(*) FROM (SELECT ids FROM "z0_owner" ORDER BY "at" DESC, id DESC LIMIT 1) o, json_array_elements_text(o.ids::json) i(id)
+	JOIN users u ON u.id::text = i.id WHERE u.email_verified_at IS NULL AND identity.can_login(u.id)`
+
 // warnNoOwner is the first step of the start: a warning when the owner set in force leaves no live person owner (no person of the set can sign
-// in, so no disable or delete is ever refused as the last owner's, and nobody holds the owner's tables). The start goes on: an owner of another
-// verifier is a choice. A set never declared says nothing.
+// in, so no disable or delete is ever refused as the last owner's, and nobody holds the owner's tables), and one while an owner has not proved their
+// address, with the way in. The start goes on: an owner of another verifier is a choice, and a mail that does not arrive is mended while the app
+// runs. A set never declared says nothing. No line names a person.
 // Law: Accounts.kept_only_owners
 func (m *Identity) warnNoOwner(ctx context.Context) error {
 	var none bool
@@ -111,6 +117,18 @@ func (m *Identity) warnNoOwner(ctx context.Context) error {
 	}
 	if none {
 		slog.WarnContext(ctx, "identity: the owners declared (Z0_OWNER) name no live person: no owner of this app can sign in here")
+	}
+	var unproved int
+	if err := m.pool.QueryRow(ctx, unprovedOwners).Scan(&unproved); err != nil {
+		return err
+	}
+	if unproved > 0 {
+		way := "POST " + m.cfg.Prefix + "/otp with the purpose reset, then " + m.cfg.Prefix + "/otp/verify with the code and a password"
+		if m.provider() {
+			way = "\"Forgot your password?\" on the sign-in page"
+		}
+		slog.WarnContext(ctx, "identity: an owner declared (Z0_OWNER) has not proved their email address yet. The way in is a code by mail and a password of their choice: "+way+
+			". If no mail arrives, look at the mail plugin and its transport first", "owners", unproved)
 	}
 	return nil
 }

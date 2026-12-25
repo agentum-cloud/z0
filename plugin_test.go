@@ -1629,6 +1629,50 @@ func newPagesWith(t *testing.T, v Verifier) *pageFix {
 	return f
 }
 
+// Under a prefix the login is under it too, and the page to come back to is the one the browser asked: whether a proxy took the prefix off
+// (WithBasePath says it) or this program did (http.StripPrefix). A header names no prefix, and what was taken off is never another host.
+func TestPagesUnderAPrefixGoToTheLoginUnderIt(t *testing.T) {
+	t.Parallel()
+	const page = "/app/x?y=1"
+	based, plain := newPages(t, WithBasePath("/base/")).app, newPages(t).app
+	cut := func(n int) http.Handler { // what takes the first n bytes of the path off, whatever they are
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r2 := r.Clone(r.Context())
+			r2.URL.Path, r2.URL.RawPath = r.URL.Path[n:], ""
+			plain.ServeHTTP(w, r2)
+		})
+	}
+	for _, c := range []struct {
+		name string
+		h    http.Handler
+		sent string
+		root string
+	}{
+		{"a proxy took it off", based, page, "/base"},
+		{"this program takes it off", http.StripPrefix("/base", plain), "/base" + page, "/base"},
+		{"both", http.StripPrefix("/in", based), "/in" + page, "/base/in"},
+		{"no prefix", plain, page, ""},
+		{"a prefix that is another host", cut(len("//evil.example")), "//evil.example" + page, ""},
+		{"a prefix that a browser reads as another host", cut(len(`/\evil.example`)), `/\evil.example` + page, ""},
+		{"a slash", cut(1), "/" + page, ""},
+	} {
+		r := httptest.NewRequest("GET", "http://localhost"+page, nil)
+		r.RequestURI = c.sent
+		if r.URL.Path = strings.TrimSuffix(c.sent, "?y=1"); c.sent == page {
+			r.URL.Path = "/app/x"
+		}
+		for i := 0; i+1 < len(navSame); i += 2 {
+			r.Header.Add(navSame[i], navSame[i+1])
+		}
+		r.Header.Set("X-Forwarded-Prefix", "/evil")
+		w := httptest.NewRecorder()
+		c.h.ServeHTTP(w, r)
+		if want := c.root + "/login?return=" + url.QueryEscape(c.root+page); w.Code != 303 || w.Header().Get("Location") != want {
+			t.Errorf("%s: %d Location %q, want 303 %q", c.name, w.Code, w.Header().Get("Location"), want)
+		}
+	}
+}
+
 // No credential, a navigation goes to the login and anything else is a 401.
 func TestPagesNoCredentialGoesToTheLoginOrIs401(t *testing.T) {
 	t.Parallel()

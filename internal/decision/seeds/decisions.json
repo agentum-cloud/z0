@@ -1,10 +1,16 @@
 [
- {"name":"decisions-access","resource":"decision","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
+ {"name":"decisions-access","resource":"decision","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"inputs":[{"name":"confirmations","value":{"count":{"resource":"approval","where":{"all":[{"field":"approval_request_id","eq":{"ref":"$request.approval_request"}},{"field":"verdict","eq":"approve"},{"field":"created_kind","ne":null},{"field":"created_kind","eq":"person"},{"field":"created_via","eq":null}]}}}}],"rows":[
+    {"key":"a-person-confirms","when":{"all":[{"field":"$request.action","in":["activate"]},
+      {"any":[{"field":"$request.kind","in":["agent","service"]},{"field":"$actor.via","intersects":{"ref":"$actor.via"}},{"field":"$actor.present","eq":false}]},
+      {"any":[{"field":"$request.approval_request","eq":null},{"field":"$input.confirmations","lt":1}]}]},"then":{"effect":"deny"}},
     {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch","delete","restore","evaluate","activate"]},{"field":"$actor.owner","eq":true}]},"then":{"effect":"allow"}},
     {"key":"keep-the-permission-tables","when":{"all":[{"field":"$request.action","in":["delete"]},{"field":"resource","ne":null}]},"then":{"effect":"deny"}}]}},
  {"name":"decision-versions-access","resource":"decision_version","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
     {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","delete"]},{"field":"$actor.owner","eq":true}]},"then":{"effect":"allow"}}]}},
- {"name":"flows-access","resource":"flow","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
+ {"name":"flows-access","resource":"flow","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"inputs":[{"name":"confirmations","value":{"count":{"resource":"approval","where":{"all":[{"field":"approval_request_id","eq":{"ref":"$request.approval_request"}},{"field":"verdict","eq":"approve"},{"field":"created_kind","ne":null},{"field":"created_kind","eq":"person"},{"field":"created_via","eq":null}]}}}}],"rows":[
+    {"key":"a-person-confirms","when":{"all":[{"field":"$request.action","in":["activate"]},
+      {"any":[{"field":"$request.kind","in":["agent","service"]},{"field":"$actor.via","intersects":{"ref":"$actor.via"}},{"field":"$actor.present","eq":false}]},
+      {"any":[{"field":"$request.approval_request","eq":null},{"field":"$input.confirmations","lt":1}]}]},"then":{"effect":"deny"}},
     {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch","delete","restore","activate"]},{"field":"$actor.owner","eq":true}]},"then":{"effect":"allow"}},
     {"key":"engine-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.handler","eq":"z0_flow"}]},"then":{"effect":"allow"}}]}},
  {"name":"flow-versions-access","resource":"flow_version","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[

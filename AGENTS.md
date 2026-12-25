@@ -1,8 +1,10 @@
 # AGENTS.md: writing an application on z0
 
 For an AI agent that writes an app on z0. This copy matches the version in the app's `go.mod`; the links are files beside it, in the directory
-`go list -m -f '{{.Dir}}' github.com/agentum-cloud/z0` prints. `go doc -all github.com/agentum-cloud/z0` lists every public name. z0 serves the
-API, OpenAPI, hypermedia, `/mcp` and `/_explorer` from the declarations: write no handler, SQL or role check for them.
+`go list -m -f '{{.Dir}}' github.com/agentum-cloud/z0` prints. `go doc -all github.com/agentum-cloud/z0` lists every public name.
+New to z0? [One small app, step by step](docs/start.md) shows every part once.
+
+z0 serves the API, OpenAPI, hypermedia, `/mcp` and `/_explorer` from the declarations: write no handler, SQL or role check for them.
 
 ## Add a resource
 
@@ -17,7 +19,7 @@ type Payment struct{ z0.Schema }
 
 func (Payment) Fields() []z0.Field {
 	return []z0.Field{
-		z0.Decimal("amount", 10, 2).Min(0),
+		z0.Decimal("amount", 10, 2).Check(`{"field": "amount", "gt": 0}`), // more than 0; Min(0) would take 0
 		z0.Enum("status").Values("received", "refunded").Default("received").Strict().Filter(),
 		z0.Text("refund_reason").Optional(),
 	}
@@ -28,7 +30,12 @@ func (Payment) Edges() []z0.Edge { return []z0.Edge{z0.To("invoice", Invoice{}).
 func (Payment) Actions() []z0.Action {
 	return []z0.Action{z0.Act("refund").Sets("status", "refunded").From("received").Input("refund_reason").HighImpact()}
 }
+
+func (Payment) Writers() bool { return true } // keeps who wrote it, for a rule to ask
 ```
+
+   Declare no `owner`: z0 writes who made a record in `created_by`, and a body cannot change it. A name in a body that is no field is a 400, and
+   that is right: do not strip it.
 
 2. **`go generate ./...`** lists it. Forgotten, the resource is silently not served. In CI: `go tool z0 generate -check ./z0/schema`.
 3. **`go run . migrate diff NAME`** writes the SQL. It needs `Z0_DEV_DATABASE_URL`, an empty scratch database, never `DATABASE_URL`. The first
@@ -54,9 +61,11 @@ func (Payment) Actions() []z0.Action {
 - z0 has no roles and no policy method. A deny row wins, and fires on an unknown value too; what no row allows is refused
   ([policy](docs/policy.md)).
 - **A seed is first data only.** The first start on a database puts it in force. Later, a start saves an edited or added entry as a
-  version that is *not* in force, your new resource's too. The app's owner (named once, by `go run . init --owner ID`) activates it: `GET /decisions` finds the
-  decision, `GET /decision_versions?decision_id=<id>` the version, then `POST /decisions/{id}/activate` with `If-Match` and
-  `{"active_version_id": "<id>"}`.
+  version that is *not* in force, your new resource's too, and says so in the log. While you develop, make the database again. Else the app's owner
+  (named once, by `go run . init --owner ID`) activates it: `GET /decisions` finds the decision, `GET /decision_versions?decision_id=<id>` the
+  version, then `POST /decisions/{id}/activate` with `If-Match` and `{"active_version_id": "<id>"}`.
+- **An agent activates with a person's yes.** Over `/mcp`, or with a key, `activate` is a 403 `a-person-confirms`: make an `approval_request`
+  for it, ask the owner to approve, and cite it ([approvals](docs/policy.md#approvals)).
 - **Never run `init --owner` with another ID to get past a refusal.** It hands the decision tables to that ID, shuts the owner out and drops the rows
   they added to core's tables. Naming the old owner again does not undo it. Ask the owner.
 - To change a table in force, `POST /decision_versions` `{"decision_id", "table"}`, then activate. A version is never edited; a rollback activates
@@ -72,8 +81,13 @@ func (Payment) Actions() []z0.Action {
    {"field": "$request.action", "in": ["create", "update", "patch"]}, {"field": "$input.mine", "gte": 1}]}}]}
 ```
 
-  It counts who created the invoice, not who edited it nor the agent that wrote it for someone
-  ([writers](docs/policy-reference.md#separation-of-duties-the-writers-of-a-record)).
+- **"Not whoever wrote it"** is a row too, with `Writers()` on the resource. This one refuses a refund to whoever wrote the payment, to the
+  person an agent wrote it for and to that agent ([writers](docs/policy-reference.md#separation-of-duties-the-writers-of-a-record)):
+
+```json
+{"key": "not-your-own", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "eq": "refund"},
+  {"field": "$request.writers", "intersects": {"set": [{"ref": "$actor.id"}, {"ref": "$actor.via"}]}}]}}
+```
 
 - `$request.kind` tells a `person` from an `agent` or a `service`. "Only a person" is a deny row with `ne` `"person"`.
   It is the kind of the token: outside `/mcp`, an AI that sends a person's token passes as that person ([auth](docs/auth.md)).
@@ -93,7 +107,8 @@ func (Payment) Actions() []z0.Action {
 
 ## What a client meets
 
-- A write to a record needs `If-Match` with the `ETag` it read: 428 without, 412 when stale. To retry safely, send an `Idempotency-Key`.
+- A write to a record needs `If-Match` with the `ETag` it read: 428 without, 412 when stale. No option turns this off. Do not fill it in on the
+  server, in a middleware say: a client that forgot it would overwrite what it never saw. To retry safely, send an `Idempotency-Key`.
 - An unknown field or query parameter is a 400 and an unknown route a 404, never ignored. A record the caller may not see is a 404.
 - With `Accept: application/vnd.z0+json`, a record lists its `_controls`. One the user may not use now is absent: build no URL
   ([hypermedia](docs/hypermedia.md#6-controls)). `GET /catalogue.json` lists every operation.

@@ -204,7 +204,7 @@ func CataloguePage[T any](rs []model.Resource, ops []T, resourceOf func(T) strin
 		var out any = &doc
 		if byView {
 			cd := compactDoc{Operations: []map[string]any{}, Resources: []compactResource{}}
-			root := strings.TrimRight(rootOf(base, req), "/")
+			root := strings.TrimRight(Root(base, req), "/")
 			for _, op := range ops {
 				if !byName || resourceOf(op) == name {
 					cd.Operations = append(cd.Operations, compact(op))

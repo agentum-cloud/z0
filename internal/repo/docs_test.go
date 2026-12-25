@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/agentum-cloud/z0"
 )
@@ -163,17 +164,25 @@ func TestTheDeclarationErrorOfTheDocIsReal(t *testing.T) {
 	}
 }
 
-// The one Go block of docs/policy.md is examples/policy/policy.go byte for byte, and its text block is the output of the example
+// docs/policy.md is read in one piece by an AI agent (maxPage).
+func TestThePolicyPageIsShort(t *testing.T) {
+	t.Parallel()
+	if n := utf8.RuneCountInString(read(t, "docs/policy.md")); n >= maxPage {
+		t.Errorf("docs/policy.md has %d characters, want fewer than %d: move a detail to docs/policy-reference.md", n, maxPage)
+	}
+}
+
+// The one Go block of docs/policy-example.md is examples/policy/policy.go byte for byte, and its text block is the output of the example
 // that runs it (examples/policy/example_test.go), so what the document shows is what compiles and what happens.
 func TestPolicyDocIsTheExample(t *testing.T) {
 	t.Parallel()
-	doc := read(t, "docs/policy.md")
+	doc := read(t, "docs/policy-example.md")
 	blocks := goBlock.FindAllStringSubmatch(doc, -1)
 	if len(blocks) != 1 {
-		t.Fatalf("docs/policy.md has %d Go blocks, want 1", len(blocks))
+		t.Fatalf("docs/policy-example.md has %d Go blocks, want 1", len(blocks))
 	}
 	if blocks[0][1] != read(t, "examples/policy/policy.go") {
-		t.Error("the Go block of docs/policy.md is not the bytes of examples/policy/policy.go")
+		t.Error("the Go block of docs/policy-example.md is not the bytes of examples/policy/policy.go")
 	}
 	out := regexp.MustCompile("(?s)// Output:\n(.*?)\n}\n").FindStringSubmatch(read(t, "examples/policy/example_test.go"))
 	if out == nil {
@@ -181,7 +190,7 @@ func TestPolicyDocIsTheExample(t *testing.T) {
 	}
 	want := regexp.MustCompile(`(?m)^\t// ?`).ReplaceAllString(out[1], "")
 	if !strings.Contains(doc, "```text\n"+want+"\n```") {
-		t.Errorf("docs/policy.md has no text block that is the output of the example:\n%s", want)
+		t.Errorf("docs/policy-example.md has no text block that is the output of the example:\n%s", want)
 	}
 }
 
@@ -314,8 +323,7 @@ func TestTheReadmeIsShortAndCurrent(t *testing.T) {
 		t.Errorf("README.md shows %d words, at most 1,200", n)
 	}
 	for _, f := range staleIn(t, doc) {
-		// the limit and the module zip are AGENTS.md's: the README is read in the repository
-		if !strings.Contains(f, " words, at most ") && !strings.HasPrefix(f, "a link into a nested module: ") {
+		if !strings.HasPrefix(f, "a link into a nested module: ") { // the module zip is AGENTS.md's: the README is read in the repository
 			t.Errorf("README.md: %s", f)
 		}
 	}

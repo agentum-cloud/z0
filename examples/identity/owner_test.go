@@ -96,7 +96,7 @@ func TestOnlyTheOwnerInPersonChangesAnAccount(t *testing.T) {
 	const own = `"key": "owners-invite",`
 	at := bytes.LastIndexByte(seed[:bytes.Index(seed, []byte(own))], '{')
 	rows := slices.Concat(seed[:at], []byte(`{"key": "assistant-invites", "when": {"all": [{"field": "$actor.owner", "eq": true}, {"field": "$request.action", "eq": "create"}, {"field": "$request.kind", "eq": "agent"}, {"field": "$actor.via", "has": "hr-assistant"}]}, "then": {"effect": "allow"}}, `), seed[at:])
-	app, err := z0.New(resources(), id.Plugin(), mailPlugin, z0.WithSeed(rows), z0.WithPool(pool), z0.WithAuth(base, verify, id.Issuer()),
+	app, err := z0.New(types(), id.Plugin(), mailPlugin, z0.WithSeed(rows), z0.WithPool(pool), z0.WithAuth(base, verify, id.Issuer()),
 		z0.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32)))
 	if err != nil {
 		t.Fatal(err)

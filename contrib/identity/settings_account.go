@@ -25,25 +25,25 @@ type accountSettings struct {
 
 func newAccountSettings(cfg Config, o options) accountSettings {
 	a := accountSettings{
-		allowUnverified: on("identity.login.allow_unverified", "Whether a user whose email is not verified may log in. Turn it on only when nothing trusts the email of a user: with sign-up open, anyone can sign up with another person's address.",
+		allowUnverified: on("identity.login.allow_unverified", "Dangerous while anyone may sign up: somebody can register with another person's email address and sign in under it. On: people sign in without proving that their address is theirs. Off: they prove it first, with a code sent to it by mail.",
 			cfg.AllowUnverifiedLogin),
-		otpTTL:      dur("identity.otp.ttl", "How long a code mailed to an email address (a verify, a reset, a change of email address) is good for.", 10*time.Minute, time.Minute, time.Hour),
-		otpAttempts: num("identity.otp.attempts", "How many guesses one mailed code judges before it is spent.", 3, 1, 10),
-		otpDigits:   num("identity.otp.digits", "How many digits a code mailed to an email address has. A code made before a change keeps its length.", 8, minDigits, maxDigits),
-		otpSendRate: num("identity.otp.send_rate", "How many codes one email address may be sent from one IP address in an hour (an email address may be sent four times as many from all IP addresses).", 5, 1, 100),
-		passwordMin: num("identity.password.min_length", "The fewest characters of a new password (sign-up, change, reset). A stored password shorter than this still logs in.", minPassword, minPassword, 64),
-		loginTTL: dur("identity.mfa.login_ttl", "How long a login that passed its first factor waits for the second step (a code of the authenticator or a recovery code).",
+		otpTTL:      dur("identity.otp.ttl", "How long a code sent by mail works: to prove an address, to choose a new password or to change the address. Longer helps where mail is slow; a mail that somebody else reads is useful for longer.", 10*time.Minute, time.Minute, time.Hour),
+		otpAttempts: num("identity.otp.attempts", "How many tries a person has with one code sent by mail before it stops working and they ask for a new one. Higher: the code is easier to guess.", 3, 1, 10),
+		otpDigits:   num("identity.otp.digits", "How many digits a code sent by mail has. Fewer are easier to type and easier to guess. A code that was sent already keeps its length.", 8, minDigits, maxDigits),
+		otpSendRate: num("identity.otp.send_rate", "How many codes one email address may be sent in an hour when they are asked for from one network address; from all of them together, four times as many. Higher: a stranger can fill somebody's mailbox with more mails. Lower: people whose mail is slow wait longer before they can ask again.", 5, 1, 100),
+		passwordMin: num("identity.password.min_length", "The fewest characters of a new password. Higher: passwords are harder to guess, and people are refused more often while they choose one. Whoever has a shorter one already keeps signing in with it.", minPassword, minPassword, 64),
+		loginTTL: dur("identity.mfa.login_ttl", "How long a person has for the second step of a sign-in, after the password, before they start again. Longer: a half-finished sign-in on a shared computer stays open for longer.",
 			5*time.Minute, time.Minute, 30*time.Minute),
-		loginMaxFailures: num("identity.mfa.login_max_failures", "How many wrong codes one waiting login takes before it is spent and the person logs in again.", 5, 1, 10),
-		confirmTTL: dur("identity.mfa.confirm_ttl", "How long a new authenticator waits for the code that confirms it; an older unconfirmed one is confirmed by nothing.",
+		loginMaxFailures: num("identity.mfa.login_max_failures", "How many wrong codes one sign-in takes at its second step before the person starts again with the password. Higher: somebody who stole a password gets more guesses in a row.", 5, 1, 10),
+		confirmTTL: dur("identity.mfa.confirm_ttl", "How long a person who sets up an authenticator app has to type its first code before they start the set-up again. Longer: a set-up left open on a shared computer can be finished by somebody else for longer.",
 			10*time.Minute, time.Minute, time.Hour),
 		maxKeyTTL: newMaxKeyTTL(o.maxKey),
 		inviteTTL: newInviteTTL(),
 	}
 	if cfg.Issuer == "" { // with the provider the mode of the client decides who may sign up, never a global switch
-		a.signupOpen = on("identity.signup.open", "Whether anyone may sign up (POST /signup). Off: the route answers 404. Only without the provider: with it, the mode of each client decides.", cfg.SignupOpen)
+		a.signupOpen = on("identity.signup.open", "On: anyone who can reach the app can make an account. Off: nobody can make their own without an invitation; the accounts that exist stay as they are.", cfg.SignupOpen)
 	} else { // only a provider has doors that take another provider's proof
-		a.proofMaxAge = dur("identity.proof.max_age", "How far from now the issue time (iat) of another provider's ID token may lie for a sign-up or an accept of an invitation to take it as a proof; a proof also works once. A longer time leaves a stolen live token usable longer.",
+		a.proofMaxAge = dur("identity.proof.max_age", "When a person signs up or accepts an invitation with an account they have at another provider, how long ago that provider may have confirmed who they are. Longer: a stolen confirmation can be used for longer. Each works only once.",
 			5*time.Minute, time.Minute, proofMaxAgeMax)
 	}
 	return a
@@ -51,7 +51,7 @@ func newAccountSettings(cfg Config, o options) accountSettings {
 
 // newMaxKeyTTL is the setting of the longest life of a key: it is the default of a hand-listed APIKey (z0 ddl).
 func newMaxKeyTTL(def time.Duration) *z0.Setting[time.Duration] {
-	return dur("identity.api_key.max_ttl", "The longest life of a new API key: a create with no expires_at gets it, one that asks for later is refused. 0 is no cap. A stored key keeps the end it has.",
+	return dur("identity.api_key.max_ttl", "Careful with 0: it is no limit, and a lost key then works until somebody deletes it. This is the longest life of a new API key; a key made without an end gets this one. Keys that exist keep the end they have.",
 		def, 0, 3650*day)
 }
 

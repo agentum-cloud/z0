@@ -325,7 +325,7 @@ func TestBatchOperationsNeedIfMatch(t *testing.T) {
 	var r struct {
 		Errors []struct {
 			Index, Status int
-			Code          string
+			Code, Detail  string
 		}
 	}
 	unmarshal(t, w.Body.Bytes(), &r)
@@ -333,7 +333,7 @@ func TestBatchOperationsNeedIfMatch(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	for i, e := range r.Errors {
-		if e.Index != i+1 || e.Status != 428 || e.Code != model.CodePreconditionRequired {
+		if e.Index != i+1 || e.Status != 428 || e.Code != model.CodePreconditionRequired || !strings.Contains(e.Detail, "no option turns this off: read the record, send its version as if_match") {
 			t.Errorf("item %d: %+v", i, e)
 		}
 	}

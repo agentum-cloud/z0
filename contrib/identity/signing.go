@@ -261,9 +261,9 @@ type keySettings struct{ maxAge, retired, rotate *z0.Setting[time.Duration] }
 
 func newKeySettings(o options) keySettings {
 	return keySettings{
-		maxAge:  dur("identity.signing_key.jwks_max_age", "How long a client may keep the JWKS (Cache-Control max-age); a next key signs no earlier than this after it was published.", o.jwksAge, 0, 24*time.Hour),
-		retired: dur("identity.signing_key.retired_window", "How long a retired signing key stays in the JWKS: at least the life of the longest token it signed.", o.retiredWindow, time.Minute, 30*day),
-		rotate:  dur("identity.signing_key.rotate_every", "How old the active signing key of an algorithm may get before the hourly prune publishes a next key, and rotates it in once the JWKS max-age has passed: 0 is off (the keys rotate when an administrator rotates them through the API).", 0, 0, 3650*day),
+		maxAge:  dur("identity.signing_key.jwks_max_age", "How long other applications may keep their copy of the public keys with which they check a sign-in made here. A new key is used only after this time, so that everyone has it. Longer: fewer requests, and a change of keys takes longer.", o.jwksAge, 0, 24*time.Hour),
+		retired: dur("identity.signing_key.retired_window", "How long other applications can still check a sign-in with an old key after a new one has taken its place. Too short: they refuse people who signed in just before the change. Longer: a stolen old key can be used for longer.", o.retiredWindow, time.Minute, 30*day),
+		rotate:  dur("identity.signing_key.rotate_every", "How old the key gets that signs what this app tells other applications, before the app replaces it by itself. 0: never by itself; an administrator replaces it by hand. People notice nothing of a change.", 0, 0, 3650*day),
 	}
 }
 

@@ -319,7 +319,7 @@ func Example_refusals() {
 	// }
 	// 428 {
 	//   "code": "precondition_required",
-	//   "detail": "a write needs If-Match with the ETag of the record (read it first; * is not accepted)",
+	//   "detail": "a write names the version it read, and no option turns this off: read the record, send its ETag as If-Match (* is not accepted)",
 	//   "status": 428,
 	//   "title": "Precondition Required"
 	// }

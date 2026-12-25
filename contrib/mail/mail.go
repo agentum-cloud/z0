@@ -80,7 +80,7 @@ func (Mail) Hook() z0.Hook {
 }
 
 var enabled = &z0.Setting[bool]{Key: "mail.send.enabled", Default: true, Live: true,
-	Doc: "Whether the mail plugin sends. Off: a queued message is dropped and its code wiped, never held."}
+	Doc: "Careful: off, people get no mail from this app, codes and invitations included, and what would have been sent is thrown away and not sent later. On: the app sends its mail."}
 
 // New makes the mail plugin of one app: the resource [Mail], the setting mail.send.enabled (the plugin listed is on; an administrator turns
 // it off) and the handler named mail, which delivers each create to send. Its Only claims the patch and the delete of a Mail, so no request

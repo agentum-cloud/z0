@@ -44,12 +44,16 @@ type Note struct{ z0.Schema }
 // Fields lists the fields of a note.
 func (Note) Fields() []z0.Field { return []z0.Field{z0.String("text").MaxLen(1000)} }
 
-// resources are the app's types, the module's resources among them: id.Plugin() would bring them, but z0.Scopes sees a plugin's types only with
-// the plugin's option, and the module needs the list before it exists. z0.Scopes(resources()) is the one list of scope names: one for each
+// types are the app's own types, what z0.Run gets. The module's come with id.Plugin(), made with the options of the module: one that is listed here
+// takes the place of the plugin's, and loses them.
+func types() []z0.Interface { return []z0.Interface{User{}, Note{}} }
+
+// resources are types and the module's resources, for the names of the scopes alone: the module needs those before it exists, and z0.Scopes sees a
+// plugin's types only with the plugin's option. z0.Scopes(resources()) is the one list of scope names: one for each
 // operation (notes:read, notes:list, notes:create..., and the module's: api_keys:create, passkeys:delete...), which identity.WithScopes takes, so a
 // key or a client token holds exactly the names z0 checks.
 func resources() []z0.Interface {
-	return []z0.Interface{User{}, Note{}, identity.APIKey{}, identity.Invitation{}, identity.SigningKey{}, identity.OAuthClient{}, identity.OAuthClientSecret{}, identity.OAuthGrant{}, identity.Session{}, identity.LoginIdentity{}, identity.ClientMetadata{}, identity.Passkey{}}
+	return append(types(), identity.APIKey{}, identity.Invitation{}, identity.SigningKey{}, identity.OAuthClient{}, identity.OAuthClientSecret{}, identity.OAuthGrant{}, identity.Session{}, identity.LoginIdentity{}, identity.ClientMetadata{}, identity.Passkey{})
 }
 
 // seed is who may do what, as permission tables (seed.json; the module has no rule of its own, so without its tables the users and the
@@ -63,7 +67,6 @@ func resources() []z0.Interface {
 var seed []byte
 
 func main() {
-	schemas := resources()
 	resource := env("Z0_RESOURCE", "http://localhost:8080") // the address clients use: the audience of the tokens
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, os.Getenv("DATABASE_URL")) // the primary: the login throttle counts its own commits; it connects at its first use
@@ -79,14 +82,14 @@ func main() {
 	// the module's plugin brings its tables (token, otp, mfa...) and its SQL file: migrate diff writes both into the next migration
 	tables := []z0.Option{id.Plugin(), mailPlugin, z0.WithSeed(seed)}
 	if len(os.Args) > 1 && (os.Args[1] == "migrate" || os.Args[1] == "ddl") {
-		z0.Run(schemas, tables...) // they read the declarations only
+		z0.Run(types(), tables...) // they read the declarations only
 		return
 	}
 	pages, err := screens(id)
 	if err != nil {
 		log.Fatal(err)
 	}
-	z0.Run(schemas, append(append(tables,
+	z0.Run(types(), append(append(tables,
 		pages,
 		z0.WithPool(pool),
 		z0.WithAuth(resource, id.Verify, id.Issuer()),

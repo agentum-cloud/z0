@@ -19,7 +19,8 @@ import (
 // Session is how a browser proves who it is under the prefix of [WithPlugin] (Experimental). Cookie is the name of the session cookie, which must
 // start with "__Host-". Verify is a [Verifier]: the cookie's value is its token, and it answers as it does for a bearer ([ErrInvalidToken] is
 // "not signed in", any other error is 503); it must accept only a token that was made for a browser session, never an access token or a key of
-// a client. Login is a [WithPlugin] path: a browser that opens a page with no session is sent to Login?return=<the page>.
+// a client. Login is a [WithPlugin] path: a browser that opens a page with no session is sent to Login?return=<the page>, both under the prefix
+// the app is served at ([WithBasePath], http.StripPrefix).
 type Session struct {
 	Cookie string
 	Verify Verifier
@@ -54,6 +55,7 @@ type pagesConfig struct {
 	build   func(api http.Handler) http.Handler
 	session Session
 	code    string // the plugin whose code the Session's Verify is: its context carries the plugin's code mark
+	base    string // WithBasePath, with no slash at its end
 }
 
 // plugPages: see Plugin.Pages.
@@ -229,7 +231,8 @@ func (a authConfig) pageSession(w http.ResponseWriter, r *http.Request, next htt
 		}
 	}
 	if navigates(r) {
-		w.Header().Set("Location", s.Login+"?return="+url.QueryEscape(r.URL.RequestURI()))
+		root := rest.Root(a.pages.base, r) // where the browser reached the page, and so where the login is
+		w.Header().Set("Location", root+s.Login+"?return="+url.QueryEscape(root+r.URL.RequestURI()))
 		w.WriteHeader(http.StatusSeeOther)
 		return
 	}

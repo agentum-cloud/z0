@@ -119,7 +119,7 @@ reaches the `WithMiddleware` functions without the session cookie too.
   (a login, a consent page) sends the same two headers itself.
 - An `Authorization` header of any scheme under the prefix is the API's: a 401 or a 400, never a fall back to the cookie.
 - There is no visitor under the prefix, with `WithAnonymous` too: no credential is `303` to `Login?return=<path>` for a navigating `GET` or
-  `HEAD`, else 401. A path that is not clean (`/app/../orders`) is 404.
+  `HEAD`, else 401. Under a prefix (`WithBasePath`, or `http.StripPrefix` around the app) both the login and the path are given under it. A path that is not clean (`/app/../orders`) is 404.
 - `pages(api)` is called once; `api` serves a request made in this process, as the page's principal, never as a
   handler. It refuses `/mcp`, and every call that is not a read when the page was reached by `GET` or `HEAD`, so a link from another site
   never makes a page write. The page runs inside the `WithMiddleware` chain, and every answer under the prefix is `Cache-Control: no-store` with

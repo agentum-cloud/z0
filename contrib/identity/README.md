@@ -10,9 +10,11 @@ id, err := identity.New(ctx, pool, identity.Config{
     Resource:   "https://api.example.com", // as given to z0.WithAuth: the audience of the tokens
     SignupOpen: true,          // off (the default): POST /signup answers 404; refused with Issuer: a client's mode decides (docs/identity.md "Sign-up modes of a client")
 })
+if err != nil { log.Fatal(err) }
 _, mailPlugin := mail.New(send) // contrib/mail, with your Transport: nobody can prove an address, so nobody can log in, without it (see Codes by mail)
-z0.Run(append(schema.All, id.Resources()...), append(id.Plugin(), mailPlugin,
-    z0.WithAuth("https://api.example.com", id.Verify, id.Issuer()))...) // or declare your own User, below
+z0.Run(schema.All, id.Plugin(), mailPlugin, // the plugin brings the module's types; declare your own User, below, to add fields
+    z0.WithSeed(seed), z0.WithPool(pool), z0.WithKeyEncryptionKey(kek), // docs/identity.md, "Install"
+    z0.WithAuth("https://api.example.com", id.Verify, id.Issuer()))
 ```
 
 `pool` is a `*pgxpool.Pool` on the **primary**: the throttle counts its own commits, which a replica would not show yet.

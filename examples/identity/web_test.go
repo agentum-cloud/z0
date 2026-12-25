@@ -91,7 +91,7 @@ func webApp(t *testing.T) string {
 		sent.Store(m.To+" "+m.Purpose, m.Code)
 		return nil
 	})
-	app, err := z0.New(resources(), id.Plugin(), pages, mailPlugin, people(t, pool, base, &sent), z0.WithSeed(webSeed(t)), z0.WithPool(pool), z0.WithAuth(base, id.Verify, id.Issuer()),
+	app, err := z0.New(types(), id.Plugin(), pages, mailPlugin, people(t, pool, base, &sent), z0.WithSeed(webSeed(t)), z0.WithPool(pool), z0.WithAuth(base, id.Verify, id.Issuer()),
 		z0.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32)))
 	if err != nil {
 		t.Fatal(err)

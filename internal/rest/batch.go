@@ -243,7 +243,7 @@ func (h batchHandler) parseBatch(raw model.Record) (ops []batchOp, bad []map[str
 			fault(i, "%s", problem)
 		}
 		if _, has := m["if_match"]; !has && op.row.Name != "" && op.row.Version && op.row.override == nil { // the write names the version it changes (an override's If-Match is its handler's, as on its route)
-			bad = append(bad, map[string]any{"index": i, "status": http.StatusPreconditionRequired, "code": model.CodePreconditionRequired, "detail": op.row.Name + " needs if_match, the version of the record"})
+			bad = append(bad, map[string]any{"index": i, "status": http.StatusPreconditionRequired, "code": model.CodePreconditionRequired, "detail": op.row.Name + " names the version it read, and no option turns this off: read the record, send its version as if_match"})
 		}
 		if inv != nil {
 			if inv.Total > len(inv.Errs) { // the body had more faults than Prepare lists: say how many, first, so that the cut of the batch keeps it

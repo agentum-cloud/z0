@@ -110,7 +110,7 @@ func (m *Identity) resetFactors(w http.ResponseWriter, r *http.Request) {
 			problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let you do this", 0)
 		}
 	case stale == http.StatusPreconditionRequired:
-		problem(w, stale, "precondition_required", "a write needs If-Match with the ETag of the record (read it first; * is not accepted)", 0)
+		problem(w, stale, "precondition_required", "a write names the version it read, and no option turns this off: read the record, send its ETag as If-Match (* is not accepted)", 0)
 	case stale != 0:
 		problem(w, stale, "precondition_failed", "the record changed since the If-Match version; fetch it again", 0)
 	default:

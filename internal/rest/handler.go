@@ -652,7 +652,7 @@ func ifMatch(w http.ResponseWriter, req *http.Request) (int64, bool) {
 	h := strings.TrimSpace(req.Header.Get("If-Match"))
 	switch {
 	case h == "" || h == "*":
-		problem(w, http.StatusPreconditionRequired, model.CodePreconditionRequired, `a write needs If-Match with the ETag of the record (read it first; * is not accepted)`)
+		problem(w, http.StatusPreconditionRequired, model.CodePreconditionRequired, `a write names the version it read, and no option turns this off: read the record, send its ETag as If-Match (* is not accepted)`)
 		return 0, false
 	case strings.Contains(h, ","):
 		problem(w, http.StatusBadRequest, model.CodeInvalidHeader, "If-Match takes one entity-tag or *")

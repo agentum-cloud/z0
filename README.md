@@ -42,8 +42,8 @@ is special about your business, and you work on that, not on technical debt.
 | **A workflow engine** | Steps that wait for days, survive a restart, undo, and run on a schedule |
 | **What bigger companies ask for** | Approval by a second person, a history of changes (a module), encrypted secrets |
 
-Rules and workflows are data, so a person or an AI you allow changes them through the API or MCP while the app runs. In
-[this shop](examples/pos-mcp/README.md) an MCP client sets up all.
+Rules and workflows are data, so a person, or an AI with a person's yes, changes them through the API or MCP while the app runs.
+An MCP client sets up [this shop](examples/pos-mcp/README.md).
 
 ## One data model for everything
 

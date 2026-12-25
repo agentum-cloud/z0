@@ -340,8 +340,8 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 	for _, m := range regexp.MustCompile("(?s)```(go|json)\n(.*?)```").FindAllStringSubmatch(string(guide), -1) {
 		blocks[m[1]] = append(blocks[m[1]], m[2])
 	}
-	if len(blocks["go"]) != 2 || len(blocks["json"]) != 2 {
-		t.Fatalf("the guide has %d Go and %d JSON blocks, want a resource, a test, a table and what a rule on the invoice adds to it", len(blocks["go"]), len(blocks["json"]))
+	if len(blocks["go"]) != 2 || len(blocks["json"]) != 3 {
+		t.Fatalf("the guide has %d Go and %d JSON blocks, want a resource, a test, a table and what a rule on the invoice and one on the writers add to it", len(blocks["go"]), len(blocks["json"]))
 	}
 
 	dsn, dev, exe := pgFor(t, dir), pgtest.Scratch(t, ""), filepath.Join(dir, "app")
@@ -428,7 +428,7 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 	a.want(200, "ann", "GET", "/payments", "")
 
 	// the second JSON block of the guide, added to the table: whoever wrote the invoice records no payment of it
-	invoices := 0
+	invoices, lastInvoice := 0, ""
 	pay := func(want int, payer, writer string) string {
 		t.Helper()
 		var inv struct{ ID string }
@@ -437,6 +437,7 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 		if err := json.Unmarshal([]byte(a.want(201, writer, "POST", "/invoices", number)), &inv); err != nil {
 			t.Fatal(err)
 		}
+		lastInvoice = inv.ID
 		return a.want(want, payer, "POST", "/payments", `{"amount":"10.00","invoice_id":"`+inv.ID+`"}`)
 	}
 	// addTo puts the table of a seed entry in force with these inputs and, before its own rows, these rows
@@ -480,6 +481,26 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 		"when": map[string]any{"field": "$request.action", "eq": "get"}}})
 	pay(201, "ann", "bob") // the rule is about the invoice named, though ann has written others
 	pay(403, "bob", "bob")
+
+	// the check of the first Go block, and the third JSON block: whoever wrote the payment does not refund it
+	a.want(422, "ann", "POST", "/payments", `{"amount":"0.00","invoice_id":"`+lastInvoice+`"}`)
+	refund := func(want int) string {
+		t.Helper()
+		var p struct{ ID string }
+		if err := json.Unmarshal([]byte(a.want(201, "ann", "POST", "/payments", `{"amount":"10.00","invoice_id":"`+lastInvoice+`"}`)), &p); err != nil {
+			t.Fatal(err)
+		}
+		return a.want(want, "ann", "POST", "/payments/"+p.ID+"/refund", `{}`, "If-Match", `"1"`)
+	}
+	refund(200)
+	var writers any
+	if err := json.Unmarshal([]byte(blocks["json"][2]), &writers); err != nil {
+		t.Fatal(err)
+	}
+	addTo(blocks["json"][0], nil, []any{writers})
+	if refused := refund(403); !strings.Contains(refused, `"not-your-own"`) {
+		t.Errorf("another row refused the refund: %s", refused)
+	}
 }
 
 // shBlock is the first sh block of a document of this repository.

@@ -3569,6 +3569,115 @@ func TestALaterStartSaysItDoesNotMakeEachSeedRecordAgain(t *testing.T) {
 	}
 }
 
+// A seed that changed is saved and not in force, and every start says so while no later version is in force: with the version, and what decides
+// meanwhile. A start of the seed in force says nothing of it, nor does one after an owner put a version of their own in force.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
+func TestEveryStartSaysThatAChangedSeedIsNotInForce(t *testing.T) {
+	u := initDB(t)
+	var logs syncBuffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	const line = "the seed of this program is saved and is NOT in force"
+	from := 0
+	start := func(rows string) string { // what the start says of the seed, "" for nothing
+		t.Helper()
+		table, _ := json.Marshal([]map[string]any{{"name": "alphas", "resource": "alpha", "table": tableOf(rows)}})
+		if _, errs, err := ownerStart(t, u, "ann", WithSeed(table)); err != nil {
+			t.Fatalf("%v %s", err, errs)
+		}
+		out := logs.String()[from:]
+		from += len(out)
+		for l := range strings.Lines(out) {
+			if strings.Contains(l, line) {
+				return l
+			}
+		}
+		return ""
+	}
+	first := "[" + allowRow + "]"
+	changed := `[{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}}]`
+	for _, c := range []string{"the first start", "the same seed again"} {
+		if said := start(first); said != "" {
+			t.Errorf("%s: %s", c, said)
+		}
+	}
+	alpha := oneText(t, u, `SELECT id::text FROM decisions WHERE resource = 'alpha'`)
+	for _, c := range []string{"the start that saves it", "the next one"} {
+		said := start(changed)
+		draft := oneText(t, u, `SELECT v.id::text FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'alpha' ORDER BY v.created_at DESC LIMIT 1`)
+		active := oneText(t, u, `SELECT active_version_id::text FROM decisions WHERE resource = 'alpha'`)
+		for _, want := range []string{"level=WARN", "table=alpha", "version=" + draft, "in_force=" + active, "the older version in force still holds", "make the database again", "an owner activates"} {
+			if !strings.Contains(said, want) {
+				t.Errorf("%s does not say %q: %s", c, want, said)
+			}
+		}
+	}
+	a, _, err := ownerStart(t, u, "ann")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ownerAs(t, a, "ann", func(tx Tx) error {
+		v, err := tx.Create("decision_version", map[string]any{"decision_id": alpha, "table": tableOf("[" + allowRow + "," + strings.Replace(allowRow, `"key":"`, `"key":"her-`, 1) + "]")})
+		if err != nil {
+			return err
+		}
+		_, err = tx.Action("decision", alpha, "activate", map[string]any{"active_version_id": v["id"]})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	from = len(logs.String())
+	if said := start(changed); said != "" {
+		t.Errorf("after ann put her own version in force: %s", said)
+	}
+}
+
+// A handler that finds no row is told why: the table in force lacks it, or no table is in force; and which version waits, when one does.
+func TestTheStartSaysWhyAHandlerHasNoRow(t *testing.T) {
+	t.Parallel()
+	_, needs := plugHandler(Handler{Name: "writer", Needs: []Need{{"alpha", OpCreate}}})
+	refused := func(u string, opts ...Option) string {
+		t.Helper()
+		_, _, err := ownerStart(t, u, "ann", append(opts, needs)...)
+		if err == nil {
+			t.Fatal("the start went on")
+		}
+		return err.Error()
+	}
+	const has, write = `the handler "writer" has no row: `, `; write one for $request.handler = "writer"`
+	people := `[{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}}]`
+	seed := func(rows string) Option {
+		table, _ := json.Marshal([]map[string]any{{"name": "alphas", "resource": "alpha", "table": tableOf(rows)}})
+		return WithSeed(table)
+	}
+	waits := func(u string) string {
+		return "; the newest version of the table, " + oneText(t, u, `SELECT v.id::text FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'alpha' ORDER BY v.created_at DESC LIMIT 1`) +
+			", is not in force: an owner activates it"
+	}
+
+	u := initDB(t)
+	if got := refused(u); !strings.Contains(got, has+"no table of alpha is in force, so nothing admits it to create"+write) {
+		t.Errorf("with no table: %s", got)
+	}
+	if got := refused(u, seed("["+allowRow+"]")); !strings.Contains(got, has+"no table of alpha is in force, so nothing admits it to create"+waits(u)) {
+		t.Errorf("with a table that waits: %s", got)
+	}
+	u = initDB(t)
+	if a, _, err := ownerStart(t, u, "ann", seed(people)); err != nil {
+		t.Fatal(err)
+	} else {
+		a.Close()
+	}
+	if got := refused(u, seed(people)); !strings.Contains(got, has+"no row of the table of alpha admits it to create"+write) {
+		t.Errorf("with a table that lacks it: %s", got)
+	}
+	if got := refused(u, seed("["+allowRow+"]")); !strings.Contains(got, has+"no row of the table of alpha admits it to create"+waits(u)) {
+		t.Errorf("with a table that lacks it and one that waits: %s", got)
+	}
+}
+
 // ---- seed_twice ----
 
 // WithSeed may be given more than once (the app and a module that keeps a resource of its own): the entries are taken in the

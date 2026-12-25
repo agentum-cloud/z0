@@ -150,7 +150,12 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 	var ac authConfig
 	if c.auth != nil {
 		ac = *c.auth
-		ac.anon, ac.scopes, ac.pages = c.anon, c.resScopes, c.pages
+		ac.anon, ac.scopes = c.anon, c.resScopes
+		if c.pages != nil {
+			p := *c.pages
+			p.base = strings.TrimRight(c.basePath, "/")
+			ac.pages = &p
+		}
 		h = authenticate(h, ac, !c.noMCP)
 	}
 	cross, own, public := c.crossSet(), c.ownAuthSet(), c.publicSet()

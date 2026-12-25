@@ -259,7 +259,7 @@ func TestETagAndIfMatch(t *testing.T) {
 			if m == "POST" {
 				p += "/restore"
 			}
-			if w := send(h, m, p, `{"number":"X"}`, "If-Match", tag); w.Code != 428 || codeOf(t, w) != model.CodePreconditionRequired {
+			if w := send(h, m, p, `{"number":"X"}`, "If-Match", tag); w.Code != 428 || codeOf(t, w) != model.CodePreconditionRequired || !strings.Contains(w.Body.String(), "no option turns this off: read the record, send its ETag as If-Match") {
 				t.Errorf("%s with If-Match %q: %d %s", m, tag, w.Code, w.Body)
 			}
 		}

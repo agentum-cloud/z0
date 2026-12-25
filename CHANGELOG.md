@@ -14,9 +14,16 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - `reset_factors` of a user needs the `If-Match` of the record, as its control and its row of the catalogue said: none, or `*`, is 428, and another version is 412. It read neither, so a press on an old page removed what the person had set up since.
 - `user` of `contrib/identity` has no `email_key` any more: it was always the same text as `email`, so a person's own account showed the address twice. `email` is unique now, and is what a login matches; a row, a filter or a query that named `email_key` names `email`. `Account` has no `EmailKey`; the function `identity.EmailKey` stays. **An app that runs is upgraded in the order given under Database**: a table in force that still names `email_key` admits nobody under this release, and when it is the table of `user`, the app does not start.
 - `run` of `@agentum-cloud/z0-sdk` throws `SentOnceError` when a draft is sent a second time to a control that takes no key, unless the first was refused (a 4xx), which did nothing.
+- **An AI puts no rule and no workflow in force by itself any more**, in an app whose first tables come from this release. Core's tables of `decision` and `flow` have the row `a-person-confirms`: an `activate` by an agent, a key, a service, or a token that acts through an agent or a client needs a cited request that a person approved; the owner it works for may be that person ([docs/policy-reference.md](docs/policy-reference.md#a-person-confirms-what-an-ai-puts-in-force)). A person who activates in person is asked nothing, as before.
+  - An app that runs keeps its tables. To have the row, an owner saves a version of both tables with it; a hand-over to a new set of owners puts it in force too.
+  - Where a token says no kind (a verifier that leaves `Principal.Kind` empty, `contrib/identity/oidc` without `WithKindClaim`, no sign-in at all) z0 cannot tell an AI from a person, and nothing changes: set the kind to have the rule.
+  - A seed that extends core's table of `decision` or `flow` with an input `confirmations` or a row `a-person-confirms` of its own stops the start: rename it.
 
 ### Added
 
+- Every start says when what the seed of the program holds is not in force: a changed table or flow is saved as a version that waits for an owner, and until now nothing said so. The line names the version, and ends when an owner puts a later one in force.
+- `contrib/identity`: every start warns while an owner declared by `Z0_OWNER` has not proved their email address, with the way in. It names nobody.
+- [docs/policy.md](docs/policy.md) has one table of what a row may say, and is short enough for an AI agent to read in one piece, as `AGENTS.md` is. The example of the grants is a page of its own, [docs/policy-example.md](docs/policy-example.md).
 - A table can say "the owners": `{"field": "$actor.owner", "eq": true}` ([docs/policy-reference.md](docs/policy-reference.md#what-a-table-sees-of-the-request)). It is read at each request from the set declared last, so a hand-over needs no edit of a table. Core's own first tables say it too, and name no id any more; the literal `"@owners"` is a text like any other. In `examples/identity` and `examples/erp` an owner sees Users and Invitations from the first start, and, in person and within five minutes of a sign-in, invites and disables an account: the condition is true for an agent and a key of the owner's too, which only read ([docs/identity.md](docs/identity.md#the-flows)).
 - A control says `"idempotent": false` when its route takes no `Idempotency-Key` ([docs/hypermedia.md](docs/hypermedia.md), section 6): an action that a module serves by a `Route`, and the upload of a file. The SDK then sends none. In z0 UI a lost answer to one is said to be unknown for good, beside the record as it is now, and no button sends it again.
 - `z0.Route` has `NoControl`: no document offers the action the route serves (Experimental, [docs/plugins.md](docs/plugins.md)).
@@ -53,7 +60,10 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 - The pages of `contrib/identity` (login, second step, enrolment, recovery codes, consent, sign-out, account, error) have a look: that of z0 UI's default theme, in light and dark, on a phone and a desk. Their ids and fields are the same. A password can be shown. The title of the login is still "Login Form"; its heading is "Sign in". Pages an app writes itself (`WithPageHandler`) are not touched; `Page` has three new fields, `Username`, `NoFactor` and `OldLogin`.
 - The page of the account (`/account`) speaks of the person's things in their words (how you sign in, the apps you connected, where you are signed in), sets up a second factor and leads to the change of password. A sign-in that one of its pages asks for leads back to it.
-- A start that is refused says, beside its error, which tables in force this release cannot read and why (a field that is gone, say). It named the handler that found no row, and the reason was a warning in the log.
+- A start that is refused says, beside its error, which tables in force this release cannot read and why (a field that is gone, say). It named the handler that found no row, and the reason was a warning in the log. It also tells the three cases apart: no table is in force, the table in force lacks the row, or a newer version that waits for an owner.
+- The words of the settings of `contrib/identity` and `contrib/mail` are for an administrator: what each does for the people of the app, and what happens when it is longer, higher or off.
+- The 428 of a write with no `If-Match`, and its twin in a batch, says that no option turns this off, and what to do. The code and the status are as they were.
+- [docs/operating.md](docs/operating.md) no longer advises `migrate lint` in CI: it judges every file each time, so one dropped column kept it red for good.
 - A person's own account routes (password, address, second factor, passkeys, the end of the other sessions) take the browser session of the pages as they take an access token. A key is still made with an access token only.
 - The last use of a browser session is written, at most once a minute, only when the table of `session` allows the person then. A session it refuses is not ended, and is no longer kept alive by a visit of `/account`.
 - The CSRF cookie of the sign-in pages is kept from one page to the next and is `SameSite=Lax` (it was `Strict`), so a second login tab, one opened from a mail too, no longer breaks the form of the first. A form posted by another site still does not carry it.
@@ -69,6 +79,8 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Fixed
 
+- A page asked with no session under a prefix (`WithBasePath`, or `http.StripPrefix` around the app) was sent to `/login` at the root of the host. It is sent to the login under the prefix, with the way back.
+- The install sample of `contrib/identity`, in [docs/identity.md](docs/identity.md) and in its README, did not compile. A test compiles both now. `examples/identity` lists its own types alone for `z0.Run`: a type of the module that is listed there takes the place of the plugin's and loses the options the module was made with.
 - A control that takes no field (`activate` of a pending [Digest](docs/schema.md#digest) record, `regenerate`) had `"fields": null` in the hypermedia document, where [docs/hypermedia.md](docs/hypermedia.md) says a list: it is `[]` now. `@agentum-cloud/z0-sdk` refused the whole list of records for it, and reads the null of an older service as an empty list.
 - The control and the catalogue row of an action that a `Route` serves had the `Input` of the action, not the `Body` of the route: `reset_factors` of a user asked for an instant that nothing reads. Every client that sends a key with each write, z0 UI among them, was refused (400).
 - The OpenAPI operation of an action that a `Route` serves had neither `If-Match` with its 412 and 428, nor `Approval-Request`, nor `x-z0-high-impact`. The row of one with no control says that it takes no `If-Match`.
@@ -80,6 +92,8 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Database
 
+- **Before you apply the migration of this release:** back up the database, stop the old release, then apply. The old release does not run on the new tables, and the way back is a restore of the backup.
+- After the upgrade, an application that signed in before it gets 403 `insufficient_scope` for an action this release added, until the person signs in to it again. The pages of z0 UI are not concerned.
 - The next `migrate diff` of an app with `contrib/identity` drops the column `users.email_key` with its unique index and makes one on `users.email`. An app that runs is upgraded in this order, or the new release may not start, and the old one cannot run any more:
 
   1. On the release that runs, find what names the column. This lists the tables and the workflows in force that do:

@@ -41,16 +41,16 @@ type providerSettings struct {
 
 // secretOverlap is how long a client's old secret still opens after a regenerate. One package-level setting, as the Fields of
 // [OAuthClientSecret] and the module's settings both name it: an app that declares OAuthClientSecret{} itself reads the stored value too.
-var secretOverlap = dur("identity.client.secret_overlap", "How long the old secret of a client still opens /token after a person regenerates it, so a deploy can roll the new one out. 0: the old one stops at once.", time.Hour, 0, 30*day)
+var secretOverlap = dur("identity.client.secret_overlap", "After somebody makes a new secret for an application, how long the old one still works, so that the application can take the new one without a stop. 0: the old one stops at once, which is right when it has leaked.", time.Hour, 0, 30*day)
 
 func newProviderSettings() providerSettings {
 	return providerSettings{
-		code:            dur("identity.provider.code_ttl", "How long an authorization code can be redeemed.", time.Minute, 10*time.Second, 10*time.Minute),
-		request:         dur("identity.provider.request_ttl", "How long the login and the consent of one authorization request may take.", 10*time.Minute, time.Minute, time.Hour),
-		browserIdle:     dur("identity.browser.idle_ttl", "How long a browser session lives unused.", 2*time.Hour, time.Minute, 30*day),
-		browserAbsolute: dur("identity.browser.absolute_ttl", "How long a browser session lives at most, counted from the login.", 8*time.Hour, time.Minute, 90*day),
-		idToken:         dur("identity.provider.id_token_ttl", "How long an ID token is valid (its exp is its iat plus this).", 10*time.Minute, time.Minute, time.Hour),
-		rate: num("identity.provider.authorize_rate", "How many authorization requests (each stores a row of at most 4 KiB until it expires) one IP address may start within identity.throttle.window.",
+		code:            dur("identity.provider.code_ttl", "When a person signs in to another application through this one, how long the last step between the two may take. The applications do it by themselves, in seconds: raise it only when a slow one fails there. Longer: a stolen step can be used for longer.", time.Minute, 10*time.Second, 10*time.Minute),
+		request:         dur("identity.provider.request_ttl", "When another application sends a person here to sign in, how long they have to sign in and agree before they go back to that application and start again.", 10*time.Minute, time.Minute, time.Hour),
+		browserIdle:     dur("identity.browser.idle_ttl", "How long a person can leave the pages of this app alone before they have to sign in again. Longer is more comfortable; a computer left alone stays signed in for longer.", 2*time.Hour, time.Minute, 30*day),
+		browserAbsolute: dur("identity.browser.absolute_ttl", "The longest a person stays signed in to the pages of this app, even while they work; then they sign in again. Longer: a stolen sign-in can be used for longer.", 8*time.Hour, time.Minute, 90*day),
+		idToken:         dur("identity.provider.id_token_ttl", "How long the statement that tells another application who signed in is valid. The application reads it at the sign-in, so a short time is enough. Longer: a stolen one can be used for longer.", 10*time.Minute, time.Minute, time.Hour),
+		rate: num("identity.provider.authorize_rate", "How many sign-ins from other applications one network address may start within the counting period before it has to wait. Lower can stop an office whose people share one address. Higher: a stranger can make the server keep more sign-ins that nobody finishes.",
 			120, 1, 100000),
 	}
 }
