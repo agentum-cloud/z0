@@ -43,7 +43,7 @@ func settleRun(ctx context.Context, req model.Request, rec map[string]any, landi
 	}
 	switch {
 	case node == "" || !isBool:
-		return badClaim(`a claim is {"node": the step's node, "landed": true or false, "outputs": the step's outputs, when it landed}`)
+		return badClaim(`a claim is {"node": the step's node, "landed": true or false, "outputs": the step's outputs, when it landed, or left out}`)
 	case !landed && hasOuts:
 		return badClaim("a step that did not land has no outputs")
 	}
@@ -84,8 +84,9 @@ func badClaim(detail string) error {
 
 // settledOutputs are the outputs a landed settle of node stores, given the claimed ones: z0's own read, never the claim's (FlowSettle).
 //   - A call on the record its request names, whose answer is that record (a get, an update, a patch, an action): the claim carries each output the
-//     step declares; one that keeps the answer's id must be that record's id; every output is then read from the record as the run's account reads it
-//     now (a record it may not read, or that is gone, refuses the claim).
+//     step declares, or leaves them out whole; one that keeps the answer's id must be that record's id; every output is then read from the record as
+//     the run's account reads it now (a record it may not read, or that is gone, refuses the claim). Left out is the claim that names the right
+//     record, so nothing is lost but the word of the settler on which record they looked at: a page names it before it asks.
 //   - Any other call (a create: no record of z0 keeps the Idempotency-Key or the request id it was made under, so z0 cannot tell which record it made;
 //     an evaluate; a call whose answer is no record) and an undo: the claim carries no outputs, and is refused when any reference of the version
 //     reads one of the step (readsStep).
@@ -126,8 +127,10 @@ func settledOutputs(ctx context.Context, run map[string]any, node string, claim 
 		names = append(names, n)
 	}
 	slices.Sort(names)
-	if len(m) != len(names) || slices.ContainsFunc(names, func(n string) bool { _, has := m[n]; return !has }) {
-		return nil, badClaim("a step that landed carries each output it declares and no other: " + strings.Join(names, ", "))
+	// left out, it is the claim that names the record the call named; what cannot be read is refused below as ever (FlowSettle.absent_refused_unreadable)
+	// Law: FlowSettle.absent_is_the_right_claim
+	if claim != nil && (len(m) != len(names) || slices.ContainsFunc(names, func(n string) bool { _, has := m[n]; return !has })) {
+		return nil, badClaim("a step that landed carries each output it declares and no other, or no outputs at all: " + strings.Join(names, ", "))
 	}
 	latest := latestRows(rows)
 	in, _ := run["input"].(map[string]any)
@@ -144,7 +147,7 @@ func settledOutputs(ctx context.Context, run map[string]any, node string, claim 
 		return nil, errors.New("flow: the record a settled step acts on cannot be read from its run") // it was sent with it: a fault, not a claim
 	}
 	for _, n := range names {
-		if s.Outputs[n] == "id" && fmt.Sprint(m[n]) != id {
+		if claim != nil && s.Outputs[n] == "id" && fmt.Sprint(m[n]) != id {
 			return nil, badClaim("the output " + n + " is the id of the record the step acts on") // never that id: the settler may not read the record
 		}
 	}

@@ -4,7 +4,7 @@
 // The names of records other records point at, as far as they were read: one memory for every part of the screen that says one.
 import { t } from '../i18n'
 import { type Doc, type FieldDoc, type Hypermedia, link } from '../sdk'
-import { type Name, recordName } from './fields'
+import { type Name, recordName, textOf } from './fields'
 import { createStore, perClient } from './store'
 
 /** What was read: target, id, name. A name is undefined when the target did not give that id (or no name of it). */
@@ -32,8 +32,13 @@ const listIn = (href: string): string => `/${href.split('/').findLast((part) => 
 /** The lists of the versions of a rule and of a flow. Their one text is why they were made, which is a quotation beside a version and never its name. */
 const VERSIONS: ReadonlySet<string> = new Set(['/decision_versions', '/flow_versions'])
 
+/** The lists of the rules and of the flows. The name of one is for the programs that speak of it; a person calls it by its title, where it has one. */
+const TITLED: ReadonlySet<string> = new Set(['/decisions', '/flows'])
+
 /** What a record is called: by its own fields, or as one of its list. A version is called by its number, where the page knows that (`Target.called`). */
 export function nameOfRecord(hm: Hypermedia, fields: readonly FieldDoc[], doc: Doc, href = link(doc, 'self') ?? ''): Name {
   const list = listIn(href)
+  const title = TITLED.has(list) ? textOf(doc, 'title') : ''
+  if (title !== '') return { text: title }
   return VERSIONS.has(list) ? recordName([], doc, t('rule.version-one')) : recordName(fields, doc, onesOf(hm).get(list))
 }

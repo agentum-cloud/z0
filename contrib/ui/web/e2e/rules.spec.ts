@@ -3,50 +3,9 @@
 
 // The rules and the approvals of examples/erp, which two owners change together: one asks, the other reads what would change and says yes on a phone, and the
 // first puts it in force. Every screen of it is looked at (looks.ts) and every control on it pressed.
-import type { Browser, Locator, Page } from '@playwright/test'
-import { SCREENS, ask, askAlike, call, newVersion, open, quoteOf, settled, showRefused, title, vote } from './erp'
+import { SCREENS, ask, askAlike, askAndApprove, button, call, change, newVersion, open, phoneOf, quoteOf, showRefused, title, toast, vote, yes } from './erp'
 import { lookAtAll } from './looks'
 import { expect, pressEveryControl, test } from './page'
-
-const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name, exact: true })
-const toast = (page: Page, text: string) => page.getByRole('listitem').filter({ hasText: text })
-/** What is different, row by row, on the page or in the question over it. */
-const change = (of: Page | Locator) => of.locator('dl[aria-label="What changes"]').last()
-
-/** A page of somebody else, on a phone of their own. */
-async function phoneOf(browser: Browser): Promise<Page> {
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, ignoreHTTPSErrors: true, locale: 'en-GB', timezoneId: 'UTC', reducedMotion: 'reduce', baseURL: test.info().project.use.baseURL ?? '' })
-  return context.newPage()
-}
-
-/** Presses the yes of the question on screen, once it takes one. */
-async function yes(page: Page, name: string): Promise<void> {
-  const question = page.getByRole('alertdialog')
-  await expect(question.locator('[aria-disabled="true"]')).toHaveCount(0)
-  await question.getByRole('button', { name, exact: true }).click()
-  await expect(question).toHaveCount(0)
-}
-
-/** The owner asks on the page of the version, and bob, on his phone, finds the request, reads what would change and approves it. */
-async function askAndApprove(owner: Page, bob: Page, name: string, reads: readonly RegExp[]): Promise<void> {
-  await button(owner, 'Ask for approval').click()
-  await expect(owner.getByText(/It waits for approval, until/)).toBeVisible()
-  await expect(owner.locator('[data-home]')).toBeFocused() // (the button is gone, and whoever uses the keyboard goes on from here)
-  await expect(button(owner, /^(Put in force|Go back to this)…$/)).toHaveCount(0)
-
-  await bob.goto('/app/approval_requests')
-  await bob.getByRole('list', { name: 'Waiting for you' }).getByRole('link', { name: `Put “${name}” in force?` }).first().click()
-  await title(bob, `Put “${name}” in force?`)
-  await expect(bob.getByText(/^Asked by owner@example\.com/)).toBeVisible()
-  await settled(bob)
-  for (const words of reads) await expect(change(bob)).toContainText(words)
-  const approve = button(bob, 'Approve')
-  await expect.poll(async () => ((await approve.boundingBox())?.y ?? 0) > 700, { message: 'the yes is at the foot of the phone' }).toBe(true)
-  await approve.click()
-  await expect(bob.getByText('You approved it.')).toBeVisible()
-  await expect(button(bob, 'Approve')).toHaveCount(0)
-  await expect(bob.locator('[data-home]')).toBeFocused()
-}
 
 test('a version is put in force by two owners, and the one before it again the same way', async ({ page, browser }) => {
   test.setTimeout(120_000)

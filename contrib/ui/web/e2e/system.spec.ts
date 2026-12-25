@@ -78,24 +78,22 @@ for (const whose of ['colleague', 'own'] as const) {
   })
 }
 
-test('what undoes a stopped run or ends it is asked first, and what lets it go on is the first button', async ({ page }) => {
+test('a stopped run whose steps a person may not see says why, has “Try again”, and offers neither to undo nor to end what it cannot name', async ({ page, watch }) => {
+  watch.forgive(/403/) // (the steps and the waits are asked for, and refused)
   await showStoppedRun(page)
-  const sent = writes(page)
-  await expect(actions(page)).toHaveText(['Retry', 'Compensate…', ''])
-  const question = await ask(page, 'Compensate')
-  await expect(question).toContainText('What the run has done is undone, the last step first')
-  for (const width of [1280, 390, 320]) { // the name of a run is long: its button stays in the question
+  const [main, sent] = [page.getByRole('main'), writes(page)]
+  await expect(main).toContainText('The rules did not allow “Expire”. Nothing was done.')
+  await expect(main).toContainText('the page cannot say what would be undone, and does not offer it')
+  await expect(main).toContainText('the page cannot say what would stay done, and does not offer to end it')
+  await expect(actions(page)).toHaveText(['Try again'])
+  for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 800 })
+    await expect(actions(page)).toHaveText(['Try again'])
     await expect.poll(() => geometry(page), { message: `in ${String(width)}px` }).toEqual([]) // (once the page has taken the new width)
-    const [box, yes] = [await question.boundingBox(), await question.getByRole('button').nth(1).boundingBox()]
-    expect((yes?.x ?? 0) + (yes?.width ?? 0), `in ${String(width)}px`).toBeLessThan((box?.x ?? 0) + (box?.width ?? 0))
   }
-  await question.getByRole('button', { name: 'Cancel' }).click()
-  await expect(question).toHaveCount(0)
-  expect(sent).toEqual([])
-  await (await ask(page, 'Terminate')).getByRole('button').nth(1).click()
-  await expect(toast(page, 'Done: Terminate')).toBeVisible()
-  expect(sent).toEqual(['/terminate key'])
+  await button(page, 'Try again').click()
+  await expect(toast(page, 'It is tried again')).toBeVisible()
+  expect(sent).toEqual(['/retry key'])
 })
 
 for (const screen of RECORDS) {
@@ -103,6 +101,7 @@ for (const screen of RECORDS) {
     test.setTimeout(240_000)
     await pressEveryControl(page, watch, screen)
   })
+  if (screen.show === showStoppedRun) continue // (its other acts are of what it did, which these people may not read: it has no menu)
   test(`no entry is dead in the menu of ${screen.name}`, async ({ page, watch }) => {
     test.setTimeout(240_000)
     await pressEveryControl(page, watch, {

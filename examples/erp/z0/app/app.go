@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package app is the ERP: the modules under it (one package each, with its schemas and its seed/*.json), listed by `z0 generate` in All and
-// Seed (schemas_gen.go), and the platform beside them: the identity module as the authorization server, the mail and audit plugins, and
+// Seed (schemas_gen.go), and the platform beside them: the identity module as the authorization server, the mail, audit and settings plugins, and
 // seed/identity.json, the tables of identity's resources and the two static clients. main.go and the tests (erptest) assemble the app here, so
 // both run the same app.
 package app
@@ -17,6 +17,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/audit"
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
+	"github.com/agentum-cloud/z0/contrib/settings"
 	"github.com/agentum-cloud/z0/contrib/ui"
 	"github.com/agentum-cloud/z0/examples/erp/z0/app/finance"
 	"github.com/agentum-cloud/z0/examples/erp/z0/app/ops"
@@ -46,9 +47,9 @@ func Screens(id *identity.Identity) (z0.Option, error) {
 	return u.Plugin(), nil
 }
 
-// Plugins are the plugins of the app: identity, the audit trail, the mail, handed to send, and each module's that ships SQL or a handler. An app runs z0.Run(Schemas(id), Seed...,
+// Plugins are the plugins of the app: identity, the audit trail, the settings an owner changes, the mail, handed to send, and each module's that ships SQL or a handler. An app runs z0.Run(Schemas(id), Seed...,
 // Plugins(id, send)...): Seed first, so a refusal at start counts its WithSeed from there.
 func Plugins(id *identity.Identity, send mail.Transport) []z0.Option {
 	_, mailPlugin := mail.New(send)
-	return []z0.Option{id.Plugin(), audit.Plugin(), mailPlugin, finance.Plugin(), ops.Plugin()}
+	return []z0.Option{id.Plugin(), audit.Plugin(), settings.Plugin(), mailPlugin, finance.Plugin(), ops.Plugin()}
 }

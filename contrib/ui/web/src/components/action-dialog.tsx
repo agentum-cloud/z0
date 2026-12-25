@@ -227,14 +227,14 @@ function asking(job: Job, go: (job: Job) => void, difference: Difference | undef
   }
 }
 
-function telling(job: Job, trouble: Trouble, { go, press }: ReturnType<typeof runnerOf>): Saying {
+function telling(job: Job, trouble: Trouble, { go, press, dismiss }: ReturnType<typeof runnerOf>): Saying {
   const { action, target, from } = job
   const name = clip(job.name, IN_TITLE)
   const said = { action: action.label, name }
   const away = t('action.close')
   // the same press with its own key: what was done already is answered, and not done again
   const again = {
-    label: t('problem.again'),
+    label: action.says?.resend ?? t('problem.again'),
     removes: false,
     run: () => {
       go(job)
@@ -244,6 +244,8 @@ function telling(job: Job, trouble: Trouble, { go, press }: ReturnType<typeof ru
   const asItIsNow = <AsItIsNow fields={target.fields} before={target.doc} now={trouble.now} />
   switch (trouble.kind) {
     case 'changed': {
+      const { ofScreen, then } = action
+      if (ofScreen === true) return { title: t('trouble.changed', { name }), away, body: <p>{t('trouble.changed-why', said)}</p>, ...(then === undefined ? {} : { next: { label: t('trouble.changed-look'), removes: false, run: () => { dismiss(job); then() } } }) }
       const offered = now === undefined ? undefined : actionsOf(now).find((one) => one.name === action.name)
       return {
         title: t('trouble.changed', { name }),

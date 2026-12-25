@@ -236,6 +236,7 @@ func seedHandle(ctx context.Context, tx model.Tx, peers map[string]model.Resourc
 // extend merged into the table, as the reason of its version names it ([sources]).
 type seedTable struct {
 	Name       string          `json:"name"`
+	Title      string          `json:"title"` // of a flow: what a person calls it
 	Resource   string          `json:"resource"`
 	Table      json.RawMessage `json:"table"`
 	Definition json.RawMessage `json:"definition"`
@@ -369,7 +370,7 @@ func tableKeys(table json.RawMessage, src string, only bool) (map[string]string,
 	return out, nil
 }
 
-// mintFlows makes each flow of the app's seed documents, with its name alone, before any table: a table of the same start may name it, and
+// mintFlows makes each flow of the app's seed documents, with its name and its title alone, before any table: a table of the same start may name it, and
 // the id made here is the flow's for good (a later seed finds it by name, never makes a second). It runs at the first install only.
 func (j *Judge) mintFlows(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp) (map[string]string, error) {
 	ids := map[string]string{}
@@ -377,7 +378,7 @@ func (j *Judge) mintFlows(ctx context.Context, tx model.Tx, peers map[string]mod
 		if t.Definition == nil {
 			continue
 		}
-		f, err := seedHandle(ctx, tx, peers, by).Create(model.ResFlow, map[string]any{"name": t.Name})
+		f, err := seedHandle(ctx, tx, peers, by).Create(model.ResFlow, flowOf(t))
 		if err != nil {
 			return nil, fmt.Errorf("policy: the seed flow %s: %w", t.Name, err)
 		}
@@ -453,6 +454,15 @@ func (j *Judge) patchSeed(ctx context.Context, tx model.Tx, peers map[string]mod
 	j.patchTables(ctx, tx, peers, by)
 }
 
+// flowOf is the flow that a seed entry makes: its name, and its title where the entry gives one.
+func flowOf(t seedTable) map[string]any {
+	f := map[string]any{"name": t.Name}
+	if t.Title != "" {
+		f["title"] = t.Title
+	}
+	return f
+}
+
 // patchFlows is the first pass of patchSeed: each flow of the seed whose name no live flow has (the owners renamed it, a release added it) is
 // made again, with a draft. A hand-over runs it before the tables and the resolve, so a seed table that names the flow finds it and the owners'
 // renames never block the declaration; its patchSeed at the end runs it again, which finds each flow and its version and writes nothing.
@@ -500,7 +510,7 @@ func (j *Judge) patchFlow(ctx context.Context, tx model.Tx, peers map[string]mod
 	var f model.Record
 	if len(rows) == 1 {
 		f = rows[0]
-	} else if f, err = seedHandle(ctx, tx, peers, by).Create(model.ResFlow, map[string]any{"name": t.Name}); err != nil {
+	} else if f, err = seedHandle(ctx, tx, peers, by).Create(model.ResFlow, flowOf(t)); err != nil {
 		return fmt.Errorf("policy: the seed flow %s: %w", t.Name, err)
 	}
 	stored, called, err := j.checkFlow(ctx, tx, peers, by, def)
@@ -761,6 +771,9 @@ func CheckSeeds(docs [][]byte) error {
 		}
 		for k, t := range tables {
 			e := entry{name: t.Name, at: fmt.Sprintf("WithSeed %d, entry %d", i+1, k+1)}
+			if t.Title != "" && t.Definition == nil {
+				return fmt.Errorf("WithSeed: %s: only a flow has a title here, not name %q", e.at, t.Name)
+			}
 			if t.Extend && (t.Record != nil || t.Definition != nil) {
 				return fmt.Errorf("WithSeed: %s: only a table extends another, not a flow or a record", e.at)
 			}

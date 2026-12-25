@@ -52,7 +52,7 @@ export interface RowWords {
   readonly key: string
   /** The name of the row, which says what it is for. */
   readonly name: string
-  readonly effect: 'allow' | 'deny' | 'gives'
+  readonly effect: 'allow' | 'deny' | 'gives' | 'step'
   readonly words: Phrase
   /** What each input is that the words call by its name, themselves or in such a note. An input that is said in full has none. */
   readonly notes: readonly Note[]
@@ -87,14 +87,14 @@ function memberOf(value: Json): readonly [name: string, value: unknown] | undefi
   return more === undefined ? member : undefined
 }
 
-const raw = (value: unknown): Phrase => [{ kind: 'raw', text: reveal(JSON.stringify(value ?? null)) }]
-const bold = (text: string): Phrase => [{ kind: 'value', text }]
+export const raw = (value: unknown): Phrase => [{ kind: 'raw', text: reveal(JSON.stringify(value ?? null)) }]
+export const bold = (text: string): Phrase => [{ kind: 'value', text }]
 /** A text of the rule in quotation marks, with what nobody would see of it. */
 const quoted = (text: string): Phrase => bold(`“${reveal(text)}”`)
 const input = (name: string, said = spaced(name)): Phrase => [{ kind: 'input', text: said, name }]
 
 /** A sentence of the catalogue with its places filled. */
-function phrase(key: string, places: Readonly<Record<string, Phrase | string>> = {}): Phrase {
+export function phrase(key: string, places: Readonly<Record<string, Phrase | string>> = {}): Phrase {
   return t(key)
     .split(/(\{\w+\})/)
     .flatMap((piece): Phrase => {
@@ -110,7 +110,7 @@ export const plain = (of: Phrase, called: (id: IdPart) => string = ({ text }) =>
 const brackets = (what: Phrase): Phrase => phrase('words.brackets', { what })
 
 /** "a, b or c". */
-function joined(items: readonly Phrase[], how: 'and' | 'or'): Phrase {
+export function joined(items: readonly Phrase[], how: 'and' | 'or'): Phrase {
   const last = items.at(-1)
   if (last === undefined) return []
   if (items.length === 1) return last
@@ -138,7 +138,7 @@ interface Beside {
 }
 
 /** Where a condition stands: on the record the rule judges, or in a count, on the records that are counted. */
-interface Place {
+export interface Place {
   readonly terms: Terms
   /** The resource whose fields a bare name is, and the one the rule is of. */
   readonly resource: string
@@ -147,6 +147,22 @@ interface Place {
   /** Of a count of one record: what that is called, "its customer". */
   readonly of?: string
   readonly inputs: ReadonlyMap<string, unknown>
+  /** In a flow, what the names of its conditions and values are (flow-words.ts); a rule has none. */
+  readonly flow?: FlowNames
+}
+
+/** A name of a flow in words, the field of a record it is, and when it speaks of that. */
+export interface Given {
+  readonly said: Phrase
+  readonly resource: string
+  readonly name: string
+  readonly tense?: string
+}
+export interface FlowNames {
+  /** `$input.amount`, `$item.id`, `$steps.pay.id`: the slot, and the name in it. Undefined for a name that is none of the flow. */
+  readonly named: (slot: string, name: string) => Given | undefined
+  /** A comparison that a flow has a sentence for, such as that a step went through. */
+  readonly says: (atom: Atom) => Phrase | undefined
 }
 
 const TENSES: Readonly<Record<string, string>> = { $old: 'was', $new: 'will' }
@@ -154,7 +170,7 @@ const SIDES: ReadonlySet<string> = new Set(['eq', 'ne', 'gt', 'gte', 'lt', 'lte'
 /** The other way round of a comparison, for a `not` over one: both are unknown together. */
 const OPPOSITE: Readonly<Record<string, string>> = { eq: 'ne', ne: 'eq', gt: 'lte', lte: 'gt', lt: 'gte', gte: 'lt', in: 'not_in', not_in: 'in', has: 'lacks', lacks: 'has', intersects: 'apart', subset: 'not-subset', superset: 'not-superset' }
 
-interface Atom {
+export interface Atom {
   readonly slot: string
   readonly name: string
   readonly op: string
@@ -165,14 +181,14 @@ interface Atom {
 function atomOf(node: Json): Atom | undefined {
   const [op, more] = Object.keys(node).filter((member) => member !== 'field')
   if (op === undefined || more !== undefined || typeof node['field'] !== 'string' || !SIDES.has(op)) return undefined
-  const [, slot = '', name] = /^(?:(\$\w+)\.)?(\w+)$/.exec(node['field']) ?? []
+  const [, slot = '', name] = /^(?:(\$steps\.\w+|\$\w+)\.)?(\w+)$/.exec(node['field']) ?? []
   return name === undefined ? undefined : { slot, name, op, right: node[op] }
 }
 
 const refOf = (value: unknown): string | undefined => (isObject(value) && Object.keys(value).length === 1 && typeof value['ref'] === 'string' ? value['ref'] : undefined)
 
 /** A duration of the grammar, "-72h", "1h30m", in words; undefined when it is none. */
-function duration(text: string): string | undefined {
+export function duration(text: string): string | undefined {
   const parts = [...text.replace(/^[+-]/, '').matchAll(/(\d+)([hms])/g)]
   if (parts.length === 0 || parts.map(([whole]) => whole).join('') !== text.replace(/^[+-]/, '')) return undefined
   const unit: Readonly<Record<string, string>> = { h: 'hours', m: 'minutes', s: 'seconds' }
@@ -184,7 +200,7 @@ function duration(text: string): string | undefined {
 }
 
 /** Seconds as a person says them: 300 is "5 minutes". */
-function seconds(count: string): string {
+export function seconds(count: string): string {
   const n = Number(count)
   if (!Number.isSafeInteger(n) || n < 0) return t('words.seconds', { count: n })
   const [h, m, s] = [Math.floor(n / 3600), Math.floor((n % 3600) / 60), n % 60]
@@ -201,13 +217,20 @@ const isName = (value: unknown): boolean => typeof value === 'string' && /^\w+$/
 /** A label as it is inside a sentence: "discount", and "API key" as it is. */
 const lowered = (text: string): string => (/^\S+\p{Lu}/u.test(text) ? text : text.charAt(0).toLocaleLowerCase() + text.slice(1))
 
-/** The label of a field of a record of `resource`; with its name behind it when another field has the same label. */
-function label(place: Place, resource: string, name: string): string {
+/** A name that ends in one of these is no noun: "the ends at of the request" is no sentence, "the “Ends at” of the request" is. */
+const NO_NOUN = /_(at|by|for|from|in|of|on|to|until|via|with)$/
+
+/**
+ * The label of a field of a record of `resource`; with its name behind it when another field has the same label. `alone` is for one that is not a word of a
+ * sentence, or that stands in quotation marks already.
+ */
+export function label(place: Place, resource: string, name: string, alone = false): string {
   if (STAMPED.has(name)) return t(`words.field-${name}`)
   const fields = place.terms.fieldsOf(resource)
   const field = fields.find((one) => one.name === name)
-  const said = lowered(field === undefined ? words(name.replace(/_id$/, '')) : fieldLabel(field))
-  return fields.some((one) => one.name !== name && look(lowered(fieldLabel(one))) === look(said)) ? `${said} (${name})` : said
+  const own = field === undefined ? words(name.replace(/_id$/, '')) : fieldLabel(field)
+  const said = !alone && NO_NOUN.test(name) && own === words(name) ? `“${own}”` : lowered(own)
+  return fields.some((one) => one.name !== name && look(lowered(fieldLabel(one))) === look(lowered(own))) ? `${said} (${name})` : said
 }
 
 /** A field of the record that is judged, from where it is spoken of: "its amount", or, in a count, "the amount of the quote". */
@@ -220,7 +243,10 @@ function ofRecord(place: Place, resource: string, name: string): string {
 const oneOf = (place: Place): string => place.terms.one ?? t('form.one')
 
 /** A name that a rule reads ($slot.name) on the right of a comparison. */
-function reference(place: Place, ref: string): Phrase {
+export function reference(place: Place, ref: string): Phrase {
+  const [, from = '', of = ''] = /^(\$steps\.\w+|\$\w+)\.(\w+)$/.exec(ref) ?? []
+  const given = place.flow?.named(from, of)
+  if (given !== undefined) return given.tense === undefined ? given.said : phrase(given.tense === 'was' ? 'words.old' : 'words.new', { field: given.said })
   const [, slot = '', name = ''] = /^\$(\w+)\.(\w+)$/.exec(ref) ?? []
   switch (slot) {
     case 'input':
@@ -240,7 +266,7 @@ function reference(place: Place, ref: string): Phrase {
 }
 
 /** A value of the grammar, beside the field it is compared with. */
-function operand(place: Place, resource: string, value: unknown, beside: Beside = {}): Phrase {
+export function operand(place: Place, resource: string, value: unknown, beside: Beside = {}): Phrase {
   const number = numberOf(value)
   if (number !== undefined) return bold(number)
   if (typeof value === 'string') {
@@ -525,7 +551,7 @@ function ofMark(place: Place, { slot, name, op, right }: Atom): { readonly alone
   if (typeof right !== 'boolean' || (op !== 'eq' && op !== 'ne')) return undefined
   const outer = place.counted && slot !== ''
   const yes = (op === 'eq') === right ? 'marked' : 'unmarked'
-  const field = bold(`“${label(place, outer ? place.ruled : place.resource, name)}”`)
+  const field = bold(`“${label(place, outer ? place.ruled : place.resource, name, true)}”`)
   const is = t(`words.${TENSES[slot] ?? 'is'}${yes === 'marked' ? '' : '-not'}`)
   const alone = phrase('words.marked', { it: outer ? phrase('words.the', { one: oneOf(place) }) : (place.of ?? t('words.it')), is, field })
   return outer ? { alone } : { alone, that: phrase('words.that-is-marked', { is, field }), those: phrase(`words.that-are-${yes}`, { field }) }
@@ -542,6 +568,10 @@ interface Clause {
 
 function clause(place: Place, atom: Atom): Clause {
   const { slot, name } = atom
+  const says = place.flow?.says(atom)
+  if (says !== undefined) return { alone: says }
+  const given = place.flow?.named(slot, name)
+  if (given !== undefined) return { alone: compared(place, given.resource, given.said, atom, besideOf(place, given.resource, given.name), given.tense) }
   const caller = ofCaller(place, place.resource, atom)
   if (caller !== undefined) return { alone: phrase('words.who', { what: caller }) }
   const count = ofCount(place, atom)
@@ -559,8 +589,7 @@ function clause(place: Place, atom: Atom): Clause {
   if (marked !== undefined) return marked
   const outer = place.counted && slot !== '' // a field of the record that is judged, beside the records that are counted
   const resource = outer ? place.ruled : place.resource
-  const field = ['created_at', 'updated_at'].includes(name) ? { name, type: 'time' } : place.terms.fieldsOf(resource).find((one) => one.name === name)
-  const beside: Beside = name === 'created_kind' ? { list: 'kind' } : { field, who: HOLDS_AN_ID.has(name), record: recordIn(place, resource, name, field) }
+  const beside = besideOf(place, resource, name)
   const tense = TENSES[slot] ?? 'is'
   const own = label(place, resource, name)
   const whole = outer ? ofRecord(place, resource, name) : place.of !== undefined ? t('words.of-one', { field: own, of: place.of }) : place.counted ? own : t('words.its', { field: own })
@@ -573,6 +602,12 @@ function clause(place: Place, atom: Atom): Clause {
   // (they are who asks: a sentence about the record that is judged has named them)
   const they = !place.counted && refOf(atom.right) === '$actor.id' && (atom.op === 'eq' || atom.op === 'ne')
   return { alone, whose: they ? phrase('words.they-are', { field: own, are: t(`words.${tense}-they${atom.op === 'eq' ? '' : '-not'}`) }) : compared(place, resource, [own], atom, beside, tense) }
+}
+
+/** What a value that is compared with a field of a resource is read as. */
+export function besideOf(place: Place, resource: string, name: string): Beside {
+  const field = ['created_at', 'updated_at'].includes(name) ? { name, type: 'time' } : place.terms.fieldsOf(resource).find((one) => one.name === name)
+  return name === 'created_kind' ? { list: 'kind' } : { field, who: HOLDS_AN_ID.has(name), record: recordIn(place, resource, name, field) }
 }
 
 /** Whether a field holds the id of a record, and the list that has it: that of its resource for the id itself, that of the edge for an edge. */
@@ -617,7 +652,7 @@ function votesOrNone(place: Place, { op, of }: Group): Counted | undefined {
 }
 
 /** A condition as a sentence that stands alone; what is inside another group stands in brackets. */
-function sentence(place: Place, node: unknown, nested = false): Phrase {
+export function sentence(place: Place, node: unknown, nested = false): Phrase {
   const one = shape(node)
   if (one === undefined) return raw(node)
   if ('slot' in one) return clause(place, one).alone
@@ -748,7 +783,8 @@ function named(place: Place, atom: Atom): Phrase | undefined {
   }
 }
 
-const VOWEL = /^[aeio]/i
+/** "a quote", "an invoice". */
+export const anyOf = (one: string): Phrase => phrase(/^[aeio]/i.test(one) ? 'words.an' : 'words.a', { one })
 
 /** The ways in which a person signs in. A person who acts for themselves with one of them, and in no other way, is there in person: nothing of tokens is said. */
 const OWN_LOGIN: ReadonlySet<unknown> = new Set(['session', 'access', 'key', 'oauth'])
@@ -760,7 +796,7 @@ const isNoFlow = ({ slot, name, op, right }: Atom): boolean => `${slot}.${name}`
 /** The condition of a row of a permission: who asks to do what with which record, and when. */
 function request(place: Place, when: unknown): Phrase {
   const one = oneOf(place)
-  const record: Phrase = phrase(VOWEL.test(one) ? 'words.an' : 'words.a', { one })
+  const record = anyOf(one)
   let parts = partsOf(when)
   const alone = without(without(parts, isDirect)?.others ?? [], isOwnLogin)
   const themselves = alone !== undefined && without(parts, isPerson) !== undefined

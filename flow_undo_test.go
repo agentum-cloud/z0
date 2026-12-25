@@ -2515,7 +2515,7 @@ func (w *flowWorld) retry(run string) (int, map[string]any) {
 }
 
 // TestSettleLandedReadsTheRecordAgain (FlowSettle settle_landed_continues, settle_outputs_observed): the pay of a refund landed
-// and its answer was lost; "landed" carries each output the step declares and no other, and its id must be the refund's. z0 stores what its own read
+// and its answer was lost; "landed" carries each output the step declares and no other (or none: TestASettleWithNoOutputsReadsTheRecord), and its id must be the refund's. z0 stores what its own read
 // of the refund shows now, never the claim (a status claimed "open" is stored "paid"), and the run goes on by itself: the driver moves it from
 // incident to running by retry, its own write, and drives it from the next step. The step is not sent again.
 // Law: FlowSettle.settle_outputs_observed
@@ -2528,7 +2528,7 @@ func TestSettleLandedReadsTheRecordAgain(t *testing.T) {
 		rid, other := w.make("/refunds", `{"amount":40}`), w.make("/refunds", `{"amount":7}`)
 		run, row := w.unknownRun("landed", defOf(payA(rid, ""), `{"stepId":"b","operationId":"create_refund","requestBody":{"amount":41}}`), "a")
 		landedAfter(t, row)
-		for _, bad := range []string{`{"node":"a","landed":true}`, `{"node":"a","landed":true,"outputs":{"rid":"` + rid + `"}}`,
+		for _, bad := range []string{`{"node":"a","landed":true,"outputs":{}}`, `{"node":"a","landed":true,"outputs":{"rid":"` + rid + `"}}`,
 			`{"node":"a","landed":true,"outputs":{"rid":"` + other + `","st":"paid"}}`, `{"node":"a","landed":true,"outputs":{"rid":"` + rid + `","st":"paid","more":1}}`,
 			`{"node":"b","landed":true,"outputs":{}}`} {
 			if code, m := w.settle(run, bad); code != 422 {
@@ -2545,6 +2545,37 @@ func TestSettleLandedReadsTheRecordAgain(t *testing.T) {
 		w.until(run, fl.RunCompleted)
 		if got := keys(); !slices.Equal(got, []string{run + ":a:1"}) || w.liveRefunds(41) != 1 || w.run(run)["try"] != float64(2) {
 			t.Errorf("pays %v, refunds %v, the run %v", got, w.refunds(), w.run(run))
+		}
+	})
+}
+
+// TestASettleWithNoOutputsReadsTheRecord (FlowSettle absent_is_the_right_claim): the claim of a page, which asks a person whether it was done and nothing
+// else: null is as good as nothing, the step keeps what z0 reads of the refund, and the run goes on.
+// Law: FlowSettle.absent_is_the_right_claim
+func TestASettleWithNoOutputsReadsTheRecord(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		settleWindows(t)
+		keys, allow := sendsLostOf(t, true, paySend)
+		w := newFlowWorld(t, mk)
+		for i, claim := range []string{`{"node":"a","landed":true}`, `{"node":"a","landed":true,"outputs":null}`} {
+			rid := w.make("/refunds", `{"amount":40}`)
+			fid, vid := w.flow(fmt.Sprint("bare", i), defOf(payA(rid, "")))
+			w.rows(fid)
+			run := w.start(fid, vid, "bob", "", fmt.Sprint("k", i))
+			w.until(run, fl.RunIncident)
+			landedAfter(t, w.stepRows(run, "a")[0])
+			if code, m := w.settle(run, claim); code != 200 {
+				t.Fatalf("%s: %d %v", claim, code, m)
+			}
+			w.until(run, fl.RunCompleted)
+			if ok := w.okOf(run, "a"); ok["rid"] != rid || len(ok) != 2 {
+				t.Errorf("%s: the step keeps %v", claim, ok)
+			}
+		}
+		allow()
+		if n := len(keys()); n != 2 {
+			t.Errorf("%d sends, want one for each run", n)
 		}
 	})
 }

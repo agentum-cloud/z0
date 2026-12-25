@@ -3,24 +3,13 @@
 
 // The words of a rule are total and exact: every rule this repository ships is worded, nothing of a rule is left out, and two rules that differ do not
 // read the same.
-import { readFileSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { FLIP, INPUTS, type Json, atomsIn, generator, isObject, put } from '../__fixtures__/grammar'
+import { documents } from '../__fixtures__/shipped'
 import en from '../locales/en.json'
 import { parseJson } from '../sdk'
 import { spaced } from './fields'
 import { type RowWords, type Terms, plain, tableWords } from './words'
-
-const ROOT = new URL('../../../../../', import.meta.url).pathname
-/** Every file of JSON of the repository that is written, not made. */
-function files(folder: string): string[] {
-  return readdirSync(join(ROOT, folder), { withFileTypes: true }).flatMap((entry) => {
-    if (['node_modules', 'dist', '__fixtures__', '.git'].includes(entry.name)) return []
-    const path = join(folder, entry.name)
-    return entry.isDirectory() ? files(path) : entry.name.endsWith('.json') && !entry.name.includes('schema') && !entry.name.includes('openapi') ? [path] : []
-  })
-}
 
 interface Shipped {
   readonly name: string
@@ -39,7 +28,7 @@ function tablesIn(value: unknown, file: string): Shipped[] {
   return Object.values(value).flatMap((one) => tablesIn(one, file))
 }
 
-const shipped = ['internal', 'examples', 'contrib', 'docs'].flatMap(files).flatMap((file) => tablesIn(parseJson(readFileSync(join(ROOT, file), 'utf8')), file))
+const shipped = documents.flatMap(({ file, value }) => tablesIn(value, file))
 
 const FIELDS = {
   quote: [{ name: 'status', type: 'string', options: ['draft', 'submitted', 'approved'] }, { name: 'discount_pct', type: 'int', label: 'Discount in %' }, { name: 'customer_id', type: 'ref', options: { href: '/customers', value: 'id' } }, { name: 'due_at', type: 'time' }, { name: 'text', type: 'string' }, { name: 'hold', type: 'bool' }],
@@ -217,10 +206,10 @@ describe('a comparison', () => {
   })
 
   it('says an instant to the second, an empty field, a yes and a length of time', () => {
-    expect(about({ field: 'due_at', lte: { now: '-72h' } })).toBe(' whose due at is no later than 3 days ago')
-    expect(about({ field: 'due_at', lte: { now: '30h' } })).toBe(' whose due at is no later than 30 hours from now')
-    expect(about({ field: 'due_at', gt: { now: '0s' } })).toBe(' whose due at is later than now')
-    expect(about({ field: 'due_at', eq: null })).toBe(' whose due at is empty')
+    expect(about({ field: 'due_at', lte: { now: '-72h' } })).toBe(' whose “Due at” is no later than 3 days ago')
+    expect(about({ field: 'due_at', lte: { now: '30h' } })).toBe(' whose “Due at” is no later than 30 hours from now')
+    expect(about({ field: 'due_at', gt: { now: '0s' } })).toBe(' whose “Due at” is later than now')
+    expect(about({ field: 'due_at', eq: null })).toBe(' whose “Due at” is empty')
     expect(about({ field: 'hold', eq: true })).toBe(' that is marked “hold”')
     expect(about({ field: '$new.hold', eq: false })).toBe(' that will not be marked “hold”')
     expect(says({ field: '$request.auth_age', lte: 300 })).toBe('somebody who signed in at most 5 minutes ago asks to do anything with a quote')

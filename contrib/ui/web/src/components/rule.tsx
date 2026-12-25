@@ -3,13 +3,15 @@
 
 // A rule as a person reads it (logic/words.ts): one sentence for each row, with what the inputs it counts are under it; and the difference between two
 // versions of it, which is what is asked before one takes the place of the other.
-import { Ban, Check, ListChecks } from 'lucide-react'
+import { Ban, Check, Footprints, ListChecks } from 'lucide-react'
 import { Fragment, type ReactNode, createElement, useMemo, useSyncExternalStore } from 'react'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import type { RuleChange } from '../logic/actions'
 import { type Names, useNames } from '../logic/actors'
 import { manyOf, useCatalogue, useFieldsOf } from '../logic/catalogue'
+import { changeOfFlow } from '../logic/flow-change'
+import { useFlowTerms } from '../logic/flow-read'
 import { spaced } from '../logic/fields'
 import { type TableChange, changeOf, idsOfChange, idsOfTable, notesOfChange, once, pairOf, pairOfRest } from '../logic/rule'
 import { type Pair, type Shown, isVague, shownOf } from '../logic/shown'
@@ -47,7 +49,7 @@ function pieceOf(part: Part): ReactNode {
 }
 
 /** A sentence, with what is compared in bold and whoever it names by name. */
-const Sentence = ({ of }: { of: Phrase }) => createElement(Fragment, null, ...of.map(pieceOf))
+export const Sentence = ({ of }: { of: Phrase }) => createElement(Fragment, null, ...of.map(pieceOf))
 
 const NONE: readonly never[] = []
 
@@ -87,7 +89,7 @@ const Bars = () => (
 )
 
 /** What inputs are that a sentence calls by their names. */
-const Notes = ({ of }: { of: readonly Note[] }) =>
+export const Notes = ({ of }: { of: readonly Note[] }) =>
   of.map((note) => (
     <p key={note.name} className="text-xs text-muted-foreground">
       <i>
@@ -104,7 +106,7 @@ const Words = ({ row }: { row: RowWords }) => (
   </p>
 )
 
-const ICONS = { deny: Ban, allow: Check, gives: ListChecks }
+const ICONS = { deny: Ban, allow: Check, gives: ListChecks, step: Footprints }
 
 /** The place of a row on the page of its rule, for the address of a refusal. */
 export const rowId = (key: string): string => `row-${key}`
@@ -221,6 +223,8 @@ export function Rule({ table, resource }: { table: unknown; resource: string | u
 /** The difference of two tables as a page draws it. */
 export interface Difference {
   readonly resource: string | undefined
+  /** What its lines are: those of a rule, or the steps of a flow. */
+  readonly of: 'rule' | 'flow'
   readonly change: TableChange
   readonly names: Names
   /** Whether a person who has it before them has been shown what would change. */
@@ -229,35 +233,37 @@ export interface Difference {
 
 /** What a rule would become; undefined while the names in it are on their way, and when there is nothing to compare. `beside` are the ids the page says besides. */
 export function useDifference(of: RuleChange | undefined, beside: readonly IdPart[] = NONE): Difference | undefined {
-  const { resource, before, after } = of ?? {}
+  const { resource, before, after, flow } = of ?? {}
   const none = of === undefined
-  const terms = useTerms(resource, useMemo(() => (none ? NONE : [before, after]), [none, before, after]))
-  const change = useMemo(() => (terms === undefined ? undefined : changeOf(before, after, resource, terms)), [terms, resource, before, after])
+  const both = useMemo(() => (none ? NONE : [before, after]), [none, before, after])
+  const terms = useTerms(resource, flow === true ? NONE : both)
+  const flows = useFlowTerms(flow === true ? both : NONE)
+  const change = useMemo(() => (flows !== undefined ? changeOfFlow(before, after, flows) : terms === undefined ? undefined : changeOf(before, after, resource, terms)), [flows, terms, resource, before, after])
   const names = useNames(useMemo(() => [...beside, ...(change === undefined ? [] : idsOfChange(change))], [beside, change]))
-  return useMemo(() => (change === undefined ? undefined : { resource, change, names, shown: shownOf([...change.rows.map((one) => pairOf(one, names)), ...change.rest.map((one) => pairOfRest(one, names))]) }), [change, names, resource])
+  return useMemo(() => (change === undefined ? undefined : { resource, of: flow === true ? ('flow' as const) : ('rule' as const), change, names, shown: shownOf([...change.rows.map((one) => pairOf(one, names)), ...change.rest.map((one) => pairOfRest(one, names))]) }), [change, names, resource, flow])
 }
 
 /** The heading of a difference, which says how much there is to read: on a phone it goes on under the buttons. */
 export const headingOf = (of: Difference | undefined): string => {
   const count = of === undefined ? 0 : of.change.rows.length + of.change.rest.length
-  return count === 0 ? t('rule.difference') : t('rule.difference-count', { count })
+  return of === undefined || count === 0 ? t('rule.difference') : t(`${of.of}.difference-count`, { count })
 }
 
 /** One side of a row that is another: as it is now, or as it would be. It says whether the row refuses or allows, which its words do not. */
-function Side({ row, when, notes, place }: { row: RowWords | undefined; when: 'now' | 'after'; notes: readonly Note[]; place?: string | undefined }) {
+function Side({ of, row, when, notes, place }: { of: Difference['of']; row: RowWords | undefined; when: 'now' | 'after'; notes: readonly Note[]; place?: string | undefined }) {
   const Icon = row === undefined ? undefined : ICONS[row.effect]
   return (
     <div data-side={when} className={cn('flex min-w-0 flex-col gap-1 border-l-3 pl-3', when === 'now' ? 'border-warning' : 'border-success')}>
       <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
         <span>{t(when === 'now' ? 'rule.now' : 'rule.after')}</span>
-        {row !== undefined && Icon !== undefined && (
+        {of === 'rule' && row !== undefined && Icon !== undefined && (
           <span className="flex items-center gap-1 font-medium text-foreground">
             <Icon aria-hidden="true" className={row.effect === 'deny' ? 'size-3 text-destructive' : 'size-3 text-success'} />
             {t(`rule.${row.effect}`)}
           </span>
         )}
       </p>
-      {row === undefined ? <p>{t(when === 'now' ? 'rule.not-yet' : 'rule.no-more')}</p> : <Words row={row} />}
+      {row === undefined ? <p>{t(`${of}.${when === 'now' ? 'not-yet' : 'no-more'}`)}</p> : <Words row={row} />}
       {place !== undefined && <p>{place}</p>}
       <Notes of={notes} />
     </div>
@@ -265,7 +271,7 @@ function Side({ row, when, notes, place }: { row: RowWords | undefined; when: 'n
 }
 
 /** What is another when one table takes the place of the other, each row by its name, now and after; what stays is counted. */
-export function DifferenceOf({ of: { resource, change, names, shown } }: { of: Difference }) {
+export function DifferenceOf({ of: { resource, of, change, names, shown } }: { of: Difference }) {
   const { rows, rest, same, turned } = change
   if (rows.length === 0 && rest.length === 0 && turned.length === 0) return <p>{t('rule.no-difference')}</p>
   const isOpen = (pair: Pair) => shown.state !== 'pending' && isVague(pair)
@@ -282,8 +288,8 @@ export function DifferenceOf({ of: { resource, change, names, shown } }: { of: D
               <span className="ml-2 font-normal text-muted-foreground">{t(row.before === undefined ? 'rule.row-new' : row.after === undefined ? 'rule.row-gone' : 'rule.row-changed')}</span>
             </dt>
             <dd className="grid gap-3 wrap-anywhere sm:grid-cols-2">
-              <Side row={row.before} when="now" notes={before[i] ?? NONE} />
-              <Side row={row.after} when="after" notes={after[i] ?? NONE} place={row.place} />
+              <Side of={of} row={row.before} when="now" notes={before[i] ?? NONE} />
+              <Side of={of} row={row.after} when="after" notes={after[i] ?? NONE} place={row.place} />
               {(common[i]?.length ?? 0) > 0 && (
                 <div className="flex flex-col gap-1 sm:col-span-2">
                   <Notes of={common[i] ?? NONE} />
@@ -297,7 +303,7 @@ export function DifferenceOf({ of: { resource, change, names, shown } }: { of: D
         ))}
         {rest.map((one) => (
           <div key={one.what} className="flex min-w-0 flex-col gap-2">
-            <dt className="font-medium">{t(`rule.rest-${one.what}`)}</dt>
+            <dt className="font-medium">{t(`${one.what === 'order' ? of : 'rule'}.rest-${one.what}`)}</dt>
             <dd className="grid gap-3 wrap-anywhere sm:grid-cols-2">
               {(one.what === 'other' ? NONE : SIDES).map((when) => (
                 <div key={when} data-side={when === 'before' ? 'now' : 'after'} className={cn('flex min-w-0 flex-col gap-1 border-l-3 pl-3', when === 'before' ? 'border-warning' : 'border-success')}>
@@ -312,7 +318,7 @@ export function DifferenceOf({ of: { resource, change, names, shown } }: { of: D
           </div>
         ))}
       </dl>
-      {same > 0 && <p className="text-sm text-muted-foreground">{t('rule.same', { count: same })}</p>}
+      {same > 0 && <p className="text-sm text-muted-foreground">{t(`${of}.same`, { count: same })}</p>}
       {turned.length > 0 && (
         <div className="text-sm text-muted-foreground">
           <p>{t('rule.turned')}</p>

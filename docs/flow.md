@@ -24,10 +24,12 @@ person; a run can be paused, resumed, retried, terminated and compensated, and a
 
 Like every resource they are **closed** until a permission table opens them. The first tables of an app that has owners
 ([policy.md](policy.md), "The first policy") open them: an owner reads and authors flows and versions, activates flows, starts a run by hand and reads
-runs, steps, waits and scans; nobody writes a step, a wait or a scan, and **no row opens an action of a run**: who may `pause`, `resume`, `retry`, `terminate`,
-`compensate` or `settle` a run is a row an app adds to the table of `flow_runs` ("Who may act on a run" below). The same tables let
+runs, steps, waits and scans; nobody writes a step, a wait or a scan. **On a run that has stopped an owner may act from the first day**, in person and not
+through an agent, a key or a flow: the row `owners-mend-a-stopped-run` opens `retry`, `settle`, `compensate` and `terminate` of an `incident`, and no other
+action. Every other act on a run (`pause`, `resume`, any of them by somebody else or while it runs) is a row an app adds to the table of `flow_runs` ("Who may act on a run" below). The same tables let
 the engine's own requests through (`$request.handler` `z0_flow`), which are its bookkeeping. An app that was started
-before these tables existed has the seven closed until it writes them. The seed opens no row of `flow_tasks`: who reads and deletes the tasks is
+before these tables existed has the seven closed until it writes them, and one whose first table of `flow_runs` is from a release before that row, or is its
+own, keeps the table it has: it adds the row itself. The seed opens no row of `flow_tasks`: who reads and deletes the tasks is
 a row an app adds. The seed's row `engine` of `flow_runs` names `retry`, the action the engine makes after a settle that landed ("Settle"): a table of
 `flow_runs` an app writes itself needs it too, or a person's `retry` goes on in its place. A table of `flow_scans` an app writes itself needs the row of the seed that lets the engine
 `get`, `list`, `create` and `patch` it (`engine`: `$request.handler` `z0_flow`): without it the engine cannot write the scan state of a date trigger, and no date makes a
@@ -246,7 +248,7 @@ effect is made once. A refused call is an incident, with the steps already done 
   version stores the id of the live flow of that name, when the saver may read it ([policy-reference.md](policy-reference.md), `$actor.id`). The name is
   resolved once: renaming the flow moves nothing, and a flow deleted and made again under its name is another account the table does not
   name. A flow's name never has the shape of an id. A seed table (`WithSeed`) writes the name of a flow the same seed makes, or an id.
-- **A seed makes flows.** `z0.WithSeed` takes `{"name", "definition"}` entries beside tables ([policy-reference.md](policy-reference.md), "Seed flows"): the flow
+- **A seed makes flows.** `z0.WithSeed` takes `{"name", "title", "definition"}` entries beside tables ([policy-reference.md](policy-reference.md), "Seed flows"): the flow
   is made once at the first install and is activated only when every resource it calls has a table of that start, else its version is not in force. A
   later seed that changes the definition is a new version of the same flow, not in force (found by its name, so a flow an owner renamed is made again, with a
   version that is not in force); the version in force never changes. A later seed finds its flow by name, so a flow the owners give that name
@@ -404,8 +406,9 @@ run (from `incident`; `POST /flow_runs/{id}/settle` with `If-Match`):
   are 422 (`not_unknown`, `never_sent`, `in_flight`). Two settles at once: one wins, the other is 422.
 - **z0 trusts only the landed bit.** The outputs it stores are its own read, never the claim's, so a row that grants `settle` lends no authority over
   a record the flow did not name:
-  - A call on the record its request names whose answer is that record (a get, an update, a patch, an action): the claim carries **every output the
-    step declares and no other**, and an output that keeps the answer's `id` must be that record's id (else 422 `bad_claim`). Every output is then read
+  - A call on the record its request names whose answer is that record (a get, an update, a patch, an action): the claim leaves `outputs` out, or carries **every
+    output the step declares and no other**, and then an output that keeps the answer's `id` must be that record's id (else 422 `bad_claim`). Left out,
+    nothing says which record the person looked at, so a page names it before it asks. Every output is then read
     from the record as the flow's account reads it, in the settle's transaction (a record it may not read, or that is gone, is 422 `bad_claim`). The
     read gives the record **as it is now**, not the answer the call had: a field changed since the call is stored at its current value.
   - Any other call (a create: z0's records keep neither the `Idempotency-Key` nor the request id they were made under, so z0 cannot tell which record
@@ -424,12 +427,12 @@ run (from `incident`; `POST /flow_runs/{id}/settle` with `If-Match`):
   (`settlement`).
 - Look at the target after the instant z0 shows (`last_sent_at` + L), never before: a wrong "not landed" pays twice, and a wrong "landed" plans a
   refund of nothing.
-- Who may settle is a row of `flow_runs` (`$request.action` `settle`, scope `flow_runs:settle`), as for every action: the seed opens none, and z0
+- Who may settle is a row of `flow_runs` (`$request.action` `settle`, scope `flow_runs:settle`), as for every action: the seed's lets an owner in person, and z0 itself
   asks no kind of principal. An app that wants a person to say it writes `{"field": "$request.kind", "eq": "person"}` in the row.
 
 ## Who may act on a run
 
-No table opens an action until an app adds the rows, and the seed opens none. Each of `pause`, `resume`, `retry`, `terminate`, `compensate` and `settle` is a
+The first tables open the acts on a stopped run to an owner in person ("The seven resources"), and nothing else is open until an app adds the rows. Each of `pause`, `resume`, `retry`, `terminate`, `compensate` and `settle` is a
 row of the table of `flow_runs` that names the action in `$request.action`; for a token, the scope is `flow_runs:<action>`, and it covers the cancel of the run's open waits that `compensate` and `terminate` make inside (no `flow_waits` scope is asked of the token; the rows of `flow_waits` still judge each write). **An action needs a `patch`
 row as well**, and `flow_runs:patch` for a token, whenever its Hook writes more than the status: `pause` and `resume` write `paused_at`, `retry` and
 `compensate` the run's `try` (`compensate` also the mark that it compensates), and any action that leaves `paused` clears `paused_at`. A write that is an

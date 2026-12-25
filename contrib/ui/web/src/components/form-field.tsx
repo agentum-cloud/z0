@@ -3,11 +3,12 @@
 
 // One field of a form, drawn by its type: its label, its input, what it takes, and what is wrong with it, each joined to the input for a screen reader.
 import { Eye, EyeOff } from 'lucide-react'
-import { type ComponentProps, type ReactNode, useId, useMemo, useRef, useState } from 'react'
+import { type ComponentProps, type ReactNode, type Ref, useId, useMemo, useRef, useState } from 'react'
 import { type Control as FormControl, useController } from 'react-hook-form'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import { actionsOf } from '../logic/actions'
+import { partsOf, typedOf, unitsOf } from '../logic/duration'
 import { fieldLabel, formatValue, isEnum, words } from '../logic/fields'
 import { HALF, type Held, type Slot, hintOf, isSame, read } from '../logic/form'
 import { labelOf, refOf, useRefLabels } from '../logic/refs'
@@ -209,6 +210,18 @@ function Written({ slot, control, doc, collection, first, clash, onSending }: Fo
     )
   }
 
+  if (kind === 'duration') {
+    return (
+      <FieldSet className="min-w-0 gap-3" aria-describedby={describedBy === '' ? undefined : describedBy}>
+        <FieldLegend variant="label" id={id} className="mb-0 flex gap-2">
+          <Label slot={slot} />
+        </FieldLegend>
+        <DurationInput field={field} held={text} onChange={change} onBlur={left} inputRef={ref} invalid={error !== undefined} />
+        {below}
+      </FieldSet>
+    )
+  }
+
   const input = { id, ref, ...joined, ...(secret ? UNTOUCHED : {}) }
   const look = cn(TYPED, secret && !asked && HIDDEN)
   const day = {
@@ -292,6 +305,41 @@ function Written({ slot, control, doc, collection, first, clash, onSending }: Fo
       </div>
       {below}
     </Field>
+  )
+}
+
+/** A length of time, typed in the units a person thinks in: 14 days, 2 hours. */
+function DurationInput({ field, held, onChange, onBlur, inputRef, invalid }: { field: FieldDoc; held: string; onChange: (held: Held) => void; onBlur: () => void; inputRef: Ref<HTMLInputElement>; invalid: boolean }) {
+  const id = useId()
+  const [units] = useState(() => unitsOf({ minimum: field.minimum, maximum: field.maximum, now: Number(held) || 0 }))
+  const [parts, setParts] = useState(() => partsOf(Number(held) || 0, units))
+  return (
+    <div className="flex flex-wrap gap-3">
+      {units.map((unit, i) => (
+        <div key={unit} className="flex w-20 flex-col gap-1">
+          <Input
+            id={`${id}${unit}`}
+            ref={i === 0 ? inputRef : undefined}
+            type="text"
+            inputMode="numeric"
+            autoComplete="off"
+            aria-invalid={invalid}
+            value={parts[unit] ?? ''}
+            placeholder="0"
+            onBlur={onBlur}
+            onChange={(event) => {
+              const next = { ...parts, [unit]: event.currentTarget.value }
+              setParts(next)
+              onChange(typedOf(next))
+            }}
+            className={cn(TYPED, 'tabular-nums')}
+          />
+          <FieldLabel htmlFor={`${id}${unit}`} className="text-xs font-normal text-muted-foreground">
+            {t(`form.unit-${unit}`)}
+          </FieldLabel>
+        </div>
+      ))}
+    </div>
   )
 }
 

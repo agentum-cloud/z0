@@ -34,12 +34,14 @@ import { type Name, SHORT, clip, exactValue, fieldLabel, fieldOf, hasMember, isE
 import { useLoad } from '../logic/load'
 import { type Labels, nameOfRecord } from '../logic/names'
 import { labelOf, refOf, useLabels, useRefLabels } from '../logic/refs'
-import { type ApprovalRead, type ApprovalsRead, changeOfVersion, nameOf, readApproval, readApprovals } from '../logic/rule-read'
+import { type ApprovalRead, type ApprovalsRead, changeOfVersion, holderOf, nameOf, readApproval, readApprovals } from '../logic/rule-read'
 import { runnerOf } from '../logic/run'
+import { aboutOf, declarationOf } from '../logic/settings'
 import { PENDING, type Shown, type Side, blind, isVague, shownOf } from '../logic/shown'
 import { useTitle } from '../logic/title'
 import { type Doc, type FieldDoc, isWrite } from '../sdk'
 import { Facts, Gone, NO_FIELDS } from './Record'
+import { OfSetting, settingQuestion, useDeclared, useSettingRequest } from './setting-request'
 import { reasonOf, titleOfRule, titleOfVersion } from './rule'
 
 const Bars = () => (
@@ -213,13 +215,13 @@ function Says({ asked, of: { operation, sets }, record }: { asked: Asked; of: Se
 
 /**
  * What a request would change, as this page draws it, and whether the person has been shown it: the one way to an Approve, for a request of any kind.
- * A version of a rule has its difference, one of a flow has none yet, and every other write has its values.
+ * A version of a rule or of a flow has its difference, and every other write has its values.
  */
 function useShown({ asked, record, version, rule }: ApprovalRead, beside: ReturnType<typeof makersOf>): { readonly difference: Difference | undefined; readonly unread: string | undefined; readonly sends: Sends; readonly shown: Shown } {
   const change = useMemo(() => (version === undefined || rule === undefined ? undefined : changeOfVersion(rule, version)), [version, rule])
   const difference = useDifference(typeof change === 'object' ? change : undefined, beside)
   const sends = useSends(asked, record)
-  const shown = !isActivate(asked.resource, nameOf(asked)) ? sends.shown : asked.resource === 'decision' ? (difference?.shown ?? PENDING) : blind('flow')
+  const shown = !isActivate(asked.resource, nameOf(asked)) ? sends.shown : (difference?.shown ?? PENDING)
   return { difference, unread: typeof change === 'string' ? change : undefined, sends, shown }
 }
 
@@ -242,7 +244,7 @@ function whyNot({ asked, record, version, rule, votes }: ApprovalRead, me: strin
     if (record === undefined) return t('approval.no-read')
     if (asked.version !== undefined && versionOf(record) !== asked.version) return t('approval.no-changed')
   }
-  if (asked.resource === 'decision' && isActivate(asked.resource, nameOf(asked))) {
+  if (isActivate(asked.resource, nameOf(asked))) {
     const change = version === undefined || rule === undefined ? 'unread-version' : changeOfVersion(rule, version)
     if (typeof change === 'string') return t(`approval.no-${change}`)
   }
@@ -342,7 +344,7 @@ function Yours({ read, thing, to }: { read: ApprovalRead; thing: string; to: str
 
 /** Where a change is made once it is approved: the page of the version for a rule, else that of the record. */
 function whereOf({ asked, record, version }: ApprovalRead): string | undefined {
-  if (version !== undefined) return `/decision_versions/${textOf(version, 'id')}`
+  if (version !== undefined) return `${holderOf(asked.resource)?.versions ?? ''}/${textOf(version, 'id')}`
   const self = record?._links['self']
   if (self === undefined || 'length' in self) return undefined
   const [plural, id] = self.href.split('/').slice(-2)
@@ -359,11 +361,13 @@ function Whole({ read, title, again }: { read: ApprovalRead; title: string; agai
   const votes = (now.votes?.items ?? []).map(voteOf)
   const people = useMemo(() => makersOf([read.asked.doc, ...(read.votes?.items ?? [])]), [read])
   const names = useNames(people)
-  const { difference, unread, sends, shown } = useShown(read, people)
+  const { difference, unread, sends, shown: found } = useShown(read, people)
+  const setting = useSettingRequest(read.asked, read.record)
+  const shown = setting?.shown ?? found
   const called = record === undefined ? undefined : nameOfRecord(hm, record._fields ?? [], record)
   const versionName = version !== undefined && rule !== undefined ? titleOfVersion(titleOfRule(rule.rule), rule.versions?.find((one) => one.id === textOf(version, 'id'))) : undefined
-  const question = versionName !== undefined ? t('approval.question-activate', { name: versionName }) : questionOf(asked, nameOf(asked), called)
-  const thing = versionName !== undefined ? `“${versionName}”` : called === undefined ? spaced(asked.resource) : thingOf(asked.resource, called)
+  const question = setting !== undefined ? setting.question : versionName !== undefined ? t('approval.question-activate', { name: versionName }) : questionOf(asked, nameOf(asked), called)
+  const thing = setting !== undefined ? setting.question.replace(/\?$/, '') : versionName !== undefined ? `“${versionName}”` : called === undefined ? spaced(asked.resource) : thingOf(asked.resource, called)
   useTitle(question)
   if (doc === undefined) return <Gone plural="approval_requests" title={title} />
   const none = whyNot(now, me.id, sends.operation)
@@ -404,7 +408,9 @@ function Whole({ read, title, again }: { read: ApprovalRead; title: string; agai
             </CardTitle>
           </CardHeader>
           <CardContent className="flex flex-col gap-4">
-            {version === undefined || rule === undefined ? (
+            {setting !== undefined ? (
+              <OfSetting of={setting} />
+            ) : version === undefined || rule === undefined ? (
               <>
                 <Says asked={asked} of={sends} record={record} />
                 <Values of={sends} record={record} />
@@ -426,7 +432,7 @@ function Whole({ read, title, again }: { read: ApprovalRead; title: string; agai
             {to === undefined && asked.record !== undefined && <p className="text-sm text-muted-foreground">{t('approval.unseen')}</p>}
           </CardContent>
         </Card>
-        {record !== undefined && version === undefined && <TheRecord record={record} one={spaced(asked.resource)} />}
+        {record !== undefined && version === undefined && setting === undefined && <TheRecord record={record} one={spaced(asked.resource)} />}
         <Card>
           <CardHeader>
             <CardTitle>
@@ -459,6 +465,8 @@ export function ApprovalView({ plural, id, title }: { plural: string; id: string
 interface Line {
   readonly asked: Asked
   readonly question: string
+  /** What a setting is for; empty for a request about anything else. */
+  readonly about: string
   /** Why the version it is about was made. */
   readonly reason: string
   readonly state: string
@@ -474,12 +482,17 @@ function Part({ title, empty, lines, more = false }: { title: string; empty: str
       ) : (
         <Rows
           label={title}
-          rows={lines.map(({ asked, question, reason, state }) => ({
+          rows={lines.map(({ asked, question, about, reason, state }) => ({
             id: asked.id,
             to: `${REQUESTS}/${asked.id}`,
             title: question,
             about: (
               <>
+                {about !== '' && (
+                  <span className="block text-foreground">
+                    <bdi>{about}</bdi>
+                  </span>
+                )}
                 {reason !== '' && (
                   <span className="block text-foreground">
                     <bdi>{`“${reason}”`}</bdi>
@@ -496,7 +509,7 @@ function Part({ title, empty, lines, more = false }: { title: string; empty: str
   )
 }
 
-/** The name of a rule that has no title is that of its table: "vendor_bill", "needs-approval". */
+/** The name of a rule or a flow that has no title is that of its table: "vendor_bill", "needs-approval". */
 const ofTable = /^[a-z\d]+(?:[-_][a-z\d]+)*$/
 
 function Parts({ read: { open, over, votes, mayVote, paths, versions, more } }: { read: ApprovalsRead }) {
@@ -512,20 +525,34 @@ function Parts({ read: { open, over, votes, mayVote, paths, versions, more } }: 
     return ids
   }, [open, over, paths, me.lists])
   const labels = useLabels(wanted)
+  const declared = useDeclared([...open, ...over].some(({ resource }) => resource === 'setting'))
   const labelFor = ({ resource, record }: Asked) => (record === undefined ? undefined : labelOf(labels, paths.get(resource) ?? '', record))
   const called = (asked: Asked): Name | undefined => {
     const label = labelFor(asked)
     if (label?.state !== 'known' || asked.record === undefined) return undefined
     const short = asked.record.slice(0, SHORT)
     if (label.text.endsWith(` ${short}`)) return { text: label.text.slice(0, -short.length - 1), short } // (it has no name)
-    return { text: asked.resource === 'decision' && ofTable.test(label.text) ? words(label.text.replaceAll('-', '_')) : label.text }
+    return { text: holderOf(asked.resource) !== undefined && ofTable.test(label.text) ? words(label.text.replaceAll('-', '_')) : label.text }
+  }
+  /** The key of the setting that a request is about, as far as this person may see it. */
+  const keyOf = (asked: Asked): string | undefined => {
+    if (asked.resource !== 'setting') return undefined
+    const [label, given] = [labelFor(asked), asked.input['key']]
+    // (one that does not tell its key is called by its id)
+    return label?.state === 'known' ? (label.text.endsWith(` ${asked.record?.slice(0, SHORT) ?? ''}`) ? undefined : label.text) : asked.record === undefined && typeof given === 'string' ? given : undefined
   }
   /** The version of a rule that a request would put in force, as its line says it: which one, and why it was made. */
-  const lineOf = (asked: Asked): Pick<Line, 'question' | 'reason'> => {
+  const lineOf = (asked: Asked): Pick<Line, 'question' | 'about' | 'reason'> => {
+    const key = keyOf(asked)
+    if (key !== undefined) {
+      const read = declared === 'failed' ? undefined : declared
+      const own = read === undefined ? undefined : declarationOf(read, key)
+      return { question: settingQuestion(asked.operation, key, read), about: own === undefined ? '' : aboutOf(own), reason: '' }
+    }
     const [name, id] = [called(asked), asked.input['active_version_id']]
     const version = typeof id === 'string' ? versions.get(id) : undefined
     const question = version?.number === undefined || name === undefined ? questionOf(asked, nameOf(asked), name) : t('approval.question-activate', { name: t('rule.version', { name: name.text, number: version.number }) })
-    return { question, reason: clip(version?.reason ?? '') }
+    return { question, about: '', reason: clip(version?.reason ?? '') }
   }
   const of = (asked: Asked) => votes.filter((vote) => textOf(vote, 'approval_request_id') === asked.id).map(voteOf)
   /** What a list says of a request beside who asked it. */
@@ -558,7 +585,7 @@ function Parts({ read: { open, over, votes, mayVote, paths, versions, more } }: 
 export function ApprovalsView({ plural, title }: { plural: string; title: string }) {
   useTitle(title)
   const { lists } = use(MeContext)
-  const loaded = useLoad(`/${plural}${lists.has('/decisions') ? '#rules' : ''}`, readApprovals)
+  const loaded = useLoad(`/${plural}${lists.has('/decisions') || lists.has('/flows') ? '#rules' : ''}`, readApprovals)
   const nothing = loaded.state === 'ready' && loaded.data.open.length + loaded.data.over.length === 0
   return (
     <div data-home tabIndex={-1} className="flex w-full max-w-3xl min-w-0 flex-1 flex-col gap-6 outline-none">

@@ -10,8 +10,23 @@ import { isTold, member, textOf } from './fields'
 import { type Version, versionsOf } from './rule'
 import { perClient } from './store'
 
-const VERSIONS = '/decision_versions'
 const RULES = '/decisions'
+/** Where a rule and a flow are kept, and their versions: one of them is in force, by the action every such resource has. */
+export interface Holder {
+  readonly resource: 'decision' | 'flow'
+  readonly list: string
+  readonly versions: string
+  /** The field of a version that names what it is of, and the one that holds it. */
+  readonly key: string
+  readonly holds: 'table' | 'definition'
+}
+const HOLDERS: Readonly<Record<string, Holder>> = {
+  decision: { resource: 'decision', list: RULES, versions: '/decision_versions', key: 'decision_id', holds: 'table' },
+  flow: { resource: 'flow', list: '/flows', versions: '/flow_versions', key: 'flow_id', holds: 'definition' },
+}
+export const holderOf = (resource: string): Holder | undefined => (Object.hasOwn(HOLDERS, resource) ? HOLDERS[resource] : undefined)
+/** The holder that a page is of, by the list in its path. */
+const holderAt = (path: string): Holder => (path.startsWith('/flow') ? HOLDERS['flow'] : HOLDERS['decision']) as Holder
 /** The most versions that are read of a rule. */
 const MOST = 200
 
@@ -21,8 +36,9 @@ async function beside(hm: Hypermedia, path: string, signal: AbortSignal): Promis
   return read.ok ? read.data : undefined
 }
 
-/** A rule with its versions, and the one in force. */
+/** A rule, or a flow, with its versions, and the one in force. */
 export interface RuleRead {
+  readonly holder: Holder
   readonly rule: Doc
   /** Undefined when this person may not read them. */
   readonly versions?: readonly Version[]
@@ -40,53 +56,56 @@ const isOfValues = (version: Doc | undefined): boolean => {
  * Why nobody can say to this person what is in force, by the end of the key of its sentence: `unread` when they may not read that version, `unsure` when the rule
  * does not tell which it is, or what it rules. Undefined when they can be told, that nothing is in force too.
  */
-export function unreadOf({ rule, active }: RuleRead, version?: Doc): 'unread' | 'unsure' | undefined {
-  if (!isTold(rule, 'active_version_id') || !(isTold(rule, 'resource') || isOfValues(active?.doc) || isOfValues(version))) return 'unsure'
+export function unreadOf({ holder: { resource, holds }, rule, active }: RuleRead, version?: Doc): 'unread' | 'unsure' | undefined {
+  if (!isTold(rule, 'active_version_id') || !(resource === 'flow' || isTold(rule, 'resource') || isOfValues(active?.doc) || isOfValues(version))) return 'unsure'
   if (textOf(rule, 'active_version_id') === '') return undefined
-  return active === undefined || !isTold(active.doc, 'table') ? 'unread' : undefined
+  return active === undefined || !isTold(active.doc, holds) ? 'unread' : undefined
 }
 
 /** What a version would change once it is in force; or why this person cannot be shown it, as above and `unread-version` when it does not tell what it says. */
 export function changeOfVersion(read: RuleRead, version: Doc): RuleChange | 'unread' | 'unsure' | 'unread-version' {
-  if (!isTold(version, 'table')) return 'unread-version'
+  const { resource: kind, holds } = read.holder
+  if (!isTold(version, holds)) return 'unread-version'
   const resource = textOf(read.rule, 'resource')
-  return unreadOf(read, version) ?? { resource: resource === '' ? undefined : resource, before: read.active === undefined ? undefined : member(read.active.doc, 'table'), after: member(version, 'table') }
+  return unreadOf(read, version) ?? { ...(kind === 'flow' ? { flow: true } : {}), resource: resource === '' ? undefined : resource, before: read.active === undefined ? undefined : member(read.active.doc, holds), after: member(version, holds) }
 }
 
-async function withVersions(hm: Hypermedia, rule: Doc, signal: AbortSignal): Promise<RuleRead> {
-  const read = await hm.list(`${VERSIONS}?${new URLSearchParams({ decision_id: textOf(rule, 'id'), sort: '-created_at', limit: String(MOST) }).toString()}`, { pages: 1, signal })
-  if (!read.ok) return { rule }
+async function withVersions(hm: Hypermedia, holder: Holder, rule: Doc, signal: AbortSignal): Promise<RuleRead> {
+  const { versions: list, key } = holder
+  const read = await hm.list(`${list}?${new URLSearchParams({ [key]: textOf(rule, 'id'), sort: '-created_at', limit: String(MOST) }).toString()}`, { pages: 1, signal })
+  if (!read.ok) return { holder, rule }
   const versions = versionsOf(read.data.items, read.data.more !== undefined)
   const id = textOf(rule, 'active_version_id')
   const among = versions.find((version) => version.id === id)
-  const doc = among === undefined && id !== '' ? await beside(hm, `${VERSIONS}/${id}`, signal) : undefined
+  const doc = among === undefined && id !== '' ? await beside(hm, `${list}/${id}`, signal) : undefined
   const active = among ?? (doc === undefined ? undefined : { id, doc })
-  return { rule, versions, ...(active === undefined ? {} : { active }) }
+  return { holder, rule, versions, ...(active === undefined ? {} : { active }) }
 }
 
 // `async`, as every read of a screen: a path the SDK refuses is a failed screen, not a throw in the effect.
 export async function readRule(hm: Hypermedia, path: string, signal: AbortSignal): Promise<Result<RuleRead>> {
   const read = await hm.get(path, { signal })
-  return read.ok ? { ...read, data: await withVersions(hm, read.data, signal) } : read
+  return read.ok ? { ...read, data: await withVersions(hm, holderAt(path), read.data, signal) } : read
 }
 
 /** One version, and its rule when this person may read it. */
 export async function readVersion(hm: Hypermedia, path: string, signal: AbortSignal): Promise<Result<{ readonly version: Doc; readonly of?: RuleRead }>> {
   const read = await hm.get(path, { signal })
   if (!read.ok) return read
-  const rule = await beside(hm, link(read.data, 'decision') ?? `${RULES}/${textOf(read.data, 'decision_id')}`, signal)
-  return { ...read, data: { version: read.data, ...(rule === undefined ? {} : { of: await withVersions(hm, rule, signal) }) } }
+  const holder = holderAt(path)
+  const rule = await beside(hm, link(read.data, holder.resource) ?? `${holder.list}/${textOf(read.data, holder.key)}`, signal)
+  return { ...read, data: { version: read.data, ...(rule === undefined ? {} : { of: await withVersions(hm, holder, rule, signal) }) } }
 }
 
-/** The page of the row that refused something, when this person may read the rules; undefined when there is none to show. */
-export async function pathOfRule(hm: Hypermedia, name: string, signal: AbortSignal): Promise<string | undefined> {
-  const read = await hm.list(`${RULES}?${new URLSearchParams({ name, limit: '1' }).toString()}`, { pages: 1, signal })
+/** The page of a rule, by its name or by what it rules, when this person may read the rules; undefined when there is none to show. */
+export async function pathOfRule(hm: Hypermedia, of: { readonly name: string } | { readonly resource: string }, signal: AbortSignal): Promise<string | undefined> {
+  const read = await hm.list(`${RULES}?${new URLSearchParams({ ...of, limit: '1' }).toString()}`, { pages: 1, signal })
   const [rule] = read.ok ? read.data.items : []
   return rule === undefined ? undefined : `${RULES}/${textOf(rule, 'id')}`
 }
 
 /** The path of the list of each resource, as the entry of the service has them, read once in a visit. */
-const pathsOf = perClient((hm: Hypermedia) => {
+export const pathsOf = perClient((hm: Hypermedia) => {
   let asked: Promise<ReadonlyMap<string, string>> | undefined
   const read = async () => {
     const entry = await hm.get('/')
@@ -120,8 +139,9 @@ export async function readApproval(hm: Hypermedia, path: string, signal: AbortSi
     asked.record === undefined || list === undefined ? undefined : beside(hm, `${list}/${asked.record}`, signal),
     hm.list(`${VOTES}?${new URLSearchParams({ approval_request_id: asked.id, sort: 'created_at', limit: String(MOST) }).toString()}`, { pages: 1, signal }),
   ])
-  const next = asked.resource === 'decision' && isActivate(asked.resource, nameOf(asked)) ? asked.input['active_version_id'] : undefined
-  const [version, rule] = typeof next !== 'string' || record === undefined ? [] : await Promise.all([beside(hm, `${VERSIONS}/${next}`, signal), withVersions(hm, record, signal)])
+  const holder = isActivate(asked.resource, nameOf(asked)) ? holderOf(asked.resource) : undefined
+  const next = asked.input['active_version_id']
+  const [version, rule] = typeof next !== 'string' || record === undefined || holder === undefined ? [] : await Promise.all([beside(hm, `${holder.versions}/${next}`, signal), withVersions(hm, holder, record, signal)])
   return { ...read, data: { asked, ...(record === undefined ? {} : { record }), ...(version === undefined ? {} : { version }), ...(rule === undefined ? {} : { rule }), ...(votes.ok ? { votes: votes.data } : {}) } }
 }
 
@@ -143,7 +163,7 @@ export interface ApprovalsRead {
   /** The rules let this person vote; whether a vote counts is said by the page of each. */
   readonly mayVote: boolean
   readonly paths: ReadonlyMap<string, string>
-  /** The versions of the rules they are about, by their ids, as far as this person may read them. */
+  /** The versions of the rules and the flows they are about, by their ids, as far as this person may read them. */
   readonly versions: ReadonlyMap<string, VersionLine>
   /** There are more of each than were read. */
   readonly more: { readonly open: boolean; readonly over: boolean }
@@ -152,20 +172,23 @@ export interface ApprovalsRead {
 /** How many that are over are shown: they are looked up, not worked through. */
 const LAST = 50
 
-/** The versions of the rules that these requests are about, all read together. */
+/** The versions of the rules and the flows that these requests are about, all of a kind read together. */
 async function versionsIn(hm: Hypermedia, all: readonly Asked[], signal: AbortSignal): Promise<ReadonlyMap<string, VersionLine>> {
-  const rules = [...new Set(all.flatMap((asked) => (asked.resource === 'decision' && asked.record !== undefined && isActivate(asked.resource, nameOf(asked)) ? [asked.record] : [])))]
-  if (rules.length === 0) return new Map()
-  const read = await hm.list(`${VERSIONS}?${new URLSearchParams({ decision_id_in: rules.join(','), sort: '-created_at', limit: String(MOST) }).toString()}`, { pages: 3, signal })
-  if (!read.ok) return new Map()
-  return new Map(
-    rules.flatMap((rule) =>
-      versionsOf(
-        read.data.items.filter((doc) => textOf(doc, 'decision_id') === rule),
-        read.data.more !== undefined,
-      ).map(({ id, doc, number }) => [id, { reason: textOf(doc, 'reason'), ...(number === undefined ? {} : { number }) }] as const),
-    ),
+  const lines = await Promise.all(
+    Object.values(HOLDERS).map(async ({ resource, versions, key }) => {
+      const ids = [...new Set(all.flatMap((asked) => (asked.resource === resource && asked.record !== undefined && isActivate(resource, nameOf(asked)) ? [asked.record] : [])))]
+      if (ids.length === 0) return []
+      const read = await hm.list(`${versions}?${new URLSearchParams({ [`${key}_in`]: ids.join(','), sort: '-created_at', limit: String(MOST) }).toString()}`, { pages: 3, signal })
+      if (!read.ok) return []
+      return ids.flatMap((id) =>
+        versionsOf(
+          read.data.items.filter((doc) => textOf(doc, key) === id),
+          read.data.more !== undefined,
+        ).map((version) => [version.id, { reason: textOf(version.doc, 'reason'), ...(version.number === undefined ? {} : { number: version.number }) }] as const),
+      )
+    }),
   )
+  return new Map(lines.flat())
 }
 
 /** `path` is the list, and `#rules` behind it says that this person may read the rules. */

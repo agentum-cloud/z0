@@ -3175,7 +3175,7 @@ func TestS1aExtendMergesOntoAPluginOrCoreTable(t *testing.T) {
 	}
 	for res, want := range map[string][2]string{
 		"alpha":    {`["all", "lists", "lists-too", "lists-last"]`, `; rows added by the seed entries "more-alphas" (2 rows), "last-alphas" (1 row)`},
-		"flow_run": {`["owners", "engine", "run-lists"]`, `; rows added by the seed entry "more-runs" (1 row)`},
+		"flow_run": {`["owners", "owners-mend-a-stopped-run", "engine", "run-lists"]`, `; rows added by the seed entry "more-runs" (1 row)`},
 	} {
 		if keys, reason := tableOfIn(t, u, res, "active"); keys != want[0] || !strings.HasPrefix(reason, "put in force by the start") || !strings.Contains(reason, want[1]) {
 			t.Errorf("%s in force: rows %s, reason %q; want rows %s and a reason naming %q", res, keys, reason, want[0], want[1])
@@ -3206,7 +3206,7 @@ func TestS1cExtendWithNoBaseStopsAndAnAppEntryReplacesCore(t *testing.T) {
 // A later start that drops every extend offers the base table alone, once, by the same rule on a plugin's table and on core's.
 func TestS1dFirstInstallInForceLaterStartDraft(t *testing.T) {
 	t.Parallel()
-	for res, base := range map[string]string{"alpha": `"all"`, "flow_run": `"owners", "engine"`} {
+	for res, base := range map[string]string{"alpha": `"all"`, "flow_run": `"owners", "owners-mend-a-stopped-run", "engine"`} {
 		t.Run(res, func(t *testing.T) {
 			t.Parallel()
 			u := seedFlowDB(t)
@@ -3275,7 +3275,7 @@ func TestS1HandOverWithAnExtend(t *testing.T) {
 		if c.names == "" {
 			continue
 		}
-		if keys, _ := tableOfIn(t, u, "flow_run", "active"); keys != `["owners", "engine", "run-lists"]` {
+		if keys, _ := tableOfIn(t, u, "flow_run", "active"); keys != `["owners", "owners-mend-a-stopped-run", "engine", "run-lists"]` {
 			t.Errorf("start %d (%q): flow_run in force: rows %s", i, c.owners, keys)
 		}
 		if other := map[string]string{"ann": "bob", "bob": "ann"}[c.names]; namesOf(t, u, c.names) == 0 || namesOf(t, u, other) != 0 {

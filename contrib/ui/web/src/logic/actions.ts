@@ -26,6 +26,8 @@ export interface Action {
   readonly makes?: Makes
   /** What the screen does once it was done. */
   readonly then?: () => void
+  /** It was asked beside what the screen shows: when the record has changed since, the screen is read again and nothing is pressed over what was not seen. */
+  readonly ofScreen?: true
 }
 
 interface Says {
@@ -35,13 +37,17 @@ interface Says {
   /** The button that does it. */
   readonly yes: string
   readonly done: string
+  /** The button that sends the same request again after a lost answer, where "Try again" is the word for something else. */
+  readonly resend?: string
   readonly lines?: readonly string[]
-  /** What a rule is before and after it (components/rule-change.tsx). */
+  /** What a rule or a flow is before and after it (components/rule.tsx). */
   readonly change?: RuleChange
 }
 
-/** Two tables of one rule: the one in force, and the one that would be. */
+/** Two tables of one rule, or two definitions of one flow: the one in force, and the one that would be. */
 export interface RuleChange {
+  /** They are definitions of a flow. */
+  readonly flow?: true
   readonly resource: string | undefined
   readonly before: unknown
   readonly after: unknown

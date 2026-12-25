@@ -18,6 +18,7 @@
     {"key":"engine-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.handler","eq":"z0_flow"}]},"then":{"effect":"allow"}}]}},
  {"name":"flow-runs-access","resource":"flow_run","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
     {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create"]},{"field":"$actor.owner","eq":true}]},"then":{"effect":"allow"}},
+    {"key":"owners-mend-a-stopped-run","when":{"all":[{"field":"$request.action","in":["retry","settle","compensate","terminate","patch"]},{"field":"$old.status","eq":"incident"},{"field":"$actor.owner","eq":true},{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","oauth"]}]},"then":{"effect":"allow"}},
     {"key":"engine","when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch","retry"]},{"field":"$request.handler","eq":"z0_flow"}]},"then":{"effect":"allow"}}]}},
  {"name":"flow-steps-access","resource":"flow_step","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
     {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$actor.owner","eq":true}]},"then":{"effect":"allow"}},

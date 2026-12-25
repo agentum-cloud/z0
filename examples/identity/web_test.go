@@ -61,7 +61,7 @@ func webSeed(t *testing.T) []byte {
 	}
 	var runs map[string]any // core seeds a table of its own for the runs of the flows, which this adds to
 	if err := json.Unmarshal([]byte(`{"name":"test-runs","resource":"flow_run","extend":true,"table":{"rows":[{"key":"persons-run-flows","when":{"all":[
-		{"field":"$request.action","in":["get","list","retry","compensate","terminate","settle"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}]}}`), &runs); err != nil {
+		{"field":"$request.action","in":["get","list","retry","compensate","terminate","settle","patch"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}]}}`), &runs); err != nil {
 		t.Fatal(err)
 	}
 	b, err := json.Marshal(append(entries, runs))

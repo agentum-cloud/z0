@@ -25,18 +25,21 @@ interface RoutePageProps {
 
 /** The screen of a route. The pages an application declares have none yet, and nothing links to them: their address is one that does not exist. */
 export function RoutePage({ route, config, menus, listTitle, oneOf }: RoutePageProps) {
-  const { under: instead = '', only } = route.kind === 'list' || route.kind === 'new' ? viewsOf(route.plural) : {}
-  if (only === true) return <RoutePage route={{ kind: 'list', plural: instead }} config={config} menus={menus} listTitle={listTitle} oneOf={oneOf} />
+  const { under: instead, only } = route.kind === 'list' || route.kind === 'new' || route.kind === 'edit' ? viewsOf(route.plural, menus) : {}
+  if (only === true && (route.kind !== 'list' || instead !== undefined)) {
+    const other: Route = route.kind === 'edit' ? { kind: 'record', plural: route.plural, id: route.id } : { kind: 'list', plural: instead ?? ('plural' in route ? route.plural : '') }
+    return <RoutePage route={other} config={config} menus={menus} listTitle={listTitle} oneOf={oneOf} />
+  }
   switch (route.kind) {
     case 'home':
       return <Home config={config} menus={menus} />
     case 'list': {
-      const { list: Own } = viewsOf(route.plural)
+      const { list: Own } = viewsOf(route.plural, menus)
       if (Own !== undefined) return <Own plural={route.plural} title={listTitle(route.plural)} />
       return <List key={route.plural} plural={route.plural} title={listTitle(route.plural)} one={oneOf(route.plural)} />
     }
     case 'record': {
-      const { record: Own = Record, under = route.plural } = viewsOf(route.plural)
+      const { record: Own = Record, under = route.plural } = viewsOf(route.plural, menus)
       return <Own key={route.plural} plural={route.plural} id={route.id} title={listTitle(under)} />
     }
     case 'new':

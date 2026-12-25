@@ -114,7 +114,7 @@ func settleCtx(def any, rows []map[string]any, now time.Time) (context.Context, 
 }
 
 // TestSettleRun (FlowSettle): a settle is taken for the latest row of the node, once, when it is open (failed unknown, or active
-// with a send) and from its LAST send + L on, by the database's clock; landed carries every declared output and no other. Each refusal queues
+// with a send) and from its LAST send + L on, by the database's clock; landed carries every declared output and no other, or none at all. Each refusal queues
 // nothing.
 // Law: FlowSettle.settle_before_landing_pays_twice
 func TestSettleRun(t *testing.T) {
@@ -163,7 +163,8 @@ func TestSettleRun(t *testing.T) {
 		{"a member more", RunIncident, map[string]any{"node": "a", "landed": false, "x": 1}, []map[string]any{unknownRow()}, t0.Add(landing), "bad_claim", nil, ""},
 		{"outputs of no landing", RunIncident, map[string]any{"node": "a", "landed": false, "outputs": map[string]any{}}, []map[string]any{unknownRow()}, t0.Add(landing), "bad_claim", nil, ""},
 		{"an output missing", RunIncident, map[string]any{"node": "a", "landed": true, "outputs": map[string]any{}}, []map[string]any{unknownRow()}, t0.Add(landing), "bad_claim", nil, ""},
-		{"no outputs", RunIncident, map[string]any{"node": "a", "landed": true}, []map[string]any{unknownRow()}, t0.Add(landing), "bad_claim", nil, ""},
+		{"no outputs", RunIncident, map[string]any{"node": "a", "landed": true}, []map[string]any{unknownRow()}, t0.Add(landing), "",
+			map[string]any{"status": StepCompleted, "outcome": map[string]any{"ok": map[string]any{"rid": "p1"}, "no": nil}}, "s1"},
 		{"an output more", RunIncident, map[string]any{"node": "a", "landed": true, "outputs": map[string]any{"rid": "x", "amount": 1}}, []map[string]any{unknownRow()}, t0.Add(landing), "bad_claim", nil, ""},
 		{"outputs no object", RunIncident, map[string]any{"node": "a", "landed": true, "outputs": []any{"x"}}, []map[string]any{unknownRow()}, t0.Add(landing), "bad_claim", nil, ""},
 		{"no row", RunIncident, map[string]any{"node": "a", "landed": false}, nil, t0.Add(landing), "not_unknown", nil, ""},
@@ -288,6 +289,41 @@ func TestNoNextTryOverAnOpenRow(t *testing.T) {
 		rec := map[string]any{"flow_run_id": "r", "node": "a", "try": json.Number(c.try), "status": StepActive, FieldSends: json.Number("0")}
 		if err := h(ctx, model.Request{Op: model.OpCreate, Handler: HandlerName}, rec); codeOf(err) != c.code || c.code == "" && err != nil {
 			t.Errorf("%s: %v, want %q", c.name, err, c.code)
+		}
+	}
+}
+
+// TestASettleThatLandedNeedsNoOutputs: a claim that leaves the outputs out is answered as the one that names the right record: z0 stores its own read. What
+// cannot be read back stays refused (a record the account cannot read, a create a later step reads), an empty object is a claim that lacks the outputs, and
+// a step that declares none lands with no read, also when its record is gone.
+// Law: FlowSettle.absent_is_the_right_claim
+func TestASettleThatLandedNeedsNoOutputs(t *testing.T) {
+	t.Parallel()
+	var def any
+	if err := json.Unmarshal([]byte(outputsDef), &def); err != nil {
+		t.Fatal(err)
+	}
+	steps := def.(map[string]any)["steps"].([]any)
+	def.(map[string]any)["steps"] = append(steps, map[string]any{"stepId": "gone", "operationId": "patch_payout", "parameters": map[string]any{"id": "p3"}})
+	snap := map[string]any{"id": "snap", "node": SnapshotNode("x"), "try": json.Number("1"), "status": StepCompleted, "outcome": map[string]any{"ok": map[string]any{"items": []any{map[string]any{"id": "p2"}}}}}
+	run := map[string]any{"id": "r", "flow_version_id": "v", "input": map[string]any{"pid": "p1"}}
+	for _, c := range []struct {
+		name, node string
+		claim      any
+		want       map[string]any // the outputs stored, nil for a refusal
+	}{
+		{"on a record", "a", nil, map[string]any{"rid": "p1", "amt": int64(40)}},
+		{"an item on its record", ItemNode("x", 0, "m"), nil, map[string]any{"mid": "p2"}},
+		{"none declared, its record gone", "gone", nil, map[string]any{}},
+		{"an empty object", "a", map[string]any{}, nil},
+		{"a record the account cannot read", "u", nil, nil},
+		{"a create read later", "c", nil, nil},
+		{"an item's create its own step reads", ItemNode("x", 0, "n"), nil, nil},
+	} {
+		ctx, _ := settleCtx(def, []map[string]any{snap}, t0)
+		got, err := settledOutputs(ctx, run, c.node, c.claim, settleOps, payouts)
+		if c.want == nil && codeOf(err) != "bad_claim" || c.want != nil && (err != nil || !jsonEq(got, c.want)) {
+			t.Errorf("%s: %v %v, want %v", c.name, got, err, c.want)
 		}
 	}
 }

@@ -57,12 +57,12 @@
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"staff-writes","when":{"all":[{"field":"$request.action","in":["create","delete"]},{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"intake","when":{"all":[{"field":"$actor.id","eq":{"flow":"support-lead-intake"}},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}]}},
-{"name":"support-sla","definition":{"trigger":{"type":"ticket.create"},"steps":[
+{"name":"support-sla","title":"How fast a ticket is answered","definition":{"trigger":{"type":"ticket.create"},"steps":[
  {"stepId":"fast","when":{"field":"$input.customer_tier","in":["gold","vip"]},"operationId":"prioritize_ticket","parameters":{"id":"$input.id"},"requestBody":{"priority":"p1","respond_due_at":{"now":"1h"}}},
  {"stepId":"normal","when":{"field":"$input.customer_tier","eq":"standard"},"operationId":"prioritize_ticket","parameters":{"id":"$input.id"},"requestBody":{"priority":"p3","respond_due_at":{"now":"8h"}}}]}},
-{"name":"support-escalate","definition":{"trigger":{"at":{"resource":"ticket","field":"respond_due_at"},"criteria":{"field":"$input.status","eq":"new"}},"steps":[
+{"name":"support-escalate","title":"Tickets answered too late","definition":{"trigger":{"at":{"resource":"ticket","field":"respond_due_at"},"criteria":{"field":"$input.status","eq":"new"}},"steps":[
  {"stepId":"escalate","operationId":"escalate_ticket","parameters":{"id":"$input.id"}}]}},
-{"name":"support-lead-intake","definition":{"trigger":{"type":"lead.create"},"steps":[
+{"name":"support-lead-intake","title":"Sort a new lead","definition":{"trigger":{"type":"lead.create"},"steps":[
  {"stepId":"free","each":{"operationId":"list_free_mail_domains","parameters":{"domain":"$input.email_domain"}},"steps":[
   {"stepId":"known","operationId":"get_free_mail_domain","parameters":{"id":"$item.id"}}]},
  {"stepId":"b2c","when":{"field":"$steps.free.count","gt":0},"operationId":"classify_lead","parameters":{"id":"$input.id"},"requestBody":{"segment":"b2c"}},
@@ -70,11 +70,11 @@
  {"stepId":"b2b","when":{"all":[{"field":"$steps.free.count","eq":0},{"field":"$input.company_size","lte":50}]},"operationId":"classify_lead","parameters":{"id":"$input.id"},"requestBody":{"segment":"b2b"}},
  {"stepId":"hot","when":{"field":"$input.score","gte":60},"operationId":"qualify_lead","parameters":{"id":"$input.id"}},
  {"stepId":"cold","when":{"field":"$input.score","lt":60},"operationId":"schedule_lead","parameters":{"id":"$input.id"},"requestBody":{"follow_up_at":{"now":"24h"}}}]}},
-{"name":"support-lead-assign","definition":{"trigger":{"type":"lead.create"},"steps":[
+{"name":"support-lead-assign","title":"Give a new lead to somebody","definition":{"trigger":{"type":"lead.create"},"steps":[
  {"stepId":"pick","operationId":"list_sales_reps","parameters":{"sort":"last_assigned_at"}},
  {"stepId":"stamp","when":{"field":"$steps.pick.first","ne":null},"operationId":"assign_sales_rep","parameters":{"id":"$steps.pick.first"},"requestBody":{"last_assigned_at":{"now":"0s"}},"expect":["precondition_failed"]},
  {"stepId":"assign","when":{"field":"$steps.pick.first","ne":null},"operationId":"assign_lead","parameters":{"id":"$input.id"},"requestBody":{"sales_rep_id":"$steps.pick.first"}}]}},
-{"name":"support-nurture","definition":{"trigger":{"at":{"resource":"lead","field":"follow_up_at"},"criteria":{"field":"$input.status","eq":"new"}},"steps":[
+{"name":"support-nurture","title":"Write to a lead again","definition":{"trigger":{"at":{"resource":"lead","field":"follow_up_at"},"criteria":{"field":"$input.status","eq":"new"}},"steps":[
  {"stepId":"draft","operationId":"create_outbound_message","requestBody":{"lead_id":"$input.id","template":"day1"},"outputs":{"id":"$response.body#/id"}},
  {"stepId":"send","operationId":"send_outbound_message","parameters":{"id":"$steps.draft.id"}}]}}
 ]

@@ -1,0 +1,236 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// The flows of examples/erp and their runs, for the person who has to get a stopped one going again, and its settings. Every screen of it is looked at
+// (looks.ts) and every control on it pressed.
+import type { Page } from '@playwright/test'
+import { ask, askAndApprove, button, call, change, newVersion, open, phoneOf, settled, title, toast, vote, yes } from './erp'
+import { FLOW_SCREENS, giveAddress, largerCompanies, loseTheAnswer, runOn, stoppedOrder, stoppedQuote } from './flows'
+import { lookAtAll } from './looks'
+import { choose, expect, onPhone, pressEveryControl, test } from './page'
+
+const id = (path: string) => path.replace(/^.*\//, '')
+const main = (page: Page) => page.getByRole('main')
+/** The state of the run on screen, which the page reads again by itself while something of it is on its way. */
+const state = (page: Page, word: string) => expect(main(page).locator('[data-slot="badge"]').first()).toHaveText(word, { timeout: 30_000 })
+
+test('a run that a rule has stopped says why, leads to the row, and goes on once the rule is another one', async ({ page }) => {
+  test.setTimeout(120_000)
+  const { run, quote } = await stoppedQuote(page, { subject: 'Lights for the new shop', heldBack: true })
+  await open(page, 'owner', '/flow_runs')
+  await expect(page.getByRole('heading', { level: 2 }).first()).toHaveText('Stopped')
+  const line = page.getByRole('list', { name: 'Stopped' }).getByRole('listitem').filter({ hasText: 'Lights for the new shop' })
+  await expect(line).toContainText('“Approve quote” was refused: New customers wait')
+  await line.getByRole('link').click()
+  await title(page, 'Approve small discounts, on quote “Lights for the new shop”')
+  await expect(main(page)).toContainText('The rules did not allow “Approve” on quote “Lights for the new shop”. Nothing was done.')
+  await expect(main(page)).toContainText('The rule that says so: New customers wait')
+  await expect(button(page, 'Try again')).toHaveAttribute('data-variant', 'default')
+
+  // (the page passes over a second press at one place within 300 ms, and this one stands where the line of the list was: lib/second-press.ts)
+  await page.waitForTimeout(350)
+  await page.getByRole('link', { name: 'Open the rule' }).click()
+  await title(page, 'Quote')
+  await expect(page.locator('#row-new-customers-wait')).toBeInViewport()
+  await expect(page.locator('#row-new-customers-wait')).toHaveClass(/bg-accent/)
+
+  // the owner writes the rule anew without that line, and the other owner says yes
+  const next = await newVersion(page, 'quote', { without: 'new-customers-wait' }, 'New customers need not wait any more')
+  await vote(page, 'bob', await ask(page, 'owner', 'activate_decision', next.rule, { active_version_id: next.id }), 'approve')
+  await page.goto(`/app${next.path}`)
+  await expect(change(page)).toContainText('New customers waittaken away')
+  await button(page, 'Put in force…').click()
+  await yes(page, 'Put in force')
+  await expect(page.getByText('This version is in force.')).toBeVisible()
+
+  await page.goto(`/app${run}`)
+  await button(page, 'Try again').click()
+  await expect(toast(page, 'It is tried again')).toBeVisible()
+  await state(page, 'Done')
+  await expect(button(page, 'Try again')).toHaveCount(0)
+  await expect(page.getByRole('list', { name: 'What happened' })).toContainText(/Refused, .*New customers wait.*Done, /)
+  expect((await call(page, 'sam', 'GET', quote))['status']).toBe('approved')
+})
+
+test('a step of which nobody knows whether it was done is never tried again, and goes on once somebody has looked and says that it was', async ({ page, context }) => {
+  const { run, quote } = await stoppedQuote(page)
+  await loseTheAnswer(page, run)
+  await open(page, 'owner', run)
+  const looks = async (of: Page) => {
+    await expect(main(of)).toContainText('Nobody knows whether “Approve” on quote “Two lamps for the hall” was done')
+    await expect(button(of, 'It was done…')).toBeVisible()
+    await expect(of.getByRole('button', { name: /Try again/ })).toHaveCount(0)
+    await expect(of.getByRole('link', { name: 'Look at quote “Two lamps for the hall”' })).toHaveAttribute('href', `/app${quote}`)
+  }
+  await looks(page)
+  await page.reload()
+  await looks(page)
+  const second = await context.newPage()
+  await second.goto(`/app${run}`)
+  await looks(second)
+
+  await button(page, 'It was done…').click()
+  const question = page.getByRole('alertdialog')
+  await expect(question).toContainText('Was it done?')
+  await expect(question).toContainText('What: “Approve” on quote “Two lamps for the hall”.')
+  const sent = page.waitForRequest((request) => request.url().endsWith('/settle'))
+  await yes(page, 'It was done')
+  expect(JSON.parse((await sent).postData() ?? '')).toEqual({ settlement: { node: 'approve', landed: true } })
+  await state(page, 'Done')
+  await expect(page.getByRole('list', { name: 'What happened' })).toContainText(/You said that it was done, /)
+  expect((await call(page, 'sam', 'GET', quote))['status']).toBe('submitted') // (nothing was sent: whoever looked is believed)
+
+  // the other tab still shows the run as it was: what is pressed there is of nothing any more, and asks to be read again
+  await button(second, 'It was not done…').click()
+  const late = second.getByRole('alertdialog')
+  await expect(late.locator('[aria-disabled="true"]')).toHaveCount(0)
+  await late.getByRole('button', { name: 'It was not done', exact: true }).click()
+  await expect(late).toContainText('has changed since you last saw it')
+  await expect(late.getByRole('button', { name: /Try again/ })).toHaveCount(0)
+  await late.getByRole('button', { name: 'Show it as it is now' }).click()
+  await state(second, 'Done')
+  await second.close()
+})
+
+test('a step that was not done is sent once more, and only once, also when the answer to that word was lost', async ({ page, watch }) => {
+  watch.forgive(/ERR_FAILED|access control|Failed to load|due to|Load failed/i)
+  const { run, quote, customer } = await stoppedQuote(page)
+  await giveAddress(page, customer)
+  await loseTheAnswer(page, run)
+  const before = Number((await call(page, 'sam', 'GET', quote))['version'])
+  await open(page, 'owner', run)
+  // the app does it, and its answer is lost on the way
+  await page.route('**/settle', async (route) => {
+    await route.fetch()
+    await route.abort()
+  }, { times: 1 })
+  await button(page, 'It was not done…').click()
+  const question = page.getByRole('alertdialog')
+  await expect(question).toContainText('You can then try again, which does it once more.')
+  await expect(question.locator('[aria-disabled="true"]')).toHaveCount(0)
+  await question.getByRole('button', { name: 'It was not done', exact: true }).click()
+  await expect(question).toContainText('We do not know whether it was done')
+  await expect(question.getByRole('button', { name: /Try again/ })).toHaveCount(0)
+  await yes(page, 'Send it once more')
+  await expect(main(page)).toContainText('“Approve” on quote “Two lamps for the hall” was not done. Somebody looked, and said so.')
+  await expect(page.getByRole('list', { name: 'What happened' })).toContainText('You looked, and said that it was not done')
+  await button(page, 'Try again').click()
+  await state(page, 'Done')
+  const now = await call(page, 'sam', 'GET', quote)
+  expect([now['status'], now['version']]).toEqual(['approved', before + 1])
+  const steps = (await call(page, 'owner', 'GET', `/flow_steps?flow_run_id=${id(run)}`))['items'] as readonly { try: number; sends: number }[]
+  expect(steps.map((step) => [step.try, step.sends]).toSorted()).toEqual([[1, 1], [2, 1]])
+})
+
+test('nobody can say what became of a step while it may still arrive', async ({ page }) => {
+  const { run } = await stoppedQuote(page)
+  await loseTheAnswer(page, run, true)
+  await open(page, 'owner', run)
+  await expect(main(page)).toContainText(/You can say it from .* on\. Until then it may still arrive\./)
+  await expect(page.getByRole('button', { name: /It was/ })).toHaveCount(0)
+})
+
+test('undo names what it undoes, the last first, before the yes, and does it', async ({ page }) => {
+  const run = await stoppedOrder(page)
+  await open(page, 'owner', run)
+  await expect(main(page)).toContainText('The rules did not allow “Create payment intent”. Nothing was done.')
+  await choose(page, 'Undo what was done…')
+  const question = page.getByRole('alertdialog')
+  await expect(question).toContainText(/This is undone, the last step first:1\. “Create reservation”, for 2 sales order lines, by “Delete reservation”2\. “Cancel” on sales order [\da-f]{8}The flow does not go on afterwards\./)
+  await yes(page, 'Undo what was done')
+  await state(page, 'Undone')
+  const order = String((await call(page, 'owner', 'GET', run))['record_id'])
+  expect((await call(page, 'sam', 'GET', `/reservations?sales_order_id=${order}`))['items']).toEqual([])
+  expect((await call(page, 'sam', 'GET', `/sales_orders/${order}`))['status']).toBe('cancelled')
+})
+
+test('to end a run says what stays done, and leaves it', async ({ page }) => {
+  const run = await stoppedOrder(page)
+  await open(page, 'owner', run)
+  await choose(page, 'End the run…')
+  await expect(page.getByRole('alertdialog')).toContainText('This stays done: “Create reservation”, for 2 sales order lines.')
+  await yes(page, 'End the run')
+  await state(page, 'Ended by hand')
+  await expect(button(page, 'Try again')).toHaveCount(0)
+})
+
+test('a version of a flow is put in force by two people, and the one before it again', async ({ page, browser }) => {
+  test.setTimeout(120_000)
+  const next = await largerCompanies(page)
+  const name = async (of: Page) => (await main(of).getByRole('heading', { level: 1 }).textContent()) ?? ''
+  const bob = await phoneOf(browser)
+  await open(bob, 'bob', '/approval_requests')
+  await open(page, 'owner', next.path)
+  await expect(change(page)).toContainText(/Enterprise.*Now.*the company size of the lead is above 50.*After.*above 100/)
+  await askAndApprove(page, bob, await name(page), [/Enterprise.*Now.*the company size of the lead is above 50.*After.*above 100/, /B2b.*50 or less.*100 or less/])
+  await page.reload()
+  await button(page, 'Put in force…').click()
+  await expect(change(page.getByRole('alertdialog'))).toContainText(/above 50.*above 100/)
+  await expect(page.getByRole('alertdialog')).toContainText('From then on each new run follows it.')
+  await yes(page, 'Put in force')
+  await expect(page.getByText('This version is in force.')).toBeVisible()
+  expect((await call(page, 'owner', 'GET', next.flow))['active_version_id']).toBe(next.id)
+
+  await page.goto(`/app${next.flow}`)
+  await page.getByRole('link', { name: 'Version 1', exact: true }).click()
+  await title(page, 'Sort a new lead, version 1')
+  await askAndApprove(page, bob, 'Sort a new lead, version 1', [/above 100.*above 50/])
+  await page.reload()
+  await button(page, 'Go back to this…').click()
+  await yes(page, 'Go back to this')
+  await expect(page.getByText('This version is in force.')).toBeVisible()
+  await bob.context().close()
+})
+
+test('a setting is changed within its bounds and put back, one the deployment has set is only read, and one that needs a new start says so', async ({ page }) => {
+  await open(page, 'owner', '/settings')
+  const of = (name: string) => main(page).locator('div[id^="z0."]').filter({ has: page.getByRole('heading', { level: 3, name, exact: true }) })
+  const wait = of('How long a flow waits for a record')
+  await expect(wait).toContainText('7 days')
+  await expect(wait).not.toContainText('unless changed')
+  await wait.getByRole('button', { name: 'Change…: ' }).click()
+  const form = page.getByRole('dialog')
+  await expect(form.getByLabel('Days')).toBeFocused()
+  await expect(form.getByLabel('Days')).toHaveValue('7')
+  await form.getByLabel('Days').fill('100')
+  await form.getByRole('button', { name: 'Save' }).click()
+  await expect(form).toContainText('Not more than 90 days.')
+  await form.getByLabel('Days').fill('14')
+  await form.getByRole('button', { name: 'Save' }).click()
+  await expect(form).toHaveCount(0)
+  await expect(wait).toContainText('14 daysunless changed: 7 days')
+  expect((await call(page, 'owner', 'GET', '/settings?key=z0.flow.wait_timeout'))['items']).toMatchObject([{ value: '1209600000' }])
+  await wait.getByRole('button', { name: 'Back to the default…' }).click()
+  await expect(page.getByRole('alertdialog')).toContainText('Then this is in force: 7 days.')
+  await yes(page, 'Back to the default')
+  await expect(wait).not.toContainText('14 days')
+  await expect(wait).toContainText('7 days')
+
+  const pinned = of('How long a list a flow goes through')
+  await expect(pinned).toContainText('Set by the deployment')
+  await expect(pinned).toContainText('It cannot be changed here')
+  await expect(pinned.getByRole('button')).toHaveCount(0)
+  await expect(of('How deep a rule follows a chain')).toContainText('A change counts once the app is started again.')
+})
+
+test('on a phone the one thing to do next is at the foot, over nothing', async ({ page }) => {
+  await onPhone(page)
+  const { run, quote, customer } = await stoppedQuote(page)
+  await giveAddress(page, customer)
+  await open(page, 'owner', run)
+  await settled(page)
+  const again = button(page, 'Try again')
+  await expect.poll(async () => ((await again.boundingBox())?.y ?? 0) > 700).toBe(true)
+  await again.click()
+  await runOn(page, id(quote), 'completed')
+  await state(page, 'Done')
+})
+
+lookAtAll(FLOW_SCREENS)
+
+for (const screen of FLOW_SCREENS) {
+  test(`no control is dead on ${screen.name}`, async ({ page, watch }) => {
+    test.setTimeout(240_000)
+    await pressEveryControl(page, watch, screen)
+  })
+}

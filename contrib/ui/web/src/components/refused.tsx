@@ -1,12 +1,12 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { t } from '../i18n'
 import { useHypermedia } from '../logic/client'
 import { words } from '../logic/fields'
 import { pathOfRule } from '../logic/rule-read'
-import type { Doc, Problem } from '../sdk'
+import { type Doc, type Problem, link } from '../sdk'
 import { Link } from './link'
 import { ProblemPanel } from './problem'
 import { RelatedLinks } from './related-links'
@@ -15,37 +15,44 @@ import { rowId } from './rule'
 /** What a refusal calls the case that no row decided: no allow row fits (docs/policy.md). */
 const NO_ROW = 'default'
 
-/** The way to the row that refused, for whoever may read the rules; nothing for anybody else, and while that is not known. */
-function ToRule({ decision, row }: { decision: string; row: string }) {
+/** The way to a rule, and in it to the row that refused, for whoever may read the rules; nothing for anybody else, and while that is not known. */
+export function ToRule({ of, row, className = 'inline-block py-0.5 underline underline-offset-4 hover:text-primary', children }: { of: { readonly name: string } | { readonly resource: string }; row: string; className?: string; children: ReactNode }) {
   const hm = useHypermedia()
-  const [found, setFound] = useState<{ readonly decision: string; readonly path: string | undefined }>()
+  const [by, value] = 'name' in of ? (['name', of.name] as const) : (['resource', of.resource] as const)
+  const [found, setFound] = useState<{ readonly value: string; readonly path: string | undefined }>()
   useEffect(() => {
     const control = new AbortController()
-    pathOfRule(hm, decision, control.signal).then(
+    pathOfRule(hm, by === 'name' ? { name: value } : { resource: value }, control.signal).then(
       (path) => {
-        if (!control.signal.aborted) setFound({ decision, path })
+        if (!control.signal.aborted) setFound({ value, path })
       },
       () => undefined, // the refusal is said all the same
     )
     return () => {
       control.abort()
     }
-  }, [hm, decision])
-  if (found?.decision !== decision || found.path === undefined) return null
+  }, [hm, by, value])
+  if (found?.value !== value || found.path === undefined) return null
   return (
-    <p>
-      <Link to={row === NO_ROW ? found.path : `${found.path}#${encodeURIComponent(rowId(row))}`} className="inline-block py-0.5 underline underline-offset-4 hover:text-primary">
-        {t('trouble.rule-look')}
-      </Link>
-    </p>
+    <Link to={row === NO_ROW || row === '' ? found.path : `${found.path}#${encodeURIComponent(rowId(row))}`} className={className}>
+      {children}
+    </Link>
   )
 }
 
 /** Why a vote was refused, by the code of the fault: another tab, or somebody else, was first. */
 const ON_A_VOTE: Readonly<Record<string, string>> = { one_vote: 'trouble.one-vote', request_closed: 'trouble.request-closed' }
+/** The same of an act on a run. The codes are of the engine: an application may answer one of them for something of its own, in its own words. */
+const ON_A_RUN: Readonly<Record<string, string>> = {
+  in_flight: 'run.fault-in-flight',
+  not_unknown: 'run.fault-known',
+  bad_claim: 'run.fault-unread',
+  outcome_unknown: 'run.fault-unknown',
+  nothing_to_undo: 'run.undo-nothing',
+}
 
 /** Why the service refused a write, in words for the person who asked; a refusal this page has no words for is said in the service's own (the text of a Hook is one). */
-export function Refused({ problem, doc }: { problem: Problem; doc?: Doc | undefined }) {
+export function Refused({ problem, doc, asked = true }: { problem: Problem; doc?: Doc | undefined; /** The approval of others can be asked for on the record. */ asked?: boolean }) {
   switch (problem.code) {
     case 'referenced':
       return (
@@ -67,14 +74,21 @@ export function Refused({ problem, doc }: { problem: Problem; doc?: Doc | undefi
           <p>{t('trouble.forbidden')}</p>
           {/* the key of a deny row is named for what the person has to do ("needs-two-approvals", docs/policy.md), so it is said in words */}
           {row !== '' && <p>{row === NO_ROW ? t('trouble.rule-default') : t('trouble.rule', { rule: words(row.replaceAll('-', '_')) })}</p>}
-          {approvable === true && <p>{t('trouble.approvable')}</p>}
-          {row !== '' && decision !== '' && <ToRule decision={decision} row={row} />}
+          {approvable === true && <p>{t(asked ? 'trouble.approvable' : 'trouble.approvable-edit')}</p>}
+          {row !== '' && decision !== '' && (
+            <p>
+              <ToRule of={{ name: decision }} row={row}>
+                {t('trouble.rule-look')}
+              </ToRule>
+            </p>
+          )}
           {scope !== undefined && <p>{t('trouble.scope', { scope })}</p>}
         </>
       )
     }
     default: {
-      const said = problem.errors?.map(({ code }) => ON_A_VOTE[code]).find((key) => key !== undefined)
+      const byFault = doc !== undefined && link(doc, 'self')?.includes('/flow_runs/') === true ? ON_A_RUN : ON_A_VOTE
+      const said = problem.errors?.map(({ code }) => (Object.hasOwn(byFault, code) ? byFault[code] : undefined)).find((key) => key !== undefined)
       return said === undefined ? <ProblemPanel problem={problem} /> : <p>{t(said)}</p>
     }
   }

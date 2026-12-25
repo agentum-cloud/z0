@@ -90,7 +90,7 @@ export const isActivate = (resource: string, name: string): boolean => name === 
 /** What z0 does to a record of any resource; every other operation is an action of the application, which has words of its own for it. */
 export const OWN: readonly string[] = ['create', 'update', 'patch', 'delete', 'restore', 'erase']
 /** What an action is called: z0's own by its word, and one of the application by its name, which is marked as a name when it is one of those words. */
-function calledAction(name: string): string {
+export function calledAction(name: string): string {
   if (OWN.some((own) => own === name)) return t(`approval.do-${name}`)
   const said = words(name)
   return OWN.some((own) => t(`approval.do-${own}`) === said) ? `“${said}”` : said
@@ -100,7 +100,7 @@ function calledAction(name: string): string {
 export function questionOf({ resource, operation }: Pick<Asked, 'resource' | 'operation'>, name: string, called: Name | undefined): string {
   if (operation === '' || resource === '') return t('approval.question-unread')
   const one = spaced(resource)
-  if (isActivate(resource, name)) return t('approval.question-version', { name: called !== undefined ? `“${textOfName(called)}”` : resource === 'decision' ? t('rule.one') : t('words.a', { one }) })
+  if (isActivate(resource, name)) return t('approval.question-version', { name: called !== undefined ? `“${textOfName(called)}”` : resource === 'decision' ? t('rule.one') : t('flow.one') })
   if (name === 'create') return t('approval.question-create', { one })
   const action = calledAction(name === '' ? operation : name)
   return called === undefined ? t('approval.question-unnamed', { action, one }) : t('approval.question', { action, record: thingOf(resource, called) })
@@ -113,8 +113,10 @@ const EDITS: ReadonlySet<string> = new Set(['patch', 'update'])
 /** What of a record waits for the approval of others, and can be asked for here. */
 export const waitsOf = (doc: Doc): readonly Approvable[] => (doc._approvable ?? []).filter(({ name }) => !EDITS.has(name))
 
+/** The changes that a screen of their own calls by a word of a person: the acts on a run, and what takes the changed value of a setting away. */
+const OF_ITS_OWN: Readonly<Record<string, string>> = { retry_flow_run: 'run.again', compensate_flow_run: 'run.undo', terminate_flow_run: 'run.end', pause_flow_run: 'run.pause', resume_flow_run: 'run.resume', delete_setting: 'setting.back' }
 /** What a change that others have to approve is called where it is asked for. Its operation is its name and the name of its resource. */
-export const labelOfWaiting = ({ name, operation }: Approvable): string => (isActivate(operation.slice(name.length + 1), name) ? t('rule.activate') : calledAction(name))
+export const labelOfWaiting = ({ name, operation }: Approvable): string => (Object.hasOwn(OF_ITS_OWN, operation) ? t(OF_ITS_OWN[operation] ?? '') : isActivate(operation.slice(name.length + 1), name) ? t('rule.activate') : calledAction(name))
 
 /** The control that makes a record of a list, of the documents of that list. */
 export function createOf(controls: Readonly<Record<string, Control>>): Control<WriteMethod> | undefined {

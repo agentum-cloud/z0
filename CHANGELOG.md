@@ -23,6 +23,11 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Added
 
+- z0 UI has screens for the flows, their runs and the settings (Experimental, [docs/ui.md](docs/ui.md#flows-and-their-runs)). A flow is read step by step, and a new version of one by what it changes, so a request for one can be approved there. A run that stopped says why in a sentence, leads to the line of the rule that refused it, and has the one thing to do next; where nobody knows whether a step was done it asks somebody to look and never offers "Try again". The settings are all there with what is in force, and are changed in the units a person thinks in.
+- An owner may act on a run that has stopped from the first day, in person and not through an agent or a key: the first table of `flow_run` has the row `owners-mend-a-stopped-run` for `retry`, `settle`, `compensate` and `terminate` of an `incident` ([docs/flow.md](docs/flow.md#who-may-act-on-a-run)). An app that has a table of its own for `flow_run`, or was started by an earlier release, keeps the table it has, and adds the row itself.
+- The claim of a `settle` that says a step landed may leave `outputs` out ([docs/flow.md](docs/flow.md#settle)): z0 stores its own read of the record all the same. A claim that gives them is checked as before, and what cannot be read back stays refused.
+- `examples/erp` has the settings of `contrib/settings`, and its flows have titles.
+- A flow of a seed document can have a `title` beside its name, what a person calls it: `{"name", "title", "definition"}` ([docs/policy-reference.md](docs/policy-reference.md#the-first-policy)). It is written when the flow is made, and never again over what the owners call it.
 - Every start says when what the seed of the program holds is not in force: a changed table or flow is saved as a version that waits for an owner, and until now nothing said so. The line names the version, and ends when an owner puts a later one in force.
 - `contrib/identity`: every start warns while an owner declared by `Z0_OWNER` has not proved their email address, with the way in. It names nobody.
 - [docs/policy.md](docs/policy.md) has one table of what a row may say, and is short enough for an AI agent to read in one piece, as `AGENTS.md` is. The example of the grants is a page of its own, [docs/policy-example.md](docs/policy-example.md).

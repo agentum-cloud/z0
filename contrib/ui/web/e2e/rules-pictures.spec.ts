@@ -3,10 +3,9 @@
 
 // The pictures of the rules and the approvals, for a person to look at: `sh scripts/pictures.sh <folder> erp`. They are no test: nothing compares them.
 import type { Page } from '@playwright/test'
-import { SCREENS, ask, call, newVersion, open, quoteOf, settled, vote } from './erp'
-import { type Screen, expect, test } from './page'
-
-const folder = process.env['Z0_UI_PICTURES'] ?? ''
+import { SCREENS, ask, call, newVersion, open, quoteOf, vote } from './erp'
+import { type Screen, expect } from './page'
+import { takeAll } from './take'
 
 const screen = (name: string): Screen['show'] => {
   const found = SCREENS.find((one) => one.name === name)
@@ -102,23 +101,4 @@ const PICTURES: Readonly<Record<string, Screen['show']>> = {
   },
 }
 
-for (const [name, show] of Object.entries(PICTURES)) {
-  for (const [width, height] of [
-    [390, 844],
-    [768, 1024],
-    [1440, 900],
-  ] as const) {
-    for (const colorScheme of ['light', 'dark'] as const) {
-      test.describe(() => {
-        test.use({ viewport: { width, height }, colorScheme, deviceScaleFactor: 2 })
-        test(`${name}-${String(width)}-${colorScheme}`, async ({ page, watch }) => {
-          await show(page, watch)
-          await settled(page)
-          await page.waitForLoadState('networkidle') // the names of the people have come
-          await page.evaluate(() => document.fonts.ready)
-          await page.screenshot({ path: `${folder}/${name}-${String(width)}-${colorScheme}.png` })
-        })
-      })
-    }
-  }
-}
+takeAll(PICTURES)

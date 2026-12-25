@@ -12,7 +12,7 @@ import { reveal } from './looks'
 import { type Pair, sideOf } from './shown'
 import { type IdPart, type Note, type Phrase, type RowWords, type TableWords, type Terms, inputNamed, inputsIn, inputsOf, outputsOf, rowsIn, tableWords } from './words'
 
-interface Changed {
+export interface Changed {
   readonly key: string
   /** The row as it is now, and as it would be; one of them is absent of a row that is new or gone. */
   readonly before?: RowWords | undefined
@@ -56,6 +56,18 @@ function readsOf(table: unknown): ReadonlyMap<string, readonly string[]> {
   return new Map(rowsIn(table).map((row) => [String(row['key']), inputsOf(inputs, row)]))
 }
 
+/** Where one that is new stands among the others, in a list whose order counts; undefined for one that was there before. */
+export function placesIn(was: readonly string[], will: readonly string[], nameOf: (key: string) => string, of: 'rule' | 'flow' = 'rule'): (key: string) => string | undefined {
+  const called = (key: string | undefined) => (key === undefined ? '' : nameOf(key))
+  return (key) => {
+    const at = will.indexOf(key)
+    if (at < 0 || was.includes(key)) return undefined
+    return at === 0 ? t(`${of}.place-first`) : at === will.length - 1 ? t(`${of}.place-last`) : t(`${of}.place-between`, { before: called(will[at - 1]), after: called(will[at + 1]) })
+  }
+}
+/** Rows in their order, by their names. */
+export const inOrder = (all: readonly RowWords[]): Phrase => all.flatMap((one, i): Phrase => [`${i === 0 ? '' : ', '}${String(i + 1)}. `, { kind: 'value', text: one.name }])
+
 export function changeOf(before: unknown, after: unknown, resource: string | undefined, terms: Terms): TableChange {
   const first = before ?? (resource === undefined ? EMPTY : BARE)
   const leaves = exactly(first, after)
@@ -78,14 +90,7 @@ export function changeOf(before: unknown, after: unknown, resource: string | und
 
   // in a permission a refusal wins, wherever it stands; in a table of values the first of the rows that fit gives the answer, or the first of those that rank alike
   const matters = resource === undefined && before !== undefined
-  const order = [...will.keys()]
-  const nameOf = (key: string | undefined) => (key === undefined ? '' : (row(words.after, key)?.name ?? key))
-  const placeOf = (key: string): string | undefined => {
-    if (!matters || was.has(key)) return undefined
-    const at = order.indexOf(key)
-    return at === 0 ? t('rule.place-first') : at === order.length - 1 ? t('rule.place-last') : t('rule.place-between', { before: nameOf(order[at - 1]), after: nameOf(order[at + 1]) })
-  }
-  const listed = (all: readonly RowWords[]): Phrase => all.flatMap((one, i): Phrase => [`${i === 0 ? '' : ', '}${String(i + 1)}. `, { kind: 'value', text: one.name }])
+  const placeOf = placesIn([...was.keys()], [...will.keys()], (key) => row(words.after, key)?.name ?? key)
   const unread = (table: unknown): Phrase => {
     const [inputs, read] = [inputsIn(table), new Set([...readsOf(table).values()].flat())]
     return [...inputs.keys()].filter((name) => !read.has(name)).flatMap((name, i): Phrase => [...(i === 0 ? [] : ['; ']), ...inputNamed(inputs, name, resource, terms)])
@@ -96,7 +101,7 @@ export function changeOf(before: unknown, after: unknown, resource: string | und
   const moved = matters ? take(isOrder('rows')) : NONE_OF
   const turned = take((leaf) => isOrder('inputs')(leaf) || (!matters && isOrder('rows')(leaf)))
   const rest = [
-    ...differ('order', moved, listed(words.before.rows), listed(words.after.rows)),
+    ...differ('order', moved, inOrder(words.before.rows), inOrder(words.after.rows)),
     ...of('hit', (table) => tableWords(table, resource, terms).pick ?? raw(partOf(table, 'hit'))),
     ...of('outputs', outputsOf),
     ...of('default', (table) => tableWords(table, resource, terms).otherwise ?? raw(partOf(table, 'default'))),
@@ -104,7 +109,7 @@ export function changeOf(before: unknown, after: unknown, resource: string | und
   ]
   const other = leaves.filter((leaf) => !told.has(leaf))
   return {
-    rows: changed.map(({ key, leaves: mine }) => ({ key, before: row(words.before, key), after: row(words.after, key), place: placeOf(key), leaves: mine })),
+    rows: changed.map(({ key, leaves: mine }) => ({ key, before: row(words.before, key), after: row(words.after, key), place: matters ? placeOf(key) : undefined, leaves: mine })),
     // (rows that have no key each cannot be told apart, and what changes in them is among the rest)
     same: other.some(({ at }) => at[0] === 'rows') ? 0 : keys.length - changed.length,
     rest: [...rest, ...differ('other', other, NONE, NONE)],
@@ -153,6 +158,7 @@ export function once(rows: readonly (readonly Note[])[]): readonly (readonly Not
 const idsIn = (phrases: readonly Phrase[]): readonly IdPart[] => phrases.flat().flatMap((part) => (typeof part !== 'string' && (part.kind === 'who' || part.kind === 'record') ? [part] : []))
 const phrasesOf = (row: RowWords | undefined): readonly Phrase[] => (row === undefined ? [] : [row.words, ...row.notes.map((note) => note.words)])
 
+export const idsOfNotes = (notes: readonly Note[]): readonly IdPart[] => idsIn(notes.map(({ words }) => words))
 export const idsOfTable = ({ rows }: TableWords): readonly IdPart[] => idsIn(rows.flatMap(phrasesOf))
 export const idsOfChange = ({ rows, rest }: TableChange): readonly IdPart[] => idsIn([...rows.flatMap(({ before, after }) => [...phrasesOf(before), ...phrasesOf(after)]), ...rest.flatMap(({ before, after }) => [before, after])])
 

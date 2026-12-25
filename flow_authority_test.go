@@ -2201,6 +2201,30 @@ func TestASeedFlowGoesInForceWithItsTables(t *testing.T) {
 	}
 }
 
+// The title of a seed entry is written with the flow, at the first install and by a later start that makes it, and never over what the owners call it.
+func TestASeedFlowHasItsTitle(t *testing.T) {
+	t.Parallel()
+	u := seedFlowDB(t)
+	titled := func(title string) string {
+		return strings.Replace(flowEntry("reads_alpha", "alpha"), `"definition"`, `"title":"`+title+`","definition"`, 1)
+	}
+	count := func(where string) int { return countOf(t, u, `SELECT count(*) FROM flows WHERE `+where) }
+	if err := startSeeded(t, u, "ann", seedOf(alphaTableEntry(), titled("Look at the first"), flowEntry("reads_too", "alpha"))); err != nil {
+		t.Fatal(err)
+	}
+	if count(`name = 'reads_alpha' AND title = 'Look at the first'`) != 1 || count(`name = 'reads_too' AND title IS NULL`) != 1 {
+		t.Error("the flows of the first install do not have the titles of their entries")
+	}
+	exec(t, u, `UPDATE flows SET title = 'Ours' WHERE name = 'reads_alpha'`)
+	exec(t, u, `UPDATE flows SET name = 'mine' WHERE name = 'reads_too'`)
+	if err := startSeeded(t, u, "ann", seedOf(alphaTableEntry(), titled("Another"), strings.Replace(flowEntry("reads_too", "alpha"), `"definition"`, `"title":"New","definition"`, 1))); err != nil {
+		t.Fatal(err)
+	}
+	if count(`name = 'reads_alpha' AND title = 'Ours'`) != 1 || count(`name = 'mine' AND title IS NULL`) != 1 || count(`name = 'reads_too' AND title = 'New'`) != 1 {
+		t.Error("a later start wrote a title over a flow that is there, or none on the one it made")
+	}
+}
+
 // A flow that calls a resource no table of the start rules is saved as a draft: the owner activates it once the table is there.
 func TestASeedFlowCallingAnUnseededResourceIsADraft(t *testing.T) {
 	t.Parallel()
@@ -2506,4 +2530,127 @@ func TestAnOwnerEditNeverStopsALaterStart(t *testing.T) {
 			}
 		})
 	}
+}
+
+// ---- owners_mend ----
+
+// TestTheOwnerOfAFreshAppMendsAStoppedRun: core's first tables let an owner in person act on a run that has stopped, with no table written for flow_run: a
+// flow that no rule lets write is stopped, the owner changes that rule, tries again and it is done; one whose outcome is unknown is settled, one is undone or
+// ended. An agent or a key of the owner's, a sign-in that says nothing of itself, a run and anybody else are refused, and the owner has no act on a run that
+// is not stopped, nor an edit of one that is.
+func TestTheOwnerOfAFreshAppMendsAStoppedRun(t *testing.T) {
+	t.Parallel()
+	verify := func(ctx context.Context, tok string) (Principal, error) { // <actor>.<token kind>[.<via>]
+		p := strings.SplitN(tok, ".", 3)
+		out, err := apVerify(ctx, strings.Join(slices.Replace(slices.Clone(p), 1, 2, "person"), "."))
+		if p[1] != "none" {
+			out.Claims = map[string]any{"token_kind": p[1]}
+		}
+		return out, err
+	}
+	u := pgDB(t, []Interface{RaceNote{}})
+	pool, err := pgxpool.New(t.Context(), u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	a, err := newEnv(envOf("Z0_OWNER", "n-ann"), []Interface{RaceNote{}}, append(seedTables(table{RaceNote{}, "[" + ownersRow + "]"}), WithPool(pool), WithAuth(authRes, verify, "https://idp.example.com"))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	f := &apFix{t, a}
+	const ann = "n-ann.session"
+	flow := f.make(ann, "/flows", `{"name":"notes"}`)
+	def := func(more string) string {
+		return `{"flow_id":"` + flow + `","definition":{"steps":[{"stepId":"note","operationId":"create_race_note","requestBody":{"body":"kept"}` + more + `}]}}`
+	}
+	inForce := func(kind, path, member, parent, version string) {
+		t.Helper()
+		tag := fmt.Sprintf(`"%v"`, f.get(ann, path+parent)["version"])
+		if code, b := f.do(ann, "POST", path+parent+"/activate", `{"`+member+`":"`+version+`"}`, "If-Match", tag); code != 200 {
+			t.Fatalf("put the %s in force: %d %s", kind, code, b)
+		}
+	}
+	inForce("flow", "/flows/", "active_version_id", flow, f.make(ann, "/flow_versions", def("")))
+	stopped := func(status string) (run string) {
+		t.Helper()
+		run = f.make(ann, "/flow_runs", `{"flow_id":"`+flow+`"}`)
+		eventually(t, "the run is "+status, func() bool { return f.get(ann, "/flow_runs/"+run)["status"] == status })
+		return run
+	}
+	act := func(tok, run, action, body string) (int, string) {
+		t.Helper()
+		return f.do(tok, "POST", "/flow_runs/"+run+"/"+action, body, "If-Match", fmt.Sprintf(`"%v"`, f.get(ann, "/flow_runs/"+run)["version"]))
+	}
+	const landed = `{"settlement":{"node":"note","landed":false}}`
+	acts := map[string]string{"retry": "", "compensate": "", "terminate": "", "settle": landed}
+
+	run := stopped(fl.RunIncident)
+	if r := f.get(ann, "/flow_runs/"+run); r["incident_code"] != fl.IncidentNotAllowed || r["node"] != "note" {
+		t.Fatalf("the run stopped at %v because %v", r["node"], r["incident_code"])
+	}
+	for _, tok := range []string{"n-ann.session.n-bot", "n-ann.key", "n-ann.run", "n-ann.delegation", "n-ann.none", "n-bob.session"} {
+		for action, body := range acts {
+			if code, b := act(tok, run, action, body); code != 403 && code != 404 {
+				t.Errorf("%s by %s: %d %s, want a refusal", action, tok, code, b)
+			}
+		}
+	}
+	if code, b := f.do(ann, "PATCH", "/flow_runs/"+run, `{"node":null}`, "If-Match", fmt.Sprintf(`"%v"`, f.get(ann, "/flow_runs/"+run)["version"])); code < 400 || f.get(ann, "/flow_runs/"+run)["node"] != "note" {
+		t.Errorf("an edit of the run: %d %s", code, b)
+	}
+
+	// the rule is mended, and the run tried again
+	var rule string
+	if err := pool.QueryRow(t.Context(), `SELECT id::text FROM decisions WHERE resource = 'race_note'`).Scan(&rule); err != nil {
+		t.Fatal(err)
+	}
+	table, _ := json.Marshal(tableOf(`[` + ownersRow + `,{"key":"the-flow","when":{"field":"$request.token","eq":"run"},"then":{"effect":"allow"}}]`))
+	version := f.make(ann, "/decision_versions", `{"decision_id":"`+rule+`","table":`+string(table)+`}`)
+	inForce("table", "/decisions/", "active_version_id", rule, version)
+	if code, b := act(ann, run, "retry", ""); code != 200 {
+		t.Fatalf("try again: %d %s", code, b)
+	}
+	eventually(t, "the run is done", func() bool { return f.get(ann, "/flow_runs/"+run)["status"] == fl.RunCompleted })
+	if n := countOf(t, u, `SELECT count(*) FROM race_notes`); n != 1 {
+		t.Errorf("%d notes, want one", n)
+	}
+
+	// a step whose answer was lost, as a run has it past the window of its key
+	lost := func() string {
+		t.Helper()
+		r := stopped(fl.RunCompleted)
+		exec(t, u, `UPDATE flow_steps SET status = 'failed', outcome = '{"no":{"code":"outcome_unknown"}}', sends = 1, sent_at = now() - interval '1 day', last_sent_at = now() - interval '1 day' WHERE flow_run_id = '`+r+`'`,
+			`UPDATE flow_runs SET status = 'incident', node = 'note', incident_code = 'outcome_unknown', version = version + 1 WHERE id = '`+r+`'`)
+		return r
+	}
+	unknown, over := lost(), lost()
+	if code, b := act(ann, unknown, "settle", landed); code != 200 {
+		t.Errorf("settle: %d %s", code, b)
+	}
+	if code, b := act(ann, unknown, "retry", ""); code != 200 {
+		t.Errorf("try again after it: %d %s", code, b)
+	}
+	eventually(t, "the settled run is done", func() bool { return f.get(ann, "/flow_runs/"+unknown)["status"] == fl.RunCompleted })
+	if code, b := act(ann, over, "terminate", ""); code != 200 || f.get(ann, "/flow_runs/"+over)["status"] != fl.RunTerminated {
+		t.Errorf("end the run: %d %s", code, b)
+	}
+
+	// one that can be undone, and one that is not stopped
+	inForce("flow", "/flows/", "active_version_id", flow, f.make(ann, "/flow_versions", def(`,"outputs":{"id":"$response.body#/id"},"compensate":{"operationId":"delete_race_note","parameters":{"id":"$steps.note.id"}}},{"stepId":"hold","delay":"1h"`)))
+	undone := stopped(fl.RunRunning)
+	eventually(t, "it holds", func() bool {
+		return countOf(t, u, `SELECT count(*) FROM flow_steps WHERE flow_run_id = $1 AND node = 'hold'`, undone) == 1
+	})
+	for action, body := range map[string]string{"compensate": "", "terminate": "", "pause": ""} {
+		if code, b := act(ann, undone, action, body); code != 403 {
+			t.Errorf("%s of a run that is not stopped: %d %s, want 403", action, code, b)
+		}
+	}
+	exec(t, u, `UPDATE flow_runs SET status = 'incident', node = 'hold', incident_code = 'driver', version = version + 1 WHERE id = '`+undone+`'`)
+	if code, b := act(ann, undone, "compensate", ""); code != 200 {
+		t.Errorf("undo: %d %s", code, b)
+	}
+	eventually(t, "the run is undone", func() bool { return f.get(ann, "/flow_runs/"+undone)["status"] == fl.RunCompensated })
 }

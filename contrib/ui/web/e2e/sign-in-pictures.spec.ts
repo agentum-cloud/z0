@@ -80,13 +80,6 @@ const SHOTS: readonly SignInPage[] = [
     },
   },
   { name: 'record-run', show: showStoppedRun },
-  {
-    name: 'record-run-compensate',
-    show: async (page) => {
-      await showStoppedRun(page)
-      await ask(page, 'Compensate')
-    },
-  },
 ]
 
 for (const { name, show } of SHOTS) {

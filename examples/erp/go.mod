@@ -7,6 +7,7 @@ require (
 	github.com/agentum-cloud/z0/contrib/audit v0.6.0
 	github.com/agentum-cloud/z0/contrib/identity v0.6.0
 	github.com/agentum-cloud/z0/contrib/mail v0.6.0
+	github.com/agentum-cloud/z0/contrib/settings v0.6.0
 	github.com/agentum-cloud/z0/contrib/ui v0.6.0
 	github.com/jackc/pgx/v5 v5.13.0
 )
@@ -49,5 +50,7 @@ replace github.com/agentum-cloud/z0/contrib/identity => ../../contrib/identity
 replace github.com/agentum-cloud/z0/contrib/audit => ../../contrib/audit
 
 replace github.com/agentum-cloud/z0/contrib/mail => ../../contrib/mail
+
+replace github.com/agentum-cloud/z0/contrib/settings => ../../contrib/settings
 
 replace github.com/agentum-cloud/z0/contrib/ui => ../../contrib/ui

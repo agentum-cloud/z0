@@ -13,6 +13,10 @@ export type Translate = (key: string, vars?: Vars) => string
 // A catalogue and a set of variables are looked up by own property only: a key `constructor` or `toString` is a missing key, not a function.
 const own = <T>(table: Readonly<Record<string, T>>, key: string): T | undefined => (Object.hasOwn(table, key) ? table[key] : undefined)
 
+/** A whole number is written in one way wherever it stands, as the browser of the person writes one: 1,024. */
+const WHOLE = new Intl.NumberFormat()
+const textOf = (value: string | number): string => (typeof value === 'number' && Number.isSafeInteger(value) ? WHOLE.format(value) : String(value))
+
 export function createTranslator(messages: Readonly<Record<string, string>>, locale: string): Translate {
   const plurals = new Intl.PluralRules(locale)
   return (key, vars = {}) => {
@@ -20,7 +24,7 @@ export function createTranslator(messages: Readonly<Record<string, string>>, loc
     const counted = typeof count === 'number' ? (own(messages, `${key}_${plurals.select(count)}`) ?? own(messages, `${key}_other`)) : undefined
     const text = counted ?? own(messages, key)
     if (text === undefined) return key
-    return text.replace(/\{(\w+)\}/g, (whole, name: string) => String(own(vars, name) ?? whole))
+    return text.replace(/\{(\w+)\}/g, (whole, name: string) => textOf(own(vars, name) ?? whole))
   }
 }
 

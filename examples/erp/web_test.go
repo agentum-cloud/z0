@@ -37,13 +37,14 @@ func screensOf(t *testing.T) func(w *erptest.World) z0.Option {
 }
 
 // webApp serves the ERP as main wires it, with the pages, over TLS on https://localhost and on a database of its own, and gives its address: the two owners of Z0_OWNER;
-// kim, sam and lee of the staff, who may ask for approvals and vote; and quotes and a bill that a rule holds back until somebody else approves them.
+// kim, sam and lee of the staff, who may ask for approvals and vote; quotes and a bill that a rule holds back until somebody else approves them; and flows that stop
+// (flowsThatStop).
 func webApp(t *testing.T) string {
 	t.Helper()
 	srv := httptest.NewUnstartedServer(nil)
 	base := "https://localhost" + srv.Listener.Addr().String()[strings.LastIndex(srv.Listener.Addr().String(), ":"):]
 	w := erptest.New(t, erptest.At(base), erptest.With(screensOf(t)))
-	srv.Config.Handler = w.App
+	srv.Config.Handler = withLostAnswers(w)
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
 
@@ -73,15 +74,11 @@ func webApp(t *testing.T) string {
 	bill := w.Make(sam, "/vendor_bills", fmt.Sprintf(`{"vendor_id":%q,"reference":"B-2041","amount":"60000.00","due_at":%q}`, vendor, time.Now().Add(72*time.Hour).UTC().Format(time.RFC3339)))
 	w.Make(sam, "/vendor_bill_lines", fmt.Sprintf(`{"vendor_bill_id":%q,"description":"Oak boards","qty":100,"unit_price":"600.00"}`, bill))
 
-	// the last: from here on a rule is put in force only with the approval of the other owner
-	rule, table := decision(w, "decision")
-	table["inputs"] = append(table["inputs"].([]any), json.RawMessage(`{"name":"votes","value":{"count":{"resource":"approval","where":{"all":[{"field":"approval_request_id","eq":{"ref":"$request.approval_request"}},{"field":"verdict","eq":"approve"},{"field":"by_author","eq":false}]}}}}`)) // beside the ones core's rows read
-	table["rows"] = append(table["rows"].([]any), json.RawMessage(`{"key":"needs-a-second-owner","when":{"all":[{"field":"$request.action","eq":"activate"},{"any":[{"field":"$request.approval_request","eq":null},{"field":"$input.votes","lt":1}]}]},"then":{"effect":"deny"}}`))
-	b, _ := json.Marshal(map[string]any{"decision_id": rule, "table": table, "reason": "A rule is put in force by two owners"})
-	v := w.Make(w.Owner(), "/decision_versions", string(b))
-	if c := w.Move(w.Owner(), "/decisions/"+rule, "activate", `{"active_version_id":"`+v+`"}`); c != 200 {
-		t.Fatalf("the rule of the rules: %d", c)
-	}
+	flowsThatStop(w, customer, product)
+
+	// the last: from here on a rule and a flow are put in force only with the approval of the other owner
+	needsASecondOwner(t, w, "flow")
+	needsASecondOwner(t, w, "decision")
 
 	for _, email := range []string{erptest.OwnerMail, bob} { // the deploy made them with no password: each chooses one, as on the page of a forgotten password (which ends every sign-in of before)
 		seen := w.Mail.Seen(email, "reset")
@@ -111,6 +108,73 @@ func webApp(t *testing.T) string {
 	return base
 }
 
+// flowsThatStop makes the flows of the ERP stop where the browser tests want one: ops-quote approves no quote of a customer who has no address (staff mend
+// that), nor of the one customer whom a rule holds back (an owner mends that), and ops-order takes no payment. The owner is one of the staff, for whoever
+// gets a run going again has to see what it is about; and eve shops for the first customer.
+func flowsThatStop(w *erptest.World, customer, product string) {
+	w.T.Helper()
+	sam, eve := w.Person("sam"), w.Customer("eve")
+	w.Make(w.Owner(), "/staff_members", fmt.Sprintf(`{"user_id":%q}`, w.OwnerID()))
+	held := w.Make(sam, "/customers", `{"code":"C-300","name":"Sài Gòn Lights","email":"buy@saigonlights.example"}`)
+	_, quotes := decision(w, "quote")
+	quotes["inputs"] = append(quotes["inputs"].([]any), json.RawMessage(`{"name":"no_address","value":{"count":{"resource":"customer","where":{"all":[{"field":"id","eq":{"ref":"$record.customer_id"}},{"field":"email","eq":null}]}}}}`))
+	b, _ := json.Marshal(quotes)
+	w.Put("quote", string(b))
+	stops := func(key, more string) string {
+		return `{"key":"` + key + `","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$request.token","eq":"run"},` + more + `]},"then":{"effect":"deny"}}`
+	}
+	w.AddRows("quote", stops("customer-has-no-address", `{"field":"$input.no_address","gte":1}`), stops("new-customers-wait", `{"field":"customer_id","eq":"`+held+`"}`))
+	w.AddRows("payment_intent", `{"key":"payments-are-closed","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.token","eq":"run"}]},"then":{"effect":"deny"}}`)
+
+	w.Make(sam, "/stock_levels", fmt.Sprintf(`{"product_id":%q,"reorder_point":0,"reorder_qty":1}`, product))
+	w.Make(sam, "/stock_moves", fmt.Sprintf(`{"product_id":%q,"qty":1000}`, product))
+	w.Make(sam, "/shop_accounts", fmt.Sprintf(`{"shopper":%q,"customer_id":%q}`, w.UserID("eve"), customer))
+	order := w.Make(eve, "/sales_orders", fmt.Sprintf(`{"customer_id":%q}`, customer))
+	w.Make(eve, "/sales_order_lines", fmt.Sprintf(`{"sales_order_id":%q,"product_id":%q,"qty":2}`, order, product))
+	if c := w.Move(eve, "/sales_orders/"+order, "place", ""); c != 200 {
+		w.T.Fatalf("place the order: %d", c)
+	}
+}
+
+// withLostAnswers is the app, and for the browser tests one address beside it that makes the answer of a step lost, which no request of theirs can: POST
+// /test/lost/<run> leaves the step that the run stopped at as one that was sent and never answered, a day ago, or now with ?now=1.
+func withLostAnswers(w *erptest.World) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/", w.App)
+	mux.HandleFunc("POST /test/lost/{run}", func(rw http.ResponseWriter, r *http.Request) {
+		ago := "1 day"
+		if r.URL.Query().Has("now") {
+			ago = "0"
+		}
+		for _, q := range []string{
+			`UPDATE flow_steps s SET status = 'failed', outcome = '{"no":{"code":"outcome_unknown"}}', sends = 1, sent_at = now() - $2::interval, last_sent_at = now() - $2::interval, version = s.version + 1
+			 FROM flow_runs r WHERE r.id = $1 AND s.flow_run_id = r.id AND s.node = r.node`,
+			`UPDATE flow_runs SET incident_code = 'outcome_unknown', created_at = now() - $2::interval, version = version + 1 WHERE id = $1`,
+		} {
+			if tag, err := w.Pool.Exec(r.Context(), q, r.PathValue("run"), ago); err != nil || tag.RowsAffected() != 1 {
+				http.Error(rw, fmt.Sprint(tag, err), http.StatusInternalServerError)
+				return
+			}
+		}
+		rw.WriteHeader(http.StatusNoContent)
+	})
+	return mux
+}
+
+// needsASecondOwner puts a rule of core in force that lets nobody put a version in force without the approval of somebody else.
+func needsASecondOwner(t *testing.T, w *erptest.World, resource string) {
+	t.Helper()
+	rule, table := decision(w, resource)
+	inputs, _ := table["inputs"].([]any) // beside the ones core's rows read
+	table["inputs"] = append(inputs, json.RawMessage(`{"name":"votes","value":{"count":{"resource":"approval","where":{"all":[{"field":"approval_request_id","eq":{"ref":"$request.approval_request"}},{"field":"verdict","eq":"approve"},{"field":"by_author","eq":false}]}}}}`))
+	table["rows"] = append(table["rows"].([]any), json.RawMessage(`{"key":"needs-a-second-owner","when":{"all":[{"field":"$request.action","eq":"activate"},{"any":[{"field":"$request.approval_request","eq":null},{"field":"$input.votes","lt":1}]}]},"then":{"effect":"deny"}}`))
+	b, _ := json.Marshal(map[string]any{"decision_id": rule, "table": table, "reason": "A version is put in force by two owners"})
+	v := w.Make(w.Owner(), "/decision_versions", string(b))
+	if c := w.Move(w.Owner(), "/decisions/"+rule, "activate", `{"active_version_id":"`+v+`"}`); c != 200 {
+		t.Fatalf("the rule of %s: %d", resource, c)
+	}
+}
+
 // decision is the rule of a resource and its table in force.
 func decision(w *erptest.World, resource string) (id string, table map[string]any) {
 	d := w.Items(w.Owner(), "/decisions?resource="+resource)[0]
@@ -120,7 +184,8 @@ func decision(w *erptest.World, resource string) (id string, table map[string]an
 	return id, table
 }
 
-// TestTheRulesInABrowser reads, changes and approves the rules of the ERP with a browser (contrib/ui/web/e2e/rules.spec.ts, Playwright): `bin/check
+// TestTheRulesInABrowser reads, changes and approves the rules and the flows of the ERP, gets its stopped runs going again and changes its settings with a browser
+// (contrib/ui/web/e2e/rules.spec.ts and flows.spec.ts, Playwright): `bin/check
 // --web-e2e` sets Z0_WEB_E2E, and any other run of this package skips it. A run is of one browser: Chromium, or WebKit with Z0_WEB_BROWSER=webkit.
 // Z0_UI_PICTURES=<folder> takes the pictures of the screens into that folder instead. Z0_WEB_SERVE=1 serves the app for a person to look at, until it is
 // stopped: the owners are owner@example.com and bob@example.com, the staff sam, kim and lee, and the password of each is erptest.Password.
@@ -130,7 +195,8 @@ func TestTheRulesInABrowser(t *testing.T) {
 	if os.Getenv("Z0_WEB_E2E") == "" {
 		t.Skip("the browser tests run under bin/check --web-e2e")
 	}
-	t.Setenv("Z0_OWNER", erptest.OwnerMail+","+bob) //testhygiene:ok the start reads the owners from the environment by design
+	t.Setenv("Z0_OWNER", erptest.OwnerMail+","+bob)     //testhygiene:ok the start reads the owners from the environment by design
+	t.Setenv("Z0_SETTINGS", `{"z0.flow.each_max":500}`) //testhygiene:ok as the deployment that pins a setting: a page that cannot change it says why
 	base := webApp(t)
 	if os.Getenv("Z0_WEB_SERVE") != "" {
 		fmt.Fprintln(os.Stderr, "serving", base+"/app")

@@ -107,8 +107,8 @@ Bob pays. Your AI wrote no check in any endpoint, so it forgot none. Whoever may
 
 ## How much code is that?
 
-Our [example ERP](examples/erp/README.md) runs twenty business cases, from quotes to payroll, on **1,161 lines of Go, 138 of SQL and
-130 KB of rules and workflows written as JSON**. It stands on more than 50,000 lines of z0 that you neither write nor maintain.
+Our [example ERP](examples/erp/README.md) runs twenty business cases, from quotes to payroll, on **1,162 lines of Go, 138 of SQL and
+131 KB of rules and workflows written as JSON**. It stands on more than 50,000 lines of z0 that you neither write nor maintain.
 
 The big codebase still exists, but every app shares it, and it is not yours to carry. The ERP's tests are not counted, its screens are [z0's](docs/ui.md),
 and its bank and other outside services are stand-ins. We have not built it in another framework to compare.

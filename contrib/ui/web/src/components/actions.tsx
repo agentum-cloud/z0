@@ -20,7 +20,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 const words = (action: Action): string => (action.asks ? t('action.asks', { action: action.label }) : action.label)
 
 /** The action that is on its way for a record, if one is. */
-function useRunning({ doc }: Target): Job | undefined {
+export function useRunning({ doc }: Target): Job | undefined {
   const { jobs } = runnerOf(useHypermedia())
   const job = useSyncExternalStore(jobs.subscribe, jobs.get).get(link(doc, 'self') ?? '')
   return job?.phase === 'run' ? job : undefined
@@ -43,7 +43,7 @@ interface ActionMenuProps {
 }
 
 /** The menu of the actions that have no button of their own. What takes the record away is the last, behind a line. */
-function ActionMenu({ target, actions, edit, running, label, size, variant, className }: ActionMenuProps) {
+export function ActionMenu({ target, actions, edit, running, label, size, variant, className }: ActionMenuProps) {
   const { press } = runnerOf(useHypermedia())
   const button = useRef<HTMLButtonElement>(null)
   const [open, setOpen] = useState(false)

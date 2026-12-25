@@ -3,14 +3,14 @@
 
 // What the browser tests of the rules and the approvals share: the people of examples/erp/web_test.go, what they do through the API as programs of theirs
 // do, and the screens.
-import type { Page } from '@playwright/test'
-import { type Screen, choose, expect } from './page'
+import type { Browser, Locator, Page } from '@playwright/test'
+import { type Screen, choose, expect, test } from './page'
 import { password } from './people'
 
 /** Every person of that app has this one. */
 const PASSWORD = 'correct horse battery staple'
-/** owner and bob are its owners; kim, lee and sam are of its staff, and sam wrote the quotes. */
-export type Who = 'owner' | 'bob' | 'kim' | 'lee' | 'sam'
+/** owner and bob are its owners, and owner is of its staff too; kim, lee and sam are of its staff, and sam wrote the quotes; eve shops there. */
+export type Who = 'owner' | 'bob' | 'kim' | 'lee' | 'sam' | 'eve'
 type Json = Readonly<Record<string, unknown>>
 
 const mailOf = (who: Who) => `${who}@example.com`
@@ -53,6 +53,46 @@ async function first(page: Page, who: Who, path: string): Promise<Json> {
   return found
 }
 
+export const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name, exact: true })
+export const toast = (page: Page, text: string) => page.getByRole('listitem').filter({ hasText: text })
+/** What is different, row by row, on the page or in the question over it. */
+export const change = (of: Page | Locator) => of.locator('dl[aria-label="What changes"]').last()
+
+/** A page of somebody else, on a phone of their own. */
+export async function phoneOf(browser: Browser): Promise<Page> {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, ignoreHTTPSErrors: true, locale: 'en-GB', timezoneId: 'UTC', reducedMotion: 'reduce', baseURL: test.info().project.use.baseURL ?? '' })
+  return context.newPage()
+}
+
+/** Presses the yes of the question on screen, once it takes one. */
+export async function yes(page: Page, name: string): Promise<void> {
+  const question = page.getByRole('alertdialog')
+  await expect(question.locator('[aria-disabled="true"]')).toHaveCount(0)
+  await question.getByRole('button', { name, exact: true }).click()
+  await expect(question).toHaveCount(0)
+}
+
+/** The owner asks on the page of the version, and bob, on his phone, finds the request, reads what would change and approves it. */
+export async function askAndApprove(owner: Page, bob: Page, name: string, reads: readonly RegExp[]): Promise<void> {
+  await button(owner, 'Ask for approval').click()
+  await expect(owner.getByText(/It waits for approval, until/)).toBeVisible()
+  await expect(owner.locator('[data-home]')).toBeFocused() // (the button is gone, and whoever uses the keyboard goes on from here)
+  await expect(button(owner, /^(Put in force|Go back to this)…$/)).toHaveCount(0)
+
+  await bob.goto('/app/approval_requests')
+  await bob.getByRole('list', { name: 'Waiting for you' }).getByRole('link', { name: `Put “${name}” in force?` }).first().click()
+  await title(bob, `Put “${name}” in force?`)
+  await expect(bob.getByText(/^Asked by owner@example\.com/)).toBeVisible()
+  await settled(bob)
+  for (const words of reads) await expect(change(bob)).toContainText(words)
+  const approve = button(bob, 'Approve')
+  await expect.poll(async () => ((await approve.boundingBox())?.y ?? 0) > 700, { message: 'the yes is at the foot of the phone' }).toBe(true)
+  await approve.click()
+  await expect(bob.getByText('You approved it.')).toBeVisible()
+  await expect(button(bob, 'Approve')).toHaveCount(0)
+  await expect(bob.locator('[data-home]')).toBeFocused()
+}
+
 export interface Version {
   readonly rule: string
   readonly id: string
@@ -61,11 +101,12 @@ export interface Version {
   readonly path: string
 }
 
-/** The owner saves a new version of the rule of a resource: the one in force with `was` replaced by `will` in its text, or with one row more. */
-export async function newVersion(page: Page, resource: string, change: { readonly was: string; readonly will: string } | { readonly row: object }, reason: string): Promise<Version> {
+/** The owner saves a new version of the rule of a resource: the one in force with `was` replaced by `will` in its text, or with one row more or less. */
+export async function newVersion(page: Page, resource: string, by: { readonly was: string; readonly will: string } | { readonly row: object } | { readonly without: string }, reason: string): Promise<Version> {
   const rule = await first(page, 'owner', `/decisions?resource=${resource}`)
   const { table } = await call(page, 'owner', 'GET', `/decision_versions/${String(rule['active_version_id'])}`)
-  const next = 'row' in change ? { ...(table as Json), rows: [...((table as Json)['rows'] as readonly object[]), change.row] } : (JSON.parse(JSON.stringify(table).replaceAll(change.was, change.will)) as object)
+  const rows = (table as Json)['rows'] as readonly Json[]
+  const next = 'row' in by ? { ...(table as Json), rows: [...rows, by.row] } : 'without' in by ? { ...(table as Json), rows: rows.filter(({ key }) => key !== by.without) } : (JSON.parse(JSON.stringify(table).replaceAll(by.was, by.will)) as object)
   const made = await call(page, 'owner', 'POST', '/decision_versions', { decision_id: rule['id'], table: next, reason })
   const [of, id] = [String(rule['id']), String(made['id'])]
   return { rule: of, id, rulePath: `/decisions/${of}`, path: `/decision_versions/${id}` }

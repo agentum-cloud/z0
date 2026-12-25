@@ -23,7 +23,7 @@ export const MAX_PAGES_PER_READ = 5
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
-/** The ids a page holds for each target: the `href` of the target's list, then its ids. */
+/** The ids a page holds for each target: the `href` of the target's list (with a question of its own behind it, where only some are asked for), then its ids. */
 export type Wanted = ReadonlyMap<string, ReadonlySet<string>>
 
 export type Label = { readonly state: 'pending' } | { readonly state: 'unavailable' } | { readonly state: 'known'; readonly text: string }
@@ -66,12 +66,12 @@ async function readTarget(hm: Hypermedia, href: string, ids: readonly string[], 
   const names = new Map<string, string>()
   try {
     const query = new URLSearchParams({ id_in: ids.join(','), limit: String(MAX_IDS) })
-    const r = await hm.list(`${href}?${query.toString()}`, { signal, pages: MAX_PAGES_PER_READ })
+    const r = await hm.list(`${href}${href.includes('?') ? '&' : '?'}${query.toString()}`, { signal, pages: MAX_PAGES_PER_READ })
     if (!r.ok) return names
     for (const item of r.data.items) {
       const id = idOf(item)
       // a record that was given and says no name (it has no field that can, or the viewer is masked from it) is called as its own page calls it
-      if (id !== undefined) names.set(id, textOfName(nameOfRecord(hm, r.data.fields, item, href)))
+      if (id !== undefined) names.set(id, textOfName(nameOfRecord(hm, r.data.fields, item, href.split('?')[0])))
     }
   } catch {
     // a network failure or a foreign href: the ids stay without a name, and the page is still drawn

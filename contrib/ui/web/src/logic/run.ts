@@ -284,8 +284,20 @@ export const runnerOf = perClient((hm: Hypermedia) => {
     // `confirmed` only when the person was asked: the SDK refuses a high-impact control without it
     const { control, body, asks, removes, makes } = job.action
     const ending = await write({ control, body, sent: job.sent, confirmed: asks, removes, ...(makes === undefined ? { doc: job.target.doc } : {}) })
-    if (ending.done) finish(job, ending.now)
-    else put({ ...job, phase: 'said', trouble: ending.trouble })
+    if (ending.done) {
+      finish(job, ending.now)
+      return
+    }
+    const { trouble } = ending
+    if (job.action.ofScreen === true && trouble.kind === 'refused' && trouble.problem.code === 'forbidden') {
+      // a rule may allow an act in one state of the record alone: when that is another one now, this is what the person has to know, and not that they may not
+      const now = await readAgain(job.target.doc)
+      if (typeof now === 'object' && versionOf(now) !== versionOf(job.target.doc)) {
+        put({ ...job, phase: 'said', trouble: { ...trouble, kind: 'changed', now } })
+        return
+      }
+    }
+    put({ ...job, phase: 'said', trouble })
   }
 
   /** A press of an action. While the one before is on its way for the same record, it is passed over. */

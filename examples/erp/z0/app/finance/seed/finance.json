@@ -107,11 +107,11 @@
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"staff-writes","when":{"all":[{"field":"$request.action","in":["create","update","patch"]},{"field":"$request.kind","eq":"person"},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"close","when":{"all":[{"field":"$actor.id","eq":{"flow":"gl-close"}},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}]}},
-{"name":"ar-dunning","definition":{"trigger":{"at":{"resource":"invoice","field":"due_at","offset":"168h"},"criteria":{"field":"$input.status","eq":"issued"}},"steps":[
+{"name":"ar-dunning","title":"Remind of an unpaid invoice","definition":{"trigger":{"at":{"resource":"invoice","field":"due_at","offset":"168h"},"criteria":{"field":"$input.status","eq":"issued"}},"steps":[
  {"stepId":"remind","operationId":"remind_invoice","parameters":{"id":"$input.id"},"requestBody":{"dunning_level":{"+":[{"ref":"$input.dunning_level"},1]}}}]}},
-{"name":"ap-due","definition":{"trigger":{"at":{"resource":"vendor_bill","field":"due_at","offset":"-168h"}},"steps":[
+{"name":"ap-due","title":"Bills fall due","definition":{"trigger":{"at":{"resource":"vendor_bill","field":"due_at","offset":"-168h"}},"steps":[
  {"stepId":"due","operationId":"fall_due_vendor_bill","parameters":{"id":"$input.id"}}]}},
-{"name":"ap-weekly-run","definition":{"trigger":{"schedule":{"cron":"0 9 * * 4","tz":"Europe/Paris"}},"steps":[
+{"name":"ap-weekly-run","title":"Pay the bills of the week","definition":{"trigger":{"schedule":{"cron":"0 9 * * 4","tz":"Europe/Paris"}},"steps":[
  {"stepId":"run","operationId":"create_payment_run","requestBody":{"status":"draft"},"outputs":{"id":"$response.body#/id"}},
  {"stepId":"bills","each":{"operationId":"list_vendor_bills","parameters":{"status":"approved","due":"yes"}},"steps":[
   {"stepId":"pay","operationId":"create_payment","requestBody":{"payment_run_id":"$steps.run.id","vendor_bill_id":"$item.id","amount":"$item.amount"}},
@@ -120,13 +120,13 @@
  {"stepId":"approved","when":{"field":"$steps.bills.count","gt":0},"wait":{"record":{"resource":"payment_run","id":"$steps.run.id"},"until":{"field":"status","eq":"approved"},"timeout":"72h"}},
  {"stepId":"send","when":{"field":"$steps.bills.count","gt":0},"each":{"operationId":"list_payments","parameters":{"payment_run_id":"$steps.run.id"}},"steps":[
   {"stepId":"release","operationId":"release_payment","parameters":{"id":"$item.id"}}]}]}},
-{"name":"gl-close","definition":{"trigger":{"at":{"resource":"fiscal_period","field":"close_from"},"criteria":{"field":"$input.status","eq":"open"}},"steps":[
+{"name":"gl-close","title":"Close the period","definition":{"trigger":{"at":{"resource":"fiscal_period","field":"close_from"},"criteria":{"field":"$input.status","eq":"open"}},"steps":[
  {"stepId":"start","operationId":"start_close_fiscal_period","parameters":{"id":"$input.id"}},
  {"stepId":"bank","operationId":"create_close_task","requestBody":{"fiscal_period_id":"$input.id","name":"bank reconciliation"}},
  {"stepId":"accruals","operationId":"create_close_task","requestBody":{"fiscal_period_id":"$input.id","name":"accruals"}},
  {"stepId":"fx","each":{"operationId":"list_fx_rates","parameters":{"fiscal_period_id":"$input.id"}},"steps":[
   {"stepId":"revalue","operationId":"create_close_task","requestBody":{"fiscal_period_id":"$input.id","name":{"concat":["fx revaluation ",{"ref":"$item.currency"}]}}}]}]}},
-{"name":"gl-lock","definition":{"trigger":{"type":"close_task.complete"},"steps":[
+{"name":"gl-lock","title":"Lock a closed period","definition":{"trigger":{"type":"close_task.complete"},"steps":[
  {"stepId":"open","operationId":"list_close_tasks","parameters":{"fiscal_period_id":"$input.fiscal_period_id","status":"open"}},
  {"stepId":"lock","when":{"field":"$steps.open.first","eq":null},"operationId":"lock_fiscal_period","parameters":{"id":"$input.fiscal_period_id"},"expect":[{"row":"not-closing"}]}]}}
 ]

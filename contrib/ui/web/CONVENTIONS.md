@@ -53,6 +53,8 @@ reviewer. A change that needs an exception writes the reason next to the code an
 | network, hypermedia, drafts, problems | the package `@agentum-cloud/z0-sdk` in `packages/sdk` (the only code that calls `fetch`; imports nothing of ours and no React) |
 | widgets, pages and slots by name, and the resources that have a view of their own | the registry (`src/registry.ts`) |
 | a rule in words | `src/logic/words.ts`: a shape of the grammar it does not know is shown as it is written, so a new one is a case there and a sentence of the catalogue |
+| a flow in words, and what is different between two | `src/logic/flow-words.ts` on the words of a rule, and `src/logic/flow-change.ts`, whose rows are drawn and judged as those of a rule |
+| how a run of a flow stands, why it stopped and what is next | `src/logic/flow-run.ts`; a code of the engine has a sentence `run.why-<code>` and a shorter one `run.brief-<code>` (`TestEveryIncidentHasASentence`) |
 | colours, radii, fonts, spacing | the theme: CSS variables (tokens) and Tailwind's names for them |
 | text the person reads | the i18n catalogue (`t(key)`); English is the default; no language is written in code |
 | routing, layout, menus | one router, one shell, menus from the page config |

@@ -24,7 +24,7 @@ export interface Leaf {
 }
 
 /** The lists whose records go by a name of their own, and the member that has it. */
-const KEYED: Readonly<Record<string, string>> = { rows: 'key', inputs: 'name' }
+const KEYED: Readonly<Record<string, string>> = { rows: 'key', inputs: 'name', steps: 'stepId' }
 
 const own = (value: Readonly<Record<string, unknown>>, name: string): unknown => (Object.hasOwn(value, name) ? value[name] : undefined)
 const both = (a: Iterable<string>, b: Iterable<string>): readonly string[] => [...new Set([...a, ...b])]

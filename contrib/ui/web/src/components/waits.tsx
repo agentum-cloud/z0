@@ -148,7 +148,7 @@ export function RecordWaits({ target }: { target: Target }) {
 }
 
 /** The action that puts a version of a rule in force, or goes back to one, as it is asked. */
-export function activateAction(control: Control<WriteMethod>, { version, title, back, change, then }: { version: string; title: string; back: boolean; change: ReturnType<typeof changeOfVersion>; then: () => void }): Action {
+export function activateAction(control: Control<WriteMethod>, { version, title, back, flow, change, then }: { version: string; title: string; back: boolean; flow: boolean; change: ReturnType<typeof changeOfVersion>; then: () => void }): Action {
   return {
     name: 'activate',
     label: t(back ? 'rule.go-back' : 'rule.activate'),
@@ -157,7 +157,8 @@ export function activateAction(control: Control<WriteMethod>, { version, title, 
     asks: true,
     removes: false,
     body: { active_version_id: version },
-    says: { title: t(back ? 'rule.ask-back' : 'rule.ask-activate', { name: title }), yes: t(back ? 'rule.go-back' : 'rule.activate'), done: t('rule.activated', { name: title }), lines: [t('rule.ask-what'), ...(typeof change === 'string' ? [t(`rule.${change}`)] : [])], ...(typeof change === 'string' ? {} : { change }) },
+    says: { title: t(back ? 'rule.ask-back' : 'rule.ask-activate', { name: title }), yes: t(back ? 'rule.go-back' : 'rule.activate'), done: t('rule.activated', { name: title }), lines: [t(flow ? 'flow.ask-what' : 'rule.ask-what'), ...(typeof change === 'string' ? [t(`rule.${change}`)] : [])], ...(typeof change === 'string' ? {} : { change }) },
     then,
+    ofScreen: true, // (what it would change is of the version that was in force when the page was read)
   }
 }

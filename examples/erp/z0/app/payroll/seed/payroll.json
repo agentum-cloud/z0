@@ -25,7 +25,7 @@
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
  {"key":"ends-with-run","when":{"all":[{"field":"$request.action","eq":"delete"},{"field":"$request.kind","eq":"person"},{"field":"$input.staff","gte":1},{"field":"$input.run_live","eq":0}]},"then":{"effect":"allow"}},
  {"key":"run","when":{"all":[{"field":"$actor.id","eq":{"flow":"payroll-run"}},{"field":"$request.action","in":["create","get"]}]},"then":{"effect":"allow"}}]}},
-{"name":"payroll-run","definition":{"trigger":{"type":"payroll_run.create"},"steps":[
+{"name":"payroll-run","title":"Work out the payroll","definition":{"trigger":{"type":"payroll_run.create"},"steps":[
  {"stepId":"slips","each":{"operationId":"list_payroll_profiles","parameters":{"status":"active"}},"steps":[
   {"stepId":"slip","operationId":"create_payslip","requestBody":{"payroll_run_id":"$input.id","payroll_profile_id":"$item.id","gross":"$item.gross","tax":{"round":[{"*":[{"ref":"$item.gross"},{"ref":"$item.tax_rate"}]},2]}}}]},
  {"stepId":"compute","operationId":"compute_payroll_run","parameters":{"id":"$input.id"}},

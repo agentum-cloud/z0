@@ -4,15 +4,22 @@
 // The one place that says which resource has a screen of its own; every other is drawn by the general ones (views/List.tsx, views/Record.tsx). It is by the
 // name of the list in the address, which is core's own for these and the same in every app.
 import type { ComponentType } from 'react'
+import type { MenuConfig } from './config'
 import { ApprovalView, ApprovalsView } from './views/approval'
+import { FlowView, FlowsView } from './views/flow'
+import { RunView, RunsView } from './views/flow-run'
 import { RuleVersionView, RuleView, RulesView } from './views/rule'
+import { SettingsView } from './views/settings'
 
 interface Views {
   readonly list?: ComponentType<{ plural: string; title: string }>
   readonly record?: ComponentType<{ plural: string; id: string; title: string }>
   /** The list a person comes to its records from, when it is not its own: the versions of a rule stand on the page of the rule. */
   readonly under?: string
-  /** Its list and the form of a new one are that other list: a vote is given on the page of the request, which shows what it is about, and by no form of its own. */
+  /**
+   * There is no form of it: its records are made and changed on a page of their own, that of `under` when there is one, whose list is then its list too. A vote is
+   * given on the page of the request, which shows what it is about.
+   */
   readonly only?: true
 }
 
@@ -21,8 +28,15 @@ const VIEWS: Readonly<Record<string, Views>> = {
   approvals: { under: 'approval_requests', only: true },
   decisions: { list: RulesView, record: RuleView },
   decision_versions: { record: RuleVersionView, under: 'decisions' },
+  flows: { list: FlowsView, record: FlowView },
+  flow_versions: { record: RuleVersionView, under: 'flows' },
+  flow_runs: { list: RunsView, record: RunView, only: true },
+  flow_steps: { under: 'flow_runs' },
+  flow_waits: { under: 'flow_runs' },
+  settings: { list: SettingsView, record: SettingsView, only: true },
 }
 
 const NONE: Views = {}
 
-export const viewsOf = (plural: string): Views => (Object.hasOwn(VIEWS, plural) ? (VIEWS[plural] ?? NONE) : NONE)
+/** A list of the application's own is drawn by the general screens, also when it is called as one of these is: an app without the module of the settings may have its own. */
+export const viewsOf = (plural: string, menus: readonly MenuConfig[]): Views => (Object.hasOwn(VIEWS, plural) && !menus.some(({ system, links }) => !system && links.some(({ path }) => path === `/${plural}`)) ? (VIEWS[plural] ?? NONE) : NONE)

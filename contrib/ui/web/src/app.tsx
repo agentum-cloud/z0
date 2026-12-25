@@ -3,7 +3,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { ActionOutcomes } from './components/action-dialog'
-import type { UIConfig } from './config'
+import type { MenuConfig, UIConfig } from './config'
 import { t } from './i18n'
 import { passHeldKeysOver } from './lib/held-keys'
 import { passSecondPressOver } from './lib/second-press'
@@ -43,7 +43,7 @@ export function App({ config, transport }: { config: UIConfig; transport?: Trans
   /** What the menu calls a list, else its plural in words. */
   const listTitle = (plural: string): string => linkOf(plural)?.label ?? words(plural)
   const oneOf = (plural: string): string => linkOf(plural)?.one ?? t('form.one')
-  const trail = trailOf(route, listTitle, said?.at === address ? said.title : undefined, visitOf(hm).last)
+  const trail = trailOf(route, menus, listTitle, said?.at === address ? said.title : undefined, visitOf(hm).last)
   useEffect(() => {
     document.title = `${trail.title} · ${config.name}`
   }, [trail.title, config.name])
@@ -60,7 +60,7 @@ export function App({ config, transport }: { config: UIConfig; transport?: Trans
           <LoginContext value={config.login}>
             <TitleContext value={setSaid}>
               <MeContext value={me}>
-                <Shell config={config} menus={menus} path={path ?? ''} place={placeOf(route)} trail={trail}>
+                <Shell config={config} menus={menus} path={path ?? ''} place={placeOf(route, menus)} trail={trail}>
                   <RoutePage route={route} config={config} menus={menus} listTitle={listTitle} oneOf={oneOf} />
                   <ActionOutcomes />
                 </Shell>
@@ -74,12 +74,12 @@ export function App({ config, transport }: { config: UIConfig; transport?: Trans
 }
 
 /** Where the menu shows a record that is under another list than its own (registry.ts). */
-function placeOf(route: Route): string | undefined {
-  const under = route.kind === 'record' ? viewsOf(route.plural).under : undefined
+function placeOf(route: Route, menus: readonly MenuConfig[]): string | undefined {
+  const under = route.kind === 'record' ? viewsOf(route.plural, menus).under : undefined
   return route.kind === 'record' && under !== undefined ? `/${under}/${route.id}` : undefined
 }
 
-function trailOf(route: Route, listTitle: (plural: string) => string, record: string | undefined, last: Visit['last']): Trail {
+function trailOf(route: Route, menus: readonly MenuConfig[], listTitle: (plural: string) => string, record: string | undefined, last: Visit['last']): Trail {
   switch (route.kind) {
     case 'home':
       return { title: t('page.home') }
@@ -88,7 +88,7 @@ function trailOf(route: Route, listTitle: (plural: string) => string, record: st
     case 'record':
     case 'new':
     case 'edit': {
-      const { under = route.plural } = viewsOf(route.plural)
+      const { under = route.plural } = viewsOf(route.plural, menus)
       return { title: record ?? t(route.kind === 'new' ? 'form.new-short' : 'record.untitled'), parent: { path: `/${under}`, ...last.get(`/${under}`), title: listTitle(under) } }
     }
     default:

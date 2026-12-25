@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // A rule and its versions, in place of the records they are kept as (`decision`, `decision_version`): what the rule in force says, in sentences; the
-// versions there have been; and of one version what it would change, before it is put in force.
+// versions there have been; and of one version what it would change, before it is put in force. A flow is held as a rule is (`flow`, `flow_version`), so its
+// pages are these too, with its steps where a rule has its lines.
 import { ChevronRight, Pencil } from 'lucide-react'
 import { type ReactNode, useMemo, useSyncExternalStore } from 'react'
 import { RecordActions } from '../components/actions'
@@ -10,6 +11,7 @@ import { Actors, Maker } from '../components/actor'
 import { Link } from '../components/link'
 import { ProblemPanel, ProblemScreen } from '../components/problem'
 import { Rows } from '../components/rows'
+import { Flow } from '../components/flow'
 import { DifferenceOf, Rule, headingOf, rowId, useDifference } from '../components/rule'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
@@ -27,20 +29,20 @@ import { useHypermedia } from '../logic/client'
 import { clip, isTold, member, spaced, textOf, words } from '../logic/fields'
 import { useLoad } from '../logic/load'
 import { type Version, warningsOf } from '../logic/rule'
-import { type RuleRead, changeOfVersion, readRule, readVersion, unreadOf } from '../logic/rule-read'
+import { type Holder, type RuleRead, changeOfVersion, holderOf, readRule, readVersion, unreadOf } from '../logic/rule-read'
 import { runnerOf } from '../logic/run'
 import { useTitle } from '../logic/title'
 import { type Control, type Doc, type Hypermedia, type WriteMethod, isWrite } from '../sdk'
 import { Gone } from './Record'
 
-interface ViewProps {
+export interface ViewProps {
   readonly plural: string
   readonly id: string
   /** What the menu calls the list of the rules. */
   readonly title: string
 }
 
-const Loading = () => (
+export const Loading = () => (
   <div className="flex flex-col gap-4">
     <output className="sr-only">{t('record.loading')}</output>
     <Skeleton className="h-8 w-1/3" />
@@ -48,7 +50,7 @@ const Loading = () => (
   </div>
 )
 
-/** What a rule is called: by the title it was given, or by what it rules. */
+/** What a rule or a flow is called: by the title it was given, by what it rules, or by its name. */
 export function titleOfRule(rule: Doc): string {
   const [title, resource, name] = [textOf(rule, 'title'), textOf(rule, 'resource'), textOf(rule, 'name')]
   return title !== '' ? title : words(resource !== '' ? resource : name.replaceAll('-', '_'))
@@ -61,12 +63,18 @@ const ruled = (rule: Doc): string | undefined => {
   return resource === '' ? undefined : resource
 }
 
+/** What a version holds, as a page draws it. */
+function Held({ holder, version, resource }: { holder: Holder; version: Doc; resource: string | undefined }) {
+  const held = member(version, holder.holds)
+  return holder.holds === 'definition' ? <Flow definition={held} /> : <Rule table={held} resource={resource} />
+}
+
 const madeOn = (doc: Doc): string => timeText(textOf(doc, 'created_at'))
 /** Why a version was made, as whoever made it says. */
 export const reasonOf = (version: Doc): string => clip(textOf(version, 'reason'))
 
 /** The frame of both: a name, what it is, what can be done with it, and the parts. */
-function Page({ name, about, buttons, foot, children }: { name: string; about: ReactNode; buttons?: ReactNode; foot?: ReactNode; children: ReactNode }) {
+export function Page({ name, about, buttons, foot, children }: { name: string; about: ReactNode; buttons?: ReactNode; foot?: ReactNode; children: ReactNode }) {
   useTitle(name)
   return (
     <article data-home tabIndex={-1} className="flex min-w-0 flex-1 flex-col gap-4 outline-none">
@@ -119,7 +127,7 @@ export function RulesView({ plural, title }: { plural: string; title: string }) 
 }
 
 /** The versions of a rule, the newest first. */
-function Versions({ versions, active }: { versions: readonly Version[]; active: Version | undefined }) {
+function Versions({ versions, active, holder }: { versions: readonly Version[]; active: Version | undefined; holder: Holder }) {
   return (
     <Card id="versions" className="scroll-mt-20">
       <CardHeader>
@@ -132,7 +140,7 @@ function Versions({ versions, active }: { versions: readonly Version[]; active: 
           {versions.map((version) => (
             <li key={version.id} className="flex min-w-0 flex-col gap-1 py-3 first:pt-0 last:pb-0">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <Link to={`/decision_versions/${version.id}`} className="py-0.5 font-medium underline underline-offset-4 hover:text-primary">
+                <Link to={`${holder.versions}/${version.id}`} className="py-0.5 font-medium underline underline-offset-4 hover:text-primary">
                   {version.number === undefined ? madeOn(version.doc) : t('rule.number', { number: version.number })}
                 </Link>
                 {version.id === active?.id && <Badge variant="secondary">{t('rule.in-force')}</Badge>}
@@ -192,24 +200,34 @@ function Warnings({ version }: { version: Doc }) {
   )
 }
 
-function WholeRule({ read: { rule: first, versions, active }, id, title }: { read: RuleRead } & Omit<ViewProps, 'plural'>) {
+interface WholeProps {
+  readonly read: RuleRead
+  readonly holder: Holder
+  readonly title: string
+  /** What stands on the page of a flow behind it: its runs. */
+  readonly children?: ReactNode
+}
+
+function WholeRule({ read, holder, title, children }: WholeProps) {
+  const { rule: first, versions, active } = read
   const known = useKnown(first)
   const phone = useIsMobile()
   const ids = useMemo(() => makersOf(versions?.map(({ doc }) => doc) ?? (active === undefined ? [] : [active.doc])), [versions, active])
-  if (known === undefined) return <Gone plural="decisions" title={title} />
+  if (known === undefined) return <Gone plural={holder.list.slice(1)} title={title} />
   const resource = ruled(known)
+  const isFlow = holder.resource === 'flow'
   const [name, description] = [titleOfRule(known), textOf(known, 'description')]
   // which version is in force is chosen among them, on the page of each, and not by its name in a list
   const controls = Object.entries(known._controls ?? {}).filter(([one]) => one !== ACTIVATE)
   const target = { doc: { ...known, _controls: Object.fromEntries(controls) }, fields: known._fields ?? [], called: name }
-  const unread = unreadOf({ rule: known, ...(active === undefined ? {} : { active }) })
+  const unread = unreadOf({ ...read, rule: known })
   return (
     <Actors ids={ids}>
       <Page
         name={name}
         about={
           <p>
-            {unread === 'unsure' ? '' : resource === undefined ? t('rule.about-values') : t('rule.about', { one: spaced(resource) })}
+            {unread === 'unsure' ? '' : isFlow ? t('flow.about') : resource === undefined ? t('rule.about-values') : t('rule.about', { one: spaced(resource) })}
             {active !== undefined && (
               <>
                 {` · ${t('rule.in-force-by')} `}
@@ -227,7 +245,7 @@ function WholeRule({ read: { rule: first, versions, active }, id, title }: { rea
             )}
             {editOf(known) !== undefined && (
               <Button asChild variant="outline">
-                <Link to={`/decisions/${id}/edit`}>
+                <Link to={`${holder.list}/${textOf(known, 'id')}/edit`}>
                   <Pencil aria-hidden="true" />
                   {t('action.edit')}
                 </Link>
@@ -244,14 +262,15 @@ function WholeRule({ read: { rule: first, versions, active }, id, title }: { rea
           </p>
         )}
         {active === undefined || unread !== undefined ? (
-          <p className="text-sm">{t(unread !== undefined ? `rule.${unread}` : resource === undefined ? 'rule.none-values' : 'rule.none')}</p>
+          <p className="text-sm">{t(unread !== undefined ? `rule.${unread}` : isFlow ? 'flow.none' : resource === undefined ? 'rule.none-values' : 'rule.none')}</p>
         ) : (
           <>
-            <Rule table={member(active.doc, 'table')} resource={resource} />
+            <Held holder={holder} version={active.doc} resource={resource} />
             <Warnings version={active.doc} />
           </>
         )}
-        {versions !== undefined && versions.length > 0 && <Versions versions={versions} active={active} />}
+        {versions !== undefined && versions.length > 0 && <Versions versions={versions} active={active} holder={holder} />}
+        {children}
       </Page>
     </Actors>
   )
@@ -263,8 +282,8 @@ function useKnown(doc: Doc): Doc | undefined {
   return latest(useSyncExternalStore(changes.subscribe, changes.get), doc)
 }
 
-/** The rule of a resource, or a table of values: what is in force now. */
-export function RuleView({ plural, id, title }: ViewProps) {
+/** The rule of a resource, a table of values, or a flow: what is in force now. */
+export function RuleView({ plural, id, title, children }: ViewProps & Pick<WholeProps, 'children'>) {
   const loaded = useLoad(`/${plural}/${id}`, readRule)
   switch (loaded.state) {
     case 'loading':
@@ -272,14 +291,20 @@ export function RuleView({ plural, id, title }: ViewProps) {
     case 'failed':
       return <ProblemScreen problem={loaded.problem} again={loaded.again} />
     case 'ready':
-      return <WholeRule read={loaded.data} id={id} title={title} />
+      return (
+        <WholeRule read={loaded.data} holder={holderAt(plural)} title={title}>
+          {children}
+        </WholeRule>
+      )
   }
 }
+
+const holderAt = (plural: string): Holder => holderOf(plural.startsWith('flow') ? 'flow' : 'decision') as Holder
 
 const isOlder = (a: Doc, b: Doc): boolean => textOf(a, 'created_at') < textOf(b, 'created_at')
 
 /** What can be done with a version: put it in force, or ask others to approve that, or neither, with the reason. */
-function Activation({ version, of, name, again }: { version: Doc; of: RuleRead; name: string; again: () => void }) {
+function Activation({ version, of, holder, name, again }: { version: Doc; of: RuleRead; holder: Holder; name: string; again: () => void }) {
   const runner = runnerOf(useHypermedia())
   const { active } = of
   const rule = useKnown(of.rule)
@@ -288,7 +313,7 @@ function Activation({ version, of, name, again }: { version: Doc; of: RuleRead; 
   if (textOf(rule, 'active_version_id') === id) return <p className="text-sm">{t('rule.is-in-force')}</p>
   const back = active !== undefined && isOlder(version, active.doc)
   const change = changeOfVersion({ ...of, rule }, version)
-  const act = (control: Control<WriteMethod>) => activateAction(control, { version: id, title: name, back, change, then: again })
+  const act = (control: Control<WriteMethod>) => activateAction(control, { version: id, title: name, back, flow: holder.resource === 'flow', change, then: again })
   const control = rule._controls?.[ACTIVATE]
   const waits = rule._approvable?.find((one) => one.name === ACTIVATE)
   const target = { doc: rule, fields: rule._fields ?? [], called: name }
@@ -324,18 +349,18 @@ function Changes(change: RuleChange) {
   )
 }
 
-function WholeVersion({ version: first, of, title, again }: { version: Doc; of: RuleRead | undefined; title: string; again: () => void }) {
+function WholeVersion({ version: first, of, holder, title, again }: { version: Doc; of: RuleRead | undefined; holder: Holder; title: string; again: () => void }) {
   const version = useKnown(first)
   const phone = useIsMobile()
   const ids = useMemo(() => makersOf([first]), [first])
-  if (version === undefined) return <Gone plural="decisions" title={title} />
+  if (version === undefined) return <Gone plural={holder.list.slice(1)} title={title} />
   const id = textOf(version, 'id')
-  const name = titleOfVersion(of === undefined ? t('rule.one') : titleOfRule(of.rule), of?.versions?.find((one) => one.id === id))
+  const name = titleOfVersion(of === undefined ? t(`${holder.resource === 'flow' ? 'flow' : 'rule'}.one`) : titleOfRule(of.rule), of?.versions?.find((one) => one.id === id))
   const reason = reasonOf(version)
   const resource = of === undefined ? undefined : ruled(of.rule)
   const active = of?.active
   const change = of === undefined ? undefined : changeOfVersion(of, version)
-  const said = isTold(version, 'table') && (change !== 'unsure' || resource !== undefined)
+  const said = isTold(version, holder.holds) && (change !== 'unsure' || resource !== undefined)
   const target = { doc: version, fields: version._fields ?? [], called: name }
   return (
     <Actors ids={ids}>
@@ -356,14 +381,14 @@ function WholeVersion({ version: first, of, title, again }: { version: Doc; of: 
         buttons={!phone && <RecordActions target={target} bar={false} />}
         foot={phone && <RecordActions target={target} bar />}
       >
-        {of !== undefined && <Activation version={version} of={of} name={name} again={again} />}
+        {of !== undefined && <Activation version={version} of={of} holder={holder} name={name} again={again} />}
         {typeof change === 'string' && <p className="text-sm">{t(`rule.${change}`)}</p>}
         {typeof change === 'object' && active !== undefined && active.id !== id && <Changes {...change} />}
         <Warnings version={version} />
         {said && (
           <>
             <h2 className="mt-2 text-lg font-semibold">{t('rule.whole')}</h2>
-            <Rule table={member(version, 'table')} resource={resource} />
+            <Held holder={holder} version={version} resource={resource} />
           </>
         )}
       </Page>
@@ -371,7 +396,7 @@ function WholeVersion({ version: first, of, title, again }: { version: Doc; of: 
   )
 }
 
-/** One version of a rule: what it would change, and putting it in force. */
+/** One version of a rule or of a flow: what it would change, and putting it in force. */
 export function RuleVersionView({ plural, id, title }: ViewProps) {
   const loaded = useLoad(`/${plural}/${id}`, readVersion)
   switch (loaded.state) {
@@ -380,6 +405,6 @@ export function RuleVersionView({ plural, id, title }: ViewProps) {
     case 'failed':
       return <ProblemScreen problem={loaded.problem} again={loaded.again} />
     case 'ready':
-      return <WholeVersion version={loaded.data.version} of={loaded.data.of} title={title} again={loaded.again} />
+      return <WholeVersion version={loaded.data.version} of={loaded.data.of} holder={holderAt(plural)} title={title} again={loaded.again} />
   }
 }

@@ -210,7 +210,9 @@ export async function showStoppedRun(page: Page): Promise<void> {
   await signIn(page, who)
   const run = await page.request.post(`/test/run?id=${who.id}`)
   expect(run.status()).toBe(200)
-  await showRecordAt(page, `/flow_runs/${await run.text()}`)
+  await page.goto(`/app/flow_runs/${await run.text()}`)
+  await expect(page.getByRole('heading', { level: 2, name: 'Why it stopped' })).toBeVisible()
+  await expect(page.getByText('Loading')).toHaveCount(0)
 }
 
 /** Presses an action of the record on screen that asks first, by its button or in the menu of the others, and gives the question. */

@@ -134,16 +134,16 @@
  {"key":"contract","when":{"all":[{"field":"$actor.id","eq":{"flow":"ops-contract"}},{"field":"$request.action","in":["create","get"]}]},"then":{"effect":"allow"}},
  {"key":"send","when":{"all":[{"field":"$request.handler","eq":"ops"},{"field":"$request.action","in":["get","mark_sent"]}]},"then":{"effect":"allow"}},
  {"key":"esign-signs","when":{"all":[{"field":"$request.action","in":["get","sign"]},{"field":"$input.esign","gte":1}]},"then":{"effect":"allow"}}]}},
-{"name":"ops-quote","definition":{"trigger":{"type":"quote.submit"},"steps":[
+{"name":"ops-quote","title":"Approve small discounts","definition":{"trigger":{"type":"quote.submit"},"steps":[
  {"stepId":"approve","when":{"field":"$input.discount_pct","lte":10},"operationId":"approve_quote","parameters":{"id":"$input.id"}}]}},
-{"name":"ops-po","definition":{"trigger":{"type":"requisition.approve"},"steps":[
+{"name":"ops-po","title":"Order what was requested","definition":{"trigger":{"type":"requisition.approve"},"steps":[
  {"stepId":"po","operationId":"create_purchase_order","requestBody":{"vendor_id":"$input.vendor_id","requisition_id":"$input.id"},"outputs":{"id":"$response.body#/id"}},
  {"stepId":"lines","each":{"operationId":"list_requisition_lines","parameters":{"requisition_id":"$input.id"}},"steps":[
   {"stepId":"line","operationId":"create_purchase_order_line","requestBody":{"purchase_order_id":"$steps.po.id","product_id":"$item.product_id","qty":"$item.qty","unit_price":"$item.unit_price"}}]},
  {"stepId":"ordered","operationId":"order_requisition","parameters":{"id":"$input.id"}}]}},
-{"name":"ops-reorder","definition":{"trigger":{"type":"stock_level.patch","criteria":{"all":[{"field":"$old.on_hand","gt":{"ref":"$input.reorder_point"}},{"field":"$new.on_hand","lte":{"ref":"$input.reorder_point"}}]}},"steps":[
+{"name":"ops-reorder","title":"Order again when stock runs low","definition":{"trigger":{"type":"stock_level.patch","criteria":{"all":[{"field":"$old.on_hand","gt":{"ref":"$input.reorder_point"}},{"field":"$new.on_hand","lte":{"ref":"$input.reorder_point"}}]}},"steps":[
  {"stepId":"reorder","operationId":"create_reorder","requestBody":{"stock_level_id":"$input.id","qty":"$input.reorder_qty"}}]}},
-{"name":"ops-order","definition":{"trigger":{"type":"sales_order.place"},"steps":[
+{"name":"ops-order","title":"From the order to the invoice","definition":{"trigger":{"type":"sales_order.place"},"steps":[
  {"stepId":"order","operationId":"get_sales_order","parameters":{"id":"$input.id"},"compensate":{"operationId":"cancel_sales_order","parameters":{"id":"$input.id"}}},
  {"stepId":"reserve","each":{"operationId":"list_sales_order_lines","parameters":{"sales_order_id":"$input.id"}},"steps":[
   {"stepId":"hold","operationId":"create_reservation","requestBody":{"sales_order_id":"$input.id","sales_order_line_id":"$item.id","product_id":"$item.product_id","qty":"$item.qty"},"outputs":{"id":"$response.body#/id"},
@@ -171,10 +171,10 @@
  {"stepId":"line","operationId":"create_invoice_line","requestBody":{"invoice_id":"$steps.invoice.id","description":"Shop order","qty":1,"unit_price":"$input.total"}},
  {"stepId":"bill","operationId":"issue_invoice","parameters":{"id":"$steps.invoice.id"}},
  {"stepId":"complete","operationId":"complete_sales_order","parameters":{"id":"$input.id"}}]}},
-{"name":"ops-contract","definition":{"trigger":{"type":"contract.approve"},"steps":[
+{"name":"ops-contract","title":"Have a contract signed","definition":{"trigger":{"type":"contract.approve"},"steps":[
  {"stepId":"envelope","operationId":"create_signature_request","requestBody":{"contract_id":"$input.id"},"outputs":{"id":"$response.body#/id"}},
  {"stepId":"signed","wait":{"record":{"resource":"signature_request","id":"$steps.envelope.id"},"until":{"field":"status","eq":"signed"},"timeout":"720h"}},
  {"stepId":"sign","operationId":"sign_contract","parameters":{"id":"$input.id"}}]}},
-{"name":"ops-renew","definition":{"trigger":{"at":{"resource":"contract","field":"ends_at","offset":"-1440h"},"criteria":{"field":"$input.status","eq":"signed"}},"steps":[
+{"name":"ops-renew","title":"Contracts that end soon","definition":{"trigger":{"at":{"resource":"contract","field":"ends_at","offset":"-1440h"},"criteria":{"field":"$input.status","eq":"signed"}},"steps":[
  {"stepId":"flag","operationId":"flag_renewal_contract","parameters":{"id":"$input.id"}}]}}
 ]

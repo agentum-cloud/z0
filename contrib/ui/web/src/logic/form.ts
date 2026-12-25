@@ -8,12 +8,13 @@ import type { Resolver } from 'react-hook-form'
 import { t } from '../i18n'
 import { type Doc, type FieldDoc, type FieldProblem, type Problem, type StoredFile, NullMemberError, keepsNumbers, mergePatch, parseJson, pointer } from '../sdk'
 import { dayOf, instant, startOf } from './days'
+import { durationText } from './duration'
 import { bytes, isEnum, member } from './fields'
 
 /** What is sent: a new record, the fields that were changed, the whole record (where the service offers no `patch`), or what an action takes. */
 export type Operation = 'create' | 'patch' | 'update' | 'action'
 
-type Kind = 'text' | 'long' | 'int' | 'decimal' | 'bool' | 'choice' | 'date' | 'time' | 'ref' | 'json' | 'file'
+type Kind = 'text' | 'long' | 'int' | 'decimal' | 'duration' | 'bool' | 'choice' | 'date' | 'time' | 'ref' | 'json' | 'file'
 
 /** Why a field is shown and not written. */
 type Why = 'immutable' | 'strict' | 'made' | 'may-not' | 'browser'
@@ -44,7 +45,7 @@ export type Values = Readonly<Record<string, Held>>
 /** What a date input holds that has half a day in it: the browser gives no value then, as if it were empty. */
 export const HALF = 'half'
 
-const KINDS: Readonly<Record<string, Kind>> = { text: 'long', int: 'int', decimal: 'decimal', bool: 'bool', date: 'date', time: 'time', ref: 'ref', file: 'file' }
+const KINDS: Readonly<Record<string, Kind>> = { text: 'long', int: 'int', decimal: 'decimal', duration: 'duration', bool: 'bool', date: 'date', time: 'time', ref: 'ref', file: 'file' }
 const TEXTS: ReadonlySet<string> = new Set(['string', 'email', 'phone', 'url', 'domain', 'ip', 'cidr'])
 
 function kindOf(field: FieldDoc, value: unknown): Kind {
@@ -229,6 +230,14 @@ function readNumber({ field, kind }: Slot, typed: string): Read {
   return { value: kind === 'int' ? Number(found.text) : found.text }
 }
 
+/** A duration in milliseconds, which its input holds as a number and says in days, hours and minutes. */
+function readDuration({ field: { minimum, maximum } }: Slot, typed: string): Read {
+  if (!/^\d+$/.test(typed) || !Number.isSafeInteger(Number(typed))) return formOf('duration')
+  const value = Number(typed)
+  if (minimum !== undefined && value < minimum) return fault('too-small', { min: durationText(minimum) })
+  return maximum !== undefined && value > maximum ? fault('too-large', { max: durationText(maximum) }) : { value }
+}
+
 /** Where a JSON text breaks off, when the browser says it. */
 const lineOf = (error: unknown): string | undefined => (error instanceof Error ? /line (\d+)/.exec(error.message)?.[1] : undefined)
 
@@ -267,6 +276,8 @@ export function read(slot: Slot, held: Held | undefined): Read {
     case 'int':
     case 'decimal':
       return readNumber(slot, held)
+    case 'duration':
+      return readDuration(slot, held)
     case 'json': {
       const found = readJson(slot, held)
       return found.fault === undefined && found.value === undefined ? nothing() : found
@@ -398,6 +409,8 @@ export function hintOf({ field, kind, merged }: Slot, isNew: boolean, held: Held
       const range = min > -SAFE && max < SAFE ? t('form.hint-range', { min, max }) : min > -SAFE && min !== 0 ? t('form.hint-min', { min }) : max < SAFE ? t('form.hint-max', { max }) : undefined
       return [range, kind === 'decimal' && scale > 0 ? t('form.hint-decimal', { count: scale }) : undefined].filter((part) => part !== undefined).join(' ') || undefined
     }
+    case 'duration':
+      return t('form.hint-range', { min: durationText(field.minimum ?? 0), max: durationText(max) })
     case 'time':
       return t('form.hint-time', { zone: zoneAt(held) })
     case 'file':

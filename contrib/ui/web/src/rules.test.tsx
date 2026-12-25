@@ -154,7 +154,7 @@ describe('the rules', () => {
     const rules = [rule({ id: uuid(31), resource: 'vendor_bill', description: 'Who pays' }), rule({ id: uuid(32) }), rule({ id: uuid(33), resource: 'contract', active_version_id: undefined, ...RULE_SEEN }), rule({ id: uuid(35), resource: 'invoice', active_version_id: undefined }), rule({ id: uuid(34), resource: undefined, name: 'approval-limits' })]
     open('/decisions', { answers: (a) => (a.path === '/decisions' ? collectionOf('/decisions', [], rules) : undefined) })
     const listed = async (name: string) => within(await screen.findByRole('list', { name })).getAllByRole('listitem').map((item) => item.textContent)
-    expect(await listed('Who may do what')).toEqual(['ContractNo version is in force, so everything is refused.', 'InvoiceYou may not see all of this rule, so what is in force cannot be said here.', 'Quote', 'Vendor billWho pays'])
+    expect(await listed('Who may do what')).toEqual(['ContractNo version is in force, so everything is refused.', 'InvoiceYou may not see all of this, so what is in force cannot be said here.', 'Quote', 'Vendor billWho pays'])
     expect(await listed('Tables of values')).toEqual(['Approval limits'])
   })
 })
@@ -210,8 +210,8 @@ describe('a rule', () => {
   it.each([
     ['the version in force may not be read', rule(), [], 'You may not read the version that is in force.'],
     ['no version is in force', rule({ active_version_id: undefined, ...RULE_SEEN }), [], 'No version is in force, so everything is refused.'],
-    ['whether one is in force is not told', rule({ active_version_id: undefined }), VERSIONS, 'You may not see all of this rule, so what is in force cannot be said here.'],
-    ['what it rules is not told', rule({ resource: undefined }), VERSIONS, 'You may not see all of this rule, so what is in force cannot be said here.'],
+    ['whether one is in force is not told', rule({ active_version_id: undefined }), VERSIONS, 'You may not see all of this, so what is in force cannot be said here.'],
+    ['what it rules is not told', rule({ resource: undefined }), VERSIONS, 'You may not see all of this, so what is in force cannot be said here.'],
     ['the version in force does not tell what it says', rule(), [VERSIONS[0] ?? {}, { ...VERSIONS[1], table: undefined }], 'You may not read the version that is in force.'],
     ['a table of values has none in force', rule({ active_version_id: undefined, resource: undefined, ...RULE_SEEN }), [], 'No version is in force, so it gives no value.'],
   ])('says so when %s', async (_, one, versions, text) => {
@@ -560,10 +560,10 @@ describe('nobody approves what they were not shown', () => {
     expect((await shows(before ?? {}, after ?? {})).approve).toBe(true)
   })
 
-  it('a flow has none yet', async () => {
+  it('a version of a flow they may not read has none', async () => {
     open(`/approval_requests/${REQUEST}`, { requests: [request({ operation: 'activate_flow', resource: 'flow', record_id: QUOTE, input: { active_version_id: THIRD } })], answers: (a) => (a.path === `/flows/${QUOTE}` ? { body: { _links: { self: { href: a.path } }, _fields: [], id: QUOTE, version: 7, name: 'refund' } } : a.path === '/' ? { body: { _links: { item: [{ name: 'flow', href: '/flows' }] } } } : undefined) })
-    const page = await drawn()
-    expect([page.approve, page.why]).toEqual([false, 'The page cannot show yet what a version of a flow changes, so you cannot approve it here.'])
+    expect(await screen.findByText('You may not read all of what this is about, so you cannot approve it here.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull()
   })
 
   it('a line that comes first in a table where the first decides does not read as one that comes last', async () => {
@@ -686,13 +686,13 @@ describe('what this person is not told is not nothing', () => {
   const untold = (field: string) => `It would change or take away what these fields hold, and you may not see what that is, or whether they hold anything: “${field}”. So you cannot approve it here.`
   const [next, now] = [VERSIONS[0] ?? {}, VERSIONS[1] ?? {}]
   const NOW_UNREAD = 'You may not read the version that is in force'
-  const NOT_ALL = 'You may not see all of this rule, so what'
+  const NOT_ALL = 'You may not see all of this, so what'
 
   describe.each<[string, Service, string, string]>([
     ['the version in force has no table', { versions: [next, { ...now, table: undefined }] }, 'You may not read the version that is in force, so what would change cannot be shown, and you cannot approve it here.', NOW_UNREAD],
-    ['the rule has no version in force', { rule: rule({ active_version_id: undefined }), versions: VERSIONS }, 'You may not see all of this rule, so what would change cannot be shown, and you cannot approve it here.', NOT_ALL],
-    ['the rule has none, and what they may change of it leaves that out', { rule: rule({ active_version_id: undefined, _controls: seesAll(`/decisions/${RULE}`, { writable: ['description'] }) }), versions: VERSIONS }, 'You may not see all of this rule, so what would change cannot be shown, and you cannot approve it here.', NOT_ALL],
-    ['the rule does not say what it is of', { rule: rule({ resource: undefined }), versions: VERSIONS }, 'You may not see all of this rule, so what would change cannot be shown, and you cannot approve it here.', NOT_ALL],
+    ['the rule has no version in force', { rule: rule({ active_version_id: undefined }), versions: VERSIONS }, 'You may not see all of what this is about, so what would change cannot be shown, and you cannot approve it here.', NOT_ALL],
+    ['the rule has none, and what they may change of it leaves that out', { rule: rule({ active_version_id: undefined, _controls: seesAll(`/decisions/${RULE}`, { writable: ['description'] }) }), versions: VERSIONS }, 'You may not see all of what this is about, so what would change cannot be shown, and you cannot approve it here.', NOT_ALL],
+    ['the rule does not say what it is of', { rule: rule({ resource: undefined }), versions: VERSIONS }, 'You may not see all of what this is about, so what would change cannot be shown, and you cannot approve it here.', NOT_ALL],
     ['the new version has no table', { versions: [{ ...next, table: undefined }, now] }, NO_READ, 'You may not read what this version says.'],
   ])('%s, for them', (_, service, why, says) => {
     const all = { rule: rule(), ...service }

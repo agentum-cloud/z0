@@ -61,15 +61,15 @@
  "outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"sponsor-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"person"},{"field":"$input.sponsor","gte":1}]},"then":{"effect":"allow"}},
  {"key":"tell","when":{"all":[{"field":"$actor.id","eq":{"flow":"agents-tell-sponsor"}},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}]}},
-{"name":"agents-task","definition":{"trigger":{"type":"ticket.create"},"steps":[
+{"name":"agents-task","title":"Hand a new ticket to the assistant","definition":{"trigger":{"type":"ticket.create"},"steps":[
  {"stepId":"task","operationId":"create_agent_task","requestBody":{"ticket_id":"$input.id"}}]}},
-{"name":"agents-triage","definition":{"trigger":{"type":"agent_task.propose"},"steps":[
+{"name":"agents-triage","title":"Sort a ticket as the assistant proposed","definition":{"trigger":{"type":"agent_task.propose"},"steps":[
  {"stepId":"decided","wait":{"record":{"resource":"agent_task","id":"$input.id"},"until":{"field":"status","ne":"proposed"},"timeout":"72h"},"expect":["wait_timeout"],"end":{"field":"$steps.decided.code","ne":null}},
  {"stepId":"look","operationId":"get_agent_task","parameters":{"id":"$input.id"},"outputs":{"status":"$response.body#/status"},"end":{"field":"$steps.look.status","ne":"accepted"}},
  {"stepId":"apply","operationId":"categorize_ticket","parameters":{"id":"$input.ticket_id"},"requestBody":{"category":"$input.proposal_category"}}]}},
-{"name":"agents-tell-sponsor","definition":{"trigger":{"type":"outbound_message.create","criteria":{"field":"$input.agent_profile_id","ne":null}},"steps":[
+{"name":"agents-tell-sponsor","title":"Tell a person what their assistant wants to send","definition":{"trigger":{"type":"outbound_message.create","criteria":{"field":"$input.agent_profile_id","ne":null}},"steps":[
  {"stepId":"tell","operationId":"create_agent_notice","requestBody":{"agent_profile_id":"$input.agent_profile_id","outbound_message_id":"$input.id","text":"Your agent drafted a message"}}]}},
-{"name":"agents-sponsor-gone","definition":{"trigger":{"type":"user.disable"},"steps":[
+{"name":"agents-sponsor-gone","title":"Stop the assistants of a person who is gone","definition":{"trigger":{"type":"user.disable"},"steps":[
  {"stepId":"agents","each":{"operationId":"list_agent_profiles","parameters":{"sponsor_id":"$input.id","status":"active"}},"steps":[
   {"stepId":"suspend","operationId":"suspend_agent_profile","parameters":{"id":"$item.id"}}]}]}}
 ]

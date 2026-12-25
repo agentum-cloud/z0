@@ -140,7 +140,7 @@ function saying({ notice, name, word, isNew, doc, shown, labelOf, onStartOver, o
           ),
         }
       }
-      const why = now === 'gone' ? <p>{t('trouble.gone')}</p> : kind === 'changed' ? <p>{t('form.changed-unread')}</p> : <Refused problem={problem} doc={doc} />
+      const why = now === 'gone' ? <p>{t('trouble.gone')}</p> : kind === 'changed' ? <p>{t('form.changed-unread')}</p> : <Refused problem={problem} doc={doc} asked={false} />
       return { title: t('form.not-done'), body: notice.rest.length > 0 ? notice.rest.map((one) => <p key={one}>{one}</p>) : why }
     }
   }
