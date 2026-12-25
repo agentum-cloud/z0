@@ -61,20 +61,34 @@
           ]}
         },
         {
-          "key": "owners-manage-users",
+          "key": "owners-read-users",
           "then": {"effect": "allow"},
           "when": {"all": [
             {"field": "$actor.owner", "eq": true},
-            {"field": "$request.action", "in": ["get", "list", "disable", "end_sessions", "reset_factors"]}
+            {"field": "$request.action", "in": ["get", "list"]}
           ]}
         },
         {
-          "key": "owners-enable-disabled-users",
+          "key": "owners-offboard",
           "then": {"effect": "allow"},
           "when": {"all": [
-            {"field": "$actor.owner", "eq": true},
+            {"field": "$request.action", "in": ["end_sessions", "reset_factors", "disable"]},
+            {"field": "$request.kind", "eq": "person"},
+            {"not": {"field": "$actor.via", "intersects": {"ref": "$actor.via"}}}, {"field": "$request.token", "in": ["session", "access", "key", "oauth"]},
+            {"field": "$request.auth_age", "lte": 300},
+            {"field": "$actor.owner", "eq": true}
+          ]}
+        },
+        {
+          "key": "owners-enable",
+          "then": {"effect": "allow"},
+          "when": {"all": [
             {"field": "$request.action", "eq": "enable"},
-            {"field": "$old.disabled_at", "ne": null}
+            {"field": "$old.disabled_at", "ne": null},
+            {"field": "$request.kind", "eq": "person"},
+            {"not": {"field": "$actor.via", "intersects": {"ref": "$actor.via"}}}, {"field": "$request.token", "in": ["session", "access", "key", "oauth"]},
+            {"field": "$request.auth_age", "lte": 300},
+            {"field": "$actor.owner", "eq": true}
           ]}
         },
         {
@@ -120,11 +134,22 @@
     "table": {
       "rows": [
         {
-          "key": "owners-invite",
+          "key": "owners-read-invitations",
           "then": {"effect": "allow"},
           "when": {"all": [
             {"field": "$actor.owner", "eq": true},
-            {"field": "$request.action", "in": ["get", "list", "create", "revoke"]}
+            {"field": "$request.action", "in": ["get", "list"]}
+          ]}
+        },
+        {
+          "key": "owners-invite",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["create", "revoke"]},
+            {"field": "$request.kind", "eq": "person"},
+            {"not": {"field": "$actor.via", "intersects": {"ref": "$actor.via"}}}, {"field": "$request.token", "in": ["session", "access", "key", "oauth"]},
+            {"field": "$request.auth_age", "lte": 300},
+            {"field": "$actor.owner", "eq": true}
           ]}
         }
       ]

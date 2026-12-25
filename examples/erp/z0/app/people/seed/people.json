@@ -80,7 +80,8 @@
  {"key":"nudge-flow-reads","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-trial-nudge"}},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}},
  {"key":"end-flow","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-trial-end"}},{"field":"$request.action","in":["get","list","expire"]}]},"then":{"effect":"allow"}}]}},
 {"name":"people-invitation","resource":"invitation","extend":true,"table":{"rows":[
- {"key":"owners-invite","when":{"all":[{"field":"$actor.owner","eq":true},{"field":"$request.action","in":["get","list","create","revoke"]}]},"then":{"effect":"allow"}},
+ {"key":"owners-read-invitations","when":{"all":[{"field":"$actor.owner","eq":true},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}},
+ {"key":"owners-invite","when":{"all":[{"field":"$request.action","in":["create","revoke"]},{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]},{"field":"$request.auth_age","lte":300},{"field":"$actor.owner","eq":true}]},"then":{"effect":"allow"}},
  {"key":"people-hire-invites","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},
  {"key":"people-hire-waits","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-hire"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow","fields":["status"]}},
  {"key":"people-offboard-uninvites","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-offboard"}},{"field":"$request.action","in":["get","revoke"]}]},"then":{"effect":"allow"}}]}},
