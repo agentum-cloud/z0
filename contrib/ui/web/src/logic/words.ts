@@ -69,7 +69,8 @@ export interface TableWords {
 }
 
 type Json = Readonly<Record<string, unknown>>
-const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value) && numberOf(value) === undefined
+/** A JSON object, and not a number that was kept as its text. */
+export const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value) && numberOf(value) === undefined
 const listOf = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : [])
 
 /** The digits of a number as the rule has them; a number JavaScript cannot hold is an object that is written as it was (the SDK's `parseJson`). */
@@ -834,7 +835,7 @@ function notesOf(place: Place, said: Phrase): readonly Note[] {
 }
 
 /** One row of a rule in words, with what the inputs are that it calls by their names. */
-export function rowWords(row: Json, inputs: ReadonlyMap<string, unknown>, resource: string | undefined, terms: Terms): RowWords {
+function rowWords(row: Json, inputs: ReadonlyMap<string, unknown>, resource: string | undefined, terms: Terms): RowWords {
   const place: Place = { terms, resource: resource ?? '', ruled: resource ?? '', counted: false, inputs }
   const { key, when, then, anonymous, ...rest } = row
   const text = typeof key === 'string' ? key : JSON.stringify(key ?? null)

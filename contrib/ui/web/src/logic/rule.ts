@@ -1,16 +1,16 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// What is different between two versions of a rule, row by row. A row is known by its key, so one that is moved is the same row, and a row reads otherwise when
-// an input it reads is another one.
+// What is different between two versions of a rule, line by line: the exact list of what changes (exact.ts), each part of it under the line it is of, beside the
+// words of that line. A row is known by its key, so one that is moved is the same row, and a row changes when an input it reads is another one.
 import { t } from '../i18n'
 import { type Doc, canonicalJson } from '../sdk'
 import type { Names } from './actors'
 import { member, textOf } from './fields'
-import { hides } from './hides'
-import { look, reveal } from './looks'
+import { type Leaf, exactly } from './exact'
+import { reveal } from './looks'
 import { type Pair, sideOf } from './shown'
-import { type IdPart, type Note, type Phrase, type RowWords, type TableWords, type Terms, inputNamed, inputsIn, inputsOf, outputsOf, plain, rowWords, rowsIn, tableWords } from './words'
+import { type IdPart, type Note, type Phrase, type RowWords, type TableWords, type Terms, inputNamed, inputsIn, inputsOf, outputsOf, rowsIn, tableWords } from './words'
 
 interface Changed {
   readonly key: string
@@ -19,8 +19,8 @@ interface Changed {
   readonly after?: RowWords | undefined
   /** Where a new row stands, in a table where that matters: "before Large". */
   readonly place?: string | undefined
-  /** Something in it is not the same, and reads as if it were. */
-  readonly hidden: boolean
+  /** What changes in it, from the row on, and in the inputs it reads. */
+  readonly leaves: readonly Leaf[]
 }
 
 /** What else is another: the order of the rows where it matters, how one is chosen, what a row can give, what there is when none fits, the inputs that no row reads, and what no words were found for. */
@@ -28,8 +28,7 @@ interface Rest {
   readonly what: 'order' | 'hit' | 'outputs' | 'default' | 'unread' | 'other'
   readonly before: Phrase
   readonly after: Phrase
-  /** As of a row. */
-  readonly hidden: boolean
+  readonly leaves: readonly Leaf[]
 }
 
 export interface TableChange {
@@ -37,68 +36,48 @@ export interface TableChange {
   /** How many rows stay as they are. */
   readonly same: number
   readonly rest: readonly Rest[]
-}
-
-/** A row and every input it reads, as one text that is the same for two that say the same. */
-function signs(table: unknown): ReadonlyMap<string, string> {
-  const inputs = inputsIn(table)
-  return new Map(rowsIn(table).map((row) => [String(row['key']), canonicalJson({ row, inputs: Object.fromEntries(inputsOf(inputs, row).map((name) => [name, inputs.get(name)])) })]))
+  /** What stands in another order where the order says nothing: the rows of a permission, the inputs. */
+  readonly turned: readonly Leaf[]
 }
 
 const partOf = (table: unknown, name: string): unknown => (typeof table === 'object' && table !== null ? member(table, name) : undefined)
 const isOther = (a: unknown, b: unknown): boolean => canonicalJson(a ?? null) !== canonicalJson(b ?? null)
 const NONE: Phrase = []
+const NONE_OF: readonly Leaf[] = []
 const raw = (value: unknown): Phrase => (value === undefined ? NONE : [{ kind: 'raw', text: reveal(JSON.stringify(value)) }])
 
-/** What of a table no comparison below looks at: what has another member than a table has, and rows that are none or have a key twice. */
-function odd(table: unknown): unknown {
-  const [rows, all] = [partOf(table, 'rows'), rowsIn(table)]
-  const more = typeof table === 'object' && table !== null ? Object.entries(table).filter(([name]) => !['hit', 'inputs', 'outputs', 'default', 'rows'].includes(name)) : [['', table ?? null] as const]
-  const strange = (Array.isArray(rows) ? rows.length : 0) !== all.length || new Set(all.map((row) => row['key'])).size !== all.length
-  return more.length === 0 && !strange ? undefined : [Object.fromEntries(more), strange ? rows : null]
-}
+/** What there is before the first version of a rule: a permission refuses everything, and a table of values has nothing. */
+const BARE = { hit: 'PRIORITY', inputs: [], outputs: [{ name: 'effect', values: ['deny', 'allow'] }], default: { effect: 'deny' }, rows: [] }
+const EMPTY = { inputs: [], rows: [] }
 
-/** The inputs of a table that no row reads. */
-function unread(table: unknown): ReadonlyMap<string, unknown> {
+/** The rows of a table by their keys, each with the names of the inputs it reads. */
+function readsOf(table: unknown): ReadonlyMap<string, readonly string[]> {
   const inputs = inputsIn(table)
-  const read = new Set(rowsIn(table).flatMap((row) => inputsOf(inputs, row)))
-  return new Map([...inputs].filter(([name]) => !read.has(name)))
-}
-
-/** Whether two of anything hide something from each other, asked from both sides. */
-const hide = (a: unknown, b: unknown, read: (value: unknown) => string, key?: string): boolean => a !== undefined && b !== undefined && (hides(a, b, read, key) || hides(b, a, read, key))
-
-type Row = ReturnType<typeof rowsIn>[number]
-/** A row with the inputs of its table. */
-interface Held {
-  readonly row: Row
-  readonly inputs: ReadonlyMap<string, unknown>
-}
-
-/** How a row reads, with the inputs it calls by their names. */
-const reads = (row: unknown, inputs: ReadonlyMap<string, unknown>, resource: string | undefined, terms: Terms): string => {
-  const said = rowWords(row as Row, inputs, resource, terms)
-  return look([said.effect, plain(said.words), ...said.notes.map((note) => `${note.said} ${plain(note.words)}`)].join('\n'))
-}
-
-/** Whether a row that is another one has a part, in itself or in an input it reads, that is not the same and reads as if it were: a person who sees another part change would not learn of it. */
-function rowHides(a: Held, b: Held, resource: string | undefined, terms: Terms): boolean {
-  const [mine, theirs] = [inputsOf(a.inputs, a.row), inputsOf(b.inputs, b.row)]
-  const inputs = new Map([...b.inputs, ...mine.map((name) => [name, a.inputs.get(name)] as const)])
-  if (hides(a.row, b.row, (row) => reads(row, inputs, resource, terms))) return true
-  return mine.some((name) => theirs.includes(name) && hides(a.inputs.get(name), b.inputs.get(name), (value) => reads(a.row, new Map(inputs).set(name, value), resource, terms)))
+  return new Map(rowsIn(table).map((row) => [String(row['key']), inputsOf(inputs, row)]))
 }
 
 export function changeOf(before: unknown, after: unknown, resource: string | undefined, terms: Terms): TableChange {
-  const [was, will] = [signs(before), signs(after)]
-  const words = { before: tableWords(before, resource, terms), after: tableWords(after, resource, terms) }
+  const first = before ?? (resource === undefined ? EMPTY : BARE)
+  const leaves = exactly(first, after)
+  const told = new Set<Leaf>()
+  /** The part of the list that is said in one place. What no place takes is said at the end, so nothing of it is left out. */
+  const take = (is: (leaf: Leaf) => boolean): readonly Leaf[] => {
+    const mine = leaves.filter(is)
+    for (const leaf of mine) told.add(leaf)
+    return mine
+  }
+  const [was, will] = [readsOf(first), readsOf(after)]
+  const words = { before: tableWords(first, resource, terms), after: tableWords(after, resource, terms) }
   const row = (table: TableWords, key: string) => table.rows.find((one) => one.key === key)
   const keys = [...new Set([...was.keys(), ...will.keys()])]
-  const changed = keys.filter((key) => was.get(key) !== will.get(key))
+  const changed = keys.flatMap((key) => {
+    const reads: ReadonlySet<unknown> = new Set([...(was.get(key) ?? []), ...(will.get(key) ?? [])])
+    const mine = [...take(({ at }) => at[0] === 'rows' && at[1] === key).map((leaf) => ({ ...leaf, at: leaf.at.slice(2) })), ...take(({ at }) => at[0] === 'inputs' && reads.has(at[1]))]
+    return mine.length === 0 ? [] : [{ key, leaves: mine }]
+  })
 
   // in a permission a refusal wins, wherever it stands; in a table of values the first of the rows that fit gives the answer, or the first of those that rank alike
   const matters = resource === undefined && before !== undefined
-  const kept = (all: ReadonlyMap<string, string>) => [...all.keys()].filter((key) => was.has(key) && will.has(key))
   const order = [...will.keys()]
   const nameOf = (key: string | undefined) => (key === undefined ? '' : (row(words.after, key)?.name ?? key))
   const placeOf = (key: string): string | undefined => {
@@ -106,47 +85,40 @@ export function changeOf(before: unknown, after: unknown, resource: string | und
     const at = order.indexOf(key)
     return at === 0 ? t('rule.place-first') : at === order.length - 1 ? t('rule.place-last') : t('rule.place-between', { before: nameOf(order[at - 1]), after: nameOf(order[at + 1]) })
   }
-  const last = order.findLastIndex((key) => was.has(key))
-  const moved = matters && (kept(was).join(' ') !== kept(will).join(' ') || order.slice(0, last + 1).some((key) => !was.has(key)))
   const listed = (all: readonly RowWords[]): Phrase => all.flatMap((one, i): Phrase => [`${i === 0 ? '' : ', '}${String(i + 1)}. `, { kind: 'value', text: one.name }])
-
-  const spare = [unread(before), unread(after)] as const
-  const others = (inputs: ReadonlyMap<string, unknown>, table: unknown): Phrase => [...inputs.keys()].flatMap((name, i): Phrase => [...(i === 0 ? [] : ['; ']), ...inputNamed(inputsIn(table), name, resource, terms)])
-  const spareHides = [...spare[0]].some(([name, value]) => hide(value, spare[1].get(name), (one) => look(plain(inputNamed(new Map([...inputsIn(before), [name, one]]), name, resource, terms)))))
-  const differ = (what: Rest['what'], is: boolean, a: Phrase, b: Phrase, hidden = false): Rest[] => (is ? [{ what, before: a, after: b, hidden }] : [])
-  const of = (name: 'hit' | 'outputs' | 'default', say: (table: unknown) => Phrase) => {
-    const [a, b] = [partOf(before, name), partOf(after, name)]
-    return differ(name, isOther(a, b), before === undefined ? NONE : say(before), say(after), hide(a, b, (value) => look(plain(say({ ...(before as object), [name]: value }))), name))
+  const unread = (table: unknown): Phrase => {
+    const [inputs, read] = [inputsIn(table), new Set([...readsOf(table).values()].flat())]
+    return [...inputs.keys()].filter((name) => !read.has(name)).flatMap((name, i): Phrase => [...(i === 0 ? [] : ['; ']), ...inputNamed(inputs, name, resource, terms)])
   }
-  const held = (table: unknown, key: string): Held | undefined => {
-    const found = rowsIn(table).find((one) => String(one['key']) === key)
-    return found === undefined ? undefined : { row: found, inputs: inputsIn(table) }
-  }
-  const isHidden = (key: string): boolean => {
-    const [a, b] = [held(before, key), held(after, key)]
-    return a !== undefined && b !== undefined && (rowHides(a, b, resource, terms) || rowHides(b, a, resource, terms))
-  }
-  return {
-    rows: changed.map((key) => ({ key, before: row(words.before, key), after: row(words.after, key), place: placeOf(key), hidden: isHidden(key) })),
-    same: keys.length - changed.length,
-    rest: [
-      ...differ('order', moved, listed(words.before.rows), listed(words.after.rows)),
-      // (nothing is in force: every row is new, and what else a permission has is the same in all of them)
-      ...(before === undefined && resource !== undefined ? [] : [...of('hit', (table) => tableWords(table, resource, terms).pick ?? raw(partOf(table, 'hit'))), ...of('outputs', outputsOf), ...of('default', (table) => tableWords(table, resource, terms).otherwise ?? raw(partOf(table, 'default')))]),
-      ...differ('unread', isOther(Object.fromEntries(spare[0]), Object.fromEntries(spare[1])), others(spare[0], before), others(spare[1], after), spareHides),
-      ...differ('other', isOther(before === undefined ? undefined : odd(before), odd(after)), before === undefined ? NONE : raw(odd(before)), raw(odd(after))),
-    ],
-  }
-}
-
-/** What a change shows, side by side, for the one place that says whether a person has been shown it (shown.ts): each row, what each input in it is, and the rest. */
-export function pairsOf(change: TableChange, names: Names): readonly Pair[] {
-  const side = (row: RowWords | undefined, place?: string) => (row === undefined ? undefined : sideOf([[row.effect], row.words, ...(place === undefined ? [] : [[place]]), ...row.notes.flatMap((note) => [[note.said], note.words])], names))
-  return [
-    ...change.rows.map(({ before, after, place, hidden }) => ({ now: side(before), after: side(after, place), hidden })),
-    ...change.rest.map(({ before, after, hidden }) => ({ now: sideOf([before], names), after: sideOf([after], names), hidden })),
+  const isOrder = (of: string) => ({ at, order: is }: Leaf) => is === true && at.length === 1 && at[0] === of
+  const differ = (what: Rest['what'], mine: readonly Leaf[], a: Phrase, b: Phrase): Rest[] => (mine.length === 0 ? [] : [{ what, before: a, after: b, leaves: mine }])
+  const of = (name: 'hit' | 'outputs' | 'default', say: (table: unknown) => Phrase) => differ(name, take(({ at }) => at[0] === name), first === EMPTY ? NONE : say(first), say(after))
+  const moved = matters ? take(isOrder('rows')) : NONE_OF
+  const turned = take((leaf) => isOrder('inputs')(leaf) || (!matters && isOrder('rows')(leaf)))
+  const rest = [
+    ...differ('order', moved, listed(words.before.rows), listed(words.after.rows)),
+    ...of('hit', (table) => tableWords(table, resource, terms).pick ?? raw(partOf(table, 'hit'))),
+    ...of('outputs', outputsOf),
+    ...of('default', (table) => tableWords(table, resource, terms).otherwise ?? raw(partOf(table, 'default'))),
+    ...differ('unread', take((leaf) => leaf.at[0] === 'inputs' && typeof leaf.at[1] === 'string' && !told.has(leaf)), unread(first), unread(after)),
   ]
+  const other = leaves.filter((leaf) => !told.has(leaf))
+  return {
+    rows: changed.map(({ key, leaves: mine }) => ({ key, before: row(words.before, key), after: row(words.after, key), place: placeOf(key), leaves: mine })),
+    // (rows that have no key each cannot be told apart, and what changes in them is among the rest)
+    same: other.some(({ at }) => at[0] === 'rows') ? 0 : keys.length - changed.length,
+    rest: [...rest, ...differ('other', other, NONE, NONE)],
+    turned,
+  }
 }
+
+/** What a line that changes says, side by side, for the one place that knows whether a person has been shown it (shown.ts): the row, and what each input in it is. */
+export function pairOf({ before, after, place }: Changed, names: Names): Pair {
+  const side = (row: RowWords | undefined, more: readonly Phrase[] = []) => (row === undefined ? undefined : sideOf([[row.effect], row.words, ...more, ...row.notes.flatMap((note) => [[note.said], note.words])], names))
+  return { now: side(before), after: side(after, place === undefined ? [] : [[place]]) }
+}
+/** The same of one of the rest. */
+export const pairOfRest = ({ before, after }: Rest, names: Names): Pair => ({ now: sideOf([before], names), after: sideOf([after], names) })
 
 /** The inputs that both sides call by their name and that are not the same in them. */
 function differing(before: RowWords | undefined, after: RowWords | undefined): readonly (readonly [Note, Note])[] {

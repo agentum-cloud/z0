@@ -184,6 +184,14 @@ export const SCREENS: readonly Screen[] = [
     },
   },
   {
+    name: 'a request for a change that reads alike',
+    part: 'main',
+    show: async (page) => {
+      await open(page, 'bob', await askAlike(page))
+      await expect(page.getByText('when.all[1].gt')).toBeVisible()
+    },
+  },
+  {
     name: 'the question why a request is rejected, open',
     show: async (page) => {
       await open(page, 'bob', await askFor(page, await newVersion(page, RULE, NOBODY, 'The auditors read the products')))
@@ -224,6 +232,12 @@ export const SCREENS: readonly Screen[] = [
     },
   },
 ]
+
+/** A version whose words are those of the one in force, for a comparison is written the other way round, and the request to put it in force. */
+export async function askAlike(page: Page): Promise<string> {
+  const version = await newVersion(page, 'quote', { was: '{"field":"discount_pct","gt":10}', will: '{"not":{"field":"discount_pct","lte":10}}' }, 'The same, written in another way')
+  return askFor(page, version)
+}
 
 /** The version that bob has approved, with the button that puts it in force. */
 async function showApproved(page: Page): Promise<void> {

@@ -63,6 +63,19 @@ const PICTURES: Readonly<Record<string, Screen['show']>> = {
     await open(page, 'bob', (await asked(page)).request)
     await expect(page.getByRole('button', { name: 'Approve' })).toBeVisible()
   },
+  'approval-exact': async (page) => {
+    await open(page, 'bob', (await asked(page)).request)
+    await page.getByRole('button', { name: /^Exactly/ }).first().click()
+  },
+  'approval-alike': screen('a request for a change that reads alike'),
+  'approval-new-line': async (page, watch) => {
+    await screen('a request to put a version in force')(page, watch)
+    await page.getByRole('button', { name: 'Exactly as it is written' }).click()
+  },
+  'approval-values': async (page) => {
+    await open(page, 'lee', await ask(page, 'kim', 'patch_quote', await quoteOf(page, 25), { discount_pct: 20, subject: 'Thirty tables for the hotel' }))
+    await page.getByRole('button', { name: /^Exactly/ }).click()
+  },
   'approval-record': async (page) => {
     await open(page, 'lee', await ask(page, 'kim', 'approve_quote', await quoteOf(page, 25)))
     await expect(page.getByText('It sets “Status” to “Approved”.')).toBeVisible()

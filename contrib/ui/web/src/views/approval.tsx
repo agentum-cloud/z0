@@ -8,6 +8,7 @@ import { UserCheck } from 'lucide-react'
 import { use, useMemo, useSyncExternalStore } from 'react'
 import { FOOT } from '../components/actions'
 import { Actors, Maker, Named } from '../components/actor'
+import { Exactly } from '../components/exact'
 import { FieldValue } from '../components/field-value'
 import { Link } from '../components/link'
 import { Notice } from '../components/notice'
@@ -28,13 +29,14 @@ import { type Asked, REQUESTS, VOTES, type Vote, askedOf, createOf, isActivate, 
 import { type Operation, useResource } from '../logic/catalogue'
 import { changesOf, latest, versionOf } from '../logic/changes'
 import { useHypermedia } from '../logic/client'
+import { type Leaf, exactly, patched } from '../logic/exact'
 import { type Name, SHORT, clip, exactValue, fieldLabel, fieldOf, hasMember, isEnum, member, recordSections, spaced, textOf, words } from '../logic/fields'
 import { useLoad } from '../logic/load'
 import { type Labels, nameOfRecord } from '../logic/names'
 import { labelOf, refOf, useLabels, useRefLabels } from '../logic/refs'
 import { type ApprovalRead, type ApprovalsRead, isUnread, nameOf, readApproval, readApprovals } from '../logic/rule-read'
 import { runnerOf } from '../logic/run'
-import { PENDING, type Shown, type Side, blind, shownOf } from '../logic/shown'
+import { PENDING, type Shown, type Side, blind, isVague, shownOf } from '../logic/shown'
 import { useTitle } from '../logic/title'
 import { type Doc, type FieldDoc, isWrite } from '../sdk'
 import { Facts, Gone, NO_FIELDS } from './Record'
@@ -96,16 +98,22 @@ interface Value {
   readonly hidden: boolean
   readonly now: Side | undefined
   readonly after: Side
+  readonly leaves: readonly Leaf[]
 }
 
+const NO_NAMES: ReadonlyMap<string, string> = new Map()
 /** A value of a document as a person reads it: the name of the record of a Ref, or the value itself. */
 function sideOfValue(field: FieldDoc, doc: Doc, labels: Labels): Side {
   const ref = refOf(field, doc)
   const value = member(doc, field.name)
-  if (ref === undefined) return { text: value === null || value === undefined ? t('value.none') : isEnum(field) ? words(exactValue(field, value)) : exactValue(field, value), unseen: [], raw: [], pending: false }
+  if (ref === undefined) return { text: value === null || value === undefined ? t('value.none') : isEnum(field) ? words(exactValue(field, value)) : exactValue(field, value), named: NO_NAMES, unseen: [], raw: false, pending: false }
   const label = labelOf(labels, ref.href, ref.id)
-  return { text: label.state === 'known' ? label.text : t('ref.unavailable'), unseen: label.state === 'unavailable' ? [ref.id] : [], raw: [], pending: label.state === 'pending' }
+  const text = label.state === 'known' ? label.text : t('ref.unavailable')
+  return { text, named: new Map([[ref.id, text]]), unseen: label.state === 'unavailable' ? [ref.id] : [], raw: false, pending: label.state === 'pending' }
 }
+
+/** The values that are not the same after it, but for the hidden ones, of which there is nothing to compare. */
+const changing = (values: readonly Value[]): readonly Value[] => values.filter(({ hidden, leaves }) => !hidden && leaves.length > 0)
 
 /** What a request of a write would send and do. */
 interface Sends {
@@ -123,7 +131,11 @@ function useSends(asked: Asked, record: Doc | undefined): Sends {
   const known = resource === undefined || resource === 'failed' ? undefined : resource
   const operation = known?.operations.get(asked.operation)
   const fields = useMemo(() => [...(operation?.fields ?? []), ...(record?._fields ?? [])], [operation, record])
-  const sent = useMemo(() => ({ ...asked.input, _links: {} }), [asked.input])
+  const sent = useMemo(() => {
+    // (an edit is merged into what a value of this type holds, and what it leaves out of it stays)
+    const merged = operation?.name !== 'patch' || record === undefined ? [] : Object.entries(asked.input).flatMap(([name, value]) => (fieldOf(fields, name).type === 'json' ? [[name, patched(member(record, name), value)] as const] : []))
+    return { ...asked.input, ...Object.fromEntries(merged), _links: {} }
+  }, [asked.input, operation, fields, record])
   const labels = useRefLabels(
     fields,
     useMemo(() => (record === undefined ? [sent] : [sent, record]), [sent, record]),
@@ -140,10 +152,10 @@ function useSends(asked: Asked, record: Doc | undefined): Sends {
     const values = [...Object.keys(asked.input), ...gone.map(({ name }) => name)].map((name): Value => {
       const field = fieldOf(fields, name)
       const hidden = field.writeOnly === true || (member(sent, name) === true && field.type !== 'bool' && field.type !== 'json')
-      return { field, hidden, now: record !== undefined && hasMember(record, name) ? sideOfValue(field, record, labels) : undefined, after: sideOfValue(field, sent, labels) }
+      const leaves: readonly Leaf[] = hidden ? [{ at: [name], sealed: true }] : exactly(record !== undefined && hasMember(record, name) ? member(record, name) : undefined, Object.hasOwn(sent, name) ? member(sent, name) : undefined, [name])
+      return { field, hidden, leaves, now: record !== undefined && hasMember(record, name) ? sideOfValue(field, record, labels) : undefined, after: sideOfValue(field, sent, labels) }
     })
-    const isSame = ({ field: { name } }: Value) => record !== undefined && JSON.stringify(member(record, name)) === JSON.stringify(member(sent, name))
-    const shown = resource === undefined ? PENDING : operation === undefined ? blind('operation') : untold.length > 0 ? blind('untold', { fields: untold.map((field) => `“${fieldLabel(field)}”`).join(', ') }) : shownOf(values.filter((value) => !value.hidden && !isSame(value)))
+    const shown = resource === undefined ? PENDING : operation === undefined ? blind('operation') : untold.length > 0 ? blind('untold', { fields: untold.map((field) => `“${fieldLabel(field)}”`).join(', ') }) : shownOf(changing(values))
     return { operation, values, sets: operation?.sets === undefined ? undefined : fieldOf(known?.fields ?? [], operation.sets), sent, labels, shown }
   }, [asked.input, resource, known, operation, fields, record, sent, labels])
 }
@@ -153,24 +165,27 @@ function Values({ of: { values, sent, labels, shown }, record }: { of: Sends; re
   if (values.length === 0) return null
   if (shown === PENDING) return <Skeleton className="h-16 w-full" /> // (which of them are hidden is not known yet)
   return (
-    <dl className="flex flex-col gap-3 text-sm">
-      {values.map(({ field, hidden, now, after }) => (
-        <div key={field.name} className="flex min-w-0 flex-col gap-1 wrap-anywhere">
-          <dt className="text-muted-foreground">
-            <bdi>{fieldLabel(field)}</bdi>
-          </dt>
-          <dd>
-            {hidden ? t('approval.hidden') : <ValueOf field={field} doc={sent} labels={labels} side={after} />}
-            {record !== undefined && now !== undefined && !hidden && (
-              <span className="text-muted-foreground">
-                {` ${t('approval.instead-of')} `}
-                <ValueOf field={field} doc={record} labels={labels} side={now} />
-              </span>
-            )}
-          </dd>
-        </div>
-      ))}
-    </dl>
+    <>
+      <dl className="flex flex-col gap-3 text-sm">
+        {values.map(({ field, hidden, now, after }) => (
+          <div key={field.name} className="flex min-w-0 flex-col gap-1 wrap-anywhere">
+            <dt className="text-muted-foreground">
+              <bdi>{fieldLabel(field)}</bdi>
+            </dt>
+            <dd>
+              {hidden ? t('approval.hidden') : <ValueOf field={field} doc={sent} labels={labels} side={after} />}
+              {record !== undefined && now !== undefined && !hidden && (
+                <span className="text-muted-foreground">
+                  {` ${t('approval.instead-of')} `}
+                  <ValueOf field={field} doc={record} labels={labels} side={now} />
+                </span>
+              )}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <Exactly of={values.flatMap(({ leaves }) => leaves)} open={changing(values).some(isVague)} />
+    </>
   )
 }
 

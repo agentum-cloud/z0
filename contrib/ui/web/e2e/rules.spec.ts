@@ -4,7 +4,7 @@
 // The rules and the approvals of examples/erp, which two owners change together: one asks, the other reads what would change and says yes on a phone, and the
 // first puts it in force. Every screen of it is looked at (looks.ts) and every control on it pressed.
 import type { Browser, Locator, Page } from '@playwright/test'
-import { SCREENS, ask, call, newVersion, open, quoteOf, settled, showRefused, title, vote } from './erp'
+import { SCREENS, ask, askAlike, call, newVersion, open, quoteOf, settled, showRefused, title, vote } from './erp'
 import { lookAtAll } from './looks'
 import { expect, pressEveryControl, test } from './page'
 
@@ -85,6 +85,17 @@ test('a version is put in force by two owners, and the one before it again the s
   await yes(page, 'Go back to this')
   await expect(page.getByText('This version is in force.')).toBeVisible()
   await bob.context().close()
+})
+
+test('a change that reads alike has its exact list open, and a yes', async ({ page }) => {
+  await open(page, 'bob', await askAlike(page))
+  const list = change(page).getByRole('button', { name: 'Exactly: 3 values change' })
+  await expect(list).toHaveAttribute('aria-expanded', 'true')
+  await expect(change(page).getByRole('listitem').filter({ hasText: 'when.all[1].not' })).toContainText('nothing → {"field": "discount_pct", "lte": 10}')
+  await button(page, 'Approve').click()
+  await expect(page.getByText('You approved it.')).toBeVisible()
+  await list.click() // (whoever has read it puts it away)
+  await expect(change(page).getByRole('listitem')).toHaveCount(0)
 })
 
 test('a request about a record that has changed since has no yes, and says why', async ({ page }) => {

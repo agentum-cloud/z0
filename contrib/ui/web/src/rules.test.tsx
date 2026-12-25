@@ -9,7 +9,7 @@ import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import golden from '../../testdata/config.golden.json'
 import { standInForABrowser } from './__fixtures__/browser'
-import { INPUTS, atomsIn, generator, isObject, neighbours, put } from './__fixtures__/grammar'
+import { INPUTS, generator, isObject, neighbours } from './__fixtures__/grammar'
 import { type Answer, type Asked, collectionOf, problemOf, serve } from './__fixtures__/service'
 import { App } from './app'
 import type { UIConfig } from './config'
@@ -20,6 +20,8 @@ const uuid = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000
 const [ME, BOB, RULE, QUOTE, REQUEST] = [uuid(1), uuid(2), uuid(3), uuid(4), uuid(5)]
 /** Two customers of one name, and one that nobody here may see; two people of one name, and two more that nobody here may see. */
 const [ACME, ACME_TOO, HIDDEN, HIDDEN_TOO, BOB_TOO, STRANGER, STRANGER_TOO] = [uuid(41), uuid(42), uuid(43), uuid(44), uuid(45), uuid(46), uuid(47)]
+/** One more of that name, whose id begins as bob’s does. */
+const BOB_ALIKE = BOB.replace(/0$/, '1')
 const [FIRST, SECOND, THIRD] = [uuid(11), uuid(12), uuid(13)]
 const [NOW, LATER, BEFORE] = [new Date().toISOString(), new Date(Date.now() + 86_400_000).toISOString(), new Date(Date.now() - 1000).toISOString()]
 
@@ -110,7 +112,7 @@ function open(path: string, { rule: aRule, versions = [], quote: aQuote, request
       case '/catalogue.json':
         return { body: { ...CATALOGUE, operations: CATALOGUE.operations.filter(({ resource }) => [null, resource].includes(a.query.get('resource'))) } }
       case '/users':
-        return collectionOf('/users', [{ name: 'name', type: 'string', title: true }], [{ id: BOB, name: 'Bob' }, { id: BOB_TOO, name: 'Bob' }])
+        return collectionOf('/users', [{ name: 'name', type: 'string', title: true }], [{ id: BOB, name: 'Bob' }, { id: BOB_TOO, name: 'Bob' }, { id: BOB_ALIKE, name: 'Bob' }])
       case '/customers':
         return collectionOf('/customers', [{ name: 'name', type: 'string', title: true }], [{ id: ACME, name: 'Acme' }, { id: ACME_TOO, name: 'Acme' }])
       case '/quotes':
@@ -220,8 +222,8 @@ describe('a version', () => {
     expect(names(change)).toEqual(['Discount overchanged', 'Staff readstaken away', 'No botsnew'])
     const [changed, gone, added] = within(change).getAllByRole('definition').map((one) => one.textContent)
     expect(changed).toMatch(/^NowRefused when.*is above 10.*AfterRefused when.*is above 15/)
-    expect(gone).toMatch(/^NowAllowed when.*AfterThere is no such line any more\.$/)
-    expect(added).toMatch(/^NowThere is no such line\.AfterRefused when.*an AI asks to approve a quote$/)
+    expect(gone).toMatch(/^NowAllowed when.*AfterThere is no such line any more\.Exactly as it is written$/)
+    expect(added).toMatch(/^NowThere is no such line\.AfterRefused when.*an AI asks to approve a quoteExactly as it is written$/)
     expect(change.textContent).toContain('1 other line stays as it is.')
   })
 
@@ -472,6 +474,8 @@ async function drawn(): Promise<{ readonly approve: boolean; readonly why: strin
   const side = (when: string) => [...document.querySelectorAll(`[data-side=${when}]`)].map((one) => one.textContent.replace(/^(Now|After)/, '')).join('|')
   return { approve: screen.queryByRole('button', { name: 'Approve' }) !== null, why: screen.queryByRole('note')?.textContent ?? '', now: side('now'), after: side('after') }
 }
+/** The exact lists that are open, each of their lines. */
+const exact = () => [...document.querySelectorAll('[data-exact] li')].map((one) => one.textContent)
 /** What bob’s request to put a table in the place of another shows to somebody else. */
 async function shows(before: object, after: object, more: object = {}) {
   cleanup()
@@ -481,10 +485,8 @@ async function shows(before: object, after: object, more: object = {}) {
 
 describe('nobody approves what they were not shown', () => {
   const UNSEEN = 'This names somebody or something you may not see, so the page cannot show you what would change, and you cannot approve it here.'
-  const ALIKE = 'Something changes that looks the same before and after, so the page cannot show you what, and you cannot approve it here.'
   /** Nothing is said where there is a yes. */
-  const ALIKE_NOT = ''
-  const RAW = 'A part of this is written in a way the page has no words for, so you cannot approve it here.'
+  const YES = ''
   const of = (...when: object[]) => tableOf(deny('line', { all: [asks('approve'), ...when] }), reads)
   const customer = (id: string) => ({ field: 'customer_id', eq: id })
 
@@ -500,11 +502,34 @@ describe('nobody approves what they were not shown', () => {
     ['another person they may not see', of({ field: '$actor.id', eq: STRANGER }), of({ field: '$actor.id', eq: STRANGER_TOO }), UNSEEN],
     ['such a person and, beside them, something they see', of({ field: '$actor.id', eq: STRANGER }, { field: 'discount_pct', gt: 1 }), of({ field: '$actor.id', eq: STRANGER_TOO }, { field: 'discount_pct', gt: 2 }), UNSEEN],
     ['a line for somebody they may not see', tableOf(reads), of({ field: '$actor.id', eq: STRANGER }), UNSEEN],
-    ['a shape with no words', of({ field: 'discount_pct', gt: 1 }), of({ field: 'discount_pct', sounds_like: 'ten' }), RAW],
-    ['something written in another way that reads the same', of({ field: 'discount_pct', gt: 1 }), of({ not: { field: 'discount_pct', lte: 1 } }), ALIKE],
   ])('has no yes for %s, and says why; a no can be given', async (_, before, after, why) => {
     const page = await shows(before, after)
     expect([page.approve, page.why]).toEqual([false, why])
+  })
+
+  it.each<[string, object, object, readonly string[]]>([
+    ['a shape with no words', of({ field: 'discount_pct', gt: 1 }), of({ field: 'discount_pct', sounds_like: 'ten' }), ['when.all[1].gt: 1 → nothing', 'when.all[1].sounds_like: nothing → "ten"']],
+    ['something written in another way that reads the same', of({ field: 'discount_pct', gt: 1 }), of({ not: { field: 'discount_pct', lte: 1 } }), ['when.all[1].field: "discount_pct" → nothing', 'when.all[1].gt: 1 → nothing', 'when.all[1].not: nothing → {"field": "discount_pct", "lte": 1}']],
+    ['two people whose names and whose ids begin alike', of({ field: 'discount_pct', gt: 1 }, { field: '$actor.id', in: [BOB, BOB_ALIKE] }), of({ field: 'discount_pct', gt: 2 }, { field: '$actor.id', in: [BOB_ALIKE, BOB] }), ['when.all[1].gt: 1 → 2', `when.all[2].in[0]: "${BOB}" → "${BOB_ALIKE}"`, `when.all[2].in[1]: "${BOB_ALIKE}" → "${BOB}"`]],
+  ])('has the exact list open for %s, and a yes', async (_, before, after, list) => {
+    const page = await shows(before, after)
+    expect([page.approve, page.why, exact()]).toEqual([true, YES, list])
+  })
+
+  it('has the count of what changes in sight, and the list behind it, where the words say it', async () => {
+    await shows(of({ field: 'discount_pct', gt: 10 }), of({ field: 'discount_pct', gt: 15 }))
+    const count = screen.getByRole('button', { name: 'Exactly: 1 value changes' })
+    expect(exact()).toEqual([])
+    fireEvent.click(count)
+    expect(exact()).toEqual(['when.all[1].gt: 10 → 15'])
+    fireEvent.click(count)
+    expect(exact()).toEqual([])
+  })
+
+  it('has a new line as it is written, whole', async () => {
+    await shows(tableOf(reads), tableOf(reads, over(10)))
+    fireEvent.click(screen.getByRole('button', { name: 'Exactly as it is written' }))
+    expect(exact()).toEqual(['{"key": "discount-over", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "in": ["approve"]}, {"field": "discount_pct", "gt": 10}]}}'])
   })
 
   it('two people they may not see are not one', async () => {
@@ -534,14 +559,23 @@ describe('nobody approves what they were not shown', () => {
     expect(pages[0]?.after).not.toBe(pages[1]?.after)
   })
 
-  it.each<[string, object, Json, string]>([
-    ['a customer they may not see', { customer_id: HIDDEN }, { customer_id: HIDDEN_TOO }, UNSEEN],
-    ['two of one name', { customer_id: ACME }, { customer_id: ACME_TOO }, ALIKE],
-    ['an instant that is not another one to the second', { due_at: '2026-12-25T07:00:00Z' }, { due_at: '2026-12-25T08:00:00+01:00' }, ALIKE],
-  ])('nor has a request about a record with %s in the place of another', async (_, more, input, why) => {
+  it.each<[string, object, Json, string, readonly string[]]>([
+    ['a customer they may not see', { customer_id: HIDDEN }, { customer_id: HIDDEN_TOO }, UNSEEN, [`customer_id: "${HIDDEN}" → "${HIDDEN_TOO}"`]],
+    ['two of one name', { customer_id: ACME }, { customer_id: ACME_TOO }, YES, [`customer_id: "${ACME}" → "${ACME_TOO}"`]],
+    ['an instant that is not another one to the second', { due_at: '2026-12-25T07:00:00Z' }, { due_at: '2026-12-25T08:00:00+01:00' }, YES, ['due_at: "2026-12-25T07:00:00Z" → "2026-12-25T08:00:00+01:00"']],
+    ['a value nobody may see again beside one of the same look', { due_at: '2026-12-25T07:00:00Z' }, { code: true, due_at: '2026-12-25T07:00:00.0Z' }, YES, ['code: a new value, not shown', 'due_at: "2026-12-25T07:00:00Z" → "2026-12-25T07:00:00.0Z"']],
+  ])('a request about a record with %s in the place of another has the list open', async (_, more, input, why, list) => {
     open(`/approval_requests/${REQUEST}`, { quote: quote(more), requests: [request({ operation: 'patch_quote', input })] })
     const page = await drawn()
-    expect([page.approve, page.why]).toEqual([false, why])
+    expect([page.approve, page.why, exact()]).toEqual([why === YES, why, list])
+  })
+
+  it('an edit of a value with members is merged into it, which the page shows, and a list of what changes is of the outcome', async () => {
+    const fields = [...QUOTE_FIELDS, { name: 'extra', type: 'json' }]
+    open(`/approval_requests/${REQUEST}`, { quote: quote({ _fields: fields, extra: { a: 1, b: 2 } }), requests: [request({ operation: 'patch_quote', input: { extra: { a: 3, b: null } } })] })
+    expect((await drawn()).approve).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Exactly: 2 values change' }))
+    expect(exact()).toEqual(['extra.a: 1 → 3', 'extra.b: 2 → nothing'])
   })
 
   const patch = (more: object = {}) => ({ _controls: { patch: { method: 'PATCH', href: `/quotes/${QUOTE}`, type: 'application/merge-patch+json', ...more } } })
@@ -549,10 +583,10 @@ describe('nobody approves what they were not shown', () => {
     const input = { number: 'Q-15', status: 'submitted', discount_pct: 15, customer_id: ACME }
     const asked = { requests: [request({ operation: 'update_quote', input })] }
     const why = 'It would take away what these fields hold, and you may not see whether they hold anything: “Due at”. So you cannot approve it here.'
-    for (const [more, says] of [[{}, why], [patch({ writable: ['number'] }), why], [patch({ writable: ['number', 'due_at'] }), ALIKE_NOT], [patch(), ALIKE_NOT]] as const) {
+    for (const [more, says] of [[{}, why], [patch({ writable: ['number'] }), why], [patch({ writable: ['number', 'due_at'] }), YES], [patch(), YES]] as const) {
       open(`/approval_requests/${REQUEST}`, { ...asked, quote: quote({ customer_id: ACME, ...more }) })
       const page = await drawn()
-      expect([page.approve, page.why]).toEqual([says === ALIKE_NOT, says])
+      expect([page.approve, page.why]).toEqual([says === YES, says])
       cleanup()
     }
     // the same of an edit that empties it
@@ -572,7 +606,7 @@ describe('nobody approves what they were not shown', () => {
     expect((await part('What is asked for')).textContent).toMatch(/00:59.*instead of/)
   })
 
-  it('nor one whose operation the page cannot look up', async () => {
+  it('has no yes for one whose operation the page cannot look up', async () => {
     open(`/approval_requests/${REQUEST}`, { quote: quote(), requests: [request({ operation: 'approve_quot' })] })
     expect((await drawn()).approve).toBe(false)
     cleanup()
@@ -580,8 +614,7 @@ describe('nobody approves what they were not shown', () => {
     expect((await drawn()).why).toContain('The page cannot find out what this does')
   })
 
-  // Tables made by a seed: whatever one place of a condition is changed to, the two sides are not the same to a person, or there is no yes. And of two
-  // places the second is not hidden behind the first.
+  // Tables made by a seed: whatever one place of a condition is changed to, the exact list has it.
   const IDS = [ACME, ACME_TOO, HIDDEN, HIDDEN_TOO, BOB, BOB_TOO, STRANGER, STRANGER_TOO, ME]
   const TIMES = ['2026-12-25T07:00:00Z', '2026-12-25T07:00:59Z', '2026-12-25T07:00:59.5Z']
   const more = [
@@ -597,30 +630,6 @@ describe('nobody approves what they were not shown', () => {
   }
   const table = (when: object) => ({ ...tableOf(deny('line', when), reads), inputs: INPUTS })
 
-  it('holds for a change that looks the same beside one that does not', { timeout: 60_000 }, async () => {
-    const TURNED: Readonly<Record<string, string>> = { eq: 'ne', ne: 'eq', gt: 'lte', lte: 'gt', lt: 'gte', gte: 'lt', in: 'not_in', not_in: 'in', has: 'lacks', lacks: 'has' }
-    let tried = 0
-    for (let seed = 1; seed <= 240; seed++) {
-      const made = generator(seed, more)
-      const when = made.condition(3)
-      const all = atomsIn(when)
-      if (all.length < 2) continue
-      const [seen, alike] = [made.next(all.length), made.next(all.length)]
-      const [one, other] = [all[seen], all[alike]]
-      const { field, ...rest } = other?.atom ?? {}
-      const [[op, right] = ['', undefined]] = Object.entries(rest)
-      const turned = TURNED[op]
-      if (one === undefined || other === undefined || seen === alike || turned === undefined) continue
-      // the same comparison, written the other way round under a not; and beside it one that everybody sees
-      const [near] = neighbours(one.atom, made, others)
-      const after = put(put(when, one.path, near ?? { field: 'number', eq: 'another' }), other.path, { not: { field, [turned]: right } })
-      const page = await shows(table(when), table(after as object))
-      expect(page.approve, `${JSON.stringify(when)} and ${JSON.stringify(after)}`).toBe(false)
-      tried++
-    }
-    expect(tried).toBeGreaterThan(25)
-  })
-
   it.each([
     ['of no width', 'Acme', 'Ac\u200bme'],
     ['that is another space', 'An Phu', 'An\u00a0Phu'],
@@ -632,29 +641,26 @@ describe('nobody approves what they were not shown', () => {
     expect((await shows(tableOf(reads), after ?? {})).after).toContain('U+')
     cleanup()
     open(`/approval_requests/${REQUEST}`, { quote: quote({ number: plainText }), requests: [request({ operation: 'patch_quote', input: { number: odd } })] })
-    expect((await drawn()).why).toBe(ALIKE)
+    expect((await drawn()).approve).toBe(true)
+    expect(exact()).toHaveLength(1)
   })
 
-  it('holds for any two versions', { timeout: 60_000 }, async () => {
+  it('holds for any two versions: every one that is not the same has its list, and what takes the yes away is a name they may not see', { timeout: 60_000 }, async () => {
     const yes = { given: 0, taken: 0 }
-    for (let seed = 1; seed <= 60; seed++) {
+    for (let seed = 1; seed <= 90; seed++) {
       const made = generator(seed, more)
       const when = made.condition(2)
-      const near = neighbours(when, made, others)
-      const [a, b] = [made.pick(near), made.pick(near)]
-      if (!isObject(a) || !isObject(b)) continue
-      const page = await shows(table(when), table(a))
-      const said = `${JSON.stringify(when)} and ${JSON.stringify(a)}`
-      if (page.approve) expect(page.after, said).not.toBe(page.now)
-      else expect(page.why, said).toMatch(/you cannot approve it here/)
+      const near = made.pick(neighbours(when, made, others))
+      if (!isObject(near)) continue
+      const page = await shows(table(when), table(near))
+      const said = `${JSON.stringify(when)} and ${JSON.stringify(near)}`
+      expect(screen.queryByRole('button', { name: /^Exactly: \d+ values? changes?$/ }), said).not.toBeNull()
+      if (!page.approve) expect(page.why, said).toBe(UNSEEN)
+      if (page.after === page.now) expect(exact().length, said).toBeGreaterThan(0)
       yes[page.approve ? 'given' : 'taken']++
-      // one more place, in another part of the row
-      const [first, second] = [table({ all: [when, { field: 'number', eq: 'x' }] }), table({ all: [a, { field: 'number', eq: 'y' }] })]
-      const both = await shows(first, second)
-      if (both.approve) expect(both.after.replaceAll('“y”', '“x”'), said).not.toBe(both.now)
     }
     expect(yes.given).toBeGreaterThan(15)
-    expect(yes.taken).toBeGreaterThan(5)
+    expect(yes.taken).toBeGreaterThan(3)
   })
 })
 

@@ -11,10 +11,11 @@ import type { RuleChange } from '../logic/actions'
 import { type Names, useNames } from '../logic/actors'
 import { manyOf, useCatalogue, useFieldsOf } from '../logic/catalogue'
 import { spaced } from '../logic/fields'
-import { type TableChange, changeOf, idsOfChange, idsOfTable, notesOfChange, once, pairsOf } from '../logic/rule'
-import { type Shown, isAlike, shownOf } from '../logic/shown'
+import { type TableChange, changeOf, idsOfChange, idsOfTable, notesOfChange, once, pairOf, pairOfRest } from '../logic/rule'
+import { type Pair, type Shown, isVague, shownOf } from '../logic/shown'
 import { type IdPart, type Note, type Part, type Phrase, type RowWords, type TableWords, type Terms, plain, tableWords } from '../logic/words'
 import { Actors, Id, Named } from './actor'
+import { Exactly } from './exact'
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card'
 import { Skeleton } from './ui/skeleton'
 
@@ -233,7 +234,7 @@ export function useDifference(of: RuleChange | undefined, beside: readonly IdPar
   const terms = useTerms(resource, useMemo(() => (none ? NONE : [before, after]), [none, before, after]))
   const change = useMemo(() => (terms === undefined ? undefined : changeOf(before, after, resource, terms)), [terms, resource, before, after])
   const names = useNames(useMemo(() => [...beside, ...(change === undefined ? [] : idsOfChange(change))], [beside, change]))
-  return useMemo(() => (change === undefined ? undefined : { resource, change, names, shown: shownOf(pairsOf(change, names)) }), [change, names, resource])
+  return useMemo(() => (change === undefined ? undefined : { resource, change, names, shown: shownOf([...change.rows.map((one) => pairOf(one, names)), ...change.rest.map((one) => pairOfRest(one, names))]) }), [change, names, resource])
 }
 
 /** The heading of a difference, which says how much there is to read: on a phone it goes on under the buttons. */
@@ -264,9 +265,10 @@ function Side({ row, when, notes, place }: { row: RowWords | undefined; when: 'n
 }
 
 /** What is another when one table takes the place of the other, each row by its name, now and after; what stays is counted. */
-export function DifferenceOf({ of: { resource, change, names } }: { of: Difference }) {
-  const { rows, rest, same } = change
-  if (rows.length === 0 && rest.length === 0) return <p>{t('rule.no-difference')}</p>
+export function DifferenceOf({ of: { resource, change, names, shown } }: { of: Difference }) {
+  const { rows, rest, same, turned } = change
+  if (rows.length === 0 && rest.length === 0 && turned.length === 0) return <p>{t('rule.no-difference')}</p>
+  const isOpen = (pair: Pair) => shown.state !== 'pending' && isVague(pair)
   // (what an input is is said once on a page, where it is the same)
   const notes = rows.map(notesOfChange)
   const [common = NONE, before = NONE, after = NONE] = [notes.map(({ both }) => both), notes.map((row) => row.before), notes.map((row) => row.after)].map(once)
@@ -287,7 +289,9 @@ export function DifferenceOf({ of: { resource, change, names } }: { of: Differen
                   <Notes of={common[i] ?? NONE} />
                 </div>
               )}
-              {pairsOf({ rows: [row], rest: [], same: 0 }, names).some(isAlike) && <p className="text-muted-foreground sm:col-span-2">{t('rule.same-words')}</p>}
+              <div className="min-w-0 sm:col-span-2">
+                <Exactly of={row.leaves} open={isOpen(pairOf(row, names))} />
+              </div>
             </dd>
           </div>
         ))}
@@ -295,17 +299,26 @@ export function DifferenceOf({ of: { resource, change, names } }: { of: Differen
           <div key={one.what} className="flex min-w-0 flex-col gap-2">
             <dt className="font-medium">{t(`rule.rest-${one.what}`)}</dt>
             <dd className="grid gap-3 wrap-anywhere sm:grid-cols-2">
-              {SIDES.map((when) => (
+              {(one.what === 'other' ? NONE : SIDES).map((when) => (
                 <div key={when} data-side={when === 'before' ? 'now' : 'after'} className={cn('flex min-w-0 flex-col gap-1 border-l-3 pl-3', when === 'before' ? 'border-warning' : 'border-success')}>
                   <p className="text-xs text-muted-foreground">{t(when === 'before' ? 'rule.now' : 'rule.after')}</p>
                   <p className="first-letter:uppercase">{one[when].length === 0 ? t('rule.nothing') : <Sentence of={one[when]} />}</p>
                 </div>
               ))}
+              <div className="min-w-0 sm:col-span-2">
+                <Exactly of={one.leaves} open={isOpen(pairOfRest(one, names))} />
+              </div>
             </dd>
           </div>
         ))}
       </dl>
       {same > 0 && <p className="text-sm text-muted-foreground">{t('rule.same', { count: same })}</p>}
+      {turned.length > 0 && (
+        <div className="text-sm text-muted-foreground">
+          <p>{t('rule.turned')}</p>
+          <Exactly of={turned} open={false} />
+        </div>
+      )}
       {resource !== undefined && <p className="text-sm text-muted-foreground">{t('rule.empty')}</p>}
     </Named>
   )

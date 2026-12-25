@@ -3,7 +3,8 @@
 
 // The difference of two rules misses nothing: a person says yes to what they were shown.
 import { describe, expect, it } from 'vitest'
-import type { Doc } from '../sdk'
+import { type Doc, canonicalJson } from '../sdk'
+import { exactly } from './exact'
 import { changeOf, versionsOf, warningsOf } from './rule'
 import { type Terms, plain } from './words'
 
@@ -39,7 +40,7 @@ describe('the difference of two versions', () => {
   it('has the order of the rows of a table of values, where the first that fits decides, and not that of a permission', () => {
     expect(says(changeOf(first([a, b]), first([b, a]), undefined, TERMS))).toEqual([['order', '1. Large, 2. Rest', '1. Rest, 2. Large']])
     const [x, y] = [row('a', 1), row('b', 2)]
-    expect(change(table([x, y]), table([y, x]))).toMatchObject({ rows: [], rest: [], same: 2 })
+    expect(change(table([x, y]), table([y, x]))).toMatchObject({ rows: [], rest: [], same: 2, turned: [{ at: ['rows'], before: ['a', 'b'], after: ['b', 'a'], order: true }] })
     const alike = (rows: readonly object[]) => first(rows, { hit: 'PRIORITY', outputs: [{ name: 'rate', values: ['a', 'b'] }] }) // (of two that rank alike the first is taken)
     expect(says(changeOf(alike([a, b]), alike([b, a]), undefined, TERMS))).toHaveLength(1)
   })
@@ -63,31 +64,49 @@ describe('the difference of two versions', () => {
     ])
   })
 
-  it('finds a part that is not the same and reads as if it were, whatever else in the row changes: in a condition, in an input it words itself, in what it gives', () => {
-    const [at, again, later] = ['2026-12-25T07:00:00Z', '2026-12-25T08:00:00+01:00', '2026-12-25T07:00:01Z']
-    const time: Terms = { ...TERMS, fieldsOf: () => [{ name: 'due_at', type: 'time' }] }
-    const made = (due: string, over: number, seen: string, then: object = { effect: 'deny' }) =>
-      table([{ key: 'line', when: { all: [{ field: 'amount', gt: over }, { any: [{ field: 'due_at', lt: due }, { field: 'text', eq: 'x' }] }, { field: '$input.late', gte: 1 }] }, then }], { inputs: [{ name: 'late', value: { count: { resource: 'bill', where: { all: [{ field: 'due_at', lt: seen }, { field: 'text', eq: 'y' }] } } } }] })
-    const hidden = (before: object, after: object) => changeOf(before, after, 'quote', time).rows.map((one) => one.hidden)
-    const before = made(at, 1, at)
-    expect(hidden(before, made(at, 2, at))).toEqual([false])
-    expect(hidden(before, made(later, 2, later))).toEqual([false])
-    expect(hidden(before, made(again, 2, at))).toEqual([true])
-    expect(hidden(before, made(at, 2, again))).toEqual([true])
-    expect(hidden(before, made(again, 1, at))).toEqual([true])
-    expect(hidden(before, made(later, 2, again))).toEqual([true])
-    // who may still approve when nobody was asked is not who may once the votes are there: the words are one
-    const votes = { name: 'votes', value: { count: { resource: 'approval', where: { field: 'approval_request_id', eq: { ref: '$request.approval_request' } } } } }
-    const lacks = (over: number, ...none: object[]) => table([{ key: 'line', when: { all: [{ field: 'amount', gt: over }, none.length === 0 ? { field: '$input.votes', lt: 1 } : { any: [...none, { field: '$input.votes', lt: 1 }] }] }, then: { effect: 'allow' } }], { inputs: [votes] })
-    expect(hidden(lacks(1), lacks(2, { field: '$request.approval_request', eq: null }))).toEqual([true])
-    expect(hidden(lacks(1), lacks(2))).toEqual([false])
+  it('has the exact list of each line, in the row and in the inputs it reads, though the words are the same', () => {
+    const [at, again] = ['2026-12-25T07:00:00Z', '2026-12-25T08:00:00+01:00']
+    const made = (due: string, seen: string) => table([{ key: 'line', when: { all: [{ field: 'due_at', lt: due }, { field: '$input.late', gte: 1 }] }, then: { effect: 'deny' } }], { inputs: [{ name: 'late', value: { count: { resource: 'bill', where: { field: 'due_at', lt: seen } } } }] })
+    expect(change(made(at, at), made(again, again)).rows.map((one) => one.leaves)).toEqual([
+      [
+        { at: ['when', 'all', 0, 'lt'], before: at, after: again },
+        { at: ['inputs', 'late', 'value', 'count', 'where', 'lt'], before: at, after: again },
+      ],
+    ])
   })
 
-  it('has an input that no row reads, and what it does not know as it is written', () => {
+  it('has under a new line all of it, and what is new in the inputs it reads', () => {
+    const more = { name: 'late', value: 1 }
+    const line = { key: 'line', when: { field: '$input.late', gte: 1 }, then: { effect: 'deny' } }
+    expect(change(table([row('a', 1)]), table([row('a', 1), line], { inputs: [more] })).rows.map((one) => one.leaves)).toEqual([
+      [
+        { at: [], before: undefined, after: line },
+        { at: ['inputs', 'late'], before: undefined, after: more },
+      ],
+    ])
+  })
+
+  it('leaves nothing of the exact list out: what no line takes is among the rest, or stands in another order that says nothing', () => {
+    const LISTS = [{ hit: 'FIRST' }, { inputs: [{ name: 'n', value: 1 }, { name: 'm', value: 2 }] }, { inputs: [{ name: 'm', value: 2 }, { name: 'n', value: 3 }] }, { inputs: [{ value: 1 }] }, { inputs: null }, { note: 'x' }, { default: null }, { outputs: [] }, {}]
+    const ROWS: readonly (readonly object[])[] = [[row('a', 1), row('b', 2)], [row('b', 2), row('a', 1)], [row('a', 1), row('a', 2)], [{ when: {} }], [row('a', { ref: '$input.n' })], [row('c', 1), row('a', 3)]]
+    const all = ROWS.flatMap((rows) => LISTS.map((more) => table(rows, more)))
+    for (const resource of ['quote', undefined]) {
+      for (const before of all.filter((_, i) => i % 7 === 0)) {
+        for (const after of all) {
+          const { rows, rest, turned } = changeOf(before, after, resource, TERMS)
+          const said = new Set([...rows.flatMap((one) => one.leaves.map((leaf) => canonicalJson({ ...leaf, at: leaf.at[0] === 'inputs' && leaf.at.length > 1 ? leaf.at : ['rows', one.key, ...leaf.at] }))), ...rest.flatMap((one) => one.leaves).concat(turned).map((leaf) => canonicalJson(leaf))])
+          expect([...said].sort()).toEqual(exactly(before, after).map((leaf) => canonicalJson(leaf)).sort())
+        }
+      }
+    }
+  })
+
+  it('has an input that no row reads, and what it does not know by the list alone', () => {
     const spare = (n: number) => table([row('a', 1)], { inputs: [{ name: 'spare', value: n }] })
     expect(says(change(spare(1), spare(2)))).toEqual([['unread', 'spare: 1', 'spare: 2']])
     expect(says(change(table([row('a', 1)]), table([row('a', 1), row('a', 1)])))[0]?.[0]).toBe('other')
-    expect(says(change(table([row('a', 1)]), table([row('a', 1)], { note: 'x' })))).toEqual([['other', '', '[{"note":"x"},null]']])
+    expect(change(table([row('a', 1)]), table([row('a', 1), row('a', 1)])).same).toBe(0)
+    expect(change(table([row('a', 1)]), table([row('a', 1)], { note: 'x' })).rest).toEqual([{ what: 'other', before: [], after: [], leaves: [{ at: ['note'], before: undefined, after: 'x' }] }])
   })
 })
 

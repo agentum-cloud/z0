@@ -11,10 +11,10 @@ export const look = (text: string): string => text.replace(/\p{Default_Ignorable
 
 const shown = (char: string): string => t('value.unseen', { code: (char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0') })
 
-/** A text with every character that nobody sees, or takes for another, written out by its number: "a⟨U+200B⟩b". One that hides nothing is as it is. */
-export function reveal(text: string): string {
+/** A text with every character that nobody sees, or takes for another, written out by its number: "a⟨U+200B⟩b", or as `written` does. One that hides nothing is as it is. */
+export function reveal(text: string, written = shown): string {
   const composed = text === text.normalize('NFC')
   return text
-    .replace(/\p{Default_Ignorable_Code_Point}|\p{Cf}|\p{Cc}|(?! )\p{White_Space}|^ | $|(?<= ) /gu, shown)
-    .replace(/\p{Mn}/gu, (mark) => (composed ? mark : shown(mark)))
+    .replace(/\p{Default_Ignorable_Code_Point}|\p{Cf}|\p{Cc}|(?! )\p{White_Space}|^ | $|(?<= ) /gu, written)
+    .replace(/\p{Mn}/gu, (mark) => (composed ? mark : written(mark)))
 }
