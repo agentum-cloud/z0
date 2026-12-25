@@ -2080,12 +2080,13 @@ func TestPollRefusedSettleIsIncident(t *testing.T) {
 		}
 		id := w.waits(run)[0]["id"].(string)
 		eventually(t, "the delivery of the row of a wait whose settle is refused ends", func() bool {
-			var again *outbox.WaitError // the app's own runner moved the run first: called again, as the outbox would
+			var again *outbox.WaitError
 			err := w.deliverPoll(id)
 			if err != nil && !errors.As(err, &again) {
 				t.Fatalf("the delivery answered %v", err)
 			}
-			return err == nil
+			// the app's own delivery may have been first: the run is an incident then, this one looks again at the deadline, and it is the row that ended
+			return err == nil || !slices.ContainsFunc(w.pollRows(id), func(r pollRow) bool { return r.status == "pending" })
 		})
 		if r := w.run(run); r["status"] != fl.RunIncident || r["incident_code"] != fl.IncidentDriver || r["node"] != "approval" {
 			t.Errorf("the run: %v", r)
