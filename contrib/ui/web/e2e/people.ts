@@ -371,6 +371,17 @@ export const PAGES: readonly SignInPage[] = [
     },
   },
   {
+    name: 'login-to-set-up',
+    show: async (page) => {
+      const who = await person(page)
+      await signIn(page, who)
+      await older(page, who)
+      await page.goto('/account')
+      await page.getByRole('button', { name: 'Set up a second factor' }).click()
+      await expect(page.getByRole('status')).toBeVisible()
+    },
+  },
+  {
     name: 'password',
     show: async (page) => {
       await showChange(page)
@@ -422,6 +433,14 @@ export const PAGES: readonly SignInPage[] = [
     show: async (page) => {
       await forgot(page, address())
       await heading(page, 'Choose a new password')
+    },
+  },
+  {
+    name: 'reset-another-code',
+    show: async (page) => {
+      await forgot(page, address())
+      await page.getByRole('button', { name: 'Send another code' }).click()
+      await expect(page.getByText('Use the one in the newest mail')).toBeVisible()
     },
   },
   {

@@ -102,12 +102,13 @@ func returnOK(prefix, to string) bool {
 	return err == nil && (p == prefix || strings.HasPrefix(p, prefix+"/")) && (p == clean || p == clean+"/")
 }
 
-// land is where a login that was given the return address to sends the browser: to when it is right ([returnOK]), else the first page of the
-// application. Every redirect to a return calls it on the value it sends, whatever judged that value before.
+// land is where a login that was given the return address to sends the browser: to when it is right ([returnOK]) under the prefix of the application's
+// pages or under the module's own page of the account, else the first page of the application. Every redirect to a return calls it on the value it
+// sends, whatever judged that value before.
 //
 // Law: PageLogin.used_return_judged
 func (m *Identity) land(to string) string {
-	if returnOK(m.opt.prefix, to) {
+	if returnOK(m.opt.prefix, to) || returnOK(accountPath, to) {
 		return to
 	}
 	return (&url.URL{Path: m.opt.prefix}).EscapedPath()
@@ -144,13 +145,17 @@ func (m *Identity) pageLogin(w http.ResponseWriter, r *http.Request, to, acr str
 
 // beginEnrol is POST /mfa/enrol with no challenge, the button of [Identity.pageLogin]: a person signed in here, with no factor on, sets up a second one. It
 // makes the challenge of an enrolment and shows its page, whose first right code turns the factor on and replaces the session by one of two factors
-// ([Identity.enrolSubmit]), as a forced enrolment does. A login older than reauthWindow is no ground for it: the person signs in again first.
+// ([Identity.enrolSubmit]), as a forced enrolment does. A login older than reauthWindow is no ground for it: the person signs in again first. The button
+// of the account page is the same one: that person asked for a factor and for nothing else, so the login they are sent to says that, and leads back.
 //
 // One Do as the module's handler for the person (SERIALIZABLE): the session, its age, the factor and the address are read in the transaction that writes
 // the challenge, and the rows judge the action enrol_authenticator there, as they judge the API's. Anomaly ruled out: a challenge made beside a cut or a
 // factor turned on meanwhile. Admitted: one written just after a sign-out it did not see (READ COMMITTED); it is dead at its first read (liveEnrol).
 func (m *Identity) beginEnrol(w http.ResponseWriter, r *http.Request, to string) {
 	back := loginReturningTo(to) + "&acr_values=" + url.QueryEscape(acrMFA) // the login says why the person is there
+	if returnOK(accountPath, to) {
+		back = loginReturningTo(to) + "&notice=enrol"
+	}
 	bs, live, err := m.browser(r)
 	switch {
 	case err != nil:

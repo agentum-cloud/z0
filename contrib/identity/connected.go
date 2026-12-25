@@ -28,8 +28,15 @@ const (
 	maxApps       = 100 // ponytail: no paging; a person with 100 connected applications is the case to page
 )
 
-// notSignedIn is what a page of the account says to a browser with no session.
-const notSignedIn = "you are not signed in, or your sign-in has ended. Sign in, and then open this page again."
+// signInFirst is what a page of the account says to a browser with no session. Its login leads back to the page that was asked, or, after a form that
+// has no page of its own, to the account.
+func (m *Identity) signInFirst(w http.ResponseWriter, r *http.Request) {
+	to := accountPath
+	if r.URL.Path == accountPassword {
+		to = accountPassword
+	}
+	m.errorPageOf(w, http.StatusUnauthorized, "you are not signed in, or your sign-in has ended. Sign in to see this page.", to)
+}
 
 // noSuchSession is the one 404 of ending a session.
 var noSuchSession = &factorNo{http.StatusNotFound, "not_found", "no such session"}
@@ -178,12 +185,12 @@ func answered(err error, what string) bool {
 
 // ---- the pages ----
 
-// accountPage is what the account page shows. Home is the first page of the application, where the setting up of a second factor ends; "" in an
-// application with no pages, which has no way to begin one from here.
+// accountPage is what the account page shows. SetsUp says a second factor can be set up from here: not in an application with no pages, whose login
+// takes no return, and the setting up ends on this page again.
 type accountPage struct {
 	CSRF, Email  string
 	Factor       bool // a second factor is on
-	Home         string
+	SetsUp       bool
 	PasswordHref string
 	Apps         []app
 	AppsShut     bool // the rows do not let the person see them
@@ -238,7 +245,7 @@ func (m *Identity) accountUser(w http.ResponseWriter, r *http.Request) (bs bsess
 		m.busyPage(w, err)
 		return bs, "", false
 	case !live:
-		m.errorPage(w, http.StatusUnauthorized, notSignedIn)
+		m.signInFirst(w, r)
 		return bs, "", false
 	}
 	if err = m.pool.QueryRow(r.Context(), `SELECT family FROM token WHERE digest = $1 AND kind = 'browser'`, bs.digest).Scan(&family); err != nil {
@@ -268,10 +275,7 @@ func (m *Identity) accountGet(w http.ResponseWriter, r *http.Request) {
 		m.errorPage(w, http.StatusForbidden, "the rules of this application do not let you see your connected applications")
 		return
 	}
-	pg := accountPage{Email: bs.email, PasswordHref: accountPassword, AppsShut: shut}
-	if m.paged.Load() {
-		pg.Home = m.land("")
-	}
+	pg := accountPage{Email: bs.email, PasswordHref: accountPassword, AppsShut: shut, SetsUp: m.paged.Load()}
 	if r.URL.Query().Get("notice") == "password" {
 		pg.Notice = "Your password is changed, and you are signed out everywhere else."
 	}
@@ -387,7 +391,7 @@ func (m *Identity) accountEndSession(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case no == callerStale:
-		m.errorPage(w, http.StatusForbidden, "ending another session needs a sign-in of the last 10 minutes: sign out here, sign in again through an application, then end it")
+		m.errorPageOf(w, http.StatusForbidden, "ending another session needs a sign-in of the last 10 minutes: sign in again, and then end it", accountPath)
 	case no != nil:
 		m.errorPage(w, no.status, no.detail)
 	case strings.EqualFold(id, family):

@@ -95,7 +95,7 @@ func (m *Identity) otpVerify(w http.ResponseWriter, r *http.Request) {
 }
 
 // verifyCode is what POST {Prefix}/otp/verify does with what it read. With login false a proof issues no login and answers 204: the page of a forgotten
-// password ([Identity.resetSubmit]) asks for less, the reset alone, and the person signs in after it as always, with the second factor when one is on.
+// password ([Identity.forgotSubmit]) asks for less, the reset alone, and the person signs in after it as always, with the second factor when one is on.
 func (m *Identity) verifyCode(w http.ResponseWriter, r *http.Request, b verifyIn, login bool) {
 	reset := b.Purpose == PurposeReset
 	switch {

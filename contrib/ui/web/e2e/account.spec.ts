@@ -5,7 +5,7 @@
 // pages of contrib/identity in examples/identity. (How each page looks, and what axe finds, is sign-in.spec.ts: it goes over PAGES.)
 import type { Page } from '@playwright/test'
 import { expect, test } from './page'
-import { ANOTHER, OWNER, PASSWORD, accept, address, arrange, byOwner, change, code, fill, forgot, heading, invite, mailed, password, person, reset, signIn, signOut } from './people'
+import { ANOTHER, OWNER, PASSWORD, accept, address, arrange, byOwner, change, code, fill, forgot, heading, invite, mailed, older, password, person, reset, signIn, signOut } from './people'
 
 const said = (page: Page) => page.getByRole('status')
 const field = (page: Page, label: string) => page.getByLabel(label, { exact: true })
@@ -125,6 +125,40 @@ test('a forgotten password: the pages say the same of an address that is known, 
   await heading(page, 'Notes')
 })
 
+test('the page of the code is there after a new load, Back and a tab that was dropped, and sends another code by itself', async ({ page, watch }) => {
+  watch.forgive(/401/)
+  const who = await person(page)
+  await forgot(page, who.email)
+  await heading(page, 'Choose a new password')
+  const kept = page.url()
+  expect(decodeURIComponent(kept)).not.toContain(who.email)
+  const first = await mailed(page, who.email, 'reset')
+  await page.reload()
+  await heading(page, 'Choose a new password')
+  const dropped = await page.context().newPage() // the phone opens the address again
+  await dropped.goto(kept)
+  await expect(field(dropped, 'Email')).toHaveValue(who.email)
+  await dropped.close()
+  await page.getByRole('link', { name: 'Use another address' }).click()
+  await heading(page, 'Forgot your password?')
+  await page.goBack()
+  await heading(page, 'Choose a new password')
+
+  await page.getByRole('button', { name: 'Send another code' }).click()
+  await expect(page.getByText('Use the one in the newest mail')).toBeVisible()
+  await expect(field(page, 'Email')).toHaveValue(who.email)
+  let second = first
+  await expect(async () => {
+    second = await mailed(page, who.email, 'reset')
+    expect(second).not.toBe(first)
+  }).toPass({ timeout: 20_000 })
+  await reset(page, first, ANOTHER)
+  await expect(field(page, 'Code from the mail')).toHaveAccessibleDescription(/Look at the newest mail/)
+  await page.goBack()
+  await reset(page, second, ANOTHER)
+  await expect(said(page)).toHaveText('Your password is changed. Sign in with the new one.')
+})
+
 test('the account is a line of the menu, and there the password is changed: this browser stays signed in, the others do not', async ({ page, watch }) => {
   watch.forgive(/403/)
   const who = await person(page)
@@ -169,7 +203,25 @@ test('a second factor is set up from the account, with a picture for the phone a
   await page.getByLabel('Code of your authenticator').fill(code(await page.locator('#totp_secret').innerText(), -1))
   await page.getByRole('button', { name: 'Turn it on and continue' }).click()
   await page.getByRole('button', { name: 'I have saved them, continue' }).click()
-  await page.goto('/account')
+  await expect(page).toHaveURL('/account')
   await expect(page.getByText('On. After your password you are asked for a code or a passkey.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Set up a second factor' })).toHaveCount(0)
+})
+
+test('a sign-in asked for by a page of the account leads back to that page, and says what it is for', async ({ page, watch }) => {
+  watch.forgive(/401/)
+  const who = await person(page)
+  await page.goto('/account/password')
+  await page.getByRole('link', { name: 'Sign in' }).click()
+  await password(page, who)
+  await expect(page).toHaveURL('/account/password')
+  await heading(page, 'Change your password')
+  await page.goto('/account')
+  await older(page, who)
+  await page.getByRole('button', { name: 'Set up a second factor' }).click()
+  await expect(said(page)).toContainText('Setting up a second factor needs a sign-in of the last ten minutes.')
+  await password(page, who)
+  await expect(page).toHaveURL('/account')
+  await page.getByRole('button', { name: 'Set up a second factor' }).click()
+  await heading(page, 'Set up a second factor')
 })

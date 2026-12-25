@@ -6,12 +6,17 @@ package identity
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -64,20 +69,23 @@ func (s *said) notNow(w http.ResponseWriter) string {
 	return "This did not work just now. Try again in a moment."
 }
 
-// formView is a page with one form. Fault is what went wrong with no field to say it at, After what the button does besides.
+// formView is a page with one form. Fault is what went wrong with no field to say it at, After what the button does besides, said before it.
 type formView struct {
 	Title, Intro, Fault, After, Action, Button string
 	Link, LinkText                             string // the way back, or on
 	Hidden                                     map[string]string
 	Fields                                     []formField
+	Again                                      map[string]string // the hidden fields of a second form, a button alone (AgainText), to the same address
+	AgainText                                  string
 	CSRF                                       string // this and Script are set by [Identity.form]
 	Script                                     bool   // a field has the button that shows a password
 }
 
-// formField is a field of a [formView]: its name is its id. Show gives it the button that shows a password, Focus is set by [Identity.form].
+// formField is a field of a [formView]: its name is its id. Show gives it the button that shows a password, Forgot is the way on, under the field, of
+// somebody who has no password to type, Focus is set by [Identity.form].
 type formField struct {
 	Name, Label, Type, Autocomplete, Mode string
-	Value, Hint, Fault                    string
+	Value, Hint, Fault, Forgot            string
 	Min                                   int
 	ReadOnly, Show, Focus                 bool
 }
@@ -112,10 +120,14 @@ func (m *Identity) form(w http.ResponseWriter, r *http.Request, status int, v fo
 	m.render(w, status, "form", v)
 }
 
+// storable says PostgreSQL can hold s: it takes no byte that is not UTF-8 and no zero byte, which no browser puts into a form or a link by itself.
+func storable(s string) bool { return utf8.ValidString(s) && !strings.Contains(s, "\x00") }
+
 // posted reads a form of these pages and its CSRF token. It answers the refusal itself.
 func (m *Identity) posted(w http.ResponseWriter, r *http.Request) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
-	if err := r.ParseForm(); err != nil || !csrfOK(r) {
+	bad := func(vs []string) bool { return slices.ContainsFunc(vs, func(v string) bool { return !storable(v) }) }
+	if err := r.ParseForm(); err != nil || !csrfOK(r) || slices.ContainsFunc(slices.Collect(maps.Values(r.PostForm)), bad) {
 		m.errorPageOf(w, http.StatusBadRequest, "the form is not valid or has expired: go back and try again", r.PostFormValue("request"))
 		return false
 	}
@@ -137,12 +149,13 @@ func (m *Identity) passwordFault(ctx context.Context) string {
 	return fmt.Sprintf("Choose another password: at least %d characters, not one that many people use, and not the name in your address or of this site.", m.acct.passwordMin.Get(ctx))
 }
 
-// notices are what the login says to the one these pages send there, by the parameter notice. Each is one text for everybody: it says what was done,
-// never what was found.
+// notices are what the login says to the one these pages send there, by the parameter notice. Each is one text for everybody: it says what was done, or
+// what the sign-in is for, never what was found.
 var notices = map[string]string{
 	"reset": "Your password is changed. Sign in with the new one.",
 	"invitation": "The invitation is accepted. Sign in with the password you have chosen. If you had an account here before, its password is as it was: " +
 		"sign in with that one, or choose a new one with “Forgot your password?”.",
+	"enrol": "Setting up a second factor needs a sign-in of the last ten minutes. Sign in again: you come back to your account, and there you press “Set up” once more.",
 }
 
 // toLogin sends the browser to the login after what notice says: back to the page or the authorization request the person came from (request, as a form
@@ -172,9 +185,54 @@ func (m *Identity) loginLink(request string) string {
 
 // ---- a forgotten password ----
 
-// forgotPage is GET /forgot: the address of the one who forgot. request is where the login they come from goes on to.
+// The page of the code has an address of its own, forgotPath with the parameter sent, so that Back, a new load and a phone that dropped the tab while the
+// person read the mail show it again. The address names neither the person nor the code: this browser keeps the challenge, with the address that was
+// typed, in a cookie for as long as the code is good. The page is made of the cookie alone and never of the row of the code: a row that is gone (its
+// user has set a password, say) would tell whoever typed the address that it has an account.
+const sentAgain = "again" // the value of sent after the button that sends another code
+
+// resetCookie is the cookie of the page of the code; no challenge is none, and takes it away.
+func resetCookie(challenge, email string, ttl time.Duration) *http.Cookie {
+	c := &http.Cookie{Name: cookieReset, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1}
+	if challenge != "" {
+		c.Value, c.MaxAge = challenge+"."+base64.RawURLEncoding.EncodeToString([]byte(email)), int(ttl.Seconds())
+	}
+	return c
+}
+
+// waitingReset is what the cookie of the page of the code holds, "" for no cookie or one that [resetCookie] did not make.
+func waitingReset(r *http.Request) (challenge, email string) {
+	ck, err := r.Cookie(cookieReset)
+	if err != nil {
+		return "", ""
+	}
+	challenge, enc, _ := strings.Cut(ck.Value, ".")
+	typed, _ := base64.RawURLEncoding.DecodeString(enc) // what does not decode is no address
+	if email, err = EmailKey(string(typed)); err != nil || !shaped(challenge, "") {
+		return "", ""
+	}
+	return challenge, email
+}
+
+// forgotAt is the address of /forgot on the way of request, where the login the person comes from goes on to.
+func forgotAt(request, sent string) string {
+	q := url.Values{}
+	for k, v := range map[string]string{"request": request, "sent": sent} {
+		if v != "" {
+			q.Set(k, v)
+		}
+	}
+	return (&url.URL{Path: forgotPath, RawQuery: q.Encode()}).String()
+}
+
+// forgotPage is GET /forgot: the address of the one who forgot, or, once a code was asked for (sent), the code and the new password.
 func (m *Identity) forgotPage(w http.ResponseWriter, r *http.Request) {
-	m.form(w, r, http.StatusOK, m.forgotForm(r.URL.Query().Get("request"), ""))
+	q := r.URL.Query()
+	if challenge, email := waitingReset(r); q.Has("sent") && challenge != "" {
+		m.form(w, r, http.StatusOK, m.resetForm(r.Context(), q.Get("request"), email, challenge, q.Get("sent") == sentAgain))
+		return
+	}
+	m.form(w, r, http.StatusOK, m.forgotForm(q.Get("request"), ""))
 }
 
 func (m *Identity) forgotForm(request, email string) formView {
@@ -183,19 +241,26 @@ func (m *Identity) forgotForm(request, email string) formView {
 		Fields: []formField{{Name: "username", Label: "Email", Type: "email", Autocomplete: "username", Value: email}}}
 }
 
-func (m *Identity) resetForm(ctx context.Context, request, email, challenge string) formView {
-	return formView{Title: "Choose a new password",
-		Intro:  "If an account here has this address, a code is on its way to it. The code is good for " + durWords(m.acct.otpTTL.Get(ctx)) + ".",
-		Action: forgotPath, Button: "Set the new password", Link: forgotPath + "?request=" + url.QueryEscape(request), LinkText: "Send another code",
+// resetForm is the page of the code. A code opens the challenge it was mailed for and no other, so after another one was sent (again) the older mails are
+// of no use here, and the page says so.
+func (m *Identity) resetForm(ctx context.Context, request, email, challenge string, again bool) formView {
+	sent, good := "a code is on its way to it.", "The code is good for "+durWords(m.acct.otpTTL.Get(ctx))+"."
+	if again {
+		sent = "another code is on its way to it. Use the one in the newest mail, not an older one."
+	}
+	return formView{Title: "Choose a new password", Intro: "If an account here has this address, " + sent + " " + good,
+		Action: forgotAt(request, "1"), Button: "Set the new password", Link: forgotAt(request, ""), LinkText: "Use another address",
 		After:  "This signs you out everywhere. The passkeys, the API keys and the connected apps of your account end with it.",
 		Hidden: map[string]string{"request": request, "challenge": challenge},
+		Again:  map[string]string{"request": request, "username": email, "sent": sentAgain}, AgainText: "Send another code",
 		Fields: []formField{addressField(email), {Name: "code", Label: "Code from the mail", Type: "text", Autocomplete: "one-time-code", Mode: "numeric"},
 			m.newPasswordField(ctx, "New password")}}
 }
 
-// forgotSubmit is POST /forgot, both steps. With no challenge it is POST {Prefix}/otp for a reset: the next page, its status and its words are the
-// same for every address, known, unknown or disabled. With one it is POST {Prefix}/otp/verify without the login that route issues: a right code sets
-// the password and ends what was open ([Identity.win]), and the person goes on to the login.
+// forgotSubmit is POST /forgot, both steps. With no challenge it is POST {Prefix}/otp for a reset: the page of the code it leads to, its address and its
+// words are the same for every address, known, unknown or disabled. With one it is POST {Prefix}/otp/verify without the login that route issues: a right
+// code sets the password and ends what was open ([Identity.win]), and the person goes on to the login. A refusal is the answer of the form itself, at the
+// address of the page of the code.
 func (m *Identity) forgotSubmit(w http.ResponseWriter, r *http.Request) {
 	if !m.posted(w, r) {
 		return
@@ -207,7 +272,12 @@ func (m *Identity) forgotSubmit(w http.ResponseWriter, r *http.Request) {
 		v := m.forgotForm(request, email)
 		switch s.status {
 		case http.StatusAccepted:
-			m.form(w, r, http.StatusOK, m.resetForm(ctx, request, email, s.word("challenge")))
+			http.SetCookie(w, resetCookie(s.word("challenge"), email, m.acct.otpTTL.Get(ctx)))
+			sent := "1"
+			if r.PostFormValue("sent") == sentAgain {
+				sent = sentAgain
+			}
+			redirectSeeOther(w, forgotAt(request, sent))
 			return
 		case http.StatusBadRequest:
 			v.Fields[0].Fault = "This is not an address a mail can go to."
@@ -222,9 +292,10 @@ func (m *Identity) forgotSubmit(w http.ResponseWriter, r *http.Request) {
 	s := hear(func(w http.ResponseWriter) {
 		m.verifyCode(w, r, verifyIn{Challenge: challenge, Email: email, Purpose: PurposeReset, Code: code, Password: &password}, false)
 	})
-	v := m.resetForm(ctx, request, email, challenge)
+	v := m.resetForm(ctx, request, email, challenge, false)
 	switch s.status {
 	case http.StatusNoContent:
+		http.SetCookie(w, resetCookie("", "", 0))
 		m.toLogin(w, request, "reset")
 		return
 	case http.StatusUnauthorized: // of a code, whatever is wrong with it, and of an account that may not sign in
@@ -258,7 +329,12 @@ func (m *Identity) invitedAddress(ctx context.Context, token, clientID string) (
 // whether it has an account.
 func (m *Identity) invitationPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	m.invitation(w, r, q.Get("token"), q.Get("client_id"), http.StatusOK, func(*formView) {})
+	token, client := q.Get("token"), q.Get("client_id")
+	if !storable(token) || !storable(client) {
+		m.errorPage(w, http.StatusUnauthorized, deadInvitation)
+		return
+	}
+	m.invitation(w, r, token, client, http.StatusOK, func(*formView) {})
 }
 
 // invitation shows the page of a live invitation, as say has changed it, and says of any other that it is over.
@@ -309,9 +385,13 @@ func (m *Identity) invitationSubmit(w http.ResponseWriter, r *http.Request) {
 // ---- the password of the account ----
 
 func (m *Identity) passwordForm(ctx context.Context, email string) formView {
+	back := "" // from a forgotten password to the account again, where there is a login that leads there
+	if m.paged.Load() {
+		back = accountPath
+	}
 	return formView{Title: "Change your password", Action: accountPassword, Button: "Change the password", Link: accountPath, LinkText: "Back to your account",
 		After: "This signs you out everywhere else. The passkeys, the API keys and the connected apps of your account end with it.",
-		Fields: []formField{addressField(email), {Name: "current", Label: "Password you have now", Type: "password", Autocomplete: "current-password"},
+		Fields: []formField{addressField(email), {Name: "current", Label: "Password you have now", Type: "password", Autocomplete: "current-password", Forgot: forgotAt(back, "")},
 			m.newPasswordField(ctx, "New password")}}
 }
 
@@ -342,7 +422,7 @@ func (m *Identity) passwordSubmit(w http.ResponseWriter, r *http.Request) {
 		redirectSeeOther(w, accountPath+"?notice=password")
 		return
 	case s.status == http.StatusUnauthorized:
-		m.errorPage(w, http.StatusUnauthorized, notSignedIn)
+		m.signInFirst(w, r)
 		return
 	case s.status == http.StatusBadRequest:
 		v.Fields[2].Fault = m.passwordFault(r.Context())

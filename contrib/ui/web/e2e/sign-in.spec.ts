@@ -69,7 +69,7 @@ test('the password can be shown and hidden, and is sent the same', async ({ page
 })
 
 test('a return to another site is not followed', async ({ page }) => {
-  for (const to of ['//evil.example/app', '/\\evil.example', 'https://evil.example/app', '/account']) {
+  for (const to of ['//evil.example/app', '/\\evil.example', 'https://evil.example/app', '//evil.example/account', '/accounts']) {
     await page.goto(`/login?return=${encodeURIComponent(to)}`)
     await password(page, await person(page))
     await expect(page).toHaveURL(/^https:\/\/localhost:\d+\/app(\/notes)?$/)

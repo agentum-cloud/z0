@@ -12,7 +12,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - The marks of an administrator's action on a user (`disabled_at`, `sessions_valid_after`, `factors_reset_at`) and `sent_at` of an invitation are written by their Hook alone. `disable`, `enable`, `end_sessions`, `reset_factors` and `send` take no value: a body that names one is 400, where its value was thrown away. A `PATCH` of one is `generated`, no longer `immutable`.
 - An action that a `Route` serves takes no Idempotency-Key, and says so now: `idempotent` is false in its row of `z0.Operations` and `/catalogue.json`, which said true, and `key_reused` is not among its errors. A flow whose step calls one is refused when it is saved (`not_supported`); before, its run stopped with `not_allowed`. MCP's `run` refuses a `key` for one. The same holds of `retry` and `discard` of an outbox row. An override that is a `Form` is refused at the start.
 - `reset_factors` of a user needs the `If-Match` of the record, as its control and its row of the catalogue said: none, or `*`, is 428, and another version is 412. It read neither, so a press on an old page removed what the person had set up since.
-- `user` of `contrib/identity` has no `email_key` any more: it was always the same text as `email`, so a person's own account showed the address twice. `email` is unique now, and is what a login matches; a row, a filter or a query that named `email_key` names `email`. `Account` has no `EmailKey`; the function `identity.EmailKey` stays.
+- `user` of `contrib/identity` has no `email_key` any more: it was always the same text as `email`, so a person's own account showed the address twice. `email` is unique now, and is what a login matches; a row, a filter or a query that named `email_key` names `email`. `Account` has no `EmailKey`; the function `identity.EmailKey` stays. **An app that runs is upgraded in the order given under Database**: a table in force that still names `email_key` admits nobody under this release, and when it is the table of `user`, the app does not start.
 - `run` of `@agentum-cloud/z0-sdk` throws `SentOnceError` when a draft is sent a second time to a control that takes no key, unless the first was refused (a 4xx), which did nothing.
 
 ### Added
@@ -39,7 +39,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - People sign in to z0 UI with `contrib/identity`: `ui.WithSession(id.Session())` is the one line (Experimental, [docs/identity.md](docs/identity.md#the-pages-of-your-application-z0-ui)). With a password, a passkey or a second factor they come back to the address they asked, and never to another site. It needs `Config.Issuer`. `examples/identity` is an app wired so.
 - When a rule asks a newer sign-in, or one with a second factor, z0 UI says so and leads to the login and back; nothing runs by itself. A person with no second factor is told so at the login, and can set one up there.
 - `identity.WithAppName(name)` is what the module's pages call the application, and `identity.WithPagesPrefix(prefix)` where your pages are, when that is not `/app`.
-- `contrib/identity` has the pages with which a person looks after their own way in ([docs/identity.md](docs/identity.md#the-pages-of-your-application-z0-ui)): a forgotten password, linked from the sign-in; the link of an invitation, which asks for a password; and a change of password from the page of the account. Each says the same of an address that is known, unknown or disabled, and none signs anybody in: a second factor is asked at the sign-in that follows. `Page` has the field `Notice`, for an app that writes its own login page.
+- `contrib/identity` has the pages with which a person looks after their own way in ([docs/identity.md](docs/identity.md#the-pages-of-your-application-z0-ui)): a forgotten password, linked from the sign-in; the link of an invitation, which asks for a password; and a change of password from the page of the account. Each says the same of an address that is known, unknown or disabled, and none signs anybody in: a second factor is asked at the sign-in that follows. `Page` has the field `Notice`, for an app that writes its own login page. Two things have no page yet: signing up without an invitation (`POST {Prefix}/signup`, from a page of your own), and turning a second factor off (`POST /users/{id}/remove_authenticator`; an administrator's `reset_factors`).
 - The accept of an invitation (`POST {Prefix}/invitations/accept`) takes a `password`, for a person the accept makes or proves for the first time. An account that was verified before keeps its own, and the answer is the same.
 - The page that sets up a second factor shows a QR code, with no script, no dependency and no other host.
 - `ui.WithAccount(path)` puts "Your account" in the menu of the person.
@@ -47,7 +47,8 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 ### Changed
 
 - The pages of `contrib/identity` (login, second step, enrolment, recovery codes, consent, sign-out, account, error) have a look: that of z0 UI's default theme, in light and dark, on a phone and a desk. Their ids and fields are the same. A password can be shown. The title of the login is still "Login Form"; its heading is "Sign in". Pages an app writes itself (`WithPageHandler`) are not touched; `Page` has three new fields, `Username`, `NoFactor` and `OldLogin`.
-- The page of the account (`/account`) speaks of the person's things in their words (how you sign in, the apps you connected, where you are signed in), sets up a second factor and leads to the change of password.
+- The page of the account (`/account`) speaks of the person's things in their words (how you sign in, the apps you connected, where you are signed in), sets up a second factor and leads to the change of password. A sign-in that one of its pages asks for leads back to it.
+- A start that is refused says, beside its error, which tables in force this release cannot read and why (a field that is gone, say). It named the handler that found no row, and the reason was a warning in the log.
 - A person's own account routes (password, address, second factor, passkeys, the end of the other sessions) take the browser session of the pages as they take an access token. A key is still made with an access token only.
 - The last use of a browser session is written, at most once a minute, only when the table of `session` allows the person then. A session it refuses is not ended, and is no longer kept alive by a visit of `/account`.
 - The CSRF cookie of the sign-in pages is kept from one page to the next and is `SameSite=Lax` (it was `Strict`), so a second login tab, one opened from a mail too, no longer breaks the form of the first. A form posted by another site still does not carry it.
@@ -71,7 +72,20 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Database
 
-- The next `migrate diff` of an app with `contrib/identity` drops the column `users.email_key` with its unique index and makes one on `users.email`.
+- The next `migrate diff` of an app with `contrib/identity` drops the column `users.email_key` with its unique index and makes one on `users.email`. An app that runs is upgraded in this order, or the new release may not start, and the old one cannot run any more:
+
+  1. On the release that runs, find what names the column. This lists the tables and the workflows in force that do:
+
+     ```sql
+     SELECT 'table', d.resource, d.name FROM decisions d JOIN decision_versions v ON v.id = d.active_version_id WHERE d.deleted_at IS NULL AND v."table"::text LIKE '%email_key%'
+     UNION ALL SELECT 'flow', '', f.name FROM flows f JOIN flow_versions v ON v.id = f.active_version_id WHERE f.deleted_at IS NULL AND v.definition::text LIKE '%email_key%';
+     ```
+
+     Put a version of each in force with `email` in its place, which that release knows too. `WithSeed` in your code does not do it: a later start only offers a changed seed as a draft.
+  2. `UPDATE users SET email = email_key WHERE email <> email_key;` changes the rows whose address is not in lower case, if there are any (written by SQL, or before v0.5.0). A login would not find them any more, and the address could be taken a second time.
+  3. Run `migrate diff` and apply its file. The new index is made before the old column goes, so if it cannot be made nothing is lost and the old release still runs: drop the index that is not valid, find the two users of one address, and run the file again.
+  4. Start the new release.
+- `migrate diff` and `migrate down` write what drops an index or a column of a table after the indexes the file makes on it `CONCURRENTLY`. Such a file runs outside a transaction, so an index that takes the place of another was gone before the new one was there.
 - The next `migrate diff` makes the extension `pg_trgm` and replaces the index of each searched field; the role that applies it needs `CREATE` on the database. The new index is built `CONCURRENTLY`. An app with no `Search()` has nothing to do.
 - The default fold of a search no longer ends with the composed form of Unicode (NFC), so a stored fold of a Korean text, or of a text with some vowel signs of Bengali, Tamil, Malayalam, Sinhala, Odia and a few older scripts, is the old one, and a search does not find it. If you have such texts and no `WithSearchFold`, call `App.RefoldSearch(ctx, resource)` once for each resource with a `Search()` field, when every replica runs the new release. Other texts fold as before, and so does the function `fold` of the rules and the flows.
 

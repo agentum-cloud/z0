@@ -315,14 +315,21 @@ func TestAForgottenPassword(t *testing.T) {
 	ask := func(email string) answer {
 		return b.form(t, "/forgot", url.Values{"request": {from}, "username": {email}})
 	}
+	const sent = "/forgot?request=%2Fapp%2Fx%3Fy%3D1&sent=1"
 	shown := map[string]string{}
 	var challenge string
 	for _, email := range []string{"nobody@example.com", "gone@example.com", "ann@example.com"} {
-		a := ask(email)
+		if a := ask(email); a.code != 303 || a.to != sent { // the address of the page names neither the person nor the code
+			t.Fatalf("a code asked for %s: %d %q %s", email, a.code, a.to, a.body)
+		}
+		a := b.open(t, sent)
 		challenge = one(t, pageCode, a.body)
 		shown[fmt.Sprint(a.code, strings.ReplaceAll(pageTokens.ReplaceAllString(a.body, ""), email, ""))] = email
-		if !strings.Contains(a.body, `autocomplete="one-time-code"`) || !strings.Contains(a.body, `autocomplete="new-password"`) || len(challenge) != 43 {
+		if a.code != 200 || !strings.Contains(a.body, `autocomplete="one-time-code"`) || !strings.Contains(a.body, `autocomplete="new-password"`) || len(challenge) != 43 {
 			t.Errorf("the page of the code: %s", a.body)
+		}
+		if strings.Index(a.body, `id="after"`) > strings.Index(a.body, `id="submit_button"`) {
+			t.Error("what ends with the old password is said after the button that ends it")
 		}
 	}
 	if len(shown) != 1 {
@@ -353,6 +360,9 @@ func TestAForgottenPassword(t *testing.T) {
 	a := set("ann@example.com", " "+mail.Code[:4]+" "+mail.Code[4:], next) // as a person types it
 	if a.code != 303 || a.to != "/login?return=%2Fapp%2Fx%3Fy%3D1&notice=reset" || b.cookies[sessionCookie] != "" {
 		t.Fatalf("the reset: %d %q %s", a.code, a.to, a.body)
+	}
+	if again := b.open(t, sent); !strings.Contains(again.body, "Forgot your password?") || strings.Contains(again.body, `name="challenge"`) {
+		t.Errorf("the page of a code that was used: %s", again.body)
 	}
 	old.out(t, "a session from before the reset")
 	if n := r.count(t, `SELECT count(*) FROM token WHERE deleted_at IS NULL AND actor_id = '`+annID+`'`) + r.count(t, `SELECT count(*) FROM sessions WHERE deleted_at IS NULL AND user_id = '`+annID+`'`); n != 0 {
@@ -390,6 +400,155 @@ func TestAForgottenPassword(t *testing.T) {
 	}
 }
 
+// The page of the code is there again after Back, a new load and a tab the phone dropped, for as long as the code is good, in this browser alone. Its button
+// sends another code to the address it shows, and the page then says that the older mail is of no use to it; a tab that shows the older code still takes
+// it. What the browser keeps is out of the reach of a script and of another site, and a cookie of another make shows the first page. The page does not
+// change when the person sets a password elsewhere, which would tell whoever typed the address that it has an account.
+func TestThePageOfTheCodeIsKeptAndSendsAnother(t *testing.T) {
+	t.Parallel()
+	p, r := newFormsRig(t)
+	r.user(t, "ann@example.com")
+	b := p.tab()
+	b.open(t, "/forgot")
+	code := func() string {
+		t.Helper()
+		mail := r.mails.next(t)
+		for mail.Purpose != "reset" {
+			mail = r.mails.next(t)
+		}
+		return mail.Code
+	}
+	a := b.form(t, "/forgot", url.Values{"username": {" Ann@Example.com "}})
+	if set := a.h.Get("Set-Cookie"); a.to != "/forgot?sent=1" || !strings.HasPrefix(set, "__Host-z0_reset=") || strings.Contains(set, "example") ||
+		!strings.HasSuffix(set, "; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax") {
+		t.Fatalf("the code: %d %q %q", a.code, a.to, set)
+	}
+	first := b.open(t, a.to)
+	oldCode, oldChallenge := code(), one(t, pageCode, first.body)
+	if again := b.open(t, a.to); one(t, pageCode, again.body) != oldChallenge || !strings.Contains(again.body, `value="ann@example.com" readonly`) {
+		t.Errorf("the page loaded again: %s", again.body)
+	}
+	if other := p.tab().open(t, a.to); other.code != 200 || strings.Contains(other.body, `name="challenge"`) || !strings.Contains(other.body, "Forgot your password?") {
+		t.Errorf("the address in another browser: %d %s", other.code, other.body)
+	}
+	if again := b.open(t, "/forgot"); strings.Contains(again.body, `name="challenge"`) {
+		t.Errorf("the way to another address: %s", again.body)
+	}
+	kept := b.cookies["__Host-z0_reset"]
+	for name, bad := range map[string]string{"no address": oldChallenge, "a challenge of another shape": "short" + kept[43:], "no address in it": oldChallenge + ".%%", "a zero byte": oldChallenge + ".AGE"} {
+		b.cookies["__Host-z0_reset"] = bad
+		if again := b.open(t, a.to); again.code != 200 || strings.Contains(again.body, `name="challenge"`) {
+			t.Errorf("a cookie with %s: %d %s", name, again.code, again.body)
+		}
+	}
+	b.cookies["__Host-z0_reset"] = kept
+
+	form := regexp.MustCompile(`(?s)<form method="post" action="([^"]*)">(?:<input type="hidden"[^>]*>)*\s*<button id="again_button"`).FindStringSubmatch(first.body)
+	if form == nil {
+		t.Fatalf("no button that sends another code: %s", first.body)
+	}
+	fields := url.Values{}
+	for _, m := range regexp.MustCompile(`name="([^"]*)" value="([^"]*)"`).FindAllStringSubmatch(form[0], -1) {
+		fields.Set(m[1], m[2])
+	}
+	a = b.form(t, form[1], fields)
+	if a.code != 303 || a.to != "/forgot?sent=again" {
+		t.Fatalf("another code: %d %q %s", a.code, a.to, a.body)
+	}
+	second := b.open(t, a.to)
+	newCode, newChallenge := code(), one(t, pageCode, second.body)
+	if newChallenge == oldChallenge || !strings.Contains(second.body, "Use the one in the newest mail") || strings.Contains(first.body, "newest mail") || !strings.Contains(second.body, `value="ann@example.com" readonly`) {
+		t.Errorf("the page of another code: %s", second.body)
+	}
+	set := func(challenge, code string) answer {
+		return b.form(t, "/forgot?sent=1", url.Values{"challenge": {challenge}, "username": {"ann@example.com"}, "code": {code}, "password": {"a password of my own"}})
+	}
+	if a = set(newChallenge, oldCode); a.code != 401 || !strings.Contains(faultAt(t, a, "code"), "newest mail") {
+		t.Errorf("the code of the older mail on the newer page: %d %s", a.code, a.body)
+	}
+	stranger := &tab{r: p, cookies: map[string]string{"__Host-z0_reset": b.cookies["__Host-z0_reset"]}}
+	if a = set(oldChallenge, oldCode); a.code != 303 {
+		t.Errorf("the older page with its own code: %d %s", a.code, a.body)
+	}
+	if again := stranger.open(t, "/forgot?sent=1"); one(t, pageCode, again.body) != newChallenge {
+		t.Errorf("a page elsewhere tells that a password was set: %s", again.body)
+	}
+	if a = set(newChallenge, newCode); a.code != 401 {
+		t.Errorf("the newer code after the password was set: %d", a.code)
+	}
+}
+
+// What PostgreSQL cannot hold, a zero byte or a byte that is not UTF-8, is refused by the pages as a form or a link that is not valid: never the "try
+// again later" of a fault of the server, which writes a line of error for anybody who asks.
+func TestThePagesRefuseTextTheDatabaseCannotHold(t *testing.T) {
+	t.Parallel()
+	p, r := newFormsRig(t)
+	_, token := r.invite(t, "new@example.com")
+	b := p.tab()
+	b.open(t, "/forgot")
+	challenge := strings.Repeat("a", 43)
+	for name, bad := range map[string]string{"a zero byte": "a\x00", "no UTF-8": "a\xff"} {
+		for what, link := range map[string]url.Values{"the token": {"token": {bad}, "client_id": {"web"}}, "the client": {"token": {token}, "client_id": {bad}}} {
+			if a := b.open(t, "/invitation?"+link.Encode()); a.code != 401 || !strings.Contains(a.body, "ask the person who invited you") {
+				t.Errorf("%s in %s of the link: %d %s", name, what, a.code, a.body)
+			}
+		}
+		for what, form := range map[string]url.Values{
+			"/forgot":          {"challenge": {challenge}, "username": {bad + "@example.com"}, "code": {"12345678"}, "password": {"a password of my own"}},
+			"/forgot?sent=1":   {"username": {bad + "@example.com"}},
+			"/invitation":      {"token": {token}, "client_id": {bad}, "password": {"a password of my own"}},
+			"/invitation?at=2": {"token": {bad}, "client_id": {"web"}, "password": {"a password of my own"}},
+		} {
+			if a := b.form(t, what, form); a.code != 400 || !strings.Contains(a.body, "the form is not valid") {
+				t.Errorf("%s in a form to %s: %d %s", name, what, a.code, a.body)
+			}
+		}
+	}
+}
+
+// The account is a return of the login: somebody with no session comes back to the page of it they asked, and somebody who asked it for a second factor
+// after an older sign-in is told what the sign-in is for, in words of its own, and comes back to press the button again.
+func TestTheLoginLeadsBackToTheAccount(t *testing.T) {
+	t.Parallel()
+	p, r := newFormsRig(t)
+	r.user(t, "ann@example.com")
+	b := p.tab()
+	for target, back := range map[string]string{"/account": "%2Faccount", "/account?notice=password": "%2Faccount", "/account/password": "%2Faccount%2Fpassword"} {
+		if a := b.open(t, target); a.code != 401 || !strings.Contains(a.body, `id="signin_link" href="/login?return=`+back+`"`) {
+			t.Errorf("%s with no session: %d %s", target, a.code, a.body)
+		}
+	}
+	b.open(t, "/login?return=%2Faccount")
+	if a := b.form(t, "/account/revoke", url.Values{"id": {"x"}}); a.code != 401 || !strings.Contains(a.body, `href="/login?return=%2Faccount"`) {
+		t.Errorf("a form of the account with no session: %d %s", a.code, a.body)
+	}
+	for to, want := range map[string]string{"/account": "/account", "/account/password": "/account/password", "/accounts": "/app", "/account/../orders": "/app", "//evil.example/account": "/app", "/account%2f..%2f..": "/app"} {
+		if a := b.login(t, "ann@example.com", to); a.code != 303 || a.to != want {
+			t.Errorf("a login that returns to %s: %d %q, want %q", to, a.code, a.to, want)
+		}
+	}
+	setUp := url.Values{"request": {one(t, hiddenRequest, b.open(t, "/account").body)}}
+	b.age(t, 11*time.Minute, false)
+	a := b.form(t, "/mfa/enrol", setUp)
+	if a.code != 303 || a.to != "/login?return=%2Faccount&notice=enrol" {
+		t.Fatalf("the setting up after an old sign-in: %d %q", a.code, a.to)
+	}
+	if a = b.open(t, a.to); !strings.Contains(a.body, "Setting up a second factor needs a sign-in of the last ten minutes.") || strings.Contains(a.body, "What you asked for") {
+		t.Errorf("the login it leads to: %s", a.body)
+	}
+	if a = b.login(t, "ann@example.com", "/account"); a.to != "/account" {
+		t.Errorf("the way back: %d %q", a.code, a.to)
+	}
+	a = b.form(t, "/mfa/enrol", setUp)
+	a = b.form(t, "/mfa/enrol", url.Values{"request": {"/account"}, "challenge": {one(t, hiddenChallenge, a.body)}, "code": {r.code(t, pageSecret(t, a.body), 0)}})
+	if a.code != 200 || !strings.Contains(a.body, `id="recovery_codes"`) || one(t, hiddenRequest, a.body) != "/account" {
+		t.Fatalf("the first code: %d %s", a.code, a.body)
+	}
+	if a = b.open(t, "/consent?request=%2Faccount"); a.code != 303 || a.to != "/account" {
+		t.Errorf("after the recovery codes: %d %q", a.code, a.to)
+	}
+}
+
 // The account changes its password with the one it has, keeps this browser signed in and no other, and says so; what is wrong is said at its field. A
 // second factor is set up from there too, by the QR code or the letters of the same key, and is then on.
 func TestTheAccountPageChangesThePasswordAndSetsUpAFactor(t *testing.T) {
@@ -412,8 +571,9 @@ func TestTheAccountPageChangesThePasswordAndSetsUpAFactor(t *testing.T) {
 			t.Errorf("%s with no session: %d", target, a.code)
 		}
 	}
-	if a := b.open(t, "/account/password"); a.code != 200 || !strings.Contains(a.body, `autocomplete="current-password"`) || !strings.Contains(a.body, `autocomplete="new-password"`) {
-		t.Fatalf("the page: %d %s", a.code, a.body)
+	if a := b.open(t, "/account/password"); a.code != 200 || !strings.Contains(a.body, `autocomplete="current-password"`) || !strings.Contains(a.body, `autocomplete="new-password"`) ||
+		!strings.Contains(a.body, `id="forgot_link" href="/forgot?request=%2Faccount"`) || strings.Index(a.body, `id="after"`) > strings.Index(a.body, `id="submit_button"`) {
+		t.Fatalf("the page: %d %s", a.code, a.body) // (the way on of somebody with no password, and what ends, said before the button)
 	}
 	const next = "a password of my own"
 	for _, c := range []struct {
@@ -473,6 +633,9 @@ func TestTheFormsWithNoPagesOfTheApplication(t *testing.T) {
 	}
 	if a := b.open(t, "/forgot?request=abc%2Fdef"); !strings.Contains(a.body, `href="/login?request=abc%2Fdef"`) {
 		t.Errorf("the way back to a request: %s", a.body)
+	}
+	if a := b.form(t, "/forgot", url.Values{"request": {"abc/def"}, "username": {"new@example.com"}}); a.code != 303 || a.to != "/forgot?request=abc%2Fdef&sent=1" {
+		t.Errorf("a code asked for on the way of a request: %d %q", a.code, a.to)
 	}
 	if a := b.open(t, "/account"); a.code != 401 || strings.Contains(a.body, `href="/login`) {
 		t.Errorf("the account with no session: %d %s", a.code, a.body)

@@ -23,6 +23,7 @@ const (
 	prefixBrowser = "z0bs_"
 	cookieSession = "__Host-z0_session"
 	cookieCSRF    = "__Host-z0_csrf"
+	cookieReset   = "__Host-z0_reset" // the code a forgotten password waits for ([resetCookie])
 )
 
 type bsession struct {

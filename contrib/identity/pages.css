@@ -147,7 +147,6 @@ button.text {
 :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 a { color: inherit; text-underline-offset: 0.2em; }
 p a:not(.button) { display: inline-block; padding: 0.25rem 0; }
-.after { margin: 1rem 0 0; }
 .on { margin: 0.75rem 0 0; text-align: center; font-size: 0.875rem; }
 /* white in a dark page too: a camera reads dark on light */
 .qr { display: block; width: 100%; max-width: 13rem; height: auto; margin: 0 auto; border-radius: calc(var(--radius) - 2px); }

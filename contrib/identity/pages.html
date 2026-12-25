@@ -66,7 +66,7 @@
 <h2>How you sign in</h2><ul id="ways" class="rows">
 <li><div><b>Password</b></div><a class="button second" id="password_link" href="{{.PasswordHref}}">Change</a></li>
 <li><div><b>Second factor</b><p id="factor" class="muted">{{if .Factor}}On. After your password you are asked for a code or a passkey.{{else}}Off. With one, somebody who learns your password still cannot sign in.{{end}}</p></div>
-{{if and .Home (not .Factor)}}<form method="post" action="/mfa/enrol"><input type="hidden" name="request" value="{{.Home}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><button id="setup_button" class="second" type="submit" aria-label="Set up a second factor">Set up</button></form>{{end}}</li></ul>
+{{if and .SetsUp (not .Factor)}}<form method="post" action="/mfa/enrol"><input type="hidden" name="request" value="/account"><input type="hidden" name="csrf" value="{{.CSRF}}"><button id="setup_button" class="second" type="submit" aria-label="Set up a second factor">Set up</button></form>{{end}}</li></ul>
 <h2>Connected apps</h2>{{if .AppsShut}}<p id="apps_shut" class="muted">The rules of {{app}} do not show you these now.</p>{{else if not .Apps}}<p id="no_apps" class="muted">No app is connected to your account.</p>{{end}}<ul id="apps" class="rows">
 {{range .Apps}}<li><div><b>{{or .Name .ClientID}}</b>{{if .Unknown}} <span class="muted">(nobody has checked who made it)</span>{{end}}
 <p class="muted">It may {{.May}}{{if .Assistant}}, as your assistant{{end}}, at <code>{{.Resource}}</code>. You allowed it on {{.GrantedAt.Format "2 January 2006"}}{{with .LastUsedAt}}, and it was last used on {{.Format "2 January 2006"}}{{end}}.</p></div>
@@ -81,11 +81,12 @@
 {{define "form"}}{{template "head" .Title}}<body><main><p class="app">{{app}}</p><div class="card"><h1>{{.Title}}</h1>
 {{with .Fault}}<p id="error" class="error" role="alert">{{.}}</p>{{end}}{{with .Intro}}<p id="intro">{{.}}</p>{{end}}
 <form method="post" action="{{.Action}}"><input type="hidden" name="csrf" value="{{.CSRF}}">{{range $name, $value := .Hidden}}<input type="hidden" name="{{$name}}" value="{{$value}}">{{end}}
-{{range .Fields}}{{template "field" .}}{{end}}<button id="submit_button" type="submit">{{.Button}}</button></form>
-{{with .After}}<p id="after" class="muted after">{{.}}</p>{{end}}{{if .Link}}<p class="on"><a id="other_link" href="{{.Link}}">{{.LinkText}}</a></p>{{end}}
+{{range .Fields}}{{template "field" .}}{{end}}{{with .After}}<p id="after" class="muted">{{.}}</p>{{end}}<button id="submit_button" type="submit"{{if .After}} aria-describedby="after"{{end}}>{{.Button}}</button></form>
+{{if .Again}}<form method="post" action="{{.Action}}"><input type="hidden" name="csrf" value="{{.CSRF}}">{{range $name, $value := .Again}}<input type="hidden" name="{{$name}}" value="{{$value}}">{{end}}
+<button id="again_button" class="second" type="submit">{{.AgainText}}</button></form>{{end}}{{if .Link}}<p class="on"><a id="other_link" href="{{.Link}}">{{.LinkText}}</a></p>{{end}}
 {{if .Script}}<script>/*script*/</script>{{end}}{{template "foot"}}{{end}}
 {{define "field"}}<div class="field{{if .Show}} password{{end}}"><label for="{{.Name}}">{{.Label}}</label><input id="{{.Name}}" name="{{.Name}}" type="{{.Type}}" autocomplete="{{.Autocomplete}}" value="{{.Value}}"{{with .Mode}} inputmode="{{.}}"{{end}}{{with .Min}} minlength="{{.}}"{{end}}{{if .ReadOnly}} readonly{{else}} required{{end}}{{with .Described}} aria-describedby="{{.}}"{{end}}{{if .Fault}} aria-invalid="true"{{end}}{{if .Focus}} autofocus{{end}}>
-{{if .Show}}<button id="show_password" class="text" type="button" aria-label="Show password" hidden>Show</button>{{end}}{{if .Fault}}<p id="{{.Name}}_error" class="error" role="alert">{{.Fault}}</p>{{else if .Hint}}<p id="{{.Name}}_hint" class="muted">{{.Hint}}</p>{{end}}</div>
+{{if .Show}}<button id="show_password" class="text" type="button" aria-label="Show password" hidden>Show</button>{{end}}{{if .Fault}}<p id="{{.Name}}_error" class="error" role="alert">{{.Fault}}</p>{{else if .Hint}}<p id="{{.Name}}_hint" class="muted">{{.Hint}}</p>{{end}}{{with .Forgot}}<p class="muted"><a id="forgot_link" href="{{.}}">Forgot it, or never had one?</a></p>{{end}}</div>
 {{end}}
 {{define "done"}}{{template "head" "Done"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Done</h1><p id="message">{{.}}</p>{{template "again"}}{{template "foot"}}{{end}}
 
