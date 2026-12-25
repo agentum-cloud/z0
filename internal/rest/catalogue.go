@@ -16,7 +16,7 @@ import (
 
 // Node is what a drag-and-drop designer needs of an operation besides its catalogue row: the form of its input, and the JSON Schemas
 // of its body and of its success answer. Each is made by the builders OpenAPI and the hypermedia forms call, with every $ref inlined,
-// so a node stands alone.
+// so a node stands alone. Of an action a route serves the form and the body are the route's.
 type Node struct {
 	Fields []map[string]any // the _fields entries of the operation's form, "" ref options with the href from the root of the service
 	Query  []map[string]any // of an operation that answers a page: the fields of the search control, for a person who may list every target
@@ -58,7 +58,9 @@ func Nodes(rs []model.Resource, opts ...Option) (map[string]Node, error) {
 			case model.BodyRead:
 				in = op.Read.Body
 			}
-			if form, ok := in.(map[string]any); ok && op.Body != model.BodyRead { // the form of a record, a create, a patch or an action
+			if op.Body == model.BodyAction {
+				n.Fields = model.ActionDocs(r, plurals, *op.Action)
+			} else if form, ok := in.(map[string]any); ok && op.Body != model.BodyRead { // the form of a record, a create or a patch
 				n.Fields = model.FieldDocs(r, plurals, form)
 			}
 			switch {

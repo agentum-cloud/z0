@@ -63,6 +63,8 @@ interface ControlMembers {
   readonly headers?: Readonly<Record<string, string>>
   readonly fields?: readonly FieldDoc[]
   readonly high_impact?: boolean
+  /** Its route takes no `Idempotency-Key`: sent again after a lost answer, it is done again. Absent, a key makes a second try safe. */
+  readonly idempotent?: false
   /** Of `patch`: the fields a patch body may name; absent when nothing limits a field. A hint, never a permission. */
   readonly writable?: readonly string[]
   readonly sets?: string

@@ -52,7 +52,7 @@ func (outboxMessage) Fields() []Field {
 // Actions: retry puts a dead row back to pending with no attempt; discard deletes a dead row, or an orphan (Store.Discard). Both are served by an
 // override of core's, never by the engine.
 func (outboxMessage) Actions() []Action {
-	return []Action{Act("retry").Sets("status", model.MsgPending).From(model.MsgDead), Act("discard")}
+	return []Action{Act("retry").Sets("status", model.MsgPending).From(model.MsgDead).served(), Act("discard").served()}
 }
 
 // outboxOverrides are the two overrides of the actions of outbox_message in rs, and the runner of a /batch of them (a bulk requeue is a batch of

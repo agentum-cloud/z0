@@ -112,6 +112,9 @@ export function nameText(fields: readonly FieldDoc[], doc: object): string | und
   return undefined
 }
 
+/** How many characters of its id tell a record with no name from another. */
+export const SHORT = 8
+
 /** What a screen calls a record: its name, or the word for a record with the first characters of its id (`short`, to be drawn as an id), never the whole id. */
 export interface Name {
   readonly text: string
@@ -122,7 +125,7 @@ export function recordName(fields: readonly FieldDoc[], doc: object): Name {
   const text = nameText(fields, doc)
   if (text !== undefined) return { text }
   const id = idOf(doc)
-  return id === undefined ? { text: t('record.untitled') } : { text: t('record.untitled'), short: id.slice(0, 8) }
+  return id === undefined ? { text: t('record.untitled') } : { text: t('record.untitled'), short: id.slice(0, SHORT) }
 }
 
 const TIME = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })

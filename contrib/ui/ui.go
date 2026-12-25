@@ -42,6 +42,7 @@ type UI struct {
 	narrow  int         // the breakpoint: narrower than this many CSS pixels the menu is a sheet
 	entries []menuEntry // the application's own places in the menu; the rules say which of them a person sees
 	base    UITheme     // the theme the application gave its schemas (its own tokens and fonts); the zero value when it gave none
+	system  []z0.Interface
 
 	langs   []language.Tag // the languages the page may be in; the first is the default
 	matcher language.Matcher
@@ -72,11 +73,18 @@ func WithName(name string) Option { return func(u *UI) { u.name = name } }
 // read by the page when it runs, so another value needs no new bundle.
 func WithBreakpoint(px int) Option { return func(u *UI) { u.narrow = px } }
 
+// WithSystem says which of the schemas given to [New] stand in the group "System" of the menu, the last, and not with the application's own: a
+// module's resource that New has to be given, because an edge of an own resource names it (the user an employee is).
+func WithSystem(schemas ...z0.Interface) Option {
+	return func(u *UI) { u.system = append(u.system, schemas...) }
+}
+
 // New makes the interface of the application whose own resources are schemas (schema.All): they are the first group of the menu, and every other
-// resource of the app (core's decisions and flows, a module's users) is in the group "System", the last. It checks what it is given and
+// resource of the app (core's decisions and flows, a module's users) is in the group "System", the last, with those [WithSystem] names. schemas hold
+// the target of each of their edges. It checks what it is given and
 // reads the embedded bundle, and does nothing else: no file is read from the disk, nothing is opened, no request is made. It fails, naming
 // each fault, for a missing session, a prefix that is not a clean path, a prefix that meets the place of the files of the bundle, an empty
-// name, a breakpoint that is not positive, a nil schema and two schemas of one name. Whether the prefix meets a resource or a path of z0 is for z0.New to refuse, as it does for the PagesPrefix of any [z0.Plugin].
+// name, a breakpoint that is not positive, a nil schema, two schemas of one name and a schema of WithSystem that is not one of schemas. Whether the prefix meets a resource or a path of z0 is for z0.New to refuse, as it does for the PagesPrefix of any [z0.Plugin].
 func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
 	u := &UI{prefix: defaultPrefix, name: defaultName(), narrow: defaultBreakpoint}
 	u.setLanguages(defaultLanguage)
@@ -116,6 +124,14 @@ func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
 		}
 		names = append(names, name)
 	}
+	own := slices.Clone(names)
+	for i, s := range u.system {
+		if s == nil || !slices.Contains(names, z0.ResourceName(s)) {
+			errs = append(errs, fmt.Errorf("ui.New: WithSystem: %T (number %d) is not one of the schemas New was given", s, i+1))
+			continue
+		}
+		own = slices.DeleteFunc(own, func(name string) bool { return name == z0.ResourceName(s) })
+	}
 	b, err := defaultBundle()
 	if err == nil {
 		u.bundle = b
@@ -134,10 +150,10 @@ func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
 	if err != nil {
 		return nil, err
 	}
-	u.entries = menuEntries(ops, names)
+	u.entries = menuEntries(ops, own)
 	// the config names the scripts and styles the page loads; a font is served (public) and read by the stylesheet, not named by the page
 	pageFiles := slices.DeleteFunc(slices.Sorted(maps.Keys(u.bundle.paths)), func(p string) bool { return !strings.HasSuffix(p, ".js") && !strings.HasSuffix(p, ".css") })
-	u.config = newConfig(u.prefix, pageFiles, names)
+	u.config = newConfig(u.prefix, pageFiles, own)
 	u.config.Name, u.config.Breakpoint, u.config.Logout = u.name, u.narrow, u.logout
 	if cleanPrefix(u.session.Login) {
 		u.config.Login = u.session.Login

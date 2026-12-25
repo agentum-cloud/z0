@@ -3,21 +3,19 @@
 
 // The one dialog of the actions, for a record and for a row of a list alike: it asks before an action that cannot be taken back by a press, or for what the
 // action takes, and it says why one was not done, or that nobody knows, with what to do next. What was done is said by a toast (logic/run.ts).
-import { use, useEffect, useEffectEvent, useId, useMemo, useState, useSyncExternalStore } from 'react'
+import { use, useEffect, useEffectEvent, useId, useState, useSyncExternalStore } from 'react'
 import { t } from '../i18n'
 import { giveBack } from '../lib/focus'
-import { type Action, actionsOf, consequences, differences } from '../logic/actions'
-import { versionOf } from '../logic/changes'
+import { type Action, actionsOf, consequences } from '../logic/actions'
 import { useHypermedia } from '../logic/client'
 import { PersonContext, draftOfAction, dropDraft, formOf } from '../logic/drafts'
-import { clip, fieldLabel, hasMember, words } from '../logic/fields'
+import { clip, words } from '../logic/fields'
 import type { Values } from '../logic/form'
-import { useRefLabels } from '../logic/refs'
 import { type Job, type Trouble, inDialog, isRefusal, runnerOf } from '../logic/run'
 import { leave, useLocation } from '../router'
-import type { Doc, FieldDoc } from '../sdk'
+import type { FieldDoc } from '../sdk'
 import { CopyButton } from './copy-button'
-import { FieldValue } from './field-value'
+import { AsItIsNow, Different } from './different'
 import { Form } from './form'
 import { LostText } from './lost-text'
 import { ProblemPanel } from './problem'
@@ -232,7 +230,7 @@ function telling(job: Job, trouble: Trouble, { go, press }: ReturnType<typeof ru
     },
   }
   const now = trouble.now === 'gone' ? undefined : trouble.now
-  const different = trouble.now === undefined ? undefined : now === undefined ? <p>{t('trouble.gone')}</p> : <Different fields={target.fields} before={target.doc} now={now} />
+  const asItIsNow = <AsItIsNow fields={target.fields} before={target.doc} now={trouble.now} />
   switch (trouble.kind) {
     case 'changed': {
       const offered = now === undefined ? undefined : actionsOf(now).find((one) => one.name === action.name)
@@ -242,7 +240,7 @@ function telling(job: Job, trouble: Trouble, { go, press }: ReturnType<typeof ru
         body: (
           <>
             <p>{t('trouble.changed-why', said)}</p>
-            {different ?? <p>{t('trouble.unknown-unread')}</p>}
+            {now === undefined ? asItIsNow : <Different fields={target.fields} before={target.doc} now={now} />}
             {now !== undefined && <p>{offered === undefined ? t('trouble.changed-over', said) : t('trouble.changed-again')}</p>}
           </>
         ),
@@ -260,7 +258,6 @@ function telling(job: Job, trouble: Trouble, { go, press }: ReturnType<typeof ru
       }
     }
     case 'unknown': {
-      const same = now !== undefined && differences(target.fields, target.doc, now).length === 0
       const refused = isRefusal(trouble.problem) // why, and the way to the login, whatever the record says: without it each "try again" ends the same
       return {
         title: t('trouble.unknown'),
@@ -269,13 +266,25 @@ function telling(job: Job, trouble: Trouble, { go, press }: ReturnType<typeof ru
         body: (
           <>
             <p>{t('trouble.unknown-why', said)}</p>
-            {same ? <p>{t(versionOf(now) === versionOf(target.doc) ? 'trouble.unknown-same' : 'trouble.unknown-unseen')}</p> : (different ?? (refused ? null : <p>{t('trouble.unknown-unread')}</p>))}
+            {(trouble.now !== undefined || !refused) && asItIsNow}
             {refused && <ProblemPanel problem={trouble.problem} doubt />}
             <p>{t('trouble.unknown-again')}</p>
           </>
         ),
       }
     }
+    case 'lost': // it went with no key, so there is no button that sends it again
+      return {
+        title: t('trouble.unknown'),
+        away,
+        body: (
+          <>
+            <p>{t('trouble.unknown-why', said)}</p>
+            {asItIsNow}
+            <p>{t('trouble.lost-look')}</p>
+          </>
+        ),
+      }
     case 'busy':
       return { title: t('trouble.not-done', said), away, next: again, body: <ProblemPanel problem={trouble.problem} /> }
     case 'sign-in':
@@ -283,28 +292,4 @@ function telling(job: Job, trouble: Trouble, { go, press }: ReturnType<typeof ru
     case 'refused':
       return { title: t('trouble.not-done', said), away, body: <Refused problem={trouble.problem} doc={target.doc} /> }
   }
-}
-
-/** Each field that has another value now, as it was and as it is. */
-function Different({ fields, before, now }: { fields: readonly FieldDoc[]; before: Doc; now: Doc }) {
-  const labels = useRefLabels(fields, useMemo(() => [before, now], [before, now]))
-  const changed = differences(fields, before, now)
-  if (changed.length === 0) return <p>{t('trouble.different-none')}</p>
-  return (
-    <dl aria-label={t('trouble.different')} className="flex w-full flex-col divide-y rounded-md border text-foreground">
-      {changed.map((field) => (
-        <div key={field.name} className="flex min-w-0 flex-col gap-1 px-3 py-2">
-          <dt className="font-medium">
-            <bdi>{fieldLabel(field)}</bdi>
-          </dt>
-          {[before, now].map((doc, i) => (
-            <dd key={i === 0 ? 'before' : 'now'} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-              <span className="w-12 shrink-0 text-muted-foreground">{t(i === 0 ? 'trouble.was' : 'trouble.is')}</span>
-              {hasMember(doc, field.name) ? <FieldValue field={field} doc={doc} labels={labels} /> : <span className="text-muted-foreground">{t('value.none')}</span>}
-            </dd>
-          ))}
-        </div>
-      ))}
-    </dl>
-  )
 }

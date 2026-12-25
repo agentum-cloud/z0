@@ -9,6 +9,7 @@ import {
   ForeignHrefError,
   HighImpactNotConfirmedError,
   MAX_PAGES,
+  SentOnceError,
   UnsupportedMethodError,
   createHypermedia,
   createTransport,
@@ -50,6 +51,25 @@ describe('a high-impact control', () => {
     expect((await hm.run(pay, {}, newDraft(), { confirmed: true })).ok).toBe(true)
     expect((await hm.run({ method: 'POST', href: '/orders/1/ship' }, undefined, newDraft())).ok).toBe(true)
     expect(seen).toHaveLength(2)
+  })
+})
+
+describe('a control whose route takes no key', () => {
+  it('is sent with none, not even one that the control lists', async () => {
+    const { hm, seen } = service(() => new Response(null, { status: 204 }))
+    const control: Control<WriteMethod> = { method: 'POST', href: '/users/1/reset_factors', idempotent: false, headers: { 'If-Match': '"1.z0"', 'Idempotency-Key': 'fixed' } }
+    expect(await hm.run(control, undefined, newDraft())).toMatchObject({ ok: true, data: undefined })
+    expect(seen[0]?.headers.has('Idempotency-Key')).toBe(false)
+    expect(seen[0]?.headers.get('If-Match')).toBe('"1.z0"')
+  })
+
+  it('is sent once with a draft: no second try is safe, so another one is a draft of its own', async () => {
+    const { hm, seen } = service(() => { throw new TypeError('Failed to fetch') })
+    const control: Control<WriteMethod> = { method: 'POST', href: '/users/1/reset_factors', idempotent: false }
+    const draft = newDraft()
+    await expect(hm.run(control, undefined, draft)).rejects.toBeInstanceOf(TypeError)
+    await expect(hm.run(control, undefined, draft)).rejects.toBeInstanceOf(SentOnceError)
+    expect(seen).toHaveLength(1)
   })
 })
 

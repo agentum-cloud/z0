@@ -87,10 +87,7 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 		if op.On != model.OnRecord || !op.Writes && op.Read == nil && !fileOffered(op, rec) || op.Needs == model.StateLive && !live || op.Needs == model.StateDeleted && live || op.Action != nil && op.Action.Field != "" && !op.Action.Offered(rec) || !h.shows(req, op, denied, id) {
 			continue
 		}
-		c := map[string]any{"method": op.Method, "href": collection + strings.ReplaceAll(op.Path, "{id}", id)}
-		if t := bodyType(op.Body); t != "" {
-			c["type"] = t
-		}
+		c := control(op, collection+strings.ReplaceAll(op.Path, "{id}", id))
 		if op.Action != nil && op.Body == model.BodyAction {
 			c["fields"] = h.fields(req, h.actionDocs[op.Action.Name])
 		}
@@ -123,6 +120,19 @@ func fileOffered(op operation, rec model.Record) bool {
 	meta, _ := rec[op.Field].(map[string]any)
 	ct, _ := meta["content_type"].(string)
 	return op.Result == model.ResultFile && meta != nil && (!op.Inline || slices.Contains(raster, ct))
+}
+
+// control is the members every control has: how it is sent, and that its route takes no Idempotency-Key when the row says so (the one source of the
+// catalogue too), so that no client takes a second try for a safe one. A GET takes none and says nothing.
+func control(op operation, href string) map[string]any {
+	c := map[string]any{"method": op.Method, "href": href}
+	if t := bodyType(op.Body); t != "" {
+		c["type"] = t
+	}
+	if op.Method != http.MethodGet && !op.Idempotent {
+		c["idempotent"] = false
+	}
+	return c
 }
 
 // controlName is the name of an operation's control: the row's own, but the list is a search.
@@ -272,10 +282,7 @@ func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, e
 		if op.On != model.OnCollection || !h.shows(req, op, denied, "") {
 			continue
 		}
-		c := map[string]any{"method": op.Method, "href": collection + op.Path}
-		if t := bodyType(op.Body); t != "" {
-			c["type"] = t
-		}
+		c := control(op, collection+op.Path)
 		if op.Result == model.ResultPage {
 			c["fields"] = h.searchFields(req, emb)
 		}
@@ -346,10 +353,10 @@ func offerKind(rec model.Record) int {
 }
 
 // shows says the document of the record id ("" the collection) offers the control of op: a row a module serves by its scope alone (offered),
-// any other by the probe (denied).
+// and never when its route is no control (a step of a page or a program: z0.Route.NoControl); any other by the probe (denied).
 func (h resourceHandler) shows(req *http.Request, op operation, denied engine.Denied, id string) bool {
 	if op.override != nil {
-		return offered(req, h.r, op)
+		return !op.Action.Served.NoControl && offered(req, h.r, op)
 	}
 	return !denied.Has(h.r.Name, id, model.Op(op.Name))
 }

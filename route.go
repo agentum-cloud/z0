@@ -38,7 +38,9 @@ import (
 // ([Tx.Action]). A citation the request does not allow fails that Do with an error that matches [ErrForbidden] (z0 has no public name for
 // approval_refused): the handler answers it as it answers any refusal, where core's own routes answer 409 approval_refused. The request holds
 // the Action's body, so an action whose body the handler computes (a stamp, a digest) never matches a request made before and is never
-// approved. The OpenAPI entry of the action is the Route's own: its Summary, Body, Answer and Status.
+// approved. The OpenAPI entry of the action is the Route's own: its Summary, Body, Answer and Status. Its control and its row of the catalogue have
+// the Body of the Route too (a handler that reads a body the Route does not declare is offered with none), and say that it takes no Idempotency-Key
+// ("idempotent": false), so a client that lost the answer does not send it again as a safe try. No flow calls it for the same reason.
 type Route struct {
 	Method, Path string
 	// ID is the operationId: the name a client generated from the OpenAPI document gives the route.
@@ -59,6 +61,10 @@ type Route struct {
 	// Body is the request body and Answer the answer, as the document states them; Status is the status of the answer (200 when 0).
 	Body, Answer Body
 	Status       int
+	// NoControl leaves the control of an override out of every document: for an action that is one step of a page or a program (a code that was
+	// mailed, the answer of an authenticator) and that nobody runs from the record. The route, its scope and its rows stay as they are; a client
+	// that knows the action sends it by its path, and one that runs controls alone (z0 UI, MCP) does not have it.
+	NoControl bool
 	// Calls are the operationIds of the operations the handler calls inside: of resources, or of other routes.
 	Calls   []string
 	Handler http.Handler
@@ -143,6 +149,24 @@ func catalogueIDs(rs []model.Resource) map[string]catalogueRow {
 func (c config) overrides(rs []model.Resource) []routeDecl {
 	rows := catalogueIDs(rs)
 	return slices.DeleteFunc(slices.Clone(c.routes), func(d routeDecl) bool { _, ok := rows[d.ID]; return !ok })
+}
+
+// mounted is rs with each action that a Route serves marked by what the route reads (model.Served). Every reader of the catalogue's row (the
+// control, /catalogue.json, the OpenAPI document, the flow engine) finds there that the route takes no Idempotency-Key and what its body is. The
+// faults of a Route are the start's (routeFault).
+func (c config) mounted(rs []model.Resource) []model.Resource {
+	rs = slices.Clone(rs)
+	for _, d := range c.overrides(rs) {
+		served := &model.Served{NoControl: d.NoControl}
+		served.Body, _ = d.Body.fields()
+		for i, r := range rs {
+			if j := slices.IndexFunc(r.Actions, func(m model.Action) bool { return m.ID(r) == d.ID }); j >= 0 && d.Handler != nil {
+				rs[i].Actions = slices.Clone(r.Actions)
+				rs[i].Actions[j].Served = served
+			}
+		}
+	}
+	return rs
 }
 
 // overrideOptions make the rest layer serve each override by its handler and describe it by the Route.
@@ -533,6 +557,9 @@ func (c config) oneRoute(d routeDecl, rows map[string]catalogueRow, known, taken
 	if override {
 		return append(out, c.overrideFault(d, row)...)
 	}
+	if d.NoControl {
+		fault("NoControl is for the route of an action: any other has no control")
+	}
 	if len(d.Calls) > 0 && !d.Public {
 		fault("a route behind the token that overrides no action makes no Calls: it only reads")
 	}
@@ -568,6 +595,9 @@ func (c config) overrideFault(d routeDecl, row catalogueRow) (out []string) {
 	}
 	if d.Public || d.Authorization || d.CrossOrigin || d.CrossSite {
 		fault("an override is behind the token: it is neither Public nor Authorization nor CrossOrigin nor CrossSite")
+	}
+	if d.Form {
+		fault("an override reads JSON, as the control of every action does: it is no Form")
 	}
 	return out
 }

@@ -13,7 +13,7 @@ each thing a module brings is a field of `Plugin`, so an app cannot wire half of
   one of another name is refused at the start, exit 2, naming both types.
 - `Routes`: the routes the plugin serves itself, each a `z0.Route{Method, Path, ID, Summary, Public, Authorization, CrossOrigin, CrossSite, Form,
   Body,
-  Answer, Status, Calls, Handler}`. It is the one way to mount an `http.Handler`: the route has its operationId, its way of authenticating and
+  Answer, Status, NoControl, Calls, Handler}`. It is the one way to mount an `http.Handler`: the route has its operationId, its way of authenticating and
   its OpenAPI entry, declared once. A path is exact and served by its method (another method is 405 with `Allow`, HEAD is served by GET); one
   public GET route may end in `{name...}` and serve every clean path below its prefix (a bundle of files). A route whose ID, method and path are
   those of an action of the plugin's `Handler.Only` is that action's *override*: core authenticates, refuses a token without the action's scope
@@ -43,6 +43,12 @@ each thing a module brings is a field of `Plugin`, so an app cannot wire half of
   module's override runs on its route and on MCP, not in `/batch`: a batch item of the action is refused 400 `invalid_batch`, since its handler may
   commit a refusal of its own (a count of failed codes) that a batch would roll back (core's actions on the outbox are the exception, see
   [outbox.md](outbox.md)).
+  **What a client is told of the override is what its `Route` says.** The control and the row of the catalogue have the fields of its `Body`, so
+  declare every member the handler reads, and say `"idempotent": false`: the route takes no key, so a client that lost the answer cannot send it
+  again as a safe try, and no flow calls it (the save of a definition that does is refused, `not_supported`). An override reads JSON (no `Form`)
+  and answers a control with 204, or with a z0 Hypermedia document: another JSON answer is one z0 UI cannot read.
+  **`NoControl` is for a step of a page or a program**, such as a mailed code or the answer of an authenticator: no document offers it, for a
+  person or an agent, so MCP does not run it. Its route, its scope and its rows stay as they are, and the catalogue lists it.
   **Four eyes on an override.** An `Approval-Request` (the header, MCP's `approval_request`) is carried to the handler's
   first `Do`: that `Do` must be as the request's own actor and `Via`, and its first write must be the action itself on its record
   (`tx.Action(resource, id, action, body)`, with the body the request holds); that write binds the request (the rows count its votes) and the

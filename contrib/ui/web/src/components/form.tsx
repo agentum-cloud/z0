@@ -278,7 +278,7 @@ export function Form({ draft, operation, name = '', fields, doc, shown = fields,
     }
     const { trouble } = ending
     if (gone.current) {
-      toast.error(t(trouble.kind === 'unknown' ? 'form.unknown-away' : 'form.not-done-away', { name: clip(name === '' ? word : name, 60) }))
+      toast.error(t(trouble.kind === 'unknown' || trouble.kind === 'lost' ? 'form.unknown-away' : 'form.not-done-away', { name: clip(name === '' ? word : name, 60) }))
       return
     }
     if (typeof trouble.now === 'object' && trouble.kind === 'changed') {
@@ -292,6 +292,7 @@ export function Form({ draft, operation, name = '', fields, doc, shown = fields,
         return
       }
     }
+    if (trouble.kind === 'lost') setAt({ doc: at.doc, control: undefined }) // it is not sent from here again: it went with no key, and may have been done
     const { at: faults, rest } = placed(slots, trouble.problem)
     for (const [field, message] of faults) setError(field, { type: 'server', message })
     if (faults.size === 0 || rest.length > 0) say({ kind: 'trouble', trouble, rest })
@@ -337,6 +338,7 @@ export function Form({ draft, operation, name = '', fields, doc, shown = fields,
 
   const size = phone ? 'lg' : 'default'
   const waits = running || !ready || at.control === undefined
+  const isLost = notice?.kind === 'trouble' && notice.trouble.kind === 'lost'
   return (
     <>
       <form
@@ -369,6 +371,7 @@ export function Form({ draft, operation, name = '', fields, doc, shown = fields,
                 word={word}
                 isNew={operation === 'create'}
                 doc={at.doc}
+                shown={shown}
                 labelOf={(one) => fieldLabel(fieldOf(fields, one))}
                 onStartOver={() => {
                   setAsking({
@@ -408,18 +411,20 @@ export function Form({ draft, operation, name = '', fields, doc, shown = fields,
           </FieldGroup>
         </div>
         <div data-over={!inDialog} className={cn('mt-auto flex flex-wrap items-center gap-2', inDialog ? 'flex-row-reverse' : FOOT)}>
-          <SendButton
-            size={size}
-            waits={waits}
-            variant={control.high_impact === true ? 'destructive' : 'default'}
-            className={cn('min-w-24', phone && 'flex-1', running && 'aria-disabled:cursor-default aria-disabled:opacity-60')}
-            onSend={() => {
-              void submit(false)
-            }}
-          >
-            {running && <LoaderCircle aria-hidden="true" className="animate-spin" />}
-            <bdi className="truncate">{running ? t('action.running') : word}</bdi>
-          </SendButton>
+          {!isLost && (
+            <SendButton
+              size={size}
+              waits={waits}
+              variant={control.high_impact === true ? 'destructive' : 'default'}
+              className={cn('min-w-24', phone && 'flex-1', running && 'aria-disabled:cursor-default aria-disabled:opacity-60')}
+              onSend={() => {
+                void submit(false)
+              }}
+            >
+              {running && <LoaderCircle aria-hidden="true" className="animate-spin" />}
+              <bdi className="truncate">{running ? t('action.running') : word}</bdi>
+            </SendButton>
+          )}
           {another !== undefined && (
             <SendButton
               size={size}

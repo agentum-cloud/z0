@@ -353,15 +353,22 @@ func BatchOperation(rs []Resource) Operation {
 
 // actionRow is the row of a declared action: POST /{id}/{name} on a live record, with If-Match, a body of the Input fields only (none
 // when the action has no input and does not end in a value of the body's choosing), and the write of engine.OpAction. Its Op stays patch
-// for the rule; the From check is the engine's, after the rule and the version.
+// for the rule; the From check is the engine's, after the rule and the version. An action a route serves (Action.Served) has the body of the route
+// and takes no Idempotency-Key.
 func actionRow(r Resource, m Action) Operation {
 	body := BodyNone
 	if _, digest := r.DigestField(); len(m.Input) > 0 || m.Any || digest && (m.Name == ActionActivate || m.Name == ActionRegenerate) {
 		body = BodyAction // the activate and regenerate of a Digest resource take no member, but read their body: one that names a field is refused
 	}
+	if m.Served != nil { // its route reads its own body, whatever the Input is
+		body = BodyNone
+		if len(m.Served.Body) > 0 {
+			body = BodyAction
+		}
+	}
 	return Operation{
 		Name: m.Name, Op: OpPatch, ID: m.ID(r), Method: "POST", Path: "/{id}/" + m.Name, Summary: words(m.ID(r)), On: OnRecord, Action: &m,
-		Needs: StateLive, Writes: true, Body: body, Hooked: true, Result: ResultRecord, Success: 200, SuccessMsg: m.Name, Version: true, Idempotent: true,
+		Needs: StateLive, Writes: true, Body: body, Hooked: true, Result: ResultRecord, Success: 200, SuccessMsg: m.Name, Version: true, Idempotent: m.Served == nil,
 		Outcomes: []Outcome{{400, "the body is not valid, or the record cannot take the action from where it is (action_refused)", Always, CodeInvalidRecord}, {404, TextNotFound, Always, CodeNotFound}, {409, TextClash, IfUnique, CodeUniqueConflict}, {409, TextBusy, Always, CodeContention}},
 	}
 }

@@ -74,6 +74,7 @@ func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"away":   map[string]any{"method": "POST", "href": "http://evil.example/x"},
 			"up":     map[string]any{"method": "POST", "href": "/other/x"},
 			"plain":  map[string]any{"method": "POST", "href": "/svc/things/1/plain", "headers": map[string]any{"Content-Type": "text/plain"}},
+			"seal":   map[string]any{"method": "POST", "href": "/svc/things/1/seal", "idempotent": false},
 		},
 	}
 	switch {
@@ -392,6 +393,14 @@ func TestMCPRunSendsTheKey(t *testing.T) {
 	}
 	if r := st.last(); r.Method != "GET" || r.Header.Get("Idempotency-Key") != "" {
 		t.Errorf("a search with a key: %s %q", r.Method, r.Header.Get("Idempotency-Key"))
+	}
+	// a control whose route takes none: with a key nothing is sent and the agent is told why, without one it runs
+	before := len(st.requests())
+	if text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things/1", "control": "seal", "key": "s2"}); !isErr || !strings.Contains(text, "takes no key") || len(st.requests()) != before+1 || st.last().Method != "GET" {
+		t.Errorf("a key for a control that takes none: error %v, %s, and the last request was %s", isErr, text, st.last().Method)
+	}
+	if text, isErr := call(t, cs, "run", map[string]any{"href": "/svc/things/1", "control": "seal"}); isErr || st.last().Path != "/svc/things/1/seal" || st.last().Header.Get("Idempotency-Key") != "" {
+		t.Errorf("a control that takes no key: error %v, %s, sent %+v", isErr, text, st.last())
 	}
 }
 

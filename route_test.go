@@ -1079,6 +1079,85 @@ func TestMountedRoutesAreTheDeclarations(t *testing.T) {
 	}
 }
 
+// What a client may do with the route of an action is said once, by its Route: the control and the catalogue have its body and say that it takes no
+// Idempotency-Key, as the route and its OpenAPI operation do; an action of core's own keeps its key.
+func TestTheControlOfARouteIsWhatTheRouteSays(t *testing.T) {
+	t.Parallel()
+	seal := Route{Method: "POST", Path: "/mailbags/{id}/seal", ID: "seal_mailbag", Status: 204, Body: Body{String("colour").MaxLen(5), Int("tries").Min(1).Max(9).Default(1)},
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) })}
+	open := func(r Route) (control map[string]any, row Operation) {
+		t.Helper()
+		_, ts := postgresApp(t, []Interface{Mailbag{}}, asTestActor, routedPlugin(r))
+		code, made := send(t, "POST", ts.URL+"/mailbags", `{"label":"a"}`, "")
+		var rec struct {
+			ID string
+		}
+		if err := json.Unmarshal([]byte(made), &rec); code != 201 || err != nil {
+			t.Fatalf("a mailbag: %d %s", code, made)
+		}
+		var doc struct {
+			Controls map[string]map[string]any `json:"_controls"`
+		}
+		code, got := send(t, "GET", ts.URL+"/mailbags/"+rec.ID, "", "", "Accept", "application/vnd.z0+json")
+		if err := json.Unmarshal([]byte(got), &doc); code != 200 || err != nil {
+			t.Fatalf("the document: %d %s", code, got)
+		}
+		if patch := doc.Controls["patch"]; patch == nil || patch["idempotent"] != nil {
+			t.Errorf("the control of a patch, which takes a key: %v", patch)
+		}
+		var list struct{ Operations []Operation }
+		code, got = send(t, "GET", ts.URL+"/catalogue.json?resource=mailbag", "", "")
+		if err := json.Unmarshal([]byte(got), &list); code != 200 || err != nil {
+			t.Fatalf("the catalogue: %d %s", code, got)
+		}
+		if patch := mustOp(t, list.Operations, "patch_mailbag"); !patch.Idempotent {
+			t.Error("the catalogue says that a patch takes no key")
+		}
+		return doc.Controls["seal"], mustOp(t, list.Operations, "seal_mailbag")
+	}
+	control, row := open(seal)
+	b, _ := json.Marshal(control["fields"])
+	const fields = `[{"maxLength":5,"name":"colour","required":true,"type":"string"},{"default":1,"maximum":9,"minimum":1,"name":"tries","type":"int"}]`
+	if control["idempotent"] != false || control["type"] != "application/json" || string(b) != fields {
+		t.Errorf("the control of the route is %v with the fields %s, want idempotent false, its body and %s", control, b, fields)
+	}
+	if row.Idempotent || slices.Contains(row.Errors, "key_reused") || len(row.Fields) != 2 || row.Fields[0].Name != "colour" || !slices.Equal(row.Input, []string{"colour", "tries"}) ||
+		!strings.Contains(string(row.InputSchema), `"tries"`) {
+		t.Errorf("the row of the route in the catalogue is %+v", row)
+	}
+	seal.Body = nil
+	if control, row = open(seal); control["idempotent"] != false || control["type"] != nil || control["fields"] != nil || row.InputSchema != nil {
+		t.Errorf("a route that reads nothing: the control %v and the row %+v", control, row)
+	}
+	// a step of a page is a row of the catalogue and no control
+	seal.NoControl = true
+	if control, row = open(seal); control != nil || row.Idempotent || row.Scope != "mailbags:seal" {
+		t.Errorf("a route that is no control: the control %v and the row %+v", control, row)
+	}
+}
+
+// No flow calls the route of an action: a step that lost its answer is sent again under its key, and the route takes none. The save says so, where
+// before the run stopped at the 400.
+func TestAFlowCallsNoRouteOfAnAction(t *testing.T) {
+	t.Parallel()
+	seal := Route{Method: "POST", Path: "/mailbags/{id}/seal", ID: "seal_mailbag", Status: 204, Handler: text("sealed")}
+	_, ts := postgresApp(t, []Interface{Mailbag{}}, asTestActor, routedPlugin(seal), withOpenFlowRules("flow", "flow_version"))
+	code, made := send(t, "POST", ts.URL+"/flows", `{"name":"seals"}`, "")
+	var flow struct{ ID string }
+	if err := json.Unmarshal([]byte(made), &flow); code != 201 || err != nil {
+		t.Fatalf("a flow: %d %s", code, made)
+	}
+	def := func(op string) string {
+		return `{"flow_id":"` + flow.ID + `","definition":{"trigger":{"type":"mailbag.create"},"steps":[{"stepId":"a","operationId":"` + op + `","parameters":{"id":"$input.id"}}]}}`
+	}
+	if code, b := send(t, "POST", ts.URL+"/flow_versions", def("seal_mailbag"), ""); code != 400 && code != 422 || !strings.Contains(b, "takes an Idempotency-Key") {
+		t.Errorf("a step on the route: %d %s, want it refused", code, b)
+	}
+	if code, b := send(t, "POST", ts.URL+"/flow_versions", def("get_mailbag"), ""); code != 201 {
+		t.Errorf("the control, a step on an operation of core's: %d %s", code, b)
+	}
+}
+
 // CrossOrigin is the operation's, method and path: a GET marked CrossOrigin opens the GET of its path, never the POST of the same path
 // (a cross-origin POST is a 403, and the preflight of a POST is a 405), and the preflight of the GET is core's (204), never the handler's.
 func TestCrossOriginIsKeyedByMethodAndPath(t *testing.T) {
@@ -1140,6 +1219,8 @@ func TestStartRefusesABadRoute(t *testing.T) {
 		"override ID wrong path": {[]Route{{Method: "POST", Path: "/mailbags/{id}/shut", ID: "seal_mailbag", Handler: ok}}, "an override has the method and the path of its row"},
 		"override wrong method":  {[]Route{{Method: "PUT", Path: "/mailbags/{id}/seal", ID: "seal_mailbag", Handler: ok}}, "an override has the method and the path of its row"},
 		"override public":        {[]Route{{Method: "POST", Path: "/mailbags/{id}/seal", ID: "seal_mailbag", Public: true, Handler: ok}}, "an override is behind the token"},
+		"override form":          {[]Route{{Method: "POST", Path: "/mailbags/{id}/seal", ID: "seal_mailbag", Form: true, Body: Body{String("x")}, Handler: ok}}, "it is no Form"},
+		"no control of a page":   {[]Route{{Method: "POST", Path: "/a", ID: "a", Public: true, NoControl: true, Handler: ok}}, "NoControl is for the route of an action"},
 		"digest move":            {[]Route{{Method: "POST", Path: "/keys/activate", ID: "activate_key", Handler: ok}}, "an override has the method and the path of its row"},
 		"tail prefix brace":      {[]Route{pub("a", "/a/{b}/{c...}")}, "only an override of an action and a public GET tail"},
 		"public and bearer":      {[]Route{{Method: "POST", Path: "/mix", ID: "mix_post", Public: true, Handler: ok}, {Method: "GET", Path: "/mix", ID: "mix_get", Handler: ok}}, "public or behind the token, never both"},

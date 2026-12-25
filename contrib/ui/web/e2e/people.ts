@@ -4,7 +4,7 @@
 // What the browser tests of the sign-in share: the people of examples/identity/web_test.go, the forms of the pages of contrib/identity, and those pages.
 import { createHash, createHmac, randomUUID } from 'node:crypto'
 import type { Locator, Page } from '@playwright/test'
-import { expect } from './page'
+import { type Screen, choose, expect } from './page'
 
 const PASSWORD = 'correct horse battery'
 
@@ -92,6 +92,88 @@ export async function signOut(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Sign out' }).click()
   await heading(page, 'Signed out')
 }
+
+/** Makes an API key of the person's, as a program of theirs does, and gives its id. */
+async function keyOf(page: Page, who: Person): Promise<string> {
+  const login = await page.request.post('/auth/login', { data: { email: who.email, password: PASSWORD } })
+  const { access_token: token } = (await login.json()) as { readonly access_token: string }
+  const made = await page.request.post('/api_keys', {
+    data: { name: 'The till of the shop', kind: 'agent', scopes: 'notes:read', audience: new URL(login.url()).origin },
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  expect(made.status(), await made.text()).toBe(201)
+  return ((await made.json()) as { readonly id: string }).id
+}
+
+/** The page of a record, once it is whole. */
+async function showRecordAt(page: Page, path: string): Promise<void> {
+  await page.goto(`/app${path}`)
+  await expect(page.getByRole('heading', { level: 2, name: 'Details' })).toBeVisible()
+  await expect(page.getByText('Loading')).toHaveCount(0)
+}
+
+/** Signs an administrator in and opens the account of somebody else, or their own. */
+export async function showAccount(page: Page, whose: 'colleague' | 'own' = 'colleague'): Promise<Person> {
+  const admin = await person(page)
+  const who = whose === 'own' ? admin : await person(page)
+  await signIn(page, admin)
+  await showRecordAt(page, `/users/${who.id}`)
+  await heading(page, who.email)
+  return who
+}
+
+/** Opens a run of a flow that a rule has stopped. */
+export async function showStoppedRun(page: Page): Promise<void> {
+  const who = await person(page)
+  await signIn(page, who)
+  const run = await page.request.post(`/test/run?id=${who.id}`)
+  expect(run.status()).toBe(200)
+  await showRecordAt(page, `/flow_runs/${await run.text()}`)
+}
+
+/** Presses an action of the record on screen that asks first, by its button or in the menu of the others, and gives the question. */
+export async function ask(page: Page, action: string): Promise<Locator> {
+  const button = page.getByRole('main').getByRole('button', { name: `${action}…` })
+  if (await button.isVisible()) await button.click()
+  else await choose(page, `${action}…`)
+  const question = page.getByRole('alertdialog')
+  await expect(question).toContainText(action)
+  await expect(question.locator('[aria-disabled="true"]')).toHaveCount(0) // (it takes no press before it can have been read)
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  return question
+}
+
+/** The records of the system that a person acts on: each opened anew, with people and records of its own. */
+export const RECORDS: readonly Screen[] = [
+  {
+    name: 'the account of a colleague',
+    part: 'main',
+    show: async (page) => {
+      await showAccount(page)
+    },
+  },
+  {
+    name: 'a session',
+    part: 'main',
+    show: async (page) => {
+      await signIn(page, await person(page))
+      await page.goto('/app/sessions')
+      await page.locator('a[data-row]').first().click()
+      await expect(page.getByRole('heading', { level: 2, name: 'Details' })).toBeVisible()
+      await expect(page.getByText('Loading')).toHaveCount(0)
+    },
+  },
+  {
+    name: 'an API key',
+    part: 'main',
+    show: async (page) => {
+      const who = await person(page)
+      await signIn(page, who)
+      await showRecordAt(page, `/api_keys/${await keyOf(page, who)}`)
+    },
+  },
+  { name: 'a stopped run', part: 'main', show: showStoppedRun },
+]
 
 /** The address of an application that asks to act for the person: the client of the seed of examples/identity. */
 function application(): string {

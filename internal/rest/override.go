@@ -60,7 +60,8 @@ func overridden(ctx context.Context, r model.Resource, op operation, id, rid str
 
 // offered says the control of op, a row a module serves (WithOverride), is offered to the request: on the row's scope for its token alone
 // (AsOperation), never on the question of the row's rules (the rows judge the writes of the Do, which no question about the row foresees; an
-// action that a module's Only claims refuses a client's own question); a visitor and a request with no actor get none.
+// action that a module's Only claims refuses a client's own question); a visitor and a request with no actor get none. The law is of the routes
+// that are controls: one with NoControl (shows) has none for any token, so MCP, which runs controls alone, does not run it and REST does.
 // Law: OverridePaths.mcp_as_rest
 func offered(req *http.Request, r model.Resource, op operation) bool {
 	a := model.ActorFrom(req.Context())

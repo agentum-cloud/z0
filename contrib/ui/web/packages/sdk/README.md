@@ -196,11 +196,13 @@ pnpm exec tsc && Z0_URL=https://shop.example.com/api Z0_TOKEN=... node main.js
   - The typed client does not throw for a refusal either: `data` is undefined and `error` is the problem (a redirect or a page of HTML is a 401).
 - **Errors the SDK throws.** A bug or a failed network, never an answer of the service: `ForeignHrefError` (an href that is not a path under the base,
   or a path parameter that is `.` or `..`),
-  `DraftChangedError` (a draft sent again with another body), `UnsupportedMethodError` (`run` of a control that is no POST, PUT, PATCH or DELETE),
+  `DraftChangedError` (a draft sent again with another body), `SentOnceError` (a second try of a control that takes no key), `UnsupportedMethodError` (`run` of a control that is no POST, PUT, PATCH or DELETE),
   `HighImpactNotConfirmedError`, `RangeError` (`pages` is not a whole number from 1 to `MAX_PAGES`), and the error of `fetch`.
 - **High impact.** `run` refuses a `high_impact` control unless you pass `{ confirmed: true }`. Ask the person first.
 - **Versions.** A control of a record carries `If-Match` with the version you read. `run` sends every header a control lists, except `Accept`,
   `Content-Type` and `Idempotency-Key`, which are the SDK's.
+- **A control that takes no key** says `idempotent: false` (an action that the route of a module serves). `run` sends it with none, so a lost answer stays
+  unknown: a second `run` with the same draft throws `SentOnceError`. Read the record, and make a new draft only when the change is still wanted.
 - **Drafts.** Make a draft when a form is drawn and keep it until the change is saved. It carries one request (its method, href and body, keys in any
   order): a changed body needs a new draft. In a browser `newDraft` needs HTTPS (`crypto.randomUUID`). `newDraft(key)` is one whose request was sent before
   the page was loaded again: keep its `key` with what was typed.

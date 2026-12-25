@@ -443,6 +443,64 @@ describe('when nobody knows whether it was done', () => {
   })
 })
 
+describe('an action whose route takes no key', () => {
+  const once = (more: object = {}): Doc => ({ ...order, _controls: { ...order._controls, reset_factors: { method: 'POST', href: `/orders/${id}/reset_factors`, high_impact: true, idempotent: false, headers: { 'If-Match': '"1.z0"' }, ...more } } })
+  const lost: readonly (readonly [string, () => Answer])[] = [
+    ['the commit was lost', () => problemOf(503, 'Service Unavailable', 'x', 'outcome_unknown')],
+    ['the connection was cut', () => { throw new TypeError('Failed to fetch') }],
+    ['a gateway answered', () => ({ status: 502, body: 'Bad Gateway' })],
+  ]
+  const ask = async () => {
+    await choose('More actions', 'Reset factors…')
+    await agree('Reset factors SO-1')
+  }
+
+  it('is sent with none, and an answer with nothing in it is a "done" about a record that is still here, as it is now', async () => {
+    let now = once()
+    const { sent } = open(() => {
+      now = { ...once(), status: 'paid', version: 2 }
+      return { status: 204, body: undefined }
+    }, { read: () => now })
+    await ask()
+    expect(await screen.findByText('Done: Reset factors SO-1')).toBeTruthy()
+    expect(sent().map((a) => headers(a).get('Idempotency-Key'))).toEqual([null])
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('SO-1')
+    expect(within(screen.getByRole('article')).getByText('Paid')).toBeTruthy()
+  })
+
+  for (const [name, answer] of lost) {
+    it(`says that nobody knows, shows the record as it is now, and has no button that sends it again: ${name}`, async () => {
+      let now = once()
+      const { writes } = open(() => {
+        now = { ...once(), status: 'paid', version: 2 }
+        return answer()
+      }, { read: () => now })
+      await ask()
+      await screen.findByText('We do not know whether it was done')
+      expect(await said()).not.toMatch(/once at most|safe to|Not done/)
+      expect(await said()).toContain('Look at it before you ask for it again: it may be done twice.')
+      expect(within(await dialog()).getAllByRole('definition').slice(0, 2).map((e) => e.textContent)).toEqual(['before:New', 'now:Paid'])
+      expect(within(await dialog()).getAllByRole('button').map((b) => b.textContent)).toEqual(['Close'])
+      expect(writes()).toEqual(['POST /orders/ID/reset_factors'])
+    })
+  }
+
+  it('is the same with values: what was typed stays in sight, and the button that sent it is gone', async () => {
+    const { sent } = open(() => { throw new TypeError('Failed to fetch') }, { read: () => once({ type: 'application/json', fields: [{ name: 'why', type: 'string', required: true }] }) })
+    await choose('More actions', 'Reset factors…')
+    const box = await screen.findByRole('dialog')
+    fireEvent.change(within(box).getByRole('textbox', { name: 'Why' }), { target: { value: 'lost phone' } })
+    await agree('Reset factors SO-1')
+    await screen.findByText('We do not know whether it was done')
+    expect(box.textContent).not.toMatch(/once at most|safe to|Press/)
+    expect(within(box).queryByRole('button', { name: 'Reset factors SO-1' })).toBeNull()
+    expect(within(box).getByRole('textbox', { name: 'Why' })).toHaveProperty('value', 'lost phone')
+    fireEvent.keyDown(within(box).getByRole('textbox', { name: 'Why' }), { key: 'Enter', ctrlKey: true })
+    await settled()
+    expect(sent().map((a) => headers(a).get('Idempotency-Key'))).toEqual([null])
+  })
+})
+
 describe('when the service refuses', () => {
   const refusal = async (answer: Answer, read?: () => unknown) => {
     const { writes } = open(() => answer, read === undefined ? {} : { read })

@@ -541,6 +541,8 @@ type Route struct {
 	Body, Answer Body
 	Status       int
 
+	NoControl bool
+
 	Calls   []string
 	Handler http.Handler
 }

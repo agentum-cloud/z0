@@ -59,7 +59,7 @@ type RunIn struct {
 	Control string         `json:"control" jsonschema:"the name of the control in that document: create, update, patch, delete, restore, search; the entry (empty href) has batch, the changes of several resources in one transaction, whose input is {\"operations\": [{resource, op, id, if_match, body}]}"`
 	Input   map[string]any `json:"input,omitempty" jsonschema:"the fields of the body, taken from the _fields of the document; for search, the values of its fields (limit among them). For a patch only the fields to change, and null clears one; for an update every field kept. Never id (a create may carry one, a UUID v4, to name a record in a batch before using it), version or fields ending in _at"`
 	Version any            `json:"version,omitempty" jsonschema:"the etag of your last open or run of the record (3.z0 or \"3.z0\") or its version number; required by a control that carries If-Match"`
-	Key     string         `json:"key,omitempty" jsonschema:"an Idempotency-Key for a write, your own, one for each change: sent again with the same key and the same input, the change is made once"`
+	Key     string         `json:"key,omitempty" jsonschema:"an Idempotency-Key for a write, your own, one for each change: sent again with the same key and the same input, the change is made once. A control with idempotent: false takes none: sent again, it is done again"`
 	// ApprovalRequest is sent as the header Approval-Request on the read of the document (so that its controls show what the votes unlock) and on the write.
 	ApprovalRequest string `json:"approval_request,omitempty" jsonschema:"the id of an approval_request this write is the one run of: made by you for this very operation, record, version and input, and voted; the write uses it up"`
 }
@@ -341,7 +341,10 @@ func (s *Server) run(ctx context.Context, _ *mcp.CallToolRequest, in RunIn) (*mc
 			header.Set(name, sv)
 		}
 	}
-	if in.Key != "" && method != http.MethodGet { // a row that takes none ignores it
+	if in.Key != "" && ctl["idempotent"] == false { // never dropped without a word: the agent would take a second try for a safe one
+		return fail("this control takes no key: leave it out. Sent again it is done again, so after a lost answer open the record and look before you run it once more", nil), nil, nil
+	}
+	if in.Key != "" && method != http.MethodGet { // a search ignores it
 		header.Set("Idempotency-Key", in.Key)
 	}
 	var body []byte

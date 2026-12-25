@@ -85,7 +85,8 @@ export function Question({ saying: { title, body, away, next }, onAway, onClosed
             <div className="flex w-full min-w-0 flex-col gap-3 wrap-anywhere">{body}</div>
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <AlertDialogFooter>
+        {/* (the name of a record on a button may be longer than a phone is wide: it goes on in a second line) */}
+        <AlertDialogFooter className="min-w-0 *:h-auto *:min-h-9 *:min-w-0 *:wrap-anywhere *:whitespace-normal">
           <AlertDialogCancel>{away}</AlertDialogCancel>
           {next !== undefined && <Yes next={next} />}
         </AlertDialogFooter>

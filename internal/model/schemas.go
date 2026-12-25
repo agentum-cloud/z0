@@ -138,8 +138,34 @@ func AdmitNull(f Field, c map[string]any) {
 	}
 }
 
-// ActionSchema is the body of a move: the Input fields as a patch has them, and the field a MoveAny ends in, which it must have.
+// BodySchema is the JSON Schema of the body of a route: an object with a member for each field, no other member allowed, and required for each that
+// is not Optional and has no Default.
+func BodySchema(fields []Field) map[string]any {
+	s := FieldsSchema(fields, map[string]any{}, nil)
+	props, _ := s["properties"].(map[string]any)
+	for _, f := range fields { // an Optional member sent as null is left out, as a create of a resource reads it (Check)
+		if c, ok := props[f.Name].(map[string]any); ok && f.Optional {
+			AdmitNull(f, c)
+		}
+	}
+	return s
+}
+
+// ActionDocs is the _fields of the body of the action m of r: of its Input, or of the body of the route that serves it.
+func ActionDocs(r Resource, plurals map[string]string, m Action) []map[string]any {
+	in := ActionSchema(r, m)
+	if m.Served != nil {
+		r = Resource{Fields: m.Served.Body}
+	}
+	return FieldDocs(r, plurals, in)
+}
+
+// ActionSchema is the body of a move: the Input fields as a patch has them, and the field a MoveAny ends in, which it must have; or the body of the
+// route that serves the action.
 func ActionSchema(r Resource, m Action) map[string]any {
+	if m.Served != nil {
+		return BodySchema(m.Served.Body)
+	}
 	all := PatchSchema(r)["properties"].(map[string]any)
 	props := map[string]any{}
 	for _, f := range m.Input {

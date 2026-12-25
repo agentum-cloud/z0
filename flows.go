@@ -88,14 +88,15 @@ func (flowRun) Edges() []Edge {
 }
 
 // Actions are the ones a person makes of a run; completed, compensated and the actions of the engine itself are its own writes. Settle changes no
-// status: it writes the step its claim names, and the run stays an incident.
+// status: it writes the step its claim names, and the run stays an incident. Compensate undoes what the run did and terminate ends it for good, and no
+// action takes either back: they are high impact, so a client asks its person first (a mark, which no permission reads).
 func (flowRun) Actions() []Action {
 	return []Action{
 		Act(fl.ActionRetry).Sets("status", fl.RunRunning).From(fl.RunIncident),
 		Act(fl.ActionPause).Sets("status", fl.RunPaused).From(fl.RunRunning),
 		Act(fl.ActionResume).Sets("status", fl.RunRunning).From(fl.RunPaused),
-		Act(fl.ActionCompensate).Sets("status", fl.RunCompensating).From(fl.RunRunning, fl.RunIncident, fl.RunPaused),
-		Act(fl.ActionTerminate).Sets("status", fl.RunTerminated).From(fl.RunRunning, fl.RunIncident, fl.RunPaused),
+		Act(fl.ActionCompensate).Sets("status", fl.RunCompensating).From(fl.RunRunning, fl.RunIncident, fl.RunPaused).HighImpact(),
+		Act(fl.ActionTerminate).Sets("status", fl.RunTerminated).From(fl.RunRunning, fl.RunIncident, fl.RunPaused).HighImpact(),
 		Act(fl.ActionSettle).Input(fl.FieldSettlement),
 	}
 }

@@ -543,8 +543,8 @@ func TestAnAgentDoesTheActionByAKeyAndARowAndAScope(t *testing.T) {
 	}
 }
 
-// Go test 10: a mark in the body is overwritten by the instant of the commit (past, null, future), an older instant does not lower a mark, and a PATCH
-// of a mark is 400 immutable.
+// Go test 10: a mark is the instant of the commit and no body names one (past, null, future: 400, nothing done), the action takes none to say when, a
+// mark ahead of the instant is not lowered, and a PATCH of a mark is 400.
 func TestTheMarksAreTheCommitsAndOnlyRise(t *testing.T) {
 	t.Parallel()
 	o := newOffboard(t)
@@ -557,22 +557,27 @@ func TestTheMarksAreTheCommitsAndOnlyRise(t *testing.T) {
 	}
 	for _, body := range []string{`{"sessions_valid_after":"2000-01-01T00:00:00Z","disabled_at":"2000-01-01T00:00:00Z"}`, `{"sessions_valid_after":null,"disabled_at":null}`,
 		`{"sessions_valid_after":"2100-01-01T00:00:00Z","disabled_at":"2100-01-01T00:00:00Z"}`} { // a mark in the future would end every login until then
-		if c, out := o.actBody(t, o.bobTok, o.ann, "disable", body); c != 200 {
-			t.Fatalf("disable %s: %d %v", body, c, out)
-		}
-		if d := since("sessions_valid_after"); d < -60 || d > 60 { // the database's clock may differ from the app's by a few milliseconds
-			t.Errorf("a body mark %s was kept: the mark is %v s old", body, d)
-		}
-		if d := since("disabled_at"); d < -60 || d > 60 {
-			t.Errorf("a body mark %s was kept: disabled_at is %v s old", body, d)
-		}
-		if c := o.act(t, o.bobTok, o.ann, "enable"); c != 200 {
-			t.Fatalf("enable: %d", c)
+		if c, out := o.actBody(t, o.bobTok, o.ann, "disable", body); c != 400 {
+			t.Fatalf("disable %s: %d %v, want 400", body, c, out)
 		}
 	}
+	if n := o.r.count(t, `SELECT count(*) FROM users WHERE disabled_at IS NOT NULL OR sessions_valid_after IS NOT NULL`); n != 0 {
+		t.Fatalf("a refused action marked %d users", n)
+	}
+	if c := o.act(t, o.bobTok, o.ann, "disable"); c != 200 {
+		t.Fatalf("disable: %d", c)
+	}
+	for _, col := range []string{"sessions_valid_after", "disabled_at"} {
+		if d := since(col); d < -60 || d > 60 { // the database's clock may differ from the app's by a few milliseconds
+			t.Errorf("%s is %v s old, want the instant of the request", col, d)
+		}
+	}
+	if c := o.act(t, o.bobTok, o.ann, "enable"); c != 200 {
+		t.Fatalf("enable: %d", c)
+	}
 	o.r.sql(t, `UPDATE users SET sessions_valid_after = now() + interval '1 hour' WHERE id = $1`, o.ann)
-	if c, out := o.actBody(t, o.bobTok, o.ann, "end_sessions", `{"sessions_valid_after":"2000-01-01T00:00:00Z"}`); c != 200 {
-		t.Fatalf("end_sessions: %d %v", c, out)
+	if c := o.act(t, o.bobTok, o.ann, "end_sessions"); c != 200 {
+		t.Fatalf("end_sessions: %d", c)
 	}
 	if d := since("sessions_valid_after"); d > -3500 {
 		t.Errorf("an older instant lowered the mark: %v s", d)

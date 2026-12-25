@@ -142,14 +142,7 @@ func (b Body) Read(w http.ResponseWriter, r *http.Request) (map[string]any, bool
 // not Optional and has no Default; the same function that makes the schema of a record.
 func (b Body) Schema() map[string]any {
 	fs, _ := b.fields()
-	s := model.FieldsSchema(fs, map[string]any{}, nil)
-	props, _ := s["properties"].(map[string]any)
-	for _, f := range fs { // an Optional member sent as null is left out, as a create of a resource reads it (Check)
-		if c, ok := props[f.Name].(map[string]any); ok && f.Optional {
-			model.AdmitNull(f, c)
-		}
-	}
-	return s
+	return model.BodySchema(fs)
 }
 
 // bodyLimit is the most bytes a body of fs may have: room for each field's name and punctuation and its longest value at twelve bytes a

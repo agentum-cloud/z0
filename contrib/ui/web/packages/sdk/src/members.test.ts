@@ -50,6 +50,7 @@ const CONTROL: Record<keyof Control, true> = {
   headers: true,
   fields: true,
   high_impact: true,
+  idempotent: true,
   writable: true,
   sets: true,
 }

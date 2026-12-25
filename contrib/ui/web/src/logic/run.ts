@@ -23,15 +23,17 @@ export interface Target {
 /**
  * How it ended when it was not done, or when nobody can say:
  * - `changed`: somebody changed the record first;
- * - `unknown`: the answer was lost, or came from something that does not know;
+ * - `unknown`: the answer was lost, or came from something that does not know, and the request had a key: the same request is safe to send again;
+ * - `lost`: the same of a request that had none. Nobody will ever know, and sent again it may be done twice;
  * - `busy`: nothing was done, and the same may be asked again;
  * - `sign-in`: the session has ended, or is not enough;
  * - `refused`: every other refusal.
+ *
+ * "Done once at most" is said of `unknown` alone, and no `unknown` can be made without the key that keeps the promise.
  */
-type TroubleKind = 'changed' | 'unknown' | 'busy' | 'sign-in' | 'refused'
+export type Trouble = Told & ({ readonly kind: 'changed' | 'lost' | 'busy' | 'sign-in' | 'refused' } | { readonly kind: 'unknown'; readonly key: string })
 
-export interface Trouble {
-  readonly kind: TroubleKind
+interface Told {
   readonly problem: Problem
   /** The faults of the body, by the JSON Pointer of the field. */
   readonly fields: Failure['fields']
@@ -41,8 +43,8 @@ export interface Trouble {
 
 /** The request that was sent last, for as long as it is not done. */
 export interface Sent {
-  /** Its Idempotency-Key. */
-  readonly key: string
+  /** Its Idempotency-Key; undefined when it went with none, to a route that takes none. */
+  readonly key: string | undefined
   /** The request as a text. */
   readonly request: string
   /** It may have been done: no answer has said how it ended. */
@@ -60,11 +62,11 @@ const REMEMBERED_MS = 24 * 3_600_000
 
 /**
  * Whether what would be sent now is that request again, with a key the service still knows: with another body, or for another version of the record, it is
- * not. Nor is it when no body can be made of what was typed since.
+ * not. Nor is it when no body can be made of what was typed since, or when it had no key.
  */
-export function isAgain({ request, at }: Sent, control: Control<WriteMethod>, body: () => unknown): boolean {
+export function isAgain({ key, request, at }: Sent, control: Control<WriteMethod>, body: () => unknown): boolean {
   try {
-    return Date.now() - at < REMEMBERED_MS && request === requestOf(control, body())
+    return key !== undefined && Date.now() - at < REMEMBERED_MS && request === requestOf(control, body())
   } catch {
     return false
   }
@@ -82,6 +84,8 @@ interface Sending {
   readonly confirmed: boolean
   /** The record it changes; a create has none. */
   readonly doc?: Doc | undefined
+  /** It takes the record away: an answer with nothing in it says that the record is gone. */
+  readonly removes?: boolean
 }
 
 type Ending = { readonly done: true; readonly now: Doc | undefined } | { readonly done: false; readonly trouble: Trouble }
@@ -111,7 +115,7 @@ export interface Job {
 /** Whether a problem is a refusal, whoever made it: of a try whose outcome nobody knows it says what is in the way of the next one. */
 export const isRefusal = ({ status }: Problem): boolean => status >= 400 && status < 500
 
-function troubleKind(failure: Failure | undefined): TroubleKind {
+function troubleKind(failure: Failure | undefined): Exclude<Trouble['kind'], 'lost'> {
   if (failure === undefined) return 'unknown'
   if (failure.kind === 'step-up' || failure.kind === 'unauthorized') return 'sign-in'
   const { code } = failure.problem
@@ -209,13 +213,15 @@ export const runnerOf = perClient((hm: Hypermedia) => {
   /**
    * The one place a write leaves this page, an action's and a form's, and where its answer becomes words. It is also the one that knows the key: the same
    * request has the same one until the service says that it was done, however the tries before ended (a refusal is not kept under a key), and another body
-   * has another.
+   * has another. A control whose route takes no key goes with none, so each time it is another request.
    */
-  async function write({ control, body, sent, hidden = false, confirmed, doc }: Sending): Promise<Ending> {
+  async function write({ control, body, sent, hidden = false, confirmed, doc, removes = false }: Sending): Promise<Ending> {
     const request = requestOf(control, body)
-    const before = sent.current?.request === request ? sent.current : undefined
+    const keyed = control.idempotent !== false
+    const before = keyed && sent.current?.request === request ? sent.current : undefined
     const draft = newDraft(before?.key)
-    const now = (doubt: boolean): Sent => ({ key: draft.key, request, doubt, hidden, at: before?.at ?? Date.now() })
+    const key = keyed ? draft.key : undefined
+    const now = (doubt: boolean): Sent => ({ key, request, doubt, hidden, at: before?.at ?? Date.now() })
     sent.current = now(true)
     let result: Result<Doc | undefined> | undefined
     try {
@@ -225,15 +231,21 @@ export const runnerOf = perClient((hm: Hypermedia) => {
     }
     if (result?.ok === true) {
       sent.current = undefined
-      if (doc !== undefined) note(changes, doc, result.data)
-      return { done: true, now: result.data }
+      if (doc === undefined) return { done: true, now: result.data }
+      // the route of a module may answer with nothing (a 204): what became of the record is then read
+      const read = result.data ?? (removes ? 'gone' : await readAgain(doc))
+      const became = read === 'gone' ? undefined : read
+      if (read !== undefined) note(changes, doc, became)
+      return { done: true, now: became }
     }
     const kind = before?.doubt === true && !(result !== undefined && knowsTheKey(result)) ? 'unknown' : troubleKind(result)
     sent.current = now(kind === 'unknown')
     const problem = result?.problem ?? unreachable()
     if (doc !== undefined && problem.code === GONE) note(changes, doc, undefined)
     const read = doc !== undefined && (kind === 'changed' || kind === 'unknown') ? await readAgain(doc) : undefined
-    return { done: false, trouble: { kind, problem, fields: result?.fields ?? new Map<string, never>(), ...(read === undefined ? {} : { now: read }) } }
+    const what: Told = { problem, fields: result?.fields ?? new Map<string, never>(), ...(read === undefined ? {} : { now: read }) }
+    if (kind !== 'unknown') return { done: false, trouble: { ...what, kind } }
+    return { done: false, trouble: key === undefined ? { ...what, kind: 'lost' } : { ...what, kind, key } }
   }
 
   /** What was made with a record and is in this one answer alone (the key of an API key): the members the record has not when it is read again. */
@@ -261,7 +273,7 @@ export const runnerOf = perClient((hm: Hypermedia) => {
   async function run(job: Job): Promise<void> {
     put({ ...job, phase: 'run' })
     // `confirmed` only when the person was asked: the SDK refuses a high-impact control without it
-    const ending = await write({ control: job.action.control, body: undefined, sent: job.sent, confirmed: job.action.asks, doc: job.target.doc })
+    const ending = await write({ control: job.action.control, body: undefined, sent: job.sent, confirmed: job.action.asks, doc: job.target.doc, removes: job.action.removes })
     if (ending.done) finish(job, ending.now)
     else put({ ...job, phase: 'said', trouble: ending.trouble })
   }

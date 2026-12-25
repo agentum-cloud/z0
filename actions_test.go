@@ -719,7 +719,7 @@ func TestAHighImpactRowIsMarkedOnEverySurface(t *testing.T) {
 			}
 		}
 		slices.Sort(markedVariants)
-		if want := []string{"deeds delete true", "deeds erase true", "purchases cancel true"}; len(variants) <= len(want) || !slices.Equal(markedVariants, want) {
+		if want := []string{"deeds delete true", "deeds erase true", "flow_runs compensate true", "flow_runs terminate true", "purchases cancel true"}; len(variants) <= len(want) || !slices.Equal(markedVariants, want) {
 			t.Errorf("of %d /batch variants these are marked: %q, want %q", len(variants), markedVariants, want)
 		}
 		if strings.Contains(spec, `"x-z0-high-impact":false`) || strings.Contains(spec, `"high_impact":false`) {
@@ -734,7 +734,8 @@ func TestAHighImpactRowIsMarkedOnEverySurface(t *testing.T) {
 	})
 }
 
-// TestAnAppWithNoHighImpactRowWritesNoMember: no OpenAPI extension and no control member, so its documents are what they were.
+// TestAnAppWithNoHighImpactRowWritesNoMember: no control member, and no OpenAPI extension but those of core's own two, the compensate and the
+// terminate of a run, each at its path and in the batch.
 func TestAnAppWithNoHighImpactRowWritesNoMember(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
@@ -742,8 +743,12 @@ func TestAnAppWithNoHighImpactRowWritesNoMember(t *testing.T) {
 		id := highID(t, func() string { _, _, b := hdo(t, "POST", ts.URL+"/jottings", `{}`); return b }())
 		for _, url := range []string{"/jottings/" + id, "/jottings", "/", "/openapi.json"} {
 			_, _, doc := hdo(t, "GET", ts.URL+url, "", "Accept", "application/vnd.z0+json")
-			if strings.Contains(doc, "high_impact") || strings.Contains(doc, "high-impact") {
-				t.Errorf("GET %s: %s", url, doc)
+			want := 0
+			if url == "/openapi.json" {
+				want = 4
+			}
+			if n := strings.Count(doc, "high-impact"); strings.Contains(doc, "high_impact") || n != want {
+				t.Errorf("GET %s has %d marks, want %d: %s", url, n, want, doc)
 			}
 		}
 	})
@@ -829,8 +834,8 @@ func (Plain) Actions() []Action {
 var goldenTime = regexp.MustCompile(`\d{4}-\d\d-\d\dT[0-9:.]+Z`)
 
 // TestTheDocumentsOfAnAppWithNoHighImpactRowAreTheBytesOfBefore compares the record, the collection, the entry and the OpenAPI
-// document of an app with no high-impact operation, byte for byte, with files written by the version that had no such member
-// (times replaced; -update rewrites them: do it only to review a change of the document grammar).
+// document of an app with no high-impact operation of its own, byte for byte, with files (times replaced; -update rewrites them: do it only to review
+// a change of the document grammar).
 func TestTheDocumentsOfAnAppWithNoHighImpactRowAreTheBytesOfBefore(t *testing.T) {
 	t.Parallel()
 	const id = "7c9e6679-7425-40de-944b-e07fc1f90ae7"

@@ -4,7 +4,7 @@
 // Every link and button of the shell is used, by the mouse and by the keyboard, and does what it says. The last tests find the controls of each screen by
 // themselves, so one that is drawn and does nothing fails though no test names it.
 import type { Page } from '@playwright/test'
-import { CONTROLS, PANEL, SCREENS, expect, onPhone, open, showList, showRecord, test } from './page'
+import { SCREENS, expect, onPhone, open, pressEveryControl, showList, showRecord, test } from './page'
 
 const menu = (page: Page) => page.getByRole('navigation', { name: 'Main menu' })
 const toggle = (page: Page) => page.getByRole('main').getByRole('button', { name: 'Open or close the menu' })
@@ -216,79 +216,9 @@ test('the focus is seen on everything the Tab key reaches, and the first is the 
   await expect(page.locator('#content')).toBeFocused()
 })
 
-/** What a person would see of the page, and where it is: without the tooltip a hover opened, whose going away is no answer to a click. */
-const seen = (page: Page) =>
-  page
-    .evaluate(() => {
-      const body = document.body.cloneNode(true) as HTMLElement
-      for (const tip of body.querySelectorAll('[data-radix-popper-content-wrapper]:has([role="tooltip"])')) tip.remove()
-      for (const e of body.querySelectorAll('*')) {
-        for (const name of ['aria-describedby', 'data-radix-popper-side', 'data-radix-popper-align']) e.removeAttribute(name)
-        if (e.getAttribute('data-state')?.endsWith('-open') === true) e.setAttribute('data-state', 'closed')
-      }
-      const typed = [...document.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input, select, textarea')].map((e) => e.value) // (which is not in the markup)
-      const led = document.activeElement?.matches('#content, input, select, textarea') === true ? document.activeElement.id : '' // (a click on a button that does nothing puts the focus on the button)
-      return [location.href, document.documentElement.className, led, ...typed, body.innerHTML].join('\n')
-    })
-    .catch(() => 'on its way to another page')
-
 for (const screen of SCREENS) {
   test(`no control is dead on ${screen.name}: each changes the page, asks for something or leads to a page that exists`, async ({ page, watch }) => {
     test.setTimeout(240_000)
-    watch.forgive(/./) // the screens that fail on purpose; the policy and the scripts are still watched
-    let asked = 0
-    page.on('request', () => asked++)
-    const refused: string[] = []
-    page.on('response', (r) => {
-      if (r.request().isNavigationRequest() && r.status() >= 400) refused.push(`${String(r.status())} ${r.url()}`)
-    })
-    const desk = page.viewportSize() ?? { width: 1280, height: 720 }
-    const show = async () => {
-      await page.unrouteAll({ behavior: 'ignoreErrors' }) // the click before may have a request on its way through a route
-      // and what was typed would be there again: this page keeps no draft
-      await page
-        .evaluate(() => {
-          sessionStorage.clear()
-          Storage.prototype.setItem = () => undefined
-        })
-        .catch(() => undefined) // (the first page has no storage, and one on its way to another has no script)
-      // and the page may be on its way to another (a session that ended leads to the login): it is left first, or that way crosses the next one
-      await expect(async () => {
-        await page.goto('about:blank')
-      }).toPass({ timeout: 10_000 })
-      await page.context().clearCookies()
-      await page.setViewportSize(desk) // the screens of a phone leave the window small
-      await screen.show(page, watch)
-      return page.locator(PANEL).or(page.locator(screen.part ?? 'body')).last().locator(CONTROLS).filter({ visible: true })
-    }
-    const count = await (await show()).count()
-    expect(count).toBeGreaterThan(0)
-    for (let i = 0; i < count; i++) {
-      const control = (await show()).nth(i)
-      const { name, link, typed, skip, here } = await control.evaluate((e) => ({
-        name: `${e.getAttribute('role') ?? e.tagName} "${(e.getAttribute('aria-label') ?? (e as HTMLElement).innerText).trim()}"`,
-        link: e.tagName === 'A',
-        // an input is used by typing in it, a select and a file by choosing
-        typed: e.tagName === 'INPUT' ? ({ date: '2026-08-01', 'datetime-local': '2026-08-01T10:30', file: 'file' }[(e as HTMLInputElement).type] ?? 'SO-7') : e.tagName === 'TEXTAREA' ? 'SO-7' : e.tagName === 'SELECT' ? 'select' : undefined,
-        skip: e.getAttribute('href') === '#content',
-        // the link to the page one is on leads nowhere, rightly, and one of a few that is chosen is chosen
-        here: e.hasAttribute('aria-current') || (e.getAttribute('role') === 'radio' && e.getAttribute('aria-checked') === 'true') || (e.textContent === 'Keep mine' && e.getAttribute('aria-pressed') === 'true'),
-      }))
-      if (here) continue
-      await (skip ? control.focus() : control.hover())
-      await page.waitForTimeout(300)
-      const [before, requests] = [await seen(page), asked]
-      refused.length = 0
-      if (skip) await page.keyboard.press('Enter')
-      else if (typed === undefined) await control.click()
-      else if (typed === 'file') await control.setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: Buffer.from('x') })
-      else if (typed === 'select') await control.selectOption({ index: 1 })
-      else await control.fill(typed)
-      await expect.poll(async () => asked > requests || (await seen(page)) !== before, { message: `${name} does something` }).toBe(true)
-      if (!link || skip) continue
-      await page.waitForLoadState('networkidle')
-      await expect(page.getByRole('heading', { name: /^(This page does not exist|Nothing was found here|Not Found)$/ }), `${name} leads to a page`).toHaveCount(0)
-      expect(refused, `${name} leads to a page`).toEqual([])
-    }
+    await pressEveryControl(page, watch, screen)
   })
 }

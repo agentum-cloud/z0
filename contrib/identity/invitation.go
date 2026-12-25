@@ -55,13 +55,13 @@ func newInviteTTL() *z0.Setting[time.Duration] {
 	return dur("identity.invitation.ttl", "How long an invitation is good for, from its creation: the token mailed with it is refused after that (the flow marks it expired).", 7*day, time.Hour, 90*day)
 }
 
-// Fields of an invitation. status moves only by the four actions (Strict); expires_at and token_digest are the Hook's (HookSet).
+// Fields of an invitation. status moves only by the four actions (Strict); expires_at, sent_at and token_digest are the Hook's (HookSet).
 func (Invitation) Fields() []z0.Field {
 	return []z0.Field{
 		z0.Email("email").MaxLen(maxEmail).Filter().Immutable().Comment("The address invited."),
 		z0.Enum("status").Values(inviteStatusPending, inviteStatusAccepted, inviteStatusExpired, inviteStatusRevoked).Default(inviteStatusPending).Filter().Strict().Comment("pending until accepted, revoked or expired; each of those is final."),
 		z0.Time("expires_at").HookSet().Comment("The create's instant plus identity.invitation.ttl; the accept refuses a token at or after it."),
-		z0.Time("sent_at").Optional().Immutable().Comment("When the mail was queued: set by the action send, once."),
+		z0.Time("sent_at").Optional().HookSet().Comment("When the mail was queued: set by the action send, once."),
 		z0.String("token_digest").Digest("").HookSet().Comment("The SHA-256 of the token, in hex: set by send, null once the invitation is no longer pending; the accept looks it up. Never in an answer."),
 	}
 }
@@ -73,7 +73,7 @@ func (Invitation) Indexes() []z0.Index { return []z0.Index{z0.Fields("token_dige
 // Law: Invite.final_stays
 func (Invitation) Actions() []z0.Action {
 	return []z0.Action{
-		z0.Act(inviteActionSend).Input("sent_at").Comment("Mail the token to the address, once: the seed flow identity_invitation calls it."),
+		z0.Act(inviteActionSend).Comment("Mail the token to the address, once: the seed flow identity_invitation calls it."),
 		z0.Act(inviteActionRevoke).Sets("status", inviteStatusRevoked).From(inviteStatusPending).Comment("Revoke the invitation: its token stops working. A delete does not."),
 		z0.Act(inviteActionExpire).Sets("status", inviteStatusExpired).From(inviteStatusPending).Comment("Mark an invitation nobody answered: the seed flow calls it at the deadline."),
 		z0.Act(inviteActionAccept).Sets("status", inviteStatusAccepted).From(inviteStatusPending).Comment("The module's own: POST {Prefix}/invitations/accept makes it."),
@@ -113,9 +113,6 @@ func (i Invitation) Hook() z0.Hook {
 			}
 			if _, listed := z0.LookupSetting(ctx, "mail.send.enabled"); !listed {
 				return errors.New("no mail plugin is listed in this app: an invitation could never be mailed")
-			}
-			if rec["sent_at"] != nil {
-				return z0.FieldError{Field: "/sent_at", Code: "generated", Detail: "sent_at is set by the action send"}
 			}
 			ttl := i.ttl
 			if ttl == nil {

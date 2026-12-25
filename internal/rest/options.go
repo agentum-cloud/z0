@@ -118,7 +118,8 @@ type override struct {
 // under the checks of overridden (no Idempotency-Key, the token's scope for this row alone, the row's own operation marked, the citation of an
 // approval_request carried to its first Do) and then does the rest, through z0.Do, so the rows of the table judge what it writes. The row's
 // own run is not used; its If-Match and its body are h's. Every path reaches h through those checks: the route, and MCP's run, which runs the
-// route in process through the control a document offers on the row's scope alone (offered). /batch refuses the row (400), unless WithOutside
+// route in process through the control a document offers on the row's scope alone (offered). The row is an action marked Served (Handler refuses one
+// without the other): it says what h reads and that it takes no key. /batch refuses the row (400), unless WithOutside
 // names it: h may commit a refusal of its own, which a batch would roll back. An id that is no row of the service is ignored here: the root
 // package's start check refuses it.
 // Law: OverridePaths.mcp_as_rest

@@ -127,6 +127,41 @@ func TestTheSystemGroupIsWhatTheAppServesAndNewWasNotGiven(t *testing.T) {
 	}
 }
 
+// A module's resource that an edge of the application's own names is given to New, and stands in the group of the system when WithSystem says so.
+func TestAModulesResourceThatNewHasToBeGivenStandsWithTheSystem(t *testing.T) {
+	t.Parallel()
+	if _, err := New([]z0.Interface{workRow{}}, WithSession(session())); err == nil {
+		t.Fatal("New took an edge to a resource it was not given, so nothing here needs WithSystem")
+	}
+	u, err := New([]z0.Interface{moduleRow{}, workRow{}}, WithSession(session()), WithSystem(moduleRow{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(u.entries) != 1 || u.entries[0].resource != "work_row" || u.entries[0].system {
+		t.Errorf("the application's own entries are %+v; want the work rows alone", u.entries)
+	}
+	system := u.systemOf(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"_links":{"item":[{"name":"module_row","href":"/module_rows"},{"name":"work_row","href":"/work_rows"}]}}`)
+	}))(httptest.NewRequest("GET", "/app", nil))
+	if want := []menuEntry{{resource: "module_row", system: true, link: linkConfig{Path: "/module_rows", Label: "Module rows", One: "module row"}}}; !reflect.DeepEqual(system, want) {
+		t.Errorf("the group of the system is %+v; want %+v", system, want)
+	}
+	for name, s := range map[string]z0.Interface{"one that New was not given": ownRow{}, "none": nil} {
+		if _, err := New([]z0.Interface{moduleRow{}, workRow{}}, WithSession(session()), WithSystem(s)); err == nil || !strings.Contains(err.Error(), "WithSystem") {
+			t.Errorf("WithSystem of %s: %v, want it refused", name, err)
+		}
+	}
+}
+
+type moduleRow struct{ z0.Schema }
+
+func (moduleRow) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(10)} }
+
+type workRow struct{ z0.Schema }
+
+func (workRow) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(10)} }
+func (workRow) Edges() []z0.Edge   { return []z0.Edge{z0.To("module_row", moduleRow{})} }
+
 type ownRow struct{ z0.Schema }
 
 func (ownRow) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(10)} }

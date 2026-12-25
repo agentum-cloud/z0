@@ -39,7 +39,7 @@ func (r *tokRig) snapshot(t *testing.T, id string) (md5 string) {
 }
 
 // memberPatches are PATCHes of the members of a user that are the module's, each with the code the engine refuses it with: Immutable (only the
-// module's actions change them) or HookSet (only the Hook stamps mfa_confirmed_at). The address goes with its key, which the Hook keeps.
+// module's actions change them), HookSet (only the Hook stamps a mark) or Generated (the database's). The address goes with its key, which the Hook keeps.
 var memberPatches = map[string]string{
 	`{"email_verified_at":null}`:                                      "immutable",
 	`{"email_verified_at":"2001-01-01T00:00:00Z"}`:                    "immutable",
@@ -51,9 +51,9 @@ var memberPatches = map[string]string{
 	`{"credentials_changed_at":null}`:                                 "immutable",
 	`{"credentials_changed_at":"2001-01-01T00:00:00Z"}`:               "immutable",
 	`{"email":"victim@example.com","email_key":"victim@example.com"}`: "immutable",
-	`{"disabled_at":"2001-01-01T00:00:00Z"}`:                          "immutable",
-	`{"sessions_valid_after":"2001-01-01T00:00:00Z"}`:                 "immutable",
-	`{"factors_reset_at":"2001-01-01T00:00:00Z"}`:                     "immutable",
+	`{"disabled_at":"2001-01-01T00:00:00Z"}`:                          "generated", // the marks are the Hook's alone
+	`{"sessions_valid_after":"2001-01-01T00:00:00Z"}`:                 "generated",
+	`{"factors_reset_at":"2001-01-01T00:00:00Z"}`:                     "generated",
 	`{"person":false}`:                                                "immutable", // the kind (G-K1)
 }
 
@@ -230,10 +230,9 @@ func TestEveryUserCreateNeedsTheHandlerMark(t *testing.T) {
 }
 
 // A person sees no control of verify_email or confirm_email_change on their own user, though the rows allow every write: the controls ask the same judge, which
-// refuses a client's own question of an action the module confirms. The factor's actions are the module's own routes (overrides, served to a
-// person's own login): their controls are offered on the row's scope alone, never on that question (OverridePaths.mcp_as_rest), so the
-// person sees confirm_authenticator and remove_authenticator, the routes they call.
-func TestAPersonSeesTheFactorRoutesButNoProofOrChangeControl(t *testing.T) {
+// refuses a client's own question of an action the module confirms. (The routes of the factor are steps of a page and no control either:
+// TestNoRecordOfAUserOffersAStepOfAPage.)
+func TestAPersonSeesNoProofOrChangeControl(t *testing.T) {
 	t.Parallel()
 	r, id, access := guardRig(t)
 	c, out, _ := r.do(t, "GET", "/users/"+id, access, "", "Accept", "application/vnd.z0+json")
@@ -244,11 +243,6 @@ func TestAPersonSeesTheFactorRoutesButNoProofOrChangeControl(t *testing.T) {
 	for _, a := range []string{"verify_email", "confirm_email_change"} {
 		if _, ok := controls[a]; ok {
 			t.Errorf("a person sees the control %s", a)
-		}
-	}
-	for _, a := range []string{"confirm_authenticator", "remove_authenticator"} {
-		if ctl, _ := controls[a].(map[string]any); ctl == nil || !strings.HasSuffix(ctl["href"].(string), "/users/"+id+"/"+a) {
-			t.Errorf("the person's own route %s has no control on their user: %v", a, controls[a])
 		}
 	}
 }

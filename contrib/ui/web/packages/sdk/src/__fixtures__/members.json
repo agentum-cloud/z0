@@ -29,6 +29,7 @@
     "headers",
     "high_impact",
     "href",
+    "idempotent",
     "method",
     "sets",
     "type",
@@ -332,6 +333,7 @@
       },
       "upload_scan": {
         "href": "/dossiers/scan/upload",
+        "idempotent": false,
         "method": "POST"
       }
     },

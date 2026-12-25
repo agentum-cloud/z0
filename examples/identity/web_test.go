@@ -26,8 +26,8 @@ import (
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
-// webSeed is the example's seed with the rows the browser tests need: a note opens, and is made, after a sign-in of the last ten minutes only, and the list
-// of a person's consents after one with a second factor.
+// webSeed is the example's seed with the rows the browser tests need: a note opens, and is made, after a sign-in of the last ten minutes only, the list
+// of a person's consents after one with a second factor, and every person may do to an account and to a stopped run what an administrator does.
 func webSeed(t *testing.T) []byte {
 	t.Helper()
 	// the allow row beside each: a read is answered with the challenge when the request alone decides it, not a field of the record
@@ -36,6 +36,8 @@ func webSeed(t *testing.T) []byte {
 			{"key":"persons-open","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}]`,
 		"oauth_grant": `[{"key":"second-factor","when":{"all":[{"field":"$request.action","eq":"list"},{"field":"$request.amr","lacks":"mfa"}]},"then":{"effect":"deny"}},
 			{"key":"persons-list","when":{"all":[{"field":"$request.action","eq":"list"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}]`,
+		"user": `[{"key":"persons-run-accounts","when":{"all":[{"field":"$request.action","in":["get","list","disable","enable","end_sessions","reset_factors"]},
+			{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}]`,
 	}
 	var entries []map[string]any
 	if err := json.Unmarshal(seed, &entries); err != nil {
@@ -57,7 +59,12 @@ func webSeed(t *testing.T) []byte {
 	if len(rows) > 0 {
 		t.Fatalf("the seed has no table for %v", rows)
 	}
-	b, err := json.Marshal(entries)
+	var runs map[string]any // core seeds a table of its own for the runs of the flows, which this adds to
+	if err := json.Unmarshal([]byte(`{"name":"test-runs","resource":"flow_run","extend":true,"table":{"rows":[{"key":"persons-run-flows","when":{"all":[
+		{"field":"$request.action","in":["get","list","retry","compensate","terminate","settle"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}]}}`), &runs); err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(append(entries, runs))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +130,8 @@ func webApp(t *testing.T) string {
 }
 
 // people is a plugin of the tests alone. POST /test/person makes a person with a verified address, the password of these tests and one note, and answers
-// their id; POST /test/older makes the sign-ins of the person ?id= eleven minutes old. Whoever asks is answered: it is never an application's.
+// their id; POST /test/older makes the sign-ins of the person ?id= eleven minutes old; POST /test/run makes a run of
+// a flow that a rule has stopped, started by them, and answers its id. Whoever asks is answered: it is never an application's.
 func people(t *testing.T, pool *pgxpool.Pool) z0.Option {
 	t.Helper()
 	answer := func(w http.ResponseWriter, r *http.Request, fn func(ctx context.Context) (string, error)) {
@@ -158,7 +166,15 @@ func people(t *testing.T, pool *pgxpool.Pool) z0.Option {
 			return "older", err
 		})
 	}
+	run := func(w http.ResponseWriter, r *http.Request) {
+		answer(w, r, func(ctx context.Context) (id string, err error) {
+			err = pool.QueryRow(ctx, `INSERT INTO flow_runs (id, version, created_at, updated_at, started_by, one_run_per_record, status, node, incident_code, try, planned, compensation_started)
+				VALUES (gen_random_uuid(), 1, now(), now(), $1, false, 'incident', 'expire', 'not_allowed', 1, false, false) RETURNING id::text`, r.URL.Query().Get("id")).Scan(&id)
+			return id, err
+		})
+	}
 	_, o := z0.WithPlugin(z0.Plugin{Name: "test_people", Routes: []z0.Route{
+		{Method: http.MethodPost, Path: "/test/run", ID: "test_run", Public: true, Handler: http.HandlerFunc(run)},
 		{Method: http.MethodPost, Path: "/test/person", ID: "test_person", Public: true, Handler: http.HandlerFunc(person)},
 		{Method: http.MethodPost, Path: "/test/older", ID: "test_older", Public: true, Handler: http.HandlerFunc(older)},
 	}})

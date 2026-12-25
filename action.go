@@ -64,9 +64,12 @@ func (m Action) Input(fields ...string) Action {
 	return m
 }
 
-// HighImpact marks an action that pays, deletes or sends outside. It labels the action (the catalogue's Effect: OpenAPI, the controls and
+// HighImpact marks an action that a person is asked about first: it pays, deletes, sends outside or cannot be taken back. It labels the action (the catalogue's Effect: OpenAPI, the controls and
 // /batch) and feeds the save warning person_not_direct; no permission reads it: an action that needs a person or a vote says so by a row.
 func (m Action) HighImpact() Action { m.m.HighImpact = true; return m }
+
+// served marks an action of core's own that a route of core's serves (outboxOverrides), as the Route of a plugin marks the one it serves (mounted).
+func (m Action) served() Action { m.m.Served = &model.Served{}; return m }
 
 // Comment describes the action in words, for people and agents: it is the description of its operation in OpenAPI and in the catalogue. It is
 // 1 to 500 characters.

@@ -240,6 +240,7 @@ func seedFlow(check func(context.Context, model.Request, map[string]any, map[str
 // judged is rs with core's judge: the hooks of the two decision resources and the evaluate row of decision, and the judge as the one rule of every resource: with no table in
 // force a resource is closed.
 func (c *config) judged(rs []model.Resource) []model.Resource {
+	rs = c.mounted(rs) // first: the flow engine and the approvals read the rows of the catalogue below
 	allowed := func(ctx context.Context, req model.Request) error {
 		if a := model.ActorFrom(ctx); a.ID == "" && a.Handler != "" { // a handler's own write (AsHandler): no id, so no Principal; it asks as itself
 			return allowedOwn(ctx, req)

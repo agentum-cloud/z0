@@ -26,37 +26,12 @@ var userinfoScopes = []string{"routes:" + idUserinfo, "routes:" + idUserinfoPost
 func (m *Identity) routes() []z0.Route {
 	rs := slices.Concat([]z0.Route{{
 		Method:  http.MethodPost,
-		Path:    "/users/{id}/end_other_sessions",
-		ID:      "end_other_sessions_user",
-		Summary: "End every other login of the caller",
-		Status:  http.StatusOK,
-		Answer:  z0.Body{z0.Int("ended")},
-		Handler: http.HandlerFunc(m.endOtherSessions),
-	}, {
-		Method:  http.MethodPost,
-		Path:    "/users/{id}/change_password",
-		ID:      "change_password_user",
-		Summary: "Change the caller's password: with the current password, or within ten minutes of the login",
-		Status:  http.StatusNoContent,
-		Body:    passwordBody,
-		Handler: http.HandlerFunc(m.changePassword),
-	}, {
-		Method:  http.MethodPost,
-		Path:    "/users/{id}/request_email_change",
-		ID:      "request_email_change_user",
-		Summary: "Ask to change the caller's address: a code is sent to the new address, and it changes when the code is verified at otp/verify",
-		Status:  http.StatusAccepted,
-		Body:    emailBody,
-		Answer:  z0.Body{z0.String("challenge"), z0.Int("expires_in")},
-		Handler: http.HandlerFunc(m.requestEmailChange),
-	}, {
-		Method:  http.MethodPost,
 		Path:    "/users/{id}/reset_factors",
 		ID:      "reset_factors_user",
 		Summary: "An administrator removes the user's second factor and recovery codes: the user's keys, consents and links of before are deleted with them",
 		Status:  http.StatusNoContent,
 		Handler: http.HandlerFunc(m.resetFactors),
-	}}, m.factorRoutes(), m.passkeyRoutes(), m.linkRoutes(), m.signInRoutes(), m.tokenRoutes())
+	}}, m.ownRoutes(), m.signInRoutes(), m.tokenRoutes())
 	if m.provider() {
 		rs = slices.Concat(rs, m.pageRoutes(), m.protocolRoutes())
 		rs = append(rs, z0.Route{Method: http.MethodGet, Path: passkeyEndpointsPath, ID: "passkey_endpoints", Summary: "The Passkey Endpoints document: where a passkey is made and managed",
@@ -84,6 +59,41 @@ func discoveryID(path string) string {
 		id += "_appended"
 	}
 	return id
+}
+
+// ownRoutes are the overrides for the account of the caller alone: a password, an address, a factor, a passkey, a link, the other logins. Each is a
+// step of a page or a program that asks for a secret, a code or the answer of a device, so none is a control of a record (NoControl).
+func (m *Identity) ownRoutes() []z0.Route {
+	rs := slices.Concat([]z0.Route{{
+		Method:  http.MethodPost,
+		Path:    "/users/{id}/end_other_sessions",
+		ID:      "end_other_sessions_user",
+		Summary: "End every other login of the caller",
+		Status:  http.StatusOK,
+		Answer:  z0.Body{z0.Int("ended")},
+		Handler: http.HandlerFunc(m.endOtherSessions),
+	}, {
+		Method:  http.MethodPost,
+		Path:    "/users/{id}/change_password",
+		ID:      "change_password_user",
+		Summary: "Change the caller's password: with the current password, or within ten minutes of the login",
+		Status:  http.StatusNoContent,
+		Body:    passwordBody,
+		Handler: http.HandlerFunc(m.changePassword),
+	}, {
+		Method:  http.MethodPost,
+		Path:    "/users/{id}/request_email_change",
+		ID:      "request_email_change_user",
+		Summary: "Ask to change the caller's address: a code is sent to the new address, and it changes when the code is verified at otp/verify",
+		Status:  http.StatusAccepted,
+		Body:    emailBody,
+		Answer:  z0.Body{z0.String("challenge"), z0.Int("expires_in")},
+		Handler: http.HandlerFunc(m.requestEmailChange),
+	}}, m.factorRoutes(), m.passkeyRoutes(), m.linkRoutes())
+	for i := range rs {
+		rs[i].NoControl = true
+	}
+	return rs
 }
 
 // factorRoutes are the overrides of the second factor of a user, each on the caller's own record (a person's login, no Via): the answer of

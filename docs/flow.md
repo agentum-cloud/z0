@@ -341,6 +341,8 @@ refused on `$old` and `$new` as on `$input`.
   no stored outcome (the write is refused, `outcome_unknown`, and the run becomes an incident `outcome_unknown` at that node). The record the step acts on is read again
   before the new try, so the version it sends is today's. A wait that timed out waits again: a new wait row, a fresh deadline. The run's `try` is
   the count of retries plus one, and every row the engine makes for the run carries it.
+- **`compensate` and `terminate` are high impact**: nothing takes them back, so z0 UI, the explorer and an agent ask their person first
+  ([schema.md](schema.md)). It is a mark and no rule: who may do either, an agent too, stays a row of `flow_runs`.
 - **`terminate`** (from `running`, `paused`, `incident`) ends the run, `terminated`, and undoes nothing. A wait of the run that is still waiting becomes
   `cancelled` in the same transaction, so an approval that comes later wakes nothing. Who may do either is a row of `flow_runs`; the cancel of
   the wait is a step of the action and is judged as it, not by a row of `flow_waits`.

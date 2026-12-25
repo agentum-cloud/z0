@@ -8,7 +8,8 @@ import { t } from '../i18n'
 import { ANOTHER_PERSON } from '../logic/client'
 import { clip } from '../logic/fields'
 import { type Trouble, isRefusal } from '../logic/run'
-import type { Doc } from '../sdk'
+import type { Doc, FieldDoc } from '../sdk'
+import { AsItIsNow } from './different'
 import { ProblemPanel, SignInHere } from './problem'
 import { Refused } from './refused'
 import { Alert, AlertDescription, AlertTitle } from './ui/alert'
@@ -36,6 +37,8 @@ interface NoticeOfFormProps {
   word: string
   isNew: boolean
   doc: Doc | undefined
+  /** Every field the record is shown with. */
+  shown: readonly FieldDoc[]
   /** The label of a field, by its name. */
   labelOf: (field: string) => string
   onStartOver: () => void
@@ -59,7 +62,7 @@ export function NoticeOfForm(props: NoticeOfFormProps) {
   )
 }
 
-function saying({ notice, name, word, isNew, doc, labelOf, onStartOver, onField }: NoticeOfFormProps): { readonly title: string; readonly body?: ReactNode } {
+function saying({ notice, name, word, isNew, doc, shown, labelOf, onStartOver, onField }: NoticeOfFormProps): { readonly title: string; readonly body?: ReactNode } {
   switch (notice.kind) {
     case 'nothing':
       return { title: t('form.unchanged') }
@@ -110,6 +113,18 @@ function saying({ notice, name, word, isNew, doc, labelOf, onStartOver, onField 
               {isRefusal(problem) && <ProblemPanel problem={problem} doubt />}
               <p>{t('form.unknown-again', { action: word })}</p>
               {isNew && <p>{t('form.unknown-changed')}</p>}
+            </>
+          ),
+        }
+      }
+      if (kind === 'lost') {
+        return {
+          title: t('trouble.unknown'),
+          body: (
+            <>
+              <p>{t('form.unknown-why')}</p>
+              {doc !== undefined && <AsItIsNow fields={shown} before={doc} now={now} />}
+              <p>{t('trouble.lost-look')}</p>
             </>
           ),
         }

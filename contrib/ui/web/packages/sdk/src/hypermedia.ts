@@ -75,6 +75,7 @@ export interface Hypermedia {
    * Run a write control: its method to its href, `Content-Type` of its `type`, every header it lists (`If-Match` of the version the
    * document it came from showed) and the `Idempotency-Key` of the draft; the SDK's own `Accept`, `Content-Type` and `Idempotency-Key` win
    * over a header of the control. A body is JSON; `undefined` sends none. An answer with no body (a 204) has `data` undefined.
+   * A control with `idempotent: false` goes with no key, and once with a draft: a second `run` throws `SentOnceError`.
    */
   run: <R extends object = object>(control: Control<WriteMethod>, body: unknown, draft: Draft, options?: RunOptions) => Promise<Result<Doc<R> | undefined>>
   /**
@@ -191,11 +192,13 @@ export function createHypermedia(transport: Transport, hooks: HypermediaOptions 
     if (control.high_impact === true && options.confirmed !== true) throw new HighImpactNotConfirmedError(control.href)
     const url = resolveHref(transport.baseUrl, control.href) // before the draft is bound: a refused href leaves the draft as it was
     const text = body === undefined ? undefined : JSON.stringify(body)
-    draft.bind(`${control.method} ${control.href} ${body === undefined ? '' : canonicalJson(body)}`)
+    const keyed = control.idempotent !== false
+    draft.bind(`${control.method} ${control.href} ${body === undefined ? '' : canonicalJson(body)}`, keyed)
     // The control's headers first, then the SDK's own: a header of the control never replaces the key of the draft or the media types.
     const headers = new Headers(control.headers)
     headers.set('Accept', MEDIA_TYPE)
-    headers.set('Idempotency-Key', draft.key)
+    if (keyed) headers.set('Idempotency-Key', draft.key)
+    else headers.delete('Idempotency-Key')
     if (text !== undefined && control.type !== undefined) headers.set('Content-Type', control.type)
     else headers.delete('Content-Type')
     const { response, text: answer } = await send(control.method, url, headers, text, options)

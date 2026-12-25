@@ -8,9 +8,16 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 - `Search()` finds any part of a text: `?name_contains=` takes the place of `?name_prefix=` (Experimental, [docs/schema.md](docs/schema.md#search)). `duong` finds "Công ty Ánh Dương", which the first letters did not. It is one run of letters, so words in another order find nothing, and white space at the two ends of the typed text is left out. A request that still sends `name_prefix` is 400 `invalid_query`; a client that reads the name from the `search` control needs no change.
 - A fold given with `WithSearchFold` must fold a part of a text to a part of its fold, or a record is not found by that part: the start refuses one that does not on its few fixed texts (a title case, a final sigma, an article dropped).
+- The 11 routes of `contrib/identity` for a person's own account (`change_password`, `request_email_change`, the four of the authenticator and its codes, `begin_passkey`, `add_passkey`, `begin_link`, `link`, `end_other_sessions`) have no control any more: each is a step of a page or a program, and stood on everybody's record. A client that ran one by its control (`run` of `@agentum-cloud/z0-sdk` was refused, 400; MCP's `run` worked without a `key`) sends `POST /users/{id}/<action>` itself, as before. An agent on MCP can no longer run one. The routes, their scopes and their rows are as they were.
+- The marks of an administrator's action on a user (`disabled_at`, `sessions_valid_after`, `factors_reset_at`) and `sent_at` of an invitation are written by their Hook alone. `disable`, `enable`, `end_sessions`, `reset_factors` and `send` take no value: a body that names one is 400, where its value was read and thrown away. A `PATCH` of one is `generated`, no longer `immutable`.
+- An action that a `Route` serves takes no Idempotency-Key, and says so now: `idempotent` is false in its row of `z0.Operations` and `/catalogue.json`, which said true, and `key_reused` is not among its errors. A flow whose step calls one is refused when it is saved (`not_supported`); before, its run stopped at the 400 of the route. MCP's `run` refuses a `key` for one. The same holds of `retry` and `discard` of an outbox row. An override that is a `Form` is refused at the start.
+- `run` of `@agentum-cloud/z0-sdk` throws `SentOnceError` when a draft is sent a second time to a control that takes no key.
 
 ### Added
 
+- A control says `"idempotent": false` when its route takes no `Idempotency-Key` ([docs/hypermedia.md](docs/hypermedia.md), section 6): an action that a module serves by a `Route`, the upload of a file, a read by `POST`. The SDK then sends none. In z0 UI a lost answer to one is said to be unknown for good, beside the record as it is now, and no button sends it again.
+- `z0.Route` has `NoControl`: no document offers the action the route serves (Experimental, [docs/plugins.md](docs/plugins.md)).
+- `ui.WithSystem(schemas...)` says which of the schemas given to `ui.New` stand in the group "System" of the menu: a module's resource that an edge of your own names has to be given, and is not your own work.
 - [Learn z0 with one small app](docs/start.md): seven short steps from `z0 init` to an approval, a rule changed while the app runs, a workflow and an AI agent. A test runs its commands, its rows and its workflow in the order of the page.
 - The page of `contrib/ui` is a page of work now (Experimental, [docs/ui.md](docs/ui.md)): a sidebar with the lists the person may open, a list of the records of each, and each record. The parts are those of [shadcn/ui](https://ui.shadcn.com), unchanged, in light and dark, on a desk and on a phone. What is not the application's own (the decisions and flows of z0, the resources of a module) is in one group, "System", the last. Until now the page showed titles only.
 - A list of `contrib/ui` is searched, filtered and sorted by what its schema declares (`Search()`, `Filter()`, `Sort()`, edges), with no code ([docs/ui.md](docs/ui.md#the-list)). What it shows is in its address, so it can be bookmarked and sent. Columns can be shown and hidden. On a phone a record is a few lines with their words, and the filters are in a sheet. It opens with the newest record first, and says so.
@@ -36,12 +43,16 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - The CSRF cookie of the sign-in pages is kept from one page to the next and is `SameSite=Lax` (it was `Strict`), so a second login tab, one opened from a mail too, no longer breaks the form of the first. A form posted by another site still does not carry it.
 - `examples/identity` is its own authorization server now: a sign-up names the client `notes`, and the token and revocation endpoints are `/token` and `/revoke`. Its README applied each migration with `psql -1`, which refuses the one that makes an index concurrently.
 
+- `disable`, `end_sessions` and `reset_factors` of a user, and `compensate` and `terminate` of a flow run, are high impact: z0 UI, the explorer and an agent ask their person first. It is a mark: no rule reads it, and who may do them is what your rows say.
+- A record that was read and has no name is "Record 1a2b3c4d" where another record names it in z0 UI; "Unavailable" is for one the person was not given.
 - The menu of `contrib/ui` holds the resources given to `ui.New` first. Give it the application's own list (`schema.All`), not a list with the resources of modules in it.
 - The policy of the page (`Content-Security-Policy`) admits a `<style>` element that carries the nonce of the request, and a font of the app itself. An inline style without the nonce is refused as before.
 
 ### Fixed
 
 - A control that takes no field (`activate` of a pending [Digest](docs/schema.md#digest) record, `regenerate`) had `"fields": null` in the hypermedia document, where [docs/hypermedia.md](docs/hypermedia.md) says a list: it is `[]` now. `@agentum-cloud/z0-sdk` refused the whole list of records for it, and reads the null of an older service as an empty list.
+- The control and the catalogue row of an action that a `Route` serves had the `Input` of the action, not the `Body` of the route: `reset_factors` of a user asked for an instant that nothing reads. Every client that sends a key with each write, z0 UI among them, was refused (400).
+- z0 UI took an answer with no body (204) for a record that is gone. It is so after an erase only; after any other action the record is read again.
 - `@agentum-cloud/z0-sdk` took the square of the number of spaces in a `WWW-Authenticate` header to read it.
 
 ### Database

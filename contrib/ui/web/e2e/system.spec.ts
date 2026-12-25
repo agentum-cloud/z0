@@ -1,0 +1,109 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// The records of the system that a person acts on, in examples/identity: an account, a session, an API key and a stopped run of a flow. Whatever is
+// offered there works, what cannot be taken back is asked first, and what belongs to a page of the sign-in is not offered.
+import type { Page } from '@playwright/test'
+import { expect, geometry, pressEveryControl, test } from './page'
+import { RECORDS, ask, showAccount, showStoppedRun } from './people'
+
+const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name })
+const toast = (page: Page, text: string) => page.getByRole('listitem').filter({ hasText: text })
+/** The buttons of the actions of the record on screen, the one of the others (three points) as the last. */
+const actions = (page: Page) => page.locator('main [data-over]').getByRole('button')
+const row = (page: Page, name: string) => page.getByRole('main').getByRole('term').filter({ hasText: name })
+
+/** What the page asks the service to change: the path after the record, and whether it went with a key. */
+function writes(page: Page): string[] {
+  const sent: string[] = []
+  page.on('request', (r) => {
+    if (r.url().includes('/app/api/') && r.method() !== 'GET') sent.push(`${new URL(r.url()).pathname.replace(/^.*[0-9a-f-]{36}/, '')} ${r.headers()['idempotency-key'] === undefined ? 'no key' : 'key'}`)
+  })
+  return sent
+}
+
+test('an account is disabled, enabled and signed out everywhere, and its second factor is reset, each by a yes and by nothing typed', async ({ page }) => {
+  const who = await showAccount(page)
+  const sent = writes(page)
+  for (const action of ['Disable', 'End sessions', 'Reset factors']) {
+    const question = await ask(page, action)
+    await expect(question).toContainText(`${action} ${who.email}?`)
+    await expect(question.getByRole('textbox')).toHaveCount(0)
+    await expect(question.getByRole('button')).toHaveText(['Cancel', new RegExp(`^${action} `)])
+    await question.getByRole('button').nth(1).click()
+    await expect(toast(page, `Done: ${action} ${who.email}`)).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: who.email })).toBeVisible() // the record is still here, though one of them answers with nothing
+  }
+  await expect(row(page, 'Disabled at')).toBeVisible()
+  await button(page, 'Enable').click()
+  await expect(toast(page, `Done: Enable ${who.email}`)).toBeVisible()
+  await expect(row(page, 'Disabled at')).toHaveCount(0)
+  expect(sent).toEqual(['/disable key', '/end_sessions key', '/reset_factors no key', '/enable key'])
+})
+
+test('after an answer that was lost, an action that takes no key is said to be unknown for good, and is not sent again', async ({ page, watch }) => {
+  watch.forgive(/failed|could not|cannot|blocked|error|lost|network/i)
+  const who = await showAccount(page)
+  const sent = writes(page)
+  await page.route('**/reset_factors', async (route) => {
+    await route.fetch({ headers: { ...route.request().headers(), 'sec-fetch-site': 'same-origin' } })
+    await route.abort('connectionreset') // it was done, and the page does not see it
+  })
+  await (await ask(page, 'Reset factors')).getByRole('button').nth(1).click()
+  const question = page.getByRole('alertdialog').filter({ hasText: 'We do not know whether it was done' })
+  await expect(question).toContainText('Look at it before you ask for it again: it may be done twice.')
+  await expect(question).not.toContainText('once at most')
+  await expect(question.getByRole('term')).toHaveText(['Factors reset at'])
+  await expect(question.getByRole('button')).toHaveText(['Close'])
+  await question.getByRole('button').click()
+  await expect(page.getByRole('heading', { level: 1, name: who.email })).toBeVisible()
+  await expect(row(page, 'Factors reset at')).toBeVisible()
+  expect(sent).toEqual(['/reset_factors no key'])
+})
+
+for (const whose of ['colleague', 'own'] as const) {
+  test(`no step of the sign-in is offered on an account: ${whose}`, async ({ page }) => {
+    await showAccount(page, whose)
+    await expect(actions(page)).toHaveText(['Enable', 'Disable…', ''])
+    await button(page, 'More actions').click()
+    await expect(page.getByRole('menuitem')).toHaveText(['End sessions…', 'Reset factors…'])
+  })
+}
+
+test('what undoes a stopped run or ends it is asked first, and what lets it go on is the first button', async ({ page }) => {
+  await showStoppedRun(page)
+  const sent = writes(page)
+  await expect(actions(page)).toHaveText(['Retry', 'Compensate…', ''])
+  const question = await ask(page, 'Compensate')
+  await expect(question).toContainText('This may not be possible to take back.')
+  for (const width of [1280, 390, 320]) { // the name of a run is long: its button stays in the question
+    await page.setViewportSize({ width, height: 800 })
+    const [box, yes] = [await question.boundingBox(), await question.getByRole('button').nth(1).boundingBox()]
+    expect((yes?.x ?? 0) + (yes?.width ?? 0), `in ${String(width)}px`).toBeLessThan((box?.x ?? 0) + (box?.width ?? 0))
+    expect(await geometry(page)).toEqual([])
+  }
+  await question.getByRole('button', { name: 'Cancel' }).click()
+  await expect(question).toHaveCount(0)
+  expect(sent).toEqual([])
+  await (await ask(page, 'Terminate')).getByRole('button').nth(1).click()
+  await expect(toast(page, 'Done: Terminate')).toBeVisible()
+  expect(sent).toEqual(['/terminate key'])
+})
+
+for (const screen of RECORDS) {
+  test(`no control is dead on ${screen.name}`, async ({ page, watch }) => {
+    test.setTimeout(240_000)
+    await pressEveryControl(page, watch, screen)
+  })
+  test(`no entry is dead in the menu of ${screen.name}`, async ({ page, watch }) => {
+    test.setTimeout(240_000)
+    await pressEveryControl(page, watch, {
+      name: screen.name,
+      show: async (on, watched) => {
+        await screen.show(on, watched)
+        await button(on, 'More actions').click()
+        await expect(on.getByRole('menu')).toBeVisible()
+      },
+    })
+  })
+}

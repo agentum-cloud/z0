@@ -12,6 +12,14 @@ export class DraftChangedError extends Error {
   }
 }
 
+/** A second try of a control whose route takes no key (`idempotent: false`): it would be done again. Read the record, and make a new draft when it is still wanted. */
+export class SentOnceError extends Error {
+  constructor() {
+    super('this control takes no key: sent again, it is done again. Read the record first; a new draft is a new change')
+    this.name = 'SentOnceError'
+  }
+}
+
 export class Draft {
   /** A UUID version 4, made once when the draft is made and sent with every try of its request. */
   readonly key: string
@@ -21,8 +29,9 @@ export class Draft {
     this.key = key
   }
 
-  /** Fixes the request of the draft at its first use; a different request afterwards throws. */
-  bind(request: string): void {
+  /** Fixes the request of the draft at its first use; a different request afterwards throws, and so does the same one when it goes with no key (`keyed` false). */
+  bind(request: string, keyed: boolean): void {
+    if (!keyed && this.#request === request) throw new SentOnceError()
     this.#request ??= request
     if (this.#request !== request) throw new DraftChangedError()
   }

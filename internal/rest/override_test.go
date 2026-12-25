@@ -18,7 +18,7 @@ import (
 )
 
 func overrideJob() model.Resource {
-	return model.Resource{Name: "job", Plural: "jobs", Actions: []model.Action{{Name: "go", Field: "state", To: "done", From: []string{"new"}}},
+	return model.Resource{Name: "job", Plural: "jobs", Actions: []model.Action{{Name: "go", Field: "state", To: "done", From: []string{"new"}, Served: &model.Served{}}},
 		Fields: []model.Field{{Name: "s", Type: model.String, MaxLength: 5, Optional: true}, {Name: "state", Type: model.String, Enum: []string{"new", "done"}, Default: "new", Strict: true}}}
 }
 
@@ -176,6 +176,24 @@ func TestAnOverride(t *testing.T) {
 	})
 }
 
+// A handler and the mark of its row (model.Action.Served) come together: with one and not the other the control and the catalogue would say that the
+// route takes a key, or that the engine's action takes none.
+func TestAnOverrideIsAnActionMarkedServed(t *testing.T) {
+	t.Parallel()
+	r := overrideJob()
+	serve := WithOverride("go_job", http.NotFoundHandler(), nil)
+	if _, err := Handler([]model.Resource{r}, testdb.NewStore(t, r)); err == nil {
+		t.Error("an action that a route serves was mounted with no route")
+	}
+	if _, err := Handler([]model.Resource{r}, testdb.NewStore(t, r), serve); err != nil {
+		t.Error(err)
+	}
+	r.Actions[0].Served = nil
+	if _, err := Handler([]model.Resource{r}, testdb.NewStore(t, r), serve); err == nil {
+		t.Error("a route was mounted on an action whose row says that the engine serves it")
+	}
+}
+
 // TestABatchOfOutsideMovesIsTheRunners: a batch of the rows WithOutside names goes to its runner whole, each item with its record and
 // citation, and answers each item's 204; the runner's refusal of one item is the batch's answer (OverridePaths.req_batch_all_or_none).
 func TestABatchOfOutsideMovesIsTheRunners(t *testing.T) {
@@ -298,6 +316,7 @@ func TestTheNodesHoldTheBatchBody(t *testing.T) {
 func TestAnEmptyBodyOfAnyFramingPassesAnActionWithNoInput(t *testing.T) {
 	t.Parallel()
 	r := overrideJob()
+	r.Actions[0].Served = nil // the engine serves it here
 	h, err := Handler([]model.Resource{r}, testdb.NewStore(t, r))
 	if err != nil {
 		t.Fatal(err)

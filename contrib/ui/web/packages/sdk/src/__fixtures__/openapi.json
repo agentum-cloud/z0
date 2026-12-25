@@ -11337,7 +11337,8 @@
                             "id",
                             "if_match"
                           ],
-                          "type": "object"
+                          "type": "object",
+                          "x-z0-high-impact": true
                         },
                         {
                           "additionalProperties": false,
@@ -11369,7 +11370,8 @@
                             "id",
                             "if_match"
                           ],
-                          "type": "object"
+                          "type": "object",
+                          "x-z0-high-impact": true
                         },
                         {
                           "additionalProperties": false,
@@ -18111,7 +18113,8 @@
             "description": "any other error"
           }
         },
-        "summary": "Compensate flow run"
+        "summary": "Compensate flow run",
+        "x-z0-high-impact": true
       }
     },
     "/flow_runs/{id}/erase": {
@@ -19412,7 +19415,8 @@
             "description": "any other error"
           }
         },
-        "summary": "Terminate flow run"
+        "summary": "Terminate flow run",
+        "x-z0-high-impact": true
       }
     },
     "/flow_scans": {

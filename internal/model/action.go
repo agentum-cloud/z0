@@ -35,6 +35,17 @@ type Action struct {
 	Input           []string
 	HighImpact      bool
 	Comment         string // what the action does, in words, for people and agents: 1 to MaxComment characters, "" for none
+	// Served is what the route that serves the action reads (a module's z0.Route, or core's own of an outbox row), nil when the engine serves it.
+	// The row of the catalogue is made from it, so the catalogue, the OpenAPI document, the control and the flow engine say of the action what its
+	// route does: it takes no Idempotency-Key, and its body is Body, not Input.
+	Served *Served
+}
+
+// Served is what a client is told of the route of an action: the fields of its JSON body, none when it reads none, and that no document offers a
+// control for it (NoControl).
+type Served struct {
+	Body      []Field
+	NoControl bool
 }
 
 // ID is the operationId of the action on r: "approve_order".

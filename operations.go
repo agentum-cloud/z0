@@ -144,11 +144,11 @@ func Operations(schemas []Interface, opts ...Option) ([]Operation, error) {
 	if err != nil {
 		return nil, err
 	}
-	rs = new(config).judged(rs) // with core's hooks, as the app serves them
 	var c config
 	for _, o := range opts {
 		o(&c)
 	}
+	rs = new(config).judged(c.mounted(rs)) // with core's hooks and the routes of the plugins, as the app serves them
 	out, err := operationsOf(rs, c.batchOverrides(rs)...)
 	if err != nil {
 		return nil, err
@@ -192,6 +192,12 @@ func publicOperation(r *model.Resource, path string, o model.Operation, n rest.N
 	}
 	if o.Action != nil {
 		op.Input, op.Sets = slices.Clone(o.Action.Input), o.Action.Field
+		if s := o.Action.Served; s != nil {
+			op.Input = nil
+			for _, f := range s.Body {
+				op.Input = append(op.Input, f.Name)
+			}
+		}
 		if o.Action.Comment != "" {
 			op.Description = o.Action.Comment
 		}

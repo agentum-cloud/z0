@@ -4092,3 +4092,19 @@ func TestOnePerRecordDefault(t *testing.T) {
 		}
 	})
 }
+
+// ---- the marks of the actions of a run ----
+
+// What undoes a run or ends it for good asks the person first; what lets it go on does not.
+func TestWhatUndoesOrEndsARunIsHighImpact(t *testing.T) {
+	t.Parallel()
+	ops, err := Operations([]Interface{Purchase{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for action, want := range map[string]Effect{fl.ActionCompensate: EffectHighImpact, fl.ActionTerminate: EffectHighImpact, fl.ActionRetry: EffectWrite, fl.ActionPause: EffectWrite, fl.ActionResume: EffectWrite, fl.ActionSettle: EffectWrite} {
+		if got := mustOp(t, ops, action+"_flow_run").Effect; got != want {
+			t.Errorf("%s of a run is %s, want %s", action, got, want)
+		}
+	}
+}

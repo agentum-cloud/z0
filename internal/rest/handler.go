@@ -74,7 +74,7 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 		}
 		actionDocs := map[string][]map[string]any{}
 		for _, m := range r.Actions {
-			actionDocs[m.Name] = model.FieldDocs(r, plurals, model.ActionSchema(r, m))
+			actionDocs[m.Name] = model.ActionDocs(r, plurals, m)
 		}
 		h := resourceHandler{r: r, ops: operations(r), store: store, files: o.files, base: o.basePath, plurals: plurals, createDocs: model.FieldDocs(r, plurals, model.CreateSchema(r)), replaceDocs: model.FieldDocs(r, plurals, model.ReplaceSchema(r)), actionDocs: actionDocs, searchDocs: searchDocs(r), params: map[string]model.Param{}, sorts: map[string]model.SortKey{}, handlers: handlers, outsideRead: o.outsideRead}
 		for _, p := range model.FilterParams(r) {
@@ -85,7 +85,11 @@ func Handler(rs []model.Resource, store model.Store, opts ...Option) (http.Handl
 			h.sortNames = append(h.sortNames, k.Name)
 		}
 		for i, op := range h.ops {
-			if ov, ok := o.overrides[op.ID]; ok {
+			ov, ok := o.overrides[op.ID]
+			if ok != (op.Action != nil && op.Action.Served != nil) { // the row says what the route does, so the two come together
+				return nil, fmt.Errorf("the operation %s has a handler of its own (%v), and its row says otherwise: model.Action.Served marks an action a route serves", op.ID, ok)
+			}
+			if ok {
 				h.ops[i].override, h.ops[i].outside = ov.h, o.outsideOf[op.ID]
 			}
 		}

@@ -81,7 +81,7 @@ describe('readLabels', () => {
     expect(labelOf(labels, CUSTOMERS, id(2))).toEqual({ state: 'unavailable' })
   })
 
-  it('names a record of a target that marks no title by its first text field, never by its id, a masked field or a write-only one', async () => {
+  it('names a record of a target that marks no title by its first text field, and one that was given and says no name as its own page does, never by a masked field or a write-only one', async () => {
     const fields = [{ name: 'id', type: 'string' }, { name: 'secret', type: 'string', writeOnly: true }, { name: 'code', type: 'string' }]
     const { transport } = serve(({ path }) =>
       path === '/customers'
@@ -91,8 +91,8 @@ describe('readLabels', () => {
     const docs = [record({ customer_id: id(1) }), record({ customer_id: id(2), owner_id: id(3) })]
     const labels = await readLabels(createHypermedia(transport), wanted([CUSTOMER, OWNER], docs), new Map(), never)
     expect(labelOf(labels, CUSTOMERS, id(1))).toEqual({ state: 'known', text: 'X1' })
-    expect(labelOf(labels, CUSTOMERS, id(2))).toEqual({ state: 'unavailable' })
-    expect(labelOf(labels, USERS, id(3))).toEqual({ state: 'unavailable' })
+    expect(labelOf(labels, CUSTOMERS, id(2))).toEqual({ state: 'known', text: `Record ${id(2).slice(0, 8)}` })
+    expect(labelOf(labels, USERS, id(3))).toEqual({ state: 'known', text: `Record ${id(3).slice(0, 8)}` })
   })
 
   it('says "unavailable" for every id of a target whose list the viewer may not read', async () => {

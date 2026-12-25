@@ -44,8 +44,8 @@ function storage<T>(ask: (store: Storage) => T): T | undefined {
 const texts = (value: unknown): Values => (typeof value === 'object' && value !== null ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) : {})
 
 function sentIn(value: unknown): Sent | undefined {
-  if (typeof value !== 'object' || value === null || !('key' in value) || !('request' in value)) return undefined
-  return { key: String(value.key), request: String(value.request), doubt: 'doubt' in value && value.doubt === true, hidden: 'hidden' in value && value.hidden === true, at: 'at' in value ? Number(value.at) : 0 }
+  if (typeof value !== 'object' || value === null || !('request' in value)) return undefined
+  return { key: 'key' in value ? String(value.key) : undefined, request: String(value.request), doubt: 'doubt' in value && value.doubt === true, hidden: 'hidden' in value && value.hidden === true, at: 'at' in value ? Number(value.at) : 0 }
 }
 
 function readKept(): Kept | undefined {

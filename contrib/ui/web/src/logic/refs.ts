@@ -3,12 +3,13 @@
 
 // The words of a Ref field. A record holds the id of the record at the other end; a person reads its name. The ids of a page are collected
 // and the names are read with ONE `id_in` list read for each target resource (docs/hypermedia.md section 6.1), never one read for a row.
-// An id the read does not return (outside the viewer's rows, deleted, or a target that refuses the list) has no name, and a screen says so:
-// it never shows the id as if it were a name.
+// An id the read does not return (outside the viewer's rows, deleted, or a target that refuses the list) is "Unavailable": nothing of the id is shown. A
+// record that it does return and that has no name is "Record" and the first characters of its id, as on its own page.
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
+import { t } from '../i18n'
 import type { FieldDoc, Hypermedia, RefOptions } from '../sdk'
 import { useHypermedia } from './client'
-import { idOf, member, nameText } from './fields'
+import { SHORT, idOf, member, nameText } from './fields'
 import { type Labels, namesOf } from './names'
 
 /** The most ids of one `id_in` filter (`maxItems` of the field in the `search` control). */
@@ -70,8 +71,8 @@ async function readTarget(hm: Hypermedia, href: string, ids: readonly string[], 
     if (!r.ok) return names
     for (const item of r.data.items) {
       const id = idOf(item)
-      const text = nameText(r.data.fields, item) // a record with no field that can name it, or whose name the viewer is masked from, has none: never its id
-      if (id !== undefined && text !== undefined) names.set(id, text)
+      // a record that was given and says no name (it has no field that can, or the viewer is masked from it) is called as its own page calls it
+      if (id !== undefined) names.set(id, nameText(r.data.fields, item) ?? t('record.short', { id: id.slice(0, SHORT) }))
     }
   } catch {
     // a network failure or a foreign href: the ids stay without a name, and the page is still drawn
