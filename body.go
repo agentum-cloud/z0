@@ -15,7 +15,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/rest"
 )
 
-// Body is the fields of the JSON object a route reads or answers (Experimental), declared with the builders of a schema ([String], [Int],
+// Body is the fields of the JSON object a route reads or answers, declared with the builders of a schema ([String], [Int],
 // [Enum] ...). One declaration gives the check of a request ([Body.Read], [Body.Check]), the size bound of its read and the schema of the
 // OpenAPI document ([Body.Schema]), so the three cannot disagree. A Route's Body and Answer are Bodies. A field that a schema would refuse
 // (a name twice, a JSON, File or Ref field, a modifier a type does not take) is refused by the start, with the text of a schema's.
@@ -90,7 +90,7 @@ func checkFields(fs []model.Field, rec map[string]any) error {
 }
 
 // Pick is the members of rec that b declares, for a reader that ignores the others (a form of RFC 6749 §3.2, 7009 §2.1 and 7662 §2.1 says
-// the server ignores a parameter it does not know, which Check refuses). rec is not changed. Experimental.
+// the server ignores a parameter it does not know, which Check refuses). rec is not changed.
 func (b Body) Pick(rec map[string]any) map[string]any {
 	fs, _ := b.fields()
 	out := make(map[string]any, len(fs))

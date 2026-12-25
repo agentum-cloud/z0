@@ -28,13 +28,13 @@ type handlerMark struct {
 }
 
 // A Need is one kind of write a handler makes as itself: the start of the app refuses to run unless the table in force of Resource has a row
-// that admits Op for $request.handler = the handler's Name (Experimental). Op is a write operation, the name of an action of the resource, or OpGet (the read of an edge's target that check A of the handler's write makes).
+// that admits Op for $request.handler = the handler's Name. Op is a write operation, the name of an action of the resource, or OpGet (the read of an edge's target that check A of the handler's write makes).
 type Need struct {
 	Resource string
 	Op       Op
 }
 
-// AsHandler is the authority of the handler h, the one [WithPlugin] returned (Experimental): its writes are the handler's own, judged as
+// AsHandler is the authority of the handler h, the one [WithPlugin] returned: its writes are the handler's own, judged as
 // the request described at [WithPlugin], and stamped with no created_by or updated_by (as the write-back of a handler is). A Handler the
 // app did not register (a literal, the zero value, one of another app, one whose Option was not given) cannot act: the Do is refused.
 func AsHandler(h Handler) Authority {
@@ -48,7 +48,7 @@ func AsHandler(h Handler) Authority {
 	}}
 }
 
-// AsHandlerFor is the authority of the handler h acting for the person p (Experimental): its writes carry the handler's mark, as
+// AsHandlerFor is the authority of the handler h acting for the person p: its writes carry the handler's mark, as
 // [AsHandler]'s do ($request.handler is h's Name, its Hook's writes keep it), and p's Actor, Via, Kind, Scopes and other claims, as [As]'s do, so
 // a row on the kind sees p's kind and never a higher one. As [As] does, it drops the claims token_kind, auth_time and amr of p: the mark
 // of the handler is the guarantee a row tests, never a login. Where a request principal exists the handler passes it (PrincipalFrom of the
@@ -117,7 +117,7 @@ func (a *App) prune(ctx context.Context, jobs []pruneJob, stderr io.Writer) {
 }
 
 // Context is ctx with this app in it: the context a module's code outside a request (a purge, a cron job, the command line) gives to [Do]
-// and [Allowed] (Experimental). It carries no actor and no Principal.
+// and [Allowed]. It carries no actor and no Principal.
 func (a *App) Context(ctx context.Context) context.Context { return a.carry(ctx) }
 
 // startBudget is how long a write of the start is run again after PostgreSQL could not serialize it. A request's budget (two seconds) is for

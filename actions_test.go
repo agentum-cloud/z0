@@ -56,23 +56,23 @@ func seenSince() []string {
 	return slices.Clone(journalSeen.ops)
 }
 
-// TestTheActionStringsAreFixed: the seven action strings are spelled as docs/stability.md says, on every surface they show on:
+// TestTheActionStringsAreFixed: the eight action strings are spelled as docs/stability.md says, on every surface they show on:
 // the Go constants, the Request.Op a rule sees through a real write, the Event.Op a handler gets, the op of a batch and the names
 // of the hypermedia controls. A change of the spelling of one fails here. The outbox op column of a stored row is pinned on the
 // PostgreSQL by the suite of internal/postgres (emissionOfTheOps). "An unknown action is denied" has no test here: a rule is never asked one (the set is
-// these seven) and a batch with an unknown op answers 400 invalid_operation before any rule.
+// these eight) and a batch with an unknown op answers 400 invalid_operation before any rule.
 //
 //testhygiene:serial writes journalSeen, package state other tests share
 func TestTheActionStringsAreFixed(t *testing.T) {
-	seven := []string{"get", "list", "create", "update", "patch", "delete", "restore"}
-	for i, a := range []model.Op{model.OpGet, model.OpList, model.OpCreate, model.OpUpdate, model.OpPatch, model.OpDelete, model.OpRestore} {
-		if string(a) != seven[i] {
-			t.Errorf("model.Op %d is %q, want %q", i, a, seven[i])
+	eight := []string{"get", "list", "create", "update", "patch", "delete", "restore", "erase"}
+	for i, a := range []model.Op{model.OpGet, model.OpList, model.OpCreate, model.OpUpdate, model.OpPatch, model.OpDelete, model.OpRestore, model.OpErase} {
+		if string(a) != eight[i] {
+			t.Errorf("model.Op %d is %q, want %q", i, a, eight[i])
 		}
 	}
-	for i, a := range []Op{OpGet, OpList, OpCreate, OpUpdate, OpPatch, OpDelete, OpRestore} {
-		if string(a) != seven[i] {
-			t.Errorf("z0.Op %d is %q, want %q", i, a, seven[i])
+	for i, a := range []Op{OpGet, OpList, OpCreate, OpUpdate, OpPatch, OpDelete, OpRestore, OpErase} {
+		if string(a) != eight[i] {
+			t.Errorf("z0.Op %d is %q, want %q", i, a, eight[i])
 		}
 	}
 
@@ -92,7 +92,7 @@ func TestTheActionStringsAreFixed(t *testing.T) {
 		if c/100 != 2 {
 			t.Fatalf("%s: %d %s", op, c, b)
 		}
-		if got := seenSince(); !slices.Contains(got, op) || slices.ContainsFunc(got, func(s string) bool { return !slices.Contains(seven, s) && s != "erase" }) { // the rule is asked about an erase too (retention_test.go)
+		if got := seenSince(); !slices.Contains(got, op) || slices.ContainsFunc(got, func(s string) bool { return !slices.Contains(eight, s) }) { // the rule is asked about an erase too (retention_test.go runs one)
 			t.Errorf("%s: the rule was asked about %v", op, got)
 		}
 		return b
@@ -1160,7 +1160,7 @@ func TestBadMovesAreRefusedAtStart(t *testing.T) {
 		}
 	}
 	// every action string and every route word is refused as a move's name
-	for _, name := range []string{"get", "list", "create", "update", "patch", "delete", "restore", "read", "search", "batch", "mcp", "healthz"} {
+	for _, name := range []string{"get", "list", "create", "update", "patch", "delete", "restore", "erase", "read", "search", "batch", "mcp", "healthz"} {
 		wrongMoves = []Action{Act(name).Sets("s", "b").From("a")}
 		if _, err := pgNew(t, []Interface{Wrong{}}, allowAllSeed([]Interface{Wrong{}})...); err == nil || !strings.Contains(err.Error(), "the name is one of the operations") {
 			t.Errorf("a move named %q: %v", name, err)

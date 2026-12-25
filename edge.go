@@ -65,12 +65,12 @@ func (b *EdgeBuilder) Unique() *EdgeBuilder { b.f.Unique = true; return b }
 func (b *EdgeBuilder) Immutable() *EdgeBuilder { b.f.Immutable = true; return b }
 
 // Strict makes the edge change only by the route of an action whose Input holds it, as [FieldBuilder.Strict]. An edge has no Default,
-// so a Strict edge must be [EdgeBuilder.Optional] (else the schema is refused at start) and a record starts with none. Experimental.
+// so a Strict edge must be [EdgeBuilder.Optional] (else the schema is refused at start) and a record starts with none.
 func (b *EdgeBuilder) Strict() *EdgeBuilder { b.f.Strict = true; return b }
 
 // HookSet makes the edge one no client body writes: the Hook of the resource sets it, as [FieldBuilder.HookSet] (a body that names it is
 // 400 generated on every route, unless a replace or a patch repeats the stored value). The token is asked no read scope of its target, since
-// no body names it; the rows of the target judge it all the same. Experimental.
+// no body names it; the rows of the target judge it all the same.
 func (b *EdgeBuilder) HookSet() *EdgeBuilder { b.f.HookSet = true; return b }
 
 // Part says the record is a part of the record the edge names, as a line is of an order: every write of it (create, update, patch,
@@ -81,7 +81,7 @@ func (b *EdgeBuilder) Part() *EdgeBuilder { b.f.Part = true; return b }
 
 // Cascade says a delete of the target deletes the live records that name it, each by its own delete (docs/schema.md, "Edges", says how:
 // its rows, its scope, its bound). Without Cascade a delete of the target is refused 409 referenced while a live record names it
-// (restrict, the default). Experimental.
+// (restrict, the default).
 func (b *EdgeBuilder) Cascade() *EdgeBuilder { b.f.Cascade = true; return b }
 
 // nameOf is the resource name of a schema type, as resourceOf makes it.

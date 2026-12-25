@@ -45,7 +45,7 @@ var clockExceptions = map[string]clockException{
 	"Route, Plugin.Routes": {"a control and a row of the catalogue say what a route that overrides an action takes, an override that is a Form is refused, and NoControl and AsksRows are new", 9},
 	"Search, WithSearchFold, RefoldSearch, the `_contains` parameter and the folded column":                                  {"Search() finds any part of a text by _contains, where it found its first letters by _prefix, its index needs pg_trgm, and a fold must keep the parts of a text", 9},
 	"The options and the search of a Ref filter in the search control, and the OpenAPI member x-z0-options of its parameter": {"search names the _contains parameter, where it named the prefix one", 9},
-	"The action settle of a run": {"what the claim of a settlement has to say of the outputs is changing", 9},
+	"The action settle of a run": {"the claim that a step landed may leave outputs out, and the first table lets an owner settle", 9},
 }
 
 // renamed maps the name of a row now to its name at a tag, so that the row keeps that name's clock.
@@ -61,7 +61,7 @@ var renamed = map[string]string{
 	"Strict, the method of FieldBuilder and of EdgeBuilder":                 "Strict, the method of FieldBuilder",
 	"WithAnonymous, Request.Anonymous":                                      "WithAnonymous, the schema method Public() []Op, Request.Anonymous",
 	"WithPlugin":                                                            "WithHandler",
-	"The package pgtest (FromDDL, Run)":                                     "The package pgtest (DSN, NoPostgres, Scratch, FromDDL, Own, Run, Patience)",
+	"The package pgtest (FromDDL, Own, Run)":                                "The package pgtest (DSN, NoPostgres, Scratch, FromDDL, Own, Run, Patience)",
 	"ParseKind, NarrowKind":                                                 "KindSystem, ParseKind",
 	"Comment of an action and of a schema":                                  "Comment of a move and of a schema",
 	"Setting, Setting.Committed, AnySetting, Plugin.Settings, CheckSetting": "Setting, AnySetting, WithSettings, CheckSetting",
@@ -78,6 +78,28 @@ var deleted = []string{
 	"WithPrincipal", "WithUnsafeOpenAccess", "WithPublic", "WithDocs",
 	"Condition, ParseCondition, ConditionError", "Condition.Check, Condition.Bind, Decl, Env, Env.Inputs, Slot, SubjectSlot, ResourceSlot", "Match",
 	"Action, Act, Action.Sets, Actions(), Action.Target", "Plugin.SettingsResource, LookupSetting, DeclaredSettings, SettingInfo",
+}
+
+// closed lists the rows Experimental at the newest tag that are Not promised now: a name of z0's own that the code still has. Closing a row ends its
+// clock as a delete does, so it is said here and never by the tier alone.
+var closed = []string{
+	"`z0.write`", "`z0_outbox_message_id_key`, the view outbox_messages", "`z0_outbox_instances`", "`z0_folds`", "`z0_outbox_revision`",
+}
+
+// closedUnsaid lists the rows Experimental in was, the page at the newest tag, that are Not promised in now and not on the list, and those of the list that are not.
+func closedUnsaid(was, now string, list []string) (out []string) {
+	gone := func(r string) bool { return strings.HasPrefix(rowOf(now, r), "| "+r+" | Not promised | ") }
+	for _, r := range experimentalRows(was) {
+		if gone(r) && !slices.Contains(list, r) {
+			out = append(out, "a row closed as Not promised and not said: "+r)
+		}
+	}
+	for _, r := range list {
+		if !gone(r) {
+			out = append(out, "a closed row that is not Not promised: "+r)
+		}
+	}
+	return out
 }
 
 var (
@@ -192,7 +214,8 @@ func TestAnExperimentalRowIsSettledWithinTwoMinors(t *testing.T) {
 	if n := strings.Count(now, "| Experimental |"); n == 0 || len(experimentalRows(now)) != n {
 		t.Fatalf("found %d Experimental rows of %d: a row the test cannot parse", len(experimentalRows(now)), n)
 	}
-	for _, p := range oldRows(docs, now, major*1000+minor, clockExceptions, renamed, deleted) {
+	newest := docs[slices.Max(slices.Collect(maps.Keys(docs)))]
+	for _, p := range append(oldRows(docs, now, major*1000+minor, clockExceptions, renamed, deleted), closedUnsaid(newest, now, closed)...) {
 		t.Error(p)
 	}
 	for name, ex := range clockExceptions {
@@ -285,6 +308,17 @@ func TestTheClockOfTheRowsIsKept(t *testing.T) {
 	}
 	if got := oldRows(tagged, renamedNow, 3, ex, moved, nil); len(got) != 1 || got[0] != "a row gone with no rename or delete: Dropped" {
 		t.Errorf("a row gone with no delete must fail: %v", got)
+	}
+	// a row leaves by the tier Not promised only when the list says so, and the list holds no other
+	shut := strings.Replace(row("Shut", "Not promised"), "TestX", "none", 1)
+	if got := closedUnsaid(row("Shut", "Experimental"), shut, nil); len(got) != 1 || !strings.HasSuffix(got[0], "not said: Shut") {
+		t.Errorf("a row closed unseen must fail: %v", got)
+	}
+	if got := closedUnsaid(row("Shut", "Experimental"), shut, []string{"Shut"}); len(got) != 0 {
+		t.Errorf("a row closed by the list must pass: %v", got)
+	}
+	if got := closedUnsaid("", row("Shut", "Promised"), []string{"Shut"}); len(got) != 1 {
+		t.Errorf("a closed row that is promised must fail: %v", got)
 	}
 	// the version in the making is read before its release, where the heading names it
 	for head, want := range map[string]string{"## Unreleased, for v0.7.0\n\n## v0.6.2 - 2026-12-24\n": "7", "## Unreleased\n\n## v0.6.2 - 2026-12-24\n": "6", "## v0.7.0 - 2027-01-02\n": "7"} {

@@ -25,7 +25,7 @@ import (
 // production from the platform's secret manager. It is never a setting, a row, a log line or an error text, and z0 keeps no copy of it outside
 // the process. An app needs one when it runs a resource that declares a Secret field (its own or a plugin's) or serves the settings resource
 // ([Plugin].SettingsResource): the start refuses without it, naming the reason. New and Run refuse (exit 2) a key that is not 32 bytes and a
-// second WithKeyEncryptionKey. Experimental.
+// second WithKeyEncryptionKey.
 // Law: Sealed.dump_opens_nothing
 func WithKeyEncryptionKey(current []byte, previous ...[]byte) Option {
 	return func(c *config) {
@@ -86,7 +86,7 @@ func (c config) startPins(rs []model.Resource, getenv func(string) string) (pinS
 // audit row, and a write that changed the value meanwhile keeps it. It returns how many values it sealed again. A value that opens under no key
 // given (another key, or a value moved from another record or field by SQL) is left as it is, and the error names each such address, never a
 // value: drop no previous key until a rewrap returns no error. Run it only once every instance holds the current key: an instance that seals
-// under an older one while it runs leaves values the current key alone cannot open. Experimental.
+// under an older one while it runs leaves values the current key alone cannot open.
 func (a *App) Rewrap(ctx context.Context) (int, error) {
 	s, ok := a.store.(*postgres.Store)
 	if !ok {

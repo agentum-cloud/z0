@@ -112,7 +112,7 @@ func WithBasePath(path string) Option { return func(c *config) { c.basePath = pa
 // calls out, a stopped debugger or a starved process is what it ends, with the locks and the old snapshot it holds. The transaction that is ended
 // fails with PostgreSQL's FATAL 25P03, which is [ErrTimeout] (with [ErrContention] for a write; the API's 503 timeout), and a COMMIT it hit answers [ErrOutcomeUnknown]. A time of zero or less is the default.
 // The length of a whole transaction is bound too, to the time left to its request's deadline (transaction_timeout): see "Operations" in
-// docs/schema.md. Experimental.
+// docs/schema.md.
 func WithIdleInTransactionTimeout(d time.Duration) Option { return func(c *config) { c.idleTx = d } }
 
 // WithSearchFold replaces the fold of text search: the one function applied to the value of every field that declares [FieldBuilder.Search]
@@ -305,7 +305,7 @@ func WithAuth(resource string, verify Verifier, issuers ...string) Option {
 // and sees anonymous true, no actor and no [Principal]. It needs [WithAuth]. Everything else answers 401 with the
 // challenge of WithAuth: /mcp, a request of a resource whose table has no row for a visitor, include_deleted (400) and Idempotency-Key
 // (400). A request WITH an Authorization header is never a visitor: a refused token is 401, a verifier that cannot judge is 503.
-// An answer to a request with a header is Cache-Control private, no-cache and Vary: Authorization. Experimental.
+// An answer to a request with a header is Cache-Control private, no-cache and Vary: Authorization.
 // Law: Anonymous.bad_token_is_never_a_visitor
 func WithAnonymous() Option { return func(c *config) { c.anon = true } }
 
@@ -314,7 +314,7 @@ func WithAnonymous() Option { return func(c *config) { c.anon = true } }
 // authorization server for. They are that server's names, which z0 cannot derive. Without the option neither says anything about
 // scopes. It needs [WithAuth]. New and Run refuse (exit 2) no scope, a value that is not a scope-token of RFC 6749 section 3.3,
 // offline_access and openid (neither is a requirement of a resource), a scope named twice, more than 32 scopes and a second
-// WithResourceScopes. Experimental.
+// WithResourceScopes.
 func WithResourceScopes(scopes ...string) Option {
 	return func(c *config) {
 		c.resScopes, c.resScopesGiven = slices.Clone(scopes), c.resScopesGiven+1

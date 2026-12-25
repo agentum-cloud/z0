@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -306,4 +307,18 @@ func TestFromDDLRefusesATemplateItCannotReset(t *testing.T) {
 			t.Errorf("mv.c %d", c)
 		}
 	})
+}
+
+// TestTheServerOfTheTestsIsTheOneOfTheVariable: Z0_TEST_PG names the PostgreSQL of the tests of an app; unset, it is the one of the gate.
+//
+//testhygiene:serial t.Setenv: the environment is the process's
+func TestTheServerOfTheTestsIsTheOneOfTheVariable(t *testing.T) {
+	t.Setenv("Z0_TEST_PG", "postgres://u@db.example/tests") //testhygiene:ok the variable is what a user of pgtest sets
+	if got := pgtest.DSN(); got != "postgres://u@db.example/tests" {
+		t.Errorf("with Z0_TEST_PG the tests run on %q", got)
+	}
+	t.Setenv("Z0_TEST_PG", "") //testhygiene:ok the variable is what a user of pgtest sets
+	if u, err := url.Parse(pgtest.DSN()); err != nil || u.Host != "127.0.0.1:5464" {
+		t.Errorf("without it they run on %v (%v)", u, err)
+	}
 }

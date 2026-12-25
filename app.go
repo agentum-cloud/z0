@@ -459,7 +459,7 @@ func WithActor(ctx context.Context, id string) context.Context {
 type authorityKey struct{}
 
 // WithAuthority returns a context for the request a handler of [WithPlugin] sends through its api: the request runs as auth, exactly as a
-// write of a [Do] under auth is judged, stamped and evented (Experimental): [AsHandler] for the handler's own write, [AsHandlerFor] for the
+// write of a [Do] under auth is judged, stamped and evented: [AsHandler] for the handler's own write, [AsHandlerFor] for the
 // handler acting for a person, [As] for a principal's own act with no mark. With none, the request is the handler's own, [AsHandler] of
 // it. Only the api of a handler reads it: the public ServeHTTP of the App ignores it, so no request from the network, and no embedding app
 // that passes it, runs as auth.

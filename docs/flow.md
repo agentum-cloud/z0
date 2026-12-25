@@ -5,7 +5,7 @@ waits until a record meets a condition (`wait`). A flow has no rights of its own
 **account of the flow** (its id), acting for the person or agent that started the run. A run that waits for days is the same run when it goes on:
 same version, same outputs of the steps before.
 
-Flows are part of core (Experimental, [stability.md](stability.md)). A flow starts from a write, from a schedule, from a date a record holds, or by a
+Flows are part of core (Promised but for `settle`: [stability.md](stability.md)). A flow starts from a write, from a schedule, from a date a record holds, or by a
 person; a run can be paused, resumed, retried, terminated and compensated, and a step whose outcome is unknown settled.
 
 **The flow engine needs PostgreSQL**, as every app of z0 does: it relies on SERIALIZABLE for the writes that decide by reading across rows (every write of a run and of a step, which go through the API), a row lock inside them, READ COMMITTED for the outbox rows, and the outbox.
@@ -394,7 +394,7 @@ it but the row entry of that row (see **`expect`**). `retry` and `compensate` cl
 
 A step that was sent and has no stored outcome (`outcome_unknown`, or `active` with a send on a run that is an `incident`) may have made its
 effect: z0 cannot tell, and a new try would pay twice. A person looks at the target and says what became of it, with the action `settle` of the
-run (from `incident`; `POST /flow_runs/{id}/settle` with `If-Match`):
+run (Experimental; from `incident`; `POST /flow_runs/{id}/settle` with `If-Match`):
 
 ```json
 {"settlement": {"node": "pay", "landed": true, "outputs": {"payout_id": "po_123", "status": "paid"}}}

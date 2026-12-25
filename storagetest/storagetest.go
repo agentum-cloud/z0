@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package storagetest is the contract of a [z0.Storage], written once so that every adapter (the PostgreSQL one of z0,
-// the S3 one of contrib/storage-s3, yours) runs the same tests. Experimental.
+// the S3 one of contrib/storage-s3, yours) runs the same tests.
 package storagetest
 
 import (
@@ -28,7 +28,7 @@ const chunk = 256 << 10
 
 // Run runs the contract on the storage that mk returns (once for each test: mk gets the *testing.T of that test, so it may register a
 // cleanup). newID gives the id of a new file; nil means a random UUID v4. An adapter that keeps its bytes beside rows (the PostgreSQL
-// one) makes the row in newID. Experimental.
+// one) makes the row in newID.
 func Run(t *testing.T, mk func(t *testing.T) (s Storage, newID func() string)) {
 	setup := func(t *testing.T) (Storage, func() string) {
 		t.Helper()

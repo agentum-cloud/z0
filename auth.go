@@ -26,10 +26,10 @@ import (
 )
 
 // Principal is who a verified token says is acting. Actor is what [WithActor] gets: never empty, valid text. When an AI agent acts for
-// a person, Actor is the person and Via names the agent: a resource that keeps its writers records both (Experimental). Scopes are the scopes
+// a person, Actor is the person and Via names the agent: a resource that keeps its writers records both. Scopes are the scopes
 // of the token, which z0 carries: a row of a permission table reads them as $request.scopes and denies when the scope it needs is missing, and z0
 // checks them itself against the names of the schema ([Scopes]) whenever the token holds at least one name of the catalogue (the names the
-// schemas derive and the ones they declare with Scopes()) or CheckScopes is true (Experimental), after the table and only for a
+// schemas derive and the ones they declare with Scopes()) or CheckScopes is true, after the table and only for a
 // request that has a Principal: such a token was issued for this API, so notes:read never deletes. A token whose names are all outside the
 // catalogue (openid, profile) and with no CheckScopes is judged by the table alone; contrib/identity/oidc sets CheckScopes on every token of an
 // outside IdP except one issued to the app's login client. A name is derived by this release of this app: a verifier whose
@@ -37,10 +37,10 @@ import (
 // on each Principal it returns. Audience is what the token was issued for; z0 requires its own
 // address in it. Claims is what else the verifier keeps, except the claims of a flow's run, which the engine alone sets: z0 drops a token_kind
 // run and the claims run_id, key, node and trigger_key from what a verifier returns. Kind says whether the token is a person's, an agent's or a service's: the
-// issuer of the token sets it, and a verifier that leaves it empty gives [KindUnknown], which is never a person (Experimental).
+// issuer of the token sets it, and a verifier that leaves it empty gives [KindUnknown], which is never a person.
 type Principal struct {
 	Actor       string
-	Via         string // the agent that acts for Actor, "" when none (Experimental)
+	Via         string // the agent that acts for Actor, "" when none
 	Kind        Kind
 	Scopes      []string
 	Audience    []string
@@ -59,7 +59,7 @@ type Verifier func(ctx context.Context, token string) (Principal, error)
 // ErrInvalidToken is what a [Verifier] returns, or wraps, for a token it refuses: the request answers 401 invalid_token.
 var ErrInvalidToken = errors.New("invalid token")
 
-// Kind is what kind of caller a [Principal] is (Experimental). z0 only ever lowers a kind: a person ranks above an agent, an agent above
+// Kind is what kind of caller a [Principal] is. z0 only ever lowers a kind: a person ranks above an agent, an agent above
 // a service, a service above unknown. A row of a permission table reads it as $request.kind and decides who may do what; z0 knows only the kind the token
 // declares: it cannot tell a person from an AI client that holds the person's own token. No request is z0 itself: a handler's write-back
 // without [WithAuthority] has no actor and the kind unknown, and a row tells it by $request.handler.
@@ -72,11 +72,11 @@ const (
 	KindService Kind = model.KindService
 )
 
-// ParseKind is the one reading of a kind from text, for a verifier that takes it from a claim or a column (Experimental): "person",
+// ParseKind is the one reading of a kind from text, for a verifier that takes it from a claim or a column: "person",
 // "agent" and "service" give their kinds, any other word is [KindUnknown]. It never fails and never widens.
 func ParseKind(s string) Kind { return model.ParseKind(s) }
 
-// NarrowKind is k, or ceiling when ceiling ranks lower (Experimental): the one order of the kinds, for a module that lowers one (the kind of
+// NarrowKind is k, or ceiling when ceiling ranks lower: the one order of the kinds, for a module that lowers one (the kind of
 // a token to its client's ceiling). A word that is not person, agent or service, on either side, gives [KindUnknown]. It grants nothing.
 func NarrowKind(k, ceiling Kind) Kind { return model.NarrowKind(k, ceiling) }
 

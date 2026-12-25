@@ -24,8 +24,6 @@ const (
 )
 
 // Result is what an [Operation] answers with on success.
-//
-// Experimental: see docs/stability.md.
 type Result string
 
 const (
@@ -40,8 +38,6 @@ var results = [...]Result{model.ResultNone: ResultNone, model.ResultRecord: Resu
 
 // ResourceName is the name of the resource of s, what [Operation.Resource] carries: APIKey is "api_key". It is "" for a type with no
 // name. A schema [New] refuses has a name too.
-//
-// Experimental: see docs/stability.md.
 func ResourceName(s Interface) string {
 	r, _, _ := resourceOf(s) // its errors are those of the declaration, which New reports
 	return r.Name
@@ -52,8 +48,6 @@ func ResourceName(s Interface) string {
 // and last the Secrets, each marked Secret, so that code that copies the columns of a record (an audit trigger) leaves them out. A schema with
 // Writers() also lists writers, the name a condition reads, which is no column: the column is z0_writers. The error is that of a schema [New]
 // would refuse by its type or a builder.
-//
-// Experimental: see docs/stability.md.
 func Columns(s Interface) ([]FieldInfo, error) {
 	r, _, err := resourceOf(s)
 	if err != nil {

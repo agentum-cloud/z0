@@ -24,4 +24,4 @@ release, listed under Breaking. Plans are in [roadmap.md](roadmap.md); who can r
 | **Security review** | The [threat model](threat-model.md); a hole is reported privately ([SECURITY.md](../SECURITY.md)) | No outside audit |
 | **Licence** | Apache-2.0: TestLicenseIsApache | |
 | **Support** | | No commercial support or SLA |
-| **Admin UI** | A browser explorer of the API: TestTheRootLinksTheExplorerAndOpenAPIAndSendsABrowserToTheExplorer. `@agentum-cloud/z0-sdk`, a TypeScript client to write your own UI on ([README](../contrib/ui/web/packages/sdk/README.md)), on npm | An admin UI ([roadmap.md](roadmap.md)) |
+| **Screens** | z0 UI, `contrib/ui`, new and not finished ([ui.md](ui.md)): TestTheMenuHoldsWhatThePersonMayListAndNothingElse, TestTheAppInABrowser. A browser explorer of the API: TestTheRootLinksTheExplorerAndOpenAPIAndSendsABrowserToTheExplorer. `@agentum-cloud/z0-sdk`, a TypeScript client to write your own UI on ([README](../contrib/ui/web/packages/sdk/README.md)), on npm | What [ui.md](ui.md) lists as "not yet" |

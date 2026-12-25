@@ -19,17 +19,16 @@ import (
 )
 
 var (
-	// ErrNotFound is what a write of a [Tx] answers for a record that is not there (or the actor may not get): errors.Is(err, z0.ErrNotFound)
-	// (Experimental).
+	// ErrNotFound is what a write of a [Tx] answers for a record that is not there (or the actor may not get): errors.Is(err, z0.ErrNotFound).
 	ErrNotFound = model.ErrNotFound
 	// ErrInvalid is what a write of a [Tx] answers for a body that is not a valid record of the resource; the fields at fault are in the text
-	// of the error (Experimental).
+	// of the error.
 	ErrInvalid = errors.New("z0: invalid record")
 )
 
 // Code is the stable code an invalid body carries, the one the API's problem shows for it (such as "unknown_reference", for an edge that names a
 // record that is not there, or that the actor may not get): err matches [ErrInvalid] and carries a code. It is "" for any other error, and for
-// the usual invalid body, which has no code of its own beyond the faults of its fields (Experimental).
+// the usual invalid body, which has no code of its own beyond the faults of its fields.
 func Code(err error) string {
 	if inv, ok := errors.AsType[*engine.Invalid](err); ok {
 		return inv.Code
@@ -37,7 +36,7 @@ func Code(err error) string {
 	return ""
 }
 
-// An Authority is who a [Do] acts as: the request every write of it is judged as (Experimental). [As] makes one.
+// An Authority is who a [Do] acts as: the request every write of it is judged as. [As] makes one.
 type Authority struct {
 	// ctx is the context of the writes: the one given, with the actor, the kind, the scopes and the token of the authority.
 	ctx func(context.Context) (context.Context, bool)
@@ -54,7 +53,7 @@ type Authority struct {
 // token, which the rows judge (the scope names stay in $request.scopes); any other actor or Via stays checked. The mark keys on the actor and the Via
 // alone: a Principal the module builds with that actor and Via runs unchecked too, whatever its Scopes and CheckScopes. That widens nothing: the
 // module's code already chooses the Principal it acts as (a checked one could carry any scopes it invents), it is the request's own identity, and
-// the rows still judge every write. A Hook's Allowed(ctx, ..., PrincipalFrom(ctx)) inside such a Do stays checked (it fails closed) (Experimental).
+// the rows still judge every write. A Hook's Allowed(ctx, ..., PrincipalFrom(ctx)) inside such a Do stays checked (it fails closed).
 func As(p Principal) Authority {
 	return Authority{func(ctx context.Context) (context.Context, bool) {
 		ctx, ok := asPrincipal(model.Unmarked(ctx), withoutLogin(p))
@@ -66,7 +65,7 @@ func As(p Principal) Authority {
 }
 
 // At is the instant of the request ctx belongs to: the one every rule, Hook and write of that request saw, else now. The context of a [Tx]
-// carries one instant for every write of its Do, kept when the Do runs again (Experimental).
+// carries one instant for every write of its Do, kept when the Do runs again.
 func At(ctx context.Context) time.Time { return model.AtFrom(ctx) }
 
 type doKey struct{}
@@ -103,7 +102,7 @@ func (s *doState) failed() error {
 }
 
 // Do runs fn in one transaction of the app, in which the module writes the records of the app's resources and its own tables together
-// (Experimental, PostgreSQL only). The transaction is SERIALIZABLE, as core runs a write that decides by reading across rows (the judge reads
+// (PostgreSQL only). The transaction is SERIALIZABLE, as core runs a write that decides by reading across rows (the judge reads
 // the table in force, the record and what its rules count), and is run again after 40001 and 40P01 while
 // [RetryFor] lasts, once after 23505 and 23P01, so fn can run many times: it must not hash, sleep, send a message or keep a result outside
 // itself. [ReadOnlyTx] and [ReadCommittedTx] are refused, with nothing run. Every write of fn goes through the engine as a request of auth would: the same scope, rule, Hook (and the writes the Hook asks
@@ -180,7 +179,7 @@ func inTx(actx context.Context, peers map[string]model.Resource, raw pgx.Tx, mtx
 	return err
 }
 
-// A Tx is the transaction of one run of a [Do]'s function (Experimental): valid inside it only. Its writes run at once, through the
+// A Tx is the transaction of one run of a [Do]'s function: valid inside it only. Its writes run at once, through the
 // engine, and answer the record as a client's answer shows it (the fields the actor may read, no Secret; a Digest field answers its once-shown value to a person who acts for no one, see Create) or the error. It is a [Reader].
 // A Tx is not safe for concurrent use: call it only from the goroutine fn runs on. The engine's chain and the pgx transaction have no lock of
 // their own; the Do guards only the first fault, which a Hook's goroutines may set.
@@ -256,7 +255,7 @@ func (t Tx) Context() context.Context { return t.ctx }
 func (t Tx) SQL() pgx.Tx { return t.raw }
 
 // Seal is the stored form of value at the address of a value: the Secret String field of the record id of resource, a Private resource the
-// Do's code owns, for that code's own SQL to write (Experimental). It is the store's own seal of the value, the one a write of the engine
+// Do's code owns, for that code's own SQL to write. It is the store's own seal of the value, the one a write of the engine
 // stores: AES-256-GCM under the current key of [WithKeyEncryptionKey], a fresh nonce, the resource, the field and the id as its additional
 // data, so the value opens at that address alone and [App.Rewrap] seals it again as any Secret. Only a Do as the handler ([AsHandler],
 // [AsHandlerFor]) of the plugin that declares resource in its Schemas seals: any other Do, a resource that is not Private and a field that is
@@ -271,7 +270,7 @@ func (t Tx) Seal(resource, field, id, value string) (string, error) {
 }
 
 // Open is the value of stored, a seal read by the Do's own SQL at the address of the Secret String field of the record id of resource, under
-// the rules of [Tx.Seal] (Experimental): a value moved from another record or field, or sealed under a key the app was not given, does not
+// the rules of [Tx.Seal]: a value moved from another record or field, or sealed under a key the app was not given, does not
 // open and is an error that names the address, never the value. Opening never fails the Do.
 // Law: Sealed.moved_row_refused
 func (t Tx) Open(resource, field, id, stored string) (string, error) {
@@ -363,7 +362,7 @@ func (t Tx) Create(resource string, rec map[string]any) (map[string]any, error) 
 }
 
 // CreateIfAbsent makes the record rec of resource as [Tx.Create] does, unless a live record already holds its unique key: then it makes
-// nothing and answers the id of that record, and made is false (Experimental). The key is the one the resource declares: a resource that
+// nothing and answers the id of that record, and made is false. The key is the one the resource declares: a resource that
 // declares none, or several (the call names none), a tuple checked at the commit, a Part edge or a File field is refused at the first call. The
 // insert and the look for the holder of the key are one statement, and a taken key leaves the store as it was (no new version, no update
 // trigger, no row, no outbox row), but it issues the statements a free key issues: the same judge, Hook, checks and outbox statement, so a
@@ -376,7 +375,7 @@ func (t Tx) CreateIfAbsent(resource string, rec map[string]any) (id string, made
 }
 
 // CreateIfAbsentOn is [Tx.CreateIfAbsent] for a resource that declares several unique keys: key names the one the call goes by, by the names of
-// its columns, comma separated, in any order (Experimental). A field with Unique is its own name ("email"), a tuple its fields' ("a,b"); a
+// its columns, comma separated, in any order. A field with Unique is its own name ("email"), a tuple its fields' ("a,b"); a
 // name that is none of the resource's keys is refused at the first call, with the keys it has, and key "" is CreateIfAbsent. The other keys are
 // not looked at by the call: a record whose other key is taken ends the Do with the database's unique violation, as a [Tx.Create] does.
 func (t Tx) CreateIfAbsentOn(resource, key string, rec map[string]any) (id string, made bool, err error) {
@@ -412,7 +411,7 @@ func (t Tx) Delete(resource, id string) (map[string]any, error) {
 	})
 }
 
-// DeleteWhere deletes every live record of resource that satisfies every filter, as one write of the Do, and answers how many (Experimental).
+// DeleteWhere deletes every live record of resource that satisfies every filter, as one write of the Do, and answers how many.
 // The records are the ones a list of the authority reads with those filters: what its rows let it list, a filter on a field its mask hides
 // reading that field as empty. A handler's ([AsHandler], [AsHandlerFor]) are the records as stored, and one its rows hide refuses the whole. Each
 // is judged as [Tx.Delete] judges it, all of them before any is written, so a refusal of one refuses the whole and nothing is written (the error
@@ -429,7 +428,7 @@ func (t Tx) DeleteWhere(resource string, conds ...Filter) (int, error) {
 }
 
 // PatchWhere merges patch into every live record of resource that satisfies every filter, the records and the judgement as [Tx.DeleteWhere]
-// has them (each judged as [Tx.Patch] judges it, all before any is written), and answers how many (Experimental).
+// has them (each judged as [Tx.Patch] judges it, all before any is written), and answers how many.
 func (t Tx) PatchWhere(resource string, patch map[string]any, conds ...Filter) (int, error) {
 	if patch == nil {
 		patch = map[string]any{}

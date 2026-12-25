@@ -94,3 +94,28 @@ func TestInputsRoundTrip(t *testing.T) {
 		t.Fatalf("round trip: %s", b)
 	}
 }
+
+// TestTheAggregatesAreReadByTheirNames: a stored table names each read of records by its letters, which docs/stability.md promises.
+func TestTheAggregatesAreReadByTheirNames(t *testing.T) {
+	t.Parallel()
+	for _, value := range []string{
+		`{"count":{"resource":"approval"}}`,
+		`{"sum":{"resource":"approval","field":"n"}}`,
+		`{"min":{"resource":"approval","field":"n"}}`,
+		`{"max":{"resource":"approval","field":"n"}}`,
+		`{"mean":{"resource":"approval","field":"n"}}`,
+		`{"median":{"resource":"approval","field":"n"}}`,
+		`{"values":{"resource":"approval","field":"n"}}`,
+		`{"path":{"resource":"folder","edge":"parent_id","from":{"ref":"$record.folder_id"}}}`,
+	} {
+		doc := `[{"name":"x","value":` + value + `}]`
+		in, err := ParseInputs([]byte(doc))
+		if err != nil {
+			t.Errorf("%s: %v", value, err)
+			continue
+		}
+		if b, err := json.Marshal(in); err != nil || string(b) != doc {
+			t.Errorf("%s is written back as %s %v", value, b, err)
+		}
+	}
+}

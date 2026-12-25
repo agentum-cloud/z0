@@ -3,7 +3,7 @@
 
 // Package pgtest gives a test a PostgreSQL database: lent from the package's pool and reset when the test ends (FromDDL), or a database
 // of its own, dropped when the test ends (FromDDL after Own, Scratch). With no PostgreSQL answering, a test FAILS: a skip would mean
-// nothing was tested. The PostgreSQL is 127.0.0.1:5464 (user and password z0); Z0_TEST_PG overrides it. Experimental.
+// nothing was tested. The PostgreSQL is 127.0.0.1:5464 (user and password z0); Z0_TEST_PG overrides it.
 package pgtest
 
 import (

@@ -19,7 +19,7 @@ import (
 // with Part: a line of an order), in the order of their first write; it is there for a resource whose schema has a method
 // Writers() bool that returns true, and is nil for a create, a get, a list and any other resource. The maps are copies, with the values of a record as a client sees them: an Int is a
 // json.Number, a Time a string. The table is not asked about an id that has no record. Internal is true only for a request made through the api a [Handler] is given (a /batch or an MCP call made through it too), the
-// engine's own bookkeeping, and Handler is then that handler's Name: a row of the table of a resource a module keeps for itself may allow it (Experimental). A write to an id that the table refuses,
+// engine's own bookkeeping, and Handler is then that handler's Name: a row of the table of a resource a module keeps for itself may allow it. A write to an id that the table refuses,
 // and whose record the actor cannot get, answers 404, as an absent id does.
 type Request = model.Request
 
@@ -126,14 +126,14 @@ var ErrNoWriter = model.ErrNoWriter
 // record as the hook got it and its refusal is the answer; where it would allow, a plain 403. A Hook that reads other records asks [Allowed]
 // about the write first and returns it for an [ErrForbidden], so that a caller with no right learns nothing from what it reads; a Hook that
 // refuses a write returns it, never nil, when a question it rebuilt says no (a field the question lacks could turn the no into a yes). On any
-// other operation it is a refusal of the hook like any error. Experimental.
+// other operation it is a refusal of the hook like any error.
 var ErrAsRule = model.ErrAsRule
 
 // ErrLastOwner is the error of a write that would leave the owner set in force (the newest the deploy declared, Z0_OWNER, as its keys
 // resolved, the column z0_owner.ids) with no live member: a rule of the database raised the SQLSTATE Z0O01 in the write's statement, which
 // runs after the rows allowed the write (a refusal of the rows, and the 404 of a record the actor cannot get, come first). The API answers 409
 // last_owner. The identity module's trigger raises it for the disable, the delete and the erase of the last live person owner, whatever the
-// route and the app's Hook. Experimental.
+// route and the app's Hook.
 var ErrLastOwner = model.ErrLastOwner
 
 // InsufficientScope is the error a [Hook] returns when the token lacks the scopes named: with WithAuth, the client can then ask
@@ -159,18 +159,18 @@ func InsufficientScope(scopes ...string) error {
 
 // ValidScope says s is a scope-token of RFC 6749 section 3.3: 1 to 255 bytes of printable ASCII with no space, quote or backslash. It is
 // the one check of z0 for a scope name (a schema's Scopes, WithResourceScopes, InsufficientScope, a module's own list), and a module that
-// takes scopes from its caller calls it instead of writing the rule again. Experimental.
+// takes scopes from its caller calls it instead of writing the rule again.
 func ValidScope(s string) bool { return model.ValidScope(s) }
 
 // ScopeListPattern is the Pattern of a String field that holds scopes separated by single spaces, made from the same characters as
-// [ValidScope] (a member of the list may be longer than 255 bytes there: bound the field with MaxLen). Experimental.
+// [ValidScope] (a member of the list may be longer than 255 bytes there: bound the field with MaxLen).
 const ScopeListPattern = model.ScopeChars + `+(?: ` + model.ScopeChars + `+)*`
 
 // StepUp is the error a [Hook] returns when the request needs a login at most maxAge seconds old (negative: any age): the answer is the
 // 401 insufficient_user_authentication of RFC 9470 with max_age, and the client signs in again and repeats the request. It refuses
 // like a deny row everywhere (nothing is written), but the rows come first: a record the actor cannot get stays 404, a request a row
 // refuses is 403, and only a request the rows allow is answered with the 401 (the order is 404, 403, 401). Freshness is the Hook's to
-// read, from [PrincipalFrom]. Experimental.
+// read, from [PrincipalFrom].
 func StepUp(maxAge int) error { return &model.StepUpError{MaxAge: maxAge} }
 
 // Scopes lists the scope names the schemas derive, in the order of the schemas: for each resource the Scope column of its Operations (one
@@ -178,7 +178,7 @@ func StepUp(maxAge int) error { return &model.StepUpError{MaxAge: maxAge} }
 // They are the only names the scope check ([Principal].CheckScopes) checks, and a
 // module that mints tokens (a login, a key) takes its allowed scopes from this list instead of typing them twice. The list holds core's own
 // resources' too, the four names of outbox_message (outbox_messages:read, :list, :retry, :discard) among them, as every served app has them. It errors as [New]
-// does for a schema that is refused (Experimental). The options are those of the app, [WithPlugin] chiefly: they add the scope of each route
+// does for a schema that is refused. The options are those of the app, [WithPlugin] chiefly: they add the scope of each route
 // behind the token that overrides no action, "routes:<ID>", after the resources' names.
 func Scopes(schemas []Interface, opts ...Option) ([]string, error) {
 	c := newConfig(opts) // as the app has it: core's handler of the flow engine is there, so core's outbox_message is a resource, and its four scopes are listed

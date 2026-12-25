@@ -18,7 +18,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// Plugin is what a plugin brings to an app, given to [WithPlugin] (Experimental). Fields may be added: build it with field names. A field
+// Plugin is what a plugin brings to an app, given to [WithPlugin]. Fields may be added: build it with field names. A field
 // left empty brings nothing.
 type Plugin struct {
 	// Name is the plugin's, and the Name of its handler, whatever Handler.Name says. A Name that is empty, not of the form [a-z][a-z0-9_]* with
@@ -76,13 +76,13 @@ type Plugin struct {
 	// instance within a second. Core writes the resource only, when it has a Bool `redacted`, at each start to stamp it on every row (whether
 	// the key is Redacted or not declared now); a module that stores the values for the API does the rest (contrib/settings).
 	SettingsResource string
-	// LoginMethods declare the methods of a login that the plugin writes into the amr of its tokens (Experimental): the values a
+	// LoginMethods declare the methods of a login that the plugin writes into the amr of its tokens: the values a
 	// `$request.amr` cell of a permission table may name. A table whose cell names another (`$request.amr has "mfa "`, a typo) is refused at
 	// save, as one that names a scope no operation names is, and a version in force that names one closes its resource at the next start.
 	// Given by several plugins the names are the union. While no plugin declares any, the cell is an open string: an app whose tokens come
 	// from an outside issuer alone (contrib/oidc) has methods of that issuer's own. A name is one word of at most 255 bytes.
 	LoginMethods []string
-	// Pages serves the pages of a user interface under PagesPrefix, such as "/app", as the people of [WithAuth] (Experimental). It adds one
+	// Pages serves the pages of a user interface under PagesPrefix, such as "/app", as the people of [WithAuth]. It adds one
 	// way to carry an identity: under the prefix, and only there, a request with no Authorization header is read by its session cookie
 	// (Session), which goes through the same admission as a bearer token (the audience of the service, the kind of the principal lowered to a
 	// person at most), so the page sees the [Principal] the API would. The API, /mcp and every path outside the prefix take a bearer token
@@ -111,7 +111,7 @@ type Plugin struct {
 	Pages       func(api http.Handler) http.Handler
 	PagesPrefix string
 	Session     Session
-	// OwnerKey and OwnerResolve give the declaration of owners (Z0_OWNER, `<app> init --owner`) the users of the plugin (Experimental).
+	// OwnerKey and OwnerResolve give the declaration of owners (Z0_OWNER, `<app> init --owner`) the users of the plugin.
 	// OwnerKey turns each owner as written into the key the set is stored and compared by (contrib/identity: an address in its normal form),
 	// before the set is written; an error refuses the start (exit 2). OwnerResolve turns a key into the actor id the decision tables name,
 	// after the set is written and only when it is new, in the declaration's transaction, writing as the plugin's Handler (contrib/identity:
@@ -119,16 +119,16 @@ type Plugin struct {
 	// an owner is the actor id as given (the sub of an IdP's token). Given by two plugins is refused (exit 2).
 	OwnerKey     func(owner string) (string, error)
 	OwnerResolve func(tx Tx, key string) (id string, err error)
-	// Storage keeps the bytes of the files in it instead of the default (Experimental).
+	// Storage keeps the bytes of the files in it instead of the default.
 	Storage Storage
-	// Start runs once after the store is open and the seeds are in force, and before the app serves or delivers a message (Experimental).
+	// Start runs once after the store is open and the seeds are in force, and before the app serves or delivers a message.
 	// Its context is [App.Context]'s, so it may call [Do], and it carries the start's retry budget (a minute, not a request's 2 s): a module
 	// must not keep it for work after the start, which would get the minute too. Each transaction under it is the app's background work: at most
 	// ten minutes long (transaction_timeout, docs/schema.md "Operations: the timeouts of the role"), so a backfill longer than that is done in
 	// several transactions. An error stops the start: New and Run return it. Given by several plugins, in
 	// the order given. The start checks of the Needs of the handlers run first.
 	Start func(ctx context.Context) error
-	// SQL is the plugin's one SQL file (Experimental): the functions and triggers its rules need where a Hook cannot hold them (a rule that its
+	// SQL is the plugin's one SQL file: the functions and triggers its rules need where a Hook cannot hold them (a rule that its
 	// own raw SQL, or a cascade, must obey too), made of the app's schemas (its own and every plugin's, the list the app serves). Each
 	// function is CREATE OR REPLACE FUNCTION name(...) ... AS $$body$$, one name each (no overload); each trigger is CREATE OR REPLACE TRIGGER
 	// name ... ON table ... EXECUTE FUNCTION f(). `<app> migrate diff` writes it into the app's next migration, after the tables, whenever the
@@ -139,7 +139,7 @@ type Plugin struct {
 	// of the database, 422 database_refused with its message, and a module reads the code on its own SQL's error. One code is core's: Z0O01, a
 	// write that would leave the owner set in force with no live member, answered as [ErrLastOwner] (409 last_owner).
 	SQL func(schemas []Interface) (string, error)
-	// Prune is the plugin's hourly job (Experimental): the loop that purges the Idempotency-Keys calls it every hour, on every instance of the
+	// Prune is the plugin's hourly job: the loop that purges the Idempotency-Keys calls it every hour, on every instance of the
 	// app, after that purge and the pass of retention, with the context of [App.Context] (so it may call [Do]) and no deadline. It deletes what a
 	// window has made useless, the windows being the plugin's own settings; it must be safe to run on every instance at once and again, and
 	// to stop when ctx ends. An error is one line on stderr naming the plugin, and the next hour runs it again. Nothing calls it from a cron:
@@ -147,7 +147,7 @@ type Plugin struct {
 	Prune func(ctx context.Context) error
 }
 
-// WithPlugin adds a plugin to the app (Experimental). It registers the plugin's Handler under its Name as [Plugin].Handler says and returns it
+// WithPlugin adds a plugin to the app. It registers the plugin's Handler under its Name as [Plugin].Handler says and returns it
 // too: the handle of [AsHandler], to keep in the package that writes as the plugin. A plugin is the one way for a module to give an app
 // its resources, routes, settings and handler; the app writes z0.Run(schema.All, x.Plugin()). Give a Plugin to one app: its handle acts in
 // every app it is given to.

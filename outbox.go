@@ -24,13 +24,13 @@ import (
 // redeliveries (key each step of an effect by it, ID:handler:step); Resource is the resource name; RecordID the id of the record the
 // write touched; Op is OpCreate, OpUpdate, OpPatch, OpDelete or OpRestore; Version the record's version after the write; Actor who
 // wrote, "" when no actor; At when the write was made; Action the name of the declared [Action] the write was, "" when it was
-// none (Experimental); RequestID the id of the request that made the write, the one the answer carried in X-Request-Id, "" for a
-// write that came from no request (Experimental); Kind the kind of the principal that wrote and Via the agent (or the chain of accounts)
-// it acted through, "" for unknown and none (Experimental); Attempt which delivery of this event to this handler it is, 1 for the first: a
-// failure counts, a [RetryAt] does not (Experimental).
+// none; RequestID the id of the request that made the write, the one the answer carried in X-Request-Id, "" for a
+// write that came from no request; Kind the kind of the principal that wrote and Via the agent (or the chain of accounts)
+// it acted through, "" for unknown and none; Attempt which delivery of this event to this handler it is, 1 for the first: a
+// failure counts, a [RetryAt] does not.
 //
 // json.Marshal writes an Event in the JSON format of CloudEvents 1.0, and its method Type is the type attribute,
-// <Resource>.<Action, else Op> (both Experimental; docs/outbox.md). z0 does not read it back: json.Unmarshal into an Event is an error.
+// <Resource>.<Action, else Op> (docs/outbox.md). z0 does not read it back: json.Unmarshal into an Event is an error.
 type Event = model.Event
 
 type appKey struct{}
@@ -53,7 +53,7 @@ func callHandler(ctx context.Context, h Handler, api http.Handler, e Event) (err
 	return h.Func(ctx, api, e)
 }
 
-// Handler is one reaction to the writes of an app, or a handler's own authority, given to [WithPlugin] (Experimental). Fields may be added:
+// Handler is one reaction to the writes of an app, or a handler's own authority, given to [WithPlugin]. Fields may be added:
 // build it with field names. A Handler with no Func reacts to nothing: it is only a name the app gives rows to, for [AsHandler].
 type Handler struct {
 	// Name identifies the handler: required, unique among the handlers of the app, and of the form [a-z][a-z0-9_]* with at most 40
@@ -63,7 +63,7 @@ type Handler struct {
 	Func func(ctx context.Context, api http.Handler, e Event) error
 	// Resources are the resources whose writes this handler is for; every resource when empty.
 	Resources []string
-	// Match, when set, chooses the writes this handler gets (Experimental). It is called when a write is made, inside its transaction,
+	// Match, when set, chooses the writes this handler gets. It is called when a write is made, inside its transaction,
 	// with the [Request] of the write: Resource, Op, Action, Actor, At, ID, Writers, Outer and Handler, and Old (the record before, nil for a
 	// create) and New (the record after, nil for a delete; on a restore the restored record, where a Rule gets no New), both without
 	// their Secret fields. A write the start's seed makes carries core's own declaration as Outer: that mark is how core's Hooks know the
@@ -74,27 +74,27 @@ type Handler struct {
 	// write) and does no other I/O: no other database, no cache, no clock. A panic in it fails the write. Tags are stored as
 	// plain text: never put a Secret in one.
 	Match func(ctx context.Context, r Request) []string
-	// Runners is how many deliveries of this handler may run at once on an instance: 0 means 1, at most 1024 (Experimental). The handler has
+	// Runners is how many deliveries of this handler may run at once on an instance: 0 means 1, at most 1024. The handler has
 	// one claim loop, which claims as many rows as deliveries are free, in one statement, and runs each in a goroutine of its own; it claims
 	// only this handler's rows, so a slow handler never delays another. A delivery holds no database connection while Func runs, so a Func
 	// that waits on the network can be given hundreds: the pool bounds the database, not this number.
 	Runners int
 	// Lease is how long the handler may take for one delivery, its context's deadline: 0 means 60 seconds, at least a second and at
-	// most an hour (Experimental). After it another runner may deliver the same row again.
+	// most an hour. After it another runner may deliver the same row again.
 	Lease time.Duration
-	// Attempts is how many times a message is handed to this handler before it is dead: 0 means 10, from 1 to 100 (Experimental). A
+	// Attempts is how many times a message is handed to this handler before it is dead: 0 means 10, from 1 to 100. A
 	// handler that calls a payment provider may want 3, one that sends a mail 20. The back-off (attempts⁴ seconds) has no cap, so 20 keeps a
 	// failing row about 6.5 days and 100 about 62 years. A [RetryAt] wait is not an attempt, and a dead row
 	// stays dead until it is run again by hand (docs/outbox.md).
 	Attempts int
 	// Needs are the writes this handler makes as itself with [AsHandler], each of which the app must have a row for $request.handler =
-	// Name: the start of the app refuses to run, naming it, when the table in force of the resource has none that admits Op (Experimental).
+	// Name: the start of the app refuses to run, naming it, when the table in force of the resource has none that admits Op.
 	// An entry {Resource, OpGet} is the read of a record of that resource as the handler: the check A of a write that names an edge reads the
 	// edge's target under the writer's get, so a handler that writes such a record needs the row. They need PostgreSQL: the check runs a [Do].
 	Needs []Need
 	// Only are the writes this handler alone makes: a request for one that does not carry this handler's mark ([AsHandler], [AsHandlerFor], a
 	// Hook's write inside their Do, the handler's write-back) is refused with [ErrForbidden] before any row is asked, so no row and no
-	// activation can open it (Experimental). An entry names a resource of the app and a write operation or an action of it; one entry has
+	// activation can open it. An entry names a resource of the app and a write operation or an action of it; one entry has
 	// one owner. A PUT and a PATCH both modify the record, so {Resource, OpPatch} and {Resource, OpUpdate} are one claim that covers both.
 	// Every action and every read-only operation is a patch to the engine, so that claim takes each action and each read-only operation of
 	// the resource too, and it may not be claimed by one handler while another claims one of them. Two writes of the engine's own pass by
@@ -113,8 +113,8 @@ type Handler struct {
 	// on the field of an Only one), or the same Input field; and an Only action whose To is its field's Default, unless {Resource, OpCreate}
 	// is Only with the same handler.
 	Only []Need
-	// Confirms are the actions of Only that confirm a fact this handler checked itself (a code it sent, a one-time password it verified)
-	// (Experimental). Each entry names an action of the resource, never a write operation, and is in Only too. The handler's own write of
+	// Confirms are the actions of Only that confirm a fact this handler checked itself (a code it sent, a one-time password it verified).
+	// Each entry names an action of the resource, never a write operation, and is in Only too. The handler's own write of
 	// such an action ([AsHandler], or its write-back) needs no row: the permission tables are not asked, and no row, allow or deny, decides it.
 	// It is admitted only for the handler's own mark with nobody behind it (no actor, no agent, the kind unknown, no visitor), as an outer
 	// write that is a PATCH of the action (an action route, or a Tx.Action), and with no effect of another handler's action: a write made by
@@ -135,7 +135,7 @@ const (
 	maxAttempts = 100
 )
 
-// RetryAt is the error a [Handler] returns, wrapped or not, to be called again for the same event at or after t (Experimental). It
+// RetryAt is the error a [Handler] returns, wrapped or not, to be called again for the same event at or after t. It
 // gives the attempt back: nothing is logged at error and the event never gets nearer to dead by waiting, so a handler that
 // answers RetryAt for ever is never dead and counts its own waits. A t in the past means the next poll. Returned by a call whose lease has
 // ended it changes nothing.

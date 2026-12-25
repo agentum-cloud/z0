@@ -164,7 +164,6 @@ func Domain(name string) *FieldBuilder { return newField(name, model.Domain) }
 // Hook got ("/email", "/data/items/2/qty"), Code a word a client can branch on, Detail a sentence for a person. A Hook may return one, or several
 // joined with errors.Join, possibly wrapped; the answer stays the 422 hook_refused and gains an errors member with one item for each
 // (field, code, detail; at most 20, a Code cut to 64 bytes and a Detail to 512). A FieldError whose Field is empty or names nothing in the record (a declared field the body left out may be named) is the Hook's bug: it is logged and answered as a 500.
-// Experimental.
 type FieldError = model.FieldError
 
 // JSON is a field that holds any JSON value (an object, an array, a string, a number or a boolean; null means absent), as jsonb: at
@@ -175,7 +174,7 @@ type FieldError = model.FieldError
 func JSON(name string) *FieldBuilder { return newField(name, model.JSON) }
 
 // Strings is a list of texts, for the Answer of a [Route] only (the recovery codes a confirmed factor gives): the start refuses it in a
-// route's Body (a request list has no size bound) and in a stored resource. Experimental.
+// route's Body (a request list has no size bound) and in a stored resource.
 func Strings(name string) *FieldBuilder { return newField(name, model.Strings) }
 
 // File is a file a client uploads first (POST /{plural}/{name}/upload) and the record names later: a write sets the field to the id of
@@ -243,7 +242,7 @@ func (b *FieldBuilder) Comment(text string) *FieldBuilder {
 
 // Label names the field in words for people: a form, a column head. It is the label of the field in the hypermedia API (_fields) and the
 // catalogue, and the title of its schema in OpenAPI; the name of the field stays the key. It is 1 to 500 characters on one line, with no
-// control character and no bidirectional override (the rule of a text value); anything else is an error of the schema. Experimental.
+// control character and no bidirectional override (the rule of a text value); anything else is an error of the schema.
 func (b *FieldBuilder) Label(text string) *FieldBuilder {
 	if strings.TrimSpace(text) == "" {
 		b.err = errors.New("the Label is empty")
@@ -258,12 +257,12 @@ func (b *FieldBuilder) Label(text string) *FieldBuilder {
 
 // Title makes the field the one that names a record of the resource to a person: a list row, a link, a choice. It is marked title in the
 // _fields of the hypermedia API and in the catalogue. A resource has at most one Title field, and a Secret, [JSON] or [File] field cannot be
-// it: each is an error of the schema. Experimental.
+// it: each is an error of the schema.
 func (b *FieldBuilder) Title() *FieldBuilder { b.f.Title = true; return b }
 
 // NotEdge says a String named like an edge (x_id) is no reference: the key of another system, the id of a record z0 does not hold, a
 // name a person typed. It needs a Comment that says which of these it is. A field named x_id with neither an edge nor NotEdge fails the
-// repository's gate, so a reference is never left unchecked by accident. Experimental.
+// repository's gate, so a reference is never left unchecked by accident.
 func (b *FieldBuilder) NotEdge() *FieldBuilder { b.f.NotEdge = true; return b }
 
 // Immutable lets a create set the field and no later write change it: a replace or a patch that ends with another value of it
@@ -313,7 +312,6 @@ func (b *FieldBuilder) Check(cond string) *FieldBuilder { b.f.CheckExpr = cond; 
 // it out keeps the stored value, never the Default (a replace is not refused as required); one that names another value is 400 generated. Since no body writes it, its change is never an edit of the request: an
 // action whose Hook changes it is asked of the rows as the action alone, not as a patch beside it. So the Hook owns what it puts there:
 // a Hook that copies a request value (an Input, say) into a HookSet field makes that value writable under the action's rows alone.
-// Experimental.
 func (b *FieldBuilder) HookSet() *FieldBuilder { b.f.HookSet = true; return b }
 
 // Digest makes the field a key that z0 generates and shows once: the value is prefix and 32 bytes of crypto/rand in base64url (43
@@ -323,13 +321,13 @@ func (b *FieldBuilder) HookSet() *FieldBuilder { b.f.HookSet = true; return b }
 // refused) or of the activate of a pending record by such a person, and nowhere else. It
 // is Secret, Unique, Optional (a pending record has no digest) and MaxLen 64; it cannot be Filter, Sort, Immutable, Generated or
 // HookSet or have a Default, an Enum or a MinLen; the prefix is up to 16 letters, digits and _; a resource has one Digest field. A
-// body that names it is 400 generated. Experimental.
+// body that names it is 400 generated.
 //
 // Digest("").HookSet() is a digest the module makes itself: its Hook (or its own SQL) sets the field to the lowercase hex SHA-256 of a
 // value it drew (64 characters, the Pattern [0-9a-f]{64}), and looks it up by SQL (WHERE col = $1). It is hidden as a Secret is, stored as
 // written (never sealed, so [Fields] may index it), Optional and not Unique; z0 neither makes nor shows its value, so it has no activate,
 // no hint and no previous digest, and a resource may have several. Use it for a value only compared, such as the digest of a token the
-// module mailed. Experimental.
+// module mailed.
 // Law: Sealed.dump_opens_nothing
 func (b *FieldBuilder) Digest(prefix string) *FieldBuilder {
 	if b.f.Type != model.String || b.enum {
@@ -342,7 +340,7 @@ func (b *FieldBuilder) Digest(prefix string) *FieldBuilder {
 
 // HintOf makes the field the public hint of the Digest field named digest: when z0 makes the value it puts the first n characters of it
 // here (prefix included, n is 1 to 16), a pending record holds NULL, and a body that names the field is 400 generated. Optional. Hook
-// never reads the value; this is how a key is told apart in a list. Experimental.
+// never reads the value; this is how a key is told apart in a list.
 func (b *FieldBuilder) HintOf(digest string, n int) *FieldBuilder {
 	b.f.Hint, b.f.MaxLength, b.f.Optional = digest, n, true
 	return b
@@ -385,7 +383,7 @@ func (b *FieldBuilder) MaxLen(n int) *FieldBuilder { b.f.MaxLength = n; return b
 
 // Pattern sets an RE2 expression the whole value of a text field must match (it is anchored: a value that only contains a match is
 // refused); a value that does not answers 400 wrong_type with the pattern in the detail, and the OpenAPI schema states it as the anchored
-// pattern. It is an error of the schema on a field that is not text, or when the expression does not compile. Experimental.
+// pattern. It is an error of the schema on a field that is not text, or when the expression does not compile.
 func (b *FieldBuilder) Pattern(re string) *FieldBuilder { b.f.Pattern = re; return b }
 
 // Min sets the smallest value an Int or a Decimal field may hold; a smaller one answers 400 too_small. On a Decimal it is compared exactly

@@ -16,7 +16,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/rest"
 )
 
-// Session is how a browser proves who it is under the prefix of [WithPlugin] (Experimental). Cookie is the name of the session cookie, which must
+// Session is how a browser proves who it is under the prefix of [WithPlugin]. Cookie is the name of the session cookie, which must
 // start with "__Host-". Verify is a [Verifier]: the cookie's value is its token, and it answers as it does for a bearer ([ErrInvalidToken] is
 // "not signed in", any other error is 503); it must accept only a token that was made for a browser session, never an access token or a key of
 // a client. Login is a [WithPlugin] path: a browser that opens a page with no session is sent to Login?return=<the page>, both under the prefix

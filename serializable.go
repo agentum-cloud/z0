@@ -15,18 +15,18 @@ import (
 
 var (
 	// ErrContention is what [Serializable] returns when PostgreSQL kept refusing to serialize the transaction for the whole time it may be
-	// run again (Experimental). PostgreSQL's own error is inside it. When the time ran out inside the first run, the error is also a
+	// run again. PostgreSQL's own error is inside it. When the time ran out inside the first run, the error is also a
 	// timeout (the API answers 503 timeout), and still an ErrContention.
 	ErrContention = model.ErrContention
-	// ErrTimeout is what a run of [Serializable] is also (with [ErrContention]) when the time ran out inside its first run (Experimental): the
+	// ErrTimeout is what a run of [Serializable] is also (with [ErrContention]) when the time ran out inside its first run: the
 	// work was slow, not contended, and the API answers 503 timeout, not 409 contention.
 	ErrTimeout = model.ErrTimeout
 	// ErrOutcomeUnknown is what [Serializable] returns when the answer to COMMIT was lost, so the transaction may or may not have been
-	// written (Experimental). It is never run again: that could write twice.
+	// written. It is never run again: that could write twice.
 	ErrOutcomeUnknown = model.ErrOutcomeUnknown
 )
 
-// A TxOption changes how [Serializable] runs its function (Experimental). It is opaque: only [ReadOnlyTx], [ReadCommittedTx] and [RetryFor]
+// A TxOption changes how [Serializable] runs its function. It is opaque: only [ReadOnlyTx], [ReadCommittedTx] and [RetryFor]
 // make one.
 type TxOption struct{ apply func(*postgres.RunOptions) }
 
@@ -34,7 +34,7 @@ type TxOption struct{ apply func(*postgres.RunOptions) }
 // it fails in the database. Without it the transaction is SERIALIZABLE.
 func ReadOnlyTx() TxOption { return TxOption{func(o *postgres.RunOptions) { o.ReadOnly = true }} }
 
-// ReadCommittedTx runs the function at READ COMMITTED (Experimental), begun so by name whatever the database's default: for a write that reads
+// ReadCommittedTx runs the function at READ COMMITTED, begun so by name whatever the database's default: for a write that reads
 // nothing it decides by, such as a blind insert of a fresh key or one conditional statement on a row it names, whose WHERE PostgreSQL checks
 // again on the row's latest version. Its caller names the anomaly it rules out and has a test, and a table it writes that a SERIALIZABLE
 // transaction must not read by a predicate is fenced by a test. A deadlock (40P01) is run again as at SERIALIZABLE; PostgreSQL gives no 40001
@@ -52,7 +52,7 @@ func RetryFor(d time.Duration) TxOption {
 	return TxOption{func(o *postgres.RunOptions) { o.Budget = d }}
 }
 
-// Serializable runs fn in one transaction of pool the way z0 runs a write that decides by reading across rows (Experimental, PostgreSQL only): at
+// Serializable runs fn in one transaction of pool the way z0 runs a write that decides by reading across rows (PostgreSQL only): at
 // SERIALIZABLE (a write that reads nothing it decides by, or a page that writes nothing, chooses its own level: [ReadCommittedTx] and [ReadOnlyTx];
 // the module names the anomaly each choice rules out), again from the start after a serialization failure or a deadlock (SQLSTATE 40001, 40P01) with
 // a short random pause while [RetryFor] lasts,

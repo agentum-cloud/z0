@@ -260,7 +260,7 @@ server checks every request. A client learns that a service needs a token from t
 ## 9. Versioning
 
 Members and control names MAY be added to this type. Nothing is removed and no meaning changes within
-`application/vnd.z0+json`, except what docs/stability.md marks Experimental (today `_embedded` with `expand`); a breaking change is a new media type. A new member MUST NOT be needed to run a control
+`application/vnd.z0+json`, except what docs/stability.md marks Experimental (today `_approvable`, and `options` with `search` in the filter of an edge); a breaking change is a new media type. A new member MUST NOT be needed to run a control
 correctly.
 
 ## 10. Taken from

@@ -20,17 +20,17 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// ErrForbidden matches the error of a question [Allowed] answers no to: errors.Is(err, z0.ErrForbidden) (Experimental).
+// ErrForbidden matches the error of a question [Allowed] answers no to: errors.Is(err, z0.ErrForbidden).
 var ErrForbidden = model.ErrForbidden
 
 // ErrUndetermined matches the error of a question [Allowed] answers no to because no row of the table in force decided it (the rows say
 // nothing of the request, or one could not be computed), or because the resource has no table in force: errors.Is(err, z0.ErrUndetermined).
-// Such an error matches [ErrForbidden] too; one that a deny row caused matches [ErrForbidden] only (Experimental).
+// Such an error matches [ErrForbidden] too; one that a deny row caused matches [ErrForbidden] only.
 var ErrUndetermined = model.ErrUndetermined
 
 // Allowed asks whether the rules of the app allow req by p, as they would judge a real request of p, and answers only that: nil for yes,
 // an error that matches [ErrForbidden] for no, and any other error (the database's, a context of a hook that has returned) for "could not
-// ask", which is never a yes (Experimental). It executes nothing and returns no context, so p never becomes the actor
+// ask", which is never a yes. It executes nothing and returns no context, so p never becomes the actor
 // of anything the caller does: it is for a module that has authenticated a person by a channel z0 does not see (a cookie page), or that
 // must judge an authority it stored (a step of a flow), and not a way to act as p. A rule cannot ask (a question inside a question is refused).
 // A question whose answer decides a write of a transaction of the module's own is asked with [AllowedIn] on that transaction, so that the
@@ -80,13 +80,13 @@ func Allowed(ctx context.Context, req Request, p Principal) error {
 }
 
 // AllowedIn is [Allowed] that reads through tx, a transaction the caller opened with [Serializable] (or a [Do]'s [Tx.SQL]) instead of in a
-// snapshot of its own (Experimental): the active version, its rows, the record and every read a rule makes (an Exists, a count) are
+// snapshot of its own: the active version, its rows, the record and every read a rule makes (an Exists, a count) are
 // statements of tx, on its one connection, at its snapshot, and a run of tx again asks again. A module whose write is decided by the answer asks
 // so, because a question read in another snapshot can be stale when the write commits, and because a transaction that holds a connection and
 // waits for a second one blocks a pool smaller than the writers that wait (n concurrent callers on a pool of n deadlock). The question, the
 // context, the principal and every answer are those of [Allowed]. The context must be one of an app.
 //
-// The contract (Experimental, docs/stability.md, "AllowedIn"): tx is a transaction of the app's own pool (the one [Serializable] or a
+// The contract (docs/stability.md, "AllowedIn"): tx is a transaction of the app's own pool (the one [Serializable] or a
 // [Do] opened: a transaction of another pool or database reads another database's rows); it is SERIALIZABLE when the answer decides a write
 // of the same transaction (at REPEATABLE READ the question and the write can both commit next to a writer that takes the allowance away: write
 // skew), and REPEATABLE READ READ ONLY when it decides only what a read shows; and it is used from one goroutine, as the pgx transaction is. A nil tx,
@@ -221,7 +221,7 @@ var verifierClaims = [...]string{"token_kind", "auth_time", "amr"}
 // API gives, with the scope member and, under WithAuth, the WWW-Authenticate challenge; and when it refuses for a login the rows would
 // allow if it were stronger (newer, or of other methods): the 401 of RFC 9470 [WriteStepUp] writes, with the acr_values and max_age the
 // rows ask for, as the API answers. r is the request being served. It writes nothing and says false for any other error. For a route a
-// module serves itself (Experimental).
+// module serves itself.
 func WriteInsufficientScope(w http.ResponseWriter, r *http.Request, err error) bool {
 	ref, ok := errors.AsType[*model.Refusal](err)
 	switch {
@@ -240,7 +240,7 @@ func WriteInsufficientScope(w http.ResponseWriter, r *http.Request, err error) b
 // WriteStepUp answers r with the 401 insufficient_user_authentication of RFC 9470: the WWW-Authenticate challenge asks for a login of
 // acrValues ("" for none) at most maxAge seconds old (negative for none), naming the metadata document under WithAuth, with
 // Cache-Control: no-store and a problem that carries acr_values and max_age. r is the request being served. For a route a module
-// serves itself (Experimental).
+// serves itself.
 func WriteStepUp(w http.ResponseWriter, r *http.Request, acrValues string, maxAge int) {
 	rest.StepUp(w, r, acrValues, maxAge)
 }

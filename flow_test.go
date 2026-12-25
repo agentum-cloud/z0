@@ -4108,3 +4108,36 @@ func TestWhatUndoesOrEndsARunIsHighImpact(t *testing.T) {
 		}
 	}
 }
+
+// TestTheWordsOfAFlowAreFixed: the words docs/stability.md promises, by their letters and not by a constant of the code: the codes of an incident, the
+// states of a run, the keys of the settings (a pin and a stored override name them) and the fields a client reads.
+func TestTheWordsOfAFlowAreFixed(t *testing.T) {
+	t.Parallel()
+	for word, is := range map[string]string{
+		"value": fl.IncidentValue, "wait_timeout": fl.IncidentWaitTimeout, "wait_deadline_invalid": fl.IncidentWaitDeadlineInvalid,
+		"each_too_many": fl.IncidentEachTooMany, "each_too_large": fl.IncidentEachTooLarge, "nothing_to_undo": fl.IncidentNothingToUndo,
+		"running": fl.RunRunning, "paused": fl.RunPaused, "incident": fl.RunIncident, "compensating": fl.RunCompensating,
+		"completed": fl.RunCompleted, "compensated": fl.RunCompensated, "terminated": fl.RunTerminated,
+		"z0.flow.wait_timeout": flowWaitTimeout.Key, "z0.flow.wait_poll": flowWaitPoll.Key, "z0.flow.each_max": flowEachMax.Key,
+	} {
+		if is != word {
+			t.Errorf("the word %q is %q now", word, is)
+		}
+	}
+	want := map[string][]string{
+		"flow":      {"name", "active_version_id", "one_run_per_record"},
+		"flow_run":  {"flow_id", "flow_version_id", "one_run_per_record", "trigger_key", "record_id", "input", "status", "node", "incident_code", "started_by", "started_via", "due_at"},
+		"flow_task": {"flow_id", "due_at"},
+	}
+	for _, r := range resourcesOf(t, Order{}) {
+		for _, name := range want[r.Name] {
+			if !slices.ContainsFunc(r.Fields, func(f model.Field) bool { return f.Name == name }) {
+				t.Errorf("a %s has no field %q any more", r.Name, name)
+			}
+		}
+		delete(want, r.Name)
+	}
+	if len(want) != 0 {
+		t.Errorf("no resource of the flows: %v", want)
+	}
+}

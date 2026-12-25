@@ -4,6 +4,7 @@
 package repo
 
 import (
+	"cmp"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -267,6 +268,139 @@ func TestStabilityIsComplete(t *testing.T) {
 	for _, tok := range slices.Sorted(maps.Keys(rowTokens)) {
 		if _, ok := found[tok]; !ok {
 			t.Errorf("the row `%s` of docs/stability.md names no surface of the code any more (a name in plain words is not checked)", tok)
+		}
+	}
+}
+
+// afterNames is what follows the Go names in the first cell of a row.
+var afterNames = regexp.MustCompile(`\s*(\(| and the ).*| members$|, the .*`)
+
+// goNames is the Go names of package z0 in the first cell of a row, as the keys of docOfNames: the names that begin the cell, separated by commas,
+// "and" or a space. A bare name is the package's own when it has one, else the method of a builder of the schema.
+func goNames(cell string, docs map[string]string) (out []string) {
+	if name, ok := strings.CutSuffix(cell, " of an action and of a schema"); ok { // "Comment of an action and of a schema"
+		return []string{"Action." + name}
+	}
+	head := afterNames.ReplaceAllString(backticked.ReplaceAllString(cell, ""), "")
+	builders, method := []string{"FieldBuilder.", "EdgeBuilder.", "Index.", "App."}, strings.Contains(cell, "the method")
+	if method { // "Strict, the method of FieldBuilder and of EdgeBuilder": each of those it says
+		builders = slices.DeleteFunc(builders, func(b string) bool { return !strings.Contains(cell, "of "+strings.TrimSuffix(b, ".")) })
+	}
+	for _, w := range strings.FieldsFunc(head, func(r rune) bool { return r == ',' || r == ' ' }) {
+		w = strings.TrimSuffix(w, "()")
+		if _, ok := docs[w]; ok && !method {
+			out = append(out, w)
+			continue
+		}
+		found := false
+		for _, b := range builders {
+			if _, ok := docs[b+w]; ok && (method || !found) {
+				out, found = append(out, b+w), true
+			}
+		}
+		if !found && w != "and" && !strings.Contains(w, ".") { // a name with a dot is a member of an alias (Request.At), whose comment is the alias's
+			break // plain words: the names are over
+		}
+	}
+	return out
+}
+
+// docOfNames is the comment of each exported name of package z0: "Do", "Plugin.SQL" (a field), "Setting.Get" (a method).
+func docOfNames(t *testing.T) map[string]string {
+	t.Helper()
+	docs := map[string]string{}
+	for _, g := range files(t) {
+		if g.test || filepath.Dir(g.path) != "../.." {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), g.path, nil, parser.ParseComments) // goFiles reads no comment
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			switch d := d.(type) {
+			case *ast.FuncDecl:
+				key := d.Name.Name
+				if d.Recv != nil {
+					recv := strings.TrimPrefix(types.ExprString(d.Recv.List[0].Type), "*")
+					recv, _, _ = strings.Cut(recv, "[")
+					key = recv + "." + key
+				}
+				if d.Name.IsExported() {
+					docs[key] = d.Doc.Text()
+				}
+			case *ast.GenDecl:
+				for _, sp := range d.Specs {
+					switch sp := sp.(type) {
+					case *ast.ValueSpec:
+						for _, n := range sp.Names {
+							if n.IsExported() {
+								docs[n.Name] = cmp.Or(sp.Doc.Text()+sp.Comment.Text(), d.Doc.Text())
+							}
+						}
+					case *ast.TypeSpec:
+						if !sp.Name.IsExported() {
+							continue
+						}
+						docs[sp.Name.Name] = cmp.Or(sp.Doc.Text(), d.Doc.Text())
+						if st, ok := sp.Type.(*ast.StructType); ok {
+							for _, fd := range st.Fields.List {
+								for _, n := range fd.Names {
+									if n.IsExported() {
+										docs[sp.Name.Name+"."+n.Name] = fd.Doc.Text() + fd.Comment.Text()
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	return docs
+}
+
+// TestTheCommentOfANameSaysExperimentalWhereItsRowDoes: what go doc says of a name is what docs/stability.md says: the comment of a name of an
+// Experimental row has the word, and no other comment has it, but that of a member of a type whose row is Experimental.
+func TestTheCommentOfANameSaysExperimentalWhereItsRowDoes(t *testing.T) {
+	t.Parallel()
+	docs, tier, n := docOfNames(t), map[string]string{}, map[string]int{}
+	for row := range strings.SplitSeq(read(t, "docs/stability.md"), "\n") {
+		cells := strings.Split(strings.Trim(row, "| "), " | ")
+		if !strings.HasPrefix(row, "| ") || len(cells) != 4 || cells[1] != "Promised" && cells[1] != "Experimental" {
+			continue
+		}
+		for _, name := range goNames(cells[0], docs) {
+			if was := tier[name]; was != "" && was != cells[1] {
+				t.Errorf("%s is %s in one row and %s in another", name, was, cells[1])
+			}
+			tier[name] = cells[1]
+			n[cells[1]]++
+		}
+	}
+	if n["Promised"] < 120 || n["Experimental"] < 18 {
+		t.Fatalf("the rows give %v names: the test reads too few", n)
+	}
+	for _, name := range slices.Sorted(maps.Keys(docs)) {
+		says, of := strings.Contains(docs[name], "Experimental"), tier[name]
+		typ, _, member := strings.Cut(name, ".")
+		ofItsType := member && of == "" && tier[typ] == "Experimental"
+		switch {
+		case of == "Experimental" && !says:
+			t.Errorf("the row of %s is Experimental, and its comment does not say so", name)
+		case of != "Experimental" && says && !ofItsType:
+			t.Errorf("the comment of %s says Experimental, and no Experimental row has it", name)
+		}
+	}
+	// the packages beside it (pgtest, storagetest) have no Experimental row
+	for _, g := range files(t) {
+		if g.test || filepath.Dir(g.path) == "../.." {
+			continue
+		}
+		if f, err := parser.ParseFile(token.NewFileSet(), g.path, nil, parser.ParseComments); err != nil {
+			t.Fatal(err)
+		} else if slices.ContainsFunc(f.Comments, func(c *ast.CommentGroup) bool { return strings.Contains(c.Text(), "Experimental") }) {
+			t.Errorf("a comment of %s says Experimental: only a name of package z0 has such a row", g.path)
 		}
 	}
 }
