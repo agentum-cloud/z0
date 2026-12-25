@@ -12,6 +12,7 @@ import { App } from './app'
 import { ConfigFault } from './components/config-fault'
 import { ConfigError, type UIConfig } from './config'
 import { reloadToSignIn } from './logic/reload'
+import { navigate } from './router'
 
 vi.mock('./logic/reload', () => ({ reloadToSignIn: vi.fn(() => false) }))
 
@@ -71,12 +72,15 @@ describe('App', () => {
   })
 
   it('says why the first page has no list, and what to do', () => {
-    open('/app', service, { ...config, menus: [] })
+    open('/app', service, { ...config, menus: [], resources: {} })
     expect(title()).toBe('Nothing is shared with you yet')
     expect(screen.getByRole('button', { name: 'Load the page again' })).toBeTruthy()
     cleanup()
-    open('/app', service, { ...config, menus: [], empty: true })
+    open('/app', service, { ...config, menus: [], resources: {}, empty: true })
     expect(title()).toBe('This app has no resources yet')
+    cleanup()
+    open('/app', service, { ...config, menus: [], resources: { order: { ...golden.resources.purchase_order, link: { path: '/orders', label: 'Orders', one: 'order' }, hidden: true } } })
+    expect(window.location.pathname).toBe('/app/orders') // left out of the menu is still shared with them
   })
 
   it('calls a list that is left out of the menu, and a record of it, as the application does', async () => {
@@ -85,6 +89,40 @@ describe('App', () => {
     expect(title()).toBe('IT tickets')
     expect(await screen.findByRole('link', { name: 'New IT ticket' })).toBeTruthy()
     expect(within(screen.getByRole('navigation', { name: 'Main menu' })).queryByRole('link', { name: 'IT tickets' })).toBeNull()
+  })
+
+  it('draws a list of the application’s own by the general screens when it is called as one of z0’s, though the menu does not have it', async () => {
+    const flow = { ...golden.resources.purchase_order, link: { path: '/flows', label: 'Water flows', one: 'water flow' }, columns: [], hidden: true }
+    const answer = () => ({ body: { ...rows, _items: [] } })
+    open('/app/flows', answer, { ...config, menus: [], resources: { flow } })
+    expect(await screen.findByRole('link', { name: 'New water flow' })).toBeTruthy()
+    cleanup()
+    open('/app/flows', answer, { ...config, menus: [], resources: { flow: { ...flow, system: true } } }) // z0's own, of which the application has said something
+    await waitFor(() => { expect(screen.queryByText('Loading')).toBeNull() })
+    expect(screen.queryByRole('link', { name: 'New water flow' })).toBeNull()
+  })
+
+  it('marks in the menu where the person came from to a list that is not in it, and nothing when nobody knows', () => {
+    const link = (path: string) => ({ path, label: path.slice(1), one: 'x' })
+    const with_: UIConfig = {
+      ...config,
+      menus: [{ group: 'Sell', icon: '', system: false, links: [link('/quotes')] }, { group: 'Buy', icon: '', system: false, links: [link('/orders')] }],
+      resources: { quote_line: { ...golden.resources.purchase_order, link: link('/quote_lines'), hidden: true } },
+    }
+    const marked = () => [...document.querySelectorAll('nav[aria-label="Main menu"] a[aria-current]')].map((a) => [a.textContent, a.getAttribute('aria-current')])
+    const go = (path: string) => { act(() => { navigate(path) }) }
+    open('/app/quote_lines', service, with_)
+    expect(marked()).toEqual([])
+    go('/app/quotes/1')
+    go('/app/quote_lines?quote_id=1')
+    expect(marked()).toEqual([['quotes', 'true']])
+    go(`/app/quote_lines/${record.id}`)
+    expect(marked()).toEqual([['quotes', 'true']])
+    go('/app/orders')
+    go('/app/secrets') // (no list the page was told of)
+    expect(marked()).toEqual([])
+    go('/app/quote_lines')
+    expect(marked()).toEqual([['orders', 'true']])
   })
 
   it('has a screen for an address that does not exist, a page of the application that is not there yet among them, with a way out', () => {

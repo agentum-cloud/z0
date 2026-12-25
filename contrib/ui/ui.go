@@ -91,8 +91,8 @@ func WithSystem(schemas ...z0.Interface) Option {
 	return func(u *UI) { u.system = append(u.system, schemas...) }
 }
 
-// New makes the interface of the application whose own resources are schemas (schema.All): they are the first group of the menu, and every other
-// resource of the app (core's decisions and flows, a module's users) is in the group "System", the last, with those [WithSystem] names. schemas hold
+// New makes the interface of the application whose own resources are schemas (schema.All): they come first in the menu, in the groups of [Menu], and every
+// other resource of the app (core's decisions and flows, a module's users) is in the group "System", the last, with those [WithSystem] names. schemas hold
 // the target of each of their edges. It checks what it is given and
 // reads the bundle, the embedded one or that of [Bundle], and does nothing else: nothing is opened, no request is made. It fails, naming
 // each fault, for a missing session, a prefix that is not a clean path, a prefix that meets the place of the files of the bundle, an empty

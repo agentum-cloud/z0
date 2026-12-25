@@ -89,10 +89,10 @@ function NoPage({ icon, title, hint }: { icon: LucideIcon; title: string; hint: 
   )
 }
 
-/** The first page: the first list of the person's menu, the application's own before the system's. With no list to open it says why, and what to do. */
+/** The first page: the first list of the person's menu, the application's own before the system's, or one the menu does not have when it has none. With no list to open it says why, and what to do. */
 function Home({ config, menus }: { config: UIConfig; menus: readonly MenuConfig[] }) {
   const prefix = use(PrefixContext)
-  const first = (menus.find((menu) => !menu.system) ?? menus[0])?.links[0]
+  const first = (menus.find((menu) => !menu.system) ?? menus[0])?.links[0] ?? Object.values(config.resources)[0]?.link
   const href = first === undefined ? undefined : toHref(prefix, first.path)
   useEffect(() => {
     if (href !== undefined) navigate(href, { replace: true })

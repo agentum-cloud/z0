@@ -18,6 +18,7 @@ describe('recordName', () => {
     { why: 'a time first is skipped', fields: [field('placed_at', 'time'), field('code', 'string')], doc: { placed_at: '2026-01-02T03:04:05Z', code: 'A1' }, want: { text: 'A1' } },
     { why: 'a write-only field is skipped', fields: [field('secret', 'string', { writeOnly: true }), field('code', 'string')], doc: { secret: 'x', code: 'A1' }, want: { text: 'A1' } },
     { why: 'a blank value is skipped', fields: [field('a', 'string'), field('b', 'string')], doc: { a: ' ​', b: 'B' }, want: { text: 'B' } },
+    { why: 'the id of another record is skipped, though no edge names it', fields: [field('last_move', 'string'), field('code', 'string')], doc: { last_move: ID, code: 'A1' }, want: { text: 'A1' } },
     { why: 'a number names no record', fields: [customer, field('total', 'int')], doc: { id: ID, customer_id: ID, total: 12 }, want: { text: 'Record', short: 'c51e9a7a' } },
     { why: 'nor does a word of a closed list', fields: [field('status', 'string', { options: ['draft', 'sent'] })], doc: { id: ID, status: 'draft' }, want: { text: 'Record', short: 'c51e9a7a' } },
     { why: 'a number that the schema marked as the title does', fields: [field('total', 'int', { title: true })], doc: { total: 12 }, want: { text: '12' } },

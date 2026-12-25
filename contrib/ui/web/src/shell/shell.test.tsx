@@ -126,6 +126,10 @@ describe('the groups an application has made of its menu', () => {
     shell({ menus })
     expect([...screen.getByRole('navigation', { name: 'Main menu' }).querySelectorAll('button, a')].map((e) => e.textContent)).toEqual(['Sell', 'Quotes', 'Orders', 'Stock and shelves', 'Customers', 'System'])
     expect(open()).toEqual(['Sell'])
+    cleanup()
+    const PAGES: MenuConfig = { group: '', icon: '', system: false, links: [{ path: '/board', label: 'Board', one: '' }] }
+    shell({ menus: [PAGES, ...menus], path: '/board' }) // the pages of the application stand before its groups
+    expect([...screen.getByRole('navigation', { name: 'Main menu' }).querySelectorAll('button, a')].map((e) => e.textContent)).toEqual(['Board', 'Sell', 'Stock and shelves', 'Customers', 'System'])
   })
 
   it('open and close, and are the next time as this person has left them, and as they were for another', () => {

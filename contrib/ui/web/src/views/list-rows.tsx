@@ -17,7 +17,7 @@ import { cn } from '../lib/cn'
 import { isDeleted } from '../logic/actions'
 import { useHypermedia } from '../logic/client'
 import type { Column } from '../logic/columns'
-import { clip, fieldLabel, formatValue, hasMember, idOf, isBlank, isEnum, isNumber, member, textOfName } from '../logic/fields'
+import { UUID, canName, clip, fieldLabel, formatValue, hasMember, idOf, isBlank, isEnum, isNumber, member, textOfName } from '../logic/fields'
 import { type Labels, nameOfRecord } from '../logic/names'
 import { labelOf, refOf, textOfLabel, useRefLabels } from '../logic/refs'
 import type { Row } from '../logic/rows'
@@ -50,12 +50,26 @@ function Cell({ field, row, labels }: { field: FieldDoc; row: Row; labels: Label
   return <Cut text={formatValue(field, value)} />
 }
 
+/**
+ * What a row is called: by the first of its `drawn` columns, whatever that is. Where it says nothing (it has no value yet, or is a record this person may not
+ * see) by the next that can name something, a record or a text and no number, time or word of a closed list; else as its own page calls it.
+ */
+function useNameOf({ drawn, fields, labels }: { drawn: readonly FieldDoc[]; fields: readonly FieldDoc[]; labels: Labels }): (row: Row) => string {
+  const hm = useHypermedia()
+  return ({ item }) => {
+    for (const field of drawn.filter((one, i) => i === 0 || one.type === 'ref' || canName(one))) {
+      const ref = refOf(field, item)
+      const label = ref === undefined ? undefined : labelOf(labels, ref.href, ref.id)
+      const text = label === undefined ? formatValue(field, member(item, field.name)) : label.state === 'unavailable' ? '' : textOfLabel(label)
+      if (!isBlank(text) && !UUID.test(text)) return text
+    }
+    return textOfName(nameOfRecord(hm, fields, item))
+  }
+}
+
 /** The name of a record, which is its link: the link covers its row (`after:`), so a click anywhere in the row opens the record. */
-function Name({ field, row, labels, plural, onOpen }: { field: FieldDoc | undefined; row: Row; labels: Labels } & Pick<RowsProps, 'plural' | 'onOpen'>) {
+function Name({ name, row, plural, onOpen }: { name: string; row: Row } & Pick<RowsProps, 'plural' | 'onOpen'>) {
   const id = idOf(row.item)
-  const ref = field === undefined ? undefined : refOf(field, row.item) // (a list may begin with whom its records are of)
-  const text = ref !== undefined ? textOfLabel(labelOf(labels, ref.href, ref.id)) : field === undefined ? '' : formatValue(field, member(row.item, field.name))
-  const name = isBlank(text) ? t('list.open') : text // the row still has a link, though the name of the record is hidden from this person
   const deleted = isDeleted(row.item) // by an action of a moment ago: the row stays where it was until the list is read again, so that no other row is under the pointer
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -94,9 +108,10 @@ const FEW = 3
 /** Each record as its name and the next few things that are drawn of it, with their words. */
 export function Cards({ plural, title, fields, rows, columns, visible, busy, onOpen }: RowsProps) {
   const drawn = useMemo(() => columns.filter(({ field }) => visible.has(field.name)).map(({ field }) => field), [columns, visible])
-  const [lead, ...others] = drawn
+  const others = drawn.slice(1)
   const items = useMemo(() => rows.map((row) => row.item), [rows])
   const labels = useRefLabels(drawn, items)
+  const nameOf = useNameOf({ drawn, fields, labels })
   return (
     <ul aria-label={t('list.table', { plural: title })} aria-busy={busy} className="divide-y overflow-hidden rounded-lg border bg-card transition-opacity aria-busy:opacity-50">
       {rows.map((row) => {
@@ -104,7 +119,7 @@ export function Cards({ plural, title, fields, rows, columns, visible, busy, onO
         return (
           <li key={row.key} className="relative flex flex-col gap-1.5 px-4 py-3 text-sm">
             <div className="flex min-w-0 items-start justify-between gap-2">
-              <Name field={lead} row={row} labels={labels} plural={plural} onOpen={onOpen} />
+              <Name name={nameOf(row)} row={row} plural={plural} onOpen={onOpen} />
               {/* (not into the line below, where the button of a text that is cut may be) */}
               <span className="-mt-1 -mr-2 shrink-0">
                 <Menu row={row} fields={fields} plural={plural} />
@@ -144,6 +159,7 @@ export function Grid({ plural, title, fields, rows, columns, visible, busy, onOp
   const items = useMemo(() => rows.map((row) => row.item), [rows])
   const menus = useMemo(() => items.some(hasRowActions), [items])
   const labels = useRefLabels(drawn, items) // of the columns that are drawn, and of no other
+  const nameOf = useNameOf({ drawn, fields, labels })
   return (
     <div className="overflow-hidden rounded-lg border bg-card">
       <Table aria-label={t('list.table', { plural: title })} aria-busy={busy} className="transition-opacity aria-busy:opacity-50">
@@ -186,7 +202,7 @@ export function Grid({ plural, title, fields, rows, columns, visible, busy, onOp
             <TableRow key={row.key} className="relative">
               {drawn.map((field, i) => (
                 <TableCell key={field.name} className={cn('h-11 first:pl-4 last:pr-4', isNumber(field) && 'pr-3 text-right')}>
-                  {i === 0 ? <Name field={field} row={row} labels={labels} plural={plural} onOpen={onOpen} /> : <Cell field={field} row={row} labels={labels} />}
+                  {i === 0 ? <Name name={nameOf(row)} row={row} plural={plural} onOpen={onOpen} /> : <Cell field={field} row={row} labels={labels} />}
                 </TableCell>
               ))}
               {menus && (

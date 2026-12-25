@@ -49,6 +49,8 @@ async function atWork(page: Page): Promise<void> {
     await make('/stock_levels', { product_id, reorder_point: 20, reorder_qty: 50 })
     await make('/stock_moves', { product_id, qty: on_hand })
   }
+  const ends_at = new Date(Date.now() + 30 * 86_400_000).toISOString()
+  for (const team of ['finance', 'warehouse']) await make('/access_requests', { team, user_id: (await call(page, 'sam', 'GET', `/customers/${first}`))['created_by'], ends_at, reason: 'The year-end close' })
   await make('/products', { sku: 'P-9', name: 'Reading lamp', price: '85.00' })
 }
 
@@ -87,6 +89,15 @@ const PICTURES: Readonly<Record<string, Screen['show']>> = {
   'declared-list-invoices': at('/invoices'),
   'declared-list-stock': at('/stock_levels'),
   'declared-list-vendor-bills': at('/vendor_bills'),
+  'declared-list-access': async (page, watch) => {
+    watch.forgive(/403/) // (the staff may not list the users, whose names the list asks for)
+    await at('/access_requests')(page)
+  },
+  'declared-hidden-lines': async (page) => {
+    await open(page, 'sam', `/quotes/${await quoteOf(page, 5)}`)
+    await page.getByRole('main').getByRole('link', { name: 'Quote lines' }).click()
+    await expect(page.getByRole('link', { name: 'Oak table' }).first()).toBeVisible()
+  },
   'declared-columns': async (page) => {
     await at('/contracts')(page)
     const columns = page.getByRole('button', { name: 'Columns' })

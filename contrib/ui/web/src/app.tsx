@@ -20,7 +20,7 @@ import { viewsOf } from './registry'
 import { PrefixContext, type Route, appPath, matchRoute, onPersonsStep, useLocation } from './router'
 import { type Transport, createHypermedia, createTransport } from './sdk'
 import type { Trail } from './shell/content'
-import { cleanMenu } from './shell/menu'
+import { cleanMenu, isCurrent } from './shell/menu'
 import { Shell } from './shell/shell'
 
 interface AppProps {
@@ -60,6 +60,13 @@ export function App({ config, pages = NO_PAGES, transport }: AppProps) {
   const [refused] = useState(() => (config.refused === true ? window.location.pathname : undefined))
   const route: Route = path === undefined ? { kind: 'missing' } : address === refused ? { kind: 'refused' } : matchRoute(path, config.pages.map((page) => page.path))
   const [said, setSaid] = useState<Said>()
+  // A list that is left out of the menu, and its records, stand where the person came from: the lines of a quote under "Quotes".
+  const at = placeOf(route, own) ?? path ?? ''
+  const entry = menus.flatMap((menu) => menu.links).find((link) => isCurrent(link, at) !== undefined)?.path
+  const [from, setFrom] = useState(entry)
+  if (entry !== undefined && entry !== from) setFrom(entry)
+  const isHidden = 'plural' in route && Object.values(config.resources).some(({ hidden, link }) => hidden && link.path === `/${route.plural}`)
+  const place = isHidden && entry === undefined && from !== undefined ? `${from}/` : at
   const linkOf = (plural: string) => lists.find((link) => link.path === `/${plural}`)
   /** What the menu calls a list, else its plural in words. */
   const listTitle = (plural: string): string => linkOf(plural)?.label ?? words(plural)
@@ -82,7 +89,7 @@ export function App({ config, pages = NO_PAGES, transport }: AppProps) {
           <LoginContext value={config.login}>
             <TitleContext value={setSaid}>
               <MeContext value={me}>
-                <Shell config={config} menus={menus} path={path ?? ''} place={placeOf(route, own)} trail={trail}>
+                <Shell config={config} menus={menus} path={path ?? ''} place={place} trail={trail}>
                   <RoutePage route={route} config={config} pages={pages} menus={menus} own={own} listTitle={listTitle} oneOf={oneOf} />
                   <ActionOutcomes />
                 </Shell>

@@ -9,9 +9,9 @@ import { createContext, use, useMemo } from 'react'
 import { t } from '../i18n'
 import type { Doc } from '../sdk'
 import { useCatalogue } from './catalogue'
-import { SHORT, hasMember, member, textOf } from './fields'
+import { UUID, SHORT, hasMember, member, textOf } from './fields'
 import { look } from './looks'
-import { UUID, labelOf, pathOf, useLabels } from './refs'
+import { labelOf, pathOf, useLabels } from './refs'
 import type { IdPart } from './words'
 
 /** The person of this page: their id, and the paths of the lists they may open, which are those of the menu. */

@@ -4,9 +4,8 @@
 // What a person has typed and no form takes any more: somebody else has changed the record, or what may be done with it. It stays in sight, to be copied.
 import { TriangleAlert } from 'lucide-react'
 import { t } from '../i18n'
-import { fieldLabel, fieldOf } from '../logic/fields'
+import { UUID, fieldLabel, fieldOf } from '../logic/fields'
 import { type Values, slotOf } from '../logic/form'
-import { UUID } from '../logic/refs'
 import type { FieldDoc } from '../sdk'
 import { CopyButton } from './copy-button'
 import { Shown } from './form-field'

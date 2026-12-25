@@ -54,12 +54,12 @@ var lines = []ui.Option{
 }
 
 // lists are the columns by which a person finds a row, of the resources whose records have no name of their own, or are looked for by something else than
-// what the list has first by itself.
+// what the list has first by itself. A list whose readers may not list the users, or the customers, does not begin with one.
 var lists = []ui.Option{
-	ui.Resource("sales_order", ui.Columns("customer_id", "total", "status", "created_at")),
+	ui.Resource("sales_order", ui.Columns("created_at", "customer_id", "total", "status")),
 	ui.Resource("shipment", ui.Columns("sales_order_id", "status", "ref", "created_at")),
 	ui.Resource("signature_request", ui.Columns("contract_id", "status", "ref", "created_at")),
-	ui.Resource("shop_account", ui.Columns("customer_id", "shopper")),
+	ui.Resource("shop_account", ui.Columns("created_at", "customer_id", "shopper")),
 	ui.Resource("requisition", ui.Columns("vendor_id", "status", "created_at")),
 	ui.Resource("purchase_order", ui.Columns("vendor_id", "status", "requisition_id", "created_at")),
 	ui.Resource("receipt", ui.Columns("purchase_order_line_id", "qty", "created_at")),
@@ -76,10 +76,10 @@ var lists = []ui.Option{
 	ui.Resource("fx_rate", ui.Columns("currency", "rate", "fiscal_period_id")),
 	ui.Resource("payroll_run", ui.Columns("period", "status", "bank_ref", "created_at")),
 	ui.Resource("payslip", ui.Columns("payroll_profile_id", "payroll_run_id", "gross", "tax", "net")),
-	ui.Resource("access_request", ui.Columns("user_id", "team", "ends_at", "status", "created_at")),
-	ui.Resource("membership", ui.Columns("user_id", "team", "status", "created_at")),
-	ui.Resource("group_member", ui.Columns("user_id", "team", "enrol_due_at")),
-	ui.Resource("staff_member", ui.Columns("user_id", "created_at")),
+	ui.Resource("access_request", ui.Columns("team", "user_id", "ends_at", "status", "created_at")),
+	ui.Resource("membership", ui.Columns("team", "user_id", "status", "created_at")),
+	ui.Resource("group_member", ui.Columns("team", "user_id", "enrol_due_at")),
+	ui.Resource("staff_member", ui.Columns("created_at", "user_id")),
 	ui.Resource("notification", ui.Columns("text", "user_id", "employee_id", "created_at")),
 	ui.Resource("agent_task", ui.Columns("ticket_id", "proposal_category", "confidence", "status")),
 	ui.Resource("agent_notice", ui.Columns("text", "agent_profile_id", "created_at")),
@@ -118,7 +118,7 @@ var records = []ui.Option{
 	ui.Resource("ticket", ui.Columns("subject", "customer_id", "priority", "status", "category", "respond_due_at"), ui.Groups(
 		ui.Group("Request", "subject", "customer_id", "customer_tier"),
 		ui.Group("Answer", "respond_due_at", "priority", "category", "status"))),
-	ui.Resource("agent_profile", ui.Columns("user_id", "status", "mode", "sponsor_id", "daily_cap"), ui.Groups(
+	ui.Resource("agent_profile", ui.Columns("created_at", "user_id", "status", "mode", "daily_cap"), ui.Groups(
 		ui.Group("Agent", "user_id", "sponsor_id", "status"),
 		ui.Group("Messages", "mode", "daily_cap"),
 		ui.Group("Payments", "pay_envelope", "pay_budget"))),

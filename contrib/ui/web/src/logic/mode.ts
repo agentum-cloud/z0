@@ -71,7 +71,7 @@ const MENU = 'z0_menu'
  */
 export function readOpenGroups(mark: string): ReadonlySet<number> {
   const [of, ...places] = (readCookie(MENU) ?? '').split('.')
-  return new Set(of === mark ? places.map(Number).filter(Number.isInteger) : [])
+  return new Set(of === mark ? places.filter((place) => /^\d+$/.test(place)).map(Number) : [])
 }
 
 export function keepOpenGroup(mark: string, place: number, open: boolean, prefix: string): void {

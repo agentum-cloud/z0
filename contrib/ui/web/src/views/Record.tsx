@@ -108,7 +108,7 @@ function Details({ doc, path, level }: { doc: Doc; path: string; level: 1 | 2 })
         </Alert>
       )}
       <RecordWaits target={target} />
-      {sectionsOf(saidOf(hm).get(path.replace(/\/[^/]*$/, ''))?.groups ?? [], key, ({ field }) => field.name).map(({ label, items }) => (
+      {sectionsOf(saidOf(hm).get(path.slice(0, path.lastIndexOf('/')))?.groups ?? [], key, ({ field }) => field.name).map(({ label, items }) => (
         <Facts key={items[0]?.field.name} title={label ?? t('record.key')} entries={items} doc={doc} labels={labels} />
       ))}
       {relatedOf(doc).length > 0 && (

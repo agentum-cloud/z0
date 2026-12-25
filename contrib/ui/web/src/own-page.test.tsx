@@ -37,7 +37,7 @@ afterEach(() => {
 })
 
 /** Opens the page of the application, whose screen is `Own`; `write` answers what it changes, and `read` a record. */
-function open(Own: ComponentType, write: (asked: Asked, n: number) => Answer = () => ({ body: order }), read: () => object = () => order, path = '/app/desk') {
+function open(Own: ComponentType, write: (asked: Asked, n: number) => Answer = () => ({ body: order }), read: () => object = () => order, path = '/app/desk', with_ = config) {
   window.history.replaceState(null, '', path)
   let n = 0
   const { transport, asked } = serve((a) => {
@@ -46,7 +46,7 @@ function open(Own: ComponentType, write: (asked: Asked, n: number) => Answer = (
     if (a.path === '/customers') return collectionOf('/customers', [{ name: 'name', type: 'string', title: true }], [{ id: order.customer_id, name: 'Ada' }])
     return a.path.startsWith('/orders/') ? { body: read() } : { body: { _links: { self: { href: a.path } }, _items: [] } }
   })
-  render(<App config={config} pages={{ '/desk': Own }} transport={transport} />)
+  render(<App config={with_} pages={{ '/desk': Own }} transport={transport} />)
   const sent = () => asked.filter((a) => a.init.method !== 'GET')
   return { asked, sent, keys: () => sent().map((a) => new Headers(a.init.headers).get('Idempotency-Key')) }
 }
@@ -78,6 +78,25 @@ describe('a page of the application', () => {
     fireEvent.click(screen.getByRole('link', { name: 'All orders' }))
     expect(window.location.pathname).toBe('/app/orders')
     expect(await screen.findByRole('heading', { level: 1, name: 'Orders' })).toBeTruthy()
+  })
+
+  it('has the columns of the list and the groups of the record that the application names', async () => {
+    const order_ = { ...golden.resources.purchase_order, link: { path: '/orders', label: 'Orders', one: 'order' }, columns: ['customer_id', 'number'], groups: [{ label: 'Whom it is for', members: ['customer_id'] }] }
+    const show = (Own: ComponentType) => {
+      open(Own, undefined, undefined, '/app/desk', { ...config, resources: { order: order_ } })
+    }
+    show(() => <RecordList list="/orders" />)
+    await screen.findByRole('table')
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Customer', 'Number'])
+    cleanup()
+    show(() => <RecordDetails record={`/orders/${id}`} />)
+    expect(await screen.findByRole('heading', { name: 'Whom it is for' })).toBeTruthy()
+    cleanup()
+    for (const Own of [() => <RecordForm list="/orders" />, () => <RecordForm record={`/orders/${id}`} />]) {
+      show(Own)
+      expect(await screen.findByRole('region', { name: 'Whom it is for' })).toBeTruthy()
+      cleanup()
+    }
   })
 
   it('that throws says so, and the menu is still there', () => {

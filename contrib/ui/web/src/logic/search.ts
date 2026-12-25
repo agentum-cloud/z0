@@ -7,8 +7,8 @@
 import { t } from '../i18n'
 import { type Control, type FieldDoc, type RefOptions, isWrite, searchHref } from '../sdk'
 import { type Day, addDays, dayOf, instant, isMidnight, startOf } from './days'
-import { fieldLabel, formatValue, isEnum, isNumber, systemField, words } from './fields'
-import { UUID, refOptions } from './refs'
+import { UUID, fieldLabel, formatValue, isEnum, isNumber, systemField, words } from './fields'
+import { refOptions } from './refs'
 
 // The tests a filter can make, and what each adds to the name of its field (section 6.1).
 const SUFFIX = { eq: '', ne: '_ne', null: '_null', gt: '_gt', gte: '_gte', lt: '_lt', lte: '_lte', in: '_in', contains: '_contains' } as const

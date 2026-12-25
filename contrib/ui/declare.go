@@ -51,12 +51,14 @@ func Resource(name string, opts ...ResourceOption) Option {
 
 // Columns names the columns of the list of a resource, in this order: the first is the link to the record. A member is named as the documents of the API name it
 // ("total"; an edge "customer" is "customer_id"), and "created_at" and "updated_at" are two more. The other members are offered in the menu of the columns,
-// and what a person chooses there is before what is said here.
+// and what a person chooses there is before what is said here. A column that is an edge has the names of its records as far as the person may list them:
+// begin with something else where those who read the list may not.
 func Columns(members ...string) ResourceOption {
 	return func(r *shownResource) { r.columns = append(r.columns, members...) }
 }
 
-// Groups names the sections of a record, which are those of its form too, in this order. A member that is in none stands in the last section, "Other".
+// Groups names the sections of a record, which are those of its form too, in this order. A member that is in none stands in the last section, "Other"; a record
+// has "Lists of this record" and "About this record" besides, so call none of yours so.
 func Groups(groups ...FieldGroup) ResourceOption {
 	return func(r *shownResource) { r.groups = append(r.groups, groups...) }
 }
@@ -77,7 +79,7 @@ func Hidden() ResourceOption { return func(r *shownResource) { r.hidden = true }
 
 // Menu is a group of the menu: its label, and its resources by name, in this order. It is given once for each group. The groups stand in the order they are
 // given in, then the application's resources that are in none, then "System". A group is closed until the person opens it or the page is in it, and it is not
-// there for a person who may list nothing of it.
+// there for a person who may list nothing of it. "System" is z0's own: call none of yours so.
 func Menu(label string, resources ...string) Option {
 	return func(u *UI) {
 		u.said.menus = append(u.said.menus, menuGroup{label: label, resources: resources})
@@ -102,8 +104,8 @@ var iconNames = sync.OnceValue(func() (names []string) {
 	return names
 })
 
-// stamped are the members that z0 stamps on every record and a list has as columns (web/src/logic/columns.ts).
-var stamped = []string{"created_at", "updated_at"}
+// stamped are the members that z0 stamps on every record. A list has the first two as columns (web/src/logic/columns.ts).
+var stamped = []string{"created_at", "updated_at", "id", "version", "created_by", "updated_by", "created_kind", "created_via", "deleted_at", "deleted_by"}
 
 // faults are what is wrong with what the application says, each with the place it is said at.
 type faults []error
@@ -150,7 +152,7 @@ func (u *UI) declare(ops []z0.Operation, given []string) (errs faults) {
 		conf.Hidden, conf.System = r.hidden, !slices.Contains(u.own, r.name)
 		conf.Columns = append(conf.Columns, r.columns...)
 		for _, g := range r.groups {
-			conf.Groups = append(conf.Groups, groupConfig{Label: g.label, Members: g.members})
+			conf.Groups = append(conf.Groups, groupConfig{Label: g.label, Members: slices.Clone(g.members)})
 		}
 		u.config.Resources[r.name] = conf
 		r.checkColumns(&errs, where, fields[r.name])
@@ -181,11 +183,13 @@ func (r shownResource) checkColumns(errs *faults, where string, fields []z0.Form
 			shown = append(shown, f.Name)
 		}
 	}
-	shown = append(shown, stamped...)
+	shown = append(shown, stamped[:2]...)
 	for i, m := range r.columns {
 		switch {
 		case slices.ContainsFunc(fields, func(f z0.FormField) bool { return f.Name == m && f.WriteOnly }):
 			errs.add(where, "Columns: %q is a secret, which no document shows", m)
+		case slices.Contains(stamped[2:], m):
+			errs.add(where, "Columns: %q is stamped by z0, and is no column", m)
 		case !slices.Contains(shown, m):
 			errs.add(where, "Columns: it has no member %q%s", m, nearest(m, shown))
 		case slices.Contains(r.columns[:i], m):
@@ -263,6 +267,9 @@ func (u *UI) checkMenus(errs *faults, given []string, links map[string]linkConfi
 		where := fmt.Sprintf("MenuIcon(%q, %q)", i[0], i[1])
 		if !slices.Contains(labels, i[0]) {
 			errs.add(where, "no group of the menu is called so%s", nearest(i[0], labels))
+		}
+		if _, twice := groups.icons[i[0]]; twice {
+			errs.add(where, "the group has an icon already")
 		}
 		if !slices.Contains(iconNames(), i[1]) {
 			errs.add(where, "there is no such icon%s", nearest(i[1], iconNames()))

@@ -1069,4 +1069,13 @@ describe('the groups an application has made', () => {
     expect(number.closest('section')?.querySelector('h2')?.textContent).toBe('Other')
     expect(sent()).toEqual([])
   })
+
+  it('nor for one of the service', async () => {
+    open(NEW, { groups, write: () => ({ status: 409, body: { status: 409, title: 'Conflict', code: 'unique_conflict', detail: 'taken', errors: [{ code: 'unique_conflict', detail: 'a record with this number already exists', field: '/number' }] } }) })
+    await customer('Ada', 'Ada')
+    const number = await type(/^Number/, 'SO-1')
+    await press('Create')
+    await waitFor(() => { expect(document.activeElement).toBe(number) })
+    expect(number.closest('section')?.textContent).toContain('Another record has this')
+  })
 })

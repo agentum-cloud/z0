@@ -135,6 +135,9 @@ export function isBlank(text: string): boolean {
   return /^[\p{White_Space}\p{Cf}]*$/u.test(text)
 }
 
+/** An id. It is never a name, wherever it is written: a field may hold the id of a record that no edge names. */
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
 /** The most characters of a name or a value a row of a list draws; a button beside it shows the whole (components/cut.tsx). */
 const MAX_LABEL = 200
 
@@ -150,7 +153,7 @@ export function nameText(fields: readonly FieldDoc[], doc: object): string | und
   for (const field of title === undefined ? fields : [title, ...fields]) {
     if (!canName(field)) continue
     const text = formatValue(field, member(doc, field.name))
-    if (!isBlank(text)) return text
+    if (!isBlank(text) && !UUID.test(text)) return text
   }
   return undefined
 }

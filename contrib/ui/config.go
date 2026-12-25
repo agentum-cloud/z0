@@ -6,8 +6,9 @@ package ui
 import "encoding/json"
 
 // protocol is the version of the page config this module writes and the bundle reads (PROTOCOL in web/src/config.ts): a bundle refuses a page
-// of another version. An application builds its own bundle ([Bundle]) with a release of the npm package that may not be this module's, so a change
-// that a bundle of before would misread is another version.
+// of another version. An application builds its own bundle ([Bundle]) with a release of the npm package that may not be this module's: the number goes up when
+// a bundle that is published already could not read the config any more, or would misread it. A member that is only new does not raise it, and is optional for
+// the bundle until the next number.
 const protocol = 1
 
 // config is the one document the pages handler writes into the page, in `<script type="application/json" id="z0-ui">`, and the bundle reads

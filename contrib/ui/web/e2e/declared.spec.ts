@@ -111,6 +111,7 @@ test('what the menu does not have is reached from the record it is a part of', a
   await expect(place(page, 'Quote lines')).toHaveCount(0)
   await page.getByRole('main').getByRole('link', { name: 'Quote lines' }).click()
   await title(page, 'Quote lines')
+  await expect(place(page, 'Quotes')).toHaveAttribute('aria-current', 'true') // where they came from
   await expect(page.getByRole('link', { name: 'Oak table' }).first()).toBeVisible()
 })
 

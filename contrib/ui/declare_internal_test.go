@@ -39,11 +39,11 @@ func TestEveryNameIsCheckedWhenTheInterfaceIsMade(t *testing.T) {
 		Resource("shop_rows", Hidden()),
 		Resource("own_row"), Resource("own_row"),
 		Resource("shop_row",
-			Columns("nam", "pin", "customer", "name", "name"),
+			Columns("nam", "created_by", "pin", "customer", "name", "name"),
 			Groups(Group("Who", "name", "custmer_id"), Group(" ", "total"), Group("Who", "name"), Group("None"), Group("When", "created_at"))),
 		Resource("module_row", Hidden()),
 		Menu("Sell", "shoprow", "own_row", "module_row"), Menu("Sell", "own_row"), Menu("", "shop_row"), Menu("Nothing"),
-		MenuIcon("Sel", "cart"), MenuIcon("Sell", "card"),
+		MenuIcon("Sel", "cart"), MenuIcon("Sell", "card"), MenuIcon("Sell", "box"),
 	)
 	if err == nil {
 		t.Fatal("New took names that are none")
@@ -53,6 +53,7 @@ func TestEveryNameIsCheckedWhenTheInterfaceIsMade(t *testing.T) {
 		`Resource("shop_rows"): New was given no such resource; the nearest name is "shop_row"`,
 		`Resource("own_row"): it is given twice`,
 		`Resource("shop_row"): Columns: it has no member "nam"; the nearest name is "name"`,
+		`Resource("shop_row"): Columns: "created_by" is stamped by z0, and is no column`,
 		`Resource("shop_row"): Columns: "pin" is a secret, which no document shows`,
 		`Resource("shop_row"): Columns: it has no member "customer"; the nearest name is "customer_id"`,
 		`Resource("shop_row"): Columns: "name" is named twice`,
@@ -69,6 +70,7 @@ func TestEveryNameIsCheckedWhenTheInterfaceIsMade(t *testing.T) {
 		`Menu(""): a group of ["shop_row"] has no label`,
 		`Menu("Nothing"): it names no resource`,
 		`MenuIcon("Sel", "cart"): no group of the menu is called so; the nearest name is "Sell"`,
+		`MenuIcon("Sell", "box"): the group has an icon already`,
 		`MenuIcon("Sell", "card"): there is no such icon; the nearest name is "cart"`,
 	}
 	for _, want := range wants {
@@ -86,14 +88,16 @@ func TestEveryNameIsCheckedWhenTheInterfaceIsMade(t *testing.T) {
 
 func TestWhatTheApplicationSaysOfAResourceIsInTheConfig(t *testing.T) {
 	t.Parallel()
+	who := []string{"customer_id", "name"}
 	u, err := declaration(
-		Resource("shop_row", Columns("customer_id", "updated_at", "name"), Groups(Group("Who", "customer_id", "name"), Group("Secret", "pin")), Hidden()),
+		Resource("shop_row", Columns("customer_id", "updated_at", "name"), Groups(Group("Who", who...), Group("Secret", "pin")), Hidden()),
 		Resource("module_row", Columns("name")),
 		Menu("Sell", "own_row"), MenuIcon("Sell", "cart"),
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
+	who[1] = "nobody checked this"
 	own := linkConfig{Path: "/own_rows", Label: "Own rows", One: "own row"}
 	shop := resourceConfigOf(linkConfig{Path: "/shop_rows", Label: "Shop rows", One: "shop row"})
 	shop.Columns, shop.Hidden = []string{"customer_id", "updated_at", "name"}, true
@@ -120,5 +124,36 @@ func TestOneRecordIsCalledAsTheTitleOfItsListWritesItsWords(t *testing.T) {
 	}
 	if got := oneOf("a_b_order", "A list of B orders"); got != "a b order" {
 		t.Errorf("a word of one letter is not one in capitals: %q", got)
+	}
+}
+
+// The pages of the application come first. They are one with its resources that are in no group only where no group that this person has stands between them.
+func TestThePagesStandBeforeTheGroupsOfTheMenu(t *testing.T) {
+	t.Parallel()
+	entry := func(resource, group string) menuEntry {
+		return menuEntry{resource: resource, group: group, link: linkConfig{Path: "/" + resource}}
+	}
+	entries := []menuEntry{{needs: []need{{"stock", z0.OpList}}, link: linkConfig{Path: "/board"}}, entry("order", "Sell"), entry("quote", "Sell"), entry("note", ""), {resource: "user", system: true, link: linkConfig{Path: "/user"}}}
+	menus := func(refused string) (lines []string) {
+		for _, m := range menusOf(shownTo(entries, func(n need) bool { return n.resource != refused })) {
+			line := m.Group + ":"
+			for _, l := range m.Links {
+				line += " " + l.Path
+			}
+			lines = append(lines, line)
+		}
+		return lines
+	}
+	for refused, want := range map[string][]string{
+		"":      {": /board", "Sell: /order /quote", ": /note", ": /user"},
+		"stock": {"Sell: /order /quote", ": /note", ": /user"},
+	} {
+		if got := menus(refused); !reflect.DeepEqual(got, want) {
+			t.Errorf("without %q the menu is %q; want %q", refused, got, want)
+		}
+	}
+	entries = append(entries[:1], entries[3:]...)
+	if got, want := menus(""), []string{": /board /note", ": /user"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("with no group the menu is %q; want %q", got, want)
 	}
 }

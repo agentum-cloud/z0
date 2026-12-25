@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { t } from '../i18n'
 import type { FieldDoc, Hypermedia, RefOptions } from '../sdk'
 import { useHypermedia } from './client'
-import { idOf, member, textOfName } from './fields'
+import { UUID, idOf, member, textOfName } from './fields'
 import { type Labels, nameOfRecord, namesOf } from './names'
 
 /** The most ids of one `id_in` filter (`maxItems` of the field in the `search` control). */
@@ -21,8 +21,6 @@ export const MAX_IDS = 200
  * followed so that a service that never stops giving `next` costs five requests for each 200 ids, not an endless read.
  */
 export const MAX_PAGES_PER_READ = 5
-
-export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 /** The ids a page holds for each target: the `href` of the target's list (with a question of its own behind it, where only some are asked for), then its ids. */
 export type Wanted = ReadonlyMap<string, ReadonlySet<string>>

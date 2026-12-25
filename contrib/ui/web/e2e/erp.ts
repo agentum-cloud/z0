@@ -274,12 +274,12 @@ export const SCREENS: readonly Screen[] = [
   },
 ]
 
-let contract: Promise<string> | undefined
-/** The path of a contract of sam's, made once. */
-const contractOf = (page: Page): Promise<string> =>
-  (contract ??= first(page, 'sam', '/customers')
-    .then((customer) => call(page, 'sam', 'POST', '/contracts', { customer_id: customer['id'], subject: 'Tables for the year', value: '12000.00', ends_at: '2027-12-01T00:00:00Z' }))
-    .then(({ id }) => `/contracts/${String(id)}`))
+/** The path of a new contract of sam's: each look has its own, for "Submit" takes its other actions away. */
+async function contractOf(page: Page): Promise<string> {
+  const customer = await first(page, 'sam', '/customers')
+  const { id } = await call(page, 'sam', 'POST', '/contracts', { customer_id: customer['id'], subject: 'Tables for the year', value: '12000.00', ends_at: '2027-12-01T00:00:00Z' })
+  return `/contracts/${String(id)}`
+}
 
 /** The screens on which the application has said what stands where. */
 export const DECLARED: readonly Screen[] = [
@@ -298,7 +298,7 @@ export const DECLARED: readonly Screen[] = [
     part: 'main',
     show: async (page) => {
       await contractOf(page)
-      await open(page, 'sam', '/contracts')
+      await open(page, 'sam', '/contracts?status_in=draft') // (one that another test has submitted offers less)
       await expect(page.getByRole('link', { name: 'Tables for the year' }).first()).toBeVisible()
       await settled(page)
     },

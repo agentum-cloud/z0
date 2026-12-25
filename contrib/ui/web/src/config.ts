@@ -4,7 +4,10 @@
 // The page config: one JSON document the Go handler writes into `<script type="application/json" id="z0-ui">`. It is read once at boot
 // and checked field by field, so a config the bundle does not understand stops here with the name of the field, not later in a screen.
 
-/** The version of the config this bundle reads; a page with another version is refused. */
+/**
+ * The version of the config this bundle reads; a page with another version is refused. It goes up when a bundle that is published already could not read the
+ * config any more, or would read it wrongly; what is only new is optional here until then (`protocol` of config.go).
+ */
 export const PROTOCOL = 1
 
 export interface GroupConfig {

@@ -156,6 +156,26 @@ describe('the rows', () => {
     expect(headers()).toEqual(['Created', 'Number'])
   })
 
+  it('are called by the next thing that names them where the first column says nothing, else as their own page calls them, on a phone too', async () => {
+    for (const width of [1280, 390]) {
+      window.innerWidth = width
+      const names = () => [...document.querySelectorAll('a[data-row]')].map((a) => a.textContent)
+      open(orders({}), '/orders', ['customer_id', 'total', 'number']) // the customer is one this person may not see, and a total is no name
+      await waitFor(() => { expect(names()).toEqual(page1._items.map(({ number }) => number)) })
+      cleanup()
+      open(orders({}), '/orders', ['customer_id', 'status', 'created_at'])
+      await waitFor(() => { expect(names()).toEqual(page1._items.map(({ number }) => number)) }) // (which is what each is called on its page)
+      cleanup()
+      open(() => collectionOf('/levels', [{ name: 'last_move', type: 'string' }, { name: 'on_hand', type: 'int' }], [{ id: id(1), last_move: id(7), on_hand: 3 }]), '/levels', ['last_move', 'on_hand'])
+      await waitFor(() => { expect(names()).toEqual(['Record 00000000']) }) // never an id
+      cleanup()
+      const drafts = { ...page1, _items: page1._items.map((item, i) => (i === 0 ? { ...item, number: undefined } : item)) }
+      open(orders({ [customerId]: 'Ada' }, drafts), '/orders', ['number', 'status', 'customer_id'])
+      await waitFor(() => { expect(names()).toEqual(['Ada', ...page1._items.slice(1).map(({ number }) => number)]) })
+      cleanup()
+    }
+  })
+
   it('have the columns the person has chosen before those the application names, until these are asked for again', async () => {
     open(orders(), '/orders', ['number', 'total'])
     await screen.findByRole('table')
@@ -208,7 +228,7 @@ describe('the rows', () => {
     expect((await screen.findByRole('link', { name: hostile })).textContent).toBe(hostile)
     expect(document.querySelector('img')).toBeNull()
     expect([...document.querySelectorAll('td bdi')].some((e) => e.textContent === bidi)).toBe(true)
-    expect(screen.getByRole('link', { name: 'Open' }).getAttribute('href')).toBe(`/app/things/${id(2)}`)
+    expect(screen.getByRole('link', { name: 'Record 00000000' }).getAttribute('href')).toBe(`/app/things/${id(2)}`)
   })
 
   it('are drawn once when a page repeats one', async () => {

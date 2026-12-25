@@ -201,7 +201,7 @@ function EditOf({ doc, path, draft, title, within, onAnew }: EditOfProps) {
         operation={control.method === 'PATCH' ? 'patch' : 'update'}
         name={called}
         fields={fields}
-        groups={saidOf(hm).get(path.replace(/\/[^/]*$/, ''))?.groups}
+        groups={saidOf(hm).get(path.slice(0, path.lastIndexOf('/')))?.groups}
         doc={doc}
         control={control}
         again={editOf}
