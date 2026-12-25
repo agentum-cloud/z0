@@ -194,7 +194,7 @@ func TestTheLinksOfThePagesAreThere(t *testing.T) {
 	link, seen := regexp.MustCompile(`\]\(([^)#: ]*)(?:#([^) ]*))?\)`), 0
 	err := filepath.WalkDir("../..", func(page string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || filepath.Ext(page) != ".md" {
-			if d != nil && (d.Name() == "node_modules" || d.Name() == ".git") {
+			if d != nil && d.IsDir() && (d.Name() == "node_modules" || d.Name() == ".git") { // (.git is a file in a worktree, and SkipDir of a file leaves out all that is beside it)
 				return filepath.SkipDir
 			}
 			return err
