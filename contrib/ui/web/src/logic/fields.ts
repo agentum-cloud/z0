@@ -5,7 +5,7 @@
 // system fields every record has.
 import { t } from '../i18n'
 import shortForms from '../locales/short-forms.json'
-import type { FieldDoc } from '../sdk'
+import type { Doc, FieldDoc } from '../sdk'
 import { startOf } from './days'
 
 /** The member of a record of that name, or undefined: a field with no value has no member, and a masked one has none either. */
@@ -27,6 +27,16 @@ export function idOf(doc: object): string | undefined {
 
 export function hasMember(doc: object, name: string): boolean {
   return member(doc, name) !== undefined
+}
+
+/**
+ * Whether a document tells what one of its members is. It has none for what is empty, and none for what this person may not see: that nothing is there is said by
+ * its `patch` control alone, whose `writable` names what of the record they see and may change, and is absent when nothing is hidden from them. What is not told
+ * is never taken for nothing.
+ */
+export function isTold(doc: Doc, name: string): boolean {
+  const patch = doc._controls?.['patch']
+  return hasMember(doc, name) || (patch !== undefined && (patch.writable?.includes(name) ?? true))
 }
 
 const SHORT_FORMS: ReadonlyMap<string, string> = new Map(Object.entries(shortForms))

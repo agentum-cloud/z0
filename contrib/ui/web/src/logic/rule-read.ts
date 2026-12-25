@@ -5,7 +5,8 @@
 // missing and is then said to be.
 import { type Doc, type Hypermedia, type Listing, type Result, link } from '../sdk'
 import { type Asked, VOTES, askedOf, createOf, isActivate } from './approvals'
-import { textOf } from './fields'
+import type { RuleChange } from './actions'
+import { isTold, member, textOf } from './fields'
 import { type Version, versionsOf } from './rule'
 import { perClient } from './store'
 
@@ -28,8 +29,29 @@ export interface RuleRead {
   readonly active?: Version
 }
 
-/** There is a version in force that this person may not read, so nobody can show them what another would change. */
-export const isUnread = ({ rule, active }: RuleRead): boolean => active === undefined && textOf(rule, 'active_version_id') !== ''
+/** Whether a table is one of values, which it says itself: a permission gives an `effect`. */
+const isOfValues = (version: Doc | undefined): boolean => {
+  const table = version === undefined ? undefined : member(version, 'table')
+  const outputs = typeof table === 'object' && table !== null ? member(table, 'outputs') : undefined
+  return Array.isArray(outputs) && !outputs.some((one) => typeof one === 'object' && one !== null && member(one as object, 'name') === 'effect')
+}
+
+/**
+ * Why nobody can say to this person what is in force, by the end of the key of its sentence: `unread` when they may not read that version, `unsure` when the rule
+ * does not tell which it is, or what it rules. Undefined when they can be told, that nothing is in force too.
+ */
+export function unreadOf({ rule, active }: RuleRead, version?: Doc): 'unread' | 'unsure' | undefined {
+  if (!isTold(rule, 'active_version_id') || !(isTold(rule, 'resource') || isOfValues(active?.doc) || isOfValues(version))) return 'unsure'
+  if (textOf(rule, 'active_version_id') === '') return undefined
+  return active === undefined || !isTold(active.doc, 'table') ? 'unread' : undefined
+}
+
+/** What a version would change once it is in force; or why this person cannot be shown it, as above and `unread-version` when it does not tell what it says. */
+export function changeOfVersion(read: RuleRead, version: Doc): RuleChange | 'unread' | 'unsure' | 'unread-version' {
+  if (!isTold(version, 'table')) return 'unread-version'
+  const resource = textOf(read.rule, 'resource')
+  return unreadOf(read, version) ?? { resource: resource === '' ? undefined : resource, before: read.active === undefined ? undefined : member(read.active.doc, 'table'), after: member(version, 'table') }
+}
 
 async function withVersions(hm: Hypermedia, rule: Doc, signal: AbortSignal): Promise<RuleRead> {
   const read = await hm.list(`${VERSIONS}?${new URLSearchParams({ decision_id: textOf(rule, 'id'), sort: '-created_at', limit: String(MOST) }).toString()}`, { pages: 1, signal })

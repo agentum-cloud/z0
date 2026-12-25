@@ -93,7 +93,7 @@ export function valueText(field: FieldDoc, doc: Doc): string {
  * the document says that an action is high impact and which field it changes, and not to what; and which records name this one (its lists), and not
  * whether they go with it (`Cascade()`) or keep it.
  */
-export function consequences({ name, control, says }: Action, fields: readonly FieldDoc[], doc: Doc): readonly string[] {
+export function consequences({ name, control, says }: Pick<Action, 'name' | 'says'> & { readonly control: Pick<Control, 'description' | 'high_impact' | 'sets'> }, fields: readonly FieldDoc[], doc: Doc): readonly string[] {
   if (says?.lines !== undefined) return says.lines
   const field = fields.find((one) => one.name === control.sets)
   return [

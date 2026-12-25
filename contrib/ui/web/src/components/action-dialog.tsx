@@ -21,7 +21,7 @@ import { LostText } from './lost-text'
 import { ProblemPanel } from './problem'
 import { Question, type Saying } from './question'
 import { Refused } from './refused'
-import { RuleDifference } from './rule'
+import { type Difference, RuleDifference, useDifference } from './rule'
 import { Toasts } from './toasts'
 import { AlertDialog, AlertDialogAction, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from './ui/alert-dialog'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog'
@@ -84,9 +84,10 @@ function LeftOpen() {
 
 function ActionDialog({ job }: { job: Job }) {
   const runner = runnerOf(useHypermedia())
+  const difference = useDifference(job.action.says?.change)
   return (
     <Question
-      saying={job.trouble === undefined ? asking(job, runner.go) : telling(job, job.trouble, runner)}
+      saying={job.trouble === undefined ? asking(job, runner.go, difference) : telling(job, job.trouble, runner)}
       onAway={() => {
         runner.dismiss(job)
       }}
@@ -200,7 +201,7 @@ function ShownOnce() {
 
 const verb = (action: Action, name: string): string => action.says?.yes ?? t('action.verb', { action: action.label, name: clip(name, ON_BUTTON) })
 
-function asking(job: Job, go: (job: Job) => void): Saying {
+function asking(job: Job, go: (job: Job) => void, difference: Difference | undefined): Saying {
   const { action, name, target } = job
   const dismiss = t('action.dismiss')
   return {
@@ -210,7 +211,7 @@ function asking(job: Job, go: (job: Job) => void): Saying {
         {consequences(action, target.fields, target.doc).map((line) => (
           <p key={line}>{line}</p>
         ))}
-        {action.says?.change !== undefined && <RuleDifference {...action.says.change} />}
+        {action.says?.change !== undefined && <RuleDifference of={difference} />}
       </>
     ),
     // an action may be called "Cancel" too, and two buttons that begin with one word are a trap
@@ -218,6 +219,7 @@ function asking(job: Job, go: (job: Job) => void): Saying {
     next: {
       label: verb(action, name),
       removes: action.removes,
+      waits: action.says?.change !== undefined && (difference === undefined || difference.shown.state === 'pending'),
       run: () => {
         go(job)
       },

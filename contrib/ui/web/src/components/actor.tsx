@@ -4,8 +4,7 @@
 // Who did or may do something, and which record, by name. A screen says once which ids it speaks of, and the names of all of them are read together.
 import { Fragment, type ReactNode, createContext, use } from 'react'
 import { t } from '../i18n'
-import { type Names, isAgent, throughOf, useNames, who } from '../logic/actors'
-import { textOf } from '../logic/fields'
+import { type Names, isAgent, makerOf, throughOf, useNames, who } from '../logic/actors'
 import type { IdPart } from '../logic/words'
 import type { Doc } from '../sdk'
 
@@ -24,13 +23,13 @@ export function Id({ part, start = false }: { part: IdPart; start?: boolean }) {
   return <bdi className={called.isName === true ? 'font-medium' : undefined}>{start ? called.start : called.text}</bdi>
 }
 
-/** Whoever made a record, and that they did it through an agent, or are one: "Kim, through the agent Helper". */
-export function Maker({ of, start = false }: { of: Doc; start?: boolean }) {
+/** Whoever made a record, and that they did it through an agent, or are one: "Kim, through the agent Helper". `always`: one of this kind is always somebody's. */
+export function Maker({ of, start = false, always = false }: { of: Doc; start?: boolean; always?: boolean }) {
   const names = use(NamesContext)
   const through = throughOf(of)
   return (
     <>
-      <Id part={who(textOf(of, 'created_by'))} start={start} />
+      <Id part={makerOf(of, always)} start={start} />
       {through.map((id) => (
         <Fragment key={id}>
           {', '}

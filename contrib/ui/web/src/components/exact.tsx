@@ -18,7 +18,7 @@ const Written = ({ children: text }: { children: string }) => (
 )
 const Value = ({ of }: { of: unknown }) => (of === undefined ? <span>{t('value.none')}</span> : <Written>{textOfValue(of)}</Written>)
 
-function One({ of: { at, before, after, order, sealed } }: { of: Leaf }) {
+function One({ of: { at, before, after, order, sealed, unsure } }: { of: Leaf }) {
   const place = order === true ? t('exact.order', { at: textOfPlace(at) }) : textOfPlace(at)
   // (all of it is new, or gone: there is no other side to say)
   if (at.length === 0 && (before === undefined || after === undefined)) return <Value of={before ?? after} />
@@ -30,7 +30,7 @@ function One({ of: { at, before, after, order, sealed } }: { of: Leaf }) {
         t('approval.hidden')
       ) : (
         <>
-          <Value of={before} />
+          {unsure === true ? t('exact.unsure') : <Value of={before} />}
           {' → '}
           <Value of={after} />
         </>

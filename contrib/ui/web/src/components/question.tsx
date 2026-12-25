@@ -17,6 +17,8 @@ export interface Saying {
 interface Next {
   readonly label: string
   readonly removes: boolean
+  /** What it does is still on its way to the page. */
+  readonly waits?: boolean
   readonly run: () => void
 }
 
@@ -42,7 +44,8 @@ export const UNREAD = 'transition-opacity aria-disabled:cursor-wait aria-disable
 
 /** The button that does something. It is there at once, and pale until the person can have seen what it does. */
 function Yes({ next }: { next: Next }) {
-  const ready = useCanBeRead()
+  const read = useCanBeRead()
+  const ready = read && next.waits !== true
   return (
     <AlertDialogAction
       variant={next.removes ? 'destructive' : 'default'}

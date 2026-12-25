@@ -3,9 +3,12 @@
 
 // Nobody approves what they were not shown. Whatever a request is for, the page draws it as pairs of texts, as it is now and as it would be, with the exact
 // list of what is different under them (exact.ts), and every kind of request passes this one place before there is an Approve. The sentences may read alike or
-// have no words for a part: then the list stands open. What takes the Approve away is what no list can show this person.
+// have no words for a part: then the list stands open. What takes the Approve away is what no list can show this person: a name they may not see, or a value that
+// their documents do not tell (`isTold`, fields.ts), which is never taken for nothing.
 import { t } from '../i18n'
+import { canonicalJson } from '../sdk'
 import type { Names } from './actors'
+import type { Leaf } from './exact'
 import { look } from './looks'
 import { type Phrase, plain } from './words'
 
@@ -25,12 +28,17 @@ export interface Side {
 export interface Pair {
   readonly now: Side | undefined
   readonly after: Side | undefined
+  /** The exact list of what is not the same in it. */
+  readonly leaves: readonly Leaf[]
 }
 
-/** Whether the sentences of a pair do not say what changes: they look the same, a part has no words, or two ids in them are drawn alike. */
-export function isVague({ now, after }: Pair): boolean {
+/**
+ * Whether the sentences of a pair do not say what changes: they look the same, a part has no words, two ids in them are drawn alike, or more than one value changes,
+ * of which a person sees one and takes it for all.
+ */
+export function isVague({ now, after, leaves }: Pair): boolean {
   const named = new Map([...(now?.named ?? []), ...(after?.named ?? [])])
-  return look(now?.text ?? '') === look(after?.text ?? '') || now?.raw === true || after?.raw === true || new Set([...named.values()].map(look)).size < named.size
+  return leaves.length > 1 || look(now?.text ?? '') === look(after?.text ?? '') || now?.raw === true || after?.raw === true || new Set([...named.values()].map(look)).size < named.size
 }
 
 /** `shown`: all of it is before the person. `blind`: something is not, and `why` says what. */
@@ -54,9 +62,15 @@ export function sideOf(phrases: readonly Phrase[], names: Names): Side {
 
 const others = (a: readonly string[] = [], b: readonly string[] = []): boolean => [...new Set(a)].sort().join('\n') !== [...new Set(b)].sort().join('\n')
 
+/** Whether what changes is, or has in it, somebody or something this person may not see. */
+function isUnseen({ now, after, leaves }: Pair): boolean {
+  const written = leaves.flatMap((leaf) => [leaf.before, leaf.after]).map((value) => (value === undefined ? '' : canonicalJson(value)))
+  return others(now?.unseen, after?.unseen) || [...(now?.unseen ?? []), ...(after?.unseen ?? [])].some((id) => written.some((value) => value.includes(id)))
+}
+
 /** Whether a person who has these pairs before them has been shown what is different. */
 export function shownOf(pairs: readonly Pair[]): Shown {
   if (pairs.some(({ now, after }) => now?.pending === true || after?.pending === true)) return PENDING
-  if (pairs.some(({ now, after }) => others(now?.unseen, after?.unseen))) return blind('unseen')
+  if (pairs.some(isUnseen)) return blind('unseen')
   return { state: 'shown' }
 }

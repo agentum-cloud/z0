@@ -24,10 +24,10 @@ import { makersOf } from '../logic/actors'
 import { ACTIVATE } from '../logic/approvals'
 import { changesOf, latest } from '../logic/changes'
 import { useHypermedia } from '../logic/client'
-import { clip, member, spaced, textOf, words } from '../logic/fields'
+import { clip, isTold, member, spaced, textOf, words } from '../logic/fields'
 import { useLoad } from '../logic/load'
 import { type Version, warningsOf } from '../logic/rule'
-import { type RuleRead, isUnread, readRule, readVersion } from '../logic/rule-read'
+import { type RuleRead, changeOfVersion, readRule, readVersion, unreadOf } from '../logic/rule-read'
 import { runnerOf } from '../logic/run'
 import { useTitle } from '../logic/title'
 import { type Control, type Doc, type Hypermedia, type WriteMethod, isWrite } from '../sdk'
@@ -91,7 +91,7 @@ const readRules = async (hm: Hypermedia, path: string, signal: AbortSignal) => h
 /** The rules of one kind, by what they are called. */
 function Kind({ title, rules }: { title: string; rules: readonly Doc[] }) {
   if (rules.length === 0) return null
-  const about = (rule: Doc): string => (textOf(rule, 'active_version_id') === '' ? t(ruled(rule) === undefined ? 'rule.none-values' : 'rule.none') : clip(textOf(rule, 'description')))
+  const about = (rule: Doc): string => (!isTold(rule, 'active_version_id') ? t('rule.unsure') : textOf(rule, 'active_version_id') === '' ? t(ruled(rule) === undefined ? 'rule.none-values' : 'rule.none') : clip(textOf(rule, 'description')))
   return (
     <section className="flex flex-col gap-3">
       <h2 className="text-lg font-semibold">{title}</h2>
@@ -202,14 +202,14 @@ function WholeRule({ read: { rule: first, versions, active }, id, title }: { rea
   // which version is in force is chosen among them, on the page of each, and not by its name in a list
   const controls = Object.entries(known._controls ?? {}).filter(([one]) => one !== ACTIVATE)
   const target = { doc: { ...known, _controls: Object.fromEntries(controls) }, fields: known._fields ?? [], called: name }
-  const table = active === undefined ? undefined : member(active.doc, 'table')
+  const unread = unreadOf({ rule: known, ...(active === undefined ? {} : { active }) })
   return (
     <Actors ids={ids}>
       <Page
         name={name}
         about={
           <p>
-            {resource === undefined ? t('rule.about-values') : t('rule.about', { one: spaced(resource) })}
+            {unread === 'unsure' ? '' : resource === undefined ? t('rule.about-values') : t('rule.about', { one: spaced(resource) })}
             {active !== undefined && (
               <>
                 {` · ${t('rule.in-force-by')} `}
@@ -243,11 +243,11 @@ function WholeRule({ read: { rule: first, versions, active }, id, title }: { rea
             <bdi>{description}</bdi>
           </p>
         )}
-        {active === undefined ? (
-          <p className="text-sm">{t(isUnread({ rule: known }) ? 'rule.unread' : resource === undefined ? 'rule.none-values' : 'rule.none')}</p>
+        {active === undefined || unread !== undefined ? (
+          <p className="text-sm">{t(unread !== undefined ? `rule.${unread}` : resource === undefined ? 'rule.none-values' : 'rule.none')}</p>
         ) : (
           <>
-            <Rule table={table} resource={resource} />
+            <Rule table={member(active.doc, 'table')} resource={resource} />
             <Warnings version={active.doc} />
           </>
         )}
@@ -287,7 +287,7 @@ function Activation({ version, of, name, again }: { version: Doc; of: RuleRead; 
   if (rule === undefined) return null
   if (textOf(rule, 'active_version_id') === id) return <p className="text-sm">{t('rule.is-in-force')}</p>
   const back = active !== undefined && isOlder(version, active.doc)
-  const change = isUnread({ ...of, rule }) ? undefined : { resource: ruled(rule), before: active === undefined ? undefined : member(active.doc, 'table'), after: member(version, 'table') }
+  const change = changeOfVersion({ ...of, rule }, version)
   const act = (control: Control<WriteMethod>) => activateAction(control, { version: id, title: name, back, change, then: again })
   const control = rule._controls?.[ACTIVATE]
   const waits = rule._approvable?.find((one) => one.name === ACTIVATE)
@@ -333,8 +333,9 @@ function WholeVersion({ version: first, of, title, again }: { version: Doc; of: 
   const name = titleOfVersion(of === undefined ? t('rule.one') : titleOfRule(of.rule), of?.versions?.find((one) => one.id === id))
   const reason = reasonOf(version)
   const resource = of === undefined ? undefined : ruled(of.rule)
-  const table = member(version, 'table')
   const active = of?.active
+  const change = of === undefined ? undefined : changeOfVersion(of, version)
+  const said = isTold(version, 'table') && (change !== 'unsure' || resource !== undefined)
   const target = { doc: version, fields: version._fields ?? [], called: name }
   return (
     <Actors ids={ids}>
@@ -356,10 +357,15 @@ function WholeVersion({ version: first, of, title, again }: { version: Doc; of: 
         foot={phone && <RecordActions target={target} bar />}
       >
         {of !== undefined && <Activation version={version} of={of} name={name} again={again} />}
-        {active !== undefined && active.id !== id && <Changes resource={resource} before={member(active.doc, 'table')} after={table} />}
+        {typeof change === 'string' && <p className="text-sm">{t(`rule.${change}`)}</p>}
+        {typeof change === 'object' && active !== undefined && active.id !== id && <Changes {...change} />}
         <Warnings version={version} />
-        <h2 className="mt-2 text-lg font-semibold">{t('rule.whole')}</h2>
-        <Rule table={table} resource={resource} />
+        {said && (
+          <>
+            <h2 className="mt-2 text-lg font-semibold">{t('rule.whole')}</h2>
+            <Rule table={member(version, 'table')} resource={resource} />
+          </>
+        )}
       </Page>
     </Actors>
   )

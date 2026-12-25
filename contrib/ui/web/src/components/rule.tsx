@@ -325,7 +325,6 @@ export function DifferenceOf({ of: { resource, change, names, shown } }: { of: D
 }
 
 /** The same, of a question that is asked before one table takes the place of the other. */
-export function RuleDifference(change: RuleChange) {
-  const of = useDifference(change)
+export function RuleDifference({ of }: { of: Difference | undefined }) {
   return of === undefined ? <Bars /> : <DifferenceOf of={of} />
 }

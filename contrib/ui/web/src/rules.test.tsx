@@ -59,6 +59,9 @@ const VERSIONS = [version(THIRD, '2026-12-03T10:00:00Z', NEXT_TABLE, { reason: '
 const post = (href: string, more: object = {}) => ({ method: 'POST', href, type: 'application/json', headers: { 'If-Match': '"7"' }, ...more })
 const activate = post(`/decisions/${RULE}/activate`)
 const rule = (more: object = {}) => ({ id: RULE, version: 7, name: 'quote', resource: 'quote', active_version_id: SECOND, created_at: NOW, created_by: BOB, _controls: {}, ...more })
+/** The control of whoever sees all of a record: nothing limits what they may change. */
+const seesAll = (href: string, more: object = {}) => ({ patch: { method: 'PATCH', href, type: 'application/merge-patch+json', ...more } })
+const RULE_SEEN = { _controls: seesAll(`/decisions/${RULE}`) }
 const QUOTE_FIELDS = [{ name: 'number', type: 'string', title: true }, { name: 'status', type: 'string', options: ['submitted', 'approved'] }, { name: 'discount_pct', type: 'int' }, { name: 'customer_id', type: 'ref', options: { href: '/customers', value: 'id' } }, { name: 'due_at', type: 'time' }, { name: 'code', type: 'string', writeOnly: true }]
 const quote = (more: object = {}) => ({ id: QUOTE, version: 7, number: 'Q-15', status: 'submitted', discount_pct: 15, created_at: NOW, created_by: BOB, _fields: QUOTE_FIELDS, _controls: {}, ...more })
 const request = (more: object = {}) => ({ id: REQUEST, version: 1, operation: 'approve_quote', resource: 'quote', record_id: QUOTE, record_version: 7, input: {}, authors: [BOB], expires_at: LATER, status: 'open', created_at: NOW, created_by: BOB, _controls: {}, ...more })
@@ -148,10 +151,10 @@ const agree = async (name: string | RegExp, role = 'alertdialog') => {
 
 describe('the rules', () => {
   it('are by what they are of and in the order of their names, the tables of values apart, and one with no version in force says what that means', async () => {
-    const rules = [rule({ id: uuid(31), resource: 'vendor_bill', description: 'Who pays' }), rule({ id: uuid(32) }), rule({ id: uuid(33), resource: 'contract', active_version_id: undefined }), rule({ id: uuid(34), resource: undefined, name: 'approval-limits' })]
+    const rules = [rule({ id: uuid(31), resource: 'vendor_bill', description: 'Who pays' }), rule({ id: uuid(32) }), rule({ id: uuid(33), resource: 'contract', active_version_id: undefined, ...RULE_SEEN }), rule({ id: uuid(35), resource: 'invoice', active_version_id: undefined }), rule({ id: uuid(34), resource: undefined, name: 'approval-limits' })]
     open('/decisions', { answers: (a) => (a.path === '/decisions' ? collectionOf('/decisions', [], rules) : undefined) })
     const listed = async (name: string) => within(await screen.findByRole('list', { name })).getAllByRole('listitem').map((item) => item.textContent)
-    expect(await listed('Who may do what')).toEqual(['ContractNo version is in force, so everything is refused.', 'Quote', 'Vendor billWho pays'])
+    expect(await listed('Who may do what')).toEqual(['ContractNo version is in force, so everything is refused.', 'InvoiceYou may not see all of this rule, so what is in force cannot be said here.', 'Quote', 'Vendor billWho pays'])
     expect(await listed('Tables of values')).toEqual(['Approval limits'])
   })
 })
@@ -206,8 +209,11 @@ describe('a rule', () => {
 
   it.each([
     ['the version in force may not be read', rule(), [], 'You may not read the version that is in force.'],
-    ['no version is in force', rule({ active_version_id: undefined }), [], 'No version is in force, so everything is refused.'],
-    ['a table of values has none in force', rule({ active_version_id: undefined, resource: undefined }), [], 'No version is in force, so it gives no value.'],
+    ['no version is in force', rule({ active_version_id: undefined, ...RULE_SEEN }), [], 'No version is in force, so everything is refused.'],
+    ['whether one is in force is not told', rule({ active_version_id: undefined }), VERSIONS, 'You may not see all of this rule, so what is in force cannot be said here.'],
+    ['what it rules is not told', rule({ resource: undefined }), VERSIONS, 'You may not see all of this rule, so what is in force cannot be said here.'],
+    ['the version in force does not tell what it says', rule(), [VERSIONS[0] ?? {}, { ...VERSIONS[1], table: undefined }], 'You may not read the version that is in force.'],
+    ['a table of values has none in force', rule({ active_version_id: undefined, resource: undefined, ...RULE_SEEN }), [], 'No version is in force, so it gives no value.'],
   ])('says so when %s', async (_, one, versions, text) => {
     open(`/decisions/${RULE}`, { rule: one, versions })
     expect(await screen.findByText(text)).toBeTruthy()
@@ -487,6 +493,7 @@ describe('nobody approves what they were not shown', () => {
   const UNSEEN = 'This names somebody or something you may not see, so the page cannot show you what would change, and you cannot approve it here.'
   /** Nothing is said where there is a yes. */
   const YES = ''
+  const untold = (field: string) => `It would change or take away what these fields hold, and you may not see what that is, or whether they hold anything: “${field}”. So you cannot approve it here.`
   const of = (...when: object[]) => tableOf(deny('line', { all: [asks('approve'), ...when] }), reads)
   const customer = (id: string) => ({ field: 'customer_id', eq: id })
 
@@ -516,6 +523,11 @@ describe('nobody approves what they were not shown', () => {
     expect([page.approve, page.why, exact()]).toEqual([true, YES, list])
   })
 
+  it('has the list open where more than one value of a line changes, for a person sees one and takes it for all', async () => {
+    const page = await shows(of({ field: 'discount_pct', gt: 10 }, { field: 'number', eq: 'x' }), of({ field: 'discount_pct', gt: 15 }, { field: 'number', eq: 'y' }))
+    expect([page.approve, exact()]).toEqual([true, ['when.all[1].gt: 10 → 15', 'when.all[2].eq: "x" → "y"']])
+  })
+
   it('has the count of what changes in sight, and the list behind it, where the words say it', async () => {
     await shows(of({ field: 'discount_pct', gt: 10 }), of({ field: 'discount_pct', gt: 15 }))
     const count = screen.getByRole('button', { name: 'Exactly: 1 value changes' })
@@ -530,6 +542,12 @@ describe('nobody approves what they were not shown', () => {
     await shows(tableOf(reads), tableOf(reads, over(10)))
     fireEvent.click(screen.getByRole('button', { name: 'Exactly as it is written' }))
     expect(exact()).toEqual(['{"key": "discount-over", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "in": ["approve"]}, {"field": "discount_pct", "gt": 10}]}}'])
+  })
+
+  it('has no yes for two they may not see who change places in one line, though it names the same two', async () => {
+    const either = (...ids: readonly [string, string]) => of({ any: [{ all: [{ field: '$actor.id', eq: ids[0] }, { field: 'discount_pct', gt: 1 }] }, { all: [{ field: '$actor.id', eq: ids[1] }, { field: 'discount_pct', gt: 2 }] }] })
+    const page = await shows(either(STRANGER, STRANGER_TOO), either(STRANGER_TOO, STRANGER))
+    expect([page.approve, page.why, exact().length]).toEqual([false, UNSEEN, 2])
   })
 
   it('two people they may not see are not one', async () => {
@@ -574,15 +592,14 @@ describe('nobody approves what they were not shown', () => {
     const fields = [...QUOTE_FIELDS, { name: 'extra', type: 'json' }]
     open(`/approval_requests/${REQUEST}`, { quote: quote({ _fields: fields, extra: { a: 1, b: 2 } }), requests: [request({ operation: 'patch_quote', input: { extra: { a: 3, b: null } } })] })
     expect((await drawn()).approve).toBe(true)
-    fireEvent.click(screen.getByRole('button', { name: 'Exactly: 2 values change' }))
     expect(exact()).toEqual(['extra.a: 1 → 3', 'extra.b: 2 → nothing'])
   })
 
-  const patch = (more: object = {}) => ({ _controls: { patch: { method: 'PATCH', href: `/quotes/${QUOTE}`, type: 'application/merge-patch+json', ...more } } })
+  const patch = (more: object = {}) => ({ _controls: seesAll(`/quotes/${QUOTE}`, more) })
   it('has none for a replace of what they may not see whether it is there, and says which; what an edit of theirs could name they see', async () => {
     const input = { number: 'Q-15', status: 'submitted', discount_pct: 15, customer_id: ACME }
     const asked = { requests: [request({ operation: 'update_quote', input })] }
-    const why = 'It would take away what these fields hold, and you may not see whether they hold anything: “Due at”. So you cannot approve it here.'
+    const why = untold('Due at')
     for (const [more, says] of [[{}, why], [patch({ writable: ['number'] }), why], [patch({ writable: ['number', 'due_at'] }), YES], [patch(), YES]] as const) {
       open(`/approval_requests/${REQUEST}`, { ...asked, quote: quote({ customer_id: ACME, ...more }) })
       const page = await drawn()
@@ -661,6 +678,132 @@ describe('nobody approves what they were not shown', () => {
     }
     expect(yes.given).toBeGreaterThan(15)
     expect(yes.taken).toBeGreaterThan(3)
+  })
+})
+
+describe('what this person is not told is not nothing', () => {
+  const NO_READ = 'You may not read all of what this is about, so you cannot approve it here.'
+  const untold = (field: string) => `It would change or take away what these fields hold, and you may not see what that is, or whether they hold anything: “${field}”. So you cannot approve it here.`
+  const [next, now] = [VERSIONS[0] ?? {}, VERSIONS[1] ?? {}]
+  const NOW_UNREAD = 'You may not read the version that is in force'
+  const NOT_ALL = 'You may not see all of this rule, so what'
+
+  describe.each<[string, Service, string, string]>([
+    ['the version in force has no table', { versions: [next, { ...now, table: undefined }] }, 'You may not read the version that is in force, so what would change cannot be shown, and you cannot approve it here.', NOW_UNREAD],
+    ['the rule has no version in force', { rule: rule({ active_version_id: undefined }), versions: VERSIONS }, 'You may not see all of this rule, so what would change cannot be shown, and you cannot approve it here.', NOT_ALL],
+    ['the rule has none, and what they may change of it leaves that out', { rule: rule({ active_version_id: undefined, _controls: seesAll(`/decisions/${RULE}`, { writable: ['description'] }) }), versions: VERSIONS }, 'You may not see all of this rule, so what would change cannot be shown, and you cannot approve it here.', NOT_ALL],
+    ['the rule does not say what it is of', { rule: rule({ resource: undefined }), versions: VERSIONS }, 'You may not see all of this rule, so what would change cannot be shown, and you cannot approve it here.', NOT_ALL],
+    ['the new version has no table', { versions: [{ ...next, table: undefined }, now] }, NO_READ, 'You may not read what this version says.'],
+  ])('%s, for them', (_, service, why, says) => {
+    const all = { rule: rule(), ...service }
+    it('has no yes on the request, which says why, and no line of a difference', async () => {
+      open(`/approval_requests/${REQUEST}`, { ...all, requests: [ofRule()] })
+      expect(await screen.findByText(why)).toBeTruthy()
+      expect(screen.queryByRole('button', { name: /^Approve/ })).toBeNull()
+      expect(main()).toContain(says)
+      expect(main()).not.toMatch(/There is no such line|stays? as|Exactly/)
+    })
+    it('is said on the page of the version and in the question before it is put in force', async () => {
+      open(`/decision_versions/${THIRD}`, { ...all, rule: { ...all.rule, _controls: { ...(all.rule['_controls'] ?? {}), activate } } })
+      expect((await screen.findAllByText((text) => text.startsWith(says))).length).toBeGreaterThan(0)
+      expect(main()).not.toMatch(/There is no such line|stays? as|Exactly/)
+      fireEvent.click(await screen.findByRole('button', { name: /^(Put in force|Go back to this)…$/ }))
+      const question = await screen.findByRole('alertdialog')
+      expect(question.textContent).toContain(says)
+      expect(question.textContent).not.toMatch(/There is no such line|Exactly/)
+    })
+  })
+
+  it('a rule whose mask hides nothing and that has no version in force has nothing in force: every line is new, and there is a yes', async () => {
+    open(`/approval_requests/${REQUEST}`, { rule: rule({ active_version_id: undefined, ...RULE_SEEN }), versions: VERSIONS, requests: [ofRule()] })
+    const page = await drawn()
+    expect([page.approve, page.now.includes('There is no such line')]).toEqual([true, true])
+  })
+
+  it.each(['input', 'record_id', 'record_version', 'operation', 'resource', 'authors', 'status', 'expires_at'])('a request read without its %s has no yes, and says that not all of it may be read', async (name) => {
+    open(`/approval_requests/${REQUEST}`, { quote: quote(), requests: [request({ operation: 'patch_quote', input: { discount_pct: 90 }, [name]: undefined })] })
+    expect(await screen.findByText(NO_READ)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^(Approve|Reject)/ })).toBeNull()
+    expect(main()).not.toContain('nothing → 90')
+  })
+
+  it('a request that makes a record has none, and a yes', async () => {
+    open(`/approval_requests/${REQUEST}`, { requests: [request({ operation: 'create_quote', record_id: undefined, record_version: undefined, input: { number: 'Q-16' } })] })
+    expect((await drawn()).approve).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: /^Exactly/ }))
+    expect(exact()).toEqual(['number: nothing → "Q-16"'])
+  })
+
+  it('a request and a vote are always somebody’s, and nothing else is the app’s when it has the kind of a maker', async () => {
+    open(`/approval_requests/${REQUEST}`, { quote: quote(), requests: [request({ created_by: undefined })], votes: [{ id: uuid(50), approval_request_id: REQUEST, verdict: 'reject', by_author: false, created_at: NOW }] })
+    await waitFor(() => { expect(main()).toContain('Asked by somebody you may not see') })
+    expect((await part('Votes')).textContent).toContain('Somebody you may not see rejected it')
+    for (const [kind, text] of [['person', 'somebody you may not see'], [undefined, 'the app itself']] as const) {
+      cleanup()
+      open(`/decision_versions/${THIRD}`, { rule: rule(), versions: [{ ...next, created_by: undefined, created_kind: kind }, now] })
+      await waitFor(() => { expect(main()).toContain(`Written by ${text}`) })
+    }
+  })
+
+  it.each<[string, object, Json, string, readonly string[]]>([
+    ['a hidden value that is replaced', { discount_pct: undefined }, { discount_pct: 20 }, 'Discount pct', ['discount_pct: nothing, or a value you may not see → 20']],
+    ['an edit that is merged into a hidden value, and takes a member of it away', { _fields: [...QUOTE_FIELDS, { name: 'extra', type: 'json' }] }, { extra: { a: 1, b: { c: null } } }, 'Extra', ['extra: nothing, or a value you may not see → {"a": 1, "b": {"c": null}}']],
+  ])('%s is not said to be nothing, and there is no yes', async (_, more, input, field, list) => {
+    open(`/approval_requests/${REQUEST}`, { quote: quote(more), requests: [request({ operation: 'patch_quote', input })] })
+    const page = await drawn()
+    expect([page.approve, page.why]).toEqual([false, untold(field)])
+    expect(main()).toContain('instead of nothing, or a value you may not see')
+    fireEvent.click(screen.getByRole('button', { name: 'Exactly: 1 value changes' }))
+    expect(exact()).toEqual(list)
+  })
+
+  it('a secret that is taken away is not a new one', async () => {
+    open(`/approval_requests/${REQUEST}`, { quote: quote(), requests: [request({ operation: 'patch_quote', input: { code: null } })] })
+    expect((await drawn()).approve).toBe(true)
+    expect((await part('What is asked for')).textContent).toContain('Codenothing: what is there now, if there is anything, is taken away')
+    fireEvent.click(screen.getByRole('button', { name: 'Exactly: 1 value changes' }))
+    expect(exact()).toEqual(['code: nothing, or a value you may not see → null'])
+    expect(main()).not.toContain('a new value')
+  })
+
+  it('whoever approves reads what the service says of an action that sets nothing, and what a delete takes with it, as whoever does it', async () => {
+    const more = [{ id: 'pay_quote', name: 'pay', resource: 'quote', path: '/quotes/{id}/pay', description: 'Sends the money to the bank now.' }, { id: 'delete_quote', name: 'delete', resource: 'quote', path: '/quotes/{id}', description: 'delete a quote' }]
+    const answers = (a: Asked) => (a.path === '/catalogue.json' ? { body: { ...CATALOGUE, operations: [...CATALOGUE.operations, ...more] } } : undefined)
+    open(`/approval_requests/${REQUEST}`, { quote: quote(), requests: [request({ operation: 'pay_quote' })], answers })
+    expect(await screen.findByText('Sends the money to the bank now.')).toBeTruthy()
+    const belongs = 'What belongs to it may be deleted with it, and a restore does not bring that back.'
+    for (const [links, there] of [[{ quote_lines: { href: `/quote_lines?quote_id=${QUOTE}` } }, true], [{}, false]] as const) {
+      cleanup()
+      open(`/approval_requests/${REQUEST}`, { quote: quote({ _links: { self: { href: `/quotes/${QUOTE}` }, ...links } }), requests: [request({ operation: 'delete_quote' })], answers })
+      expect(await screen.findByText(/^It goes out of every list/)).toBeTruthy()
+      expect([screen.queryByText(belongs) !== null, screen.queryByText('delete a quote')]).toEqual([there, null])
+    }
+  })
+
+  it('the question before a version is put in force takes no yes until what would change is there', async () => {
+    let give: () => void = () => undefined
+    const asked = new Promise<undefined>((settle) => { give = () => { settle(undefined) } })
+    // (the names of the fields, which the words are made with, are on their way)
+    const answers = (a: Asked) => (a.path === '/catalogue.json' ? asked.then(() => ({ body: CATALOGUE })) : undefined)
+    open(`/decision_versions/${THIRD}`, { rule: rule({ _controls: { activate } }), versions: VERSIONS, answers })
+    fireEvent.click(await screen.findByRole('button', { name: 'Put in force…' }))
+    const yes = within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Put in force' })
+    await new Promise((settle) => { setTimeout(settle, 800) }) // (longer than a dialog waits to be read)
+    expect(yes.getAttribute('aria-disabled')).toBe('true')
+    give()
+    await waitFor(() => { expect(yes.getAttribute('aria-disabled')).toBe('false') })
+    expect(screen.getByRole('alertdialog').textContent).toContain('is above 15')
+  })
+
+  it('has the focus on the page once the button that approved is gone', async () => {
+    const votes: Json[] = []
+    const answers = (a: Asked) => (a.path === '/approvals' && a.init.method === 'GET' && votes.length > 0 ? new Promise<Answer>((settle) => { setTimeout(() => { settle(collectionOf('/approvals', VOTE_FIELDS, votes, undefined, mayVote)) }, 50) }) : undefined)
+    open(`/approval_requests/${REQUEST}`, { quote: quote(), requests: [request()], answers, write: () => { votes.push({ id: uuid(50), approval_request_id: REQUEST, verdict: 'approve', by_author: false, created_at: NOW, created_by: ME }); return { status: 201, body: { id: uuid(50), _links: {} } } } })
+    const yes = await screen.findByRole('button', { name: 'Approve' })
+    yes.focus()
+    fireEvent.click(yes)
+    expect(await screen.findByText('You approved it.')).toBeTruthy()
+    await waitFor(() => { expect(document.activeElement?.hasAttribute('data-home')).toBe(true) })
   })
 })
 

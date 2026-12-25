@@ -6,12 +6,13 @@
 import { UserCheck } from 'lucide-react'
 import { type ReactNode, use, useMemo, useState } from 'react'
 import { t } from '../i18n'
-import { type Action, type RuleChange, actionsOf } from '../logic/actions'
+import { type Action, actionsOf } from '../logic/actions'
 import { MeContext } from '../logic/actors'
 import { type Asked, REQUESTS, askAction, askedOf, createOf, isFor, isOpen, labelOfWaiting, waitsOf } from '../logic/approvals'
 import { useHypermedia } from '../logic/client'
 import { formatValue, textOf } from '../logic/fields'
 import { useLoad } from '../logic/load'
+import type { changeOfVersion } from '../logic/rule-read'
 import { type Target, runnerOf } from '../logic/run'
 import { type Approvable, type Control, type Doc, type Hypermedia, type WriteMethod, isWrite, link } from '../sdk'
 import { Link } from './link'
@@ -147,7 +148,7 @@ export function RecordWaits({ target }: { target: Target }) {
 }
 
 /** The action that puts a version of a rule in force, or goes back to one, as it is asked. */
-export function activateAction(control: Control<WriteMethod>, { version, title, back, change, then }: { version: string; title: string; back: boolean; /** Undefined when this person may not read the version in force. */ change: RuleChange | undefined; then: () => void }): Action {
+export function activateAction(control: Control<WriteMethod>, { version, title, back, change, then }: { version: string; title: string; back: boolean; change: ReturnType<typeof changeOfVersion>; then: () => void }): Action {
   return {
     name: 'activate',
     label: t(back ? 'rule.go-back' : 'rule.activate'),
@@ -156,7 +157,7 @@ export function activateAction(control: Control<WriteMethod>, { version, title, 
     asks: true,
     removes: false,
     body: { active_version_id: version },
-    says: { title: t(back ? 'rule.ask-back' : 'rule.ask-activate', { name: title }), yes: t(back ? 'rule.go-back' : 'rule.activate'), done: t('rule.activated', { name: title }), lines: [t('rule.ask-what'), ...(change === undefined ? [t('rule.unread')] : [])], ...(change === undefined ? {} : { change }) },
+    says: { title: t(back ? 'rule.ask-back' : 'rule.ask-activate', { name: title }), yes: t(back ? 'rule.go-back' : 'rule.activate'), done: t('rule.activated', { name: title }), lines: [t('rule.ask-what'), ...(typeof change === 'string' ? [t(`rule.${change}`)] : [])], ...(typeof change === 'string' ? {} : { change }) },
     then,
   }
 }

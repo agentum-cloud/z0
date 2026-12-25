@@ -17,8 +17,10 @@ export interface Leaf {
   readonly after?: unknown
   /** The two are the keys of a list, which stand in another order. */
   readonly order?: true
-  /** The value is one that nobody may see again. */
+  /** The new value is one that nobody may see again. */
   readonly sealed?: true
+  /** Whether there is a value now is not told. */
+  readonly unsure?: true
 }
 
 /** The lists whose records go by a name of their own, and the member that has it. */

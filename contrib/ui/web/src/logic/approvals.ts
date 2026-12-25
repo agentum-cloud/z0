@@ -8,7 +8,7 @@ import { t } from '../i18n'
 import { type Approvable, type Control, type Doc, type FieldDoc, type WriteMethod, canonicalJson, isWrite } from '../sdk'
 import type { Action } from './actions'
 import { versionOf } from './changes'
-import { type Name, member, spaced, textOf, textOfName, words } from './fields'
+import { type Name, isTold, member, spaced, textOf, textOfName, words } from './fields'
 import { HOLDS_VERSIONS } from './words'
 
 /** The lists of the service that hold them: core's own, the same in every app. */
@@ -34,7 +34,12 @@ export interface Asked {
   readonly at: string
   readonly until: string
   readonly status: string
+  /** Something of it is hidden from this person: it is not empty, for a request has every part that it is made of. */
+  readonly untold: boolean
 }
+
+/** What every request has, whatever it asks for. */
+const PARTS = ['operation', 'resource', 'input', 'authors', 'status', 'expires_at']
 
 export function askedOf(doc: Doc): Asked {
   const [input, authors, version, record] = [member(doc, 'input'), member(doc, 'authors'), member(doc, 'record_version'), textOf(doc, 'record_id')]
@@ -51,6 +56,7 @@ export function askedOf(doc: Doc): Asked {
     at: textOf(doc, 'created_at'),
     until: textOf(doc, 'expires_at'),
     status: textOf(doc, 'status'),
+    untold: PARTS.some((name) => !isTold(doc, name)) || (record !== '' && !isTold(doc, 'record_version')),
   }
 }
 
@@ -59,6 +65,7 @@ export const isOpen = ({ status, until }: Asked, now = Date.now()): boolean => s
 
 /** Why nobody may vote on a request any more; undefined while they may. */
 export function overOf(asked: Asked, now = Date.now()): string | undefined {
+  if (!isTold(asked.doc, 'status') || !isTold(asked.doc, 'expires_at')) return undefined
   if (asked.status === 'used') return t('approval.over-used')
   if (asked.status === 'cancelled') return t('approval.over-cancelled')
   return isOpen(asked, now) ? undefined : t('approval.over-late')
@@ -80,7 +87,8 @@ export const voteOf = (doc: Doc): Vote => ({ doc, by: textOf(doc, 'created_by'),
 export const ACTIVATE = 'activate'
 export const isActivate = (resource: string, name: string): boolean => name === ACTIVATE && HOLDS_VERSIONS.has(resource)
 
-const OWN = ['create', 'update', 'patch', 'delete', 'restore', 'erase'] as const
+/** What z0 does to a record of any resource; every other operation is an action of the application, which has words of its own for it. */
+export const OWN: readonly string[] = ['create', 'update', 'patch', 'delete', 'restore', 'erase']
 /** What an action is called: z0's own by its word, and one of the application by its name, which is marked as a name when it is one of those words. */
 function calledAction(name: string): string {
   if (OWN.some((own) => own === name)) return t(`approval.do-${name}`)
@@ -90,6 +98,7 @@ function calledAction(name: string): string {
 
 /** What a request asks for, as a question: "Approve quote “Two tables”?", "Put a version of “Quotes” in force?". `called` is the name of the record; undefined while nobody can say it. */
 export function questionOf({ resource, operation }: Pick<Asked, 'resource' | 'operation'>, name: string, called: Name | undefined): string {
+  if (operation === '' || resource === '') return t('approval.question-unread')
   const one = spaced(resource)
   if (isActivate(resource, name)) return t('approval.question-version', { name: called !== undefined ? `“${textOfName(called)}”` : resource === 'decision' ? t('rule.one') : t('words.a', { one }) })
   if (name === 'create') return t('approval.question-create', { one })

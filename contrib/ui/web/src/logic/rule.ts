@@ -113,12 +113,12 @@ export function changeOf(before: unknown, after: unknown, resource: string | und
 }
 
 /** What a line that changes says, side by side, for the one place that knows whether a person has been shown it (shown.ts): the row, and what each input in it is. */
-export function pairOf({ before, after, place }: Changed, names: Names): Pair {
+export function pairOf({ before, after, place, leaves }: Changed, names: Names): Pair {
   const side = (row: RowWords | undefined, more: readonly Phrase[] = []) => (row === undefined ? undefined : sideOf([[row.effect], row.words, ...more, ...row.notes.flatMap((note) => [[note.said], note.words])], names))
-  return { now: side(before), after: side(after, place === undefined ? [] : [[place]]) }
+  return { now: side(before), after: side(after, place === undefined ? [] : [[place]]), leaves }
 }
 /** The same of one of the rest. */
-export const pairOfRest = ({ before, after }: Rest, names: Names): Pair => ({ now: sideOf([before], names), after: sideOf([after], names) })
+export const pairOfRest = ({ before, after, leaves }: Rest, names: Names): Pair => ({ now: sideOf([before], names), after: sideOf([after], names), leaves })
 
 /** The inputs that both sides call by their name and that are not the same in them. */
 function differing(before: RowWords | undefined, after: RowWords | undefined): readonly (readonly [Note, Note])[] {
