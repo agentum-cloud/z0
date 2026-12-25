@@ -13,6 +13,12 @@ export function member(doc: object, name: string): unknown {
   return Object.hasOwn(doc, name) ? Reflect.get(doc, name) : undefined
 }
 
+/** A member of a record that is a text; the empty one when it is none, or is not there. */
+export function textOf(doc: object, name: string): string {
+  const value = member(doc, name)
+  return typeof value === 'string' ? value : ''
+}
+
 /** The `id` of a record, when its document has one. */
 export function idOf(doc: object): string | undefined {
   const id = member(doc, 'id')
@@ -25,9 +31,12 @@ export function hasMember(doc: object, name: string): boolean {
 
 const SHORT_FORMS: ReadonlyMap<string, string> = new Map(Object.entries(shortForms))
 
-/** `purchase_order_id` as "Purchase order id": the words of a name that has no label, a short form as people write it ("API keys"). The menu has the same (menu.go). */
+/** A name as words inside a sentence: `purchase_order` is "purchase order", `api_key` "API key". The menu has the same (menu.go). */
+export const spaced = (name: string): string => name.split('_').map((word) => SHORT_FORMS.get(word) ?? word).join(' ')
+
+/** `purchase_order_id` as "Purchase order id": the words of a name that has no label, a short form as people write it ("API keys"). */
 export function words(name: string): string {
-  const text = name.split('_').map((word) => SHORT_FORMS.get(word) ?? word).join(' ')
+  const text = spaced(name)
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 

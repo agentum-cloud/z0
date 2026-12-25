@@ -31,7 +31,8 @@ describe('t', () => {
   })
 
   it('keeps the keys of the catalogue in one shape: area.name, with a plural suffix where a count is shown', () => {
-    for (const key of Object.keys(en)) expect(key).toMatch(/^[a-z]+(\.[a-z-]+){1,2}(_one|_other)?$/)
+    // (the words of a rule are looked up by the names of its grammar, which have underscores)
+    for (const key of Object.keys(en)) expect(key).toMatch(/^(words\.[a-z_-]+|[a-z]+(\.[a-z-]+){1,2}(_one|_other)?)$/)
   })
 })
 

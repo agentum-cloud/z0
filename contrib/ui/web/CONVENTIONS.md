@@ -51,7 +51,8 @@ reviewer. A change that needs an exception writes the reason next to the code an
 | Concern | Place |
 |---|---|
 | network, hypermedia, drafts, problems | the package `@agentum-cloud/z0-sdk` in `packages/sdk` (the only code that calls `fetch`; imports nothing of ours and no React) |
-| widgets, pages and slots by name | the registry (`src/registry.ts`) |
+| widgets, pages and slots by name, and the resources that have a view of their own | the registry (`src/registry.ts`) |
+| a rule in words | `src/logic/words.ts`: a shape of the grammar it does not know is shown as it is written, so a new one is a case there and a sentence of the catalogue |
 | colours, radii, fonts, spacing | the theme: CSS variables (tokens) and Tailwind's names for them |
 | text the person reads | the i18n catalogue (`t(key)`); English is the default; no language is written in code |
 | routing, layout, menus | one router, one shell, menus from the page config |
