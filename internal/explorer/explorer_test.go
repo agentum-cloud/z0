@@ -179,7 +179,7 @@ func TestAControlThatNamesItsFieldsDrawsThoseAndStartsThemEmpty(t *testing.T) {
 func TestAHighImpactControlAsksBeforeItRuns(t *testing.T) {
 	t.Parallel()
 	page := string(pageHTML)
-	ask := `if (c.high_impact === true && !confirm(name + " (" + c.method + " " + c.href + ") pays, deletes or sends outside. Run it?")) return;`
+	ask := `if (c.high_impact === true && !confirm(name + " (" + c.method + " " + c.href + ") is high impact. " + (c.description ? c.description + " " : "") + "Run it?")) return;`
 	send := `const r = await send(c.method, href,`
 	i, j := strings.Index(page, ask), strings.Index(page, send)
 	if i < 0 || j < 0 || i > j {

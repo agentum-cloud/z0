@@ -6,7 +6,9 @@ package rest
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -191,6 +193,61 @@ func TestAnOverrideIsAnActionMarkedServed(t *testing.T) {
 	r.Actions[0].Served = nil
 	if _, err := Handler([]model.Resource{r}, testdb.NewStore(t, r), serve); err == nil {
 		t.Error("a route was mounted on an action whose row says that the engine serves it")
+	}
+}
+
+// What a control says of its row besides how it is sent: that a write takes no key (sent again, it is done again), never of a read, and the words of an
+// action that has some.
+func TestAControlSaysWhatItsRowSays(t *testing.T) {
+	t.Parallel()
+	r := overrideJob()
+	r.Actions = append(r.Actions, model.Action{Name: "seal", Comment: "The job is sealed."})
+	r.Fields = append(r.Fields, model.Field{Name: "scan", Type: model.File, Optional: true, MaxSize: 9, Accept: []string{"application/pdf"}})
+	r.Reads = []model.ReadOp{{Name: "weigh"}}
+	said := map[string]string{}
+	for _, op := range operations(r) {
+		c := control(op, "/x")
+		if v, has := c["idempotent"]; has {
+			said[op.Name] += fmt.Sprintf("idempotent %v", v)
+		}
+		if v, has := c["description"]; has {
+			said[op.Name] += fmt.Sprint(v)
+		}
+	}
+	if want := map[string]string{"go": "idempotent false", "seal": "The job is sealed.", "upload_scan": "idempotent false"}; !maps.Equal(said, want) {
+		t.Errorf("the controls say %v, want %v", said, want)
+	}
+}
+
+// The OpenAPI operation of an action that a module serves has the headers of its row and its high impact beside what the module says: If-Match with its
+// two refusals where a control carries it, and none of them for a step of a page, whose version no document gives.
+func TestTheOperationOfAnOverrideSaysWhatItsRowSays(t *testing.T) {
+	t.Parallel()
+	for _, noControl := range []bool{false, true} {
+		r := overrideJob()
+		r.Actions[0].HighImpact, r.Actions[0].Served = true, &model.Served{NoControl: noControl}
+		row := goRow(t, r)
+		b, err := OpenAPI([]model.Resource{r}, WithOverride(row.ID, http.NotFoundHandler(), map[string]any{"responses": map[string]any{"202": map[string]any{"description": "taken"}}}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Paths map[string]map[string]json.RawMessage
+		}
+		unmarshal(t, b, &doc)
+		var op struct {
+			High       bool `json:"x-z0-high-impact"`
+			Parameters []struct{ Name string }
+			Responses  map[string]any
+		}
+		unmarshal(t, doc.Paths["/jobs/{id}/go"]["post"], &op)
+		header := slices.ContainsFunc(op.Parameters, func(p struct{ Name string }) bool { return p.Name == "If-Match" })
+		if want := !noControl; !op.High || header != want || (op.Responses["412"] != nil) != want || (op.Responses["428"] != nil) != want || op.Responses["202"] == nil || row.Version != want || slices.Contains(row.Errors, model.CodePreconditionRequired) != want {
+			t.Errorf("no control %v: the operation %+v and the row %+v", noControl, op, row.Operation)
+		}
+		if !slices.Contains(row.Errors, model.CodeInvalidHeader) { // of an Idempotency-Key
+			t.Errorf("no control %v: the errors are %v", noControl, row.Errors)
+		}
 	}
 }
 

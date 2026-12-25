@@ -497,7 +497,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Compensate flow run */
+        /**
+         * Compensate flow run
+         * @description What the run has done is undone, the last step first, where the flow says how. A step for which it does not say stays done. The run does not go on afterwards.
+         */
         post: operations["compensate_flow_run"];
         delete?: never;
         options?: never;
@@ -630,7 +633,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Terminate flow run */
+        /**
+         * Terminate flow run
+         * @description The run ends here for good. What it has done stays done: nothing is undone.
+         */
         post: operations["terminate_flow_run"];
         delete?: never;
         options?: never;

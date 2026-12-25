@@ -95,8 +95,10 @@ func (flowRun) Actions() []Action {
 		Act(fl.ActionRetry).Sets("status", fl.RunRunning).From(fl.RunIncident),
 		Act(fl.ActionPause).Sets("status", fl.RunPaused).From(fl.RunRunning),
 		Act(fl.ActionResume).Sets("status", fl.RunRunning).From(fl.RunPaused),
-		Act(fl.ActionCompensate).Sets("status", fl.RunCompensating).From(fl.RunRunning, fl.RunIncident, fl.RunPaused).HighImpact(),
-		Act(fl.ActionTerminate).Sets("status", fl.RunTerminated).From(fl.RunRunning, fl.RunIncident, fl.RunPaused).HighImpact(),
+		Act(fl.ActionCompensate).Sets("status", fl.RunCompensating).From(fl.RunRunning, fl.RunIncident, fl.RunPaused).HighImpact().
+			Comment("What the run has done is undone, the last step first, where the flow says how. A step for which it does not say stays done. The run does not go on afterwards."),
+		Act(fl.ActionTerminate).Sets("status", fl.RunTerminated).From(fl.RunRunning, fl.RunIncident, fl.RunPaused).HighImpact().
+			Comment("The run ends here for good. What it has done stays done: nothing is undone."),
 		Act(fl.ActionSettle).Input(fl.FieldSettlement),
 	}
 }

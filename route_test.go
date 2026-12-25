@@ -1136,8 +1136,7 @@ func TestTheControlOfARouteIsWhatTheRouteSays(t *testing.T) {
 	}
 }
 
-// No flow calls the route of an action: a step that lost its answer is sent again under its key, and the route takes none. The save says so, where
-// before the run stopped at the 400.
+// No flow calls the route of an action: a step that lost its answer is sent again under its key, and the route takes none. The save says so.
 func TestAFlowCallsNoRouteOfAnAction(t *testing.T) {
 	t.Parallel()
 	seal := Route{Method: "POST", Path: "/mailbags/{id}/seal", ID: "seal_mailbag", Status: 204, Handler: text("sealed")}

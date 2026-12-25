@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
 // ownSteps are the actions of a user that are steps of a page or a program for the person's own account (a password, a code, a passkey, a link):
@@ -48,6 +50,9 @@ func TestTheControlsOfAUserWorkAsTheyStand(t *testing.T) {
 		if asks := ctl["high_impact"] == true; asks != (action != "enable") {
 			t.Errorf("the control %s: high_impact %v", action, ctl["high_impact"])
 		}
+		if says, _ := ctl["description"].(string); !strings.HasPrefix(says, "The") { // They ..., Their ...: to a person, of the user
+			t.Errorf("the control %s says to the person: %q", action, says)
+		}
 		var hdr []string
 		headers, _ := ctl["headers"].(map[string]any)
 		for name, v := range headers {
@@ -59,6 +64,89 @@ func TestTheControlsOfAUserWorkAsTheyStand(t *testing.T) {
 		if c, out, _ := o.r.do(t, "POST", ctl["href"].(string), o.bobTok, "", hdr...); c != acted(action) {
 			t.Errorf("%s as its control says: %d %v, want %d", action, c, out, acted(action))
 		}
+	}
+}
+
+// shippedAdmin is the shipped rows of an administrator of the users (testdata/tables.json), who is bob here.
+func (o *offboard) shippedAdmin() []string {
+	var rows []string
+	for _, key := range []string{"admin-offboards", "admin-enables"} {
+		rows = append(rows, strings.ReplaceAll(identity.ShippedRow("user", key), "00000000-0000-4000-8000-0000000000ad", o.bob))
+	}
+	return rows
+}
+
+// Under the shipped rows an account that is not disabled does not offer "enable", which would change nothing; a disabled one does, it runs, and is gone
+// again.
+func TestEnableIsOfferedOnADisabledAccountAlone(t *testing.T) {
+	t.Parallel()
+	o := newOffboard(t)
+	o.rows(t, o.shippedAdmin()...)
+	offered := func() string {
+		all := slices.Sorted(maps.Keys(o.r.controlsOf(t, o.bobTok, o.ann)))
+		return strings.Join(slices.DeleteFunc(all, func(name string) bool { return !strings.Contains("disable enable end_sessions reset_factors", name) }), " ")
+	}
+	if got := offered(); got != "disable end_sessions reset_factors" {
+		t.Errorf("an account that is enabled offers %q", got)
+	}
+	if c := o.act(t, o.bobTok, o.ann, "enable"); c != 403 {
+		t.Errorf("enable of an account that is enabled: %d, want 403", c)
+	}
+	if c := o.act(t, o.bobTok, o.ann, "disable"); c != 200 {
+		t.Fatalf("disable: %d", c)
+	}
+	if got := offered(); got != "disable enable end_sessions reset_factors" {
+		t.Errorf("an account that is disabled offers %q", got)
+	}
+	if c := o.act(t, o.bobTok, o.ann, "enable"); c != 200 {
+		t.Errorf("enable of a disabled account: %d, want 200", c)
+	}
+	if got := offered(); got != "disable end_sessions reset_factors" {
+		t.Errorf("an account that was enabled again offers %q", got)
+	}
+}
+
+// A factor reset names the version of the record, as its control and the OpenAPI document say: a press on an old page does not remove what the person has
+// set up since. Without a version it is 428 and with another one 412; the rows answer first; and nothing is written.
+func TestAFactorResetIsOfTheVersionThatWasSeen(t *testing.T) {
+	t.Parallel()
+	o := newOffboard(t)
+	o.r.confirmed(t, o.annTok)
+	path := "/users/" + o.ann + "/reset_factors"
+	reset := func(tok, body string, hdr ...string) (int, any) {
+		c, out, _ := o.r.do(t, "POST", path, tok, body, hdr...)
+		return c, out["code"]
+	}
+	seen := o.r.controlsOf(t, o.bobTok, o.ann)["reset_factors"]["headers"].(map[string]any)["If-Match"].(string)
+	for name, tag := range map[string]string{"none": "", "*": "*"} {
+		if c, code := reset(o.bobTok, "", "If-Match", tag); c != 428 || code != "precondition_required" {
+			t.Errorf("a reset with the If-Match %s: %d %v, want 428", name, c, code)
+		}
+	}
+	for _, tag := range []string{`"999.z0"`, `W/` + seen, strings.Trim(seen, `"`), seen + `, "999.z0"`} {
+		if c, code := reset(o.bobTok, "", "If-Match", tag); c != 412 || code != "precondition_failed" {
+			t.Errorf("a reset with the If-Match %s: %d %v, want 412", tag, c, code)
+		}
+	}
+	for _, body := range []string{`{"factors_reset_at":"2001-01-01T00:00:00Z"}`, `{"factors_reset_at":null}`, `{"disabled_at":null}`, `[]`} {
+		if c, _ := reset(o.bobTok, body, "If-Match", seen); c != 400 {
+			t.Errorf("a reset with the body %s: %d, want 400", body, c)
+		}
+	}
+	if c, _ := reset(o.annTok, "", "If-Match", `"999.z0"`); c != 403 { // no word of the version to one who may not
+		t.Errorf("a reset by one the rows refuse, with another version: %d, want 403", c)
+	}
+	o.unreset(t, 0, 0)
+	if c, code := reset(o.bobTok, "", "If-Match", seen); c != 204 {
+		t.Fatalf("a reset of the version that was seen: %d %v", c, code)
+	}
+	_, tk := o.r.login(t, "ann@example.com", annPassword)
+	o.r.confirmed(t, s(tk, "access_token"))
+	if c, code := reset(o.bobTok, "", "If-Match", seen); c != 412 || code != "precondition_failed" {
+		t.Errorf("the same press again, after the person has a new factor: %d %v, want 412", c, code)
+	}
+	if n := o.r.count(t, `SELECT count(*) FROM mfa WHERE user_id = '`+o.ann+`' AND identity.factor_on(user_id)`); n != 1 {
+		t.Error("the new factor is gone")
 	}
 }
 
@@ -113,6 +201,14 @@ func TestEveryActionOfAUserSaysAlikeWhetherItTakesAKey(t *testing.T) {
 		}
 		spec, _ := doc["paths"].(map[string]any)[path].(map[string]any)["post"].(map[string]any)
 		params, _ := json.Marshal(spec["parameters"])
+		headers, _ := controls[name]["headers"].(map[string]any)
+		names := headers["If-Match"] != nil // the control names the version: so do the catalogue and OpenAPI, and nothing else does
+		if op["if_match"] != names && (controls[name] != nil || !takes) || strings.Contains(string(params), "If-Match") != (op["if_match"] == true) || slices.Contains(errs, any("precondition_required")) != (op["if_match"] == true) {
+			t.Errorf("%s: the control names the version: %v, the catalogue says %v with the errors %v, and OpenAPI %s", name, names, op["if_match"], errs, params)
+		}
+		if (spec["x-z0-high-impact"] == true) != (op["effect"] == "high_impact") {
+			t.Errorf("%s: the catalogue says %v, and OpenAPI high impact %v", name, op["effect"], spec["x-z0-high-impact"])
+		}
 		if strings.Contains(string(params), "Idempotency-Key") != takes {
 			t.Errorf("%s: the route takes a key: %v, its parameters in OpenAPI are %s", name, takes, params)
 		}

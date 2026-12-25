@@ -1490,7 +1490,7 @@ func (DossierOwner) Fields() []Field { return []Field{String("name").Title()} }
 
 func (Dossier) Actions() []Action {
 	return []Action{
-		Act("pay").Sets("status", "paid").From("open").HighImpact(),
+		Act("pay").Sets("status", "paid").From("open").HighImpact().Comment("The dossier is paid, and nobody can take that back."),
 		Act("void").Sets("status", "void").From("open", "paid").Input("note"),
 	}
 }
@@ -1596,7 +1596,7 @@ func TestTheMembersOfFieldsAndControlsArePinned(t *testing.T) {
 			t.Errorf("no field of the two documents carries %q: the test resource lost the declaration that gives it", want)
 		}
 	}
-	for _, want := range []string{"high_impact", "idempotent", "sets", "writable", "headers", "fields", "type"} {
+	for _, want := range []string{"description", "high_impact", "idempotent", "sets", "writable", "headers", "fields", "type"} {
 		if !controls[want] {
 			t.Errorf("no control of the two documents carries %q: the test resource lost the declaration that gives it", want)
 		}

@@ -824,7 +824,7 @@ func (r *Runner) call(run map[string]any, tag string, def any, steps []fl.Step, 
 		at = fl.DecidedAt(row)
 	}
 	op, res, found := r.Engine.Ops.Find(s.Operation)
-	if !found {
+	if !found || op.Writes && !op.Idempotent { // a write that takes no key now (a route serves the action since the row was made) could be done twice: it is not the operation of the flow any more
 		if row != nil { // made before: it may have been sent, so its row stays as it is
 			return false, r.incident(tag, fl.IncidentOperationGone, s.ID)
 		}

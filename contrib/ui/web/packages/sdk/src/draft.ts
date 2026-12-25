@@ -12,7 +12,10 @@ export class DraftChangedError extends Error {
   }
 }
 
-/** A second try of a control whose route takes no key (`idempotent: false`): it would be done again. Read the record, and make a new draft when it is still wanted. */
+/**
+ * A second try of a control whose route takes no key (`idempotent: false`), after it was done or its answer was lost: it would be done again. Read the record,
+ * and make a new draft when it is still wanted.
+ */
 export class SentOnceError extends Error {
   constructor() {
     super('this control takes no key: sent again, it is done again. Read the record first; a new draft is a new change')
@@ -34,6 +37,11 @@ export class Draft {
     if (!keyed && this.#request === request) throw new SentOnceError()
     this.#request ??= request
     if (this.#request !== request) throw new DraftChangedError()
+  }
+
+  /** Lets go of the request, which the service has refused with nothing done: `run` calls it for one that went with no key, so that the draft may be sent again. */
+  free(): void {
+    this.#request = undefined
   }
 }
 

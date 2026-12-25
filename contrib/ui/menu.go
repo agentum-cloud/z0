@@ -4,7 +4,10 @@
 package ui
 
 import (
+	"cmp"
 	"context"
+	_ "embed" // the short forms
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -87,8 +90,26 @@ func (u *UI) systemOf(api http.Handler) func(*http.Request) []menuEntry {
 	}
 }
 
-// spaced is a name as words in a sentence: "purchase_order" is "purchase order".
-func spaced(name string) string { return strings.ReplaceAll(name, "_", " ") }
+// shortForms are the words that are written in their own way, "api" as "API": one list, which the page reads too (words of web/src/logic/fields.ts).
+//
+//go:embed web/src/locales/short-forms.json
+var shortFormsFile []byte
+
+var shortForms = sync.OnceValue(func() (forms map[string]string) {
+	if err := json.Unmarshal(shortFormsFile, &forms); err != nil {
+		panic(err) // a fault of the build: the file is in the module
+	}
+	return forms
+})
+
+// spaced is a name as words in a sentence: "purchase_order" is "purchase order" and "api_key" is "API key".
+func spaced(name string) string {
+	words := strings.Split(name, "_")
+	for i, w := range words {
+		words[i] = cmp.Or(shortForms()[w], w)
+	}
+	return strings.Join(words, " ")
+}
 
 // readable makes a plural a person can read in a menu: "purchase_orders" is "Purchase orders".
 func readable(plural string) string {

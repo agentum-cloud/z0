@@ -20,7 +20,7 @@ type Effect string
 const (
 	EffectRead       Effect = Effect(model.EffectRead)       // it changes nothing
 	EffectWrite      Effect = Effect(model.EffectWrite)      // it changes records of the application
-	EffectHighImpact Effect = Effect(model.EffectHighImpact) // an action declared HighImpact: it pays, deletes or sends outside
+	EffectHighImpact Effect = Effect(model.EffectHighImpact) // an action declared HighImpact: a client asks its person first
 )
 
 // Result is what an [Operation] answers with on success.

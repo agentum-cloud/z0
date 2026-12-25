@@ -90,7 +90,7 @@ test('a person is told of the second factor they lack, sets one up, and signs in
   await page.goto('/app/notes')
   await notes(page)
   const secret = await secondFactor(page, '/app/oauth_grants')
-  await heading(page, 'Oauth grants')
+  await heading(page, 'OAuth grants')
   await expect(page.getByRole('heading', { name: 'Nothing here yet' })).toBeVisible()
 
   await signOut(page)
@@ -105,7 +105,7 @@ test('a person is told of the second factor they lack, sets one up, and signs in
   await page.getByLabel('Code').fill(code(secret))
   await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page).toHaveURL(/\/app\/oauth_grants$/)
-  await heading(page, 'Oauth grants')
+  await heading(page, 'OAuth grants')
 })
 
 test('a passkey signs in alone and as the second step', async ({ page, browserName }) => {

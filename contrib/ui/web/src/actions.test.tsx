@@ -199,12 +199,19 @@ describe('an action that runs at once', () => {
 })
 
 describe('an action that asks first', () => {
+  it('says what will happen in the words of the application, where it has some, and in no others', async () => {
+    open(() => ({ body: paid }), { read: () => ({ ...order, _controls: { ...order._controls, cancel: { ...order._controls.cancel, description: 'The customer is told, and the goods go back.' } } }) })
+    await press('Cancel…')
+    expect(await said()).toContain('The customer is told, and the goods go back.')
+    expect(await said()).not.toContain('This has a large effect')
+  })
+
   it('names the record and what will happen, has the focus on the button that does nothing, and does nothing until it is answered', async () => {
     const { writes } = open(() => ({ body: { ...paid, status: 'cancelled' } }))
     const cancel = await press('Cancel…')
     const text = await said()
     expect(text).toContain('Cancel SO-1?')
-    expect(text).toContain('This may not be possible to take back.')
+    expect(text).toContain('This has a large effect. Be sure before you go on.')
     expect(text).not.toMatch(/high impact|the app/i) // the words of the schema, and not of the person
     expect(text).toContain('It changes “Status”, which is “New” now.')
     // two buttons that begin with "Cancel" would be a trap: the one that does nothing has another word

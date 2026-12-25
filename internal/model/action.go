@@ -26,8 +26,8 @@ var ReservedActions = append(func() (out []string) {
 }(), "read", "search", "batch", "mcp", "healthz")
 
 // Action is a named step of an Enum field: the write that sets Field to To on a record whose value is one of From (any value but To
-// when Any, which takes To from the body). Input names the fields the same write may set with it. HighImpact is the flag an action
-// that pays, deletes or sends outside carries: the catalogue's Effect labels it, and no permission reads it.
+// when Any, which takes To from the body). Input names the fields the same write may set with it. HighImpact is the flag of an
+// action that a client asks its person about first: the catalogue's Effect labels it, and no permission reads it.
 type Action struct {
 	Name, Field, To string
 	From            []string

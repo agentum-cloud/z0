@@ -296,7 +296,7 @@
   "action.what-delete": "It goes out of every list. If this app can bring it back, you are offered “Restore” afterwards.",
   "action.what-belongs": "What belongs to it may be deleted with it, and a restore does not bring that back.",
   "action.what-erase": "It is removed for good, with its files. Nobody can bring it back.",
-  "action.what-high-impact": "This may not be possible to take back.",
+  "action.what-high-impact": "This has a large effect. Be sure before you go on.",
   "action.what-sets": "It changes “{field}”, which is “{value}” now.",
   "action.dismiss": "Cancel",
   "action.back": "Go back",

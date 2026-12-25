@@ -36,8 +36,12 @@ func webSeed(t *testing.T) []byte {
 			{"key":"persons-open","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}]`,
 		"oauth_grant": `[{"key":"second-factor","when":{"all":[{"field":"$request.action","eq":"list"},{"field":"$request.amr","lacks":"mfa"}]},"then":{"effect":"deny"}},
 			{"key":"persons-list","when":{"all":[{"field":"$request.action","eq":"list"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}]`,
-		"user": `[{"key":"persons-run-accounts","when":{"all":[{"field":"$request.action","in":["get","list","disable","enable","end_sessions","reset_factors"]},
-			{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}]`,
+		// the match key of the address says nothing to a person, so the row that shows the accounts leaves it out
+		"user": `[{"key":"persons-read-accounts","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow",
+				"fields":["email","person","email_verified_at","disabled_at","mfa_confirmed_at","recovery_codes_left","authenticator_confirm_until","authenticator_locked_until",
+				"credentials_changed_at","sessions_valid_after","factors_reset_at","display_name"]}},
+			{"key":"persons-run-accounts","when":{"all":[{"field":"$request.action","in":["disable","end_sessions","reset_factors"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}},
+			{"key":"persons-enable-accounts","when":{"all":[{"field":"$request.action","eq":"enable"},{"field":"$old.disabled_at","ne":null},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}]`,
 	}
 	var entries []map[string]any
 	if err := json.Unmarshal(seed, &entries); err != nil {

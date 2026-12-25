@@ -25,8 +25,8 @@ accepts either.
 2. A client MUST NOT build a URL. It follows `_links` and runs `_controls`. An `href` is a URI reference (RFC 3986)
    beginning with `/`; the client resolves it against the URL it fetched.
 3. To run a control, the client sends `method` to `href`, with `Content-Type` set to `type` when there is one, and
-   **every** header in `headers`, whether or not it knows the name. It MAY add `Idempotency-Key` to a control whose method is
-   not `GET` and that does not say `idempotent: false` (§6). It sends nothing else the document did not give, and MUST NOT send credentials to a different origin.
+   **every** header in `headers`, known or not. It MAY add `Idempotency-Key` to a control whose method is
+   not `GET` and that does not say `idempotent: false` (§6); a read ignores it. It sends nothing else the document did not give, and MUST NOT send credentials to a different origin.
 4. A control the client does not know by name is run the same way, from its own members.
 5. A field whose `type` the client does not know is shown and sent as the JSON value it has.
 6. A control that is absent is not offered now: for the state of the record, or for the rights of the caller. The
@@ -185,7 +185,7 @@ In a query string a value is its JSON form as text, as above.
 
 ## 6. Controls
 
-`_controls` maps a name to a control. A control has `method`, `href`, `type` (the body's media type), `headers` (§2.3), `fields` (what a search or an action takes), `high_impact` (`true` where a client asks its person first), `idempotent` (`false` where no `Idempotency-Key` is taken: a second send is done again), `writable` (`patch`, [policy-reference.md](policy-reference.md#the-fields-a-read-shows)) and `sets` (on an action: the field it changes). The names:
+`_controls` maps a name to a control. A control has `method`, `href`, `type` (the body's media type), `headers` (§2.3), `fields` (what a search or an action takes), `description` (what an action will do), `high_impact` (`true` where a client asks its person first), `idempotent` (`false` on a write that takes no `Idempotency-Key`: sent twice, it is done twice), `writable` (`patch`, [policy-reference.md](policy-reference.md#the-fields-a-read-shows)) and `sets` (on an action: the field it changes). The names:
 
 | Name | Method | On | Does | Body | Answer |
 |---|---|---|---|---|---|
@@ -201,9 +201,9 @@ In a query string a value is its JSON form as text, as above.
 A write control is left out when the table would deny it now; a table that fails or asks for a step-up leaves it in, and an offered control may still be refused. `high_impact` changes no permission.
 
 `headers` of a control on a record holds `If-Match` with the entity-tag of that record, so a write made on a record
-that changed is refused with 412 and the client reads it again, from its `self`, and runs the control it finds. A write (`PUT`, `PATCH`, `DELETE`, restore) sent without `If-Match`, or with `*`, is refused with 428
+that changed is refused with 412 and the client reads it again and runs the control it finds. A write (`PUT`, `PATCH`, `DELETE`, restore) sent without `If-Match`, or with `*`, is refused with 428
 (`precondition_required`) and writes nothing. A batch operation
-that changes a record names its version in `if_match`. `Idempotency-Key` is not in `headers` and is for a write: a request sent again with the same key and `If-Match` within a day gets the first answer and writes nothing.
+that changes a record names its version in `if_match`. `Idempotency-Key` is not in `headers`: a write sent again with the same key and `If-Match` within a day gets the first answer and writes nothing.
 
 ### 6.1 Search
 

@@ -14483,6 +14483,7 @@
         }
       ],
       "post": {
+        "description": "What the run has done is undone, the last step first, where the flow says how. A step for which it does not say stays done. The run does not go on afterwards.",
         "operationId": "compensate_flow_run",
         "parameters": [
           {
@@ -15708,6 +15709,7 @@
         }
       ],
       "post": {
+        "description": "The run ends here for good. What it has done stays done: nothing is undone.",
         "operationId": "terminate_flow_run",
         "parameters": [
           {

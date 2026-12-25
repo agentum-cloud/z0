@@ -82,8 +82,8 @@ func TestShippedDirectRowsKeepPolarity(t *testing.T) {
 		}
 		rows(doc)
 	}
-	if sites != 25 { // every shipped row that asks for a direct sign-in: a row added or dropped changes the count here
-		t.Errorf("the shipped direct rows are %d, want 25", sites)
+	if sites != 27 { // every shipped row that asks for a direct sign-in: a row added or dropped changes the count here
+		t.Errorf("the shipped direct rows are %d, want 27", sites)
 	}
 }
 

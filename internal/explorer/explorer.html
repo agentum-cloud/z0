@@ -264,7 +264,7 @@ function controlView(name, c, doc, fields) {
   form.append(el("button", {}, "Run " + name), result);
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    if (c.high_impact === true && !confirm(name + " (" + c.method + " " + c.href + ") pays, deletes or sends outside. Run it?")) return; // the server's flag; the page only asks
+    if (c.high_impact === true && !confirm(name + " (" + c.method + " " + c.href + ") is high impact. " + (c.description ? c.description + " " : "") + "Run it?")) return; // the server's flag; the page only asks
     result.replaceChildren();
     try {
       let href = c.href;

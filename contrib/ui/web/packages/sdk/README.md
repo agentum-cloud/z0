@@ -202,7 +202,8 @@ pnpm exec tsc && Z0_URL=https://shop.example.com/api Z0_TOKEN=... node main.js
 - **Versions.** A control of a record carries `If-Match` with the version you read. `run` sends every header a control lists, except `Accept`,
   `Content-Type` and `Idempotency-Key`, which are the SDK's.
 - **A control that takes no key** says `idempotent: false` (an action that the route of a module serves). `run` sends it with none, so a lost answer stays
-  unknown: a second `run` with the same draft throws `SentOnceError`. Read the record, and make a new draft only when the change is still wanted.
+  unknown: a second `run` with the same draft throws `SentOnceError`. Read the record, and make a new draft only when the change is still wanted. After a
+  refusal (a 4xx) nothing was done, and the same draft may be sent again: after a sign-in, or with the control of the record as it is now.
 - **Drafts.** Make a draft when a form is drawn and keep it until the change is saved. It carries one request (its method, href and body, keys in any
   order): a changed body needs a new draft. In a browser `newDraft` needs HTTPS (`crypto.randomUUID`). `newDraft(key)` is one whose request was sent before
   the page was loaded again: keep its `key` with what was typed.

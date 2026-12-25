@@ -6,9 +6,11 @@ package identity
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/agentum-cloud/z0"
 )
@@ -52,6 +54,9 @@ func (m *Identity) collect(ctx context.Context, _ http.Handler, e z0.Event) erro
 // first, as the administrator, the action itself (z0.Allowed in the module's own Do passes the claim: the rows judge the action as if no module
 // claimed it, as the principal the request's verifier gave, with its login: ModuleWrite.only_owner_asks). A refusal answers 404 when the rows do not let the administrator get the user either (as an unknown one,
 // as core's route does), else 403, or the 401 of a step-up (a login too old, of too few methods) or the 403 insufficient_scope the API gives.
+// Allowed, the If-Match of the request must name the version of the record that this transaction reads ([versionFault]), as the control and the OpenAPI
+// operation say: a press on an old page, or a second one after an answer that was lost, does not remove what the person has set up since. It takes no
+// body: one that names a member is 400.
 // Then [Identity.resetFactorsOf] makes the whole reset in
 // that transaction; any refusal of its writes (a row of the app that refuses or hides from the module the delete of a key, a grant or a link) fails
 // it whole, the mark included, answers 403 and is logged as an error (a setup fault). The person is told by a mail row of the same transaction,
@@ -62,11 +67,17 @@ func (m *Identity) resetFactors(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusUnauthorized, "unauthorized", "a token is needed", 0)
 		return
 	}
+	if r.ContentLength != 0 { // an empty object is no value either, as for an action of core's with no Input
+		if _, ok := (z0.Body{}).Read(w, r); !ok {
+			return
+		}
+	}
 	ctx := r.Context()
 	var refused error
 	var found bool
+	var stale int // the status of an If-Match that does not name the version
 	err := m.tellDo(ctx, z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, tell func(Message) error) error {
-		refused, found = nil, false
+		refused, found, stale = nil, false, 0
 		rec, live, err := dtx.Get("user", r.PathValue("id"))
 		if err != nil || !live {
 			return err
@@ -74,6 +85,9 @@ func (m *Identity) resetFactors(w http.ResponseWriter, r *http.Request) {
 		found = true
 		switch refused = m.allowed(dtx.Context(), z0.Request{Resource: "user", Op: z0.OpPatch, Action: userActionResetFactors, Old: rec, New: map[string]any{}}, p); {
 		case refused == nil:
+			if stale = versionFault(r, rec); stale != 0 { // after the rows, as the engine orders them: a request that is refused learns no version
+				return nil
+			}
 		case !errors.Is(refused, z0.ErrForbidden):
 			return refused
 		default: // refused, nothing written: a user the administrator may not read is not found, as an unknown one
@@ -103,10 +117,27 @@ func (m *Identity) resetFactors(w http.ResponseWriter, r *http.Request) {
 		if !z0.WriteInsufficientScope(w, r, refused) {
 			problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let you do this", 0)
 		}
+	case stale == http.StatusPreconditionRequired:
+		problem(w, stale, "precondition_required", "a write needs If-Match with the ETag of the record (read it first; * is not accepted)", 0)
+	case stale != 0:
+		problem(w, stale, "precondition_failed", "the record changed since the If-Match version; fetch it again", 0)
 	default:
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusNoContent)
 	}
+}
+
+// versionFault is the status that refuses the If-Match of r on the record rec: 428 for none and for *, 412 for anything that is not one entity-tag of
+// the version of rec (`"7"`, or `"7.z0"` of a hypermedia document), and 0 for one that is.
+func versionFault(r *http.Request, rec map[string]any) int {
+	version := fmt.Sprint(rec["version"])
+	switch strings.TrimSpace(strings.Join(r.Header.Values("If-Match"), ",")) {
+	case "", "*":
+		return http.StatusPreconditionRequired
+	case `"` + version + `"`, `"` + version + `.z0"`:
+		return 0
+	}
+	return http.StatusPreconditionFailed
 }
 
 // resetFactorsOf is the whole factor reset of the user id in dtx, the transaction of the action: the action (the Hook raises factors_reset_at above

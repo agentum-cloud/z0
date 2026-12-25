@@ -80,7 +80,8 @@ const (
 // end_sessions, disable and enable through core's route POST /users/{id}/{action}, no Only of the module, and reset_factors, the module's override
 // ([Identity.resetFactors]), which deletes the factor, the codes, the keys, the grants and the links in its own transaction. The rows of the application
 // judge the administrator of each (the age and the methods of the login, the kind, the scopes), an app with no row for one has it closed, and the Hook writes
-// the marks at the commit ([marksOf]), so none of the four takes a body. The three that end something are high impact: a client asks its person first. The
+// the marks at the commit ([marksOf]), so none of the four takes a body. The three that end something are high impact: a client asks its person first,
+// with the Comment of the action, which says what happens to the user in words for that person. The
 // module's handler only deletes the open codes after it ([Identity.collect]). The person's own ones are steps of a page or a program, so no record offers
 // a control for them (z0.Route.NoControl).
 func (User) Actions() []z0.Action {
@@ -93,10 +94,10 @@ func (User) Actions() []z0.Action {
 		z0.Act(userActionAddPasskey).Comment("A person registered a passkey with the answer of their authenticator (RegistrationResponseJSON): the module's route POST /users/{id}/add_passkey (an override, Only), judged by the rows. The module makes the passkey."),
 		z0.Act(userActionEnrolAuthenticator).Comment("A person asked for a new authenticator: the module's route POST /users/{id}/enrol_authenticator (an override, Only), judged by the rows. The secret is answered once and is in no record."),
 		z0.Act(userActionRegenerateRecoveryCodes).Comment("A person asked for new recovery codes, the old ones void: the module's route POST /users/{id}/regenerate_recovery_codes (an override, Only), judged by the rows. The codes are answered once and are in no record."),
-		z0.Act(userActionEndSessions).HighImpact().Comment("An administrator ended every login of the user: tokens, sessions and open codes, not the keys and not the consents."),
-		z0.Act(userActionResetFactors).HighImpact().Comment("An administrator removed the second factor and its recovery codes, a credential change: the keys, consents and links of before are deleted in the same transaction. The module's route POST /users/{id}/reset_factors (an override, Only), judged by the rows as the administrator."),
-		z0.Act(userActionDisable).HighImpact().Comment("An administrator disabled the user: every login ends for good, and the keys and consents are refused while the user is disabled."),
-		z0.Act(userActionEnable).Comment("An administrator enabled the user: the keys and consents work again, nothing that ended for good comes back."),
+		z0.Act(userActionEndSessions).HighImpact().Comment("They are signed out everywhere, and can sign in again at once. An app they connected has to sign them in again too. Their API keys go on working."),
+		z0.Act(userActionResetFactors).HighImpact().Comment("Their second factor is removed, with its recovery codes, their passkeys, API keys, connected apps and links to other sign-ins. They are signed out everywhere and have to set these up again. Their password stays."),
+		z0.Act(userActionDisable).HighImpact().Comment("They are signed out everywhere and cannot sign in until their account is enabled again. Until then their API keys and the apps they connected do not work either."),
+		z0.Act(userActionEnable).Comment("They can sign in again, and their API keys and the apps they connected work again."),
 		z0.Act(userActionEndOtherSessions).Comment("A person ended every login of their own but the one they asked from: the module's route POST /users/{id}/end_other_sessions (an override, Only), judged by the rows."),
 		z0.Act(userActionBeginLink).Comment("A person asked for the nonce of a link to another provider's sign-in: the module's route POST /users/{id}/begin_link (an override, Only), judged by the rows. The nonce is answered once."),
 		z0.Act(userActionLink).Comment("A person linked another provider's sign-in to their account, with the nonce and the provider's proof: the module's route POST /users/{id}/link (an override, Only), judged by the rows. The module makes the login_identity."),

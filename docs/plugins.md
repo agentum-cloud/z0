@@ -45,10 +45,13 @@ each thing a module brings is a field of `Plugin`, so an app cannot wire half of
   [outbox.md](outbox.md)).
   **What a client is told of the override is what its `Route` says.** The control and the row of the catalogue have the fields of its `Body`, so
   declare every member the handler reads, and say `"idempotent": false`: the route takes no key, so a client that lost the answer cannot send it
-  again as a safe try, and no flow calls it (the save of a definition that does is refused, `not_supported`). An override reads JSON (no `Form`)
-  and answers a control with 204, or with a z0 Hypermedia document: another JSON answer is one z0 UI cannot read.
+  again as a safe try, and no flow calls it (the save of a definition that does is refused, `not_supported`). The control also carries the
+  `If-Match` of the record, and the OpenAPI operation asks for it: compare it with the `version` of the record inside the handler's `Do`, after the
+  rows have answered, and answer 428 for none or `*` and 412 for another version. Core cannot do it for the handler, whose transaction reads the
+  record. An override reads JSON (no `Form`) and answers a control with 204, or with a z0 Hypermedia document: another JSON answer is one z0 UI cannot read.
   **`NoControl` is for a step of a page or a program**, such as a mailed code or the answer of an authenticator: no document offers it, for a
-  person or an agent, so MCP does not run it. Its route, its scope and its rows stay as they are, and the catalogue lists it.
+  person or an agent, so MCP does not run it. Its route, its scope and its rows stay as they are, and the catalogue lists it, with
+  `if_match` false: no document gives its caller a version.
   **Four eyes on an override.** An `Approval-Request` (the header, MCP's `approval_request`) is carried to the handler's
   first `Do`: that `Do` must be as the request's own actor and `Via`, and its first write must be the action itself on its record
   (`tx.Action(resource, id, action, body)`, with the body the request holds); that write binds the request (the rows count its votes) and the

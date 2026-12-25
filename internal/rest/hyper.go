@@ -123,14 +123,18 @@ func fileOffered(op operation, rec model.Record) bool {
 }
 
 // control is the members every control has: how it is sent, and that its route takes no Idempotency-Key when the row says so (the one source of the
-// catalogue too), so that no client takes a second try for a safe one. A GET takes none and says nothing.
+// catalogue too), so that no client takes a second try for a safe one. A read says nothing of it, one by POST neither: sent again, nothing is done twice.
+// An action with a Comment has it as its description: what will happen, for the person who is asked.
 func control(op operation, href string) map[string]any {
 	c := map[string]any{"method": op.Method, "href": href}
 	if t := bodyType(op.Body); t != "" {
 		c["type"] = t
 	}
-	if op.Method != http.MethodGet && !op.Idempotent {
+	if op.Effect != model.EffectRead && !op.Idempotent {
 		c["idempotent"] = false
+	}
+	if op.Action != nil && op.Action.Comment != "" {
+		c["description"] = op.Action.Comment
 	}
 	return c
 }

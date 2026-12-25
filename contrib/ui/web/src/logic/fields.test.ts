@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest'
 import type { FieldDoc } from '../sdk'
-import { canName, isBlank, nameText, recordName } from './fields'
+import { canName, isBlank, nameText, recordName, words } from './fields'
 
 const ID = 'c51e9a7a-98ee-4cc8-b8d4-db0839f0ef9b'
 const field = (name: string, type: string, more: Partial<FieldDoc> = {}): FieldDoc => ({ name, type, ...more })
@@ -25,6 +25,13 @@ describe('recordName', () => {
   ]
   it.each(table)('$why', ({ fields, doc, want }) => {
     expect(recordName(fields, doc)).toEqual(want)
+  })
+})
+
+describe('words', () => {
+  it('are those of the name, with a short form as people write it, and a word that only begins like one as it is', () => {
+    expect(['purchase_order_id', 'api_keys', 'oauth_grants', 'redirect_uris', 'last_ip', 'apiary', 'constructor', ''].map(words)).toEqual(
+      ['Purchase order id', 'API keys', 'OAuth grants', 'Redirect URIs', 'Last IP', 'Apiary', 'Constructor', ''])
   })
 })
 

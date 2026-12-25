@@ -75,7 +75,8 @@ export interface Hypermedia {
    * Run a write control: its method to its href, `Content-Type` of its `type`, every header it lists (`If-Match` of the version the
    * document it came from showed) and the `Idempotency-Key` of the draft; the SDK's own `Accept`, `Content-Type` and `Idempotency-Key` win
    * over a header of the control. A body is JSON; `undefined` sends none. An answer with no body (a 204) has `data` undefined.
-   * A control with `idempotent: false` goes with no key, and once with a draft: a second `run` throws `SentOnceError`.
+   * A control with `idempotent: false` goes with no key, and once with a draft: a second `run` throws `SentOnceError`, unless the service refused the
+   * first (a 4xx), which did nothing.
    */
   run: <R extends object = object>(control: Control<WriteMethod>, body: unknown, draft: Draft, options?: RunOptions) => Promise<Result<Doc<R> | undefined>>
   /**
@@ -202,6 +203,7 @@ export function createHypermedia(transport: Transport, hooks: HypermediaOptions 
     if (text !== undefined && control.type !== undefined) headers.set('Content-Type', control.type)
     else headers.delete('Content-Type')
     const { response, text: answer } = await send(control.method, url, headers, text, options)
+    if (!keyed && response.status >= 400 && response.status < 500) draft.free()
     if (response.ok && response.type !== 'opaqueredirect' && answer === '') return success(response, undefined)
     return settle(response, answer, isDoc<R>)
   }

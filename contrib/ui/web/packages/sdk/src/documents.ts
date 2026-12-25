@@ -62,6 +62,8 @@ interface ControlMembers {
   /** Every header here is sent, whether or not the client knows its name (section 2, rule 3). */
   readonly headers?: Readonly<Record<string, string>>
   readonly fields?: readonly FieldDoc[]
+  /** Of an action: what will happen, in the words of the application. */
+  readonly description?: string
   readonly high_impact?: boolean
   /** Its route takes no `Idempotency-Key`: sent again after a lost answer, it is done again. Absent, a key makes a second try safe. */
   readonly idempotent?: false

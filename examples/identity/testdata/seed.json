@@ -595,7 +595,20 @@
           "key": "admin-offboards",
           "then": {"effect": "allow"},
           "when": {"all": [
-            {"field": "$request.action", "in": ["end_sessions", "reset_factors", "disable", "enable"]},
+            {"field": "$request.action", "in": ["end_sessions", "reset_factors", "disable"]},
+            {"field": "$request.kind", "eq": "person"},
+            {"not": {"field": "$actor.via", "intersects": {"ref": "$actor.via"}}},
+            {"field": "$request.token", "in": ["session", "access", "key", "oauth"]},
+            {"field": "$request.auth_age", "lte": 300},
+            {"field": "$actor.id", "eq": "00000000-0000-4000-8000-0000000000ad"}
+          ]}
+        },
+        {
+          "key": "admin-enables",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "eq": "enable"},
+            {"field": "$old.disabled_at", "ne": null},
             {"field": "$request.kind", "eq": "person"},
             {"not": {"field": "$actor.via", "intersects": {"ref": "$actor.via"}}},
             {"field": "$request.token", "in": ["session", "access", "key", "oauth"]},

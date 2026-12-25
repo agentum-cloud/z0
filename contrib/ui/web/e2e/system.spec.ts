@@ -25,9 +25,16 @@ function writes(page: Page): string[] {
 test('an account is disabled, enabled and signed out everywhere, and its second factor is reset, each by a yes and by nothing typed', async ({ page }) => {
   const who = await showAccount(page)
   const sent = writes(page)
-  for (const action of ['Disable', 'End sessions', 'Reset factors']) {
+  await expect(row(page, 'Email key')).toHaveCount(0) // the match key of the address, which the row that shows the account leaves out
+  await expect(button(page, 'Enable')).toHaveCount(0) // nothing to enable yet
+  for (const [action, what] of [
+    ['Disable', 'They are signed out everywhere and cannot sign in until their account is enabled again.'],
+    ['End sessions', 'They are signed out everywhere, and can sign in again at once.'],
+    ['Reset factors', 'Their second factor is removed'],
+  ] as const) {
     const question = await ask(page, action)
     await expect(question).toContainText(`${action} ${who.email}?`)
+    await expect(question).toContainText(what)
     await expect(question.getByRole('textbox')).toHaveCount(0)
     await expect(question.getByRole('button')).toHaveText(['Cancel', new RegExp(`^${action} `)])
     await question.getByRole('button').nth(1).click()
@@ -38,6 +45,7 @@ test('an account is disabled, enabled and signed out everywhere, and its second 
   await button(page, 'Enable').click()
   await expect(toast(page, `Done: Enable ${who.email}`)).toBeVisible()
   await expect(row(page, 'Disabled at')).toHaveCount(0)
+  await expect(button(page, 'Enable')).toHaveCount(0)
   expect(sent).toEqual(['/disable key', '/end_sessions key', '/reset_factors no key', '/enable key'])
 })
 
@@ -64,9 +72,9 @@ test('after an answer that was lost, an action that takes no key is said to be u
 for (const whose of ['colleague', 'own'] as const) {
   test(`no step of the sign-in is offered on an account: ${whose}`, async ({ page }) => {
     await showAccount(page, whose)
-    await expect(actions(page)).toHaveText(['Enable', 'Disable…', ''])
+    await expect(actions(page)).toHaveText(['Disable…', 'End sessions…', ''])
     await button(page, 'More actions').click()
-    await expect(page.getByRole('menuitem')).toHaveText(['End sessions…', 'Reset factors…'])
+    await expect(page.getByRole('menuitem')).toHaveText(['Reset factors…'])
   })
 }
 
@@ -75,7 +83,7 @@ test('what undoes a stopped run or ends it is asked first, and what lets it go o
   const sent = writes(page)
   await expect(actions(page)).toHaveText(['Retry', 'Compensate…', ''])
   const question = await ask(page, 'Compensate')
-  await expect(question).toContainText('This may not be possible to take back.')
+  await expect(question).toContainText('What the run has done is undone, the last step first')
   for (const width of [1280, 390, 320]) { // the name of a run is long: its button stays in the question
     await page.setViewportSize({ width, height: 800 })
     const [box, yes] = [await question.boundingBox(), await question.getByRole('button').nth(1).boundingBox()]

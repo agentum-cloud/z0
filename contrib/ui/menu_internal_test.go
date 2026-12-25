@@ -205,6 +205,9 @@ func TestAPluralIsMadeReadableForAMenu(t *testing.T) {
 		"orders":          "Orders",
 		"purchase_orders": "Purchase orders",
 		"ui_appearances":  "Ui appearances",
+		"api_keys":        "API keys", // the short forms, as people write them
+		"oauth_grants":    "OAuth grants",
+		"apiary_rows":     "Apiary rows", // whole words of the list and no other
 		"a_b_c":           "A b c",
 		"x2_rows":         "X2 rows",
 		"é_x":             "É x",

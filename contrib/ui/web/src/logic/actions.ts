@@ -55,15 +55,16 @@ export function valueText(field: FieldDoc, doc: Doc): string {
 }
 
 /**
- * What will happen, for the person who is asked. The document says that an action is high impact and which field it changes, and not to what; and which
- * records name this one (its lists), and not whether they go with it (`Cascade()`) or keep it.
+ * What will happen, for the person who is asked. The application says it of an action in its own words (the `Comment` of the action). Where it says nothing,
+ * the document says that an action is high impact and which field it changes, and not to what; and which records name this one (its lists), and not
+ * whether they go with it (`Cascade()`) or keep it.
  */
 export function consequences({ name, control }: Action, fields: readonly FieldDoc[], doc: Doc): readonly string[] {
   const field = fields.find((one) => one.name === control.sets)
   return [
     ...(REMOVES.has(name) ? [t(`action.what-${name}`)] : []),
     ...(name === 'delete' && relatedOf(doc).length > 0 ? [t('action.what-belongs')] : []),
-    ...(control.high_impact === true && !REMOVES.has(name) ? [t('action.what-high-impact')] : []),
+    ...(control.description !== undefined ? [control.description] : control.high_impact === true && !REMOVES.has(name) ? [t('action.what-high-impact')] : []),
     ...(field !== undefined && hasMember(doc, field.name) ? [t('action.what-sets', { field: fieldLabel(field), value: valueText(field, doc) })] : []),
   ]
 }

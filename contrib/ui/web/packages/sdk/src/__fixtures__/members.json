@@ -25,6 +25,7 @@
     "writeOnly"
   ],
   "controlMembers": [
+    "description",
     "fields",
     "headers",
     "high_impact",
@@ -58,6 +59,7 @@
         ]
       },
       "pay": {
+        "description": "The dossier is paid, and nobody can take that back.",
         "headers": {
           "If-Match": "\"1.z0\""
         },
@@ -449,6 +451,7 @@
             ]
           },
           "pay": {
+            "description": "The dossier is paid, and nobody can take that back.",
             "headers": {
               "If-Match": "\"1.z0\""
             },

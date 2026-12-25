@@ -40,7 +40,9 @@ import (
 // the Action's body, so an action whose body the handler computes (a stamp, a digest) never matches a request made before and is never
 // approved. The OpenAPI entry of the action is the Route's own: its Summary, Body, Answer and Status. Its control and its row of the catalogue have
 // the Body of the Route too (a handler that reads a body the Route does not declare is offered with none), and say that it takes no Idempotency-Key
-// ("idempotent": false), so a client that lost the answer does not send it again as a safe try. No flow calls it for the same reason.
+// ("idempotent": false), so a client that lost the answer does not send it again as a safe try. No flow calls it for the same reason. The control
+// carries the If-Match of the record, and the OpenAPI operation asks for it: the handler compares it with the version it reads in its Do, after the
+// rows have answered (428 for none or *, 412 for another version). A route with NoControl is told no version, and its row says so.
 type Route struct {
 	Method, Path string
 	// ID is the operationId: the name a client generated from the OpenAPI document gives the route.

@@ -49,6 +49,7 @@ const CONTROL: Record<keyof Control, true> = {
   type: true,
   headers: true,
   fields: true,
+  description: true,
   high_impact: true,
   idempotent: true,
   writable: true,

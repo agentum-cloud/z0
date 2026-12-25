@@ -91,7 +91,7 @@ func WithOutside(run Outside, ids ...string) Option {
 type overrides map[string]override
 
 // describe is the OpenAPI operation of the row id: the module's own when it serves the row (under the row's id, with a copy of its
-// responses, to which the bearer scheme adds its 401), else spec.
+// responses, to which the bearer scheme adds its 401, and with what the row says of every request: its headers and its high impact), else spec.
 func (m overrides) describe(id string, spec obj) obj {
 	ov, ok := m[id]
 	if !ok {
@@ -100,9 +100,19 @@ func (m overrides) describe(id string, spec obj) obj {
 	out := maps.Clone(ov.doc)
 	out["operationId"] = id
 	responses, _ := out["responses"].(obj)
-	out["responses"] = obj{}
-	if responses != nil {
-		out["responses"] = maps.Clone(responses)
+	answers := obj{}
+	maps.Copy(answers, responses)
+	out["responses"] = answers
+	if _, has := out["parameters"]; !has { // the headers of the row (If-Match and its two refusals, Approval-Request), unless the module says them itself
+		out["parameters"] = spec["parameters"]
+		for _, status := range []string{"412", "428"} {
+			if r, ok := spec["responses"].(obj)[status]; ok {
+				answers[status] = r
+			}
+		}
+	}
+	if hi, ok := spec["x-z0-high-impact"]; ok {
+		out["x-z0-high-impact"] = hi
 	}
 	return out
 }

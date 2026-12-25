@@ -247,8 +247,8 @@ func (op *Operation) describe(r Resource, edge bool) {
 	add(op.Method == "GET", CodeInvalidQuery)      // a list refuses a parameter it does not know; a get answers 200 to one, but ?expand=x is refused, an edge or not
 	add(op.Body != BodyNone && op.Body != BodyFile, CodeInvalidBody, CodeUnsupportedMedia)
 	add(op.Version, CodePreconditionFailed)
-	add(op.Version && !r.ReadOnly, CodePreconditionRequired) // a view's actions are an override's, whose If-Match is optional: none or * is no condition, an empty one is 412
-	add(op.Version || op.Idempotent, CodeInvalidHeader)
+	add(op.Version && !r.ReadOnly, CodePreconditionRequired)                // a view's actions are an override's, whose If-Match is optional: none or * is no condition, an empty one is 412
+	add(op.Version || op.Idempotent || op.Action != nil, CodeInvalidHeader) // a route that takes no Idempotency-Key refuses one
 	add(op.Idempotent, CodeKeyReused)
 	add(edge && (op.Body == BodyCreate || op.Body == BodyRecord || op.Body == BodyPatch || op.Body == BodyAction), CodeUnknownReference)
 	add(op.Hooked && r.Hook != nil, CodeHookRefused)                                                          // a resource with no Hook never answers it
@@ -354,7 +354,7 @@ func BatchOperation(rs []Resource) Operation {
 // actionRow is the row of a declared action: POST /{id}/{name} on a live record, with If-Match, a body of the Input fields only (none
 // when the action has no input and does not end in a value of the body's choosing), and the write of engine.OpAction. Its Op stays patch
 // for the rule; the From check is the engine's, after the rule and the version. An action a route serves (Action.Served) has the body of the route
-// and takes no Idempotency-Key.
+// and takes no Idempotency-Key; the If-Match is what its control carries, so one with no control takes none.
 func actionRow(r Resource, m Action) Operation {
 	body := BodyNone
 	if _, digest := r.DigestField(); len(m.Input) > 0 || m.Any || digest && (m.Name == ActionActivate || m.Name == ActionRegenerate) {
@@ -368,7 +368,7 @@ func actionRow(r Resource, m Action) Operation {
 	}
 	return Operation{
 		Name: m.Name, Op: OpPatch, ID: m.ID(r), Method: "POST", Path: "/{id}/" + m.Name, Summary: words(m.ID(r)), On: OnRecord, Action: &m,
-		Needs: StateLive, Writes: true, Body: body, Hooked: true, Result: ResultRecord, Success: 200, SuccessMsg: m.Name, Version: true, Idempotent: m.Served == nil,
+		Needs: StateLive, Writes: true, Body: body, Hooked: true, Result: ResultRecord, Success: 200, SuccessMsg: m.Name, Version: m.Served == nil || !m.Served.NoControl, Idempotent: m.Served == nil,
 		Outcomes: []Outcome{{400, "the body is not valid, or the record cannot take the action from where it is (action_refused)", Always, CodeInvalidRecord}, {404, TextNotFound, Always, CodeNotFound}, {409, TextClash, IfUnique, CodeUniqueConflict}, {409, TextBusy, Always, CodeContention}},
 	}
 }

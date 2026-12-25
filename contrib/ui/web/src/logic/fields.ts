@@ -4,6 +4,7 @@
 // What a screen needs to know about the fields of a document: the member of a record by name, the field that names a record, and the
 // system fields every record has.
 import { t } from '../i18n'
+import shortForms from '../locales/short-forms.json'
 import type { FieldDoc } from '../sdk'
 import { startOf } from './days'
 
@@ -22,9 +23,11 @@ export function hasMember(doc: object, name: string): boolean {
   return member(doc, name) !== undefined
 }
 
-/** `purchase_order_id` as "Purchase order id": the words of a name that has no label. */
+const SHORT_FORMS: ReadonlyMap<string, string> = new Map(Object.entries(shortForms))
+
+/** `purchase_order_id` as "Purchase order id": the words of a name that has no label, a short form as people write it ("API keys"). The menu has the same (menu.go). */
 export function words(name: string): string {
-  const text = name.replaceAll('_', ' ')
+  const text = name.split('_').map((word) => SHORT_FORMS.get(word) ?? word).join(' ')
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 

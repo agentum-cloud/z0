@@ -71,6 +71,20 @@ describe('a control whose route takes no key', () => {
     await expect(hm.run(control, undefined, draft)).rejects.toBeInstanceOf(SentOnceError)
     expect(seen).toHaveLength(1)
   })
+
+  it('may be sent again with the same draft after a refusal, which did nothing, and not after an answer that says nothing of it, nor once it is done', async () => {
+    const control: Control<WriteMethod> = { method: 'POST', href: '/users/1/reset_factors', idempotent: false }
+    const answers = [401, 403, 409, 412, 503]
+    const { hm, seen } = service((n) => new Response('{"code":"x"}', { status: answers[n - 1] ?? 500, headers: { 'Content-Type': 'application/problem+json' } }))
+    const draft = newDraft()
+    for (const status of answers) expect((await hm.run(control, undefined, draft)).status).toBe(status)
+    await expect(hm.run(control, undefined, draft)).rejects.toBeInstanceOf(SentOnceError)
+    expect(seen).toHaveLength(answers.length)
+    const done = service(() => new Response(null, { status: 204 }))
+    const once = newDraft()
+    expect((await done.hm.run(control, undefined, once)).ok).toBe(true)
+    await expect(done.hm.run(control, undefined, once)).rejects.toBeInstanceOf(SentOnceError)
+  })
 })
 
 describe('a run that is refused before it is sent', () => {
