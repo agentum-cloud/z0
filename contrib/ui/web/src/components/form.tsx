@@ -5,7 +5,7 @@
 // place that writes (logic/run.ts), and what was typed in it is never lost without a word: not when somebody else changed the record, not when the session
 // or the connection ended, not by a wrong press.
 import { LoaderCircle } from 'lucide-react'
-import { type ComponentProps, type ReactNode, use, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { type ComponentProps, type ReactNode, use, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { toast } from 'sonner'
 import { t } from '../i18n'
@@ -138,6 +138,7 @@ export function Form({ draft, operation, name = '', fields, doc, shown = fields,
   /** The person has gone to the login, and what was typed is kept: the browser has nothing to ask. */
   const calm = useRef(false)
   const files = useRef(new Set<Promise<void>>())
+  const box = useRef<HTMLFormElement>(null)
   const top = useRef<HTMLDivElement>(null)
   /** Where the focus goes once the form can take it again. */
   const aim = useRef<() => void>(undefined)
@@ -199,9 +200,11 @@ export function Form({ draft, operation, name = '', fields, doc, shown = fields,
   const begin = slots.find(({ why }) => why === undefined)?.field.name
   const focusFirst = useEffectEvent(() => {
     // a person at a desk goes on typing; on a phone the keys would cover the page before it was read. A dialog takes the focus at once, and it is not for "Start over"
-    if (begin !== undefined && (!phone || inDialog)) setFocus(begin)
+    if (phone && !inDialog) return
+    // (not by `setFocus`, which does it a moment later: by then the person may be typing in another field)
+    box.current?.querySelector<HTMLElement>('input, select, textarea, [role="combobox"], [role="radio"]')?.focus()
   })
-  useEffect(() => {
+  useLayoutEffect(() => {
     focusFirst()
   }, [])
   useEffect(() => {
@@ -311,7 +314,6 @@ export function Form({ draft, operation, name = '', fields, doc, shown = fields,
     }
   }
 
-  const box = useRef<HTMLFormElement>(null)
   const byKeys = useEffectEvent((event: KeyboardEvent) => {
     if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey)) return
     // not from what lies open over the form (the choices of a record, a question); the choices that fade away have the focus a moment longer, and do not count

@@ -741,6 +741,23 @@ describe('what was typed', () => {
     expect(again.keys()).toEqual(first.keys())
   })
 
+  it('goes into the field the person has gone to: the form takes the focus as it is drawn, and not a moment later', async () => {
+    const seen: (Element | null)[] = []
+    const drawn = new MutationObserver(() => {
+      const total = screen.queryByLabelText(/^Total/)
+      if (total === null || seen.length > 0) return
+      seen.push(document.activeElement)
+      total.focus()
+    })
+    drawn.observe(document.body, { childList: true, subtree: true })
+    open(NEW)
+    const total = await field(/^Total/)
+    await settled(50)
+    drawn.disconnect()
+    expect(seen).toEqual([await field('Number')])
+    expect(document.activeElement).toBe(total)
+  })
+
   it('and changed since it was sent, or sent more than a day ago, is another request: the page says to look first', async () => {
     const lost = async () => {
       open(NEW, { write: cut })
