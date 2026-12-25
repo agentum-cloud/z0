@@ -193,7 +193,8 @@ docs/identity.md "The rows the module needs"), and the plugin's handler hands a 
 send := func(ctx context.Context, m mail.Message) error {
 	switch m.Purpose {
 	case identity.PurposeVerify, identity.PurposeReset, identity.PurposeChange: // m.Code is 8 digits (identity.otp.digits), valid for m.ExpiresIn (10 minutes)
-		// the text MUST say what the code is for and carry "if you did not ask for this, ignore this message"
+		// the text MUST say what the code is for and carry "if you did not ask for this, ignore this message"; a reset's, and password_changed,
+		// also say: your passkeys and your authenticator stay, one of them is asked for after the new password, delete any passkey you do not know
 		return mailer.Send(ctx, m.To, subject(m.Locale, m.Purpose), body(m.Locale, m.Purpose, m.Code)+"\n"+ignoreIfNotYou(m.Locale))
 	case identity.PurposeInvite: // m.Code is the token of the invitation, no digits: put it in the link to your page that calls POST /invitations/accept
 		return mailer.Send(ctx, m.To, subject(m.Locale, m.Purpose), body(m.Locale, m.Purpose, acceptPage+"?token="+url.QueryEscape(m.Code)))
@@ -222,13 +223,13 @@ and `/email`, and the same for an address that has no user. A later send never c
   judges the guess (at most 3 judged per challenge, one success, bound to the challenge, the address and exactly the purpose). Every
   refusal (wrong, used, expired, another address or purpose, no user) is the same 401 `invalid_code`; 429 after 5 guesses of a pair.
   `verify` marks the address verified and answers a login (200 with a pair of tokens, method `email`; 401 `mfa_required` for a user with a second factor); `reset` sets the password, verifies
-  the address, revokes **every** token and key, ends every other open code and answers a login; `change` swaps the address of the user who
+  the address, revokes **every** token and key, ends every other open code and answers a login, or 401 `mfa_required` for a user with a second factor: an authenticator and the passkeys stay; `change` swaps the address of the user who
   asked for it (stored in lower case, as core's Email keeps it; 204, no session) and tells the **old** address; if another user has the address by then it is a 409 `email_taken`, after
   the proof, and the code is spent.
 - `POST /users/{id}/change_password` (Bearer, an access token of the module: a key, a token issued to a client or a refresh token is refused; `{id}` is the caller's own, any other is 404; an override of the action `change_password`, judged by the row `identity-own-user`) `{"current"?,"new"}`: needs the current
   password OR a login within the last 10 minutes (`auth_time`, which a refresh copies and never renews; a token with none is stale; 401
   `insufficient_user_authentication`, the step-up of RFC 9470 with `max_age="600"`). It sets `credentials_changed_at` as a reset does (Lean `credReset`), so the user's API keys, OAuth grants and links to other providers' sign-ins made before it end; it revokes the user's **other** sessions (the caller's family stays), ends the user's open codes, tells the
-  address (`password_changed`) and answers 204. A user with no password sets one this way when the login is fresh.
+  address (`password_changed`) and answers 204. The authenticator and the passkeys stay as second factors, as at a reset. A user with no password sets one this way when the login is fresh.
 - `POST /users/{id}/request_email_change` (Bearer, access token; the override of `request_email_change`, the same row and the same id rule) `{"email","current"?}`, the same freshness rule: 202 `{"challenge","expires_in"}` whether the new
   address is free or taken (for a taken one the row has no user and no mail is sent). The code goes to the NEW address; `POST /otp/verify`
   with purpose `change` completes it, but only while the session that asked for it is alive.

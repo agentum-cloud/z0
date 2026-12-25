@@ -48,7 +48,7 @@ var tables = map[string]string{
 // exceptions are the writes that go round the engine today.
 var exceptions = map[string]exception{
 	"contrib/identity/tokens.go: (package): api_keys":  {"stays", "touchKey: the usage tracking of a key (last_used_at), one statement on the path of every request, not a write of a person's"},
-	"contrib/identity/passkey.go: (package): passkeys": {"stays", "passkeyFlags and passkeyUsed: the Generated members of a passkey (backup_state, last_used_at) the authenticator reports at a ceremony, as touchKey's, not a write of a person's"},
+	"contrib/identity/passkey.go: (package): passkeys": {"stays", "passkeyFlags and passkeyUsed: the Generated members of a passkey (backup_state, last_used_at, registered_at) of a ceremony, as touchKey's, not a write of a person's; keepPasskeys: the created_at, a system column no write of the engine sets, of the passkeys a new password keeps"},
 	// the cache of the client metadata documents: fetch, refresh and drop go through core; only the garbage erase stays SQL
 	"contrib/identity/cimd.go: (package): client_metadata": {"stays", "deadDocuments and oldestDocument: the cache's garbage, erased at once; the API's delete is an eviction, a soft one"},
 }

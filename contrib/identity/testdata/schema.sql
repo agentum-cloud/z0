@@ -338,6 +338,7 @@ CREATE TABLE "passkeys" (
   "transports" text NULL,
   "backup_state" boolean NULL,
   "last_used_at" timestamptz NULL,
+  "registered_at" timestamptz NULL,
   "user_id" uuid NOT NULL,
   PRIMARY KEY ("id")
 );

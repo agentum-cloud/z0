@@ -172,7 +172,7 @@ func (m *Identity) secondStep(r *http.Request, challenge, factor string, judge s
 
 // mfaRequired is the answer of an API login whose first factor passed and whose user has a second one.
 func mfaRequired(w http.ResponseWriter, challenge string, ttl time.Duration) {
-	challenged(w, "mfa_required", "send a code of the second factor or a recovery code with the challenge", challenge, ttl)
+	challenged(w, "mfa_required", "send a code of the second factor or a recovery code with the challenge, or answer it with a passkey", challenge, ttl)
 }
 
 // challenged is a 401 that carries a challenge to answer, and no token.

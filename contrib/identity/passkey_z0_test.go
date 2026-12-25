@@ -727,6 +727,413 @@ func TestAFactorResetEndsThePasskeys(t *testing.T) {
 	}
 }
 
+// resetByMail resets the password of email with a code mailed now; the notices sent before the code are passed over.
+func (r *tokRig) resetByMail(t *testing.T, mails inbox, email, pw string) (int, map[string]any) {
+	t.Helper()
+	r.sql(t, `DELETE FROM attempt`)
+	ch, code := r.askReset(t, mails, email)
+	return r.prove(t, ch, email, "reset", code, pw)
+}
+
+// askReset asks for the code of a reset and returns its challenge and the code mailed.
+func (r *tokRig) askReset(t *testing.T, mails inbox, email string) (challenge, code string) {
+	t.Helper()
+	c, out, _ := r.do(t, "POST", "/auth/otp", "", jsonOf(map[string]string{"email": email, "purpose": "reset"}))
+	if c != 202 {
+		t.Fatalf("otp: %d %v", c, out)
+	}
+	m := mails.next(t)
+	for m.Purpose != identity.PurposeReset {
+		m = mails.next(t)
+	}
+	return s(out, "challenge"), m.Code
+}
+
+// secondStepAsked fails unless an answer is the 401 mfa_required with no token, and returns its challenge.
+func secondStepAsked(t *testing.T, what string, c int, out map[string]any) string {
+	t.Helper()
+	if c != 401 || s(out, "code") != "mfa_required" || s(out, "challenge") == "" || out["access_token"] != nil {
+		t.Fatalf("%s: %d %v, want 401 mfa_required and no token", what, c, out)
+	}
+	return s(out, "challenge")
+}
+
+// afterTheCut waits until the database's clock has passed the cut of the user id: a use is an instant of that clock, the cut one of the app's.
+func (r *tokRig) afterTheCut(t *testing.T, id string) {
+	t.Helper()
+	r.sql(t, `SELECT pg_sleep_until(identity.cut('K', $1::uuid) + interval '1 millisecond')`, id)
+}
+
+// alone signs in with a alone and fails unless it is accepted (or refused) as want says.
+func (r *tokRig) alone(t *testing.T, what string, a *webauthntest.Authenticator, want int) {
+	t.Helper()
+	if c, out := r.passkeyLogin(t, a, ""); c != want || want == 401 && s(out, "code") != "invalid_passkey" {
+		t.Errorf("%s: the passkey alone: %d %v, want %d", what, c, out, want)
+	}
+}
+
+// A password reset by mail keeps a passkey as a second factor: the reset and a login with the new password answer the second step and no token, the
+// passkey alone signs nobody in until it has answered one, and then it does again. The old password and the logins of before are ended.
+// Law: ResetFactors.reset_answers_second_step
+// Law: ResetFactors.rearm
+func TestAResetKeepsThePasskeyAsASecondFactor(t *testing.T) {
+	t.Parallel()
+	mails := make(inbox, 40)
+	r := newMailRig(t, mails.send)
+	id, token, a, pk := passkeyUser(t, r, "ann@example.com")
+	_, made, _ := r.do(t, "GET", "/passkeys/"+pk, token, "")
+	r.sql(t, `UPDATE passkeys SET registered_at = NULL WHERE id = $1`, pk) // as one of a release before the column: the reset fills it
+	c, out := r.login(t, "ann@example.com", "correct horse battery")
+	secondStepAsked(t, "the password before the reset", c, out)
+	c, out = r.resetByMail(t, mails, "ann@example.com", "a brand new password")
+	ch := secondStepAsked(t, "the reset", c, out)
+	if !r.copyIsTheFold(t, id) {
+		t.Error("no factor is on after the reset")
+	}
+	if r.alive(t, id, token) {
+		t.Error("a login of before the reset still works")
+	}
+	if c, out := r.login(t, "ann@example.com", "correct horse battery"); c != 401 || s(out, "code") != "invalid_credentials" {
+		t.Errorf("the old password: %d %v", c, out)
+	}
+	c, out = r.login(t, "ann@example.com", "a brand new password")
+	secondStepAsked(t, "the new password", c, out)
+	r.alone(t, "after the reset", a, 401)
+	r.afterTheCut(t, id)
+	c, out = r.passkeyLogin(t, a, ch)
+	if amr := r.amrOf(t, s(out, "access_token")); c != 200 || !slices.Equal(amr, []string{"email", "hwk", "mfa"}) {
+		t.Fatalf("the reset's second step by the passkey: %d, amr %v", c, amr)
+	}
+	mfa := s(out, "access_token")
+	r.alone(t, "after its second step", a, 200)
+	// the record says when the passkey was registered, as before the reset
+	if c, got, _ := r.do(t, "GET", "/passkeys/"+pk, mfa, ""); c != 200 || s(made, "registered_at") == "" || s(got, "registered_at") != s(made, "registered_at") || s(got, "created_at") == s(made, "created_at") {
+		t.Errorf("the passkey's record: %d %v, before the reset %v", c, got, made)
+	}
+	if c, out := r.addPasskey(t, id, mfa, webauthntest.New(webauthntest.ES256, handleOf(t, id))); c != 201 {
+		t.Errorf("a second passkey after the reset: %d %v", c, out)
+	}
+}
+
+// Of two passkeys kept by a reset, the one that answers the second step signs in alone again and the other does not. So whoever had added a passkey to
+// the account is out once its owner has reset the password: the login, the pending step, the old password and the passkey alone are refused, before
+// and after the owner is in again. Beside the new password that passkey is a second factor like any other.
+// Law: ResetFactors.thief_out
+func TestAResetPutsOutWhoeverHadAddedAPasskey(t *testing.T) {
+	t.Parallel()
+	mails := make(inbox, 40)
+	r := newMailRig(t, mails.send)
+	id, _, own, _ := passkeyUser(t, r, "ann@example.com")
+	_, out := r.passkeyLogin(t, own, "")
+	other := webauthntest.New(webauthntest.EdDSA, handleOf(t, id))
+	r.mustAddPasskey(t, id, s(out, "access_token"), other)
+	_, out = r.passkeyLogin(t, other, "")
+	held := out
+	c, out := r.login(t, "ann@example.com", "correct horse battery")
+	begun := secondStepAsked(t, "a step begun before the reset", c, out)
+
+	c, out = r.resetByMail(t, mails, "ann@example.com", "a brand new password")
+	ch := secondStepAsked(t, "the reset", c, out)
+	r.afterTheCut(t, id)
+	refused := func(when string) {
+		t.Helper()
+		if r.alive(t, id, s(held, "access_token")) {
+			t.Errorf("%s: the login of before works", when)
+		}
+		if c, out, _ := r.do(t, "POST", "/auth/token", "", "grant_type=refresh_token&refresh_token="+s(held, "refresh_token")); c != 400 {
+			t.Errorf("%s: the refresh of before: %d %v", when, c, out)
+		}
+		if c, out := r.passkeyOptions(t, begun); c != 401 {
+			t.Errorf("%s: the step begun before: %d %v", when, c, out)
+		}
+		if c, out := r.login(t, "ann@example.com", "correct horse battery"); c != 401 || s(out, "code") != "invalid_credentials" {
+			t.Errorf("%s: the old password: %d %v", when, c, out)
+		}
+		r.alone(t, when, other, 401)
+	}
+	refused("after the reset")
+	if c, out := r.passkeyLogin(t, own, ch); c != 200 {
+		t.Fatalf("the owner's second step: %d %v", c, out)
+	}
+	r.alone(t, "the owner's, after its second step", own, 200)
+	refused("after the owner's login")
+	c, out = r.login(t, "ann@example.com", "a brand new password")
+	if c, out = r.passkeyLogin(t, other, secondStepAsked(t, "the new password", c, out)); c != 200 {
+		t.Errorf("the other passkey beside the new password: %d %v", c, out)
+	}
+}
+
+// With an authenticator beside the passkey a reset keeps both: a recovery code answers the second step too, and that is no use of the passkey, which
+// still signs nobody in alone.
+func TestAResetKeepsThePasskeyBesideTheAuthenticator(t *testing.T) {
+	t.Parallel()
+	mails := make(inbox, 40)
+	r := newMailRig(t, mails.send)
+	id, _, a, _ := passkeyUser(t, r, "ann@example.com")
+	_, out := r.passkeyLogin(t, a, "")
+	_, codes := r.confirmed(t, s(out, "access_token"))
+	c, out := r.resetByMail(t, mails, "ann@example.com", "a brand new password")
+	ch := secondStepAsked(t, "the reset", c, out)
+	r.afterTheCut(t, id)
+	r.call(t, "POST", "/auth/login/mfa", "", `{"challenge":"`+ch+`","recovery_code":"`+codes[0]+`"}`, 200, "")
+	r.alone(t, "after a recovery code", a, 401)
+	c, out = r.login(t, "ann@example.com", "a brand new password")
+	if c, out = r.passkeyLogin(t, a, secondStepAsked(t, "the new password", c, out)); c != 200 {
+		t.Errorf("the passkey as the second step: %d %v", c, out)
+	}
+	r.alone(t, "after its second step", a, 200)
+}
+
+// The mark of a reset (and of a change, last) is above every use and every registration of a passkey before it, whatever clock wrote them: a passkey used between the ask of the
+// code and the reset, one last used and one registered an hour ahead of the reset's clock sign nobody in alone after it, and each still answers the
+// second step. A second reset with no use in between changes nothing of it.
+// Law: ResetFactors.alone_refused_after_reset
+func TestNoUseBeforeAResetCountsAsOneAfterIt(t *testing.T) {
+	t.Parallel()
+	mails := make(inbox, 60)
+	r := newMailRig(t, mails.send)
+	for email, before := range map[string]func(id string){
+		"used@example.com": func(string) {},
+		"usedahead@example.com": func(id string) {
+			r.sql(t, `UPDATE passkeys SET last_used_at = now() + interval '1 hour' WHERE user_id = $1`, id)
+		},
+		"madeahead@example.com": func(id string) {
+			r.sql(t, `UPDATE passkey_credential SET created_at = now() + interval '1 hour' WHERE user_id = $1`, id)
+		},
+		"stampahead@example.com": func(id string) {
+			r.sql(t, `UPDATE passkeys SET created_at = now() + interval '1 hour' WHERE user_id = $1`, id)
+		},
+	} {
+		id, _, a, _ := passkeyUser(t, r, email)
+		ch, code := r.askReset(t, mails, email)
+		r.alone(t, email+", between the ask and the reset", a, 200)
+		before(id)
+		c, out := r.prove(t, ch, email, "reset", code, "a brand new password")
+		secondStepAsked(t, email+", the reset", c, out)
+		r.alone(t, email+", after the reset", a, 401)
+		c, out = r.resetByMail(t, mails, email, "another new password")
+		step := secondStepAsked(t, email+", the second reset", c, out)
+		r.alone(t, email+", after the second reset", a, 401)
+		if c, out = r.passkeyLogin(t, a, step); c != 200 {
+			t.Errorf("%s, the second step after two resets: %d %v", email, c, out)
+		}
+	}
+	// a change of the password has the same mark
+	id, _, a, _ := passkeyUser(t, r, "change@example.com")
+	_, mine := r.passkeyLogin(t, a, "")
+	r.sql(t, `UPDATE passkeys SET last_used_at = now() + interval '1 hour' WHERE user_id = $1`, id)
+	if c, out, _ := r.do(t, "POST", "/users/"+id+"/change_password", s(mine, "access_token"), `{"new":"a brand new password"}`); c != 204 {
+		t.Fatalf("the change: %d %v", c, out)
+	}
+	if !r.copyIsTheFold(t, id) {
+		t.Error("no factor is on after the change")
+	}
+	r.alone(t, "used ahead of the change's clock", a, 401)
+	c, out := r.login(t, "change@example.com", "a brand new password")
+	if c, out = r.passkeyLogin(t, a, secondStepAsked(t, "the new password", c, out)); c != 200 {
+		t.Errorf("the second step after the change: %d %v", c, out)
+	}
+}
+
+// A sign-in by a passkey alone and a new password of its user, a reset or a change, at the same time: both have read, and wait for the passkey's row, which
+// the test holds. Whichever writes it first, no login of the passkey is left after the new password: the one that was first is ended by it, the one that
+// was second runs again and is refused. The session a change was made from goes on.
+func TestAPasskeyAtTheMomentOfANewPasswordLeavesNoLogin(t *testing.T) {
+	t.Parallel()
+	mails := make(inbox, 60)
+	r := newMailRig(t, mails.send)
+	for _, how := range []string{"reset", "change"} {
+		for _, first := range []string{"passkey", "password"} {
+			what := "the " + how + ", the " + first + " first"
+			email := how + "." + first + "@example.com"
+			id, _, a, _ := passkeyUser(t, r, email)
+			_, mine := r.passkeyLogin(t, a, "")
+			ch, code := r.askReset(t, mails, email)
+			body := r.assertion(t, a, "")
+			r.sql(t, `DELETE FROM attempt`)
+			var alone, set int
+			var in, out map[string]any
+			signIn := func() { alone, in, _ = r.do(t, "POST", "/auth/login/passkey", "", jsonAny(body)) }
+			newPassword := func() {
+				if how == "reset" {
+					set, out = r.prove(t, ch, email, "reset", code, "a brand new password")
+				} else {
+					set, out, _ = r.do(t, "POST", "/users/"+id+"/change_password", s(mine, "access_token"), `{"new":"a brand new password"}`)
+				}
+			}
+			order := []func(){signIn, newPassword}
+			if first == "password" {
+				order = []func(){newPassword, signIn}
+			}
+			ctx := context.Background()
+			hold, err := r.pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = hold.Rollback(ctx) }) // a failure leaves nobody waiting
+			if _, err = hold.Exec(ctx, `SELECT FROM passkeys WHERE user_id = $1 FOR UPDATE`, id); err != nil {
+				t.Fatal(err)
+			}
+			var wg sync.WaitGroup
+			for i, f := range order {
+				wg.Go(f)
+				identity.WaitForLocks(t, r.pool, i+1)
+			}
+			if err = hold.Rollback(ctx); err != nil {
+				t.Fatal(err)
+			}
+			wg.Wait()
+			if how == "reset" {
+				secondStepAsked(t, what, set, out)
+			} else if set != 204 {
+				t.Fatalf("%s: %d %v", what, set, out)
+			}
+			if want := map[string]int{"passkey": 200, "password": 401}[first]; alone != want {
+				t.Errorf("%s: the passkey alone: %d %v, want %d", what, alone, in, want)
+			}
+			if first == "passkey" && r.alive(t, id, s(in, "access_token")) {
+				t.Errorf("%s: the login of the passkey lives after it", what)
+			}
+			if r.alive(t, id, s(mine, "access_token")) != (how == "change") {
+				t.Errorf("%s: the session it was made from, or of before the reset", what)
+			}
+			r.alone(t, what+", after both", a, 401)
+		}
+	}
+}
+
+// A change of the password by the signed-in person keeps the passkeys as second factors, as a reset does: the new password alone answers the second step,
+// no passkey signs in alone until it has answered one, and nobody is told that a factor was removed. Every other login and every step begun with the old
+// password end; the session of the change goes on, and a passkey it registers signs in alone at once.
+// Law: ResetFactors.facs_change
+// Law: ResetFactors.off_needs_factor
+func TestAPasswordChangeKeepsThePasskeysAsSecondFactors(t *testing.T) {
+	t.Parallel()
+	mails := make(inbox, 60)
+	r := newMailRig(t, mails.send)
+	id, _, own, _ := passkeyUser(t, r, "ann@example.com")
+	_, mine := r.passkeyLogin(t, own, "")
+	other := webauthntest.New(webauthntest.EdDSA, handleOf(t, id))
+	r.mustAddPasskey(t, id, s(mine, "access_token"), other)
+	_, held := r.passkeyLogin(t, other, "")
+	c, out := r.login(t, "ann@example.com", "correct horse battery")
+	begun := secondStepAsked(t, "a step begun before the change", c, out)
+	answer := r.assertion(t, other, begun) // ready to post: only the end of the step stops it
+	if c, out, _ := r.do(t, "POST", "/users/"+id+"/change_password", s(mine, "access_token"), `{"new":"a brand new password"}`); c != 204 {
+		t.Fatalf("the change: %d %v", c, out)
+	}
+	if !r.copyIsTheFold(t, id) {
+		t.Error("no factor is on after the change")
+	}
+	c, out = r.login(t, "ann@example.com", "a brand new password")
+	step := secondStepAsked(t, "the new password", c, out)
+	r.alone(t, "after the change", own, 401)
+	r.alone(t, "after the change, the other", other, 401)
+	if r.alive(t, id, s(held, "access_token")) {
+		t.Error("another login of before the change lives")
+	}
+	if c, out := r.postAssertion(t, answer); c != 401 || s(out, "code") == "mfa_required" {
+		t.Errorf("the step begun with the old password, finished with a passkey that was kept: %d %v", c, out)
+	}
+	if c, _ := r.passkeyOptions(t, begun); c != 401 {
+		t.Errorf("the step begun with the old password: %d", c)
+	}
+	if !r.alive(t, id, s(mine, "access_token")) {
+		t.Error("the session of the change is ended")
+	}
+	r.afterTheCut(t, id)
+	third := webauthntest.New(webauthntest.ES256, handleOf(t, id))
+	r.mustAddPasskey(t, id, s(mine, "access_token"), third)
+	r.alone(t, "registered after the change", third, 200)
+	if c, out := r.passkeyLogin(t, own, step); c != 200 {
+		t.Fatalf("the second step: %d %v", c, out)
+	}
+	r.alone(t, "after its second step", own, 200)
+	r.alone(t, "the other, after it", other, 401)
+	for m := mails.next(t); m.Purpose != identity.PurposePasswordChanged; m = mails.next(t) { // a notice of the change is a row of its transaction, before this one
+		if m.Purpose == identity.PurposeFactorRemoved {
+			t.Error("the person is told that a factor was removed")
+		}
+	}
+}
+
+// A reset brings back no passkey that a cut had ended: the user has no second factor, and the reset answers the login as for anybody without one.
+// Law: ResetFactors.facs_reset
+func TestAResetRevivesNoPasskeyACutHadEnded(t *testing.T) {
+	t.Parallel()
+	mails := make(inbox, 20)
+	r := newMailRig(t, mails.send)
+	id, _, a, _ := passkeyUser(t, r, "ann@example.com")
+	r.sql(t, `UPDATE users SET credentials_changed_at = (SELECT max(created_at) FROM passkeys WHERE user_id = $1) + interval '1 microsecond' WHERE id = $1`, id)
+	if c, out := r.resetByMail(t, mails, "ann@example.com", "a brand new password"); c != 200 || s(out, "access_token") == "" {
+		t.Errorf("the reset: %d %v, want the login", c, out)
+	}
+	if r.copyIsTheFold(t, id) {
+		t.Error("a factor is on after the reset")
+	}
+	r.alone(t, "after the reset", a, 401)
+}
+
+// The cuts that end the passkeys end them as before: the first proof of an address, by a verify, a reset or an invitation, whoever registered them;
+// and an administrator's factor reset, after a reset by mail too. end_sessions ends none, and does not let a passkey that a reset kept sign in alone.
+func TestTheOtherCutsOfThePasskeys(t *testing.T) {
+	t.Parallel()
+	r := newInviteRig(t, true)
+	gone := func(what, id string, a *webauthntest.Authenticator) {
+		t.Helper()
+		var n int
+		if err := r.pool.QueryRow(context.Background(), `SELECT count(*) FROM passkeys WHERE user_id = $1 AND deleted_at IS NULL`, id).Scan(&n); err != nil || n != 0 || r.copyIsTheFold(t, id) {
+			t.Errorf("%s: %d live passkeys, %v", what, n, err)
+		}
+		r.alone(t, what, a, 401)
+	}
+	for how, prove := range map[string]func(email string) (int, map[string]any){
+		"verify": func(email string) (int, map[string]any) {
+			c, out, _ := r.do(t, "POST", "/auth/otp", "", jsonOf(map[string]string{"email": email, "purpose": "verify"}))
+			if c != 202 {
+				t.Fatal(c, out)
+			}
+			return r.prove(t, s(out, "challenge"), email, "verify", r.mails.next(t).Code, "")
+		},
+		"reset": func(email string) (int, map[string]any) {
+			return r.resetByMail(t, r.mails, email, "the owner's password")
+		},
+		"invitation": func(email string) (int, map[string]any) {
+			_, token := r.invite(t, email)
+			c, out, _ := r.accept(token)
+			return c, out
+		},
+	} {
+		email := how + "@example.com"
+		id, _, a, _ := passkeyUser(t, r.tokRig, email)
+		for m := r.mails.next(t); m.Purpose != identity.PurposeFactorAdded; { // the sign-up's code before it
+			m = r.mails.next(t)
+		}
+		r.sql(t, `DELETE FROM attempt`)
+		r.sql(t, `UPDATE users SET email_verified_at = NULL WHERE id = $1`, id) // nobody has proved the address yet
+		if c, out := prove(email); c/100 != 2 {
+			t.Fatalf("the first proof by %s: %d %v", how, c, out)
+		}
+		gone("the first proof by "+how, id, a)
+	}
+
+	id, _, a, _ := passkeyUser(t, r.tokRig, "bob@example.com")
+	c, out := r.resetByMail(t, r.mails, "bob@example.com", "a brand new password")
+	secondStepAsked(t, "the reset", c, out)
+	r.sql(t, `UPDATE users SET sessions_valid_after = $2 WHERE id = $1`, id, time.Now()) // end_sessions
+	r.alone(t, "a reset, then end_sessions", a, 401)
+	if !r.copyIsTheFold(t, id) {
+		t.Error("end_sessions ended the passkey")
+	}
+	if had, err := r.m.ResetFactor(r.app.Context(context.Background()), id); err != nil || !had {
+		t.Fatalf("the factor reset: had %v, %v", had, err)
+	}
+	gone("a factor reset after a reset by mail", id, a)
+	if c, out := r.login(t, "bob@example.com", "a brand new password"); c != 200 {
+		t.Errorf("the new password after the factor reset: %d %v", c, out)
+	}
+}
+
 // Interop: the options are the JSON SimpleWebAuthn's browser calls (13.3) read, and its answers (RegistrationResponseJSON with
 // transports, publicKeyAlgorithm, publicKey and authenticatorData; AuthenticationResponseJSON with clientExtensionResults and
 // authenticatorAttachment) are taken unchanged; a member a newer browser adds is ignored.

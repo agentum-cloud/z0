@@ -145,9 +145,10 @@ func sender(ctx context.Context, m mail.Message) error {
 		return err
 	}
 	const ignore = "If you did not ask for this, ignore this message.\r\n"
-	code := func(what string) string {
-		return fmt.Sprintf("%s: %s\r\nIt is valid for %d minutes.\r\n%s", what, m.Code, int(m.ExpiresIn.Minutes()), ignore)
+	code := func(what, more string) string {
+		return fmt.Sprintf("%s: %s\r\nIt is valid for %d minutes.\r\n%s%s", what, m.Code, int(m.ExpiresIn.Minutes()), more, ignore)
 	}
+	const factors = "Your passkeys and your authenticator app stay: if you have one, you are asked for it after the new password. Delete any passkey you do not know.\r\n"
 	subject, body := m.Purpose, "This is a message about your account.\r\n"
 	switch m.Purpose {
 	case "invite":
@@ -155,15 +156,15 @@ func sender(ctx context.Context, m mail.Message) error {
 		body = fmt.Sprintf("Open this link, choose a password, and sign in with it:\r\n%s\r\nThe link is good until %s. If you do not know who invited you, ignore this message.\r\n",
 			invitationLink(env("Z0_RESOURCE", "http://localhost:8080"), m.Code), z0.At(ctx).Add(m.ExpiresIn).UTC().Format("2 January 2006"))
 	case "verify":
-		subject, body = "Verify your email address", code("Your code to verify your email address")
+		subject, body = "Verify your email address", code("Your code to verify your email address", "")
 	case "change":
-		subject, body = "Confirm your new email address", code("Your code to change the email address of your account to this one")
+		subject, body = "Confirm your new email address", code("Your code to change the email address of your account to this one", "")
 	case "reset":
-		subject, body = "Reset your password", code("Your code to reset your password")
+		subject, body = "Reset your password", code("Your code to reset your password", factors)
 	case "account_exists":
 		subject, body = "You have an account already", "Somebody asked for a new account with your address. You have one: sign in with it.\r\n"+ignore
 	case "password_changed":
-		subject, body = "Your password is changed", "If it was not you, choose a new one now: \"Forgot your password?\" on the sign-in page.\r\n"
+		subject, body = "Your password is changed", "If it was not you, choose a new one now: \"Forgot your password?\" on the sign-in page.\r\n"+factors
 	case "authenticator_locked":
 		subject, body = "Your authenticator is locked", "Too many wrong codes: sign in with a recovery code. If it was not you, change your password.\r\n"
 	}

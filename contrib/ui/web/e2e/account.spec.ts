@@ -117,7 +117,7 @@ test('a forgotten password: the pages say the same of an address that is known, 
   await expect(field(page, 'New password')).toHaveAttribute('autocomplete', 'new-password')
   await reset(page, await mailed(page, known.email, 'reset'), ANOTHER)
   await expect(page).toHaveURL(/\/login\?/)
-  await expect(said(page)).toHaveText('Your password is changed. Sign in with the new one.')
+  await expect(said(page)).toHaveText('Your password is changed. Sign in with the new one. If you have a passkey or an authenticator app, you are asked for it after the password.')
   await old.goto('/app/notes')
   await heading(old, 'Sign in')
   await old.context().close()
@@ -157,7 +157,7 @@ test('the page of the code is there after a new load, Back and a tab that was dr
   await expect(field(page, 'Code from the mail')).toHaveAccessibleDescription(/Look at the newest mail/)
   await page.goBack()
   await reset(page, second, ANOTHER)
-  await expect(said(page)).toHaveText('Your password is changed. Sign in with the new one.')
+  await expect(said(page)).toContainText('Your password is changed. Sign in with the new one.')
 })
 
 test('the account is a line of the menu, and there the password is changed: this browser stays signed in, the others do not', async ({ page, watch }) => {

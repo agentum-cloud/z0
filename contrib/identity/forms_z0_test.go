@@ -368,7 +368,7 @@ func TestAForgottenPassword(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM token WHERE deleted_at IS NULL AND actor_id = '`+annID+`'`) + r.count(t, `SELECT count(*) FROM sessions WHERE deleted_at IS NULL AND user_id = '`+annID+`'`); n != 0 {
 		t.Errorf("%d tokens and sessions of the person live after the reset, want none", n)
 	}
-	if a = b.open(t, a.to); !strings.Contains(a.body, "Your password is changed.") || one(t, hiddenRequest, a.body) != from {
+	if a = b.open(t, a.to); !strings.Contains(a.body, "Your password is changed.") || !strings.Contains(a.body, "If you have a passkey or an authenticator app") || one(t, hiddenRequest, a.body) != from {
 		t.Errorf("the login after it: %s", a.body)
 	}
 	identity.PastMarks(t, r.pool)

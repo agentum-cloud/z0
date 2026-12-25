@@ -68,6 +68,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Changed
 
+- The pages of a forgotten password, of a change of it and of the second step say that a new password keeps the passkeys (`contrib/identity` v0.6.2, below), and that whoever has lost every factor asks the people who run the application. The mails of `examples/identity` say it too. A passkey has `registered_at`, when the person registered it: `created_at` moves to the instant of each new password.
 - The pages of `contrib/identity` (login, second step, enrolment, recovery codes, consent, sign-out, account, error) have a look: that of z0 UI's default theme, in light and dark, on a phone and a desk. Their ids and fields are the same. A password can be shown. The title of the login is still "Login Form"; its heading is "Sign in". Pages an app writes itself (`WithPageHandler`) are not touched; `Page` has three new fields, `Username`, `NoFactor` and `OldLogin`.
 - The page of the account (`/account`) speaks of the person's things in their words (how you sign in, the apps you connected, where you are signed in), sets up a second factor and leads to the change of password. A sign-in that one of its pages asks for leads back to it.
 - A start that is refused says, beside its error, which tables in force this release cannot read and why (a field that is gone, say). It named the handler that found no row, and the reason was a warning in the log. It also tells the three cases apart: no table is in force, the table in force lacks the row, or a newer version that waits for an owner.
@@ -122,6 +123,21 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - `migrate diff` and `migrate down` write what drops an index or a column of a table after the indexes the file makes on it `CONCURRENTLY`. Such a file runs outside a transaction, so an index that takes the place of another was gone before the new one was there.
 - The next `migrate diff` makes the extension `pg_trgm` and replaces the index of each searched field; the role that applies it needs `CREATE` on the database. The new index is built `CONCURRENTLY`. An app with no `Search()` has nothing to do.
 - The default fold of a search no longer ends with the composed form of Unicode (NFC), so a stored fold of a Korean text, or of a text with some vowel signs of Bengali, Tamil, Malayalam, Sinhala, Odia and a few older scripts, is the old one, and a search does not find it. If you have such texts and no `WithSearchFold`, call `App.RefoldSearch(ctx, resource)` once for each resource with a `Search()` field, when every replica runs the new release. Other texts fold as before, and so does the function `fold` of the rules and the flows.
+- The next `migrate diff` of an app with `contrib/identity` adds the column `passkeys.registered_at`. Give the passkeys made before it their instant in the same file: `UPDATE passkeys SET registered_at = c.created_at FROM passkey_credential c WHERE c.passkey_id = passkeys.id;`
+
+## contrib/identity v0.6.2 - 2026-12-26
+
+A release of this one module; z0 itself stays at v0.6.2. It closes a security gap of v0.5.0 to v0.6.1: upgrade if people sign in to your application with passkeys, and replace every running instance: one of an older release does not apply what is new here.
+
+### Changed
+
+- A new password keeps the passkeys as second factors ([docs/identity.md](docs/identity.md), "Passkeys"), as it keeps an authenticator, at a reset by mail and at a change by the person. The reset of a verified address answers 401 `mfa_required` to a person with a passkey, and the passkey answers that challenge or the one of the next sign-in with the new password; until it has, it signs nobody in alone. The login page and the 401 `invalid_passkey` say so. No migration.
+- A change of the password no longer sends `factor_removed`: nothing is removed.
+- In releases from v0.5.0 to v0.6.1 a password reset or change deleted the passkeys. Whoever did one may not know: ask your people to look at their passkeys and to register them again.
+- Say in the mails of a reset and of a changed password that the passkeys stay, that one is asked for after the new password, and to delete any the person does not know.
+- A person who has lost every factor is let in again by an administrator (`reset_factors`), once the administrator is sure who asks. Advise a second passkey or an authenticator.
+- An only owner has no administrator: the way back is a second owner declared by the deploy, step by step in [docs/identity.md](docs/identity.md), "When every factor is lost".
+- Before a move to another RP ID (`WithPasskeys`, or another host of the issuer) have everybody who has only passkeys set up an authenticator.
 
 ## contrib/identity v0.6.1 - 2026-12-24
 

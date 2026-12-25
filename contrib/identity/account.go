@@ -198,7 +198,9 @@ var passwordBody = z0.Body{
 // (the rows of the app judge it) with the instant of the credential change (credentials_changed_at, as a reset: Accounts.credReset), sets the hash and
 // revokes the user's other sessions (the caller's family stays). The keys, the consents and the links to other providers' sign-ins made before the
 // instant are deleted in the same transaction ([Identity.cutRows]; a refused delete fails the change whole): a password changed because another held
-// it must not leave that one's key or sign-in. The same transaction revokes every live token of an application of the person ([revokeClientTokens]), so they
+// it must not leave that one's key or sign-in. The passkeys stay as second factors, as at a reset ([Identity.passwordStamp]): the next sign-in asks for
+// one after the new password. The caller's session stays with its methods (it used a factor, if one is on); every pending second step ends, since a
+// step does not ask whether the passkey may sign in alone. The same transaction revokes every live token of an application of the person ([revokeClientTokens]), so they
 // end at the commit and the person consents again; the deleted grants only tidy (their cascade into token). The address is told through the mail plugin: the notice is a row of `mail` in the same transaction. 204. The password is in no record, event, outbox row or error.
 func (m *Identity) changePassword(w http.ResponseWriter, r *http.Request) {
 	p, tokenID, ok := callerOnSelf(w, r)
@@ -243,8 +245,9 @@ func (m *Identity) newPassword(w http.ResponseWriter, r *http.Request, p z0.Prin
 			return no, e
 		}
 		// ONE patch of the user, as a reset makes it: the instant of the credential change (credentials_changed_at), which at the commit ends the
-		// person's keys, consents and links of before (cutK); the rows judge the action first, so a refused one has written nothing
-		stamp, e := m.credentialsStamp(ctx, tx, c.id)
+		// person's keys, consents and links of before (cutK), and above which their passkeys stay second factors; the rows judge the action, and a
+		// refused one leaves nothing written (the Do rolls back)
+		stamp, e := m.passwordStamp(dtx, c.id)
 		if e != nil {
 			return nil, e
 		}
@@ -263,14 +266,8 @@ func (m *Identity) newPassword(w http.ResponseWriter, r *http.Request, p z0.Prin
 		if e = deleteOpenCodes(ctx, tx, c.id); e != nil {
 			return nil, e
 		}
-		passkeys, e := m.cutRows(dtx, c.id) // the keys, consents, links and passkeys of before, deleted at the commit of the stamp
-		if e != nil {
+		if e = m.cutRows(dtx, c.id, false); e != nil { // the keys, consents and links of before, deleted at the commit of the stamp
 			return nil, e
-		}
-		if passkeys > 0 { // the passkeys went with the change: the person is told, as of a factor's removal
-			if e = m.notice(dtx, Message{To: c.email, Purpose: PurposeFactorRemoved, Locale: locale(r)}); e != nil {
-				return nil, e
-			}
 		}
 		return nil, m.notice(dtx, Message{To: c.email, Purpose: PurposePasswordChanged, Locale: locale(r)}) // in the transaction of the change: it is never lost
 	}); !done {

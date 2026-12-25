@@ -152,7 +152,7 @@ func (m *Identity) passwordFault(ctx context.Context) string {
 // notices are what the login says to the one these pages send there, by the parameter notice. Each is one text for everybody: it says what was done, or
 // what the sign-in is for, never what was found.
 var notices = map[string]string{
-	"reset": "Your password is changed. Sign in with the new one.",
+	"reset": "Your password is changed. Sign in with the new one. If you have a passkey or an authenticator app, you are asked for it after the password.",
 	"invitation": "The invitation is accepted. Sign in with the password you have chosen. If you had an account here before, its password is as it was: " +
 		"sign in with that one, or choose a new one with “Forgot your password?”.",
 	"enrol": "Setting up a second factor needs a sign-in of the last ten minutes. Sign in again: you come back to your account, and there you press “Set up” once more.",
@@ -250,7 +250,8 @@ func (m *Identity) resetForm(ctx context.Context, request, email, challenge stri
 	}
 	return formView{Title: "Choose a new password", Intro: "If an account here has this address, " + sent + " " + good,
 		Action: forgotAt(request, "1"), Button: "Set the new password", Link: forgotAt(request, ""), LinkText: "Use another address",
-		After:  "This signs you out everywhere. The passkeys, the API keys and the connected apps of your account end with it.",
+		After: "This signs you out everywhere, and the API keys and the connected apps of your account end with it. Passkeys and an authenticator app stay: " +
+			"if you have one, you are asked for it after the new password.",
 		Hidden: map[string]string{"request": request, "challenge": challenge},
 		Again:  map[string]string{"request": request, "username": email, "sent": sentAgain}, AgainText: "Send another code",
 		Fields: []formField{addressField(email), {Name: "code", Label: "Code from the mail", Type: "text", Autocomplete: "one-time-code", Mode: "numeric"},
@@ -390,7 +391,8 @@ func (m *Identity) passwordForm(ctx context.Context, email string) formView {
 		back = accountPath
 	}
 	return formView{Title: "Change your password", Action: accountPassword, Button: "Change the password", Link: accountPath, LinkText: "Back to your account",
-		After: "This signs you out everywhere else. The passkeys, the API keys and the connected apps of your account end with it.",
+		After: "This signs you out everywhere else, and the API keys and the connected apps of your account end with it. Passkeys and an authenticator app stay: " +
+			"if you have one, you are asked for it at the next sign-in, after the new password.",
 		Fields: []formField{addressField(email), {Name: "current", Label: "Password you have now", Type: "password", Autocomplete: "current-password", Forgot: forgotAt(back, "")},
 			m.newPasswordField(ctx, "New password")}}
 }

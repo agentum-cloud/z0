@@ -6,7 +6,7 @@
 import { AxeBuilder } from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import { expect, geometry, test } from './page'
-import { PAGES, code, fill, heading, older, notes, password, person, secondFactor, signIn, signOut } from './people'
+import { ANOTHER, PAGES, PASSWORD, change, code, fill, forgot, heading, mailed, notes, older, password, person, reset, secondFactor, signIn, signOut } from './people'
 
 /** What a script of the page asks of the API of the page, with the session of the browser. */
 function ask(page: Page, method: string, path: string, body?: unknown): Promise<number> {
@@ -107,8 +107,9 @@ test('a person is told of the second factor they lack, sets one up, and signs in
   await heading(page, 'OAuth grants')
 })
 
-test('a passkey signs in alone and as the second step', async ({ page, browserName }) => {
+test('a passkey signs in alone and as the second step, and after a new password beside it first', async ({ page, browserName, watch }) => {
   test.skip(browserName !== 'chromium', 'only Chromium has a virtual authenticator')
+  watch.forgive(/401/)
   const devtools = await page.context().newCDPSession(page)
   await devtools.send('WebAuthn.enable')
   await devtools.send('WebAuthn.addVirtualAuthenticator', {
@@ -130,6 +131,39 @@ test('a passkey signs in alone and as the second step', async ({ page, browserNa
   await expect(page).toHaveURL('/app/notes?with=a-key')
   await heading(page, 'Notes')
 
+  await signOut(page)
+  await page.goto('/app/notes')
+  await password(page, who)
+  await heading(page, 'Second factor')
+  await page.getByRole('button', { name: 'Use a passkey' }).click()
+  await heading(page, 'Notes')
+
+  await signOut(page)
+  await forgot(page, who.email)
+  await heading(page, 'Choose a new password')
+  await expect(page.getByText('Passkeys and an authenticator app stay')).toBeVisible()
+  await reset(page, await mailed(page, who.email, 'reset'), ANOTHER)
+  await expect(page.getByRole('status')).toContainText('If you have a passkey or an authenticator app, you are asked for it after the password.')
+  await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
+  await expect(page.getByRole('alert')).toContainText('After a password reset or change, sign in with the new password first')
+  await password(page, who, ANOTHER)
+  await heading(page, 'Second factor')
+  await expect(page.getByText('Lost them all? Ask the people who run Notes.')).toBeVisible()
+  await page.getByRole('button', { name: 'Use a passkey' }).click()
+  await heading(page, 'Notes')
+
+  await signOut(page)
+  await page.goto('/app/notes')
+  await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
+  await heading(page, 'Notes')
+
+  // a change of the password: this browser stays signed in, and the next sign-in asks for the passkey after the new password
+  await page.goto('/account/password')
+  await expect(page.getByText('Passkeys and an authenticator app stay')).toBeVisible()
+  await change(page, ANOTHER, PASSWORD)
+  await heading(page, 'Your account')
+  await page.goto('/app/notes')
+  await heading(page, 'Notes')
   await signOut(page)
   await page.goto('/app/notes')
   await password(page, who)

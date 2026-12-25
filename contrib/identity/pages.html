@@ -12,7 +12,7 @@
 {{with .Notice}}<p id="notice" class="note" role="status">{{.}}</p>{{end}}
 {{if .NoFactor}}<div class="note" id="no_factor"><p><b>You have no second factor yet.</b> What you asked for needs a sign-in with one: a code of an authenticator app on your phone, after your password.</p>
 {{if .OldLogin}}<p id="old_login">To set one up, sign in again here first: your sign-in is more than ten minutes old. Then ask for the same thing once more.</p></div>{{else}}<form method="post" action="/mfa/enrol"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><button id="setup_button" class="second" type="submit">Set up a second factor</button></form></div>{{end}}{{end}}
-{{if .Failed}}<p id="error" class="error" role="alert">The sign-in failed: the email or the password is wrong, or the passkey was not accepted.</p>{{end}}
+{{if .Failed}}<p id="error" class="error" role="alert">The sign-in failed: the email or the password is wrong, or the passkey was not accepted. After a password reset or change, sign in with the new password first: your passkey is asked for after it.</p>{{end}}
 <form method="post" action="/login"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}">
 <div class="field"><label for="username">Email</label><input id="username" name="username" type="email" autocomplete="username webauthn" value="{{.Username}}" required{{if .Failed}} aria-invalid="true" aria-describedby="error"{{else if not .NoFactor}} autofocus{{end}}></div>
 <div class="field password"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required{{if .Failed}} aria-invalid="true" aria-describedby="error" autofocus{{end}}><button id="show_password" class="text" type="button" aria-label="Show password" hidden>Show</button></div>
@@ -22,6 +22,7 @@
 <script>/*script*/</script>{{template "foot"}}{{end}}
 
 {{define "mfa"}}{{template "head" "Second factor"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Second factor</h1>
+<p id="step">One more step to sign in: a code, or a passkey of yours. Lost them all? Ask the people who run {{app}}.</p>
 {{if .Locked}}<p id="locked" class="error" role="alert">Too many codes of your authenticator were wrong. Use a recovery code.</p>{{else if .Failed}}<p id="error" class="error" role="alert">The code is wrong, used or expired, or the passkey was not accepted. After a while, start again from the application.</p>{{end}}
 <form method="post" action="/mfa"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="challenge" value="{{.Challenge}}">
 <div class="field"><label for="code">Code</label><input id="code" name="code" type="text" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" required autofocus aria-describedby="code_hint{{if .Locked}} locked{{else if .Failed}} error{{end}}"{{if .Failed}} aria-invalid="true"{{end}}>
