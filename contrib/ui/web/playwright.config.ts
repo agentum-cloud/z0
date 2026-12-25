@@ -38,6 +38,10 @@ export default defineConfig({
     { name: 'sign-in', testMatch: signIn, use: devices['Desktop Chrome'] },
     { name: 'sign-in-webkit', testMatch: signIn, use: { ...devices['Desktop Safari'], screenshot: 'off' } },
     { name: 'sign-in-firefox', testMatch: signIn, grep: /the password/, use: devices['Desktop Firefox'] },
+    // The rules and the approvals: TestTheRulesInABrowser of examples/erp.
+    { name: 'rules', testMatch: /\/rules\.spec\.ts$/, use: devices['Desktop Chrome'] },
+    { name: 'rules-webkit', testMatch: /\/rules\.spec\.ts$/, use: { ...devices['Desktop Safari'], screenshot: 'off' } },
+    { name: 'rules-pictures', testMatch: /rules-pictures\.spec\.ts$/, use: devices['Desktop Chrome'] },
     { name: 'sign-in-pictures', testMatch: /sign-in-pictures\.spec\.ts$/, use: devices['Desktop Chrome'] },
   ],
 })

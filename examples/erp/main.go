@@ -42,7 +42,11 @@ func main() {
 		z0.Run(app.Schemas(id), opts...) // they read the declarations only
 		return
 	}
-	z0.Run(app.Schemas(id), append(opts, z0.WithPool(pool), z0.WithAuth(resource, id.Verify, id.Issuer()), kek())...)
+	screens, err := app.Screens(id)
+	if err != nil {
+		log.Fatal(err)
+	}
+	z0.Run(app.Schemas(id), append(opts, screens, z0.WithPool(pool), z0.WithAuth(resource, id.Verify, id.Issuer()), kek())...)
 }
 
 // kek is the key encryption key of the app, 64 hex digits in APP_KEK: the provider's signing keys and the mailed codes are Secret fields, sealed

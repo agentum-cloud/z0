@@ -43,6 +43,11 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - The accept of an invitation (`POST {Prefix}/invitations/accept`) takes a `password`, for a person the accept makes or proves for the first time. An account that was verified before keeps its own, and the answer is the same.
 - The page that sets up a second factor shows a QR code, with no script, no dependency and no other host.
 - `ui.WithAccount(path)` puts "Your account" in the menu of the person.
+- z0 says what waits for a second person (Experimental, [docs/policy-reference.md](docs/policy-reference.md#approvals)). Where a rule refuses a write now and allows it to one run that others have approved, the record lists it in `_approvable`, with the operation a request names and what it takes, and the 403 says `"approvable": true`. Whoever no vote would let in is told nothing. A read that cites a request has `Approval-Request` among the `headers` of the control it unlocks, so the SDK, MCP and any client run it unchanged.
+- z0 UI shows the rules as sentences, and what a new version of one would change before it is put in force; it asks for the approval of others, shows a request to them in words, and offers the action once they have given it ([docs/ui.md](docs/ui.md#rules-and-approvals)). A refusal leads whoever may read the rules to the row that made it.
+- `/catalogue.json` says `"actor": true` of a resource whose records act, so an id in `created_by` can be given a name.
+- `examples/erp` opens z0 UI at `/app`: twenty business cases with their rules, approvals and flows to look at. Its README says how.
+- `@agentum-cloud/z0-sdk`: `wasNotDone(failure)`, `get(href, { approval })`, which cites a request, `json(href)` for a page that is no hypermedia (the catalogue), `canonicalJson`, `_approvable` of a document and `approvable` of a problem.
 
 ### Changed
 
@@ -57,6 +62,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - `disable`, `end_sessions` and `reset_factors` of a user, and `compensate` and `terminate` of a flow run, are high impact: z0 UI, the explorer and an agent ask their person first. It is a mark: no rule reads it, and who may do them is what your rows say.
 - The rows that `contrib/identity` ships (`testdata/tables.json`) and those of `examples/identity` allow `enable` on an account that is disabled only (`{"field": "$old.disabled_at", "ne": null}`), so the action is not offered where it would change nothing. An app that wrote its own row does the same.
 - z0 UI writes a short form in a name as people do: "API keys", "OAuth clients", "Redirect URIs".
+- The group "System" of z0 UI begins with Approvals, Rules, Flows, Flow runs and Settings. The versions, the votes, and the steps, waits and scans of a run are not in it any more: they are read on the page of what they belong to, and their addresses still open.
 - A record that was read and has no name is "Record 1a2b3c4d" where another record names it in z0 UI; "Unavailable" is for one the person was not given.
 - The menu of `contrib/ui` holds the resources given to `ui.New` first. Give it the application's own list (`schema.All`), not a list with the resources of modules in it.
 - The policy of the page (`Content-Security-Policy`) admits a `<style>` element that carries the nonce of the request, and a font of the app itself. An inline style without the nonce is refused as before.
@@ -66,6 +72,8 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - A control that takes no field (`activate` of a pending [Digest](docs/schema.md#digest) record, `regenerate`) had `"fields": null` in the hypermedia document, where [docs/hypermedia.md](docs/hypermedia.md) says a list: it is `[]` now. `@agentum-cloud/z0-sdk` refused the whole list of records for it, and reads the null of an older service as an empty list.
 - The control and the catalogue row of an action that a `Route` serves had the `Input` of the action, not the `Body` of the route: `reset_factors` of a user asked for an instant that nothing reads. Every client that sends a key with each write, z0 UI among them, was refused (400).
 - The OpenAPI operation of an action that a `Route` serves had neither `If-Match` with its 412 and 428, nor `Approval-Request`, nor `x-z0-high-impact`. The row of one with no control says that it takes no `If-Match`.
+- `@agentum-cloud/z0-sdk` and z0 UI took a 408, and a 4xx that something between them and z0 made, for a proof that nothing was done: the SDK gave a draft a new `Idempotency-Key`, so that the next send could do it twice, and the page said "Not done". Both count as unknown now, as a lost answer does.
+- `near` named a condition of a read whose own `where` compares a hidden field of the record on its left side. It is not told any more, as one on the right was not.
 - z0 UI took an answer with no body (204) for a record that is gone. It is so after an erase only; after any other action the record is read again.
 - `Body.Read` of a `Body` with no fields refused an empty body sent in chunks (415), which an action of core's takes. It reads one, and none at all, as nothing.
 - `@agentum-cloud/z0-sdk` took the square of the number of spaces in a `WWW-Authenticate` header to read it.

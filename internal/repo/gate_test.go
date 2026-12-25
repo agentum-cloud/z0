@@ -285,7 +285,7 @@ func fullGateRunsEveryStep(t *testing.T, runs [][]string) {
 	}
 }
 
-// TestTheBrowserGateRunsInEachBrowser runs the real bin/check --web-e2e with stubs: with no browser named, the app and its sign-in are tested in
+// TestTheBrowserGateRunsInEachBrowser runs the real bin/check --web-e2e with stubs: with no browser named, the app, the sign-in and the rules are tested in
 // Chromium and in WebKit; with one, in that one, and only it has to be installed. Each go test has the time limit of the other tests, said, and not
 // the ten minutes of go. The parts CI runs on machines of their own (check.yml) are, together, both browsers, once each.
 func TestTheBrowserGateRunsInEachBrowser(t *testing.T) {
@@ -303,6 +303,7 @@ func TestTheBrowserGateRunsInEachBrowser(t *testing.T) {
 			"node " + b,
 			b + " 7m examples/orders ^(TestTheAppInABrowser)$",
 			b + " 7m examples/identity ^(TestTheSignInInABrowser)$",
+			b + " 7m examples/erp ^(TestTheRulesInABrowser)$",
 		}
 	}
 	both := append(append([]string{"node chromium webkit"}, calls("chromium")[1:]...), calls("webkit")[1:]...)
@@ -319,7 +320,7 @@ func TestTheBrowserGateRunsInEachBrowser(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			dir, stubs := t.TempDir(), t.TempDir()
 			for base, files := range map[string]map[string]string{
-				dir: {"bin/check": string(script), "go.mod": "module m\n", "examples/orders/go.mod": "module o\n", "examples/identity/go.mod": "module i\n", "contrib/ui/web/node_modules/x": ""},
+				dir: {"bin/check": string(script), "go.mod": "module m\n", "examples/orders/go.mod": "module o\n", "examples/identity/go.mod": "module i\n", "examples/erp/go.mod": "module e\n", "contrib/ui/web/node_modules/x": ""},
 				stubs: {
 					"go": `#!/bin/sh
 [ "$1" != env ] || { echo "$STUBS"; exit 0; }

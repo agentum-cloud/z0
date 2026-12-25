@@ -606,14 +606,16 @@ export const SCREENS: readonly Screen[] = [
     name: 'a list of the system',
     show: async (page) => {
       await open(page, 'alice', '/decisions')
-      await expect(names(page).first()).toBeVisible()
+      await expect(page.getByRole('list', { name: 'Who may do what' }).getByRole('link', { name: 'Order', exact: true })).toBeVisible()
     },
   },
   {
     name: 'a record with a value of JSON',
     show: async (page) => {
-      await open(page, 'alice', '/decision_versions')
-      await names(page).first().click()
+      await page.request.get('/login?as=lan')
+      const { status, body } = await call(page, 'POST', '/claims', { number: `C-${randomUUID().slice(0, 8)}`, reason: 'damaged', amount: '12.50', shop: 'Huế', parts: { box: { torn: true, serials: [7, 8] } } })
+      expect(status).toBe(201)
+      await open(page, 'lan', `/claims/${String(body['id'])}`)
       await expect(page.locator('dd pre').first()).toBeVisible()
       await expect(page.getByText('Loading')).toHaveCount(0)
     },
@@ -623,7 +625,7 @@ export const SCREENS: readonly Screen[] = [
     show: async (page) => {
       await showList(page)
       await page.getByRole('navigation', { name: 'Main menu' }).getByRole('button', { name: 'System' }).click()
-      await expect(page.getByRole('link', { name: 'Decisions' })).toBeVisible()
+      await expect(page.getByRole('link', { name: 'Rules' })).toBeVisible()
     },
   },
   {

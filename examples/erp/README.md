@@ -33,7 +33,7 @@ An ERP on z0, built to measure z0 as shipped: twenty cases of an ERP, every rule
 - `z0/app/<module>/`: one package per business module, its schemas and its `seed/*.json` (tables and seed flows). `go generate` runs
   `z0 generate ./z0/app/...`, which writes `z0/app/schemas_gen.go`: `app.All` and `app.Seed`, one `WithSeed` per seed file. Never edit it by hand.
 - `z0/app/app.go`: the assembly `main.go` and the tests share: the identity module as the authorization server (`app.Identity`), the
-  resources (`app.Schemas`) and the plugins (identity, audit, mail: `app.Plugins`).
+  resources (`app.Schemas`), the plugins (identity, audit, mail: `app.Plugins`) and the pages of z0 UI at `/app` (`app.Screens`).
 - `z0/app/seed/identity.json`: the tables of identity's resources (user, api_key, mail, oauth_client, oauth_grant, signing_key,
   client_metadata) and the three static clients: `erp-web` (the staff, mode `invitation_only`), `erp-shop` (the customers, mode `open`) and
   `erp-assistant` (ceiling `agent`, a person's consent by a code grant).
@@ -58,9 +58,28 @@ One permission table per resource across every seed: a module's rows on another 
 ## Run
 
 ```
-DATABASE_URL=postgres://... APP_KEK=<64 hex digits> Z0_OWNER=you@example.com go run . serve
-go run . ddl    # the DDL of the app, identity's tables and SQL file in it
+export DATABASE_URL=postgres://...                           # an empty database of PostgreSQL 18
+go run . ddl | psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1    # the DDL of the app, identity's tables and SQL file in it
+export APP_KEK=$(openssl rand -hex 32)                       # keep it: the app does not start on this database with another one
+Z0_OWNER=you@example.com,partner@example.com go run . serve
 ```
+
+### Look at it: z0 UI at /app
+
+Open http://localhost:8080/app in Chrome or Firefox (Safari keeps no `Secure` cookie from `http://localhost`). The first start made the accounts of the two
+owners, with no password: press "Forgot your password?", type the address, and take the code from the terminal of the app, which prints its mails. Then look
+at **Rules** in the group "System" of the menu: each of the twenty cases is decided there, "Quote" and "Vendor bill" to begin with, in sentences made from
+`z0/app/<module>/seed`. An owner starts with the rules, the flows and the accounts, and with none of the records: the tables give those to the staff.
+
+To see approvals with people and records in place, let the tests serve the app they use. It makes a database of its own and takes it away when it is stopped:
+
+```
+Z0_WEB_E2E=1 Z0_WEB_SERVE=1 go test -count=1 -timeout 8h -run TestTheRulesInABrowser .    # prints: serving https://localhost:<port>/app
+```
+
+The certificate is one of the tests, so the browser warns. Everybody has the password `correct horse battery staple`. Sign in as kim@example.com, open the
+quote of 15 and ask for its approval; then as lee@example.com, on a phone or in a private window, open Approvals and give it. The owners owner@example.com
+and bob@example.com do the same with a new version of a rule: there a rule is put in force by two of them (`web_test.go`).
 
 The tests need a PostgreSQL 18 (127.0.0.1:5464, or `Z0_TEST_PG`): `go test ./...`.
 

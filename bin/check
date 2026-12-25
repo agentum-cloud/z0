@@ -36,8 +36,8 @@
 #                              the browser gate of contrib/ui, in both browsers, one after the other, or in the one that is named: a real app over TLS on
 #                              the PostgreSQL of the tests (TestTheAppInABrowser of examples/orders), used by Playwright: the policy, the console, axe,
 #                              the geometry, the theme (in Chromium), the keyboard, every link and button of the shell; then the sign-in of
-#                              contrib/identity in front of the pages (TestTheSignInInABrowser of examples/identity). It needs node_modules and the
-#                              browsers (pnpm exec playwright install chromium webkit); without them it says so and is skipped, and Z0_WEB=1 makes that
+#                              contrib/identity in front of the pages (TestTheSignInInABrowser of examples/identity), and the rules and the approvals of
+#                              a whole app (TestTheRulesInABrowser of examples/erp). It needs node_modules and the browsers (pnpm exec playwright install chromium webkit); without them it says so and is skipped, and Z0_WEB=1 makes that
 #                              a failure. The full gate runs it too, after the tests; CI runs each browser on a machine of its own.
 #
 # Every step prints its name when it starts and its seconds when it ends, and the gate prints its total: the cheap static steps come first,
@@ -156,6 +156,7 @@ web_e2e() {
 			step "web browser tests in $b"
 			(export Z0_WEB_E2E=1 Z0_WEB_BROWSER="$b"; runnamed "web browser tests in $b" tests examples/orders TestTheAppInABrowser)
 			(export Z0_WEB_E2E=1 Z0_WEB_BROWSER="$b"; runnamed "web browser tests of the sign-in in $b" tests examples/identity TestTheSignInInABrowser)
+			(export Z0_WEB_E2E=1 Z0_WEB_BROWSER="$b"; runnamed "web browser tests of the rules in $b" tests examples/erp TestTheRulesInABrowser)
 		done
 		limit=
 	elif [ "${Z0_WEB:-}" = 1 ]; then

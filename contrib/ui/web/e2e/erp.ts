@@ -1,0 +1,232 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// What the browser tests of the rules and the approvals share: the people of examples/erp/web_test.go, what they do through the API as programs of theirs
+// do, and the screens.
+import type { Page } from '@playwright/test'
+import { type Screen, choose, expect } from './page'
+import { password } from './people'
+
+/** Every person of that app has this one. */
+const PASSWORD = 'correct horse battery staple'
+/** owner and bob are its owners; kim, lee and sam are of its staff, and sam wrote the quotes. */
+export type Who = 'owner' | 'bob' | 'kim' | 'lee' | 'sam'
+type Json = Readonly<Record<string, unknown>>
+
+const mailOf = (who: Who) => `${who}@example.com`
+
+/** Signs in, whoever was signed in before, and opens `path` of the app. */
+export async function open(page: Page, who: Who, path: string): Promise<void> {
+  await page.context().clearCookies()
+  await page.goto(`/app${path}`)
+  await password(page, { id: '', email: mailOf(who) }, PASSWORD)
+  await expect(page.getByRole('main')).toBeVisible()
+  await settled(page)
+}
+
+/** Nothing on the page is on its way any more. */
+export const settled = (page: Page) => expect(page.getByText('Loading')).toHaveCount(0)
+export const title = (page: Page, name: string | RegExp) => expect(page.getByRole('heading', { level: 1, name, exact: true })).toBeVisible()
+
+const tokens = new Map<Who, string>()
+
+/** Asks the API as somebody, with a login of their own. */
+export async function call(page: Page, who: Who, method: string, path: string, data?: object, headers: Readonly<Record<string, string>> = {}): Promise<Json> {
+  let token = tokens.get(who)
+  if (token === undefined) {
+    const login = await page.request.post('/auth/login', { data: { email: mailOf(who), password: PASSWORD } })
+    expect(login.status(), await login.text()).toBe(200)
+    token = String(((await login.json()) as Json)['access_token'])
+    tokens.set(who, token)
+  }
+  const answer = await page.request.fetch(path, { method, headers: { Accept: 'application/json', Authorization: `Bearer ${token}`, ...headers }, ...(data === undefined ? {} : { data }) })
+  const text = await answer.text()
+  expect(answer.status(), `${method} ${path}: ${text}`).toBeLessThan(300)
+  return (text === '' ? {} : JSON.parse(text)) as Json
+}
+
+/** The first record of a list. */
+async function first(page: Page, who: Who, path: string): Promise<Json> {
+  const [found] = (await call(page, who, 'GET', path))['items'] as readonly Json[]
+  if (found === undefined) throw new Error(`nothing in ${path}`)
+  return found
+}
+
+export interface Version {
+  readonly rule: string
+  readonly id: string
+  /** The pages of both. */
+  readonly rulePath: string
+  readonly path: string
+}
+
+/** The owner saves a new version of the rule of a resource: the one in force with `was` replaced by `will` in its text, or with one row more. */
+export async function newVersion(page: Page, resource: string, change: { readonly was: string; readonly will: string } | { readonly row: object }, reason: string): Promise<Version> {
+  const rule = await first(page, 'owner', `/decisions?resource=${resource}`)
+  const { table } = await call(page, 'owner', 'GET', `/decision_versions/${String(rule['active_version_id'])}`)
+  const next = 'row' in change ? { ...(table as Json), rows: [...((table as Json)['rows'] as readonly object[]), change.row] } : (JSON.parse(JSON.stringify(table).replaceAll(change.was, change.will)) as object)
+  const made = await call(page, 'owner', 'POST', '/decision_versions', { decision_id: rule['id'], table: next, reason })
+  const [of, id] = [String(rule['id']), String(made['id'])]
+  return { rule: of, id, rulePath: `/decisions/${of}`, path: `/decision_versions/${id}` }
+}
+
+/** A row that changes nothing anybody does: whoever it names is nobody. */
+const NOBODY = { row: { key: 'auditors-read', when: { all: [{ field: '$request.action', in: ['get', 'list'] }, { field: '$actor.id', eq: '00000000-0000-4000-8000-000000000000' }] }, then: { effect: 'allow' } } }
+
+const in_a_day = () => new Date(Date.now() + 86_400_000).toISOString()
+
+/** Asks for the approval of a change, as the page does, and gives the path of the request. */
+export async function ask(page: Page, who: Who, operation: string, record: string, input: object = {}): Promise<string> {
+  const made = await call(page, who, 'POST', '/approval_requests', { operation, record_id: record, input, expires_at: in_a_day() })
+  return `/approval_requests/${String(made['id'])}`
+}
+const askFor = (page: Page, version: Version) => ask(page, 'owner', 'activate_decision', version.rule, { active_version_id: version.id })
+export const vote = (page: Page, who: Who, request: string, verdict: 'approve' | 'reject') => call(page, who, 'POST', '/approvals', { approval_request_id: request.replace(/^.*\//, ''), verdict })
+
+/** A quote of a discount that waits for others, which sam wrote. */
+export async function quoteOf(page: Page, discount: number): Promise<string> {
+  const { items } = await call(page, 'kim', 'GET', '/quotes?status=submitted')
+  const found = (items as readonly Json[]).find((one) => one['discount_pct'] === discount)
+  if (found === undefined) throw new Error(`no quote of ${String(discount)} waits`)
+  return String(found['id'])
+}
+
+/** The rule whose versions the screens are of. The way of two people has another, which it changes. */
+const RULE = 'product'
+
+/** Each screen of the rules and the approvals, opened anew with what it needs made for it. */
+export const SCREENS: readonly Screen[] = [
+  {
+    name: 'the rules',
+    // (each link of the list is as the others)
+    part: 'main li:first-child',
+    show: async (page) => {
+      await open(page, 'owner', '/decisions')
+      await expect(page.getByRole('list', { name: 'Who may do what' })).toBeVisible()
+    },
+  },
+  {
+    name: 'a rule',
+    part: 'main',
+    show: async (page) => {
+      const { rulePath } = await newVersion(page, RULE, NOBODY, 'The auditors read the products')
+      await open(page, 'owner', rulePath)
+      await expect(page.getByRole('heading', { name: 'Allowed when' })).toBeVisible()
+    },
+  },
+  {
+    name: 'a version that needs the approval of others',
+    part: 'main',
+    show: async (page) => {
+      await open(page, 'owner', (await newVersion(page, RULE, NOBODY, 'The auditors read the products')).path)
+      await expect(page.getByRole('button', { name: 'Ask for approval: Put in force' })).toBeVisible()
+    },
+  },
+  {
+    name: 'a version whose approval was asked for',
+    part: 'main',
+    show: async (page) => {
+      const version = await newVersion(page, RULE, NOBODY, 'The auditors read the products')
+      await askFor(page, version)
+      await open(page, 'owner', version.path)
+      await expect(page.getByRole('link', { name: 'Open the request' })).toBeVisible()
+    },
+  },
+  {
+    name: 'a version that others have approved',
+    part: 'main',
+    show: async (page) => {
+      await showApproved(page)
+    },
+  },
+  {
+    name: 'the question before a version is put in force, open',
+    show: async (page) => {
+      await showApproved(page)
+      await page.route('**/app/api/decisions/*/activate', (route) => route.abort()) // (the yes is pressed too, and what the others were asked would be of a rule that has changed)
+      await page.getByRole('button', { name: 'Put in force…' }).click()
+      await expect(page.locator('[role="alertdialog"] [aria-disabled="true"]')).toHaveCount(0)
+      await expect(page.getByRole('alertdialog').getByText('Auditors read', { exact: true })).toBeVisible()
+    },
+  },
+  {
+    name: 'the approvals',
+    part: 'main li:first-child',
+    show: async (page) => {
+      const version = await newVersion(page, RULE, NOBODY, 'The auditors read the products')
+      await askFor(page, version)
+      await ask(page, 'bob', 'activate_decision', version.rule, { active_version_id: version.id })
+      await vote(page, 'bob', await askFor(page, version), 'reject')
+      await open(page, 'bob', '/approval_requests')
+      await expect(page.getByRole('list', { name: 'Waiting for you' }).getByRole('link').first()).toBeVisible()
+    },
+  },
+  {
+    name: 'a request to put a version in force',
+    part: 'main',
+    show: async (page) => {
+      await open(page, 'bob', await askFor(page, await newVersion(page, RULE, NOBODY, 'The auditors read the products')))
+      await expect(page.getByRole('button', { name: 'Approve' })).toBeVisible()
+      await expect(page.getByText('Auditors read', { exact: true })).toBeVisible()
+    },
+  },
+  {
+    name: 'the question why a request is rejected, open',
+    show: async (page) => {
+      await open(page, 'bob', await askFor(page, await newVersion(page, RULE, NOBODY, 'The auditors read the products')))
+      await page.getByRole('button', { name: 'Reject…' }).click()
+      await expect(page.locator('[role="dialog"] [aria-disabled="true"]')).toHaveCount(0)
+    },
+  },
+  {
+    name: 'a request of one’s own',
+    part: 'main',
+    show: async (page) => {
+      await open(page, 'owner', await askFor(page, await newVersion(page, RULE, NOBODY, 'The auditors read the products')))
+      await expect(page.getByRole('button', { name: 'Take the request back…' })).toBeVisible()
+    },
+  },
+  {
+    name: 'a record with an action that needs the approval of others',
+    part: 'main',
+    show: async (page) => {
+      await open(page, 'kim', `/quotes/${await quoteOf(page, 25)}`)
+      await expect(page.getByText('“Approve” needs the approval of others first')).toBeVisible()
+    },
+  },
+  {
+    name: 'a request about a record',
+    part: 'main',
+    show: async (page) => {
+      await open(page, 'lee', await ask(page, 'kim', 'approve_quote', await quoteOf(page, 25)))
+      await expect(page.getByText('It sets “Status” to “Approved”.')).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Approve' })).toBeVisible()
+    },
+  },
+  {
+    name: 'a refusal that leads to its rule, open',
+    show: async (page, watch) => {
+      watch.forgive(/403/)
+      await showRefused(page)
+    },
+  },
+]
+
+/** The version that bob has approved, with the button that puts it in force. */
+async function showApproved(page: Page): Promise<void> {
+  const version = await newVersion(page, RULE, NOBODY, 'The auditors read the products')
+  await vote(page, 'bob', await askFor(page, version), 'approve')
+  await open(page, 'owner', version.path)
+  await expect(page.getByRole('button', { name: 'Put in force…' })).toBeVisible()
+}
+
+/** The owner is refused by a row of the rule of the products, as it is when the rule was changed after the page was read. */
+export async function showRefused(page: Page): Promise<void> {
+  await open(page, 'owner', (await newVersion(page, RULE, NOBODY, 'The auditors read the products')).path)
+  await page.route('**/app/api/decision_versions/*', (route) => (route.request().method() === 'DELETE' ? route.fulfill({ status: 403, contentType: 'application/problem+json', body: '{"status":403,"title":"Forbidden","code":"forbidden","decision":"product","row":"staff-writes"}' }) : route.continue()))
+  await choose(page, 'Delete…')
+  const question = page.getByRole('alertdialog')
+  await expect(question.locator('[aria-disabled="true"]')).toHaveCount(0)
+  await question.getByRole('button', { name: /^Delete/ }).click()
+  await expect(page.getByRole('link', { name: 'Read the rule' })).toBeVisible()
+}

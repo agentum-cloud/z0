@@ -67,7 +67,7 @@ test('the sidebar folds to its icons and back by its button and by its edge, and
 test('the group of the system is closed at first, opens by its button and by an address in it, and is absent for who may list none', async ({ page }) => {
   await showList(page)
   await expect(system(page)).toHaveAttribute('aria-expanded', 'false')
-  await expect(menu(page).getByRole('link', { name: 'Decisions' })).toHaveCount(0)
+  await expect(menu(page).getByRole('link', { name: 'Rules' })).toHaveCount(0)
   await system(page).click()
   await menu(page).getByRole('link', { name: 'Themes' }).click()
   await title(page, 'Themes')
@@ -76,12 +76,12 @@ test('the group of the system is closed at first, opens by its button and by an 
 
   await open(page, 'alice', '/decisions')
   await expect(system(page)).toHaveAttribute('aria-expanded', 'true')
-  await expect(menu(page).getByRole('link', { name: 'Decisions' })).toHaveAttribute('aria-current', 'page')
+  await expect(menu(page).getByRole('link', { name: 'Rules' })).toHaveAttribute('aria-current', 'page')
 
   await toggle(page).click() // folded to its icons, the button of the group opens the sidebar with it
-  await expect(menu(page).getByRole('link', { name: 'Decisions' })).toHaveCount(0)
+  await expect(menu(page).getByRole('link', { name: 'Rules' })).toHaveCount(0)
   await system(page).click()
-  await expect(menu(page).getByRole('link', { name: 'Decisions' })).toBeVisible()
+  await expect(menu(page).getByRole('link', { name: 'Rules' })).toBeVisible()
 
   await page.waitForLoadState('networkidle') // what alice's page still asks would be asked as carol
   await open(page, 'carol', '/orders')
@@ -165,9 +165,9 @@ test('the keyboard opens and closes the sheet, the group and the menu of the per
   await showList(page)
   await system(page).focus()
   await page.keyboard.press('Enter')
-  await expect(menu(page).getByRole('link', { name: 'Decisions' })).toBeVisible()
+  await expect(menu(page).getByRole('link', { name: 'Rules' })).toBeVisible()
   await page.keyboard.press('Enter')
-  await expect(menu(page).getByRole('link', { name: 'Decisions' })).toHaveCount(0)
+  await expect(menu(page).getByRole('link', { name: 'Rules' })).toHaveCount(0)
   await expect(system(page)).toBeFocused()
 
   await person(page).focus()
