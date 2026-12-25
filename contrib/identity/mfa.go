@@ -1,0 +1,515 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// The second factor of a person: a TOTP authenticator and its recovery codes. What may touch it is a fact about the credential (an access
+// token of the person's own login), not a row of the policy; where a second factor is asked for after a login is a row on $request.amr.
+const (
+	recoveryCodes = 10
+	recoveryChars = 26 // rand.Text: 130 random bits in base32
+)
+
+// decayedFailures is the count of wrong TOTP codes of a factor now: failures halved for each whole hour since failed_at. The clamp
+// greatest(0, ...) keeps the count when failed_at lies in the future (a clock stepped back); least(31, ...) keeps the shift defined; a NULL
+// failed_at is no decay (greatest ignores a NULL).
+const decayedFailures = `(failures >> least(31, greatest(0, floor(extract(epoch FROM now() - failed_at) / 3600))::int))`
+
+// factorNo is a refusal a transaction of the second factor decided on; it wrote nothing but the count of a wrong code (the notice that this
+// code reached the cap follows the commit, [Module.lockedNotice]).
+type factorNo struct {
+	status       int
+	code, detail string
+}
+
+var (
+	factorBadCode    = &factorNo{http.StatusForbidden, "invalid_code", "the code is wrong, used or expired"}
+	factorEnabled    = &factorNo{http.StatusConflict, "mfa_enabled", "a second factor is on: remove it first"}
+	factorNotEnabled = &factorNo{http.StatusConflict, "mfa_not_enabled", "no second factor is on"}
+	factorLocked     = &factorNo{http.StatusForbidden, "factor_locked", factorLockedDetail}
+)
+
+const (
+	factorLockedDetail = "too many codes of the authenticator were wrong: use a recovery code"
+	factorWhat         = "the second factor could not be changed" // the 503 text of the factor routes
+)
+
+// callerStale is what fn returns to ask for the step-up (a login within reauthWindow) when only fn can tell it is needed.
+var callerStale = &factorNo{}
+
+// callerTx runs fn in one [z0.Do] (SERIALIZABLE) as auth, with the caller's token judged in the same transaction and handed to fn
+// (needFresh: a login within reauthWindow, unless the current password already proved the caller). A factor is the module's own confirmed
+// fact, so its routes pass [z0.AsHandler] (no row, no actor); a write the person asked for passes [z0.AsHandlerFor] with the request's
+// principal, so the write carries them. what is the 503 text. It answers every refusal itself and returns done when fn did its work, and refused
+// when fn's refusal (its factorNo) was COMMITTED (what it wrote, a wrong code's count, is kept): a transaction that failed, a token that is gone
+// or stale and a refusal of the rows are neither, so a record that says "refused" is true.
+func (m *Module) callerTx(w http.ResponseWriter, r *http.Request, c caller, needFresh bool, what string, auth z0.Authority, fn func(z0.Tx, tokenRow) (*factorNo, error)) (done, refused bool) {
+	var gone, stale bool
+	var no *factorNo
+	err := z0.Do(r.Context(), auth, func(dtx z0.Tx) error {
+		gone, stale, no = false, false, nil
+		t, found, err := tokenOf(r.Context(), dtx.SQL(), c.tokenID, c.id)
+		switch {
+		case err != nil:
+			return err
+		case !found:
+			gone = true
+		case needFresh && !c.viaCurrent && !t.fresh:
+			stale = true
+		default:
+			if no, err = fn(dtx, t); no == callerStale {
+				no, stale = nil, true
+			}
+		}
+		return err
+	})
+	switch {
+	// The rows of the app refuse the write the person asked for, or the check of a reference refuses it (a target the person may not get, such as
+	// their own user when no row lets them): z0.Code names a refusal of the body, which is not "try again" (the code itself is core's, no second copy of it
+	// here). Any other invalid body is the module's own fault, so it is logged by busy and answers 503 as every fault of the module does.
+	case errors.Is(err, z0.ErrForbidden), z0.Code(err) != "":
+		problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let you do this", 0)
+	case conflict(err): // a unique index refused the write, still there after the one run again: 409, never a 503 (the link of a pair that is linked)
+		problem(w, http.StatusConflict, "conflict", "a record with these values already exists", 0)
+	case err != nil:
+		busy(w, what, err)
+	case gone:
+		tokenGone(w)
+	case stale:
+		staleLogin(w, r)
+	case no != nil:
+		problem(w, no.status, no.code, no.detail, 0)
+		return false, true
+	default:
+		return true, false
+	}
+	return false, false
+}
+
+// The bodies of the four overrides of the second factor: the route's document and the handler's read are each one declaration. The code and
+// the passwords are Secret: no 400 and no log echoes them.
+var (
+	// enrolBody is the body of enrol_factor and regenerate_recovery: the current password, or none within a fresh login.
+	enrolBody = z0.Body{z0.String("current").MaxLen(maxPassword).Optional().Secret()}
+	// confirmBody is the body of confirm_factor: the first code of the new authenticator.
+	confirmBody = z0.Body{z0.String("code").MaxLen(64).Secret()}
+	// removeBody is the body of remove_factor: the current password (or a fresh login) and exactly one of a code or a recovery code.
+	removeBody = z0.Body{
+		z0.String("current").MaxLen(maxPassword).Optional().Secret(),
+		z0.String("code").MaxLen(64).Optional().Secret(),
+		z0.String("recovery_code").MaxLen(64).Optional().Secret(),
+	}
+)
+
+// lockUser takes the row of the user (FOR NO KEY UPDATE) before a transaction of the second factor writes anything: the triggers of identity.mfa and
+// identity.recovery write the row of the user too, so every writer takes it first and two of one user go one after the other.
+func lockUser(ctx context.Context, tx pgx.Tx, id string) error {
+	_, err := tx.Exec(ctx, `SELECT FROM users WHERE id = $1 FOR NO KEY UPDATE`, id)
+	return err
+}
+
+// totpIssuer is the name an authenticator app shows: the host of the issuer, or of the resource.
+func (m *Module) totpIssuer() string {
+	from := m.cfg.Issuer
+	if from == "" {
+		from = m.cfg.Resource
+	}
+	if u, err := url.Parse(from); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return from
+}
+
+// noKEK answers as a route that is off when there is no key encryption key to seal a secret with.
+func (m *Module) noKEK(w http.ResponseWriter) bool {
+	if isKEK(m.opt.kek) {
+		return false
+	}
+	problem(w, http.StatusNotFound, "no_such_path", "no such route", 0)
+	return true
+}
+
+// mfaEnroll is the override of the action enrol_factor of the user, POST /users/{id}/enrol_factor (a person's own login, no Via, else 403 with nothing
+// written): it writes an unconfirmed factor (it replaces an older unconfirmed one) and answers its secret, once. The rows of the app judge the action;
+// the secret is in no record, event or outbox row, and each call draws a new one.
+func (m *Module) mfaEnroll(w http.ResponseWriter, r *http.Request) {
+	if m.noKEK(w) {
+		return
+	}
+	p, tokenID, ok := ownPerson(w, r)
+	if !ok {
+		return
+	}
+	b, ok := enrolBody.Read(w, r)
+	if !ok {
+		return
+	}
+	c, ok := m.reauth(w, r, "mfa-enroll", p, tokenID, asString(b["current"]))
+	if !ok {
+		return
+	}
+	secret := make([]byte, totpBytes)
+	_, _ = rand.Read(secret) // never fails (Go 1.24)
+	sealed, err := m.seal(c.id, "totp", secret)
+	if err != nil {
+		busy(w, "sealing the secret failed", err)
+		return
+	}
+	if done, _ := m.callerTx(w, r, c, true, factorWhat, z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, _ tokenRow) (*factorNo, error) {
+		if err := lockUser(r.Context(), dtx.SQL(), c.id); err != nil {
+			return nil, err
+		}
+		at := z0.At(dtx.Context())
+		applied, err := pendingFactor(r.Context(), dtx.SQL(), c.id, sealed, nil, at, at.Add(m.acct.confirmTTL.Get(r.Context())))
+		switch {
+		case err != nil:
+			return nil, err
+		case !applied: // a factor is on: nothing was written, and no action was made
+			return factorEnabled, nil
+		}
+		return nil, actUser(dtx, c.id, "enrol_factor", nil) // a refusal of the rows rolls the factor back with it
+	}); !done {
+		return
+	}
+	text := base32Plain.EncodeToString(secret)
+	writeJSON(w, http.StatusCreated, map[string]string{"secret": text, "uri": otpauthURI(m.totpIssuer(), c.email, text)})
+}
+
+// newRecovery makes a set of recovery codes: what the person is shown, once, and what is stored.
+func newRecovery() (shown []string, digests [][]byte) {
+	for range recoveryCodes {
+		s := rand.Text()
+		shown = append(shown, s[:5]+"-"+s[5:10]+"-"+s[10:15]+"-"+s[15:20]+"-"+s[20:])
+		d := sha256.Sum256([]byte(s))
+		digests = append(digests, d[:])
+	}
+	return shown, digests
+}
+
+// replaceRecovery deletes the codes of the user and writes the new set.
+func replaceRecovery(ctx context.Context, tx pgx.Tx, userID string, digests [][]byte) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM identity.recovery WHERE user_id = $1`, userID); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO identity.recovery (user_id, digest) SELECT $1, unnest($2::bytea[])`, userID, digests)
+	return err
+}
+
+// pendingFactor writes the unconfirmed factor of the user, replacing an older unconfirmed one (or one the user's last mark cut). challenge is
+// the enrolment's digest (nil: NULL, the factor of POST /mfa/totp). applied is false when a confirmed factor is on.
+func pendingFactor(ctx context.Context, tx pgx.Tx, user, sealed string, challenge []byte, at, until time.Time) (applied bool, err error) {
+	tag, err := tx.Exec(ctx, `INSERT INTO identity.mfa AS f (user_id, sealed, challenge, created_at, pending_until) VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (user_id) DO UPDATE SET sealed = excluded.sealed, last_step = 0, created_at = excluded.created_at, pending_until = excluded.pending_until, challenge = excluded.challenge, confirmed_at = NULL, failures = 0, failed_at = NULL, locked_until = NULL WHERE f.confirmed_at IS NULL OR f.confirmed_at <= `+cutF("f.user_id"), user, sealed, challenge, at, until)
+	return tag.RowsAffected() == 1, err
+}
+
+// confirmFactor turns the unconfirmed factor of the user on with the step of the code that proved it (last_step too: that code is not accepted
+// again as a second step), writes the first recovery codes and marks the user. found is false when no unconfirmed factor of the user is left.
+func (m *Module) confirmFactor(ctx context.Context, dtx z0.Tx, user string, step int64, digests [][]byte) (email string, found bool, err error) {
+	tx := dtx.SQL()
+	err = tx.QueryRow(ctx, `UPDATE identity.mfa f SET confirmed_at = $3, last_step = $2 WHERE user_id = $1 AND confirmed_at IS NULL AND last_step < $2 AND created_at > `+cutF("user_id")+`
+		RETURNING (SELECT email FROM users u WHERE u.id = f.user_id)`, user, step, z0.At(dtx.Context())).Scan(&email)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return "", false, nil
+	case err != nil:
+		return "", false, err
+	}
+	if err = replaceRecovery(ctx, tx, user, digests); err != nil {
+		return "", false, err
+	}
+	return email, true, m.markFactor(ctx, dtx, user, true)
+}
+
+// judged is what [Module.secondFactor] decided: ok when the code was accepted and spent; locked when a TOTP code was not judged because
+// the factor has too many failures; tell, the user's address, when this refusal is the one that reached the cap (told after the commit by
+// [Module.lockedNotice]); used, the user's address, when the code accepted was a recovery code (told in the same transaction by [Module.usedNotice]).
+type judged struct {
+	ok, locked bool
+	tell, used string
+}
+
+// secondFactor judges a second factor of the user in tx: a recovery code when recovery is not empty, else a TOTP code of the confirmed
+// factor. What it accepts it spends by ONE conditional UPDATE, and a success of either kind ends the count of failures. A TOTP code that
+// was compared and refused (a right code of a spent step too) adds one failure, up to identity.mfa.max_failures, from where no TOTP code
+// is judged (RFC 4226 7.2); the caller must commit tx for a refusal too, whatever a notice does ([Module.lockedNotice], [Module.usedNotice]). A factor whose
+// seal does not open counts nothing, or a deployment with a wrong key would lock every person. The caller has passed the throttle (kind
+// "mfa", keyed by the user) and commits what the factor was for in the same transaction.
+func (m *Module) secondFactor(ctx context.Context, tx pgx.Tx, userID, code, recovery string) (judged, error) {
+	if recovery != "" {
+		s := strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(recovery))
+		if len(s) != recoveryChars {
+			return judged{}, nil
+		}
+		d := sha256.Sum256([]byte(s))
+		var email string
+		err := tx.QueryRow(ctx, `UPDATE identity.recovery r SET used_at = now() WHERE user_id = $1 AND digest = $2 AND used_at IS NULL AND `+recoveryLive+`
+			RETURNING (SELECT email FROM users u WHERE u.id = r.user_id)`, userID, d[:]).Scan(&email)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return judged{}, nil
+		}
+		if err != nil {
+			return judged{}, err
+		}
+		_, err = tx.Exec(ctx, `UPDATE identity.mfa SET failures = 0, failed_at = NULL, locked_until = NULL WHERE user_id = $1`, userID)
+		return judged{ok: err == nil, used: email}, err
+	}
+	limit := m.thrSet.maxFailures.Get(ctx)
+	var locked bool
+	err := tx.QueryRow(ctx, `SELECT `+decayedFailures+` >= $2 FROM identity.mfa WHERE user_id = $1 AND `+confirmedLive, userID, limit).Scan(&locked)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return judged{}, nil
+	case err != nil || locked:
+		return judged{locked: locked}, err
+	}
+	step, ok, opened, err := m.matchFactor(ctx, tx, userID, code, confirmedLive)
+	if err != nil || !opened {
+		return judged{}, err
+	}
+	if ok {
+		// RFC 6238 5.2: a step, and every step before it, is accepted once
+		tag, err := tx.Exec(ctx, `UPDATE identity.mfa SET last_step = $2 WHERE user_id = $1 AND `+confirmedLive+` AND last_step < $2 AND `+decayedFailures+` < $3`, userID, step, limit)
+		if err != nil || tag.RowsAffected() == 1 {
+			return judged{ok: err == nil}, err
+		}
+	}
+	var crossed bool
+	var email string
+	err = tx.QueryRow(ctx, `UPDATE identity.mfa f SET failures = `+decayedFailures+` + 1, failed_at = now(), locked_until = CASE WHEN `+decayedFailures+` + 1 >= $2 THEN now() + interval '1 hour' END WHERE user_id = $1 AND `+confirmedLive+` AND `+decayedFailures+` < $2
+		RETURNING failures = $2, (SELECT email FROM users u WHERE u.id = f.user_id)`, userID, limit).Scan(&crossed, &email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return judged{}, nil
+	}
+	if err != nil || !crossed {
+		return judged{}, err
+	}
+	return judged{tell: email}, nil
+}
+
+// usedNotice queues, in the transaction dtx that judged j, the notice that a recovery code was spent: a row of the resource mail that stands or
+// falls with the judgment (a login the rows refuse fails closed, the code unspent).
+func (m *Module) usedNotice(dtx z0.Tx, j judged, loc string) error {
+	if j.used == "" {
+		return nil
+	}
+	return m.notice(dtx, Message{To: j.used, Purpose: PurposeRecoveryCodeUsed, Locale: loc})
+}
+
+// lockedNotice logs, AFTER the commit of the count that judged j, that the factor reached its cap, and tells its owner. The count and the lock
+// commit on their own: a notice that fails (the rows, the address) never rolls back the lock it reports, as it could not if a client could make it
+// fail. A failure is an error in the log.
+func (m *Module) lockedNotice(ctx context.Context, userID string, j judged, loc string) {
+	if j.tell == "" {
+		return
+	}
+	slog.Warn("identity: a second factor is locked: too many wrong codes", "event", "mfa_locked", "user", userID)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute) // the client may be gone: the owner is still told
+	defer cancel()
+	m.noticeAfter(ctx, Message{To: j.tell, Purpose: PurposeFactorLocked, Locale: loc})
+}
+
+// matchFactor reads the factor of the user that satisfies where (a constant; $2 and on are args) and compares code with the codes of its OWN
+// secret at the database's step and the one before. opened says the code was compared: without a factor, without the key encryption key, or
+// when the sealed secret does not open (another key, a moved row), no code is.
+func (m *Module) matchFactor(ctx context.Context, tx pgx.Tx, userID, code, where string, args ...any) (step int64, ok, opened bool, err error) {
+	var sealed string
+	var now int64
+	err = tx.QueryRow(ctx, `SELECT sealed, `+totpStepSQL+` FROM identity.mfa WHERE user_id = $1 AND `+where, append([]any{userID}, args...)...).Scan(&sealed, &now) // #nosec G202 -- constants only
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return 0, false, false, nil
+	case err != nil || !isKEK(m.opt.kek):
+		return 0, false, false, err
+	}
+	secret, e := m.open(userID, "totp", sealed)
+	if e != nil {
+		slog.Error("identity: a second factor does not open", "user", userID, "error", e)
+		return 0, false, false, nil
+	}
+	step, ok = totpMatch(secret, code, now)
+	return step, ok, true, nil
+}
+
+// mfaConfirm is the override of the action confirm_factor of the user, POST /users/{id}/confirm_factor (a person's own login, no Via): it proves the
+// unconfirmed factor with one of its codes, turns it on and answers the first recovery codes, once. The module's own confirmed fact: no row judges it.
+func (m *Module) mfaConfirm(w http.ResponseWriter, r *http.Request) {
+	if m.noKEK(w) {
+		return
+	}
+	p, tokenID, ok := ownPerson(w, r)
+	if !ok {
+		return
+	}
+	body, ok := confirmBody.Read(w, r)
+	if !ok {
+		return
+	}
+	code := asString(body["code"])
+	shown, digests := newRecovery()
+	ids, ok := m.gateIDs(w, r, "mfa", p.Actor, true)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	confirmed, refused := m.callerTx(w, r, caller{id: p.Actor, tokenID: tokenID}, false, factorWhat, z0.AsHandler(m.self), func(dtx z0.Tx, _ tokenRow) (*factorNo, error) {
+		if err := lockUser(ctx, dtx.SQL(), p.Actor); err != nil {
+			return nil, err
+		}
+		step, ok, _, err := m.matchFactor(ctx, dtx.SQL(), p.Actor, code, `confirmed_at IS NULL AND created_at > `+cutF("user_id")+` AND created_at > now() - interval '1 second' * `+strconv.Itoa(int(m.acct.confirmTTL.Get(ctx).Seconds())))
+		if err != nil || !ok {
+			return factorBadCode, err
+		}
+		email, found, err := m.confirmFactor(ctx, dtx, p.Actor, step, digests)
+		if !found {
+			return factorBadCode, err
+		}
+		if err != nil {
+			return nil, err
+		}
+		return nil, m.notice(dtx, Message{To: email, Purpose: PurposeFactorAdded, Locale: locale(r)})
+	})
+	switch { // the same fact the forced enrolment logs (ASVS V16.3.1): "refused" when callerTx reports a committed refusal of the code, never for a transaction that failed (this one writes no count)
+	case confirmed:
+		m.event(r, "enrol", "ok", "user", p.Actor)
+	case refused:
+		m.event(r, "enrol", "refused", "user", p.Actor)
+	}
+	if !confirmed {
+		return
+	}
+	m.thr.forgive(ctx, ids)
+	writeJSON(w, http.StatusOK, map[string]any{"recovery_codes": shown})
+}
+
+// mfaRegenerate is the override of the action regenerate_recovery of the user, POST /users/{id}/regenerate_recovery (a person's own login, no Via): it
+// replaces the recovery codes, only from a login that used the second factor, and answers the new codes, once. The rows of the app judge the action.
+func (m *Module) mfaRegenerate(w http.ResponseWriter, r *http.Request) {
+	p, tokenID, ok := ownPerson(w, r)
+	if !ok {
+		return
+	}
+	b, ok := enrolBody.Read(w, r)
+	if !ok {
+		return
+	}
+	if amr, _ := p.Claims["amr"].([]string); !slices.Contains(amr, "mfa") {
+		problem(w, http.StatusForbidden, "mfa_login_required", "new recovery codes need a login with the second factor", 0)
+		return
+	}
+	c, ok := m.reauth(w, r, "mfa-recovery", p, tokenID, asString(b["current"]))
+	if !ok {
+		return
+	}
+	shown, digests := newRecovery()
+	if done, _ := m.callerTx(w, r, c, true, factorWhat, z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, _ tokenRow) (*factorNo, error) {
+		tx := dtx.SQL()
+		if err := lockUser(r.Context(), tx, c.id); err != nil {
+			return nil, err
+		}
+		var on bool
+		if err := tx.QueryRow(r.Context(), `SELECT EXISTS (SELECT 1 FROM identity.mfa WHERE user_id = $1 AND `+confirmedLive+`)`, c.id).Scan(&on); err != nil || !on {
+			return factorNotEnabled, err
+		}
+		if err := replaceRecovery(r.Context(), tx, c.id, digests); err != nil {
+			return nil, err
+		}
+		return nil, actUser(dtx, c.id, "regenerate_recovery", nil) // a refusal of the rows rolls the new codes back with it
+	}); !done {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"recovery_codes": shown})
+}
+
+// mfaRemove is the override of the action remove_factor of the user, POST /users/{id}/remove_factor (a person's own login, no Via): it deletes the
+// factor and its codes, against a second factor judged as at a login. The module's own confirmed fact: no row judges it.
+func (m *Module) mfaRemove(w http.ResponseWriter, r *http.Request) {
+	p, tokenID, ok := ownPerson(w, r)
+	if !ok {
+		return
+	}
+	body, ok := removeBody.Read(w, r)
+	if !ok {
+		return
+	}
+	code, recovery := asString(body["code"]), asString(body["recovery_code"])
+	if (code == "") == (recovery == "") {
+		problem(w, http.StatusBadRequest, "invalid_record", "give code or recovery_code", 0)
+		return
+	}
+	c, ok := m.reauth(w, r, "mfa-remove", p, tokenID, asString(body["current"]))
+	if !ok {
+		return
+	}
+	ids, ok := m.gateIDs(w, r, "mfa", c.id, true)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	var judgment *judged // nil until a code was judged
+	removed, refused := m.callerTx(w, r, c, true, factorWhat, z0.AsHandler(m.self), func(dtx z0.Tx, _ tokenRow) (*factorNo, error) {
+		tx := dtx.SQL()
+		if err := lockUser(ctx, tx, c.id); err != nil {
+			return nil, err
+		}
+		j, err := m.secondFactor(ctx, tx, c.id, code, recovery)
+		judgment = &j
+		if err != nil {
+			return nil, err
+		}
+		if err = m.usedNotice(dtx, j, locale(r)); err != nil {
+			return nil, err
+		}
+		switch {
+		case j.locked:
+			return factorLocked, nil
+		case !j.ok:
+			return factorBadCode, nil
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM identity.recovery WHERE user_id = $1`, c.id); err != nil {
+			return nil, err
+		}
+		if _, err = tx.Exec(ctx, `DELETE FROM identity.mfa WHERE user_id = $1`, c.id); err != nil {
+			return nil, err
+		}
+		if err = m.markFactor(ctx, dtx, c.id, false); err != nil {
+			return nil, err
+		}
+		return nil, m.notice(dtx, Message{To: c.email, Purpose: PurposeFactorRemoved, Locale: locale(r)})
+	})
+	if removed || refused { // only a judgment that was committed is an event: a transaction that failed, or a token gone or stale, judged nothing
+		m.lockedNotice(ctx, c.id, *judgment, locale(r)) // after the commit of the count: the lock never waits for its notice
+		o := "refused"
+		switch {
+		case judgment.ok:
+			o = "ok"
+		case judgment.locked:
+			o = "locked"
+		}
+		m.event(r, "second_factor", o, "user", c.id, "factor", factorName(recovery))
+	}
+	if !removed {
+		return
+	}
+	m.thr.forgive(ctx, ids)
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
+}

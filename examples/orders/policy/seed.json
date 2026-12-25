@@ -1,0 +1,101 @@
+[
+  {
+    "name": "owner-only-customer",
+    "resource": "customer",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "default": {
+        "effect": "deny"
+      },
+      "rows": [
+        {
+          "key": "own",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "field": "created_by",
+            "eq": {
+              "ref": "$actor.id"
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "owner-only-order",
+    "resource": "order",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "default": {
+        "effect": "deny"
+      },
+      "rows": [
+        {
+          "key": "own",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "field": "created_by",
+            "eq": {
+              "ref": "$actor.id"
+            }
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "owner-only-product",
+    "resource": "product",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "default": {
+        "effect": "deny"
+      },
+      "rows": [
+        {
+          "key": "own",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "field": "created_by",
+            "eq": {
+              "ref": "$actor.id"
+            }
+          }
+        }
+      ]
+    }
+  }
+]

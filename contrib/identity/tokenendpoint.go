@@ -1,0 +1,371 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// token is POST /token (and POST {Prefix}/token): ONE endpoint for the code, refresh and client credentials grants, with one form reader and one OAuth
+// error writer. A client authenticates as its row says; a request that names no client is a login's refresh (a family with no client).
+func (m *Module) token(w http.ResponseWriter, r *http.Request) {
+	f, ok := form(w, r)
+	if !ok || !checkForm(w, f, tokenForm) {
+		return
+	}
+	c, ok := m.authenticate(w, r, f, "token")
+	if !ok {
+		return
+	}
+	if len(f["grant_type"]) > 1 { // RFC 6749 3.2: a parameter is not sent twice
+		oauthError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	switch f.Get("grant_type") {
+	case "": // RFC 6749 3.2: a parameter sent without a value is as if it were omitted
+		oauthError(w, http.StatusBadRequest, "invalid_request")
+	case "authorization_code":
+		if c == nil {
+			oauthError(w, http.StatusUnauthorized, "invalid_client")
+			return
+		}
+		m.codeGrant(w, r, *c, f)
+	case "refresh_token":
+		m.refreshGrant(w, r, c, f)
+	case "client_credentials":
+		switch {
+		case !m.provider(): // without the provider there are no clients
+			oauthError(w, http.StatusBadRequest, "unsupported_grant_type")
+		case c == nil:
+			w.Header().Set("WWW-Authenticate", `Basic realm="token"`)
+			oauthError(w, http.StatusUnauthorized, "invalid_client")
+		default:
+			m.clientGrant(w, r, *c, f)
+		}
+	default:
+		oauthError(w, http.StatusBadRequest, "unsupported_grant_type")
+	}
+}
+
+// authenticate is the client authentication of /token and /revoke, the same code: it answers the refusal itself and returns false, else the
+// authenticated client (nil when the request names none). realm is the one of the Basic challenge.
+func (m *Module) authenticate(w http.ResponseWriter, r *http.Request, f url.Values, realm string) (*client, bool) {
+	c, st, wait := m.authClient(r, f)
+	switch st {
+	case clientThrottled:
+		w.Header().Set("Retry-After", retryAfter(wait))
+		oauthError(w, http.StatusTooManyRequests, "temporarily_unavailable")
+	case clientBad:
+		if len(r.Header.Values("Authorization")) > 0 { // RFC 6749 5.2: a failed header attempt; Basic is the one scheme served here
+			w.Header().Set("WWW-Authenticate", `Basic realm="`+realm+`"`)
+		}
+		oauthError(w, http.StatusUnauthorized, "invalid_client")
+	case clientErr:
+		unavailable(w, errors.New("the client could not be read"))
+	case clientUnavailable:
+		w.Header().Set("Retry-After", "30") // the client's own host did not answer: z0 cannot know when it will, so a fixed wait longer than a fetch
+		oauthError(w, http.StatusServiceUnavailable, "temporarily_unavailable")
+	case clientMalformed:
+		oauthError(w, http.StatusBadRequest, "invalid_request")
+	default:
+		return c, true
+	}
+	return nil, false
+}
+
+type clientStatus int
+
+const (
+	clientOK          clientStatus = iota // c is the authenticated client, or nil when the request names none
+	clientBad                             // unknown, or a secret that does not match, or the wrong method
+	clientErr                             // the database could not answer
+	clientMalformed                       // two methods at once, or a repeated parameter
+	clientThrottled                       // too many failed secrets for this client from this address (RFC 6749 2.3.1)
+	clientUnavailable                     // the document of a client could not be fetched now: 503 (CIMD 6.1)
+)
+
+// authClient authenticates the client of a token request as its row says (RFC 6749 2.3, 6.1): client_secret_basic by the Basic header,
+// client_secret_post by the form, none by the id alone (and then PKCE is needed by the grant). The secret is compared by constant-time
+// comparison of digests, and an unknown id costs the same comparison. A failure writes only its throttle row (see clientFailed).
+func (m *Module) authClient(r *http.Request, f url.Values) (*client, clientStatus, time.Duration) {
+	if len(f["client_id"]) > 1 || len(f["client_secret"]) > 1 {
+		return nil, clientMalformed, 0
+	}
+	auth := r.Header.Values("Authorization")
+	if len(auth) > 1 {
+		return nil, clientMalformed, 0
+	}
+	id, secret, basic := r.BasicAuth()
+	// a header is an attempt to authenticate: another scheme, a Basic that cannot be read or one that names no client is a failed one, not none
+	if len(auth) == 1 && (!basic || id == "") {
+		return nil, clientBad, 0
+	}
+	if basic {
+		var e1, e2 error
+		id, e1 = url.QueryUnescape(id)
+		secret, e2 = url.QueryUnescape(secret)
+		if e1 != nil || e2 != nil { // not the form encoding of RFC 6749 2.3.1: a failed authentication (5.2)
+			return nil, clientBad, 0
+		}
+		if f.Has("client_secret") || (f.Has("client_id") && f.Get("client_id") != id) {
+			return nil, clientMalformed, 0
+		}
+	} else {
+		id, secret = f.Get("client_id"), f.Get("client_secret")
+	}
+	if id == "" {
+		if secret != "" {
+			return nil, clientMalformed, 0
+		}
+		return nil, clientOK, 0
+	}
+	if err := m.refreshClient(r.Context(), r, id); err != nil { // a client identifier URL: its document (CIMD 6.1: invalid_client, or 503 when the failure is transient)
+		var fe *fetchError
+		switch {
+		case isTransient(err):
+			return nil, clientUnavailable, 0
+		case !errors.As(err, &fe):
+			return nil, clientErr, 0
+		}
+	}
+	c, found, err := m.client(r.Context(), m.pool, id)
+	if err != nil {
+		return nil, clientErr, 0
+	}
+	if !found {
+		_ = (client{}).secretOK(secret) // the same work for an id that is not one
+		return m.clientFailed(r, id)
+	}
+	var ok bool
+	switch c.method {
+	case authNone: // a secret is a method a public client does not have, an empty one is none (RFC 6749 2.3.1, 2.3.2); CIMD 5 takes no Basic at all
+		if secret != "" || (c.source == sourceCIMD && basic) {
+			return m.clientFailed(r, c.id)
+		}
+		return &c, clientOK, 0
+	case authBasic:
+		ok = basic && c.secretOK(secret)
+	case authPost:
+		ok = !basic && c.secretOK(secret)
+	}
+	if ok { // a correct secret is accepted whatever the counters say: only failures are counted, so a stranger cannot lock the client out
+		return &c, clientOK, 0
+	}
+	return m.clientFailed(r, c.id)
+}
+
+// clientFailed counts one failed authentication (RFC 6749 2.3.1) by the pair (client_id, address) and by the address, NEVER by the client
+// alone (a counter of the client would let a stranger lock it out), and answers clientThrottled when either is over its limit. It writes
+// only the throttle row.
+func (m *Module) clientFailed(r *http.Request, id string) (*client, clientStatus, time.Duration) {
+	ok, retry, _, err := m.thr.attempt(r.Context(), "client", id, m.addr(r), false)
+	switch {
+	case err != nil:
+		return nil, clientErr, 0
+	case !ok:
+		return nil, clientThrottled, retry
+	}
+	return nil, clientBad, 0
+}
+
+func (m *Module) refreshGrant(w http.ResponseWriter, r *http.Request, c *client, f url.Values) {
+	if len(f["refresh_token"]) != 1 || len(f["resource"]) > 1 || len(f["scope"]) > 1 {
+		oauthError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	rt := f.Get("refresh_token")
+	if rt == "" {
+		oauthError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	if !shaped(rt, prefixRefresh) { // an access token or a key here is not a refresh token
+		if c == nil && !m.countNothing(w, r, "") {
+			return
+		}
+		oauthError(w, http.StatusBadRequest, "invalid_grant")
+		return
+	}
+	clientID := ""
+	if c != nil {
+		clientID = c.id
+	}
+	p, refused, err := m.rotate(r.Context(), rt, normalResource(f.Get("resource")), clientID, strings.Fields(f.Get("scope")), c != nil && c.method != authNone)
+	switch {
+	case err != nil:
+		unavailable(w, err)
+	case refused != "" && c == nil && !m.countNothing(w, r, ""): // answered
+	case refused != "":
+		oauthError(w, http.StatusBadRequest, refused)
+	default:
+		w.Header().Set("Pragma", "no-cache")
+		writeJSON(w, http.StatusOK, p.json())
+	}
+}
+
+// redeemSQL redeems a code by ONE statement, the binding in its WHERE: the code is live, unused, not revoked (a reset voids it), of the client
+// that authenticated, for the redirect address sent and for the challenge of S256(verifier). A request that does not match changes no row.
+var redeemSQL = `UPDATE identity.token t SET used_at = now()
+	WHERE t.digest = $1 AND t.kind = 'code' AND t.used_at IS NULL AND t.revoked_at IS NULL AND t.expires_at > now()
+	  AND t.client_id = $2 AND t.redirect_uri = $3 AND t.code_challenge IS NOT DISTINCT FROM NULLIF($4::text, '')
+	  AND EXISTS (SELECT 1 FROM users u WHERE u.id = t.actor AND u.disabled_at IS NULL AND u.deleted_at IS NULL)
+	  AND t.created_at > ` + cutS("t.actor") + `
+	RETURNING t.family::text, t.actor::text, t.scopes, t.audience, t.auth_time, t.amr, t.principal_kind, coalesce(t.grant_id::text, ''), coalesce(t.nonce, ''), now()`
+
+// usedCodeSQL finds the family of a code that was used and is presented again with a valid binding.
+const usedCodeSQL = `SELECT family::text FROM identity.token
+	WHERE digest = $1 AND kind = 'code' AND used_at IS NOT NULL AND client_id = $2 AND redirect_uri = $3 AND code_challenge IS NOT DISTINCT FROM NULLIF($4::text, '')`
+
+func (m *Module) codeGrant(w http.ResponseWriter, r *http.Request, c client, f url.Values) {
+	for _, k := range []string{"code", "redirect_uri", "code_verifier"} {
+		if len(f[k]) > 1 {
+			oauthError(w, http.StatusBadRequest, "invalid_request")
+			return
+		}
+	}
+	code, verifier, ru := f.Get("code"), f.Get("code_verifier"), f.Get("redirect_uri")
+	if code == "" || ru == "" || (verifier == "" && (c.pkce || c.method == authNone)) { // a public client always proves possession
+		oauthError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	if !shaped(code, prefixCode) || (verifier != "" && (len(verifier) < 43 || len(verifier) > 128 || strings.Trim(verifier, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~") != "")) {
+		oauthError(w, http.StatusBadRequest, "invalid_grant")
+		return
+	}
+	chal := ""
+	if verifier != "" {
+		h := sha256.Sum256([]byte(verifier))
+		chal = base64.RawURLEncoding.EncodeToString(h[:])
+	}
+	ctx := r.Context()
+	d := digestOf(code)
+	var p pair
+	won := false
+	var in idInput            // what the ID token is made of, kept from the transaction that redeemed the code (signing waits for its commit)
+	var family, reused string // reused: the family a used code's second use ended
+	err := m.serializable(ctx, false, func(tx pgx.Tx) error {
+		p, won, in, reused = pair{}, false, idInput{}, ""
+		g := grant{client: c.id}
+		var at time.Time
+		e := tx.QueryRow(ctx, redeemSQL, d, c.id, ru, chal).Scan(&g.family, &g.actor, &g.scopes, &g.aud, &at, &g.amr, &g.kind, &g.grantID, &in.nonce, &in.iat)
+		if errors.Is(e, pgx.ErrNoRows) {
+			var fam string // a used code presented again with a valid binding: its family was stolen or raced; the revoke commits although the answer is a refusal
+			switch e = tx.QueryRow(ctx, usedCodeSQL, d, c.id, ru, chal).Scan(&fam); {
+			case e == nil:
+				reused = fam
+				_, e = tx.Exec(ctx, revokeFamily, fam)
+				return e
+			case errors.Is(e, pgx.ErrNoRows):
+				return nil
+			}
+			return e
+		}
+		if e != nil {
+			return e
+		}
+		// the client and the grant are read HERE, in the transaction: never what /authorize read, so a ceiling lowered or a consent withdrawn
+		// since is seen (and one that commits after this read makes this transaction run again)
+		// g.kind is the code's (the session's); reconsider lowers it to the ceiling now and the kind consented at
+		cur, live, e := m.reconsider(ctx, tx, &g)
+		if e != nil {
+			return e
+		}
+		if !live {
+			return errRefused // rolls the use of the code back: nothing is issued, nothing is spent
+		}
+		g.authTime, g.via = &at, c.id
+		// A code is an issue: asked at the redemption, with the amr and the auth_time it carries, whatever was asked at /authorize. Refused or
+		// undecided: nothing is issued and the code stays spent (RFC 6749 4.1.2).
+		if e = m.askSession(ctx, tx, sessionAsk{actor: g.actor, user: g.actor, client: c.id, kind: z0.ParseKind(g.kind), amr: g.amr, authTime: &at}); e != nil {
+			if errors.Is(e, errSessionRefused) {
+				return nil
+			}
+			return e
+		}
+		p, e = m.insertPair(ctx, tx, g, g.aud)
+		won = e == nil
+		if won && slices.Contains(g.scopes, "openid") { // OpenID Core 3.1.3.3: an ID token answers a request that held openid
+			in.sub, in.client, in.alg, in.authTime, in.amr, family = g.actor, c.id, cur.idAlg, at, g.amr, g.family
+		} else {
+			in = idInput{}
+		}
+		return e
+	})
+	if err == nil && reused != "" {
+		slog.Warn("identity: a used authorization code was presented again: its family is ended", "event", "code_reuse", "family", reused, "client_id", c.id)
+	}
+	switch {
+	case errors.Is(err, errRefused) || (err == nil && !won):
+		oauthError(w, http.StatusBadRequest, "invalid_grant")
+	case err != nil:
+		unavailable(w, err)
+	default:
+		out := p.json()
+		if in.sub != "" {
+			in.access = p.access
+			idt, err := m.issueID(ctx, in)
+			if err != nil { // the code is spent and nothing was delivered: end the family, the client starts again
+				_ = m.serializable(ctx, false, func(tx pgx.Tx) error { _, e := tx.Exec(ctx, revokeFamily, family); return e })
+				unavailable(w, err)
+				return
+			}
+			out["id_token"] = idt
+		}
+		w.Header().Set("Pragma", "no-cache")
+		writeJSON(w, http.StatusOK, out)
+	}
+}
+
+var errRefused = errors.New("identity: the grant is refused")
+
+// heldAudience is what of aud a new token may have, at a redemption and at a refresh alike: in the grant (granted, separated by spaces) and
+// still issuable, so a resource server that is gone gets none.
+func (m *Module) heldAudience(ctx context.Context, q queryer, aud []string, granted string) (held []string, err error) {
+	for _, a := range aud {
+		if !slices.Contains(strings.Fields(granted), a) {
+			continue
+		}
+		ok, err := m.issuable(ctx, q, a)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			held = append(held, a)
+		}
+	}
+	return held, nil
+}
+
+// reconsider re-reads, inside tx, the client and the grant a refresh token hangs on and lowers g to what they allow now: the kind is the
+// lower of the client's ceiling now and the stored kind, the scopes are the stored ones the client allows and the grant holds (never the
+// keys scope), the audience the stored ones heldAudience keeps. live is false when the client or the grant is gone or revoked, or nothing is left.
+func (m *Module) reconsider(ctx context.Context, tx pgx.Tx, g *grant) (c client, live bool, err error) {
+	c, found, err := m.client(ctx, tx, g.client)
+	if err != nil || !found {
+		return c, false, err
+	}
+	gr, found, err := liveGrant(ctx, tx, g.actor, c.id, byID, g.grantID)
+	if err != nil || !found {
+		return c, false, err
+	}
+	kind := z0.NarrowKind(consentKind(c, z0.ParseKind(g.kind)), z0.ParseKind(gr.kind))
+	g.scopes = gr.within(m.keptScopes(c, g.scopes))
+	if g.aud, err = m.heldAudience(ctx, tx, g.aud, gr.audience); err != nil {
+		return c, false, err
+	}
+	g.kind, g.public = string(kind), c.method == authNone
+	return c, kind != z0.KindUnknown && len(g.scopes) > 0 && len(g.aud) > 0, nil
+}

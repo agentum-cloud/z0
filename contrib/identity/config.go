@@ -1,0 +1,187 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"net/netip"
+	"path"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// Config is what [New] needs. The zero value is not valid: Prefix is required, and so is Resource or Tokens.
+type Config struct {
+	// Prefix is where the routes are mounted, such as "/auth": it starts with "/", does not end with one and is clean.
+	Prefix string
+	// Resource is the public address of the service, as given to z0.WithAuth (such as https://api.example.com, no trailing slash). The
+	// tokens the module issues name it, and Resource + "/mcp", in their audience; [Module.Issuer] is Resource + Prefix. Required.
+	Resource string
+	// SignupOpen lets anyone sign up. Off (the default), POST /signup answers 404. It is the default of the setting identity.signup.open. Only for
+	// a module without the provider: with Issuer the mode of each client decides (the signup of its record), and [New] refuses SignupOpen together
+	// with Issuer.
+	SignupOpen bool
+	// AllowUnverifiedLogin (the default of the setting identity.login.allow_unverified) lets a user whose email is not verified log in. Off (the default): such a login answers the same 401 as a
+	// wrong password, after the same throttle count and hash. Turn it on only when nothing trusts the email of a user: with SignupOpen,
+	// anyone can sign up with another person's address and a password of their own (an account pre-hijack), and an unverified
+	// login would hand them a token for an account that carries the victim's address.
+	AllowUnverifiedLogin bool
+	// TrustedProxies are the networks of your reverse proxies. Only a request that arrives from one of them has its
+	// X-Forwarded-For read, from the right, up to the first address that is not one of them. Empty: RemoteAddr only.
+	TrustedProxies []netip.Prefix
+	// Issuer turns the provider on: the address of this authorization server (RFC 8414), an https URL with no query, fragment or trailing
+	// slash, a path allowed (https://id.example.com, https://example.com/auth; http only for localhost). With it the module keeps signing keys,
+	// serves /.well-known/jwks.json and the RFC 8414 document, and refuses to start without [WithKeyEncryptionKey]. Empty (the default): none
+	// of that, and [Module.Issuer] is Resource + Prefix.
+	Issuer string
+}
+
+// The purposes of a [Message]. A code is for PurposeVerify (the address of a new user, or the new address of a change) and PurposeReset (a
+// forgotten password). The others carry no code: PurposeAccountExists tells the owner of an address that someone signed up with it,
+// PurposePasswordChanged and PurposeEmailChanged tell the user (the second one goes to the OLD address) that the change happened,
+// PurposeFactorLocked that too many codes of their authenticator were wrong and only a recovery code is taken now, PurposeFactorAdded and
+// PurposeFactorRemoved that a second factor was turned on or removed, PurposeFactorReset that an administrator removed it, PurposeRecoveryCodeUsed that one of their recovery codes was spent
+// (NIST SP 800-63B-4 4.1.2.1, 4.2), PurposeLinked that a sign-in at another provider was linked to the account (ASVS V6.3.7).
+const (
+	PurposeVerify           = "verify"
+	PurposeReset            = "reset"
+	PurposeAccountExists    = "account_exists"
+	PurposePasswordChanged  = "password_changed"
+	PurposeEmailChanged     = "email_changed"
+	PurposeFactorLocked     = "factor_locked"
+	PurposeFactorAdded      = "factor_added"
+	PurposeFactorRemoved    = "factor_removed"
+	PurposeFactorReset      = "factor_reset"
+	PurposeRecoveryCodeUsed = "recovery_code_used"
+	PurposeLinked           = "login_linked"
+)
+
+// Message is what the module writes as a record of the resource mail (contrib/mail) after the commit of what it is about, when the app lists
+// that plugin and it is on: for To, a Purpose and, for a verify or a reset, a Code of identity.otp.digits digits (8) valid for ExpiresIn,
+// in the Locale the request asked for (the Accept-Language it carried, cut to 100 bytes, "" when none). The write is asynchronous and
+// its result changes no answer (it must not tell whether the address exists). With no mail plugin nothing is sent. The rows of the app
+// admit the create: $request.handler = identity on mail (docs/identity.md). Never log or store the Code.
+type Message struct {
+	To        string
+	Purpose   string
+	Code      string
+	ExpiresIn time.Duration
+	Locale    string
+}
+
+func (c Config) check() error {
+	var errs []error
+	if c.Prefix == "" || c.Prefix[0] != '/' || strings.HasSuffix(c.Prefix, "/") || path.Clean(c.Prefix) != c.Prefix || strings.ContainsAny(c.Prefix, "?#%{}") {
+		errs = append(errs, errors.New("identity: Config.Prefix must start with / , not end with one, be clean and hold no ? # % { or }, such as /auth"))
+	}
+	if c.Resource == "" || strings.HasSuffix(c.Resource, "/") || !strings.HasPrefix(c.Resource, "http") {
+		errs = append(errs, errors.New("identity: Config.Resource is required: an http(s) address with no trailing slash"))
+	}
+	if c.Issuer != "" {
+		if err := checkIssuer(c.Issuer); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// An Option changes how the module issues tokens.
+type Option func(*options)
+
+type options struct {
+	scopes                 []string
+	access, idle, absolute time.Duration
+	grace                  time.Duration
+	maxKey                 time.Duration
+	kek                    []byte
+	previousKEKs           [][]byte
+	algs                   []string
+	jwksAge, retiredWindow time.Duration
+	pages                  http.Handler
+}
+
+// WithScopes lists the scopes the module may carry. An app passes z0.Scopes(schemas): the one
+// list of the names z0 derives, one for each operation (notes:read, notes:list, notes:create...). A login gets all of them, a key any
+// subset of its minter's. The scopes of a token become Principal.Scopes as they are, and a token the module issues to a client or as a
+// key is always checked: it passes an operation only when it holds that operation's own name, so a name outside the list grants nothing.
+// A person's own login carries no names and is not checked: the rows alone judge it.
+func WithScopes(scopes ...string) Option {
+	return func(o *options) { o.scopes = append(o.scopes, scopes...) }
+}
+
+// The four lifetimes below are the DEFAULTS of settings (identity.token.access_ttl, idle_ttl, absolute_ttl and reuse_grace) that
+// [Module.Options] declares: an app that wires contrib/settings lets an administrator change them live, and a stored value wins over
+// the option. Without it they are what the options say. A lifetime is whole milliseconds.
+
+// WithAccessTTL is the life of an access token (default 1 hour).
+func WithAccessTTL(d time.Duration) Option { return func(o *options) { o.access = d } }
+
+// WithRefreshTTL is how long a refresh token lives unused (idle, default 30 days) and how long a login's family of them lives at most
+// (absolute, default 90 days, counted from the login).
+func WithRefreshTTL(idle, absolute time.Duration) Option {
+	return func(o *options) { o.idle, o.absolute = idle, absolute }
+}
+
+// WithReuseGrace is how long after its use a refresh token is only refused when it is presented by an authenticated confidential client;
+// presented after it, the whole family is revoked (default 10 seconds, at most 60; 0 is no grace). The grace is for two refreshes of such a
+// client that race: the second is refused and the family lives. For a public client and for a login's family (nobody was authenticated, so a
+// thief and the owner look alike) there is none: a used token presented again revokes its family at once, a race included (RFC 9700 4.14.2,
+// ASVS 5.0 V10.4.5), and the person whose two tabs refresh together signs in again. The grace does not give a lost answer back either: a
+// retry inside it is invalid_grant too, so a client refreshes one at a time and logs in again when it lost one.
+func WithReuseGrace(d time.Duration) Option { return func(o *options) { o.grace = d } }
+
+// WithMaxKeyTTL is the default of the setting identity.api_key.max_ttl (90 days, 0 to 3650 days): the longest life of a key. A POST /api_keys
+// without expires_at gets it, one that asks for later is a 422. 0 is no cap: a key without expires_at never expires. A key that is
+// already stored keeps the end it has, or none.
+func WithMaxKeyTTL(d time.Duration) Option { return func(o *options) { o.maxKey = d } }
+
+// maxGrace is the longest reuse grace, of the option and of the setting: inside it a replay of a stolen refresh token goes unnoticed.
+const maxGrace = time.Minute
+
+func newOptions(opts []Option) (options, error) {
+	o := options{access: time.Hour, idle: 30 * 24 * time.Hour, absolute: 90 * 24 * time.Hour, grace: 10 * time.Second, maxKey: 90 * 24 * time.Hour, jwksAge: 10 * time.Minute, retiredWindow: 24 * time.Hour}
+	for _, f := range opts {
+		f(&o)
+	}
+	for _, d := range []time.Duration{o.access, o.idle, o.absolute, o.grace} {
+		if d%time.Millisecond != 0 {
+			return o, errors.New("identity: a lifetime is whole milliseconds")
+		}
+	}
+	if o.access <= 0 || o.idle <= 0 || o.absolute < o.idle || o.grace < 0 || o.maxKey < 0 || o.jwksAge < 0 || o.retiredWindow <= 0 {
+		return o, errors.New("identity: the lifetimes must be positive, the absolute refresh life at least the idle one, the grace and the longest life of a key not negative")
+	}
+	if o.grace > maxGrace {
+		return o, errors.New("identity: the reuse grace is at most 60 seconds")
+	}
+	seen := map[string]bool{}
+	scopes := []string{} // never nil: a login with no WithScopes stores '{}', and the column is NOT NULL
+	for _, s := range o.scopes {
+		if !z0.ValidScope(s) {
+			return o, fmt.Errorf("identity: %q is not a scope (printable ASCII without a space, a quote or a backslash)", s)
+		}
+		if !seen[s] {
+			seen[s] = true
+			scopes = append(scopes, s)
+		}
+	}
+	o.scopes = scopes
+	if len(o.algs) == 0 {
+		o.algs = []string{"RS256"}
+	}
+	for i, a := range o.algs {
+		if a != "RS256" && a != "ES256" || slices.Contains(o.algs[:i], a) {
+			return o, errUnsupportedAlgSet
+		}
+	}
+	if !slices.Contains(o.algs, "RS256") { // OpenID Core 15.1 and Discovery 3: every OP signs ID tokens with RS256 and lists it
+		return o, errors.New("identity: WithSigningAlgorithms must include RS256 (OpenID Connect requires it)")
+	}
+	return o, nil
+}

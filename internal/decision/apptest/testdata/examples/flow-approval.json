@@ -1,0 +1,460 @@
+{
+  "schema": 1,
+  "tables": [
+    {
+      "default": {
+        "effect": "deny"
+      },
+      "hit": "PRIORITY",
+      "key": "flow-approval-flow_version",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "resource": "flow_version",
+      "rows": [
+        {
+          "key": "person-or-agent",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "get",
+                  "list",
+                  "create",
+                  "delete"
+                ]
+              },
+              {
+                "field": "$request.kind",
+                "in": [
+                  "person",
+                  "agent"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "default": {
+        "effect": "deny"
+      },
+      "hit": "PRIORITY",
+      "key": "flows-flow",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "resource": "flow",
+      "rows": [
+        {
+          "key": "read",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "get",
+                  "list"
+                ]
+              },
+              {
+                "field": "$request.kind",
+                "in": [
+                  "person",
+                  "agent"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "key": "write",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "create",
+                  "update",
+                  "patch",
+                  "delete",
+                  "restore",
+                  "activate"
+                ]
+              },
+              {
+                "field": "$request.kind",
+                "in": [
+                  "person",
+                  "agent"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "key": "activate-person",
+          "then": {
+            "effect": "deny"
+          },
+          "when": {
+            "all": [
+              {
+                "eq": "activate",
+                "field": "$request.action"
+              },
+              {
+                "field": "$request.kind",
+                "ne": "person"
+              }
+            ]
+          }
+        },
+        {
+          "key": "activate-direct",
+          "then": {
+            "effect": "deny"
+          },
+          "when": {
+            "all": [
+              {
+                "eq": "activate",
+                "field": "$request.action"
+              },
+              {
+                "any": [
+                  {
+                    "field": "$actor.via",
+                    "intersects": {
+                      "ref": "$actor.via"
+                    }
+                  },
+                  {
+                    "field": "$request.token",
+                    "not_in": [
+                      "session",
+                      "access",
+                      "key",
+                      "oauth"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "default": {
+        "effect": "deny"
+      },
+      "hit": "PRIORITY",
+      "key": "flow-runs-flow_run",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "resource": "flow_run",
+      "rows": [
+        {
+          "key": "read",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "get",
+                  "list"
+                ]
+              },
+              {
+                "field": "$request.kind",
+                "in": [
+                  "person",
+                  "agent"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "key": "person-moves",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "retry",
+                  "pause",
+                  "resume",
+                  "compensate",
+                  "terminate"
+                ]
+              },
+              {
+                "eq": "person",
+                "field": "$request.kind"
+              }
+            ]
+          }
+        },
+        {
+          "key": "not-a-person-moves",
+          "then": {
+            "effect": "deny"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "retry",
+                  "pause",
+                  "resume",
+                  "compensate",
+                  "terminate"
+                ]
+              },
+              {
+                "field": "$request.kind",
+                "ne": "person"
+              }
+            ]
+          }
+        },
+        {
+          "key": "not-direct-moves",
+          "then": {
+            "effect": "deny"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "retry",
+                  "pause",
+                  "resume",
+                  "compensate",
+                  "terminate"
+                ]
+              },
+              {
+                "any": [
+                  {
+                    "field": "$actor.via",
+                    "intersects": {
+                      "ref": "$actor.via"
+                    }
+                  },
+                  {
+                    "field": "$request.token",
+                    "not_in": [
+                      "session",
+                      "access",
+                      "key",
+                      "oauth"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "key": "engine",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "get",
+                  "list",
+                  "create",
+                  "update",
+                  "patch"
+                ]
+              },
+              {
+                "eq": "z0_flow",
+                "field": "$request.handler"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "default": {
+        "effect": "deny"
+      },
+      "hit": "PRIORITY",
+      "key": "flow-steps-flow_step",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "resource": "flow_step",
+      "rows": [
+        {
+          "key": "read",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "get",
+                  "list"
+                ]
+              },
+              {
+                "field": "$request.kind",
+                "in": [
+                  "person",
+                  "agent"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "key": "engine",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "get",
+                  "list",
+                  "create",
+                  "update",
+                  "patch"
+                ]
+              },
+              {
+                "eq": "z0_flow",
+                "field": "$request.handler"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "default": {
+        "effect": "deny"
+      },
+      "hit": "PRIORITY",
+      "key": "flow-waits-flow_wait",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "resource": "flow_wait",
+      "rows": [
+        {
+          "key": "read",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "get",
+                  "list"
+                ]
+              },
+              {
+                "field": "$request.kind",
+                "in": [
+                  "person",
+                  "agent"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "key": "engine",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "get",
+                  "list",
+                  "create",
+                  "update",
+                  "patch"
+                ]
+              },
+              {
+                "eq": "z0_flow",
+                "field": "$request.handler"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

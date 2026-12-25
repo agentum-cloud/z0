@@ -1,0 +1,169 @@
+[
+  {
+    "name": "flow-approval-flow_version",
+    "resource": "flow_version",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+      "default": {"effect": "deny"},
+      "rows": [
+        {
+          "key": "person-or-agent",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["get", "list", "create", "delete"]},
+            {"field": "$request.kind", "in": ["person", "agent"]}
+          ]}
+        }
+      ]
+    }
+  },
+  {
+    "name": "flows-flow",
+    "resource": "flow",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+      "default": {"effect": "deny"},
+      "rows": [
+        {
+          "key": "read",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["get", "list"]},
+            {"field": "$request.kind", "in": ["person", "agent"]}
+          ]}
+        },
+        {
+          "key": "write",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["create", "update", "patch", "delete", "restore", "activate"]},
+            {"field": "$request.kind", "in": ["person", "agent"]}
+          ]}
+        },
+        {
+          "key": "activate-person",
+          "then": {"effect": "deny"},
+          "when": {"all": [
+            {"field": "$request.action", "eq": "activate"},
+            {"field": "$request.kind", "ne": "person"}
+          ]}
+        },
+        {
+          "key": "activate-direct",
+          "then": {"effect": "deny"},
+          "when": {"all": [
+            {"field": "$request.action", "eq": "activate"},
+            {"any": [{"field": "$actor.via", "intersects": {"ref": "$actor.via"}}, {"field": "$request.token", "not_in": ["session", "access", "key", "oauth"]}]}
+          ]}
+        }
+      ]
+    }
+  },
+  {
+    "name": "flow-runs-flow_run",
+    "resource": "flow_run",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+      "default": {"effect": "deny"},
+      "rows": [
+        {
+          "key": "read",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["get", "list"]},
+            {"field": "$request.kind", "in": ["person", "agent"]}
+          ]}
+        },
+        {
+          "key": "person-moves",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["retry", "pause", "resume", "compensate", "terminate"]},
+            {"field": "$request.kind", "eq": "person"}
+          ]}
+        },
+        {
+          "key": "not-a-person-moves",
+          "then": {"effect": "deny"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["retry", "pause", "resume", "compensate", "terminate"]},
+            {"field": "$request.kind", "ne": "person"}
+          ]}
+        },
+        {
+          "key": "not-direct-moves",
+          "then": {"effect": "deny"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["retry", "pause", "resume", "compensate", "terminate"]},
+            {"any": [{"field": "$actor.via", "intersects": {"ref": "$actor.via"}}, {"field": "$request.token", "not_in": ["session", "access", "key", "oauth"]}]}
+          ]}
+        },
+        {
+          "key": "engine",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["get", "list", "create", "update", "patch"]},
+            {"field": "$request.handler", "eq": "z0_flow"}
+          ]}
+        }
+      ]
+    }
+  },
+  {
+    "name": "flow-steps-flow_step",
+    "resource": "flow_step",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+      "default": {"effect": "deny"},
+      "rows": [
+        {
+          "key": "read",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["get", "list"]},
+            {"field": "$request.kind", "in": ["person", "agent"]}
+          ]}
+        },
+        {
+          "key": "engine",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["get", "list", "create", "update", "patch"]},
+            {"field": "$request.handler", "eq": "z0_flow"}
+          ]}
+        }
+      ]
+    }
+  },
+  {
+    "name": "flow-waits-flow_wait",
+    "resource": "flow_wait",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+      "default": {"effect": "deny"},
+      "rows": [
+        {
+          "key": "read",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["get", "list"]},
+            {"field": "$request.kind", "in": ["person", "agent"]}
+          ]}
+        },
+        {
+          "key": "engine",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$request.action", "in": ["get", "list", "create", "update", "patch"]},
+            {"field": "$request.handler", "eq": "z0_flow"}
+          ]}
+        }
+      ]
+    }
+  }
+]

@@ -1,0 +1,250 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package migrate
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"regexp"
+	"strings"
+
+	"ariga.io/atlas/sql/migrate"
+	"ariga.io/atlas/sql/postgres"
+	"ariga.io/atlas/sql/schema"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
+
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// Config says where the migration files are and which database replays them.
+// The development database is scratch: it must hold no table of its own, and
+// every replay leaves it as it found it. z0 applies nothing to any other one.
+type Config struct {
+	Dir    string // the migration directory (Atlas format: <timestamp>_<name>.sql and atlas.sum)
+	DevURL string // a PostgreSQL URL of the development database
+}
+
+var nameRE = regexp.MustCompile(`^[a-z0-9_]+$`)
+
+// Diff replays the directory on the development database, compares what it
+// made to the declarations rs, and when they differ writes the file that
+// closes the gap and updates atlas.sum. It returns the file's name, or "" when
+// the directory already reaches rs. The text is for a person to read and the
+// team's tool to apply.
+func Diff(ctx context.Context, cfg Config, rs []model.Resource, name string, extra ...model.Table) (string, error) {
+	if !nameRE.MatchString(name) {
+		return "", fmt.Errorf("migration name %q: use lower-case letters, digits and _", name)
+	}
+	if err := os.MkdirAll(cfg.Dir, 0o755); err != nil { // #nosec G301 -- the migrations directory of the project, readable like the others
+		return "", err
+	}
+	plan, dir, err := plan(ctx, cfg, rs, name, extra)
+	if err != nil || plan == nil {
+		return "", err
+	}
+	files, err := migrate.DefaultFormatter.Format(plan)
+	if err != nil {
+		return "", err
+	}
+	f := files[0]
+	if err := dir.WriteFile(f.Name(), f.Bytes()); err != nil {
+		return "", err
+	}
+	sum, err := dir.Checksum()
+	if err != nil {
+		return "", err
+	}
+	return f.Name(), migrate.WriteSumFile(dir, sum)
+}
+
+// Hash writes atlas.sum for the files of dir as they are: how a person blesses a hand-written file (an extension, a
+// trigger, a row-level security policy: what Atlas cannot write) that Check would refuse as a checksum mismatch. It
+// reads the directory and writes only atlas.sum; a directory with no file gets the sum of none.
+func Hash(dir string) error {
+	d, err := migrate.NewLocalDir(dir)
+	if err != nil {
+		return err
+	}
+	sum, err := d.Checksum()
+	if err != nil {
+		return err
+	}
+	return migrate.WriteSumFile(d, sum)
+}
+
+// Check fails when atlas.sum does not match the files (one was edited by hand),
+// when a file does not replay, or when the directory does not yet reach rs;
+// the error then lists what is missing.
+func Check(ctx context.Context, cfg Config, rs []model.Resource, extra ...model.Table) error {
+	p, _, err := plan(ctx, cfg, rs, "check", extra)
+	if err != nil || p == nil {
+		return err
+	}
+	var b strings.Builder
+	for _, c := range p.Changes {
+		b.WriteString("\n  " + c.Comment)
+	}
+	return fmt.Errorf("the migrations do not reach the declarations, run diff:%s", b.String())
+}
+
+// plan returns nil when the directory replayed on the development database is
+// the Realm of rs.
+func plan(ctx context.Context, cfg Config, rs []model.Resource, name string, extra []model.Table) (*migrate.Plan, migrate.Dir, error) {
+	realm, err := Realm(rs, extra...)
+	if err != nil {
+		return nil, nil, err
+	}
+	ss, err := open(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer ss.close()
+	dir, drv := ss.dir, ss.drv
+	// ponytail: the one schema "public", like Realm; take the schema from the Config when an app keeps its tables in another.
+	p, err := migrate.NewPlanner(concurrent{drv, generatedColumns(rs)}, dir, migrate.PlanWithSchemaQualifier(""), migrate.PlanWithIndent("  ")).
+		PlanSchema(ctx, name, migrate.Schema(realm.Schemas[0]))
+	var (
+		clean *migrate.NotCleanError
+		bad   *migrate.StmtExecError
+	)
+	switch {
+	case errors.Is(err, migrate.ErrNoPlan):
+		return nil, dir, nil
+	case errors.As(err, &clean):
+		return nil, nil, fmt.Errorf("the development database holds tables of its own (%w): use an empty one, it is replayed and wiped", err)
+	case errors.As(err, &bad):
+		return nil, nil, fmt.Errorf("the migration file %s does not replay: %w", bad.File.Name(), bad.Err)
+	}
+	return p, dir, err
+}
+
+// concurrent makes the index a diff adds to a table that already exists a CREATE INDEX CONCURRENTLY, which
+// takes no lock that blocks writes, in a file that runs outside a transaction (PostgreSQL refuses the statement in one).
+// The indexes of a table the diff creates are built with it, in the same file, and stay plain.
+type concurrent struct {
+	migrate.Driver
+	gen map[string][]string // the Generated columns by table: their default and expression are not z0's to change
+}
+
+func (d concurrent) SchemaDiff(from, to *schema.Schema, opts ...schema.DiffOption) ([]schema.Change, error) {
+	matchGenerated(from, to, d.gen)
+	matchUniques(from, to) // an index or constraint written by hand that enforces the declared tuple is it, whatever its name
+	changes, err := d.Driver.SchemaDiff(from, to, opts...)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range changes {
+		if m, ok := c.(*schema.ModifyTable); ok {
+			for _, mc := range m.Changes {
+				// ponytail: an exclusion is a constraint, added by ALTER TABLE: PostgreSQL has no CONCURRENTLY for it, so the table is
+				// locked while it is built (a module's small table; a big one would add the unique index and drop the constraint by hand).
+				if a, ok := mc.(*schema.AddIndex); ok && !isExclude(a.I) {
+					a.Extra = append(a.Extra, &postgres.Concurrently{})
+				}
+			}
+		}
+	}
+	return changes, nil
+}
+
+func (d concurrent) PlanChanges(ctx context.Context, name string, changes []schema.Change, opts ...migrate.PlanOption) (*migrate.Plan, error) {
+	deferExclusions(changes)
+	p, err := d.Driver.PlanChanges(ctx, name, changes, opts...)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range p.Changes {
+		if strings.HasPrefix(c.Cmd, "CREATE INDEX CONCURRENTLY") || strings.HasPrefix(c.Cmd, "CREATE UNIQUE INDEX CONCURRENTLY") {
+			p.AddDirectiveOnce("-- atlas:txmode none")
+			break
+		}
+	}
+	if touchesOutbox(changes) { // Atlas plans tables only: the view the outbox_message resource reads goes first (a view that reads a column keeps it from a change of its type or its drop), and is written after the tables, from the one const
+		p.Changes = append([]*migrate.Change{{Cmd: dropOutboxView, Comment: "drop view " + model.OutboxViewName}}, p.Changes...)
+		p.Changes = append(p.Changes, outboxRaw()...)
+	}
+	return p, nil
+}
+
+// outboxRaw is the raw SQL z0 writes after the tables of the outbox: the view, then the function and the trigger of the revision.
+func outboxRaw() []*migrate.Change {
+	return []*migrate.Change{
+		{Cmd: model.OutboxView, Comment: "create or replace view " + model.OutboxViewName},
+		{Cmd: model.OutboxRevision, Comment: "the revision of an outbox row: every update raises it"},
+		{Cmd: model.OutboxRevisionTrigger, Comment: "the trigger of the revision"},
+	}
+}
+
+// dropOutboxView is the first statement of a diff or an undo that touches the outbox: the view is made again after the tables.
+const dropOutboxView = "DROP VIEW IF EXISTS " + model.OutboxViewName
+
+// touchesOutbox says the changes create or alter the table of the outbox.
+func touchesOutbox(changes []schema.Change) bool {
+	for _, c := range changes {
+		switch c := c.(type) {
+		case *schema.AddTable:
+			if c.T.Name == model.OutboxTable.Name {
+				return true
+			}
+		case *schema.ModifyTable:
+			if c.T.Name == model.OutboxTable.Name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// session is the migration directory, checked, and the development database of a Config.
+type session struct {
+	dir migrate.Dir
+	db  *sql.DB
+	drv migrate.Driver
+}
+
+// open checks the directory (atlas.sum against the files) and opens the development database.
+func open(cfg Config) (*session, error) {
+	dir, err := openDir(cfg.Dir)
+	if err != nil {
+		return nil, err
+	}
+	db, drv, err := openDev(cfg.DevURL)
+	if err != nil {
+		return nil, err
+	}
+	return &session{dir, db, drv}, nil
+}
+
+// openDir opens the migration directory and checks atlas.sum against its files.
+func openDir(path string) (migrate.Dir, error) {
+	dir, err := migrate.NewLocalDir(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := migrate.Validate(dir); err != nil {
+		return nil, fmt.Errorf("migration directory %s: %w (was a file edited by hand?)", path, err)
+	}
+	return dir, nil
+}
+
+func (s *session) close() { _ = s.db.Close() }
+
+// openDev opens the development database and Atlas's PostgreSQL driver on it.
+func openDev(url string) (*sql.DB, migrate.Driver, error) {
+	pc, err := pgx.ParseConfig(url)
+	if err != nil {
+		return nil, nil, errors.New("the development database URL does not parse")
+	}
+	db := stdlib.OpenDB(*pc)
+	drv, err := postgres.Open(db)
+	if err != nil {
+		_ = db.Close()
+		return nil, nil, err
+	}
+	return db, drv, nil
+}

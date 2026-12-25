@@ -1,0 +1,83 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity_test
+
+import (
+	"context"
+	"sync/atomic"
+	"testing"
+
+	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity"
+)
+
+// stamped is the system columns of a user.
+func stamped(t *testing.T, r *tokRig, email string) (by, kind, via *string) {
+	t.Helper()
+	if err := r.pool.QueryRow(context.Background(), `SELECT created_by, created_kind, created_via FROM users WHERE email = $1`, email).Scan(&by, &kind, &via); err != nil {
+		t.Fatal(err)
+	}
+	return by, kind, via
+}
+
+func isNull(t *testing.T, what string, p *string) {
+	t.Helper()
+	if p != nil {
+		t.Errorf("%s: %q, want NULL", what, *p)
+	}
+}
+
+func is(t *testing.T, what string, p *string, want string) {
+	t.Helper()
+	if p == nil || *p != want {
+		t.Errorf("%s: %v, want %q", what, p, want)
+	}
+}
+
+// The module's own inserts of users say who made them: a signup the person itself, CreateUser the principal of its context (NULL with
+// none), the CLI's AddUser nobody. A row on created_kind then matches a signed-up user.
+func TestAccountCreateRecord(t *testing.T) {
+	t.Parallel()
+	signedUp := `{"key":"signed-up","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"created_kind","eq":"person"}]},"then":{"effect":"allow"}}`
+	mk := `{"key":"mk","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"name","eq":"mk:bob@example.com"}]},"then":{"effect":"allow"}}`
+	var mod atomic.Pointer[identity.Module]
+	r := newAppRig(t, nil, nil, []z0.Option{makeRoute(&mod)})
+	narrow(t, r.srv.URL, identity.ShippedEntry("user", identity.After(signedUp)), tableOf("note", "", mk))
+	mod.Store(r.m)
+	id, tk := r.user(t, "ann@example.com")
+	acc := s(tk, "access_token")
+
+	by, kind, via := stamped(t, r, "ann@example.com")
+	is(t, "signup created_by", by, id)
+	is(t, "signup created_kind", kind, "person")
+	isNull(t, "signup created_via", via)
+	if c, out, _ := r.do(t, "GET", "/users/"+id, acc, ""); c != 200 {
+		t.Errorf("a row created_kind eq person must match a signed-up user: %d %v", c, out)
+	}
+
+	if c, out, _ := r.do(t, "POST", "/mk?email=bob@example.com", acc, ""); c != 201 {
+		t.Fatal(c, out)
+	}
+	by, kind, via = stamped(t, r, "bob@example.com")
+	is(t, "CreateUser with a principal: created_by", by, id)
+	is(t, "CreateUser with a principal: created_kind", kind, "person")
+	isNull(t, "CreateUser with a principal: created_via", via)
+
+	cy, err := r.m.CreateUser(r.app.Context(context.Background()), "cy@example.com", false) // the app's context with no principal: the user is its own author, like a sign-up
+	if err != nil {
+		t.Fatal(err)
+	}
+	by, kind, via = stamped(t, r, "cy@example.com")
+	is(t, "CreateUser with none: created_by", by, cy.ID)
+	is(t, "CreateUser with none: created_kind", kind, "person")
+	isNull(t, "CreateUser with none: created_via", via)
+
+	if _, err := identity.AddUser(context.Background(), r.pool, "dee@example.com", "correct horse battery"); err != nil {
+		t.Fatal(err)
+	}
+	by, kind, via = stamped(t, r, "dee@example.com")
+	is(t, "AddUser: created_by", by, "00000000-0000-4000-8000-0000000000ad") // the fixture's admin: the principal of the module's own Do
+	is(t, "AddUser: created_kind", kind, "person")
+	isNull(t, "AddUser: created_via", via)
+}

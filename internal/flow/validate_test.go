@@ -1,0 +1,211 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package flow
+
+import (
+	"encoding/json"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/agentum-cloud/z0/internal/condition"
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// none is the lookup of an app with no decision table.
+func none(string) (string, bool) { return "", false }
+
+func testCatalogue() *catalogue {
+	return newCatalogue([]model.Resource{
+		{Name: "refund_request", Plural: "refund_requests", Fields: []model.Field{{Name: "amount", Type: model.Int}, {Name: "status", Type: model.String}, {Name: "pin", Type: model.String, Secret: true}}},
+		{Name: "payout", Plural: "payouts", Fields: []model.Field{{Name: "amount", Type: model.Int}}},
+		{Name: ResDecision, Plural: "decisions", Fields: []model.Field{{Name: "name", Type: model.String}}},
+	}, nil)
+}
+
+// TestEvaluateInputsAreBoundAndChecked: the inputs a flow gives a value table are an object of values: a reference in it is checked when the
+// version is saved (it must name what the step can read) and is read when the step runs, as a parameter's is.
+func TestEvaluateInputsAreBoundAndChecked(t *testing.T) {
+	t.Parallel()
+	c := testCatalogue()
+	found := func(string) (string, bool) { return "table-id", true }
+	for name, c2 := range map[string]struct {
+		inputs string
+		fault  string // "" for a definition that is accepted
+	}{
+		"a reference":          {`{"amount":"$input.amount"}`, ""},
+		"a literal":            {`{"amount":5}`, ""},
+		"a field that is none": {`{"amount":"$input.nope"}`, "/requestBody/inputs/amount"},
+		"a step that is none":  {`{"amount":"$steps.zz.q"}`, "/requestBody/inputs/amount"},
+		"not an expression":    {`{"amount":"$input"}`, "/requestBody/inputs/amount"},
+		"not an object":        {`5`, "/requestBody/inputs"},
+	} {
+		def := `{"trigger":{"type":"refund_request.create"},"steps":[{"stepId":"e","operationId":"evaluate_decision","parameters":{"id":"x"},"requestBody":{"inputs":` + c2.inputs + `}}]}`
+		_, _, errs := validate([]byte(def), c, time.Now(), found)
+		got := ""
+		for _, e := range errs {
+			got += e.Field + " "
+		}
+		if (c2.fault == "") != (len(errs) == 0) || c2.fault != "" && !strings.Contains(got, c2.fault) {
+			t.Errorf("%s: faults %q, want %q", name, got, c2.fault)
+		}
+	}
+	rd := Reading{Input: map[string]any{"amount": 7}, Done: map[string]map[string]any{"a": {"k": "v"}}}
+	got, ok := Value(map[string]any{"x": "$input.amount", "y": map[string]any{"z": "$steps.a.k"}, "w": 3}, rd)
+	if want := map[string]any{"x": 7, "y": map[string]any{"z": "v"}, "w": 3}; !ok || !reflect.DeepEqual(got, want) {
+		t.Errorf("Value of an object: %v %v", got, ok)
+	}
+	if _, ok := Value(map[string]any{"x": "$steps.later.k"}, rd); ok {
+		t.Error("an object that reads a step that did not run is a value")
+	}
+}
+
+// TestOutputOfATable: a step that asks a table keeps one of the outputs it computed, `$response.body#/outputs/<name>`; a call of a record has no such
+// path.
+func TestOutputOfATable(t *testing.T) {
+	t.Parallel()
+	c := testCatalogue()
+	found := func(string) (string, bool) { return "table-id", true }
+	def := func(step string) []byte {
+		return []byte(`{"trigger":{"type":"refund_request.create"},"steps":[` + step + `]}`)
+	}
+	evaluate := def(`{"stepId":"e","operationId":"evaluate_decision","parameters":{"id":"x"},"outputs":{"level":"$response.body#/outputs/level"}}`)
+	if _, _, errs := validate(evaluate, c, time.Now(), found); len(errs) > 0 {
+		t.Fatalf("an output of a table is refused: %v", errs)
+	}
+	var doc any
+	if err := json.Unmarshal(evaluate, &doc); err != nil {
+		t.Fatal(err)
+	}
+	steps, err := StepsOf(doc)
+	if err != nil || len(steps) != 1 || steps[0].Outputs["level"] != "outputs/level" {
+		t.Errorf("the steps %+v (%v)", steps, err)
+	}
+	get := def(`{"stepId":"g","operationId":"get_refund_request","parameters":{"id":"$input.id"},"outputs":{"level":"$response.body#/outputs/level"}}`)
+	if _, _, errs := validate(get, c, time.Now(), found); len(errs) == 0 {
+		t.Error("a record has an outputs/level in its answer")
+	}
+}
+
+// TestStepWritesWhatTheRunRefuses (18.27a G4, F2, F6): a step is refused when the version is saved for what the run refuses for every value: a
+// Digest field or its hint in any step, a Generated or HookSet field in a create; the code is the one the run answers. What depends on the
+// value stays with the run: an update or a patch may name a Generated, HookSet or Immutable field (a PUT must repeat a required Immutable one).
+func TestStepWritesWhatTheRunRefuses(t *testing.T) {
+	t.Parallel()
+	c := newCatalogue([]model.Resource{{Name: "other", Plural: "others", Fields: []model.Field{{Name: "name", Type: model.String}}}, {Name: "item", Plural: "items", Fields: []model.Field{
+		{Name: "name", Type: model.String},
+		{Name: "code", Type: model.String, Immutable: true},
+		{Name: "gen", Type: model.String, Optional: true, Generated: true},
+		{Name: "hs", Type: model.String, Optional: true, HookSet: true},
+		{Name: "hint", Type: model.String, Optional: true, Hint: "tok", MaxLength: 4},
+		{Name: "tok", Type: model.String, Optional: true, Digest: true, MaxLength: 64},
+	}}}, nil)
+	for name, c2 := range map[string]struct{ op, body, code, field string }{
+		"generated on create": {"create_item", `{"name":"a","code":"c","gen":"x"}`, "generated", "gen"},
+		"hookset on create":   {"create_item", `{"name":"a","code":"c","hs":"x"}`, "generated", "hs"},
+		"hint on create":      {"create_item", `{"name":"a","code":"c","hint":"x"}`, "generated", "hint"},
+		"digest on patch":     {"patch_item", `{"tok":"x"}`, "generated", "tok"},
+		"hint on update":      {"update_item", `{"name":"a","code":"c","hint":"x"}`, "generated", "hint"},
+		"hookset on patch":    {"patch_item", `{"hs":"x"}`, "", ""},               // the run compares it with the stored value
+		"immutable on patch":  {"patch_item", `{"code":"c"}`, "", ""},             // so does it for an Immutable field
+		"immutable on update": {"update_item", `{"name":"a","code":"c"}`, "", ""}, // a PUT must repeat a required Immutable field
+		"immutable on create": {"create_item", `{"name":"a","code":"c"}`, "", ""},
+		"a plain patch":       {"patch_item", `{"name":"b"}`, "", ""},
+	} {
+		params := ""
+		if c2.op != "create_item" {
+			params = `"parameters":{"id":"$input.id"},`
+		}
+		def := `{"trigger":{"type":"other.create"},"steps":[{"stepId":"s","operationId":"` + c2.op + `",` + params + `"requestBody":` + c2.body + `}]}`
+		_, _, errs := validate([]byte(def), c, time.Now(), none)
+		if c2.code == "" {
+			if len(errs) > 0 {
+				t.Errorf("%s: refused: %v", name, errs)
+			}
+			continue
+		}
+		if len(errs) != 1 || errs[0].Code != c2.code || !strings.HasSuffix(errs[0].Field, "/requestBody/"+c2.field) {
+			t.Errorf("%s: faults %+v, want %s at /requestBody/%s", name, errs, c2.code, c2.field)
+		}
+	}
+}
+
+// TestDuplicateNameAtTheTableReadersPointer (18.50): a member name twice, in an object inside an array inside an object, is a duplicate_key
+// at the pointer of its second appearance, the same pointer the reader of conditions and tables gives (flow's is under /definition).
+func TestDuplicateNameAtTheTableReadersPointer(t *testing.T) {
+	t.Parallel()
+	def := `{"steps":[{"stepId":"a","delay":"1h","stepId":"b"},{"x":[{"k":1,"k":2}]}],"~/":{"m":1,"m":2}}`
+	_, fs, ok := condition.Read([]byte(def))
+	if !ok || len(fs) != 3 {
+		t.Fatalf("the reader of conditions: %+v %v", fs, ok)
+	}
+	_, _, errs := validate([]byte(def), testCatalogue(), time.Now(), none)
+	var got []string
+	for _, e := range errs {
+		if e.Code == faultDuplicateKey {
+			got = append(got, strings.TrimPrefix(e.Field, base))
+		}
+	}
+	var want []string
+	for _, f := range fs {
+		want = append(want, f.Field)
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("duplicate_key at %q, the reader of conditions says %q", got, want)
+	}
+}
+
+// TestOpenBodyKeepsItsOwnBounds (18.50): the bounds of the reader of conditions (16 members to an object, 1,024 bytes to a string) are not the
+// flow checker's: a requestBody is any JSON, and one that saves today still saves.
+func TestOpenBodyKeepsItsOwnBounds(t *testing.T) {
+	t.Parallel()
+	inputs := map[string]any{"long": strings.Repeat("x", 2000)}
+	for i := range 16 {
+		inputs["m"+strconv.Itoa(i)] = i
+	}
+	body, _ := json.Marshal(inputs)
+	def := `{"trigger":{"type":"refund_request.create"},"steps":[{"stepId":"e","operationId":"evaluate_decision","parameters":{"id":"x"},"requestBody":{"inputs":` + string(body) + `}}]}`
+	found := func(string) (string, bool) { return "table-id", true }
+	if _, _, errs := validate([]byte(def), testCatalogue(), time.Now(), found); len(errs) > 0 {
+		t.Errorf("an object of 17 members and a string of 2,000 bytes is refused: %v", errs)
+	}
+}
+
+// FuzzValidate: whatever the bytes, the check answers and never panics, and a definition it accepts is accepted again as it stands (the check of
+// an activation reads what the save wrote), with every fault at a pointer that names a member of the document.
+func FuzzValidate(f *testing.F) {
+	for _, s := range []string{
+		``, `{}`, `[]`, `null`, `{"steps":[]}`, `{"steps":[{"stepId":"a","delay":"1h"}]}`,
+		`{"steps":[{"stepId":"a","delay":"1h"},{"stepId":"a","delay":"1h"}]}`,
+		`{"trigger":{"type":"refund_request.create","criteria":{"field":"$input.amount","gt":1}},"steps":[{"stepId":"p","operationId":"create_payout","requestBody":{"amount":"$input.amount"}}]}`,
+		`{"trigger":{"type":"payout.create"},"steps":[{"stepId":"p","operationId":"create_payout"}]}`,
+		`{"trigger":{"type":"refund_request.create"},"steps":[{"stepId":"w","wait":{"record":{"resource":"refund_request","id":"$input.id"},"until":{"field":"status","eq":"approved"},"timeout":"72h"}}]}`,
+		`{"trigger":{"type":"refund_request.update","fields":["amount"]},"steps":[{"stepId":"w","delay":"1h","end":{"field":"$input.amount","gt":1}}]}`,
+		`{"steps":[{"stepId":"a","delay":"1h","stepId":"b"}]}`,
+		`{"steps":[{"stepId":"a","operationId":"evaluate_decision","parameters":{"id":"x"}}]}`,
+	} {
+		f.Add([]byte(s))
+	}
+	c := testCatalogue()
+	f.Fuzz(func(t *testing.T, def []byte) {
+		now := time.Now() // one instant for both checks: a literal deadline between two clock reads would be valid once and past the next time
+		root, _, errs := validate(def, c, now, none)
+		if len(errs) > 0 {
+			for _, e := range errs {
+				if e.Field == "" || e.Code == "" {
+					t.Fatalf("a fault with no pointer or code: %+v", e)
+				}
+			}
+			return
+		}
+		if _, _, again := validate(def, c, now, none); len(again) > 0 {
+			t.Fatalf("a valid definition is refused when it is checked again: %v (%v)", again, root)
+		}
+	})
+}

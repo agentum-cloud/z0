@@ -1,0 +1,162 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+// A GrantOrder is read by a manager of its region: a row of grantRows for each manager reads the region of the record, as data.
+type GrantOrder struct{ Schema }
+
+func (GrantOrder) Fields() []Field {
+	return []Field{String("region").MaxLen(10).Filter(), Decimal("amount", 10, 2).Optional()}
+}
+
+// grantRows: the admin does anything; a manager gets and lists the orders of the one region it manages, and creates nothing.
+const grantRows = `[{"key":"admin","when":{"field":"$actor.id","eq":"admin"},"then":{"effect":"allow"}},` +
+	`{"key":"mgr-x","when":{"all":[{"field":"$actor.id","eq":"mgr-x"},{"field":"$request.action","in":["get","list"]},{"field":"region","eq":"x"}]},"then":{"effect":"allow"}},` +
+	`{"key":"mgr-y","when":{"all":[{"field":"$actor.id","eq":"mgr-y"},{"field":"$request.action","in":["get","list"]},{"field":"region","eq":"y"}]},"then":{"effect":"allow"}}]`
+
+func grantInfos() []FieldInfo {
+	var out []FieldInfo
+	for _, f := range (GrantOrder{}).Fields() {
+		out = append(out, f.Info())
+	}
+	return out
+}
+
+// The row of a manager of region x lists, reads and refuses by the scope the compiler makes of it: only region x's orders come back, a
+// region y order is not found. The stores agree on any such filter (the BoundCondition store suite).
+func TestGrantConditionScopesTheOrdersOfARegion(t *testing.T) {
+	t.Parallel()
+	a, err := pgNew(t, []Interface{GrantOrder{}}, append(allowAllSeed([]Interface{GrantOrder{}}), WithMiddleware(stampUser(&trail{}, "auth")))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(a)
+	t.Cleanup(func() { ts.Close(); a.Close() })
+	do := func(user, method, path, body string) (int, string) {
+		req, _ := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-User", user)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(b)
+	}
+	ids := map[string]string{}
+	for _, r := range []string{"x", "y", "x"} {
+		c, b := do("admin", "POST", "/grant_orders", `{"region":"`+r+`"}`)
+		if c != 201 {
+			t.Fatalf("create: %d %s", c, b)
+		}
+		ids[r+string(rune('0'+len(ids)))] = idOf(t, b)
+	}
+	_, list := do("mgr-x", "GET", "/grant_orders", "")
+	if n := strings.Count(list, `"region":"x"`); n != 2 || strings.Contains(list, `"region":"y"`) {
+		t.Errorf("a manager of x lists %d orders of x and some of y: %s", n, list)
+	}
+	for k, id := range ids {
+		want := 404
+		if strings.HasPrefix(k, "x") {
+			want = 200
+		}
+		if c, _ := do("mgr-x", "GET", "/grant_orders/"+id, ""); c != want {
+			t.Errorf("a manager of x reads the order %s: %d, want %d", k, c, want)
+		}
+	}
+}
+
+// Match is the engine's own check of one record of a schema: a bound filter, an Any and an All judge it, a NULL field satisfies nothing,
+// and a filter that reads an aggregate, which needs a transaction, is refused.
+func TestMatchJudgesARecordOfASchema(t *testing.T) {
+	t.Parallel()
+	rec := map[string]any{"region": "x", "amount": "12.50"}
+	for _, c := range []struct {
+		f    Filter
+		want bool
+	}{
+		{Eq("region", "x"), true},
+		{Eq("region", "y"), false},
+		{Gt("amount", "12.5"), false},
+		{Gte("amount", "12.5"), true},
+		{Any(Eq("region", "y"), Gt("amount", "12")), true},
+		{All(Eq("region", "x"), Gt("amount", "13")), false},
+		{Any(), false},
+		{All(), true},
+		{Eq("amount", "12.500"), true},
+	} {
+		if ok, err := Match(GrantOrder{}, c.f, rec); err != nil || ok != c.want {
+			t.Errorf("%+v: %v (%v), want %v", c.f, ok, err, c.want)
+		}
+	}
+	if ok, err := Match(GrantOrder{}, Eq("amount", "1"), map[string]any{"region": "x"}); err != nil || ok {
+		t.Errorf("a NULL amount: %v %v", ok, err)
+	}
+	if _, err := Match(GrantOrder{}, boundCount(t), rec); err == nil {
+		t.Error("Match accepts an aggregate")
+	}
+	if _, err := Match(GrantOrder{}, Eq("nope", "x"), rec); err == nil {
+		t.Error("Match accepts a field the schema does not have")
+	}
+}
+
+// A $request reference binds like any other slot.
+func TestRequestSlotBinds(t *testing.T) {
+	t.Parallel()
+	c, err := ParseCondition([]byte(`{"all": [{"field": "region", "eq": {"ref": "$request.action"}}, {"field": "amount", "gt": {"ref": "$input.floor"}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := Env{At: time.Now(), Slots: map[string]Slot{
+		SubjectSlot: {Fields: grantInfos()},
+		"request":   {Fields: []FieldInfo{{Name: "action", Kind: "string"}}, Rec: map[string]any{"action": "x"}},
+		"input":     {Fields: []FieldInfo{{Name: "floor", Kind: "decimal", Scale: 2}}, Rec: map[string]any{"floor": "10.00"}},
+	}}
+	f, err := c.Bind(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := Match(GrantOrder{}, f, map[string]any{"region": "x", "amount": "10.01"}); err != nil || !ok {
+		t.Errorf("%v %v", ok, err)
+	}
+	if err := c.Check(Decl{SubjectSlot: grantInfos(), "request": env.Slots["request"].Fields, "input": env.Slots["input"].Fields}); err != nil {
+		t.Errorf("Check: %v", err)
+	}
+	if err := (Condition{}).Check(Decl{}); err == nil {
+		t.Error("the zero Condition checks")
+	}
+}
+
+// boundCount is "the count of the grant_orders is at least 1", read from an input: an aggregate, which Match, having no
+// transaction, refuses.
+func boundCount(t *testing.T) Filter {
+	t.Helper()
+	c, err := ParseCondition([]byte(`{"field": "$input.n", "gte": 1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, err := ParseInputs([]byte(`[{"name": "n", "value": {"count": {"resource": "grant_order", "where": {"field": "region", "eq": "x"}}}}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := grantInfos()
+	if err := c.Check(Decl{SubjectSlot: g, ResourceSlot("grant_order"): g}, in...); err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	f, err := c.Bind(Env{At: time.Now(), Slots: map[string]Slot{SubjectSlot: {Fields: g}, ResourceSlot("grant_order"): {Fields: g}}, Inputs: in})
+	if err != nil {
+		t.Fatalf("Bind: %v", err)
+	}
+	return f
+}

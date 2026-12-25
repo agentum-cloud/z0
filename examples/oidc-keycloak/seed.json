@@ -1,0 +1,41 @@
+[
+  {
+    "name": "orders",
+    "resource": "order",
+    "table": {
+      "hit": "PRIORITY",
+      "inputs": [
+        {"name": "member", "value": {"count": {"resource": "membership", "where": {"all": [
+          {"field": "user_id", "eq": {"ref": "$actor.id"}},
+          {"field": "org", "eq": {"ref": "$record.org"}}
+        ]}}}}
+      ],
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+      "default": {"effect": "deny"},
+      "rows": [
+        {"key": "member-reads", "then": {"effect": "allow"}, "when": {"all": [
+          {"field": "$request.action", "in": ["get", "list"]},
+          {"field": "$request.scopes", "has": "orders:read"},
+          {"field": "$input.member", "gte": 1}
+        ]}},
+        {"key": "member-writes", "then": {"effect": "allow"}, "when": {"all": [
+          {"field": "$request.action", "in": ["create", "update", "patch", "delete", "restore"]},
+          {"field": "$request.scopes", "has": "orders:write"},
+          {"field": "$input.member", "gte": 1}
+        ]}}
+      ]
+    }
+  },
+  {
+    "name": "memberships",
+    "resource": "membership",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+      "default": {"effect": "deny"},
+      "rows": [
+        {"key": "owner", "then": {"effect": "allow"}, "when": {"field": "$actor.id", "eq": "00000000-0000-4000-8000-0000000a11ce"}}
+      ]
+    }
+  }
+]

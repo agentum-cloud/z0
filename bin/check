@@ -1,0 +1,256 @@
+#!/bin/sh
+# Copyright 2026 Agentum Cloud, LLC
+# SPDX-License-Identifier: Apache-2.0
+
+# bin/check: everything that must be true before a commit is pushed. Stops at the first failure.
+# Z0_TEST_PG overrides the PostgreSQL the tests use (default: a PostgreSQL 18 at 127.0.0.1:5464, user and password z0).
+# The tests that need it fail when none answers; none skips.
+#
+#   bin/check                  the full gate: every static step, every test with -race, every module. The gate of every merge.
+#                              The tests run as jobs: the root and each module, two at a time by default (Z0_FAST_JOBS=n sets n;
+#                              Z0_FAST_JOBS=1 runs them one after the other).
+#   bin/check --preflight      only the preflight: the seven cheap tests that fail first (the layer rule, the stability pin, the Go API golden,
+#                              the OpenAPI and DDL goldens) and z0vet over the root module (the analyzers of internal/z0vet:
+#                              layers, txonly, panicvalue, shape, parshared, testhygiene, wrote, clock, claims), a few seconds, no PostgreSQL, no queue. The full
+#                              gate runs it too, after the vet and lint and before any step that costs minutes; it runs z0vet over the modules too.
+#   bin/check --compile       does everything still compile: gofmt, then go build, go vet and a test compile (go test -run '^$': every
+#                              test is built, none runs) of the root module and of every nested module (examples/identity with -tags
+#                              e2e). No test, lint, deadcode, licences or generate, and no PostgreSQL: it catches a signature that breaks
+#                              a caller in another module. Run it after every commit, between a story's own tests and the full gate; never a merge gate.
+#   bin/check --pkg <dir>      one package, before asking for the gate: gofmt, vet, golangci-lint and the race test of <dir> in the module
+#                              that holds it (a <dir> with a go.mod of its own is the whole module; "." is the root package alone).
+#   bin/check --run <dir>... <TestName>...
+#                              a story's acceptance tests by name: go test -count=1 -v -run '^(TestA|TestB)$' over the package of each <dir>
+#                              (in the module that holds it; no -race), and it fails unless each name has its own top-level --- PASS line
+#                              and says which does not: a renamed or missing test matches nothing, and go test passes when nothing matches.
+#   bin/check --web            the web package (contrib/ui/web), no Go, no PostgreSQL: pnpm run web (tsc, oxlint, eslint, dependency-cruiser,
+#                              knip, jscpd, the tests), the production build made twice into temporary folders and compared byte for byte
+#                              (scripts/repro.sh), and the production licences against the list MIT, ISC, Apache-2.0, BSD-2/3, 0BSD
+#                              (scripts/licenses.mjs). It needs node_modules there (pnpm install --frozen-lockfile). The full gate runs
+#                              it too, when contrib/ui/web/node_modules exists, and prints "web: skipped" when it does not. Z0_WEB=1 (the merge
+#                              gate of the hub's harness sets it) makes a missing node_modules a failure, not a skip.
+#
+# Every step prints its name when it starts and its seconds when it ends, and the gate prints its total: the cheap static steps come first,
+# the tests last, so a failure shows as early as it can. The first failure stops the gate.
+#
+# Every test runs fresh (-count=1): Go's test cache does not see a PostgreSQL that changed, the clock, or code that a test
+# compiles through the go command (go build, go vet, go run), so a cached pass could hide a failure.
+set -eu
+# MinIO (compose.yaml, 127.0.0.1:9464; Z0_TEST_S3 overrides) for contrib/storage-s3: a missing server fails the gate, never skips.
+export Z0_REQUIRE_S3=1
+# Mailpit (the gate compose, 127.0.0.1:1025 and :8025; Z0_TEST_SMTP and Z0_TEST_MAILPIT override) for examples/identity: a missing one fails the gate, never skips.
+export Z0_REQUIRE_MAIL=1
+# PgBouncer in transaction mode in front of that PostgreSQL (compose.yaml); Z0_TEST_PGBOUNCER overrides its address.
+export Z0_TEST_PGBOUNCER="${Z0_TEST_PGBOUNCER:-127.0.0.1:6432}"
+compile=0 preflight=0 web=0 pkg= run=0
+case "${1:-}" in
+"") ;;
+--compile) compile=1 ;;
+--preflight) preflight=1 ;;
+--web) web=1 ;;
+--pkg) pkg=${2:-}; [ -n "$pkg" ] || { echo "usage: bin/check --pkg <dir>"; exit 2; } ;;
+--run) run=1; shift ;;
+*) echo "usage: bin/check [--preflight | --compile | --web | --pkg <dir> | --run <dir>... <TestName>...]"; exit 2 ;;
+esac
+cd "$(dirname "$0")/.."
+Z0_FAST_JOBS=${Z0_FAST_JOBS:-2}
+# the Go build cache fills the disk it is on, and a full disk shows as many different failures: stop when under 20 GiB are free (--web builds no Go)
+if [ "$web" = 0 ]; then
+	free=$(df -k "$(go env GOCACHE)" | awk 'NR==2 {print int($4/1048576)}')
+	[ "$free" -ge 20 ] || { echo "bin/check: only $free GiB are free where the Go cache is ($(go env GOCACHE)); run go clean -cache"; exit 1; }
+fi
+# step <name>: ends the step that runs (prints its seconds) and starts the next; step "" only ends it
+t0=$(date +%s) cur="" since=$(date +%s)
+step() { now=$(date +%s); [ -z "$cur" ] || echo "  $cur: $((now - since))s"; cur=$1 since=$now; [ -z "$1" ] || echo "$1"; }
+trap 'step ""; echo "bin/check: $(($(date +%s) - t0))s in all"; [ -z "${d:-}" ] || rm -rf "$d"' EXIT
+# web: the web package of the app UI. `pnpm run repro` is the production build (twice, into temporary folders, so the gate never writes
+# contrib/ui/dist); the node_modules come from pnpm install --frozen-lockfile, which the gate never runs.
+web() {
+	[ -d contrib/ui/web/node_modules ] || { echo "bin/check: contrib/ui/web/node_modules is missing: run pnpm install --frozen-lockfile in contrib/ui/web"; exit 1; }
+	step "web (tsc, oxlint, eslint, dependency-cruiser, knip, jscpd, tests)"; (cd contrib/ui/web && pnpm run web)
+	step "web build twice, byte compare";                                    (cd contrib/ui/web && pnpm run repro)
+	step "web production licences";                                          (cd contrib/ui/web && pnpm run licenses)
+}
+if [ "$web" = 1 ]; then
+	web
+	step ""
+	echo "bin/check --web: ok"
+	exit 0
+fi
+# intree <dir>: the directory relative to the tree ("." for its top); a directory outside it has no go.mod of the tree to find
+intree() {
+	top=$(pwd -P) p=$(cd "$1" && pwd -P)
+	case $p in
+	"$top") echo . ;;
+	"$top"/*) echo "${p#"$top"/}" ;;
+	*) echo "bin/check: $p is outside the tree $top" >&2; exit 2 ;;
+	esac
+}
+# modof <dir>: the directory of the go.mod that holds <dir> (a path relative to the tree; the top when none does; it stops at / too, so a path
+# that is no directory of the tree ends the loop)
+modof() { m=$1; until [ -f "$m/go.mod" ] || [ "$m" = . ] || [ "$m" = / ]; do m=$(dirname "$m"); done; echo "$m"; }
+# runnamed <label> <what> <dir>... <TestName>...: the tests by name (an argument that begins with Test, Fuzz or Example), one go test per module, and
+# a top-level --- PASS line for each name: a renamed or missing test matches nothing, and go test passes when nothing matches.
+runnamed() {
+	label=$1 what=$2 dirs= names=
+	shift 2
+	for a; do
+		case $a in
+		Test* | Fuzz* | Example*) names="$names $a" ;;
+		/*) [ -d "$a" ] || { echo "$label: $a is not a directory"; exit 2; }
+			dirs="$dirs $(intree "$a")" ;;
+		*) if [ -d "$a" ]; then a=$(intree "$a"); else a=${a#./}; fi; dirs="$dirs ${a:-.}" ;; # a path that is none goes to go test, which says so
+		esac
+	done
+	[ -n "$dirs" ] && [ -n "$names" ] || { echo "usage: bin/check --run <dir>... <TestName>..."; exit 2; }
+	# shellcheck disable=SC2086
+	re="^($(echo $names | tr ' ' '|'))\$" log=$(mktemp) rc=0
+	# shellcheck disable=SC2086
+	for m in $(for p in $dirs; do modof "$p"; done | awk '!seen[$0]++'); do
+		rels=
+		for p in $dirs; do
+			[ "$(modof "$p")" = "$m" ] || continue
+			if [ "$p" = "$m" ]; then rels="$rels ."; elif [ "$m" = . ]; then rels="$rels ./$p"; else rels="$rels ./${p#"$m"/}"; fi
+		done
+		# shellcheck disable=SC2086
+		(cd "$m" && go test -count=1 -v -run "$re" $rels) >>"$log" 2>&1 || rc=1
+	done
+	missing=
+	for n in $names; do grep -q "^--- PASS: $n (" "$log" || missing="$missing $n"; done
+	if [ "$rc" != 0 ] || [ -n "$missing" ]; then
+		cat "$log"; rm -f "$log"
+		[ -z "$missing" ] || echo "$label: $what not passed:$missing (renamed or removed, or not a top-level test)"
+		exit 1
+	fi
+	[ "$label" = preflight ] || grep -E '^(--- PASS|ok )' "$log"
+	rm -f "$log"
+}
+if [ "$run" = 1 ]; then
+	step "tests by name"; runnamed "bin/check --run" tests "$@"
+	step ""
+	echo "bin/check --run: ok"
+	exit 0
+fi
+if [ -n "$pkg" ]; then
+	[ -d "$pkg" ] || { echo "bin/check --pkg: $pkg is not a directory of this tree"; exit 2; }
+	pkg=$(intree "$pkg")
+	m=$(modof "$pkg")
+	if [ "$pkg" = "$m" ] && [ "$pkg" != . ]; then rel=./...; elif [ "$m" = . ]; then rel=./${pkg#./}; else rel=./${pkg#"$m"/}; fi
+	step "gofmt $pkg";          test -z "$(gofmt -l "$pkg")" || { gofmt -l "$pkg"; exit 1; }
+	step "go vet $m $rel";      (cd "$m" && go vet "$rel")
+	step "golangci-lint $m $rel"; (cd "$m" && golangci-lint run "$rel")
+	step "go test $m $rel";     (cd "$m" && go test -race -count=1 -timeout 20m "$rel")
+	echo "bin/check --pkg $pkg: ok (one package: the lead runs the full gate)"
+	exit 0
+fi
+# preflight: the seven cheap tests that fail first (the layer rule, the stability pin, the Go API golden, the OpenAPI and
+# the three DDL goldens), about 5 s and no PostgreSQL, run before any step that costs minutes. A test that was renamed would drop out
+# silently (go test -run that matches nothing passes), so each of the seven must pass (runnamed; a renamed one: update the list here).
+preflight() {
+	step "preflight (7 cheap tests)"
+	runnamed preflight "cheap tests" . internal/repo internal/rest TestLayers TestStabilityIsComplete TestTheGoAPIGolden TestOpenAPIGolden TestDDLGolden TestEntryDDLGolden TestTheJoinDDLGolden
+	z0vet .
+}
+# z0vet <module>...: the analyzers of this repository (internal/z0vet, a module of its own) over each module, as go vet -vettool: layers,
+# txonly, panicvalue, shape, parshared, wrote (a SQL write of a declared resource's table outside internal/postgres: a named exception with
+# its phase, or z0.Do) and testhygiene (t.Setenv, a time.Sleep of a second or more in a test; a by-design use carries
+# `//testhygiene:ok <reason>`; a top-level test without t.Parallel() and without `//testhygiene:serial <reason>`), clock (an instant of Go's
+# clock written into a column the package's SQL compares with the database's clock; by design: `//z0vet:clock <reason>`) and claims (a
+# verifier's Principal reaching $request.token past authConfig.admit) fail the gate. Seconds, no PostgreSQL. The tool is built once per run.
+vetbin=
+z0vet() {
+	if [ -z "$vetbin" ]; then
+		step "z0vet (build)"; vetbin=$(mktemp -d)/z0vet
+		(cd internal/z0vet && go build -o "$vetbin" ./cmd/z0vet)
+	fi
+	for m; do
+		tags=; [ "$m" != examples/identity ] || tags="-tags e2e"
+		# shellcheck disable=SC2086
+		step "z0vet $m"; (cd "$m" && go vet -vettool="$vetbin" -layers -txonly -panicvalue -shape -parshared -testhygiene -wrote -clock -claims $tags ./...)
+	done
+}
+if [ "$preflight" = 1 ]; then
+	preflight
+	step ""
+	echo "bin/check --preflight: ok (7 cheap tests: run bin/check --compile and the story's tests before asking for the gate)"
+	exit 0
+fi
+# the nested modules whose tests run (each is a module of its own: ./... of the root does not reach them, and z0 must not depend on a JOSE
+# library); examples/oidc-keycloak is built and vetted, never run (e2e.sh needs docker); examples/identity has its own steps below
+tmods="internal/z0vet contrib/identity contrib/settings contrib/audit contrib/mail contrib/storage-s3 contrib/ui examples/orders examples/outbox examples/pos-mcp examples/refund examples/settings-approval examples/memberships examples/relations examples/saas"
+
+# compile: everything builds, vets and compiles its tests, in every module, and nothing runs (the tests of the story do that)
+if [ "$compile" = 1 ]; then
+	step "gofmt";                test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+	step "go build";             go build -o /dev/null ./... # a module with one main package would write its binary into the tree
+	step "go vet";               go vet ./...
+	for m in $tmods examples/oidc-keycloak examples/identity; do
+		tags=; [ "$m" != examples/identity ] || tags="-tags e2e"
+		# shellcheck disable=SC2086
+		step "$m (build, vet, test compile)"; (cd "$m" && go build -o /dev/null $tags ./... && go vet $tags ./... && go test $tags -count=1 -run '^$' ./...)
+	done
+	step "go test compile";      go test -count=1 -run '^$' ./...
+	step ""
+	echo "bin/check --compile: ok (compiles only: run the story's tests; the lead runs the full gate)"
+	exit 0
+fi
+
+step "gofmt";         test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+step "go vet";        go vet ./...
+step "golangci-lint"; golangci-lint run ./...
+preflight
+step "deadcode";     out=$(deadcode -test ./...); test -z "$out" || { echo "$out"; exit 1; }
+step "licenses";      bin/licenses -check
+for m in storage-s3; do step "licenses contrib/$m"; bin/licenses -check "contrib/$m"; done
+# the web package: where its node_modules are missing (a machine that never ran pnpm) the gate says it skips it, unless
+# Z0_WEB=1 (the merge gate of the hub's harness sets it): then web() fails on the missing node_modules.
+if [ -d contrib/ui/web/node_modules ] || [ "${Z0_WEB:-}" = 1 ]; then web; else echo "web: skipped (no contrib/ui/web/node_modules)"; fi
+step "generate";      (cd examples/orders && go run github.com/agentum-cloud/z0/cmd/z0 generate -check ./z0/schema)
+# the example holds a copy of each migration of the module (the app owns its migrations): a copy that drifts from the module's file fails here
+step "examples/identity migrations"
+for f in contrib/identity/migrations/*.sql; do
+	b=${f##*/}
+	cmp "$f" examples/identity/z0/migrations/*[0-9]_"${b#*_}"
+done
+[ "$(ls examples/identity/z0/migrations/*_identity*.sql | wc -l)" -eq "$(ls contrib/identity/migrations/*.sql | wc -l)" ] || { echo "examples/identity/z0/migrations holds a migration of the module that contrib/identity/migrations does not"; exit 1; }
+step "bin/scan --test"; bin/scan --test
+# vet and lint of every module, before any test
+for m in $tmods examples/oidc-keycloak; do
+	step "$m (vet, lint)"; (cd "$m" && go vet ./... && golangci-lint run ./...)
+done
+# the identity example: its end-to-end test (build tag e2e, about 3 s against the PostgreSQL of the gate) runs with it
+step "examples/identity (vet, lint)"; (cd examples/identity && go vet ./... && go vet -tags e2e ./... && golangci-lint run ./... && golangci-lint run --build-tags e2e ./...)
+# the analyzers of internal/z0vet over every module (the root went with the preflight)
+# shellcheck disable=SC2086
+z0vet $tmods examples/oidc-keycloak examples/identity
+# the tests, last: every static step above has passed
+# Z0_FAST_JOBS=n (default 2): the tests of the root and of the modules run n at a time (they are independent: each module is its own build,
+# and the tests make a database of their own), each log is printed in order with its seconds and its CPU (user and sys of its go test,
+# from times), and the gate fails when any failed. The longest jobs start first (root, contrib/identity, examples/saas), so none ends the
+# gate alone after the short ones.
+d=$(mktemp -d)
+# shellcheck disable=SC2086
+jobs="root contrib/identity examples/saas $(printf '%s\n' $tmods | grep -vx -e contrib/identity -e examples/saas) examples/identity"
+step "tests, $Z0_FAST_JOBS at a time"
+# shellcheck disable=SC2016
+printf '%s\n' $jobs | xargs -P "$Z0_FAST_JOBS" -I{} sh -c '
+	d=$1 j=$2; n=$(echo "$j" | tr / _); s=$(date +%s)
+	case $j in
+	root) cmd="go test -race -count=1 -timeout 20m ./..." ;;
+	examples/identity) cd "$j"; cmd="go test -tags e2e -count=1 ." ;;
+	*) cd "$j"; cmd="go test -race -count=1 -timeout 20m ./..." ;;
+	esac
+	if $cmd >"$d/$n.log" 2>&1; then r=ok; else r=FAIL; fi
+	times >"$d/$n.cpu" # its second line: user and sys of the children of this shell, the go test
+	set -- $(tail -n 1 "$d/$n.cpu")
+	echo "$r $(($(date +%s) - s))s (user $1, sys $2)" >"$d/$n.res"' sh "$d" {} || true
+failed=0
+for j in $jobs; do
+	n=$(echo "$j" | tr / _); cat "$d/$n.log"; echo "  $j (test): $(cat "$d/$n.res")"
+	case $(cat "$d/$n.res") in ok*) ;; *) failed=1 ;; esac
+done
+[ "$failed" = 0 ] || { echo "bin/check: a test failed"; exit 1; }
+# gosec and govulncheck on every module of the tree (every go.mod); a scanner that did not really scan fails
+# (bin/scan says how, and how to install them)
+step "bin/scan"; bin/scan
+echo "bin/check: ok"

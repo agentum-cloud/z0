@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"all\":[{\"any\":[{\"field\":\"a\",\"eq\":1},{\"field\":\"b\",\"eq\":2}]},{\"field\":\"c\",\"gte\":3}]}")

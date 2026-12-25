@@ -1,0 +1,221 @@
+[
+  {
+    "name": "team-doc",
+    "resource": "doc",
+    "table": {
+      "hit": "PRIORITY",
+      "inputs": [
+        {
+          "name": "member",
+          "value": {
+            "count": {
+              "resource": "membership",
+              "where": {
+                "all": [
+                  {
+                    "eq": {
+                      "ref": "$record.team_id"
+                    },
+                    "field": "team_id"
+                  },
+                  {
+                    "eq": {
+                      "ref": "$actor.id"
+                    },
+                    "field": "user"
+                  },
+                  {
+                    "eq": true,
+                    "field": "active"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "name": "manager",
+          "value": {
+            "count": {
+              "resource": "membership",
+              "where": {
+                "all": [
+                  {
+                    "eq": {
+                      "ref": "$record.team_id"
+                    },
+                    "field": "team_id"
+                  },
+                  {
+                    "eq": {
+                      "ref": "$actor.id"
+                    },
+                    "field": "user"
+                  },
+                  {
+                    "eq": true,
+                    "field": "active"
+                  },
+                  {
+                    "eq": "manager",
+                    "field": "role"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "default": {
+        "effect": "deny"
+      },
+      "rows": [
+        {
+          "key": "members",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "create",
+                  "get",
+                  "list",
+                  "patch",
+                  "update"
+                ]
+              },
+              {
+                "field": "$input.member",
+                "gte": 1
+              },
+              {
+                "field": "$actor.present",
+                "eq": true
+              }
+            ]
+          }
+        },
+        {
+          "key": "managers",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "delete",
+                  "restore"
+                ]
+              },
+              {
+                "field": "$input.manager",
+                "gte": 1
+              },
+              {
+                "field": "$actor.present",
+                "eq": true
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "team-admin",
+    "resource": "team",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "default": {
+        "effect": "deny"
+      },
+      "rows": [
+        {
+          "key": "admin",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "field": "$actor.id",
+            "eq": "admin"
+          }
+        },
+        {
+          "key": "read",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "all": [
+              {
+                "field": "$request.action",
+                "in": [
+                  "get",
+                  "list"
+                ]
+              },
+              {
+                "field": "$actor.present",
+                "eq": true
+              }
+            ]
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "membership-admin",
+    "resource": "membership",
+    "table": {
+      "hit": "PRIORITY",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "default": {
+        "effect": "deny"
+      },
+      "rows": [
+        {
+          "key": "admin",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "field": "$actor.id",
+            "eq": "admin"
+          }
+        }
+      ]
+    }
+  }
+]

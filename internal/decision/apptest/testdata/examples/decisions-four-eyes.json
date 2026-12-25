@@ -1,0 +1,7 @@
+{
+ "inputs": [{"name": "votes", "value": {"count": {"resource": "approval", "where": {"all": [
+   {"field": "approval_request_id", "eq": {"ref": "$request.approval_request"}},
+   {"field": "verdict", "eq": "approve"}, {"field": "by_author", "eq": false}]}}}}],
+ "rows": [{"key": "needs-approval", "when": {"all": [{"field": "$request.action", "in": ["activate"]},
+   {"any": [{"field": "$request.approval_request", "eq": null}, {"field": "$input.votes", "lt": 1}]}]}, "then": {"effect": "deny"}}]
+}

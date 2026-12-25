@@ -1,0 +1,252 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// The law of references: a live record names only live targets (INV). Two checks keep it, both inside the write's
+// transaction. A write that makes a record live (create, update, patch, restore) reads each target and refuses one that is not
+// live; a delete reads the live records that name the one deleted, after the writes its Hook asked for, and refuses while there is
+// one. Under SERIALIZABLE the two
+// reads and the writes cannot all happen: PostgreSQL aborts one of a create and a delete that cross, and the retry sees the other.
+// The foreign key of the table is a second line: its violation means these checks were missed.
+
+// Referenced is a delete that would leave a live record naming the deleted one. Cascade says the edge is declared Cascade() and the
+// records that name this one are nested deeper than one request deletes.
+type Referenced struct {
+	Resource, Field string
+	Cascade         bool
+}
+
+func (e *Referenced) Error() string {
+	if e.Cascade {
+		return fmt.Sprintf("the live records of %s that name this one in %s are nested deeper than one request deletes with it (at most %d levels): delete the deepest first, then this one", e.Resource, e.Field, maxDepth)
+	}
+	return fmt.Sprintf("a live record of %s still names this one in %s", e.Resource, e.Field)
+}
+
+// InUse is an erase of a record that a flow run still going works on.
+type InUse struct{}
+
+func (e *InUse) Error() string { return "a flow run that is still going works on this record" }
+
+// checkNotInUse refuses an erase of record id of r while a flow run of a live status names it: the predicate the erase's own mask uses (Tx.RunNames),
+// so a run the erase would mask is a run that refuses it. A wait needs no check: it ends wait_record_gone. An app with no flow runs has none to meet.
+func checkNotInUse(tx model.Tx, r model.Resource, id string) error {
+	if _, ok := r.Peers[flowRun]; !ok {
+		return nil
+	}
+	named, err := tx.RunNames(r.Name, id, model.LiveRun)
+	if err != nil {
+		return err
+	}
+	if named {
+		return &InUse{}
+	}
+	return nil
+}
+
+// flowRun is the resource of the runs of the flow engine (flow.ResRun, which this layer cannot import).
+const flowRun = "flow_run"
+
+// bodyKey carries the names of the fields the client's body names, taken at the start of an outer write, before its Hook runs.
+type bodyKey struct{}
+
+// withBody notes the field names body holds (a create's, a PUT's or a PATCH's body, an action's Input, a /batch item's body, an MCP call's
+// arguments, a hypermedia form's: every route reaches an Op with the client's body). The set is made once, here, from the body as the
+// client sent it; a Hook sees the record, never this set, so it cannot add to it. An inner write (a Hook's Writer, a cascade, a step) sets
+// its own from its own record, and asks no token name whatever it holds (scopeWith); a delete, a restore and a regenerate change no Ref.
+// Law: RefScope.token_read_through_body_edges
+func withBody(ctx context.Context, body model.Record) context.Context {
+	names := make(map[string]struct{}, len(body))
+	for k := range body {
+		names[k] = struct{}{}
+	}
+	return context.WithValue(ctx, bodyKey{}, names)
+}
+
+// checkTargets (check A) refuses a record that names a target the actor cannot get: one that is not live, or that the get scope of
+// its own resource hides (it is refused as if absent). A record that names itself is skipped (it counts as live), so one that
+// does so can be restored. A record that is deleted names nothing that matters, but its targets are checked all the same:
+// the only writes that reach here make it live. It reads every target of the record, also one a patch did not change: that
+// catches a row a migration left without a live target.
+// A Ref the client's body names and the write changes (withBody) is asked the token's get scope of its target's resource as well as its
+// rule: the client chose that target. Every other Ref (one the Hook fills, one kept from old, a default) is part of the action's own
+// operation, which the token's one scope covers: only the rule of the target is asked (one action, one scope). A kept target the actor
+// cannot get, hidden by the rule or gone while hidden, is a refusal (403) whatever its state, so the answer never tells a writer whether a
+// target it may not see is deleted; a kept target the rule shows and that is gone (a restore whose target was deleted) is a 400
+// unknown_reference, which the actor could learn by a GET. A Ref the write changes (named in the body or filled by the Hook) to a target
+// the actor cannot get is a 400 unknown_reference, hidden or absent alike.
+// A Ref the caller's mask hides (named holds it: reader.named) changes when, and only when, the body names it, a replace writes it or the Hook
+// changed it, never by comparing values: a guess of the stored target sent again is asked as a change.
+// ponytail: a patch of one field reads every Ref of the record; read only the changed ones when a hot path shows it.
+// Law: Reference.step_preserves
+func checkTargets(ctx context.Context, tx model.Tx, r model.Resource, old, rec model.Record, hidden map[string]bool) error {
+	var errs []FieldError
+	type view struct { // what the actor can get of a target resource: the records that satisfy fs, none when !can
+		fs  []model.Where
+		can bool
+	}
+	type asking struct { // a target resource, asked with the token's get scope (a Ref the body names and changes) or by its rule alone
+		target string
+		token  bool
+	}
+	named, _ := ctx.Value(bodyKey{}).(map[string]struct{})
+	views := map[asking]view{} // asked once for each
+	for _, f := range r.Fields {
+		id, _ := rec[f.Name].(string)
+		if f.Type != model.Ref || id == "" {
+			continue
+		}
+		if f.Target == r.Name && id == rec["id"] {
+			continue
+		}
+		kept := old[f.Name] == rec[f.Name]
+		// Law: MaskWrite.declassify_any_order
+		if changed, isHidden := hidden[f.Name]; isHidden {
+			kept = !changed
+		}
+		_, inBody := named[f.Name]
+		// Law: RefScope.checkA_iff
+		key := asking{f.Target, inBody && !kept}
+		v, asked := views[key]
+		if !asked {
+			t, known := r.Peers[f.Target]
+			if !known {
+				t = model.Resource{Name: f.Target, Policy: model.Closed, Peers: r.Peers} // a target the app does not know has no rule: closed
+			}
+			askCtx := ctx
+			if !key.token {
+				askCtx = unchecked(ctx)
+			}
+			fs, can, _, err := canGet(askCtx, tx, t)
+			if err != nil {
+				return err
+			}
+			v = view{fs, can}
+			views[key] = v
+		}
+		shown := false // the target's row, live or deleted, is within the actor's view: whether it is live is no news to the actor
+		live := false
+		if v.can {
+			target, ok, err := tx.Get(f.Target, id)
+			if err != nil {
+				return err
+			}
+			if ok {
+				if shown, err = model.Matches(tx, v.fs, target); err != nil {
+					return err
+				}
+				live = model.IsLive(target)
+			}
+		}
+		if shown && live {
+			continue
+		}
+		if kept && !shown { // the record already names a target the actor cannot get, hidden or gone: one refusal, so the answer never tells which
+			return &model.Refusal{Resource: f.Target}
+		}
+		errs = append(errs, FieldError{Field: "/" + f.Name, Code: model.CodeUnknownReference, Detail: fmt.Sprintf("field %q must name a record of %s that exists and is not deleted", f.Name, f.Target)})
+	}
+	if errs == nil {
+		return nil
+	}
+	inv := newInvalid(errs)
+	inv.Code = model.CodeUnknownReference
+	return inv
+}
+
+// checkNotNamed (check B) refuses to delete record id of r while a live record names it. A record of r that names itself is not
+// counted: it goes with the one deleted. Nor is a record a cascade of the chain has queued for delete (a diamond: a record that names
+// the deleted one and a record the cascade deletes first; the queued delete runs in this transaction, and a fault of it undoes all).
+func checkNotNamed(ctx context.Context, tx model.Tx, r model.Resource, id string) error {
+	c, _ := ctx.Value(chainKey{}).(*chain)
+	for _, in := range r.Inbound {
+		limit := 2 // the record itself and one more
+		if c != nil {
+			limit += len(c.queued)
+		}
+		recs, err := tx.List(in.From, model.Query{
+			Filters:   []model.Where{{Field: in.Field, Type: model.Ref, Cmp: model.Eq, Value: id}},
+			SortField: "created_at", SortType: model.Time, Limit: limit,
+		})
+		if err != nil {
+			return err
+		}
+		for _, rec := range recs {
+			kidID, _ := rec["id"].(string)
+			if in.From == r.Name && kidID == id || c != nil && c.queued[[2]string{in.From, kidID}] {
+				continue
+			}
+			return &Referenced{Resource: in.From, Field: in.Field}
+		}
+	}
+	return nil
+}
+
+// queueCascade queues the delete of each live record that names record id of r through an edge declared Cascade(): one delete for
+// each, run after the delete of id is stored (runQueue), in the same transaction and as the same actor, through OpDelete, so each is
+// judged by its own rows with the delete of id as Outer and has its Hook, audit row and outbox message. A child that refuses fails the
+// whole delete. The children are the set of the edge (SetWrite): each a record once, at most maxDepth levels, and no cap on their number (a
+// client with 5,000 grants goes with its delete); a delete that would pass the depth is 409 referenced (Cascade). A record that names
+// itself is not queued: it goes with the one deleted (checkNotNamed skips it); a record the chain already wrote is not queued twice (so a
+// record two edges or two paths reach is deleted once, whatever the order of the declarations: checkNotNamed skips the queued ones).
+// A record the chain wrote and does not delete stays live, and checkNotNamed refuses the delete. A child the actor cannot delete or get, or whose
+// Hook refuses (the reason is logged, never shown), makes the delete 409 referenced, as a referrer of a restrict edge does (the answer names the resource and the edge, never a record), so
+// a parent the actor can see is never 404. A referrer of a restrict edge is left to checkNotNamed, which runs after the queue.
+// Law: Reference.cascade_is_chain
+func queueCascade(ctx context.Context, tx model.Tx, r model.Resource, id string) error {
+	q, _ := ctx.Value(queueKey{}).(*queue)
+	for _, in := range r.Inbound {
+		if !in.Cascade || q == nil {
+			continue
+		}
+		kids, err := listAll(tx, in.From, model.Query{Filters: []model.Where{{Field: in.Field, Type: model.Ref, Cmp: model.Eq, Value: id}}})
+		if err != nil {
+			return err
+		}
+		kind, ok := r.Peers[in.From]
+		if !ok {
+			return fmt.Errorf("z0: the resource %q of a Cascade edge is not in the app", in.From)
+		}
+		for _, kidID := range kids {
+			if in.From == r.Name && kidID == id {
+				continue
+			}
+			switch q.chain.take(in.From, kidID, q.depth, false) {
+			case capNone:
+			case capSeen:
+				continue
+			default:
+				return &Referenced{Resource: in.From, Field: in.Field, Cascade: true}
+			}
+			if q.chain.queued == nil {
+				q.chain.queued = map[[2]string]bool{}
+			}
+			q.chain.queued[[2]string{in.From, kidID}] = true
+			q.runs = append(q.runs, func(ctx context.Context, tx model.Tx) error {
+				_, found, err := OpDelete(ctx, tx, kind, kidID, q.by, 0)
+				_, denied := errors.AsType[*model.Refusal](err)
+				hook, hooked := errors.AsType[*HookRefusal](err)
+				// a Hook that panicked or whose Writer failed did not answer: its fault reaches the caller as it is, never hidden as a conflict
+				hooked = hooked && !hook.fault
+				if hooked { // the reason is the kid's own: the parent's actor may not read it, the log does
+					slog.ErrorContext(ctx, "z0: the Hook of a child refused its delete, so the delete of its parent is refused", "resource", in.From, "field", in.Field, "reason", hook.Msg)
+				}
+				if denied || hooked || err == nil && !found || errors.Is(err, model.ErrNotFound) {
+					return &Referenced{Resource: in.From, Field: in.Field}
+				}
+				return err
+			})
+		}
+	}
+	return nil
+}

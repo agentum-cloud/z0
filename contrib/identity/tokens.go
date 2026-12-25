@@ -1,0 +1,181 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// The kind of a token is in its prefix; the rest is 32 random bytes in base64url.
+const (
+	prefixAccess  = "z0at_"
+	prefixRefresh = "z0rt_"
+	prefixKey     = "z0k_"
+	bodyLen       = 43 // 32 bytes, base64url, no padding
+)
+
+// Owns says token has the prefix of a token of this module (access, refresh or key), so an application that also accepts the tokens
+// of an identity provider can send each to its own verifier: if identity.Owns(t) { return m.Verify(ctx, t) }; return idp(ctx, t).
+// It looks at the prefix only: a refresh token is owned and [Module.Verify] refuses it.
+func Owns(token string) bool {
+	return strings.HasPrefix(token, prefixAccess) || strings.HasPrefix(token, prefixRefresh) || strings.HasPrefix(token, prefixKey)
+}
+
+// newToken makes a token of a prefix and its digest.
+func newToken(prefix string) (token string, digest []byte) {
+	token = prefix + randomID(32)
+	return token, digestOf(token)
+}
+
+// digestOf is sha256 of the whole token, its prefix included, so a body under another prefix is another token.
+func digestOf(token string) []byte {
+	d := sha256.Sum256([]byte(token))
+	return d[:]
+}
+
+// shaped says token is prefix + 43 base64url characters.
+func shaped(token, prefix string) bool {
+	body, ok := strings.CutPrefix(token, prefix)
+	if !ok || len(body) != bodyLen {
+		return false
+	}
+	_, err := base64.RawURLEncoding.Strict().DecodeString(body)
+	return err == nil
+}
+
+func invalidToken() error { return fmt.Errorf("identity: %w", z0.ErrInvalidToken) }
+
+// The statements of the Verifier: one SELECT each, by the digest, in the autocommit of the pool (no transaction: an open write
+// transaction of anyone is not waited for). A token is valid iff its row is not revoked, not expired and its user is neither disabled nor deleted;
+// a key also iff it was made after the last change of its owner's credentials (users.credentials_changed_at).
+const (
+	selAccess = `SELECT t.id, t.actor::text, t.scopes, t.audience, t.auth_time, t.amr, t.principal_kind, coalesce(t.via, ''), coalesce(t.client_id, ''), t.expires_at, t.family::text
+		FROM identity.token t JOIN users u ON u.id = t.actor
+		WHERE t.digest = $1 AND t.kind = 'access' AND t.revoked_at IS NULL AND t.expires_at > now()
+		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL AND t.created_at > ` + cutSHead + "t.actor" + cutTail
+	// the digest of a key is the lowercase hex of the SHA-256 of the whole key, as core's Digest field stores it; a pending key has none. A key is
+	// refused while its user is disabled (u.disabled_at) and made before the last credential change or factor reset (cutK): a disable ends no key
+	selKey = `SELECT k.id, k.actor_id::text, k.scopes, k.audience, coalesce(k.kind, ''), k.last_used_at IS NULL OR k.last_used_at < now() - interval '1 minute', k.expires_at
+		FROM api_keys k JOIN users u ON u.id = k.actor_id
+		WHERE k.digest = $1 AND k.status = 'active' AND k.deleted_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > now())
+		  AND u.disabled_at IS NULL AND u.deleted_at IS NULL
+		  AND k.created_at > ` + cutKHead + "k.actor_id" + cutTail
+)
+
+// SKIP LOCKED: a transaction that holds the row (a rename, a revoke) is not waited for: the next use writes. It leaves the version
+// alone on purpose: last_used_at is usage tracking (a Generated field), and a use must not break the If-Match of a client.
+const touchKey = `UPDATE api_keys SET last_used_at = now() WHERE id = (SELECT id FROM api_keys
+		WHERE id = $1 AND deleted_at IS NULL AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute') FOR UPDATE SKIP LOCKED)`
+
+// Verify is a z0.Verifier for the tokens of the module: an access token or a key. A refresh token, a token of another prefix, one
+// that is not shaped as the module makes them, and a token with no live row are refused (an error that wraps z0.ErrInvalidToken)
+// before or by ONE indexed SELECT; there is no cache, so a revoked token stops at once. A pool or context error is returned as it is
+// (z0 answers 503): never anonymous. A token issued to an OAuth client and a key have CheckScopes set: z0 holds them to the scopes the user consented to or the minter chose. A person's own login carries no scope names (the row keeps the list for the trigger that bounds a key) and is not checked: the table alone judges it. The Principal of a client's token has the scopes and audiences of the row as they are, and Claims "token_kind"
+// ("access" or "key"), "token_id", "exp" (Unix seconds; absent for a key that does not expire) and, for an access token, "auth_time" (Unix seconds) and "amr". Its Kind: an access token has the kind
+// and the Via its row stores (a login's is a person's, with no Via; a row that stores any other word is refused and logged); a key has the kind its minter gave it, agent or service (an agent key has Via, its id); a key minted before the kind existed is
+// [z0.KindUnknown] until it is minted again. A client's token that holds the scope openid also holds the scopes of the two routes of /userinfo
+// (OpenID Connect Core 5.3: the rule is OpenID's, so it is derived here, in one place, and stored nowhere: the token response, the
+// introspection and the consent page list the consented scopes only).
+func (m *Module) Verify(ctx context.Context, token string) (z0.Principal, error) {
+	p, err := m.principal(ctx, token)
+	if err == nil && fromClient(p) && slices.Contains(p.Scopes, "openid") {
+		p.Scopes = slices.Concat(p.Scopes, userinfoScopes)
+	}
+	return p, err
+}
+
+// principal is the Principal of the live row of a token, with the scopes of the row.
+func (m *Module) principal(ctx context.Context, token string) (z0.Principal, error) {
+	switch {
+	case shaped(token, prefixAccess):
+		var id, actor, stored, via, clientID, family string
+		var scopes, aud, amr []string
+		var authTime, expires time.Time
+		err := m.pool.QueryRow(ctx, selAccess, digestOf(token)).Scan(&id, &actor, &scopes, &aud, &authTime, &amr, &stored, &via, &clientID, &expires, &family)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return z0.Principal{}, invalidToken()
+		}
+		if err != nil {
+			return z0.Principal{}, err
+		}
+		kind := z0.ParseKind(stored)
+		if kind == z0.KindUnknown { // fails closed: a kind this release does not know is nobody's
+			slog.Error("identity: an access token row stores a kind that is not one", "token_id", id, "principal_kind", stored)
+			return z0.Principal{}, invalidToken()
+		}
+		// A person's own login carries no scope names and is not checked (Calvin, 2026-12-10; ScopeCheck.lean): the table alone judges it. The row
+		// keeps the list, which the trigger api_keys_minter_check reads as the ceiling of a key. Only a login that holds the module's whole list is such: one whose stored
+		// list was narrowed (no path does that today) keeps its scopes and is checked, so the rule does not rest on that staying true.
+		unchecked := clientID == "" && sameScopes(scopes, m.opt.scopes)
+		if unchecked {
+			scopes = nil
+		}
+		// Law: ScopeCheck.issued_token_always_checked
+		claims := map[string]any{"token_kind": "access", "token_id": id, "auth_time": authTime.Unix(), "amr": amr, "client_id": clientID, "exp": expires.Unix()}
+		if clientID == "" { // sid: the family of a login's token, the id of its session record (the Hook of Session: the caller's own session needs no step-up); a client's family has no record
+			claims["sid"] = family
+		}
+		return z0.Principal{Actor: actor, Via: via, Scopes: scopes, Audience: aud, Kind: kind, CheckScopes: !unchecked, Claims: claims}, nil
+	case shaped(token, prefixKey):
+		var id, actor, scopes, aud, kind string
+		var stale bool
+		var expires *time.Time
+		err := m.pool.QueryRow(ctx, selKey, z0.DigestOf(token)).Scan(&id, &actor, &scopes, &aud, &kind, &stale, &expires)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return z0.Principal{}, invalidToken()
+		}
+		if err != nil {
+			return z0.Principal{}, err
+		}
+		if stale { // at most one write a minute for a key: a hot row would abort every concurrent request on it
+			if err := m.serializable(ctx, false, func(tx pgx.Tx) error { _, e := tx.Exec(ctx, touchKey, id); return e }); err != nil {
+				slog.Warn("identity: last_used_at of a key was not written", "error", err)
+			}
+		}
+		// Law: ScopeCheck.issued_token_always_checked
+		p := z0.Principal{Actor: actor, Scopes: strings.Fields(scopes), Audience: strings.Fields(aud), Kind: keyKind(kind), CheckScopes: true, Claims: map[string]any{ // a key has the scope list its minter chose: z0 holds it to that list
+			"token_kind": "key", "token_id": id}}
+		if expires != nil {
+			p.Claims["exp"] = expires.Unix()
+		}
+		if p.Kind == kindAgent { // its writes record the person as the actor and the key as the one behind
+			p.Via = id
+		}
+		return p, nil
+	}
+	return z0.Principal{}, invalidToken() // a refresh token, or none of ours: before any query
+}
+
+// sameScopes says two lists hold the same names, whatever the order and repeats.
+func sameScopes(a, b []string) bool {
+	return !slices.ContainsFunc(a, func(s string) bool { return !slices.Contains(b, s) }) && !slices.ContainsFunc(b, func(s string) bool { return !slices.Contains(a, s) })
+}
+
+// keyKind is the kind a key row stores: an agent or a service, as the column allows. Any other word, a person included (a key is never a
+// person's own), is read by z0.ParseKind's rule for the unrecognised: unknown.
+func keyKind(stored string) z0.Kind {
+	if k := z0.ParseKind(stored); k == z0.KindAgent || k == z0.KindService {
+		return k
+	}
+	return z0.KindUnknown
+}
+
+// fromClient says the token was issued to an OAuth client: the routes of the account (sessions, password, email, keys) take a login's
+// token only, whatever audience or scope a client's token carries.
+func fromClient(p z0.Principal) bool {
+	id, _ := p.Claims["client_id"].(string)
+	return id != ""
+}

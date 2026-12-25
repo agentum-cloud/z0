@@ -1,0 +1,27 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// The text a person reads: `t('key', { name: 'x' })` looks the key up in a catalogue. A key with a `count` has one entry per plural category
+// of the locale (`key_one`, `key_other`, ...: `Intl.PluralRules`); `{name}` in a text is the variable of that name. A key the catalogue does
+// not have shows as the key itself, so a missing text is visible and never an exception. English is the default catalogue and the one place
+// that names a language: another catalogue is another `createTranslator(messages, locale)`.
+import en from './locales/en.json'
+
+type Vars = Readonly<Record<string, string | number>>
+export type Translate = (key: string, vars?: Vars) => string
+
+// A catalogue and a set of variables are looked up by own property only: a key `constructor` or `toString` is a missing key, not a function.
+const own = <T>(table: Readonly<Record<string, T>>, key: string): T | undefined => (Object.hasOwn(table, key) ? table[key] : undefined)
+
+export function createTranslator(messages: Readonly<Record<string, string>>, locale: string): Translate {
+  const plurals = new Intl.PluralRules(locale)
+  return (key, vars = {}) => {
+    const count = own(vars, 'count')
+    const counted = typeof count === 'number' ? (own(messages, `${key}_${plurals.select(count)}`) ?? own(messages, `${key}_other`)) : undefined
+    const text = counted ?? own(messages, key)
+    if (text === undefined) return key
+    return text.replace(/\{(\w+)\}/g, (whole, name: string) => String(own(vars, name) ?? whole))
+  }
+}
+
+export const t: Translate = createTranslator(en, 'en')

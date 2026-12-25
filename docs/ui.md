@@ -1,0 +1,74 @@
+# The theme of the interface
+
+`contrib/ui` is a module of its own (`github.com/agentum-cloud/z0/contrib/ui`, Experimental, [stability](stability.md)). It gives an application the theme of its interface as two resources like any other: the API, OpenAPI, hypermedia, MCP, events and the permission table are the ones every resource has, so an agent uses the same endpoints as a person. The module writes no SQL and has no writer of its own: it declares two `z0.Schema` types and a Hook.
+
+```go
+th, err := ui.NewTheme(myTokens, fonts...) // myTokens: the application's own tokens, in code (may be empty); fonts: the families it hosts
+if err != nil { /* a bad token or family name stops the build of the app */ }
+app, err := z0.New([]z0.Interface{th, ui.UIAppearance{}, /* the app's own */},
+	append(u.Plugin(), z0.WithSeed(ui.Seed()), /* WithAuth, a store ... */)...)
+```
+
+`NewTheme` checks the base by the grammar and the contrast floor, and the family names by `theme.CheckFont`. A `ui.UITheme` made some other way is not checked at that point: its Hook refuses every write while its base is unfit (422 `hook_refused`, the text names the base theme).
+
+## The resources
+
+| Resource | What it is |
+|---|---|
+| `ui_theme` (`/ui_themes`) | a name and `tokens`: an object `{light, dark, shared}`, each a map from a token name to its value. It holds only what it changes. Immutable: a change is a new theme. `warnings` is kept by the module. |
+| `ui_appearance` (`/ui_appearances`) | the pointer to the theme in force, an edge `theme` (`theme_id`). One live record for the application (the unique field `slot`: a second one is 409). `PATCH` moves it, and an older theme is the rollback; `DELETE` resets to the application's own theme and z0's default. The theme it names cannot be deleted (409 `referenced`). |
+
+A token is one of a closed set: the colours of a mode (the Design System's semantic pairs, the chart, the sidebar and the shadow colour) and the tokens both modes share (the radius, the letter spacing, four shadow lengths and the shadow opacity, three font stacks). The value is checked by a closed grammar and answered in its normal form: a colour is hex, `oklch()`, `hsl()` or `rgb()` (a bare `0 0 0` triple and a hex without `#` are normalised); a length and a number have their own forms; a font stack names Inter, JetBrains Mono, the local system families the grammar lists (Segoe UI, Roboto, Noto Sans, Helvetica Neue, Arial, SFMono-Regular, Menlo, Consolas, Liberation Mono, BlinkMacSystemFont, and the generic names) and the families the application hosts (`UITheme.Fonts`). Anything else, and every form that would end a declaration or open a rule (`};`, `@import`, `url(`, a comment), is a 422 `hook_refused` naming the member. An `oklch()` colour is refused when a linear channel lies more than 0.02 outside the sRGB gamut, because a screen draws it clipped, with less chroma, or (wide gamut) as it is. Inside the tolerance the floor takes the worse of the clipped and the unclipped reading, so a pair at the floor holds on every screen that clips or shows the colour as it is; a browser that lowers the chroma instead lands within about 0.015 of relative luminance of the clip, so a pair at exactly 3:1 can read about 2.8:1 there. The tolerance is kept because 5 of 40 community themes lie slightly outside the gamut (none by more than 0.02), shadcn's own red among them. `transparent` is read as `#00000000`. A token that is a surface (the `On` of a pair of the contrast rule: `background`, `card`, `popover`, `primary`, `secondary`, `muted`, `accent`, `destructive`, `success`, `warning`, `info` and the sidebar's) takes no alpha below 1, whichever way it is written, because the floor cannot read what shows through it; `border`, `input`, `ring`, the charts and the shadow colour keep theirs. A value is never copied into a stylesheet: the grammar parses it and the output is built again from what was parsed. The shape is limited too: the groups `light`, `dark` and `shared`, at most 50 tokens in each, at most 16 KiB.
+
+## The contrast floor
+
+The Hook merges the stored tokens over the application's `Base`, then over z0's default, and reads the contrast of the result, mode by mode, never of the stored part alone. Text under 3:1 on its surface, and the primary, the destructive colour and the focus ring under 2:1 on the background, are refused (422, code `below_floor`, the detail names the pair and both ratios). A pair under WCAG AA (4.5:1 for text, 3:1 for the others) is accepted and written to `warnings` (mode, token, on, ratio, need).
+
+## Who may write
+
+`ui.Seed()` is the first permission table of both resources, and `ui.Options` names its scope `ui:theme`. A signed-in caller reads. A person or an agent that holds `ui:theme` creates a theme and writes the pointer, under the same guards: there is no "a person applies" step. The same two delete a theme, except the one the pointer names (409 `referenced`). The seed also denies a create (403) when 50 live themes exist: a theme never changes, so an agent in a loop would fill the store, and a deleted theme counts no more (the input reads the live themes, but each judged request of the resource reads the whole table, so the rows of deleted themes stay in that read until the application purges them with its own SQL; at the size an interface reaches this costs nothing). That number is the application's row, in the seed's `no-create-at-50-live-themes` and its input `themes`; an application that wants another limit writes its own tables and does not give this seed.
+
+The record says who: every record has `created_kind` (`person`, `agent`, `service`, `unknown`) and `created_via` (the agent behind the caller). Core stamps no kind on a later write, so the pointer keeps its own `set_kind` and `set_via`, filled by its Hook at each write (`set_via` holds 255 characters: the first 255 of a longer agent name, never a refused write); this is the documented way until core records them. The outbox row carries the actor; a handler that wants the kind of the caller in the row selects it with `Handler.Match` (`Request.Kind`, `Request.Via`).
+
+## The pages
+
+The module embeds a built web app (React, in `contrib/ui/web`) and serves it. An application that wants it adds three lines:
+
+```go
+u, err := ui.New(schema.All, ui.WithSession(sess)) // sess is a z0.Session: the cookie, its Verifier, the path of the login
+if err != nil { /* a missing session, a bad prefix, a nil or repeated schema */ }
+app, err := z0.New(schema.All, slices.Concat(auth, u.Plugin(), []z0.Option{ /* a store ... */})...)
+```
+
+`sess` comes from the identity module (a `Session` whose Verify admits only a token made for a browser session) or, for an application with its own identity provider, is built by hand. Its `Verify` MUST admit browser-session tokens only: core trusts it and `ui` adds no check, so a verifier that also admits a service's or an agent's token lets that token open the page and the API as a cookie. The login is a public `Route` of the application. `New` checks what it is given and reads the embedded bundle; it opens nothing and makes no request. `u.Plugin()` is the one thing to give z0 (it holds the theme options too, so do not add `u.Plugin()` beside it).
+
+| Path | What answers |
+|---|---|
+| `GET /app` and every path under it but `/app/api` | the page (`index.html`): a browser with no session is sent to the login with 303, a call of a script gets 401. The page carries a fresh nonce on every script and link, a `Content-Security-Policy` without an inline source (`default-src 'self'; script-src 'nonce-…' 'strict-dynamic'; object-src 'none'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'`, and core adds `frame-ancestors 'none'`), `Cache-Control: no-store`, and `<html lang>` set to the best match of the request's `Accept-Language` among the languages the application has text for (English, the text the bundle ships, by default). Another method is 405. |
+| `/app/api/...` | the API of the application as the person of the session, from the same origin only (the cookie; a request that carries an `Authorization` header is the API's own and is not limited to it); nothing is proxied or re-signed, and what a person may not do is refused as the API refuses it. The hypermedia hrefs (`/orders/…`) are prefixed with `/app/api` by the bundle. |
+| `/app-assets/<name>` | the files of the bundle, public, by their hashed names, `Cache-Control: public, max-age=31536000, immutable`. Only the files the build's manifest names are served. |
+| `/app-assets/THIRD-PARTY-NOTICES.txt` | the licences of the code the bundle ships, public, `Content-Type: text/plain; charset=utf-8`, `Cache-Control: public, max-age=3600` (a stable name, so not immutable). The manifest may not name it. |
+
+A script runs only with the nonce of the request, never because it is of the same origin: the origin serves what people stored (a file field's download is a URL of the same origin), so `'self'` is not in `script-src`; `'strict-dynamic'` lets the script that has the nonce load the others. The policy sets no `require-trusted-types-for`: the one way a React 19 page turns a string into markup is `dangerouslySetInnerHTML`, which the web gate forbids, and the `innerHTML` uses in the bundle are React DOM's own.
+
+`style-src 'self'` has no nonce, although the page carries the nonce in a `<meta property="csp-nonce">`: a library that injects a `<style>` element or sets a `style` attribute through markup is blocked. The bundle's own styling is the stylesheet file and CSSOM, which `'self'` admits. The browser tests of the page must assert zero CSP violations (`securitypolicyviolation` events and console errors), so a dependency that needs an inline style is found by a test, not by a user.
+
+The prefix (`ui.WithPrefix`) is a clean path of slash-separated segments of letters, digits and `-._~!$&'()*+,;=:@` (no escape, no space, no non-ASCII), so it is the same text in the page config and in the URL the browser asks; z0 refuses one that is equal to, under or over a resource, a name of z0 or a public path, and `New` refuses one that meets `/app-assets`.
+
+The page carries one JSON document, `<script type="application/json" id="z0-ui">`, which the bundle reads once: the version of the config (`1`; a bundle refuses another), the prefix, the API path, the files, and one entry for each resource with the columns, groups, lines and widgets declared for it, the menus, pages, slots and labels, and `logout` when the application gave one. For now an application declares no columns, groups, lines, widgets, pages, slots or labels (the bundle draws every resource from the documents of the API), so those lists are empty; the menu is built by the module (below). The shape is pinned on both sides by `contrib/ui/testdata/config.golden.json`.
+
+**The menu is the viewer's own.** `New` asks `z0.Operations` once and keeps one entry for each resource that has a list route of one segment (`/orders`, not `/orders/{id}/lines`). On each request the page handler copies the config, takes the Principal of the session, asks `z0.Allowed` whether this person may list the resource (once for each resource, remembered for that request only; nothing is kept from one request to the next), and keeps the entry only when the answer is "allowed". A refusal, a question that cannot be answered and a request with no Principal each leave the entry out, so a resource the person may not list has neither its link nor its title in the page. **The filtered menu is navigation, not confidentiality:** it spares a person links that would only lead to a refusal, and it hides nothing from them. The API description (`/openapi.json`, `/catalogue.json`, and `GET /` under the API path) still names every resource, with its plural and its Comment, to any signed-in person, so a Comment is never a place for a secret. The title of an entry is the resource's `Comment`, else its plural made readable (`purchase_orders` is "Purchase orders"). Core has no resource label, only the Comment, so a long Comment (up to 500 characters) is a long title; a short `Label` is a later change of core. The titles are data in the config (never markup), and the shell draws them as text. The group of every entry is `""` today and the shell draws no heading for it; declared groups and menus come with the declarations. `config.resources` still names every resource to every viewer, as the entry `GET /` of the API does; it holds no text from the declarations yet, and when it does it will be filtered the way the menu is.
+
+**Signing out is a link.** `ui.WithLogout(href)` gives the path of the application that a GET opens to end the session; there is no default, and with none the shell shows no sign-out entry. It is checked when the application is built: an absolute path of RFC 3986 pchar segments, with no scheme, `//`, query, fragment, escape, backslash, dot segment or trailing `/`, and not `/`; `New` returns an error otherwise. The shell checks the same again before it draws the link, so a `javascript:` or `//host` value never reaches an `href`. With the identity module the call is
+
+```go
+u, err := ui.New(schema.All, ui.WithSession(sess), ui.WithLogout("/end_session"))
+```
+
+The shell does not POST: identity's `GET /end_session` asks the person a question page and posts `/logout` itself with its own CSRF token (docs/identity.md), so a plain anchor is enough and the shell holds no token. Whether a bare cross-site GET of that path can end a session without the question page is identity's to answer, not the shell's.
+
+The built bundle is committed (`contrib/ui/dist`), so a Go developer needs no Node; `dist.hash` holds the hash of the sources it was built from and `dist.sums` the SHA-256 of each file of `dist/`, and the module's tests fail when `web/` changed without a new build or when a file of `dist/` was edited by hand (`pnpm run build` in `contrib/ui/web` rebuilds both; `bin/check --web` builds again and compares). The build also writes `dist/THIRD-PARTY-NOTICES.txt` from the lockfile: each package of its production closure with its licence text (a minifier drops the licence comments of the code, so the file is how the licences go with the bundle). `dist.sums` covers it, a test fails when it lists a package other than the lockfile's production closure, and `New` refuses a bundle without it.
+
+## What the module does not do
+
+It does not yet serve a stylesheet of the stored theme or the cookie of the light and dark mode, and it has no declarations for menus, pages and widgets; those are other parts of the interface. It does not check that a theme is beautiful, only that it is safe and readable.

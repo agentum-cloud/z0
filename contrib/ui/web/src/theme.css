@@ -1,0 +1,28 @@
+/* Copyright 2026 Agentum Cloud, LLC
+   SPDX-License-Identifier: Apache-2.0 */
+
+/* The names Tailwind knows the theme by. The values are CSS variables the server writes from the theme resource (`/app/theme.css`);
+   nothing here is a colour, a size or a font. */
+@theme {
+  /* The default palette does not exist: `bg-red-500` compiles to nothing, so no class names a colour but the theme's. */
+  --color-*: initial;
+  /* Nor do Tailwind's radii, shadows and fonts (`shadow-lg` is a literal colour): the theme names the ones it owns below. */
+  --radius-*: initial;
+  --shadow-*: initial;
+  --drop-shadow-*: initial;
+  --inset-shadow-*: initial;
+  --text-shadow-*: initial;
+  --font-*: initial;
+}
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+  --radius-md: var(--radius);
+  --font-sans: var(--font-sans-family);
+}

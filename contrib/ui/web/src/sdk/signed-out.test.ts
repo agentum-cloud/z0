@@ -1,0 +1,69 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+import { describe, expect, it, vi } from 'vitest'
+import type { paths } from './__fixtures__/api'
+import { type Control, type WriteMethod, createApiClient, createHypermedia, createTransport, newDraft } from './index'
+
+const BASE = 'http://app.test/app/api'
+const PROBLEM = { 'Content-Type': 'application/problem+json' }
+const STEP_UP = { ...PROBLEM, 'WWW-Authenticate': 'Bearer error="insufficient_user_authentication", max_age=300' }
+const CREATE: Control<WriteMethod> = { method: 'POST', href: '/orders', type: 'application/json' }
+
+const answers: Record<string, () => Response> = {
+  'a 401 with no session': () => new Response(JSON.stringify({ code: 'unauthorized', status: 401, title: 'Unauthorized' }), { status: 401, headers: PROBLEM }),
+  'a redirect to the login': () => new Response(null, { status: 303, headers: { Location: '/login' } }),
+  'a page of HTML where JSON was owed': () => new Response('<html></html>', { status: 200, headers: { 'Content-Type': 'text/html' } }),
+}
+
+const kept: Record<string, () => Response> = {
+  'a step-up 401': () => new Response(JSON.stringify({ code: 'insufficient_user_authentication', status: 401, title: 'Step up' }), { status: 401, headers: STEP_UP }),
+  'a 403': () => new Response(JSON.stringify({ code: 'forbidden', status: 403, title: 'Forbidden' }), { status: 403, headers: PROBLEM }),
+  'a 412': () => new Response(JSON.stringify({ code: 'precondition_failed', status: 412, title: 'Stale' }), { status: 412, headers: PROBLEM }),
+  'a document': () => new Response(JSON.stringify({ _links: { self: { href: '/orders' } } }), { status: 200, headers: { 'Content-Type': 'application/vnd.z0+json' } }),
+}
+
+function calls(answer: () => Response) {
+  const onUnauthorized = vi.fn()
+  const transport = createTransport({ baseUrl: BASE, fetch: () => Promise.resolve(answer()) })
+  return {
+    onUnauthorized,
+    hm: createHypermedia(transport, { onUnauthorized }),
+    api: createApiClient<paths>(transport, { onUnauthorized }),
+  }
+}
+
+describe('a call that finds the person signed out', () => {
+  for (const [name, answer] of Object.entries(answers)) {
+    it(`says so once, from get, list, run and the typed client: ${name}`, async () => {
+      const { onUnauthorized, hm, api } = calls(answer)
+      expect((await hm.get('/orders')).ok).toBe(false)
+      expect(onUnauthorized).toHaveBeenCalledTimes(1)
+      expect((await hm.list('/orders')).ok).toBe(false)
+      expect(onUnauthorized).toHaveBeenCalledTimes(2)
+      expect((await hm.run(CREATE, {}, newDraft())).ok).toBe(false)
+      expect(onUnauthorized).toHaveBeenCalledTimes(3)
+      const { response } = await api.GET('/orders/{id}', { params: { path: { id: 'x' } } })
+      expect(response.status).toBe(401)
+      expect(onUnauthorized).toHaveBeenCalledTimes(4)
+    })
+  }
+
+  for (const [name, answer] of Object.entries(kept)) {
+    it(`says nothing for ${name}`, async () => {
+      const { onUnauthorized, hm, api } = calls(answer)
+      await hm.get('/orders')
+      await hm.list('/orders')
+      await hm.run(CREATE, {}, newDraft())
+      await api.GET('/orders/{id}', { params: { path: { id: 'x' } } })
+      expect(onUnauthorized).not.toHaveBeenCalled()
+    })
+  }
+
+  it('needs no callback: the result is the same', async () => {
+    const hm = createHypermedia(createTransport({ baseUrl: BASE, fetch: () => Promise.resolve((answers['a 401 with no session'] ?? (() => new Response()))()) }))
+    const r = await hm.get('/orders')
+    if (r.ok) throw new Error('the call succeeded')
+    expect(r.kind).toBe('unauthorized')
+  })
+})

@@ -1,0 +1,40 @@
+{
+ "body": {"oneOf": [
+  {"$ref": "#/components/schemas/decision_evaluate_in_force"},
+  {"$ref": "#/components/schemas/decision_evaluate_version"}
+ ]},
+ "answer": {"$ref": "#/components/schemas/decision_evaluation"},
+ "schemas": {
+  "decision_evaluate_in_force": {
+   "description": "The version in force on stored data: record_id and action for a permission table, inputs for a value table.",
+   "type": "object", "additionalProperties": false,
+   "properties": {
+    "record_id": {"type": "string"},
+    "action": {"type": "string", "description": "an operation or a move of the resource; not list, create or restore"},
+    "inputs": {"type": "object", "description": "the inputs of a value table that have a type, all of them"}
+   }
+  },
+  "decision_evaluate_version": {
+   "description": "A version on what the body gives, every input; no data is read. A value table takes version_id and inputs only.",
+   "type": "object", "additionalProperties": false, "required": ["version_id"],
+   "properties": {
+    "version_id": {"type": "string"},
+    "action": {"type": "string"},
+    "record": {"type": "object"},
+    "old": {"type": "object"},
+    "new": {"type": "object"},
+    "inputs": {"type": "object"}
+   }
+  },
+  "decision_evaluation": {
+   "description": "effect for a permission table, outputs for a value table; row is the key of the row that decided, or default. A table that cannot be computed is a 422 undetermined, with decision, row and version_id; a body that does not fit, a 400 invalid_body.",
+   "type": "object", "required": ["version_id", "row"],
+   "properties": {
+    "effect": {"type": "string", "enum": ["allow", "deny"]},
+    "outputs": {"type": "object"},
+    "version_id": {"type": "string"},
+    "row": {"type": "string"}
+   }
+  }
+ }
+}

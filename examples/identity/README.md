@@ -1,0 +1,93 @@
+# identity: users, login, API keys and a forgotten password in a z0 app
+
+A z0 app with users, through `contrib/identity` ([docs/identity.md](../../docs/identity.md)). `main.go` is the whole app, about 100 lines:
+
+- `User`: the module's user with one more column (`display_name`), by embedding `identity.User` next to `z0.Schema`.
+- `Note`: a resource whose rows (`seed.json`) read the actor (you see and change your own notes only: `e2e_test.go` checks that a second user sees none).
+  Each operation has its own scope (`notes:read`, `notes:list`, `notes:create`, `notes:update`, `notes:patch`, `notes:delete`), `z0.Scopes(resources())` lists
+  them and `identity.WithScopes` takes that list; z0 holds a key or a client's token to the scope of the operation, so no row asks for it.
+- `identity.New`, then `z0.Run` with the module's `Options()` and `z0.WithAuth(resource, id.Verify, id.Issuer())`. `/auth/signup`, `/auth/login`,
+  `/auth/otp`, `/auth/otp/verify`, `/auth/token` and `/auth/revoke` are the module's routes, `POST /users/{id}/change_password` and `/users/{id}/change_email` its overrides of two actions of `user`; a key is core's `POST /api_keys`.
+- The `mail` plugin (`contrib/mail`) with a transport function that sends the mail with `net/smtp` to a local Mailpit, so you read the codes in a web inbox with no account anywhere (`Z0_SMTP_ADDR=print` prints them to the terminal instead). A real server needs `smtp.PlainAuth` and TLS from your own configuration: the comment above `sender` says so.
+
+It is a module of its own (`replace` lines point at this checkout), so z0 itself imports no password library. There is no `.env`, and no secret in
+any file but the throwaway database of `compose.yaml`.
+
+## Run it
+
+Needs Go, docker (for the database and Mailpit) and curl; python3 only for the helper `j` below. In a clone of z0:
+
+```bash
+cd examples/identity
+docker compose -p z0-identity-example up -d --wait       # PostgreSQL 18 on 127.0.0.1:5480, database z0; Mailpit: SMTP 127.0.0.1:1025, inbox http://127.0.0.1:8025
+for f in z0/migrations/*.sql; do                          # apply the migrations in the order of their names
+  docker compose -p z0-identity-example exec -T db psql -U z0 -d z0 -v ON_ERROR_STOP=1 -q -1 < "$f"
+done
+DATABASE_URL=postgres://z0:z0@127.0.0.1:5480/z0 go run .   # serves on http://localhost:8080; the mail goes to Mailpit
+```
+
+Everything below is typed in a second terminal. The app asks for `Z0_RESOURCE` (default `http://localhost:8080`): the address clients use, which is the
+audience of the tokens.
+
+```bash
+B=http://localhost:8080; J='Content-Type: application/json'
+j() { python3 -c 'import sys,json; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
+
+# 1. sign up: the answer is the same whether the address is new or taken. Open http://127.0.0.1:8025: the mail to ann@example.com holds the 8-digit code
+CH=$(curl -s $B/auth/signup -H "$J" -d '{"email":"ann@example.com","password":"correct horse battery"}' | j challenge)
+
+# 2. prove the address with that code (this answers a login too); a login before this is a 401
+curl -s $B/auth/otp/verify -H "$J" -d '{"challenge":"'$CH'","email":"ann@example.com","purpose":"verify","code":"12345678"}'
+
+# 3. log in, and use the token
+TOKEN=$(curl -s $B/auth/login -H "$J" -d '{"email":"ann@example.com","password":"correct horse battery"}' | j access_token)
+curl -s -X POST $B/notes -H "Authorization: Bearer $TOKEN" -H "$J" -d '{"text":"buy milk"}'
+curl -s $B/notes -H "Authorization: Bearer $TOKEN"
+curl -si $B/notes | head -1                                # no token: 401
+
+# 4. an API key for a script or an AI agent: read-only, for the API and for /mcp
+KEY=$(curl -s -X POST $B/api_keys -H "Authorization: Bearer $TOKEN" -H "$J" \
+  -d '{"name":"agent","kind":"agent","scopes":"notes:read notes:list","audience":"http://localhost:8080 http://localhost:8080/mcp"}' | j digest)
+curl -s $B/notes -H "Authorization: Bearer $KEY"           # 200
+curl -s -o /dev/null -w '%{http_code}\n' -X POST $B/notes -H "Authorization: Bearer $KEY" -H "$J" -d '{"text":"x"}'   # 403: no notes:create
+
+# 5. the same key on /mcp; for Claude Code:
+# (not run here: the line is the one of the oidc-keycloak example; the `/mcp` call itself is checked by the e2e)
+claude mcp add --transport http --header "Authorization: Bearer $KEY" notes http://localhost:8080/mcp
+
+# 6. forgot the password: a code to the address, then a new password; every token and key of the user dies
+CH=$(curl -s $B/auth/otp -H "$J" -d '{"email":"ann@example.com","purpose":"reset"}' | j challenge)
+curl -s $B/auth/otp/verify -H "$J" -d '{"challenge":"'$CH'","email":"ann@example.com","purpose":"reset","code":"<the code of the reset mail>","password":"a new password 123"}'
+curl -s -o /dev/null -w '%{http_code}\n' $B/notes -H "Authorization: Bearer $KEY"      # 401
+```
+
+A login is limited to 5 attempts per 15 minutes for one email from one address, a good login too: a sixth one is a 429 with `Retry-After`.
+
+Stop it with Ctrl-C and `docker compose -p z0-identity-example down -v`.
+
+## `e2e_test.go`: the whole path, checked
+
+`go test -tags e2e -count=1 -v .` builds the app, starts it on a database of its own (`Z0_TEST_PG`, default `postgres://z0:z0@127.0.0.1:5464/postgres`,
+needs a PostgreSQL where it may make and drop a database; the one of `compose.yaml` is `Z0_TEST_PG=postgres://z0:z0@127.0.0.1:5480/postgres`),
+applies `z0/migrations` the way the commands above do, reads the mail from the app's stdout (`Z0_SMTP_ADDR=print`) and checks 78 steps: sign up, the code, the proof, login,
+a protected resource, a key on the API and on `/mcp` (initialize, `tools/list`, `open`), a key that lacks a scope or the audience of `/mcp`, a key that holds `api_keys:create` and still cannot make a key, refresh rotation,
+revoke, a forgotten password (a live session, its refresh token and the key die), a change of password with a stale session and with a fresh one, a change of address, a second user who sees none of the first one's notes. `TestMail` is the same sign up, verify, login and reset with the codes read from Mailpit's API (`Z0_TEST_SMTP`, default `127.0.0.1:1025`, and `Z0_TEST_MAILPIT`, default `http://127.0.0.1:8025`; `docker compose -p z0-identity-example up -d mailpit`), and checks that no code is in the app's log; it is skipped when no Mailpit answers, and `bin/check` (which sets `Z0_REQUIRE_MAIL`) fails instead. The first step that fails stops
+the run with a non-zero exit. `bin/check` runs it too (about 3 s; it fails when no PostgreSQL answers) and fails when a migration of the module copied here differs from the module's file.
+
+## The migrations in `z0/migrations`
+
+Made by `Z0_DEV_DATABASE_URL=postgres://... go run . migrate diff init` (the tables `users`, `notes`, `api_keys`, `signing_keys`, `oauth_clients` and
+`oauth_grants`, which z0 makes from the declarations; the later ones are the same tables as new files), then the files of `identity.Migrations()` copied in under
+names that sort after the table they need (`20261130100000_identity.sql` and the files after it: the module's own are dated earlier and must come after the
+migration that creates `users` and `api_keys`), then `go run . migrate hash`. `migrate check` and `migrate lint`
+exit 1, for the module's two hand-written partial unique indexes and for no other reason ([docs/identity.md](../../docs/identity.md)). `go run . migrate ...` and `ddl` read the declarations only: `main` calls `z0.Run` for them before `identity.New`, which needs the tables.
+
+## Production
+
+This is a demo. Before real users: a real mail transport; `Z0_RESOURCE` and `Z0_ALLOWED_HOSTS` set to your name; TLS in front (the tokens are bearer secrets);
+`Config.TrustedProxies` behind a proxy, or every client shares one address; a timer that calls `id.Prune`; the roles of the database as in
+[docs/identity.md](../../docs/identity.md), "Operations".
+
+## The provider through the permission tables
+
+`provider_policy_test.go` starts this example's resources with its decision tables in force (`testdata/seed.json`) and walks `/authorize`, `/login`, `/consent` and `/token` against it: who may register a client and who may consent are rows, never code. The row `admin-ends-grants` of `oauth_grant` (an administrator, by id, logged in directly) is what lets a person delete a client that others hold a consent for: a client's delete ends each of its grants as a delete of `oauth_grant`, and with no such row the delete is refused (`docs/identity.md`, "A client's delete ends every live grant of it"). It needs PostgreSQL (`Z0_TEST_PG`, default `127.0.0.1:5464`) and fails when none answers.

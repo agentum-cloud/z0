@@ -1,0 +1,203 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"testing"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// The cache of the client metadata documents is the resource client_metadata (G7 P3): the API reads a row and a delete evicts it (a soft delete). The
+// module writes the cache by SQL, so the row an eviction leaves is the record of the last accepted document.
+
+const (
+	evictorRow = `{"key":"person-evicts","when":{"all":[{"field":"$request.action","in":["get","list","delete"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
+	creatorRow = `{"key":"person-creates","when":{"all":[{"field":"$request.action","in":["create"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
+)
+
+// evictRig is a docRig whose app's table of client_metadata is rows (a person reads and evicts a cache row, and with more rows writes it), with the
+// consents of the first step.
+func evictRig(t *testing.T, rows ...string) (*docRig, string, string) {
+	t.Helper()
+	seed := ShippedSeed(nil, nil, map[string][]func([]Row) []Row{"oauth_grant": ownConsent(personCreates, personPatches), "client_metadata": {Rows(rows...)}})
+	r, _ := newDocRig(t, true,
+		func(string) z0.Option { return z0.WithSeed([]byte(seed)) },
+		func(string) z0.Option { return grantsHeard() })
+	uid := signed(t, r.m, "ann@example.com", goodPassword, true)
+	access := issued(t, r.m, r.client(), "ann@example.com")["access_token"].(string)
+	return r, uid, access
+}
+
+func (r *docRig) rowID(t *testing.T) string {
+	t.Helper()
+	var id string
+	if err := r.pool.QueryRow(context.Background(), `SELECT id::text FROM client_metadata WHERE url = $1`, r.id).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func asPerson(uid string) z0.Authority { return z0.As(z0.Principal{Actor: uid, Kind: z0.KindPerson}) }
+
+// Go test: a delete evicts: the answer shows no requester (a Secret), the row stays soft-deleted, and the next /authorize fetches the document again
+// and brings the row back as the one row of the address (not a second one).
+func TestAnEvictedDocumentIsFetchedAgainAndTheRowComesBack(t *testing.T) {
+	t.Parallel()
+	r, uid, _ := evictRig(t, evictorRow)
+	if r.hits.Load() != 1 || r.cached(t) != 1 {
+		t.Fatalf("after the first use: %d fetches, %d rows", r.hits.Load(), r.cached(t))
+	}
+	var answer map[string]any
+	err := z0.Do(appCtx(r.m), asPerson(uid), func(tx z0.Tx) (e error) {
+		answer, e = tx.Delete("client_metadata", r.rowID(t))
+		return e
+	})
+	if err != nil {
+		t.Fatalf("the eviction: %v", err)
+	}
+	if v, has := answer["requester"]; has {
+		t.Errorf("the answer of the eviction shows the requester: %v", v)
+	}
+	if n := countWhere(t, r.pool, "client_metadata", "url = $1 AND deleted_at IS NOT NULL", r.id); n != 1 {
+		t.Fatalf("%d evicted rows, want the row soft-deleted", n)
+	}
+	_, chal := pkce()
+	if w := get(r.m, authz(r.client(), chal)); w.Code >= 500 {
+		t.Fatalf("authorize after the eviction: %d %s", w.Code, w.Body)
+	}
+	if r.hits.Load() != 2 {
+		t.Errorf("%d fetches after the eviction, want the document fetched again (2)", r.hits.Load())
+	}
+	if n := countWhere(t, r.pool, "client_metadata", "url = $1", r.id); n != 1 {
+		t.Errorf("%d rows of the address, want the one row", n)
+	}
+	if n := countWhere(t, r.pool, "client_metadata", "url = $1 AND deleted_at IS NULL AND deleted_by IS NULL", r.id); n != 1 {
+		t.Error("the row did not come back live")
+	}
+}
+
+// Go test: a document that returns after an eviction is compared with the last one the row holds: another redirect ends the consents (the grants and
+// their tokens), as at every refetch.
+func TestAnEvictedDocumentThatReturnsChangedEndsTheConsents(t *testing.T) {
+	t.Parallel()
+	r, uid, access := evictRig(t, evictorRow)
+	if err := z0.Do(appCtx(r.m), asPerson(uid), func(tx z0.Tx) error { _, e := tx.Delete("client_metadata", r.rowID(t)); return e }); err != nil {
+		t.Fatal(err)
+	}
+	r.set(metaDoc(r.id, map[string]any{"redirect_uris": []string{cb, "https://app.example.com/other"}}), 200, "")
+	_, chal := pkce()
+	if w := get(r.m, authz(r.client(), chal)); w.Code >= 500 {
+		t.Fatalf("authorize with the changed document: %d %s", w.Code, w.Body)
+	}
+	if _, err := r.m.Verify(context.Background(), access); err == nil {
+		t.Error("the token of the old consent still verifies")
+	}
+	if n := countWhere(t, r.pool, "oauth_grants", "client_id = $1 AND revoked_at IS NULL AND deleted_at IS NULL", r.id); n != 0 {
+		t.Errorf("%d live grants after the changed document returned", n)
+	}
+}
+
+// Go test: a row that refuses the eviction gives 403 and the cache row stays live and usable: the next authorize fetches nothing.
+func TestARowThatRefusesTheEvictionLeavesTheDocumentUsable(t *testing.T) {
+	t.Parallel()
+	r, uid, _ := evictRig(t, `{"key":"person-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`)
+	err := z0.Do(appCtx(r.m), asPerson(uid), func(tx z0.Tx) error { _, e := tx.Delete("client_metadata", r.rowID(t)); return e })
+	if !errors.Is(err, z0.ErrForbidden) {
+		t.Fatalf("the eviction with no row for it: %v, want a refusal", err)
+	}
+	if n := countWhere(t, r.pool, "client_metadata", "url = $1 AND deleted_at IS NULL", r.id); n != 1 {
+		t.Error("a refused eviction changed the row")
+	}
+	_, chal := pkce()
+	if w := get(r.m, authz(r.client(), chal)); w.Code >= http.StatusInternalServerError || r.hits.Load() != 1 {
+		t.Errorf("authorize: %d with %d fetches, want the cached document served (1)", w.Code, r.hits.Load())
+	}
+}
+
+// Go test: no write but the eviction reaches the cache through the API, whatever the rows admit (the resource is Immutable: no row can name an update, a
+// patch or a restore, and the engine refuses them for a Do as well; the one write a row can admit besides the delete is a create, which the Hook refuses),
+// and the row is as it was.
+func TestTheCacheIsNeverWrittenThroughTheAPI(t *testing.T) {
+	t.Parallel()
+	r, uid, _ := evictRig(t, evictorRow, creatorRow)
+	id := r.rowID(t)
+	for name, write := range map[string]func(tx z0.Tx) error{
+		"patch": func(tx z0.Tx) error {
+			_, e := tx.Patch("client_metadata", id, map[string]any{"name": "Hijacked"})
+			return e
+		},
+		"replace": func(tx z0.Tx) error {
+			_, e := tx.Update("client_metadata", id, map[string]any{"name": "Hijacked"})
+			return e
+		},
+		"create": func(tx z0.Tx) error {
+			_, e := tx.Create("client_metadata", map[string]any{"url": "https://other.example/c", "name": "x", "scopes": "", "requester": "x"})
+			return e
+		},
+	} {
+		if err := z0.Do(appCtx(r.m), asPerson(uid), write); err == nil {
+			t.Errorf("%s: the write of the cache succeeded", name)
+		}
+	}
+	if err := z0.Do(appCtx(r.m), asPerson(uid), func(tx z0.Tx) error { _, e := tx.Delete("client_metadata", id); return e }); err != nil {
+		t.Fatal(err)
+	}
+	if err := z0.Do(appCtx(r.m), asPerson(uid), func(tx z0.Tx) error { _, e := tx.Restore("client_metadata", id); return e }); err == nil {
+		t.Error("a restore brought an evicted row back")
+	}
+	if n := countWhere(t, r.pool, "client_metadata", "name = 'Hijacked' OR url = 'https://other.example/c'"); n != 0 {
+		t.Errorf("%d rows written through the API", n)
+	}
+}
+
+// Go test (G7 review L5): the resource is Immutable, so no update, patch or restore of a cache row is in the catalogue: no scope names them (the list and the
+// read and the eviction are the API's), and a write of them is refused by the engine whatever the rows say.
+func TestTheCatalogueHasNoUpdatePatchOrRestoreOfTheCache(t *testing.T) {
+	t.Parallel()
+	scopes, err := z0.Scopes([]z0.Interface{ClientMetadata{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"client_metadata:read", "client_metadata:list", "client_metadata:delete"} {
+		if !slices.Contains(scopes, want) {
+			t.Errorf("the scope %s is not in the catalogue", want)
+		}
+	}
+	for _, dead := range []string{"client_metadata:update", "client_metadata:patch", "client_metadata:restore"} {
+		if slices.Contains(scopes, dead) {
+			t.Errorf("the scope %s names an operation that cannot happen", dead)
+		}
+	}
+}
+
+// Go test (G7 review L6): the cache's own writes to a row (a failed fetch, a document gone bad) raise its version and updated_at, as every write of a
+// resource does, so the ETag an API client holds does not outlive the change.
+func TestTheCachesOwnUpdatesRaiseTheVersionOfTheRow(t *testing.T) {
+	t.Parallel()
+	r, _, _ := evictRig(t, evictorRow)
+	state := func() (version int, moved bool) {
+		if err := r.pool.QueryRow(context.Background(), `SELECT version, updated_at > created_at FROM client_metadata WHERE url = $1`, r.id).Scan(&version, &moved); err != nil {
+			t.Fatal(err)
+		}
+		return version, moved
+	}
+	v0, _ := state()
+	if err := r.m.staleOr(appCtx(r.m), r.id, true, errors.New("the server of the document is down")); err != nil {
+		t.Fatal(err)
+	}
+	if v, moved := state(); v != v0+1 || !moved {
+		t.Errorf("after a failed fetch: version %d (was %d), updated_at moved %v", v, v0, moved)
+	}
+	if err := r.m.dropDocument(appCtx(r.m), r.id, errors.New("the document is bad"), false); err == nil {
+		t.Fatal("dropDocument did not give back the failure")
+	}
+	if v, _ := state(); v != v0+2 {
+		t.Errorf("after the document went bad: version %d, want %d", v, v0+2)
+	}
+}

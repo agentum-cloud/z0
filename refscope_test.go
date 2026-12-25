@@ -1,0 +1,215 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package z0
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// The tests of Lean RefScope (z0-laws Z0laws/RefScope.lean, G5e review H2): check A asks the token's read scope of a target only for a Ref the
+// client's body names and the write changes; a Ref the Hook fills, or the record keeps, asks the rows alone (one action, one scope).
+
+// A Placard points at a Customer. Its Hook fills the edge from the name of a create or a patch ("fill:<id>"): the module's own choice of
+// target, which the client's body never names.
+type Placard struct{ Schema }
+
+func (Placard) Fields() []Field { return []Field{String("name").MaxLen(60)} }
+func (Placard) Edges() []Edge   { return []Edge{To("customer", Customer{}).Optional()} }
+func (Placard) Hook() Hook {
+	return func(_ context.Context, req Request, rec map[string]any) error {
+		if name, _ := rec["name"].(string); req.Op != OpDelete {
+			if id, ok := strings.CutPrefix(name, "fill:"); ok {
+				rec["customer_id"] = id
+			}
+		}
+		return nil
+	}
+}
+
+const (
+	placardCreate = "u|placards:create placards:list placards:read" // list and read: /mcp reads the collection before it runs a control
+	withRead      = "u|placards:create placards:list placards:read placards:patch customers:read"
+	patchOnly     = "u|placards:patch"
+)
+
+// refScope is an app of customers and placards, a customer of it and a placard that names it.
+func refScope(t *testing.T, mk appMaker) (f *scoped, customer, other, placard string) {
+	t.Helper()
+	f = newScoped(t, mk, []Interface{Customer{}, Placard{}}, seedTables(table{Customer{}, "[" + allowRow + "]"}, table{Placard{}, "[" + allowRow + "]"})...)
+	_, _, b := f.call("admin|customers:create", "POST", "/customers", `{"name":"c"}`)
+	customer = idOf(t, b)
+	_, _, b = f.call("admin|customers:create", "POST", "/customers", `{"name":"o"}`)
+	other = idOf(t, b)
+	c, _, b := f.call("admin|placards:create customers:read", "POST", "/placards", `{"name":"f","customer_id":"`+customer+`"}`)
+	if c != 201 {
+		t.Fatalf("the placard: %d %s", c, b)
+	}
+	return f, customer, other, idOf(t, b)
+}
+
+// RefScope.mint_cases (1), (3), (4): a Ref the Hook fills commits on the create's own scope; the same Ref named in the body is refused as an
+// absent one until the token holds the target's :read.
+func TestAHookFilledReferenceAsksNoReadScope(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		f, customer, _, _ := refScope(t, mk)
+		if c, _, b := f.call(placardCreate, "POST", "/placards", `{"name":"fill:`+customer+`"}`); c != 201 || !strings.Contains(b, `"customer_id":"`+customer+`"`) {
+			t.Errorf("a Ref the Hook fills, the token holds placards:create alone: %d %s, want 201", c, b)
+		}
+		if c, _, b := f.call(placardCreate, "POST", "/placards", `{"name":"x","customer_id":"`+customer+`"}`); c != 400 || !strings.Contains(b, `"unknown_reference"`) {
+			t.Errorf("a Ref the body names, no customers:read: %d %s, want 400 unknown_reference", c, b)
+		}
+		if c, _, b := f.call(withRead, "POST", "/placards", `{"name":"x","customer_id":"`+customer+`"}`); c != 201 {
+			t.Errorf("a Ref the body names, with customers:read: %d %s, want 201", c, b)
+		}
+		// the Hook overwrites the value the body named: the edge stays asked (RefScope.mint_cases (9))
+		other := `{"name":"fill:` + customer + `","customer_id":"00000000-0000-4000-8000-000000000000"}`
+		if c, _, b := f.call(placardCreate, "POST", "/placards", other); c != 400 || !strings.Contains(b, `"unknown_reference"`) {
+			t.Errorf("a body-named Ref the Hook overwrites, no customers:read: %d %s, want 400 unknown_reference", c, b)
+		}
+		// the rows still judge a Hook-filled edge: an absent target is the 400 of a body's
+		if c, _, b := f.call(placardCreate, "POST", "/placards", `{"name":"fill:00000000-0000-4000-8000-000000000000"}`); c != 400 || !strings.Contains(b, `"unknown_reference"`) {
+			t.Errorf("a Hook-filled Ref to an absent record: %d %s, want 400 unknown_reference", c, b)
+		}
+	})
+}
+
+// RefScope.mint_cases (8): a PATCH that sends the Ref again unchanged, or leaves it out, asks no :read; one that changes it does.
+func TestAnUnchangedReferenceOfAWriteAsksNoReadScope(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		f, customer, other, placard := refScope(t, mk)
+		version := 1 // the record's: a write that is refused leaves it
+		write := func(tok, method, body string) (int, string) {
+			c, _, b := f.call(tok, method, "/placards/"+placard, body, "If-Match", `"`+strconv.Itoa(version)+`"`, "Content-Type", map[bool]string{true: "application/merge-patch+json", false: "application/json"}[method == "PATCH"])
+			if c == 200 {
+				version++
+			}
+			return c, b
+		}
+		patch := func(tok, body string) (int, string) { return write(tok, "PATCH", body) }
+		if c, b := patch(patchOnly, `{"name":"n1","customer_id":"`+customer+`"}`); c != 200 {
+			t.Errorf("a PATCH that sends the Ref again: %d %s, want 200", c, b)
+		}
+		if c, b := patch(patchOnly, `{"name":"n2"}`); c != 200 {
+			t.Errorf("a PATCH that leaves the Ref: %d %s, want 200", c, b)
+		}
+		if c, b := patch(patchOnly, `{"customer_id":"`+other+`"}`); c != 400 || !strings.Contains(b, `"unknown_reference"`) {
+			t.Errorf("a PATCH that changes the Ref, no customers:read: %d %s, want 400 unknown_reference", c, b)
+		}
+		if c, b := patch(withRead, `{"customer_id":"`+other+`"}`); c != 200 {
+			t.Errorf("a PATCH that changes the Ref, with customers:read: %d %s, want 200", c, b)
+		}
+		if c, b := write("u|placards:update", "PUT", `{"name":"n3","customer_id":"`+other+`"}`); c != 200 {
+			t.Errorf("a PUT that sends the Ref again: %d %s, want 200", c, b)
+		}
+		// a PATCH whose Hook fills the edge asks the rows alone
+		if c, b := patch(patchOnly, `{"name":"fill:`+customer+`"}`); c != 200 || !strings.Contains(b, `"customer_id":"`+customer+`"`) {
+			t.Errorf("a PATCH whose Hook changes the Ref: %d %s, want 200", c, b)
+		}
+	})
+}
+
+// A /batch item and an MCP tools/call that name a Ref are asked as a direct POST, and one the Hook fills is not.
+func TestABatchItemAndAnMCPCallAreAskedAsADirectWrite(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		f, customer, _, _ := refScope(t, mk)
+		batch := func(tok, body string) (int, string) {
+			c, _, b := f.call(tok, "POST", "/batch", `{"operations":[{"resource":"placards","op":"create","body":`+body+`}]}`)
+			return c, b
+		}
+		if c, b := batch(placardCreate, `{"name":"fill:`+customer+`"}`); c != 200 || !strings.Contains(b, `"customer_id":"`+customer+`"`) {
+			t.Errorf("a batch item whose Hook fills the Ref: %d %s, want 200", c, b)
+		}
+		if c, b := batch(placardCreate, `{"name":"x","customer_id":"`+customer+`"}`); c == 200 || !strings.Contains(b, `"unknown_reference"`) {
+			t.Errorf("a batch item naming the Ref, no customers:read: %d %s, want unknown_reference", c, b)
+		}
+		if c, b := batch(withRead, `{"name":"x","customer_id":"`+customer+`"}`); c != 200 {
+			t.Errorf("a batch item naming the Ref, with customers:read: %d %s, want 200", c, b)
+		}
+
+		ts := httptest.NewServer(f.app)
+		t.Cleanup(ts.Close)
+		run := func(tok, input string) string {
+			cs, err := mcpWithToken(ts, base64.RawURLEncoding.EncodeToString([]byte(tok)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = cs.Close() })
+			text, _ := tool(t, cs, "run", map[string]any{"href": hrefOf(t, cs, "/placards"), "control": "create", "input": jsonMap(t, input)})
+			return text
+		}
+		if got := run(placardCreate, `{"name":"fill:`+customer+`"}`); !strings.Contains(got, `"status":201`) {
+			t.Errorf("an MCP call whose Hook fills the Ref: %s, want 201", got)
+		}
+		if got := run(placardCreate, `{"name":"x","customer_id":"`+customer+`"}`); !strings.Contains(got, `unknown_reference`) {
+			t.Errorf("an MCP call naming the Ref, no customers:read: %s, want unknown_reference", got)
+		}
+		if got := run(withRead, `{"name":"x","customer_id":"`+customer+`"}`); !strings.Contains(got, `"status":201`) {
+			t.Errorf("an MCP call naming the Ref, with customers:read: %s, want 201", got)
+		}
+	})
+}
+
+// A kept edge whose target the actor cannot get is the same 403, the target live or deleted, so a writer of the record never learns whether a
+// target it may not see is gone; a kept target the actor could see that is gone, and a Ref the body changes to an absent target, are the 400
+// unknown_reference (G5e delta L-d1, L-d2: check A's kept branch, in core).
+func TestAKeptReferenceTheActorCannotGetIsRefusedWhateverItsState(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		customers := `[{"key":"admin","when":{"field":"$actor.id","eq":"admin"},"then":{"effect":"allow"}},{"key":"shown","when":{"field":"name","ne":"hidden"},"then":{"effect":"allow"}}]`
+		f := newScoped(t, mk, []Interface{Customer{}, Placard{}}, seedTables(table{Customer{}, customers}, table{Placard{}, "[" + allowRow + "]"})...)
+		const admin = "admin|customers:create customers:read customers:delete placards:create placards:delete"
+		create := func(path, body string) string {
+			c, _, b := f.call(admin, "POST", path, body)
+			if c != 201 {
+				t.Fatalf("POST %s %s: %d %s", path, body, c, b)
+			}
+			return idOf(t, b)
+		}
+		hiddenLive, hiddenGone, shownGone := create("/customers", `{"name":"hidden"}`), create("/customers", `{"name":"hidden"}`), create("/customers", `{"name":"shown"}`)
+		named := func(customer string) string { return create("/placards", `{"name":"p","customer_id":"`+customer+`"}`) }
+		live, ofHidden, ofShown := named(hiddenLive), named(hiddenGone), named(shownGone)
+		// two placards deleted, then their customers: a restore of either names a deleted target
+		for _, path := range []string{"/placards/" + ofHidden, "/placards/" + ofShown, "/customers/" + hiddenGone, "/customers/" + shownGone} {
+			if c, _, b := f.call(admin, "DELETE", path, "", "If-Match", `"1"`); c/100 != 2 {
+				t.Fatalf("DELETE %s: %d %s", path, c, b)
+			}
+		}
+		const u = "u|placards:patch placards:restore customers:read"
+		patch := func(body string) (int, string) {
+			c, _, b := f.call(u, "PATCH", "/placards/"+live, body, "If-Match", `"1"`, "Content-Type", "application/merge-patch+json")
+			return c, b
+		}
+		if c, b := patch(`{"name":"n"}`); c != 403 {
+			t.Errorf("a PATCH of a record whose kept target is live and hidden: %d %s, want 403", c, b)
+		}
+		if c, _, b := f.call(u, "POST", "/placards/"+ofHidden+"/restore", "", "If-Match", `"2"`); c != 403 {
+			t.Errorf("a restore whose kept target is deleted and hidden: %d %s, want the same 403", c, b)
+		}
+		if c, _, b := f.call(u, "POST", "/placards/"+ofShown+"/restore", "", "If-Match", `"2"`); c != 400 || !strings.Contains(b, `"unknown_reference"`) {
+			t.Errorf("a restore whose kept target the actor could see is deleted: %d %s, want 400 unknown_reference", c, b)
+		}
+		if c, b := patch(`{"customer_id":"00000000-0000-4000-8000-000000000000"}`); c != 400 || !strings.Contains(b, `"unknown_reference"`) {
+			t.Errorf("a PATCH whose body names an absent target: %d %s, want 400 unknown_reference", c, b)
+		}
+	})
+}
+
+// jsonMap is the object s.
+func jsonMap(t *testing.T, s string) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(s), &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}

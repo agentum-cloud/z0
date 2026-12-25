@@ -1,0 +1,270 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// judgeable is a challenge o that a guess may be judged against ($1 its id, $2 the address, $3 the purpose): it exists, is not used, not
+// expired, has judged fewer guesses than the parameter attempts (identity.otp.attempts), is of this address and of EXACTLY this purpose, and, for a change, is of a session that still
+// lives (the family has a row that is neither revoked nor expired).
+func judgeable(attempts string) string {
+	return `o.id_digest = $1 AND o.email = $2 AND o.purpose = $3 AND o.used_at IS NULL AND o.expires_at > now() AND o.attempts < ` + attempts + `
+  AND o.created_at > ` + cutS(`coalesce(o.user_id, (SELECT t.actor FROM identity.token t WHERE t.family = o.family LIMIT 1))`) + `
+  AND (o.purpose <> 'change' OR EXISTS (SELECT 1 FROM identity.token t WHERE t.family = o.family AND t.revoked_at IS NULL AND t.expires_at > now()))`
+}
+
+// lockSQL takes the row of the user of a judgeable challenge, before anything else (see deleteOpenCodes). A guess that cannot be judged
+// takes nothing, so the lock says nothing of who is known (ASVS V6.3.8). A change whose new address is taken (no user_id) takes the asker's
+// row (the family's), as one to a free address does.
+// ponytail: a live reset or verify challenge of no user has no row to take, so only a known one waits behind another writer of its user,
+// for at most identity.otp.attempts guesses a challenge; closing that needs a lock that is not a row, which the project's rules do not allow.
+// $4 is the attempts.
+var lockSQL = `
+SELECT FROM users WHERE id = (SELECT ` + ownerExpr + ownerFrom + `) FOR NO KEY UPDATE`
+
+// ownerExpr is the user of a challenge: its own, or, for a change whose new address is taken (no user_id), the asker's (the family's).
+const ownerExpr = `coalesce(o.user_id, (SELECT t.actor FROM identity.token t WHERE t.family = o.family LIMIT 1))`
+
+var ownerFrom = `
+  FROM identity.otp o WHERE ` + judgeable("$4::int")
+
+// errOtherPerson is a challenge that was of one user when the transaction was started as that person and is of another when it is judged.
+var errOtherPerson = errors.New("identity: the challenge is no more of the user the transaction acts as")
+
+// judgeSQL counts and judges a guess ($4 the digest of the code) in ONE statement: a judgeable challenge has its attempts counted and is
+// spent when the code is right. Of any number of guesses at once at most identity.otp.attempts are judged and at most one succeeds: they all update the one
+// row. It returns whether the code was right, the user the challenge is for (NULL: none, the row is dead), the sign-up flag, for a
+// change, the new address as typed and, for a sign-up, the client it went through and, with an identity proof, the pair to link.
+var judgeSQL = `
+UPDATE identity.otp o SET attempts = attempts + 1, used_at = CASE WHEN code_digest = $4 THEN now() END
+WHERE ` + judgeable("$5::int") + `
+RETURNING used_at IS NOT NULL, user_id::text, signup, address, link_issuer, link_subject, signup_client`
+
+// kept is what a sign-up's challenge keeps for its verify: the pair of the identity proof (none for a password) and the client the sign-up went through
+// (none without the provider).
+type kept struct {
+	pair   proofOf
+	client string
+}
+
+// verifyIn is what the handler reads of [verifyBody]; Password is nil when the member was left out or null.
+type verifyIn struct {
+	Challenge, Email, Purpose, Code string
+	Password                        *string
+}
+
+func badCode(w http.ResponseWriter) {
+	problem(w, http.StatusUnauthorized, "invalid_code", "the code is wrong, used or expired", 0)
+}
+
+// outcome of a proof, once the code was right.
+type outcome int
+
+const (
+	refusedCode outcome = iota // the code was right but nothing may follow from it: a user who is gone, disabled, or whose address is another
+	taken                      // a change to an address a user has by now
+	proved
+)
+
+// otpVerify is POST {Prefix}/otp/verify: {challenge, email, purpose, code} and, for a reset, {password}. The code of one purpose never completes
+// another. verify makes the address verified and answers a login; reset sets the password, verifies the address, revokes every token and key
+// and answers a login; change swaps the address of the user who asked for it, answers 204, starts no session and clears nothing (the one who asked is logged in and proves the new address; only the other open codes end). Every refusal of a code
+// is the same 401 invalid_code.
+func (m *Module) otpVerify(w http.ResponseWriter, r *http.Request) {
+	body, ok := verifyBody.Read(w, r)
+	if !ok {
+		return
+	}
+	b := verifyIn{asString(body["challenge"]), asString(body["email"]), asString(body["purpose"]), asString(body["code"]), nil}
+	if p, ok := body["password"].(string); ok {
+		b.Password = &p
+	}
+	reset := b.Purpose == PurposeReset
+	switch {
+	case reset != (b.Password != nil): // the one rule of the body that a member alone cannot say
+		problem(w, http.StatusBadRequest, "invalid_record", "a password is for a reset only, and a reset needs one", 0)
+		return
+	case reset && !m.passwordOK(r.Context(), *b.Password): // before the code is judged: it stays good for a better password
+		problem(w, http.StatusBadRequest, "invalid_record", m.passwordRule(r.Context()), 0)
+		return
+	}
+	key, err := EmailKey(b.Email)
+	valid := err == nil
+	if !valid {
+		key = strings.ToLower(b.Email)
+	}
+	if !m.gate(w, r, "otp", key, false) { // counted before judged; a blocked guess costs no hash
+		return
+	}
+	var hash string
+	if reset { // before the transaction: it can run many times
+		if hash, err = m.hash.make(r.Context(), *b.Password); err != nil {
+			hashFailed(w, err)
+			return
+		}
+	}
+	var (
+		out    outcome
+		userID string
+		old    string
+		right  bool
+	)
+	attempts := m.acct.otpAttempts.Get(r.Context())
+	// The writes of a proof are the module's own confirmed fact (its actions proof and change, made only by its handler, Handler.Confirms: no row),
+	// for the user the code is for: the user is read before the Do, from the challenge, and the Do judges the challenge again and refuses another
+	// user. A challenge that cannot be judged has no user: actor is a stranger's id, no challenge is judged for it and nothing is written.
+	// The read is a plain SELECT of the same statement as lockSQL ($1 to $4), NULL for a challenge that cannot be judged: it says nothing of who is known.
+	var person *string
+	if e := m.pool.QueryRow(r.Context(), `SELECT (`+ownerExpr+`)::text`+ownerFrom, idDigest(b.Challenge), key, b.Purpose, attempts).Scan(&person); e != nil && !errors.Is(e, pgx.ErrNoRows) {
+		busy(w, "the database could not answer", e)
+		return
+	}
+	actor := newUUID()
+	if person != nil {
+		actor = *person
+	}
+	err = z0.Do(r.Context(), z0.AsHandler(m.self), func(dtx z0.Tx) error {
+		tx := dtx.SQL()
+		out, userID, old, right = refusedCode, "", "", false
+		var signup bool
+		var uid, typed, linkIss, linkSub, client *string
+		if _, e := tx.Exec(r.Context(), lockSQL, idDigest(b.Challenge), key, b.Purpose, attempts); e != nil { // first
+			return e
+		}
+		e := tx.QueryRow(r.Context(), judgeSQL, idDigest(b.Challenge), key, b.Purpose, codeDigest(b.Challenge, b.Code), attempts).Scan(&right, &uid, &signup, &typed, &linkIss, &linkSub, &client)
+		if errors.Is(e, pgx.ErrNoRows) {
+			right = false
+			return nil
+		}
+		if e != nil || !right || uid == nil || !valid {
+			return e
+		}
+		if *uid != actor {
+			return errOtherPerson
+		}
+		userID = *uid
+		var k kept
+		if linkIss != nil && linkSub != nil {
+			k.pair = proofOf{iss: *linkIss, sub: *linkSub}
+		}
+		if client != nil {
+			k.client = *client
+		}
+		out, old, e = m.win(r.Context(), dtx, b.Purpose, key, userID, signup, hash, typed, k)
+		if e == nil && out == proved && b.Purpose == purposeChange { // the old address is told in the transaction of the change: it is never lost
+			e = m.notice(dtx, Message{To: old, Purpose: PurposeEmailChanged, Locale: locale(r)})
+		}
+		return e
+	})
+	if err == nil {
+		o := "ok"
+		if !right || out == refusedCode || out == taken {
+			o = "refused"
+		}
+		m.event(r, "otp", o, "user", userID, "purpose", b.Purpose)
+	}
+	switch {
+	case errors.Is(err, errOtherPerson), errors.Is(err, errDoorClosed): // nothing is kept: the code stays as it was (a closed client admits no verify of a sign-up it admitted)
+		badCode(w)
+	case conflict(err): // the pair a sign-up's proof named was linked in between (the unique index): 409, nothing is written, the code stays as it was
+		problem(w, http.StatusConflict, "conflict", "a record with these values already exists", 0)
+	case z0.Code(err) != "": // a refusal of the body (core's code, no second copy of it here): the rows give the module no get of the user the link names (docs/identity.md "The rows the module needs"): not "try again"
+		slog.Error("identity: the rows of the application do not let the module get the user a link names: the link of a sign-up with a proof fails", "error", err)
+		problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let this sign-up link a sign-in", 0)
+	case err != nil:
+		busy(w, "the database could not answer", err)
+	case !right || out == refusedCode:
+		badCode(w)
+	case out == taken:
+		problem(w, http.StatusConflict, "email_taken", "another user has this address", 0)
+	case b.Purpose == purposeChange:
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		m.session(w, r, userID, amrEmail)
+	}
+}
+
+const purposeChange = "change"
+
+// win does what a right code is for, in the transaction that spent it. old is the address a change leaves, as it was stored. A verify's code that holds a
+// client (the sign-up's own, or one sent again for the user it made) first asks the mode of that client again (the first read of the Do after the code was
+// judged): a client that is not open now admits no verify, the Do ends with [errDoorClosed] and nothing, the spent code included, is kept. A reset is of an
+// account that exists: it holds none and works whatever the client's mode. Then, for a code that kept the pair of an identity proof, it
+// links the pair to the new user, the one create of a link of a door. Only the sign-up's own challenge keeps a pair: a code sent again (POST /otp) keeps
+// none, so whoever signed up with another person's address and his own proof is not linked to the account its owner verifies.
+//
+// Law: Accounts.account_through_admitted_door, Accounts.link_needs_both, Accounts.door_names_new_account
+func (m *Module) win(ctx context.Context, dtx z0.Tx, purpose, key, userID string, signup bool, hash string, typed *string, k kept) (out outcome, old string, err error) {
+	tx := dtx.SQL()
+	var emailKey string
+	var v, d *time.Time
+	err = tx.QueryRow(ctx, `SELECT email, email_key, email_verified_at, disabled_at FROM users WHERE id = $1 AND deleted_at IS NULL`, userID).Scan(&old, &emailKey, &v, &d)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return refusedCode, "", nil
+	}
+	if err != nil || d != nil {
+		return refusedCode, "", err
+	}
+	switch purpose {
+	case PurposeVerify:
+		if v != nil || emailKey != key { // a code never logs a verified user in; and the address of the code is the user's own
+			return refusedCode, "", nil
+		}
+		if k.client != "" { // the sign-up's own code, and a code sent again for that user (otpSQL copies the client)
+			if open, e := admits(dtx, k.client, modeOpen); e != nil || !open {
+				return refusedCode, "", cmp.Or(e, errDoorClosed)
+			}
+		}
+		if err = m.markVerified(ctx, dtx, userID, signup); err == nil && signup && k.pair.sub != "" {
+			if err = refuseAtCut(dtx, userID); err == nil {
+				_, err = dtx.Create("login_identity", map[string]any{"issuer": k.pair.iss, "subject": k.pair.sub, "user_id": userID})
+			}
+		}
+	case PurposeReset:
+		if emailKey != key {
+			return refusedCode, "", nil
+		}
+		if _, err = tx.Exec(ctx, `INSERT INTO identity.password (user_id, hash, changed_at) VALUES ($1, $2, now())
+			ON CONFLICT (user_id) DO UPDATE SET hash = EXCLUDED.hash, changed_at = now()`, userID, hash); err != nil {
+			return refusedCode, "", err
+		}
+		// ONE patch of the user: the instant of the credential change, which stops every older key and grant at the commit, and the address
+		// verified when it was not
+		set := map[string]any{}
+		if v == nil {
+			set["email_verified_at"] = instant(dtx)
+		}
+		err = m.endCredentialsOf(dtx, userID, "proof", set)
+	case purposeChange:
+		address := key // a row of this module always has the address as typed
+		if typed != nil {
+			address = *typed
+		}
+		var exists bool
+		if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE email_key = $1 AND deleted_at IS NULL)`, key).Scan(&exists); err != nil || exists {
+			return taken, "", err
+		}
+		if err = actUser(dtx, userID, "change", map[string]any{"email": address, "email_key": key, "email_verified_at": instant(dtx)}); err != nil {
+			return refusedCode, "", err
+		}
+		err = deleteOpenCodes(ctx, tx, userID)
+	}
+	if err != nil {
+		return refusedCode, "", err
+	}
+	return proved, old, nil
+}

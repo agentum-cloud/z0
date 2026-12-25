@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "tables": [
+    {
+      "default": {
+        "effect": "deny"
+      },
+      "hit": "PRIORITY",
+      "key": "public-read-order",
+      "outputs": [
+        {
+          "name": "effect",
+          "values": [
+            "deny",
+            "allow"
+          ]
+        }
+      ],
+      "resource": "order",
+      "rows": [
+        {
+          "key": "anyone-reads",
+          "then": {
+            "effect": "allow"
+          },
+          "when": {
+            "field": "$request.action",
+            "in": [
+              "get",
+              "list"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

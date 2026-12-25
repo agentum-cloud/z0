@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"keys\":[{\"kty\":\"EC\",\"crv\":\"P-256\",\"kid\":\"z\",\"alg\":\"ES256\",\"x\":\"AA\",\"y\":\"AA\"}]}")

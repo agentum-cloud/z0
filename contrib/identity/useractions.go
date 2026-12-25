@@ -1,0 +1,121 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"slices"
+
+	"github.com/agentum-cloud/z0"
+)
+
+// collectedActions are the actions of an administrator the module's handler collects after: enable ends nothing, so it has no garbage.
+var collectedActions = []string{"disable", "end_sessions", "factor_reset"}
+
+// matchOffboard is the Match of the module's handler: a write of the resource user that is one of the actions it collects after.
+func matchOffboard(_ context.Context, r z0.Request) []string {
+	if r.Resource == "user" && slices.Contains(collectedActions, r.Action) {
+		return []string{r.Action}
+	}
+	return nil
+}
+
+// collect is the Func of the module's handler for an action of an administrator on a user (disable, end_sessions or factor_reset), run after its commit
+// (at least once). The action ended its credentials AT the commit, by the marks every verifier reads (sessions_valid_after, factors_reset_at), and the
+// trigger users_cut_tokens revoked the tokens (and so ended the records of their sessions) in the same transaction; a factor reset deleted the factor,
+// its codes, the keys, the grants and the links in it too ([Module.resetFactor]). This only deletes the open codes under the marks, read now, never
+// from the event's action, so a repeated, late or reordered delivery removes only what is dead at that moment and a newer code stays.
+func (m *Module) collect(ctx context.Context, _ http.Handler, e z0.Event) error {
+	return z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error {
+		_, err := dtx.SQL().Exec(ctx, `DELETE FROM identity.otp WHERE user_id = $1 AND used_at IS NULL AND created_at <= `+cutS("$1::uuid"), e.RecordID)
+		return err
+	})
+}
+
+// factorReset is the override of the action factor_reset of the user, POST /users/{id}/factor_reset: an administrator's (the request's principal, its
+// login claims included). One SERIALIZABLE Do of the module acting for the administrator (so the event and updated_by name them) asks the rows
+// first, as the administrator, the action itself (z0.Allowed in the module's own Do passes the claim: the rows judge the action as if no module
+// claimed it, as the principal the request's verifier gave, with its login: ModuleWrite.only_owner_asks). A refusal answers 404 when the rows do not let the administrator get the user either (as an unknown one,
+// as core's route does), else 403, or the 401 of a step-up (a login too old, of too few methods) or the 403 insufficient_scope the API gives.
+// Then [Module.resetFactor] makes the whole reset in
+// that transaction; any refusal of its writes (a row of the app that refuses or hides from the module the delete of a key, a grant or a link) fails
+// it whole, the mark included, answers 403 and is logged as an error (a setup fault). The person is told after the commit. 204.
+func (m *Module) factorReset(w http.ResponseWriter, r *http.Request) {
+	p, ok := z0.PrincipalFrom(r.Context())
+	if !ok {
+		problem(w, http.StatusUnauthorized, "unauthorized", "a token is needed", 0)
+		return
+	}
+	ctx := r.Context()
+	var refused error
+	var found bool
+	var address string
+	err := z0.Do(ctx, z0.AsHandlerFor(m.self, p), func(dtx z0.Tx) error {
+		refused, found, address = nil, false, ""
+		rec, live, err := dtx.Get("user", r.PathValue("id"))
+		if err != nil || !live {
+			return err
+		}
+		found = true
+		switch refused = m.allowed(dtx.Context(), z0.Request{Resource: "user", Op: z0.OpPatch, Action: "factor_reset", Old: rec, New: map[string]any{}}, p); {
+		case refused == nil:
+		case !errors.Is(refused, z0.ErrForbidden):
+			return refused
+		default: // refused, nothing written: a user the administrator may not read is not found, as an unknown one
+			switch e := m.allowed(dtx.Context(), z0.Request{Resource: "user", Op: z0.OpGet, Old: rec}, p); {
+			case errors.Is(e, z0.ErrForbidden):
+				found = false
+			case e != nil:
+				return e
+			}
+			return nil
+		}
+		had, err := m.resetFactor(dtx, asString(rec["id"]))
+		if had {
+			address = asString(rec["email"])
+		}
+		return err
+	})
+	switch {
+	case errors.Is(err, z0.ErrForbidden), errors.Is(err, z0.ErrNotFound), z0.Code(err) != "": // the rows refused or hid a write of the module's own
+		slog.Error("identity: the rows refused a write of the factor reset, so nothing was reset (a setup fault: the module's Needs give it these writes)", "user", r.PathValue("id"), "error", err)
+		problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let the module reset the factor", 0)
+	case err != nil:
+		busy(w, "the factor could not be reset", err)
+	case !found:
+		problem(w, http.StatusNotFound, "not_found", "no such user", 0)
+	case refused != nil:
+		if !z0.WriteInsufficientScope(w, r, refused) {
+			problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let you do this", 0)
+		}
+	default:
+		if address != "" { // after the commit: the reset is kept whatever the notice does (a failure is an error in the log)
+			m.noticeAfter(ctx, Message{To: address, Purpose: PurposeFactorReset})
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// resetFactor is the whole factor reset of the user id in dtx, the transaction of the action: the action (the Hook raises factors_reset_at above
+// every row of the user), then the factor and its recovery codes deleted, then the user's keys, grants and links ([Module.cutRows]). The user row is
+// written first: the triggers of identity.mfa and identity.recovery write it too, so every writer of a user's factor takes it first (lockUser). It
+// says whether the user had a factor (an enrolment or a confirmed one): the person is told then.
+// Law: Offboard.cut_is_set_delete, Offboard.cut_all_or_nothing
+func (m *Module) resetFactor(dtx z0.Tx, id string) (had bool, err error) {
+	if err = actUser(dtx, id, "factor_reset", nil); err != nil {
+		return false, err
+	}
+	tag, err := dtx.SQL().Exec(dtx.Context(), `DELETE FROM identity.mfa WHERE user_id = $1`, id)
+	if err != nil {
+		return false, err
+	}
+	if _, err = dtx.SQL().Exec(dtx.Context(), `DELETE FROM identity.recovery WHERE user_id = $1`, id); err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, m.cutRows(dtx, id)
+}

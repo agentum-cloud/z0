@@ -1,0 +1,204 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import (
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/agentum-cloud/z0/contrib/identity/internal/jose"
+)
+
+// Logout: the sign-out of the pages (POST /logout) and OpenID Connect RP-Initiated Logout 1.0 (GET and POST /end_session). Both end the BROWSER
+// session of the request and nothing else: no token of a client is revoked, because a client holds a refresh token only with offline_access,
+// which Back-Channel Logout 2.7 says a logout keeps.
+const endSessionPath = "/end_session"
+
+// logoutParams are the members of a logout request this module reads (logout_hint and ui_locales are accepted and ignored).
+var logoutParams = []string{"id_token_hint", "client_id", "post_logout_redirect_uri", "state"}
+
+// logoutReq is a logout request once it is checked.
+type logoutReq struct {
+	sub     string // the subject of the hint; empty without one
+	sid     string // the sid of the hint
+	to      string // the registered address the request asks for, state included
+	trusted bool   // the client of to is the operator's own or trusted
+}
+
+// of says the hint names this very session: its user and its login.
+func (l logoutReq) of(bs bsession) bool {
+	return l.sub == bs.actor && l.sid == sessionID(bs.actor, bs.authTime)
+}
+
+// dest is where the logout of this request may send the browser, empty for the module's own page: THE rule of every redirect of a logout.
+// The operator's own or trusted client is followed. Anybody may register another client and hold an ID token of it, so it is followed only
+// when the user signed in here is the one the hint names: the issuer is not an open redirector (RFC 9700 4.11.2), neither for a visitor
+// who is nobody nor for a user a stranger sends the link to.
+func (l logoutReq) dest(bs bsession, live bool) string {
+	if l.trusted || live && l.sub == bs.actor {
+		return l.to
+	}
+	return ""
+}
+
+// readLogout checks a logout request. On ok false it has answered: an error of the request is a page, never a redirect, and nothing was ended
+// (RP-Initiated Logout 4). post_logout_redirect_uri without an id_token_hint is not an error and is not followed (section 3).
+func (m *Module) readLogout(w http.ResponseWriter, r *http.Request, q url.Values) (l logoutReq, ok bool) {
+	fail := func(what string) (logoutReq, bool) {
+		errorPage(w, http.StatusBadRequest, "the application's logout request is not valid: "+what)
+		return logoutReq{}, false
+	}
+	for _, p := range logoutParams {
+		if len(q[p]) > 1 {
+			return fail(p + " is sent more than once")
+		}
+	}
+	token := q.Get("id_token_hint")
+	if token == "" {
+		return l, true
+	}
+	keys, err := m.Keys(r.Context())
+	if err != nil {
+		busyPage(w, err)
+		return l, false
+	}
+	set, err := jose.NewSet(keys...)
+	if err != nil {
+		busyPage(w, err)
+		return l, false
+	}
+	h, valid := parseHint(set, token, m.cfg.Issuer, m.algs())
+	if !valid || len(h.aud) != 1 {
+		return fail("id_token_hint is not an ID token of this server")
+	}
+	if id := q.Get("client_id"); id != "" && id != h.aud[0] {
+		return fail("client_id is not the client of id_token_hint")
+	}
+	l.sub, l.sid = h.sub, h.sid
+	to := q.Get("post_logout_redirect_uri")
+	if to == "" {
+		return l, true
+	}
+	if err := m.refreshClient(r.Context(), r, h.aud[0]); err != nil {
+		if isTransient(err) {
+			errorPage(w, http.StatusServiceUnavailable, "the client's description could not be read now: try again later")
+			return l, false
+		}
+		return fail("the client is unknown")
+	}
+	c, found, err := m.client(r.Context(), m.pool, h.aud[0])
+	if err != nil {
+		busyPage(w, err)
+		return l, false
+	}
+	if !found || !slices.Contains(c.postLogout, to) { // exact match, no port or query leeway
+		return fail("post_logout_redirect_uri is not one the client registered")
+	}
+	l.to, l.trusted = to, c.source == sourceStatic || c.trusted
+	if state := q.Get("state"); state != "" {
+		sep := "?"
+		if strings.Contains(to, "?") {
+			sep = "&"
+		}
+		l.to += sep + url.Values{"state": {state}}.Encode()
+	}
+	return l, true
+}
+
+// endSessionGet is GET /end_session. A live session is ended at once only when the hint names it; otherwise the user is asked first.
+func (m *Module) endSessionGet(w http.ResponseWriter, r *http.Request) {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(r.URL.RawQuery) > maxAuthorizeQuery {
+		errorPage(w, http.StatusBadRequest, "the application's logout request is not valid")
+		return
+	}
+	l, ok := m.readLogout(w, r, q)
+	if !ok {
+		return
+	}
+	bs, live, err := m.browser(r)
+	if err != nil {
+		busyPage(w, err)
+		return
+	}
+	if live && !l.of(bs) {
+		fields := map[string]string{}
+		for _, p := range logoutParams {
+			if v := q.Get(p); v != "" {
+				fields[p] = v
+			}
+		}
+		host := ""
+		if to := l.dest(bs, live); to != "" {
+			host = redirectHost(to)
+		}
+		render(w, http.StatusOK, "logout", map[string]any{"CSRF": csrf(w), "Fields": fields, "RedirectHost": host})
+		return
+	}
+	m.signOut(w, r, l)
+}
+
+// endSessionPost is POST /end_session: the same request as a form. A relying party posts it from its own site, and the browser then holds the
+// SameSite=Lax session cookie back, so it is sent on as the GET, which carries the cookie. It changes nothing itself.
+func (m *Module) endSessionPost(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	if err := r.ParseForm(); err != nil || len(r.PostForm.Encode()) > maxAuthorizeQuery {
+		errorPage(w, http.StatusBadRequest, "the application's logout request is not valid")
+		return
+	}
+	w.Header().Set("Location", endSessionPath+"?"+r.PostForm.Encode())
+	w.WriteHeader(http.StatusSeeOther)
+}
+
+// logout is POST /logout: the sign-out button of the consent page, and the answer to the question of /end_session (its form carries the
+// logout request again, which is checked again).
+func (m *Module) logout(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	if err := r.ParseForm(); err != nil || !csrfOK(r) {
+		errorPage(w, http.StatusBadRequest, "the form is not valid: go back and try again")
+		return
+	}
+	if d := r.PostForm.Get("decision"); d != "" && d != "yes" {
+		render(w, http.StatusOK, "stayed", nil)
+		return
+	}
+	l, ok := m.readLogout(w, r, r.PostForm)
+	if !ok {
+		return
+	}
+	m.signOut(w, r, l)
+}
+
+// signOut ends the browser session of the cookie, if there is one, and answers: a redirect to l.dest, judged against the session as it is
+// before it ends, or the module's page. Signing out twice is no error.
+func (m *Module) signOut(w http.ResponseWriter, r *http.Request, l logoutReq) {
+	bs, live, err := m.browser(r)
+	if err != nil {
+		busyPage(w, err)
+		return
+	}
+	to := l.dest(bs, live)
+	if ck, err := r.Cookie(cookieSession); err == nil {
+		if shaped(ck.Value, prefixBrowser) {
+			if err := m.serializable(r.Context(), false, func(tx pgx.Tx) error {
+				_, e := tx.Exec(r.Context(), `UPDATE identity.token SET revoked_at = now() WHERE digest = $1 AND kind = 'browser' AND revoked_at IS NULL`, digestOf(ck.Value))
+				return e
+			}); err != nil {
+				busyPage(w, err)
+				return
+			}
+		}
+		http.SetCookie(w, sessionCookie("", -1))
+	}
+	if to != "" {
+		w.Header().Set("Location", to)
+		w.WriteHeader(http.StatusSeeOther)
+		return
+	}
+	render(w, http.StatusOK, "signedout", nil)
+}
