@@ -227,7 +227,11 @@ func (j *Judge) run(ctx context.Context, rd model.Reader, q model.Request, ev *E
 		ev.undetermined(rowDefault, vid)
 		return nil
 	}
-	e := &Evaluator{cat: cat, t: t, res: model.Resource{Name: "value table"}, anchor: model.ResDecisionVersion, req: q, cr: credentialFrom(ctx)}
+	cr, err := credentialFor(ctx, rd, q.Actor, readsOwner(t.Table)) // who asks is a fact of the request, for a version_id too
+	if err != nil {
+		return err
+	}
+	e := &Evaluator{cat: cat, t: t, res: model.Resource{Name: "value table"}, anchor: model.ResDecisionVersion, req: q, cr: cr}
 	if resource != "" {
 		e.res, e.anchor = cat.Resources[resource], resource
 	}

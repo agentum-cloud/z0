@@ -118,10 +118,11 @@ func liveID(t *testing.T, pool *pgxpool.Pool, email string) string {
 	return ownerText(t, pool, `SELECT id::text FROM users WHERE email_key = $1 AND deleted_at IS NULL`, email)
 }
 
-// tablesNaming counts the active versions whose table names id.
+// tablesNaming counts the active versions that let id in as an owner: their table reads $actor.owner, and id is of the newest declaration.
 func tablesNaming(t *testing.T, pool *pgxpool.Pool, id string) string {
 	t.Helper()
-	return ownerText(t, pool, `SELECT count(*)::text FROM decision_versions v JOIN decisions d ON d.active_version_id = v.id WHERE v.deleted_at IS NULL AND v."table"::text LIKE $1`, `%"`+id+`"%`)
+	return ownerText(t, pool, `SELECT count(*)::text FROM decision_versions v JOIN decisions d ON d.active_version_id = v.id WHERE v.deleted_at IS NULL AND v."table"::text LIKE '%$actor.owner%'
+		AND (SELECT ids::jsonb ? $1 FROM z0_owner ORDER BY "at" DESC, id DESC LIMIT 1)`, id)
 }
 
 // coreTables is how many permission tables core puts in force for the owners at a start, as a string like tablesNaming: the decisions of the

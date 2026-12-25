@@ -61,6 +61,23 @@
           ]}
         },
         {
+          "key": "owners-manage-users",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$actor.owner", "eq": true},
+            {"field": "$request.action", "in": ["get", "list", "disable", "end_sessions", "reset_factors"]}
+          ]}
+        },
+        {
+          "key": "owners-enable-disabled-users",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$actor.owner", "eq": true},
+            {"field": "$request.action", "eq": "enable"},
+            {"field": "$old.disabled_at", "ne": null}
+          ]}
+        },
+        {
           "key": "identity-writes-user",
           "then": {"effect": "allow"},
           "when": {"all": [
@@ -91,6 +108,23 @@
           "when": {"all": [
             {"field": "$request.handler", "eq": "identity"},
             {"field": "$request.action", "eq": "reset_factors"}
+          ]}
+        }
+      ]
+    }
+  },
+  {
+    "name": "invitations",
+    "resource": "invitation",
+    "extend": true,
+    "table": {
+      "rows": [
+        {
+          "key": "owners-invite",
+          "then": {"effect": "allow"},
+          "when": {"all": [
+            {"field": "$actor.owner", "eq": true},
+            {"field": "$request.action", "in": ["get", "list", "create", "revoke"]}
           ]}
         }
       ]

@@ -187,7 +187,11 @@ func (j *Judge) Rules(resource string) model.JudgeFunc {
 				return j.name(ctx, rd, p, in, req, w, holds)
 			}
 		}
-		d, err := p.answerNaming(rd, in, req, credentialFrom(ctx), model.WritesAsked(ctx) && req.Op == model.OpPatch, name)
+		cr, err := credentialFor(ctx, rd, req.Actor, p.owner)
+		if err != nil {
+			return model.Deny(), err
+		}
+		d, err := p.answerNaming(rd, in, req, cr, model.WritesAsked(ctx) && req.Op == model.OpPatch, name)
 		if !current { // the engine then reads the table in force itself (the Hides of the resource)
 			d.Hides, d.HidesKnown = nil, false
 		}
@@ -220,8 +224,8 @@ func (j *Judge) Hides(resource string) func(ctx context.Context, rd model.Reader
 // Patchable says whether some allow row of the table in force of resource may judge a patch by a run of the flow flowID: the request a call
 // of an action on a record past its From is judged as (the engine derives no action then), with none of which that call is refused by the
 // table, never action_refused. The rows are bound as the run acts (runPrincipal of the root): the action patch, the kind service, through
-// no handler and not anonymous, and the actor the flow's id, every other fact NULL (the run's chain, its token, its instant), and a row not
-// FALSE then may judge it. A row of another action, of a person's edit or of another actor is none; a row whose test the fold leaves NULL
+// no handler and not anonymous, and the actor the flow's id, which is no owner, every other fact NULL (the run's chain, its token, its instant),
+// and a row not FALSE then may judge it. A row of another action, of a person's edit or of another actor is none; a row whose test the fold leaves NULL
 // counts, and so does a table whose rows cannot be bound so, so the save warns only of a call no run of this flow can meet. inForce is false
 // when no table is in force (or it is closed): the resource refuses every call, and the table that comes later decides. err is a read's.
 func (j *Judge) Patchable(rd model.Reader, resource, flowID string) (patch, inForce bool, err error) {
@@ -231,7 +235,7 @@ func (j *Judge) Patchable(rd model.Reader, resource, flowID string) (patch, inFo
 	}
 	env := Facts{}.env(p.res)
 	env.Slots["request"] = condition.Slot{Fields: env.Slots["request"].Fields, Rec: map[string]any{"action": string(model.OpPatch), "kind": string(model.KindService), "anonymous": false, "handler": ""}}
-	env.Slots["actor"] = condition.Slot{Fields: env.Slots["actor"].Fields, Rec: map[string]any{"id": flowID, "present": true}}
+	env.Slots["actor"] = condition.Slot{Fields: env.Slots["actor"].Fields, Rec: map[string]any{"id": flowID, "present": true, "owner": false}}
 	as, _, err := p.boundRows(env)
 	return err != nil || len(as) > 0, true, nil // a bind fault: it warns and never refuses, so it says nothing
 }

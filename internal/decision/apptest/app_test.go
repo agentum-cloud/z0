@@ -3,15 +3,7 @@
 
 package apptest
 
-import (
-	"bytes"
-	"encoding/json"
-	"os"
-	"strings"
-
-	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/internal/decision"
-)
+import "github.com/agentum-cloud/z0"
 
 // A tablesOption is an option of [decisions], as contrib/policy's CatalogueOption was.
 type tablesOption func(*[][]byte)
@@ -26,13 +18,8 @@ func decisions(app []z0.Interface, opts ...tablesOption) ([]z0.Interface, []z0.O
 		f(&seeds)
 	}
 	var out []z0.Option
-	ids := decision.OwnerSet(strings.Split(os.Getenv("Z0_OWNER"), ",")) // the set in its one stored form, as core's own tables hold it: a start with the same owners writes the same seed text
-	if len(ids) == 0 {
-		ids = []string{""} // no owner: a list no actor is in
-	}
-	owners, _ := json.Marshal(ids) // "@owners" is core's placeholder; an app's seed names its owners (here the ids are the account names)
 	for _, d := range seeds {
-		out = append(out, z0.WithSeed(bytes.ReplaceAll(d, []byte(`["@owners"]`), owners)))
+		out = append(out, z0.WithSeed(d))
 	}
 	return app, out, nil
 }

@@ -47,7 +47,7 @@ func newBooks(t *testing.T) *books {
 }
 
 // connect points the app at the test's bank, as the owner: the address is an owner-only record (a URL the server calls), so the owner puts in
-// force the row that names them, the app's seed naming nobody (a seed cannot name the owners).
+// force the row that names them: the app's seed leaves the address closed.
 func (b *books) connect() {
 	b.T.Helper()
 	b.AddRows("bank_connection", `{"key":"world-owner-connects","when":{"all":[{"field":"$actor.id","eq":"`+b.OwnerID()+`"},{"field":"$request.action","in":["create","get","list","patch"]}]},"then":{"effect":"allow"}}`)

@@ -91,10 +91,14 @@ func (p *Plan) certain(f Facts, n *condition.Node) bool {
 }
 
 // known is an atom the request alone decides, judged: on the action, the kind, the token's kind, anonymous, the handler or the
-// actor and its chain, against literals or references that are not NULL. ok is false for another one.
+// actor and its chain, against literals or references that are not NULL. ok is false for another one, and for whether the actor is an owner when
+// that cannot be said: the row then cannot be judged.
 func (p *Plan) known(f Facts, atom condition.Node) (v model.Tri, ok bool) {
 	env := f.env(p.res)
 	slot, name, _ := strings.Cut(strings.TrimPrefix(atom.Field, "$"), ".")
+	if atom.Field == ownerSource && env.Slots["actor"].Rec["owner"] == nil {
+		return model.TriUnknown, false
+	}
 	if !strings.HasPrefix(atom.Field, "$") || slot != "actor" && (slot != "request" || !slices.Contains([]string{"action", "kind", "anonymous", "handler", "token", "approval_request"}, name)) {
 		return model.TriUnknown, false
 	}
@@ -161,6 +165,21 @@ func readsOf(n *condition.Node, inputs []condition.Input, op model.Op) (own, oth
 	return slices.Compact(own), slices.Compact(others), writers
 }
 
+// showsAll says the caller's list req is every record of the resource p rules, and a get of each hides no field.
+func (p *Plan) showsAll(ctx context.Context, rd model.Reader, req model.Request) (bool, error) {
+	cr, err := credentialFor(ctx, rd, req.Actor, p.owner)
+	if err != nil {
+		return false, err
+	}
+	_, all, ok, _, err := p.Scope(req, cr)
+	if err != nil || !ok || !all {
+		return false, err
+	}
+	req.Op = model.OpGet
+	m, err := p.Mask(req, cr)
+	return len(m) == 0, err
+}
+
 // name is the [nameFn] of the judge: it sets Near of the refusal w of req by the table in force p (the version in) when the caller could have
 // read that table, and chooses the row and names its conjuncts by told facts only, what the caller could compute by reads it may already
 // make (docs/policy-reference.md). The rule: near is a function only of what the 403 says without it (the code, decision, row and step-up) and of the
@@ -184,7 +203,10 @@ func (j *Judge) name(ctx context.Context, rd model.Reader, p *Plan, in source, r
 		}
 		return err
 	}
-	cr := credentialFrom(ctx)
+	cr, err := credentialFor(ctx, rd, req.Actor, p.owner)
+	if err != nil {
+		return err
+	}
 	var mask map[string]model.Cond
 	masked, shown, listed := false, map[string]bool{}, map[string]bool{}
 	load := func() (err error) {
@@ -235,14 +257,7 @@ func (j *Judge) name(ctx context.Context, rd model.Reader, p *Plan, in source, r
 		if err != nil || other == nil || other.Closed != "" {
 			return false, err
 		}
-		_, all, ok, _, err := other.Scope(list, cr)
-		if err != nil || !ok || !all {
-			return false, err
-		}
-		get := list
-		get.Op = model.OpGet
-		m, err := other.Mask(get, cr)
-		listed[res] = len(m) == 0
+		listed[res], err = other.showsAll(ctx, rd, list)
 		return listed[res], err
 	}
 	told := func(c *condition.Node, inputs []condition.Input) (bool, error) {

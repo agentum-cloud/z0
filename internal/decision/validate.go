@@ -26,7 +26,6 @@ func checkTable(f *faults, cat App, res model.Resource, t Table, tp string) {
 	for i := range inputs {
 		inputs[i].Value.Each(func(v *condition.Value) {
 			refuseDate(f, v, fmt.Sprintf("%s/inputs/%d", tp, i))
-			refuseOwners(f, v, fmt.Sprintf("%s/inputs/%d", tp, i))
 		})
 	}
 	for _, rel := range related(inputs) {
@@ -71,10 +70,7 @@ func checkTable(f *faults, cat App, res model.Resource, t Table, tp string) {
 			conditionFaults(f, rp+"/when", err)
 		}
 		c.Atoms(func(a *condition.Node) { checkAtom(f, cat, res, *a, rp+"/when") })
-		c.EachValue(func(v *condition.Value) {
-			refuseDate(f, v, rp+"/when")
-			refuseOwners(f, v, rp+"/when")
-		})
+		c.EachValue(func(v *condition.Value) { refuseDate(f, v, rp+"/when") })
 		if field, action := readsGenerated(res, inputs, &c); field != "" {
 			f.add(rp+"/when", FaultKindMismatch, "%s", generatedFault(field, action))
 		}
@@ -214,17 +210,6 @@ func checkPrivate(f *faults, t Table, tp string) {
 		if len(bad) > 0 {
 			f.add(rp+"/when", FaultKindMismatch, "the table of %s, a Private resource, reads the principal and the request alone, not %s", t.Resource, strings.Join(slices.Compact(bad), ", "))
 		}
-	}
-}
-
-// ownersPlaceholder is the literal core's own seed tables stand for the owners' ids with; the declaration replaces it before the tables are
-// saved, so a table that still holds it names no actor.
-const ownersPlaceholder = "@owners"
-
-// refuseOwners refuses the literal "@owners" in a table a save checks (the API, [z0.WithSeed] and a plugin's seed alike): it would match no one.
-func refuseOwners(f *faults, v *condition.Value, ptr string) {
-	if v.Kind == condition.Literal && v.Str && v.Text == ownersPlaceholder {
-		f.add(ptr, FaultBadValue, "%q is core's placeholder for the owners' ids and matches no actor: name the ids", ownersPlaceholder)
 	}
 }
 

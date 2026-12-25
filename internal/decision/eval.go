@@ -5,6 +5,7 @@ package decision
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"math"
@@ -23,13 +24,61 @@ import (
 // with no token (a visitor, a request with no sign-in): then the token kind and the scopes are NULL. With a token the scopes are KNOWN, so a
 // token with none (Scopes nil or empty alike) has the empty set. Kind is the token's kind as the issuer set it, "" when it set none.
 // AMR is how the login was proven (RFC 8176), nil when the token says nothing of it (NULL; an empty list is the known empty set), and
-// AuthTime is the instant of that login, zero when the token has none.
+// AuthTime is the instant of that login, zero when the token has none. Owner is the one fact beside it that no token carries: whether the actor
+// is an owner now ([credentialFor]), nil when the table does not read it or the set cannot be read (NULL).
 type Credential struct {
 	Held     bool
 	Kind     string
 	Scopes   []string
 	AMR      []string
 	AuthTime time.Time
+	Owner    *bool
+}
+
+// ownerSource is the one source of a row that is no part of the request: the owners in force say it, in the database.
+const ownerSource = "$actor.owner"
+
+// readsOwner says a row or an input of the checked table t reads [ownerSource].
+// Law: Sources.owner_unread_changes_nothing
+func readsOwner(t Table) (found bool) {
+	see := func(name string, _ bool) { found = found || name == ownerSource }
+	if t.Inputs != nil {
+		inputs, _ := condition.ParseInputs(t.Inputs) // checked
+		for _, in := range inputs {
+			eachValueName(in.Value, see)
+		}
+	}
+	for _, r := range t.Rows {
+		if r.When != nil {
+			n, _ := condition.ParseNode(r.When) // checked
+			eachName(n, true, see)
+		}
+	}
+	return found
+}
+
+// credentialFor is the credential of the token of ctx, with whether actor is an owner now for a table that reads it: its id, as the text
+// $actor.id compares, is one of the ids of the newest declaration, which rd reads in the judge's own snapshot. The actor is asked and never its
+// chain, so an agent of an owner is one and a flow's run is not. It is asked at each judgement and kept in no plan (a plan is kept by the text of
+// its table) and in no token. A failed read is the transaction's error; a set that is no list, and a reader that has none, say nothing (NULL).
+// Law: Sources.owner_exact
+func credentialFor(ctx context.Context, rd model.Reader, actor string, reads bool) (Credential, error) {
+	cr := credentialFrom(ctx)
+	set, ok := rd.(interface{ OwnerIDs() (string, error) })
+	if !reads || !ok || actor == "" { // no actor: no owner, with no read ([Facts.env])
+		return cr, nil
+	}
+	text, err := set.OwnerIDs()
+	if err != nil {
+		return cr, err
+	}
+	ids := []string{}
+	if text != "" && json.Unmarshal([]byte(text), &ids) != nil || ids == nil {
+		return cr, nil
+	}
+	in := slices.Contains(ids, actor)
+	cr.Owner = &in
+	return cr, nil
 }
 
 // CredentialOf is the credential of a token of scopes and claims: the claims token_kind, amr (a []string) and auth_time (Unix seconds: an
@@ -69,6 +118,7 @@ type Facts struct {
 	action, kind, actor string
 	approval            string // the approval_request the request cites ($request.approval_request): "" is NULL
 	anonymous, present  bool
+	owner               *bool  // whether the actor is an owner now: nil is NULL (with no actor it is FALSE)
 	handler             string // the handler whose api made it: Request.Handler, "" for none
 	at                  time.Time
 	writers             []string
@@ -86,7 +136,7 @@ type Facts struct {
 // Law: Sources.sources_exact
 func FactsOf(res model.Resource, req model.Request, cr Credential) Facts {
 	f := Facts{action: cmp.Or(req.Action, string(req.Op)), kind: cmp.Or(string(req.Kind), kindUnknown), actor: req.Actor, anonymous: req.Anonymous, handler: req.Handler, at: req.At, approval: req.Approval,
-		present: req.Actor != "", held: cr.Held, scopes: cr.Scopes, amr: cr.AMR, authTime: cr.AuthTime, old: req.Old, new: req.New}
+		present: req.Actor != "", owner: cr.Owner, held: cr.Held, scopes: cr.Scopes, amr: cr.AMR, authTime: cr.AuthTime, old: req.Old, new: req.New}
 	if f.present && req.Via != "" {
 		f.via = model.ViaIDs(req.Via)
 	}
@@ -130,6 +180,12 @@ func (f Facts) env(res model.Resource) condition.Env {
 	if f.present { // the chain of a present actor is known (empty when direct)
 		actor["via"] = f.via
 	}
+	switch {
+	case !f.present: // nobody is no owner
+		actor["owner"] = false
+	case f.owner != nil:
+		actor["owner"] = *f.owner
+	}
 	set(request, "token", f.token)
 	set(request, "approval_request", f.approval) // NULL for a request that cites none
 	if f.held {
@@ -155,7 +211,7 @@ func (f Facts) env(res model.Resource) condition.Env {
 		condition.Subject: {Fields: FieldsOf(res)},
 		"old":             {Fields: FieldsOf(res), Rec: f.old},
 		"new":             {Fields: FieldsOf(res), Rec: f.new},
-		"actor":           {Rec: actor, Fields: []condition.Field{field("id", "string"), field("present", "bool"), field("via", "[]string")}},
+		"actor":           {Rec: actor, Fields: []condition.Field{field("id", "string"), field("present", "bool"), field("owner", "bool"), field("via", "[]string")}},
 		"request": {Rec: request, Fields: []condition.Field{field("action", "string"), field("kind", "string"), field("anonymous", "bool"),
 			field("handler", "string"), field(handlerRef, "string"), field("token", "string"), field("at", "time"), field("scopes", "[]string"),
 			field("writers", "[]string"), field("amr", "[]string"), field("auth_age", "int"), field("approval_request", "ref")}}, // the id of a record: a vote's approval_request_id is compared with it

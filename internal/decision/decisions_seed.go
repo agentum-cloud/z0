@@ -25,7 +25,7 @@ import (
 )
 
 // seedTables are the first permission tables of core's own resources (the decision tables, the flows and their runs, the approvals, the outbox:
-// the file names each); "@owners" stands for the owners' ids.
+// the file names each); their row for the owners reads $actor.owner, so they name no id.
 //
 //go:embed seeds/decisions.json
 var seedTables []byte
@@ -57,7 +57,7 @@ func OwnerSet(ids []string) []string {
 // app's own tables (all when no decision ever was, else those of core's own resources only, the ones seeds/decisions.json names: each is put
 // back in force from code), core's tables for the owners (those of a resource the app's tables do not rule: the developer's table wins), each
 // with the rows of the seed entries that extend it. Any error rolls the row back with the rest, so a refused set is not burnt. resolve, when not nil,
-// turns each key of owners into the actor id core's tables name, after the app's own tables are in force; every key must resolve to an id
+// turns each key of owners into the actor id $actor.owner compares, after the app's own tables are in force; every key must resolve to an id
 // and the ids are written on the row (z0_owner.ids: the set in force, read by id). The context it is given makes the rules judge its writes by the app's own tables ([z0.WithSeed]) and never by the live ones, which
 // the departing owners can edit: a resource the app seeds no table for is closed to it. makeRecord, when not nil, makes each record
 // entry of the seed (a first record of a resource: {"name", "resource", "record"}), in the same transaction and the same mode of judging as
@@ -117,8 +117,7 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 	if err := j.putTables(ctx, tx, peers, j.seed, func(r string) bool { _, ok := core[r]; return len(ever) == 0 || ok }, by, reason); err != nil {
 		return false, false, err
 	}
-	named := list // the actor ids the tables name: the keys as given, else their resolve
-	if resolve != nil {
+	if resolve != nil { // else the set in force is the keys as given
 		rctx := context.WithValue(ctx, activatingKey{}, shipped(seeded)) // the resolve is judged by the app's own tables, never the live ones
 		ids := make([]string, 0, len(owners))
 		for _, k := range owners {
@@ -131,7 +130,8 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 			}
 			ids = append(ids, id)
 		}
-		if named, err = json.Marshal(OwnerSet(ids)); err != nil {
+		named, err := json.Marshal(OwnerSet(ids))
+		if err != nil {
 			return false, false, err
 		}
 		// the set in force is these ids, never its addresses again (G-O1)
@@ -139,11 +139,7 @@ func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers
 			return false, false, err //mutant:equivalent negate-bool the error is returned with it, and the caller fails on the error, whatever the flags say
 		}
 	}
-	ownerTables, err := parseSeed(bytes.ReplaceAll(seedTables, []byte(`["@owners"]`), named))
-	if err != nil {
-		return false, false, err
-	}
-	ownerTables, _ = extended(ownerTables, j.seed) // an extend of core's table goes in force with it
+	ownerTables, _ := extended(coreTables, j.seed) // an extend of core's table goes in force with it
 	if err := j.putTables(ctx, tx, peers, ownerTables, func(r string) bool { _, ok := seeded[r]; return !ok }, by, reason); err != nil {
 		return false, false, err
 	}
@@ -511,8 +507,8 @@ func (j *Judge) patchFlow(ctx context.Context, tx model.Tx, peers map[string]mod
 	return nil
 }
 
-// laterSeed is the seed of a later start: j.seed with each extend of core's table replaced by that table of core's, for the set of owners in
-// force (the newest declaration's ids), with the rows of the extends there are now. Core's table of a resource the app does not seed is
+// laterSeed is the seed of a later start: j.seed with each extend of core's table replaced by that table of core's with the rows of the extends
+// there are now. Core's table of a resource the app does not seed is
 // offered, as an app's own table is, when an extend names it now or its version in force was extended: a release that drops every extend of
 // a table offers it without them, on core's table as on a plugin's. A hand-over puts core's tables back in force; a later start offers no
 // other of them. With no owner ever declared core's tables were never in force: the extends stay, and patchSeed skips them.
@@ -521,7 +517,7 @@ func (j *Judge) laterSeed(tx model.Tx) ([]seedTable, error) {
 	if err != nil || ids == "" {
 		return j.seed, err
 	}
-	core, err := parseSeed(bytes.ReplaceAll(seedTables, []byte(`["@owners"]`), []byte(ids)))
+	core, err := parseSeed(seedTables)
 	if err != nil {
 		return j.seed, err
 	}

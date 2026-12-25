@@ -304,7 +304,8 @@ type onlyAskerKey struct{}
 
 // AsOnlyOwner is ctx, the context of a question (z0.Allowed), marked as asked by the handler h inside its own Do for the principal that Do acts
 // for: the key check of Only passes h's entries, and the rows judge the question unmarked ($request.handler empty), as the principal the Do
-// recorded from its request's verifier (none: without login claims), as if the action were not claimed. Only z0.Allowed sets it.
+// recorded from its request's verifier (none: without login claims), as if the action were not claimed. Only z0.Allowed and core's own question of a
+// marked route ([asOwnerOf]) set it.
 // Law: ModuleWrite.only_owner_asks
 func AsOnlyOwner(ctx context.Context, h string) context.Context {
 	return context.WithValue(ctx, onlyAskerKey{}, h)
@@ -384,9 +385,10 @@ func codeOf(tx model.Tx, peers map[string]model.Resource, h string) *reader {
 // memo holds what the rules of one probe read, in the read-only snapshot of its View: that snapshot cannot change under it. Every key is
 // text of the question's content (a resource, an id, model.FilterDigest), never a printed pointer.
 type memo struct {
-	gets  map[[2]string]getAnswer
-	lists map[string][]map[string]any
-	aggs  map[string]aggAnswer
+	gets   map[[2]string]getAnswer
+	lists  map[string][]map[string]any
+	aggs   map[string]aggAnswer
+	owners *string // [reader.OwnerIDs], nil until read
 }
 
 // newMemo is the one way to make a memo: the probe of a read, the controls and the start probe build it here.
@@ -514,6 +516,24 @@ func (rd *reader) List(resource string, limit int, conds ...model.Cond) ([]map[s
 	}
 	rd.memo.putList(key, out)
 	return rd.cutAll(r, cloneAll(out)), nil
+}
+
+// OwnerIDs is the set of the owners in force as the newest declaration holds it ("" for none), what $actor.owner is asked of: read in the
+// transaction of the rule, once for each probe, whose memo ends with its snapshot, and kept nowhere else.
+// Law: Sources.handover_moves_the_owner
+func (rd *reader) OwnerIDs() (string, error) {
+	if rd.memo != nil && rd.memo.owners != nil {
+		return *rd.memo.owners, nil
+	}
+	ids, err := rd.tx.OwnerIDs()
+	if err != nil {
+		rd.fail(err)
+		return "", err
+	}
+	if rd.memo != nil {
+		rd.memo.owners = &ids
+	}
+	return ids, nil
 }
 
 // Compute is the value of the bound expression e as the where of the resource anchor reads it, in the transaction of the rule: the output term

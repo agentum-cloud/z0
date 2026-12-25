@@ -312,15 +312,15 @@ func TestInitOwnerSub(t *testing.T) {
 	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE id IN (SELECT active_version_id FROM decisions)`); n != coreTables(t)+1 {
 		t.Errorf("active versions: %d, want core's %d and the app's own", n, coreTables(t))
 	}
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE id IN (SELECT active_version_id FROM decisions) AND "table"::text LIKE '%idp|alice-7%'`); n != coreTables(t) {
-		t.Errorf("tables that name the owner: %d, want core's %d", n, coreTables(t))
+	if n := namesOf(t, u, "idp|alice-7"); n != coreTables(t) {
+		t.Errorf("tables that let the owner in: %d, want core's %d", n, coreTables(t))
 	}
 	if n := countOf(t, u, `SELECT count(*) FROM decisions WHERE resource = 'session'`); n != 0 {
 		t.Errorf("a table of session: %d", n)
 	}
 }
 
-// With a lookup the set is the key of the owner (what init prints and z0_owner stores), and the tables name the id its
+// With a lookup the set is the key of the owner (what init prints and z0_owner stores), and the tables let in the id its
 // resolve answers in the declaration's transaction.
 func TestInitOwnerCreates(t *testing.T) {
 	t.Parallel()
@@ -333,8 +333,8 @@ func TestInitOwnerCreates(t *testing.T) {
 	if code != 0 || got != "alice@example.com" || !strings.Contains(out, "owner: alice@example.com declared") {
 		t.Fatalf("init: %d, resolve of %q, %q %q", code, got, out, errs)
 	}
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE id IN (SELECT active_version_id FROM decisions) AND "table"::text LIKE '%3f2c0000-0000-4000-8000-000000000001%'`); n != coreTables(t) {
-		t.Errorf("tables that name the owner: %d, want core's %d", n, coreTables(t))
+	if n := namesOf(t, u, "3f2c0000-0000-4000-8000-000000000001"); n != coreTables(t) {
+		t.Errorf("tables that let the owner in: %d, want core's %d", n, coreTables(t))
 	}
 	if n := countOf(t, u, `SELECT count(*) FROM z0_owner WHERE owners = '["alice@example.com"]'`); n != 1 {
 		t.Errorf("the set stored by its key: %d rows", n)

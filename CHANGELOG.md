@@ -16,8 +16,10 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Added
 
+- A table can say "the owners": `{"field": "$actor.owner", "eq": true}` ([docs/policy-reference.md](docs/policy-reference.md#what-a-table-sees-of-the-request)). It is read at each request from the set declared last, so a hand-over needs no edit of a table. Core's own first tables say it too, and name no id any more; the literal `"@owners"` is a text like any other. In `examples/identity` and `examples/erp` an owner sees Users and Invitations from the first start, invites, and disables an account.
 - A control says `"idempotent": false` when its route takes no `Idempotency-Key` ([docs/hypermedia.md](docs/hypermedia.md), section 6): an action that a module serves by a `Route`, and the upload of a file. The SDK then sends none. In z0 UI a lost answer to one is said to be unknown for good, beside the record as it is now, and no button sends it again.
 - `z0.Route` has `NoControl`: no document offers the action the route serves (Experimental, [docs/plugins.md](docs/plugins.md)).
+- `z0.Route` has `AsksRows`, for a handler that asks the rows its action as the caller (Experimental, [docs/plugins.md](docs/plugins.md)): core asks them first, offers the control as they answer, and answers the 404 and the 403 before the handler is called. `reset_factors` of a user has it: a person whose rows let them read their own record alone is no longer offered a button that always answered 403. Its 403 names the row now.
 - The control of an action has the `Comment` of the action as its `description`. z0 UI, the explorer and an agent say it to the person before a high-impact action is done; without one z0 UI says that the effect is large, and no more.
 - `ui.WithSystem(schemas...)` says which of the schemas given to `ui.New` stand in the group "System" of the menu: a module's resource that an edge of your own names has to be given, and is not your own work.
 - [Learn z0 with one small app](docs/start.md): seven short steps from `z0 init` to an approval, a rule changed while the app runs, a workflow and an AI agent. A test runs its commands, its rows and its workflow in the order of the page.
@@ -58,6 +60,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - The control and the catalogue row of an action that a `Route` serves had the `Input` of the action, not the `Body` of the route: `reset_factors` of a user asked for an instant that nothing reads. Every client that sends a key with each write, z0 UI among them, was refused (400).
 - The OpenAPI operation of an action that a `Route` serves had neither `If-Match` with its 412 and 428, nor `Approval-Request`, nor `x-z0-high-impact`. The row of one with no control says that it takes no `If-Match`.
 - z0 UI took an answer with no body (204) for a record that is gone. It is so after an erase only; after any other action the record is read again.
+- `Body.Read` of a `Body` with no fields refused an empty body sent in chunks (415), which an action of core's takes. It reads one, and none at all, as nothing.
 - `@agentum-cloud/z0-sdk` took the square of the number of spaces in a `WWW-Authenticate` header to read it.
 
 ### Database

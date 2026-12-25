@@ -1589,10 +1589,12 @@ func oneText(t *testing.T, u, query string) (s string) {
 	return s
 }
 
-// namesOf counts the versions in force (the pointers of the decisions) whose table names id.
+// namesOf counts the versions in force (the pointers of the decisions) that let id in as an owner: their table reads $actor.owner, and id is of the
+// newest declaration.
 func namesOf(t *testing.T, u, id string) int {
 	t.Helper()
-	return countOf(t, u, `SELECT count(*) FROM decision_versions WHERE id IN (SELECT active_version_id FROM decisions) AND deleted_at IS NULL AND "table"::text LIKE $1`, `%"`+id+`"%`)
+	return countOf(t, u, `SELECT count(*) FROM decision_versions WHERE id IN (SELECT active_version_id FROM decisions) AND deleted_at IS NULL AND "table"::text LIKE '%$actor.owner%'
+		AND (SELECT ids::jsonb ? $1 FROM z0_owner ORDER BY "at" DESC, id DESC LIMIT 1)`, id)
 }
 
 // startedTables is the number of core's tables the start of ownerStart puts in force: its resources are made by resources alone, with no
@@ -1656,8 +1658,8 @@ func TestAnAppSeedOfACoreResourceWinsOverCore(t *testing.T) {
 		mustStart(t, u, "ann", withOpenFlowRules("flow")).Close()
 		mustStart(t, u, "ann,bob", withOpenFlowRules("flow")).Close()
 	}
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'flow' AND d.active_version_id = v.id AND v."table"::text LIKE '%"ann"%'`); n != 0 {
-		t.Errorf("active flow tables naming the owners: %d, want 0 (the app's allow-all stays)", n)
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'flow' AND d.active_version_id = v.id AND v."table"::text LIKE '%$actor.owner%'`); n != 0 {
+		t.Errorf("active flow tables for the owners: %d, want 0 (the app's allow-all stays)", n)
 	}
 	if n := countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'flow' AND d.active_version_id = v.id`); n != 1 {
 		t.Errorf("active flow tables: %d, want the app's one", n)
@@ -2106,6 +2108,126 @@ func TestTheSeedVersionNamesItsDeclaration(t *testing.T) {
 	mustStart(t, u, "ann").Close()
 	if n := countOf(t, u, `SELECT count(*) FROM decision_versions v, z0_owner o WHERE position(o.owners_key in v.reason) > 0 AND position(o.request_id in v.reason) > 0`); n != startedTables(t)+1 {
 		t.Errorf("versions whose reason names the declaration: %d, want core's %d and the app's one", n, startedTables(t))
+	}
+}
+
+// ---- owner_source ----
+
+// ownersRow lets the owners do everything, and no one else: it names nobody.
+const ownersRow = `{"key":"owners","when":{"field":"$actor.owner","eq":true},"then":{"effect":"allow"}}`
+
+// ownedNotes is an app of RaceNote over the database u, whose table is rows, started with the owners given; more are its options.
+func ownedNotes(t *testing.T, u, owners, rows string, more ...Option) *apFix {
+	t.Helper()
+	pool, err := pgxpool.New(t.Context(), u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	a, err := newEnv(envOf("Z0_OWNER", owners), []Interface{RaceNote{}},
+		append(append([]Option{WithPool(pool), WithAuth(authRes, apVerify, "https://idp.example.com")}, seedTables(table{RaceNote{}, rows})...), more...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	return &apFix{t, a}
+}
+
+func notesDB(t *testing.T, more ...Option) string {
+	t.Helper()
+	return pgDB(t, []Interface{RaceNote{}}, append(seedTables(table{RaceNote{}, "[" + allowRow + "]"}), more...)...)
+}
+
+// The set in force is read at each judgement. One app serves the whole story, so its plan of the table is kept from the first request on, and the
+// table is never edited: after bob is declared, by another instance, ann and her agent are refused and bob is served at the very next request; an
+// old release that starts again moves nothing.
+func TestAHandOverMovesTheOwnersRowWithNoEdit(t *testing.T) {
+	t.Parallel()
+	u := notesDB(t)
+	rows := "[" + ownersRow + "]"
+	f := ownedNotes(t, u, "n-ann", rows)
+	served := func(when string, want map[string]int) {
+		t.Helper()
+		for tok, code := range want {
+			if got, b := f.do(tok, "POST", "/race_notes", `{"body":"x"}`); got != code {
+				t.Errorf("%s, %s: %d %s, want %d", when, tok, got, b, code)
+			}
+		}
+	}
+	// the actor is asked and never its chain: ann's agent is an owner, an agent that ann stands behind is not, nor is a service
+	served("ann owns it", map[string]int{"n-ann.person": 201, "n-ann.agent.bot": 201, "n-bob.person": 403, "n-bot.agent.n-ann": 403, "n-run.service": 403})
+	ownedNotes(t, u, "n-bob,n-carol", rows)
+	served("after the hand-over", map[string]int{"n-ann.person": 403, "n-ann.agent.bot": 403, "n-bob.person": 201, "n-bob.agent.bot": 201, "n-carol.person": 201})
+	ownedNotes(t, u, "n-ann", rows)
+	served("after an old release started again", map[string]int{"n-ann.person": 403, "n-bob.person": 201})
+}
+
+// The control of an owner's record follows the set too: the document is drawn by the same question.
+func TestTheControlsOfAnOwnerFollowTheSet(t *testing.T) {
+	t.Parallel()
+	u := notesDB(t)
+	rows := "[" + ownersRow + `,{"key":"all-read","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}}]`
+	f := ownedNotes(t, u, "n-ann", rows)
+	id := f.make("n-ann.person", "/race_notes", `{"body":"x"}`)
+	offered := func(tok string) bool {
+		t.Helper()
+		code, b := f.do(tok, "GET", "/race_notes/"+id, "", "Accept", "application/vnd.z0+json")
+		if code != 200 {
+			t.Fatalf("the document for %s: %d %s", tok, code, b)
+		}
+		return strings.Contains(b, `"delete"`)
+	}
+	if !offered("n-ann.person") || offered("n-bob.person") {
+		t.Error("before the hand-over the delete is ann's alone")
+	}
+	ownedNotes(t, u, "n-bob", rows)
+	if offered("n-ann.person") || !offered("n-bob.person") {
+		t.Error("after the hand-over the delete is bob's alone")
+	}
+}
+
+// A write and a hand-over race in two transactions (Sources.racing_write_comes_first). The write of the old owner, judged before the hand-over
+// commits, commits after it: it came first, and it ran once. The next is refused. An approval request opened the same way is one the hand-over
+// would have cancelled had it seen it: no order of the two gives both answers, so it is run again, is judged by the new set, and none stays open.
+func TestAWriteRacingAHandOverComesFirst(t *testing.T) {
+	t.Parallel()
+	match := func(ctx context.Context, _ Request) []string { raceStep(ctx, "judged"); return nil }
+	handler := func() Option {
+		return withHandler(Handler{Name: "race", Func: (&sink{}).handle, Resources: []string{"race_note", "approval_request"}, Match: match})
+	}
+	u, rows := notesDB(t, handler()), "["+ownersRow+"]"
+	f := ownedNotes(t, u, "n-ann", rows, handler())
+	race := func(path, body, owners string) (code int, judged int) {
+		t.Helper()
+		ctx := context.WithValue(t.Context(), raceKey{}, func(at string) {
+			if at != "judged" {
+				return
+			}
+			if judged++; judged == 1 {
+				ownedNotes(t, u, owners, rows, handler())
+			}
+		})
+		r := httptest.NewRequestWithContext(ctx, http.MethodPost, path, strings.NewReader(body))
+		r.Host = "localhost"
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer n-ann.person")
+		w := httptest.NewRecorder()
+		f.a.ServeHTTP(w, r)
+		return w.Code, judged
+	}
+	if code, n := race("/race_notes", `{"body":"x"}`, "n-bob"); code != 201 || n != 1 {
+		t.Errorf("ann's write held across the hand-over: %d after %d judgements, want 201 after one", code, n)
+	}
+	if code, b := f.do("n-ann.person", "POST", "/race_notes", `{"body":"x"}`); code != 403 {
+		t.Errorf("the same write begun after it: %d %s, want 403", code, b)
+	}
+	ownedNotes(t, u, "n-ann,n-bob", rows, handler()) // ann is back: a set never declared before
+	ask := `{"operation":"create_decision","input":{"name":"d2"},"expires_at":"` + inAnHour() + `"}`
+	if code, n := race("/approval_requests", ask, "n-carol"); code != 403 || n != 1 {
+		t.Errorf("ann's request held across the hand-over: %d after %d judgements that let it, want 403 after one", code, n)
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM approval_requests WHERE status = 'open'`); n != 0 {
+		t.Errorf("%d requests are open after the hand-over, want none", n)
 	}
 }
 

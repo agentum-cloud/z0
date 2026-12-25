@@ -1,34 +1,34 @@
 [
  {"name":"decisions-access","resource":"decision","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
-    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch","delete","restore","evaluate","activate"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}},
+    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch","delete","restore","evaluate","activate"]},{"field":"$actor.owner","eq":true}]},"then":{"effect":"allow"}},
     {"key":"keep-the-permission-tables","when":{"all":[{"field":"$request.action","in":["delete"]},{"field":"resource","ne":null}]},"then":{"effect":"deny"}}]}},
  {"name":"decision-versions-access","resource":"decision_version","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
-    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","delete"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}}]}},
+    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","delete"]},{"field":"$actor.owner","eq":true}]},"then":{"effect":"allow"}}]}},
  {"name":"flows-access","resource":"flow","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
-    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch","delete","restore","activate"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}},
+    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch","delete","restore","activate"]},{"field":"$actor.owner","eq":true}]},"then":{"effect":"allow"}},
     {"key":"engine-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.handler","eq":"z0_flow"}]},"then":{"effect":"allow"}}]}},
  {"name":"flow-versions-access","resource":"flow_version","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
-    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","delete"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}},
+    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","delete"]},{"field":"$actor.owner","eq":true}]},"then":{"effect":"allow"}},
     {"key":"engine-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.handler","eq":"z0_flow"}]},"then":{"effect":"allow"}}]}},
  {"name":"flow-runs-access","resource":"flow_run","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
-    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}},
+    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create"]},{"field":"$actor.owner","eq":true}]},"then":{"effect":"allow"}},
     {"key":"engine","when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch","retry"]},{"field":"$request.handler","eq":"z0_flow"}]},"then":{"effect":"allow"}}]}},
  {"name":"flow-steps-access","resource":"flow_step","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
-    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}},
+    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$actor.owner","eq":true}]},"then":{"effect":"allow"}},
     {"key":"engine","when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch"]},{"field":"$request.handler","eq":"z0_flow"}]},"then":{"effect":"allow"}}]}},
  {"name":"flow-waits-access","resource":"flow_wait","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
-    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}},
+    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$actor.owner","eq":true}]},"then":{"effect":"allow"}},
     {"key":"engine","when":{"all":[{"field":"$request.action","in":["get","list","create","update","patch"]},{"field":"$request.handler","eq":"z0_flow"}]},"then":{"effect":"allow"}}]}},
  {"name":"flow-scans-access","resource":"flow_scan","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"inputs":[{"name":"version_live","value":{"count":{"resource":"flow_version","where":{"field":"id","eq":{"ref":"$record.flow_version_id"}}}}}],"rows":[
-    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}},
+    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$actor.owner","eq":true}]},"then":{"effect":"allow"}},
     {"key":"engine","when":{"all":[{"field":"$request.action","in":["get","list","create","patch"]},{"field":"$request.handler","eq":"z0_flow"}]},"then":{"effect":"allow"}},
     {"key":"ends-with-version","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","eq":"delete"},{"field":"$input.version_live","eq":0}]},"then":{"effect":"allow"}}]}},
  {"name":"approval-requests-access","resource":"approval_request","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
-    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","cancel"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}}]}},
+    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","cancel"]},{"field":"$actor.owner","eq":true}]},"then":{"effect":"allow"}}]}},
  {"name":"outbox-messages-access","resource":"outbox_message","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
-    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","retry","discard"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}}]}},
+    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","retry","discard"]},{"field":"$actor.owner","eq":true}]},"then":{"effect":"allow"}}]}},
  {"name":"approvals-access","resource":"approval","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
-    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","delete"]},{"field":"$actor.id","in":["@owners"]}]},"then":{"effect":"allow"}},
+    {"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","delete"]},{"field":"$actor.owner","eq":true}]},"then":{"effect":"allow"}},
     {"key":"approve-person-only","when":{"all":[{"field":"$request.action","in":["create"]},{"any":[{"field":"$request.kind","ne":"person"},{"field":"$actor.via","intersects":{"ref":"$actor.via"}}]}]},"then":{"effect":"deny"}},
     {"key":"withdraw-own-only","when":{"all":[{"field":"$request.action","in":["delete"]},{"field":"created_by","ne":{"ref":"$actor.id"}}]},"then":{"effect":"deny"}}]}}
 ]
