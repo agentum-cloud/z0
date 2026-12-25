@@ -236,10 +236,10 @@ func (m *Identity) verifyCode(w http.ResponseWriter, r *http.Request, b verifyIn
 // Law: Accounts.account_through_admitted_door
 func (m *Identity) win(ctx context.Context, dtx z0.Tx, purpose, key, userID string, signup bool, hash string, k kept) (out outcome, old string, err error) {
 	tx := dtx.SQL()
-	var emailKey, client string
+	var client string
 	var v *time.Time
 	var canLogin bool
-	err = tx.QueryRow(ctx, `SELECT email, email_key, email_verified_at, identity.can_login(id), coalesce(signup_client_id, '') FROM users WHERE id = $1 AND deleted_at IS NULL`, userID).Scan(&old, &emailKey, &v, &canLogin, &client)
+	err = tx.QueryRow(ctx, `SELECT email, email_verified_at, identity.can_login(id), coalesce(signup_client_id, '') FROM users WHERE id = $1 AND deleted_at IS NULL`, userID).Scan(&old, &v, &canLogin, &client)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return outcomeRefused, "", nil
 	}
@@ -249,7 +249,7 @@ func (m *Identity) win(ctx context.Context, dtx z0.Tx, purpose, key, userID stri
 	switch purpose {
 	case PurposeVerify:
 		// Law: Accounts.verify_admits
-		if v != nil || emailKey != key { // a code never logs a verified user in; and the address of the code is the user's own
+		if v != nil || old != key { // a code never logs a verified user in; and the address of the code is the user's own
 			return outcomeRefused, "", nil
 		}
 		// Law: Accounts.verify_reads_door
@@ -266,7 +266,7 @@ func (m *Identity) win(ctx context.Context, dtx z0.Tx, purpose, key, userID stri
 			}
 		}
 	case PurposeReset:
-		if emailKey != key {
+		if old != key {
 			return outcomeRefused, "", nil
 		}
 		// ONE patch of the user: the instant of the credential change, which stops every older key and grant at the commit, and the address
@@ -282,10 +282,10 @@ func (m *Identity) win(ctx context.Context, dtx z0.Tx, purpose, key, userID stri
 		}
 	case PurposeChange:
 		var exists bool
-		if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE email_key = $1 AND deleted_at IS NULL)`, key).Scan(&exists); err != nil || exists {
+		if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE email = $1 AND deleted_at IS NULL)`, key).Scan(&exists); err != nil || exists {
 			return outcomeTaken, "", err
 		}
-		if err = actUser(dtx, userID, userActionConfirmEmailChange, map[string]any{"email": key, "email_key": key, "email_verified_at": instant(dtx)}); err != nil { //mutant:equivalent drop-cond a refused or failed write ends the Do whatever its function returns after it (z0.Do)
+		if err = actUser(dtx, userID, userActionConfirmEmailChange, map[string]any{"email": key, "email_verified_at": instant(dtx)}); err != nil { //mutant:equivalent drop-cond a refused or failed write ends the Do whatever its function returns after it (z0.Do)
 			return outcomeRefused, "", err
 		}
 		err = deleteOpenCodes(ctx, tx, userID)

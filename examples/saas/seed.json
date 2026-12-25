@@ -28,7 +28,7 @@
         {"name": "my_admin_orgs", "value": {"values": {"resource": "member", "field": "org_id", "where": {"all": [{"field": "user_id", "ne": null}, {"field": "user_id", "eq": {"ref": "$actor.id"}}, {"field": "status", "eq": "active"}, {"field": "seat", "eq": "admin"}]}}}},
         {"name": "org_members", "value": {"count": {"resource": "member", "where": {"field": "org_id", "eq": {"ref": "$record.org_id"}}}}},
         {"name": "org_mine", "value": {"count": {"resource": "org", "where": {"all": [{"field": "id", "eq": {"ref": "$record.org_id"}}, {"field": "created_by", "eq": {"ref": "$actor.id"}}]}}}},
-        {"name": "invitee", "value": {"count": {"resource": "user", "where": {"all": [{"field": "id", "eq": {"ref": "$actor.id"}}, {"field": "email_key", "eq": {"ref": "$record.email_key"}}, {"field": "email_verified_at", "ne": null}]}}}},
+        {"name": "invitee", "value": {"count": {"resource": "user", "where": {"all": [{"field": "id", "eq": {"ref": "$actor.id"}}, {"field": "email", "eq": {"ref": "$record.email_key"}}, {"field": "email_verified_at", "ne": null}]}}}},
         {"name": "same_department", "value": {"count": {"resource": "department", "where": {"all": [{"field": "id", "eq": {"ref": "$record.department_id"}}, {"field": "org_id", "eq": {"ref": "$record.org_id"}}]}}}},
         {"name": "same_position", "value": {"count": {"resource": "position", "where": {"all": [{"field": "id", "eq": {"ref": "$record.position_id"}}, {"field": "org_id", "eq": {"ref": "$record.org_id"}}]}}}},
         {"name": "same_manager", "value": {"count": {"resource": "member", "where": {"all": [{"field": "id", "eq": {"ref": "$record.manager_id"}}, {"field": "org_id", "eq": {"ref": "$record.org_id"}}]}}}},

@@ -22,11 +22,10 @@ func TestAPersonsDirectCreateOfAUserIsRefusedByTheHook(t *testing.T) {
 	access := s(tk, "access_token")
 	before := r.count(t, `SELECT count(*) FROM users`)
 	for name, body := range map[string]string{
-		"a user made by hand":     `{"email":"eve@example.com","email_key":"eve@example.com"}`,
-		"a verified user":         `{"email":"eve@example.com","email_key":"eve@example.com","email_verified_at":"2001-01-01T00:00:00Z"}`,
-		"a user with a factor":    `{"email":"eve@example.com","email_key":"eve@example.com","mfa_confirmed_at":"2001-01-01T00:00:00Z"}`,
-		"a user with the stamp":   `{"email":"eve@example.com","email_key":"eve@example.com","credentials_changed_at":"2001-01-01T00:00:00Z"}`,
-		"a user with a wrong key": `{"email":"eve@example.com","email_key":"EVE@example.com"}`,
+		"a user made by hand":   `{"email":"eve@example.com"}`,
+		"a verified user":       `{"email":"eve@example.com","email_verified_at":"2001-01-01T00:00:00Z"}`,
+		"a user with a factor":  `{"email":"eve@example.com","mfa_confirmed_at":"2001-01-01T00:00:00Z"}`,
+		"a user with the stamp": `{"email":"eve@example.com","credentials_changed_at":"2001-01-01T00:00:00Z"}`,
 	} {
 		if c, out, _ := r.do(t, "POST", "/users", access, body); c < 400 || c >= 500 {
 			t.Errorf("%s: %d %v, want a refusal of the Hook though every row allows it", name, c, out)
@@ -45,7 +44,7 @@ func TestADenyRowMakesSignupFailLoudly(t *testing.T) {
 	const denySignups = `{"key":"no-signups","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"email","in":["taken@example.com","fresh@example.com"]}]},"then":{"effect":"deny"}}`
 	r := newAppRig(t, nil, nil, nil)
 	narrow(t, r.srv.URL, identity.ShippedEntry("user", identity.Keep("own-record", "identity-writes-user", "identity-reads-users", "identity-resets-factors"), identity.Before(denySignups)))
-	r.sql(t, `INSERT INTO users (id, version, created_at, updated_at, email, email_key, person) VALUES (gen_random_uuid(), 1, now(), now(), 'taken@example.com', 'taken@example.com', true)`)
+	r.sql(t, `INSERT INTO users (id, version, created_at, updated_at, email, person) VALUES (gen_random_uuid(), 1, now(), now(), 'taken@example.com', true)`)
 	users := r.count(t, `SELECT count(*) FROM users`)
 	var codes [2]int
 	var details [2]any
@@ -90,7 +89,7 @@ func TestTwoSignupsOfOneNewAddressMakeOneUser(t *testing.T) {
 			t.Errorf("sign-up %d answered %d, want 202", i, c)
 		}
 	}
-	if n := r.count(t, `SELECT count(*) FROM users WHERE email_key = 'ann@example.com'`); n != 1 {
+	if n := r.count(t, `SELECT count(*) FROM users WHERE email ='ann@example.com'`); n != 1 {
 		t.Errorf("%d users of the address, want 1", n)
 	}
 	id := r.userID(t, r.email)

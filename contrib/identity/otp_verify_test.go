@@ -242,7 +242,7 @@ func TestVerifyEffects(t *testing.T) {
 		t.Errorf("amr of a password login %q %v", amr, err)
 	}
 	var uid string
-	_ = m.pool.QueryRow(ctx, `SELECT id::text FROM users WHERE email_key = 'new@example.com'`).Scan(&uid)
+	_ = m.pool.QueryRow(ctx, `SELECT id::text FROM users WHERE email ='new@example.com'`).Scan(&uid)
 
 	// a verify row of a user who is verified by now: the code is right and refused
 	rows := func(purpose, email string) (string, string) { // a challenge inserted as /otp would have, for a user at any state
@@ -260,11 +260,11 @@ func TestVerifyEffects(t *testing.T) {
 	// the address of an unverified user that is another by now: a verify code of the old one is refused
 	_, _ = m.pool.Exec(ctx, `UPDATE users SET email_verified_at = NULL WHERE id = $1`, uid)
 	vch, vcode = rows("verify", "new@example.com")
-	_, _ = m.pool.Exec(ctx, `UPDATE users SET email = 'there@example.com', email_key = 'there@example.com' WHERE id = $1`, uid)
+	_, _ = m.pool.Exec(ctx, `UPDATE users SET email = 'there@example.com' WHERE id = $1`, uid)
 	if c, _ := prove(m, "192.0.2.9:1", vch, "new@example.com", "verify", vcode); c != 401 {
 		t.Errorf("a verify for the old address: %d", c)
 	}
-	_, _ = m.pool.Exec(ctx, `UPDATE users SET email = 'new@example.com', email_key = 'new@example.com', email_verified_at = now() WHERE id = $1`, uid)
+	_, _ = m.pool.Exec(ctx, `UPDATE users SET email = 'new@example.com', email_verified_at = now() WHERE id = $1`, uid)
 	// a disabled user
 	rch, rcode := rows("reset", "new@example.com")
 	_, _ = m.pool.Exec(ctx, `UPDATE users SET disabled_at = now() WHERE id = $1`, uid)
@@ -274,7 +274,7 @@ func TestVerifyEffects(t *testing.T) {
 	_, _ = m.pool.Exec(ctx, `UPDATE users SET disabled_at = NULL WHERE id = $1`, uid)
 	// a reset challenge of the old address, after the address changed (no deletion in between: the binding alone)
 	rch, rcode = rows("reset", "new@example.com")
-	_, _ = m.pool.Exec(ctx, `UPDATE users SET email = 'moved@example.com', email_key = 'moved@example.com' WHERE id = $1`, uid)
+	_, _ = m.pool.Exec(ctx, `UPDATE users SET email = 'moved@example.com' WHERE id = $1`, uid)
 	if c, _ := prove(m, "192.0.2.7:1", rch, "new@example.com", "reset", rcode, "a brand new password"); c != 401 {
 		t.Errorf("a reset for the old address: %d", c)
 	}
@@ -351,7 +351,7 @@ func TestVerifyParallelSuccesses(t *testing.T) {
 	// at the password, its last write; the second waits at the user's row, before it holds its own code: if it held it, each would delete the
 	// other's, a deadlock that can spend the retry budget (409 contention).
 	var uid string
-	if err := m.pool.QueryRow(ctx, `SELECT id::text FROM users WHERE email_key = 'ann@example.com'`).Scan(&uid); err != nil {
+	if err := m.pool.QueryRow(ctx, `SELECT id::text FROM users WHERE email ='ann@example.com'`).Scan(&uid); err != nil {
 		t.Fatal(err)
 	}
 	release := holdPasswordRow(t, m.pool, uid)
@@ -407,7 +407,7 @@ func TestVerifyParallelSuccesses(t *testing.T) {
 		t.Errorf("two changes to one address: %v", codes)
 	}
 	var n int
-	if err := m.pool.QueryRow(ctx, `SELECT count(*) FROM users WHERE email_key = 'target@example.com'`).Scan(&n); err != nil || n != 1 {
+	if err := m.pool.QueryRow(ctx, `SELECT count(*) FROM users WHERE email ='target@example.com'`).Scan(&n); err != nil || n != 1 {
 		t.Errorf("users with the address: %d %v", n, err)
 	}
 }

@@ -45,7 +45,7 @@ func TestSignupDoesNotTellWhoIsKnown(t *testing.T) {
 		t.Errorf("known %v, unknown %v", took[0], took[1])
 	}
 	var n int
-	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM users WHERE email_key = 'taken@example.com'`).Scan(&n); err != nil || n != 1 {
+	if err := m.pool.QueryRow(context.Background(), `SELECT count(*) FROM users WHERE email ='taken@example.com'`).Scan(&n); err != nil || n != 1 {
 		t.Errorf("a second user for a taken address: %d %v", n, err)
 	}
 	// the taken user keeps its password: the stranger's signup changed nothing

@@ -305,7 +305,7 @@ func TestCase08NoticeOnLastDay(t *testing.T) {
 	}
 	// Leo's address changes (identity's request_email_change, here by SQL): no invitation names his user's address now, so the offboard reaches him
 	// through the link alone (people_hired)
-	if _, err := w.Pool.Exec(t.Context(), `UPDATE users SET email = 'leo.moved@example.com', email_key = 'leo.moved@example.com' WHERE id = $1`, w.UserID("leo")); err != nil {
+	if _, err := w.Pool.Exec(t.Context(), `UPDATE users SET email = 'leo.moved@example.com' WHERE id = $1`, w.UserID("leo")); err != nil {
 		t.Fatalf("Leo's new address: %v", err)
 	}
 	if c, out := act(w, hr, hr, "/employees/"+emp, "give_notice", `{"leaves_at":"`+in(3*time.Second)+`"}`); c != 200 {

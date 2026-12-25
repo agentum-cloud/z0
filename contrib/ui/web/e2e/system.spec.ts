@@ -25,7 +25,7 @@ function writes(page: Page): string[] {
 test('an account is disabled, enabled and signed out everywhere, and its second factor is reset, each by a yes and by nothing typed', async ({ page }) => {
   const who = await showAccount(page)
   const sent = writes(page)
-  await expect(row(page, 'Email key')).toHaveCount(0) // the match key of the address, which the row that shows the account leaves out
+  await expect(row(page, 'Email').filter({ hasNotText: 'verified' })).toHaveCount(1) // the address, once
   await expect(button(page, 'Enable')).toHaveCount(0) // nothing to enable yet
   for (const [action, what] of [
     ['Disable', 'They are signed out everywhere and cannot sign in until their account is enabled again.'],

@@ -123,7 +123,7 @@ func (r *invRig) write(t *testing.T, method, id, suffix, body string) int {
 
 func (r *invRig) users(t *testing.T, email string) int {
 	t.Helper()
-	return r.count(t, `SELECT count(*) FROM users WHERE email_key = '`+email+`' AND deleted_at IS NULL`)
+	return r.count(t, `SELECT count(*) FROM users WHERE email ='`+email+`' AND deleted_at IS NULL`)
 }
 
 // Law: Invite.invite_once
@@ -143,12 +143,12 @@ func TestInviteAcceptMakesAVerifiedUserOnce(t *testing.T) {
 	if st, h := r.state(t, id); st != "accepted" || h {
 		t.Errorf("after the accept: %s, hashed %v", st, h)
 	}
-	if n := r.count(t, `SELECT count(*) FROM users WHERE email_key = 'new@example.com' AND email_verified_at IS NOT NULL`); n != 1 {
+	if n := r.count(t, `SELECT count(*) FROM users WHERE email ='new@example.com' AND email_verified_at IS NOT NULL`); n != 1 {
 		t.Errorf("verified users: %d", n)
 	}
-	if n := r.count(t, `SELECT count(*) FROM password p JOIN users u ON u.id = p.user_id WHERE u.email_key = 'new@example.com'`) +
-		r.count(t, `SELECT count(*) FROM token t JOIN users u ON u.id = t.actor_id WHERE u.email_key = 'new@example.com'`) +
-		r.count(t, `SELECT count(*) FROM api_keys k JOIN users u ON u.id = k.actor_id WHERE u.email_key = 'new@example.com'`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM password p JOIN users u ON u.id = p.user_id WHERE u.email ='new@example.com'`) +
+		r.count(t, `SELECT count(*) FROM token t JOIN users u ON u.id = t.actor_id WHERE u.email ='new@example.com'`) +
+		r.count(t, `SELECT count(*) FROM api_keys k JOIN users u ON u.id = k.actor_id WHERE u.email ='new@example.com'`); n != 0 {
 		t.Errorf("a credential, a token or a key was made: %d", n)
 	}
 	if c, _, _ := r.accept(token); c != 401 {
@@ -247,7 +247,7 @@ func TestInviteCreateAnswerIndependentOfAddress(t *testing.T) {
 	r := newInviteRig(t, true)
 	r.user(t, "live@example.com")
 	r.user(t, "gone@example.com")
-	if _, err := r.pool.Exec(context.Background(), `UPDATE users SET disabled_at = now() WHERE email_key = 'gone@example.com'`); err != nil {
+	if _, err := r.pool.Exec(context.Background(), `UPDATE users SET disabled_at = now() WHERE email ='gone@example.com'`); err != nil {
 		t.Fatal(err)
 	}
 	var shapes []string
@@ -316,11 +316,11 @@ func TestInviteRefusalsAreOneAnswer(t *testing.T) {
 		if c, out, _ := r.accept(tok); c != 204 || len(out) != 0 {
 			t.Errorf("accept %s: %d %v", e, c, out)
 		}
-		if n := r.count(t, `SELECT count(*) FROM users WHERE email_key = '`+e+`' AND email_verified_at IS NOT NULL`); n != 1 {
+		if n := r.count(t, `SELECT count(*) FROM users WHERE email ='`+e+`' AND email_verified_at IS NOT NULL`); n != 1 {
 			t.Errorf("%s is not one verified user: %d", e, n)
 		}
 	}
-	if n := r.count(t, `SELECT count(*) FROM password p JOIN users u ON u.id = p.user_id WHERE u.email_key = 'unv@example.com'`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM password p JOIN users u ON u.id = p.user_id WHERE u.email ='unv@example.com'`); n != 0 {
 		t.Errorf("the password of the unverified user stays: %d", n)
 	}
 	_ = idRev

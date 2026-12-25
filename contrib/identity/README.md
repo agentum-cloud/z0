@@ -41,8 +41,8 @@ the app compares the database with the declarations and with the module's SQL fi
 
 ## Users
 
-The resource `users` (declared by the module, in `public`): `email` and `email_key` (both core's `z0.Email`, kept in lower case, `Filter`; `email_key` is the match key, unique),
-`email_verified_at`, `disabled_at`, `mfa_confirmed_at` (the module's, read-only: set when a second factor is confirmed), and the state of the second factor as Generated fields kept by a trigger: `recovery_codes_left`, `authenticator_confirm_until` and `authenticator_locked_until` (instants: one that has passed means not pending, not locked). Each write of the table by the module's handler leaves its outbox event ([docs/identity.md](../../docs/identity.md), "Events of the user"); `CreateUser` needs the context of a request of the app for it (a handler's, a public path's or `App.Context`; not a Hook's: a `Do` inside a Hook is refused) and makes the user as the module's handler, so the app's row `identity-writes-user` judges it (its proofs and its factor are its own confirmed facts, `Handler.Confirms`: no row; [docs/identity.md](../../docs/identity.md), "The rows the module needs"). `email`, `email_key`, `email_verified_at`, `mfa_confirmed_at` and `credentials_changed_at` are `Immutable`: the API never sets them. An app that declares its own `Hook` on its `User` calls `identity.User{}.Hook()` in it. The resource is closed with no table: an app that wants a user to `GET /users/{id}` of **their own** record says it with a row on `id`
+The resource `users` (declared by the module, in `public`): `email` (core's `z0.Email`, kept in lower case, unique, `Filter`: what a login matches),
+`email_verified_at`, `disabled_at`, `mfa_confirmed_at` (the module's, read-only: set when a second factor is confirmed), and the state of the second factor as Generated fields kept by a trigger: `recovery_codes_left`, `authenticator_confirm_until` and `authenticator_locked_until` (instants: one that has passed means not pending, not locked). Each write of the table by the module's handler leaves its outbox event ([docs/identity.md](../../docs/identity.md), "Events of the user"); `CreateUser` needs the context of a request of the app for it (a handler's, a public path's or `App.Context`; not a Hook's: a `Do` inside a Hook is refused) and makes the user as the module's handler, so the app's row `identity-writes-user` judges it (its proofs and its factor are its own confirmed facts, `Handler.Confirms`: no row; [docs/identity.md](../../docs/identity.md), "The rows the module needs"). `email`, `email_verified_at`, `mfa_confirmed_at` and `credentials_changed_at` are `Immutable`: the API never sets them. An app that declares its own `Hook` on its `User` calls `identity.User{}.Hook()` in it. The resource is closed with no table: an app that wants a user to `GET /users/{id}` of **their own** record says it with a row on `id`
 (`{"field": "id", "eq": {"ref": "$actor.id"}}`; an owner-only row on `created_by` misses a user the module's handler made), as `examples/identity/seed.json` does; the API never lists, creates, changes or deletes users, in REST, batch or MCP. The module writes
 the table through its own pool; `id.CreateUser(ctx, email, true)` (the last argument: the address is verified) makes a user the way the API would have
 (UUID v4, version 1, timestamps), so the API reads it like any other row. The password hash is **not** a column of any resource.
@@ -50,9 +50,9 @@ the table through its own pool; `id.CreateUser(ctx, email, true)` (the last argu
 **Add fields** by embedding: `type User struct { z0.Schema; identity.User }` with your own `Fields`. A
 struct that embeds only `identity.User` has no `z0.Schema` in it, and `z0 generate` skips it without a word: always hold both.
 
-### The email key
+### The address
 
-A login matches `email_key`, the address in ASCII lower case. An address is refused unless it is printable ASCII: one `@`, a
+A login matches `email`, which is the address in ASCII lower case (`identity.EmailKey` gives it, for a row or a query of your own). An address is refused unless it is printable ASCII: one `@`, a
 dot-atom local part of at most 64 characters, a domain of letters, digits and hyphens with at least two labels, at most 254 bytes.
 So bidirectional controls, zero-width and default-ignorable characters, fullwidth forms and lookalike letters cannot make two
 spellings of one person, or one spelling of two. **Known limit: internationalized addresses (non-ASCII local part or domain) are

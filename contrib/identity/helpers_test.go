@@ -182,7 +182,7 @@ func warm(t *testing.T, m *Identity) {
 	if m.cfg.SignupOpen {
 		post(m, "/auth/signup", "192.0.2.254:1", cr(warmed, goodPassword))
 	}
-	for _, q := range []string{`DELETE FROM attempt WHERE $1::text <> ''`, `DELETE FROM otp WHERE email = $1`, `DELETE FROM password WHERE user_id IN (SELECT id FROM users WHERE email_key = $1)`, `DELETE FROM users WHERE email_key = $1`} {
+	for _, q := range []string{`DELETE FROM attempt WHERE $1::text <> ''`, `DELETE FROM otp WHERE email = $1`, `DELETE FROM password WHERE user_id IN (SELECT id FROM users WHERE email = $1)`, `DELETE FROM users WHERE email = $1`} {
 		if _, err := m.pool.Exec(context.Background(), q, warmed); err != nil {
 			t.Fatal(err)
 		}
@@ -263,8 +263,8 @@ func signed(t *testing.T, m *Identity, email, password string, verified bool) st
 // The address is stored as its key ($1), as the engine's create stores an Email: in lower case.
 const insertSignedSQL = `
 WITH u AS (
-  INSERT INTO users (id, version, created_at, updated_at, email, email_key, email_verified_at, person)
-  VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, CASE WHEN $3 THEN now() END, true)
+  INSERT INTO users (id, version, created_at, updated_at, email, email_verified_at, person)
+  VALUES (gen_random_uuid(), 1, now(), now(), $1, CASE WHEN $3 THEN now() END, true)
   ON CONFLICT DO NOTHING
   RETURNING id)
 , p AS (

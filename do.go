@@ -376,7 +376,7 @@ func (t Tx) CreateIfAbsent(resource string, rec map[string]any) (id string, made
 }
 
 // CreateIfAbsentOn is [Tx.CreateIfAbsent] for a resource that declares several unique keys: key names the one the call goes by, by the names of
-// its columns, comma separated, in any order (Experimental). A field with Unique is its own name ("email_key"), a tuple its fields' ("a,b"); a
+// its columns, comma separated, in any order (Experimental). A field with Unique is its own name ("email"), a tuple its fields' ("a,b"); a
 // name that is none of the resource's keys is refused at the first call, with the keys it has, and key "" is CreateIfAbsent. The other keys are
 // not looked at by the call: a record whose other key is taken ends the Do with the database's unique violation, as a [Tx.Create] does.
 func (t Tx) CreateIfAbsentOn(resource, key string, rec map[string]any) (id string, made bool, err error) {

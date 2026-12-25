@@ -559,7 +559,7 @@ func TestNoWriteThroughTheApiSetsTheStamp(t *testing.T) {
 	if code < 400 || code >= 500 || !strings.Contains(strings.ToLower(jsonOfAny(body)), "credentials_changed_at") {
 		t.Errorf("a patch that names the stamp: %d %v", code, body)
 	}
-	code, body, _ = c.r.do(t, "POST", "/users", acc, `{"email":"bob@example.com","email_key":"bob@example.com","credentials_changed_at":"2020-01-01T00:00:00Z"}`)
+	code, body, _ = c.r.do(t, "POST", "/users", acc, `{"email":"bob@example.com","credentials_changed_at":"2020-01-01T00:00:00Z"}`)
 	if code < 400 || code >= 500 {
 		t.Errorf("a create that names the stamp: %d %v", code, body)
 	}

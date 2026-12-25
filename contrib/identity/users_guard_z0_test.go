@@ -39,29 +39,29 @@ func (r *tokRig) snapshot(t *testing.T, id string) (md5 string) {
 }
 
 // memberPatches are PATCHes of the members of a user that are the module's, each with the code the engine refuses it with: Immutable (only the
-// module's actions change them), HookSet (only the Hook stamps a mark) or Generated (the database's). The address goes with its key, which the Hook keeps.
+// module's actions change them), HookSet (only the Hook stamps a mark) or Generated (the database's).
 var memberPatches = map[string]string{
-	`{"email_verified_at":null}`:                                      "immutable",
-	`{"email_verified_at":"2001-01-01T00:00:00Z"}`:                    "immutable",
-	`{"mfa_confirmed_at":null}`:                                       "generated",
-	`{"mfa_confirmed_at":"2001-01-01T00:00:00Z"}`:                     "generated",
-	`{"recovery_codes_left":5}`:                                       "generated",
-	`{"authenticator_confirm_until":"2030-01-01T00:00:00Z"}`:          "generated",
-	`{"authenticator_locked_until":"2030-01-01T00:00:00Z"}`:           "generated", // a null would repeat the stored one: a replace may repeat what a get showed
-	`{"credentials_changed_at":null}`:                                 "immutable",
-	`{"credentials_changed_at":"2001-01-01T00:00:00Z"}`:               "immutable",
-	`{"email":"victim@example.com","email_key":"victim@example.com"}`: "immutable",
-	`{"disabled_at":"2001-01-01T00:00:00Z"}`:                          "generated", // the marks are the Hook's alone
-	`{"sessions_valid_after":"2001-01-01T00:00:00Z"}`:                 "generated",
-	`{"factors_reset_at":"2001-01-01T00:00:00Z"}`:                     "generated",
-	`{"person":false}`:                                                "immutable", // the kind (G-K1)
+	`{"email_verified_at":null}`:                             "immutable",
+	`{"email_verified_at":"2001-01-01T00:00:00Z"}`:           "immutable",
+	`{"mfa_confirmed_at":null}`:                              "generated",
+	`{"mfa_confirmed_at":"2001-01-01T00:00:00Z"}`:            "generated",
+	`{"recovery_codes_left":5}`:                              "generated",
+	`{"authenticator_confirm_until":"2030-01-01T00:00:00Z"}`: "generated",
+	`{"authenticator_locked_until":"2030-01-01T00:00:00Z"}`:  "generated", // a null would repeat the stored one: a replace may repeat what a get showed
+	`{"credentials_changed_at":null}`:                        "immutable",
+	`{"credentials_changed_at":"2001-01-01T00:00:00Z"}`:      "immutable",
+	`{"email":"victim@example.com"}`:                         "immutable",
+	`{"disabled_at":"2001-01-01T00:00:00Z"}`:                 "generated", // the marks are the Hook's alone
+	`{"sessions_valid_after":"2001-01-01T00:00:00Z"}`:        "generated",
+	`{"factors_reset_at":"2001-01-01T00:00:00Z"}`:            "generated",
+	`{"person":false}`:                                       "immutable", // the kind (G-K1)
 }
 
 // actionBodies are the module's actions (the three of a person's own writes: the administrator's four are judged by the rows, see offboard_z0_test.go) as a
 // request of the API would send them.
 var actionBodies = map[string]string{
 	"verify_email":         `{"email_verified_at":"2001-01-01T00:00:00Z","credentials_changed_at":"2001-01-01T00:00:00Z"}`,
-	"confirm_email_change": `{"email":"victim@example.com","email_key":"victim@example.com","email_verified_at":"2001-01-01T00:00:00Z"}`,
+	"confirm_email_change": `{"email":"victim@example.com","email_verified_at":"2001-01-01T00:00:00Z"}`,
 }
 
 // factorBodies are the two actions of the second factor that are the module's alone (Confirms) with the forged body of a request that names the
@@ -114,11 +114,11 @@ func TestAPersonCannotSetMfaConfirmedAt(t *testing.T) {
 	if c != 400 || !says(out, "generated") {
 		t.Errorf("a PATCH naming mfa_confirmed_at: %d %v, want 400 generated", c, out)
 	}
-	c, out, _ = r.do(t, "POST", "/users", access, `{"email":"eve@example.com","email_key":"eve@example.com","mfa_confirmed_at":"2001-01-01T00:00:00Z"}`)
+	c, out, _ = r.do(t, "POST", "/users", access, `{"email":"eve@example.com","mfa_confirmed_at":"2001-01-01T00:00:00Z"}`)
 	if c < 400 || c >= 500 {
 		t.Errorf("a create naming mfa_confirmed_at: %d %v, want a 4xx", c, out)
 	}
-	if n := r.count(t, `SELECT count(*) FROM users WHERE email_key = 'eve@example.com'`); n != 0 || r.snapshot(t, id) != before {
+	if n := r.count(t, `SELECT count(*) FROM users WHERE email ='eve@example.com'`); n != 0 || r.snapshot(t, id) != before {
 		t.Errorf("a refused request left %d new users, or changed the record", n)
 	}
 }
@@ -214,17 +214,17 @@ func says(out map[string]any, code string) bool {
 func TestEveryUserCreateNeedsTheHandlerMark(t *testing.T) {
 	t.Parallel()
 	r, _, access := guardRig(t)
-	if c, out, _ := r.do(t, "POST", "/users", access, `{"email":"eve@example.com","email_key":"eve@example.com"}`); c != 403 {
+	if c, out, _ := r.do(t, "POST", "/users", access, `{"email":"eve@example.com"}`); c != 403 {
 		t.Errorf("a person's POST /users: %d %v, want 403", c, out)
 	}
 	err := z0.Do(r.app.Context(context.Background()), z0.As(z0.Principal{Actor: "00000000-0000-4000-8000-0000000000e1", Kind: z0.KindPerson}), func(tx z0.Tx) error {
-		_, e := tx.Create("user", map[string]any{"email": "eve@example.com", "email_key": "eve@example.com"})
+		_, e := tx.Create("user", map[string]any{"email": "eve@example.com"})
 		return e
 	})
 	if !errors.Is(err, z0.ErrForbidden) {
 		t.Errorf("a Do as a person creates a user: %v, want ErrForbidden", err)
 	}
-	if n := r.count(t, `SELECT count(*) FROM users WHERE email_key = 'eve@example.com'`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM users WHERE email ='eve@example.com'`); n != 0 {
 		t.Errorf("%d users made outside the module", n)
 	}
 }

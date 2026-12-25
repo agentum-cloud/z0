@@ -101,7 +101,7 @@ func TestUserThroughZ0(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got["id"] != ann.ID || got["email"] != "ann@example.com" || got["email_key"] != "ann@example.com" || got["version"] != float64(1) {
+	if got["id"] != ann.ID || got["email"] != "ann@example.com" || got["version"] != float64(1) {
 		t.Errorf("record: %v", got)
 	}
 	for _, k := range []string{"created_at", "updated_at"} {
@@ -129,10 +129,10 @@ func TestUserThroughZ0(t *testing.T) {
 		"get another":    {"GET", "/users/" + bob.ID, "t-" + ann.ID, ""},
 		"get anonymous":  {"GET", "/users/" + ann.ID, "", ""},
 		"list":           {"GET", "/users", "t-" + ann.ID, ""},
-		"create":         {"POST", "/users", "t-" + ann.ID, `{"email":"eve@example.com","email_key":"eve@example.com"}`},
+		"create":         {"POST", "/users", "t-" + ann.ID, `{"email":"eve@example.com"}`},
 		"patch own":      {"PATCH", "/users/" + ann.ID, "t-" + ann.ID, `{"disabled_at":null,"email":"x@example.com"}`},
 		"patch another":  {"PATCH", "/users/" + bob.ID, "t-" + ann.ID, `{"email":"x@example.com"}`},
-		"put another":    {"PUT", "/users/" + bob.ID, "t-" + ann.ID, `{"email":"x@example.com","email_key":"x@example.com"}`},
+		"put another":    {"PUT", "/users/" + bob.ID, "t-" + ann.ID, `{"email":"x@example.com"}`},
 		"delete own":     {"DELETE", "/users/" + ann.ID, "t-" + ann.ID, ""},
 		"delete another": {"DELETE", "/users/" + bob.ID, "t-" + ann.ID, ""},
 		"batch":          {"POST", "/batch", "t-" + ann.ID, `{"operations":[{"op":"delete","resource":"users","id":"` + bob.ID + `","if_match":1}]}`},
@@ -249,7 +249,7 @@ func TestAnAppUserHookCannotOpenAMember(t *testing.T) {
 			t.Errorf("PATCH %s: %d %s, want 400 %s", body, code, out, want)
 		}
 	}
-	if code, out, _ := r.do(t, "POST", "/users", tok, `{"email":"eve@example.com","email_key":"eve@example.com"}`); code != 403 {
+	if code, out, _ := r.do(t, "POST", "/users", tok, `{"email":"eve@example.com"}`); code != 403 {
 		t.Errorf("POST /users: %d %s, want 403", code, out)
 	}
 	if code, out, _ := r.do(t, "PATCH", "/users/"+ann.ID, tok, `{"display_name":"Ann"}`, "If-Match", etag()); code != 200 {
@@ -350,7 +350,7 @@ func TestOpenAPI(t *testing.T) {
 		}
 	}
 	props := doc.Components.Schemas["user"].Properties
-	for _, f := range []string{"email", "email_key", "email_verified_at", "disabled_at"} {
+	for _, f := range []string{"email", "email_verified_at", "disabled_at"} {
 		if _, ok := props[f]; !ok {
 			t.Errorf("user has no %s: %v", f, props)
 		}

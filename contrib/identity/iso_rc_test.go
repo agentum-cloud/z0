@@ -450,7 +450,7 @@ func TestASendRacingAChangeOfAddressLeavesNoCodeForTheOldAddress(t *testing.T) {
 	uid := signed(t, m, "old@example.com", goodPassword, true)
 	change := func(tx pgx.Tx) error {
 		for _, q := range []string{`DELETE FROM otp WHERE user_id = $1 AND used_at IS NULL`,
-			`UPDATE users SET email = 'new@example.com', email_key = 'new@example.com' WHERE id = $1`} {
+			`UPDATE users SET email = 'new@example.com' WHERE id = $1`} {
 			if _, err := tx.Exec(ctx, q, uid); err != nil {
 				return err
 			}
@@ -492,7 +492,7 @@ func TestASendRacingAChangeOfAddressLeavesNoCodeForTheOldAddress(t *testing.T) {
 		t.Errorf("%d open challenges of the user for the old address after the change of address committed", open)
 	}
 	var key string
-	if err := pool.QueryRow(ctx, `SELECT email_key FROM users WHERE id = $1`, uid).Scan(&key); err != nil || key != "new@example.com" {
+	if err := pool.QueryRow(ctx, `SELECT email FROM users WHERE id = $1`, uid).Scan(&key); err != nil || key != "new@example.com" {
 		t.Errorf("the user's address after the change: %q %v", key, err)
 	}
 }

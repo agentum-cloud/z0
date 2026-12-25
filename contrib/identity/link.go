@@ -63,7 +63,7 @@ func (m *Identity) beginLink(w http.ResponseWriter, r *http.Request) {
 		}
 		// the nonce names the user, read live and able to act in the statement
 		return nil, wrote(dtx.SQL().Exec(ctx, `INSERT INTO otp (id_digest, code_digest, user_id, email, purpose, family, expires_at, created_at)
-			SELECT $1, $2, u.id, u.email_key, 'link', $4, now() + $5::float8 * interval '1 second', $6 FROM users u WHERE u.id = $3::uuid AND identity.can_login(u.id)`,
+			SELECT $1, $2, u.id, u.email, 'link', $4, now() + $5::float8 * interval '1 second', $6 FROM users u WHERE u.id = $3::uuid AND identity.can_login(u.id)`,
 			ch.id, ch.digest, c.id, t.family, ch.ttl.Seconds(), z0.At(ctx)))
 	}); !done {
 		return

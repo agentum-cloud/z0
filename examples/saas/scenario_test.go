@@ -523,7 +523,7 @@ func TestEveryAcceptGuardMatters(t *testing.T) {
 		{"members/invitee-accepts", "$new.manager_id", "accept-bounds"},
 		{"members/invitee-accepts", "$new.salary", "accept-bounds"},
 		{"members/invitee-accepts", "$input.invitee", "accept-bounds"},
-		{"members/invitee", "email_key", "accept"}, // cy then reads bob's invite and accepts it
+		{"members/invitee", "email", "accept"}, // cy then reads bob's invite and accepts it
 		{"members/invitee", "email_verified_at", "accept-bounds"},
 	} {
 		t.Run(m[0]+"/"+m[1], func(t *testing.T) {

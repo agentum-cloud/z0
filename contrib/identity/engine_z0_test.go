@@ -419,12 +419,12 @@ func TestEngineVerificationIsTheModulesOwn(t *testing.T) {
 	acc := s(tk, "access_token")
 	url := "/users/" + id
 	etag := func() string { _, _, h := r.do(t, "GET", url, acc, ""); return h.Get("ETag") }
-	for name, body := range map[string]string{"email_key": `{"email_key":"eve@example.com"}`, "email_verified_at": `{"email_verified_at":"2020-01-01T00:00:00Z"}`} {
-		if c, o, _ := r.do(t, "PATCH", url, acc, body, "If-Match", etag()); c != 400 && c != 422 { // the field (Immutable) or the Hook (a key apart from its address)
+	for name, body := range map[string]string{"email": `{"email":"eve@example.com"}`, "email_verified_at": `{"email_verified_at":"2020-01-01T00:00:00Z"}`} {
+		if c, o, _ := r.do(t, "PATCH", url, acc, body, "If-Match", etag()); c != 400 { // the field is Immutable
 			t.Errorf("patch of %s: %d %v", name, c, o)
 		}
 	}
-	if c, o, _ := r.do(t, "POST", "/users", acc, `{"email":"eve@example.com","email_key":"eve@example.com","email_verified_at":"2020-01-01T00:00:00Z"}`); c == 201 {
+	if c, o, _ := r.do(t, "POST", "/users", acc, `{"email":"eve@example.com","email_verified_at":"2020-01-01T00:00:00Z"}`); c == 201 {
 		t.Errorf("a verified user made through the API: %d %v", c, o)
 	}
 }
@@ -489,17 +489,13 @@ func TestEngineLoginIdentityOfAnAccountIsTheModulesOwn(t *testing.T) {
 	url := "/users/" + id
 	etag := func() string { _, _, h := r.do(t, "GET", url, acc, ""); return h.Get("ETag") }
 	for name, body := range map[string]string{
-		"email alone":                  `{"email":"victim@example.com"}`,
-		"email with its key":           `{"email":"victim@example.com","email_key":"victim@example.com"}`,
+		"the email":                    `{"email":"victim@example.com"}`,
 		"the disabled mark":            `{"disabled_at":"2020-01-01T00:00:00Z"}`,
 		"the verification":             `{"email_verified_at":null}`,
 		"email with a mixed-case copy": `{"email":"Ann@Example.com"}`,
 	} {
 		want := 400 // the field: Immutable, or HookSet for the disabled mark
-		switch name {
-		case "email alone":
-			want = 422 // the Hook: an address apart from its key
-		case "email with a mixed-case copy":
+		if name == "email with a mixed-case copy" {
 			want = 200 // core's Email keeps the lower case: it is the address the user has, so nothing changes (a copy that differs is refused above)
 		}
 		if c, o, _ := r.do(t, "PATCH", url, acc, body, "If-Match", etag()); c != want {
@@ -517,8 +513,12 @@ func TestEngineLoginIdentityOfAnAccountIsTheModulesOwn(t *testing.T) {
 	}
 	put["email"] = "victim@example.com"
 	b, _ = json.Marshal(put)
-	if c, o, _ := r.do(t, "PUT", url, acc, string(b), "If-Match", etag()); c != 422 {
-		t.Errorf("put with another email: %d %v, want 422", c, o)
+	if c, o, _ := r.do(t, "PUT", url, acc, string(b), "If-Match", etag()); c != 400 {
+		t.Errorf("put with another email: %d %v, want 400", c, o)
+	}
+	// the Hook, behind the module's own actions: an address core's Email takes and EmailKey refuses is no user's
+	if err := r.m.ActUser(r.app.Context(context.Background()), id, "confirm_email_change", map[string]any{"email": "-victim@example.com"}); err == nil {
+		t.Error("an address the module refuses was stored")
 	}
 	if n := r.count(t, `SELECT count(*) FROM users WHERE email = 'ann@example.com' AND disabled_at IS NULL AND email_verified_at IS NOT NULL`); n != 1 {
 		t.Fatalf("the account changed: %d", n)

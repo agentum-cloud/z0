@@ -197,7 +197,7 @@ func TestEmailChangeEvent(t *testing.T) {
 	}
 	r.newest(t, before+1, "patch", id, 4, "")
 	req := ev.last(t, z0.OpPatch)
-	if req.Old["email"] != r.email || req.New["email"] != "new@example.com" || req.New["email_key"] != "new@example.com" {
+	if req.Old["email"] != r.email || req.New["email"] != "new@example.com" {
 		t.Errorf("Match was given old %v new %v", req.Old, req.New)
 	}
 }
@@ -374,7 +374,7 @@ func TestSignupMatchPanicSameAnswer(t *testing.T) {
 	log := &stmtLog{}
 	r := eventRig(t, ev, log, panicking())
 	// the one user exists already (made by the script's statement: the engine's sign-up of a handler that fails makes none)
-	r.sql(t, `INSERT INTO users (id, version, created_at, updated_at, email, email_key, person) VALUES (gen_random_uuid(), 1, now(), now(), 'taken@example.com', 'taken@example.com', true)`)
+	r.sql(t, `INSERT INTO users (id, version, created_at, updated_at, email, person) VALUES (gen_random_uuid(), 1, now(), now(), 'taken@example.com', true)`)
 	body := `{"email":"ann@example.com","password":"my own password 1"}`
 	taken := `{"email":"taken@example.com","password":"my own password 1"}`
 
@@ -621,7 +621,7 @@ func TestMFAConfirmedAtReadOnly(t *testing.T) {
 	if err := r.pool.QueryRow(context.Background(), `SELECT mfa_confirmed_at::text FROM users WHERE id = $1`, id).Scan(&now); err != nil || now != at {
 		t.Errorf("mfa_confirmed_at changed through the API: %q, was %q (%v)", now, at, err)
 	}
-	if c, out, _ := r.do(t, "POST", "/users", access, `{"email":"eve@example.com","email_key":"eve@example.com","mfa_confirmed_at":"2001-01-01T00:00:00Z"}`); c < 400 || c >= 500 {
+	if c, out, _ := r.do(t, "POST", "/users", access, `{"email":"eve@example.com","mfa_confirmed_at":"2001-01-01T00:00:00Z"}`); c < 400 || c >= 500 {
 		t.Errorf("a create that carries it: %d %v", c, out)
 	}
 }

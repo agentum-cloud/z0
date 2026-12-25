@@ -115,7 +115,7 @@ func ownerText(t *testing.T, pool *pgxpool.Pool, q string, args ...any) (v strin
 // liveID is the id of the live user of email.
 func liveID(t *testing.T, pool *pgxpool.Pool, email string) string {
 	t.Helper()
-	return ownerText(t, pool, `SELECT id::text FROM users WHERE email_key = $1 AND deleted_at IS NULL`, email)
+	return ownerText(t, pool, `SELECT id::text FROM users WHERE email =$1 AND deleted_at IS NULL`, email)
 }
 
 // tablesNaming counts the active versions that let id in as an owner: their table reads $actor.owner, and id is of the newest declaration.
@@ -410,7 +410,7 @@ func TestARecreatedAccountDoesNotArmAnOldSet(t *testing.T) {
 //testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestARecreatedAddressWithAPasswordIsRefused(t *testing.T) {
 	d := newDeploy(t, annMail+",carol@example.com") // carol, a live owner, lets ann's account go (the last live owner is never deleted)
-	if _, err := d.pool.Exec(context.Background(), `UPDATE users SET deleted_at = now() WHERE email_key = $1`, annMail); err != nil {
+	if _, err := d.pool.Exec(context.Background(), `UPDATE users SET deleted_at = now() WHERE email =$1`, annMail); err != nil {
 		t.Fatal(err)
 	}
 	d.signup(t, d.mails, annMail, "the stranger's password")
@@ -513,9 +513,9 @@ func TestAnActivationThatDropsAHandlersNeedIsRefused(t *testing.T) {
 	d.restart(t, "carol@example.com") // (c) an existing verified user
 }
 
-// deniedWithKey is a deny of a create that carries an email_key: the module's Need check asks a create with no record, so it passes the
+// deniedWithKey is a deny of a create that carries an email: the module's Need check asks a create with no record, so it passes the
 // activation, and the module's own create of a user is refused by it.
-const deniedWithKey = `{"key":"deny-keyed-create","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"email_key","ne":null}]},"then":{"effect":"deny"}}`
+const deniedWithKey = `{"key":"deny-keyed-create","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"email","ne":null}]},"then":{"effect":"deny"}}`
 
 // poisoned is ann declared and verified, her live table of user holding the module's row and deniedWithKey, and the app of bob's deploy.
 func poisoned(t *testing.T) (d *deployRig, b *tokRig, ann, annTok string) {

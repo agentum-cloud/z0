@@ -60,7 +60,7 @@ func (r *tokRig) signup(t *testing.T, mails inbox, email, pw string) (challenge,
 
 func (r *tokRig) userID(t *testing.T, email string) (id string) {
 	t.Helper()
-	if err := r.pool.QueryRow(context.Background(), `SELECT id::text FROM users WHERE email_key = $1`, email).Scan(&id); err != nil {
+	if err := r.pool.QueryRow(context.Background(), `SELECT id::text FROM users WHERE email =$1`, email).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	return id
@@ -201,9 +201,9 @@ func TestChangeOfAddress(t *testing.T) {
 	if m := mails.next(t); m.Purpose != identity.PurposeEmailChanged || m.To != "ann@example.com" || m.Code != "" {
 		t.Errorf("the old address is told: %+v", m)
 	}
-	var typed, key string
-	if err := r.pool.QueryRow(context.Background(), `SELECT email, email_key FROM users WHERE id = $1`, id).Scan(&typed, &key); err != nil || typed != "new.typed@example.com" || key != "new.typed@example.com" { // core's Email keeps the address in lower case
-		t.Errorf("the address %q, its key %q %v", typed, key, err)
+	var typed string
+	if err := r.pool.QueryRow(context.Background(), `SELECT email FROM users WHERE id = $1`, id).Scan(&typed); err != nil || typed != "new.typed@example.com" { // in lower case
+		t.Errorf("the address %q %v", typed, err)
 	}
 	if got := r.userID(t, "new.typed@example.com"); got != id {
 		t.Errorf("the address of another user changed: %s", got)
@@ -283,7 +283,7 @@ func TestStrangersChangeDiesWithTheOwnersProof(t *testing.T) {
 	if c, _ := r.prove(t, chM, "mallory@example.com", "change", codeM, ""); c != 401 {
 		t.Errorf("the stranger's change after the owner's proof: %d", c)
 	}
-	if n := r.count(t, `SELECT count(*) FROM users WHERE email_key = 'mallory@example.com'`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM users WHERE email ='mallory@example.com'`); n != 0 {
 		t.Error("the address was swapped")
 	}
 }
@@ -309,7 +309,7 @@ func TestChangeNeedsItsSession(t *testing.T) {
 	if n := r.count(t, `SELECT attempts FROM otp WHERE purpose = 'change' AND used_at IS NULL`); n != 0 {
 		t.Errorf("a dead challenge judged a guess: %d", n)
 	}
-	if n := r.count(t, `SELECT count(*) FROM users WHERE email_key = 'new@example.com'`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM users WHERE email ='new@example.com'`); n != 0 {
 		t.Error("the address was swapped")
 	}
 }

@@ -409,7 +409,7 @@ func AddUser(ctx context.Context, pool *pgxpool.Pool, email, password string) (A
 	err = asModule(ctx, pool, func(tx z0.Tx) error {
 		id, made = "", false
 		var e error
-		id, made, e = tx.CreateIfAbsentOn("user", "email_key", map[string]any{"id": newID, "email": email, "email_key": key, "email_verified_at": instant(tx)})
+		id, made, e = tx.CreateIfAbsentOn("user", "email", map[string]any{"id": newID, "email": key, "email_verified_at": instant(tx)})
 		if e != nil || !made {
 			return e
 		}
@@ -422,7 +422,7 @@ func AddUser(ctx context.Context, pool *pgxpool.Pool, email, password string) (A
 	if !made {
 		return Account{}, ErrEmailTaken
 	}
-	return Account{ID: id, Email: email, EmailKey: key}, nil
+	return Account{ID: id, Email: key}, nil
 }
 
 // AddNonPerson makes a user who is no person (the actor of a machine client), as the module, with no password.
@@ -434,7 +434,7 @@ func AddNonPerson(ctx context.Context, pool *pgxpool.Pool, email string) (string
 	var id string
 	err = asModule(ctx, pool, func(tx z0.Tx) (e error) {
 		var made bool
-		if id, made, e = createUser(tx, newUUID(), email, key, false, false, ""); e == nil && !made {
+		if id, made, e = createUser(tx, newUUID(), key, false, false, ""); e == nil && !made {
 			e = ErrEmailTaken
 		}
 		return e
@@ -481,7 +481,7 @@ func (m *Identity) MarkVerified(ctx context.Context, id string, signup bool) (ch
 	err = z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
 		changed = false
 		var key string
-		if e := tx.SQL().QueryRow(ctx, `SELECT email_key FROM users WHERE id = $1`, id).Scan(&key); e != nil {
+		if e := tx.SQL().QueryRow(ctx, `SELECT email FROM users WHERE id = $1`, id).Scan(&key); e != nil {
 			return nil
 		}
 		out, _, e := m.win(ctx, tx, PurposeVerify, key, id, signup, "", kept{})

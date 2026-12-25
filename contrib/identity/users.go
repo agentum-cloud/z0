@@ -31,13 +31,12 @@ type User struct{ z0.Schema }
 // Actor: the id of a user is an actor's, so the API names none; the module draws it ([createUser]) and writes it as its own.
 func (User) Actor() bool { return true }
 
-// Fields: email is the address in lower case, as core keeps an Email; email_key is the match key (see [EmailKey]), the only column a lookup uses. The members of the module are
+// Fields: email is the address as [EmailKey] gives it, in lower case as core keeps an Email: what a person reads and what a login matches. The members of the module are
 // Immutable (only its actions change them) or HookSet: the marks of an administrator's action, which the Hook stamps with the instant of the request, so
 // that no body names one and no form asks for it.
 func (User) Fields() []z0.Field {
 	return []z0.Field{
-		z0.Email("email").MaxLen(maxEmail).Filter().Immutable().Comment("The address, in lower case as core keeps an Email: a flow compares it with an Email field of an app."),
-		z0.Email("email_key").MaxLen(maxEmail).Unique().Filter().Immutable().Comment("The address in lower case: what a login matches ([EmailKey]; an address it refuses is no user's)."),
+		z0.Email("email").MaxLen(maxEmail).Unique().Filter().Immutable().Comment("The address, in lower case: what the person signs in with. No two users have the same."),
 		z0.Bool("person").Default(true).Immutable().Comment("The kind of the user, set at the create and never changed: true a person, who signs in; false a client's actor (an agent, a service), which never holds a person's login (identity.can_login). The rows of user judge a create with it."),
 		z0.Time("email_verified_at").Optional().Immutable(),
 		z0.Time("disabled_at").Optional().HookSet().Comment("Set: the user cannot log in. The module's actions disable and enable set and clear it."),
@@ -87,7 +86,7 @@ const (
 func (User) Actions() []z0.Action {
 	return []z0.Action{
 		z0.Act(userActionVerifyEmail).Input("email_verified_at", "credentials_changed_at"),
-		z0.Act(userActionConfirmEmailChange).Input("email", "email_key", "email_verified_at"),
+		z0.Act(userActionConfirmEmailChange).Input("email", "email_verified_at"),
 		z0.Act(userActionConfirmAuthenticator).Comment("An authenticator was confirmed with its first code (mfa_confirmed_at follows it). The module's route POST /users/{id}/confirm_authenticator (an override, Only) and the confirmation of a login's enrolment make it; it is a fact the module checked (Confirms), so no row judges it."),
 		z0.Act(userActionRemoveAuthenticator).Comment("The authenticator was removed, against a code or a recovery code (mfa_confirmed_at follows it). The module's route POST /users/{id}/remove_authenticator (an override, Only); a fact the module checked (Confirms), so no row judges it."),
 		z0.Act(userActionBeginPasskey).Comment("A person asked for the options of a new passkey (WebAuthn Level 3 PublicKeyCredentialCreationOptionsJSON): the module's route POST /users/{id}/begin_passkey (an override, Only), judged by the rows. The challenge is bound to the user and to the session that asked."),
@@ -254,7 +253,7 @@ func wrote(tag pgconn.CommandTag, err error) error {
 // NoRestore: a user that was deleted is not restored.
 func (User) NoRestore() bool { return true }
 
-// Hook keeps what the fields cannot: an address and its key kept together on every write that sets or changes them, and a create with no credential change (Immutable lets a create set any member; mfa_confirmed_at is the database's, Generated). The rest is the engine's: the create and
+// Hook keeps what the fields cannot: an address that [EmailKey] takes, as it gives it, on every write that sets or changes one, and a create with no credential change (Immutable lets a create set any member; mfa_confirmed_at is the database's, Generated). The rest is the engine's: the create and
 // the actions are the module's alone (Only), the members of the module change only by those actions (Immutable); the last live owner is the
 // database's (the trigger users_last_owner of identity.sql), so it holds whatever Hook an application gives. An application that wraps this Hook must call it and keep its refusal.
 func (User) Hook() z0.Hook {
@@ -285,14 +284,14 @@ func (User) Hook() z0.Hook {
 				}
 				return nil
 			}
-			if rec["email"] == req.Old["email"] && rec["email_key"] == req.Old["email_key"] {
+			if rec["email"] == req.Old["email"] {
 				return nil
 			}
 		default:
 			return nil
 		}
-		if k, err := EmailKey(asString(rec["email"])); err != nil || rec["email_key"] != k {
-			return errors.New("the address of a user is not its key")
+		if k, err := EmailKey(asString(rec["email"])); err != nil || rec["email"] != k {
+			return errors.New("the address of a user is not one the module accepts")
 		}
 		return nil
 	}
@@ -321,8 +320,7 @@ func same(a, b any) bool {
 // Account is a user as the module reads it.
 type Account struct {
 	ID              string
-	Email           string
-	EmailKey        string
+	Email           string // as [EmailKey] gives it
 	EmailVerifiedAt *time.Time
 	DisabledAt      *time.Time
 	Person          bool // the kind: false for a client's actor ([Identity.CreateNonPerson])
@@ -391,7 +389,7 @@ func (m *Identity) CreateUser(ctx context.Context, email string, verified bool) 
 	if err != nil {
 		return Account{}, err
 	}
-	return m.newUser(ctx, email, key, verified, true)
+	return m.newUser(ctx, key, verified, true)
 }
 
 // CreateNonPerson makes a user who is no person and returns it: the actor of a client that signs in as itself (client_credentials, an agent or a
@@ -404,11 +402,11 @@ func (m *Identity) CreateNonPerson(ctx context.Context, email string) (Account, 
 	if err != nil {
 		return Account{}, err
 	}
-	return m.newUser(ctx, email, key, false, false)
+	return m.newUser(ctx, key, false, false)
 }
 
 // newUser makes the user through the engine, as the principal of ctx (the new user itself when ctx has none), in one Do of the module's handler.
-func (m *Identity) newUser(ctx context.Context, email, key string, verified, person bool) (Account, error) {
+func (m *Identity) newUser(ctx context.Context, key string, verified, person bool) (Account, error) {
 	newID := newUUID()
 	p, ok := z0.PrincipalFrom(ctx)
 	if !ok || p.Actor == "" {
@@ -417,7 +415,7 @@ func (m *Identity) newUser(ctx context.Context, email, key string, verified, per
 	var id string
 	var made bool
 	err := z0.Do(ctx, z0.AsHandlerFor(m.self, p), func(tx z0.Tx) (e error) {
-		id, made, e = createUser(tx, newID, email, key, verified, person, "")
+		id, made, e = createUser(tx, newID, key, verified, person, "")
 		return e
 	})
 	if err != nil {
@@ -426,7 +424,7 @@ func (m *Identity) newUser(ctx context.Context, email, key string, verified, per
 	if !made {
 		return Account{}, ErrEmailTaken
 	}
-	a := Account{ID: id, Email: key, EmailKey: key, Person: person} // core's Email keeps the address in lower case: the key is what is stored
+	a := Account{ID: id, Email: key, Person: person}
 	if verified {
 		now := z0.At(ctx)
 		a.EmailVerifiedAt = &now
@@ -440,25 +438,25 @@ func (m *Identity) newUser(ctx context.Context, email, key string, verified, per
 // verify of the address asks that client's mode again. Every sign-up through a client passes its client here, and no other path writes the column
 // (Immutable; a user made another way has none, and its verify asks no client).
 // Law: Accounts.self_has_door
-func createUser(tx z0.Tx, id, email, key string, verified, person bool, client string) (gotID string, made bool, err error) {
-	rec := map[string]any{"id": id, "email": email, "email_key": key, "person": person}
+func createUser(tx z0.Tx, id, key string, verified, person bool, client string) (gotID string, made bool, err error) {
+	rec := map[string]any{"id": id, "email": key, "person": person}
 	if verified {
 		rec["email_verified_at"] = instant(tx)
 	}
 	if client != "" {
 		rec["signup_client_id"] = client
 	}
-	return tx.CreateIfAbsentOn("user", "email_key", rec)
+	return tx.CreateIfAbsentOn("user", "email", rec)
 }
 
 // account reads the user of a key and the stored hash ("" when there is none). ok is false for no user.
 func (m *Identity) account(ctx context.Context, key string) (a Account, hash string, ok bool, err error) {
 	err = m.serializable(ctx, true, func(tx pgx.Tx) error {
 		a, hash, ok = Account{}, "", false
-		e := tx.QueryRow(ctx, `SELECT u.id, u.email, u.email_key, u.email_verified_at, u.disabled_at, u.person, identity.can_login(u.id), coalesce(p.hash, '')
+		e := tx.QueryRow(ctx, `SELECT u.id, u.email, u.email_verified_at, u.disabled_at, u.person, identity.can_login(u.id), coalesce(p.hash, '')
 			FROM users u LEFT JOIN password p ON p.user_id = u.id AND p.deleted_at IS NULL
-			WHERE u.email_key = $1 AND u.deleted_at IS NULL`, key).
-			Scan(&a.ID, &a.Email, &a.EmailKey, &a.EmailVerifiedAt, &a.DisabledAt, &a.Person, &a.canLogin, &hash)
+			WHERE u.email = $1 AND u.deleted_at IS NULL`, key).
+			Scan(&a.ID, &a.Email, &a.EmailVerifiedAt, &a.DisabledAt, &a.Person, &a.canLogin, &hash)
 		if errors.Is(e, pgx.ErrNoRows) {
 			return nil
 		}

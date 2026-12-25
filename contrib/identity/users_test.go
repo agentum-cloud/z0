@@ -70,7 +70,7 @@ func TestCreateUser(t *testing.T) {
 	m := newModule(t, newDB(t, nil), nil)
 	ctx := appCtx(m) // CreateUser writes through z0.Do: the context of the app
 	u, err := m.CreateUser(ctx, "Ann@Example.com", false)
-	if err != nil || u.ID == "" || u.EmailKey != "ann@example.com" || u.Email != "ann@example.com" { // core's Email keeps the address in lower case
+	if err != nil || u.ID == "" || u.Email != "ann@example.com" { // in lower case
 		t.Fatalf("CreateUser: %+v %v", u, err)
 	}
 	if _, err := m.CreateUser(ctx, "ann@EXAMPLE.com", false); !errors.Is(err, ErrEmailTaken) {

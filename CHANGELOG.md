@@ -12,6 +12,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - The marks of an administrator's action on a user (`disabled_at`, `sessions_valid_after`, `factors_reset_at`) and `sent_at` of an invitation are written by their Hook alone. `disable`, `enable`, `end_sessions`, `reset_factors` and `send` take no value: a body that names one is 400, where its value was thrown away. A `PATCH` of one is `generated`, no longer `immutable`.
 - An action that a `Route` serves takes no Idempotency-Key, and says so now: `idempotent` is false in its row of `z0.Operations` and `/catalogue.json`, which said true, and `key_reused` is not among its errors. A flow whose step calls one is refused when it is saved (`not_supported`); before, its run stopped with `not_allowed`. MCP's `run` refuses a `key` for one. The same holds of `retry` and `discard` of an outbox row. An override that is a `Form` is refused at the start.
 - `reset_factors` of a user needs the `If-Match` of the record, as its control and its row of the catalogue said: none, or `*`, is 428, and another version is 412. It read neither, so a press on an old page removed what the person had set up since.
+- `user` of `contrib/identity` has no `email_key` any more: it was always the same text as `email`, so a person's own account showed the address twice. `email` is unique now, and is what a login matches; a row, a filter or a query that named `email_key` names `email`. `Account` has no `EmailKey`; the function `identity.EmailKey` stays.
 - `run` of `@agentum-cloud/z0-sdk` throws `SentOnceError` when a draft is sent a second time to a control that takes no key, unless the first was refused (a 4xx), which did nothing.
 
 ### Added
@@ -70,6 +71,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Database
 
+- The next `migrate diff` of an app with `contrib/identity` drops the column `users.email_key` with its unique index and makes one on `users.email`.
 - The next `migrate diff` makes the extension `pg_trgm` and replaces the index of each searched field; the role that applies it needs `CREATE` on the database. The new index is built `CONCURRENTLY`. An app with no `Search()` has nothing to do.
 - The default fold of a search no longer ends with the composed form of Unicode (NFC), so a stored fold of a Korean text, or of a text with some vowel signs of Bengali, Tamil, Malayalam, Sinhala, Odia and a few older scripts, is the old one, and a search does not find it. If you have such texts and no `WithSearchFold`, call `App.RefoldSearch(ctx, resource)` once for each resource with a `Search()` field, when every replica runs the new release. Other texts fold as before, and so does the function `fold` of the rules and the flows.
 

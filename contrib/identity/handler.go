@@ -149,7 +149,7 @@ func (m *Identity) signup(w http.ResponseWriter, r *http.Request) {
 			if m.provider() {
 				door = s.ClientID
 			}
-			if id, made, e = createUser(tx, newID, s.Email, key, false, true, door); e != nil {
+			if id, made, e = createUser(tx, newID, key, false, true, door); e != nil {
 				return e
 			}
 		}

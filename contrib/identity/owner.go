@@ -62,7 +62,7 @@ FROM users u WHERE u.deleted_at IS NULL AND `
 // warning: an actor of another verifier, or a typo. No user can later take such an id (every create mints its own).
 func (m *Identity) resolveOwner(tx z0.Tx, key string) (string, error) {
 	address := strings.Contains(key, "@")
-	cond := "u.email_key = $1"
+	cond := "u.email = $1"
 	switch {
 	case address:
 	case uuidShaped(key): // by the primary key: no scan of users, no relation-wide SIREAD lock
@@ -75,7 +75,7 @@ func (m *Identity) resolveOwner(tx z0.Tx, key string) (string, error) {
 	err := tx.SQL().QueryRow(tx.Context(), ownerQuery+cond, key, m.idle(tx.Context())).Scan(&id, &disabled, &machine, &unverified, &held)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows) && address:
-		id, made, err := createUser(tx, newUUID(), key, key, false, true, "")
+		id, made, err := createUser(tx, newUUID(), key, false, true, "")
 		if err == nil && !made {
 			err = ErrEmailTaken
 		}

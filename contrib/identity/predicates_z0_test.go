@@ -97,7 +97,7 @@ func TestAnInvitationKeepsOnlyAVerifiedUsersFactor(t *testing.T) {
 		t.Fatal(c)
 	}
 	var unverified string
-	if err := r.pool.QueryRow(context.Background(), `SELECT id::text FROM users WHERE email_key = 'unv@example.com'`).Scan(&unverified); err != nil {
+	if err := r.pool.QueryRow(context.Background(), `SELECT id::text FROM users WHERE email ='unv@example.com'`).Scan(&unverified); err != nil {
 		t.Fatal(err)
 	}
 	factor := func(uid string) int { // whether the factor is on, its row and its unused codes

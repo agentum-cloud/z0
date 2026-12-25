@@ -391,7 +391,7 @@ func TestGO1TheOwnerSetIsReadByIDNeverByAddress(t *testing.T) {
 	if got := ownerText(t, d.pool, `SELECT ids FROM z0_owner`); got != `["`+ann+`"]` {
 		t.Errorf("the ids of the set: %s, want ann's", got)
 	}
-	d.sql(t, `UPDATE users SET email = 'ann.new@example.com', email_key = 'ann.new@example.com' WHERE id = $1`, ann)
+	d.sql(t, `UPDATE users SET email = 'ann.new@example.com' WHERE id = $1`, ann)
 	verifiedLogin(t, d, d.tokRig, annMail)
 	newcomer := liveID(t, d.pool, annMail)
 	if c, out := userAct(t, d.tokRig, carolTok, ann, "disable"); !lastOwnerAnswer(c, out) {

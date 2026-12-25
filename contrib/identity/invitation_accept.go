@@ -142,7 +142,7 @@ func (m *Identity) accept(w http.ResponseWriter, r *http.Request, in acceptIn) {
 		}
 		first := false // this accept is the first proof of the address
 		// Law: Invite.accept_no_role
-		got, made, e := createUser(tx, newUUID(), email, key, true, true, "")
+		got, made, e := createUser(tx, newUUID(), key, true, true, "")
 		if e != nil {
 			return e
 		}

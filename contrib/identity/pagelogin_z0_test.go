@@ -521,7 +521,7 @@ func TestEachEndOfASessionEndsItsPages(t *testing.T) {
 		p.sql(t, `DELETE FROM attempt`)
 		id, _ := p.user(t, fmt.Sprintf("m%d@example.com", i))
 		email := "u" + id[:8] + "@example.com"
-		p.sql(t, `UPDATE users SET email = $2, email_key = $2 WHERE id = $1`, id, email)
+		p.sql(t, `UPDATE users SET email = $2 WHERE id = $1`, id, email)
 		b := p.signedIn(t, email)
 		b.in(t, "before: "+e.name)
 		e.end(t, b, id)

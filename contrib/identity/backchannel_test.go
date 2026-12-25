@@ -422,7 +422,7 @@ func TestATokenIDIsThePrimaryKey(t *testing.T) {
 		t.Fatalf("token.id is not the primary key (%d)", n)
 	}
 	uid := newUUID()
-	exec(t, pool, `INSERT INTO users (id, version, created_at, updated_at, email, email_key, person) VALUES ($1, 1, now(), now(), 'pk@example.com', 'pk@example.com', true)`, uid)
+	exec(t, pool, `INSERT INTO users (id, version, created_at, updated_at, email, person) VALUES ($1, 1, now(), now(), 'pk@example.com', true)`, uid)
 	ins := `INSERT INTO token (id, digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at)
 		VALUES ('00000000-0000-4000-8000-00000000c0de', encode(sha256(gen_random_uuid()::text::bytea), 'hex'), 'refresh', gen_random_uuid()::text, $1, '', '', now(), '', now() + interval '1 hour')`
 	exec(t, pool, ins, uid)

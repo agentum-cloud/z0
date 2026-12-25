@@ -35,10 +35,7 @@ func webSeed(t *testing.T) []byte {
 			{"key":"persons-open","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}]`,
 		"oauth_grant": `[{"key":"second-factor","when":{"all":[{"field":"$request.action","eq":"list"},{"field":"$request.amr","lacks":"mfa"}]},"then":{"effect":"deny"}},
 			{"key":"persons-list","when":{"all":[{"field":"$request.action","eq":"list"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}]`,
-		// the match key of the address says nothing to a person, so the row that shows the accounts leaves it out
-		"user": `[{"key":"persons-read-accounts","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow",
-				"fields":["email","person","email_verified_at","disabled_at","mfa_confirmed_at","recovery_codes_left","authenticator_confirm_until","authenticator_locked_until",
-				"credentials_changed_at","sessions_valid_after","factors_reset_at","display_name"]}},
+		"user": `[{"key":"persons-read-accounts","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}},
 			{"key":"persons-run-accounts","when":{"all":[{"field":"$request.action","in":["disable","end_sessions","reset_factors"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}},
 			{"key":"persons-enable-accounts","when":{"all":[{"field":"$request.action","eq":"enable"},{"field":"$old.disabled_at","ne":null},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}]`,
 	}
@@ -146,8 +143,8 @@ func people(t *testing.T, pool *pgxpool.Pool, base string, sent *sync.Map) z0.Op
 		answer(w, r, func(ctx context.Context) (id string, err error) {
 			email := r.URL.Query().Get("email")
 			err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-				if e := tx.QueryRow(ctx, `INSERT INTO users (id, version, created_at, updated_at, email, email_key, email_verified_at, person)
-					VALUES (gen_random_uuid(), 1, now(), now(), $1, $1, now(), true) RETURNING id::text`, email).Scan(&id); e != nil {
+				if e := tx.QueryRow(ctx, `INSERT INTO users (id, version, created_at, updated_at, email, email_verified_at, person)
+					VALUES (gen_random_uuid(), 1, now(), now(), $1, now(), true) RETURNING id::text`, email).Scan(&id); e != nil {
 					return e
 				}
 				if _, e := tx.Exec(ctx, `INSERT INTO password (user_id, hash, changed_at) VALUES ($1, $2, now())`, id, userHash); e != nil {

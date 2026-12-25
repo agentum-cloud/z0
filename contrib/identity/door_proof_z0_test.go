@@ -182,7 +182,7 @@ func TestVerifyAsksTheClientAgain(t *testing.T) {
 	if c, ans := r.prove(t, s(out, "challenge"), "bob@example.com", "verify", code, ""); c != 401 {
 		t.Errorf("the verify of a password sign-up after the client was closed: %d %v, want 401", c, ans)
 	}
-	if n := r.count(t, `SELECT count(*) FROM users WHERE email_key = 'bob@example.com' AND email_verified_at IS NULL`); n != 1 {
+	if n := r.count(t, `SELECT count(*) FROM users WHERE email ='bob@example.com' AND email_verified_at IS NULL`); n != 1 {
 		t.Error("the refused verify verified the address")
 	}
 }
@@ -199,7 +199,7 @@ func TestEachSignupThroughAClientKeepsItsDoorAndAnAdminsAccountVerifies(t *testi
 	door := func(email string) string {
 		t.Helper()
 		var c string
-		if err := r.pool.QueryRow(context.Background(), `SELECT coalesce(signup_client_id, '') FROM users WHERE email_key = $1`, email).Scan(&c); err != nil {
+		if err := r.pool.QueryRow(context.Background(), `SELECT coalesce(signup_client_id, '') FROM users WHERE email =$1`, email).Scan(&c); err != nil {
 			t.Fatal(err)
 		}
 		return c
@@ -234,7 +234,7 @@ func TestEachSignupThroughAClientKeepsItsDoorAndAnAdminsAccountVerifies(t *testi
 	if c, ans := r.prove(t, s(out, "challenge"), email, "verify", r.mails.next(t).Code, ""); c != 200 {
 		t.Errorf("the verify of an administrator's account, every client closed: %d %v, want 200", c, ans)
 	}
-	if n := r.count(t, `SELECT count(*) FROM users WHERE email_key = '`+email+`' AND email_verified_at IS NOT NULL`); n != 1 {
+	if n := r.count(t, `SELECT count(*) FROM users WHERE email ='`+email+`' AND email_verified_at IS NOT NULL`); n != 1 {
 		t.Error("the verify did not verify the address")
 	}
 }
@@ -264,7 +264,7 @@ func TestAResendAfterThePruneStillAsksTheClient(t *testing.T) {
 	if n := r.count(t, `SELECT count(*) FROM otp WHERE email = '`+email+`'`); n != 0 {
 		t.Fatalf("%d codes of the address after the prune, want none kept", n)
 	}
-	if n := r.count(t, `SELECT count(*) FROM users WHERE email_key = '`+email+`' AND signup_client_id = 'm-pruned'`); n != 1 {
+	if n := r.count(t, `SELECT count(*) FROM users WHERE email ='`+email+`' AND signup_client_id = 'm-pruned'`); n != 1 {
 		t.Fatalf("the user's row does not hold the door the sign-up came through (%d)", n)
 	}
 	c, out, _ := r.do(t, "POST", "/auth/otp", "", jsonOf(map[string]string{"email": email, "purpose": "verify"}))
@@ -275,7 +275,7 @@ func TestAResendAfterThePruneStillAsksTheClient(t *testing.T) {
 	if c, ans := r.prove(t, s(out, "challenge"), email, "verify", code, ""); c != 401 {
 		t.Errorf("the verify of a code sent again after the prune, the client closed: %d %v, want 401", c, ans)
 	}
-	if n := r.count(t, `SELECT count(*) FROM users WHERE email_key = '`+email+`' AND email_verified_at IS NULL`); n != 1 {
+	if n := r.count(t, `SELECT count(*) FROM users WHERE email ='`+email+`' AND email_verified_at IS NULL`); n != 1 {
 		t.Error("the refused verify verified the address")
 	}
 }
@@ -343,7 +343,7 @@ func TestACutOrAPasswordChangeStillAsksTheClientOfTheSignup(t *testing.T) {
 			if c, ans := r.prove(t, s(out, "challenge"), email, "verify", code, ""); c != 401 {
 				t.Errorf("the verify of a code sent again after the %s, the client closed: %d %v, want 401", cut, c, ans)
 			}
-			if n := r.count(t, `SELECT count(*) FROM users WHERE email_key = '`+email+`' AND email_verified_at IS NULL`); n != 1 {
+			if n := r.count(t, `SELECT count(*) FROM users WHERE email ='`+email+`' AND email_verified_at IS NULL`); n != 1 {
 				t.Error("the refused verify verified the address")
 			}
 		})

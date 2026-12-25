@@ -269,5 +269,5 @@ func TestIdPSignupVerifyRace(t *testing.T) {
 // userCount counts the live users of an address.
 func (r *tokRig) userCount(t *testing.T, email string) int {
 	t.Helper()
-	return r.count(t, `SELECT count(*) FROM users WHERE email_key = '`+email+`' AND deleted_at IS NULL`)
+	return r.count(t, `SELECT count(*) FROM users WHERE email ='`+email+`' AND deleted_at IS NULL`)
 }

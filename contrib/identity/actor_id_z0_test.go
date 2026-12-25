@@ -35,8 +35,8 @@ func TestUserAndKeyTakeNoChosenID(t *testing.T) {
 		t.Errorf("the user is not made as itself: %d", n)
 	}
 	for _, c := range []struct{ path, body string }{
-		{"/users", `{"id":"` + chosen + `","email":"eve@example.com","email_key":"eve@example.com"}`},
-		{"/users", `{"id":"` + id + `","email":"eve@example.com","email_key":"eve@example.com"}`}, // the id of an existing user
+		{"/users", `{"id":"` + chosen + `","email":"eve@example.com"}`},
+		{"/users", `{"id":"` + id + `","email":"eve@example.com"}`}, // the id of an existing user
 		{"/api_keys", `{"id":"` + chosen + `","name":"k","actor_id":"` + id + `","scopes":"x","audience":"y"}`},
 	} {
 		code, out, _ := r.do(t, "POST", c.path, access, c.body)
@@ -52,12 +52,12 @@ func TestUserAndKeyTakeNoChosenID(t *testing.T) {
 	ctx := r.app.Context(context.Background())
 	as := z0.As(z0.Principal{Actor: id, Kind: z0.KindPerson})
 	userRec := func() map[string]any {
-		return map[string]any{"id": chosen, "email": "eve@example.com", "email_key": "eve@example.com"}
+		return map[string]any{"id": chosen, "email": "eve@example.com"}
 	}
 	for name, f := range map[string]func(z0.Tx) error{
 		"user Create": func(tx z0.Tx) error { _, err := tx.Create("user", userRec()); return err },
 		"user CreateIfAbsent": func(tx z0.Tx) error {
-			_, _, err := tx.CreateIfAbsentOn("user", "email_key", userRec())
+			_, _, err := tx.CreateIfAbsentOn("user", "email", userRec())
 			return err
 		},
 		"api_key Create": func(tx z0.Tx) error {

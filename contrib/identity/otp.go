@@ -85,7 +85,7 @@ SELECT email FROM users WHERE id = $1::uuid`
 // reset, any), or none, in the same one statement. It returns the user and the address to mail, NULL for none. It keeps no pair and no client: a
 // resend links nobody, and the verify of a user who signed up through a client asks that client's mode again from the user's row (signup_client_id).
 const otpSQL = `
-WITH u AS (SELECT id, email FROM users WHERE email_key = $3 AND deleted_at IS NULL AND identity.can_login(id)
+WITH u AS (SELECT id, email FROM users WHERE email = $3 AND deleted_at IS NULL AND identity.can_login(id)
            AND ($4::text = 'reset' OR email_verified_at IS NULL))
 INSERT INTO otp (id_digest, code_digest, user_id, email, purpose, expires_at, created_at)
 SELECT $1, $2, (SELECT id FROM u), $3, $4::text,

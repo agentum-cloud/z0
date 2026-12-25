@@ -12,7 +12,6 @@ CREATE TABLE "users" (
   "deleted_at" timestamptz NULL,
   "deleted_by" text NULL,
   "email" text NOT NULL,
-  "email_key" text NOT NULL,
   "person" boolean NOT NULL,
   "email_verified_at" timestamptz NULL,
   "disabled_at" timestamptz NULL,
@@ -27,7 +26,7 @@ CREATE TABLE "users" (
   PRIMARY KEY ("id")
 );
 
-CREATE UNIQUE INDEX "users_email_key_key" ON "users" ("email_key") WHERE (deleted_at IS NULL);
+CREATE UNIQUE INDEX "users_email_key" ON "users" ("email") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "users_created_at_id_idx" ON "users" ("created_at", "id") WHERE (deleted_at IS NULL);
 
