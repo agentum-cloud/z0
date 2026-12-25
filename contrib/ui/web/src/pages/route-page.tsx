@@ -8,6 +8,7 @@ import { Notice } from '../components/notice'
 import { Button } from '../components/ui/button'
 import type { MenuConfig, UIConfig } from '../config'
 import { t } from '../i18n'
+import { viewsOf } from '../registry'
 import { PrefixContext, type Route, navigate, toHref } from '../router'
 import { List } from '../views/List'
 import { Record } from '../views/Record'
@@ -27,10 +28,15 @@ export function RoutePage({ route, config, menus, listTitle, oneOf }: RoutePageP
   switch (route.kind) {
     case 'home':
       return <Home config={config} menus={menus} />
-    case 'list':
+    case 'list': {
+      const { list: Own } = viewsOf(route.plural)
+      if (Own !== undefined) return <Own plural={route.plural} title={listTitle(route.plural)} />
       return <List key={route.plural} plural={route.plural} title={listTitle(route.plural)} one={oneOf(route.plural)} />
-    case 'record':
-      return <Record plural={route.plural} id={route.id} title={listTitle(route.plural)} />
+    }
+    case 'record': {
+      const { record: Own = Record, under = route.plural } = viewsOf(route.plural)
+      return <Own key={route.plural} plural={route.plural} id={route.id} title={listTitle(under)} />
+    }
     case 'new':
       return <New key={route.plural} plural={route.plural} title={listTitle(route.plural)} one={oneOf(route.plural)} />
     case 'edit':

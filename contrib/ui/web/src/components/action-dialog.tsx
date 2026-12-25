@@ -21,6 +21,7 @@ import { LostText } from './lost-text'
 import { ProblemPanel } from './problem'
 import { Question, type Saying } from './question'
 import { Refused } from './refused'
+import { RuleDifference } from './rule'
 import { Toasts } from './toasts'
 import { AlertDialog, AlertDialogAction, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from './ui/alert-dialog'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog'
@@ -121,7 +122,7 @@ function ActionFormDialog({ job }: { job: Job }) {
       >
         <DialogHeader className="min-w-0 text-left">
           <DialogTitle className="min-w-0 leading-snug wrap-anywhere">
-            <bdi>{action.control.high_impact === true ? t('action.ask', { action: action.label, name: clip(name, IN_TITLE) }) : t('action.verb', { action: action.label, name: clip(name, IN_TITLE) })}</bdi>
+            <bdi>{action.says?.title ?? t(action.control.high_impact === true ? 'action.ask' : 'action.verb', { action: action.label, name: clip(name, IN_TITLE) })}</bdi>
           </DialogTitle>
         </DialogHeader>
         <Form
@@ -134,6 +135,7 @@ function ActionFormDialog({ job }: { job: Job }) {
           control={action.control}
           again={(now) => actionsOf(now).find((one) => one.name === action.name)?.control}
           word={verb(action, name)}
+          makes={action.makes}
           away={action.label === dismiss ? t('action.back') : dismiss}
           inDialog
           onDone={(now) => {
@@ -196,14 +198,21 @@ function ShownOnce() {
   )
 }
 
-const verb = (action: Action, name: string): string => t('action.verb', { action: action.label, name: clip(name, ON_BUTTON) })
+const verb = (action: Action, name: string): string => action.says?.yes ?? t('action.verb', { action: action.label, name: clip(name, ON_BUTTON) })
 
 function asking(job: Job, go: (job: Job) => void): Saying {
   const { action, name, target } = job
   const dismiss = t('action.dismiss')
   return {
-    title: t('action.ask', { action: action.label, name: clip(name, IN_TITLE) }),
-    body: consequences(action, target.fields, target.doc).map((line) => <p key={line}>{line}</p>),
+    title: action.says?.title ?? t('action.ask', { action: action.label, name: clip(name, IN_TITLE) }),
+    body: (
+      <>
+        {consequences(action, target.fields, target.doc).map((line) => (
+          <p key={line}>{line}</p>
+        ))}
+        {action.says?.change !== undefined && <RuleDifference {...action.says.change} />}
+      </>
+    ),
     // an action may be called "Cancel" too, and two buttons that begin with one word are a trap
     away: action.label === dismiss ? t('action.back') : dismiss,
     next: {

@@ -84,6 +84,9 @@ function ActionMenu({ target, actions, edit, running, label, size, variant, clas
   )
 }
 
+/** The bar of a phone: at the foot of the window, where a thumb is, over the page that goes under it. */
+export const FOOT = 'sticky bottom-0 z-10 -mx-4 -mb-4 border-t bg-background px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:-mx-6 md:-mb-6 md:px-6'
+
 /** The most actions that have a button of their own on a record; what takes the record away never has one. */
 const BUTTONS = 2
 
@@ -96,7 +99,7 @@ export function RecordActions({ target, bar }: { target: Target; bar: boolean })
   const first = actions.filter((action) => !action.removes).slice(0, BUTTONS)
   const rest = actions.filter((action) => !first.includes(action))
   return (
-    <div data-over={bar} className={cn('flex items-center gap-2', bar && 'sticky bottom-0 z-10 -mx-4 mt-auto -mb-4 border-t bg-background px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:-mx-6 md:-mb-6 md:px-6')}>
+    <div data-over={bar} className={cn('flex items-center gap-2', bar && [FOOT, 'mt-auto'])}>
       {first.map((action, i) => {
         const own = running?.action.name === action.name
         return (

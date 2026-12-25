@@ -456,6 +456,9 @@ describe('an action whose route takes no key', () => {
     ['the commit was lost', () => problemOf(503, 'Service Unavailable', 'x', 'outcome_unknown')],
     ['the connection was cut', () => { throw new TypeError('Failed to fetch') }],
     ['a gateway answered', () => ({ status: 502, body: 'Bad Gateway' })],
+    ['something in front of the service refused, with no code of the service', () => ({ status: 429, body: { error: 'slow down' } })],
+    ['the same with a request it says is bad', () => ({ status: 400, body: { status: 400, title: 'Bad Request' } })],
+    ['the time ran out', () => problemOf(408, 'Request Timeout', 'x', 'request_timeout')],
   ]
   const ask = async () => {
     await choose('More actions', 'Reset factors…')
@@ -571,7 +574,7 @@ describe('when the service refuses', () => {
       return { status: 404, body: 'Not Found' }
     }, { read: () => { if (lost) throw new TypeError('Failed to fetch'); return order } })
     await press('Pay')
-    expect(await said()).toContain('Not done: Pay SO-1')
+    expect(await said()).toContain('We do not know whether it was done') // (it says nothing of the write either: it may have passed it on)
     expect(screen.getByRole('heading', { level: 1, hidden: true }).textContent).toBe('SO-1')
     cleanup()
 

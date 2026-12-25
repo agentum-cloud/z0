@@ -16,6 +16,8 @@ interface ShellProps {
   menus: readonly MenuConfig[]
   /** The path of the page shown, under the prefix. */
   path: string
+  /** The path the menu shows as the place of the page, when that is another. */
+  place?: string | undefined
   trail: Trail
   children: ReactNode
 }
@@ -27,7 +29,7 @@ const WIDE = 944
  * The frame of every screen: a skip link first, the menu (a sidebar that folds to icons, or a sheet on a phone), a header and the page. It decides
  * nothing about who may open what: the menu is what the config offers, a page that is not in it still draws, and the API answers for it.
  */
-export function Shell({ config, menus, path, trail, children }: ShellProps) {
+export function Shell({ config, menus, path, place = path, trail, children }: ShellProps) {
   const way = (href: string | undefined) => (href !== undefined && isAppPath(href) ? href : undefined)
   return (
     <BreakpointContext value={config.breakpoint}>
@@ -37,7 +39,7 @@ export function Shell({ config, menus, path, trail, children }: ShellProps) {
         </a>
         {/* the landmark alone: `contents` leaves the layout to the parts in it */}
         <aside aria-label={t('shell.sidebar')} className="contents">
-          <AppSidebar name={config.name} user={config.user} account={way(config.account)} logout={way(config.logout)} menus={menus} path={path} />
+          <AppSidebar name={config.name} user={config.user} account={way(config.account)} logout={way(config.logout)} menus={menus} path={place} />
         </aside>
         <Content path={path} trail={trail}>
           {children}

@@ -7,6 +7,7 @@ import type { UIConfig } from './config'
 import { t } from './i18n'
 import { passHeldKeysOver } from './lib/held-keys'
 import { passSecondPressOver } from './lib/second-press'
+import { MeContext } from './logic/actors'
 import { HypermediaContext, markedAs } from './logic/client'
 import { PersonContext, dropDraftOfOthers } from './logic/drafts'
 import { words } from './logic/fields'
@@ -14,6 +15,7 @@ import { LoginContext } from './logic/step-up'
 import { type Said, TitleContext } from './logic/title'
 import { type Visit, visitOf } from './logic/visit'
 import { RoutePage } from './pages/route-page'
+import { viewsOf } from './registry'
 import { PrefixContext, type Route, appPath, matchRoute, onPersonsStep, useLocation } from './router'
 import { type Transport, createHypermedia, createTransport } from './sdk'
 import type { Trail } from './shell/content'
@@ -27,6 +29,7 @@ import { Shell } from './shell/shell'
 export function App({ config, transport }: { config: UIConfig; transport?: Transport | undefined }) {
   const hm = useMemo(() => createHypermedia(markedAs(config.user.mark, transport ?? createTransport({ baseUrl: config.api }))), [config.api, config.user.mark, transport])
   const menus = useMemo(() => cleanMenu(config.prefix, config.menus), [config.prefix, config.menus])
+  const me = useMemo(() => ({ id: config.user.id, lists: new Set(menus.flatMap((menu) => menu.links.map((link) => link.path))) }), [config.user.id, menus])
   const address = useLocation().split('?', 1)[0] ?? ''
   const path = appPath(address, config.prefix)
   const route = path === undefined ? ({ kind: 'missing' } as const) : matchRoute(path, config.pages.map((page) => page.path))
@@ -51,16 +54,24 @@ export function App({ config, transport }: { config: UIConfig; transport?: Trans
         <PersonContext value={config.user.mark}>
           <LoginContext value={config.login}>
             <TitleContext value={setSaid}>
-              <Shell config={config} menus={menus} path={path ?? ''} trail={trail}>
-                <RoutePage route={route} config={config} menus={menus} listTitle={listTitle} oneOf={oneOf} />
-                <ActionOutcomes />
-              </Shell>
+              <MeContext value={me}>
+                <Shell config={config} menus={menus} path={path ?? ''} place={placeOf(route)} trail={trail}>
+                  <RoutePage route={route} config={config} menus={menus} listTitle={listTitle} oneOf={oneOf} />
+                  <ActionOutcomes />
+                </Shell>
+              </MeContext>
             </TitleContext>
           </LoginContext>
         </PersonContext>
       </HypermediaContext>
     </PrefixContext>
   )
+}
+
+/** Where the menu shows a record that is under another list than its own (registry.ts). */
+function placeOf(route: Route): string | undefined {
+  const under = route.kind === 'record' ? viewsOf(route.plural).under : undefined
+  return route.kind === 'record' && under !== undefined ? `/${under}/${route.id}` : undefined
 }
 
 function trailOf(route: Route, listTitle: (plural: string) => string, record: string | undefined, last: Visit['last']): Trail {
@@ -71,8 +82,10 @@ function trailOf(route: Route, listTitle: (plural: string) => string, record: st
       return { title: listTitle(route.plural) }
     case 'record':
     case 'new':
-    case 'edit':
-      return { title: record ?? t(route.kind === 'new' ? 'form.new-short' : 'record.untitled'), parent: { path: `/${route.plural}`, ...last.get(`/${route.plural}`), title: listTitle(route.plural) } }
+    case 'edit': {
+      const { under = route.plural } = viewsOf(route.plural)
+      return { title: record ?? t(route.kind === 'new' ? 'form.new-short' : 'record.untitled'), parent: { path: `/${under}`, ...last.get(`/${under}`), title: listTitle(under) } }
+    }
     default:
       return { title: t('page.missing') }
   }

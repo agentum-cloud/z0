@@ -11,7 +11,7 @@ import { toast } from 'sonner'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import { useIsMobile } from '../lib/use-mobile'
-import { differences } from '../logic/actions'
+import { type Action, differences } from '../logic/actions'
 import { useHypermedia } from '../logic/client'
 import { PersonContext, draftOf, dropDraft, isHidden, keepDraft } from '../logic/drafts'
 import { clip, fieldLabel, fieldOf } from '../logic/fields'
@@ -19,6 +19,7 @@ import { type Held, type Operation, type Values, bodyOf, changedIn, join, placed
 import { type Sent, isAgain, runnerOf } from '../logic/run'
 import { guardLeaving } from '../router'
 import { type Control, type Doc, type FieldDoc, type WriteMethod, link } from '../sdk'
+import { FOOT } from './actions'
 import { type Clash, FormField } from './form-field'
 import { type FormNotice, NoticeOfForm, keepsWhatWasTyped } from './form-notice'
 import { LostText } from './lost-text'
@@ -43,6 +44,8 @@ interface FormProps {
   /** The button that sends it, and the one that sends it and begins the next (of a new record). */
   word: string
   another?: string
+  /** What is sent is another record, which holds what the form asks (a request for an approval). */
+  makes?: Action['makes']
   /** The button that puts it away. */
   away: string
   inDialog?: boolean
@@ -52,9 +55,6 @@ interface FormProps {
   /** What is said before anything is asked. */
   children?: ReactNode
 }
-
-/** The foot of the page, where the buttons stay in reach however long the form is (as those of a record on a phone, components/actions.tsx). */
-const FOOT = 'max-w-none! sticky bottom-0 z-10 -mx-4 -mb-4 border-t bg-background px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:-mx-6 md:-mb-6 md:px-6'
 
 interface SendButtonProps extends Pick<ComponentProps<typeof Button>, 'size' | 'variant' | 'className' | 'children' | 'aria-label'> {
   /** It takes no press: the form is on its way, or has only just opened, or is not offered any more. */
@@ -92,7 +92,7 @@ interface Start {
 
 const clashesOf = (theirs: Values, mine: Values): Readonly<Record<string, Clash>> => Object.fromEntries(Object.entries(theirs).map(([name, held]) => [name, { theirs: held, mine: mine[name] ?? '' }]))
 
-export function Form({ draft, operation, name = '', fields, doc, shown = fields, control, again, word, another, away, inDialog = false, onDone, onAway, children }: FormProps) {
+export function Form({ draft, operation, name = '', fields, doc, shown = fields, control, again, word, another, makes, away, inDialog = false, onDone, onAway, children }: FormProps) {
   const runner = runnerOf(useHypermedia())
   const person = use(PersonContext)
   const phone = useIsMobile()
@@ -269,9 +269,10 @@ export function Form({ draft, operation, name = '', fields, doc, shown = fields,
       say({ kind: 'nothing' })
       return
     }
-    const body = bodyOf(operation, slots, first, values, at.doc)
+    const given = bodyOf(operation, slots, first, values, at.doc)
+    const body = makes?.wrap === undefined ? given : makes.wrap(given)
     setNotice(undefined)
-    const ending = await runner.write({ control: at.control, body, sent, hidden: changed.some(isHidden), confirmed: true, doc: at.doc })
+    const ending = await runner.write({ control: at.control, body, sent, hidden: changed.some(isHidden), confirmed: true, ...(makes === undefined ? { doc: at.doc } : {}) })
     if (ending.done) {
       done(ending.now, more)
       return
@@ -293,7 +294,7 @@ export function Form({ draft, operation, name = '', fields, doc, shown = fields,
       }
     }
     if (trouble.kind === 'lost') setAt({ doc: at.doc, control: undefined }) // it is not sent from here again: it went with no key, and may have been done
-    const { at: faults, rest } = placed(slots, trouble.problem)
+    const { at: faults, rest } = placed(slots, trouble.problem, makes?.within)
     for (const [field, message] of faults) setError(field, { type: 'server', message })
     if (faults.size === 0 || rest.length > 0) say({ kind: 'trouble', trouble, rest })
     else point(slots.find(({ field }) => faults.has(field.name))?.field.name)
@@ -410,7 +411,8 @@ export function Form({ draft, operation, name = '', fields, doc, shown = fields,
             ))}
           </FieldGroup>
         </div>
-        <div data-over={!inDialog} className={cn('mt-auto flex flex-wrap items-center gap-2', inDialog ? 'flex-row-reverse' : FOOT)}>
+        {/* (at the foot of the page, where the buttons stay in reach however long the form is) */}
+        <div data-over={!inDialog} className={cn('mt-auto flex flex-wrap items-center gap-2', inDialog ? 'flex-row-reverse' : ['max-w-none!', FOOT])}>
           {!isLost && (
             <SendButton
               size={size}

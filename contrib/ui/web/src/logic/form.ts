@@ -358,10 +358,12 @@ interface Placed {
 }
 
 /** The faults of a refusal, each at its field; one inside a value (`/data/a`) is at the field that holds it, and says where. */
-export function placed(slots: readonly Slot[], problem: Problem): Placed {
+export function placed(slots: readonly Slot[], problem: Problem, within = ''): Placed {
   const at = new Map<string, string>()
   const rest: string[] = []
-  for (const one of problem.errors ?? []) {
+  for (const sent of problem.errors ?? []) {
+    // (`within` is where in the body the fields are, when they are not the body itself)
+    const one = within !== '' && sent.field?.startsWith(`${within}/`) === true ? { ...sent, field: sent.field.slice(within.length) } : sent
     const slot = slots.find(({ why, field }) => why === undefined && (one.field === pointer(field.name) || one.field?.startsWith(`${pointer(field.name)}/`) === true))
     if (slot === undefined) rest.push(one.detail)
     else {

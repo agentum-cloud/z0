@@ -105,7 +105,7 @@ func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Req
 	c := u.config                                   // a copy: the menu is this person's, and the next request starts from the same config
 	if p, ok := z0.PrincipalFrom(r.Context()); ok { // a page is never reached without one
 		c.User = userOf(p)
-		c.User.Mark = markOf(p)
+		c.User.ID, c.User.Mark = p.Actor, markOf(p)
 		c.Menus = menusAs(r.Context(), p, slices.Concat(u.entries, system(r)), z0.Allowed)
 	}
 	doc, err := marshalConfig(c)

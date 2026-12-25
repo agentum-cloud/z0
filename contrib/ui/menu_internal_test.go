@@ -112,9 +112,19 @@ func TestTheSystemGroupIsWhatTheAppServesAndNewWasNotGiven(t *testing.T) {
 	if got := system(r); len(got) != 0 || len(record.rows) != 1 {
 		t.Errorf("an answer that is no entry gave %+v and the log %q; want no group and one warning", got, record.rows)
 	}
-	answer = `{"_links":{"item":[{"name":"own_row","href":"/base/own_rows"},{"name":"ui_theme","href":"/base/ui_themes"},{"name":"decision_version","href":"/base/decision_versions"}]}}`
+	// what waits for a person and what they may do come first, and what is read on the page of another is not there
+	answer = `{"_links":{"item":[{"name":"own_row","href":"/base/own_rows"},{"name":"ui_theme","href":"/base/ui_themes"},{"name":"api_key","href":"/base/api_keys"},
+		{"name":"approval","href":"/base/approvals"},{"name":"approval_request","href":"/base/approval_requests"},{"name":"decision","href":"/base/decisions"},{"name":"decision_version","href":"/base/decision_versions"},
+		{"name":"flow","href":"/base/flows"},{"name":"flow_run","href":"/base/flow_runs"},{"name":"flow_scan","href":"/base/flow_scans"},{"name":"flow_step","href":"/base/flow_steps"},{"name":"flow_task","href":"/base/flow_tasks"},
+		{"name":"flow_version","href":"/base/flow_versions"},{"name":"flow_wait","href":"/base/flow_waits"},{"name":"setting","href":"/base/settings"}]}}`
 	want := []menuEntry{
-		{resource: "decision_version", system: true, link: linkConfig{Path: "/decision_versions", Label: "Decision versions", One: "decision version"}},
+		{resource: "approval_request", system: true, link: linkConfig{Path: "/approval_requests", Label: "Approvals", One: "request for approval"}},
+		{resource: "decision", system: true, link: linkConfig{Path: "/decisions", Label: "Rules", One: "rule"}},
+		{resource: "flow", system: true, link: linkConfig{Path: "/flows", Label: "Flows", One: "flow"}},
+		{resource: "flow_run", system: true, link: linkConfig{Path: "/flow_runs", Label: "Flow runs", One: "flow run"}},
+		{resource: "setting", system: true, link: linkConfig{Path: "/settings", Label: "Settings", One: "setting"}},
+		{resource: "api_key", system: true, link: linkConfig{Path: "/api_keys", Label: "API keys", One: "API key"}},
+		{resource: "flow_task", system: true, link: linkConfig{Path: "/flow_tasks", Label: "Flow tasks", One: "flow task"}},
 		{resource: "ui_theme", system: true, link: linkConfig{Path: "/ui_themes", Label: "Themes", One: "theme"}},
 	}
 	for range 3 {

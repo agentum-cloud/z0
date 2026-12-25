@@ -11,8 +11,8 @@ import { reloadToSignIn } from './reload'
 
 export type Loaded<T> =
   | { readonly state: 'loading' }
-  | { readonly state: 'ready'; readonly data: T }
-  /** `again` reads once more: the way out of a failure that may pass. */
+  /** `again` reads once more: after something was done that the document does not say itself, and the way out of a failure that may pass. */
+  | { readonly state: 'ready'; readonly data: T; readonly again: () => void }
   | { readonly state: 'failed'; readonly problem: Problem; readonly again: () => void }
 
 /** What a screen says when the service could not be reached at all (the SDK throws for that, and only for that). */
@@ -55,8 +55,9 @@ export function useLoad<T>(path: string, read: (hm: Hypermedia, path: string, si
       control.abort()
     }
   }, [hm, path, attempt, read])
-  if (done?.path !== path || done.attempt !== attempt) return kept === undefined ? { state: 'loading' } : { state: 'ready', data: kept }
+  // (read again, it stays in sight until the new one has come)
+  if (done?.path !== path || (done.attempt !== attempt && (done.outcome === 'unreachable' || !done.outcome.ok))) return kept === undefined ? { state: 'loading' } : { state: 'ready', data: kept, again }
   const { outcome } = done
   if (outcome === 'unreachable') return { state: 'failed', problem: unreachable(), again }
-  return outcome.ok ? { state: 'ready', data: outcome.data } : { state: 'failed', problem: outcome.problem, again }
+  return outcome.ok ? { state: 'ready', data: outcome.data, again } : { state: 'failed', problem: outcome.problem, again }
 }

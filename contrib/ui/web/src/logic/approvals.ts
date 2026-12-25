@@ -1,0 +1,124 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// What waits for a second person (docs/policy.md, "Approvals"). The document of a record says which changes others have to approve first (`_approvable`); a
+// request names one of them, with the version of the record and the values it is about; others vote on it; and who asked then makes the change themselves, once,
+// with the control that the votes give them. A request is a record of the service as any other, and this module reads one.
+import { t } from '../i18n'
+import { type Approvable, type Control, type Doc, type FieldDoc, type WriteMethod, canonicalJson, isWrite } from '../sdk'
+import type { Action } from './actions'
+import { versionOf } from './changes'
+import { member, spaced, textOf, words } from './fields'
+
+/** The lists of the service that hold them: core's own, the same in every app. */
+export const REQUESTS = '/approval_requests'
+export const VOTES = '/approvals'
+
+const DAY_MS = 24 * 3_600_000
+/** How long a request is good for: a week, in which a colleague comes back. */
+const GOOD_FOR_MS = 7 * DAY_MS
+
+export interface Asked {
+  readonly doc: Doc
+  readonly id: string
+  readonly operation: string
+  readonly resource: string
+  /** Undefined for what makes a record. */
+  readonly record: string | undefined
+  readonly version: number | undefined
+  readonly input: Readonly<Record<string, unknown>>
+  /** Whoever a vote does not count of: who asked, what they acted through, and who made what the input names. */
+  readonly authors: readonly string[]
+  readonly by: string
+  readonly at: string
+  readonly until: string
+  readonly status: string
+}
+
+export function askedOf(doc: Doc): Asked {
+  const [input, authors, version, record] = [member(doc, 'input'), member(doc, 'authors'), member(doc, 'record_version'), textOf(doc, 'record_id')]
+  return {
+    doc,
+    id: textOf(doc, 'id'),
+    operation: textOf(doc, 'operation'),
+    resource: textOf(doc, 'resource'),
+    record: record === '' ? undefined : record,
+    version: typeof version === 'number' ? version : undefined,
+    input: typeof input === 'object' && input !== null && !Array.isArray(input) ? (input as Readonly<Record<string, unknown>>) : {},
+    authors: Array.isArray(authors) ? authors.filter((one) => typeof one === 'string') : [],
+    by: textOf(doc, 'created_by'),
+    at: textOf(doc, 'created_at'),
+    until: textOf(doc, 'expires_at'),
+    status: textOf(doc, 'status'),
+  }
+}
+
+/** Whether a request can still be voted on and used: it is open, and its time is not over. */
+export const isOpen = ({ status, until }: Asked, now = Date.now()): boolean => status === 'open' && Date.parse(until) > now
+
+/** Why nobody may vote on a request any more; undefined while they may. */
+export function overOf(asked: Asked, now = Date.now()): string | undefined {
+  if (asked.status === 'used') return t('approval.over-used')
+  if (asked.status === 'cancelled') return t('approval.over-cancelled')
+  return isOpen(asked, now) ? undefined : t('approval.over-late')
+}
+
+export interface Vote {
+  readonly doc: Doc
+  readonly by: string
+  readonly at: string
+  readonly approves: boolean
+  readonly reason: string
+  /** It is of an author, and does not count where the rule asks for somebody else. */
+  readonly ofAuthor: boolean
+}
+
+export const voteOf = (doc: Doc): Vote => ({ doc, by: textOf(doc, 'created_by'), at: textOf(doc, 'created_at'), approves: member(doc, 'verdict') === 'approve', reason: textOf(doc, 'reason'), ofAuthor: member(doc, 'by_author') === true })
+
+/** The versions of a rule or of a flow are put in force by the action every such resource has, which has words of its own. */
+export const ACTIVATE = 'activate'
+const HOLDS_VERSIONS: ReadonlySet<string> = new Set(['decision', 'flow'])
+export const isActivate = (resource: string, name: string): boolean => name === ACTIVATE && HOLDS_VERSIONS.has(resource)
+
+const OWN: ReadonlySet<string> = new Set(['create', 'update', 'patch', 'delete', 'restore', 'erase'])
+
+/** What a request asks for, as a question: "Approve quote 15?", "Put a version of “Quotes” in force?". `called` is the name of the record, empty while nobody can say it. */
+export function questionOf({ resource, operation }: Pick<Asked, 'resource' | 'operation'>, name: string, called: string): string {
+  const one = spaced(resource)
+  if (isActivate(resource, name)) return t('approval.question-version', { name: called !== '' ? `“${called}”` : resource === 'decision' ? t('rule.one') : t('words.a', { one }) })
+  if (name === 'create') return t('approval.question-create', { one })
+  const action = OWN.has(name) ? t(`approval.do-${name}`) : words(name === '' ? operation : name)
+  return called === '' ? t('approval.question-unnamed', { action, one }) : t('approval.question', { action, one, name: called })
+}
+
+/** What a change that others have to approve is called where it is asked for. Its operation is its name and the name of its resource. */
+export const labelOfWaiting = ({ name, operation }: Approvable): string => (isActivate(operation.slice(name.length + 1), name) ? t('rule.activate') : OWN.has(name) ? t(`approval.do-${name}`) : words(name))
+
+/** The control that makes a record of a list, of the documents of that list. */
+export function createOf(controls: Readonly<Record<string, Control>>): Control<WriteMethod> | undefined {
+  const create = controls['create']
+  return create !== undefined && isWrite(create) ? create : undefined
+}
+
+/** The button that asks others for their approval: it makes the request, with what the action takes when it takes something. `now` is when it was drawn, so that a second try is the same request. */
+export function askAction(waits: Approvable, { create, doc, body, then, now }: { create: Control<WriteMethod>; doc: Doc; body?: unknown; then: () => void; now: number }): Action {
+  const label = labelOfWaiting(waits)
+  const wrap = (input: unknown) => ({ operation: waits.operation, record_id: textOf(doc, 'id'), input: input ?? {}, expires_at: new Date(now + GOOD_FOR_MS).toISOString() })
+  const fields: readonly FieldDoc[] = body === undefined ? (waits.fields ?? []).filter((field) => field.readOnly !== true) : []
+  return {
+    name: `ask-${waits.name}`,
+    label: t('approval.ask', { action: label }),
+    control: create,
+    fields,
+    asks: fields.length > 0,
+    removes: false,
+    ...(fields.length > 0 ? {} : { body: wrap(body) }),
+    says: { title: t('approval.ask', { action: label }), yes: t('approval.ask-yes'), done: t('approval.asked'), lines: [t('approval.ask-what')] },
+    makes: { wrap, within: '/input' },
+    then,
+  }
+}
+
+/** Whether a request of this person is for this very change of the record as it is now. */
+export const isFor = (asked: Asked, waits: Approvable, doc: Doc, body?: unknown): boolean =>
+  asked.operation === waits.operation && asked.record === textOf(doc, 'id') && asked.version === versionOf(doc) && (body === undefined || canonicalJson(asked.input) === canonicalJson(body))

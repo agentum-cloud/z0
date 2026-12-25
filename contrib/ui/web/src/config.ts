@@ -40,6 +40,8 @@ export interface MenuConfig {
 }
 
 export interface UserConfig {
+  /** Their id, as the records hold it (`created_by`). */
+  id: string
   name: string
   detail?: string
   /** A digest of who it is, which every call sends back (logic/client.ts). */
@@ -181,7 +183,7 @@ function menu(value: unknown, at: string): MenuConfig {
 function user(value: unknown, at: string): UserConfig {
   const o = object(value, at)
   const detail = o['detail']
-  return { name: text(o['name'], `${at}.name`), ...(detail === undefined ? {} : { detail: text(detail, `${at}.detail`) }), mark: text(o['mark'], `${at}.mark`) }
+  return { id: text(o['id'], `${at}.id`), name: text(o['name'], `${at}.name`), ...(detail === undefined ? {} : { detail: text(detail, `${at}.detail`) }), mark: text(o['mark'], `${at}.mark`) }
 }
 
 function width(value: unknown, at: string): number {

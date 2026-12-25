@@ -35,8 +35,10 @@ type config struct {
 }
 
 // userConfig is who is signed in, in words for that person: the name, and the address when the name is not the address. Mark is whom the page was
-// given to, which every call of the page sends back (see markOf).
+// given to, which every call of the page sends back (see markOf). ID is their id, as created_by and the authors of a request hold it: the page then says
+// "you" for it, and knows a vote of theirs that would not count.
 type userConfig struct {
+	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Detail string `json:"detail,omitempty"`
 	Mark   string `json:"mark"`

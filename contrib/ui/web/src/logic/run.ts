@@ -7,7 +7,7 @@
 import { toast } from 'sonner'
 import { t } from '../i18n'
 import { giveBack } from '../lib/focus'
-import { type Control, type Doc, type Failure, type FieldDoc, type Hypermedia, type Problem, type Result, type WriteMethod, link, newDraft } from '../sdk'
+import { type Control, type Doc, type Failure, type FieldDoc, type Hypermedia, type Problem, type Result, type WriteMethod, link, newDraft, wasNotDone } from '../sdk'
 import { type Action, actionsOf, isOwn, valueText } from './actions'
 import { changesOf, note, versionOf } from './changes'
 import { clip, fieldLabel, hasMember, isStamp, member, recordName } from './fields'
@@ -117,12 +117,12 @@ export const isRefusal = ({ status }: Problem): boolean => status >= 400 && stat
 
 function troubleKind(failure: Failure | undefined): Exclude<Trouble['kind'], 'lost'> {
   if (failure === undefined) return 'unknown'
-  if (failure.kind === 'step-up' || failure.kind === 'unauthorized') return 'sign-in'
   const { code } = failure.problem
-  if (failure.kind === 'conflict' || code === 'stale' || code === 'action_refused') return 'changed'
   if (code === 'timeout' || code === 'contention') return 'busy'
-  // the service itself refuses with a 4xx; a 5xx (`outcome_unknown`, the page of a gateway) and an answer that cannot be read say nothing of the write
-  return failure.status >= 400 && failure.status < 500 ? 'refused' : 'unknown'
+  // (a redirect to a login is no 4xx: what answers with it asks who it is before it passes anything on)
+  if (failure.kind === 'step-up' || (failure.kind === 'unauthorized' && (wasNotDone(failure) || failure.status < 400))) return 'sign-in'
+  if (!wasNotDone(failure)) return 'unknown'
+  return failure.kind === 'conflict' || code === 'stale' || code === 'action_refused' ? 'changed' : 'refused'
 }
 
 /** The service says of a record that it is not there; a 404 with no such code is of something in front of it, and says nothing of the record. */
@@ -176,6 +176,10 @@ export const runnerOf = perClient((hm: Hypermedia) => {
    * record takes the place of the one before, whose "Restore" is of an older version.
    */
   function say({ key, action, name, target: { fields } }: Job, now: Doc | undefined): void {
+    if (action.says !== undefined) {
+      toast.success(action.says.done, { duration: TOAST_MS })
+      return
+    }
     const restore = now === undefined ? undefined : actionsOf(now).find((one) => one.name === 'restore')
     const field = fields.find((one) => one.name === action.control.sets)
     // each has an id of its own: one given to a toast whose button was just pressed goes with it, a moment later and unread
@@ -267,13 +271,15 @@ export const runnerOf = perClient((hm: Hypermedia) => {
     drop(job)
     say(job, now)
     giveBack(job.from)
-    void showOnce(now, job.target.fields)
+    if (job.action.makes === undefined) void showOnce(now, job.target.fields)
+    job.action.then?.()
   }
 
   async function run(job: Job): Promise<void> {
     put({ ...job, phase: 'run' })
     // `confirmed` only when the person was asked: the SDK refuses a high-impact control without it
-    const ending = await write({ control: job.action.control, body: undefined, sent: job.sent, confirmed: job.action.asks, doc: job.target.doc, removes: job.action.removes })
+    const { control, body, asks, removes, makes } = job.action
+    const ending = await write({ control, body, sent: job.sent, confirmed: asks, removes, ...(makes === undefined ? { doc: job.target.doc } : {}) })
     if (ending.done) finish(job, ending.now)
     else put({ ...job, phase: 'said', trouble: ending.trouble })
   }

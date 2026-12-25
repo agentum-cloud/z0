@@ -13,6 +13,7 @@ import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Skeleton } from '../components/ui/skeleton'
+import { RecordWaits } from '../components/waits'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import { useIsMobile } from '../lib/use-mobile'
@@ -27,7 +28,7 @@ import { relatedOf } from '../logic/related'
 import { useTitle } from '../logic/title'
 import type { Doc, FieldDoc, Hypermedia } from '../sdk'
 
-const NO_FIELDS: readonly FieldDoc[] = []
+export const NO_FIELDS:readonly FieldDoc[] = []
 
 // `async`: a path the SDK refuses rejects, and the screen says the service could not be reached, instead of throwing in an effect.
 async function readRecord(hm: Hypermedia, path: string, signal: AbortSignal) {
@@ -48,7 +49,7 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
-function Facts({ title, entries, doc, labels }: { title: string; entries: readonly Entry[]; doc: Doc; labels: Labels }) {
+export function Facts({ title, entries, doc, labels }: { title: string; entries: readonly Entry[]; doc: Doc; labels: Labels }) {
   if (entries.length === 0) return null
   return (
     <Part title={title}>
@@ -104,6 +105,7 @@ function Details({ doc, path }: { doc: Doc; path: string }) {
           <AlertDescription>{t(actionsOf(doc).some((action) => action.name === 'restore') ? 'record.deleted-restore' : 'record.deleted-hint')}</AlertDescription>
         </Alert>
       )}
+      <RecordWaits target={target} />
       <Facts title={t('record.key')} entries={key} doc={doc} labels={labels} />
       {relatedOf(doc).length > 0 && (
         <Part title={t('record.related')}>
@@ -117,7 +119,7 @@ function Details({ doc, path }: { doc: Doc; path: string }) {
 }
 
 /** The place of a record that was there and is not any more. */
-function Gone({ plural, title }: { plural: string; title: string }) {
+export function Gone({ plural, title }: { plural: string; title: string }) {
   return (
     <Notice
       icon={FileQuestion}

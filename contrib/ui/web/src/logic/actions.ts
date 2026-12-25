@@ -18,6 +18,38 @@ export interface Action {
   readonly asks: boolean
   /** It takes the record away. */
   readonly removes: boolean
+  /** What is sent, of an action whose values are known: nobody is asked for them. */
+  readonly body?: unknown
+  /** What is said of it before it runs and after, when its name is not enough. */
+  readonly says?: Says
+  /** It makes a record of another list and leaves this one as it is. */
+  readonly makes?: Makes
+  /** What the screen does once it was done. */
+  readonly then?: () => void
+}
+
+interface Says {
+  readonly title: string
+  /** The button that does it. */
+  readonly yes: string
+  readonly done: string
+  readonly lines?: readonly string[]
+  /** What a rule is before and after it (components/rule-change.tsx). */
+  readonly change?: RuleChange
+}
+
+/** Two tables of one rule: the one in force, and the one that would be. */
+export interface RuleChange {
+  readonly resource: string | undefined
+  readonly before: unknown
+  readonly after: unknown
+}
+
+interface Makes {
+  /** What is sent, of what the person gave: a request for an approval holds what the action takes. */
+  readonly wrap?: (given: unknown) => unknown
+  /** Where in it that is, as the faults of the service say it. */
+  readonly within?: string
 }
 
 const REMOVES: ReadonlySet<string> = new Set(['delete', 'erase'])
@@ -59,7 +91,8 @@ export function valueText(field: FieldDoc, doc: Doc): string {
  * the document says that an action is high impact and which field it changes, and not to what; and which records name this one (its lists), and not
  * whether they go with it (`Cascade()`) or keep it.
  */
-export function consequences({ name, control }: Action, fields: readonly FieldDoc[], doc: Doc): readonly string[] {
+export function consequences({ name, control, says }: Action, fields: readonly FieldDoc[], doc: Doc): readonly string[] {
+  if (says?.lines !== undefined) return says.lines
   const field = fields.find((one) => one.name === control.sets)
   return [
     ...(REMOVES.has(name) ? [t(`action.what-${name}`)] : []),

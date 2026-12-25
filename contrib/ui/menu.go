@@ -33,6 +33,28 @@ type menuEntry struct {
 // They are the system's wherever the application lists them: [New] reads the base theme from its list.
 var ownTitles = map[string][2]string{"ui_theme": {"Themes", "theme"}, "ui_appearance": {"Theme in force", "theme in force"}}
 
+// systemFirst are the resources of core that the group of the system begins with, in this order, before the others by their titles: what waits for a
+// person, what they may do, and what runs by itself. A title is given where the plural is not what a person calls it.
+var systemFirst = []struct{ resource, title, one string }{
+	{"approval_request", "Approvals", "request for approval"},
+	{"decision", "Rules", "rule"},
+	{"flow", "Flows", "flow"},
+	{"flow_run", "Flow runs", "flow run"},
+	{"setting", "Settings", "setting"},
+}
+
+// systemUnder are the resources of core whose records a person reads on the page of another: the versions of a rule or of a flow, the votes on a
+// request, the steps, the waits and the scans of a run. The menu has no place for them; their addresses are pages as those of any list.
+var systemUnder = []string{"approval", "decision_version", "flow_version", "flow_step", "flow_wait", "flow_scan"}
+
+// systemPlace is where a resource stands in the group of the system: the index in systemFirst, or behind all of them.
+func systemPlace(resource string) int {
+	if i := slices.IndexFunc(systemFirst, func(f struct{ resource, title, one string }) bool { return f.resource == resource }); i >= 0 {
+		return i
+	}
+	return len(systemFirst)
+}
+
 // menuEntries is every entry of the application's own resources, those named in own, one for each that has a list route, in the order of the
 // paths; ops holds core's too, which are the system's. The link is the path of the list under the prefix and the title is the Comment of the
 // resource, else its plural made readable. It holds no viewer: who sees which entry is [menusAs].
@@ -74,6 +96,9 @@ func (u *UI) systemOf(api http.Handler) func(*http.Request) []menuEntry {
 		}
 		found := []menuEntry{}
 		for _, item := range entry.Links.Item {
+			if slices.Contains(systemUnder, item.Name) {
+				continue
+			}
 			plural := path.Base(item.Href) // the href may carry the base path of the service, which the paths of the pages do not
 			words, ours := ownTitles[item.Name]
 			if !ours {
@@ -82,9 +107,14 @@ func (u *UI) systemOf(api http.Handler) func(*http.Request) []menuEntry {
 				}
 				words = [2]string{readable(plural), spaced(item.Name)}
 			}
+			if at := systemPlace(item.Name); at < len(systemFirst) {
+				words = [2]string{systemFirst[at].title, systemFirst[at].one}
+			}
 			found = append(found, menuEntry{resource: item.Name, system: true, link: linkConfig{Path: "/" + plural, Label: words[0], One: words[1]}})
 		}
-		slices.SortFunc(found, func(a, b menuEntry) int { return strings.Compare(a.link.Label, b.link.Label) })
+		slices.SortFunc(found, func(a, b menuEntry) int {
+			return cmp.Or(cmp.Compare(systemPlace(a.resource), systemPlace(b.resource)), strings.Compare(a.link.Label, b.link.Label))
+		})
 		kept = found
 		return kept
 	}
