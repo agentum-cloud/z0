@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-import { type ReactNode, useLayoutEffect, useRef } from 'react'
+import { type ReactNode, useEffect, useRef } from 'react'
 import { Link } from '../components/link'
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '../components/ui/breadcrumb'
 import { Separator } from '../components/ui/separator'
@@ -24,7 +24,7 @@ export function Content({ path, trail, children }: { path: string; trail: Trail;
   const { isMobile, open, openMobile } = useSidebar()
   const content = useRef<HTMLDivElement>(null)
   const shown = useRef(path)
-  useLayoutEffect(() => { // (before the page is seen, which would else be drawn as far down as the one before)
+  useEffect(() => {
     const from = shown.current
     if (from === path) return
     shown.current = path
