@@ -222,12 +222,14 @@ func (m *Identity) mail(ctx context.Context, msg Message) {
 // otp is POST {Prefix}/otp: a code for a verify or a reset. It answers 202 {challenge, expires_in} for every address, known or not (a
 // challenge with no user for an unknown one, and for a verify of a verified one): the same statement, the same body.
 func (m *Identity) otp(w http.ResponseWriter, r *http.Request) {
-	b, ok := otpBody.Read(w, r)
-	if !ok {
-		return
+	if b, ok := otpBody.Read(w, r); ok {
+		m.sendCode(w, r, asString(b["email"]), asString(b["purpose"]))
 	}
-	purpose := asString(b["purpose"])
-	key, err := EmailKey(asString(b["email"]))
+}
+
+// sendCode is what POST {Prefix}/otp does with what it read, and the page of a forgotten password too ([Identity.forgotSubmit]).
+func (m *Identity) sendCode(w http.ResponseWriter, r *http.Request, email, purpose string) {
+	key, err := EmailKey(email)
 	if err != nil {
 		problem(w, http.StatusBadRequest, "invalid_record", "the email is not accepted", 0)
 		return

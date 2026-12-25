@@ -209,7 +209,12 @@ func (m *Identity) changePassword(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	current, next := asString(b["current"]), asString(b["new"])
+	m.newPassword(w, r, p, tokenID, asString(b["current"]), asString(b["new"]))
+}
+
+// newPassword is what POST /users/{id}/change_password does with what it read, for the person p whose login is the row tokenID: the page of the account
+// too ([Identity.passwordSubmit]).
+func (m *Identity) newPassword(w http.ResponseWriter, r *http.Request, p z0.Principal, tokenID, current, next string) {
 	if !m.passwordOK(r.Context(), next, "") { // the address is read by reauth: its word is judged after it
 		problem(w, http.StatusBadRequest, "invalid_record", m.passwordRule(r.Context()), 0)
 		return

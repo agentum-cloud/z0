@@ -117,6 +117,7 @@ func TestTheProviderIsNoOpenRedirector_Spec_RFC9700_2_1_and_4_11_2(t *testing.T)
 
 var (
 	attrAddress = regexp.MustCompile(`(?i)<(script|link|iframe|img|object|embed|base|meta http-equiv)\b|\b(src|href|srcset|data)\s*=`)
+	ownLink     = regexp.MustCompile(`<a( class="[a-z ]*")? id="[a-z_]+" href="/[a-z][^"]*">`)
 	anyOrigin   = regexp.MustCompile(`(?i)access-control-`)
 )
 
@@ -138,6 +139,9 @@ func TestEveryAnswerOfTheProviderRefusesFramingAndLeaksNoReferrer_Spec_RFC9700_4
 		"login of a gone request":    a.do("GET", "/login?request=gone", nil),
 		"consent page":               a.do("GET", "/consent?request="+url.QueryEscape(id), nil),
 		"consent of a gone request":  a.do("GET", "/consent?request=gone", nil),
+		"forgotten password":         a.do("GET", "/forgot?request="+url.QueryEscape("//evil.example"), nil),
+		"link of an invitation":      a.do("GET", "/invitation?token=secret&client_id=web", nil), // (its address holds the token)
+		"change of the password":     a.do("GET", "/account/password", nil),
 		"token error":                a.do("POST", "/token", url.Values{"grant_type": {"x"}}),
 		// the module's own handler: through the app the answer is the app's 403 problem document, which is no page of the provider
 		"cross-origin POST": (&agent{t: t, m: m, cookies: a.cookies, through: publicApp(m)}).do("POST", "/consent", url.Values{"request": {id}, "decision": {"approve"}}, "Origin", "https://evil.example"),
@@ -154,8 +158,9 @@ func TestEveryAnswerOfTheProviderRefusesFramingAndLeaksNoReferrer_Spec_RFC9700_4
 				t.Errorf("%s: %s", name, k)
 			}
 		}
-		// the one script a page carries is the module's passkey ceremony, inline and allowed by its hash alone: no other, and no asset
-		if body := strings.Replace(w.Body.String(), "<script>"+passkeyScript+"</script>", "", 1); attrAddress.MatchString(body) {
+		// the one script a page carries is the module's passkey ceremony, inline and allowed by its hash alone: no other, no asset, and a link to a page
+		// of this host only
+		if body := ownLink.ReplaceAllString(strings.Replace(w.Body.String(), "<script>"+passkeyScript+"</script>", "", 1), "<a>"); attrAddress.MatchString(body) {
 			t.Errorf("%s: the page has a script, a link or an asset: %s", name, body)
 		}
 	}

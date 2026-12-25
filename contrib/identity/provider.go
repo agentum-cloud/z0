@@ -85,7 +85,7 @@ var pageStyle = strings.TrimSpace(regexp.MustCompile(`(?s)/\*.*?\*/\s*`).Replace
 
 // The pages (pages.html). app, home and signin are the module's, given by [Identity.templates]: what the application is called, the first page of the
 // app's pages and the login that leads there, "" for the last two in an application with no pages of its own ([Identity.Session]).
-var pages = template.Must(template.New("").Funcs(template.FuncMap{"otpauth": otpauthLink, "app": noWord, "home": noWord, "signin": noWord}).
+var pages = template.Must(template.New("").Funcs(template.FuncMap{"otpauth": otpauthLink, "qr": qrPicture, "app": noWord, "home": noWord, "signin": noWord}).
 	Parse(strings.NewReplacer("/*style*/", pageStyle, "/*script*/", passkeyScript).Replace(pagesHTML)))
 
 func noWord() string { return "" }
@@ -184,9 +184,13 @@ func (m *Identity) render(w http.ResponseWriter, status int, name string, data a
 // the policy its script needs.
 //
 // The page "mfa_enrol" is shown to a person the rules of the application ask a second factor of and who has none, and to one who asked to set one up.
-// The module's page shows the secret as letters (the id totp_secret), a link that an authenticator app on the same device opens (totp_link; URI is its
-// otpauth address) and a field of the first code (totp_code, name code) with the button enrol_button. It draws no QR code: an application that wants
-// one writes this page itself and draws URI with any library; the form still posts request, csrf, challenge and code to /mfa/enrol.
+// The module's page shows the QR code of the secret (the id totp_qr, drawn in the page: nothing of it leaves the server), the secret as letters
+// (totp_secret), a link that an authenticator app on the same device opens (totp_link; URI is its otpauth address, and what the QR code holds) and a
+// field of the first code (totp_code, name code) with the button enrol_button. A handler that writes this page draws URI itself; its form posts
+// request, csrf, challenge and code to /mfa/enrol.
+//
+// The pages of a forgotten password (/forgot?request=<Request>, the way to it from a login page), of an invitation and of the account are the module's
+// own always. They send the person to the login, whose Notice says what was done.
 //
 // The page "recovery_codes" is the answer of the first right code of that form: the person's session is made, and Codes are the recovery codes,
 // shown now and never again (the module's page lists them in the element recovery_codes, and its form, a GET with the field request, goes on to /consent). A
@@ -199,6 +203,7 @@ type Page struct {
 	Failed           bool
 	Username         string   // login, with Failed: the address the person typed, to show again
 	NoFactor         bool     // login: what the person asked for needs a second factor and they have none; a form that posts request and csrf alone to /mfa/enrol sets one up
+	Notice           string   // login: what the person has just done (accepted an invitation, set a new password), in words, "" for nothing
 	OldLogin         bool     // login, with NoFactor: the sign-in is too old to set one up; the person signs in again first, and the form of NoFactor is not offered
 	Challenge        string   // mfa, mfa_enrol: the pending login, posted back with code (to /mfa, to /mfa/enrol) or credential (to /mfa/passkey)
 	Options          string   // login, mfa: the address ({Prefix}/login/passkey/options) a passkey ceremony asks its options of, with the body {} or {"challenge"}

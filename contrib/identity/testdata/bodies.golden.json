@@ -13,6 +13,16 @@
                 "null"
               ]
             },
+            "password": {
+              "description": "at least 8 characters: the password of the user the accept makes, or whose address it is the first to prove; an account that was verified before keeps its own, with the same answer",
+              "maxLength": 1024,
+              "minLength": 8,
+              "type": [
+                "string",
+                "null"
+              ],
+              "writeOnly": true
+            },
             "proof": {
               "description": "another provider's token that holds this API's audience: the user the accept makes is linked to its sign-in",
               "maxLength": 16384,

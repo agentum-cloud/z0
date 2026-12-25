@@ -798,7 +798,7 @@ func (m *Identity) loginPage(w http.ResponseWriter, r *http.Request) {
 	} else if !found {
 		m.errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
 	} else {
-		m.page(w, r, Page{Name: "login", Status: http.StatusOK, Request: id, CSRF: csrf(w, r)})
+		m.page(w, r, Page{Name: "login", Status: http.StatusOK, Request: id, CSRF: csrf(w, r), Notice: notices[q.Get("notice")]})
 	}
 }
 

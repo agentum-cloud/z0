@@ -91,6 +91,12 @@ func (m *Identity) otpVerify(w http.ResponseWriter, r *http.Request) {
 	if p, ok := body["password"].(string); ok {
 		b.Password = &p
 	}
+	m.verifyCode(w, r, b, true)
+}
+
+// verifyCode is what POST {Prefix}/otp/verify does with what it read. With login false a proof issues no login and answers 204: the page of a forgotten
+// password ([Identity.resetSubmit]) asks for less, the reset alone, and the person signs in after it as always, with the second factor when one is on.
+func (m *Identity) verifyCode(w http.ResponseWriter, r *http.Request, b verifyIn, login bool) {
 	reset := b.Purpose == PurposeReset
 	switch {
 	case reset != (b.Password != nil): // the one rule of the body that a member alone cannot say
@@ -175,6 +181,8 @@ func (m *Identity) otpVerify(w http.ResponseWriter, r *http.Request) {
 			return e
 		case b.Purpose == PurposeChange: // the old address is told in the transaction of the change: it is never lost
 			return m.notice(dtx, Message{To: old, Purpose: PurposeEmailChanged, Locale: locale(r)})
+		case !login:
+			return nil
 		}
 		challenge, enrol, e = m.issueLogin(dtx, userID, "", []string{amrEmail}, ttl, write)
 		if errors.Is(e, errSessionRefused) || errors.Is(e, errPasswordLogin) { // asked before any write of the issue (errUnverified cannot come: amrEmail meets errPasswordLogin first)
@@ -208,7 +216,7 @@ func (m *Identity) otpVerify(w http.ResponseWriter, r *http.Request) {
 		badCode(w)
 	case out == outcomeTaken:
 		problem(w, http.StatusConflict, "email_taken", "another user has this address", 0)
-	case b.Purpose == PurposeChange:
+	case b.Purpose == PurposeChange, !login:
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusNoContent)
 	default:

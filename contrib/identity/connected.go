@@ -28,6 +28,9 @@ const (
 	maxApps       = 100 // ponytail: no paging; a person with 100 connected applications is the case to page
 )
 
+// notSignedIn is what a page of the account says to a browser with no session.
+const notSignedIn = "you are not signed in, or your sign-in has ended. Sign in, and then open this page again."
+
 // noSuchSession is the one 404 of ending a session.
 var noSuchSession = &factorNo{http.StatusNotFound, "not_found", "no such session"}
 
@@ -175,13 +178,27 @@ func answered(err error, what string) bool {
 
 // ---- the pages ----
 
-// accountPage is what the account page shows.
+// accountPage is what the account page shows. Home is the first page of the application, where the setting up of a second factor ends; "" in an
+// application with no pages, which has no way to begin one from here.
 type accountPage struct {
-	CSRF     string
-	Apps     []app
-	Sessions []sessionView
-	Notice   string
+	CSRF, Email  string
+	Factor       bool // a second factor is on
+	Home         string
+	PasswordHref string
+	Apps         []app
+	AppsShut     bool // the rows do not let the person see them
+	Sessions     []sessionView
+	Notice       string
 }
+
+// May is what the application may do, in words.
+func (a app) May() string { return strings.Join(words(a.Scopes), ", ") }
+
+// Assistant says the application acts as an agent and not as the person themselves.
+func (a app) Assistant() bool { return a.ConsentKind == string(z0.KindAgent) }
+
+// Unknown says nobody vouches for the application: it registered itself, by a request or by a document at its own address.
+func (a app) Unknown() bool { return a.Source == sourceDynamic || a.Source == sourceCIMD }
 
 // sessionView is one row of the sessions the page lists: a record of `session` (a login of the person, newest first).
 type sessionView struct {
@@ -190,6 +207,9 @@ type sessionView struct {
 	CreatedAt time.Time
 	Current   bool // the session of this browser
 }
+
+// Browser says the session is of a browser at these pages, and not of a login by the API.
+func (v sessionView) Browser() bool { return v.Type == sessionBrowser }
 
 // sessionViews lists, in tx, the live sessions of actor, newest first: the records of `session` the page's one filter keeps
 // (identity.session_listed: not ended, not expired, and a browser session used within the idle limit in seconds, read now), raw, as the page's own
@@ -218,7 +238,7 @@ func (m *Identity) accountUser(w http.ResponseWriter, r *http.Request) (bs bsess
 		m.busyPage(w, err)
 		return bs, "", false
 	case !live:
-		m.errorPage(w, http.StatusUnauthorized, "you are not signed in: sign in through an application first")
+		m.errorPage(w, http.StatusUnauthorized, notSignedIn)
 		return bs, "", false
 	}
 	if err = m.pool.QueryRow(r.Context(), `SELECT family FROM token WHERE digest = $1 AND kind = 'browser'`, bs.digest).Scan(&family); err != nil {
@@ -232,33 +252,43 @@ func (m *Identity) who(bs bsession) z0.Principal {
 	return z0.Principal{Actor: bs.actor, Kind: bs.kind, Claims: bs.claims()}
 }
 
-// accountGet is GET /account: the connected applications and the sessions of the person of the browser session, with a button for each.
+// accountGet is GET /account: the password and the second factor of the person of the browser session, their connected applications and their sessions, with
+// a button for each.
 func (m *Identity) accountGet(w http.ResponseWriter, r *http.Request) {
-	m.accountShow(w, r, "")
-}
-
-func (m *Identity) accountShow(w http.ResponseWriter, r *http.Request, notice string) {
 	bs, family, ok := m.accountUser(w, r)
 	if !ok {
 		return
 	}
 	ctx := r.Context()
 	who := m.who(bs)
-	if !m.mayManage(ctx, who, z0.OpList, nil) {
+	// the rows of oauth_grant say who sees the apps. A person they refuse still has a password and a second factor to look after (the row may be the one
+	// that asks for the factor), so the page leaves the apps out; to another kind it stays closed whole
+	shut := !m.mayManage(ctx, who, z0.OpList, nil)
+	if shut && who.Kind != z0.KindPerson {
 		m.errorPage(w, http.StatusForbidden, "the rules of this application do not let you see your connected applications")
 		return
 	}
-	pg := accountPage{Notice: notice}
+	pg := accountPage{Email: bs.email, PasswordHref: accountPassword, AppsShut: shut}
+	if m.paged.Load() {
+		pg.Home = m.land("")
+	}
+	if r.URL.Query().Get("notice") == "password" {
+		pg.Notice = "Your password is changed, and you are signed out everywhere else."
+	}
 	// The page writes nothing: one REPEATABLE READ READ ONLY transaction (one snapshot, no predicate locks, it cannot abort), not a SERIALIZABLE one, so
 	// that a GET anyone with a session can repeat adds no committer to the SSI pool. The questions are the person's, asked through tx (askIn), never
 	// as the handler: a question of the module's own would carry its mark.
 	if err := m.serializable(ctx, true, func(tx pgx.Tx) (e error) {
 		pg.Apps, pg.Sessions = nil, nil
-		if pg.Apps, e = m.grantsOf(ctx, tx, who); e != nil {
+		if !shut {
+			if pg.Apps, e = m.grantsOf(ctx, tx, who); e != nil {
+				return e
+			}
+		}
+		if pg.Sessions, e = sessionViews(ctx, tx, bs.actor, family, m.idle(ctx)); e != nil {
 			return e
 		}
-		pg.Sessions, e = sessionViews(ctx, tx, bs.actor, family, m.idle(ctx))
-		return e
+		return tx.QueryRow(ctx, factorOnSQL, bs.actor).Scan(&pg.Factor)
 	}); err != nil {
 		m.busyPage(w, err)
 		return

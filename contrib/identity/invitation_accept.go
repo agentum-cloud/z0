@@ -15,8 +15,11 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// errInviteRefused rolls the Do back: nothing of a refused accept is written.
-var errInviteRefused = errors.New("identity: the invitation is refused")
+// Each rolls the Do back: nothing of a refused accept is written. After errInvitePassword the token stays good for a better password.
+var (
+	errInviteRefused  = errors.New("identity: the invitation is refused")
+	errInvitePassword = errors.New("identity: the password is a word of the invitation's address")
+)
 
 // badInvitation is the one answer to every refusal of a token: unknown, malformed, used, revoked, expired, or an address a disabled user holds.
 // Law: Invite.accept_refusal_uniform
@@ -39,18 +42,45 @@ const inviteSQL = `SELECT id::text, email FROM invitations WHERE token_digest = 
 // doorProof, spendProof; a stale or used one is the same 401) links the user the accept MADE to its sign-in; for an address that already has a user
 // the accept links nothing and answers the same 204. A pair that is linked already is a 409 with nothing written.
 //
+// A body that carries a password (never beside a proof) sets it for the user this accept makes or first proves, and for no other: an account that was
+// verified before is not written, keeps its password or its lack of one, and the answer is the same 204. The policy is judged in two parts, and each
+// is a 400 that says nothing of an account: the body's own part for every token, before anything is read, and the part of the address on the address
+// of the invitation, before any user is read; nothing is written then and the token stays good.
+//
 // Law: Invite.invite_once
 func (m *Identity) acceptInvitation(w http.ResponseWriter, r *http.Request) {
 	b, ok := readCapped(inviteBody, w, r)
 	if !ok {
 		return
 	}
-	h := inviteDigest(asString(b["token"]))
+	in := acceptIn{asString(b["token"]), asString(b["client_id"]), asString(b["proof"]), asString(b["password"])}
+	if in.Proof != "" && in.Password != "" {
+		problem(w, http.StatusBadRequest, "invalid_record", "at most one of password and proof", 0)
+		return
+	}
+	m.accept(w, r, in)
+}
+
+// acceptIn is what an accept reads: Proof and Password are "" for none, and never both given.
+type acceptIn struct{ Token, ClientID, Proof, Password string }
+
+// accept is what POST {Prefix}/invitations/accept does with what it read, and the page of an invitation too ([Identity.invitationSubmit]). The order is
+// the law's: the throttle; the policy of the password with no address; its hash, once, before the transaction; in it the invitation, then the policy
+// with the invitation's address, and only then the user.
+// Law: Invite.bad_password_refused_first
+// The control, a policy judged after the user is read: Invite.late_policy_leaks.
+func (m *Identity) accept(w http.ResponseWriter, r *http.Request, in acceptIn) {
+	h := inviteDigest(in.Token)
 	if !m.gate(w, r, "invite", h, false) { // counted before judged
 		return
 	}
+	badPassword := func() { problem(w, http.StatusBadRequest, "invalid_record", m.passwordRule(r.Context()), 0) }
+	if in.Password != "" && !m.passwordOK(r.Context(), in.Password, "") {
+		badPassword()
+		return
+	}
 	if m.provider() { // the cheap look first, from the pool: a client that admits no accept costs no call to a verifier (the read in the Do decides)
-		switch ok, e := admitted(r.Context(), m.pool, asString(b["client_id"]), signupModeInvitationOnly, signupModeOpen); {
+		switch ok, e := admitted(r.Context(), m.pool, in.ClientID, signupModeInvitationOnly, signupModeOpen); {
 		case e != nil:
 			busy(w, "the invitation could not be accepted", e)
 			return
@@ -61,9 +91,9 @@ func (m *Identity) acceptInvitation(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var pr proofOf
-	if token := asString(b["proof"]); token != "" {
+	if in.Proof != "" {
 		var e error
-		switch pr, e = m.doorProof(r.Context(), token); {
+		switch pr, e = m.doorProof(r.Context(), in.Proof); {
 		case errors.Is(e, z0.ErrInvalidToken):
 			m.event(r, "invitation", "refused")
 			badInvitation(w)
@@ -73,13 +103,21 @@ func (m *Identity) acceptInvitation(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var hash string
+	if in.Password != "" {
+		var e error
+		if hash, e = m.hash.make(r.Context(), in.Password); e != nil { // before the transaction, which can run many times, and before anything is known of the token
+			hashFailed(w, e)
+			return
+		}
+	}
 	var uid string
 	err := z0.Do(r.Context(), z0.AsHandler(m.self), func(tx z0.Tx) error {
 		uid = ""
 		ctx, db := tx.Context(), tx.SQL()
 		if m.provider() {
 			// Law: Accounts.account_through_admitted_door
-			if open, e := admits(tx, asString(b["client_id"]), signupModeInvitationOnly, signupModeOpen); e != nil || !open { // first: the mode of the door's snapshot
+			if open, e := admits(tx, in.ClientID, signupModeInvitationOnly, signupModeOpen); e != nil || !open { // first: the mode of the door's snapshot
 				return cmp.Or(e, errInviteRefused)
 			}
 		}
@@ -98,6 +136,11 @@ func (m *Identity) acceptInvitation(w http.ResponseWriter, r *http.Request) {
 		if e != nil {
 			return errInviteRefused
 		}
+		// Law: Invite.address_word_same_for_every_account
+		if hash != "" && !m.passwordOK(r.Context(), in.Password, email) {
+			return errInvitePassword
+		}
+		first := false // this accept is the first proof of the address
 		// Law: Invite.accept_no_role
 		got, made, e := createUser(tx, newUUID(), email, key, true, true, "")
 		if e != nil {
@@ -112,10 +155,17 @@ func (m *Identity) acceptInvitation(w http.ResponseWriter, r *http.Request) {
 			if !canLogin {
 				return errInviteRefused
 			}
-			if verified == nil {
-				if e = m.markVerified(tx, got, false); e != nil { // the cut and its deletes, in this transaction
+			if first = verified == nil; first {
+				if e = m.markVerified(tx, got, false); e != nil { // the cut and its deletes, in this transaction: the password a stranger may have set goes
 					return e
 				}
+			}
+		}
+		// Law: Invite.verified_account_kept
+		// The control, a password set whatever the account: Invite.password_always_resets.
+		if hash != "" && (made || first) {
+			if e = wrote(db.Exec(ctx, setPassword, got, hash)); e != nil {
+				return e
 			}
 		}
 		// Law: Accounts.link_needs_both
@@ -132,6 +182,8 @@ func (m *Identity) acceptInvitation(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, errInviteRefused), errors.Is(err, errProofUsed):
 		m.event(r, "invitation", "refused")
 		badInvitation(w)
+	case errors.Is(err, errInvitePassword):
+		badPassword()
 	case conflict(err): // the pair is linked already (the unique index): nothing was written, the invitation stays pending
 		problem(w, http.StatusConflict, "unique_conflict", "a record with these values already exists", 0)
 	case z0.Code(err) != "": // a refusal of the body (core's code, no second copy of it here): the rows give the module no get of the user the link names (docs/identity.md "The rows the module needs")

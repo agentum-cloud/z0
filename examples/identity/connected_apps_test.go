@@ -221,7 +221,8 @@ func TestTheRowsOfZ0ConsentDecideWhoMayListAndEndTheirGrants(t *testing.T) {
 		if st, l := r.grants(ann); (st == 200) != readOwn || (len(l) == 2) != readOwn {
 			t.Errorf("cut %v: the API's list %d %d items", cut, st, len(l))
 		}
-		if w := b.do("GET", "/account", nil); (w.Code == 200) != readOwn {
+		// the page of the account shows them as the same row says, and is there without them: the password and the second factor are no grant
+		if w := b.do("GET", "/account", nil); w.Code != 200 || strings.Contains(w.Body.String(), "App A") != readOwn || strings.Contains(w.Body.String(), `id="apps_shut"`) == readOwn {
 			t.Errorf("cut %v: the page %d", cut, w.Code)
 		}
 		st, h := r.end(ann, id)

@@ -126,7 +126,7 @@ func loginReturningTo(to string) string { return loginPath + "?return=" + url.Qu
 // page asks for one, is told so and offered to set one up, or told to sign in again first when the login is too old for that ([Identity.beginEnrol]);
 // nothing is forced, and nothing is written.
 func (m *Identity) pageLogin(w http.ResponseWriter, r *http.Request, to, acr string) {
-	p := Page{Name: "login", Status: http.StatusOK, Request: to}
+	p := Page{Name: "login", Status: http.StatusOK, Request: to, Notice: notices[r.URL.Query().Get("notice")]}
 	if slices.Contains(strings.Fields(acr), acrMFA) {
 		bs, live, err := m.browser(r)
 		if err == nil && live {
