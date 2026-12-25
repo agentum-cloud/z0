@@ -2228,7 +2228,7 @@ func TestASeedTableNamesASeedFlowByName(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := oneText(t, u, `SELECT id FROM flows WHERE name = 'reads_alpha'`)
-	if n := namesOf(t, u, id); n != 1 {
+	if n := holding(t, u, id); n != 1 {
 		t.Errorf("active tables that hold the id of the flow: %d, want 1", n)
 	}
 	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE "table"::text LIKE '%reads_alpha%'`); n != 0 {

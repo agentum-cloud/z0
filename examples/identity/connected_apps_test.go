@@ -286,7 +286,7 @@ func TestTheAccountPageListsAndEndsWhatIsTheirs_Spec_ASVS_V7_4_V10_7_3(t *testin
 	}
 	w := ba.do("GET", "/account", nil)
 	page := w.Body.String()
-	if w.Code != 200 || !strings.Contains(page, "App A") || !strings.Contains(page, "App B") || strings.Count(page, "(this browser)") != 1 ||
+	if w.Code != 200 || !strings.Contains(page, "App A") || !strings.Contains(page, "App B") || strings.Count(page, "This browser") != 1 ||
 		strings.Count(page, `action="/account/end"`) != 2 || strings.Count(page, `action="/account/revoke"`) != 2 || w.Header().Get("X-Frame-Options") != "DENY" || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("the page: %d %v\n%s", w.Code, w.Header(), page)
 	}

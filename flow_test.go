@@ -3637,7 +3637,7 @@ func TestASeedTableNamingAFlowJudgesTheFirstInstall(t *testing.T) {
 			if got := badgeCodes(t, u); len(got) != 1 || got[0] != "A-1" {
 				t.Errorf("the seed record: %v, want [A-1]", got)
 			}
-			if n := namesOf(t, u, oneText(t, u, `SELECT id::text FROM flows WHERE name = 'reads_badge'`)); n != 1 {
+			if n := holding(t, u, oneText(t, u, `SELECT id::text FROM flows WHERE name = 'reads_badge'`)); n != 1 {
 				t.Errorf("tables in force holding the flow's id: %d, want 1", n)
 			}
 		})

@@ -1597,6 +1597,12 @@ func namesOf(t *testing.T, u, id string) int {
 		AND (SELECT ids::jsonb ? $1 FROM z0_owner ORDER BY "at" DESC, id DESC LIMIT 1)`, id)
 }
 
+// holding counts the versions in force whose table holds the text id.
+func holding(t *testing.T, u, id string) int {
+	t.Helper()
+	return countOf(t, u, `SELECT count(*) FROM decision_versions WHERE id IN (SELECT active_version_id FROM decisions) AND deleted_at IS NULL AND "table"::text LIKE $1`, `%"`+id+`"%`)
+}
+
 // startedTables is the number of core's tables the start of ownerStart puts in force: its resources are made by resources alone, with no
 // handler's, so core's view of the outbox (an app with a handler's) is not among them.
 func startedTables(t *testing.T) int {
@@ -3213,8 +3219,8 @@ func TestS1dFirstInstallInForceLaterStartDraft(t *testing.T) {
 }
 
 // The hand-over with an extend of core's table, over the starts with the owners "", ann, bob, ann, bob. With no owner core's table of
-// flow_run is not in force, its extend with it; ann's set puts it in force with the extend's row, naming ann; bob's puts it back naming bob
-// alone; ann's set again (declared before, not the last) and bob's again change nothing. No start saves a draft: the one version not in force
+// flow_run is not in force, its extend with it; ann's set puts it in force with the extend's row; bob's puts it back, and lets bob alone
+// in; ann's set again (declared before, not the last) and bob's again change nothing. No start saves a draft: the one version not in force
 // is the older set's.
 func TestS1HandOverWithAnExtend(t *testing.T) {
 	t.Parallel()
@@ -3239,9 +3245,8 @@ func TestS1HandOverWithAnExtend(t *testing.T) {
 		if keys, _ := tableOfIn(t, u, "flow_run", "active"); keys != `["owners", "engine", "run-lists"]` {
 			t.Errorf("start %d (%q): flow_run in force: rows %s", i, c.owners, keys)
 		}
-		table := oneText(t, u, `SELECT v."table"::text FROM decisions d JOIN decision_versions v ON v.id::text = d.active_version_id::text WHERE d.resource = 'flow_run'`)
-		if other := map[string]string{"ann": "bob", "bob": "ann"}[c.names]; !strings.Contains(table, `"`+c.names+`"`) || strings.Contains(table, `"`+other+`"`) {
-			t.Errorf("start %d (%q): flow_run in force names %s, want %s alone", i, c.owners, table, c.names)
+		if other := map[string]string{"ann": "bob", "bob": "ann"}[c.names]; namesOf(t, u, c.names) == 0 || namesOf(t, u, other) != 0 {
+			t.Errorf("start %d (%q): the tables in force let %s in %d times and %s %d, want %s alone", i, c.owners, c.names, namesOf(t, u, c.names), other, namesOf(t, u, other), c.names)
 		}
 	}
 }

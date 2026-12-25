@@ -348,15 +348,18 @@ export const PAGES: readonly SignInPage[] = [
   },
   {
     name: 'account-with-an-app',
-    show: async (page) => {
-      await page.route('http://localhost:3000/**', (route) => route.fulfill({ body: 'the application' }))
+    show: async (page, watch) => {
+      watch.forgive(/refused|could not connect/i) // (no application answers at the address the consent leads to)
       await signIn(page, await person(page))
       await secondFactor(page)
       await page.goto(application())
+      const gone = page.waitForEvent('requestfailed', (request) => request.url().startsWith('http://localhost:3000/'))
       await page.getByRole('button', { name: 'Allow' }).click()
-      await page.waitForURL('http://localhost:3000/**')
-      await page.goto('/account')
-      await expect(page.getByRole('button', { name: 'Disconnect Notes' })).toBeVisible()
+      await gone
+      await expect(async () => {
+        await page.goto('/account')
+        await expect(page.getByRole('button', { name: 'Disconnect Notes' })).toBeVisible({ timeout: 2000 })
+      }).toPass() // (the page of the failed address may still be on its way)
     },
   },
   {
