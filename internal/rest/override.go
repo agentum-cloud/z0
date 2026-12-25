@@ -5,7 +5,6 @@ package rest
 
 import (
 	"context"
-	"errors"
 	"net/http"
 
 	"github.com/agentum-cloud/z0/internal/approval"
@@ -46,21 +45,15 @@ func (h resourceHandler) override(op operation) http.HandlerFunc {
 // Law: OverridePaths.hidden_is_refused
 func (h resourceHandler) asked(w http.ResponseWriter, req *http.Request, op operation) bool {
 	var found bool
-	var no error // the rows' no: an answer of the View, not a failure of it
 	err := h.store.View(req.Context(), func(tx model.Tx) (err error) {
 		found, err = engine.AskAction(approval.Reading(req.Context(), tx, h.r.Peers), tx, h.r, *op.Action, h.id(req))
-		if no = nil; errors.Is(err, model.ErrForbidden) {
-			no, err = err, nil
-		}
 		return err
 	})
 	switch {
-	case err != nil:
+	case err != nil: // the rows' no among them
 		h.fail(w, req, err)
 	case !found:
 		problem(w, http.StatusNotFound, model.CodeNotFound, model.TextNotFound)
-	case no != nil:
-		h.forbidden(w, req, no)
 	default:
 		return true
 	}

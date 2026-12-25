@@ -482,7 +482,7 @@ func TestSoftDeleteAndRestore(t *testing.T) {
 	create(t, h, `{"number":"n1"}`)
 	id2 := create(t, h, `{"number":"n2"}`)
 	id3 := create(t, h, `{"number":"n3"}`)
-	if w := do(h, "DELETE", "/orders/"+id2, ""); w.Code != 204 {
+	if w := do(h, "DELETE", "/orders/"+id2, `{"number":"n2"}`); w.Code != 204 { // a delete is no action that could take a member: the body is not read
 		t.Fatalf("delete: %d", w.Code)
 	}
 	if w := do(h, "GET", "/orders", ""); strings.Contains(w.Body.String(), "n2") {

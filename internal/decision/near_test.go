@@ -71,6 +71,9 @@ func TestNearestRow(t *testing.T) {
 	if n := nearest(table(two, one), nil); n == nil || n.Row != "one" || !slices.Equal(pointers(n), []string{"/rows/1/when/all/0"}) {
 		t.Errorf("fewer failed conjuncts: want the row one at /rows/1/when/all/0, got %+v", n)
 	}
+	if n := nearest(table(row("gets", "", is("$request.action", "get")), two), nil); n == nil || n.Row != "two" {
+		t.Errorf("a row that the action of the request rules out is no candidate, however little of it fails: got %+v", n)
+	}
 	if n := nearest(table(one, alsoOne), nil); n == nil || n.Row != "one" {
 		t.Errorf("a tie goes to the first row of the table: got %+v", n)
 	}

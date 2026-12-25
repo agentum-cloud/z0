@@ -397,8 +397,15 @@ func TestTheAccountPageChangesThePasswordAndSetsUpAFactor(t *testing.T) {
 	p, r := newFormsRig(t)
 	r.user(t, "ann@example.com")
 	b, other := p.signedIn(t, "ann@example.com"), p.signedIn(t, "ann@example.com")
-	if a := b.open(t, "/account"); !strings.Contains(a.body, `href="/account/password"`) || !strings.Contains(a.body, "ann@example.com") {
+	p.signedIn(t, "ann@example.com")
+	a := b.open(t, "/account")
+	if !strings.Contains(a.body, `href="/account/password"`) || !strings.Contains(a.body, "ann@example.com") {
 		t.Fatalf("the account: %d %s", a.code, a.body)
+	}
+	for where, want := range map[string]int{"This browser": 1, "Another browser": 2, "An app or a program": 1} { // (the last is the sign-in by the API that proved the address)
+		if n := strings.Count(a.body, "<b>"+where+"</b>"); n != want {
+			t.Errorf("signed in at %q: %d, want %d", where, n, want)
+		}
 	}
 	for target, a := range map[string]answer{"/account/password": p.tab().open(t, "/account/password"), "its form": p.tab().form(t, "/account/password", url.Values{"csrf": {"x"}})} {
 		if a.code != 401 && a.code != 400 {
@@ -418,7 +425,7 @@ func TestTheAccountPageChangesThePasswordAndSetsUpAFactor(t *testing.T) {
 		}
 	}
 	b.age(t, 20*time.Minute, false) // the password it has now stands in for a new sign-in
-	a := b.form(t, "/account/password", url.Values{"current": {pw}, "password": {next}})
+	a = b.form(t, "/account/password", url.Values{"current": {pw}, "password": {next}})
 	if a.code != 303 || a.to != "/account?notice=password" {
 		t.Fatalf("the change: %d %s", a.code, a.body)
 	}

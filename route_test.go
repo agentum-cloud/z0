@@ -583,6 +583,11 @@ func TestAMarkedRouteIsOfferedAsTheRowsSay(t *testing.T) {
 			t.Errorf("the id %s: %d %s, want the answer of the one he may not read: %s", other, code, b, unread)
 		}
 	}
+	// so is one of which the rows cannot say whether he may read it (his token says no way of signing in)
+	unsaid := app(notBob+`,{"key":"mfa-reads","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$request.amr","lacks":"mfa"}]},"then":{"effect":"deny"}}`, 1)
+	if code, b := unsaid.dispatch("n-bob.person", unsaid.carrier(""), ""); code != 404 || b != unread {
+		t.Errorf("a carrier the rows cannot say he may read: %d %s, want %s", code, b, unread)
+	}
 	if n := calls[1].Load(); n != before {
 		t.Errorf("the handler ran %d times for a 404", n-before)
 	}

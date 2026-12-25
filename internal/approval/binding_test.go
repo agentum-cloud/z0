@@ -99,6 +99,45 @@ func TestAReadBindsTheRequestOfItsPrincipal(t *testing.T) {
 	}
 }
 
+// The question that the handler of a marked row asks reads the request its caller cites, as a get does, and marks nothing used; with no mark, no
+// request cited, no approval in the app, or a request of somebody else or of another record, it reads none.
+func TestTheQuestionOfAMarkedRowReadsTheRequestItIsCited(t *testing.T) {
+	t.Parallel()
+	marked, plain := &model.Action{Name: "close", Served: &model.Served{AsksRows: true}}, &model.Action{Name: "close", Served: &model.Served{}}
+	kept := map[string]model.Resource{model.ResApprovalRequest: {Name: model.ResApprovalRequest}}
+	cites := func(a *model.Action, record string) *model.Pending {
+		return &model.Pending{ID: requestID, Resource: "item", Record: record, Op: model.Operation{Action: a}}
+	}
+	for name, c := range map[string]struct {
+		pending *model.Pending
+		peers   map[string]model.Resource
+		as      string
+		reads   bool
+	}{
+		"a marked row":          {cites(marked, itemID), kept, "ann", true},
+		"another person":        {cites(marked, itemID), kept, "bob", false},
+		"another record":        {cites(marked, requestID), kept, "ann", false},
+		"a row with no mark":    {cites(plain, itemID), kept, "ann", false},
+		"an action of core's":   {cites(&model.Action{Name: "close"}, itemID), kept, "ann", false},
+		"no action":             {cites(nil, itemID), kept, "ann", false},
+		"nothing cited":         {nil, kept, "ann", false},
+		"an app of no approval": {cites(marked, itemID), nil, "ann", false},
+	} {
+		ctx, tx := bound()
+		ctx = model.WithActor(ctx, model.Actor{ID: c.as, Kind: model.KindPerson})
+		if c.pending != nil {
+			ctx = model.WithPending(ctx, c.pending)
+		}
+		want := model.Citation{}
+		if c.reads {
+			want = model.Citation{ID: requestID, Resource: "item", Record: itemID, Actor: "ann", Kind: model.KindPerson}
+		}
+		if got := model.VerifiedFrom(Reading(ctx, tx, c.peers)); got != want || tx.wrote != nil {
+			t.Errorf("%s: %+v, wrote %v, want %+v", name, got, tx.wrote, want)
+		}
+	}
+}
+
 // A run that cites its request answers what the write answered and marks the request used; the binding of an outbox action does the same
 // before its effect; a request that is used runs nothing.
 func TestACitedRunUsesItsRequestOnce(t *testing.T) {
