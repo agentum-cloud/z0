@@ -168,8 +168,8 @@ func ownerKeys(c config, ids []string) ([]string, error) {
 // declare is the owner declaration of the start and of `init --owner`, in one SERIALIZABLE transaction of a's store, run again on 40001 (the
 // loser of two starts of one set then finds the winner's row and writes nothing): the set owners, written once (dec.Judge.Declare, which
 // resolves a new set through Plugin.OwnerResolve, as the plugin's handler, in the same transaction), then the compile of every table in force,
-// which names the resources none rules. A set declared before that is not the last one is a warning.
-func declare(ctx context.Context, a *App, c config, owners []string, stderr io.Writer) (inserted bool, closed []string, err error) {
+// which names the resources that are closed and why (dec.Judge.Start). A set declared before that is not the last one is a warning.
+func declare(ctx context.Context, a *App, c config, owners []string, stderr io.Writer) (inserted bool, closed map[string]string, err error) {
 	ctx = model.WithRequestID(model.WithAt(a.carry(ctx)), model.NewID())
 	var last bool
 	err = a.store.(*postgres.Store).DoRaw(ctx, postgres.RunOptions{}, func(raw pgx.Tx, tx model.Tx) (err error) {

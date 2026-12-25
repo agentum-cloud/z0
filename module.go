@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -133,20 +134,34 @@ func startCtx(ctx context.Context) context.Context {
 
 // start runs what the options ask of the start: the declaration of owners, then the check of the rows of each handler's Needs, then the
 // Start of each plugin. ctx is the app's. The declaration is the first committed step: a start refused after it keeps the row and the
-// hand-over, and the redeploy of the same set writes nothing.
+// hand-over, and the redeploy of the same set writes nothing. A start that is refused says beside its error which tables in force this release
+// cannot read, and why: such a table admits nobody, so a handler that needs a row of it finds none, and the row is there for whoever looks.
 func (a *App) start(ctx context.Context, c config, owners []string, rs []model.Resource, stderr io.Writer) error {
-	_, names, err := declare(ctx, a, c, owners, stderr) // every resource no table in force rules is closed
+	_, shut, err := declare(ctx, a, c, owners, stderr) // every resource no table in force rules is closed
 	if err != nil {
 		return err
 	}
 	var closed []string
 	for _, r := range rs {
-		if slices.Contains(names, r.Name) {
+		if why, is := shut[r.Name]; is && why == "" {
 			closed = append(closed, r.Plural)
 		}
 	}
 	closedNote(strings.Join(closed, ", "), stderr)
-	ctx = a.carry(ctx)
+	if err := a.ready(a.carry(ctx), c); err != nil {
+		errs := []error{err}
+		for _, name := range slices.Sorted(maps.Keys(shut)) {
+			if why := shut[name]; why != "" {
+				errs = append(errs, errors.New("this release cannot read a table in force, so the table admits nobody: "+why))
+			}
+		}
+		return errors.Join(errs...)
+	}
+	return nil
+}
+
+// ready checks the rows of each handler's Needs and runs the Start of each plugin.
+func (a *App) ready(ctx context.Context, c config) error {
 	for _, m := range c.marks {
 		if len(m.Needs) == 0 {
 			continue

@@ -2081,6 +2081,35 @@ func TestARefusedStartAfterTheDeclarationKeepsIt(t *testing.T) {
 	}
 }
 
+// A table in force that names a field a release took away admits nobody. A start that is refused, for the row a handler finds no more or for anything
+// else, says so beside its error, with the resource, the row and the field; the start of an app that is well says nothing of it.
+func TestARefusedStartSaysWhichTableItCannotRead(t *testing.T) {
+	t.Parallel()
+	u := initDB(t)
+	mustStart(t, u, "ann").Close()
+	table, _ := json.Marshal(tableOf(`[{"key":"all","when":{"field":"gone_key","ne":null},"then":{"effect":"allow"}}]`))
+	if n := countOf(t, u, `WITH v AS (UPDATE decision_versions SET "table" = $1::jsonb WHERE id = (SELECT active_version_id FROM decisions WHERE resource = 'alpha') RETURNING 1)
+		SELECT count(*) FROM v`, string(table)); n != 1 {
+		t.Fatalf("%d tables of alpha in force", n)
+	}
+	_, needs := plugHandler(Handler{Name: "writer", Needs: []Need{{"alpha", OpCreate}}})
+	for own, refuse := range map[string]Option{
+		`the handler "writer" has no row`: needs,
+		"the start is refused":            plugStart(func(context.Context) error { return errors.New("the start is refused") }),
+	} {
+		_, _, err := ownerStart(t, u, "ann", append(allowAllSeed(initSchemas), refuse)...)
+		if err == nil {
+			t.Fatalf("%s: the start went on", own)
+		}
+		for _, want := range []string{own, "cannot read a table in force", "alpha: ", `"gone_key" is not a field of the record`} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("the refusal does not say %q: %v", want, err)
+			}
+		}
+	}
+	mustStart(t, u, "ann").Close() // nothing needs a row of it: the start goes on, and the resource is closed
+}
+
 // The order of the declarations is the database's clock, not the process's: two rows written in turn, the second newer, whatever their ids
 // (the first has the larger id, which broke a tie of at), so the first is not the last when it is declared again.
 func TestTheNewestDeclarationIsOrderedByTheDatabaseClock(t *testing.T) {

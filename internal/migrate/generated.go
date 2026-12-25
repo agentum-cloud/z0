@@ -165,26 +165,29 @@ func (c setExpression) statement() *migrate.Change {
 	}
 }
 
-// dropsAfter takes the DROP COLUMNs of each table of set (whose expression is set) out of changes, into late, a change of that table of their
-// own that the plan writes after the SET EXPRESSION: PostgreSQL refuses to drop a column the old expression reads, and the new
-// one may read a column the table's change adds.
+// dropsAfter takes what drops a column or an index out of the change of some tables, into late, a change of that table of their own that the plan
+// writes at the end. It does so for each table of set, whose expression is set: PostgreSQL refuses to drop a column the old expression reads, and
+// the new one may read a column the table's change adds. And for each table that gets an index CONCURRENTLY: every statement of that file commits
+// alone, so an index that takes the place of another is made first, and when it cannot be made (two rows hold one value) nothing is lost yet.
 func dropsAfter(changes []schema.Change, set map[string]bool) (early, late []schema.Change) {
+	concurrently := func(c schema.Change) bool { a, ok := c.(*schema.AddIndex); return ok && len(a.Extra) > 0 } // the mark of SchemaDiff
 	for _, c := range changes {
 		m, ok := c.(*schema.ModifyTable)
-		if !ok || !set[m.T.Name] {
+		if !ok || !set[m.T.Name] && !slices.ContainsFunc(m.Changes, concurrently) {
 			early = append(early, c)
 			continue
 		}
-		var cols, rest []schema.Change
+		var drops, rest []schema.Change
 		for _, mc := range m.Changes {
-			if _, is := mc.(*schema.DropColumn); is {
-				cols = append(cols, mc)
-			} else {
+			switch mc.(type) {
+			case *schema.DropColumn, *schema.DropIndex:
+				drops = append(drops, mc)
+			default:
 				rest = append(rest, mc)
 			}
 		}
-		if len(cols) > 0 {
-			late = append(late, &schema.ModifyTable{T: m.T, Changes: cols})
+		if len(drops) > 0 {
+			late = append(late, &schema.ModifyTable{T: m.T, Changes: drops})
 		}
 		if m.Changes = rest; len(rest) > 0 {
 			early = append(early, m)

@@ -38,7 +38,8 @@ through the API: a new `decision_version`, put in force by the `activate` action
 ## Closed by default
 
 A resource with no table in force refuses every request, over every road, and every start names it on stderr. No switch opens it: a
-forgotten resource is closed, not open.
+forgotten resource is closed, not open. A table in force that names what a release took away (a field, an action) closes its resource too: the
+start warns of it, and a start that is refused says so with its error. So before you take a field away, put tables in force that do not name it.
 
 ## The first policy
 

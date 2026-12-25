@@ -735,21 +735,20 @@ func (p *Plan) firstAllow(req model.Request, cr Credential, holds func(model.Con
 	return "", nil
 }
 
-// untabled are the resources of the app that no table in force rules, sorted: what a start that wires the tables names as closed. It
-// compiles each table in force.
-func (j *Judge) untabled(rd model.Reader) ([]string, error) {
-	var out []string
+// shut are the resources of the app that are closed, each with the reason: "" when no table is in force, else why the running catalogue cannot
+// read the one that is (it names a field a release took away, say). It compiles each table in force.
+func (j *Judge) shut(rd model.Reader) (map[string]string, error) {
+	out := map[string]string{}
 	for name := range j.cat.Resources {
-		_, table, in, err := inForce(rd, name)
-		if err != nil {
+		_, p, err := j.inForce(rd, name)
+		switch {
+		case err != nil:
 			return nil, err
-		}
-		if in {
-			j.compiled(name, table)
-		} else {
-			out = append(out, name)
+		case p == nil:
+			out[name] = ""
+		case p.Closed != "":
+			out[name] = p.Closed
 		}
 	}
-	slices.Sort(out)
 	return out, nil
 }
