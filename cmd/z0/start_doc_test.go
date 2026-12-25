@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"io"
 	"os"
@@ -28,7 +29,9 @@ const ended = "-- the block has ended --"
 
 func newShell(t *testing.T, dir string) shell {
 	t.Helper()
-	sh := exec.CommandContext(t.Context(), "sh")
+	ctx, cancel := context.WithTimeout(t.Context(), pgtest.Patience) // (a block that waits for what never comes)
+	t.Cleanup(cancel)
+	sh := exec.CommandContext(ctx, "sh")
 	sh.Dir, sh.Stderr = dir, os.Stderr
 	in, err := sh.StdinPipe()
 	if err != nil {
@@ -142,6 +145,9 @@ func TestTheStartPageRuns(t *testing.T) {
 		switch {
 		case kind == "go", strings.HasPrefix(text, "["), strings.Contains(text, "dropdb"), strings.HasPrefix(text, "claude "):
 		case kind == "sh":
+			if regexp.MustCompile(`(?m)(^|\s)#`).MatchString(text) {
+				t.Errorf("a comment in a block that is pasted into zsh, which takes none there:\n%s", text)
+			}
 			printed = sh.run(text)
 			useRules = useRules || strings.Contains(text, "use_rules()")
 		case strings.Contains(text, `"trigger"`):
@@ -152,6 +158,9 @@ func TestTheStartPageRuns(t *testing.T) {
 				if made := invoice("A-3"); approves("ann", made) || !approves("bob", made) {
 					t.Error("the agent of ann approves her invoice, or the agent of bob does not")
 				}
+			}
+			if row.Key == "cancel-late" { // the flow has no row of its own, and may not even read the invoice
+				a.want(422, "ann", "POST", "/flow_runs", `{"flow_id":"`+sh.run("echo $FLOW")+`","record_id":"`+strings.TrimPrefix(invoice("A-0"), "/invoices/")+`"}`)
 			}
 			write("row.json", text)
 			sh.run(`jq --slurpfile row row.json '.[0].table.rows |= $row + .' policy/seed.json > seed.new && mv seed.new policy/seed.json`)

@@ -202,7 +202,10 @@ export function Form({ draft, operation, name = '', fields, doc, shown = fields,
     // a person at a desk goes on typing; on a phone the keys would cover the page before it was read. A dialog takes the focus at once, and it is not for "Start over"
     if (phone && !inDialog) return
     // (not by `setFocus`, which does it a moment later: by then the person may be typing in another field)
-    box.current?.querySelector<HTMLElement>('input, select, textarea, [role="combobox"], [role="radio"]')?.focus()
+    const input = box.current?.querySelector<HTMLElement>('input, select, textarea, [role="combobox"], [role="radio"]')
+    const chosen = input?.closest('[role="radiogroup"]')?.querySelector<HTMLElement>('[aria-checked="true"]') // (at another choice, Space would change the value)
+    ;(chosen ?? input)?.focus()
+    if (inDialog && input instanceof HTMLInputElement) input.select() // as the dialog does itself, when the focus is not in it yet: what is typed takes the place of what is there
   })
   useLayoutEffect(() => {
     focusFirst()

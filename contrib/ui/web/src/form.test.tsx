@@ -758,6 +758,19 @@ describe('what was typed', () => {
     expect(document.activeElement).toBe(total)
   })
 
+  it('begins at the choice that is made, not at the first of the choices, and in a dialog with the text it holds selected', async () => {
+    open(NEW, { fields: [{ name: 'paid', type: 'bool' }] })
+    const paid = await screen.findByRole('radiogroup', { name: /^Paid/ })
+    expect(document.activeElement).toBe(within(paid).getAllByRole('radio')[2]) // yes, no, and nothing, which it holds
+    cleanup()
+    const move = { method: 'POST', href: `/orders/${id}/recount`, type: 'application/json', headers: { 'If-Match': '"1.z0"' }, fields: [{ name: 'total', type: 'int' }] }
+    open(`/orders/${id}`, { read: () => ({ ...order, total: 10, _controls: { recount: move } }) })
+    fireEvent.click(await button('Recount…'))
+    const total = await within(await screen.findByRole('dialog')).findByLabelText(/^Total/)
+    if (!(total instanceof HTMLInputElement)) throw new Error('no input')
+    expect([document.activeElement === total, total.value, total.selectionStart, total.selectionEnd]).toEqual([true, '10', 0, 2])
+  })
+
   it('and changed since it was sent, or sent more than a day ago, is another request: the page says to look first', async () => {
     const lost = async () => {
       open(NEW, { write: cut })

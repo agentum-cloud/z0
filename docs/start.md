@@ -156,13 +156,13 @@ What is decided should stay. Put this row first in the `rows` of `policy/seed.js
 ```
 
 The file is only the first table of a new database. The rules in force are data in the running app, and Ann owns them (`init --owner ann`).
-She saves a new version, then puts it in force:
+She saves a new version, then puts it in force. What cannot be saved is not put in force, and the answer says why:
 
 ```sh
 TABLE=$(as ann 'localhost:8080/decisions?name=invoices' | jq -r '.items[0].id')
 use_rules() {
   saved=$(jq --arg t "$TABLE" '{decision_id: $t, table: .[0].table}' policy/seed.json | as ann localhost:8080/decision_versions -d @-)
-  new=$(printf '%s' "$saved" | jq -er .id) || { printf '%s\n' "$saved"; return 1; } # not saved: the answer says why
+  new=$(printf '%s' "$saved" | jq -er .id) || { printf '%s\n' "$saved"; return 1; }
   now=$(as ann localhost:8080/decisions/$TABLE | jq .version)
   as ann -X POST localhost:8080/decisions/$TABLE/activate -H "If-Match: \"$now\"" -d "{\"active_version_id\": \"$new\"}"
 }
