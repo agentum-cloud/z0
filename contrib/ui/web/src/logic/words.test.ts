@@ -137,7 +137,11 @@ describe('a row of a permission', () => {
     expect(all('lead_id')).toBe('somebody who is the lead of one of the teams whose level is above 3 asks to approve a quote')
     expect(all('lead_id', false)).toBe('somebody who is the lead of none of the teams whose level is above 3 asks to approve a quote')
     expect(all('created_by')).toBe('somebody who made one of the teams whose level is above 3 asks to approve a quote')
-    expect(one({ all: [asks('approve'), { field: '$input.staff', gte: 1 }] }, staff).notes).toEqual([])
+    // the field that names them is in the note, so that a complaint about somebody is not taken for what they are
+    const named = (field: string) => one({ all: [asks('approve'), { field: '$input.x', gte: 1 }] }, [count('x', 'complaint', ofMe(field))])
+    expect(notesOf(named('user_id'))).toEqual(['complaints: those whose user is the one who asks'])
+    expect(plain(named('user_id').words)).toBe('somebody who is one of the complaints asks to approve a quote')
+    expect(named('lead_id').notes).toEqual([])
     expect(says({ all: [{ field: '$request.kind', in: ['person', 'agent'] }, asks('approve'), { field: '$input.staff', gte: 1 }] }, staff)).toBe('a person or an AI, who is one of the staff members, asks to approve a quote') // (each of the two)
   })
 
@@ -177,6 +181,10 @@ describe('a row of a permission', () => {
     expect(says(asks('update', 'patch'))).toBe('somebody asks to change a quote')
     expect(says(asks('change'))).toBe('somebody asks to “change” a quote')
     expect(says(asks('open', 'get'))).toBe('somebody asks to open or “open” a quote')
+    // (the word for a pair of z0's own does not swallow the action, nor the action the pair)
+    expect(says(asks('update', 'patch', 'change'))).toBe('somebody asks to change or “change” a quote')
+    expect(says(asks('update', 'change'))).toBe('somebody asks to replace or “change” a quote')
+    expect(says(asks('get', 'list'))).toBe('somebody asks to read a quote')
   })
 })
 
@@ -220,6 +228,20 @@ describe('a comparison', () => {
     const instants = ['2026-12-25T07:00:00Z', '2026-12-25T07:00:59Z', '2026-12-25T07:00:59.5Z', '2026-12-25T07:00:59.75Z'].map((lt) => about({ field: 'due_at', lt }))
     expect(new Set(instants).size).toBe(instants.length)
     expect(instants[1]).toMatch(/00:59/)
+  })
+
+  it('says of whoever asks when the record is theirs: as it is, as it was, as it will be', () => {
+    const theirs = ['customer_id', '$record.customer_id', '$old.customer_id', '$new.customer_id'].map((field) => ['eq', 'ne'].map((op) => about({ field, [op]: { ref: '$actor.id' } })))
+    expect(theirs).toEqual([
+      [' whose customer they are', ' whose customer they are not'],
+      [' whose customer they are', ' whose customer they are not'],
+      [' whose customer they were', ' whose customer they were not'],
+      [' whose customer they will be', ' whose customer they will not be'],
+    ])
+  })
+
+  it('shows in a value what nobody would see of it', () => {
+    expect(['a\u200bb', 'a  b', 'a\u00a0b', ' a', 'e\u0301', '\u202ea', 'Đỗ Thị'].map((eq) => about({ field: 'text', eq }))).toEqual(['a⟨U+200B⟩b', 'a ⟨U+0020⟩b', 'a⟨U+00A0⟩b', '⟨U+0020⟩a', 'e⟨U+0301⟩', '⟨U+202E⟩a', 'Đỗ Thị'].map((text) => ` whose text is “${text}”`))
   })
 
   it('takes a not into the comparison, which says the same, and says any other as one', () => {

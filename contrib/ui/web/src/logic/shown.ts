@@ -6,6 +6,7 @@
 // says why. It is asked of the texts that are drawn, not of the documents behind them.
 import { t } from '../i18n'
 import type { Names } from './actors'
+import { look } from './looks'
 import { type Phrase, plain } from './words'
 
 /** One side of what is different, as it is drawn. */
@@ -21,13 +22,18 @@ export interface Side {
 export interface Pair {
   readonly now: Side | undefined
   readonly after: Side | undefined
+  /** A part of it is not the same and reads as if it were, whatever else in it a person sees change. */
+  readonly hidden?: boolean
 }
+
+/** Whether something in a pair is not the same and looks the same to a person. */
+export const isAlike = ({ now, after, hidden }: Pair): boolean => hidden === true || look(now?.text ?? '') === look(after?.text ?? '')
 
 /** `shown`: all of it is before the person. `blind`: something is not, and `why` says what. */
 export type Shown = { readonly state: 'pending' } | { readonly state: 'shown' } | { readonly state: 'blind'; readonly why: string }
 
 export const PENDING: Shown = { state: 'pending' }
-export const blind = (what: string): Shown => ({ state: 'blind', why: t(`approval.blind-${what}`) })
+export const blind = (what: string, places?: Readonly<Record<string, string>>): Shown => ({ state: 'blind', why: t(`approval.blind-${what}`, places) })
 
 /** Sentences as one side, each id by the name it is drawn with. */
 export function sideOf(phrases: readonly Phrase[], names: Names): Side {
@@ -48,6 +54,6 @@ export function shownOf(pairs: readonly Pair[]): Shown {
   if (pairs.some(({ now, after }) => now?.pending === true || after?.pending === true)) return PENDING
   if (pairs.some(({ now, after }) => others(now?.raw, after?.raw))) return blind('raw')
   if (pairs.some(({ now, after }) => others(now?.unseen, after?.unseen))) return blind('unseen')
-  if (pairs.some(({ now, after }) => (now?.text ?? '') === (after?.text ?? ''))) return blind('alike')
+  if (pairs.some(isAlike)) return blind('alike')
   return { state: 'shown' }
 }

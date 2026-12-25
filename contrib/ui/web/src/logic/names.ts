@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The names of records other records point at, as far as they were read: one memory for every part of the screen that says one.
+import { t } from '../i18n'
 import { type Doc, type FieldDoc, type Hypermedia, link } from '../sdk'
 import { type Name, recordName } from './fields'
 import { createStore, perClient } from './store'
@@ -28,5 +29,11 @@ export const onesOf = perClient(() => new Map<string, string>())
 /** The path of the list that a link to it, or to one of its records, is of, whatever root the service put in front: `/quotes`. */
 const listIn = (href: string): string => `/${href.split('/').findLast((part) => part !== '' && !/^[0-9a-f-]{36}$/.test(part)) ?? ''}`
 
-/** What a record is called: by its own fields, or as one of its list. */
-export const nameOfRecord = (hm: Hypermedia, fields: readonly FieldDoc[], doc: Doc, href = link(doc, 'self') ?? ''): Name => recordName(fields, doc, onesOf(hm).get(listIn(href)))
+/** The lists of the versions of a rule and of a flow. Their one text is why they were made, which is a quotation beside a version and never its name. */
+const VERSIONS: ReadonlySet<string> = new Set(['/decision_versions', '/flow_versions'])
+
+/** What a record is called: by its own fields, or as one of its list. A version is called by its number, where the page knows that (`Target.called`). */
+export function nameOfRecord(hm: Hypermedia, fields: readonly FieldDoc[], doc: Doc, href = link(doc, 'self') ?? ''): Name {
+  const list = listIn(href)
+  return VERSIONS.has(list) ? recordName([], doc, t('rule.version-one')) : recordName(fields, doc, onesOf(hm).get(list))
+}

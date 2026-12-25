@@ -151,10 +151,16 @@ async function setUp(page: Page, back = '/app/notes'): Promise<string> {
   return page.locator('#totp_secret').innerText()
 }
 
+/** The code of the step before, which is taken until this step ends: read when there is room in the step to type it and send it, on a slow machine too. */
+export async function codeBefore(secret: string): Promise<string> {
+  await expect.poll(() => 30 - ((Date.now() / 1000) % 30), { message: 'a step with room in it', timeout: 25_000, intervals: [250] }).toBeGreaterThan(15)
+  return code(secret, -1)
+}
+
 /** Sets a second factor up to its end, with the code of the step before, so that the code of this step still signs in. */
 export async function secondFactor(page: Page, back = '/app/notes'): Promise<string> {
   const secret = await setUp(page, back)
-  await page.getByLabel('Code of your authenticator').fill(code(secret, -1))
+  await page.getByLabel('Code of your authenticator').fill(await codeBefore(secret))
   await page.getByRole('button', { name: 'Turn it on and continue' }).click()
   await heading(page, 'Keep your recovery codes')
   await page.getByRole('button', { name: 'I have saved them, continue' }).click()

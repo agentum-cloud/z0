@@ -9,7 +9,7 @@ import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import golden from '../../testdata/config.golden.json'
 import { standInForABrowser } from './__fixtures__/browser'
-import { INPUTS, generator, isObject, neighbours } from './__fixtures__/grammar'
+import { INPUTS, atomsIn, generator, isObject, neighbours, put } from './__fixtures__/grammar'
 import { type Answer, type Asked, collectionOf, problemOf, serve } from './__fixtures__/service'
 import { App } from './app'
 import type { UIConfig } from './config'
@@ -223,6 +223,17 @@ describe('a version', () => {
     expect(gone).toMatch(/^NowAllowed when.*AfterThere is no such line any more\.$/)
     expect(added).toMatch(/^NowThere is no such line\.AfterRefused when.*an AI asks to approve a quote$/)
     expect(change.textContent).toContain('1 other line stays as it is.')
+  })
+
+  it('is called by its number wherever it is named, and the reason it was made for is no name', async () => {
+    const remove = { delete: { method: 'DELETE', href: `/decision_versions/${THIRD}`, headers: { 'If-Match': '"1"' } } }
+    open(`/decision_versions/${THIRD}`, { rule: rule(), versions: [{ ...VERSIONS[0], _controls: remove, _fields: [{ name: 'reason', type: 'text' }] }, ...VERSIONS.slice(1)], write: () => ({ status: 403, body: { status: 403, title: 'Forbidden', code: 'forbidden', decision: 'quote', row: 'staff-reads' } }) })
+    await heading('Quote, version 3')
+    fireEvent.pointerDown(await screen.findByRole('button', { name: 'More actions' }), { button: 0, ctrlKey: false, pointerType: 'mouse' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete…' }))
+    expect((await screen.findByRole('alertdialog')).textContent).toContain('Delete Quote, version 3?')
+    await agree(/^Delete/)
+    await waitFor(() => { expect(screen.getByRole('alertdialog').textContent).toContain('Not done: Delete Quote, version 3') })
   })
 
   it('is put in force after the difference was shown, with the version of the rule that was read', async () => {
@@ -470,7 +481,9 @@ async function shows(before: object, after: object, more: object = {}) {
 
 describe('nobody approves what they were not shown', () => {
   const UNSEEN = 'This names somebody or something you may not see, so the page cannot show you what would change, and you cannot approve it here.'
-  const ALIKE = 'Something changes that reads the same before and after, so the page cannot show you what, and you cannot approve it here.'
+  const ALIKE = 'Something changes that looks the same before and after, so the page cannot show you what, and you cannot approve it here.'
+  /** Nothing is said where there is a yes. */
+  const ALIKE_NOT = ''
   const RAW = 'A part of this is written in a way the page has no words for, so you cannot approve it here.'
   const of = (...when: object[]) => tableOf(deny('line', { all: [asks('approve'), ...when] }), reads)
   const customer = (id: string) => ({ field: 'customer_id', eq: id })
@@ -531,8 +544,24 @@ describe('nobody approves what they were not shown', () => {
     expect([page.approve, page.why]).toEqual([false, why])
   })
 
+  const patch = (more: object = {}) => ({ _controls: { patch: { method: 'PATCH', href: `/quotes/${QUOTE}`, type: 'application/merge-patch+json', ...more } } })
+  it('has none for a replace of what they may not see whether it is there, and says which; what an edit of theirs could name they see', async () => {
+    const input = { number: 'Q-15', status: 'submitted', discount_pct: 15, customer_id: ACME }
+    const asked = { requests: [request({ operation: 'update_quote', input })] }
+    const why = 'It would take away what these fields hold, and you may not see whether they hold anything: “Due at”. So you cannot approve it here.'
+    for (const [more, says] of [[{}, why], [patch({ writable: ['number'] }), why], [patch({ writable: ['number', 'due_at'] }), ALIKE_NOT], [patch(), ALIKE_NOT]] as const) {
+      open(`/approval_requests/${REQUEST}`, { ...asked, quote: quote({ customer_id: ACME, ...more }) })
+      const page = await drawn()
+      expect([page.approve, page.why]).toEqual([says === ALIKE_NOT, says])
+      cleanup()
+    }
+    // the same of an edit that empties it
+    open(`/approval_requests/${REQUEST}`, { quote: quote(), requests: [request({ operation: 'patch_quote', input: { due_at: null } })] })
+    expect((await drawn()).why).toBe(why)
+  })
+
   it('shows what a replace takes away, which its input does not say', async () => {
-    open(`/approval_requests/${REQUEST}`, { quote: quote({ customer_id: ACME }), requests: [request({ operation: 'update_quote', input: { number: 'Q-15', status: 'submitted', discount_pct: 15 } })] })
+    open(`/approval_requests/${REQUEST}`, { quote: quote({ customer_id: ACME, ...patch() }), requests: [request({ operation: 'update_quote', input: { number: 'Q-15', status: 'submitted', discount_pct: 15 } })] })
     expect((await drawn()).approve).toBe(true)
     expect((await part('What is asked for')).textContent).toContain('Customernothing instead of Acme')
   })
@@ -567,6 +596,44 @@ describe('nobody approves what they were not shown', () => {
     return among.filter((one) => one !== right).map((one) => ({ ...atom, [op]: one }))
   }
   const table = (when: object) => ({ ...tableOf(deny('line', when), reads), inputs: INPUTS })
+
+  it('holds for a change that looks the same beside one that does not', { timeout: 60_000 }, async () => {
+    const TURNED: Readonly<Record<string, string>> = { eq: 'ne', ne: 'eq', gt: 'lte', lte: 'gt', lt: 'gte', gte: 'lt', in: 'not_in', not_in: 'in', has: 'lacks', lacks: 'has' }
+    let tried = 0
+    for (let seed = 1; seed <= 240; seed++) {
+      const made = generator(seed, more)
+      const when = made.condition(3)
+      const all = atomsIn(when)
+      if (all.length < 2) continue
+      const [seen, alike] = [made.next(all.length), made.next(all.length)]
+      const [one, other] = [all[seen], all[alike]]
+      const { field, ...rest } = other?.atom ?? {}
+      const [[op, right] = ['', undefined]] = Object.entries(rest)
+      const turned = TURNED[op]
+      if (one === undefined || other === undefined || seen === alike || turned === undefined) continue
+      // the same comparison, written the other way round under a not; and beside it one that everybody sees
+      const [near] = neighbours(one.atom, made, others)
+      const after = put(put(when, one.path, near ?? { field: 'number', eq: 'another' }), other.path, { not: { field, [turned]: right } })
+      const page = await shows(table(when), table(after as object))
+      expect(page.approve, `${JSON.stringify(when)} and ${JSON.stringify(after)}`).toBe(false)
+      tried++
+    }
+    expect(tried).toBeGreaterThan(25)
+  })
+
+  it.each([
+    ['of no width', 'Acme', 'Ac\u200bme'],
+    ['that is another space', 'An Phu', 'An\u00a0Phu'],
+    ['that is an accent of its own', 'Th\u1ecb', 'Thi\u0323'],
+  ])('a value with a character %s shows it, and a name with one is not taken for the other', async (_, plainText, odd) => {
+    const [before, after] = [plainText, odd].map((eq) => of({ field: 'number', eq }))
+    const page = await shows(before ?? {}, after ?? {})
+    expect([page.approve, page.now.includes('U+'), page.after.includes('U+')]).toEqual([true, false, true])
+    expect((await shows(tableOf(reads), after ?? {})).after).toContain('U+')
+    cleanup()
+    open(`/approval_requests/${REQUEST}`, { quote: quote({ number: plainText }), requests: [request({ operation: 'patch_quote', input: { number: odd } })] })
+    expect((await drawn()).why).toBe(ALIKE)
+  })
 
   it('holds for any two versions', { timeout: 60_000 }, async () => {
     const yes = { given: 0, taken: 0 }

@@ -260,7 +260,7 @@ function telling(job: Job, trouble: Trouble, { go, press }: ReturnType<typeof ru
                 label: verb(offered, job.name),
                 removes: offered.removes,
                 run: () => {
-                  press({ doc: now, fields: target.fields }, offered, from) // a new press, on the record as it is now: it is asked first when the action asks
+                  press({ ...target, doc: now }, offered, from) // a new press, on the record as it is now: it is asked first when the action asks
                 },
               },
             }),

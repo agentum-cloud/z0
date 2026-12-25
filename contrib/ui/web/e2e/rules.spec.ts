@@ -137,6 +137,7 @@ test('who votes in a second tab is told that they have voted', async ({ page, wa
 test('a refusal leads to the row that made it', async ({ page, watch }) => {
   watch.forgive(/403/)
   await showRefused(page)
+  await expect(page.getByRole('alertdialog')).toContainText(/Not done: Delete Product, version \d+/) // (its number, and not the reason it was made for)
   await expect(page.getByRole('alertdialog')).toContainText('The rule that says so: Staff writes')
   await page.getByRole('link', { name: 'Read the rule' }).click()
   await title(page, 'Product')

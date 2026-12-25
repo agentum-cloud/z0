@@ -5,7 +5,7 @@
 // pages of contrib/identity in examples/identity. (How each page looks, and what axe finds, is sign-in.spec.ts: it goes over PAGES.)
 import type { Page } from '@playwright/test'
 import { expect, test } from './page'
-import { ANOTHER, OWNER, PASSWORD, accept, address, arrange, byOwner, change, code, fill, forgot, heading, invite, mailed, older, password, person, reset, signIn, signOut } from './people'
+import { ANOTHER, OWNER, PASSWORD, accept, address, arrange, byOwner, change, codeBefore, fill, forgot, heading, invite, mailed, older, password, person, reset, signIn, signOut } from './people'
 
 const said = (page: Page) => page.getByRole('status')
 const field = (page: Page, label: string) => page.getByLabel(label, { exact: true })
@@ -200,7 +200,7 @@ test('a second factor is set up from the account, with a picture for the phone a
     await page.emulateMedia({ colorScheme })
     expect(await picture.locator('path').evaluateAll((paths) => paths.map((path) => getComputedStyle(path).fill))).toEqual(['rgb(255, 255, 255)', 'rgb(0, 0, 0)'])
   }
-  await page.getByLabel('Code of your authenticator').fill(code(await page.locator('#totp_secret').innerText(), -1))
+  await page.getByLabel('Code of your authenticator').fill(await codeBefore(await page.locator('#totp_secret').innerText()))
   await page.getByRole('button', { name: 'Turn it on and continue' }).click()
   await page.getByRole('button', { name: 'I have saved them, continue' }).click()
   await expect(page).toHaveURL('/account')

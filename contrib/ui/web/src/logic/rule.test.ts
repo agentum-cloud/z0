@@ -63,6 +63,26 @@ describe('the difference of two versions', () => {
     ])
   })
 
+  it('finds a part that is not the same and reads as if it were, whatever else in the row changes: in a condition, in an input it words itself, in what it gives', () => {
+    const [at, again, later] = ['2026-12-25T07:00:00Z', '2026-12-25T08:00:00+01:00', '2026-12-25T07:00:01Z']
+    const time: Terms = { ...TERMS, fieldsOf: () => [{ name: 'due_at', type: 'time' }] }
+    const made = (due: string, over: number, seen: string, then: object = { effect: 'deny' }) =>
+      table([{ key: 'line', when: { all: [{ field: 'amount', gt: over }, { any: [{ field: 'due_at', lt: due }, { field: 'text', eq: 'x' }] }, { field: '$input.late', gte: 1 }] }, then }], { inputs: [{ name: 'late', value: { count: { resource: 'bill', where: { all: [{ field: 'due_at', lt: seen }, { field: 'text', eq: 'y' }] } } } }] })
+    const hidden = (before: object, after: object) => changeOf(before, after, 'quote', time).rows.map((one) => one.hidden)
+    const before = made(at, 1, at)
+    expect(hidden(before, made(at, 2, at))).toEqual([false])
+    expect(hidden(before, made(later, 2, later))).toEqual([false])
+    expect(hidden(before, made(again, 2, at))).toEqual([true])
+    expect(hidden(before, made(at, 2, again))).toEqual([true])
+    expect(hidden(before, made(again, 1, at))).toEqual([true])
+    expect(hidden(before, made(later, 2, again))).toEqual([true])
+    // who may still approve when nobody was asked is not who may once the votes are there: the words are one
+    const votes = { name: 'votes', value: { count: { resource: 'approval', where: { field: 'approval_request_id', eq: { ref: '$request.approval_request' } } } } }
+    const lacks = (over: number, ...none: object[]) => table([{ key: 'line', when: { all: [{ field: 'amount', gt: over }, none.length === 0 ? { field: '$input.votes', lt: 1 } : { any: [...none, { field: '$input.votes', lt: 1 }] }] }, then: { effect: 'allow' } }], { inputs: [votes] })
+    expect(hidden(lacks(1), lacks(2, { field: '$request.approval_request', eq: null }))).toEqual([true])
+    expect(hidden(lacks(1), lacks(2))).toEqual([false])
+  })
+
   it('has an input that no row reads, and what it does not know as it is written', () => {
     const spare = (n: number) => table([row('a', 1)], { inputs: [{ name: 'spare', value: n }] })
     expect(says(change(spare(1), spare(2)))).toEqual([['unread', 'spare: 1', 'spare: 2']])

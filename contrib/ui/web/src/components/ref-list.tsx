@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react'
 import { t } from '../i18n'
 import { useLater } from '../lib/use-later'
 import { useHypermedia } from '../logic/client'
-import { idOf, isBlank, nameText, textOfName, titleField } from '../logic/fields'
+import { idOf, isBlank, textOfName, titleField } from '../logic/fields'
 import { unreachable } from '../logic/load'
 import { nameOfRecord, namesOf } from '../logic/names'
 import { wayOut } from '../logic/problem'
@@ -39,7 +39,7 @@ function choicesOf(hm: Hypermedia, href: string, result: Result<Listing> | undef
     const id = idOf(item)
     return id === undefined ? [] : [{ id, item }]
   })
-  namesOf(hm).add(new Map([[href, new Map(records.map(({ id, item }) => [id, nameText(fields, item)]))]]))
+  namesOf(hm).add(new Map([[href, new Map(records.map(({ id, item }) => [id, textOfName(nameOfRecord(hm, fields, item, href))]))]]))
   const options = records.map(({ id, item }) => ({ value: id, label: textOfName(nameOfRecord(hm, fields, item, href)) }))
   return { options, search: searchOf(result.data), next: more }
 }

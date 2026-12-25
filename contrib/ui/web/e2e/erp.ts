@@ -84,12 +84,15 @@ export async function ask(page: Page, who: Who, operation: string, record: strin
 const askFor = (page: Page, version: Version) => ask(page, 'owner', 'activate_decision', version.rule, { active_version_id: version.id })
 export const vote = (page: Page, who: Who, request: string, verdict: 'approve' | 'reject') => call(page, who, 'POST', '/approvals', { approval_request_id: request.replace(/^.*\//, ''), verdict })
 
-/** A quote of a discount that waits for others, which sam wrote. */
+/** A new quote of a discount that waits for others, which sam writes: each test has its own, for what one does to a quote another would find done. */
 export async function quoteOf(page: Page, discount: number): Promise<string> {
-  const { items } = await call(page, 'kim', 'GET', '/quotes?status=submitted')
-  const found = (items as readonly Json[]).find((one) => one['discount_pct'] === discount)
-  if (found === undefined) throw new Error(`no quote of ${String(discount)} waits`)
-  return String(found['id'])
+  const [customer, product] = [await first(page, 'sam', '/customers'), await first(page, 'sam', '/products')]
+  const quote = await call(page, 'sam', 'POST', '/quotes', { customer_id: customer['id'], subject: discount > 20 ? 'Forty tables for the hotel' : 'Two tables for the hall', discount_pct: discount })
+  const path = `/quotes/${String(quote['id'])}`
+  await call(page, 'sam', 'POST', '/quote_lines', { quote_id: quote['id'], product_id: product['id'], qty: 2 })
+  const { version } = await call(page, 'sam', 'GET', path) // (the line has moved it)
+  await call(page, 'sam', 'POST', `${path}/submit`, undefined, { 'If-Match': `"${String(version)}"` })
+  return String(quote['id'])
 }
 
 /** The rule whose versions the screens are of. The way of two people has another, which it changes. */

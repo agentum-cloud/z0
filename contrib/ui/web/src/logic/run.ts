@@ -19,6 +19,8 @@ import { createStore, perClient } from './store'
 export interface Target {
   readonly doc: Doc
   readonly fields: readonly FieldDoc[]
+  /** What the page calls it, when its own fields do not say it: "Quote, version 3". */
+  readonly called?: string
 }
 
 /**
@@ -176,7 +178,8 @@ export const runnerOf = perClient((hm: Hypermedia) => {
    * Says what was done, with a restore when the answer has one. It is not called an undo: what was deleted with the record stays deleted. A toast about a
    * record takes the place of the one before, whose "Restore" is of an older version.
    */
-  function say({ key, action, name, target: { fields } }: Job, now: Doc | undefined): void {
+  function say({ key, action, name, target }: Job, now: Doc | undefined): void {
+    const { fields } = target
     if (action.says !== undefined) {
       toast.success(action.says.done, { duration: TOAST_MS })
       return
@@ -195,7 +198,7 @@ export const runnerOf = perClient((hm: Hypermedia) => {
           : {
               label: restore.label,
               onClick: () => {
-                press({ doc: now, fields }, restore, undefined)
+                press({ ...target, doc: now }, restore, undefined)
               },
             },
     }))
@@ -289,7 +292,7 @@ export const runnerOf = perClient((hm: Hypermedia) => {
   function press(target: Target, action: Action, from: HTMLElement | undefined): void {
     const key = link(target.doc, 'self')
     if (key === undefined || jobs.get().get(key)?.phase === 'run') return
-    const job: Job = { key, target, action, name: action.says?.of ?? textOfName(nameOfRecord(hm, target.fields, target.doc)), sent: {}, phase: 'ask', from }
+    const job: Job = { key, target, action, name: action.says?.of ?? target.called ?? textOfName(nameOfRecord(hm, target.fields, target.doc)), sent: {}, phase: 'ask', from }
     if (action.asks) put(job)
     else void run(job)
   }

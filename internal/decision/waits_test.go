@@ -4,7 +4,9 @@
 package decision
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -47,5 +49,99 @@ func TestAWordThatMayNotBeGivenAsksTheSameWhateverAHiddenFieldHolds(t *testing.T
 	}
 	if word, _ := asked(`["title","hold"]`, true); word {
 		t.Error("the hold is shown and set: want no word")
+	}
+}
+
+// The run that everybody else approved has a vote by somebody who is no author of the request: a count of such votes is met by it, and a count of the votes of
+// authors is not.
+// Law: Controls.votes_of_non_writers_wait
+func TestTheVoteThatIsWaitedForIsOfNoAuthor(t *testing.T) {
+	t.Parallel()
+	res := model.Resource{Name: "w", Plural: "ws", Fields: []model.Field{{Name: "title", Type: model.String}}}
+	votes := model.Resource{Name: "approval", Plural: "approvals", Fields: []model.Field{{Name: "approval_request_id", Type: model.Ref, Target: "approval"}, {Name: "verdict", Type: model.String, Enum: []string{"approve", "reject"}}, {Name: "by_author", Type: model.Bool}}}
+	linked := model.Link([]model.Resource{res, votes})
+	j := New(linked, nil, Options{})
+	word := func(byAuthor string) bool {
+		t.Helper()
+		table := json.RawMessage(`{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},` +
+			`"inputs":[{"name":"votes","value":{"count":{"resource":"approval","where":{"all":[{"field":"approval_request_id","eq":{"ref":"$request.approval_request"}},{"field":"verdict","eq":"approve"},{"field":"by_author","eq":` + byAuthor + `}]}}}}],"rows":[` +
+			`{"key":"everyone","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}},` +
+			`{"key":"needs-a-vote","when":{"all":[{"field":"$request.action","eq":"patch"},{"any":[{"field":"$request.approval_request","eq":null},{"field":"$input.votes","lt":1}]}]},"then":{"effect":"deny"}}]}`)
+		rd := inForceReads{map[string]map[string]any{"d": {"id": "d-id", "name": "d", "resource": "w", "active_version_id": "v1"}}, map[string]map[string]any{"v1": {"id": "v1", "decision_id": "d-id", "table": table}}}
+		if p := PlanOf(j.App(), "w", table); p.Closed != "" {
+			t.Fatal(p.Closed)
+		}
+		rec := model.Record{"id": "1", "version": int64(1), "title": "a"}
+		got, err := j.Waits("w")(t.Context(), rd, model.Request{Resource: "w", Op: model.OpPatch, Actor: "ana", Kind: "person", At: time.Now(), Old: rec, New: rec}, rec, "needs-a-vote", model.HoldsOn(linked[0], nil, rec))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if !word("false") {
+		t.Error("a rule that wants the vote of somebody who is no author: want the word")
+	}
+	if word("true") {
+		t.Error("a rule that wants the vote of an author: want no word")
+	}
+}
+
+// callerFacts is a Reader that answers every fact of the caller alone with one answer.
+type callerFacts struct {
+	noRecords
+	holds bool
+}
+
+func (c callerFacts) Holds(string, model.Cond) (bool, error) { return c.holds, nil }
+
+// A list whose rows ask one thing of the caller (that they are a clerk) and nothing of the records listed is all of it for whoever that holds of, when
+// it is asked once; and none of it is taken for all otherwise.
+// Law: Controls.word_tells_nothing_new
+func TestAListIsWholeByAFactOfTheCaller(t *testing.T) {
+	t.Parallel()
+	cat := AppOf(model.Link([]model.Resource{{Name: "clerk", Plural: "clerks", Fields: []model.Field{{Name: "who", Type: model.String}, {Name: "lead", Type: model.Bool}}}}))
+	plan := func(row string) *Plan {
+		t.Helper()
+		p := PlanOf(cat, "clerk", []byte(`{"hit":"PRIORITY","inputs":[{"name":"mine","value":{"count":{"resource":"clerk","where":{"field":"who","eq":{"ref":"$actor.id"}}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[`+row+`]}`))
+		if p.Closed != "" {
+			t.Fatal(p.Closed)
+		}
+		return p
+	}
+	const clerks = `{"key":"clerks","when":{"field":"$input.mine","gte":1},"then":{"effect":"allow"}}`
+	req := model.Request{Resource: "clerk", Op: model.OpList, Actor: "ana", Kind: "person", At: time.Now()}
+	for name, c := range map[string]struct {
+		row         string
+		holds, once bool
+		want        bool
+	}{
+		"it holds of them":                      {clerks, true, true, true},
+		"it does not":                           {clerks, false, true, false},
+		"it holds, and is not asked once":       {clerks, true, false, false},
+		"a deny row reads a field of the clerk": {clerks + `,{"key":"no-lead","when":{"field":"lead","eq":true},"then":{"effect":"deny"}}`, true, true, false},
+	} {
+		if got, err := plan(c.row).showsAll(t.Context(), callerFacts{holds: c.holds}, req, c.once); err != nil || got != c.want {
+			t.Errorf("%s: the list is whole: %v %v, want %v", name, got, err, c.want)
+		}
+	}
+}
+
+// What the caller may see: a Secret is hidden whatever the mask says, and a list that the rules refuse them is not whole, which is no error; any other error of
+// the question is.
+func TestASecretIsHiddenAndARefusedListIsNotWhole(t *testing.T) {
+	t.Parallel()
+	res := model.Resource{Name: "w", Plural: "ws", Fields: []model.Field{{Name: "title", Type: model.String}, {Name: "pin", Type: model.String, Secret: true}}}
+	boom := errors.New("the database is gone")
+	for _, c := range []struct{ answer, want error }{{&model.Refusal{Resource: "w"}, nil}, {boom, boom}} {
+		j := New([]model.Resource{res}, func(context.Context, model.Request) error { return c.answer }, Options{})
+		s := &sight{j: j, ctx: t.Context(), rd: noRecords{}, p: &Plan{res: res}, masked: true, shown: map[string]bool{}, listed: map[string]bool{}}
+		for field, want := range map[string]bool{"title": false, "pin": true} {
+			if got, err := s.hidden(field); err != nil || got != want {
+				t.Errorf("%s is hidden: %v %v, want %v", field, got, err, want)
+			}
+		}
+		if whole, err := s.whole("w"); whole || !errors.Is(err, c.want) {
+			t.Errorf("a list answered with %v is whole: %v %v, want false and %v", c.answer, whole, err, c.want)
+		}
 	}
 }

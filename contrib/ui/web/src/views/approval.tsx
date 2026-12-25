@@ -130,14 +130,20 @@ function useSends(asked: Asked, record: Doc | undefined): Sends {
   )
   return useMemo(() => {
     // (a replace takes away what it leaves out, which its input does not say)
-    const gone = operation?.name === 'update' && record !== undefined ? operation.fields.filter(({ name, readOnly, writeOnly }) => readOnly !== true && writeOnly !== true && hasMember(record, name) && !hasMember(sent, name)) : []
+    // (but not what only an action changes, what is set once, what the service writes and a secret, which it leaves as they are)
+    const left = operation?.name === 'update' ? operation.fields.filter(({ name, readOnly, writeOnly, immutable, strict }) => readOnly !== true && writeOnly !== true && immutable !== true && strict !== true && !Object.hasOwn(asked.input, name)) : []
+    const gone = left.filter(({ name }) => record !== undefined && hasMember(record, name))
+    // A document has no member for a field that is empty, and none for one this person may not see. What an edit of theirs could name they see.
+    const patch = record?._controls?.['patch']
+    const sees = (name: string) => record === undefined || hasMember(record, name) || (patch !== undefined && (patch.writable?.includes(name) ?? true))
+    const untold = [...left, ...fields.filter(({ name, writeOnly }, i) => writeOnly !== true && member(asked.input, name) === null && fields.findIndex((one) => one.name === name) === i)].filter(({ name }) => !sees(name))
     const values = [...Object.keys(asked.input), ...gone.map(({ name }) => name)].map((name): Value => {
       const field = fieldOf(fields, name)
       const hidden = field.writeOnly === true || (member(sent, name) === true && field.type !== 'bool' && field.type !== 'json')
       return { field, hidden, now: record !== undefined && hasMember(record, name) ? sideOfValue(field, record, labels) : undefined, after: sideOfValue(field, sent, labels) }
     })
     const isSame = ({ field: { name } }: Value) => record !== undefined && JSON.stringify(member(record, name)) === JSON.stringify(member(sent, name))
-    const shown = resource === undefined ? PENDING : operation === undefined ? blind('operation') : shownOf(values.filter((value) => !value.hidden && !isSame(value)))
+    const shown = resource === undefined ? PENDING : operation === undefined ? blind('operation') : untold.length > 0 ? blind('untold', { fields: untold.map((field) => `“${fieldLabel(field)}”`).join(', ') }) : shownOf(values.filter((value) => !value.hidden && !isSame(value)))
     return { operation, values, sets: operation?.sets === undefined ? undefined : fieldOf(known?.fields ?? [], operation.sets), sent, labels, shown }
   }, [asked.input, resource, known, operation, fields, record, sent, labels])
 }

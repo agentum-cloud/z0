@@ -95,7 +95,7 @@ function Requested({ target, waits, act, asked }: OneProps & { asked: Asked }) {
       {action !== undefined && (
         <Button
           onClick={(event) => {
-            if (event.detail < 2) press({ doc, fields: target.fields }, action, event.currentTarget)
+            if (event.detail < 2) press({ ...target, doc }, action, event.currentTarget)
           }}
         >
           <bdi>{t('action.asks', { action: action.label })}</bdi>

@@ -64,7 +64,8 @@ func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	record := map[string]any{
 		"id": "1", "version": 1, "title": "one",
-		"_links": map[string]any{"self": map[string]any{"href": "/svc/things/1"}, "collection": map[string]any{"href": "/svc/things"}},
+		"_links":      map[string]any{"self": map[string]any{"href": "/svc/things/1"}, "collection": map[string]any{"href": "/svc/things"}},
+		"_approvable": []any{map[string]any{"name": "settle", "operation": "settle_thing"}, map[string]any{"name": "grant", "operation": "grant_thing"}},
 		"_controls": map[string]any{
 			"patch": map[string]any{"method": "PATCH", "href": "/svc/things/1", "type": "application/merge-patch+json", "headers": map[string]any{
 				"If-Match": `"1.z0"`, "X-Custom": "yes", "Authorization": "Bearer evil", "Cookie": "a=b", "Idempotency-Key": "k",
@@ -285,6 +286,48 @@ func TestRunDoesWhatTheControlSays(t *testing.T) {
 	}
 	if len(st.requests()) != n+1 { // only the GET that opens the document
 		t.Errorf("a request was sent for a refused input")
+	}
+}
+
+// A run of a control that the document does not have says which it has, in one order, and of one that waits for the approval of others which operation to
+// ask for, or, when the run cites a request, that this one does not do; nothing is sent.
+func TestARunOfWhatIsNotOfferedSaysWhatToDo(t *testing.T) {
+	t.Parallel()
+	cs, st := start(t)
+	const ask, look = "Make an approval_request", "does not have their votes yet"
+	for name, c := range map[string]struct {
+		control, cites string
+		says, not      []string
+	}{
+		"it is not there":                    {"restore", "", []string{"this document has no control restore"}, []string{"waits", ask, look, "operation"}},
+		"it is not there, and one is cited":  {"restore", "r1", []string{"this document has no control restore"}, []string{"waits", ask, look, "operation"}},
+		"it waits":                           {"grant", "", []string{"grant waits for the approval of others", ask, "with operation grant_thing,", `"operation":"grant_thing"`}, []string{look, "settle_thing"}},
+		"another waits":                      {"settle", "", []string{"settle waits for the approval of others", ask, "with operation settle_thing,"}, []string{look, "grant_thing"}},
+		"it waits, and the request is cited": {"grant", "r1", []string{"grant waits for the approval of others", look, `"operation":"grant_thing"`}, []string{ask, "settle_thing"}},
+	} {
+		args := map[string]any{"href": "/svc/things/1", "control": c.control, "version": "1"}
+		if c.cites != "" {
+			args["approval_request"] = c.cites
+		}
+		text, isErr := call(t, cs, "run", args)
+		if !isErr || !strings.Contains(text, "not offered now") || !strings.Contains(text, `"controls":["away","patch","plain","remove","seal","trace","up"]`) {
+			t.Errorf("%s: %v %s; want an error that names the controls there are, in their order", name, isErr, text)
+		}
+		for _, s := range c.says {
+			if !strings.Contains(text, s) {
+				t.Errorf("%s: want %q in %s", name, s, text)
+			}
+		}
+		for _, s := range c.not {
+			if strings.Contains(text, s) {
+				t.Errorf("%s: %q is in %s", name, s, text)
+			}
+		}
+	}
+	for _, r := range st.requests() {
+		if r.Method != "GET" {
+			t.Errorf("%s %s was sent", r.Method, r.Path)
+		}
 	}
 }
 

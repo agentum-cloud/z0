@@ -12,7 +12,7 @@ import { type Names, useNames } from '../logic/actors'
 import { manyOf, useCatalogue, useFieldsOf } from '../logic/catalogue'
 import { spaced } from '../logic/fields'
 import { type TableChange, changeOf, idsOfChange, idsOfTable, notesOfChange, once, pairsOf } from '../logic/rule'
-import { type Shown, shownOf } from '../logic/shown'
+import { type Shown, isAlike, shownOf } from '../logic/shown'
 import { type IdPart, type Note, type Part, type Phrase, type RowWords, type TableWords, type Terms, plain, tableWords } from '../logic/words'
 import { Actors, Id, Named } from './actor'
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card'
@@ -267,8 +267,9 @@ function Side({ row, when, notes, place }: { row: RowWords | undefined; when: 'n
 export function DifferenceOf({ of: { resource, change, names } }: { of: Difference }) {
   const { rows, rest, same } = change
   if (rows.length === 0 && rest.length === 0) return <p>{t('rule.no-difference')}</p>
+  // (what an input is is said once on a page, where it is the same)
   const notes = rows.map(notesOfChange)
-  const common = once(notes.map(({ both }) => both))
+  const [common = NONE, before = NONE, after = NONE] = [notes.map(({ both }) => both), notes.map((row) => row.before), notes.map((row) => row.after)].map(once)
   return (
     <Named by={names}>
       <dl aria-label={t('rule.difference')} className="flex w-full flex-col gap-5 text-sm text-foreground">
@@ -279,14 +280,14 @@ export function DifferenceOf({ of: { resource, change, names } }: { of: Differen
               <span className="ml-2 font-normal text-muted-foreground">{t(row.before === undefined ? 'rule.row-new' : row.after === undefined ? 'rule.row-gone' : 'rule.row-changed')}</span>
             </dt>
             <dd className="grid gap-3 wrap-anywhere sm:grid-cols-2">
-              <Side row={row.before} when="now" notes={notes[i]?.before ?? NONE} />
-              <Side row={row.after} when="after" notes={notes[i]?.after ?? NONE} place={row.place} />
+              <Side row={row.before} when="now" notes={before[i] ?? NONE} />
+              <Side row={row.after} when="after" notes={after[i] ?? NONE} place={row.place} />
               {(common[i]?.length ?? 0) > 0 && (
                 <div className="flex flex-col gap-1 sm:col-span-2">
                   <Notes of={common[i] ?? NONE} />
                 </div>
               )}
-              {isAlike(row, names) && <p className="text-muted-foreground sm:col-span-2">{t('rule.same-words')}</p>}
+              {pairsOf({ rows: [row], rest: [], same: 0 }, names).some(isAlike) && <p className="text-muted-foreground sm:col-span-2">{t('rule.same-words')}</p>}
             </dd>
           </div>
         ))}
@@ -309,9 +310,6 @@ export function DifferenceOf({ of: { resource, change, names } }: { of: Differen
     </Named>
   )
 }
-
-/** A line that is not the same and reads the same, for this person. */
-const isAlike = (row: TableChange['rows'][number], names: Names): boolean => pairsOf({ rows: [row], rest: [], same: 0 }, names).some(({ now, after }) => now?.text === after?.text)
 
 /** The same, of a question that is asked before one table takes the place of the other. */
 export function RuleDifference(change: RuleChange) {

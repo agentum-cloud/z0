@@ -201,7 +201,7 @@ function WholeRule({ read: { rule: first, versions, active }, id, title }: { rea
   const [name, description] = [titleOfRule(known), textOf(known, 'description')]
   // which version is in force is chosen among them, on the page of each, and not by its name in a list
   const controls = Object.entries(known._controls ?? {}).filter(([one]) => one !== ACTIVATE)
-  const target = { doc: { ...known, _controls: Object.fromEntries(controls) }, fields: known._fields ?? [] }
+  const target = { doc: { ...known, _controls: Object.fromEntries(controls) }, fields: known._fields ?? [], called: name }
   const table = active === undefined ? undefined : member(active.doc, 'table')
   return (
     <Actors ids={ids}>
@@ -291,7 +291,7 @@ function Activation({ version, of, name, again }: { version: Doc; of: RuleRead; 
   const act = (control: Control<WriteMethod>) => activateAction(control, { version: id, title: name, back, change, then: again })
   const control = rule._controls?.[ACTIVATE]
   const waits = rule._approvable?.find((one) => one.name === ACTIVATE)
-  const target = { doc: rule, fields: rule._fields ?? [] }
+  const target = { doc: rule, fields: rule._fields ?? [], called: name }
   if (control !== undefined && isWrite(control)) {
     return (
       <div>
@@ -335,7 +335,7 @@ function WholeVersion({ version: first, of, title, again }: { version: Doc; of: 
   const resource = of === undefined ? undefined : ruled(of.rule)
   const table = member(version, 'table')
   const active = of?.active
-  const target = { doc: version, fields: version._fields ?? [] }
+  const target = { doc: version, fields: version._fields ?? [], called: name }
   return (
     <Actors ids={ids}>
       <Page

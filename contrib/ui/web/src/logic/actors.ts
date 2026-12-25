@@ -10,6 +10,7 @@ import { t } from '../i18n'
 import type { Doc } from '../sdk'
 import { useCatalogue } from './catalogue'
 import { SHORT, member, textOf } from './fields'
+import { look } from './looks'
 import { UUID, labelOf, pathOf, useLabels } from './refs'
 import type { IdPart } from './words'
 
@@ -82,12 +83,15 @@ export function useNames(parts: readonly IdPart[]): Names {
     const strangers = [...new Set(parts.filter((part) => part.kind === 'who' && seen(part).state === 'unseen').map(({ text }) => text))]
     /** The ids that have each name. */
     const named = new Map<string, Set<string>>()
-    for (const part of parts) named.set(seen(part).text, (named.get(seen(part).text) ?? new Set()).add(part.text))
+    for (const part of parts) {
+      const text = look(seen(part).text) // (what looks the same is one name to a person)
+      named.set(text, (named.get(text) ?? new Set()).add(part.text))
+    }
     return (part) => {
       const one = seen(part)
       const nth = part.kind === 'who' ? strangers.indexOf(part.text) : 0
       if (nth > 0) return { state: 'unseen', ...(nth === 1 ? both('actor.unseen-other') : both('actor.unseen-more', { n: nth + 1 })) }
-      if (one.state !== 'known' || (named.get(one.text)?.size ?? 0) < 2) return one
+      if (one.state !== 'known' || (named.get(look(one.text))?.size ?? 0) < 2) return one
       const id = part.text.slice(0, SHORT)
       return { state: 'known', isName: true, text: t('actor.twice', { name: one.text, id }), start: t('actor.twice', { name: one.start, id }) }
     }
