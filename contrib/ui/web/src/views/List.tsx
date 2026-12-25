@@ -82,7 +82,7 @@ export function List({ plural, title, one }: { plural: string; title: string; on
   // A page that was turned begins at its top, where the focus is too: the button that turned it may be gone. A person who went on to another control
   // (the search box, with letters on their way) keeps the focus there.
   const turned = useRef(false)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = results.current
     if (listed === undefined || !turned.current || element === null) return
     turned.current = false

@@ -359,6 +359,20 @@ describe('the pages', () => {
     expect(asked.filter((a) => a.path === '/orders')).toHaveLength(5) // a page, a read
   })
 
+  it('begin at their top as they are drawn, not a moment later: nobody sees the end of a page first', async () => {
+    open(orders())
+    await screen.findByRole('table')
+    const seen: (boolean | undefined)[] = []
+    const drawn = new MutationObserver(() => {
+      if (seen.length === 0 && screen.queryByText('Rows 3 to 4. There are more.') !== null) seen.push(document.activeElement?.contains(screen.getByRole('table')) === true && document.activeElement !== document.body)
+    })
+    drawn.observe(document.body, { childList: true, subtree: true, characterData: true })
+    press('Next')
+    await screen.findByText('Rows 3 to 4. There are more.')
+    drawn.disconnect()
+    expect(seen).toEqual([true])
+  })
+
   it('begin again when a filter or the order changes: a cursor of other filters is never sent', async () => {
     const asked = open(orders())
     await screen.findByRole('table')

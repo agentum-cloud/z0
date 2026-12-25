@@ -160,7 +160,9 @@ func TestTheStartPageRuns(t *testing.T) {
 				}
 			}
 			if row.Key == "cancel-late" { // the flow has no row of its own, and may not even read the invoice
-				a.want(422, "ann", "POST", "/flow_runs", `{"flow_id":"`+sh.run("echo $FLOW")+`","record_id":"`+strings.TrimPrefix(invoice("A-0"), "/invoices/")+`"}`)
+				if out := a.want(422, "ann", "POST", "/flow_runs", `{"flow_id":"`+sh.run("echo $FLOW")+`","record_id":"`+strings.TrimPrefix(invoice("A-0"), "/invoices/")+`"}`); !strings.Contains(out, `"flow_not_allowed"`) {
+					t.Errorf("a flow with no row: %s", out)
+				}
 			}
 			write("row.json", text)
 			sh.run(`jq --slurpfile row row.json '.[0].table.rows |= $row + .' policy/seed.json > seed.new && mv seed.new policy/seed.json`)
