@@ -66,7 +66,7 @@ func TestCase01QuoteFourEyes(t *testing.T) {
 	if run := o.RunOn(o.FlowID("ops-quote"), mid); o.Ends(run) != "completed" || o.Get(o.sam, "/quotes/"+mid)["status"] != "submitted" {
 		t.Fatalf("the flow approved a 15%% quote: %s", o.why(run))
 	}
-	if c, out := cited(o.World, o.kim, "/quotes/"+mid, "approve", "", ""); !erptest.Refused(c, out, "discount-over-10") {
+	if c, out := cited(o.World, o.kim, "/quotes/"+mid, "approve", "", ""); !erptest.Waits(c, out, "discount-over-10") {
 		t.Errorf("a 15%% quote approved with no vote: %d %v", c, out)
 	}
 	r := o.ask(o.kim, "approve_quote", mid)
@@ -84,10 +84,10 @@ func TestCase01QuoteFourEyes(t *testing.T) {
 	if c := o.Move(ann, "/quotes/"+q, "submit", ""); c != 200 {
 		t.Fatalf("submit the 25%% quote: %d", c)
 	}
-	if c, out := cited(o.World, ann, "/quotes/"+q, "approve", "", ""); !erptest.Refused(c, out, "four-eyes") {
+	if c, out := cited(o.World, ann, "/quotes/"+q, "approve", "", ""); !erptest.Refused(c, out, "four-eyes") || out["approvable"] != nil {
 		t.Errorf("its writer approves the quote: %d %v", c, out)
 	}
-	if c, out := cited(o.World, o.kim, "/quotes/"+q, "approve", "", ""); !erptest.Refused(c, out, "discount-over-20") {
+	if c, out := cited(o.World, o.kim, "/quotes/"+q, "approve", "", ""); !erptest.Waits(c, out, "discount-over-20") {
 		t.Errorf("a 25%% quote approved with no vote: %d %v", c, out)
 	}
 	r = o.ask(o.kim, "approve_quote", q)

@@ -5,7 +5,7 @@
 import type { Draft } from './draft.ts'
 import { type CollectionDoc, type Control, type Controls, type Doc, type FieldDoc, type WriteMethod, link } from './documents.ts'
 import { canonicalJson, isRecord, parseJson } from './json.ts'
-import { type Result, failure, success, unreadable } from './result.ts'
+import { type Result, failure, success, unreadable, wasNotDone } from './result.ts'
 import { type Transport, resolveHref } from './transport.ts'
 
 const MEDIA_TYPE = 'application/vnd.z0+json'
@@ -38,6 +38,11 @@ export interface CallOptions {
   readonly signal?: AbortSignal
 }
 
+export interface GetOptions extends CallOptions {
+  /** The id of an `approval_request` of this caller: the document then has the control that its votes unlock, with the header that runs it. */
+  readonly approval?: string
+}
+
 export interface ListOptions extends CallOptions {
   /** The most pages to read, a whole number from 1 to `MAX_PAGES`; the answer holds `more` when there were more. */
   readonly pages?: number
@@ -68,7 +73,9 @@ export interface StoredFile {
 
 export interface Hypermedia {
   /** GET a document: the entry, a record or a collection page. `href` is a path the service gave. */
-  get: <R extends object = object>(href: string, options?: CallOptions) => Promise<Result<Doc<R>>>
+  get: <R extends object = object>(href: string, options?: GetOptions) => Promise<Result<Doc<R>>>
+  /** GET a page of plain JSON that a document links to (the `catalogue` of the entry), which is no document of this type: what it is is the caller's to check. */
+  json: (href: string, options?: CallOptions) => Promise<Result<unknown>>
   /** GET a collection and follow `next` until the end, the page cap, or a `next` already read. */
   list: <R extends object = object>(href: string, options?: ListOptions) => Promise<Result<Listing<R>>>
   /**
@@ -76,7 +83,7 @@ export interface Hypermedia {
    * document it came from showed) and the `Idempotency-Key` of the draft; the SDK's own `Accept`, `Content-Type` and `Idempotency-Key` win
    * over a header of the control. A body is JSON; `undefined` sends none. An answer with no body (a 204) has `data` undefined.
    * A control with `idempotent: false` goes with no key, and once with a draft: a second `run` throws `SentOnceError`, unless the service refused the
-   * first (a 4xx), which did nothing.
+   * first, which did nothing (`wasNotDone`).
    */
   run: <R extends object = object>(control: Control<WriteMethod>, body: unknown, draft: Draft, options?: RunOptions) => Promise<Result<Doc<R> | undefined>>
   /**
@@ -92,7 +99,8 @@ const isLink = (value: unknown): boolean => isRecord(value) && typeof value.href
 const isField = (value: unknown): boolean => isRecord(value) && typeof value.name === 'string' && typeof value.type === 'string'
 const isFields = (value: unknown): boolean => Array.isArray(value) && value.every(isField)
 const isControl = (value: unknown): boolean => isRecord(value) && typeof value.method === 'string' && typeof value.href === 'string' && (value.fields === undefined || isFields(value.fields))
-const isStoredFile = (value: unknown): value is StoredFile => isRecord(value) && ['id', 'name', 'content_type'].every((member) => typeof value[member] === 'string') && typeof value.size === 'number'
+const isApprovable = (value: unknown): boolean => isRecord(value) && typeof value.name === 'string' && typeof value.operation === 'string' && (value.fields === undefined || isFields(value.fields))
+const isStoredFile =(value: unknown): value is StoredFile => isRecord(value) && ['id', 'name', 'content_type'].every((member) => typeof value[member] === 'string') && typeof value.size === 'number'
 const allMembers = (value: unknown, ok: (member: unknown) => boolean): boolean => isRecord(value) && Object.values(value).every(ok)
 
 function isDoc<R extends object>(value: unknown): value is Doc<R> {
@@ -101,6 +109,7 @@ function isDoc<R extends object>(value: unknown): value is Doc<R> {
     allMembers(value._links, (l) => (Array.isArray(l) ? l.every(isLink) : isLink(l))) &&
     (value._fields === undefined || isFields(value._fields)) &&
     (value._controls === undefined || allMembers(value._controls, isControl)) &&
+    (value._approvable === undefined || (Array.isArray(value._approvable) && value._approvable.every(isApprovable))) &&
     (value._embedded === undefined || allMembers(value._embedded, (e) => isDoc(e)))
   )
 }
@@ -157,9 +166,16 @@ export function createHypermedia(transport: Transport, hooks: HypermediaOptions 
     return { response, text: await response.text() }
   }
 
-  const get: Hypermedia['get'] = async <R extends object>(href: string, options: CallOptions = {}) => {
-    const { response, text } = await send('GET', resolveHref(transport.baseUrl, href), new Headers({ Accept: MEDIA_TYPE }), undefined, options)
+  const get: Hypermedia['get'] = async <R extends object>(href: string, options: GetOptions = {}) => {
+    const headers = new Headers({ Accept: MEDIA_TYPE })
+    if (options.approval !== undefined) headers.set('Approval-Request', options.approval)
+    const { response, text } = await send('GET', resolveHref(transport.baseUrl, href), headers, undefined, options)
     return settle(response, text, isDoc<R>)
+  }
+
+  const json: Hypermedia['json'] = async (href, options = {}) => {
+    const { response, text } = await send('GET', resolveHref(transport.baseUrl, href), new Headers({ Accept: 'application/json' }), undefined, options)
+    return settle(response, text, (value): value is unknown => value !== undefined)
   }
 
   const list: Hypermedia['list'] = async <R extends object>(href: string, options: ListOptions = {}): Promise<Result<Listing<R>>> => {
@@ -203,9 +219,10 @@ export function createHypermedia(transport: Transport, hooks: HypermediaOptions 
     if (text !== undefined && control.type !== undefined) headers.set('Content-Type', control.type)
     else headers.delete('Content-Type')
     const { response, text: answer } = await send(control.method, url, headers, text, options)
-    if (!keyed && response.status >= 400 && response.status < 500) draft.free()
     if (response.ok && response.type !== 'opaqueredirect' && answer === '') return success(response, undefined)
-    return settle(response, answer, isDoc<R>)
+    const result = settle(response, answer, isDoc<R>)
+    if (!keyed && !result.ok && wasNotDone(result)) draft.free()
+    return result
   }
 
   const upload: Hypermedia['upload'] = async (control, file, name, options = {}) => {
@@ -219,7 +236,8 @@ export function createHypermedia(transport: Transport, hooks: HypermediaOptions 
   }
 
   return {
-    get: async <R extends object>(href: string, call?: CallOptions) => seen(await get<R>(href, call)),
+    get: async <R extends object>(href: string, call?: GetOptions) => seen(await get<R>(href, call)),
+    json: async (href: string, call?: CallOptions) => seen(await json(href, call)),
     list: async <R extends object>(href: string, call?: ListOptions) => seen(await list<R>(href, call)),
     run: async <R extends object>(control: Control<WriteMethod>, body: unknown, draft: Draft, call?: RunOptions) => seen(await run<R>(control, body, draft, call)),
     upload: async (control: Control<WriteMethod>, file: Blob, name: string, call?: CallOptions) => seen(await upload(control, file, name, call)),

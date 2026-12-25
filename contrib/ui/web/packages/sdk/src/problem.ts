@@ -48,6 +48,8 @@ export interface Problem {
   /** With the code `forbidden` or `undetermined`: the decision table that refused, and the key of its row. */
   readonly decision?: string
   readonly row?: string
+  /** With them: the same request passes once others have approved it (`_approvable` of the document says the same). */
+  readonly approvable?: true
   /** With `insufficient_scope`: the scopes the token lacks. */
   readonly scope?: string
   readonly acr_values?: string
@@ -101,6 +103,7 @@ export function parseProblem(status: number, statusText: string, contentType: st
           ...(errors === undefined ? {} : { errors }),
           ...(decision === undefined ? {} : { decision }),
           ...(row === undefined ? {} : { row }),
+          ...(parsed.approvable === true ? { approvable: true as const } : {}),
           ...(scope === undefined ? {} : { scope }),
           ...(acrValues === undefined ? {} : { acr_values: acrValues }),
           ...(maxAge === undefined ? {} : { max_age: maxAge }),

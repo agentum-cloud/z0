@@ -149,6 +149,14 @@ func readsOf(n *condition.Node, inputs []condition.Input, op model.Op) (own, oth
 			ref(v.Slot, v.Field)
 		case condition.Aggregate, condition.Values, condition.Path:
 			others = append(others, v.Resource)
+			if v.Where != nil {
+				v.Where.Atoms(func(a *condition.Node) { // the side of a comparison that is not a value, `$record.f` or `$input.x` (a bare name is a field of the records read)
+					if f, ok := strings.CutPrefix(a.Field, "$"); ok {
+						slot, name, _ := strings.Cut(f, ".")
+						ref(slot, name)
+					}
+				})
+			}
 		}
 	}
 	n.Atoms(func(a *condition.Node) {
@@ -165,19 +173,142 @@ func readsOf(n *condition.Node, inputs []condition.Input, op model.Op) (own, oth
 	return slices.Compact(own), slices.Compact(others), writers
 }
 
-// showsAll says the caller's list req is every record of the resource p rules, and a get of each hides no field.
-func (p *Plan) showsAll(ctx context.Context, rd model.Reader, req model.Request) (bool, error) {
+// showsAll says the caller's list req is every record of the resource p rules, and a get of each hides no field. With once, rows that read no
+// field of the records listed (a count of the caller's own memberships) are judged once, as a fact of the caller, and may show the whole list.
+func (p *Plan) showsAll(ctx context.Context, rd model.Reader, req model.Request, once bool) (bool, error) {
 	cr, err := credentialFor(ctx, rd, req.Actor, p.owner)
 	if err != nil {
 		return false, err
 	}
 	_, all, ok, _, err := p.Scope(req, cr)
+	if err == nil && ok && !all && once {
+		all, err = p.scopedByCaller(rd, req, cr)
+	}
 	if err != nil || !ok || !all {
 		return false, err
 	}
 	req.Op = model.OpGet
 	m, err := p.Mask(req, cr)
 	return len(m) == 0, err
+}
+
+// An onceReader judges a condition that reads no field of a record: the engine's Reader. A Reader with none shows no list whole by it.
+type onceReader interface {
+	Holds(resource string, c model.Cond) (bool, error)
+}
+
+// scopedByCaller says the rows of the list req that read no field of the records listed show every record: one of them allows, and no deny
+// row may fire (one that reads a record may, for some record).
+func (p *Plan) scopedByCaller(rd model.Reader, req model.Request, cr Credential) (bool, error) {
+	once, ok := rd.(onceReader)
+	if !ok {
+		return false, nil
+	}
+	as, ds, _, _, err := p.Gather(req, cr)
+	if err != nil {
+		return false, err
+	}
+	judged := judging(func(c model.Cond) (bool, error) { return once.Holds(p.res.Name, c) })
+	blind := func(m match) bool {
+		if m.row.when == nil {
+			return true
+		}
+		own, _, writers := readsOf(m.row.when, m.row.inputs, req.Op)
+		return len(own) == 0 && !writers
+	}
+	for _, m := range ds {
+		if !blind(m) {
+			return false, nil
+		}
+		if v, err := judged(m); err != nil || v != model.TriFalse {
+			return false, err
+		}
+	}
+	for _, m := range as {
+		if !blind(m) {
+			continue
+		}
+		if v, err := judged(m); err != nil || v == model.TriTrue {
+			return err == nil, err
+		}
+	}
+	return false, nil
+}
+
+// sight is what the caller of req may see now: the facts told to them. The naming of a refusal's nearest row ([Judge.name]) and the word that a
+// second person is waited for ([Judge.Waits]) both read it, and nothing else of the record. holds judges the record of the request (nil: none).
+type sight struct {
+	j      *Judge
+	ctx    context.Context
+	rd     model.Reader
+	p      *Plan
+	req    model.Request
+	cr     Credential
+	holds  func(model.Cond) (bool, error)
+	once   bool // of [Plan.showsAll]
+	masked bool
+	mask   map[string]model.Cond
+	shown  map[string]bool // by field
+	listed map[string]bool // by resource
+}
+
+// load asks the get mask of the caller, once.
+func (s *sight) load() (err error) {
+	if !s.masked {
+		s.masked, s.shown, s.listed = true, map[string]bool{}, map[string]bool{}
+		s.mask, err = s.p.Mask(s.req, s.cr)
+	}
+	return err
+}
+
+// hidden says no answer of get shows field to the caller: z0 cuts a Secret from every answer, whatever the mask says (model.Hide).
+func (s *sight) hidden(field string) (bool, error) {
+	if f, _ := s.p.res.Field(field); f.Secret {
+		return true, nil
+	}
+	if err := s.load(); err != nil {
+		return false, err
+	}
+	c, ok := s.mask[field]
+	if !ok {
+		return false, nil
+	}
+	if s.holds == nil {
+		return true, nil
+	}
+	if _, ok := s.shown[field]; !ok {
+		got, err := s.holds(c)
+		s.shown[field] = got
+		if err != nil {
+			return false, err
+		}
+	}
+	return !s.shown[field], nil
+}
+
+// whole says the caller's list of res is all of it, and no field of it is hidden from them.
+func (s *sight) whole(res string) (bool, error) {
+	if err := s.load(); err != nil {
+		return false, err
+	}
+	if v, ok := s.listed[res]; ok {
+		return v, nil
+	}
+	s.listed[res] = false
+	list := s.req
+	list.Resource, list.Op, list.Action, list.Old, list.New, list.Writers, list.IncludeDeleted = res, model.OpList, "", nil, nil, nil, false
+	if err := s.j.core(s.ctx, list); err != nil {
+		if errors.Is(err, model.ErrForbidden) {
+			return false, nil
+		}
+		return false, err
+	}
+	_, other, err := s.j.inForce(s.rd, res)
+	if err != nil || other == nil || other.Closed != "" {
+		return false, err
+	}
+	s.listed[res], err = other.showsAll(s.ctx, s.rd, list, s.once)
+	return s.listed[res], err
 }
 
 // name is the [nameFn] of the judge: it sets Near of the refusal w of req by the table in force p (the version in) when the caller could have
@@ -207,71 +338,19 @@ func (j *Judge) name(ctx context.Context, rd model.Reader, p *Plan, in source, r
 	if err != nil {
 		return err
 	}
-	var mask map[string]model.Cond
-	masked, shown, listed := false, map[string]bool{}, map[string]bool{}
-	load := func() (err error) {
-		if !masked {
-			masked = true
-			mask, err = p.Mask(req, cr)
-		}
-		return err
-	}
-	// hidden says no answer of get shows field to the caller: z0 cuts a Secret from every answer, whatever the mask says (model.Hide).
-	hidden := func(field string) (bool, error) {
-		if f, _ := p.res.Field(field); f.Secret {
-			return true, nil
-		}
-		if err := load(); err != nil {
-			return false, err
-		}
-		c, ok := mask[field]
-		if !ok {
-			return false, nil
-		}
-		if holds == nil {
-			return true, nil
-		}
-		if _, ok := shown[field]; !ok {
-			got, err := holds(c)
-			shown[field] = got
-			if err != nil {
-				return false, err
-			}
-		}
-		return !shown[field], nil
-	}
-	unfiltered := func(res string) (bool, error) {
-		if v, ok := listed[res]; ok {
-			return v, nil
-		}
-		listed[res] = false
-		list := req
-		list.Resource, list.Op, list.Action, list.Old, list.New, list.Writers, list.IncludeDeleted = res, model.OpList, "", nil, nil, nil, false
-		if err := j.core(ctx, list); err != nil {
-			if errors.Is(err, model.ErrForbidden) {
-				return false, nil
-			}
-			return false, err
-		}
-		_, other, err := j.inForce(rd, res)
-		if err != nil || other == nil || other.Closed != "" {
-			return false, err
-		}
-		listed[res], err = other.showsAll(ctx, rd, list)
-		return listed[res], err
-	}
+	s := &sight{j: j, ctx: ctx, rd: rd, p: p, req: req, cr: cr, holds: holds}
 	told := func(c *condition.Node, inputs []condition.Input) (bool, error) {
 		own, others, writers := readsOf(c, inputs, req.Op)
 		if writers {
 			return false, nil
 		}
 		for _, field := range own {
-			if no, err := hidden(field); err != nil || no {
+			if no, err := s.hidden(field); err != nil || no {
 				return false, err
 			}
 		}
 		for _, res := range others {
-			if ok, err := unfiltered(res); err != nil || !ok {
+			if ok, err := s.whole(res); err != nil || !ok {
 				return false, err
 			}
 		}
@@ -279,25 +358,25 @@ func (j *Judge) name(ctx context.Context, rd model.Reader, p *Plan, in source, r
 	}
 	// The fields a write changes, as the caller may know them: a changed field the mask shows, and every field it hides whether or not it
 	// changed, for whether a hidden field changed says whether the stored value equals the value sent.
-	if err := load(); err != nil {
+	if err := s.load(); err != nil {
 		return err
 	}
 	var changed []string
 	for _, c := range FactsOf(p.res, req, cr).changed {
-		if no, err := hidden(c); err != nil {
+		if no, err := s.hidden(c); err != nil {
 			return err
 		} else if !no {
 			changed = append(changed, c)
 		}
 	}
-	hides := slices.Collect(maps.Keys(mask))
+	hides := slices.Collect(maps.Keys(s.mask))
 	for _, f := range p.res.Fields {
 		if f.Secret {
 			hides = append(hides, f.Name)
 		}
 	}
 	for _, f := range hides {
-		if no, err := hidden(f); err != nil {
+		if no, err := s.hidden(f); err != nil {
 			return err
 		} else if no {
 			changed = append(changed, f)

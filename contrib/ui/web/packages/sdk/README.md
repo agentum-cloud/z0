@@ -203,10 +203,16 @@ pnpm exec tsc && Z0_URL=https://shop.example.com/api Z0_TOKEN=... node main.js
   `Content-Type` and `Idempotency-Key`, which are the SDK's.
 - **A control that takes no key** says `idempotent: false` (an action that the route of a module serves). `run` sends it with none, so a lost answer stays
   unknown: a second `run` with the same draft throws `SentOnceError`. Read the record, and make a new draft only when the change is still wanted. After a
-  refusal (a 4xx) nothing was done, and the same draft may be sent again: after a sign-in, or with the control of the record as it is now.
+  refusal of the service nothing was done, and the same draft may be sent again: after a sign-in, or with the control of the record as it is now.
+  `wasNotDone(failure)` says whether an answer is one: a 408, a 5xx and a 4xx with no code of the service (`unreadable`, of a proxy in front of it) are not.
+- **What others have to approve** has no control. `_approvable` of a record lists it: `name`, the `operation` that an `approval_request` names, and the
+  `fields` it takes; a refusal that votes would lift has `problem.approvable`. Once the request has its votes, read the record with
+  `get(href, { approval: id })` and run the control you find: its `headers` cite the request.
 - **Drafts.** Make a draft when a form is drawn and keep it until the change is saved. It carries one request (its method, href and body, keys in any
   order): a changed body needs a new draft. In a browser `newDraft` needs HTTPS (`crypto.randomUUID`). `newDraft(key)` is one whose request was sent before
   the page was loaded again: keep its `key` with what was typed.
+- **Pages of plain JSON.** `json(href)` reads one that a document links to, such as the `catalogue` of the entry. What it holds is yours to check.
+  `canonicalJson(value)` is a text that is the same for two values that say the same.
 - **Files.** `upload(control, file, name)` sends the bytes of a `File` or a `Blob` to the control `upload_<field>` of a collection. The answer has the `id`
   that a create or a patch then gives the field. Look at `accept` and `maxSize` of the field first.
 - **JSON values.** A number of a `json` field may be one that JavaScript cannot hold (`9007199254740993`). The SDK keeps it as an object that

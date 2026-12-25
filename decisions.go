@@ -303,7 +303,7 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 	}
 	out := appr.Hooks(fl.Hooks(hooked, allowed, readAsRun, flowWaitTimeout.Get, c.tune.sending, patchable), allowed, c.hiddenValue(rs))
 	for i := range out {
-		out[i].Judge, out[i].Hides = j.Rules(out[i].Name), j.Hides(out[i].Name)
+		out[i].Judge, out[i].Hides, out[i].Waits = j.Rules(out[i].Name), j.Hides(out[i].Name), j.Waits(out[i].Name)
 	}
 	return out
 }

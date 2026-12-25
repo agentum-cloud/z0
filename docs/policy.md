@@ -208,6 +208,10 @@ write commits. The four-eyes rows on `activate` of a `decision`:
 
 The `eq null` atom makes an uncited run a 403 `needs-approval`, not a 403 `undetermined`. The citation widens nothing.
 
+A person whom the votes would let in is told so: the record has the write in `_approvable`, and the 403 says `"approvable": true`
+([policy-reference.md](policy-reference.md#approvals)). z0 UI asks for the approval, shows it to the others and offers the write once they
+have given it ([ui.md](ui.md#rules-and-approvals)).
+
 ## Modules and overrides
 
 A module's handler writes as itself with `z0.Do(ctx, z0.AsHandler(m), ...)`: no actor, and `$request.handler` names it. A row that admits it

@@ -16,6 +16,7 @@ import {
   isWrite,
   newDraft,
   searchHref,
+  wasNotDone,
 } from './index.ts'
 import { UUID_V4, replayFetch, urlOf } from './__fixtures__/replay.ts'
 
@@ -80,10 +81,45 @@ describe('a control whose route takes no key', () => {
     for (const status of answers) expect((await hm.run(control, undefined, draft)).status).toBe(status)
     await expect(hm.run(control, undefined, draft)).rejects.toBeInstanceOf(SentOnceError)
     expect(seen).toHaveLength(answers.length)
+    // a 408, and a 4xx with no code of the service, are of something in front of it, which may have passed the request on
+    const inFront: readonly (() => Response)[] = [
+      () => new Response('{"code":"x"}', { status: 408, headers: { 'Content-Type': 'application/problem+json' } }),
+      () => new Response('<h1>Bad Request</h1>', { status: 400, headers: { 'Content-Type': 'text/html' } }),
+      () => new Response('{"error":"slow down"}', { status: 429, headers: { 'Content-Type': 'application/json' } }),
+    ]
+    for (const answer of inFront) {
+      const proxy = service(answer)
+      const lost = newDraft()
+      const said = await proxy.hm.run(control, undefined, lost)
+      expect(!said.ok && wasNotDone(said)).toBe(false)
+      await expect(proxy.hm.run(control, undefined, lost)).rejects.toBeInstanceOf(SentOnceError)
+    }
     const done = service(() => new Response(null, { status: 204 }))
     const once = newDraft()
     expect((await done.hm.run(control, undefined, once)).ok).toBe(true)
     await expect(done.hm.run(control, undefined, once)).rejects.toBeInstanceOf(SentOnceError)
+  })
+})
+
+describe('what others have to approve', () => {
+  it('is in the document and in the refusal, and a read that cites the request gives a control that is run as any other', async () => {
+    const doc = { _links: { self: { href: '/orders/1' } }, _approvable: [{ name: 'approve', operation: 'approve_order' }, { name: 'settle', operation: 'settle_order', fields: [{ name: 'amount', type: 'int' }] }] }
+    const control: Control<WriteMethod> = { method: 'POST', href: '/orders/1/approve', headers: { 'If-Match': '"1.z0"', 'Approval-Request': 'r1' } }
+    const answers = [
+      () => new Response(JSON.stringify(doc), { status: 200, headers: VND }),
+      () => new Response(JSON.stringify({ _links: {}, _controls: { approve: control } }), { status: 200, headers: VND }),
+      () => new Response('{"status":403,"code":"forbidden","row":"needs-a-vote","approvable":true}', { status: 403, headers: { 'Content-Type': 'application/problem+json' } }),
+    ]
+    const { hm, seen } = service((n) => answers[n - 1]?.() ?? new Response(null, { status: 500 }))
+    const read = await hm.get('/orders/1')
+    expect(read.ok && read.data._approvable?.map(({ name, operation, fields }) => [name, operation, fields?.length])).toEqual([['approve', 'approve_order', undefined], ['settle', 'settle_order', 1]])
+    const cited = await hm.get('/orders/1', { approval: 'r1' })
+    expect(seen.map((one) => one.headers.get('Approval-Request'))).toEqual([null, 'r1'])
+    const approve = cited.ok ? cited.data._controls?.['approve'] : undefined
+    if (approve === undefined || !isWrite(approve)) throw new Error('want the control')
+    const refused = await hm.run(approve, undefined, newDraft())
+    expect(seen[2]?.headers.get('Approval-Request')).toBe('r1')
+    expect(!refused.ok && refused.problem.approvable).toBe(true)
   })
 })
 

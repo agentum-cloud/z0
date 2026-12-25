@@ -1,10 +1,9 @@
 # z0 Hypermedia
 
-Media type `application/vnd.z0+json`, not registered; this file says what z0 answers.
+Media type `application/vnd.z0+json`, not registered.
 
 A z0 service answers in this type when a client asks for it. A client that knows the entry URL and this document can
-find every resource, read a record, see which actions that record allows now and what each takes, and do them. It builds
-no URL and needs no other description of the service.
+find every resource, read a record, see which actions that record allows now and what each takes, and do them.
 
 The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119 and RFC 8174.
 
@@ -35,7 +34,7 @@ accepts either.
 ## 3. Documents
 
 Every document is a JSON object. A member starting with `_` is reserved to this type, and no field of a resource can
-start with one. A document has `_links`, and MAY have `_fields`, `_controls` and `_items`. Every `href` is a
+start with one. A document has `_links`, and MAY have `_fields`, `_controls`, `_approvable` (§6) and `_items`. Every `href` is a
 path from the root of the host, so nothing needs its name; it holds the prefix `http.StripPrefix` took off or `WithBasePath` names.
 
 ### 3.1 Entry
@@ -51,7 +50,7 @@ The handler's root. `item` lists the resources of the service, each with its `na
   "_controls": { "batch": { "method": "POST", "href": "/batch", "type": "application/json" } } }
 ```
 
-`item` is the relation of RFC 6573: a resource, with its declared `name`. `batch` is the one control of the entry (§6.2).
+`item` is the relation of RFC 6573. `batch` is the one control of the entry (§6.2).
 
 The entry links the pages of the service, with the relations of RFC 8631: `service-desc` is the OpenAPI document
 and `service-doc` the explorer (absent when turned off); `catalogue` is `/catalogue.json?view=compact`. A browser that asks the entry for
@@ -200,6 +199,9 @@ In a query string a value is its JSON form as text, as above.
 
 A write control is left out when the table would deny it now; a table that fails or asks for a step-up leaves it in, and an offered control may still be refused. `high_impact` changes no permission.
 
+`_approvable`, on one record read by itself, lists the writes that others can approve ([policy.md](policy.md#approvals)): `name`, `operation` and `fields`. A read that cites
+the request (`Approval-Request: <id>`) has the control once the votes allow it, with that header in its `headers`.
+
 `headers` of a control on a record holds `If-Match` with the entity-tag of that record, so a write made on a record
 that changed is refused with 412 and the client reads it again and runs the control it finds. A write (`PUT`, `PATCH`, `DELETE`, restore) sent without `If-Match`, or with `*`, is refused with 428
 (`precondition_required`) and writes nothing. A batch operation
@@ -220,8 +222,8 @@ filterable, with `name_ne`, `name_null` (a `bool`, Optional fields only) and ran
 The entry's `batch` takes `{"operations": [...]}`, one to 100 operations, plain JSON. An operation has
 `resource` (the plural, as the entry lists it: `/orders` is `orders`), `op` (`create`, `update`, `patch`, `delete`, `restore` or `erase`),
 `body` (all but `delete`, `restore` and `erase`) and, for all but `create`, the `id` of the record and `if_match`, its version. Each
-operation does what the control of the same name does, in order, so one may name a record an earlier one made (a customer
-and the order that names it, in that order; the other way round is `unknown_reference`). The answer is
+operation does what the control of the same name does, in order, so one may name a record an earlier one made (the
+other way round is `unknown_reference`). The answer is
 `{"results": [{"op", "status", "record"}]}`, one per operation, with the status the operation would answer with alone.
 All the operations are done or none: a fault is one problem with the status of the first operation at fault and, in
 `errors`, one item for each, with its `index`. A create may carry its `id` (§4) here too. The batch takes an `Idempotency-Key` as a create does (§2.3).
@@ -244,7 +246,7 @@ bidirectional override or isolate); a value not of the form of its type is `wron
 Unique value is `unique_conflict`. The codes of a request are `no_such_path`, `method_not_allowed`, `invalid_query` (an
 unknown or repeated query parameter, a value no record can have, or a `cursor` that `next` did not give; no `errors`), `invalid_header`, `unsupported_media`,
 `body_too_large` (413), `not_acceptable` (406), `invalid_body`, `invalid_record`, `invalid_batch`, `invalid_operation`,
-`not_found`, `forbidden` (403: a policy refused the request, [policy.md](policy.md)), `undetermined` (403/422), `precondition_failed` (412), `precondition_required` (428), `unique_conflict` (409), `referenced` (409: a live record still names the one deleted, or, for an `erase`, any record does), `in_use` (409: a flow run still works on the record to erase), `contention` (409), `outcome_unknown` (503: the commit was lost, the write may have
+`not_found`, `forbidden` (403: a policy refused the request, [policy.md](policy.md); `approvable: true` where others can approve it), `undetermined` (403/422), `precondition_failed` (412), `precondition_required` (428), `unique_conflict` (409), `referenced` (409: a live record still names the one deleted, or, for an `erase`, any record does), `in_use` (409: a flow run still works on the record to erase), `contention` (409), `outcome_unknown` (503: the commit was lost, the write may have
 happened; [lifecycle.md](lifecycle.md)), `timeout` (503: a read or write ran past its limit; `Retry-After`), `too_many_parameters` (422), `chain_too_deep` (422), `key_reused` (422), `hook_refused` (422), `approval_refused` (409), `action_refused` and `stale` (409: [outbox.md](outbox.md)), `last_owner` (409: `z0.ErrLastOwner`), `database_refused` (422: a trigger or CHECK refused the write), `invalid_host` (403: a Host that is not an IP address, `localhost` or a name
 the deployment lists), `invalid_origin` (403: a browser write from another origin), `unauthorized` (401: only with `WithAuth`, see [auth.md](auth.md); it carries `WWW-Authenticate`), `insufficient_scope` (403: a scope is missing; [auth.md](auth.md)), `insufficient_user_authentication` (401: a login too weak or old, RFC 9470) and `internal_error`. A client branches on `code`.
 
@@ -254,8 +256,7 @@ a rule is `invalid_body` (400), and its `detail` names the rule and, as a JSON P
 ## 8. Security
 
 The document comes from the server the client asked. A client MUST NOT
-follow a link to another origin with credentials. A control absent for lack of rights is not an authorization: the
-server checks every request. A client learns that a service needs a token from the `WWW-Authenticate` of a 401.
+follow a link to another origin with credentials. A client learns that a service needs a token from the `WWW-Authenticate` of a 401.
 ## 9. Versioning
 
 Members and control names MAY be added to this type. Nothing is removed and no meaning changes within

@@ -479,11 +479,14 @@ func BindOutside(ctx context.Context, tx model.Tx, o model.Operation, r model.Re
 
 // Readable says whether a read of the record id of resource may bind the request rid, which its header cites: rid is open, not past its end,
 // and made by this principal (actor, via and kind) for this resource and this record (id "" is a read of the collection, which binds only a
-// request with no record). It marks nothing used. A read that fails it goes on citing nothing, and its answer says nothing about rid.
+// request with no record), and which operation rid lets run. It marks nothing used. A read that fails it goes on citing nothing, and its answer says nothing about rid.
 // Law: ApprovalRequest.never_widens
-func Readable(ctx context.Context, tx model.Tx, resource, id, rid string, a model.Actor) bool {
+func Readable(ctx context.Context, tx model.Tx, resource, id, rid string, a model.Actor) (operation string, ok bool) {
 	req, found, err := tx.Get(model.ResApprovalRequest, rid)
-	return err == nil && found && a.ID != "" && holds(ctx, req, resource, id, a.ID, a.Via, a.Kind)
+	if err != nil || !found || a.ID == "" || !holds(ctx, req, resource, id, a.ID, a.Via, a.Kind) {
+		return "", false
+	}
+	return versionlife.Str(req, "operation"), true
 }
 
 // Reading is ctx, of an override whose handler asks the rows itself (model.Served.AsksRows), with the request it cites (model.Pending) bound as a get
@@ -493,7 +496,10 @@ func Readable(ctx context.Context, tx model.Tx, resource, id, rid string, a mode
 func Reading(ctx context.Context, tx model.Tx, peers map[string]model.Resource) context.Context {
 	p := model.PendingFrom(ctx)
 	_, kept := peers[model.ResApprovalRequest]
-	if p == nil || !kept || p.Op.Action == nil || p.Op.Action.Served == nil || !p.Op.Action.Served.AsksRows || !Readable(ctx, tx, p.Resource, p.Record, p.ID, model.ActorFrom(ctx)) {
+	if p == nil || !kept || p.Op.Action == nil || p.Op.Action.Served == nil || !p.Op.Action.Served.AsksRows {
+		return ctx
+	}
+	if _, ok := Readable(ctx, tx, p.Resource, p.Record, p.ID, model.ActorFrom(ctx)); !ok {
 		return ctx
 	}
 	return model.Verified(ctx, model.CitationFor(ctx, p.ID, p.Resource, p.Record))

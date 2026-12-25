@@ -21,6 +21,7 @@ type Plan struct {
 	rows   []planRow
 	Closed string // why the resource answers Deny to every request
 	owner  bool   // a row reads $actor.owner: the judge asks it anew for each request ([credentialFor]); its answer is never part of a plan
+	cited  citedBy
 
 	rec   map[string]any // the record in hand, which every row is bound on (evaluate, see [Plan.on]); nil: none (a body with no record)
 	bound bool           // [Plan.on] was called: evaluate's plan, with or without a record
@@ -383,6 +384,6 @@ func (p *Plan) parse(t Table) error {
 		}
 		p.rows = append(p.rows, row)
 	}
-	p.owner = readsOwner(t)
+	p.owner, p.cited = readsOwner(t), citations(p.rows)
 	return nil
 }

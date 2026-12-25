@@ -348,13 +348,13 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 	rd := &reader{tx: tx, peers: r.Peers}
 	sc, err := scopeWith(ctx, rd, r, req)
 	if err != nil {
-		return nil, err
+		return nil, waiting(ctx, rd, r, err, nil, rec, req)
 	}
 	if in, err := model.Matches(tx, sc, rec); err != nil || !in {
 		if err != nil {
 			return nil, err
 		}
-		return nil, leftOut(ctx, rd, r, rec, req)
+		return nil, waiting(ctx, rd, r, leftOut(ctx, rd, r, rec, req), nil, rec, req)
 	}
 	if held {
 		return nil, cmp.Or(stepUp, &model.Refusal{Resource: r.Name})
@@ -467,7 +467,10 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 	}
 	in, err := admits(ctx, rd, r, req, old, rec)
 	if _, refused := errors.AsType[*model.Refusal](err); refused {
-		return nil, nil, false, hide(err)
+		if err = hide(err); err != nil {
+			err = waiting(ctx, rd, r, err, old, rec, asksOf(r, req, old, rec)...)
+		}
+		return nil, nil, false, err
 	}
 	if err != nil || !in {
 		return nil, nil, false, err

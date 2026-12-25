@@ -80,11 +80,23 @@ export type Control<M extends Method = Method> = { readonly [K in M]: ControlMem
 
 export type Controls = Readonly<Record<string, Control>>
 
+/** A change that has no control, for others have to approve it first: an `approval_request` for its `operation`, with their votes, gives it one (section 6). */
+export interface Approvable {
+  /** The name its control will have. */
+  readonly name: string
+  /** What the `operation` of the request is. */
+  readonly operation: string
+  /** What it takes, for the `input` of the request; absent for one that takes nothing, and for `patch` and `update`, which take the fields of the record. */
+  readonly fields?: readonly FieldDoc[]
+}
+
 /** A record or an embedded record as a document: the resource's members, then the reserved ones. */
 export type Doc<R extends object = object> = R & {
   readonly _links: Links
   readonly _fields?: readonly FieldDoc[]
   readonly _controls?: Controls
+  /** Of the document of one record, never of a list: what only waits for the approval of others. */
+  readonly _approvable?: readonly Approvable[]
   readonly _embedded?: Readonly<Record<string, Doc>>
 }
 

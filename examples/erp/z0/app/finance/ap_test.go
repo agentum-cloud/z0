@@ -120,7 +120,7 @@ func TestCase04BillApprovalAndWeeklyRun(t *testing.T) {
 	b.staffVote(b.UserID("kim"), b.UserID("sam"), b.UserID("lee"))
 	big := b.bill("V2", "150000.00", true)
 	_, payRun = b.week()
-	if c, out := cited(b.World, b.kim, "/payment_runs/"+payRun, "approve", "", ""); !erptest.Refused(c, out, "over-weekly-limit") {
+	if c, out := cited(b.World, b.kim, "/payment_runs/"+payRun, "approve", "", ""); !erptest.Waits(c, out, "over-weekly-limit") {
 		t.Fatalf("a run over the limit approved alone: %d %v", c, out)
 	}
 	r := ask(b.World, b.kim, "approve_payment_run", payRun, `{}`)
@@ -177,7 +177,7 @@ func TestCase04BillRules(t *testing.T) {
 		t.Errorf("a bill of 50.00 with lines of 10.00 approved: %d %v", c, out)
 	}
 	large := b.newBill(v, "60000.00", "60000.00")
-	if c, out := cited(b.World, b.kim, "/vendor_bills/"+large, "approve", "", ""); !erptest.Refused(c, out, "over-approval-level") {
+	if c, out := cited(b.World, b.kim, "/vendor_bills/"+large, "approve", "", ""); !erptest.Waits(c, out, "over-approval-level") {
 		t.Errorf("a bill over the approval level approved alone: %d %v", c, out)
 	}
 	b.staffVote(b.UserID("kim"), b.UserID("sam"), b.UserID("lee"))

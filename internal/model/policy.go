@@ -386,6 +386,12 @@ func Closed(context.Context, Reader, Request) (Verdict, error) { return Deny(), 
 // the transaction may run again, and so the rule.
 type JudgeFunc func(ctx context.Context, r Reader, req Request) (Verdict, error)
 
+// A WaitsFunc says of the request req, which the rule has just refused, whether it only waits for the approval of others: whether the same rule
+// allows it, on the record rec that holds judges, to one run that cites a request everybody else approved, and whether saying so tells the caller nothing
+// they could not know. row is the row the refusal names, "" when it was named for another question of the same write too. It grants nothing.
+// Law: Controls.word_waits
+type WaitsFunc func(ctx context.Context, r Reader, req Request, rec Record, row string, holds func(Cond) (bool, error)) (bool, error)
+
 // A Hook completes or refuses the record of a create, an update and a patch, before the rule is asked about it: req has the
 // Resource, the Actor, the Op and Old (the stored record; nil for a create), and rec is a copy of the new record, with its system
 // fields, in the Record form. The hook changes rec (the engine takes it back when the hook returns nil); an error refuses the write.
@@ -410,6 +416,8 @@ type Refusal struct {
 	// Top marks the refusal of a request's own top-level judgement, made by the engine alone: the rows of a request that has no Outer (a client's,
 	// a Do's write, a question). A write a Hook queued, a cascade, a rule's question inside it and a Hook's own refusal never carry it.
 	Top bool
+	// Approvable says the write only waits for the approval of others ([Resource.Waits]): the 403 says so, and nothing that judges reads it.
+	Approvable bool
 }
 
 // Judged is where core's own caller of one API request or one question (the flow driver) is handed the refusal that answered it, as the engine
@@ -417,6 +425,7 @@ type Refusal struct {
 // on a context (the keys are this package's).
 type Judged struct {
 	Refusal *Refusal
+	Waits   bool // asked for: whether the question waits for the approval of others too (Refusal.Approvable)
 	entered bool
 }
 

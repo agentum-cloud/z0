@@ -164,7 +164,7 @@ func TestCase09Variance(t *testing.T) {
 	p.payees(1, "3000.00") // a fourth payee: the total grows by a third
 	dec, _ := p.run("2026-12", nov)
 	p.computed(dec)
-	if c, out := p.approve(dec, ""); !erptest.Refused(c, out, "variance-needs-second-approval") {
+	if c, out := p.approve(dec, ""); !erptest.Waits(c, out, "variance-needs-second-approval") {
 		t.Fatalf("a run a third over approved alone: %d %v", c, out)
 	}
 	p.votes()

@@ -87,14 +87,21 @@ func TestAReadBindsTheRequestOfItsPrincipal(t *testing.T) {
 	t.Parallel()
 	ctx, tx := bound()
 	ann := model.ActorFrom(ctx)
-	if !Readable(ctx, tx, "item", itemID, requestID, ann) {
+	reads := func(record string, a model.Actor) bool {
+		op, ok := Readable(ctx, tx, "item", record, requestID, a)
+		if want := tx.request["operation"]; ok && op != want || !ok && op != "" {
+			t.Errorf("the read says the operation %q of a request for %v (bound %v)", op, want, ok)
+		}
+		return ok
+	}
+	if !reads(itemID, ann) {
 		t.Error("ann's read of the item does not bind her request")
 	}
-	if Readable(ctx, tx, "item", itemID, requestID, model.Actor{ID: "bob", Kind: model.KindPerson}) || Readable(ctx, tx, "item", requestID, requestID, ann) {
+	if reads(itemID, model.Actor{ID: "bob", Kind: model.KindPerson}) || reads(requestID, ann) {
 		t.Error("the request is bound for another person or another record")
 	}
 	tx.request["status"] = model.RequestUsed
-	if Readable(ctx, tx, "item", itemID, requestID, ann) {
+	if reads(itemID, ann) {
 		t.Error("a used request is bound")
 	}
 }

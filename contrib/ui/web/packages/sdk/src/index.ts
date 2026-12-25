@@ -5,6 +5,7 @@
 export { type ApiClient, createApiClient } from './client.ts'
 export { type Draft, DraftChangedError, SentOnceError, newDraft } from './draft.ts'
 export {
+  type Approvable,
   type CollectionDoc,
   type Control,
   type Controls,
@@ -22,6 +23,7 @@ export {
 } from './documents.ts'
 export {
   type CallOptions,
+  type GetOptions,
   type Hypermedia,
   type HypermediaOptions,
   type ListOptions,
@@ -34,7 +36,7 @@ export {
   UnsupportedMethodError,
   createHypermedia,
 } from './hypermedia.ts'
-export { NullMemberError, keepsNumbers, mergePatch, parseJson, pointer } from './json.ts'
+export { NullMemberError, canonicalJson, keepsNumbers, mergePatch, parseJson, pointer } from './json.ts'
 export {
   type Challenge,
   type FieldCode,
@@ -46,5 +48,5 @@ export {
   fieldProblems,
   parseChallenge,
 } from './problem.ts'
-export type { Conflict, Failure, Rejected, Result, StepUp, Success, Unauthorized } from './result.ts'
+export { type Conflict, type Failure, type Rejected, type Result, type StepUp, type Success, type Unauthorized, wasNotDone } from './result.ts'
 export { type Transport, type TransportOptions, ForeignHrefError, createTransport, resolveHref } from './transport.ts'

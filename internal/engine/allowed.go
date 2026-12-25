@@ -38,7 +38,7 @@ func AskAction(ctx context.Context, tx model.Tx, r model.Resource, m model.Actio
 	if !m.Any && m.Field != "" {
 		next[m.Field] = m.To
 	}
-	var said model.Judged
+	said := model.Judged{Waits: true}
 	err = AllowedIn(model.WithAsked(asOwnerOf(ctx, r, m), &said), tx, r.Peers,
 		model.Request{Resource: r.Name, Op: model.OpPatch, Action: m.Name, Old: map[string]any{"id": id}, New: next})
 	if _, refused := errors.AsType[*model.Refusal](err); !refused {
@@ -145,6 +145,12 @@ func judge(ctx context.Context, rd *reader, peers map[string]model.Resource, req
 	in, err := admits(ctx, rd, r, asked, old, next)
 	if ref, isRef := errors.AsType[*model.Refusal](err); isRef {
 		if sink != nil { // its row and its resource, never in the answer below
+			if sink.Waits {
+				err = waiting(ctx, rd, r, err, old, next, asksOf(r, asked, old, next)...)
+				if _, still := errors.AsType[*model.Refusal](err); !still {
+					return err
+				}
+			}
 			sink.Refusal = ref
 		}
 		// no rule text and no row; whether no row decided (ErrUndetermined), the code and the step-up a stronger login would lift are told

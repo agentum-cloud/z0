@@ -1748,6 +1748,327 @@ func TestMCPRunCitesTheRequest(t *testing.T) {
 	}
 }
 
+// ---- approval_waits ----
+
+// Waiver keeps its writers. hold is never empty, later may be, and a table hides either from a reader.
+type Waiver struct{ Schema }
+
+func (Waiver) Fields() []Field {
+	return []Field{Enum("status").Values("draft", "approved").Default("draft").Strict(), Int("amount").Optional(), Bool("hold").Default(false),
+		Bool("later").Optional(), String("owner").MaxLen(40).Optional()}
+}
+func (Waiver) Writers() bool { return true }
+func (Waiver) Actions() []Action {
+	return []Action{Act("approve").Sets("status", "approved").From("draft"), Act("settle").Input("amount"), Act("reopen").Sets("status", "draft").From("approved")}
+}
+
+// Clerk says who is a clerk, as a membership does: a table counts the records of the caller.
+type Clerk struct{ Schema }
+
+func (Clerk) Fields() []Field {
+	return []Field{String("who").MaxLen(40).Filter(), Bool("lead").Default(false)}
+}
+
+// waitsVerify is apVerify with a sign-in by password for n-eve, and a checked token with no scope to approve for n-fay.
+func waitsVerify(ctx context.Context, tok string) (Principal, error) {
+	p, err := apVerify(ctx, tok)
+	switch p.Actor {
+	case "n-eve":
+		p.Claims = map[string]any{"token_kind": "access", "amr": []string{"pwd"}, "auth_time": time.Now().Unix()}
+	case "n-fay":
+		p.Scopes = []string{"waivers:read"}
+	}
+	return p, err
+}
+
+const (
+	waEveryone = `{"key":"everyone","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`
+	// waMasked shows no hold, no later and no owner to a reader, and allows everything else.
+	waMasked = `{"key":"reads","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow","fields":["status","amount","created_by"]}},` +
+		`{"key":"writes","when":{"field":"$request.action","not_in":["get","list"]},"then":{"effect":"allow"}}`
+	waVotes = `{"field":"approval_request_id","eq":{"ref":"$request.approval_request"}},{"field":"verdict","eq":"approve"},{"field":"by_author","eq":false}`
+)
+
+// waDeny is a deny row of the approve; waAllow an allow row of it.
+func waDeny(key, when string) string {
+	return `{"key":"` + key + `","when":{"all":[{"field":"$request.action","eq":"approve"},` + when + `]},"then":{"effect":"deny"}}`
+}
+func waAllow(key, when string) string {
+	return `{"key":"` + key + `","when":{"all":[{"field":"$request.action","eq":"approve"},` + when + `]},"then":{"effect":"allow"}}`
+}
+
+func waLacks(n int) string {
+	return `{"any":[{"field":"$request.approval_request","eq":null},{"field":"$input.votes","lt":` + strconv.Itoa(n) + `}]}`
+}
+
+// waCount is an input that counts the records of a resource, and waCounted the votes with what else they are counted by.
+func waCount(name, resource, where string) string {
+	return `{"name":"` + name + `","value":{"count":{"resource":"` + resource + `","where":` + where + `}}}`
+}
+func waCounted(more string) string { return waCount("votes", "approval", `{"all":[`+waVotes+more+`]}`) }
+
+// waFix is an app of waivers and clerks whose tables a test changes.
+type waFix struct {
+	*apFix
+	decisions map[string]string // by resource
+}
+
+func waApp(t *testing.T) waFix {
+	t.Helper()
+	schemas := []Interface{Waiver{}, Clerk{}}
+	opts := append([]Option{WithAuth(authRes, waitsVerify, "https://idp.example.com")}, seedTables(append(openTables(), table{Waiver{}, allowAll()}, table{Clerk{}, allowAll()})...)...)
+	one := pgStoreWith(t, func(c *pgxpool.Config) { c.MaxConns = 1 }, schemas, opts...) // a question asked on a second connection would wait for ever
+	a, err := newEnv(os.Getenv, schemas, append([]Option{one}, opts...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	f := waFix{&apFix{t, a}, map[string]string{}}
+	var list struct {
+		Items []struct{ ID, Resource string }
+	}
+	if code, b := f.do(apDave, "GET", "/decisions", ""); code != 200 || json.Unmarshal([]byte(b), &list) != nil {
+		t.Fatalf("the decisions: %d %s", code, b)
+	}
+	for _, d := range list.Items {
+		f.decisions[d.Resource] = d.ID
+	}
+	return f
+}
+
+// rules puts a table in force.
+func (f waFix) rules(resource, inputs string, rows ...string) {
+	f.t.Helper()
+	d := f.decisions[resource]
+	v := f.make(apDave, "/decision_versions", `{"decision_id":"`+d+`","table":{"hit":"PRIORITY","inputs":[`+inputs+`],"outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[`+strings.Join(rows, ",")+`]}}`)
+	if code, b := f.run(apDave, d, v, ""); code != 200 {
+		f.t.Fatalf("the table of %s: %d %s", resource, code, b)
+	}
+}
+
+// approve asks for the approve of a waiver and answers the 403's row and whether it says that others may approve it.
+func (f waFix) approve(tok, id string) (code int, row string, approvable bool, body string) {
+	f.t.Helper()
+	code, body = f.do(tok, "POST", "/waivers/"+id+"/approve", "", "If-Match", `"1.z0"`)
+	var p struct {
+		Row        string
+		Approvable bool
+	}
+	_ = json.Unmarshal([]byte(body), &p)
+	return code, p.Row, p.Approvable, body
+}
+
+// waits is the names of what the document of a waiver says to wait, and its controls.
+func (f waFix) waits(tok, id string, hdr ...string) (names []string, controls map[string]map[string]any) {
+	f.t.Helper()
+	code, b := f.do(tok, "GET", "/waivers/"+id, "", append([]string{"Accept", "application/vnd.z0+json"}, hdr...)...)
+	var doc struct {
+		Waits    []struct{ Name string }   `json:"_approvable"`
+		Controls map[string]map[string]any `json:"_controls"`
+	}
+	if err := json.Unmarshal([]byte(b), &doc); code != 200 || err != nil {
+		f.t.Fatalf("the waiver as %s: %d %s", tok, code, b)
+	}
+	for _, w := range doc.Waits {
+		names = append(names, w.Name)
+	}
+	return names, doc.Controls
+}
+
+// What is said to wait is refused now and passes for one run that everybody else approved, and it is said only where it tells the caller nothing
+// that the refusal and the facts told to them do not. Each case is a table, who asks, and whether the 403 and the document give the word. The words that lie
+// (the rows lifted whole, each test answered by itself, the asker as a voter) and those that tell a hidden value are among the cases with none.
+// Law: Controls.word_waits
+// Law: Controls.word_tells_nothing_new
+func TestWhatWaitsForASecondPerson(t *testing.T) {
+	t.Parallel()
+	f := waApp(t)
+	needs, votes := waDeny("needs-a-vote", waLacks(1)), waCounted("")
+	fourEyes := waDeny("four-eyes", `{"field":"$request.writers","intersects":{"set":[{"ref":"$actor.id"},{"ref":"$actor.via"}]}}`)
+	mine := `{"field":"who","eq":{"ref":"$actor.id"}}`
+	f.make(apDave, "/clerks", `{"who":"n-carol"}`)
+	f.make(apDave, "/clerks", `{"who":"n-dave","lead":true}`)
+	const all, none = "all", "none"
+	type tc struct {
+		name, inputs string
+		rows         []string
+		who          string
+		word         bool
+		row          string // that the 403 names, "" when any
+		clerks       string // who may list the clerks: all, none, or the rows of their table
+		doc          string // "" when the document says what the 403 does
+	}
+	cases := []tc{
+		{name: "a rule that wants a vote", inputs: votes, rows: []string{waEveryone, needs}, word: true, row: "needs-a-vote"},
+		{name: "who asks wrote it, and another row refuses them whatever the votes", inputs: votes, rows: []string{waEveryone, needs, fourEyes}, who: apBob},
+		{name: "who asks wrote nothing, and the same rows", inputs: votes, rows: []string{waEveryone, needs, fourEyes}, word: true},
+		{name: "an agent of who wrote it", inputs: votes, rows: []string{waEveryone, needs, fourEyes}, who: apAgentBob},
+		{name: "the row that wants the vote refuses the author too", inputs: votes, rows: []string{waEveryone, waDeny("both", `{"any":[`+waLacks(1)+`,{"field":"created_by","eq":{"ref":"$actor.id"}}]}`)}, who: apBob},
+		{name: "allowed only while nothing is cited", inputs: votes, rows: []string{waAllow("uncited", `{"field":"$request.approval_request","eq":null}`), `{"key":"reads","when":{"field":"$request.action","ne":"approve"},"then":{"effect":"allow"}}`, needs}},
+		{name: "the one whose vote it wants is who asks", inputs: waCounted(`,{"field":"created_by","eq":"n-carol"}`), rows: []string{waEveryone, needs}},
+		{name: "the one whose vote it wants is somebody else", inputs: waCounted(`,{"field":"created_by","eq":"n-carol"}`), rows: []string{waEveryone, needs}, who: apBob, word: true},
+		{name: "who asks has to vote", inputs: waCounted(`,{"field":"created_by","eq":{"ref":"$actor.id"}}`), rows: []string{waEveryone, needs}},
+		{name: "two of two people", inputs: waCounted(`,{"field":"created_by","in":["n-alice","n-dave"]}`), rows: []string{waEveryone, waDeny("two", waLacks(2))}, word: true},
+		{name: "three of two people", inputs: waCounted(`,{"field":"created_by","in":["n-alice","n-dave"]}`), rows: []string{waEveryone, waDeny("three", waLacks(3))}},
+		{name: "votes of no writer", inputs: waCounted(`,{"not":{"field":"created_by","intersects":{"ref":"$request.writers"}}}`), rows: []string{waEveryone, needs, fourEyes}, word: true},
+		{name: "a vote of a writer", inputs: waCounted(`,{"field":"created_by","intersects":{"ref":"$request.writers"}}`), rows: []string{waEveryone, needs}},
+		{name: "a named person who may have written it", inputs: waCounted(`,{"field":"created_by","eq":"n-alice"},{"not":{"field":"created_by","intersects":{"ref":"$request.writers"}}}`), rows: []string{waEveryone, needs}},
+		{name: "a vote with a reason", inputs: waCounted(`,{"field":"reason","eq":"read"}`), rows: []string{waEveryone, needs}},
+		{name: "nobody rejects", inputs: votes + "," + waCount("against", "approval", `{"all":[{"field":"approval_request_id","eq":{"ref":"$request.approval_request"}},{"field":"verdict","eq":"reject"}]}`),
+			rows: []string{waEveryone, needs, waDeny("rejected", `{"field":"$request.approval_request","ne":null},{"field":"$input.against","gte":1}`)}, word: true},
+		{name: "an allow row that counts the votes", inputs: votes, rows: []string{`{"key":"reads","when":{"field":"$request.action","ne":"approve"},"then":{"effect":"allow"}}`, waAllow("voted", `{"field":"$input.votes","gte":1}`)}, word: true},
+		{name: "a row that cannot be judged with nothing cited", inputs: votes, rows: []string{waEveryone, waDeny("bare", `{"field":"$input.votes","lt":1}`)}, word: true, row: "bare"},
+		{name: "a second factor and a vote", inputs: votes, rows: []string{waEveryone, needs, waDeny("second-factor", `{"field":"$request.amr","lacks":"mfa"}`)}, who: "n-eve.person"},
+		{name: "a token with no scope for it", inputs: votes, rows: []string{waEveryone, needs}, who: "n-fay.person"},
+		{name: "refused for good", rows: []string{waEveryone, waDeny("never", `{"field":"amount","gte":1}`)}},
+		{name: "a request that is somebody's", inputs: votes, rows: []string{waEveryone, needs, waDeny("odd", `{"field":"$request.approval_request","eq":"0b1c2d3e-4f50-4a61-8b72-93a4b5c6d7e8"}`)}},
+
+		{name: "a hidden hold after the row named", inputs: votes, rows: []string{waMasked, needs, waDeny("held", `{"field":"hold","eq":true}`)}, row: "needs-a-vote"},
+		{name: "the hold is shown", inputs: votes, rows: []string{waEveryone, needs, waDeny("held", `{"field":"hold","eq":true}`)}, word: true},
+		{name: "a hidden hold in the row that allows", inputs: votes, rows: []string{`{"key":"reads","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow","fields":["status"]}}`, waAllow("free", `{"field":"hold","eq":false}`), needs}},
+		{name: "a hidden hold that may be empty, before the row named", inputs: votes, rows: []string{waMasked, waDeny("held", `{"field":"later","eq":true}`), needs}},
+		{name: "a hidden hold that is never empty, before the row named", inputs: votes, rows: []string{waMasked, waDeny("held", `{"field":"hold","eq":true}`), needs}, word: true, row: "needs-a-vote", doc: none},
+		{name: "a hidden hold in the row named itself", inputs: votes, rows: []string{waMasked, waDeny("both", `{"any":[`+waLacks(1)+`,{"field":"hold","eq":true}]}`)}},
+		{name: "a hidden hold in a row for somebody else", inputs: votes, rows: []string{waMasked, needs, waDeny("held", `{"field":"$actor.id","eq":"n-alice"},{"field":"hold","eq":true}`)}, word: true},
+		{name: "a voter who is not the owner, who is hidden", inputs: waCounted(`,{"field":"created_by","ne":{"ref":"$record.owner"}}`), rows: []string{waMasked, needs}},
+		{name: "a voter who is not the owner, who is shown", inputs: waCounted(`,{"field":"created_by","ne":{"ref":"$record.owner"}}`), rows: []string{waEveryone, needs}, word: true},
+		{name: "the writers against somebody else's id", inputs: votes, rows: []string{waMasked, needs, waDeny("not-alice", `{"field":"$request.writers","has":"n-alice"}`)}},
+
+		{name: "a count of who asks, which no list shows", inputs: votes + "," + waCount("mine", "clerk", mine), rows: []string{waEveryone, needs, waDeny("clerks-only", `{"field":"$input.mine","lt":1}`)}, clerks: none, word: true},
+		{name: "a count of who asks by a hidden field of the record", inputs: votes + "," + waCount("mine", "clerk", `{"all":[`+mine+`,{"field":"lead","eq":{"ref":"$record.hold"}}]}`), rows: []string{waMasked, needs, waDeny("clerks-only", `{"field":"$input.mine","lt":1}`)}, clerks: all},
+		{name: "a count of others, which no list shows", inputs: votes + "," + waCount("leads", "clerk", `{"field":"lead","eq":true}`), rows: []string{waEveryone, needs, waDeny("no-lead", `{"field":"$input.leads","lt":1}`)}, clerks: none},
+		{name: "a count of others, whom the list shows", inputs: votes + "," + waCount("leads", "clerk", `{"field":"lead","eq":true}`), rows: []string{waEveryone, needs, waDeny("no-lead", `{"field":"$input.leads","lt":1}`)}, clerks: all, word: true},
+		{name: "a count of others, whom the list shows to a clerk", inputs: votes + "," + waCount("leads", "clerk", `{"field":"lead","eq":true}`), rows: []string{waEveryone, needs, waDeny("no-lead", `{"field":"$input.leads","lt":1}`)},
+			clerks: `{"key":"clerks","when":{"field":"$input.mine","gte":1},"then":{"effect":"allow"}}`, word: true},
+		{name: "a count of others, of whom the list shows some", inputs: votes + "," + waCount("leads", "clerk", `{"field":"lead","eq":true}`), rows: []string{waEveryone, needs, waDeny("no-lead", `{"field":"$input.leads","lt":1}`)},
+			clerks: `{"key":"own","when":{"field":"who","eq":{"ref":"$actor.id"}},"then":{"effect":"allow"}}`},
+		{name: "a count by an input of a hidden field, written on the left", inputs: votes + "," + waCount("same", "clerk", `{"field":"who","eq":{"ref":"$record.owner"}}`) + "," + waCount("leads", "clerk", `{"all":[{"field":"$input.same","gte":9},{"field":"who","eq":"n-dave"}]}`),
+			rows: []string{waMasked, needs, waDeny("no-lead", `{"field":"$input.leads","gte":1}`)}, clerks: all},
+	}
+	for _, c := range cases {
+		who := cmp.Or(c.who, apCarol)
+		f.rules("waiver", "", waEveryone)
+		id := f.make(apBob, "/waivers", `{"amount":5,"owner":"n-alice"}`)
+		switch c.clerks {
+		case "", all:
+			f.rules("clerk", "", waEveryone)
+		case none:
+			f.rules("clerk", "", `{"key":"nobody","when":{"field":"$actor.id","eq":"n-nobody"},"then":{"effect":"allow"}}`)
+		default:
+			f.rules("clerk", waCount("mine", "clerk", mine), c.clerks)
+		}
+		f.rules("waiver", c.inputs, c.rows...)
+		code, row, word, body := f.approve(who, id)
+		if code != 403 || word != c.word || c.row != "" && row != c.row || strings.Contains(body, `"approvable":false`) {
+			t.Errorf("%s: %d %s, want a 403 of %q that says approvable %v", c.name, code, body, c.row, c.word)
+		}
+		names, controls := f.waits(who, id)
+		if want := c.word && c.doc != none; slices.Contains(names, "approve") != want || controls["approve"] != nil {
+			t.Errorf("%s: the document says %v waits (want approve: %v), with the control %v", c.name, names, want, controls["approve"])
+		}
+		if !c.word {
+			continue
+		}
+		// never false: the votes of the others let the same request pass
+		r := f.make(who, "/approval_requests", `{"operation":"approve_waiver","record_id":"`+id+`","input":{},"expires_at":"`+inAnHour()+`"}`)
+		for _, v := range []string{apAlice, apDave, apCarol} {
+			if v != who {
+				if code, b := f.vote(v, r); code != 201 {
+					t.Fatalf("%s: the vote of %s: %d %s", c.name, v, code, b)
+				}
+			}
+		}
+		if code, b := f.do(who, "POST", "/waivers/"+id+"/approve", "", "If-Match", `"1.z0"`, "Approval-Request", r); code != 200 {
+			t.Errorf("%s: it was said to wait, and with the votes of the others it is %d %s", c.name, code, b)
+		}
+	}
+}
+
+// The document says of each write that waits its name, its operation and what it takes; a list never does; a read that cites the request, once it has its
+// votes, shows the control with the header that runs it, and no other control has that header. A create and an edit that wait say so in their 403.
+func TestTheDocumentSaysWhatWaitsAndHowItRuns(t *testing.T) {
+	t.Parallel()
+	f := waApp(t)
+	needs := `{"key":"needs-a-vote","when":{"all":[{"field":"$request.action","in":["approve","settle","delete","create","patch","reopen"]},{"field":"$actor.id","ne":"n-dave"},` + waLacks(1) + `]},"then":{"effect":"deny"}}`
+	f.rules("waiver", waCounted(""), waEveryone, needs)
+	id := f.make(apDave, "/waivers", `{"amount":5}`)
+	code, b := f.do(apBob, "GET", "/waivers/"+id, "", "Accept", "application/vnd.z0+json")
+	var doc struct {
+		Waits []map[string]any `json:"_approvable"`
+	}
+	if err := json.Unmarshal([]byte(b), &doc); code != 200 || err != nil {
+		t.Fatalf("the waiver: %d %s", code, b)
+	}
+	got := map[any]map[string]any{}
+	for _, w := range doc.Waits {
+		got[w["name"]] = w
+	}
+	fields, _ := got["settle"]["fields"].([]any)
+	if len(got) != 4 || got["approve"]["operation"] != "approve_waiver" || got["approve"]["fields"] != nil || got["delete"]["operation"] != "delete_waiver" || len(fields) != 1 || got["patch"] == nil {
+		t.Errorf("the document says %v waits; want approve, delete, patch and settle, which takes an amount (reopen has no way from here)", doc.Waits)
+	}
+	if code, b := f.do(apBob, "GET", "/waivers", "", "Accept", "application/vnd.z0+json"); code != 200 || strings.Contains(b, "_approvable") {
+		t.Errorf("a list: %d %s, want no word of what waits", code, b)
+	}
+	if code, b := f.do(apDave, "GET", "/waivers/"+id, "", "Accept", "application/vnd.z0+json"); code != 200 || strings.Contains(b, "_approvable") {
+		t.Errorf("the document of somebody for whom nothing waits: %d %s", code, b)
+	}
+	code, b = f.do(apBob, "POST", "/waivers", `{"amount":7}`)
+	mustHave(t, "a create that waits", code, b, 403, `"approvable":true`)
+	code, b = f.do(apBob, "PATCH", "/waivers/"+id, `{"amount":7}`, "If-Match", `"1.z0"`)
+	mustHave(t, "an edit that waits", code, b, 403, `"approvable":true`)
+
+	r := f.make(apBob, "/approval_requests", `{"operation":"settle_waiver","record_id":"`+id+`","input":{"amount":9},"expires_at":"`+inAnHour()+`"}`)
+	if _, controls := f.waits(apBob, id, "Approval-Request", r); controls["settle"] != nil {
+		t.Error("the control is there before anybody voted")
+	}
+	if code, b := f.vote(apAlice, r); code != 201 {
+		t.Fatalf("the vote: %d %s", code, b)
+	}
+	names, controls := f.waits(apBob, id, "Approval-Request", r)
+	headers, _ := controls["settle"]["headers"].(map[string]any)
+	if headers["Approval-Request"] != r || headers["If-Match"] != `"1.z0"` || slices.Contains(names, "settle") {
+		t.Errorf("a read that cites the voted request: the control %v, what waits %v", controls["settle"], names)
+	}
+	for name, c := range controls {
+		if h, _ := c["headers"].(map[string]any); name != "settle" && h["Approval-Request"] != nil {
+			t.Errorf("the control %s, which the request is not for, cites it", name)
+		}
+	}
+	if _, controls := f.waits(apBob, id); controls["settle"] != nil {
+		t.Error("a read that cites nothing shows the control")
+	}
+	code, b = f.do(apBob, "POST", "/waivers/"+id+"/settle", `{"amount":9}`, "If-Match", `"1.z0"`, "Approval-Request", r)
+	mustHave(t, "the run by the control", code, b, 200)
+}
+
+// The catalogue says which resources act: an id in created_by is of a record of one of them.
+func TestTheCatalogueSaysWhichResourcesAct(t *testing.T) {
+	t.Parallel()
+	f := waApp(t)
+	for _, path := range []string{"/catalogue.json", "/catalogue.json?view=compact"} {
+		code, b := f.do(apAlice, "GET", path, "")
+		var doc struct {
+			Resources []struct {
+				Name  string
+				Actor bool
+			}
+		}
+		if err := json.Unmarshal([]byte(b), &doc); code != 200 || err != nil {
+			t.Fatalf("%s: %d %v", path, code, err)
+		}
+		var acts []string
+		for _, r := range doc.Resources {
+			if r.Actor {
+				acts = append(acts, r.Name)
+			}
+		}
+		if !slices.Equal(acts, []string{"flow"}) || strings.Contains(b, `"actor":false`) {
+			t.Errorf("%s: the resources that act are %v, want flow alone", path, acts)
+		}
+	}
+}
+
 // ---- confirms ----
 
 // The tests of z0-laws Z0laws/ConfirmFact.lean: Handler.Confirms names the actions of Only whose write by the

@@ -33,7 +33,7 @@ func TestCase12SignAndRenew(t *testing.T) {
 	if c, out := cited(o.World, ann, path, "approve", "", ""); !erptest.Refused(c, out, "four-eyes") {
 		t.Errorf("its writer approves the contract: %d %v", c, out)
 	}
-	if c, out := cited(o.World, o.kim, path, "approve", "", ""); !erptest.Refused(c, out, "legal-review") {
+	if c, out := cited(o.World, o.kim, path, "approve", "", ""); !erptest.Waits(c, out, "legal-review") {
 		t.Errorf("a contract over 50,000 approved with no review: %d %v", c, out)
 	}
 	o.staffVote("kim", "lee", "ann")

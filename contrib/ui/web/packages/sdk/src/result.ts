@@ -95,6 +95,14 @@ export function failure(response: Response, text: string): Failure {
   return { ...base, kind: 'problem' }
 }
 
+/**
+ * Whether a refusal of a write says that it was not done: the service itself refused it (a 4xx with a code of its own). Every other answer says nothing
+ * of the write: a 5xx, a 408, and a 4xx with no code, which is of something in front of the service (a proxy, a gateway) that may have passed it on.
+ */
+export function wasNotDone({ status, problem: { code } }: Failure): boolean {
+  return status >= 400 && status < 500 && status !== 408 && code !== 'unreadable'
+}
+
 /** A success status with a body that is no document of the service: a page of HTML is a sign-in page, anything else is unreadable. */
 export function unreadable(response: Response): Failure {
   return isHtml(response) ? notSignedIn(response) : failure(response, '')

@@ -198,6 +198,70 @@ func admits(ctx context.Context, rd *reader, r model.Resource, req model.Request
 	return false, err
 }
 
+// waiting is err, the refusal of a write of r that leaves rec of old and was asked as asks, saying besides whether it only waits for the approval of
+// others (model.Refusal.Approvable): each question of the write is asked again on each record, in the same transaction, and all of them have to
+// allow it to the run that everybody else approved. A refusal that is not the rows' own, that a stronger login lifts or that names a
+// scope, and an inner write, whose rows meet no citation, say nothing of it. err comes back as it is but for that word; the error of the
+// database takes its place. No decision reads the word.
+// Law: Controls.unanswered_no_word
+func waiting(ctx context.Context, rd *reader, r model.Resource, err error, old, rec model.Record, asks ...model.Request) error {
+	ref, ok := errors.AsType[*model.Refusal](err)
+	if !ok || r.Waits == nil || ref.Cause != nil || len(ref.Scopes) > 0 || ref.Why == nil || ref.Why.StepUp || asks[0].Outer != nil {
+		return err
+	}
+	again := &reader{tx: rd.tx, peers: rd.peers, memo: rd.memo}
+	if again.memo == nil {
+		again.memo = newMemo() // nothing is written any more under this refusal
+	}
+	inside := asking(ctx, again)
+	row := ref.Why.Row
+	if len(asks) > 1 {
+		row = "" // it is of one of the questions, and says nothing of the other
+	}
+	for _, req := range asks {
+		for _, one := range []model.Record{rec, old} {
+			if one == nil {
+				continue
+			}
+			var readErr error
+			on := model.HoldsOn(r, again.readTx(), one)
+			waits, askErr := r.Waits(inside, again, asked(req), one, row, func(c model.Cond) (bool, error) {
+				in, err := on(c)
+				readErr = cmp.Or(readErr, err)
+				return in, err
+			})
+			if dbErr := cmp.Or(again.dbErr, readErr); dbErr != nil {
+				return dbErr
+			}
+			if askErr != nil {
+				slog.ErrorContext(ctx, "z0: policy error", "resource", r.Name, "error", askErr)
+			}
+			if askErr != nil || !waits {
+				return err
+			}
+		}
+		if _, lacks := checkToken(ctx, r, req, nil); lacks != nil {
+			return err
+		}
+	}
+	ref.Approvable = true
+	return err
+}
+
+// Holds is whether the condition c, which reads no field of a record of the resource, is true: a rule that asks one thing of a whole list (a count
+// of the caller's own records) asks it once.
+func (rd *reader) Holds(resource string, c model.Cond) (bool, error) {
+	r, err := rd.peer(resource)
+	if err != nil {
+		return false, err
+	}
+	in, err := model.HoldsOn(r, rd.readTx(), model.Record{})(c)
+	if err != nil {
+		rd.fail(err)
+	}
+	return in, err
+}
+
 // leftOut is the refusal of rec, a record the scopes of reqs leave out, or the error of the database met while asking why.
 func leftOut(ctx context.Context, rd *reader, r model.Resource, rec model.Record, reqs ...model.Request) error {
 	why, err := whyOut(ctx, rd, r, rec, reqs...)
@@ -336,10 +400,13 @@ func confirmsFact(ctx context.Context, r model.Resource, req model.Request) bool
 
 // ask calls the rule of r: the judge, a function of core.
 func ask(ctx context.Context, r model.Resource, rd *reader, req model.Request) (model.Verdict, error) {
-	// a question (z0.Allowed) from the rule reads through the transaction the rule is asked in, never a second one: a request that holds a
-	// connection and waits for another would block a pool smaller than its callers
-	ctx = model.WithAsker(ctx, func(c context.Context, q model.Request) error { return allowed(c, rd, rd.peers, q) })
-	return r.Judge(ctx, rd, req)
+	return r.Judge(asking(ctx, rd), rd, req)
+}
+
+// asking is ctx for the rule that reads through rd: a question (z0.Allowed) from it reads through the transaction the rule is asked in, never a
+// second one: a request that holds a connection and waits for another would block a pool smaller than its callers.
+func asking(ctx context.Context, rd *reader) context.Context {
+	return model.WithAsker(ctx, func(c context.Context, q model.Request) error { return allowed(c, rd, rd.peers, q) })
 }
 
 // reader is the model.Reader of a rule: it reads the transaction of the request, raw.

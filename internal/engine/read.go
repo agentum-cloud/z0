@@ -37,7 +37,7 @@ func GetExpand(ctx context.Context, s model.Store, r model.Resource, id string, 
 		}
 		rec = one[0]
 		p := newProber(tx, offers)
-		if err = p.records(ctx, r, []model.Record{rec}, false); err != nil {
+		if err = p.record(ctx, r, rec); err != nil {
 			return err
 		}
 		emb, err = embed(ctx, tx, r, []model.Record{rec}, edges, p)

@@ -145,7 +145,9 @@ describe('a document whose links, fields or controls are not what they promise',
     ['a control with no method', '{"_links":{},"_controls":{"create":{"href":"/a"}}}'],
     ['a control with no href', '{"_links":{},"_controls":{"create":{"method":"POST"}}}'],
     ['a control whose fields are not fields', '{"_links":{},"_controls":{"search":{"method":"GET","href":"/a","fields":[5]}}}'],
-    ['an embedded record that is no document', '{"_links":{},"_embedded":{"lines":{}}}'],
+    ['what waits for others with no operation', '{"_links":{},"_approvable":[{"name":"approve"}]}'],
+    ['what waits for others in no list', '{"_links":{},"_approvable":{"name":"approve","operation":"approve_order"}}'],
+    ['an embedded record that is no document','{"_links":{},"_embedded":{"lines":{}}}'],
   ]
   for (const [name, body] of bad) {
     it(`is unreadable for a get: ${name}`, async () => {

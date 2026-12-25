@@ -33,6 +33,7 @@ type verifiedKey struct{}
 // principal, which a hook may ask in the same context, is none of these, so the request binds nothing there.
 type Citation struct {
 	ID, Resource, Record string
+	Operation            string // of a read: the operationId the request is for, whose control says the header to run it with
 	Actor, Via           string
 	Kind                 Kind
 }

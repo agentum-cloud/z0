@@ -159,8 +159,9 @@ func pageSchema(item any) obj {
 // member is read from the code that checks it ([model.Resource.ActionVocab], Vocabulary).
 type resourceDoc struct {
 	Name    string             `json:"name"`
-	Actions []string           `json:"actions"` // the names a policy row uses: every operation, and "read" for a get and a list together
-	Fields  []model.FieldVocab `json:"fields"`  // the fields a Where accepts, with the comparisons each takes
+	Actor   bool               `json:"actor,omitempty"` // a record of it acts: its id is what created_by, updated_by and the authors of a request hold
+	Actions []string           `json:"actions"`         // the names a policy row uses: every operation, and "read" for a get and a list together
+	Fields  []model.FieldVocab `json:"fields"`          // the fields a Where accepts, with the comparisons each takes
 }
 
 // compactDoc is ?view=compact: the rows of the operations with no schema, and the way to each resource's full page.
@@ -170,8 +171,9 @@ type compactDoc struct {
 }
 
 type compactResource struct {
-	Name string `json:"name"`
-	Href string `json:"href"`
+	Name  string `json:"name"`
+	Actor bool   `json:"actor,omitempty"` // as in resourceDoc
+	Href  string `json:"href"`
 }
 
 // CataloguePage serves GET /catalogue.json: ops, the operations of rs in the order given (resourceOf names the resource of one, "" for
@@ -210,7 +212,7 @@ func CataloguePage[T any](rs []model.Resource, ops []T, resourceOf func(T) strin
 			}
 			for _, r := range rs {
 				if !byName || r.Name == name {
-					cd.Resources = append(cd.Resources, compactResource{r.Name, root + "/catalogue.json?resource=" + url.QueryEscape(r.Name)})
+					cd.Resources = append(cd.Resources, compactResource{r.Name, r.Actor, root + "/catalogue.json?resource=" + url.QueryEscape(r.Name)})
 				}
 			}
 			out = cd
@@ -222,7 +224,7 @@ func CataloguePage[T any](rs []model.Resource, ops []T, resourceOf func(T) strin
 			}
 			for _, r := range rs {
 				if !byName || r.Name == name {
-					doc.Resources = append(doc.Resources, resourceDoc{r.Name, r.ActionVocab(), r.Vocabulary()})
+					doc.Resources = append(doc.Resources, resourceDoc{r.Name, r.Actor, r.ActionVocab(), r.Vocabulary()})
 				}
 			}
 		}

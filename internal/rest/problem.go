@@ -336,6 +336,9 @@ func (h resourceHandler) forbidden(w http.ResponseWriter, req *http.Request, err
 			}
 			extra["near"] = map[string]any{"row": n.Row, "version_id": n.Version, "failed": failed}
 		}
+		if ref.Approvable { // others may approve it: an approval_request for this very write, once it has the votes the rule asks for
+			extra["approvable"] = true
+		}
 	}
 	if refused && len(ref.Scopes) > 0 {
 		code, detail, extra = model.CodeInsufficientScope, textInsufficientScope, stepUp(w, req, ref.Scopes)

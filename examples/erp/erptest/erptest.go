@@ -9,6 +9,7 @@ package erptest
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -100,6 +101,11 @@ func Main(m *testing.M) {
 // through it or through RefusedOrHidden: Lint fails the tests that name a 403 anywhere else.
 func Refused(code int, out map[string]any, row string) bool {
 	return code == http.StatusForbidden && out["row"] == row
+}
+
+// Waits is Refused by a row that the votes of others lift, which the 403 says ("approvable").
+func Waits(code int, out map[string]any, row string) bool {
+	return Refused(code, out, row) && out["approvable"] == true
 }
 
 // RefusedOrHidden is Refused, or the 404 of a record the caller may not read, which names no row.
@@ -281,7 +287,11 @@ type config struct {
 	seeds    []z0.Option
 	replaced bool
 	extra    []func(*World) z0.Option
+	at       string
 }
+
+// At is the address of the app in place of Resource: for a world that a browser opens.
+func At(resource string) Option { return func(c *config) { c.at = resource } }
 
 // Seed adds seed documents after the app's (a flow or a table of the test's own; a resource already seeded stops the start).
 func Seed(docs ...[]byte) Option {
@@ -308,6 +318,7 @@ type World struct {
 	ID   *identity.Identity
 	Mail *Mailbox
 
+	at    string // the address of the app
 	mu    sync.Mutex
 	tok   map[string]string // person -> access token of their login
 	uid   map[string]string // person -> user id
@@ -335,8 +346,8 @@ func New(t *testing.T, opts ...Option) *World {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close) // after the app is closed
-	w := &World{T: t, Pool: pool, Mail: &Mailbox{}, tok: map[string]string{}, uid: map[string]string{}}
-	if w.ID, err = app.Identity(ctx, pool, Resource); err != nil {
+	w := &World{T: t, Pool: pool, Mail: &Mailbox{}, at: cmp.Or(c.at, Resource), tok: map[string]string{}, uid: map[string]string{}}
+	if w.ID, err = app.Identity(ctx, pool, w.at); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(w.ID.Close)
@@ -344,7 +355,7 @@ func New(t *testing.T, opts ...Option) *World {
 	if !c.replaced {
 		seeds = append(slices.Clone(app.Seed), seeds...)
 	}
-	all := slices.Concat(seeds, app.Plugins(w.ID, w.Mail.send), []z0.Option{z0.WithPool(pool), z0.WithAuth(Resource, w.ID.Verify, w.ID.Issuer()), z0.WithKeyEncryptionKey(kek)})
+	all := slices.Concat(seeds, app.Plugins(w.ID, w.Mail.send), []z0.Option{z0.WithPool(pool), z0.WithAuth(w.at, w.ID.Verify, w.ID.Issuer()), z0.WithKeyEncryptionKey(kek)})
 	for _, f := range c.extra {
 		all = append(all, f(w))
 	}
@@ -391,11 +402,17 @@ func (m *Mailbox) Code(t *testing.T, to, purpose string, seen int) string {
 	return ""
 }
 
+// host is the host of the address of the app.
+func (w *World) host() string {
+	_, host, _ := strings.Cut(w.at, "://")
+	return host
+}
+
 // Do is one request as the token tok ("" for none): the status, the decoded answer and the headers. A form body (a=b&c=d) is sent as a form.
 func (w *World) Do(tok, method, path, body string, hdr ...string) (int, map[string]any, http.Header) {
 	w.T.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
-	req.Host = "localhost:8080"
+	req.Host = w.host()
 	switch {
 	case method == "PATCH":
 		req.Header.Set("Content-Type", "application/merge-patch+json")
@@ -718,7 +735,7 @@ func (b *browser) do(method, target string, form url.Values) *httptest.ResponseR
 		body = form.Encode()
 	}
 	req := httptest.NewRequest(method, target, strings.NewReader(body))
-	req.Host = "localhost:8080"
+	req.Host = b.w.host()
 	if form != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}

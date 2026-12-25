@@ -82,9 +82,15 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 		}
 		links[in.Name] = link(h.root(req) + "/" + in.Plural + "?" + url.QueryEscape(in.Field) + "=" + id)
 	}
-	controls := map[string]any{}
+	controls, waits := map[string]any{}, []map[string]any{}
 	for _, op := range h.ops {
-		if op.On != model.OnRecord || !op.Writes && op.Read == nil && !fileOffered(op, rec) || op.Needs == model.StateLive && !live || op.Needs == model.StateDeleted && live || op.Action != nil && op.Action.Field != "" && !op.Action.Offered(rec) || !h.shows(req, op, denied, id) {
+		if op.On != model.OnRecord || !op.Writes && op.Read == nil && !fileOffered(op, rec) || op.Needs == model.StateLive && !live || op.Needs == model.StateDeleted && live || op.Action != nil && op.Action.Field != "" && !op.Action.Offered(rec) {
+			continue
+		}
+		if !h.shows(req, op, denied, id) {
+			if denied.Waits(h.r.Name, id, model.Op(op.Name)) {
+				waits = append(waits, h.approvable(req, op))
+			}
 			continue
 		}
 		c := control(op, collection+strings.ReplaceAll(op.Path, "{id}", id))
@@ -105,13 +111,42 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 		if op.Effect == model.EffectHighImpact { // the catalogue row is the one source; the member is information, no permission
 			c["high_impact"] = true
 		}
+		cite(req, op, c)
 		controls[op.Name] = c
 	}
 	doc["_links"], doc["_controls"] = links, controls
+	if len(waits) > 0 {
+		doc["_approvable"] = waits
+	}
 	if withFields {
 		doc["_fields"] = h.fields(req, h.replaceDocs)
 	}
 	return doc
+}
+
+// approvable is what the document says of a write that only waits for the approval of others, which has no control: its name, what an approval_request
+// calls it, and what its body takes, as its control would say them.
+func (h resourceHandler) approvable(req *http.Request, op operation) map[string]any {
+	w := map[string]any{"name": op.Name, "operation": op.ID}
+	if op.Action != nil && op.Body == model.BodyAction {
+		w["fields"] = h.fields(req, h.actionDocs[op.Action.Name])
+	}
+	return w
+}
+
+// cite gives the control c of op the header that runs it with the approval_request this read cites, when that request is for op: a client sends
+// every header of a control, so it runs it with no rule of its own.
+func cite(req *http.Request, op operation, c map[string]any) {
+	cited := model.VerifiedFrom(req.Context())
+	if cited.Operation == "" || cited.Operation != op.ID {
+		return
+	}
+	headers, _ := c["headers"].(map[string]any)
+	if headers == nil {
+		headers = map[string]any{}
+		c["headers"] = headers
+	}
+	headers[headerApproval] = cited.ID
 }
 
 // fileOffered says op is the download or the open of a File field the record has a file in (the open only for a raster stored type):
@@ -290,6 +325,7 @@ func (h resourceHandler) collectionDoc(req *http.Request, recs []model.Record, e
 		if op.Result == model.ResultPage {
 			c["fields"] = h.searchFields(req, emb)
 		}
+		cite(req, op, c)
 		controls[controlName(op)] = c
 	}
 	return map[string]any{"_links": links, "_fields": h.fields(req, h.createDocs), "_items": items, "_controls": controls}

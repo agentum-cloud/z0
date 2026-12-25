@@ -29,6 +29,14 @@ type deniedKey struct{ resource, id string } // id "" is the collection
 type Denied struct {
 	ops      map[deniedKey]map[model.Op]bool
 	writable map[deniedKey][]string
+	waits    map[deniedKey]map[model.Op]bool
+}
+
+// Waits says op of record id of resource, which Has leaves out, only waits for the approval of others: the document of one record says so, that of a
+// page never (it asks the rule a second time).
+// Law: Controls.delete_offered_waits_or_never
+func (d Denied) Waits(resource, id string, op model.Op) bool {
+	return d.waits[deniedKey{resource, id}][op]
 }
 
 // Has says whether op of record id of resource (id "": the collection) is left out of the document.
@@ -51,6 +59,7 @@ type prober struct {
 	offers Offers
 	memo   *memo
 	denied Denied
+	one    bool // the record probed now is the one that is read, not one of a page: what waits is asked too
 }
 
 // newProber returns the probe of a read, nil when offers is nil. Every method of a nil *prober does nothing.
@@ -59,7 +68,17 @@ func newProber(tx model.Tx, offers Offers) *prober {
 	if offers == nil {
 		return nil
 	}
-	return &prober{tx: tx, offers: offers, memo: newMemo(), denied: Denied{ops: map[deniedKey]map[model.Op]bool{}, writable: map[deniedKey][]string{}}}
+	return &prober{tx: tx, offers: offers, memo: newMemo(), denied: Denied{ops: map[deniedKey]map[model.Op]bool{}, writable: map[deniedKey][]string{}, waits: map[deniedKey]map[model.Op]bool{}}}
+}
+
+// record probes the one record of r that is read, as records does, and what waits for the approval of others besides.
+func (p *prober) record(ctx context.Context, r model.Resource, rec model.Record) error {
+	if p == nil {
+		return nil
+	}
+	p.one = true
+	defer func() { p.one = false }()
+	return p.records(ctx, r, []model.Record{rec}, false)
 }
 
 // result is the probe's answer; nil *prober answers none, which denies nothing.
@@ -117,16 +136,16 @@ func (p *prober) collection(ctx context.Context, r model.Resource) error {
 
 func (p *prober) ops(ctx context.Context, r model.Resource, id string, old model.Record) error {
 	for _, op := range p.offers(r.Name, old) {
-		denied, writable, err := p.denies(ctx, r, op, old)
+		denied, waits, writable, err := p.denies(ctx, r, op, old)
 		if err != nil {
 			return err
 		}
 		k := deniedKey{r.Name, id}
 		if denied {
 			if p.denied.ops[k] == nil {
-				p.denied.ops[k] = map[model.Op]bool{}
+				p.denied.ops[k], p.denied.waits[k] = map[model.Op]bool{}, map[model.Op]bool{}
 			}
-			p.denied.ops[k][op] = true
+			p.denied.ops[k][op], p.denied.waits[k][op] = true, waits
 		}
 		if writable != nil {
 			p.denied.writable[k] = writable
@@ -148,9 +167,12 @@ func (p *prober) ops(ctx context.Context, r model.Resource, id string, old model
 //
 // The action of a module's route that asks the rows itself (model.Served.AsksRows) is asked as its handler's own question is, and offered on a yes and on
 // the step-up alone.
+//
+// waits says a denied operation that the state of the record allows only waits for the approval of others ([waiting]), asked for the one record read.
 // Law: OverridePaths.marked_as_rest
-func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old model.Record) (denied bool, writable []string, err error) {
+func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old model.Record) (denied, waits bool, writable []string, err error) {
 	var rec model.Record
+	possible := true           // the state of the record takes the action
 	asked := false             // the action is a route's
 	ctx = model.WithProbe(ctx) // the refusal hides the control and is sent to no one: no row nearest is named
 	if op == model.OpPatch {
@@ -168,7 +190,7 @@ func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old 
 		// write is 403 or not found for any other
 		activate := string(op) == model.ActionActivate
 		if !model.ActorFrom(ctx).Persons() || (old[d.Name] == nil) != activate || activate && !model.InWindow(old, req.At) {
-			return true, nil, nil
+			return true, false, nil, nil
 		}
 		id, _ := old["id"].(string)
 		ctx = withCore(ctx, r, id, string(op)) // asked as core's action, as OpActivate and OpRegenerate ask it
@@ -180,6 +202,7 @@ func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old 
 		if asked = m.Served != nil; asked { // (only a route that asks the rows is probed: rest.controlOps)
 			ctx = asOwnerOf(ctx, r, m)
 		}
+		possible = m.Field == "" || m.Offered(old)
 		req.Op, req.Action = model.OpPatch, m.Name
 		rec = maps.Clone(old)
 		if !m.Any && m.Field != "" {
@@ -199,15 +222,22 @@ func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old 
 		if !denied && op == model.OpPatch {
 			writable = []string{} // the control stays and nothing was judged: it offers no field, and the server judges on submit
 		}
-		return denied, writable, nil
+		if denied && p.one && possible {
+			err = waiting(ctx, rd, r, err, old, rec, asksOf(r, req, old, rec)...)
+			if _, still := errors.AsType[*model.Refusal](err); !still {
+				return false, false, nil, err
+			}
+			waits = ref.Approvable
+		}
+		return denied, waits, writable, nil
 	}
 	if err != nil || !in {
-		return !in && err == nil, nil, err
+		return !in && err == nil, false, nil, err
 	}
 	if op == model.OpPatch {
 		writable, err = writableOf(r, rd, rec)
 	}
-	return false, writable, err
+	return false, false, writable, err
 }
 
 // writableOf is the `writable` member of the patch control of rec, which the rule allowed: nil (no member) when the rule said nothing of
@@ -249,7 +279,7 @@ func Probe(ctx context.Context, s model.Store, r model.Resource, id string, offe
 			return err
 		}
 		p := newProber(tx, offers)
-		if err = p.records(ctx, r, []model.Record{rec}, false); err == nil {
+		if err = p.record(ctx, r, rec); err == nil {
 			d = p.result()
 		}
 		return err

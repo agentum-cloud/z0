@@ -435,12 +435,13 @@ func (h resourceHandler) citing(op operation, serve http.HandlerFunc) http.Handl
 		default:
 			if _, ok := h.r.Peers[model.ResApprovalRequest]; ok { // a read of the collection (id "") binds only a request with no record
 				var bound bool
+				cited := model.CitationFor(req.Context(), rid, h.r.Name, h.id(req))
 				_ = h.store.View(req.Context(), func(tx model.Tx) error {
-					bound = approval.Readable(req.Context(), tx, h.r.Name, h.id(req), rid, model.ActorFrom(req.Context()))
+					cited.Operation, bound = approval.Readable(req.Context(), tx, h.r.Name, h.id(req), rid, model.ActorFrom(req.Context()))
 					return nil
 				})
 				if bound {
-					req = req.WithContext(model.Verified(req.Context(), model.CitationFor(req.Context(), rid, h.r.Name, h.id(req))))
+					req = req.WithContext(model.Verified(req.Context(), cited))
 				}
 			}
 		}
