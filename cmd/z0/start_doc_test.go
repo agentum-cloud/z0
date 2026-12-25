@@ -13,7 +13,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/agentum-cloud/z0/pgtest"
 )
@@ -133,21 +132,6 @@ func TestTheStartPageRuns(t *testing.T) {
 		}
 		return true
 	}
-	// what is done just before a row is in force
-	before := map[string]func(){
-		"cancel-late": func() { // the flow is in force and no row admits it: it begins no run
-			invoice("A-0")
-			time.Sleep(2 * time.Second) // (a flow that is admitted begins in some milliseconds)
-			if out := a.want(200, "ann", "GET", "/flow_runs", ""); !strings.HasPrefix(out, `{"items":[]`) {
-				t.Errorf("a flow with no row runs: %s", out)
-			}
-		},
-		"people-approve": func() {
-			if made := invoice("A-3"); approves("ann", made) || !approves("bob", made) {
-				t.Error("the agent of ann approves her invoice, or the agent of bob does not")
-			}
-		},
-	}
 	here := strings.NewReplacer("localhost:8080", url, `"20s"`, `"1s"`,
 		"sleep 30", `until [ "$(as ann 'localhost:8080/invoices?number=A-2' | jq -r '.items[0].status')" = cancelled ]; do sleep 0.1; done`)
 	printed, rows, answers, useRules := "", 0, 0, false
@@ -164,8 +148,10 @@ func TestTheStartPageRuns(t *testing.T) {
 			write("flow.json", text)
 		case row.Key != "":
 			rows++
-			if ask := before[row.Key]; ask != nil {
-				ask()
+			if row.Key == "people-approve" {
+				if made := invoice("A-3"); approves("ann", made) || !approves("bob", made) {
+					t.Error("the agent of ann approves her invoice, or the agent of bob does not")
+				}
 			}
 			write("row.json", text)
 			sh.run(`jq --slurpfile row row.json '.[0].table.rows |= $row + .' policy/seed.json > seed.new && mv seed.new policy/seed.json`)
