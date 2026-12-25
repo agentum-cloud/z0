@@ -144,8 +144,10 @@ func BodySchema(fields []Field) map[string]any {
 	s := FieldsSchema(fields, map[string]any{}, nil)
 	props, _ := s["properties"].(map[string]any)
 	for _, f := range fields { // an Optional member sent as null is left out, as a create of a resource reads it (Check)
-		if c, ok := props[f.Name].(map[string]any); ok && f.Optional { //mutant:equivalent drop-cond only a Digest is in no schema, and no body holds one (the start refuses it)
-			AdmitNull(f, c)
+		if f.Optional {
+			if c, ok := props[f.Name].(map[string]any); ok { // (a Digest is in no schema, and no body holds one: the start refuses it)
+				AdmitNull(f, c)
+			}
 		}
 	}
 	return s

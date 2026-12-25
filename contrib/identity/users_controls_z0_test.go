@@ -136,8 +136,11 @@ func TestAFactorResetIsOfTheVersionThatWasSeen(t *testing.T) {
 	if c, _ := reset(o.annTok, "", "If-Match", `"999.z0"`); c != 403 { // no word of the version to one who may not
 		t.Errorf("a reset by one the rows refuse, with another version: %d, want 403", c)
 	}
+	if c, out, _ := o.r.do(t, "POST", "/users/00000000-0000-4000-8000-000000000404/reset_factors", o.bobTok, "", "If-Match", seen); c != 404 || out["code"] != "not_found" {
+		t.Errorf("a reset of nobody: %d %v, want 404", c, out)
+	}
 	o.unreset(t, 0, 0)
-	if c, code := reset(o.bobTok, "", "If-Match", seen); c != 204 {
+	if c, code := reset(o.bobTok, "{}", "If-Match", seen); c != 204 { // (an empty object names nothing)
 		t.Fatalf("a reset of the version that was seen: %d %v", c, code)
 	}
 	_, tk := o.r.login(t, "ann@example.com", annPassword)
