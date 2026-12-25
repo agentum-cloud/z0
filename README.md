@@ -174,34 +174,37 @@ A hole in z0 is a hole in every app on it. It is also fixed once, and your app g
 All but the admin UI is built and tested. The API and agent tools are **Stable**: changed only with a warning. The
 rest, and how a rule is written, **works, but may change** before 1.0 ("Experimental" in [stability](docs/stability.md)).
 
-<details><summary>Every feature, its status and the test that holds it</summary>
+<details><summary>Every feature, with its tests in the code and its laws in the model</summary>
 
-| What you get | Status | Test |
+| Stable | Tests | Laws |
 |---|---|---|
-| [An API from your types](docs/schema.md): filters, pages, batches, OpenAPI | Stable | TestListFiltersAndSort, TestBatchDoesEveryOperationInOrder, TestTheOpenAPINamesOfOneResource |
-| [One rule on every path](docs/policy.md), read in the write's transaction | Stable | TestAPolicyIsNotBypassedByBatchOrMCP, TestAWriteRacingAnActivationIsJudgedByTheTableItReads |
-| [Closed until a table opens it](docs/policy.md#closed-by-default) | Stable | TestAnAppWithNoRuleOpensNothing |
-| [Tools for AI agents (MCP)](docs/mcp.md) | Stable | TestTheToolsAndWhatTheyTellAHost |
-| [A browser explorer](docs/hypermedia.md), not an admin panel; its page may change | Stable | TestTheRootLinksTheExplorerAndOpenAPIAndSendsABrowserToTheExplorer |
-| [An old copy never overwrites; a request sent twice counts once](docs/lifecycle.md) | Stable | TestETagAndIfMatch, TestIdempotentCreateReplays |
-| [Who made and last changed a record](docs/hypermedia.md#4-system-fields) | Stable | TestSystemFields |
-| [Secrets in no answer](docs/schema.md#secret) | Stable | TestSecretNeverLeaves |
-| [Secrets encrypted in the database](docs/schema.md#secret) | Works, may change | TestSecretIsSealedAtRest |
-| [Migrations planned from your types](docs/operating.md#migrations) | Stable | TestMigrateDiffThenCheckThenLint |
-| [Answers list the actions you may take](docs/hypermedia.md) | Works, may change | TestARuleThatDeniesAMoveRefusesItAndHidesItsControl |
-| [A status changes by named steps](docs/lifecycle.md) | Works, may change | TestAStrictFieldOverREST, TestTwoRacingMovesHaveOneWinner |
-| [An agent's write counts as its person's](docs/policy-reference.md#separation-of-duties-the-writers-of-a-record) | Works, may change | TestNobodyPaysTheirOwnOrder, TestTheAgentOfTheCreatorIsRefusedToo |
-| [Approval by a second person](docs/policy.md#approvals) | Works, may change | TestFourEyesActivation, TestSecondUseRefused |
-| [High-impact actions are marked](docs/mcp.md) | Works, may change | TestAHighImpactRowIsMarkedOnEverySurface |
-| [Your code after a save, again if it fails](docs/outbox.md) | Works, may change | TestAHandlerGetsOneEventPerWriteAndNoActor, TestAFailingHandlerIsCalledAgainAndItsSiblingIsNot |
-| [Flows that wait, undo and run on schedule](docs/flow.md) | Works, may change | TestWaitSurvivesRestart, TestCompensateReverseOrder, TestMissedWindowRunsOnce |
-| [A history of changes](docs/audit.md) | Works, may change | TestEveryOperationLeavesOneRow |
-| [Settings within limits](docs/settings.md) | Works, may change | TestAWriteIsHeldToTheBoundsAndInForceAtOnce |
-| [A list of every operation](docs/schema.md#the-catalogue) | Works, may change | TestTheCatalogueRouteServesTheOperationsInOrder |
-| [Files in PostgreSQL or S3](docs/schema.md#files) | Works, may change | TestFilesContract, TestAppFilesInTheBucket |
-| [Sign-in by your identity provider](docs/auth.md) | Works, may change | TestAuthTheVerifierCannotLetARequestThroughByFailing, TestDiscovery |
-| [Or by z0](docs/identity.md): passwords, passkeys, codes, API keys, OAuth provider | Works, may change | TestLoginRequiresAVerifiedEmail, TestEveryPasskeyCeremonyRequiresUserVerification, TestMFAStepOnce, TestAKeyIsNeverWiderThanItsMinterAndNeverHoldsTheOldKeysScope, TestACodeIsIssuedOnceADenialConsumesAndAnExpiredOrSignedOutRequestIsGone |
-| [Admin UI](docs/roadmap.md) | Not built yet | none |
+| [An API from your types](docs/schema.md): filters, pages, batches, OpenAPI | [filters](internal/rest/query_test.go "TestListFiltersAndSort"), [batches](internal/rest/batch_test.go "TestBatchDoesEveryOperationInOrder"), [OpenAPI](internal/rest/contract_test.go "TestTheOpenAPINamesOfOneResource") | none |
+| [One rule on every path](docs/policy.md), read in the write's transaction | [batch, MCP](policy_test.go "TestAPolicyIsNotBypassedByBatchOrMCP"), [a race](policy_test.go "TestAWriteRacingAnActivationIsJudgedByTheTableItReads") | [Policy](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Policy.lean), [Tables](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Tables.lean) |
+| [Closed until a table opens it](docs/policy.md#closed-by-default) | [no rule](app_test.go "TestAnAppWithNoRuleOpensNothing") | [Tables](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Tables.lean) |
+| [Tools for AI agents (MCP)](docs/mcp.md) | [tools](internal/mcp/server_test.go "TestTheToolsAndWhatTheyTellAHost") | none |
+| [A browser explorer](docs/hypermedia.md), not an admin panel; its page may change | [start page](cli_test.go "TestTheRootLinksTheExplorerAndOpenAPIAndSendsABrowserToTheExplorer") | none |
+| [An old copy never overwrites; a request sent twice counts once](docs/lifecycle.md) | [old copy](internal/rest/handler_test.go "TestETagAndIfMatch"), [sent twice](internal/rest/idem_test.go "TestIdempotentCreateReplays") | [Replay](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Replay.lean) |
+| [Who made and last changed a record](docs/hypermedia.md#4-system-fields) | [fields](internal/rest/handler_test.go "TestSystemFields") | none |
+| [Secrets in no answer](docs/schema.md#secret) | [answers](secret_test.go "TestSecretNeverLeaves") | [Secret](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Secret.lean) |
+| [Migrations planned from your types](docs/operating.md#migrations) | [plan, check](cli_test.go "TestMigrateDiffThenCheckThenLint") | none |
+
+| Works, may change | Tests | Laws |
+|---|---|---|
+| [Secrets encrypted in the database](docs/schema.md#secret) | [at rest](secret_test.go "TestSecretIsSealedAtRest") | [Sealed](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Sealed.lean) |
+| [Answers list the actions you may take](docs/hypermedia.md) | [a denied action](actions_test.go "TestARuleThatDeniesAMoveRefusesItAndHidesItsControl") | [Controls](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Controls.lean) |
+| [A status changes by named steps](docs/lifecycle.md) | [steps](actions_test.go "TestAStrictFieldOverREST"), [a race](actions_test.go "TestTwoRacingMovesHaveOneWinner") | [Actions](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Actions.lean) |
+| [An agent's write counts as its person's](docs/policy-reference.md#separation-of-duties-the-writers-of-a-record) | [a person](examples/orders/demo_test.go "TestNobodyPaysTheirOwnOrder"), [their agent](examples/orders/demo_test.go "TestTheAgentOfTheCreatorIsRefusedToo") | [Delegation](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Delegation.lean) |
+| [Approval by a second person](docs/policy.md#approvals) | [four eyes](approvals_test.go "TestFourEyesActivation"), [used once](approvals_test.go "TestSecondUseRefused") | [ApprovalRequest](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/ApprovalRequest.lean) |
+| [High-impact actions are marked](docs/mcp.md) | [marks](actions_test.go "TestAHighImpactRowIsMarkedOnEverySurface") | none |
+| [Your code after a save, again if it fails](docs/outbox.md) | [once a write](outbox_test.go "TestAHandlerGetsOneEventPerWriteAndNoActor"), [again](outbox_test.go "TestAFailingHandlerIsCalledAgainAndItsSiblingIsNot") | [Outbox](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Outbox.lean), [OutboxRows](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/OutboxRows.lean) |
+| [Flows that wait, undo and run on schedule](docs/flow.md) | [wait](flow_wait_test.go "TestWaitSurvivesRestart"), [undo](flow_undo_test.go "TestCompensateReverseOrder"), [schedule](flow_schedule_test.go "TestMissedWindowRunsOnce") | [FlowWait](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/FlowWait.lean), [FlowMoves](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/FlowMoves.lean), [Schedule](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Schedule.lean) |
+| [A history of changes](docs/audit.md) | [one row a write](contrib/audit/audit_test.go "TestEveryOperationLeavesOneRow") | [Audit](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Audit.lean) |
+| [Settings within limits](docs/settings.md) | [limits](contrib/settings/highimpact_test.go "TestAWriteIsHeldToTheBoundsAndInForceAtOnce") | [Settings](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Settings.lean) |
+| [A list of every operation](docs/schema.md#the-catalogue) | [list](catalogue_test.go "TestTheCatalogueRouteServesTheOperationsInOrder") | none |
+| [Files in PostgreSQL or S3](docs/schema.md#files) | [PostgreSQL](internal/postgres/files_test.go "TestFilesContract"), [S3](contrib/storage-s3/s3_test.go "TestAppFilesInTheBucket") | [Files](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Files.lean) |
+| [Sign-in by your identity provider](docs/auth.md) | [a failure](auth_test.go "TestAuthTheVerifierCannotLetARequestThroughByFailing"), [discovery](contrib/identity/oidc/verify_test.go "TestDiscovery") | [OidcScope](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/OidcScope.lean) |
+| [Or by z0](docs/identity.md): passwords, passkeys, codes, API keys, OAuth provider | [password](contrib/identity/login_test.go "TestLoginRequiresAVerifiedEmail"), [passkey](contrib/identity/passkey_z0_test.go "TestEveryPasskeyCeremonyRequiresUserVerification"), [code](contrib/identity/mfa_z0_test.go "TestMFAStepOnce"), [key](contrib/identity/keys_core_z0_test.go "TestAKeyIsNeverWiderThanItsMinterAndNeverHoldsTheOldKeysScope"), [OAuth](contrib/identity/provider_fix_test.go "TestACodeIsIssuedOnceADenialConsumesAndAnExpiredOrSignedOutRequestIsGone") | [Tokens](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Tokens.lean), [Passkey](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Passkey.lean), [Otp](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Otp.lean) |
+| [Admin UI](docs/roadmap.md), not built yet | none | none |
 
 </details>
 

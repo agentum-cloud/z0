@@ -4,6 +4,7 @@
 package repo
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"go/ast"
@@ -294,7 +295,7 @@ func TestTheDocsAvoidTheNeverUseList(t *testing.T) {
 }
 
 // TestTheReadmeIsShortAndCurrent: a reader sees at most 1,200 words (not counted: code, the pictures' descriptions, and the one fold, which
-// holds the table of features and nothing else, so no limit or warning is hidden), its names, commands and links are not stale (staleIn), and
+// holds the two tables of features and nothing else, so no limit or warning is hidden), its names, commands and links are not stale (staleIn), and
 // the sentences on the proofs are those of docs/lean.md.
 func TestTheReadmeIsShortAndCurrent(t *testing.T) {
 	t.Parallel()
@@ -304,7 +305,7 @@ func TestTheReadmeIsShortAndCurrent(t *testing.T) {
 		t.Fatalf("README.md has %d folds, %d of the form this test reads, want 1", n, len(folds))
 	}
 	for line := range strings.SplitSeq(strings.TrimSpace(folds[0][1]), "\n") {
-		if !strings.HasPrefix(line, "| ") && line != "|---|---|---|" {
+		if line != "" && !strings.HasPrefix(line, "| ") && line != "|---|---|---|" { // (an empty line is between the two tables)
 			t.Errorf("the fold of README.md hides more than the table: %q", line)
 		}
 	}
@@ -465,31 +466,67 @@ func testNames(t *testing.T) map[string]bool {
 	return names
 }
 
-// TestTheTestsOfTheReadmeExist: each row of the README's table has a status, the tests it names exist, and only what is not built names none.
+// TestTheTestsOfTheReadmeExist: in the README's two tables, of what is Stable and of what may change, each test is a link to the file that has it, with
+// its name as the title; each law is a link to a module of z0-laws that a comment of the Go code cites; and only what is not built has no test.
 func TestTheTestsOfTheReadmeExist(t *testing.T) {
 	t.Parallel()
-	doc, tests, name := read(t, "README.md"), testNames(t), regexp.MustCompile(`\bTest\w+`)
+	doc, tests, name := read(t, "README.md"), testNames(t), regexp.MustCompile(`\bTest[A-Z]\w+`)
 	for _, n := range name.FindAllString(doc, -1) {
 		if !tests[n] {
 			t.Errorf("README.md names %s, which is no test", n)
 		}
 	}
-	_, table, _ := strings.Cut(doc, "\n|---|---|---|\n")
-	table, _, _ = strings.Cut(table, "\n\n")
-	rows := strings.Split(table, "\n")
-	if len(rows) < 10 {
-		t.Fatalf("the table of README.md has %d rows", len(rows))
+	cited, law := map[string]bool{}, regexp.MustCompile(`// Law: (\w+)\.`)
+	if err := filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() && slices.Contains([]string{".git", "testdata", "node_modules"}, d.Name()) {
+			return cmp.Or(err, fs.SkipDir)
+		}
+		if strings.HasSuffix(path, ".go") {
+			src, err := os.ReadFile(path) // #nosec G304 -- a file of this repository
+			for _, m := range law.FindAllSubmatch(src, -1) {
+				cited[string(m[1])] = true
+			}
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
-	for _, row := range rows {
-		cells := strings.Split(strings.Trim(row, "| "), " | ")
-		if len(cells) != 3 {
-			t.Errorf("not three cells: %s", row)
-			continue
+	link := regexp.MustCompile(`^\[[^\]]+\]\(([^ )]+)(?: "(Test\w+)")?\)$`)
+	const laws = "https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/"
+	parts := strings.Split(doc, " | Tests | Laws |\n|---|---|---|\n")
+	if len(parts) != 3 || !strings.HasSuffix(parts[0], "\n| Stable") || !strings.HasSuffix(parts[1], "\n| Works, may change") {
+		t.Fatalf("README.md has not the two tables of features")
+	}
+	rows := 0
+	for _, part := range parts[1:] {
+		table, _, _ := strings.Cut(part, "\n\n")
+		for row := range strings.SplitSeq(table, "\n") {
+			rows++
+			cells := strings.Split(strings.Trim(row, "| "), " | ")
+			if len(cells) != 3 {
+				t.Errorf("not three cells: %s", row)
+				continue
+			}
+			if built := !strings.HasSuffix(cells[0], ", not built yet"); built == (cells[1] == "none") {
+				t.Errorf("only what is not built has no test: %s", row)
+			}
+			for _, one := range strings.Split(cells[1], "), ") {
+				m := link.FindStringSubmatch(strings.TrimSuffix(one, ")") + ")")
+				if cells[1] != "none" && (m == nil || m[2] == "" || !strings.Contains(read(t, m[1]), "\nfunc "+m[2]+"(")) {
+					t.Errorf("no link to the file of a test: %s", one)
+				}
+			}
+			for _, one := range strings.Split(cells[2], ", ") {
+				m := link.FindStringSubmatch(one)
+				if cells[2] != "none" && (m == nil || !cited[strings.TrimSuffix(strings.TrimPrefix(m[1], laws), ".lean")]) {
+					t.Errorf("no link to a law that the code cites: %s", one)
+				}
+			}
 		}
-		named := len(name.FindAllString(cells[2], -1))
-		if ok := map[string]bool{"Stable": named > 0, "Works, may change": named > 0, "Not built yet": named == 0}[cells[1]]; !ok {
-			t.Errorf("the status %q with %d tests: %s", cells[1], named, row)
-		}
+	}
+	if rows < 20 {
+		t.Errorf("the tables of README.md have %d rows", rows)
 	}
 }
 

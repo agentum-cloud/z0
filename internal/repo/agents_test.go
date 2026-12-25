@@ -110,7 +110,7 @@ func staleIn(t *testing.T, doc string) (faults []string) {
 			faults = append(faults, "no source of policy-reference.md: "+v)
 		}
 	}
-	for _, m := range regexp.MustCompile(`(?:\]\(|(?:src|srcset|href)=")([^)#"]*)#?([^)"]*)[)"]`).FindAllStringSubmatch(doc, -1) {
+	for _, m := range regexp.MustCompile(`(?:\]\(|(?:src|srcset|href)=")([^)#" ]*)#?([^)" ]*)(?: "[^"]*")?[)"]`).FindAllStringSubmatch(doc, -1) {
 		file, heading := m[1], m[2]
 		if strings.HasPrefix(file, "https://") { // another site: not asked here
 			continue
