@@ -192,6 +192,8 @@ export interface Screen {
   readonly name: string
   /** The part of the page whose controls are pressed, where the others are those of another screen. */
   readonly part?: string
+  /** In how many tests its controls are pressed, where one would take minutes. */
+  readonly parts?: number
   /** Opens the screen and waits until it is whole. */
   readonly show: (page: Page, watch: Watch) => Promise<void>
 }
@@ -800,8 +802,8 @@ const seen = (page: Page) =>
     })
     .catch(() => 'on its way to another page')
 
-/** Uses each control of a screen, on a screen opened anew for each: it changes the page, asks for something or leads to a page that exists. */
-export async function pressEveryControl(page: Page, watch: Watch, screen: Screen): Promise<void> {
+/** Uses each control of a screen, on a screen opened anew for each: it changes the page, asks for something or leads to a page that exists. With `parts` of the screen, every so many of them from `part` on. */
+export async function pressEveryControl(page: Page, watch: Watch, screen: Screen, part = 0): Promise<void> {
   watch.forgive(/./) // the screens that fail on purpose; the policy and the scripts are still watched
   let asked = 0
   page.on('request', () => asked++)
@@ -830,7 +832,7 @@ export async function pressEveryControl(page: Page, watch: Watch, screen: Screen
   }
   const count = await (await show()).count()
   expect(count).toBeGreaterThan(0)
-  for (let i = 0; i < count; i++) {
+  for (let i = part; i < count; i += screen.parts ?? 1) {
     const control = (await show()).nth(i)
     const { name, link, typed, skip, here } = await control.evaluate((e) => ({
       name: `${e.getAttribute('role') ?? e.tagName} "${(e.getAttribute('aria-label') ?? (e as HTMLElement).innerText).trim()}"`,

@@ -18,7 +18,7 @@ export function lookAtAll(screens: readonly Screen[]): void {
           // (forms.spec.ts asks it to leave), which axe knows of a dialog that fills the page and not of these (it asks the page for its landmarks and its
           // heading): then what is open is asked alone.
           const axe = new AxeBuilder({ page })
-          const open = (await page.locator('[role="menu"]').count()) > 0 ? '[role="menu"]' : (await page.locator('button[role="combobox"][aria-expanded="true"]').count()) > 0 ? '[data-slot="popover-content"]' : undefined
+          const open = (await page.locator('[role="menu"][data-state="open"]').count()) > 0 ? '[role="menu"]' : (await page.locator('button[role="combobox"][aria-expanded="true"]').count()) > 0 ? '[data-slot="popover-content"]' : undefined
           const { violations } = await (open === undefined ? axe : axe.include(open).disableRules(['region', 'landmark-one-main', 'page-has-heading-one'])).analyze()
           expect(violations.map((v) => `${v.id}: ${v.nodes.map((node) => `${node.html} ${node.failureSummary ?? ''}`).join(' | ')}`)).toEqual([])
           for (const size of [undefined, { width: 320, height: 640 }, { width: 640, height: 400 }]) {

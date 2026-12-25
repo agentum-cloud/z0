@@ -259,9 +259,9 @@ follow a link to another origin with credentials. A control absent for lack of r
 server checks every request. A client learns that a service needs a token from the `WWW-Authenticate` of a 401.
 ## 9. Versioning
 
-Members and control names MAY be added to this type. Nothing is removed and no meaning changes within
-`application/vnd.z0+json`, except what docs/stability.md marks Experimental (today `_approvable`, and `options` with `search` in the filter of an edge); a breaking change is a new media type. A new member MUST NOT be needed to run a control
-correctly.
+Members and control names MAY be added. Nothing is removed and no meaning changes within `application/vnd.z0+json`, except what
+docs/stability.md marks Experimental (today `_approvable`, and `search` in an edge filter's `options`); a break is a new media type. A new
+member MUST NOT be needed to run a control.
 
 ## 10. Taken from
 

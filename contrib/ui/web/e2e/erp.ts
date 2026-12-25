@@ -289,6 +289,7 @@ export const DECLARED: readonly Screen[] = [
     show: async (page) => {
       await open(page, 'sam', '/approval_requests')
       const groups = page.getByRole('navigation', { name: 'Main menu' }).getByRole('button', { expanded: false })
+      await expect(groups.first()).toBeVisible() // (a count waits for nothing, and before the menu is drawn there is none)
       for (let left = await groups.count(); left > 0; left--) await groups.first().click()
       await expect(groups).toHaveCount(0)
     },

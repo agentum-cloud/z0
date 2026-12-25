@@ -173,6 +173,7 @@ export const FLOW_SCREENS: readonly Screen[] = [
       await openRun(page, await stoppedOrder(page))
       await button(page, 'More actions').click()
       await page.getByRole('menuitem', { name: 'Undo what was done…' }).click()
+      await expect(page.getByRole('alertdialog')).toBeVisible()
       await expect(page.locator('[role="alertdialog"] [aria-disabled="true"]')).toHaveCount(0)
     },
   },
@@ -186,6 +187,7 @@ export const FLOW_SCREENS: readonly Screen[] = [
   {
     name: 'the settings',
     part: 'main',
+    parts: 4, // (an application with every module has more than fifty of them)
     show: async (page) => {
       await open(page, 'owner', '/settings')
       await expect(page.getByRole('heading', { name: 'How long a flow waits for a record' })).toBeVisible()

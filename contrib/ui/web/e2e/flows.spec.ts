@@ -229,8 +229,11 @@ test('on a phone the one thing to do next is at the foot, over nothing', async (
 lookAtAll(FLOW_SCREENS)
 
 for (const screen of FLOW_SCREENS) {
-  test(`no control is dead on ${screen.name}`, async ({ page, watch }) => {
-    test.setTimeout(240_000)
-    await pressEveryControl(page, watch, screen)
-  })
+  const { parts = 1 } = screen
+  for (let part = 0; part < parts; part++) {
+    test(`no control is dead on ${screen.name}${parts === 1 ? '' : `, part ${String(part + 1)} of ${String(parts)}`}`, async ({ page, watch }) => {
+      test.setTimeout(240_000)
+      await pressEveryControl(page, watch, screen, part)
+    })
+  }
 }
