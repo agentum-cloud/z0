@@ -18,6 +18,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/contrib/identity/internal/webauthn/webauthntest"
 	"github.com/agentum-cloud/z0/contrib/mail"
 )
 
@@ -646,6 +647,53 @@ func TestEveryCredentialOfAnUnverifiedOwnerRefusesTheStart(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An only owner who has lost the one passkey is not let in by their mail or their password, and there is no administrator: the road of docs/identity.md,
+// "When every factor is lost". The deploy declares a second owner beside the first, who proves the address, gives themselves the row that resets a
+// factor, and does it; then the first owner's password signs in, and a new passkey is registered.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+func TestAnOnlyOwnerWhoLostThePasskeyComesBackThroughASecondOwner(t *testing.T) {
+	d := newDeploy(t, annMail)
+	d.codeLogin(t, d.tokRig, annMail)
+	if c, out := d.resetByMail(t, d.mails, annMail, "ann's own password 1"); c != 200 {
+		t.Fatalf("ann's first password: %d %v", c, out)
+	}
+	ann := liveID(t, d.pool, annMail)
+	_, tk := d.login(t, annMail, "ann's own password 1")
+	d.mustAddPasskey(t, ann, s(tk, "access_token"), webauthntest.New(webauthntest.ES256, handleOf(t, ann)))
+	c, out := d.resetByMail(t, d.mails, annMail, "ann's own password 2") // the passkey is lost: the mail and the password are not enough
+	secondStepAsked(t, "ann's reset", c, out)
+
+	r := d.restart(t, annMail+","+bobMail)
+	if c, out := r.resetByMail(t, d.mails, bobMail, "bob's own password 1"); c != 200 {
+		t.Fatalf("bob proves the address with a password: %d %v", c, out)
+	}
+	bob := liveID(t, d.pool, bobMail)
+	_, tk = r.login(t, bobMail, "bob's own password 1")
+	token := s(tk, "access_token")
+	reset := func() int {
+		t.Helper()
+		c, _, _ := r.do(t, "POST", "/users/"+ann+"/reset_factors", token, `{}`)
+		return c
+	}
+	if c := reset(); c/100 == 2 {
+		t.Fatalf("an owner with no row for it resets a factor: %d", c)
+	}
+	if c, _ := manage(t, r, token, "user", identity.Shipped("user", identity.After(anyAdminRow("second-owner", bob, `"get","list","reset_factors"`)))); c != 200 {
+		t.Fatalf("bob's version of the table of user: %d", c)
+	}
+	if c := reset(); c != 204 {
+		t.Fatalf("bob resets ann's factors: %d", c)
+	}
+	c, tk = r.login(t, annMail, "ann's own password 2")
+	if c != 200 {
+		t.Fatalf("ann's password after it: %d %v", c, tk)
+	}
+	fresh := webauthntest.New(webauthntest.ES256, handleOf(t, ann))
+	r.mustAddPasskey(t, ann, s(tk, "access_token"), fresh)
+	r.alone(t, "ann's new passkey", fresh, 200)
 }
 
 // The activation key (internal/decision, set only for the Needs callback of the table being activated) changes no other question: a version

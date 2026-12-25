@@ -76,7 +76,7 @@ func secure(h http.Handler) http.Handler {
 // fields by them): username, password, submit_button, deny_button, "Login Form".
 var pages = template.Must(template.New("").Funcs(template.FuncMap{"otpauth": otpauthLink}).Parse(`
 {{define "login"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Login Form</title></head><body><h1>Login Form</h1>
-{{if .Failed}}<p id="error">The sign-in failed: the email or the password is wrong, or the passkey was not accepted.</p>{{end}}
+{{if .Failed}}<p id="error">The sign-in failed: the email or the password is wrong, or the passkey was not accepted. After a password reset or change, sign in with the new password first: your passkey is asked for after it.</p>{{end}}
 <form method="post" action="/login"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}">
 <label>Email <input id="username" name="username" type="email" autocomplete="username" required></label>
 <label>Password <input id="password" name="password" type="password" autocomplete="current-password" required></label>

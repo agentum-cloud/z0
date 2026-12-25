@@ -46,7 +46,8 @@ type Config struct {
 
 // The purposes of a [Message] that carries a code, which the text says how to use: PurposeVerify proves the address of a new user, PurposeReset sets
 // a new password for a forgotten one, PurposeChange proves the new address a user asked to change to (POST /otp/verify takes each by the same
-// word), and PurposeInvite is the token of an invitation (POST /invitations/accept).
+// word), and PurposeInvite is the token of an invitation (POST /invitations/accept). The text of a reset also says: your passkeys and
+// your authenticator stay, and one of them is asked for after the new password; delete any passkey you do not know.
 const (
 	PurposeVerify = "verify"
 	PurposeReset  = "reset"
@@ -59,7 +60,7 @@ const (
 // PurposeAuthenticatorLocked that too many codes of their authenticator were wrong and only a recovery code is taken now, PurposeFactorAdded and
 // PurposeFactorRemoved that a second factor was turned on or removed, PurposeFactorReset that an administrator removed every one,
 // PurposeRecoveryCodeUsed that one of their recovery codes was spent (NIST SP 800-63B-4 4.1.2.1, 4.2), PurposeLoginLinked that a sign-in at
-// another provider was linked to the account (ASVS V6.3.7).
+// another provider was linked to the account (ASVS V6.3.7). The text of PurposePasswordChanged says of the passkeys what a reset's does.
 const (
 	PurposeAccountExists       = "account_exists"
 	PurposePasswordChanged     = "password_changed"
@@ -120,7 +121,8 @@ type options struct {
 // example.com), and origins, the origins of the pages that call navigator.credentials (such as https://app.example.com), each https (http for
 // localhost only) on rpID or a host below it (§5.1.4.1, §13.4.9). Without it the RP ID is the host of Config.Issuer (else of Config.Resource)
 // and the one origin is that address's: a single-origin app needs no option. A passkey works only at the RP ID it was made for: changing it
-// leaves every passkey made before unusable.
+// leaves every passkey made before unusable, as a second factor too, so whoever has no other one is let in again by an administrator's reset_factors
+// alone. Before such a move have each person set up an authenticator (docs/identity.md, "Passkeys").
 func WithPasskeys(rpID string, origins ...string) Option {
 	return func(o *options) { o.rpID, o.origins = rpID, append([]string(nil), origins...) }
 }

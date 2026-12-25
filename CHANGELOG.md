@@ -2,6 +2,20 @@
 
 All notable changes of z0 are here, in the layout of [Keep a Changelog](https://keepachangelog.com/). Versions follow semantic versioning from v1.0.0; before it, a Promised item of [docs/stability.md](docs/stability.md) changes only in a minor release, listed under Breaking, and never in a patch. Every release lists Breaking, Added, Changed, Fixed and Database, and a section with nothing in it is left out.
 
+## contrib/identity v0.6.2 - 2026-12-26
+
+A release of this one module; z0 itself stays at v0.6.2. It closes a security gap of v0.5.0 to v0.6.1: upgrade if people sign in to your application with passkeys, and replace every running instance: one of an older release does not apply what is new here.
+
+### Changed
+
+- A new password keeps the passkeys as second factors ([docs/identity.md](docs/identity.md), "Passkeys"), as it keeps an authenticator, at a reset by mail and at a change by the person. The reset of a verified address answers 401 `mfa_required` to a person with a passkey, and the passkey answers that challenge or the one of the next sign-in with the new password; until it has, it signs nobody in alone. The login page and the 401 `invalid_passkey` say so. No migration.
+- A change of the password no longer sends `factor_removed`: nothing is removed.
+- In releases from v0.5.0 to v0.6.1 a password reset or change deleted the passkeys. Whoever did one may not know: ask your people to look at their passkeys and to register them again.
+- Say in the mails of a reset and of a changed password that the passkeys stay, that one is asked for after the new password, and to delete any the person does not know.
+- A person who has lost every factor is let in again by an administrator (`reset_factors`), once the administrator is sure who asks. Advise a second passkey or an authenticator.
+- An only owner has no administrator: the way back is a second owner declared by the deploy, step by step in [docs/identity.md](docs/identity.md), "When every factor is lost".
+- Before a move to another RP ID (`WithPasskeys`, or another host of the issuer) have everybody who has only passkeys set up an authenticator.
+
 ## contrib/identity v0.6.1 - 2026-12-24
 
 A release of this one module; z0 itself stays at v0.6.2. It closes a security gap of v0.5.0 and v0.6.0: upgrade if your application uses the sign-in pages of `contrib/identity` (`Config.Issuer`).

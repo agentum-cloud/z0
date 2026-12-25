@@ -122,7 +122,7 @@ func (m *Identity) needs() []z0.Need {
 		{Resource: "user", Op: z0.OpGet},                                                             // check A of every write of the module that names a user (a session, a link, a consent, a machine client) reads the target as the module: the edge's target is read as itself
 		{Resource: "user", Op: userActionResetFactors},                                               // the override of an administrator's factor reset, after the rows judged the administrator (z0.Allowed)
 		{Resource: "login_identity", Op: z0.OpCreate}, {Resource: "login_identity", Op: z0.OpDelete}, // the link the action link makes; the links a credential change ends after its commit
-		{Resource: "passkey", Op: z0.OpDelete}} // the passkeys a cut deletes (a factor reset, a password change or reset, the proof of an address)
+		{Resource: "passkey", Op: z0.OpDelete}} // the passkeys a cut deletes (a factor reset, the proof of an address)
 	if !m.provider() {
 		return own // the grants and the rest are the provider's
 	}

@@ -130,6 +130,27 @@ func TestAPasskeyOnlyUserSignsInAtTheProvidersPages(t *testing.T) {
 	if n := countWhere(t, pool, "token", `kind = 'browser' AND deleted_at IS NULL`); n != sessions {
 		t.Errorf("a refused passkey made a session: %d, were %d", n, sessions)
 	}
+
+	// after a password reset: the passkey alone is refused, and the page says what to do; the new password leads to the second step, which it answers
+	if err := resetTo(m, uid, "a brand new password"); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, pool, `SELECT pg_sleep_until(credentials_changed_at + interval '1 millisecond') FROM users WHERE id = $1`, uid) // a use is an instant of the database's clock
+	d := newAgent(t, m)
+	v, chal = pkce()
+	id = reqID(d.do("GET", authz(c, chal, "scope", "openid email"), nil))
+	d.do("GET", "/login?request="+url.QueryEscape(id), nil)
+	w = d.do("POST", "/login/passkey", url.Values{"request": {id}, "csrf": {d.cookies[cookieCSRF]}, "credential": {answer("")}})
+	if w.Code != 401 || !strings.Contains(w.Body.String(), "After a password reset or change, sign in with the new password first: your passkey is asked for after it.") || d.cookies[cookieSession] != "" {
+		t.Fatalf("the passkey alone after a reset: %d %s", w.Code, w.Body)
+	}
+	w = d.login(id, "ann@example.com", "a brand new password")
+	if f = mfaPage.FindStringSubmatch(w.Body.String()); w.Code != 200 || f == nil || d.cookies[cookieSession] != "" {
+		t.Fatalf("the new password: %d %s", w.Code, w.Body)
+	}
+	if amr := signIn(d, d.do("POST", "/mfa/passkey", step(d.cookies[cookieCSRF], answer(f[2]))), id, v); !slices.Equal(amr, []any{"pwd", "hwk", "mfa"}) {
+		t.Errorf("the ID token after a reset: amr %v", amr)
+	}
 }
 
 // A passkey's transports are at most 200 characters (the handler keeps only the names of §5.8.4, once each, so a

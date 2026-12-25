@@ -150,21 +150,47 @@ func instant(tx z0.Tx) string { return stamp(z0.At(tx.Context())) }
 // grant of the user, so that the verifier of a key (which refuses a key made at or before the stamp) and the readers of a grant (which use a grant only
 // when it is newer than the stamp) stop everything of the user that the commit has, whatever the clock of the replica that made it. They are read through
 // the Do's own transaction: a mint or a consent that commits in between makes a cycle of SERIALIZABLE and one of the two aborts and runs again. A module
-// that is no provider has no grants table. The stamp only rises (Offboard: no path lowers credentials_changed_at): it is also above the stamp it
-// replaces, read in the same statement, so a stamp that a replica whose clock led set ahead of this instant is never lowered.
+// that is no provider has no grants table. The stamp only rises (Offboard: no path lowers credentials_changed_at): it is also above the cut it
+// replaces, read in the same statement, so a stamp that a replica whose clock led set ahead of this instant is never lowered. And it is above the
+// registration and the last use of every live passkey, instants of the database's clock, so none of before counts as one after it ([selCredential]).
+// (identity.cut also reads factors_reset_at, as the law's stamp does; no live passkey is below it and issued_max reads each, so no test can tell it from
+// credentials_changed_at alone.)
+// Law: ResetFactors.row_lt_stamp
 func (m *Identity) credentialsStamp(ctx context.Context, db queryer, userID string) (string, error) {
 	var at time.Time
-	err := db.QueryRow(ctx, `SELECT greatest($2::timestamptz, identity.issued_max($1::uuid), (SELECT credentials_changed_at FROM users WHERE id = $1::uuid))
+	err := db.QueryRow(ctx, `SELECT greatest($2::timestamptz, identity.issued_max($1::uuid), identity.cut('K', $1::uuid),
+			(SELECT max(greatest(c.created_at, p.last_used_at)) FROM passkeys p JOIN passkey_credential c ON c.passkey_id = p.id WHERE p.user_id = $1::uuid AND p.deleted_at IS NULL))
 		+ interval '1 microsecond'`, userID, z0.At(ctx)).Scan(&at)
 	return stamp(at), err
+}
+
+// passwordStamp is the credentialsStamp of a new password that keeps the second factors, a reset of a proved address and a change by the person: each
+// passkey live before the stamp is made live above it ([keepPasskeys]), HERE, before the action of the user raises the cut (after it none is live and
+// none would be kept), so a factor is on without a break. From then on a passkey answers a second step, and signs in alone again once it has answered
+// one ([selCredential]). None is spared: nothing tells the person's own from one that somebody else has added.
+// Law: ResetFactors.facs_change
+func (m *Identity) passwordStamp(dtx z0.Tx, userID string) (string, error) {
+	stamp, err := m.credentialsStamp(dtx.Context(), dtx.SQL(), userID)
+	if err == nil {
+		_, err = dtx.SQL().Exec(dtx.Context(), keepPasskeys, userID, stamp)
+	}
+	return stamp, err
 }
 
 // endCredentialsOf is the ONE end of a user's credentials, in the Do of a password reset and of the proof of an address: it stamps the user
 // (credentials_changed_at, with set), makes the action of the user ONCE (a record is written once in a Do), revokes every token of the user and deletes
 // the open codes (identity.end_credentials; for the proof of an address, proof, also the password, the second factor and its codes), and deletes the
-// user's keys, grants and links ([Identity.cutRows]), all in that one transaction.
+// user's keys, grants and links ([Identity.cutRows]; for a proof also the passkeys), all in that one transaction. A reset of a proved address (proof
+// false) keeps the second factors, the passkeys too ([Identity.passwordStamp]): a mailbox alone never passes one.
+// Law: ResetFactors.reset_answers_second_step
 func (m *Identity) endCredentialsOf(dtx z0.Tx, userID, action string, set map[string]any, proof bool) error {
-	stamp, err := m.credentialsStamp(dtx.Context(), dtx.SQL(), userID)
+	var stamp string
+	var err error
+	if proof {
+		stamp, err = m.credentialsStamp(dtx.Context(), dtx.SQL(), userID)
+	} else {
+		stamp, err = m.passwordStamp(dtx, userID)
+	}
 	if err != nil {
 		return err
 	}
@@ -178,35 +204,36 @@ func (m *Identity) endCredentialsOf(dtx z0.Tx, userID, action string, set map[st
 	if _, err = dtx.SQL().Exec(dtx.Context(), `SELECT identity.end_credentials($1::uuid, $2)`, userID, proof); err != nil {
 		return err
 	}
-	_, err = m.cutRows(dtx, userID)
-	return err
+	return m.cutRows(dtx, userID, proof)
 }
 
-// cutRows deletes, in the transaction of a cut (after its stamp), every key of the user (a pending one too), every link, every passkey and, for a provider, every
+// cutRows deletes, in the transaction of a cut (after its stamp), every key of the user (a pending one too), every link, every passkey (passkeys: the
+// proof of an address and a factor reset; a new password keeps them, [Identity.passwordStamp]) and, for a provider, every
 // grant, with the engine's set delete as the Do's authority, the module's handler: each judged by the rows for $request.handler = identity (the
 // module's Needs), with its Hook and its outbox row, whatever their number. By the floor of the stamp (identity.issued_max) the user's rows and the rows
 // at or below the cut are one set, so the cut leaves none live and the lists show none from its commit. A refusal of one (a row of the app, a Hook,
-// a record that names one) fails the cut whole, its stamp included: a setup fault, which z0 logs as an error. passkeys is how many live passkeys
-// it deleted, for the notice of a change that removed them.
+// a record that names one) fails the cut whole, its stamp included: a setup fault, which z0 logs as an error.
 // Law: Offboard.cut_is_set_delete
-func (m *Identity) cutRows(dtx z0.Tx, userID string) (passkeys int, err error) {
+func (m *Identity) cutRows(dtx z0.Tx, userID string, passkeys bool) error {
 	// Law: Offboard.cut_all_or_nothing
-	if _, err = dtx.DeleteWhere("api_key", z0.Eq("actor_id", userID)); err != nil {
-		return 0, err
+	if _, err := dtx.DeleteWhere("api_key", z0.Eq("actor_id", userID)); err != nil {
+		return err
 	}
-	if _, err = dtx.DeleteWhere("login_identity", z0.Eq("user_id", userID)); err != nil {
-		return 0, err
+	if _, err := dtx.DeleteWhere("login_identity", z0.Eq("user_id", userID)); err != nil {
+		return err
 	}
 	// the passkeys: each made at or below the cut by its floor, so none is the last way in that passkey_keeps_signin keeps (PK-14)
-	if passkeys, err = dtx.DeleteWhere("passkey", z0.Eq("user_id", userID)); err != nil {
-		return 0, err
+	if passkeys {
+		if _, err := dtx.DeleteWhere("passkey", z0.Eq("user_id", userID)); err != nil {
+			return err
+		}
 	}
 	if !m.provider() {
-		return passkeys, nil // the grants are the provider's
+		return nil // the grants are the provider's
 	}
 	// Law: Offboard.cut_ends_all
-	_, err = endGrants(dtx, z0.Eq("actor_id", userID))
-	return passkeys, err
+	_, err := endGrants(dtx, z0.Eq("actor_id", userID))
+	return err
 }
 
 // errAtCut refuses the issue of a grant or a link stamped at or below its user's cut (cutK): it could never act, and a cut that commits first has
@@ -476,7 +503,7 @@ func conflict(err error) bool {
 // challenges deleted in the same transaction, the user is patched ONCE with the address verified and the instant of the credential change
 // (credentials_changed_at; the Hook clears mfa_confirmed_at in that patch), and the keys, grants and links of the user are deleted
 // ([Identity.endCredentialsOf]); a reset of an unverified address does the same before it sets the new password: the owner who proved the address
-// sets a password of their own and logs in with no second step. The one exception is signup: the proof made through the challenge the sign-up answered
+// sets a password of their own and logs in with no second step (the passkeys go too, [Identity.cutRows]). The one exception is signup: the proof made through the challenge the sign-up answered
 // comes from the one who holds that challenge, who set the password, so only the address is verified.
 // Law: IdentityPredicates.proofNew_clears_holds
 func (m *Identity) markVerified(dtx z0.Tx, userID string, signup bool) error {

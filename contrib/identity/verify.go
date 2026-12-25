@@ -79,7 +79,7 @@ const (
 
 // otpVerify is POST {Prefix}/otp/verify: {challenge, email, purpose, code} and, for a reset, {password}. The code of one purpose never completes
 // another. verify makes the address verified and answers a login; reset sets the password, verifies the address, revokes every token and key
-// and answers a login (the reset of an unverified address is its first proof: it ends the second factor and its codes too, as verify does); change swaps the address of the user who asked for it, answers 204, starts no session and clears nothing (the one who asked is logged in and proves the new address; only the other open codes end). Every refusal of a code
+// and answers a login, or the second step (401 mfa_required) of a user with a second factor, an authenticator or a passkey: a reset keeps them (the reset of an unverified address is its first proof: it ends the second factor, its codes and the passkeys too, as verify does); change swaps the address of the user who asked for it, answers 204, starts no session and clears nothing (the one who asked is logged in and proves the new address; only the other open codes end). Every refusal of a code
 // is the same 401 invalid_code.
 func (m *Identity) otpVerify(w http.ResponseWriter, r *http.Request) {
 	body, ok := verifyBody.Read(w, r)
@@ -261,9 +261,9 @@ func (m *Identity) win(ctx context.Context, dtx z0.Tx, purpose, key, userID stri
 			return outcomeRefused, "", nil
 		}
 		// ONE patch of the user: the instant of the credential change, which stops every older key and grant at the commit, and the address
-		// verified when it was not. A reset of a verified address keeps the second factor (a mailbox alone never passes it); a reset of an
-		// unverified one is the address's first proof, so, as markVerified, it ends whatever was set before it (the password, the factor and its
-		// codes) before the new password is set
+		// verified when it was not. A reset of a verified address keeps every second factor, the authenticator and the passkeys (a mailbox alone
+		// never passes one); a reset of an unverified one is the address's first proof, so, as markVerified, it ends whatever was set before it
+		// (the password, the factor and its codes, the passkeys) before the new password is set
 		set := map[string]any{}
 		if v == nil {
 			set["email_verified_at"] = instant(dtx)

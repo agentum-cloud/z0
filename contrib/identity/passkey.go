@@ -61,8 +61,8 @@ func (Passkey) Edges() []z0.Edge {
 // Hook holds a person's delete of a passkey to the credential-write check (credCheck: conditions 1 to 3, read in the delete's own transaction;
 // condition 4 is the trigger passkeys_keep_signin): the principal is a person's own access token, the passkey's user (read from the row, never
 // the caller's) is the actor, and the login the token belongs to (its session record, the sid) is live, fresh and, when a factor is on, of two
-// factors. A login too old is the 401 step-up; any other refusal is the Hook's. The module's own delete (a cut: a factor reset, a password change
-// or reset, the proof of an address) passes, judged by the rows; another handler's is refused. The delete of a passkey whose user is gone (the
+// factors. A login too old is the 401 step-up; any other refusal is the Hook's. The module's own delete (a cut: a factor reset, the
+// proof of an address) passes, judged by the rows; another handler's is refused. The delete of a passkey whose user is gone (the
 // cascade of the user's delete, by an administrator or by the person) asks nothing of the deleter: the user's delete is stored before its cascade
 // runs, a gone user's passkey verifies nothing (selCredential reads can_login), and the rows judged the user's delete and judge this one
 // (ends-with-user), as a session's Hook does.
@@ -201,16 +201,26 @@ const (
 	// insertCredential: the credential of a new passkey, while its user can act
 	insertCredential = `INSERT INTO passkey_credential (passkey_id, user_id, credential_digest, credential_id, public_key, alg, sign_count, backup_eligible, uv_initialized)
 		SELECT $1, $2, $3, $4, $5, $6, $7, $8, true WHERE identity.can_login($2::uuid)`
-	// selCredential: the live credential of an id (its digest), of a passkey not deleted, made above its user's cut K, of a user who can act
+	// selCredential: the live credential of an id (its digest), of a passkey not deleted, made above its user's cut K, of a user who can act. A
+	// passkey alone ($2 false: no second step) must also have been registered or used above that cut: one that a password reset or change kept as a
+	// second factor ([Identity.passwordStamp]) signs nobody in alone until it has answered the second step of a login
 	// Law: Passkey.cut_kills_passkey
 	selCredential = `SELECT c.id::text, c.passkey_id::text, c.user_id::text, c.public_key, c.sign_count, c.backup_eligible FROM passkey_credential c
 		JOIN passkeys p ON p.id = c.passkey_id
 		WHERE c.credential_digest = $1 AND c.deleted_at IS NULL AND p.deleted_at IS NULL AND c.uv_initialized AND identity.can_login(p.user_id)
-		  AND p.created_at > identity.cut('K', p.user_id)` // #nosec G101 -- a SQL query
+		  AND p.created_at > identity.cut('K', p.user_id) AND ($2 OR greatest(c.created_at, p.last_used_at) > identity.cut('K', p.user_id))` // #nosec G101 -- a SQL query
 	// passkeyFlags and passkeyUsed write the Generated members of a passkey (as touchKey a key's): its backup state at the registration, and with
-	// its last use at a sign-in. No version changes: a use is no edit.
+	// its last use at a sign-in. No version changes: a use is no edit. now() is the database's clock, as the created_at of a credential is, and the cut K may
+	// be of an app whose clock runs ahead of it: a use or a registration within that lead after the cut counts as one of before it, so the passkey is
+	// refused alone (never let in) until it answers a second step after the lead.
 	passkeyFlags = `UPDATE passkeys SET backup_state = $2 WHERE id = $1`
 	passkeyUsed  = `UPDATE passkeys SET backup_state = $2, last_used_at = now() WHERE id = $1`
+	// keepPasskeys makes the live passkeys of the user $1 live above the stamp $2 of the password reset or change that keeps them
+	// ([Identity.passwordStamp]); one that a cut ended before stays dead. The created_at a person sees is then that instant; when the passkey was registered stays in
+	// passkey_credential.created_at.
+	// Law: ResetFactors.facs_reset
+	keepPasskeys = `UPDATE passkeys SET created_at = $2::timestamptz + interval '1 microsecond'
+		WHERE user_id = $1 AND deleted_at IS NULL AND created_at > identity.cut('K', $1::uuid)`
 )
 
 // beginPasskey is the override of the action begin_passkey of the user, POST /users/{id}/begin_passkey (a person's own fresh login, with the
@@ -521,7 +531,7 @@ func decodeAssertion(in assertionIn) (a assertion, ok bool) {
 
 // passkeyFactor judges the assertion a in dtx, the transaction of the login it makes: its challenge, bound to bound (the pending login a second
 // step answers, "" for a login by the passkey alone), is spent first whatever follows; the credential is found by its id (live: not deleted, its
-// passkey not deleted and above its user's cut K, its user able to act); userHandle is present and is that credential's user, who must be user
+// passkey not deleted and above its user's cut K, its user able to act; alone, also registered or used above that cut); userHandle is present and is that credential's user, who must be user
 // when it is not "" (a second step: the password's user); §7.2 holds (the client data, rpIdHash, UP, UV, BE and BS, the signature by the stored
 // key); BE is the stored one; the counter is accepted by CountOK. An accepted assertion writes the new counter and backup state and the last use.
 // who is the credential's user: the user a login is ever made for. A refusal is ok false with nothing but the spent challenge written.
@@ -543,7 +553,8 @@ func (m *Identity) passkeyFactor(ctx context.Context, dtx z0.Tx, a assertion, bo
 	var row, passkeyID, owner, keyText string
 	var count int64
 	var be bool
-	switch e := tx.QueryRow(ctx, selCredential, credentialDigest(a.credID)).Scan(&row, &passkeyID, &owner, &keyText, &count, &be); {
+	// Law: ResetFactors.rearm
+	switch e := tx.QueryRow(ctx, selCredential, credentialDigest(a.credID), bound != "").Scan(&row, &passkeyID, &owner, &keyText, &count, &be); {
 	case errors.Is(e, pgx.ErrNoRows):
 		return "", false, nil
 	case e != nil:
@@ -589,7 +600,9 @@ func passkeyAMR(first []string) []string {
 
 // passkeyFirst is a login by a passkey alone: the throttle of the address, then ONE Do as the module that judges the assertion (passkeyFactor)
 // and calls issue with the methods hwk and mfa for the credential's user; issue asks the rows of session first. A refusal of the assertion
-// commits the spent challenge and nothing else.
+// commits the spent challenge and nothing else. It must stay SERIALIZABLE (a Do runs at no other level): the sign-in and a new password of the same user both write the
+// passkey's row, so of two at once one runs again and sees the other. At READ COMMITTED a sign-in judged before the new password would commit its login
+// after it, and nothing would end that login.
 func (m *Identity) passkeyFirst(r *http.Request, a assertion, issue func(dtx z0.Tx, userID string, amr []string) error) (userID string, st loginStatus, wait time.Duration, err error) {
 	ctx := r.Context()
 	defer func() {
@@ -666,7 +679,7 @@ func (m *Identity) passkeyLogin(w http.ResponseWriter, r *http.Request) {
 	case loginForbidden:
 		problem(w, http.StatusForbidden, "forbidden", "the rules of this application do not let this login in", 0)
 	default:
-		problem(w, http.StatusUnauthorized, "invalid_passkey", "the passkey is not accepted", 0)
+		problem(w, http.StatusUnauthorized, "invalid_passkey", "the passkey is not accepted; after a password reset or change, sign in with the new password first, then the passkey", 0)
 	}
 }
 

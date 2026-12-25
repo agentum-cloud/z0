@@ -129,6 +129,5 @@ func (m *Identity) resetFactorsOf(dtx z0.Tx, id string) (had bool, err error) {
 		return false, err
 	}
 	// Law: Offboard.cut_all_or_nothing
-	_, err = m.cutRows(dtx, id)
-	return had, err
+	return had, m.cutRows(dtx, id, true)
 }
