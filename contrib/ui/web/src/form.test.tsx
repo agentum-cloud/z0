@@ -5,7 +5,7 @@
 // The forms, in the whole app, against documents of the kind the example app answers (exchanges.json of the SDK).
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { toast } from 'sonner'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import golden from '../../testdata/config.golden.json'
 import exchanges from '../packages/sdk/src/__fixtures__/exchanges.json'
 import { standInForABrowser } from './__fixtures__/browser'
@@ -756,6 +756,25 @@ describe('what was typed', () => {
     drawn.disconnect()
     expect(seen).toEqual([await field('Number')])
     expect(document.activeElement).toBe(total)
+  })
+
+  it('is sent no more once it was done, while the page is on its way back', async () => {
+    const { sent } = open(`/orders/${id}`, { write: () => ({ body: later(2, { total: 12 }) }) })
+    fireEvent.click(await screen.findByRole('link', { name: 'Edit' }))
+    await type(/^Total/, '12')
+    const save = await button('Save')
+    const back = vi.spyOn(window.history, 'go').mockImplementation(() => undefined) // (a slow browser)
+    try {
+      fireEvent.click(save, { detail: 1 })
+      await waitFor(() => { expect(back).toHaveBeenCalledTimes(1) })
+      await waitFor(() => { expect(save.getAttribute('aria-disabled')).toBe('false') })
+      fireEvent.click(save, { detail: 1 })
+      fireEvent.keyDown(document.body, { key: 'Enter', ctrlKey: true })
+      await settled()
+      expect(sent()).toHaveLength(1)
+    } finally {
+      back.mockRestore()
+    }
   })
 
   it('begins at the choice that is made, not at the first of the choices, and in a dialog with the text it holds selected', async () => {

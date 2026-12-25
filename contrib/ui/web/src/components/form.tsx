@@ -301,7 +301,7 @@ export function Form({ draft, operation, name = '', fields, doc, shown = fields,
 
   /** One send at a time, once the files that are on their way have arrived. */
   async function submit(more: boolean): Promise<void> {
-    if (busy.current || !ready) return
+    if (busy.current || over.current || !ready) return // (done, and the page is on its way back: it takes a moment)
     busy.current = true
     setRunning(true)
     try {
