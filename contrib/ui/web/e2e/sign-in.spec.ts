@@ -211,7 +211,7 @@ for (const scheme of ['light', 'dark'] as const) {
         expect(violations.map((v) => `${v.id}: ${v.nodes.map((node) => `${node.html} ${node.failureSummary ?? ''}`).join(' | ')}`)).toEqual([])
         for (const size of [{ width: 1280, height: 720 }, { width: 320, height: 640 }, { width: 640, height: 400 }]) {
           await page.setViewportSize(size)
-          expect(await geometry(page), `in ${String(size.width)}px`).toEqual([])
+          await expect.poll(() => geometry(page), { message: `in ${String(size.width)}px` }).toEqual([])
         }
       })
     }

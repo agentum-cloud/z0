@@ -23,7 +23,8 @@ for (const scheme of ['light', 'dark'] as const) {
           // a sheet or a menu that is open is measured at its own size: another window is another menu
           if (size !== undefined && screen.name.endsWith('open')) break
           if (size !== undefined) await onPhone(page, size)
-          expect(await geometry(page), size === undefined ? 'as it opened' : `in ${String(size.width)}px`).toEqual([])
+          // (asked again until it holds: a window that has just changed its size is a moment ahead of the page in it)
+          await expect.poll(() => geometry(page), { message: size === undefined ? 'as it opened' : `in ${String(size.width)}px` }).toEqual([])
         }
       })
     }
