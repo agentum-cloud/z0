@@ -86,9 +86,9 @@ test('what undoes a stopped run or ends it is asked first, and what lets it go o
   await expect(question).toContainText('What the run has done is undone, the last step first')
   for (const width of [1280, 390, 320]) { // the name of a run is long: its button stays in the question
     await page.setViewportSize({ width, height: 800 })
+    await expect.poll(() => geometry(page), { message: `in ${String(width)}px` }).toEqual([]) // (once the page has taken the new width)
     const [box, yes] = [await question.boundingBox(), await question.getByRole('button').nth(1).boundingBox()]
     expect((yes?.x ?? 0) + (yes?.width ?? 0), `in ${String(width)}px`).toBeLessThan((box?.x ?? 0) + (box?.width ?? 0))
-    expect(await geometry(page)).toEqual([])
   }
   await question.getByRole('button', { name: 'Cancel' }).click()
   await expect(question).toHaveCount(0)

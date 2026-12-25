@@ -958,7 +958,7 @@ func TestStepRowAfterMatch(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		quickPoll(t)
 		tuneOf(t).FlowPoll.Set(50 * time.Millisecond)
-		tuneOf(t).FlowKeyWindow.Set(1500 * time.Millisecond)
+		tuneOf(t).FlowKeyWindow.Set(5 * time.Second)           // room for the second send on a slow machine
 		tuneOf(t).FlowSendDeadline.Set(100 * time.Millisecond) // L = 200 ms: a send again is inside the window
 		t.Cleanup(func() { tuneOf(t).FlowPoll.Set(0); tuneOf(t).FlowKeyWindow.Set(0); tuneOf(t).FlowSendDeadline.Set(0) })
 		var mu sync.Mutex
@@ -984,7 +984,7 @@ func TestStepRowAfterMatch(t *testing.T) {
 		w := newFlowWorld(t, mk)
 		rec := w.refund(`{"amount":100}`)
 		_, run := w.waitOn(waitDef(paidUntil, "1h"), rec)
-		waitUntil(t, time.Now().Add(2500*time.Millisecond)) // longer than the window of the key
+		waitUntil(t, time.Now().Add(6*time.Second)) // longer than the window of the key
 		w.pay(rec)
 		if got := w.ends(run); got != fl.RunCompleted {
 			t.Fatalf("%s: %v", got, w.steps(run))

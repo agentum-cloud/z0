@@ -178,7 +178,47 @@ func TestAnOverride(t *testing.T) {
 	})
 }
 
-// A handler and the mark of its row (model.Action.Served) come together: with one and not the other the control and the catalogue would say that the
+// Core asks the rows a marked action (model.Served.AsksRows) before the module's handler runs: a yes reaches the handler, once, and its answer is the
+// answer; a no is 403, and a record that is not there or that the caller may not read is 404, both with no call of it.
+// Law: OverridePaths.hidden_is_refused
+func TestAMarkedRowIsAskedBeforeItsHandler(t *testing.T) {
+	t.Parallel()
+	r := overrideJob()
+	r.Actions[0].Served.AsksRows = true
+	r.Judge = func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
+		if req.Actor == "refused" && req.Action == "go" || req.Actor == "blind" && req.Op != model.OpCreate {
+			return model.Deny(), nil
+		}
+		return model.Allow(), nil
+	}
+	called := 0
+	h, err := Handler([]model.Resource{r}, testdb.NewStore(t, r), WithOverride("go_job", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		called++
+		w.WriteHeader(http.StatusAccepted)
+	}), nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	as := func(who, method, path, body string) *httptest.ResponseRecorder {
+		return call(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			h.ServeHTTP(w, req.WithContext(model.WithActor(req.Context(), model.Actor{ID: who})))
+		}), method, path, body, nil)
+	}
+	var rec model.Record
+	unmarshal(t, as("ann", "POST", "/jobs", `{"s":"a"}`).Body.Bytes(), &rec)
+	id := rec["id"].(string)
+	for _, c := range []struct {
+		who, id      string
+		code, called int
+	}{{"ann", id, 202, 1}, {"refused", id, 403, 0}, {"blind", id, 404, 0}, {"ann", "00000000-0000-4000-8000-000000000001", 404, 0}} {
+		called = 0
+		if w := as(c.who, "POST", "/jobs/"+c.id+"/go", ""); w.Code != c.code || called != c.called {
+			t.Errorf("%s on %s: %d %s (the handler ran %d times), want %d (%d times)", c.who, c.id, w.Code, w.Body, called, c.code, c.called)
+		}
+	}
+}
+
+// A handler and the mark of its row (model.Action.Served) come together:with one and not the other the control and the catalogue would say that the
 // route takes a key, or that the engine's action takes none.
 func TestAnOverrideIsAnActionMarkedServed(t *testing.T) {
 	t.Parallel()
@@ -403,7 +443,31 @@ func TestAnEmptyBodyOfAnyFramingPassesAnActionWithNoInput(t *testing.T) {
 	}
 }
 
-// TestAHookStepUpIsA401WithNoRow: a Hook's z0.StepUp answers 401 step_up with the max_age, and names no table: the problem has no
+// No body and no Content-Type is an action with nothing said, for an action with an Input too. It is no `{}` for a create, a PUT or a PATCH: each is
+// refused, and writes nothing.
+func TestNoBodyIsAnActionAndNoOtherWrite(t *testing.T) {
+	t.Parallel()
+	r := overrideJob()
+	r.Actions[0].Served = nil // the engine serves it here
+	r.Actions = append(r.Actions, model.Action{Name: "note", Input: []string{"s"}})
+	h, err := Handler([]model.Resource{r}, testdb.NewStore(t, r))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rec model.Record
+	unmarshal(t, do(h, "POST", "/jobs", `{"s":"a"}`).Body.Bytes(), &rec)
+	one := "/jobs/" + rec["id"].(string)
+	for _, c := range []struct {
+		method, path string
+		want         int
+	}{{"POST", "/jobs", 415}, {"PUT", one, 415}, {"PATCH", one, 415}, {"POST", one + "/note", 200}} {
+		if w := call(h, c.method, c.path, "", map[string]string{"If-Match": `"1"`}); w.Code != c.want {
+			t.Errorf("%s %s with no body: %d %s, want %d", c.method, c.path, w.Code, w.Body, c.want)
+		}
+	}
+}
+
+// TestAHookStepUpIsA401WithNoRow:a Hook's z0.StepUp answers 401 step_up with the max_age, and names no table: the problem has no
 // "decision" and no "row" member.
 func TestAHookStepUpIsA401WithNoRow(t *testing.T) {
 	t.Parallel()
